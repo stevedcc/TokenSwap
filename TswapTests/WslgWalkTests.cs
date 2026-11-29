@@ -122,6 +122,12 @@ public class WslgWalkTests
         { ["wsl", "-d", "", "-e", "./x.sh", "{{x}}"], "wsl", QuotedValue("wsl") },
         { ["wsl", "--distribution-id", "x y", "-e", "./x.sh", "{{x}}"], "wsl", QuotedValue("wsl") },
         { ["sudo", "wsl", "-d", "My Distro", "-e", "./x.sh", "{{x}}"], "wsl", "'sudo' runs 'wsl': " + QuotedValue("wsl") },
+        // Code review r2 (GLM M6): a spaced value of every other valued option.
+        { ["wsl", "--parent-console", "1 2", "-e", "./x.sh", "{{x}}"], "wsl", QuotedValue("wsl") },
+        { ["wsl", "--distribution", "My Distro", "-e", "./x.sh", "{{x}}"], "wsl", QuotedValue("wsl") },
+        { ["wsl", "--user", "a b", "-e", "./x.sh", "{{x}}"], "wsl", QuotedValue("wsl") },
+        { ["wslg", "-u", "a b", "--shell-type", "none", "./x.sh", "{{x}}"], "wslg", QuotedValue("wslg") },
+        { ["wslg", "--user", "a b", "--shell-type", "none", "./x.sh", "{{x}}"], "wslg", QuotedValue("wslg") },
     };
 
     [Theory, MemberData(nameof(Refused))]
