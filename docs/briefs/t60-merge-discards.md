@@ -89,6 +89,19 @@ escaped, with a hostile-label row (M-3); the "nothing written, keyring included"
 newer-lineage refusals (M-4); `ValueLineageCodec`'s forward-compatibility doc comment (M-5); a release-note line for
 `tocomment` (M-6); the export warning also counts a record with a format 2 conflicted copy (M-7, count chosen, with a row).
 
+**Brief round 12 (GLM r11, with rulings for the controller to confirm):** `conflicts` and `restore --discarded` print an
+entry's burn reason through `BurnedCommand.OneLine`, made `internal`, with a hostile-reason row (I-1); the export count's
+read runs only under a new `FormatTwoRecords.SkipCountingEntries`, which only `export` passes, in both format 2 skip
+branches (Minor 1); the set-less-entry rows are store-level, and the CLI's vault-wide `NotFingerprintedRefusal` is
+pinned and documented (Minor 2); `VaultMetadata.cs` and `BurnedCommand.cs` in the ownership list (Minor 3); `import`
+warns at its `writer.Find`, after the burned skip, through the cached open (Minor 4); the entry cap measures an
+unsealed entry as sealed (Minor 5); `ReportKept` and the block-content branch report `SetAside` (Minor 6); the R13 row
+with `0x0103` before `Fields` (Minor 7); R23, `ConflictCreated` warns on every command, R17 governing only the explicit
+call (Minor 8); `export`'s metadata view opened with no warnings writer (Minor 9); the ordinally first `:discarded`
+token reported (Minor 10); the suffix-listing docs and "`vault`'s mixed shape" (Minor 11); `vault merge`'s keyring
+save before the newer-marker refusal named out of scope (Minor 12); `vault merge`'s own cap text, and
+`SecretsDb.ResolveToken`'s refusal without `{where}` (Minor 13).
+
 **Base.** Main at 686f1fe (T58, cd1a5e7, and T62, #439, merged), already merged into `brief/t60`; the implementer
 merges `origin/main` into `brief/t60` again before starting (a merge, never a rebase). This brief builds on T58's record
 extension `0x0101` (`ValueKinds`), `CommandValues` and its token grammar. Every line number below is checked at
@@ -193,7 +206,9 @@ These stay unchanged, and the brief is written so they do: `MetadataCommandTests
 `restore a b` and `restore --name`: Task 5 keeps that usage-error text, GLM r9 I-2),
 `CommandReferenceTests.Subcommands_TokenisesBothUsageShapes`' three assertions (Task 5 adds a fourth),
 `RecordWritesTests.RecordWrites_MatchNextRecord_OnRandomStates`
-(`:367`, no input change: Task 3 adds its own parity test), and
+(`:367`, no input change: Task 3 adds its own parity test),
+`WriteCommandDecryptionTests.Import_DecryptsNoVaultValue` (`:649`: `import`'s warning reads `writer.Record(name)`
+through the open `writer.Find` already made, so its `_records` set is unchanged, Task 4, GLM r11 Minor 4), and
 `VaultMergeTests.TwoCopiesEditedSeparately_MergeToTheRulesResult_InBothDirectionsToTheSameState` (`:116`, GLM r7 I-1 a,
 checked in round 8): its folders come from `InitRecordVault`, which `init` marks `record-format 3`
 (`RecordVaultTestSupport.cs:28-39`), so home's `add both` (`:77`) writes `home-edit` with a sealed section; each
@@ -208,11 +223,13 @@ No test, message or log prints a value, seed or URI. `SpellingTests` scans `.cs`
 **File ownership** (design "Briefs"; T61 follows on the same files, so keep to this list). New:
 `TswapCore/Keyring/ValueLineage.cs`, `TswapCore/Keyring/ConflictDisplay.cs`, `TswapCli/Commands/ConflictsCommand.cs`,
 `TswapCli/ConflictWarnings.cs`, `TswapTests/Older032.cs` (the helpers, Interfaces), the new test classes. Edited: `RecordMerge.cs`, `RecordWrites.cs`, `SecretRecord.cs`
-(one property), `SecretRecordCodec.cs` (two helpers extracted, Task 1), `RecordVaultStore.cs`, `SecretEntry.cs`,
-`PendingWrite.cs`, `VaultWriter.cs`, `VaultView.cs`, `Models.cs` (`SecretsDb` only: `DiscardedSuffix` and the `:discarded` refusals), `ISecretLookup.cs`
+(one property), `SecretRecordCodec.cs` (two helpers extracted, Task 1; `SealedLength`, Task 3), `RecordVaultStore.cs`, `SecretEntry.cs`,
+`PendingWrite.cs`, `VaultWriter.cs`, `VaultView.cs`, `VaultMetadata.cs` (`NewerLineageFiles`, `SkippedWithEntries` and
+`FormatTwoRecords.SkipCountingEntries`, GLM r11 Minor 3), `Models.cs` (`SecretsDb` only: `DiscardedSuffix` and the `:discarded` refusals), `ISecretLookup.cs`
 (its contract comment, Task 5), `Validation.cs`, `Apply.cs`, `Check.cs`, `ToCommentProcessor.cs`, `SecretMatcher.cs`, `Totp/CommandValues.cs`,
 `SecretProcessor.cs` (`SkippedReason.SetAside`, R22), `Fields/FieldSet.cs` (registry comment), `Prompt.cs`; in
-`TswapCli`: `CommandContext.cs`, `FieldWhoSource.cs` (make `ValidateBy` internal), `FingerprintStreamMatcher.cs`,
+`TswapCli`: `CommandContext.cs`, `FieldWhoSource.cs` (make `ValidateBy` internal), `Commands/BurnedCommand.cs` (make
+`OneLine` internal, nothing else, GLM r11 I-1), `FingerprintStreamMatcher.cs`,
 `CliJson.cs`, `CommandRegistry.cs`, `Commands/FieldCommand.cs` (the adopt refusal, Task 5), `ElevatedCommand.cs`
 (`Quoted`, R16), `Commands/ToCommentCommand.cs` (R22's warning, Task 4), and the commands that warn (Task 4) or change
 (Task 5); in `TswapTests`, besides the new test classes and the sanctioned changes above,
@@ -306,12 +323,13 @@ carries them into the design's next round.
   by the earlier `Fields` position, then by the earlier `0x0103` position, GLM r7 M-2, so two same-write-stamp copies
   holding `0x0103` at different indices give one result in every order), at the end when that list has none; when both are
   appended, `Fields` first, then `ValueLineage`. When the chosen list holds both, each is **replaced in place** at its
-  own index (never stripped and reinserted), so `[F, A, V, B]` stays `[F, A, V, B]`.
+  own index (never stripped and reinserted), so `[F, A, V, B]` stays `[F, A, V, B]` and `[V, F, A]` stays `[V, F, A]`.
 - **R16, elevation words** (design §2.5, round 8 MiMo M-5, T58 amendment 8): every new text that names
   `sudo tswap …` gives, on Windows, `'tswap …' (from an elevated command prompt)` instead of `'sudo tswap …'`. Usage
   lines (`UsageException` texts) are not such texts: they keep whatever literal form they have today (no Windows
   elevation variant); change no other usage line (`delete`'s, `field`'s, `run`'s and `tocomment`'s carry no `sudo`, and
-  `conflicts` follows `field`'s mixed shape); `restore`'s text is frozen (`RestoreCommand.cs:21`, GLM r9 M-13, MiMo r10 M-1). Texts built
+  `conflicts` follows `vault`'s mixed shape, a literal `sudo` on its one sudo alternative only, as `VaultCommand.cs:39`
+  has it on `merge` and `reindex` but not `move`; GLM r11 Minor 11); `restore`'s text is frozen (`RestoreCommand.cs:21`, GLM r9 M-13, MiMo r10 M-1). Texts built
   in Core keep the literal `tswap` and decide with `OperatingSystem.IsWindows()` through one new helper,
   `internal static string ConflictDisplay.Elevated(string command, bool windows)` (`'sudo tswap {command}'` or
   `'tswap {command}' (from an elevated command prompt)`); texts built in the CLI use `ctx.Prefix` and a new
@@ -340,12 +358,14 @@ carries them into the design's next round.
   the entry they act on); `add`, plain `ingest` and `import` open a named secret for a write (`import` writes every named secret through
   `VaultWriter.SetValue`, `ImportCommand.cs:88`, `:128`, then `writer.Commit()`, `:133`), like `rotate`, which
   the table warns for. `create` stays out: it has no record yet, so `writer.Record(name)` is null. Plain `restore` keeps the warning.
+  R17 governs only the explicit `ForSecret` call a command makes on the record as opened; a warning raised by
+  `ConflictCreated` during a load (a fold that creates an entry) prints on every command, these three included (R23).
 - **R18, texts this brief adds** (the design gives none): `BurnedAdvice`'s `conflicts --clear` tail,
   `DiscardedRefusalText`, ` (replaced knowingly by a later value)`, the `--stamp` "not a stamp" text, the tombstone
   ` (the secret is back)` variant of `restore --discarded`, the `--ack`/`--clear` "none" texts, the `--by` byte text,
   the "more than 255" conflict, the export warning's `x (deleted)` naming, the `--ack` "not acknowledged" line, the
   `Summary` forms, the delete line past 64 retirements, R22's `tocomment` warning, `conflicts`' usage-error text
-  (Task 5), and `conflicts`' exit 1 with
+  (Task 5), `vault merge`'s cap text (Task 3, GLM r11 Minor 13), and `conflicts`' exit 1 with
   `Secret 'x' not found` for a name with no record or a tombstone without entries (the design gives no exit code;
   GLM r7 I-2); and in `conflicts --json` (design §1.9's
   shape, extended), `DiscardedJson`'s `sameAs` property (`"current"`, `"previous"`, `"superseded"` or null, MiMo r5 M-3), so a
@@ -370,11 +390,19 @@ carries them into the design's next round.
   in the index, so another secret's value that equals a discarded one is replaced as that secret, whatever the
   tie-breaks would say. An occurrence of a discarded value is left in place only when no replacement overlaps it (in
   particular, when a discarded value is the sole match), and is then reported once as a `SkippedValue` with the new
-  `SkippedReason.SetAside`; `tocomment` prints, on stderr, one line per such occurrence (Task 4's text) and exits 0, as
+  `SkippedReason.SetAside` (with the ordinally first `:discarded` token when entries of several secrets share it); `tocomment` prints, on stderr, one line per such occurrence (Task 4's text) and exits 0, as
   for T50b's other left-in-place values, so a file holding only a discarded value no longer gets
   `No secrets found. File unchanged.` (`ToCommentCommand.cs:44`). Reason for departing: the design's shared index
   would write a marker; dropping entries from the index (round 3) let someone commit such a file believing it holds
   no vault secret, while `redact` masks the same value.
+- **R23, `ConflictCreated` on every command** (GLM r11 Minor 8; **for the controller to confirm**; no design departure:
+  the design's §1.8 table gives `delete` and `restore` the warning, and R17 already departs from it). The fold
+  warning fires on every command whose load creates an entry, `delete`, `restore --discarded` and every `conflicts`
+  mode included; it is not suppressed for them. Reason: it is the fail-closed side. The entry it reports is one the
+  command did not know about when it was typed (it appeared in this load), so for `delete` the person learns a value
+  existed before the "It also dropped …" line counts it, and for `restore --discarded --stamp S` or `conflicts --ack x
+  --stamp S` that another entry has just appeared. `ForSecret`'s per-command `ConflictsWarned` set keeps it to once per
+  secret. R17's "don't print" is the explicit call only (R17).
 
 ## Interfaces T61 relies on
 
@@ -575,8 +603,8 @@ Wiring:
   `0x0103` follows `MergeExtensions` as today and nothing is set aside (R8; `WholeList` is how 0.3.2 merges, which the
   `Older032` helpers use). Otherwise `MergeExtensions` leaves `0x0103` out of the chosen list (as it does `Fields`, `:322`) and the
   merged lineage goes back at the index `0x0103` had in the chosen list (R13: both `Fields` and `0x0103` are left
-  out only to encode the tie order, then each is put back at its own index; appended only when the chosen list had
-  none, `Fields` first). A `TswapException` from `Read` becomes
+  out only to encode the tie order, then each is put back at its own index, the lower index first, so `[V, F, A]`
+  stays `[V, F, A]`, GLM r11 Minor 7; appended only when the chosen list had none, `Fields` first). A `TswapException` from `Read` becomes
   `RecordConflictException($"a copy's value lineage can't be read ({ex.Message})")`, as for `Fields` (`:337-340`).
 - Full path: a holding's section is `input.Sealed[stamp]` (format 3, `SecretRecordCodec.cs:700`) or none (format 2,
   `Sealed` null), its plaintext `input.Value` / `input.Previous.Value`. Metadata path: sections from the input's dictionary,
@@ -739,8 +767,16 @@ before any file is touched (so `RemoveRedundantCopies`, which gets only `(path, 
   `All` for a `ClearEdit` and a `restore --discarded`, `EntryCount` for a `BurnWrite` (a `DeleteWrite` keeps `None`, R20); `MergeRecords` and `Reindex` pass
   `None`. Before the first write (beside `CheckUnchanged`, `:1997`), for every record whose lineage holds more than
   `MaxEntries` entries (unless exempt) or more than `MaxEntryBytes` encoded entry bytes (unless `All`), throw (nothing
-  written, once per command). A `BurnWrite` stores what a fold grew, up to the codec's 255 entries and the 64 KiB:
+  written, once per command). **The bytes are measured as the entries will be written, sealed** (GLM r11 Minor 5): an
+  unsealed entry (R1, `sectionLength` 0 in memory) counts with the section `SealValue` will give it,
+  a new `internal static int SecretRecordCodec.SealedLength(int valueLength) => SectionOverhead + BucketSize(4 + valueLength)`
+  (what `SealValue` gives, `SecretRecordCodec.cs:595`; `SectionOverhead` is private, `:388`, `BucketSize` `:1027`), from
+  the plaintext's length in `UnsealedDiscards`; nothing is sealed or opened to measure, so a record that passes the check is
+  never larger once `PrepareDiscarded` seals it, and a later `burn` can't find it over the cap. A `BurnWrite` stores what a fold grew, up to the codec's 255 entries and the 64 KiB:
   `Refused: 'x' holds more values a merge set aside than a record can store (64, or 64 KiB). Drop some first with 'sudo tswap conflicts --clear x'. Nothing was written.` (R11).
+  `vault merge`'s refusal has its own text (GLM r11 Minor 13), because the entries may be only in the other folder, or
+  only appear in the merge: `Refused: after this merge 'x' would hold more values a merge set aside than a record can store (64, or 64 KiB). Drop some first with 'sudo tswap conflicts --clear x' on the machine whose folder holds them (this one, or the one the other folder came from), then merge again. Nothing was written.`
+  (`vault reindex` and `CommitWrites` keep the first text; the shared check method takes which text to use).
   The copies stay, and reads are unaffected.
   `MergeRecords` runs the same check itself (GLM r9 M-2), on its `writes` list right after `CheckUnchanged(writes,
   loaded)` and **before `beforeWrite?.Invoke()`** (`RecordVaultStore.cs:1942-1944`), as R8's check there does, because
@@ -807,7 +843,15 @@ section opened the same way. The caller zeroes it.
 Tests, `TswapTests/ValueLineageWriteTests.cs` (both write paths; a new parity test
 `RecordWrites_MatchNextRecord_WithLineage_OnRandomStates`, seed `3_12`, 400 rounds, random lineages including stale,
 absent, with entries and retirements, over every operation including `EditLineage` and `restoredDiscarded`, compared as
-`RecordWrites_MatchNextRecord_OnRandomStates` compares, `RecordWritesTests.cs:485-505`):
+`RecordWrites_MatchNextRecord_OnRandomStates` compares, `RecordWritesTests.cs:485-505`).
+
+The set-less-entry rows (`burn`, `field set`, `--ack`, `--clear`, `vault merge` and value writes on a record whose
+entry has no set) are **store-level**: they stage through `VaultWriter` and `CommitWrites` directly, as
+`RecordStorePerRecordWriteTests` does (GLM r11 Minor 2). At the CLI a set-less entry makes its record "not
+fingerprinted" (Task 4, `LoadMetadata`), so `field set` with a value (`FieldCommand.cs:113-116`), a value write with
+fields (`ValueCommandFields.cs:139-142`) and `field adopt` (`FieldCommand.cs:258-261`) refuse vault-wide with
+`FieldCommand.NotFingerprintedRefusal` (`:159-162`) until `vault reindex` fills the set; unchanged code, pinned by one CLI
+row below and documented (Task 6). `field unset`, `burn` and a value write without fields are not refused.
 
 | Write | Outcome |
 |---|---|
@@ -823,7 +867,10 @@ absent, with entries and retirements, over every operation including `EditLineag
 | `burn`, `field set`, `--ack`, `--clear` and `vault merge` on a record whose entry has no set (full path and metadata path) | no entry section opened (the `ValueDecrypted` seam), the set still missing |
 | a value write on that record; `vault reindex` | the set filled, one decryption of that entry each |
 | a value write on a record whose set-less entry's section won't open | written; the entry kept without a set; the warning once; still not fully fingerprinted; `--clear` then works |
-| `vault merge` whose merged record would hold 65 entries, the other folder's keyring holding a slot this one lacks; `vault reindex` of a record holding 65 | both refused with the cap text before any write; nothing written: every file of the folder byte-identical, the keyring included (no slot added) |
+| `vault merge` whose merged record would hold 65 entries, the other folder's keyring holding a slot this one lacks; `vault reindex` of a record holding 65 | `vault merge` refused with its own cap text (exactly), `vault reindex` with the general one, each before any write; nothing written: every file of the folder byte-identical, the keyring included (no slot added) |
+| `vault merge` where this folder holds no entry for `x` and the other folder's copy holds 65 | refused with `vault merge`'s cap text, exactly; nothing written |
+| a format 2 loser folded by a write whose value makes the record's entries pass 64 KiB only once sealed (unsealed: under 64 KiB with `sectionLength` 0; sealed with `SealedLength`: over) | refused with the cap text, nothing written; and a record just under 64 KiB as sealed is written and a later `burn` of it is written too (GLM r11 Minor 5) |
+| CLI, on a vault whose one record has a set-less entry: `field set x k=v`; `rotate x --field k=v` (a value write with fields); `sudo field adopt n f --from s`; then `field unset x k`, `burn x`, plain `rotate x` | the first three refused with `NotFingerprintedRefusal`'s text, nothing written; the last three written |
 | a newer build's copy (newer-format `0x0103`) with the smaller write stamp, folded beside this build's: `rotate`; `burn` | both refused with R8's text, nothing written, both files byte-identical |
 | the newer-format `0x0103` in the **main file**, a format 1 conflicted copy with the larger write stamp: `burn`; `field set` | both refused with R8's text, nothing written, both files byte-identical (MiMo r3 I-1) |
 | the newer-format `0x0103` in the file with the larger write stamp (it is the chosen list), a format 1 copy beside it: `burn` | written, the newer bytes kept byte for byte, the copy removed |
@@ -853,7 +900,7 @@ absent, with entries and retirements, over every operation including `EditLineag
 Break-it-once: drop the format 3 forcing (the `--clear` in format 2 row loses `Retired`); drop the new-life
 `ForceV3` (the value-write-over-a-tombstone row is format 2 and C-1's step-table row hands out `c`); pass `FillMissing`
 for every write (the `burn` row opens the entry's section); move the cap back into `CommitWrites` (the `vault merge`
-cap row writes); run `MergeRecords`' cap check after `beforeWrite` (the `vault merge` cap row's keyring gains the slot); decide R8 from the merged list (the smaller-write-stamp `rotate` row writes); let `vault reindex` rebuild the lineage of a
+cap row writes); measure an unsealed entry by its in-memory `sectionLength` 0 (the sealed-size row writes); run `MergeRecords`' cap check after `beforeWrite` (the `vault merge` cap row's keyring gains the slot); decide R8 from the merged list (the smaller-write-stamp `rotate` row writes); let `vault reindex` rebuild the lineage of a
 newer-format record (the reindex row's newer bytes are gone); let `burn` skip the
 newer-bytes check (the main-file `burn` row writes and the newer lineage is gone); re-issue the previous value's
 burn on `restore --discarded` (the burned-entry row fails); start the new life's lineage without the tombstone's
@@ -901,7 +948,7 @@ via `Hlc.ToDisplayDate`, as `FieldCommand.cs:403`; machine = the first 8 hex of 
 | Command | Call |
 |---|---|
 | `run` (every secret a token, `--env` value or `{{@file}}` marker names), `totp`, `get`, `apply`, `field show` | `ForSecret(ctx, view.Record(name))` |
-| `rotate`, `ingest` (incl. `--rotate`), `add`, `import`, `restore`, `burn`, `field set`/`unset` | `ForSecret(ctx, writer.Record(name))`, on the record as opened, before staging; `delete`, `restore --discarded` and every `conflicts` mode don't call it (they act on the entries). `import` calls it for each name it reads before its skip checks, so it also warns for a name it then skips as `already exists` (`ImportCommand.cs:103-108`); accepted (GLM r9 M-9): that record exists here and holds the entry, so the warning is true |
+| `rotate`, `ingest` (incl. `--rotate`), `add`, `import`, `restore`, `burn`, `field set`/`unset` | `ForSecret(ctx, writer.Record(name))`, on the record as opened, before staging; `delete`, `restore --discarded` and every `conflicts` mode don't call it (they act on the entries). `import` calls it at the point it reads each name's record today, `writer.Find(name)` (`ImportCommand.cs:103`), after the burned skip (`:97-102`, which reads no record and so warns for none) and before the `already exists` skip, so it also warns for a name it then skips as `already exists` (`:103-108`); accepted (GLM r9 M-9): that record exists here and holds the entry, so the warning is true. `writer.Record(name)` goes through `VaultWriter.Open`'s cache (`VaultWriter.cs:262-275`), the same open `Find` made, so no record is read twice and `Import_DecryptsNoVaultValue` keeps its `_records`; it never goes through `Stageable` (`:242-256`), so an unreadable record gives null and is never registered for `Commit`'s refusal (only a staged write registers one, as today; GLM r11 Minor 4) |
 | `names`, `burned`, `list`, `check`, `redact`, `tocomment` | `Summary(ctx, view.LoadAll(…).Records)` once |
 
 `VaultView` gains `public RecordMetadata? Record(string name)` (from `LoadAll`'s records when loaded, tombstones
@@ -917,7 +964,8 @@ copy whose current value was retired raises nothing (design §1.8, M-4). When th
 `RecordConflictException` (GLM r7 M-9), every usable copy's note is still printed, with the name, before the record's
 unreadable text, as today (it tells the reader which copies were found, and so which one to remove); nothing raises
 `ConflictCreated` then. The notes, the R8 warning below and `ConflictCreated`'s warnings all go to the store's
-`warnings` writer (stderr in the CLI), in that order per record.
+`warnings` writer (stderr in the CLI), in that order per record. `ConflictCreated` is raised on every command's
+loads, `delete`, `restore --discarded` and the `conflicts` modes included (R23).
 
 R8's warning, once per record per command (a per-store `HashSet<string>` of file names), raised where the newer input is
 seen: on the full path by `FoldConflictCopies`/`OpenFull` from `NewerLineages`; on a single-record open (`run`, `get`,
@@ -946,6 +994,16 @@ span against another token (GLM r9 I-1), on every replacement path:
   replacement on that line overlaps is reported once as `SkippedValue(i + 1, i + 1, "x:discarded", SkippedReason.SetAside)`
   (new enum member, `SecretProcessor.cs`) and left as it is; one that a replacement overlaps is not reported (the other
   secret's marker replaced it). A `:discarded` span is never itself replaced and never reported `NotWholeValue`.
+  When one span is the value of `:discarded` entries of two secrets (`x` and `z` both hold it), it is reported once,
+  with the ordinally first token (`x:discarded`), and the warning names that one (GLM r11 Minor 10).
+  This covers the two places that report a line's spans and then return or `continue` (GLM r11 Minor 6; lines at
+  f2e3a5a): `ReportKept` (`SecretMatcher.cs:311-316`, the text a multi-line replacement keeps on its first and last
+  line, `:185-186`) reports a `:discarded` occurrence there as `SetAside`, not `NotWholeValue`; and the block-content
+  branch (`:216-226`, a line T22 keeps whole because it holds an encoded occurrence, which `continue`s at `:225`)
+  reports each `:discarded` occurrence on that line as `SetAside`, not `InBlockScalar`, before its `continue`. A
+  `:discarded` occurrence alone never makes a line block-kept (it is out of `taken` and `rejected`, so
+  `EncodedTokens` doesn't see it). So no whole-value `:discarded` occurrence is left unreported on any path (a span
+  that fails the context rules stays silent, as above, MiMo r10 M-2).
 - **Multi-line values** (`SelectMultiLine`): likewise, a `:discarded` multi-line occurrence takes no span from another
   token's; it is left, with one `SetAside` report over its lines (`first`, `last`), unless a replacement overlaps it.
 - **T20 literal block** (`WholeValueToken`, `SecretMatcher.cs:198` at f2e3a5a): it returns the best non-discarded token
@@ -1000,6 +1058,7 @@ Tests, `TswapTests/ConflictWarningTests.cs` (`FleetMachine` A and B sharing a fo
 | a newer-format `0x0103` on the input with the **smaller** write stamp, format 1 on the other | the whole-list rule for the whole merge; nothing set aside; the R8 warning once |
 | merged `ValueLineage` position: the chosen list has `Fields` then `ValueLineage`; has neither | kept in place; appended `Fields` then `ValueLineage` (R13) |
 | the chosen list is `[0x0100, 0x7777, 0x0103, 0x7778]` | the same order after the merge (both replaced in place) |
+| the chosen list is `[0x0103, 0x0100, 0x7777]` (`ValueLineage` before `Fields`) | `[0x0103, 0x0100, 0x7777]` after the merge, never `[0x0103, 0x7777, 0x0100]` (GLM r11 Minor 7: put back in ascending index order; putting `Fields` back first, at its index 1 of `[0x7777]`, then `ValueLineage` at 0, gives the wrong order) |
 | two copies with the same write stamp whose lists, without `Fields` and `0x0103`, encode equal, one `[0x7777, 0x0103, 0x7778]`, the other `[0x0103, 0x7777, 0x7778]`; both input orders | `[0x0103, 0x7777, 0x7778]` in both (the earlier `0x0103` position, R13) |
 | an entry without a set, `redact` | refused as "not fully fingerprinted" |
 | the current value rotated after the entry was set aside, `get` | the "moved on" form (R12) |
@@ -1016,13 +1075,19 @@ Tests, `TswapTests/ConflictWarningTests.cs` (`FleetMachine` A and B sharing a fo
 | a T20 literal block (one content line, and three) equal only to `x`'s entry | left in place; exactly one `SetAside` warning (`lines N-M` over the content lines, `line N` for one), no `NotWholeValue` line; file unchanged |
 | a replaced value followed by a base64-looking continuation line that holds `x`'s entry value (T63) | that line commented out as T63 does, reported `ContinuationLine` naming `x:discarded`; no `# tswap: x:discarded` written |
 | M-11 pin: `sudo field adopt n f --from s` where the field value equals another secret `x`'s entry (`FieldSecretCheck.Holders`) | refused, the holder named `x:discarded` in the adopt text, nothing written |
+| `tocomment` on a multi-line value of `y` that is replaced, with `x`'s entry value in the text kept before it on its first line (`ReportKept`) | `y` replaced; one `SetAside` warning for `x:discarded` on that line, no `NotWholeValue` (GLM r11 Minor 6) |
+| `tocomment` on a block-scalar content line holding another secret's encoded value and `x`'s entry value (the block-content branch) | the line kept whole; an `InBlockScalar` report for the other secret and one `SetAside` for `x:discarded`, not `InBlockScalar` |
+| `tocomment` on a line holding a value that is both `x`'s and `z`'s entry, and no other secret | left in place; exactly one `SetAside` warning, naming `x:discarded` (GLM r11 Minor 10) |
+| a fold on `delete x` that creates an entry for `x`; the same on `restore x --discarded --stamp S` (another entry named) and on `conflicts --ack x` | the per-secret warning once on stderr in each (R23), then each command's own output; for `delete` the "It also dropped …" line counts the new entry |
 
 Break-it-once: drop the writer's-machine rule (the "open on A" row fails); compute discards from the main file only
 (the reversed-copies row fails); leave entries out of `tocomment`'s index, as round 3 did (the `tocomment` row prints
 `No secrets found.` and no warning); let `tocomment` replace a `:discarded` occurrence (the row writes
 `# tswap: x:discarded`); let a `:discarded` hit take part in `WholeValueToken`'s and the line path's tie-breaks (the
 live-`y` row leaves `dbuser`'s value in place with a `SetAside` warning); drop the block-range suppression (the
-one-content-line block row prints two warnings).
+one-content-line block row prints two warnings); let `ReportKept` report a `:discarded` span as `NotWholeValue`
+(the `ReportKept` row fails); suppress `ConflictCreated` on `delete` (the R23 row has no warning); put `Fields` back
+before `ValueLineage` (the `[0x0103, 0x0100, 0x7777]` row gives `[0x0103, 0x7777, 0x0100]`).
 
 ## Task 5: `tswap conflicts`, `restore --discarded`, `{{name:discarded}}`, export
 
@@ -1072,7 +1137,9 @@ change beyond `BracedNameRegex`. Texts:
   exactly one current-life entry (open or acknowledged): `SecretEntry.DecryptDiscarded`, cached and zeroed as `:212-221`; an
   undecryptable section → `SecretsDb.UnreadableRecordText`. `IsBurnedToken("x:discarded")`: true when there is exactly one
   entry and it is burned.
-- `SecretsDb.ResolveToken` (`Models.cs:286`): `'{{x:discarded}}': values a merge set aside are read through 'tswap run' on a record vault only.`;
+- `SecretsDb.ResolveToken` (`Models.cs:286`): `'{{x:discarded}}': values a merge set aside are read through 'tswap run' on a record vault only.`,
+  checked before the name lookup (so an unknown name gets it too) and with no `{where}` appended, as its `:previous`
+  refusals (`Models.cs:296-300`) (GLM r11 Minor 13);
   `SecretsDb.IsBurnedToken` (`:273`) false for it. `ISecretLookup`'s summary ("Both give the same answers and the same
   exception texts", `ISecretLookup.cs:6-7`) gains: except `:discarded`, which `SecretsDb` refuses (design round 8, MiMo M-6).
 - Otherwise `run` needs nothing else: its burned warning and its masking label come from the token (`RunCommand.cs:152-156`,
@@ -1125,7 +1192,11 @@ false, `Description` `List values a merge set aside, without the values; --ack q
   escaped, never raw; MiMo r10 M-3),
   `(open: its retirement may have been forgotten)`, then ` (may be from before 'x' was deleted or created again elsewhere)`
   for an earlier-life entry;
-  before it, in order: ` [BURNED 2026-11-15T09:12:00Z: <reason>]` (`: <reason>` only with one), ` [not fingerprinted]`,
+  before it, in order: ` [BURNED 2026-11-15T09:12:00Z: <reason>]` (`: <reason>` only with one; the reason through
+  `BurnedCommand.OneLine`, `BurnedCommand.cs:115-123`, made `internal`, so every control character, U+2028 and U+2029
+  become one space, as `burned` prints a reason for #396: `burn` takes the reason from argv unchecked and needs no sudo,
+  `BurnCommand.cs:16`, so a raw one could forge or hide rows; GLM r11 I-1; `--json`'s `reason` stays the stored text,
+  JSON-escaped), ` [not fingerprinted]`,
   ` (same value as the current value)` / `previous value` / ` (replaced knowingly by a later value)` for `"superseded"`. A tombstone: header `x (deleted)`, no `current` line. Then
   `N open conflict(s).` (`1 open conflict.`, `2 open conflicts.`; open = `Warns`), then the four hint lines of the
   design §1.9 naming the secret when exactly one secret's block is listed; with more than one, they say `NAME`
@@ -1175,8 +1246,9 @@ so `Usage: sudo tswap restore <name>`; GLM r9 I-2): the three `CommandArgumentEr
 `restore a b`, `restore --name`) stay green unchanged. Only `HelpUsage` shows the new grammar.
 `VaultWriter.RestoreDiscarded(name, stamp, ctx.Time.GetUtcNow().UtcDateTime)`, `Commit`. Output
 `✓ Secret 'x' restored to the value machine 5d918462 wrote at 2026-11-14T16:20:16Z, which a merge had set aside (a new version; the value it replaced is now the previous one).`
-(on a tombstone: `… set aside (the secret is back).`), then today's burn and "external system" lines (`:36-38`). Plain
-`restore` unchanged.
+(on a tombstone: `… set aside (the secret is back).`), then today's burn and "external system" lines (`:36-38`); in
+`--discarded`'s burn line the reason goes through `BurnedCommand.OneLine` (the entry's reason came from another
+machine's `burn`, GLM r11 I-1). Plain `restore` unchanged (its raw reason is pre-existing, Out of scope).
 
 **`delete`** (`DeleteCommand.cs:32-35`; the count from `writer.Record(name)` before staging): after `✓ Secret 'x' deleted`, when it had entries: `It also dropped 1 value set aside by a merge; it can no longer be restored.`
 (`2 values set aside by a merge; they can no longer be restored.`). When the delete pushes any stamp out of
@@ -1188,17 +1260,28 @@ when the set of the lineage's `Retired` stamps together with the entries' stamps
 **`export`** (owner decision 3, I-6): the full load skips tombstones (`LoadSecrets`, `RecordVaultStore.cs:499-500`), so
 the warning counts from metadata instead: **only when `ctx.Storage is RecordVaultStore`** (GLM r7 I-1 d: `export` is
 `WorksOnClassicVault`, and `ctx.OpenVault` throws `This command needs a record vault.` on a classic vault,
-`CommandContext.cs:358-359`), `ExportCommand` opens `ctx.OpenVault(key)` and reads
-`LoadAll(FormatTwoRecords.Skip).Records`, tombstones included (entries force format 3, so a record whose main file holds
+`CommandContext.cs:358-359`), `ExportCommand` opens `new VaultView(store, key, warnings: null)` (not `ctx.OpenVault`,
+which passes `Console.Error`, `CommandContext.cs:358-359`: the full load, `ctx.LoadSecrets`, `ExportCommand.cs:47`, has
+already printed every `CopyNote` and year-ahead warning (`RecordVaultStore.cs:1244`, `:1164`), and the metadata load
+would print its own again (`:1772`, `:1808-1814`); GLM r11 Minor 9; `ConflictCreated` still fires, and `ForSecret`'s
+`ConflictsWarned` keeps it to once per secret) and reads
+`LoadAll(FormatTwoRecords.SkipCountingEntries).Records`, tombstones included (entries force format 3, so a record whose main file holds
 one is not skipped; no value decrypted), and names each record with entries, a deleted one as `x (deleted)`.
-**The format 2 conflicted copy** (MiMo r10 M-7; chosen: count it, fail closed): `LoadMetadata` skips a record whose
-copy is format 2 (`RecordVaultStore.cs:1733-1738`, `notFingerprinted++` then `continue`), so such a record would never
-reach `Records`. In that branch, under `FormatTwoRecords.Skip`, read the lineage (`ValueLineageCodec.Read`, no value
-decrypted) of the main file (`ReadMainMetadata`) when it is format 3, and of each copy that is format 3 and decodes;
+**The format 2 files** (MiMo r10 M-7; chosen: count them, fail closed): `LoadMetadata` skips a record whose
+main file is format 2 (`RecordVaultStore.cs:1712-1718`) or whose copy is (`:1733-1738`), `notFingerprinted++` then
+`continue`, so such a record would never reach `Records`. A new member,
+`FormatTwoRecords.SkipCountingEntries` (`VaultMetadata.cs:53-60`; doc comment: "As `Skip`, and the format 3 files of
+a skipped record have their metadata read to name it in `SkippedWithEntries`; `export` only"), passed only by
+`export` (GLM r11 Minor 1: under plain `Skip` the branch runs for every Skip-mode load, `run`, `redact`, `tocomment`,
+`check`, `field`, `FieldCommand.cs:113`, `RunCommand.cs:135`, `FingerprintRedaction.cs:21`, `CheckCommand.cs:40`,
+`ValueCommandFields.cs:139`, and they must not pay a metadata decrypt for it). In both skip branches, only in that
+mode, read the lineage (`ValueLineageCodec.Read`, no value decrypted) of the main file (`ReadMainMetadata`) when it is
+format 3, and of each copy that is format 3 and decodes (in the main-file branch the copies are read for it there);
 a record where any has entries is added to a new `VaultMetadata.SkippedWithEntries` list (names, tombstones included),
 which `LoadAll`'s result carries and `ExportCommand` merges into the warning's names. A copy or main that can't be read
-adds nothing (the record stays not fingerprinted, as today). This is a new read in the skip branch only: `Decode` mode and
-every other caller are unchanged.
+adds nothing (the record stays not fingerprinted, as today). Otherwise the mode behaves as `Skip` (`NotFingerprinted`
+counted the same, nothing listed in `Records` for such a record). `Skip`, `Decode` and every caller but `export` are
+unchanged.
 `Secret` and `SecretInfo` gain no count (the design's §1.5 bullet asked for one on `ToSecret`, which can't see
 tombstones).
 A classic vault's export is unchanged (it has no entries: no `OpenVault`, no warning). `ExportCommand` after the file
@@ -1279,7 +1362,11 @@ harness and value recorder; `FleetMachine.Time` fixed; T58's SHA1 URI at 1111111
 | C-1's steps: a folder with no format 3 file (a 0.1 machine shares it); `x` = `c`, previous `p`; B (offline) burns `x`; A `sudo delete x`; A `ingest x` (new life `n`); B's file arrives as `<hash>.sync-conflict-…`; fold; `run … '{{x:discarded}}'` | the new life is format 3 with `Since` = `n`; `c` is an entry below `Since`, so earlier-life: `{{x:discarded}}` refused, nothing given to the child |
 | B clears `a`; A (unmerged, holding `a` current) rotates `a`→`a2`; full sync | `a` is the previous value (`{{x:previous}}` gives it) until A's next rotation; no entry |
 | `export` with a tombstone holding an entry and a live secret with one | the warning names `a, x (deleted)`; no value decrypted |
-| `export` of a record whose main file holds an entry and which has a format 2 conflicted copy | the warning names it; no value decrypted; the record still counted not fingerprinted by `names`; no new read in `Decode` mode |
+| `export` of a record whose main file holds an entry and which has a format 2 conflicted copy; and of a record whose main file is format 2 with a format 3 copy holding an entry | the warning names each; no value decrypted; each still counted not fingerprinted by `names` |
+| `run` of another secret, `redact` and `check` (each `Skip`) on a vault holding the first arrangement above | no metadata of that record's main file decrypted (the `RecordDecrypted` seam): no new read under `Skip` (GLM r11 Minor 1) |
+| `export` of a vault with a conflicted copy and a record with a year-ahead stamp | each `Note:` and the year-ahead warning exactly once on stderr (GLM r11 Minor 9) |
+| a burned entry whose reason (set with `burn x "<reason>"` on the machine whose value became the entry) holds a line feed, and one whose reason holds an escape sequence (`\u001b[2J`); `conflicts`; `conflicts --json`; `sudo restore x --discarded --stamp S` of each | each status on one line, the line feed and the escape shown as one space each (`[BURNED <time>: a b]`, `[BURNED <time>:  [2J]`), no raw LF or ESC on stdout; `--json`'s `reason` the stored text; `restore --discarded`'s burn line likewise one line (GLM r11 I-1) |
+| `{{x:discarded}}` through `SecretsDb.ResolveToken` with `where` given, and for a name the vault doesn't hold | the refusal text exactly, with no `where` suffix, in both |
 | `export` on a classic vault | `ClassicVaultRefusalTests.ClassicVault_EveryOtherCommandRefuses` (`:71`, its export step) and `.ClassicVault_MigrateAndExportStillWork` (`:140`) stay green unchanged; no `OpenVault`, no conflict warning |
 | the same with one earlier-life and one current-life entry, `{{x:discarded}}` | the "2 values" text |
 | a record re-created by v0.3.0 (no `Fields` extension) holding an entry from before the delete | treated as current-life (documented) |
@@ -1298,7 +1385,9 @@ bypass `CommandValues` (the TOTP row gets the URI); drop `RequireSudo` from `--c
 `Since` comparison (the earlier-life row gives the value); count the export warning from `ToSecret` (the tombstone
 export row misses `x (deleted)`); call `ctx.OpenVault` without the `RecordVaultStore` check (the classic export row
 fails with "This command needs a record vault."); drop the adopt check (the adopt row deletes `s` and its
-entry).
+entry); print the burn reason raw in `conflicts` (the hostile-reason row finds a raw LF); read the skipped records'
+metadata under plain `Skip` (the `run` row's seam fires); open `export`'s view with `Console.Error` (the notes row
+prints each `Note:` twice).
 
 ## Task 6: docs (last)
 
@@ -1318,7 +1407,10 @@ entry).
   Base32 seed is handed out as its text (store TOTP seeds as otpauth URIs); that on a record with no `Fields`
   extension (above) `{{x:discarded}}` can hand out a value from the deleted life without sudo; that a v0.3.2 `export`
   leaves entries out with no warning (it has no such code); that `tocomment` leaves a discarded value in a file as it
-  is and warns about it (R22), so move it out by hand; and that `tocomment`'s exit code is 0 in that case, so the stderr warning (not the exit code) is the signal, and a script must not treat success as "the file holds nothing from the vault".
+  is and warns about it (R22), so move it out by hand; and that `tocomment`'s exit code is 0 in that case, so the stderr warning (not the exit code) is the signal, and a script must not treat success as "the file holds nothing from the vault"; and that an entry without a set makes its record "not fingerprinted", so `field set` with a value, a value write with fields and `field adopt` refuse vault-wide until `sudo tswap vault reindex` fills the set (or, for a section that won't open, until `sudo tswap conflicts --clear x` drops it; GLM r11 Minor 2).
+  The places in `commands.md` that list the token forms gain `:discarded` (GLM r11 Minor 11): the `--env` sentence
+  (`docs/commands.md:608`, "exactly one `{{name}}`, `{{name:previous}}`, `{{name:totp}}` or `{{name:discarded}}` token")
+  and the "Tokens and markers" table (`:640-645`), one row: `` | `{{name:discarded}}`, `# tswap: name:discarded` | its current code | the stored text | the value | `` (the one value a merge set aside, treated as `{{name}}` treats a value), with the sentence after it (`:648`) also naming `{{name:discarded:totp}}` as not a token.
 - **`docs/multi-machine.md`**: "The merge rules" (`:456`) gains a bullet that a merge keeps a concurrent value it
   discards (a pointer to commands.md) and a "Mixed versions" paragraph like the fields one (`:482-489`): a 0.3.x merge
   can still drop a value and a discarded version's burn; a merge here can miss a value on a record whose lineage an
@@ -1344,7 +1436,8 @@ entry).
   over a record's whole life, so a secret rotated daily passes 64 rotations after about two months, after which a copy
   more than 64 rotations stale may be kept or dropped depending on merge order. The provider row (`:592-596`) gains: a
   metadata-only write that grew by at least one 256-byte bucket can mean a conflict was kept.
-- **`docs/security-model.md`**, "What each command decrypts" (`:209`, also at f2e3a5a): `export`, `vault merge`, `migrate`: no entry;
+- **`docs/security-model.md`**: the "A reading command decrypting values it doesn't use" row (`:179`) lists `run`'s
+  tokens as `{{name}}` / `{{name:previous}}` / `{{name:totp}}` / `{{name:discarded}}` (GLM r11 Minor 11). "What each command decrypts" (`:209`, also at f2e3a5a): `export`, `vault merge`, `migrate`: no entry (`export` decrypts the metadata, not the values, of the format 3 files of records that have a format 2 file, to name them in its warning);
   `run` with `{{x:discarded}}`: that entry only; `restore --discarded`: that entry only; `vault reindex`: entries without
   a current set; value writes: that record's entries without a set; `conflicts` (every mode), `burn`, field writes:
   none, except format 2 records, which `conflicts` decodes whole as `names` does (`LoadAll(FormatTwoRecords.Decode)`).
@@ -1389,3 +1482,11 @@ Part 2 (#197: floors, rollback warnings and refusals, `accept-rollback`, `restor
 the cap text's "accept it first"); changing who wins a merge; a history of values beyond one previous; version
 vectors; a combined `:discarded:totp` suffix; the broker serving discarded values; masking discarded values on 0.3.x;
 a `burn` of a discarded version in place (the restore, burn, restore sequence covers it).
+
+Pre-existing, out of scope (the controller files issues):
+- `vault merge` saves the keyring (`beforeWrite`, `RecordVaultStore.cs:1943`) before `WriteAll`'s newer-marker refusal
+  (`:1994-1995`), so that refusal can leave the keyring changed (GLM r11 Minor 12). T60 moves no code there; its own
+  cap and R8 checks run before `beforeWrite` (Task 3), and the docs scope "nothing written, keyring included" to them.
+- Plain `restore`'s burn line (`RestoreCommand.cs:37`) and `burn`'s "already burned" refusal (`BurnCommand.cs:33-34`)
+  print a stored burn reason raw, the #396 shape `burned` fixed. T60 routes only its new texts through `OneLine`
+  (GLM r11 I-1).
