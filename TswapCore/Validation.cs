@@ -1255,14 +1255,19 @@ public static class Validation
         "Give the command after --shell-type none: 'wslg --shell-type none ./deploy.sh {{secret}}'. " + WayOut;
 
     // Brief T65 (#448): wsl.exe and wslg.exe read a valued option's value only up to the first space or tab and take
-    // what follows as their command line (ParseArgument), so run can't tell which words they run.
+    // what follows as their command line (ParseArgument), so run can't tell which words they run. Code review r1 (MiMo
+    // Minor 3): --cd's value (read to its closing quote), an empty value and a value with a '"' or other white space
+    // are refused by the same rule although wsl.exe may read them whole, and the text says so.
     private static string WslQuotedValueReason(string name) =>
-        $"'{name}': an option's value is empty or holds white space or a double quote, which run's command line quotes, " +
-        $"but {name}.exe reads an option's value up to the first space or tab and keeps the quotes, so it can't be told " +
-        $"where {name}'s command begins (it would take the rest as its command line). Give the value without them (cd in " +
-        "a script instead of --cd). " + WayOut;
+        $"'{name}': an option's value is empty or holds white space or a double quote. {name}.exe reads a value other " +
+        $"than --cd's only up to its first space or tab and takes the rest as its command line, so run can't tell which " +
+        "words it runs; every such value is refused, by one rule, also where it would be read whole. Give the value " +
+        "without them (cd in a script instead of --cd). " + WayOut;
 
-    /// <summary>The words RedactingPty's Windows command line quotes: empty, or holding white space or a <c>"</c>.</summary>
+    /// <summary>
+    /// The words whose quoting can split an option's value: empty, or holding white space or a <c>"</c> (code review
+    /// r1, MiMo Minor 4: a superset of the characters wsl.exe splits at, space and tab).
+    /// </summary>
     private static bool IsQuotedWord(string word) => word.Length == 0 || word.Any(c => c == '"' || char.IsWhiteSpace(c));
 
     /// <summary>
