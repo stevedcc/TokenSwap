@@ -369,7 +369,7 @@ public sealed class FingerprintScanner
             return cmp != 0 ? cmp : x.Kind.CompareTo(y.Kind);
         });
         // Brief T30: the state keeps the raw hits (a carried one is filtered again against the next window,
-        // where its right neighbour may be known); the filter runs before the dedupe.
+        // where its right neighbour may be known); the filter runs before the equal-span dedupe.
         var kept = deduplicated;
         if (_short is not null)
         {

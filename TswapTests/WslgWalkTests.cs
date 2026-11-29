@@ -8,8 +8,9 @@ namespace TswapTests;
 /// parser (microsoft/WSL f753835d5464, <c>WslgMain</c>): no <c>-e</c>, exec mode only after <c>--shell-type none</c>,
 /// every other <c>-</c> word an error; at every program position and in every padded spelling. And, for <c>wsl</c> and
 /// <c>wslg</c> alike, a valued option's value that is empty or holds white space or a <c>"</c> is refused: wsl.exe
-/// reads such a value only up to the first space or tab and takes what follows as its command line, so <c>run</c>
-/// can't tell which words wsl runs. In process on every OS: the OS is the <c>windows</c> argument.
+/// reads a value other than <c>--cd</c>'s only up to its first space or tab and takes the rest as its command line, so
+/// <c>run</c> can't tell which words it runs; every such value is refused, by one rule, also where it would be read
+/// whole. In process on every OS: the OS is the <c>windows</c> argument.
 /// </summary>
 public class WslgWalkTests
 {
