@@ -83,6 +83,12 @@ acknowledgement (M-6); the delete line from the opened record (M-7); R2's false 
 controller's (M-11); `:211`'s behaviour change named and its test renamed (M-12); `conflicts`' and `restore`'s usage
 errors (M-13); the acknowledgements sentence moved (M-14).
 
+**Brief round 11 (MiMo r10):** R16's usage-line wording corrected (M-1); the masking label for a value shared with a
+`:discarded` entry, and a discarded span failing the context rules, decided, with a row (M-2); the echoed `--by` label
+escaped, with a hostile-label row (M-3); the "nothing written, keyring included" claim scoped to the cap and
+newer-lineage refusals (M-4); `ValueLineageCodec`'s forward-compatibility doc comment (M-5); a release-note line for
+`tocomment` (M-6); the export warning also counts a record with a format 2 conflicted copy (M-7, count chosen, with a row).
+
 **Base.** Main at 686f1fe (T58, cd1a5e7, and T62, #439, merged), already merged into `brief/t60`; the implementer
 merges `origin/main` into `brief/t60` again before starting (a merge, never a rebase). This brief builds on T58's record
 extension `0x0101` (`ValueKinds`), `CommandValues` and its token grammar. Every line number below is checked at
@@ -303,8 +309,9 @@ carries them into the design's next round.
   own index (never stripped and reinserted), so `[F, A, V, B]` stays `[F, A, V, B]`.
 - **R16, elevation words** (design §2.5, round 8 MiMo M-5, T58 amendment 8): every new text that names
   `sudo tswap …` gives, on Windows, `'tswap …' (from an elevated command prompt)` instead of `'sudo tswap …'`. Usage
-  lines (`UsageException` texts) are not such texts: they keep the literal `sudo {prefix}` form on every platform, as
-  every existing one does (`RestoreCommand.cs:21`, GLM r9 M-13). Texts built
+  lines (`UsageException` texts) are not such texts: they keep whatever literal form they have today (no Windows
+  elevation variant); change no other usage line (`delete`'s, `field`'s, `run`'s and `tocomment`'s carry no `sudo`, and
+  `conflicts` follows `field`'s mixed shape); `restore`'s text is frozen (`RestoreCommand.cs:21`, GLM r9 M-13, MiMo r10 M-1). Texts built
   in Core keep the literal `tswap` and decide with `OperatingSystem.IsWindows()` through one new helper,
   `internal static string ConflictDisplay.Elevated(string command, bool windows)` (`'sudo tswap {command}'` or
   `'tswap {command}' (from an elevated command prompt)`); texts built in the CLI use `ctx.Prefix` and a new
@@ -441,6 +448,10 @@ Equality of lineages is by `ValueLineageCodec.Encode` bytes (records holding lis
 
 `public static class ValueLineageCodec`:
 - `public const ushort Type = 0x0103; MaxStamps = 64; MaxEntries = 64; MaxEntryBytes = 65_536; MaxAcknowledgements = 8;`
+- A doc comment on the class, mirroring `SecretRecordCodec.cs:87-91`'s "Do not optimise these checks away": decoding is
+  strict (zero reserved bits, `hasFingerprints` 0 or 1), so any future flag or entry field must bump the format byte
+  (format > 1, which `Read` reports as `NewerFormat`); a field added without a bump makes records unreadable here
+  (fail closed), not "newer" (MiMo r10 M-5).
 - `public static byte[] Encode(ValueLineage lineage)`; `public static ValueLineage Decode(byte[] data)` (throws
   `TswapException("Malformed value lineage: <what>")`). `Encode`
   throws `ArgumentException` past the layout's bounds (more than 255 entries, 64 superseded or retired stamps, 8
@@ -699,6 +710,9 @@ before any file is touched (so `RemoveRedundantCopies`, which gets only `(path, 
   (a no-op there). With `With`'s newer-format rule (Task 1), `PrepareDiscarded` and `PrepareV3` leave such bytes as
   they are, so a record whose chosen list is the newer one is rewritten with them unchanged.
 - The refusals happen in the staging loop (before `WriteAll`), so nothing is written and every file stays as it was.
+  "Nothing written, the keyring included" holds for the cap and newer-lineage refusals of `MergeRecords`, which run
+  before `beforeWrite`; the older newer-marker refusal inside `WriteAll` (`RecordVaultStore.cs:1994-1995`) comes after
+  it and is unchanged, and no code moves (MiMo r10 M-4). Scope any sentence in the docs the same way.
 
 **Both write paths, in step:**
 - `RecordWrites.NewVersion`/`Next` and `RecordVaultStore.NextRecord` gain `Stamp? restoredDiscarded = null`. With it, the
@@ -921,6 +935,9 @@ with an entry that `Warns`; `NameEntry` gains `bool? Conflict = null` (`CliJson.
 **Masking** (design §1.10 "Masking"): every entry's set joins the index under the name `<name>:discarded` with
 `IsPrevious` false, tombstones included: `VaultView.BuildIndex` (`VaultView.cs:129-142`) and
 `FingerprintStreamMatcher.For` (`FingerprintStreamMatcher.cs:64-72`). The label is then `[REDACTED: x:discarded]`.
+A value shared by a secret `y` (current or previous) and a `:discarded` entry of `x` masks under the non-discarded name
+(`[REDACTED: y]`); a discarded span that fails the context rules (`FillsBack`) is left silently, never reported
+`SetAside` or `NotWholeValue`, since it was never a whole value (MiMo r10 M-2).
 `tocomment` uses the same index (entries included; `BuildIndex` and `FingerprintRedaction.Matcher` gain no parameter)
 but writes **no** `:discarded` marker (R22). In `SecretMatcher.ToCommentReport` a `:discarded` hit never reserves a
 span against another token (GLM r9 I-1), on every replacement path:
@@ -990,6 +1007,7 @@ Tests, `TswapTests/ConflictWarningTests.cs` (`FleetMachine` A and B sharing a fo
 | `names --json` of a secret with no entries, and of one with only silent entries | no `conflict` key in either |
 | an entry whose stamp is the winner's previous version | silent |
 | the child of `run` prints an entry's value (not used as a token) | `[REDACTED: x:discarded]` |
+| the child prints a value that is secret `y`'s current value and also `x`'s entry | `[REDACTED: y]`, not `x:discarded` |
 | `tocomment` on a file holding only an entry's value (`key: <value>`); `redact` of the same file | exit 0; stderr the R22 warning line exactly and `File unchanged.`, no `No secrets found.`; file bytes unchanged, no `# tswap: x:discarded` written; `redact` shows `[REDACTED: x:discarded]` |
 | `tocomment` on a file holding an entry's value and the current value of another secret `y`; the same as a T20 literal block (`key: \|` block equal to the entry's value) | `y` replaced by its marker, the entry's value left in place with the warning (and its line unchanged); the block left in place with the warning, no marker |
 | `tocomment` on a file holding a value that is both `x`'s current value and `x`'s same-value entry | replaced as `# tswap: x`, no warning |
@@ -1102,7 +1120,9 @@ false, `Description` `List values a merge set aside, without the values; --ack q
   ```
   Status: `(open)`, `(open on this machine; acknowledged on machine c7cad1d5 at <time>)` (the newest acknowledgement,
   by stamp, GLM r9 M-6),
-  `(acknowledged <time>, machine c7cad1d5, by owner)` (`, by …` only with a label; the newest acknowledgement),
+  `(acknowledged <time>, machine c7cad1d5, by owner)` (`, by …` only with a label; the newest acknowledgement; the echoed label goes through the same escaping as
+  `FieldCommand`'s `Escaped(by)` (`FieldCommand.cs:410`), so a control character or escape sequence in it is shown
+  escaped, never raw; MiMo r10 M-3),
   `(open: its retirement may have been forgotten)`, then ` (may be from before 'x' was deleted or created again elsewhere)`
   for an earlier-life entry;
   before it, in order: ` [BURNED 2026-11-15T09:12:00Z: <reason>]` (`: <reason>` only with one), ` [not fingerprinted]`,
@@ -1169,8 +1189,16 @@ when the set of the lineage's `Retired` stamps together with the entries' stamps
 the warning counts from metadata instead: **only when `ctx.Storage is RecordVaultStore`** (GLM r7 I-1 d: `export` is
 `WorksOnClassicVault`, and `ctx.OpenVault` throws `This command needs a record vault.` on a classic vault,
 `CommandContext.cs:358-359`), `ExportCommand` opens `ctx.OpenVault(key)` and reads
-`LoadAll(FormatTwoRecords.Skip).Records`, tombstones included (entries force format 3, so a record holding one is never
-skipped as format 2; no value decrypted), and names each record with entries, a deleted one as `x (deleted)`.
+`LoadAll(FormatTwoRecords.Skip).Records`, tombstones included (entries force format 3, so a record whose main file holds
+one is not skipped; no value decrypted), and names each record with entries, a deleted one as `x (deleted)`.
+**The format 2 conflicted copy** (MiMo r10 M-7; chosen: count it, fail closed): `LoadMetadata` skips a record whose
+copy is format 2 (`RecordVaultStore.cs:1733-1738`, `notFingerprinted++` then `continue`), so such a record would never
+reach `Records`. In that branch, under `FormatTwoRecords.Skip`, read the lineage (`ValueLineageCodec.Read`, no value
+decrypted) of the main file (`ReadMainMetadata`) when it is format 3, and of each copy that is format 3 and decodes;
+a record where any has entries is added to a new `VaultMetadata.SkippedWithEntries` list (names, tombstones included),
+which `LoadAll`'s result carries and `ExportCommand` merges into the warning's names. A copy or main that can't be read
+adds nothing (the record stays not fingerprinted, as today). This is a new read in the skip branch only: `Decode` mode and
+every other caller are unchanged.
 `Secret` and `SecretInfo` gain no count (the design's §1.5 bullet asked for one on `ToSecret`, which can't see
 tombstones).
 A classic vault's export is unchanged (it has no entries: no `OpenVault`, no warning). `ExportCommand` after the file
@@ -1251,10 +1279,12 @@ harness and value recorder; `FleetMachine.Time` fixed; T58's SHA1 URI at 1111111
 | C-1's steps: a folder with no format 3 file (a 0.1 machine shares it); `x` = `c`, previous `p`; B (offline) burns `x`; A `sudo delete x`; A `ingest x` (new life `n`); B's file arrives as `<hash>.sync-conflict-…`; fold; `run … '{{x:discarded}}'` | the new life is format 3 with `Since` = `n`; `c` is an entry below `Since`, so earlier-life: `{{x:discarded}}` refused, nothing given to the child |
 | B clears `a`; A (unmerged, holding `a` current) rotates `a`→`a2`; full sync | `a` is the previous value (`{{x:previous}}` gives it) until A's next rotation; no entry |
 | `export` with a tombstone holding an entry and a live secret with one | the warning names `a, x (deleted)`; no value decrypted |
+| `export` of a record whose main file holds an entry and which has a format 2 conflicted copy | the warning names it; no value decrypted; the record still counted not fingerprinted by `names`; no new read in `Decode` mode |
 | `export` on a classic vault | `ClassicVaultRefusalTests.ClassicVault_EveryOtherCommandRefuses` (`:71`, its export step) and `.ClassicVault_MigrateAndExportStillWork` (`:140`) stay green unchanged; no `OpenVault`, no conflict warning |
 | the same with one earlier-life and one current-life entry, `{{x:discarded}}` | the "2 values" text |
 | a record re-created by v0.3.0 (no `Fields` extension) holding an entry from before the delete | treated as current-life (documented) |
 | `sudo field adopt n f --from s` where `s` holds an entry | refused with the adopt text, nothing written, `s` still there |
+| `conflicts` of an entry acknowledged with a hostile `--by` label (an escape sequence, a tab) | the label shown escaped as `FieldCommand` shows it; no raw control character on stdout |
 | `conflicts` text of a secret with one open and one acknowledged entry | each status at the end of its line after two spaces, each whole line asserted exactly; the header the name only |
 | `conflicts` of a secret with only silent entries; `--json` | listed with their reasons; `0 open conflicts.`; `"open": 0`, each entry `"open": false` |
 | `conflicts` usage errors: `--ack x --json`, `--clear x --json`, `--ack x --clear x`, `y --ack x`, `x y`, `--ack`, `--ack --by me`, `--stamp S`, `x --stamp S`, `--clear x --by me`, `--ack x --stamp S --stamp S`, `--bogus`, `--clear --x`; each without sudo | exit 1, stderr exactly the `conflicts` usage line, no vault opened, no record file changed (the `--clear` ones get the usage text, not the sudo refusal) |
@@ -1343,7 +1373,9 @@ entry).
   own merges; export leaves them out; **upgrade every machine, then run `tswap conflicts`** (the two numbered steps);
   and the behaviour change of `RecordMergeV3Tests.cs:211` (Task 2, GLM r9 M-12): a record whose winner is a
   lineage-less tombstone over two copies of one stamp holding different values, which 0.3.2 reads as deleted, is now
-  unreadable until the damaged copy is removed. The implementer's report repeats these lines.
+  unreadable until the damaged copy is removed; and `tocomment` on a file holding only a set-aside value used to say
+  `No secrets found. File unchanged.` and now warns, then says `File unchanged.`, still exit 0, so a script must not
+  read success as "the file holds nothing from the vault" (R22; MiMo r10 M-6). The implementer's report repeats these lines.
 - **The release check** (design "Briefs") is the controller's, not the implementer's (GLM r9 M-11: the sandbox has no
   network and no reads outside the clone, so it can't fetch the v0.3.2 binary): the controller runs the v0.3.2 binary,
   outside the sandbox, on a copy of a vault this build wrote (`names`, `run`, a rotate, a merge of a conflict copy) and
