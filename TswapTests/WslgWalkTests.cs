@@ -45,6 +45,11 @@ public class WslgWalkTests
         "parses a substituted value again and can transform and print secrets past redaction. Give the command after " +
         "-e: 'wsl -e ./deploy.sh {{secret}}'. " + Unix;
 
+    // As InlineCodeBlockTests.WslUnknownReason writes it (that constant is private).
+    private static readonly string WslUnknown =
+        "'wsl': an option this check doesn't know (wsl.exe matches its options exactly), so it can't tell what wsl " +
+        "runs. Give the command after -e: 'wsl -e ./deploy.sh {{secret}}'. " + Unix;
+
     private static string Runs(string p, string[] inner)
     {
         var i = Validation.GetBlockedInvocation(inner);
@@ -87,6 +92,9 @@ public class WslgWalkTests
         { ["wslg", "--shell-type=none", "./x.sh", "{{x}}"], "wslg", WslgUnknown },
         { ["wslg", "-D", "Ubuntu", "--shell-type", "none", "./x.sh", "{{x}}"], "wslg", WslgUnknown },
         { ["wslg", "-"], "wslg", WslgUnknown },
+        // Code review r1 (MiMo Minor 5): --shell-type as the last word, with no value: unknown, for both.
+        { ["wslg", "--shell-type"], "wslg", WslgUnknown },
+        { ["wsl", "--shell-type"], "wsl", WslUnknown },
         { ["wslg"], "wslg", NoCommand("wslg") },
         { ["wslg", "-d", "Ubuntu"], "wslg", NoCommand("wslg") },
         { ["wslg", "--"], "wslg", NoCommand("wslg") },
