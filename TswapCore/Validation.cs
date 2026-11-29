@@ -832,7 +832,8 @@ public static class Validation
     /// <remarks>
     /// On Windows a word naming bash is allowed only when it resolves (<see cref="MsysTarget.Resolve"/>, the raw word) to
     /// a file <see cref="MsysTarget.IsMsys2"/> accepts, and behind a wrapper or runner only as an absolute path. Off
-    /// Windows, and for the words of a container tool or of wsl's exec command, any word naming bash.exe is refused.
+    /// Windows, and for the words of a container tool or of wsl's or wslg's exec command, any word naming bash.exe is
+    /// refused.
     /// A word with quote characters, white space at either end, a trailing <c>.</c>, <c>\</c> or <c>/</c>, or an NTFS
     /// stream after a bash, wsl or wslg name is refused outright.
     /// </remarks>
@@ -860,7 +861,9 @@ public static class Validation
     /// <summary>Brief T65 (#448): the padded refusal of the wsl name <paramref name="name"/> (<c>wsl</c> or <c>wslg</c>).</summary>
     private static BlockedInvocation PaddedWslRefusalFor(string name) => name == "wslg" ? PaddedWslgRefusal : PaddedWslRefusal;
 
-    /// <summary>A walk's verdict; <paramref name="Ended"/> when a wsl word was reached, whose walk owns the rest.</summary>
+    /// <summary>
+    /// A walk's verdict; <paramref name="Ended"/> when a wsl or wslg word was reached, whose walk owns the rest.
+    /// </summary>
     private readonly record struct BashWalk(BlockedInvocation? Verdict, bool Ended);
 
     private enum BashWord { Other, Bash, Wsl, Wrapper }
@@ -870,7 +873,7 @@ public static class Validation
     /// padded, and <c>Known</c>, the set's spelling of a wrapper, a runner, or <c>wsl</c>/<c>wslg</c>
     /// (refused outright). The word is read with every <c>"</c> removed (cmd.exe's quote toggling), white space trimmed at
     /// both ends and trailing <c>.</c>, <c>\</c> and <c>/</c> trimmed; a file-name part holding <c>:</c> is cut at its
-    /// first <c>:</c> (an NTFS stream), and a head naming bash or wsl is padded too.
+    /// first <c>:</c> (an NTFS stream), and a head naming bash, wsl or wslg is padded too.
     /// </summary>
     private static (BashWord Kind, bool Padded, string? Known) NameBashWord(string word, bool windows)
     {
@@ -930,7 +933,8 @@ public static class Validation
 
     /// <summary>
     /// The rule for a word naming bash at a program position: <paramref name="runProgram"/> is run's own program
-    /// (argv[0]), <paramref name="windows"/> false the off-Windows rule (also a container tool's words, wsl's command).
+    /// (argv[0]), <paramref name="windows"/> false the off-Windows rule (also a container tool's words, wsl's or wslg's
+    /// command).
     /// </summary>
     private static BlockedInvocation? BashRule(string word, bool padded, bool runProgram, bool windows, MsysTarget.Probe? probe)
     {
@@ -963,7 +967,7 @@ public static class Validation
     /// <summary>
     /// Rules 2 and 3: every word of <paramref name="argv"/> from <paramref name="from"/> to <paramref name="end"/> that
     /// names bash, by the rule of <paramref name="windows"/> as a position behind a wrapper; at the first word naming wsl
-    /// the scan stops and that word's walk decides (round 4 M-5).
+    /// or wslg the scan stops and that word's walk decides (round 4 M-5).
     /// </summary>
     private static BashWalk BashScan(IReadOnlyList<string> argv, int from, int end, bool windows, MsysTarget.Probe? probe)
     {
@@ -1287,8 +1291,10 @@ public static class Validation
     private static BlockedInvocation? CheckWsl(string program, List<string> args, string? word = null)
     {
         var wslg = program.Equals("wslg", StringComparison.OrdinalIgnoreCase);
-        // Code review r1 (MiMo Minor 2): a wslg word whose stem isn't wslg (wslg.exe.) starts wslg.exe, but its dispatcher
-        // runs WslMain, so the shell-mode text is wsl's, whose remedy (-e) applies. The walk stays wslg's (fail closed).
+        // Code review r1 (MiMo Minor 2): a wslg word whose stem isn't wslg (wslg.exe.) starts wslg.exe, but its
+        // dispatcher runs WslMain, so the shell-mode text is wsl's: its remedy (-e, which WslMain takes) is the one for
+        // the shell-mode case. Code review r2 (MiMo Minor 1): the walk stays wslg's on purpose (fail closed), so -e
+        // after such a word is still refused as unknown, an over-refusal declared in docs/security-model.md.
         var wslgText = wslg && (word is null || WslStem(word).Equals("wslg", StringComparison.OrdinalIgnoreCase));
         var walk = WalkWsl(program, args);
         if (walk.Ended)
@@ -1325,8 +1331,9 @@ public static class Validation
             var word = args[i];
             if (valued.Contains(word))
             {
-                // Brief T65 (#448), fail closed: a value run's command line quotes is read by wsl.exe only up to its
-                // first space or tab, and what follows is taken as the command line, so the walk can't follow it.
+                // Brief T65 (#448), fail closed: a value run's command line quotes is read by wsl.exe or wslg.exe
+                // (whichever grammar this is) only up to its first space or tab, other than --cd's, and what follows
+                // is taken as the command line, so the walk can't follow it; every such value is refused by one rule.
                 if (i + 1 < args.Count && IsQuotedWord(args[i + 1]))
                     return new(true, new(program, WslQuotedValueReason(wslg ? "wslg" : "wsl")), false, 0);
                 i++;

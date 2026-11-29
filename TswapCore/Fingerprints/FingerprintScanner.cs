@@ -226,11 +226,11 @@ public sealed class FingerprintScanner
     }
 
     /// <summary>
-    /// Adds every confirmed hit in <paramref name="text"/> to <paramref name="hits"/>, in text
-    /// coordinates, ordered by start, then length descending. Hits with an equal span are reported once:
-    /// the first in tie order (name ordinal, current before previous, then kind). In whole-token mode a
-    /// short version's hit that isn't delimited in <paramref name="text"/> is dropped first, so it never
-    /// hides an equal span of another value.
+    /// Adds the confirmed hits in <paramref name="text"/> to <paramref name="hits"/>, in text coordinates, ordered by
+    /// start, then length descending. First, of hits with the same start, name, previous flag, kind and entry length,
+    /// only the earliest view's is kept (brief T65, #434). Then, in whole-token mode, a short version's hit that isn't
+    /// delimited in <paramref name="text"/> is dropped, so it never hides an equal span of another value. Last, hits
+    /// with an equal span are reported once: the first in tie order (name ordinal, current before previous, then kind).
     /// </summary>
     public void Scan(ReadOnlySpan<char> text, List<FingerprintHit> hits) => Scan(text, hits, state: null);
 
@@ -532,9 +532,9 @@ public sealed class FingerprintScanner
     }
 
     /// <summary>
-    /// Free entries over one view. <paramref name="rawStart"/>/<paramref name="rawEnd"/> map a folded or
-    /// unfolded view's indices back to the raw text (null: the view is the raw text); a window whose raw span
-    /// would be empty is not tried.
+    /// Free entries over one view. <paramref name="rawStart"/>/<paramref name="rawEnd"/> map a line-ending view's
+    /// indices (folded, unfolded, or with every break written as <c>\n</c>, <c>\r\n</c> or <c>\r</c>) back to the
+    /// raw text (null: the view is the raw text); a window whose raw span would be empty is not tried.
     /// </summary>
     private void ScanFree(ReadOnlySpan<char> view, ulong[] prefix, int[] counts, ulong b, int carried, int[]? rawStart, int[]? rawEnd, FoundHits found)
     {
