@@ -677,9 +677,10 @@ All in `TswapCore/Validation.cs`; cited lines at f2e3a5a. The refusal's `Program
      '/' can't be checked: run reads it as another program, but Windows starts wslg.exe, which runs its command line
      through the Linux shell. Write it plainly: 'wslg --shell-type none ./deploy.sh {{secret}}'."`
    - `private static string WslQuotedValueReason(string name) => $"'{name}': an option's value is empty or holds white
-     space or a double quote, which run's command line quotes, but {name}.exe reads an option's value up to the first
-     space or tab and keeps the quotes, so it can't be told where {name}'s command begins (the rest would run through
-     the Linux shell). Give the value without them (cd in a script instead of --cd). " + WayOut;`
+     space or a double quote. {name}.exe reads a value other than --cd's only up to its first space or tab and takes
+     the rest as its command line, so run can't tell which words it runs; every such value is refused, by one rule,
+     also where it would be read whole. Give the value without them (cd in a script instead of --cd). " + WayOut;`
+     (code review r1)
    No text holds a word of the command.
 9. **Comments.** `BashLauncherRefusal`'s summary (`:821-837`): "in wsl's exec mode, at wsl's command" → "in the exec
    mode of wsl or wslg (brief T65, #448), at its command"; "after a bash or wsl name" → "after a bash, wsl or wslg
@@ -715,7 +716,7 @@ Validation.GetBlockedInvocation(inner)` (asserted not null), as `Wsl_ByItsOwnWal
 | 2 | `wslg.exe ./deploy.sh {{x}}` | `wslg` | `WslgShell` |
 | 3 | `C:\Program Files\WSL\wslg.exe ./deploy.sh {{x}}` | `wslg` | `WslgShell` |
 | 4 | `WSLG.EXE ./deploy.sh {{x}}` | `WSLG` | `WslgShell` |
-| 5 | `wslg.exe. ./deploy.sh {{x}}` | `wslg` | `WslgShell` |
+| 5 | `wslg.exe. ./deploy.sh {{x}}` | `wslg` | `WslShell` (code review r1: its stem is `wslg.exe`, so WslMain runs) |
 | 6 | `wslg -d Ubuntu -u app --cd /srv ./deploy.sh {{x}}` | `wslg` | `WslgShell` |
 | 7 | `wslg --shell-type login ./x.sh {{x}}` | `wslg` | `WslgShell` |
 | 8 | `wslg --shell-type standard ./x.sh {{x}}` | `wslg` | `WslgShell` |
@@ -878,8 +879,8 @@ nothing in it: checked with grep at f2e3a5a), stop and list it.
 Release note: "`run` and the broker's templates now check `wslg` (`wslg.exe`, WSL's second launcher) as they check
 `wsl`: without `--shell-type none` it runs its command line through the Linux shell, so it is refused; write `wslg
 --shell-type none ./deploy.sh {{secret}}` (wslg has no `-e`). `wsl` and `wslg` with an option value that holds white
-space or a double quote (`wsl -d "My Distro" -e …`) are now refused too: wsl.exe cut such a value at the space, and
-the rest ran through the Linux shell."
+space or a double quote (`wsl -u "a b" -e …`) are now refused too: wsl.exe reads a valued option's value only up to
+the first space or tab and takes what follows as its command line, so `run` can't tell which words wsl runs."
 
 ## Out of scope
 
@@ -905,6 +906,13 @@ In your report, give the release-note lines above (one per issue; "none" for #44
 the proposed issues (#435.7, `tocomment` and a lone `\r`, the broker template placeholder in wsl's option region).
 
 ## Amendment history
+
+- **Code review round 1 (MiMo r1 ready, 7 Minor; controller rulings).** Design 8's `WslQuotedValueReason` and the
+  #448 release note follow GLM brief r5 M-1 and code review Minor 3 (true for every refused value, no mis-parse
+  claimed for `--cd` or an empty value); row 5 (`wslg.exe.`, stem `wslg.exe`, WslMain) takes the wsl shell-mode text
+  (Minor 2), with rows `WSLG.EXE.`, `wslg.` and `wslg.exe:x` added; rows for a `--shell-type` with no value (Minor 5)
+  and a short-value regression row (Minor 7) added. Minor 1 (skip the new views for break-free entries) and the
+  Release build of the tests go to follow-up issues.
 
 - **Round 1 (MiMo r1 ready; GLM r1 not ready, 2 Important, 10 Minor; controller rulings).**
   - I-1: the scanner keeps one hit per raw start and candidate, the earliest view's, as `Entries` does for `redact`, so
