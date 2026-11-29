@@ -60,7 +60,12 @@ public class WslgWalkTests
         { ["wslg.exe", "./deploy.sh", "{{x}}"], "wslg", WslgShell },
         { [@"C:\Program Files\WSL\wslg.exe", "./deploy.sh", "{{x}}"], "wslg", WslgShell },
         { ["WSLG.EXE", "./deploy.sh", "{{x}}"], "WSLG", WslgShell },
-        { ["wslg.exe.", "./deploy.sh", "{{x}}"], "wslg", WslgShell },
+        // Code review r1 (MiMo Minor 2): wslg.exe. has the stem wslg.exe, so wsl.exe's dispatcher runs WslMain: the wsl
+        // text, whose remedy (-e) is the one that applies. wslg. and wslg.exe:x keep the stem wslg (WslgMain).
+        { ["wslg.exe.", "./deploy.sh", "{{x}}"], "wslg", WslShell },
+        { ["WSLG.EXE.", "./deploy.sh", "{{x}}"], "WSLG", WslShell },
+        { ["wslg.", "./deploy.sh", "{{x}}"], "wslg", WslgShell },
+        { ["wslg.exe:x", "./deploy.sh", "{{x}}"], "wslg", WslgShell },
         { ["wslg", "-d", "Ubuntu", "-u", "app", "--cd", "/srv", "./deploy.sh", "{{x}}"], "wslg", WslgShell },
         { ["wslg", "--shell-type", "login", "./x.sh", "{{x}}"], "wslg", WslgShell },
         { ["wslg", "--shell-type", "standard", "./x.sh", "{{x}}"], "wslg", WslgShell },

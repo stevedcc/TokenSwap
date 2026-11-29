@@ -721,7 +721,7 @@ public static class Validation
         }
 
         if (Wrappers.Contains(program))
-            return CheckWrapper(program, args);
+            return CheckWrapper(program, args, argv[0]);
 
         if (CodeRunners.Contains(program))
             return new(program, $"'{program}' runs code or commands given on its command line, which can transform and print secrets past redaction. {WayOut}");
@@ -1118,7 +1118,7 @@ public static class Validation
     // non-executing subcommand (docker pull python) is allowed; under run/exec the first checked
     // program after it is the command, checked in full, so a bare interpreter reading stdin
     // (docker run -i img python) is refused.
-    private static BlockedInvocation? CheckWrapper(string program, List<string> args)
+    private static BlockedInvocation? CheckWrapper(string program, List<string> args, string? word = null)
     {
         BlockedInvocation? Wrapped(int from)
         {
@@ -1132,7 +1132,7 @@ public static class Validation
         // Brief T51 Task 4 (#405): wsl by wsl.exe's own walk, terminal (A6): nothing below runs for wsl. Brief T65
         // (#448): wslg by wslg.exe's walk, the same way.
         if (program.Equals("wsl", StringComparison.OrdinalIgnoreCase) || program.Equals("wslg", StringComparison.OrdinalIgnoreCase))
-            return CheckWsl(program, args);
+            return CheckWsl(program, args, word);
 
         // sudo -s/-i run a shell (with any command through its -c), npx -c and flock -c run shell
         // code. Only the wrapper's own options count, before its command (sudo mv -i a b passes).
@@ -1279,9 +1279,12 @@ public static class Validation
     /// or a <c>"</c> is refused: wsl.exe reads its options' values only up to a space or tab and keeps quotes
     /// (<c>ParseArgument</c>), taking what follows as its command line, so it can't be told which words it runs.
     /// </summary>
-    private static BlockedInvocation? CheckWsl(string program, List<string> args)
+    private static BlockedInvocation? CheckWsl(string program, List<string> args, string? word = null)
     {
         var wslg = program.Equals("wslg", StringComparison.OrdinalIgnoreCase);
+        // Code review r1 (MiMo Minor 2): a wslg word whose stem isn't wslg (wslg.exe.) starts wslg.exe, but its dispatcher
+        // runs WslMain, so the shell-mode text is wsl's, whose remedy (-e) applies. The walk stays wslg's (fail closed).
+        var wslgText = wslg && (word is null || WslStem(word).Equals("wslg", StringComparison.OrdinalIgnoreCase));
         var walk = WalkWsl(program, args);
         if (walk.Ended)
             return walk.Verdict;
@@ -1291,7 +1294,7 @@ public static class Validation
         if (command >= args.Count)
             return exec ? null : NoCommandShell(program);
         if (!exec)
-            return new(program, wslg ? WslgShellModeReason : WslShellModeReason);
+            return new(program, wslgText ? WslgShellModeReason : WslShellModeReason);
         var inner = GetBlockedInvocation(WithImageProgram(args.Skip(command).ToList()));
         return inner is null ? null : inner with { Reason = $"'{program}' runs '{inner.Program}': {inner.Reason}" };
     }
@@ -1358,6 +1361,22 @@ public static class Validation
             break;
         }
         return new(false, null, exec, command);
+    }
+
+    /// <summary>
+    /// Code review r1 (MiMo Minor 2): the stem WSL's dispatcher compares (<c>std::filesystem::path(argv[0]).stem()</c>,
+    /// microsoft/WSL f753835d5464 WslClient.cpp :1890-1891): the file name (after the last <c>\</c> or <c>/</c>, and
+    /// after an <c>X:</c> drive), an NTFS stream from its first <c>:</c> dropped, then cut at its last <c>.</c> unless that
+    /// is its first character. <c>wslg.exe.</c> gives <c>wslg.exe</c>; <c>wslg.</c> and <c>wslg.exe:x</c> give <c>wslg</c>.
+    /// </summary>
+    private static string WslStem(string word)
+    {
+        var name = word.Length >= 2 && word[1] == ':' && char.IsAsciiLetter(word[0]) ? word[2..] : word;
+        name = name[(name.LastIndexOfAny(['\\', '/']) + 1)..];
+        if (name.IndexOf(':') is var colon and >= 0)
+            name = name[..colon];
+        var dot = name.LastIndexOf('.');
+        return dot > 0 ? name[..dot] : name;
     }
 
     private static BlockedInvocation NoCommandShell(string program) =>
