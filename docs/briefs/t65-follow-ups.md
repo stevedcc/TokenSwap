@@ -513,6 +513,9 @@ Facts:
   `"a " + V2("\r") + "\r\n b " + V2("\r\n") + "\r c\n"`; for chunk sizes 1 to 64, the carrying matcher's output equals
   `a [REDACTED: s] b [REDACTED: s] c\n` (each occurrence's raw span takes its final break: the `\r\n` after the first,
   the lone `\r` after the second).
+- `Matcher_AShortValueEndingInACr_PrintedWithLfBeforeAWord_Masked` (`FingerprintStreamMatcherTests`, code review r1):
+  `s` = `ab\r` (a short value, whole-token matching); text `x ab\nq`; for every cut, the output is
+  `x [REDACTED: s]\nq`. This pins the per-start deduplication (earliest view) before the whole-token filter.
 - `Matcher_AValueEndingInACr_PrintedWithLf_KeepsTheLineFeed` (`FingerprintStreamMatcherTests`, its `Record`, `Vault`
   and `Pieces` helpers): `s` = `abc def-gh\r`; text `x: abc def-gh\n`; for every cut from 0 to the text's length,
   `string.Concat(Pieces(matcher, [text[..cut], text[cut..]]))` is `x: [REDACTED: s]\n`. This pins `run`'s output for
@@ -765,6 +768,16 @@ Validation.GetBlockedInvocation(inner)` (asserted not null), as `Wsl_ByItsOwnWal
 | 51 | `wsl -d "" -e ./x.sh {{x}}` (empty) | `wsl` | `QuotedValue("wsl")` |
 | 52 | `wsl --distribution-id "x y" -e ./x.sh {{x}}` | `wsl` | `QuotedValue("wsl")` |
 | 53 | `sudo wsl -d "My Distro" -e ./x.sh {{x}}` | `wsl` | `"'sudo' runs 'wsl': " + QuotedValue("wsl")` |
+| R1 | `WSLG.EXE. ./deploy.sh {{x}}` (code review r1: stem `wslg.exe`) | `WSLG` | `WslShell` |
+| R2 | `wslg. ./deploy.sh {{x}}` (stem `wslg`) | `wslg` | `WslgShell` |
+| R3 | `wslg.exe:x ./deploy.sh {{x}}` (stem `wslg`) | `wslg` | `WslgShell` |
+| R4 | `wslg --shell-type` (no value; code review r1) | `wslg` | `WslgUnknown` |
+| R5 | `wsl --shell-type` (the last word) | `wsl` | `WslUnknown` (as `InlineCodeBlockTests.WslUnknownReason` writes it) |
+| R6 | `wsl --parent-console "1 2" -e ./x.sh {{x}}` (code review r2) | `wsl` | `QuotedValue("wsl")` |
+| R7 | `wsl --distribution "My Distro" -e ./x.sh {{x}}` | `wsl` | `QuotedValue("wsl")` |
+| R8 | `wsl --user "a b" -e ./x.sh {{x}}` | `wsl` | `QuotedValue("wsl")` |
+| R9 | `wslg -u "a b" --shell-type none ./x.sh {{x}}` | `wslg` | `QuotedValue("wslg")` |
+| R10 | `wslg --user "a b" --shell-type none ./x.sh {{x}}` | `wslg` | `QuotedValue("wslg")` |
 
 **`GetBlockedInvocation_IsAllowed(string[] argv)`**: null for
 
@@ -862,8 +875,8 @@ nothing in it: checked with grep at f2e3a5a), stop and list it.
 - `docs/security-model.md:172`, after "and `wsl` with no command (a login shell reading stdin),": "`wslg`
   (`wslg.exe`, WSL's second launcher, which has no `-e`) without `--shell-type none` (write `wslg --shell-type none
   ./deploy.sh {{secret}}`) or with no command, `wsl` or `wslg` with an option value that is empty or holds white space
-  or a double quote (`wsl -d "My Distro" -e …`: wsl.exe reads an option's value up to the first space or tab, so the
-  rest would begin a command run through the Linux shell),".
+  or a double quote (`wsl -u "a b" -e …`: wsl.exe reads a valued option's value only up to the first space or tab and
+  takes what follows as its command line, so `run` can't tell which words wsl runs),".
 - `docs/security-model.md:186`: "in the command of `wsl -e`" → "in the command of `wsl -e` or `wslg --shell-type
   none`"; "(or of `wsl.exe`)" → "(or of `wsl.exe` or `wslg.exe`)"; "`wsl`'s shell mode is not refused" → "`wsl`'s or
   `wslg`'s shell mode is not refused"; "names bash or wsl before it" → "names bash, wsl or wslg before it"; "`wsl`
@@ -907,11 +920,17 @@ the proposed issues (#435.7, `tocomment` and a lone `\r`, the broker template pl
 
 ## Amendment history
 
+- **Code review round 2 (GLM r1 and MiMo r2 ready; controller rulings).** Rows R1-R10 in Task 5's refusal table (the
+  review rows of both rounds, GLM M6's included); the short-value matcher test under Task 4's command tests; the
+  `security-model.md:172` text is the shipped sentence with the `wsl -u "a b" -e …` example; the `wslg.exe.` `-e`
+  over-refusal declared in `security-model.md`. GLM M1, M2 and MiMo r2 Minor 3 (perf, Release build) go to follow-up
+  issues.
+
 - **Code review round 1 (MiMo r1 ready, 7 Minor; controller rulings).** Design 8's `WslQuotedValueReason` and the
   #448 release note follow GLM brief r5 M-1 and code review Minor 3 (true for every refused value, no mis-parse
   claimed for `--cd` or an empty value); row 5 (`wslg.exe.`, stem `wslg.exe`, WslMain) takes the wsl shell-mode text
   (Minor 2), with rows `WSLG.EXE.`, `wslg.` and `wslg.exe:x` added; rows for a `--shell-type` with no value (Minor 5)
-  and a short-value regression row (Minor 7) added. Minor 1 (skip the new views for break-free entries) and the
+  and a short-value regression test (Minor 7) added. Minor 1 (skip the new views for break-free entries) and the
   Release build of the tests go to follow-up issues.
 
 - **Round 1 (MiMo r1 ready; GLM r1 not ready, 2 Important, 10 Minor; controller rulings).**
