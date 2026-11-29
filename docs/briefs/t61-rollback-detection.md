@@ -38,8 +38,8 @@ and which test failed), `./runtests.sh --unit` after each task, the full `./runt
 as written. Every clock is fixed (`FleetMachine.Clock`/`Time`, set per step as `RecordConflictTests` does); no sleeps.
 Values are inert markers (`marker-v1`, …); no value, seed or URI appears in any message or test failure text.
 
-**No existing test's assertions change.** One test-input change is sanctioned (by the controller, round 4), and
-nothing else: Task 5 adds two drivers to `SudoTableDrive` (`TswapTests/Docs/CommandReferenceTests.cs:339`), beside
+**No existing test's assertions change.** One test-input change is sanctioned (by the controller, round 4), a second
+is **pending** (P-1 below), and nothing else: Task 5 adds two drivers to `SudoTableDrive` (`TswapTests/Docs/CommandReferenceTests.cs:339`), beside
 `vault merge` and `vault reindex` (`:393-395`): `results["vault accept-rollback"] = R(a.Run("", "vault",
 "accept-rollback", "x"));` and `results["vault restore-slots"] = R(a.Run("", "vault", "restore-slots"));`, each run
 without sudo as those are, so each records its "requires sudo" refusal. `SudoTableMatchesBehaviour` (`:218-226`) needs a
@@ -62,9 +62,35 @@ and the sanction is withdrawn:
   bytes as a **conflicted copy** (`File.WriteAllBytes(Copy(RecordFile(_m, _key, name)), older)`); the merged state is
   the newer main file.
 
-If any existing test fails because of the new warnings, the notice, the refusal or a new file in the config folder,
-stop and report the test, the failing assertion and why; don't change it. That includes the two that snapshot the
-config folder, `MigrateToRecordsTests.cs:107-116` and `SecureEnclaveTouchChoiceTests.cs:321-330`.
+**P-1, pending the controller's sanction (GLM r9 I-1): a test-input change in
+`TswapTests/SecureEnclaveOwnerScopeTests.cs:426-449`** (`Privileged_RecoverSecureEnclave_TheSwitchFails_ExitsWithT5sError_AndChangesNothing`).
+Without it Task 3 fails that test: `recover` calls `ctx.Storage.LoadConfig()` (`TswapCli/Commands/RecoverCommand.cs:62`)
+before the Secure Enclave switch the test fails (`:75`), `LoadConfig` reads the keyring (`RecordVaultStore.cs:181-187`),
+and the copy made by the test's local `Copy` (`:430-435`, through the file's private `CopyVault`, `:103-110`, which
+copies `config.json` and the vault folder only) has no `seen-keyring`, so Task 3's baseline writes
+`seen-keyring-<16 hex>` into the copy's config folder before the failure, and the snapshot taken at `:439` and
+compared at `:448` (every file under the copy's folder) differs. The change: in that test's local `Copy`, after
+`CopyVault(router, copy)`, copy each `seen-keyring-*` file of `router` into `copy` (`File.Copy`; this test only, not
+`RecordVaultTestSupport.CopyVault`, whose round 1-3 sanction stays withdrawn). The router's file
+holds exactly the copy's keyring (its `init` wrote it, Task 3's "After a keyring write"), so the copy's keyring read
+finds nothing new and writes nothing (`SaveKeyring` writes only when the bytes change). It must go in `Copy`, so the
+two probe folders (`:436`) get it too: `ScopePoint` counts owner switches up to the Secure Enclave's (`:290-313`), each
+config-folder write is one (`FileOwnership.cs:159-162`), and a probe that wrote the baseline while `mac` did not would
+point `FailSwitchAt` past the Secure Enclave's switch. The assertions (`:445-448`) stay word for word. The alternative
+that changes no test, a keyring read that never writes (`seen-keyring` updated only by an operation's save and by
+`WriteKeyring`), departs from the design's §2.7 ("after each keyring read") and stops a keyring-only command (`slots`,
+a failed `recover`) from recording slots it saw, a loosening this brief doesn't take on its own. **Until the
+controller confirms P-1 in the launch message, stop before Task 3 and report.** Name the change and the sanction in
+Task 3's commit message.
+
+If any other existing test fails because of the new warnings, the notice, the refusal or a new file in the config
+folder, stop and report the test, the failing assertion and why; don't change it. The config-folder snapshots were
+checked at f2e3a5a (GLM r9 I-1) and only the P-1 test is at risk: `MigrateToRecordsTests.cs:107-116` runs on a classic
+vault whose migration writes a detached temp folder (`:192`, `:230`, `:496`); `SecureEnclaveTouchChoiceTests.cs:321-330`
+snapshots only around usage errors (`:337`, `:371`; `recover` throws its at `RecoverCommand.cs:50-51`, before
+`LoadConfig`) on a machine whose `init` already wrote `seen-keyring`; `SlotAddFido2Tests.cs:96-99` snapshots a vault
+made by this build's `init` and `add` (`:35-39`), so nothing is new to save; `VaultMergeTests.cs:58-60` and
+`VaultReindexTests.cs:38-40` snapshot vault folders only.
 
 ## What is wrong (evidence)
 
@@ -128,6 +154,20 @@ config folder, `MigrateToRecordsTests.cs:107-116` and `SecureEnclaveTouchChoiceT
   these members, stop and report**; don't write one here.
 
 If T60 as merged names any of these differently, use T60's names; if one is missing, stop and report.
+
+## Amendments (brief round 10: GLM r9, at 2a6cf05)
+
+- **I-1:** `SecureEnclaveOwnerScopeTests.cs:426-449` would fail at Task 3 (the copy's first keyring read writes the
+  `seen-keyring` baseline before the failed switch): P-1, a pending test-input change (the test's local `Copy` also
+  copies the router's `seen-keyring-*`), with a stop before Task 3 until the controller confirms it; the at-risk list
+  corrected (the two named before aren't at risk; the snapshot tests checked are listed).
+- M-1: the save-time refusal prints the record's R1/R2 text first; rows. M-2: a `seen-keyring` above format 3 is
+  Newer (never written); rows, a departure. M-3: not taken as asked (the brief already rejects a repeated `Records`
+  key through `AllowDuplicateProperties = false`, with a stop); the row now says "a key inside `Records`" and adds the
+  root member. M-4: a leading `-` is allowed in stamps; rows. M-5: a `TswapException` from a seen-file read
+  propagates; a row. M-6: `restore-slots`' order stated; a row. M-7: `Restore`/`RestoreDiscarded` throw at once, never
+  through `Stageable`. M-8: the usage strings given; rows. M-9: the cap's `Older` test re-reads the floor; staging vs
+  the cap's lineage stated. M-10: `FloorSawBurned`'s false cases complete.
 
 ## Amendments (brief round 9: MiMo r8 minors, at 3d14d90)
 
@@ -326,7 +366,8 @@ M-4) and `SaveConfig` behaves exactly as today: that covers `init` (`InitCommand
   `seen-keyring`). With no vault id known (I-2 under Task 2), nothing is filled.
 - **R-9, the `{{x:discarded}}` floor-burn warning** (§1.10 assigns it to T61) needs a store accessor and one edit in
   `VaultView.cs`, outside the Briefs file list: `RecordVaultStore` gains `internal bool FloorSawBurned(string fileName,
-  Stamp version)` (reads `seen-records` fresh; false for a detached store, a missing or damaged file, or no such entry),
+  Stamp version)` (reads `seen-records` fresh; false for a detached store, no vault id, a seen file Missing, Damaged,
+  Unreadable or Newer (GLM r9 M-10; a `TswapException` from the read propagates, Task 1), or no such entry),
   and `IsBurnedToken` for `x:discarded` is also true when it returns true for that entry's stamp. Nothing else in
   `VaultView.cs` changes.
 - **R-10, the slot kind word** in the lost-slot warning is a short word computed in Core (the `slots` descriptions live
@@ -366,7 +407,8 @@ M-4) and `SaveConfig` behaves exactly as today: that covers `init` (`InitCommand
 
 **Where this brief departs from the design at e874448** (GLM r3; the design should record each):
 - `Format` above 1 is **Newer** (never written), not Damaged as §2.3 (`:1304`) and its test row (`:1771`) say: the
-  safer way round, since a damaged file is overwritten.
+  safer way round, since a damaged file is overwritten. Likewise a `seen-keyring` whose first byte is above
+  `KeyringFormat.KeyringFormatVersion` (GLM r9 M-2), which the design's "the codec refuses it" would call damaged.
 - Texts Appendix A lacks, given here verbatim: the Unreadable and Newer warnings, the newer-lineage warning, the
   keyring-differs (I-7) warning, the `KeyringSlotId`-null own-slot text, the damaged-file reasons of Task 1, the
   Windows form of the `delete` line, `restore-slots`' unreadable-copy text.
@@ -513,9 +555,17 @@ one: the same text).
 - **Unreadable**: the read itself throws (`IOException`, `UnauthorizedAccessException`; a Windows sharing or replace
   race with the broker, EIO, a NAS-backed home). Not damage: the operation checks nothing and raises nothing for that
   file, prints `Warning: <path> can't be read now (<message>); rollback detection skips this command.` once per
-  command, and `SaveRecords`/`SaveKeyring` **never write** when their re-read fails this way.
-- **Newer**: `Format` above 1 (`seen-records`), from a later tswap on this machine. Check nothing, never write, and warn
-  once per command: `Warning: <path> was written by a newer tswap; this one doesn't use or change it.`
+  command, and `SaveRecords`/`SaveKeyring` **never write** when their re-read fails this way. A `TswapException` from
+  the read is **not** Unreadable and propagates unchanged (GLM r9 M-5), at an operation's start and at save alike:
+  `DirectoryOwnerMatcher.ReadAllBytes` throws one for a file the folder's owner can't read, naming the `chown` that
+  fixes it (`FileOwnership.cs:331-351`), and an `OwnerSwitchException` is one too; the command fails with that text,
+  exit 1, as it does for a root-owned `config.json` today.
+- **Newer**: `Format` above 1 (`seen-records`), or a `seen-keyring` whose first byte is above
+  `KeyringFormat.KeyringFormatVersion` (3, `TswapCore/Keyring/KeyringFormat.cs:115`; checked before
+  `KeyringCodec.Decode`, which throws `Unsupported keyring format version: <n>` for it, `Keyring.cs:223-227`, and would
+  otherwise make it Damaged and overwritten; GLM r9 M-2), from a later tswap on this machine. Check nothing, never
+  write, and warn once per command: `Warning: <path> was written by a newer tswap; this one doesn't use or change it.`
+  A Newer `seen-keyring` is not a seen copy: `KeyringFolderFacts.Seen` is null, as for a missing one.
 - **Damaged**: a file whose own `Format` is 1 and which fails the rules below. Only a damaged file gets the baseline
   and is overwritten at the next save.
 
@@ -567,14 +617,19 @@ a whole number`), the reader checks the pre-pass's `JsonDocument` before the str
 reason `record <file>'s <field> is null` (`<field>` the member's name; at the root, `it has a null <member>`); the
 writer never writes `null`. **Duplicate keys inside `Records`**: `AllowDuplicateProperties = false` (already used on
 a source-generated context here, `TswapCore/Broker/BrokerConfig.cs:222-229`) is applied by `System.Text.Json` to the
-whole document, nested objects included, so a repeated `Records` key is a `JsonException` and gets the generic
-reason `it doesn't follow format 1 at <path>`; there is no separate "listed twice" reason and no reader fallback. If
-the row shows the option doesn't reject it, stop and report. A `Records` key must be exactly 64 characters of
-`[0-9a-f]`. A stamp must match `^[0-9]{1,19}\.[0-9]{1,10}@[0-9a-f]{32}$`, its milliseconds must fit a `long` (19
+whole document, nested objects included, so a key inside `Records` listed twice (a dictionary key, not only a
+member of a typed object) is a `JsonException` and gets the generic reason `it doesn't follow format 1 at <path>`;
+there is no separate "listed twice" reason and no reader fallback. If the row shows the option doesn't reject a
+repeated dictionary key (the last floor would win silently), stop and report; don't add a check of your own. A `Records` key must be exactly 64 characters of
+`[0-9a-f]`. A stamp must match `^-?[0-9]{1,19}\.[0-9]{1,10}@[0-9a-f]{32}$`, its milliseconds must fit a `long` (19
 digits can exceed `long.MaxValue`) and its logical part a `uint`, and it must be the canonical form (formatting it back
-gives the same text, so `007.0@…` is damaged). Two `Discarded` entries of one stamp, a stamp twice in `Retired`, a stamp in both lists, or
+gives the same text, so `007.0@…` and `-0.0@…` are damaged). The leading `-` is allowed (GLM r9 M-4): `Hlc.PhysicalMs`
+is a `long` (`Hlc.cs:17`), `Hlc.TryParse` accepts a sign (`:67`) and `Hlc.ToString` writes one (`:57-58`), so a record
+written by a machine whose clock was before 1970 has a negative stamp; refusing it would make every floor of that file
+Damaged at the next read and overwrite the baseline at each save. No other sign (`+`) and no other spelling is
+accepted. Two `Discarded` entries of one stamp, a stamp twice in `Retired`, a stamp in both lists, or
 `Write`/`Version` missing, are damaged (reasons `record <file> lists a stamp twice`, and `it has no <member>` with
-`<member>` `Write` or `Version`). `seen-keyring` is damaged only when
+`<member>` `Write` or `Version`). `seen-keyring` (first byte at most 3; above is Newer) is damaged only when
 `KeyringCodec.Decode` (`TswapCore/Keyring/Keyring.cs:217`) throws or its vault id doesn't match its file name's prefix
 (both checked in `SeenState.ReadKeyring`). **A `seen-keyring` whose format version or `K` differs from the folder
 keyring's is evidence, not damage** (round 3, I-7): the file name pins the vault id, and no tswap changes a keyring's
@@ -623,12 +678,15 @@ Tests (`SeenStateTests`, files in a temp config folder; `MachineConfigVaultIdTes
 | floors saved, read back | equal floors; file name `seen-records-<16 lower hex>.json`, keyring `seen-keyring-<16 lower hex>` (no upper-case letter) |
 | saved twice with equal floors | second save writes nothing (bytes unchanged; mtime too, where the file system's resolution allows) |
 | file not JSON | Damaged, `it is not valid JSON`, empty floors |
-| at `Format` 1: a stamp with upper-case hex / a stamp `-5.0@…` / a duplicate key / an unknown property / a key of 63 hex / a stamp in both `Discarded` and `Retired` | Damaged, the matching reason, empty floors |
+| at `Format` 1: a stamp with upper-case hex / a stamp `+5.0@…` / a stamp `-0.0@…` / a duplicate key / an unknown property / a key of 63 hex / a stamp in both `Discarded` and `Retired` | Damaged, the matching reason, empty floors |
+| a floor whose `Write`, `Version` and `Burn` have negative milliseconds (`-5.0@…`, a clock before 1970), saved and read back (GLM r9 M-4) | equal floors; Present, no warning; a second save writes nothing |
 | `Format` 2 | Newer: the "newer tswap" warning once; nothing checked; never written |
 | a floor with `Retired` only (no `Discarded`), saved and read back | equal; `Discarded` omitted from the bytes |
 | no file | Missing, no text |
 | `SaveRecords` whose `apply` is given what another writer put on disk between read and save | `apply` sees the disk's floors (the re-read) |
 | `seen-keyring` with another vault id; with bytes the codec refuses | Damaged with its reason |
+| `seen-keyring` whose first byte is 4 (the rest a valid keyring), then a command whose folder keyring has a slot the file lacks (GLM r9 M-2) | Newer: the "newer tswap" warning once; no lost-slot or "differs" line; the file's bytes unchanged; `KeyringFolder.Seen` null |
+| the `Read` seam throws a `TswapException` (`… can't be read by its folder's owner …`), for each file, at an operation's start and at save (GLM r9 M-5) | the command fails with that text, exit 1; no "can't be read now" warning; the file's bytes unchanged |
 | the `Read` seam throws `IOException`, at an operation's start and at save, for each file | Unreadable: the "can't be read now" warning once; nothing checked; the file's bytes unchanged (no save) |
 | `seen-records` with `Format` 3 | Newer: the "newer tswap" warning; nothing checked; the file's bytes unchanged after a write command |
 | `Format` 2 with an unknown property and a stamp in another spelling | Newer (the pre-pass decides before the strict parse); bytes unchanged after a write command |
@@ -636,7 +694,7 @@ Tests (`SeenStateTests`, files in a temp config folder; `MachineConfigVaultIdTes
 | `Format` `2.0`; `1e3`; `5000000000.0`; `1e308`; `1e400`; `1.5`, each after a write command (MiMo r7 I-1) | Newer each: the "newer tswap" warning; the file's bytes unchanged |
 | `Format` `1e0`; `0.5`; `-3.0` | Damaged, `its Format is not a whole number` |
 | `Format` 0; `Format` `1.0`; `Format` `"1"`; no `Format` | Damaged, reasons `its Format is 0, not 1`, `its Format is not a whole number` (twice), `it has no Format` |
-| a `Records` key repeated | Damaged, the reason starts `it doesn't follow format 1` (the generic reason; the row asserts that prefix only, `<path>` being whatever `JsonException.Path` gives; MiMo r6 M-1, r7 M-6) |
+| a key inside `Records` listed twice (`"Records":{"<h>":{…},"<h>":{…}}`, the second floor lower than the first); the root member `Records` listed twice | Damaged each, the reason starts `it doesn't follow format 1`; neither floor is used (the generic reason; the row asserts that prefix only, `<path>` being whatever `JsonException.Path` gives; MiMo r6 M-1, r7 M-6) |
 | `{"Format":"x","Format":2}`; `{"Format":null}`; `{"Format":"1"}` | Newer (the other order is in the row below); Damaged `its Format is not a whole number` (each; no exception escapes; a null `Format` takes the pre-pass reason, not the null-member one) |
 | `"Discarded":[{"Stamp":"…","Burned":null}]` at `Format` 1; `"Vault": null` | Damaged `record <file>'s Burned is null`; Damaged `it has a null Vault` |
 | root `[]`; `{"Format":1,"Format":2,…}`; `{"Format":2,"Format":"x"}`; `{"Format":1,"Format":1,…}`; `{"Format":1,"Format":0,…}` | Damaged `it is not a JSON object`; Newer; Newer; Damaged, the reason starts `it doesn't follow format 1` (prefix only); Damaged `its Format is 0, not 1` |
@@ -655,7 +713,9 @@ Tests (`SeenStateTests`, files in a temp config folder; `MachineConfigVaultIdTes
 
 Break-it-once: drop `keepMode: false`; the 0644 row must fail. Write the stamp's origin with `Convert.ToHexString`; the
 "floors saved, read back" row must fail (the strict reader rejects upper-case hex). Treat a read `IOException` as
-damaged; the Unreadable row's "bytes unchanged" must fail.
+damaged; the Unreadable row's "bytes unchanged" must fail. Let `KeyringCodec.Decode` decide a first byte of 4 (no
+Newer check); the Newer `seen-keyring` row's "bytes unchanged" must fail. Drop the `-?` from the stamp pattern; the
+negative-milliseconds row must fail. Catch `TswapException` as Unreadable; the `TswapException` row exits 0.
 
 ## Task 2: the record checks, the warnings and the refusal
 
@@ -761,11 +821,29 @@ concurrent `slot approve` or `vault move` isn't reverted (round 3, Claude M-11).
    today, the copy staying for the next load to report (R3) as it does today. Leaving it out can only make the state
    older, so it never hides a rollback the rest shows.
 3. `SeenFloor.Check(floor, onDiskNow)`: `Older` or `Missing` throws for the ordinally first such name, nothing
-   written, exit 1. In `CommitWrites` the text is `Commit`'s refusal below for that kind, with the lines `Commit`
+   written, exit 1. Before throwing, the store prints that record's R1 (`OlderWarning`) or R2 (`MissingWarning`) text,
+   built from the floor re-read in step 2 and the state as on disk now, under the warning rule below (once per record
+   state: not repeated when that state already warned in this command), so the refusal's `(see the warning above)`
+   names a warning that is there; a record clean at open printed nothing before (GLM r9 M-1). In `CommitWrites` the
+   text is `Commit`'s refusal below for that kind, with the lines `Commit`
    would add: `RecordWrite` gains `RefusedWrite? Refused` (set by `CommitWrites` from the staged write's kind; null
    for a `BurnWrite`, which is exempt), so a `DeleteWrite` gets the delete line and a record at T60's entry cap (its
    written metadata at `MaxEntries` or `MaxEntryBytes`) the order sentence. In `Reindex` the text is the reindex
    refusal below for that one file.
+
+**Which lineage decides "at the cap"** (GLM r9 M-9). T60's cap refusal in `WriteAll` judges the lineage the write
+would produce (T60 brief, Task 3); the save-time check above judges the same written metadata. The staging refusal
+in `Commit` (below) writes nothing, so it judges the entry's **current** lineage as opened: the order sentence is
+added when that lineage holds `ValueLineageCodec.MaxEntries` entries or its encoded entries are `MaxEntryBytes`
+bytes, the state in which `vault merge` can't add one more. The two differ on purpose: staging says which repair
+order applies to the record as it is, the cap says whether this write fits.
+
+**How `WriteAll`'s cap refusal knows the record is `Older`** (GLM r9 M-9): the load that flagged it may have been an
+earlier operation (`vault merge` runs `LoadSecrets` first, `VaultCommand.cs:123`, and `MergeRecords` is never checked).
+So when T60's cap fires on a record, `WriteAll` re-reads `seen-records` and takes `SeenFloor.Check(floor, the record's
+state as this operation loaded it).Rollback`: `Older` gives the rollback variant pinned under "What T61 uses from T60",
+anything else (also no vault id, or a seen file Missing, Damaged, Unreadable or Newer) T60's plain text. The re-read
+fires no decrypt seam (the state is the one already loaded).
 
 A record that only moved forward (a newer conflicted copy arrived, another process raised the floor from it) passes
 step 3, and the write goes on: the new copy is not one the write folded, so it stays and folds later, as today.
@@ -844,12 +922,15 @@ or `Missing` from that session's checks, else `None`). `Stageable` (`:242-254` a
 `(Rollback, RefusedWrite)` in a new `SortedDictionary<string, (Rollback Rollback, RefusedWrite Write)>
 _rolledBackStaged` and stages nothing; it records **before** looking at the entry, so a name with no file (R2) is
 recorded too. `internal enum RefusedWrite { Value, Fields, Delete, Lineage, Restore }` tells `Commit` which lines to
-add; the entry's metadata, when there is one, says whether the cap sentence applies. `Burn` (`:149-153` at f2e3a5a; at 66c3620
+add; the entry's current lineage, when there is an entry, says whether the cap sentence applies ("Which lineage
+decides" above). `Burn` (`:149-153` at f2e3a5a; at 66c3620
 it calls `Stageable` at `VaultWriter.cs:151`) passes `refused: null`: it stages as today and records nothing, so a
 flagged `burn` writes (the design's one carve-out). **Every other staging path passes its kind**: `SetValue`,
-`SetFields`, `Delete`, `Restore` (which today stages through `Stage` directly, `VaultWriter.cs:192` at 66c3620: route
-it through `Stageable`), and T60's `Acknowledge`, `ClearDiscarded` and `RestoreDiscarded` (if T60 stages one through
-`Stage` directly, route it through `Stageable` rather than leaving it unchecked). `Commit` (`:201-215` at f2e3a5a) throws, after
+`SetFields`, `Delete`, and T60's `Acknowledge` and `ClearDiscarded` (if T60 stages one through `Stage` directly, route
+it through `Stageable` rather than leaving it unchecked). `Restore` and T60's `RestoreDiscarded` have one rule only
+(GLM r9 M-7): on a flagged record they throw at once (below) and never reach staging; on an unflagged one they stage
+as today (`Restore` through `Stage`, `VaultWriter.cs:192` at 66c3620), and `CommitWrites` sets the `RecordWrite`'s
+`Refused` to `RefusedWrite.Restore` for the save-time check. `Commit` (`:201-215` at f2e3a5a) throws, after
 the unreadable refusal and before `CommitWrites`, for the ordinally first name, exit 1, nothing written:
 
 - `Older`: `Refused: the record of '<name>' is older than the copy this machine saw (see the warning above), so
@@ -964,7 +1045,7 @@ Tests (`RollbackDetectionTests`: `FleetMachine` A, B, C sharing or copying one v
 | the same, but A burns the record first (entry `a` persisted), then the 0.3.2-shaped fold | R4 "is gone" on A |
 | an R3 record (copies that can't be merged) whose copy authenticated | nothing raised; after the user removes the damaged copy, no R1 |
 | someone deletes the newer conflicted copy of a record whose fold had failed (R3) | no R1: undetected (round 9, M-8; documented) |
-| P1 opens `x` for a write; `BeforeSaveCheck` raises `x`'s floor through P2 (another machine's newer file folded on this machine) and then puts back the older file P1 opened (main bytes equal again) | the `Older` refusal at save (step 3); nothing written |
+| P1 opens `x` for a write; `BeforeSaveCheck` raises `x`'s floor through P2 (another machine's newer file folded on this machine) and then puts back the older file P1 opened (main bytes equal again) | stderr holds the R1 text for `x` (built from the re-read floor), then the `Older` refusal at save (step 3), in that order, the R1 text once; nothing written |
 | R2 with a conflicted copy present and no main file, through `run '{{x}}'` (an open) | R3 (the unreadable text), not R2 |
 | the same through `names`, `x` floored | the copy warning and the R2 text for `x`'s file (GLM r3 M-12); `x` not listed |
 | the same through `names`, `x` never seen (no floor) | only the copy warning, as today |
@@ -973,7 +1054,7 @@ Tests (`RollbackDetectionTests`: `FleetMachine` A, B, C sharing or copying one v
 | P1 opens `x` for `rotate`; `BeforeSaveCheck` plants a new conflicted copy of `x` holding entry `c` (a value a merge set aside, persisted in that copy); P1 commits (the write doesn't fold it); the copy is then deleted before any other load; `names` | R4 "is gone" for `c` (the save floored it; MiMo r6 I-2), with R1 as well when the copy's write stamp was above P1's |
 | P1 opens `x` for `rotate`; `BeforeSaveCheck` plants a copy of `x` that can't be decoded, or one whose merge throws | written, no refusal; the copy kept; the next `names` reports it as today (GLM r3 M-5) |
 | a `BareRecordVault` (no `keyring` file, `config.json` with `LastHlc`): `LoadSecrets`, a `VaultWriter` create and commit, `SaveSecrets` | no exception; no `seen-*` file in the config folder; no notice or other text on the warnings writer; `config.json` gets no `VaultId` (GLM r3 I-2) |
-| the "`Older` refusal at save (step 3)" row above, for `delete x` instead of a write | the `Older` refusal with the delete line (the save-time text matches staging's) |
+| the "`Older` refusal at save (step 3)" row above, for `delete x` instead of a write | the R1 text for `x`, then the `Older` refusal with the delete line (the save-time text matches staging's) |
 | `records/` removed; `names`; `create x` | the R2 summary naming every floored record (or the full R2 text for one); `create` gets the `Missing` refusal |
 | P1 opens `x` for `rotate`; `BeforeSaveCheck` delivers B's newer write of `x` **as a conflicted copy** and P2 (`names`) raises the floor from it; P1 commits | written; no refusal; the copy kept and folded at the next load |
 | the same, but B's newer write **replaces the main file** | the existing stale-write refusal, not the rollback text |
@@ -1021,9 +1102,13 @@ P1 row is refused); skip the R2 check when `records/` is missing (the `records/`
 a newer-format lineage (that row warns); let `DeleteCommand` return "not found" before asking (the R2 `delete` row
 prints "not found"); decode every file at save instead of only the changed ones (the `add a` decryption row lists
 `a`'s file twice); call `ReadKeyring()` without the `FileExists` guard (the `BareRecordVault` row throws "has no
-keyring file"); raise a written record from its written state only (the planted-copy R4 row is silent).
+keyring file"); raise a written record from its written state only (the planted-copy R4 row is silent); throw the
+save-time refusal without printing the R1 text first (the `BeforeSaveCheck` put-back row finds no R1 text).
 
 ## Task 3: the keyring check, the unlock texts and `restore-slots`
+
+**Start only once the controller has confirmed P-1** (the `SecureEnclaveOwnerScopeTests` test-input change, at the
+top); write that change in this task's commit, with the test named in its message.
 
 ### The check (`ReadKeyringWithCopies`, `:254-286`)
 
@@ -1118,7 +1203,12 @@ still puts it back.
 
 ### `sudo tswap vault restore-slots [--yes]` (`VaultCommand.cs`)
 
-`ctx.RequireSudo("vault restore-slots")`; record stores only (as `merge`, `:51-53`). **No unlock and no `LoadConfig`**
+**Order** (GLM r9 M-6; as `vault merge`, `VaultCommand.cs:46-54`, and Task 4): the arguments first (anything but
+one optional `--yes`: `UsageException` with the usage line `sudo <prefix> vault restore-slots [--yes]`), then the
+record-store check (`'vault restore-slots' works on record-store vaults only. Convert this vault first: sudo <prefix>
+migrate --to-records`, `<prefix>` being `ctx.Prefix`, as merge's), then `ctx.RequireSudo("vault restore-slots")`; so
+a classic vault run without sudo gets the record-store text, not "requires". Each exits 1 with nothing read or
+written. **No unlock and no `LoadConfig`**
 (it throws without a keyring): it reads `config.json` through a new `public Config LoadMachineConfig()` and the folder
 through new store methods `public Keyring.Keyring? ReadFolderKeyring()` (null: no `keyring` file),
 `public Keyring.Keyring? ReadSeenKeyring(byte[] vaultId)`, `public IReadOnlyList<string> SeenKeyringFiles()` and
@@ -1136,7 +1226,8 @@ through new store methods `public Keyring.Keyring? ReadFolderKeyring()` (null: n
    put back.` Exit 1, nothing written (a union across keyring versions is impossible). A seen file that can't be read
    now (Unreadable; GLM r3 M-7): its "can't be read now" warning, then `This machine's copy of the slots
    (<seen-keyring path>) can't be read now; nothing was put back. Run this again when it can be read.` Exit 1,
-   nothing written (never treated as "no record").
+   nothing written (never treated as "no record"). A Newer seen file (first byte above 3; GLM r9 M-2): its "newer
+   tswap" warning, then `Nothing was put back.` Exit 1, nothing written.
 3. Missing = seen slots whose id the folder lacks; a same-id slot with other bytes is skipped with the "differs"
    warning, and when it is this machine's own slot the own-slot "differs" text follows. None missing: `Nothing to put
    back.` Exit 0.
@@ -1151,7 +1242,17 @@ through new store methods `public Keyring.Keyring? ReadFolderKeyring()` (null: n
    `Slot not confirmed. Nothing was put back.` Exit 1.
 5. `RestoreSlots`, then `✓ Put back <n> slot(s) in <vault folder>/keyring.` Exit 0.
 
-`HelpUsage` (`:33`) and `Description` (`:34`) name both new subcommands.
+Usage strings (GLM r9 M-8; `VaultCommand.cs:33` and `:39` at f2e3a5a):
+- `HelpUsage` becomes `vault merge <other-vault-dir> [--yes] (takes --recovery-key-stdin) | vault reindex | vault
+  move <new-folder> [--yes] | vault accept-rollback <name>… [--file <64 hex>]… | vault accept-rollback --all | vault
+  restore-slots [--yes]`; `Description` gains `; accept-rollback: keep a rolled-back record as it now is, on this
+  machine; restore-slots: put back keyring slots this machine saw that the vault folder's keyring lost`.
+- `accept-rollback`'s usage errors use `sudo {ctx.Prefix} vault accept-rollback <name>… [--file <64 hex>]… | sudo
+  {ctx.Prefix} vault accept-rollback --all`; `restore-slots`' use `sudo {ctx.Prefix} vault restore-slots [--yes]`.
+- The command's catch-all usage (`:39`, for `vault` with no or an unknown subcommand) gains both lines, after
+  `vault move`, joined by ` | ` as the others are.
+
+The rows that assert "the usage line" assert these strings exactly, with `tswap` for the prefix.
 
 Tests (`KeyringRollbackTests`; router = TPM machine, desktop = key A, joined as `SlotAcceptRecordVaultTests.JoinWithKeyA`
 does):
@@ -1183,6 +1284,9 @@ does):
 | `restore-slots` on a `keyring` the codec refuses | step 1's shape with the decode message; nothing written |
 | `restore-slots`, input redirected, no `--yes` | refused; nothing written |
 | `restore-slots` without sudo (`Sudo = false`) | refused ("requires"); nothing written |
+| `restore-slots` on a classic vault, without sudo (GLM r9 M-6) | `'vault restore-slots' works on record-store vaults only. Convert this vault first: sudo tswap migrate --to-records`, exit 1; not the "requires" text |
+| `restore-slots --force`; `restore-slots --yes --yes`; `restore-slots x`, each without sudo (GLM r9 M-8) | `Usage: sudo tswap vault restore-slots [--yes]` each, exit 1; not the "requires" text |
+| `restore-slots` with a Newer `seen-keyring` (first byte 4) whose slots the folder lacks | the "newer tswap" warning, `Nothing was put back.`, exit 1; the keyring's bytes unchanged |
 | `seen-keyring` damaged | the warning; a fresh baseline; nothing refused |
 | the config pointed at another vault | its own baseline files; the first vault's untouched |
 | two commands' `seen-keyring` writes interleaved (`BeforeSeenSave`) | a union of both slot sets |
@@ -1202,7 +1306,7 @@ mismatch as damage (the other-`K` row rewrites `seen-keyring`).
 the record-store check (`'vault accept-rollback' works on record-store vaults only. Convert this vault first: sudo
 <prefix> migrate --to-records`, as merge's), then `ctx.RequireSudo("vault accept-rollback")`, then the unlock; each
 refusal exits 1 with nothing read or written. Names and `--file` may be mixed; `--all` takes nothing else. Usage errors
-(`UsageException(usage)`, which prints `Usage: <the command's usage line>`, exit 1): no target, `--all` with anything else, `--all` twice, a
+(`UsageException` with `accept-rollback`'s usage string given under Task 3, which prints `Usage: <that string>`, exit 1): no target, `--all` with anything else, `--all` twice, a
 `--file` with no value, any other argument starting with `-`. `--file` takes exactly 64 characters of `[0-9a-f]`
 (parser-first: what the file names are, `FilenameHasher.ToFilename`, `TswapCore/Keyring/FilenameHasher.cs:54`);
 anything else (upper case, 63 or 65 characters, a space or line break inside) is a `TswapException` (not a `UsageException`, so no usage line; MiMo r7 M-3) with exactly the text `--file takes a
@@ -1243,9 +1347,10 @@ Tests (`AcceptRollbackTests`):
 | `accept-rollback x` with nothing flagged | `Nothing to accept …`, exit 0, `seen-records` unchanged |
 | `accept-rollback` without sudo | refused ("requires"); `seen-records` unchanged |
 | `--file 3F2A…` (upper case), `--file` of 63 hex | `--file takes a record's file name: 64 lower-case hex digits, as the warning prints it.`, no usage line, exit 1 (MiMo r7 M-3) |
-| `--all x` | `Usage: …` (the usage line), exit 1 |
+| `--all x` | `Usage: sudo tswap vault accept-rollback <name>… [--file <64 hex>]… \| sudo tswap vault accept-rollback --all` exactly, exit 1 (GLM r9 M-8) |
 | `--file 3F2A…` without sudo; `accept-rollback 'bad name'` without sudo | the `--file takes …` text; `ValidateName`'s error; neither the "requires" text (arguments first) |
-| `accept-rollback`, no target; `--all --all`; `--file` with no value; `--force x` | `Usage: …` (the usage line) each, exit 1 |
+| `accept-rollback`, no target; `--all --all`; `--file` with no value; `--force x` | that same `Usage:` line each, exit 1 |
+| `vault` with no subcommand; `vault frobnicate` | the catch-all usage, holding both new lines after `vault move` |
 | an R1 record that also has an R4 finding | the R1 line, then the R4 line; both silent afterwards |
 | `accept-rollback x --file <x's hash>` | one line for `x` |
 | `accept-rollback x` after a delete was rolled back | the "it was deleted" line; then `delete x` works |
