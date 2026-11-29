@@ -100,7 +100,15 @@ with `0x0103` before `Fields` (Minor 7); R23, `ConflictCreated` warns on every c
 call (Minor 8); `export`'s metadata view opened with no warnings writer (Minor 9); the ordinally first `:discarded`
 token reported (Minor 10); the suffix-listing docs and "`vault`'s mixed shape" (Minor 11); `vault merge`'s keyring
 save before the newer-marker refusal named out of scope (Minor 12); `vault merge`'s own cap text, and
-`SecretsDb.ResolveToken`'s refusal without `{where}` (Minor 13).
+`SecretsDb.ResolveToken`'s refusal without `{where}` (Minor 13). The controller confirmed R23, the
+`SkipCountingEntries` scope, the out-of-scope items (filed as #458) and `vault merge`'s cap text.
+
+**Brief round 13 (MiMo r12, with rulings for the controller to confirm):** R24, every secret name in a text this brief
+adds goes through `Validation.Printable`, with a hostile-name row (I-A); R25, `BurnedCommand.OneLine` also blanks
+format, private-use, unassigned and unpaired-surrogate characters (M-G); the `SetAside` report placed before the
+line path's first early-out (M-A); `FieldCommand.Escaped` made `internal` (M-B); `vault merge`'s cap text names
+removing the stale copies (M-C); `MaxEntryBytes` documented as the record's total (M-D, the name kept); `export` in
+the warning table (M-E); R13 worded as Task 2 (M-F); the table's "don't call it" clause points to R23 (M-H).
 
 **Base.** Main at 686f1fe (T58, cd1a5e7, and T62, #439, merged), already merged into `brief/t60`; the implementer
 merges `origin/main` into `brief/t60` again before starting (a merge, never a rebase). This brief builds on T58's record
@@ -229,8 +237,8 @@ No test, message or log prints a value, seed or URI. `SpellingTests` scans `.cs`
 (its contract comment, Task 5), `Validation.cs`, `Apply.cs`, `Check.cs`, `ToCommentProcessor.cs`, `SecretMatcher.cs`, `Totp/CommandValues.cs`,
 `SecretProcessor.cs` (`SkippedReason.SetAside`, R22), `Fields/FieldSet.cs` (registry comment), `Prompt.cs`; in
 `TswapCli`: `CommandContext.cs`, `FieldWhoSource.cs` (make `ValidateBy` internal), `Commands/BurnedCommand.cs` (make
-`OneLine` internal, nothing else, GLM r11 I-1), `FingerprintStreamMatcher.cs`,
-`CliJson.cs`, `CommandRegistry.cs`, `Commands/FieldCommand.cs` (the adopt refusal, Task 5), `ElevatedCommand.cs`
+`OneLine` internal and widen it, R25; nothing else, GLM r11 I-1), `FingerprintStreamMatcher.cs`,
+`CliJson.cs`, `CommandRegistry.cs`, `Commands/FieldCommand.cs` (the adopt refusal, Task 5; make `Escaped`, `:424`, `internal`, MiMo r12 M-B), `ElevatedCommand.cs`
 (`Quoted`, R16), `Commands/ToCommentCommand.cs` (R22's warning, Task 4), and the commands that warn (Task 4) or change
 (Task 5); in `TswapTests`, besides the new test classes and the sanctioned changes above,
 `Docs/CommandReferenceTests.cs` (`MixedCommands`, `SudoTableDrive`'s two `conflicts` drivers and one added assertion,
@@ -322,8 +330,10 @@ carries them into the design's next round.
   stamp, `Fields` and `ValueLineage` left out for the tie order; ties by the ordinal order of that encoded list, then
   by the earlier `Fields` position, then by the earlier `0x0103` position, GLM r7 M-2, so two same-write-stamp copies
   holding `0x0103` at different indices give one result in every order), at the end when that list has none; when both are
-  appended, `Fields` first, then `ValueLineage`. When the chosen list holds both, each is **replaced in place** at its
-  own index (never stripped and reinserted), so `[F, A, V, B]` stays `[F, A, V, B]` and `[V, F, A]` stays `[V, F, A]`.
+  appended, `Fields` first, then `ValueLineage`. When the chosen list holds either or both, each is left out to
+  encode the tie order and then put back at the index it had in the chosen list, the lower index first (the same
+  instruction as Task 2's wiring, MiMo r12 M-F), so the result is the chosen list with each one's bytes replaced where
+  it stood: `[F, A, V, B]` stays `[F, A, V, B]` and `[V, F, A]` stays `[V, F, A]`.
 - **R16, elevation words** (design §2.5, round 8 MiMo M-5, T58 amendment 8): every new text that names
   `sudo tswap …` gives, on Windows, `'tswap …' (from an elevated command prompt)` instead of `'sudo tswap …'`. Usage
   lines (`UsageException` texts) are not such texts: they keep whatever literal form they have today (no Windows
@@ -403,6 +413,34 @@ carries them into the design's next round.
   existed before the "It also dropped …" line counts it, and for `restore --discarded --stamp S` or `conflicts --ack x
   --stamp S` that another entry has just appeared. `ForSecret`'s per-command `ConflictsWarned` set keeps it to once per
   secret. R17's "don't print" is the explicit call only (R17).
+- **R24, stored names in new texts** (MiMo r12 I-A; **for the controller to confirm**). Names are not validated
+  everywhere a record can get one: `import` passes each exported name to `writer.SetValue` without
+  `Validation.ValidateName` (`ImportCommand.cs:95-128`, while `add`, `ingest`, `create`, `rotate`, `burn`, `delete`,
+  `restore`, `get` and `field` call it, e.g. `IngestCommand.cs:22`, `RestoreCommand.cs:22`), nothing below it checks
+  the characters (`VaultWriter.SetValue` → `RecordVaultStore.OpenForWrite` → `NextRecord`; the codec binds the record id
+  to the name, it doesn't check it), and even `ValidateName` accepts a final line feed: `ValidNameRegex` is
+  `^[a-zA-Z0-9_-]+$` (`Validation.cs:70`), and .NET's `$` also matches before a final `\n` (checked: `IsMatch("db\n")`
+  is true; the same trap GLM r7 M-7 named for `--stamp`). So a stored name can hold a line feed or an escape sequence,
+  and `conflicts`' row-shaped block, `Summary`'s list and every per-secret line would print it raw. Rule: **every
+  secret name this brief prints in a new text goes through `Validation.Printable` (`Validation.cs:60`: each character
+  outside printable ASCII becomes `?`)**. A valid name is printable ASCII, so `Printable` leaves it unchanged and no
+  text in this brief reads differently for one. It covers: `conflicts`' block header (with ` (deleted)`), its hint
+  lines, the `--ack`, "Not acknowledged", `--clear`, "none" and `Secret 'x' not found` texts; `ForSecret`'s four forms
+  (the `⚠ x:` prefix and the `'tswap conflicts x'` tail); `Summary`'s names; `CopyNote`'s new `('<name>')`; R8's refusal
+  and the cap texts; the export warning's names; `restore --discarded`'s output and refusals; `DiscardedRefusalText`,
+  `BurnedAdvice`'s tail, `VaultView.ResolveToken`'s `:discarded` texts; `field adopt`'s entries refusal; R22's
+  `tocomment` warning (its `x:discarded` comes from the index, so from a stored name). `--json` keeps the stored name
+  (JSON escapes it). Texts that exist today keep printing what they print (Out of scope), and so do usage lines.
+- **R25, `OneLine` covers format characters** (MiMo r12 M-G; **for the controller to confirm**: it also changes
+  `burned`'s output, a fail-closed tightening of #396). `BurnedCommand.OneLine` (`BurnedCommand.cs:115-123`) maps only
+  `char.IsControl` (category Cc) and U+2028/U+2029 to a space, so a bidi override (U+202E, U+2066-U+2069) or another
+  format character survives and can reorder a row on screen. It now maps to one space each UTF-16 unit of every code
+  point in the categories `FieldCommand.IsShown` refuses (`FieldCommand.cs:458-460`: Control, Format, Surrogate,
+  PrivateUse, OtherNotAssigned, LineSeparator, ParagraphSeparator), judging a surrogate pair by its scalar (an emoji is
+  kept; a refused astral code point gives two spaces, so the length stays the same and `string.Create` still fits) and
+  an unpaired surrogate as Surrogate. Its doc comment says so. `BurnedOutputTests.AMultiLineReason_IsPrintedOnOneLine_AndStoredAsGiven`
+  (`BurnedOutputTests.cs:117-131`) stays unchanged (its reason holds only Cc characters and ASCII). The alternative,
+  a stricter helper for T60's texts only, would leave `burned` with the hole.
 
 ## Interfaces T61 relies on
 
@@ -476,6 +514,9 @@ Equality of lineages is by `ValueLineageCodec.Encode` bytes (records holding lis
 
 `public static class ValueLineageCodec`:
 - `public const ushort Type = 0x0103; MaxStamps = 64; MaxEntries = 64; MaxEntryBytes = 65_536; MaxAcknowledgements = 8;`
+  (`MaxEntryBytes` is the cap on the **sum** of one record's encoded entries, not on one entry; its doc comment says
+  "the total encoded size of a record's entries, sealed, Task 3". The name stays, since T61's brief and reviews cite it;
+  MiMo r12 M-D)
 - A doc comment on the class, mirroring `SecretRecordCodec.cs:87-91`'s "Do not optimise these checks away": decoding is
   strict (zero reserved bits, `hasFingerprints` 0 or 1), so any future flag or entry field must bump the format byte
   (format > 1, which `Read` reports as `NewerFormat`); a field added without a bump makes records unreadable here
@@ -766,7 +807,7 @@ before any file is touched (so `RemoveRedundantCopies`, which gets only `(path, 
   `CapExemption Cap = CapExemption.None` (`internal enum CapExemption { None, EntryCount, All }`): `CommitWrites` passes
   `All` for a `ClearEdit` and a `restore --discarded`, `EntryCount` for a `BurnWrite` (a `DeleteWrite` keeps `None`, R20); `MergeRecords` and `Reindex` pass
   `None`. Before the first write (beside `CheckUnchanged`, `:1997`), for every record whose lineage holds more than
-  `MaxEntries` entries (unless exempt) or more than `MaxEntryBytes` encoded entry bytes (unless `All`), throw (nothing
+  `MaxEntries` entries (unless exempt) or whose entries' encoded bytes **summed over the record** pass `MaxEntryBytes` (unless `All`), throw (nothing
   written, once per command). **The bytes are measured as the entries will be written, sealed** (GLM r11 Minor 5): an
   unsealed entry (R1, `sectionLength` 0 in memory) counts with the section `SealValue` will give it,
   a new `internal static int SecretRecordCodec.SealedLength(int valueLength) => SectionOverhead + BucketSize(4 + valueLength)`
@@ -775,7 +816,7 @@ before any file is touched (so `RemoveRedundantCopies`, which gets only `(path, 
   never larger once `PrepareDiscarded` seals it, and a later `burn` can't find it over the cap. A `BurnWrite` stores what a fold grew, up to the codec's 255 entries and the 64 KiB:
   `Refused: 'x' holds more values a merge set aside than a record can store (64, or 64 KiB). Drop some first with 'sudo tswap conflicts --clear x'. Nothing was written.` (R11).
   `vault merge`'s refusal has its own text (GLM r11 Minor 13), because the entries may be only in the other folder, or
-  only appear in the merge: `Refused: after this merge 'x' would hold more values a merge set aside than a record can store (64, or 64 KiB). Drop some first with 'sudo tswap conflicts --clear x' on the machine whose folder holds them (this one, or the one the other folder came from), then merge again. Nothing was written.`
+  only appear in the merge: `Refused: after this merge 'x' would hold more values a merge set aside than a record can store (64, or 64 KiB). Drop some first with 'sudo tswap conflicts --clear x' on the machine whose folder holds them (this one, or the one the other folder came from), or remove the stale conflicted copies of 'x' that hold them (the only way when no machine holds them: a backup, or values only this merge would set aside), then merge again. Nothing was written.`
   (`vault reindex` and `CommitWrites` keep the first text; the shared check method takes which text to use).
   The copies stay, and reads are unaffected.
   `MergeRecords` runs the same check itself (GLM r9 M-2), on its `writes` list right after `CheckUnchanged(writes,
@@ -948,8 +989,9 @@ via `Hlc.ToDisplayDate`, as `FieldCommand.cs:403`; machine = the first 8 hex of 
 | Command | Call |
 |---|---|
 | `run` (every secret a token, `--env` value or `{{@file}}` marker names), `totp`, `get`, `apply`, `field show` | `ForSecret(ctx, view.Record(name))` |
-| `rotate`, `ingest` (incl. `--rotate`), `add`, `import`, `restore`, `burn`, `field set`/`unset` | `ForSecret(ctx, writer.Record(name))`, on the record as opened, before staging; `delete`, `restore --discarded` and every `conflicts` mode don't call it (they act on the entries). `import` calls it at the point it reads each name's record today, `writer.Find(name)` (`ImportCommand.cs:103`), after the burned skip (`:97-102`, which reads no record and so warns for none) and before the `already exists` skip, so it also warns for a name it then skips as `already exists` (`:103-108`); accepted (GLM r9 M-9): that record exists here and holds the entry, so the warning is true. `writer.Record(name)` goes through `VaultWriter.Open`'s cache (`VaultWriter.cs:262-275`), the same open `Find` made, so no record is read twice and `Import_DecryptsNoVaultValue` keeps its `_records`; it never goes through `Stageable` (`:242-256`), so an unreadable record gives null and is never registered for `Commit`'s refusal (only a staged write registers one, as today; GLM r11 Minor 4) |
+| `rotate`, `ingest` (incl. `--rotate`), `add`, `import`, `restore`, `burn`, `field set`/`unset` | `ForSecret(ctx, writer.Record(name))`, on the record as opened, before staging; `delete`, `restore --discarded` and every `conflicts` mode don't call it (they act on the entries; no explicit call, but the fold hook still warns for them, R23, MiMo r12 M-H). `import` calls it at the point it reads each name's record today, `writer.Find(name)` (`ImportCommand.cs:103`), after the burned skip (`:97-102`, which reads no record and so warns for none) and before the `already exists` skip, so it also warns for a name it then skips as `already exists` (`:103-108`); accepted (GLM r9 M-9): that record exists here and holds the entry, so the warning is true. `writer.Record(name)` goes through `VaultWriter.Open`'s cache (`VaultWriter.cs:262-275`), the same open `Find` made, so no record is read twice and `Import_DecryptsNoVaultValue` keeps its `_records`; it never goes through `Stageable` (`:242-256`), so an unreadable record gives null and is never registered for `Commit`'s refusal (only a staged write registers one, as today; GLM r11 Minor 4) |
 | `names`, `burned`, `list`, `check`, `redact`, `tocomment` | `Summary(ctx, view.LoadAll(…).Records)` once |
+| `export` | neither `ForSecret` nor `Summary`: its own export warning names the secrets (Task 5); `ConflictCreated` still warns during its loads (R23) (MiMo r12 M-E) |
 
 `VaultView` gains `public RecordMetadata? Record(string name)` (from `LoadAll`'s records when loaded, tombstones
 included, else `Open(name)`; null for none or unreadable).
@@ -996,11 +1038,15 @@ span against another token (GLM r9 I-1), on every replacement path:
   secret's marker replaced it). A `:discarded` span is never itself replaced and never reported `NotWholeValue`.
   When one span is the value of `:discarded` entries of two secrets (`x` and `z` both hold it), it is reported once,
   with the ordinally first token (`x:discarded`), and the warning names that one (GLM r11 Minor 10).
-  This covers the two places that report a line's spans and then return or `continue` (GLM r11 Minor 6; lines at
-  f2e3a5a): `ReportKept` (`SecretMatcher.cs:311-316`, the text a multi-line replacement keeps on its first and last
-  line, `:185-186`) reports a `:discarded` occurrence there as `SetAside`, not `NotWholeValue`; and the block-content
-  branch (`:216-226`, a line T22 keeps whole because it holds an encoded occurrence, which `continue`s at `:225`)
-  reports each `:discarded` occurrence on that line as `SetAside`, not `InBlockScalar`, before its `continue`. A
+  **Where** (GLM r11 Minor 6, MiMo r12 M-A; lines at f2e3a5a): the line's `:discarded` occurrences are found and
+  reported right after `var (taken, rejected) = SelectToComment(original);` (`SecretMatcher.cs:212`), **before** each of
+  the three exits that follow: the early-out `if (taken.Count == 0 && rejected.Count == 0) continue;` (`:213`, which a
+  line holding only a discarded value reaches, since its hits are out of the selection), the block-content branch
+  (`:216-226`, a line T22 keeps whole because it holds an encoded occurrence, which `continue`s at `:225`) and
+  `if (taken.Count == 0) continue;` (`:232`). Each one that no `taken` span overlaps is reported `SetAside`; on a
+  block-kept line nothing is replaced, so every one is reported `SetAside`, never `InBlockScalar`. Separately,
+  `ReportKept` (`:311-316`, the text a multi-line replacement keeps on its first and last line, `:185-186`) reports a
+  `:discarded` occurrence there as `SetAside`, not `NotWholeValue`. A
   `:discarded` occurrence alone never makes a line block-kept (it is out of `taken` and `rejected`, so
   `EncodedTokens` doesn't see it). So no whole-value `:discarded` occurrence is left unreported on any path (a span
   that fails the context rules stays silent, as above, MiMo r10 M-2).
@@ -1086,7 +1132,8 @@ Break-it-once: drop the writer's-machine rule (the "open on A" row fails); compu
 `# tswap: x:discarded`); let a `:discarded` hit take part in `WholeValueToken`'s and the line path's tie-breaks (the
 live-`y` row leaves `dbuser`'s value in place with a `SetAside` warning); drop the block-range suppression (the
 one-content-line block row prints two warnings); let `ReportKept` report a `:discarded` span as `NotWholeValue`
-(the `ReportKept` row fails); suppress `ConflictCreated` on `delete` (the R23 row has no warning); put `Fields` back
+(the `ReportKept` row fails); report a line's `:discarded` occurrences after the `:213` early-out (the "file holding
+only an entry's value" row prints `No secrets found.`); suppress `ConflictCreated` on `delete` (the R23 row has no warning); put `Fields` back
 before `ValueLineage` (the `[0x0103, 0x0100, 0x7777]` row gives `[0x0103, 0x7777, 0x0100]`).
 
 ## Task 5: `tswap conflicts`, `restore --discarded`, `{{name:discarded}}`, export
@@ -1188,7 +1235,8 @@ false, `Description` `List values a merge set aside, without the values; --ack q
   Status: `(open)`, `(open on this machine; acknowledged on machine c7cad1d5 at <time>)` (the newest acknowledgement,
   by stamp, GLM r9 M-6),
   `(acknowledged <time>, machine c7cad1d5, by owner)` (`, by …` only with a label; the newest acknowledgement; the echoed label goes through the same escaping as
-  `FieldCommand`'s `Escaped(by)` (`FieldCommand.cs:410`), so a control character or escape sequence in it is shown
+  `FieldCommand`'s `Escaped(by)` (called at `FieldCommand.cs:410`; the method, `:424`, is `private`, so this brief
+  makes it `internal` and `ConflictsCommand` calls `FieldCommand.Escaped(by)`; MiMo r12 M-B), so a control character or escape sequence in it is shown
   escaped, never raw; MiMo r10 M-3),
   `(open: its retirement may have been forgotten)`, then ` (may be from before 'x' was deleted or created again elsewhere)`
   for an earlier-life entry;
@@ -1365,7 +1413,8 @@ harness and value recorder; `FleetMachine.Time` fixed; T58's SHA1 URI at 1111111
 | `export` of a record whose main file holds an entry and which has a format 2 conflicted copy; and of a record whose main file is format 2 with a format 3 copy holding an entry | the warning names each; no value decrypted; each still counted not fingerprinted by `names` |
 | `run` of another secret, `redact` and `check` (each `Skip`) on a vault holding the first arrangement above | no metadata of that record's main file decrypted (the `RecordDecrypted` seam): no new read under `Skip` (GLM r11 Minor 1) |
 | `export` of a vault with a conflicted copy and a record with a year-ahead stamp | each `Note:` and the year-ahead warning exactly once on stderr (GLM r11 Minor 9) |
-| a burned entry whose reason (set with `burn x "<reason>"` on the machine whose value became the entry) holds a line feed, and one whose reason holds an escape sequence (`\u001b[2J`); `conflicts`; `conflicts --json`; `sudo restore x --discarded --stamp S` of each | each status on one line, the line feed and the escape shown as one space each (`[BURNED <time>: a b]`, `[BURNED <time>:  [2J]`), no raw LF or ESC on stdout; `--json`'s `reason` the stored text; `restore --discarded`'s burn line likewise one line (GLM r11 I-1) |
+| a burned entry whose reason (set with `burn x "<reason>"` on the machine whose value became the entry) holds a line feed, and one whose reason holds an escape sequence (`\u001b[2J`), and one holding U+202E (a bidi override); `conflicts`; `conflicts --json`; `sudo restore x --discarded --stamp S` of each; `burned` of a burned secret whose reason holds U+202E and an emoji | each status on one line, the line feed, the escape and U+202E shown as one space each (`[BURNED <time>: a b]`, `[BURNED <time>:  [2J]`), no raw LF, ESC or U+202E on stdout; `burned` likewise, the emoji kept (R25); `--json`'s `reason` the stored text; `restore --discarded`'s burn line likewise one line (GLM r11 I-1) |
+| a record whose stored name holds a line feed and an escape sequence (`"db\n  discarded  …  (open)\u001b[2K"`, written with `Older032.Plant` as two conflicting copies, its record id derived as the store derives it, so `import` or a hand-built file is the shape), folded; `conflicts`, `conflicts --json`, `names` (its `Summary` line), `get` of another secret, `sudo export`, and `tocomment` on a file holding the entry's value | in every new text the name is printed with `?` for the line feed and the escape (R24): one `conflicts` block, its header and hint lines escaped, `1 open conflict.` printed once; `Summary`, `CopyNote`, the export warning and R22's warning escaped; no raw LF inside a name or ESC on stdout or stderr; `--json`'s `name` the stored text (MiMo r12 I-A) |
 | `{{x:discarded}}` through `SecretsDb.ResolveToken` with `where` given, and for a name the vault doesn't hold | the refusal text exactly, with no `where` suffix, in both |
 | `export` on a classic vault | `ClassicVaultRefusalTests.ClassicVault_EveryOtherCommandRefuses` (`:71`, its export step) and `.ClassicVault_MigrateAndExportStillWork` (`:140`) stay green unchanged; no `OpenVault`, no conflict warning |
 | the same with one earlier-life and one current-life entry, `{{x:discarded}}` | the "2 values" text |
@@ -1385,7 +1434,7 @@ bypass `CommandValues` (the TOTP row gets the URI); drop `RequireSudo` from `--c
 `Since` comparison (the earlier-life row gives the value); count the export warning from `ToSecret` (the tombstone
 export row misses `x (deleted)`); call `ctx.OpenVault` without the `RecordVaultStore` check (the classic export row
 fails with "This command needs a record vault."); drop the adopt check (the adopt row deletes `s` and its
-entry); print the burn reason raw in `conflicts` (the hostile-reason row finds a raw LF); read the skipped records'
+entry); print the burn reason raw in `conflicts` (the hostile-reason row finds a raw LF); print the stored name raw in the `conflicts` header (the hostile-name row finds a raw LF); keep `OneLine`'s Cc-only test (the U+202E row fails); read the skipped records'
 metadata under plain `Skip` (the `run` row's seam fires); open `export`'s view with `Console.Error` (the notes row
 prints each `Note:` twice).
 
@@ -1468,7 +1517,8 @@ prints each `Note:` twice).
   lineage-less tombstone over two copies of one stamp holding different values, which 0.3.2 reads as deleted, is now
   unreadable until the damaged copy is removed; and `tocomment` on a file holding only a set-aside value used to say
   `No secrets found. File unchanged.` and now warns, then says `File unchanged.`, still exit 0, so a script must not
-  read success as "the file holds nothing from the vault" (R22; MiMo r10 M-6). The implementer's report repeats these lines.
+  read success as "the file holds nothing from the vault" (R22; MiMo r10 M-6); and `burned` now shows a reason's
+  bidi, format, private-use and unassigned characters as spaces, as it already did control characters (R25). The implementer's report repeats these lines.
 - **The release check** (design "Briefs") is the controller's, not the implementer's (GLM r9 M-11: the sandbox has no
   network and no reads outside the clone, so it can't fetch the v0.3.2 binary): the controller runs the v0.3.2 binary,
   outside the sandbox, on a copy of a vault this build wrote (`names`, `run`, a rotate, a merge of a conflict copy) and
@@ -1490,3 +1540,7 @@ Pre-existing, out of scope (the controller files issues):
 - Plain `restore`'s burn line (`RestoreCommand.cs:37`) and `burn`'s "already burned" refusal (`BurnCommand.cs:33-34`)
   print a stored burn reason raw, the #396 shape `burned` fixed. T60 routes only its new texts through `OneLine`
   (GLM r11 I-1).
+- Secret names (MiMo r12 I-A, R24): `import` doesn't call `Validation.ValidateName` on exported names
+  (`ImportCommand.cs:95-128`); `ValidNameRegex` (`Validation.cs:70`) ends in `$`, so `ValidateName` accepts a name
+  with a final line feed on every command (`\z` would refuse it); and the texts that exist today (`names`, `burned`,
+  `list`, the `Secret 'x' …` lines) print a stored name raw. T60 escapes only the names in its new texts.
