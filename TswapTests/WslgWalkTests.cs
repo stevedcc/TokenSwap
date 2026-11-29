@@ -71,6 +71,9 @@ public class WslgWalkTests
         { ["WSLG.EXE.", "./deploy.sh", "{{x}}"], "WSLG", WslShell },
         { ["wslg.", "./deploy.sh", "{{x}}"], "wslg", WslgShell },
         { ["wslg.exe:x", "./deploy.sh", "{{x}}"], "wslg", WslgShell },
+        // Code review r3 (MiMo Minor 1): MSVC's path::stem() strips the stream before it looks for the extension, so a
+        // '.' after the ':' doesn't count: the stem is wslg (WslgMain).
+        { ["wslg.exe:x.y", "./deploy.sh", "{{x}}"], "wslg", WslgShell },
         { ["wslg", "-d", "Ubuntu", "-u", "app", "--cd", "/srv", "./deploy.sh", "{{x}}"], "wslg", WslgShell },
         { ["wslg", "--shell-type", "login", "./x.sh", "{{x}}"], "wslg", WslgShell },
         { ["wslg", "--shell-type", "standard", "./x.sh", "{{x}}"], "wslg", WslgShell },

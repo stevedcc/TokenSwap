@@ -1377,9 +1377,12 @@ public static class Validation
 
     /// <summary>
     /// Code review r1 (MiMo Minor 2): the stem WSL's dispatcher compares (<c>std::filesystem::path(argv[0]).stem()</c>,
-    /// microsoft/WSL f753835d5464 WslClient.cpp :1890-1891): the file name (after the last <c>\</c> or <c>/</c>, and
-    /// after an <c>X:</c> drive), an NTFS stream from its first <c>:</c> dropped, then cut at its last <c>.</c> unless that
-    /// is its first character. <c>wslg.exe.</c> gives <c>wslg.exe</c>; <c>wslg.</c> and <c>wslg.exe:x</c> give <c>wslg</c>.
+    /// microsoft/WSL f753835d5464 WslClient.cpp :1890-1891), as MSVC's STL computes it for the Windows binary WSL ships
+    /// (code review r3: microsoft/STL <c>stl/inc/filesystem</c>, <c>_Parse_stem</c> and <c>_Find_extension</c>): the file
+    /// name (after the last <c>\</c> or <c>/</c>, and after an <c>X:</c> drive), with an alternate data stream from its
+    /// first <c>:</c> stripped ("strip alternate data streams in intra-filename decomposition"), then cut at its last
+    /// <c>.</c> unless that is its first character; <c>..</c> stays whole. <c>wslg.exe.</c> gives <c>wslg.exe</c>;
+    /// <c>wslg.</c>, <c>wslg.exe:x</c> and <c>wslg.exe:x.y</c> give <c>wslg</c>.
     /// </summary>
     private static string WslStem(string word)
     {
@@ -1387,6 +1390,8 @@ public static class Validation
         name = name[(name.LastIndexOfAny(['\\', '/']) + 1)..];
         if (name.IndexOf(':') is var colon and >= 0)
             name = name[..colon];
+        if (name == "..")
+            return name;
         var dot = name.LastIndexOf('.');
         return dot > 0 ? name[..dot] : name;
     }
