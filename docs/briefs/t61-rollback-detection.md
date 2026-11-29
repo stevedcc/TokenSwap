@@ -38,8 +38,8 @@ and which test failed), `./runtests.sh --unit` after each task, the full `./runt
 as written. Every clock is fixed (`FleetMachine.Clock`/`Time`, set per step as `RecordConflictTests` does); no sleeps.
 Values are inert markers (`marker-v1`, …); no value, seed or URI appears in any message or test failure text.
 
-**No existing test's assertions change.** One test-input change is sanctioned (by the controller, round 4), a second
-is **pending** (P-1 below), and nothing else: Task 5 adds two drivers to `SudoTableDrive` (`TswapTests/Docs/CommandReferenceTests.cs:339`), beside
+**No existing test's assertions change.** Two test-input changes are sanctioned by the controller (round 4, and P-1 below, round 11), and
+nothing else. Round 4's: Task 5 adds two drivers to `SudoTableDrive` (`TswapTests/Docs/CommandReferenceTests.cs:339`), beside
 `vault merge` and `vault reindex` (`:393-395`): `results["vault accept-rollback"] = R(a.Run("", "vault",
 "accept-rollback", "x"));` and `results["vault restore-slots"] = R(a.Run("", "vault", "restore-slots"));`, each run
 without sudo as those are, so each records its "requires sudo" refusal. `SudoTableMatchesBehaviour` (`:218-226`) needs a
@@ -62,7 +62,7 @@ and the sanction is withdrawn:
   bytes as a **conflicted copy** (`File.WriteAllBytes(Copy(RecordFile(_m, _key, name)), older)`); the merged state is
   the newer main file.
 
-**P-1, pending the controller's sanction (GLM r9 I-1): a test-input change in
+**P-1, sanctioned by the controller (round 11; GLM r9 I-1): a test-input change in
 `TswapTests/SecureEnclaveOwnerScopeTests.cs:426-449`** (`Privileged_RecoverSecureEnclave_TheSwitchFails_ExitsWithT5sError_AndChangesNothing`).
 Without it Task 3 fails that test: `recover` calls `ctx.Storage.LoadConfig()` (`TswapCli/Commands/RecoverCommand.cs:62`)
 before the Secure Enclave switch the test fails (`:75`), `LoadConfig` reads the keyring (`RecordVaultStore.cs:181-187`),
@@ -72,23 +72,26 @@ copies `config.json` and the vault folder only) has no `seen-keyring`, so Task 3
 compared at `:448` (every file under the copy's folder) differs. The change: in that test's local `Copy`, after
 `CopyVault(router, copy)`, copy each `seen-keyring-*` file of `router` into `copy` (`File.Copy`; this test only, not
 `RecordVaultTestSupport.CopyVault`, whose round 1-3 sanction stays withdrawn). The router's file
-holds exactly the copy's keyring (its `init` wrote it, Task 3's "After a keyring write"), so the copy's keyring read
-finds nothing new and writes nothing (`SaveKeyring` writes only when the bytes change). It must go in `Copy`, so the
+holds exactly the copy's keyring, so the copy's keyring read finds nothing new and writes nothing (`SaveKeyring` writes only when the bytes change). The router's file is written by the fixture's `add`
+(`TpmVault`, `:132-139`: its `LoadConfig` takes Task 3's read-path baseline), **not** by `init` (MiMo r10 M-1):
+`init` writes the keyring through the detached `folderStore` (`InitCommand.cs:296-297`), which never writes seen files,
+and its config-store `SaveConfig(machine)` (`:303`) carries `Keyring = null`, so it calls no `WriteKeyring`. A fixture
+that only ran `init` would have no `seen-keyring` to copy: any test that copies a vault for this purpose must copy
+`seen-keyring-*` from a source that ran a record command, or run one on the copy's source first. It must go in `Copy`, so the
 two probe folders (`:436`) get it too: `ScopePoint` counts owner switches up to the Secure Enclave's (`:290-313`), each
 config-folder write is one (`FileOwnership.cs:159-162`), and a probe that wrote the baseline while `mac` did not would
 point `FailSwitchAt` past the Secure Enclave's switch. The assertions (`:445-448`) stay word for word. The alternative
 that changes no test, a keyring read that never writes (`seen-keyring` updated only by an operation's save and by
 `WriteKeyring`), departs from the design's §2.7 ("after each keyring read") and stops a keyring-only command (`slots`,
-a failed `recover`) from recording slots it saw, a loosening this brief doesn't take on its own. **Until the
-controller confirms P-1 in the launch message, stop before Task 3 and report.** Name the change and the sanction in
-Task 3's commit message.
+a failed `recover`) from recording slots it saw, a loosening this brief doesn't take (the controller ruled for P-1). Make the change in Task 3's commit and name the
+test, the change and the sanction in its message.
 
 If any other existing test fails because of the new warnings, the notice, the refusal or a new file in the config
 folder, stop and report the test, the failing assertion and why; don't change it. The config-folder snapshots were
 checked at f2e3a5a (GLM r9 I-1) and only the P-1 test is at risk: `MigrateToRecordsTests.cs:107-116` runs on a classic
 vault whose migration writes a detached temp folder (`:192`, `:230`, `:496`); `SecureEnclaveTouchChoiceTests.cs:321-330`
 snapshots only around usage errors (`:337`, `:371`; `recover` throws its at `RecoverCommand.cs:50-51`, before
-`LoadConfig`) on a machine whose `init` already wrote `seen-keyring`; `SlotAddFido2Tests.cs:96-99` snapshots a vault
+`LoadConfig`) on a machine whose fixture ran `init` and `add` (`:47-53`), so `add` already wrote `seen-keyring`; `SlotAddFido2Tests.cs:96-99` snapshots a vault
 made by this build's `init` and `add` (`:35-39`), so nothing is new to save; `VaultMergeTests.cs:58-60` and
 `VaultReindexTests.cs:38-40` snapshot vault folders only.
 
@@ -154,6 +157,17 @@ made by this build's `init` and `add` (`:35-39`), so nothing is new to save; `Va
   these members, stop and report**; don't write one here.
 
 If T60 as merged names any of these differently, use T60's names; if one is missing, stop and report.
+
+## Amendments (brief round 11: MiMo r10, at 8c77a11)
+
+- P-1 sanctioned by the controller: confirmed, the stop before Task 3 dropped.
+- M-1: P-1's source of the router's `seen-keyring` corrected (the fixture's `add`, not `init`), with the rule for other
+  copying tests. M-2: the duplicate-key row is a hard gate, reported in Task 1's commit. M-3: rows for
+  `FloorSawBurned`'s false cases. M-4: three pre-pass break-it-once checks. M-5: `VaultView` already holds the store;
+  no carrier added. M-6: `SaveConfig` is not a fill-only write; a row. M-7: design §2.8's M-12 (`burned`) is Part 1
+  behaviour, out of scope. M-8: the conflict row covers every scanner shape. M-9: the "they throw" claim dropped.
+- MiMo's rulings: (a) confirmed (M-6); (b) confirmed as T60's, not documentation work here (M-7); (c) confirmed and
+  stated under `Accept`.
 
 ## Amendments (brief round 10: GLM r9, at 2a6cf05)
 
@@ -368,8 +382,11 @@ M-4) and `SaveConfig` behaves exactly as today: that covers `init` (`InitCommand
   `VaultView.cs`, outside the Briefs file list: `RecordVaultStore` gains `internal bool FloorSawBurned(string fileName,
   Stamp version)` (reads `seen-records` fresh; false for a detached store, no vault id, a seen file Missing, Damaged,
   Unreadable or Newer (GLM r9 M-10; a `TswapException` from the read propagates, Task 1), or no such entry),
-  and `IsBurnedToken` for `x:discarded` is also true when it returns true for that entry's stamp. Nothing else in
-  `VaultView.cs` changes.
+  and `IsBurnedToken` for `x:discarded` is also true when it returns true for that entry's stamp. No new carrier is
+  needed (MiMo r10 M-5): `VaultView` already holds the store, its primary constructor's `RecordVaultStore store`
+  (`TswapCore/VaultView.cs:24`), and there is no `VaultView` without one; `IsBurnedToken` (`:171`) calls
+  `store.FloorSawBurned(<the record's file name>, <the entry's stamp>)` directly. Nothing else in `VaultView.cs`
+  changes.
 - **R-10, the slot kind word** in the lost-slot warning is a short word computed in Core (the `slots` descriptions live
   in `TswapCli/Commands/SlotsCommand.cs:309-363`, which Core can't call), by these rules in order: Recovery
   `recovery`; then `YubiKeySlotKinds.Classify(slot.HwBlob)` (`TswapCore/Keyring/YubiKeySlotKinds.cs:42`): `Otp`
@@ -481,7 +498,9 @@ public static class SeenFloor
   minus every stamp now in `Retired` (an entry the record retires moves to `Retired`; that is also how a
   `conflicts --clear` or `restore --discarded` on this machine drops it, §1.5). Lists ascending by stamp.
 - `Accept` = `(current.Write, current.Version, current.Deleted, current.Burn, persisted.Entries, F.Retired ∪
-  persisted.Retired minus the stamps in persisted.Entries)` (R-17).
+  persisted.Retired minus the stamps in persisted.Entries)` (R-17). `Accept` is only for a record with a current
+  state (R1, R4): an R2 record has none, and `AcceptRollback` removes its floor instead of calling `Accept` (Task 4;
+  MiMo r10 ruling c).
 
 Tests (`SeenFloorTests`, stamps built from fixed HLCs and two origins A and B; `v10` etc. are version stamps, `t1 < t2`
 burn stamps):
@@ -574,8 +593,8 @@ one: the same text).
 (`EnumerateObject`, not `GetProperty`, so a repeated `Format` is seen whole), walked in document order. **Each value
 is classified on its own** (MiMo r6 I-1, r7 I-1), by its value, never by its spelling:
 - not `ValueKind == JsonValueKind.Number` (`"1"`, `true`, `null`, an object or array): "not a whole number".
-  (`TryGetInt64` and `TryGetDecimal` **throw** `InvalidOperationException` on a non-number, so they are called only on
-  a number.)
+  (`TryGetInt64` and `TryGetDecimal` are called only on a number, `ValueKind == Number` checked first; MiMo r10 M-9.
+  Nothing in the classification depends on what they do for another kind.)
 - a number with `TryGetInt64(out n)` true (the literal integers, `5000000000` included): the integer `n`.
 - any other number (`2.0`, `2e0`, `1e3`, `1.5`, `1.0`, `1e0`, `5000000000.0`, `1e308`, `1e400`): its value, from
   `TryGetDecimal` when that succeeds, else from the raw text (`GetRawText()`) through `double.TryParse(text,
@@ -620,7 +639,8 @@ a source-generated context here, `TswapCore/Broker/BrokerConfig.cs:222-229`) is 
 whole document, nested objects included, so a key inside `Records` listed twice (a dictionary key, not only a
 member of a typed object) is a `JsonException` and gets the generic reason `it doesn't follow format 1 at <path>`;
 there is no separate "listed twice" reason and no reader fallback. If the row shows the option doesn't reject a
-repeated dictionary key (the last floor would win silently), stop and report; don't add a check of your own. A `Records` key must be exactly 64 characters of
+repeated dictionary key (the last floor would win silently), stop and report; don't add a check of your own. The
+row is a hard gate (MiMo r10 M-2): Task 1's commit message says what it showed. A `Records` key must be exactly 64 characters of
 `[0-9a-f]`. A stamp must match `^-?[0-9]{1,19}\.[0-9]{1,10}@[0-9a-f]{32}$`, its milliseconds must fit a `long` (19
 digits can exceed `long.MaxValue`) and its logical part a `uint`, and it must be the canonical form (formatting it back
 gives the same text, so `007.0@…` and `-0.0@…` are damaged). The leading `-` is allowed (GLM r9 M-4): `Hlc.PhysicalMs`
@@ -710,8 +730,12 @@ Tests (`SeenStateTests`, files in a temp config folder; `MachineConfigVaultIdTes
 | `init` of a record vault; `slot accept` (as `SlotAcceptRecordVaultTests`) ; `migrate --to-records`; `init --vault-dir`; `slot request` on a record-store machine whose config had it | `config.json` has the keyring's `VaultId` (`slot request`: kept) |
 | `SaveConfig` (no keyring being saved) on a store whose folder `keyring` holds bytes the codec refuses | `config.json` written as without T61 (same bytes), no `VaultId`, no exception (MiMo r7 M-4). It is the accepted proxy for the `IOException`/`UnauthorizedAccessException` half too: no seam reaches the folder keyring's read (`DirectoryOwnerMatcher` is sealed and `ReadAllBytes`, `FileOwnership.cs:332`, has none; checked at f2e3a5a), and both halves go through the one catch (MiMo r8 M-3) |
 | `config.json` with another vault's `VaultId`; `names` | `VaultId` now the folder keyring's; nothing else in `config.json` changed |
+| `SaveConfig` of a changed config (another `KeyringSlotId`, as `slot accept` writes) on a store whose `config.json` already has a valid `VaultId` (MiMo r10 M-6) | `config.json` holds the changed config, with the same `VaultId` (the save isn't skipped) |
 
-Break-it-once: drop `keepMode: false`; the 0644 row must fail. Write the stamp's origin with `Convert.ToHexString`; the
+Break-it-once: drop `keepMode: false`; the 0644 row must fail. Classify a `Format` number by `TryGetInt64` alone
+(every other number "not a whole number"); the `2.0`/`1e3` Newer rows must fail (MiMo r10 M-4). Drop
+`UnmappedMemberHandling = Disallow`; the unknown-member `X` row must fail. Skip the pre-pass and let the strict parse
+decide `Format`; the "`Format` 2 with an unknown property" row (Newer) must fail. Write the stamp's origin with `Convert.ToHexString`; the
 "floors saved, read back" row must fail (the strict reader rejects upper-case hex). Treat a read `IOException` as
 damaged; the Unreadable row's "bytes unchanged" must fail. Let `KeyringCodec.Decode` decide a first byte of 4 (no
 Newer check); the Newer `seen-keyring` row's "bytes unchanged" must fail. Drop the `-?` from the stamp pattern; the
@@ -793,11 +817,13 @@ input files, so its entries and retirements join that record's `PersistedLineage
 `T` a union), exactly as a load's inputs do, and its state joins the merged state the raise takes `Write` and the
 pair from; a copy left out of the check (undecodable or unmergeable) raises nothing. When the config lacks a valid
 `VaultId` for that keyring, `WriteAll` writes it with
-`LastHlc` (`:2051-2053` at f2e3a5a). Every `VaultId` fill (here, `SaveConfig`, and the seen-records save of R-8) re-reads
-`config.json` just before writing and writes only if the file still lacks a valid `VaultId` for the keyring whose
+`LastHlc` (`:2051-2053` at f2e3a5a). The **fill-only** writes (`WriteAll`'s, and the seen-records save of R-8) re-read
+`config.json` just before writing and write only if the file still lacks a valid `VaultId` for the keyring whose
 records were just authenticated (absent, invalid, or another vault's: R-8's correction; MiMo r6 M-2), changing
-nothing else, so a
-concurrent `slot approve` or `vault move` isn't reverted (round 3, Claude M-11).
+nothing else in the file, so a concurrent `slot approve` or `vault move` isn't reverted (round 3, Claude M-11).
+`SaveConfig` is not a fill-only write (MiMo r10 M-6): it writes exactly the config it is given, as today, plus the
+`VaultId` fill when the given config lacks a valid one; it never skips its own write because `VaultId` is already
+valid (`init`, `slot accept` and every other caller save as before).
 
 **R1 is checked again at save** (design §2.3, round 8 Claude 8), in `WriteAll` for writes from `CommitWrites` and
 `Reindex`, in this order (round 3, I-4):
@@ -990,7 +1016,7 @@ Tests (`RollbackDetectionTests`: `FleetMachine` A, B, C sharing or copying one v
 | a record file deleted; `names`; `create x` | the R2 text with the full name; `create` gets the `Missing` refusal; `accept-rollback --all` clears it |
 | two records rolled back; `names` | one summary line naming both |
 | normal sync: B rotates, the file copied to A | no warning; A's floor raised |
-| a conflict: the older file kept as main, the newer as the copy | no warning |
+| a conflict: the older file kept as main, the newer as the copy, once for each shape `RecordDirectoryScanner` reads (`TswapCore/Keyring/RecordDirectoryScanner.cs:72-86`): `<hash>.sync-conflict-20261114-162020-ABCDEF`, `<hash> (conflicted copy 2026-11-14)`, `<hash> (1)`, `<hash>-DESKTOP-ABC123` (a `[Theory]`; MiMo r10 M-8) | no warning, each |
 | the #312 case (A and B rotate, conflict) on both machines | no rollback warning on either |
 | `conflicts --clear` on B, synced to A | no R4 |
 | an entry dropped by a 0.3.2-shaped merge (main rewritten without the extension, newer write stamp) | R4 "is gone" only; writes work |
@@ -1001,6 +1027,7 @@ Tests (`RollbackDetectionTests`: `FleetMachine` A, B, C sharing or copying one v
 | `delete y` of a name never seen (no floor, no file) | `Secret 'y' not found`, as today |
 | `vault move <new folder>` on a config with `VaultId` | `config.json` still has it; the seen files stay in the config folder |
 | an entry's burned flag rolled back (pre-burn file back, entry present) | the R4 burn text; `{{x:discarded}}` still warns burned |
+| the same, with `seen-records` then made Missing (deleted), Damaged (not JSON), Newer (`Format` 2) and Unreadable (the `Read` seam throws `IOException`), each in turn (MiMo r10 M-3) | `{{x:discarded}}` gives the value with no burned warning (`FloorSawBurned` false), plus that file's own text (none for Missing, beyond R-7's notice rule) |
 | A burns `v10`; B rotates to `v12`; sync; `names`, `rotate` on A | no warning; `rotate` works |
 | A and B burn `v10` concurrently; sync | no warning |
 | `conflicts --ack`, `--clear`, `restore --discarded` on an R1 record | each the `Older` refusal |
@@ -1107,8 +1134,8 @@ save-time refusal without printing the R1 text first (the `BeforeSaveCheck` put-
 
 ## Task 3: the keyring check, the unlock texts and `restore-slots`
 
-**Start only once the controller has confirmed P-1** (the `SecureEnclaveOwnerScopeTests` test-input change, at the
-top); write that change in this task's commit, with the test named in its message.
+This task's commit carries P-1 (the sanctioned `SecureEnclaveOwnerScopeTests` test-input change, at the top), with
+the test named in its message.
 
 ### The check (`ReadKeyringWithCopies`, `:254-286`)
 
@@ -1432,7 +1459,10 @@ warns).
 ## Out of scope
 
 - Part 1 (#312, T60): entries, `T`, the merge rule, `tswap conflicts`, `restore --discarded`, `{{x:discarded}}` beyond
-  R-9.
+  R-9. That includes design §2.8's M-12 bullet (`burned` lists the record's burn list only; the entry's own copy shows
+  in `tswap conflicts` as ` [BURNED]`): it describes Part 1's listing, which T60 builds (its `conflicts` and `names`
+  marks, T60 brief "`names`" and `ConflictsCommand.cs`); T61 changes nothing in `burned` and adds no text for it
+  (MiMo r10 M-7).
 - A MAC over the seen files (design L4), auto-repair of slots, slot revocation, a purge command (R2 assumes none).
 - The `vault-password` file going back (the design's non-goals).
 - A `--verbose` flag for the store (R-3).
