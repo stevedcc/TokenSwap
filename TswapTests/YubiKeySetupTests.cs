@@ -1144,6 +1144,45 @@ public sealed partial class YubiKeySetupTests : IDisposable
     }
 
     [Fact]
+    public void Setup_KeyRefusesEveryTime_SaysNothingWrittenWithDetail()
+    {
+        var fake = new FakeOtpKeys().WithKey(SerialA);
+        fake.Slot2Empty.Add(SerialA);
+        fake.NothingWrittenFirst[SerialA] = 10;
+        var n = new StringWriter { NewLine = "\n" };
+        var pauses = new List<TimeSpan>();
+        var keys = new SdkYubiKeyService(fake, YubiKeyAccessTexts.CurrentOs(), notices: n, pause: pauses.Add);
+
+        var r = Setup(keys, ["--no-touch"]);
+
+        Assert.NotEqual(0, r.Exit);
+        Assert.Equal(3, fake.Programs.Count);
+        Assert.Equal(2, pauses.Count);
+        Assert.Contains($"Programming failed (fake NothingWritten): YubiKey {SerialA}'s programming sequence number did not advance", r.Err);
+        Assert.Contains("To confirm, run `tswap names`:", r.Err);
+        Assert.DoesNotContain("half-written", r.Err);
+    }
+
+    [Fact]
+    public void Setup_KeyRefusesTwiceWithNothingWritten_ProgramsOnTheThird()
+    {
+        var fake = new FakeOtpKeys().WithKey(SerialA);
+        fake.Slot2Empty.Add(SerialA);
+        fake.NothingWrittenFirst[SerialA] = 2;
+        var n = new StringWriter { NewLine = "\n" };
+        var pauses = new List<TimeSpan>();
+        var keys = new SdkYubiKeyService(fake, YubiKeyAccessTexts.CurrentOs(), notices: n, pause: pauses.Add);
+
+        var r = Setup(keys, ["--no-touch"]);
+
+        Assert.True(r.Exit == 0, r.All);
+        Assert.Contains($"YubiKey {SerialA} slot 2: HMAC-SHA1 challenge-response, no touch required", r.Out);
+        Assert.Equal(3, fake.Programs.Count);
+        Assert.Equal(SdkYubiKeyService.ProgramRetryNotice(SerialA, 2) + "\n" + SdkYubiKeyService.ProgramRetryNotice(SerialA, 3) + "\n",
+            n.ToString());
+    }
+
+    [Fact]
     public void Setup_VerifyWrongAnswer_SaysMismatch()
     {
         var keys = EmptySlot(SerialA);

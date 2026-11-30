@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -17,20 +18,44 @@ public sealed class SdkYubiKeyService : IYubiKeyService
     private readonly IOtpKeys _keys;
     private readonly OSPlatform _os;
     private readonly TextWriter? _verboseOut;
+    private readonly TextWriter? _notices;
+    private readonly Action<TimeSpan> _pause;
 
-    /// <summary>Real keys, through Yubico's SDK.</summary>
-    public SdkYubiKeyService(TextWriter? verboseOut = null)
-        : this(new YubicoOtpKeys(), YubiKeyAccessTexts.CurrentOs(), verboseOut)
+    /// <summary>Brief T66 (#302): how many times <see cref="ProgramSlot2"/> tries (the first try and two retries).</summary>
+    internal const int ProgramAttempts = 3;
+
+    /// <summary>
+    /// Brief T66 (#302): the pause before each retry of <see cref="ProgramSlot2"/>: Yubico's own conservative
+    /// interface-switch wait (3.01 s, the SDK's value for keys without fast reclaim).
+    /// </summary>
+    internal static readonly TimeSpan ProgramRetryPause = TimeSpan.FromSeconds(3);
+
+    /// <summary>Brief T66 (#302): the line written before retry <paramref name="nextAttempt"/> (the first try is 1).</summary>
+    internal static string ProgramRetryNotice(int serial, int nextAttempt) =>
+        $"YubiKey {serial}'s programming sequence number did not advance after the configure command (the SDK reports the " +
+        $"configuration as not taken); trying again in {ProgramRetryPause.TotalSeconds.ToString("0", CultureInfo.InvariantCulture)} " +
+        $"seconds (attempt {nextAttempt} of {ProgramAttempts}); touch the key again if it flashes...";
+
+    /// <summary>Real keys, through Yubico's SDK; <paramref name="notices"/> receives the retry lines (brief T66).</summary>
+    public SdkYubiKeyService(TextWriter? verboseOut = null, TextWriter? notices = null)
+        : this(new YubicoOtpKeys(), YubiKeyAccessTexts.CurrentOs(), verboseOut, notices)
     {
     }
 
     /// <summary>Tests: any device seam, any OS's texts.</summary>
-    internal SdkYubiKeyService(IOtpKeys keys, OSPlatform os, TextWriter? verboseOut = null)
+    /// <param name="pause">The wait between program tries (null: <see cref="Thread.Sleep(TimeSpan)"/>); a test seam.</param>
+    internal SdkYubiKeyService(IOtpKeys keys, OSPlatform os, TextWriter? verboseOut = null, TextWriter? notices = null,
+        Action<TimeSpan>? pause = null)
     {
         _keys = keys;
         _os = os;
         _verboseOut = verboseOut;
+        _notices = notices;
+        _pause = pause ?? Thread.Sleep;
     }
+
+    /// <summary>Brief T66: where the retry lines go (for the wiring test).</summary>
+    internal TextWriter? Notices => _notices;
 
     public bool IsSimulated => false;
 
@@ -161,20 +186,40 @@ public sealed class SdkYubiKeyService : IYubiKeyService
         return Call(serial, () => _keys.Slot2(serial));
     }
 
+    /// <summary>
+    /// Brief T66 (#302): programs slot 2, trying up to <see cref="ProgramAttempts"/> times while the key reports
+    /// <see cref="OtpFailure.NothingWritten"/>, with <see cref="ProgramRetryNotice"/> on the notices writer and a
+    /// <see cref="ProgramRetryPause"/> before each retry; any other outcome stops at once. Safe to repeat because
+    /// NothingWritten means the SDK's <c>OtpErrorTransform</c> found the key's programming sequence number unchanged after
+    /// the configure command, and each try draws, programs and verifies a fresh secret. Two limits read a write that was
+    /// taken as unchanged: a sequence number wrapping to 0 while a slot is configured, and another program writing the
+    /// OTP application between the SDK's status read and the command. A retry repairs either (a fresh, verified secret);
+    /// only a false "unchanged" on the last attempt goes unrepaired, which is why the final message says what the key
+    /// reported, not that slot 2 is as it was. Runs inside the caller's one YubiKey lock hold.
+    /// </summary>
     public void ProgramSlot2(int serial, bool requireTouch)
     {
         RequireReachable(serial);
-        try
+        for (var attempt = 1; ; attempt++)
         {
-            _keys.ProgramSlot2(serial, requireTouch);
-        }
-        catch (OtpKeysException e) when (e.Kind is OtpFailure.NothingWritten or OtpFailure.ProgramFailed or OtpFailure.VerifyWrong or OtpFailure.VerifyNoAnswer)
-        {
-            throw new YubiKeyProgramException(e.Kind, serial, e.Detail);
-        }
-        catch (OtpKeysException e)
-        {
-            throw Describe(e, serial);
+            try
+            {
+                _keys.ProgramSlot2(serial, requireTouch);
+                return;
+            }
+            catch (OtpKeysException e) when (e.Kind is OtpFailure.NothingWritten && attempt < ProgramAttempts)
+            {
+                _notices?.WriteLine(ProgramRetryNotice(serial, attempt + 1));
+                _pause(ProgramRetryPause);
+            }
+            catch (OtpKeysException e) when (e.Kind is OtpFailure.NothingWritten or OtpFailure.ProgramFailed or OtpFailure.VerifyWrong or OtpFailure.VerifyNoAnswer)
+            {
+                throw new YubiKeyProgramException(e.Kind, serial, e.Detail);
+            }
+            catch (OtpKeysException e)
+            {
+                throw Describe(e, serial);
+            }
         }
     }
 
