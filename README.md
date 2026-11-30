@@ -39,6 +39,7 @@ determined local actor. What it protects against, and what it doesn't:
 ### Install
 
 Download the latest release, write the install script, read it, run it. Nothing is piped into a shell.
+To check a download's signature or build provenance first: [Check a download](docs/install.md#check-a-download).
 
 **macOS** (14 Sonoma or later, Apple silicon): the signed, notarised installer package puts `tswap` in
 `/usr/local/bin` (you can also double-click the `.pkg`); `installscript` then adds the agent skill and shell
@@ -73,11 +74,12 @@ Desktop distributions have everything this needs; a minimal image (a container, 
 
 ```powershell
 mkdir ~\tswap -Force; cd ~\tswap
-Invoke-WebRequest https://github.com/stevedcc/TokenSwap/releases/latest/download/tswap-win-x64.zip -OutFile tswap-win-x64.zip
+Invoke-WebRequest https://github.com/stevedcc/TokenSwap/releases/latest/download/tswap-win-x64.zip -OutFile tswap-win-x64.zip -UseBasicParsing
 Expand-Archive tswap-win-x64.zip -DestinationPath . -Force
 .\tswap installscript > installTswap.ps1
-# read installTswap.ps1, then (Bypass applies to this one run only, no setting changes):
-powershell -ExecutionPolicy Bypass -File .\installTswap.ps1
+# read installTswap.ps1, then run it in the same shell that wrote it:
+powershell -ExecutionPolicy Bypass -File .\installTswap.ps1   # Windows PowerShell (Bypass: this run only)
+# or, in PowerShell 7:  pwsh -File .\installTswap.ps1
 ```
 
 You need one hardware backend: a YubiKey, a FIDO2 security key, a TPM 2.0 (Linux, Windows) or a Mac's Secure

@@ -135,7 +135,7 @@ Each [release](https://github.com/stevedcc/TokenSwap/releases) has an archive pe
 and, from v0.3.0, the macOS installer package `tswap-osx-arm64.pkg` ([below](#macos-installer-package)).
 
 Unpack it into a folder of your own and run `tswap` from there, or install it with
-[`installscript`](#installing-with-installscript).
+[`installscript`](#installing-with-installscript). tswap runs code from that folder, so keep it writable only by you.
 
 **macOS: two files.** The macOS archive holds `tswap` and `libtswapse.dylib` (the Secure Enclave
 support). Both need macOS 14 (Sonoma) or later: from the .NET 11 build on, tswap itself targets macOS 14
@@ -308,11 +308,14 @@ bash installTswap.sh
 ```powershell
 tswap installscript > installTswap.ps1
 # Review installTswap.ps1, then:
-powershell -ExecutionPolicy Bypass -File .\installTswap.ps1   # or, in PowerShell 7: pwsh installTswap.ps1
+powershell -ExecutionPolicy Bypass -File .\installTswap.ps1   # in Windows PowerShell
+pwsh -File .\installTswap.ps1                                  # in PowerShell 7
 ```
 
-The script needs Windows PowerShell 5.1 or later. Windows PowerShell's default execution policy refuses to run any
-script file; `-ExecutionPolicy Bypass` lifts that for this one run and changes no setting.
+The script needs Windows PowerShell 5.1 or later. Run it in the same shell that wrote it: PowerShell 7's `>` writes
+UTF-8 without a byte order mark, which Windows PowerShell reads in the ANSI code page. Windows PowerShell's default
+execution policy refuses to run any script file; `-ExecutionPolicy Bypass` lifts that for this one run and changes
+no setting.
 
 ## Windows notes
 
