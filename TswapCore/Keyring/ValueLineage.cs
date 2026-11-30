@@ -110,7 +110,7 @@ public static class ValueLineageCodec
     private const byte Format = 1;
     private const byte BurnedFlag = 0x01;
     private const int StampSize = SecretRecordCodec.StampSize;
-    private const int FingerprintEntrySize = 1 + 4 + 8 + FingerprintEntry.HmacLength;
+    private const int FingerprintEntrySize = SecretRecordCodec.FingerprintEntrySize;
     private const int SectionOverhead = 12 + 16; // AES-GCM nonce + tag
     private const int MaxEntriesInLayout = byte.MaxValue;
     private const int MaxLabelBytes = byte.MaxValue;
@@ -157,11 +157,11 @@ public static class ValueLineageCodec
     public static byte[] Encode(ValueLineage lineage)
     {
         ArgumentNullException.ThrowIfNull(lineage);
-        CheckStamps(lineage.Superseded, "superseded");
-        CheckStamps(lineage.Retired, "retired");
+        CheckStamps(lineage.Superseded, "superseded", nameof(lineage));
+        CheckStamps(lineage.Retired, "retired", nameof(lineage));
         if (lineage.Discarded.Count > MaxEntriesInLayout)
             throw new ArgumentException($"A value lineage holds at most {MaxEntriesInLayout} values a merge set aside", nameof(lineage));
-        CheckAscending(lineage.Discarded.Select(e => e.Version), "values a merge set aside");
+        CheckAscending(lineage.Discarded.Select(e => e.Version), "values a merge set aside", nameof(lineage));
 
         long total = HeaderSize + (long)StampSize * (lineage.Superseded.Count + lineage.Retired.Count);
         var lengths = new int[lineage.Discarded.Count];
@@ -303,20 +303,20 @@ public static class ValueLineageCodec
 
     // ── encoding ────────────────────────────────────────────────────────────────────
 
-    private static void CheckStamps(IReadOnlyList<Stamp> stamps, string what)
+    private static void CheckStamps(IReadOnlyList<Stamp> stamps, string what, string paramName)
     {
         if (stamps.Count > MaxStamps)
-            throw new ArgumentException($"A value lineage holds at most {MaxStamps} {what} stamps", nameof(stamps));
-        CheckAscending(stamps, $"{what} stamps");
+            throw new ArgumentException($"A value lineage holds at most {MaxStamps} {what} stamps", paramName);
+        CheckAscending(stamps, $"{what} stamps", paramName);
     }
 
-    private static void CheckAscending(IEnumerable<Stamp> stamps, string what)
+    private static void CheckAscending(IEnumerable<Stamp> stamps, string what, string paramName)
     {
         Stamp? last = null;
         foreach (var stamp in stamps)
         {
             if (last is not null && stamp.CompareTo(last) <= 0)
-                throw new ArgumentException($"The value lineage's {what} are not strictly ascending", nameof(stamps));
+                throw new ArgumentException($"The value lineage's {what} are not strictly ascending", paramName);
             last = stamp;
         }
     }
@@ -325,7 +325,7 @@ public static class ValueLineageCodec
     {
         if (entry.Acknowledgements.Count > MaxAcknowledgements)
             throw new ArgumentException($"A value a merge set aside holds at most {MaxAcknowledgements} acknowledgements", nameof(entry));
-        CheckAscending(entry.Acknowledgements.Select(a => a.Stamp), "acknowledgements");
+        CheckAscending(entry.Acknowledgements.Select(a => a.Stamp), "acknowledgements", nameof(entry));
         foreach (var ack in entry.Acknowledgements)
         {
             if (ack.By is null)
@@ -498,7 +498,7 @@ public static class ValueLineageCodec
             }
             catch (TswapException e)
             {
-                throw Malformed($"a fingerprint set ({e.Message})");
+                throw Malformed($"a fingerprint set ({e.Message})", e);
             }
         }
         Need(data, offset, 4, "section length");
@@ -531,5 +531,6 @@ public static class ValueLineageCodec
         }
     }
 
-    private static TswapException Malformed(string what) => new($"Malformed value lineage: {what}");
+    private static TswapException Malformed(string what, Exception? inner = null) =>
+        new($"Malformed value lineage: {what}", inner: inner);
 }

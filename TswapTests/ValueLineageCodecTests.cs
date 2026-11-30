@@ -163,6 +163,7 @@ public sealed class ValueLineageCodecTests
     [
         "256 entries", "65 superseded", "65 retired", "9 acknowledgements", "256-byte label", "65,535-byte reason",
         "empty label", "1-byte section", "27-byte section",
+        "15-byte HMAC", "256 set entries", "negative fingerprint length",
     ];
 
     private static ValueLineage OutOfBoundsLineage(string which) => which switch
@@ -176,6 +177,12 @@ public sealed class ValueLineageCodecTests
         "empty label" => Lineage(discarded: [Entry(S(4000), acks: Acks(1, ""))]),
         "1-byte section" => Lineage(discarded: [Entry(S(4000), section: Section(1))]),
         "27-byte section" => Lineage(discarded: [Entry(S(4000), section: Section(27))]),
+        "15-byte HMAC" => Lineage(discarded: [Entry(S(4000), set: Set(12) with
+            { Entries = [.. Set(12).Entries.Select((e, i) => i == 3 ? e with { Hmac = new byte[15] } : e)] })]),
+        "256 set entries" => Lineage(discarded: [Entry(S(4000), set: new FingerprintSet(SecretVariants.CurrentSetVersion,
+            [.. Enumerable.Repeat(Set(1).Entries[0], 256)]))]),
+        "negative fingerprint length" => Lineage(discarded: [Entry(S(4000), set: Set(12) with
+            { Entries = [.. Set(12).Entries.Select((e, i) => i == 5 ? e with { Length = -1 } : e)] })]),
         _ => throw new ArgumentOutOfRangeException(nameof(which)),
     };
 
@@ -184,10 +191,24 @@ public sealed class ValueLineageCodecTests
     public void Encode_PastTheLayoutsBounds_Throws(string which) =>
         Assert.Throws<ArgumentException>(() => ValueLineageCodec.Encode(OutOfBoundsLineage(which)));
 
+    [Theory]
+    [InlineData("65 superseded", "lineage")]
+    [InlineData("65 retired", "lineage")]
+    [InlineData("superseded descending", "lineage")]
+    [InlineData("retired duplicate", "lineage")]
+    [InlineData("entries descending", "lineage")]
+    [InlineData("acknowledgements descending", "entry")]
+    [InlineData("acknowledgements duplicate", "entry")]
+    public void Encode_NamesTheParameterThatHoldsTheBadList(string which, string paramName)
+    {
+        var lineage = which.StartsWith("65 ", StringComparison.Ordinal) ? OutOfBoundsLineage(which) : DisorderedLineage(which);
+        Assert.Equal(paramName, Assert.Throws<ArgumentException>(() => ValueLineageCodec.Encode(lineage)).ParamName);
+    }
+
     [Fact]
     public void Encode_AtTheBounds_RoundTrips()
     {
-        // 255 two-byte characters: a label of 255 bytes is 127 'é' (254 bytes) plus one 'a'.
+        // A label of 255 bytes: 127 two-byte 'é' (254 bytes) plus one 'a'.
         var label = Many('é', 127) + "a";
         var reason = Many('é', 32_767);
         Assert.Equal(255, Encoding.UTF8.GetByteCount(label));
@@ -357,8 +378,13 @@ public sealed class ValueLineageCodecTests
     }
 
     [Fact]
-    public void Decode_ASectionLengthPastTheData_IsMalformed() =>
-        AssertMalformed(Patched(b => BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(Entry1SectionLengthAt, 4), 61)));
+    public void Decode_ASectionLengthPastTheData_IsMalformed()
+    {
+        // The last entry's section (28 bytes, the data's end) given a length of 29.
+        var bytes = Patched(b => BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(b.Length - 28 - 4, 4), 29));
+        var ex = Assert.Throws<TswapException>(() => ValueLineageCodec.Decode(bytes));
+        Assert.Equal("Malformed value lineage: truncated value section", ex.Message);
+    }
 
     [Fact]
     public void Decode_BadUtf8_InALabelOrAReason_IsMalformed()
@@ -373,6 +399,7 @@ public sealed class ValueLineageCodecTests
     {
         var ex = Assert.Throws<TswapException>(() => ValueLineageCodec.Decode(Patched(b => b[Entry1HasFingerprintsAt + 3] = 200)));
         Assert.StartsWith("Malformed value lineage: a fingerprint set (Malformed record: unknown variant kind 200", ex.Message);
+        Assert.StartsWith("Malformed record: unknown variant kind 200", Assert.IsType<TswapException>(ex.InnerException).Message);
     }
 
     [Fact]
@@ -515,6 +542,21 @@ public sealed class ValueLineageCodecTests
             var ex = Assert.Throws<TswapException>(() => ValueLineageCodec.With(list, lineage));
             Assert.StartsWith("Malformed value lineage: ", ex.Message);
         }
+    }
+
+    /// <summary>A single malformed <c>0x0103</c>: format 0, empty data, a format 1 that doesn't decode.</summary>
+    public static TheoryData<byte[]> SingleMalformed() => [[0, 1, 2], [], [1, 2, 3]];
+
+    [Theory]
+    [MemberData(nameof(SingleMalformed))]
+    public void With_AndForcesFormatThree_OnASingleMalformedLineage_Throw(byte[] data)
+    {
+        IReadOnlyList<RecordExtension> list = [Ext(0x0100, 1), Ext(ValueLineageCodec.Type, data)];
+        foreach (var lineage in new[] { Full(), null })
+            Assert.StartsWith("Malformed value lineage: ",
+                Assert.Throws<TswapException>(() => ValueLineageCodec.With(list, lineage)).Message);
+        Assert.StartsWith("Malformed value lineage: ",
+            Assert.Throws<TswapException>(() => ValueLineageCodec.ForcesFormatThree(list)).Message);
     }
 
     [Fact]

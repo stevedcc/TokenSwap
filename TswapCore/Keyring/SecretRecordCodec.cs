@@ -384,7 +384,8 @@ public static class SecretRecordCodec
     private const byte ValueRole = 0x02;
     private const byte CurrentRole = 0;
     private const byte PreviousRole = 1;
-    private const int FingerprintEntrySize = 1 + 4 + 8 + FingerprintEntry.HmacLength;
+    /// <summary>One fingerprint entry as metadata stores it: kind 1, length 4, rolling hash 8, HMAC 16.</summary>
+    internal const int FingerprintEntrySize = 1 + 4 + 8 + FingerprintEntry.HmacLength;
     private const int SectionOverhead = 12 + 16; // AES-GCM nonce + tag
 
     // recordType(1) + version stamp + createdMs(8) + nameLength(2)
