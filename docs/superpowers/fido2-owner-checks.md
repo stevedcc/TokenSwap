@@ -491,8 +491,9 @@ sudo --preserve-env=TSWAP_CONFIG_DIR "$T" slot add --fido2 --no-password   # a t
    unchanged.): YubiKey <spare>'s programming sequence number did not advance after the configure
    command (the SDK reports the configuration as not taken), so tswap treats slot 2 as unchanged.`
    and the rest of that message, and check it as it says: `"$T" names` should still open through
-   the OTP slot with a touch and no PIN. Then `"$T" names`: the OTP slot is dead now (`slots` still
-   lists it), so the unlock falls through to the FIDO2 slot and asks for the PIN.
+   the OTP slot with a touch and no PIN. When setup succeeds (the usual case), `"$T" names` instead
+   shows the OTP slot is dead now (`slots` still lists it), so the unlock falls through to the FIDO2
+   slot and asks for the PIN.
 3. The FIDO2 slot on another key (optional; needs the Token2 and libfido2, as in C1). Fresh folders:
    `export TSWAP_CONFIG_DIR="$W/t66-cross-config"`, `"$T" init --yubikey --no-password --no-recovery --folder
    "$W/vault-t66-cross"` on the spare, then, with the Token2 plugged in too, `sudo --preserve-env=TSWAP_CONFIG_DIR
