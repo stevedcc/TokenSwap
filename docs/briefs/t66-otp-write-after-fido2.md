@@ -89,12 +89,24 @@ tells the user how to check (`tswap names`) and what to do if the vault no longe
 **What precedes the write on Linux and macOS.** Three SDK FIDO steps, all before `ProgramSlot2`, all on the key that
 holds the vault's FIDO2 slot (`VaultUnlocker.cs:463` → `Fido2Service.Locate`, `:105-111`): (1) the silent holder probe,
 `keys.FindHolder` (`Fido2Service.cs:111`; `CompositeFido2Keys.FindHolder`, which asks the SDK first, `:52-62`), which
-for every listed YubiKey opens a FIDO connection, sends a GetAssertion with user presence off and no PIN, and disposes
-the connection (`SdkFido2Session.cs:30-34`, listing `:93-97`); (2) the PIN + touch assertion
+for each listed YubiKey in turn, up to and including the first one that holds the credential (`FirstHolder`,
+`SdkFido2Session.cs:68-84`), opens a raw FIDO connection with `device.Connect`, sends a GetAssertion with user presence
+off and no PIN, and disposes the connection (`SdkFido2Session.cs:30-34`, listing `:93-97`); no `Fido2Session` is opened
+on a key that is only probed; (2) the PIN + touch assertion
 (`SdkFido2Keys.Verified`, below); (3) the SDK's dispose-time `SelectApplication(Management)`, which
 `ApplicationSession.Dispose` sends before closing the connection (`ApplicationSession.cs:135-143`, Yubico.NET.SDK
-1.18.1; tswap's `SdkFido2Session.Dispose` forwards to it). The probe visits **every** plugged-in YubiKey, not only the
-holder, so a spare that holds no FIDO2 slot still gets steps (1) and (3). Windows is the only OS with no SDK FIDO
+1.18.1) and so follows only a `Fido2Session` opened on the key: tswap's `Read` after the probe found the holder
+(`SdkFido2Session.cs:118`, also `Find()`) and `SdkFido2Session.Dispose` (`:208`, the PIN session). The probe's own raw
+connection is closed without a select (`FidoConnection.Dispose` is only the pipeline clean-up and the HID close,
+`FidoConnection.cs:60-72`; stated by both round-4 reviewers from the SDK source, which is not in this checkout, and it
+only affects how the owner's runs are read). So a **spare that holds no FIDO2 slot gets step (1) only**: in the
+cross-key run `Fido2Service.Locate` returns `Found` as soon as libfido2 names the Token2 (`Fido2Service.cs:111-113`),
+before `keys.Find`, and `CompositeFido2Keys.FindHolder` asks the SDK first (`:52-68`, the SDK lists only Yubico keys),
+so the spare is probed (it is listed, and no holder is found before it) but no session is opened on it. A spare that
+**does** hold the slot (the same-key run) gets (1), (2) and (3). Each `OtpSession` tswap opens later (the state read,
+each retry) does not close its keyboard HID connection on dispose (SDK behaviour, round-4 GLM M-6, informational and
+already true today between `GetSlot2State` and `ProgramSlot2`): the connection is left to the finaliser, so "opens a
+new `OtpSession`" never means the old one was closed. Windows is the only OS with no SDK FIDO
 traffic at all (its FIDO2 check goes through the webauthn dialog).
 
 **The same-key FIDO2 check and the SDK's interface switch.** The listing returns the same `YubiKeyDevice` object for a
@@ -194,9 +206,10 @@ keyboard timeout, `YubicoOtpKeys.Classify`), so that clause stays true (MiMo r1 
 
 Break-it-once: in `ConfigureFailure`, compare with `SWConstants.WarningNvmChanged` instead → the `0x6200` and `0x6300`
 rows fail. Delete the `NothingWritten` arm in `YubiKeyCommand.Program` → `Setup_NothingWritten_SaysNothingWasWritten`
-fails. Remove `NothingWritten` from `SdkYubiKeyService.ProgramSlot2`'s filter →
-`ProgramSlot2_NothingWritten_ReachesTheCommandAsItsKind` fails (Task 2's retry loop sits in front of it, so run that test
-with the loop in place; it gets three tries, then the `Describe` kind instead of `NothingWritten`). `Configure` itself needs
+fails. Remove `NothingWritten` from `SdkYubiKeyService.ProgramSlot2`'s filter (`:171`, as it stands in Task 1) →
+`ProgramSlot2_NothingWritten_ReachesTheCommandAsItsKind` fails (the `Describe` kind instead of `NothingWritten`, so its
+`Assert.Throws<YubiKeyProgramException>` fails). Task 2 reshapes that code, so its own version of this break is named
+there. `Configure` itself needs
 a key, so it is covered by the owner's check, not by a unit test; so is the rewritten catch filter at `:208`
 (`when (e is not OtpKeysException)`): say both in the commit message.
 
@@ -242,8 +255,10 @@ compile unchanged.
 
 **`FakeOtpKeys`**: new knob `public Dictionary<int, int> NothingWrittenFirst { get; } = [];` — per serial, how many
 program calls fail with `OtpKeysException(NothingWritten, serial, "fake NothingWritten")` before the existing behaviour
-applies; checked after `Busy` and before `ProgramOutcome`, and decremented per call. Every call is still recorded in
-`Programs`.
+applies; checked **first**, before `Busy` and before `ProgramOutcome` (so `ProgramSlot2_NothingWrittenThenBusy_StopsThere`,
+which sets both, gets `NothingWritten` on call 1 and `Busy` on call 2), and decremented per call. Every call is still
+recorded in `Programs`. No existing test sets the knob, so `ProgramSlot2_KeyBusy_SaysBusyAndProgramsNothing` and the
+`Busy` row of `ProgramSlot2_OtherFailures_NeverRetried` (knob unset) are unaffected.
 
 **`SdkYubiKeyServiceTests.Service`** (`:19-20`): gains `List<TimeSpan>? pauses = null, TextWriter? notices = null` and
 always passes a pause: `pauses is null ? _ => throw new InvalidOperationException("unexpected pause") : pauses.Add`, so
@@ -274,7 +289,10 @@ Widen the retry filter to `NothingWritten or ProgramFailed` → `ProgramSlot2_Ot
 fails. Drop the `_pause` call → the pause assertions fail. Drop `notices` from `CliHost.YubiKeyService`'s `new
 SdkYubiKeyService(...)` → `YubiKeyService_PassesNotices` fails. Replace the retry's `catch (OtpKeysException e) when`
 handling of other kinds by a blanket `throw new YubiKeyProgramException(e.Kind, ...)` (so `Busy` is rewrapped) →
-`ProgramSlot2_NothingWrittenThenBusy_StopsThere` fails. (`:76` passing `console.Error` is seen in the owner's
+`ProgramSlot2_NothingWrittenThenBusy_StopsThere` fails. Let the last attempt's `NothingWritten` fall to `Describe`
+instead of becoming `YubiKeyProgramException(NothingWritten, ...)` → `ProgramSlot2_NothingWrittenEveryTime_StopsAfterThree`
+and `ProgramSlot2_NothingWritten_ReachesTheCommandAsItsKind` fail (their `Assert.Throws<YubiKeyProgramException>`).
+(`:76` passing `console.Error` is seen in the owner's
 check: the retry lines on stderr.)
 
 ## Task 3: docs and comments
@@ -285,10 +303,14 @@ check: the retry lines on stderr.)
   show; record how many. If all three tries are refused, expect `Programming failed (the key's answer to the
   configure command: Warning, state of non-volatile memory is unchanged.): YubiKey <spare>'s programming sequence number did not advance after the configure command (the SDK reports the configuration as not taken), so tswap treats slot 2
   as unchanged.` and the rest of that
-  message, and check it as it says: `"$T" names` should still open through the OTP slot with a touch and no PIN." Say in step 3 that the spare still sees the SDK's holder probe (so the run separates "probe is enough" from "needs
-  the PIN assertion"; it is not a no-FIDO2-traffic control, and no prediction is written). Then
+  message, and check it as it says: `"$T" names` should still open through the OTP slot with a touch and no PIN." Say in step 3 that the spare still sees the SDK's holder probe (step (1) only, no session is opened on it) and that
+  seconds of other work follow before the write (libfido2's probe of the Token2, its PIN and touch), so the run only
+  records whether a probe followed by that gap still leaves the key refusing; it does not separate the probe from the
+  PIN-authenticated assertion, it is not a no-FIDO2-traffic control, and no prediction is written. Then
   add the three optional runs of "Owner check" below (cross-key, macOS, Windows) as B8 steps 3, 4 and 5, in the doc's style (`$T`, `$W`, `<spare>`), and
-  the note on leftover FIDO2 credentials from "Afterwards".
+  the note on leftover FIDO2 credentials from "Afterwards" (the doc has no "Afterwards" section: its closing section
+  is "## Clean up", `fido2-owner-checks.md:773-785`, and its last paragraph, `:783-784`, already says what B leaves on
+  the spare; put the note there, as one more sentence).
 - No user doc describes the programming failures (`grep -rn "half-written" docs` finds only plans, briefs and release
   notes); the 0.3.3 release notes, written at release, say #302 is fixed. Nothing else to change.
 
@@ -297,7 +319,7 @@ Evidence in the commit message: the `grep` output, and `./runtests.sh --unit` pa
 ## Owner check (hardware, not CI)
 
 Who: the owner (PIN and touches). Where: the machine the spare YubiKey 5C (serial 40107596, firmware 5.8.0) is
-plugged into, with only the spare plugged in for steps 1-2. **Start from:** the spare's slot 2 configured (touch-required, as B6 leaves it; set it with `yubikey setup` if unsure)
+plugged into, with only the spare plugged in for steps 1-2. **Start from:** the spare's slot 2 configured (touch-required, as B6 leaves it; if unsure, set it with `TSWAP_CONFIG_DIR="$W/no-vault" "$T" yubikey setup --replace --touch --serial 40107596`: plain `setup` refuses on a configured slot, `YubiKeyCommand.cs:56-62`)
 and a FIDO2 PIN set on it (without one, `slot add --fido2` takes B9's set-PIN path and the run has an extra step). Build this branch's head as in AGENTS.md ("Building and
 Running"), then, with the owner-checks doc's setup (`T`, `W`):
 
@@ -324,10 +346,12 @@ half-written`); `names` must still open through the OTP slot.
 **Optional: the FIDO2 slot on another key** (B8 step 3 in the doc). Fresh folders (`$W/t66-cross-config`,
 `$W/vault-t66-cross`): `init --yubikey` on the spare as above, then with the Token2 plugged in too,
 `sudo --preserve-env=TSWAP_CONFIG_DIR "$T" slot add --fido2 --no-password` and pick the Token2 (needs libfido2, as in
-C1), then unplug nothing and run the setup command above (the Token2's PIN and touch for the check). The spare still gets the SDK's silent holder probe (no PIN) before the write, so this run is not "no FIDO2 traffic"; it
-tells which traffic matters. Record whether retry lines show: none means the refusal needs the PIN-authenticated
-assertion on the same key; some means any recent SDK FIDO traffic on the key is enough. Same pass lines either way;
-record them.
+C1), then unplug nothing and run the setup command above (the Token2's PIN and touch for the check). The spare still gets the SDK's silent holder probe (step (1) only, no PIN, no session opened on it) before the write,
+so this run is not "no FIDO2 traffic". Between that probe and the write come libfido2's probe of the Token2 and the
+Token2's PIN and touch, seconds in all. Record whether retry lines show: this only tells whether a probe followed by
+seconds of other work still leaves the key refusing. It does **not** separate the probe from the PIN-authenticated
+assertion: "no retry lines" is as well explained by the window having passed, so write no conclusion about which
+traffic matters. Same pass lines either way; record them.
 
 **Optional: macOS** (B8 step 4). Steps 1-2 on macOS with a macOS build of this branch (`libtswapse.dylib` next to
 `tswap`); same pass criteria; record the retry count.
@@ -369,6 +393,10 @@ the final `./runtests.sh` summary line.
   secret covers it.
 - Windows code: the same SDK path (`YubicoOtpKeys` on every OS) and the same unit tests; no Windows-only code here.
   Whether the firmware behaves the same after a Windows FIDO2 check is the optional Windows run's question.
+- The OTP session's own keyboard connection not being closed on dispose (SDK behaviour, round-4 GLM M-6;
+  `ApplicationSession.Dispose` skips `Connection.Dispose()` when its select throws, which it always does over the keyboard
+  interface; every `OtpSession` leaves its HID connection to the finaliser): informational, pre-existing, harmless for
+  the retry; no code change here. The one clause in "What precedes the write" is all this brief says about it.
 - `SimulatedYubiKeyService`: unchanged (its `ProgramOutcome` already throws any kind; it does not retry).
 
 ## Amendment history
@@ -394,3 +422,12 @@ the final `./runtests.sh` summary line.
   covered, and a three-refusals CLI test with `Detail`; M-9 "touch the key again if it flashes" in the notice; M-10 the
   final message is conditional on a vault using the slot; M-11 a "Start from" line and the sudo note; M-12 the public
   constructor forwards `notices`.
+- Round 5 (GLM r4 + MiMo r4, each checked against f2e3a5a; none rebutted): I-1 (both reviewers found it) `FakeOtpKeys`'
+  `NothingWrittenFirst` is checked first, before `Busy` and `ProgramOutcome` (`FakeOtpKeys.cs:86-94` checks `Busy`
+  first), so `ProgramSlot2_NothingWrittenThenBusy_StopsThere` can pass; GLM M-1/M-2 and MiMo M-1 one reconciled
+  statement: the probe visits the listed keys up to and including the holder (`SdkFido2Session.cs:68-84`), the dispose-time
+  select follows only `Fido2Session`s, so a spare with no FIDO2 slot gets step (1) only, and the cross-key run only records
+  whether a probe plus seconds of other work still leaves the key refusing (it does not separate the probe from the PIN
+  assertion); GLM M-3 the "Start from" command is `yubikey setup --replace --touch --serial 40107596`; M-4 the leftover
+  credentials note goes into the doc's "Clean up" section; M-5 the Task 1 filter break-it-once no longer relies on the
+  retry loop, and Task 2 names its own break; M-6 recorded as a clause in the narrative and in Out of scope.
