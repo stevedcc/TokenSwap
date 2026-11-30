@@ -522,18 +522,7 @@ public static class SecretRecordCodec
                 continue;
             }
             span[offset++] = 1;
-            span[offset++] = set.VariantSetVersion;
-            span[offset++] = (byte)set.Entries.Count;
-            foreach (var fp in set.Entries)
-            {
-                span[offset++] = (byte)fp.Kind;
-                BinaryPrimitives.WriteUInt32LittleEndian(span.Slice(offset, 4), (uint)fp.Length);
-                offset += 4;
-                BinaryPrimitives.WriteUInt64LittleEndian(span.Slice(offset, 8), fp.RollingHash);
-                offset += 8;
-                fp.Hmac.CopyTo(span.Slice(offset));
-                offset += FingerprintEntry.HmacLength;
-            }
+            offset = WriteFingerprintSet(span, offset, set);
         }
         offset = WriteBurns(span, offset, metadata.Burns, reasons);
         BinaryPrimitives.WriteUInt16LittleEndian(span.Slice(offset, 2), (ushort)metadata.Extensions.Count);
@@ -849,31 +838,7 @@ public static class SecretRecordCodec
                 throw new TswapException("Malformed record: bad fingerprint flag");
             FingerprintSet? set = null;
             if (hasFingerprints == 1)
-            {
-                Need(plain, offset, 2, "fingerprint set");
-                var setVersion = plain[offset++];
-                var entryCount = plain[offset++];
-                Need(plain, offset, entryCount * FingerprintEntrySize, "fingerprint set");
-                var entries = new FingerprintEntry[entryCount];
-                for (var e = 0; e < entryCount; e++)
-                {
-                    var kind = (VariantKind)plain[offset++];
-                    // Strict for the variant sets this build defines; a newer set version may define
-                    // kinds this build doesn't know, and its records must stay readable (fix round 1).
-                    if (setVersion <= SecretVariants.CurrentSetVersion && !Enum.IsDefined(kind))
-                        throw new TswapException($"Malformed record: unknown variant kind {(byte)kind} in a fingerprint set of version {setVersion}");
-                    var length = BinaryPrimitives.ReadUInt32LittleEndian(plain.AsSpan(offset, 4));
-                    offset += 4;
-                    if (length > int.MaxValue)
-                        throw new TswapException("Malformed record: a fingerprint length is out of range");
-                    var rolling = BinaryPrimitives.ReadUInt64LittleEndian(plain.AsSpan(offset, 8));
-                    offset += 8;
-                    var hmac = plain.AsSpan(offset, FingerprintEntry.HmacLength).ToArray();
-                    offset += FingerprintEntry.HmacLength;
-                    entries[e] = new FingerprintEntry(kind, (int)length, rolling, hmac);
-                }
-                set = new FingerprintSet(setVersion, entries);
-            }
+                (set, offset) = ReadFingerprintSet(plain, offset);
             versions.Add(new VersionEntry(stamp, role, set));
         }
 
@@ -905,6 +870,60 @@ public static class SecretRecordCodec
         var previous = versions.Count > 1 ? versions[1] : (VersionEntry?)null;
         return new RecordMetadata(recordId, write, type, version, name, createdMs, burns,
             current?.Fingerprints, previous?.Version, previous?.Fingerprints, extensions);
+    }
+
+    /// <summary>
+    /// Writes <paramref name="set"/> as format 3 metadata stores it (variantSetVersion 1, entryCount 1, per entry kind 1,
+    /// length 4, rollingHash 8, hmac 16), the caller having written the <c>hasFingerprints</c> flag; also the value
+    /// lineage's entries (brief T60, <see cref="ValueLineageCodec"/>). The caller checks the set and sizes the span.
+    /// </summary>
+    internal static int WriteFingerprintSet(Span<byte> span, int offset, FingerprintSet set)
+    {
+        span[offset++] = set.VariantSetVersion;
+        span[offset++] = (byte)set.Entries.Count;
+        foreach (var fp in set.Entries)
+        {
+            span[offset++] = (byte)fp.Kind;
+            BinaryPrimitives.WriteUInt32LittleEndian(span.Slice(offset, 4), (uint)fp.Length);
+            offset += 4;
+            BinaryPrimitives.WriteUInt64LittleEndian(span.Slice(offset, 8), fp.RollingHash);
+            offset += 8;
+            fp.Hmac.CopyTo(span.Slice(offset));
+            offset += FingerprintEntry.HmacLength;
+        }
+        return offset;
+    }
+
+    /// <summary>
+    /// Reads a set written by <see cref="WriteFingerprintSet"/> at <paramref name="offset"/> and returns it with the offset
+    /// after it. Throws the record's "Malformed record: …" texts for a truncated set or an unknown variant kind of a set
+    /// version this build defines.
+    /// </summary>
+    internal static (FingerprintSet Set, int Offset) ReadFingerprintSet(byte[] plain, int offset)
+    {
+        Need(plain, offset, 2, "fingerprint set");
+        var setVersion = plain[offset++];
+        var entryCount = plain[offset++];
+        Need(plain, offset, entryCount * FingerprintEntrySize, "fingerprint set");
+        var entries = new FingerprintEntry[entryCount];
+        for (var e = 0; e < entryCount; e++)
+        {
+            var kind = (VariantKind)plain[offset++];
+            // Strict for the variant sets this build defines; a newer set version may define
+            // kinds this build doesn't know, and its records must stay readable (fix round 1).
+            if (setVersion <= SecretVariants.CurrentSetVersion && !Enum.IsDefined(kind))
+                throw new TswapException($"Malformed record: unknown variant kind {(byte)kind} in a fingerprint set of version {setVersion}");
+            var length = BinaryPrimitives.ReadUInt32LittleEndian(plain.AsSpan(offset, 4));
+            offset += 4;
+            if (length > int.MaxValue)
+                throw new TswapException("Malformed record: a fingerprint length is out of range");
+            var rolling = BinaryPrimitives.ReadUInt64LittleEndian(plain.AsSpan(offset, 8));
+            offset += 8;
+            var hmac = plain.AsSpan(offset, FingerprintEntry.HmacLength).ToArray();
+            offset += FingerprintEntry.HmacLength;
+            entries[e] = new FingerprintEntry(kind, (int)length, rolling, hmac);
+        }
+        return (new FingerprintSet(setVersion, entries), offset);
     }
 
     private static void CheckRecordId(byte[] recordId, string name, byte[] vaultKey)
