@@ -2,7 +2,7 @@
 
 **Let your AI agent use passwords without ever seeing them. Hardware-backed (YubiKey, FIDO2, TPM, Secure Enclave), no server, Linux, macOS (Apple silicon) and Windows.**
 
-![Claude Code deploys a Helm chart that needs two passwords: tswap generates them, values.yaml gets placeholders, helm runs through tswap run, and the admin login works without the agent ever holding a password](docs/media/demo.gif)
+![Claude Code deploys a Helm chart that needs two passwords: tswap generates them, values.yaml gets # tswap: markers, helm runs through tswap run, and the admin login works without the agent holding a password](docs/media/demo.gif)
 
 Maintained by Steven (Steve) Crawford ([stevedcc](https://github.com/stevedcc), [crawford.dev](https://crawford.dev)).
 
@@ -69,15 +69,15 @@ Desktop distributions have everything this needs; a minimal image (a container, 
 
 ![Installing tswap on Linux: download, install script, guided init with a YubiKey, first secret](docs/media/install-linux.gif)
 
-**Windows** (x64, PowerShell 7):
+**Windows** (x64, in Windows PowerShell or PowerShell 7):
 
 ```powershell
-mkdir ~\tswap; cd ~\tswap
+mkdir ~\tswap -Force; cd ~\tswap
 Invoke-WebRequest https://github.com/stevedcc/TokenSwap/releases/latest/download/tswap-win-x64.zip -OutFile tswap-win-x64.zip
-Expand-Archive tswap-win-x64.zip -DestinationPath .
+Expand-Archive tswap-win-x64.zip -DestinationPath . -Force
 .\tswap installscript > installTswap.ps1
-# read installTswap.ps1, then:
-pwsh installTswap.ps1
+# read installTswap.ps1, then (Bypass applies to this one run only, no setting changes):
+powershell -ExecutionPolicy Bypass -File .\installTswap.ps1
 ```
 
 You need one hardware backend: a YubiKey, a FIDO2 security key, a TPM 2.0 (Linux, Windows) or a Mac's Secure

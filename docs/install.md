@@ -159,6 +159,13 @@ checks the file's SHA-256, so a changed or substituted file fails. On macOS and 
 Windows it comes on top of the platform signature: the signature says who published the file, the
 attestation says which build made it.
 
+On a Mac, the built-in tools check the platform signature without `gh`:
+
+```bash
+pkgutil --check-signature tswap-osx-arm64.pkg   # "Developer ID Installer: …" and "signed by a developer certificate issued by Apple"
+codesign -dv --verbose=2 tswap                   # from the .tar.gz: "Authority=Developer ID Application: …" and the TeamIdentifier
+```
+
 ### macOS installer package
 
 From v0.3.0 each release also has `tswap-osx-arm64.pkg`, a signed, notarised and stapled installer. It
@@ -296,13 +303,16 @@ tswap installscript > installTswap.sh
 bash installTswap.sh
 ```
 
-**Windows (PowerShell)**
+**Windows (Windows PowerShell 5.1 or PowerShell 7)**
 
 ```powershell
 tswap installscript > installTswap.ps1
 # Review installTswap.ps1, then:
-pwsh installTswap.ps1
+powershell -ExecutionPolicy Bypass -File .\installTswap.ps1   # or, in PowerShell 7: pwsh installTswap.ps1
 ```
+
+The script needs Windows PowerShell 5.1 or later. Windows PowerShell's default execution policy refuses to run any
+script file; `-ExecutionPolicy Bypass` lifts that for this one run and changes no setting.
 
 ## Windows notes
 
