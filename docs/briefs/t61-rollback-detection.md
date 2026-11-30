@@ -92,7 +92,7 @@ checked at f2e3a5a (GLM r9 I-1) and only the P-1 test is at risk: `MigrateToReco
 vault whose migration writes a detached temp folder (`:192`, `:230`, `:496`); `SecureEnclaveTouchChoiceTests.cs:321-330`
 snapshots only around usage errors (`:337`, `:371`; `recover` throws its at `RecoverCommand.cs:50-51`, before
 `LoadConfig`) on a machine whose fixture ran `init` and `add` (`:47-53`), so `add` already wrote `seen-keyring`; `SlotAddFido2Tests.cs:96-99` snapshots a vault
-made by this build's `init` and `add` (`:35-39`), so nothing is new to save; `VaultMergeTests.cs:58-60` and
+made by this build's `init` and `add` (the fixture `OtpVault()`, `:62-69`; `Snapshot()` is `:96`), so nothing is new to save; `VaultMergeTests.cs:58-60` and
 `VaultReindexTests.cs:38-40` snapshot vault folders only.
 
 ## What is wrong (evidence)
@@ -157,6 +157,20 @@ made by this build's `init` and `add` (`:35-39`), so nothing is new to save; `Va
   these members, stop and report**; don't write one here.
 
 If T60 as merged names any of these differently, use T60's names; if one is missing, stop and report.
+
+## Amendments (brief round 12: GLM r11 minors, at 0cd47ed)
+
+Round 11's review found no Critical or Important finding; its seven Minors are folded in the body.
+- M-1: the at-risk list cites `OtpVault()` `:62-69` and `Snapshot()` `:96`. M-2: a missing file (`FileNotFoundException`,
+  `DirectoryNotFoundException`) is Missing, not Unreadable; a row and a break-it-once.
+- M-3: a seen-file read failing with a `TswapException` stays a hard stop at an operation's start; at the end-of-operation
+  save and in `WriteKeyring` it is the write-failure warning and never replaces an exception in flight. `SaveKeyring` is
+  not moved after `WriteMachineConfig` (the conversion makes the order irrelevant); rows and a break-it-once.
+- M-4: after `--all` and `--file <value>`, an argument `ValidateName` accepts is a name (`-foo`); `--`-prefixed
+  arguments stay usage errors; rows and a break-it-once.
+- M-5: seen-file writes never call `TightenModes`; the `VaultId` fill reads the folder keyring with a plain read and
+  `KeyringCodec.Decode`; an `init` row and two break-it-once checks. M-6: the stamp pattern ends in `\z`; the serialised
+  DTO is `SeenRecordsDocument`, so `State` is not in the JSON; rows. M-7: a break-it-once for the M-6 (MiMo r10) row.
 
 ## Amendments (brief round 11: MiMo r10, at 8c77a11)
 
@@ -397,7 +411,14 @@ M-4) and `SaveConfig` behaves exactly as today: that covers `init` (`InitCommand
 - **R-11, the own-slot unlock texts** come from `VaultUnlocker` via a non-serialised `Config.KeyringFolder` that
   `LoadConfig` fills (Task 3), so every unlock path (CLI, agent, broker) gets them without new plumbing.
 - **R-12, files are always 0600.** The seen files are written with `WriteAtomic(path, bytes, keepMode: false)`, as the
-  YubiKey slot hint is (`WriteAtomic`'s `keepMode`, `FileOwnership.cs:159`), so a file chmodded wider is narrowed at the next write.
+  YubiKey slot hint is (`WriteAtomic`'s `keepMode`, `FileOwnership.cs:159`), so a file chmodded wider is narrowed at the next write. **They never call `TightenModes`** (GLM r11 M-5), though
+  `config.json`'s write does (`RecordVaultStore.cs:241`, in `WriteMachineConfig`): like the slot hint
+  (`RememberedYubiKeySlots.cs:58-60`), they are written by `WriteAtomic` alone. Otherwise the first read on a vault whose
+  folder is its config folder would narrow `config.json` and print a second notice, and
+  `RecordVaultLooseModesTests.VaultFolderIsTheConfigFolder_OpenLeavesConfigJson` (`:179-193`) would fail. **The `VaultId`
+  fill (R-8) reads the folder keyring with a plain `_owner.ReadAllBytes` and `KeyringCodec.Decode`**, never through
+  `ReadKeyring()` or `ReadKeyringWithCopies`, which would take Task 3's baseline: `init` (whose `SaveConfig` fills
+  `VaultId`) therefore writes no `seen-*` file.
 - **R-13, texts the design leaves out** are given verbatim below (R2 variants, the summary, damaged-file reasons, the
   write-failure warning, the R2 refusal, `reindex`'s refusal, the `accept-rollback` and `restore-slots` lines). The R4
   texts gain one closing sentence naming the repair, which the design's texts lack.
@@ -543,7 +564,8 @@ Break-it-once: raise `Burn` independently of `Version` (take the earliest burn w
 
 ```csharp
 internal enum SeenFileState { Present, Missing, Damaged, Unreadable, Newer }
-internal sealed record SeenRecordsFile(SeenFileState State, IReadOnlyDictionary<string, RecordFloor> Floors);
+internal sealed record SeenRecordsFile(SeenFileState State, IReadOnlyDictionary<string, RecordFloor> Floors); // the read's result, never serialised
+internal sealed record SeenRecordsDocument(int Format, string Vault, SortedDictionary<string, SeenRecordJson> Records); // the JSON DTO: `State` is not in the file
 internal sealed class SeenState(string configDir, DirectoryOwnerMatcher owner, TextWriter? warnings)
 {
     public static string Prefix(byte[] vaultId) => Convert.ToHexStringLower(vaultId)[..16];
@@ -563,7 +585,7 @@ internal sealed class SeenState(string configDir, DirectoryOwnerMatcher owner, T
 }
 ```
 
-The JSON (`System.Text.Json` through a source-generated context declared in this file, `SeenStateJsonContext`):
+The JSON (`System.Text.Json` through a source-generated context declared in this file, `SeenStateJsonContext`, over `SeenRecordsDocument`, never over `SeenRecordsFile`; `SeenRecordJson` is the per-record DTO with the members shown, and the context holds no type with a `State`):
 `{"Format":1,"Vault":"<16 hex>","Records":{"<file>":{"Write":"…","Version":"…","Burn":"…","Deleted":true,"Discarded":[{"Stamp":"…","Burned":true}],"Retired":["…"]}}}`
 (design §2.3); `Deleted`, `Burn`, `Discarded`, `Burned` and `Retired` omitted when false, null or empty. Written
 compact, the `Records` keys in ordinal order (members in the order shown), `Discarded` and `Retired` ascending by stamp, so equal floors give equal bytes. A stamp is `<ms>.<logical>@<32 hex>`: write it with
@@ -571,14 +593,29 @@ compact, the `Records` keys in ordinal order (members in the order shown), `Disc
 one: the same text).
 
 **Three ways a file can fail, kept apart** (round 3, I-6 and M-6):
-- **Unreadable**: the read itself throws (`IOException`, `UnauthorizedAccessException`; a Windows sharing or replace
+- **A file that isn't there is Missing, not Unreadable** (GLM r11 M-2): `DirectoryOwnerMatcher.ReadAllBytes` throws
+  `FileNotFoundException` for it (`FileOwnership.cs:332-340`), and `FileNotFoundException` and
+  `DirectoryNotFoundException` (both `IOException`s) from the read, or from the `Read` seam, are Missing: no warning, the
+  baseline at the next save. Only another `IOException`, or an `UnauthorizedAccessException`, is Unreadable.
+- **Unreadable**: the read itself throws one of those (a Windows sharing or replace
   race with the broker, EIO, a NAS-backed home). Not damage: the operation checks nothing and raises nothing for that
   file, prints `Warning: <path> can't be read now (<message>); rollback detection skips this command.` once per
   command, and `SaveRecords`/`SaveKeyring` **never write** when their re-read fails this way. A `TswapException` from
-  the read is **not** Unreadable and propagates unchanged (GLM r9 M-5), at an operation's start and at save alike:
-  `DirectoryOwnerMatcher.ReadAllBytes` throws one for a file the folder's owner can't read, naming the `chown` that
-  fixes it (`FileOwnership.cs:331-351`), and an `OwnerSwitchException` is one too; the command fails with that text,
-  exit 1, as it does for a root-owned `config.json` today.
+  the read is **not** Unreadable (GLM r9 M-5): `DirectoryOwnerMatcher.ReadAllBytes` throws one for a file the folder's
+  owner can't read, naming the `chown` that fixes it (`FileOwnership.cs:331-351`), and an `OwnerSwitchException` is one
+  too. **At an operation's start** (the read that gives the floors or the seen keyring) it propagates unchanged: the
+  command fails with that text, exit 1, as it does for a root-owned `config.json` today. **At the end-of-operation save
+  and in `WriteKeyring`'s trailing `SaveKeyring`** (GLM r11 M-3) it never propagates: the save's re-read failing with a
+  `TswapException` is reported as the write-failure warning (below; its `<message>` is the exception's), nothing is
+  written, and the command goes on. Reason: by then the operation's own write is usually durable, and a `finally` throw
+  would replace an exception already in flight (a refusal, an `IOException`) or turn a finished command into exit 1.
+  So no seen-file failure at save replaces an exception in flight: when one is already in flight, the save's own
+  failures of every kind (this one, and an `OwnerSwitchException` from its write) are printed as the write-failure
+  warning and the original exception goes on. (With none in flight, an `OwnerSwitchException` from a seen write is still
+  T12's hard stop, as below.) `SaveConfig` keeps its order, `WriteKeyring` then `WriteMachineConfig`
+  (`RecordVaultStore.cs:203-205`); moving `SaveKeyring` after `WriteMachineConfig` was considered and not taken: with the
+  conversion above `SaveKeyring` throws nothing the order could matter for, and the move would change when the
+  keyring's seen copy is written relative to the config for no gain.
 - **Newer**: `Format` above 1 (`seen-records`), or a `seen-keyring` whose first byte is above
   `KeyringFormat.KeyringFormatVersion` (3, `TswapCore/Keyring/KeyringFormat.cs:115`; checked before
   `KeyringCodec.Decode`, which throws `Unsupported keyring format version: <n>` for it, `Keyring.cs:223-227`, and would
@@ -641,8 +678,8 @@ member of a typed object) is a `JsonException` and gets the generic reason `it d
 there is no separate "listed twice" reason and no reader fallback. If the row shows the option doesn't reject a
 repeated dictionary key (the last floor would win silently), stop and report; don't add a check of your own. The
 row is a hard gate (MiMo r10 M-2): Task 1's commit message says what it showed. A `Records` key must be exactly 64 characters of
-`[0-9a-f]`. A stamp must match `^-?[0-9]{1,19}\.[0-9]{1,10}@[0-9a-f]{32}$`, its milliseconds must fit a `long` (19
-digits can exceed `long.MaxValue`) and its logical part a `uint`, and it must be the canonical form (formatting it back
+`[0-9a-f]`. A stamp must match `^-?[0-9]{1,19}\.[0-9]{1,10}@[0-9a-f]{32}\z`, its milliseconds must fit a `long` (19
+digits can exceed `long.MaxValue`) and its logical part a `uint`, and (`\z`, not `$`, which in .NET also matches before a final `\n`, GLM r11 M-6) it must be the canonical form (formatting it back
 gives the same text, so `007.0@…` and `-0.0@…` are damaged). The leading `-` is allowed (GLM r9 M-4): `Hlc.PhysicalMs`
 is a `long` (`Hlc.cs:17`), `Hlc.TryParse` accepts a sign (`:67`) and `Hlc.ToString` writes one (`:57-58`), so a record
 written by a machine whose clock was before 1970 has a negative stamp; refusing it would make every floor of that file
@@ -695,6 +732,8 @@ Tests (`SeenStateTests`, files in a temp config folder; `MachineConfigVaultIdTes
 
 | Input | Outcome |
 |---|---|
+| floors saved, then the file's bytes read as text (GLM r11 M-6) | no `State` anywhere in the JSON (`Format`, `Vault`, `Records` at the root only) |
+| `"Write":"1.0@<32 hex>\n"` (a line feed inside the string) at `Format` 1 | Damaged, `record <file>'s Write is not a stamp` (the pattern's `\z` and the round-trip check both refuse it; no break-it-once for the `\z` alone, the row passes either way) |
 | floors saved, read back | equal floors; file name `seen-records-<16 lower hex>.json`, keyring `seen-keyring-<16 lower hex>` (no upper-case letter) |
 | saved twice with equal floors | second save writes nothing (bytes unchanged; mtime too, where the file system's resolution allows) |
 | file not JSON | Damaged, `it is not valid JSON`, empty floors |
@@ -702,11 +741,13 @@ Tests (`SeenStateTests`, files in a temp config folder; `MachineConfigVaultIdTes
 | a floor whose `Write`, `Version` and `Burn` have negative milliseconds (`-5.0@…`, a clock before 1970), saved and read back (GLM r9 M-4) | equal floors; Present, no warning; a second save writes nothing |
 | `Format` 2 | Newer: the "newer tswap" warning once; nothing checked; never written |
 | a floor with `Retired` only (no `Discarded`), saved and read back | equal; `Discarded` omitted from the bytes |
-| no file | Missing, no text |
+| no file; the `Read` seam throws `FileNotFoundException`; the seam throws `DirectoryNotFoundException`, for each file (GLM r11 M-2) | Missing each, no text, no "can't be read now" warning; the baseline is written at the next save |
 | `SaveRecords` whose `apply` is given what another writer put on disk between read and save | `apply` sees the disk's floors (the re-read) |
 | `seen-keyring` with another vault id; with bytes the codec refuses | Damaged with its reason |
 | `seen-keyring` whose first byte is 4 (the rest a valid keyring), then a command whose folder keyring has a slot the file lacks (GLM r9 M-2) | Newer: the "newer tswap" warning once; no lost-slot or "differs" line; the file's bytes unchanged; `KeyringFolder.Seen` null |
-| the `Read` seam throws a `TswapException` (`… can't be read by its folder's owner …`), for each file, at an operation's start and at save (GLM r9 M-5) | the command fails with that text, exit 1; no "can't be read now" warning; the file's bytes unchanged |
+| the `Read` seam throws a `TswapException` (`… can't be read by its folder's owner …`), for each file, at an operation's start (GLM r9 M-5) | the command fails with that text, exit 1; no "can't be read now" warning; the file's bytes unchanged |
+| the same exception, thrown only by the end-of-operation save's re-read (the first read passes), for each file; and by `WriteKeyring`'s trailing `SaveKeyring` (GLM r11 M-3) | exit 0 where the command succeeded, the operation's own write intact, one write-failure warning carrying the exception's message; the seen file's bytes unchanged; `WriteKeyring` then still writes `config.json` |
+| a write session whose write already threw (an `IOException` from the vault write, and, in another row, the save-time refusal), and the save's re-read then throws that `TswapException` or the `Write` seam throws `OwnerSwitchException` | the original exception or refusal text and exit code, unchanged; the write-failure warning printed; nothing from the save replaces it |
 | the `Read` seam throws `IOException`, at an operation's start and at save, for each file | Unreadable: the "can't be read now" warning once; nothing checked; the file's bytes unchanged (no save) |
 | `seen-records` with `Format` 3 | Newer: the "newer tswap" warning; nothing checked; the file's bytes unchanged after a write command |
 | `Format` 2 with an unknown property and a stamp in another spelling | Newer (the pre-pass decides before the strict parse); bytes unchanged after a write command |
@@ -727,19 +768,23 @@ Tests (`SeenStateTests`, files in a temp config folder; `MachineConfigVaultIdTes
 | the `Write` seam throws, for `seen-records` and for `seen-keyring` | each old file intact; the write-failure warning; the next read gets the old contents |
 | the `Write` seam throws `OwnerSwitchException` | the command fails with its text and exit code; no write-failure warning |
 | a file chmodded 0644, then a save that changes its bytes (`UnixFact`) | 0600 |
-| `init` of a record vault; `slot accept` (as `SlotAcceptRecordVaultTests`) ; `migrate --to-records`; `init --vault-dir`; `slot request` on a record-store machine whose config had it | `config.json` has the keyring's `VaultId` (`slot request`: kept) |
+| `init` of a record vault; `slot accept` (as `SlotAcceptRecordVaultTests`) ; `migrate --to-records`; `init --vault-dir`; `slot request` on a record-store machine whose config had it | `config.json` has the keyring's `VaultId` (`slot request`: kept); for `init` and `init --vault-dir`, the config folder holds no `seen-*` file afterwards (GLM r11 M-5) |
 | `SaveConfig` (no keyring being saved) on a store whose folder `keyring` holds bytes the codec refuses | `config.json` written as without T61 (same bytes), no `VaultId`, no exception (MiMo r7 M-4). It is the accepted proxy for the `IOException`/`UnauthorizedAccessException` half too: no seam reaches the folder keyring's read (`DirectoryOwnerMatcher` is sealed and `ReadAllBytes`, `FileOwnership.cs:332`, has none; checked at f2e3a5a), and both halves go through the one catch (MiMo r8 M-3) |
 | `config.json` with another vault's `VaultId`; `names` | `VaultId` now the folder keyring's; nothing else in `config.json` changed |
 | `SaveConfig` of a changed config (another `KeyringSlotId`, as `slot accept` writes) on a store whose `config.json` already has a valid `VaultId` (MiMo r10 M-6) | `config.json` holds the changed config, with the same `VaultId` (the save isn't skipped) |
 
-Break-it-once: drop `keepMode: false`; the 0644 row must fail. Classify a `Format` number by `TryGetInt64` alone
+Break-it-once: drop `keepMode: false`; the 0644 row must fail. Call `TightenModes` from a seen write; `RecordVaultLooseModesTests.VaultFolderIsTheConfigFolder_OpenLeavesConfigJson` (existing, assertions untouched) must fail (GLM r11 M-5). Read the keyring for the `VaultId` fill through `ReadKeyring()`; the `init` "no `seen-*` file" row must fail. Classify a `Format` number by `TryGetInt64` alone
 (every other number "not a whole number"); the `2.0`/`1e3` Newer rows must fail (MiMo r10 M-4). Drop
 `UnmappedMemberHandling = Disallow`; the unknown-member `X` row must fail. Skip the pre-pass and let the strict parse
 decide `Format`; the "`Format` 2 with an unknown property" row (Newer) must fail. Write the stamp's origin with `Convert.ToHexString`; the
 "floors saved, read back" row must fail (the strict reader rejects upper-case hex). Treat a read `IOException` as
 damaged; the Unreadable row's "bytes unchanged" must fail. Let `KeyringCodec.Decode` decide a first byte of 4 (no
 Newer check); the Newer `seen-keyring` row's "bytes unchanged" must fail. Drop the `-?` from the stamp pattern; the
-negative-milliseconds row must fail. Catch `TswapException` as Unreadable; the `TswapException` row exits 0.
+negative-milliseconds row must fail. Catch `TswapException` as Unreadable; the `TswapException` row exits 0. Let the save's `TswapException` out of the
+`finally`; the end-of-operation row and the in-flight row must fail (GLM r11 M-3). Treat
+`FileNotFoundException` as Unreadable; the Missing row's "no warning" must fail (GLM r11 M-2). Skip `SaveConfig`'s write when
+`VaultId` is already valid; the `SaveConfig`-of-a-changed-config row (MiMo r10 M-6) must fail (GLM r11 M-7). Add `State` to the
+serialised document; the "no `State` in the bytes" row must fail (GLM r11 M-6).
 
 ## Task 2: the record checks, the warnings and the refusal
 
@@ -800,7 +845,7 @@ The operations:
 | `LoadRecords` (`LoadSecrets`, `Reindex`, `MergeRecords`' own load) | every merged `LoadedRecord.State`, its `Inputs` as persisted; R2 for floor names with no file in the scan |
 | `LoadMetadata` | every merged record it lists (R-6), its per-file `inputs` as persisted; R2 as above |
 | `OpenSecret` for a read (`:586`, also `ReadSecretValue`, `VaultView`'s opens) | that record and its files; R2 when the floor has its file name and there is no file |
-| a write session: `BeginWrite` … `CommitWrites` | each `OpenForWrite`, then every record `WriteAll` wrote; saved at the end of `CommitWrites` (in a `finally`), or, when `CommitWrites` never ran (a refusal in `VaultWriter.Commit` included: `Commit` sets `_committed` before its refusals), by a new `internal void EndWrite(WriteSession)` that `VaultWriter.Dispose` calls; `EndWrite` is a no-op once `CommitWrites` ran, so a session saves exactly once |
+| a write session: `BeginWrite` … `CommitWrites` | each `OpenForWrite`, then every record `WriteAll` wrote; saved at the end of `CommitWrites` (in a `finally`; a failure of the save itself is the write-failure warning and never replaces an exception in flight, Task 1), or, when `CommitWrites` never ran (a refusal in `VaultWriter.Commit` included: `Commit` sets `_committed` before its refusals), by a new `internal void EndWrite(WriteSession)` that `VaultWriter.Dispose` calls; `EndWrite` is a no-op once `CommitWrites` ran, so a session saves exactly once |
 | `Reindex`, `MergeRecords` | `Reindex`'s own `LoadRecords` and the records `WriteAll` wrote, in **one** save at its end (a `finally`); `MergeRecords` (after the `LoadSecrets` operation `vault merge` runs first, `VaultCommand.cs:123`) saves the records it wrote |
 
 **A missing `records/` folder is an empty scan** (round 3, I-5). `LoadRecords` (`:1134-1138`), `LoadMetadata`
@@ -1158,7 +1203,8 @@ slot, `:25-29`):
 non-detached `WriteKeyring` therefore also calls `SaveKeyring(written, written.Slots)` with the keyring it just wrote
 (after `WriteDurable`), so a slot this machine added is in `seen-keyring` at once and a rollback that drops it before
 the next keyring read is still reported. The same guards apply (a header that differs: nothing written; a failed
-write: the warning).
+write: the warning); so does Task 1's rule for a `TswapException` from the seen re-read here: the write-failure warning, never an
+exception out of `WriteKeyring` (GLM r11 M-3), so `SaveConfig` goes on to `WriteMachineConfig`.
 
 The folder's own conflicted keyring copies keep today's rule (a differing same-id slot refuses, `:282`). Keyring writes
 are not refused while slots are missing (`WriteKeyring` never drops a slot, `:294-306`). Add the comment the design's
@@ -1334,7 +1380,12 @@ the record-store check (`'vault accept-rollback' works on record-store vaults on
 <prefix> migrate --to-records`, as merge's), then `ctx.RequireSudo("vault accept-rollback")`, then the unlock; each
 refusal exits 1 with nothing read or written. Names and `--file` may be mixed; `--all` takes nothing else. Usage errors
 (`UsageException` with `accept-rollback`'s usage string given under Task 3, which prints `Usage: <that string>`, exit 1): no target, `--all` with anything else, `--all` twice, a
-`--file` with no value, any other argument starting with `-`. `--file` takes exactly 64 characters of `[0-9a-f]`
+`--file` with no value, any argument starting with `--` other than `--all` and `--file`. After `--all` and `--file <value>`
+are taken, any other argument that `Validation.ValidateName` accepts is a name (GLM r11 M-4): `accept-rollback` has no
+single-dash option, and a flagged secret named `-foo` must be repairable by the very command R1 prints, which names it
+(R-3 prints only a truncated hash, so `--file` isn't at hand). So `-foo` is a name; an argument `ValidateName` refuses
+(`-x!`) gets its error; `--foo` is a usage error, as an option would be (a secret whose name starts with `--` is repaired
+with `--all`; there is no `--` end-of-options marker). `--file` takes exactly 64 characters of `[0-9a-f]`
 (parser-first: what the file names are, `FilenameHasher.ToFilename`, `TswapCore/Keyring/FilenameHasher.cs:54`);
 anything else (upper case, 63 or 65 characters, a space or line break inside) is a `TswapException` (not a `UsageException`, so no usage line; MiMo r7 M-3) with exactly the text `--file takes a
 record's file name: 64 lower-case hex digits, as the warning prints it.`, exit 1. Each name goes through
@@ -1377,6 +1428,7 @@ Tests (`AcceptRollbackTests`):
 | `--all x` | `Usage: sudo tswap vault accept-rollback <name>… [--file <64 hex>]… \| sudo tswap vault accept-rollback --all` exactly, exit 1 (GLM r9 M-8) |
 | `--file 3F2A…` without sudo; `accept-rollback 'bad name'` without sudo | the `--file takes …` text; `ValidateName`'s error; neither the "requires" text (arguments first) |
 | `accept-rollback`, no target; `--all --all`; `--file` with no value; `--force x` | that same `Usage:` line each, exit 1 |
+| a flagged record named `-foo` (R1), then `accept-rollback -foo`; `accept-rollback --foo`; `accept-rollback -x!` (GLM r11 M-4) | the R1 accepted line for `-foo`, silent afterwards, then `delete -foo` works; the `Usage:` line, exit 1; `ValidateName`'s error, exit 1 |
 | `vault` with no subcommand; `vault frobnicate` | the catch-all usage, holding both new lines after `vault move` |
 | an R1 record that also has an R4 finding | the R1 line, then the R4 line; both silent afterwards |
 | `accept-rollback x --file <x's hash>` | one line for `x` |
@@ -1384,7 +1436,7 @@ Tests (`AcceptRollbackTests`):
 | `accept-rollback x` on a "retired value back" record | the R-17 line; R4 silent afterwards; `conflicts --clear x` then retires it again and R4 stays silent |
 | every `accept-rollback` and `restore-slots` text on Windows (`ctx.Os`) | `'<prefix> …' (from an elevated command prompt)`, the prefix from `ctx.Prefix` |
 
-Break-it-once: let `accept-rollback` run without sudo (its refusal row fails); accept only R1 under `--all` (the R2
+Break-it-once: refuse every argument that starts with `-` as a usage error (the `-foo` row fails); let `accept-rollback` run without sudo (its refusal row fails); accept only R1 under `--all` (the R2
 and R4 parts of the first row stay flagged); keep `Retired` unchanged in `Accept` (the "retired value back" row still
 warns).
 
