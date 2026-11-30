@@ -64,6 +64,9 @@ tar xf tswap-linux-x64.tar.gz
 bash installTswap.sh
 ```
 
+Desktop distributions have everything this needs; a minimal image (a container, say) may also need `curl`,
+`sudo` and ICU ([prerequisites](docs/install.md#prerequisites)).
+
 ![Installing tswap on Linux: download, install script, guided init with a YubiKey, first secret](docs/media/install-linux.gif)
 
 **Windows** (x64, PowerShell 7):

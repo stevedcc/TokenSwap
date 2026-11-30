@@ -38,6 +38,12 @@ POPCNT: Intel Nehalem or AMD Bulldozer and later). .NET 11 raised this floor fro
 older CPU the binary stops at start with "The current CPU is missing one or more of the following
 instruction sets". Arm64 (Linux, Apple Silicon) is unchanged.
 
+On Linux the binary also needs ICU (`libicu`), which .NET uses for text handling. Desktop and server
+distributions install it; minimal images (containers, some cloud images) may not, and then tswap stops at
+start with "Couldn't find a valid ICU package installed on the system". Install it with your package manager:
+`sudo dnf install libicu` (Fedora, RHEL) or `sudo apt install libicu74` (Ubuntu 24.04; the number follows the
+release, `apt search libicu` shows it).
+
 ### YubiKey prerequisites
 
 - **No YubiKey tool to install.** tswap talks to the key itself, through Yubico's .NET SDK built into
