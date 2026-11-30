@@ -1,5 +1,9 @@
 # tswap - hardware-backed secret manager
 
+**Let your AI agent use passwords without ever seeing them. Hardware-backed (YubiKey, FIDO2, TPM, Secure Enclave), no server, Linux, macOS (Apple silicon) and Windows.**
+
+![Claude Code deploys a Helm chart that needs two passwords: tswap generates them, values.yaml gets placeholders, helm runs through tswap run, and the admin login works without the agent ever holding a password](docs/media/demo.gif)
+
 Maintained by Steven (Steve) Crawford ([stevedcc](https://github.com/stevedcc), [crawford.dev](https://crawford.dev)).
 
 tswap protects a secret **while it is in use**: an AI agent (or any process you invited, running
@@ -26,85 +30,56 @@ from Sealed Secrets, SOPS, age or Vault, which protect a secret at rest; use bot
    typed per command, or held by `tswap agent` like `ssh-agent`. See
    [The vault password and the agent](docs/vault-password-and-agent.md).
 
-## How it works
-
-tswap draws a privilege boundary with sudo:
-
-- Commands that **use** a secret don't need sudo: an AI agent can make a random secret
-  (`create`), see which secrets exist (`names`, names only) and use one in a command (`run`).
-- Commands that **reveal** a value, remove or replace a value that is still good, or administer
-  the vault need sudo: `get`, `add`, `list` (names with their dates) and `delete` among them. An
-  agent without sudo can't run them.
-- `apply` prints a file with the values filled in, so it needs sudo too. An agent uses a file with
-  `# tswap:` markers through `run`: `tswap run helm upgrade --install app ./chart -f {{@values.yaml}}`
-  fills a private copy, hides the values in the output and deletes the copy afterwards
-  ([examples.md](docs/examples.md#helm-deployment-patterns)).
-- `run` blocks `echo`, `printf`, pipes, redirects, and inline shell or interpreter code
-  (`sh -c`, `python -c`, ...), so a command can't simply print the value it was given.
-
-**Fields** are bundled storage for convenience: everything about a credential in one place next to its secret
-(username, URL, where it is used, where the master copy lives), as plain visible data, not a second kind of
-secret and not a way into commands ([fields](docs/commands.md#fields-plain-data-next-to-a-secret)).
-
 tswap prevents accidental leaks and casual exfiltration. It does not attempt to confine a
 determined local actor. What it protects against, and what it doesn't:
 [the security model](docs/security-model.md).
 
 ## Quick start
 
-### Download a release
+### Install
 
-Each [release](https://github.com/stevedcc/TokenSwap/releases) has an archive per platform:
-`tswap-linux-x64.tar.gz`, `tswap-linux-arm64.tar.gz`, `tswap-osx-arm64.tar.gz` and
-`tswap-win-x64.zip`, and from v0.3.0 a macOS installer, `tswap-osx-arm64.pkg`. Unpack an archive into a folder of your
-own, and keep that folder writable only by you (tswap runs code from it). Run `tswap` from there, or install it with
-`installscript` (below).
+Download the latest release, write the install script, read it, run it. Nothing is piped into a shell.
 
-You need one hardware backend: a YubiKey (tswap prepares it with `tswap yubikey setup`; on Linux
-it needs Yubico's udev rule), a FIDO2 security key, a TPM 2.0 (Windows, or Linux with `tpm2-tools`),
-or a Mac's Secure Enclave. A FIDO2 key needs its FIDO2 PIN set: a YubiKey needs nothing else, other
-brands need [libfido2](docs/install.md#libfido2-security-keys-other-than-yubikeys) on Linux and macOS,
-and on Windows the OS's own security key dialog covers every brand. Prerequisites, building from source and notes for Windows
-are in [Installing tswap](docs/install.md).
-
-**macOS (from v0.3.0): two downloads, signed and notarised, from the same bytes.** macOS 14 (Sonoma) or later, Apple silicon.
-
-- **The installer package, `tswap-osx-arm64.pkg`** (recommended). Double-click it: it installs `tswap` and
-  `libtswapse.dylib` (the Secure Enclave support) into `/usr/local/bin` and works offline. Then, for the agent skill
-  and shell completions of your user, run `tswap installscript > installTswap.sh`, review it, and run
-  `bash installTswap.sh` (from the installed copy it does only those per-user steps). Uninstall:
-  [docs/install.md](docs/install.md#uninstall).
-- **The archive, `tswap-osx-arm64.tar.gz`**: `tswap` and `libtswapse.dylib`, keep them in the same folder. Run `tswap`
-  **from Terminal**: a double-click in Finder on a downloaded command-line tool is refused however it is signed. The
-  first run of a browser download needs a network connection (Gatekeeper fetches the notarisation ticket).
-
-Keep both files from one release. From v0.3.0 tswap loads only a `libtswapse.dylib` signed with the same Team ID
-(library validation): a v0.2.x, self-built or foreign copy is refused, with a message saying so. Two signed releases
-are not told apart, so a dylib from another v0.3+ release loads. To check a download: `codesign -dv --verbose=2 tswap` shows `Authority=Developer ID Application: …` and the
-`TeamIdentifier`; `pkgutil --check-signature tswap-osx-arm64.pkg` shows the Developer ID Installer certificate.
-
-**v0.2.x and earlier** are not signed, so macOS refuses a browser download ("Apple cannot verify…"). Clear the
-quarantine mark on the unpacked folder, as yourself (no admin needed):
+**macOS** (14 Sonoma or later, Apple silicon): the signed, notarised installer package puts `tswap` in
+`/usr/local/bin` (you can also double-click the `.pkg`); `installscript` then adds the agent skill and shell
+completions for your user.
 
 ```bash
-xattr -dr com.apple.quarantine <folder>
-```
-
-`curl -LO <archive URL>` downloads carry no quarantine mark.
-
-### Install with `installscript`
-
-`installscript` writes a ready-to-run install script for your platform. Run it from the unpacked
-folder (or with tswap on your PATH), review the script, then run that:
-
-```bash
-./tswap installscript > installTswap.sh
-# Review installTswap.sh, then:
+mkdir -p ~/tswap && cd ~/tswap
+curl -LO https://github.com/stevedcc/TokenSwap/releases/latest/download/tswap-osx-arm64.pkg
+sudo installer -pkg tswap-osx-arm64.pkg -target /
+tswap installscript > installTswap.sh
+# read installTswap.sh, then:
 bash installTswap.sh
 ```
 
-On Windows, write `installTswap.ps1` and run it with `pwsh`: see
-[Installing with installscript](docs/install.md#installing-with-installscript).
+**Linux** (x64; on arm64 the archive is `tswap-linux-arm64.tar.gz`):
+
+```bash
+mkdir -p ~/tswap && cd ~/tswap
+curl -LO https://github.com/stevedcc/TokenSwap/releases/latest/download/tswap-linux-x64.tar.gz
+tar xf tswap-linux-x64.tar.gz
+./tswap installscript > installTswap.sh
+# read installTswap.sh, then:
+bash installTswap.sh
+```
+
+![Installing tswap on Linux: download, install script, guided init with a YubiKey, first secret](docs/media/install-linux.gif)
+
+**Windows** (x64, PowerShell 7):
+
+```powershell
+mkdir ~\tswap; cd ~\tswap
+Invoke-WebRequest https://github.com/stevedcc/TokenSwap/releases/latest/download/tswap-win-x64.zip -OutFile tswap-win-x64.zip
+Expand-Archive tswap-win-x64.zip -DestinationPath .
+.\tswap installscript > installTswap.ps1
+# read installTswap.ps1, then:
+pwsh installTswap.ps1
+```
+
+You need one hardware backend: a YubiKey, a FIDO2 security key, a TPM 2.0 (Linux, Windows) or a Mac's Secure
+Enclave ([prerequisites](docs/install.md#prerequisites)). Every release file, how to check a download, the
+`.tar.gz` for macOS and older releases: [Installing tswap](docs/install.md).
 
 ### Setting up: the guided `tswap init`
 
@@ -158,6 +133,26 @@ environment ([`run --env`](docs/commands.md#run---env)). A longer agent workflow
 [Examples](docs/examples.md). If a value is ever seen in cleartext, burn it and rotate it:
 [Rotating and burning secrets](docs/rotating-and-burning.md).
 
+## How it works
+
+tswap draws a privilege boundary with sudo:
+
+- Commands that **use** a secret don't need sudo: an AI agent can make a random secret
+  (`create`), see which secrets exist (`names`, names only) and use one in a command (`run`).
+- Commands that **reveal** a value, remove or replace a value that is still good, or administer
+  the vault need sudo: `get`, `add`, `list` (names with their dates) and `delete` among them. An
+  agent without sudo can't run them.
+- `apply` prints a file with the values filled in, so it needs sudo too. An agent uses a file with
+  `# tswap:` markers through `run`: `tswap run helm upgrade --install app ./chart -f {{@values.yaml}}`
+  fills a private copy, hides the values in the output and deletes the copy afterwards
+  ([examples.md](docs/examples.md#helm-deployment-patterns)).
+- `run` blocks `echo`, `printf`, pipes, redirects, and inline shell or interpreter code
+  (`sh -c`, `python -c`, ...), so a command can't simply print the value it was given.
+
+**Fields** are bundled storage for convenience: everything about a credential in one place next to its secret
+(username, URL, where it is used, where the master copy lives), as plain visible data, not a second kind of
+secret and not a way into commands ([fields](docs/commands.md#fields-plain-data-next-to-a-secret)).
+
 ## Where to go next
 
 All pages, one line each: [docs/README.md](docs/README.md).
@@ -184,6 +179,8 @@ Old links to these sections land here.
 
 | Old section | Now |
 |---|---|
+| <a id="download-a-release"></a>Download a release | [Install](#install) above; every asset, checking a download and signing: [Download a release](docs/install.md#download-a-release), in Installing tswap |
+| <a id="install-with-installscript"></a>Install with `installscript` | [Install](#install) above; in detail: [Installing with installscript](docs/install.md#installing-with-installscript), in Installing tswap |
 | <a id="ai-agent-safety"></a>AI Agent Safety | [The sudo split](docs/security-model.md#the-sudo-split), in the security model |
 | <a id="yubikey-cold-storage-classic-vault-migration-only"></a>YubiKey Cold Storage (classic vault, migration only) | [How the classic vault worked](docs/upgrading-from-0.1.md#how-the-classic-vault-worked), in Upgrading from 0.1 |
 | <a id="install-compiled-binary--recommended"></a>Install (compiled binary — recommended) | [Building from source](docs/install.md#building-from-source), in Installing tswap |
