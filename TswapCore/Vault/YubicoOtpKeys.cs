@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Yubico.Core.Devices.Hid;
+using Yubico.Core.Iso7816;
 using Yubico.PlatformInterop;
 using Yubico.YubiKey;
 using Yubico.YubiKey.Otp;
@@ -173,7 +174,9 @@ internal sealed class YubicoOtpKeys : IOtpKeys
     /// challenge must answer <see cref="Slot2Verify.ExpectedResponse"/> (compared in constant time) and ask for a touch
     /// exactly when <paramref name="requireTouch"/>. Never zeroes <paramref name="key20"/> (the caller owns it); zeroes
     /// the buffers it allocates. Failures before anything is written keep their own kind; then
-    /// <see cref="OtpFailure.ProgramFailed"/>, <see cref="OtpFailure.VerifyNoAnswer"/>, <see cref="OtpFailure.VerifyWrong"/>.
+    /// <see cref="OtpFailure.NothingWritten"/> (brief T66: the configure command's answer says the key's programming
+    /// sequence number did not advance, see <see cref="ConfigureFailure"/>), <see cref="OtpFailure.ProgramFailed"/>,
+    /// <see cref="OtpFailure.VerifyNoAnswer"/>, <see cref="OtpFailure.VerifyWrong"/>.
     /// </summary>
     internal void ProgramSlot2WithKey(int serial, byte[] key20, bool requireTouch)
     {
@@ -203,9 +206,9 @@ internal sealed class YubicoOtpKeys : IOtpKeys
                     $"its firmware {firmware} is older than {MinimumFirmware}, which HMAC-SHA1 challenge-response with these settings needs");
             try
             {
-                Configure(otp, key20, settings);
+                Configure(otp, serial, key20, settings);
             }
-            catch (Exception e)
+            catch (Exception e) when (e is not OtpKeysException)
             {
                 throw new OtpKeysException(OtpFailure.ProgramFailed, serial, e.Message);
             }
@@ -259,6 +262,17 @@ internal sealed class YubicoOtpKeys : IOtpKeys
     private static readonly FirmwareVersion MinimumFirmware = new(2, 3, 0);
 
     /// <summary>
+    /// Brief T66 (#302): the kind of a configure command's failure, from its status word only (the SDK's field; the
+    /// message is resource text). Over the keyboard interface the key returns no status word: the SDK's
+    /// <c>OtpErrorTransform</c> makes up <c>SWConstants.WarningNvmUnchanged</c> (0x6200) when the key's programming
+    /// sequence number did not advance, so that one exact value is <see cref="OtpFailure.NothingWritten"/>. Every other
+    /// value (0x6300 <c>WarningNvmChanged</c>, the 0x62xx warnings with a qualifier, 0x6500 <c>ErrorNvmChanged</c>, ...)
+    /// may follow a write and is <see cref="OtpFailure.ProgramFailed"/> (fail closed).
+    /// </summary>
+    internal static OtpFailure ConfigureFailure(short statusWord) =>
+        statusWord == SWConstants.WarningNvmUnchanged ? OtpFailure.NothingWritten : OtpFailure.ProgramFailed;
+
+    /// <summary>
     /// Writes slot 2 with the SDK's <c>ConfigureSlotCommand</c>, built here exactly as the SDK's
     /// <c>ConfigureChallengeResponse</c> operation builds it (SDK 1.18.1 <c>ExecuteOperation</c>: the flag bytes, the key
     /// as AES key + uid, empty current and new access codes, sent over the session's connection). The operation itself
@@ -266,14 +280,15 @@ internal sealed class YubicoOtpKeys : IOtpKeys
     /// <c>Enum.GetValues(Type)</c>, which NativeAOT flags as needing dynamic code (IL3050), and tswap's publish must be
     /// free of such warnings. The command's buffer, which holds the key, is cleared afterwards.
     /// </summary>
-    private static void Configure(OtpSession otp, byte[] key20, Slot2Programming settings)
+    private static void Configure(OtpSession otp, int serial, byte[] key20, Slot2Programming settings)
     {
         var cmd = BuildSlot2Command(key20, settings);
         try
         {
             var response = otp.Connection.SendCommand(cmd);
             if (response.Status != ResponseStatus.Success)
-                throw new InvalidOperationException($"the key refused the configuration: {response.StatusMessage}");
+                throw new OtpKeysException(ConfigureFailure(response.StatusWord), serial,
+                    $"the key's answer to the configure command: {response.StatusMessage}");
         }
         finally
         {

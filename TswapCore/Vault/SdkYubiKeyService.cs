@@ -168,7 +168,7 @@ public sealed class SdkYubiKeyService : IYubiKeyService
         {
             _keys.ProgramSlot2(serial, requireTouch);
         }
-        catch (OtpKeysException e) when (e.Kind is OtpFailure.ProgramFailed or OtpFailure.VerifyWrong or OtpFailure.VerifyNoAnswer)
+        catch (OtpKeysException e) when (e.Kind is OtpFailure.NothingWritten or OtpFailure.ProgramFailed or OtpFailure.VerifyWrong or OtpFailure.VerifyNoAnswer)
         {
             throw new YubiKeyProgramException(e.Kind, serial, e.Detail);
         }

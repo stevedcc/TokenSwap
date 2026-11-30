@@ -369,6 +369,32 @@ public sealed class SdkYubiKeyServiceTests
         Assert.IsAssignableFrom<TswapException>(ex);
     }
 
+    // Brief T66 (#302): only the SDK's "non-volatile memory unchanged" status word means nothing was written.
+    [Theory]
+    [InlineData(0x6200, OtpFailure.NothingWritten)]
+    [InlineData(0x6300, OtpFailure.ProgramFailed)]
+    [InlineData(0x6281, OtpFailure.ProgramFailed)]
+    [InlineData(0x6286, OtpFailure.ProgramFailed)]
+    [InlineData(0x6500, OtpFailure.ProgramFailed)]
+    [InlineData(0x6A80, OtpFailure.ProgramFailed)]
+    [InlineData(0x6985, OtpFailure.ProgramFailed)]
+    [InlineData(0x0000, OtpFailure.ProgramFailed)]
+    public void ConfigureFailure_OnlyNvmUnchangedIsNothingWritten(int statusWord, OtpFailure expected) =>
+        Assert.Equal(expected, YubicoOtpKeys.ConfigureFailure((short)statusWord));
+
+    [Fact]
+    public void ProgramSlot2_NothingWritten_ReachesTheCommandAsItsKind()
+    {
+        var keys = new FakeOtpKeys().WithKey(5);
+        keys.ProgramOutcome[5] = OtpFailure.NothingWritten;
+
+        var ex = Assert.Throws<YubiKeyProgramException>(() => Service(keys).ProgramSlot2(5, requireTouch: true));
+
+        Assert.Equal(OtpFailure.NothingWritten, ex.Kind);
+        Assert.Equal(5, ex.Serial);
+        Assert.Equal("fake NothingWritten", ex.Detail);
+    }
+
     [Fact]
     public void ProgramSlot2_KeyNotReachable_ExplainsPerOs_AndNeverPrograms()
     {
