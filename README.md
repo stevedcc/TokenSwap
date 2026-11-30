@@ -38,7 +38,7 @@ determined local actor. What it protects against, and what it doesn't:
 
 ### Install
 
-Download the latest release, write the install script, read it, run it. Nothing is piped into a shell.
+Download the latest release and write the install script; read it; then run it. Nothing is piped into a shell.
 To check a download's signature or build provenance first: [Check a download](docs/install.md#check-a-download).
 
 **macOS** (14 Sonoma or later, Apple silicon): the signed, notarised installer package puts `tswap` in
@@ -50,7 +50,11 @@ mkdir -p ~/tswap && cd ~/tswap
 curl -LO https://github.com/stevedcc/TokenSwap/releases/latest/download/tswap-osx-arm64.pkg
 sudo installer -pkg tswap-osx-arm64.pkg -target /
 tswap installscript > installTswap.sh
-# read installTswap.sh, then:
+```
+
+Read `installTswap.sh`, then:
+
+```bash
 bash installTswap.sh
 ```
 
@@ -61,7 +65,11 @@ mkdir -p ~/tswap && cd ~/tswap
 curl -LO https://github.com/stevedcc/TokenSwap/releases/latest/download/tswap-linux-x64.tar.gz
 tar xf tswap-linux-x64.tar.gz
 ./tswap installscript > installTswap.sh
-# read installTswap.sh, then:
+```
+
+Read `installTswap.sh`, then:
+
+```bash
 bash installTswap.sh
 ```
 
@@ -70,21 +78,26 @@ Desktop distributions have everything this needs; a minimal image (a container, 
 
 ![Installing tswap on Linux: download, install script, guided init with a YubiKey, first secret](docs/media/install-linux.gif)
 
-**Windows** (x64, in Windows PowerShell or PowerShell 7):
+**Windows** (x64), in **Windows PowerShell** (every Windows has it; for PowerShell 7, see
+[Installing with installscript](docs/install.md#installing-with-installscript)):
 
 ```powershell
 mkdir ~\tswap -Force; cd ~\tswap
 Invoke-WebRequest https://github.com/stevedcc/TokenSwap/releases/latest/download/tswap-win-x64.zip -OutFile tswap-win-x64.zip -UseBasicParsing
 Expand-Archive tswap-win-x64.zip -DestinationPath . -Force
 .\tswap installscript > installTswap.ps1
-# read installTswap.ps1, then run it in the same shell that wrote it:
-powershell -ExecutionPolicy Bypass -File .\installTswap.ps1   # Windows PowerShell (Bypass: this run only)
-# or, in PowerShell 7:  pwsh -File .\installTswap.ps1
 ```
 
-You need one hardware backend: a YubiKey, a FIDO2 security key, a TPM 2.0 (Linux, Windows) or a Mac's Secure
-Enclave ([prerequisites](docs/install.md#prerequisites)). Every release file, how to check a download, the
-`.tar.gz` for macOS and older releases: [Installing tswap](docs/install.md).
+Read `installTswap.ps1`, then (`-ExecutionPolicy Bypass` applies to this one run and changes no setting):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\installTswap.ps1
+```
+
+You need one hardware backend: a YubiKey (on Linux with Yubico's udev rule), a FIDO2 security key, a TPM 2.0
+(Windows, or Linux with `tpm2-tools`) or a Mac's Secure Enclave ([prerequisites](docs/install.md#prerequisites)).
+Every release file and the `.tar.gz` for macOS: [Installing tswap](docs/install.md); releases before v0.3.0
+are unsigned: [Older releases](docs/install.md#older-releases-unsigned).
 
 ### Setting up: the guided `tswap init`
 

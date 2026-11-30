@@ -159,7 +159,9 @@ checks the file's SHA-256, so a changed or substituted file fails. On macOS and 
 Windows it comes on top of the platform signature: the signature says who published the file, the
 attestation says which build made it.
 
-On a Mac, the built-in tools check the platform signature without `gh`:
+Without `gh`: on Linux, compare `sha256sum <file>` with the SHA-256 digest GitHub shows next to the file on the
+release page; on Windows, check the signature with `Get-AuthenticodeSignature` ([Signed binaries
+(Windows)](#signed-binaries-windows)). On a Mac, the built-in tools check the platform signature without `gh`:
 
 ```bash
 pkgutil --check-signature tswap-osx-arm64.pkg   # "Developer ID Installer: …" and "signed by a developer certificate issued by Apple"
@@ -303,19 +305,27 @@ tswap installscript > installTswap.sh
 bash installTswap.sh
 ```
 
-**Windows (Windows PowerShell 5.1 or PowerShell 7)**
+**Windows.** Write and run the script in the same shell: the two shells write and read the file in different
+encodings.
+
+In Windows PowerShell (5.1, on every Windows):
 
 ```powershell
 tswap installscript > installTswap.ps1
 # Review installTswap.ps1, then:
-powershell -ExecutionPolicy Bypass -File .\installTswap.ps1   # in Windows PowerShell
-pwsh -File .\installTswap.ps1                                  # in PowerShell 7
+powershell -ExecutionPolicy Bypass -File .\installTswap.ps1
 ```
 
-The script needs Windows PowerShell 5.1 or later. Run it in the same shell that wrote it: PowerShell 7's `>` writes
-UTF-8 without a byte order mark, which Windows PowerShell reads in the ANSI code page. Windows PowerShell's default
-execution policy refuses to run any script file; `-ExecutionPolicy Bypass` lifts that for this one run and changes
-no setting.
+In PowerShell 7:
+
+```powershell
+tswap installscript > installTswap.ps1
+# Review installTswap.ps1, then:
+pwsh -ExecutionPolicy Bypass -File .\installTswap.ps1
+```
+
+The script needs Windows PowerShell 5.1 or later. On Windows, the default execution policy of both shells refuses
+to run any script file; `-ExecutionPolicy Bypass` lifts that for this one run and changes no setting.
 
 ## Windows notes
 
