@@ -483,8 +483,34 @@ sudo --preserve-env=TSWAP_CONFIG_DIR "$T" slot add --fido2 --no-password   # a t
    didn't open now: YubiKey <spare>: the FIDO2 PIN or touch was cancelled. Nothing was changed.`
    (`"$T" names` still opens through the OTP slot with a touch.)
 2. Proceed: run it again and give the PIN and a touch. Expect setup to go on and program slot 2
-   (touch for its check). Then `"$T" names`: the OTP slot is dead now (`slots` still lists it), so
-   the unlock falls through to the FIDO2 slot and asks for the PIN.
+   (touch for its check). Since brief T66 (#302): before that, zero to two lines `YubiKey <spare>'s
+   programming sequence number did not advance after the configure command (the SDK reports the
+   configuration as not taken); trying again in 3 seconds (attempt N of 3); touch the key again if
+   it flashes...` may show; record how many. If all three tries are refused, expect `Programming
+   failed (the key's answer to the configure command: Warning, state of non-volatile memory is
+   unchanged.): YubiKey <spare>'s programming sequence number did not advance after the configure
+   command (the SDK reports the configuration as not taken), so tswap treats slot 2 as unchanged.`
+   and the rest of that message, and check it as it says: `"$T" names` should still open through
+   the OTP slot with a touch and no PIN. Then `"$T" names`: the OTP slot is dead now (`slots` still
+   lists it), so the unlock falls through to the FIDO2 slot and asks for the PIN.
+3. The FIDO2 slot on another key (optional; needs the Token2 and libfido2, as in C1). Fresh folders:
+   `export TSWAP_CONFIG_DIR="$W/t66-cross-config"`, `"$T" init --yubikey --no-password --no-recovery --folder
+   "$W/vault-t66-cross"` on the spare, then, with the Token2 plugged in too, `sudo --preserve-env=TSWAP_CONFIG_DIR
+   "$T" slot add --fido2 --no-password` and pick the Token2. Then `"$T" yubikey setup --replace --touch --serial
+   <spare>` (type the serial; the Token2's PIN and touch for the check). The spare still gets the SDK's silent
+   holder probe (no PIN, no session opened on it) before the write, so this is not a no-FIDO2-traffic control;
+   seconds of other work (libfido2's probe of the Token2, its PIN and touch) follow before the write. Record
+   whether retry lines show. That only tells whether a probe followed by that gap still leaves the key refusing;
+   it does not separate the probe from the PIN-authenticated assertion, and no prediction is made. Expect the same
+   pass lines as step 2.
+4. macOS (optional). Steps 1 and 2 on macOS with a macOS build of this branch (`libtswapse.dylib` next to
+   `tswap`); same pass lines; record the retry count.
+5. Windows (optional). Steps 1 and 2 in PowerShell with a Windows build of this branch: `$env:TSWAP_CONFIG_DIR =
+   "$W\t66-config"`; `& $T init --yubikey --no-password --no-recovery --folder "$W\vault-t66"`; from an elevated
+   prompt (with `$T` and `$env:TSWAP_CONFIG_DIR` set again) `& $T slot add --fido2 --no-password` and pick the spare
+   in Windows' dialog; then, from a normal prompt, `& $T slots`, `& $T yubikey setup --replace --touch --serial
+   <spare>` and `& $T names`. The FIDO2 check goes through Windows' own security key dialog, not the SDK's FIDO
+   HID connection; same pass lines; record the retry count.
 
 ### B9. `slot add --fido2` with a fresh spare (no PIN yet), on Linux
 
@@ -781,4 +807,6 @@ Remove-Item -Recurse -Force $W     # Windows
 ```
 
 The daily key keeps a few unused non-discoverable credentials, which take no space on it. The spare
-ends with whatever B left on it (a reset, a PIN, slot 2 programmed).
+ends with whatever B left on it (a reset, a PIN, slot 2 programmed). The B8 runs leave FIDO2 credentials on the
+spare (and on the Token2 after step 3); they are harmless on test keys, and tswap never resets a key (a FIDO2 reset
+with `ykman` removes them if wanted).
