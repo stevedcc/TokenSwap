@@ -16,8 +16,19 @@ namespace TswapTests;
 /// </summary>
 public sealed class SdkYubiKeyServiceTests
 {
-    private static SdkYubiKeyService Service(IOtpKeys keys, OSPlatform? os = null, TextWriter? verbose = null) =>
-        new(keys, os ?? OSPlatform.Linux, verbose);
+    /// <summary>
+    /// The service under test. Brief T66: it always gets a pause, so a test never sleeps; without
+    /// <paramref name="pauses"/> the pause throws, so a test that reaches one unexpectedly fails loudly. The tests that
+    /// construct the service directly (here <c>new SdkYubiKeyService(fake, OSPlatform.Linux)</c>; in
+    /// <c>YubiKeySetupTests</c> <c>new SdkYubiKeyService(fake, YubiKeyAccessTexts.CurrentOs())</c>; the hardware tests in
+    /// <c>YubiKeyHardwareSdkTests</c> through the public constructor) keep the default <see cref="Thread.Sleep(TimeSpan)"/>
+    /// and never reach a pause; a test that sets <see cref="FakeOtpKeys.NothingWrittenFirst"/> must go through this
+    /// helper or inject a pause itself.
+    /// </summary>
+    private static SdkYubiKeyService Service(IOtpKeys keys, OSPlatform? os = null, TextWriter? verbose = null,
+        List<TimeSpan>? pauses = null, TextWriter? notices = null) =>
+        new(keys, os ?? OSPlatform.Linux, verbose, notices,
+            pauses is null ? _ => throw new InvalidOperationException("unexpected pause") : pauses.Add);
 
     // ── ListSerials ────────────────────────────────────────────────────────────
 
@@ -367,6 +378,149 @@ public sealed class SdkYubiKeyServiceTests
         Assert.Equal(kind, ex.Kind);
         Assert.Equal(33060005, ex.Serial);
         Assert.IsAssignableFrom<TswapException>(ex);
+    }
+
+    // Brief T66 (#302): only the SDK's "non-volatile memory unchanged" status word means nothing was written.
+    [Theory]
+    [InlineData(0x6200, OtpFailure.NothingWritten)]
+    [InlineData(0x6300, OtpFailure.ProgramFailed)]
+    [InlineData(0x6281, OtpFailure.ProgramFailed)]
+    [InlineData(0x6286, OtpFailure.ProgramFailed)]
+    [InlineData(0x6500, OtpFailure.ProgramFailed)]
+    [InlineData(0x6A80, OtpFailure.ProgramFailed)]
+    [InlineData(0x6985, OtpFailure.ProgramFailed)]
+    [InlineData(0x0000, OtpFailure.ProgramFailed)]
+    public void ConfigureFailure_OnlyNvmUnchangedIsNothingWritten(int statusWord, OtpFailure expected) =>
+        Assert.Equal(expected, YubicoOtpKeys.ConfigureFailure((short)statusWord));
+
+    [Fact]
+    public void ProgramSlot2_NothingWritten_ReachesTheCommandAsItsKind()
+    {
+        var keys = new FakeOtpKeys().WithKey(5);
+        keys.ProgramOutcome[5] = OtpFailure.NothingWritten;
+
+        var ex = Assert.Throws<YubiKeyProgramException>(() => Service(keys, pauses: []).ProgramSlot2(5, requireTouch: true));
+
+        Assert.Equal(OtpFailure.NothingWritten, ex.Kind);
+        Assert.Equal(5, ex.Serial);
+        Assert.Equal("fake NothingWritten", ex.Detail);
+    }
+
+    // ── Brief T66 (#302): retry while the key reports nothing written ─────────
+
+    [Fact]
+    public void ProgramSlot2_NothingWrittenTwice_ThenSucceeds()
+    {
+        var keys = new FakeOtpKeys().WithKey(5);
+        keys.NothingWrittenFirst[5] = 2;
+        var pauses = new List<TimeSpan>();
+        var notices = new StringWriter { NewLine = "\n" };
+
+        Service(keys, pauses: pauses, notices: notices).ProgramSlot2(5, requireTouch: true);
+
+        Assert.Equal([(5, true), (5, true), (5, true)], keys.Programs);
+        Assert.Equal([SdkYubiKeyService.ProgramRetryPause, SdkYubiKeyService.ProgramRetryPause], pauses);
+        Assert.Equal(SdkYubiKeyService.ProgramRetryNotice(5, 2) + "\n" + SdkYubiKeyService.ProgramRetryNotice(5, 3) + "\n",
+            notices.ToString());
+        Assert.Equal("YubiKey 5's programming sequence number did not advance after the configure command (the SDK reports " +
+            "the configuration as not taken); trying again in 3 seconds (attempt 2 of 3); touch the key again if it flashes...",
+            SdkYubiKeyService.ProgramRetryNotice(5, 2));
+    }
+
+    [Fact]
+    public void ProgramSlot2_NothingWrittenEveryTime_StopsAfterThree()
+    {
+        var keys = new FakeOtpKeys().WithKey(5);
+        keys.NothingWrittenFirst[5] = 10;
+        var pauses = new List<TimeSpan>();
+        var notices = new StringWriter { NewLine = "\n" };
+
+        var ex = Assert.Throws<YubiKeyProgramException>(() =>
+            Service(keys, pauses: pauses, notices: notices).ProgramSlot2(5, requireTouch: true));
+
+        Assert.Equal(OtpFailure.NothingWritten, ex.Kind);
+        Assert.Equal("fake NothingWritten", ex.Detail);
+        Assert.Equal(3, keys.Programs.Count);
+        Assert.Equal([SdkYubiKeyService.ProgramRetryPause, SdkYubiKeyService.ProgramRetryPause], pauses);
+        Assert.Equal(SdkYubiKeyService.ProgramRetryNotice(5, 2) + "\n" + SdkYubiKeyService.ProgramRetryNotice(5, 3) + "\n",
+            notices.ToString());
+    }
+
+    [Theory]
+    [InlineData(OtpFailure.ProgramFailed)]
+    [InlineData(OtpFailure.VerifyWrong)]
+    [InlineData(OtpFailure.VerifyNoAnswer)]
+    [InlineData(OtpFailure.Busy)]
+    public void ProgramSlot2_OtherFailures_NeverRetried(OtpFailure kind)
+    {
+        var keys = new FakeOtpKeys().WithKey(5);
+        if (kind == OtpFailure.Busy)
+            keys.Busy.Add(5);
+        else
+            keys.ProgramOutcome[5] = kind;
+        var notices = new StringWriter { NewLine = "\n" };
+
+        var ex = Assert.ThrowsAny<TswapException>(() => Service(keys, notices: notices).ProgramSlot2(5, requireTouch: true));
+
+        var actual = ex switch
+        {
+            YubiKeyProgramException p => p.Kind,
+            YubiKeyDeviceException d => d.Kind,
+            _ => throw new Xunit.Sdk.XunitException($"unexpected {ex.GetType().Name}: {ex.Message}"),
+        };
+        Assert.Equal(kind, actual);
+        if (kind == OtpFailure.Busy)
+            Assert.IsType<YubiKeyDeviceException>(ex);
+        else
+            Assert.IsType<YubiKeyProgramException>(ex);
+        Assert.Single(keys.Programs);
+        Assert.Equal("", notices.ToString());
+    }
+
+    [Fact]
+    public void ProgramSlot2_NothingWrittenThenOtherFailure_StopsThere()
+    {
+        var keys = new FakeOtpKeys().WithKey(5);
+        keys.NothingWrittenFirst[5] = 1;
+        keys.ProgramOutcome[5] = OtpFailure.ProgramFailed;
+        var pauses = new List<TimeSpan>();
+
+        var ex = Assert.Throws<YubiKeyProgramException>(() => Service(keys, pauses: pauses).ProgramSlot2(5, requireTouch: true));
+
+        Assert.Equal(OtpFailure.ProgramFailed, ex.Kind);
+        Assert.Equal(2, keys.Programs.Count);
+        Assert.Equal([SdkYubiKeyService.ProgramRetryPause], pauses);
+    }
+
+    [Fact]
+    public void ProgramSlot2_NothingWrittenThenBusy_StopsThere()
+    {
+        var keys = new FakeOtpKeys().WithKey(5);
+        keys.NothingWrittenFirst[5] = 1;
+        keys.Busy.Add(5);
+        var pauses = new List<TimeSpan>();
+        var notices = new StringWriter { NewLine = "\n" };
+
+        var ex = Assert.Throws<YubiKeyDeviceException>(() =>
+            Service(keys, pauses: pauses, notices: notices).ProgramSlot2(5, requireTouch: true));
+
+        Assert.Equal(OtpFailure.Busy, ex.Kind);
+        Assert.Equal(2, keys.Programs.Count);
+        Assert.Equal([SdkYubiKeyService.ProgramRetryPause], pauses);
+        Assert.Equal(SdkYubiKeyService.ProgramRetryNotice(5, 2) + "\n", notices.ToString());
+    }
+
+    [Fact]
+    public void ProgramSlot2_NoNoticesWriter_StillRetries()
+    {
+        var keys = new FakeOtpKeys().WithKey(5);
+        keys.NothingWrittenFirst[5] = 1;
+        var pauses = new List<TimeSpan>();
+
+        Service(keys, pauses: pauses, notices: null).ProgramSlot2(5, requireTouch: true);
+
+        Assert.Equal(2, keys.Programs.Count);
+        Assert.Equal([SdkYubiKeyService.ProgramRetryPause], pauses);
     }
 
     [Fact]

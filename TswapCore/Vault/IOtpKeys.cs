@@ -25,7 +25,9 @@ internal interface IOtpKeys
     /// Programs slot 2 for HMAC-SHA1 challenge-response with a fresh secret, and proves it: returns only when the slot
     /// answered a verify challenge correctly (and with the touch setting asked for). Otherwise throws
     /// <see cref="OtpKeysException"/> with <see cref="OtpFailure.ProgramFailed"/>, <see cref="OtpFailure.VerifyWrong"/>
-    /// or <see cref="OtpFailure.VerifyNoAnswer"/> (or, before anything was written, the kind of the failure).
+    /// or <see cref="OtpFailure.VerifyNoAnswer"/> (or, before anything was written, the kind of the failure, including
+    /// <see cref="OtpFailure.NothingWritten"/>: the key's programming sequence number did not advance after the
+    /// configure command).
     /// </summary>
     void ProgramSlot2(int serial, bool requireTouch);
 
@@ -89,6 +91,15 @@ public enum OtpFailure
     /// report): another program, or a tswap that doesn't take the YubiKey lock, used the key at the same time.
     /// </summary>
     Interrupted,
+    /// <summary>
+    /// Brief T66 (#302): Yubico's SDK found the key's programming sequence number unchanged after the configure command
+    /// (status word 0x6200, <c>SWConstants.WarningNvmUnchanged</c>, made by the SDK's <c>OtpErrorTransform</c>; 1.18.1
+    /// also returns 0x6200 if its progression check itself hits a keyboard connection exception, a branch that does no
+    /// I/O and can't fire here), so tswap treats slot 2 as unchanged. Not proof: a sequence number wrapping to 0 while a
+    /// slot is configured (255 → 0 as the SDK reads it), or another program writing the OTP application between the
+    /// SDK's status read and the command, also reads as unchanged after a write that was taken.
+    /// </summary>
+    NothingWritten,
 }
 
 /// <summary>A failure at the device seam: its kind, the key's serial when known, and the SDK's own message.</summary>

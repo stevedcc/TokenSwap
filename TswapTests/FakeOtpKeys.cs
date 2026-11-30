@@ -25,6 +25,13 @@ internal sealed class FakeOtpKeys : IOtpKeys
     /// <summary>Per serial: the kind <see cref="ProgramSlot2"/> fails with (absent: success).</summary>
     public Dictionary<int, OtpFailure> ProgramOutcome { get; } = [];
 
+    /// <summary>
+    /// Brief T66: per serial, how many program calls fail with <see cref="OtpFailure.NothingWritten"/> ("fake
+    /// NothingWritten") before the other behaviour applies; checked first (before <see cref="Busy"/> and
+    /// <see cref="ProgramOutcome"/>) and decremented per call.
+    /// </summary>
+    public Dictionary<int, int> NothingWrittenFirst { get; } = [];
+
     /// <summary>What the read-only probe of the raw keyboard interfaces finds (default: none listed).</summary>
     public List<KeyboardInterfaceState> Interfaces { get; } = [];
 
@@ -86,6 +93,11 @@ internal sealed class FakeOtpKeys : IOtpKeys
     public void ProgramSlot2(int serial, bool requireTouch)
     {
         Programs.Add((serial, requireTouch));
+        if (NothingWrittenFirst.TryGetValue(serial, out var refusals) && refusals > 0)
+        {
+            NothingWrittenFirst[serial] = refusals - 1;
+            throw new OtpKeysException(OtpFailure.NothingWritten, serial, "fake NothingWritten");
+        }
         if (Busy.Contains(serial))
             throw new OtpKeysException(OtpFailure.Busy, serial, "the key did not accept the command");
         if (ProgramOutcome.TryGetValue(serial, out var kind))

@@ -234,6 +234,16 @@ public sealed class YubiKeyLockWiringTests : IDisposable
     }
 
     [Fact]
+    public void YubiKeyService_PassesNotices()
+    {
+        var w = new StringWriter();
+
+        var service = CliHost.YubiKeyService(null, null, null, notices: w);
+
+        Assert.Same(w, Assert.IsType<SdkYubiKeyService>(service).Notices);
+    }
+
+    [Fact]
     public void CliHost_YubiKeyService_TestMode_IsTheTestKeyService() =>
         Assert.IsType<TestKeyYubiKeyService>(CliHost.YubiKeyService(new byte[32], null, null));
 
