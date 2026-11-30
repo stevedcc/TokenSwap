@@ -31,7 +31,7 @@ an assertion, stop and list it. British spelling in new text. No message or test
 Commits say `Part of #302`, not `Closes`: the issue closes after the owner's hardware check (below) passes
 (controller default; owner may change).
 
-**Review history:** round 1 MiMo (on 3bfbd6f), folded in round 2; round 2 MiMo (on 444cbbd), ready with six Minors, folded in round 3.
+**Review history:** round 1 MiMo (on 3bfbd6f), folded in round 2; round 2 MiMo (on 444cbbd), ready with six Minors, folded in round 3; round 3 GLM (on b69d70c; code read at f2e3a5a), one Important and twelve Minors, folded in round 4.
 
 **Parallel briefs.** T65 (in review) and T60/T61 own no file this brief touches (T65's table: `Validation.cs`,
 `RunCommand.cs`, `RecordVaultStore.cs`, docs `commands.md`, `security-model.md`, `broker-threat-model.md`, `AGENTS.md`).
@@ -74,8 +74,9 @@ here). Usually that is because the key did not take
 the configuration, so tswap treats slot 2 as unchanged; it is not proof. (The SDK once called a successful slot
 deletion "unchanged", Yubico.NET.SDK issue #182, a reset to 0 that the `validReset` clause now accepts; a slot-2
 configure can't produce that case.) Two limits remain where a write that happened reads as "unchanged":
-- **The wrap.** `after == before + 1` is computed on `int`s, so a sequence number wrapping from 255 to 0 with a slot
-  still configured fails both clauses.
+- **The wrap.** `after == before + 1` is computed on `int`s, so any wrap to 0 while a slot is configured (255 → 0 as the
+  SDK reads the status byte; `ReadStatusResponse` reads the whole of byte 3 and the firmware's own counter width is not
+  checked here) fails both clauses.
 - **Another writer.** tswap's `YubiKeyLock` covers tswap only. If another program (for example `ykman`) writes the OTP
   application between the SDK's before-read and tswap's configure command, the number goes up by two (before 5, theirs
   6, ours 7) and reads as "unchanged" although tswap's write was taken.
@@ -84,6 +85,17 @@ A retry after either draws a fresh secret, programs it and verifies it, so a fal
 leaves a correct, verified slot. Only a false "unchanged" on the **last** attempt is not repaired: then slot 2 may hold
 an unverified new secret. So the final message (Task 1) says what the key reported, not that slot 2 is as it was, and
 tells the user how to check (`tswap names`) and what to do if the vault no longer opens with the key.
+
+**What precedes the write on Linux and macOS.** Three SDK FIDO steps, all before `ProgramSlot2`, all on the key that
+holds the vault's FIDO2 slot (`VaultUnlocker.cs:463` → `Fido2Service.Locate`, `:105-111`): (1) the silent holder probe,
+`keys.FindHolder` (`Fido2Service.cs:111`; `CompositeFido2Keys.FindHolder`, which asks the SDK first, `:52-62`), which
+for every listed YubiKey opens a FIDO connection, sends a GetAssertion with user presence off and no PIN, and disposes
+the connection (`SdkFido2Session.cs:30-34`, listing `:93-97`); (2) the PIN + touch assertion
+(`SdkFido2Keys.Verified`, below); (3) the SDK's dispose-time `SelectApplication(Management)`, which
+`ApplicationSession.Dispose` sends before closing the connection (`ApplicationSession.cs:135-143`, Yubico.NET.SDK
+1.18.1; tswap's `SdkFido2Session.Dispose` forwards to it). The probe visits **every** plugged-in YubiKey, not only the
+holder, so a spare that holds no FIDO2 slot still gets steps (1) and (3). Windows is the only OS with no SDK FIDO
+traffic at all (its FIDO2 check goes through the webauthn dialog).
 
 **The same-key FIDO2 check and the SDK's interface switch.** The listing returns the same `YubiKeyDevice` object for a
 key while it stays plugged in (`YubiKeyDeviceListener._internalCache`, `GetAll()`; tswap relies on this too,
@@ -95,8 +107,8 @@ interfaces, measured from the last report on the old one (`HidDevice.LastAccesse
 `LinuxHidIOReportConnection.cs:79`, `:104`): 3.01 s, or **100 ms** on firmware with `FastUsbReclaim` (5.6.0 and later,
 `YubiKeyFeatureExtensions.cs:108-109`). The spare is firmware 5.8.0, so the OTP write starts about 100 ms after the last
 FIDO2 report. That is the one difference found between the failing run and the passing ones (setup with no vault,
-B6's repeated programming: no FIDO2 traffic before the write). Whether 5.8.0 refuses an OTP configuration that soon
-after a PIN + `hmac-secret` assertion is **not proven**: no Yubico SDK or yubikey-manager issue reports it (searched:
+B6's repeated programming: no SDK FIDO2 traffic before the write). Whether 5.8.0 refuses an OTP configuration that soon
+after that FIDO2 traffic (the probe, or the PIN + `hmac-secret` assertion, or both) is **not proven**: no Yubico SDK or yubikey-manager issue reports it (searched:
 Yubico.NET.SDK issues "non-volatile" → #48, #182, neither about FIDO2; "reclaim" → none; yubikey-manager "write failed"
 → #553, an access code). The owner's check below tells.
 
@@ -113,10 +125,13 @@ secret.
 (#302): Yubico's SDK found the key's
 programming sequence number unchanged after the configure command (status word 0x6200, `SWConstants.WarningNvmUnchanged`,
 made by the SDK's `OtpErrorTransform`; 1.18.1 also returns 0x6200 if its progression check itself hits a keyboard
-connection exception, a branch that does no I/O and can't fire here), so tswap treats slot 2 as unchanged. Not proof: a sequence number wrapping from 255
-to 0, or another program writing the OTP application between the SDK's status read and the command, also reads as
+connection exception, a branch that does no I/O and can't fire here), so tswap treats slot 2 as unchanged. Not proof: a sequence number wrapping to 0 while a slot is configured
+(255 → 0 as the SDK reads it), or another program writing the OTP application between the SDK's status read and the command, also reads as
 unchanged after a write that was taken." Also, in `ProgramSlot2`'s summary (`:24-29`), name
-`NothingWritten` among the kinds thrown before anything was written.
+`NothingWritten` among the kinds thrown before anything was written. **`IYubiKeyService.ProgramSlot2`'s summary**
+(`IYubiKeyService.cs:57-62`) says a `YubiKeyProgramException` means "a failure after writing started"; reword it: a
+`YubiKeyProgramException` carries the <see cref="OtpFailure"/> kind, `NothingWritten` (the key's sequence number did not
+advance: nothing written as far as the SDK can tell) among them.
 
 **`YubicoOtpKeys.ConfigureFailure`** (new, `internal static OtpFailure ConfigureFailure(short statusWord)`):
 `NothingWritten` when `statusWord == SWConstants.WarningNvmUnchanged` (`Yubico.Core.Iso7816`), `ProgramFailed` for every
@@ -127,7 +142,9 @@ a write may have happened and stay `ProgramFailed` (fail closed: the "half-writt
 
 **`Configure`** (`:269-282`) gets the serial (`Configure(OtpSession otp, int serial, byte[] key20, Slot2Programming
 settings)`) and, for a status other than `Success`, throws `new OtpKeysException(ConfigureFailure(response.StatusWord),
-serial, $"the key refused the configuration: {response.StatusMessage}")` (the same detail text as today). The catch at
+serial, $"the key's answer to the configure command: {response.StatusMessage}")`. The detail is neutral on purpose:
+"refused" is wrong for the wrap and other-writer cases. No test pins the old text (`grep -rn "refused the configuration"`
+finds only `YubicoOtpKeys.cs:276`); it shows in the user's message as `Programming failed (<detail>): ...`. The catch at
 `:208` becomes `catch (Exception e) when (e is not OtpKeysException)`, so an exception thrown while writing (a key pulled,
 a keyboard timeout) stays `ProgramFailed`. `cmd.Clear()` stays in the `finally`.
 
@@ -149,12 +166,12 @@ cref="OtpFailure.VerifyWrong"/> or <see cref="OtpFailure.VerifyNoAnswer"/> (prog
 OtpFailure.NothingWritten =>
     $"Programming failed{detail}: YubiKey {serial}'s programming sequence number did not advance after the configure " +
     "command (the SDK reports the configuration as not taken), so tswap treats slot 2 as unchanged. To confirm, run " +
-    $"`{ctx.Prefix} names`: a vault that uses this key's slot 2 should open with it as before, without asking for " +
-    "another key, a FIDO2 PIN or the recovery key. If it no longer opens with this key, run " +
+    $"`{ctx.Prefix} names`: if a vault uses this key's slot 2, it should open with it as before, without asking " +
+    "for another key, a FIDO2 PIN or the recovery key. If it no longer opens with this key, run " +
     $"`{ctx.Prefix} yubikey setup --replace` again, then enrol the key again: with " +
     $"{ElevatedCommand.For(ctx.Prefix, "slot add --yubikey")} (it opens the vault through another slot), or, if only " +
     $"the recovery key is left, with {ElevatedCommand.For(ctx.Prefix, "recover --yubikey")} (the recovery key on " +
-    "stdin). If it still opens with this key, nothing is broken; to finish the reprogramming, run " +
+    "stdin). If it still opens with this key (or no vault uses it), nothing is broken; to finish the reprogramming, run " +
     $"`{ctx.Prefix} yubikey setup --replace` again (with --touch or --no-touch); if it keeps failing, report it.",
 ```
 
@@ -172,13 +189,16 @@ keyboard timeout, `YubicoOtpKeys.Classify`), so that clause stays true (MiMo r1 
 | `ConfigureFailure_OnlyNvmUnchangedIsNothingWritten` (Theory; rows are `int`, cast with `(short)` in the call, since xUnit 2's binder won't convert `int` to `short`) | `0x6200` | `NothingWritten` |
 | same | `0x6300`, `0x6281`, `0x6286`, `0x6500`, `0x6A80`, `0x6985`, `0x0000` | `ProgramFailed` |
 | `ProgramSlot2_NothingWritten_ReachesTheCommandAsItsKind` | `WithKey(5)`, `ProgramOutcome[5] = NothingWritten` | `YubiKeyProgramException`, `Kind` `NothingWritten`, `Serial` 5, `Detail` `fake NothingWritten`. In Task 2 this test gets `pauses: []` from the helper (three tries, then the kind); no row is added to the existing `SdkService_ProgramSlot2_PassesKindThrough`, whose body can't take a pause list |
-| `Setup_NothingWritten_SaysNothingWasWritten` | `EmptySlot(SerialA)`, `ProgramOutcome[SerialA] = NothingWritten`, `--touch` | exit ≠ 0; `r.Err` contains, exactly, `YubiKey {SerialA}'s programming sequence number did not advance after the configure command (the SDK reports the configuration as not taken), so tswap treats slot 2 as unchanged.`, the text "To confirm, run `tswap names`:", "If it no longer opens with this key, run `tswap yubikey setup --replace` again, then enrol the key again" and "If it still opens with this key, nothing is broken; to finish the reprogramming, run `tswap yubikey setup --replace` again"; `r.Err` does **not** contain `half-written` or `as they were`; `r.Out` has no `HMAC-SHA1 challenge-response` line |
+| `Setup_NothingWritten_SaysNothingWasWritten` | `EmptySlot(SerialA)`, `ProgramOutcome[SerialA] = NothingWritten`, `--touch` | exit ≠ 0; `r.Err` contains, exactly, `YubiKey {SerialA}'s programming sequence number did not advance after the configure command (the SDK reports the configuration as not taken), so tswap treats slot 2 as unchanged.`, the text "To confirm, run `tswap names`:", "If it no longer opens with this key, run `tswap yubikey setup --replace` again, then enrol the key again" and "If it still opens with this key (or no vault uses it), nothing is broken; to finish the reprogramming, run `tswap yubikey setup --replace` again"; `r.Err` does **not** contain `half-written` or `as they were`; `r.Out` has no `HMAC-SHA1 challenge-response` line |
 | `Setup_ProgramFailed_StillSaysHalfWritten` | as above with `ProgramFailed` | `r.Err` contains `may now be empty or half-written` and not `treats slot 2 as unchanged` (the counterpart, so the two arms can't swap) |
 
 Break-it-once: in `ConfigureFailure`, compare with `SWConstants.WarningNvmChanged` instead → the `0x6200` and `0x6300`
 rows fail. Delete the `NothingWritten` arm in `YubiKeyCommand.Program` → `Setup_NothingWritten_SaysNothingWasWritten`
-fails. `Configure` itself needs a key, so it is covered by the owner's check, not by a unit test (say so in the commit
-message).
+fails. Remove `NothingWritten` from `SdkYubiKeyService.ProgramSlot2`'s filter →
+`ProgramSlot2_NothingWritten_ReachesTheCommandAsItsKind` fails (Task 2's retry loop sits in front of it, so run that test
+with the loop in place; it gets three tries, then the `Describe` kind instead of `NothingWritten`). `Configure` itself needs
+a key, so it is covered by the owner's check, not by a unit test; so is the rewritten catch filter at `:208`
+(`when (e is not OtpKeysException)`): say both in the commit message.
 
 ## Task 2: retry while the key reports nothing written
 
@@ -189,11 +209,14 @@ message).
   `YubiKeyCompatSwitches.UseOldReclaimTimeoutBehavior` (`ConnectionFactory.cs:153-155`); the issue's lead was 1-2 s.
   Worst case: 6 s of pauses before the last refusal is reported.
 - `internal static string ProgramRetryNotice(int serial, int nextAttempt) =>
-  $"YubiKey {serial}'s programming sequence number did not advance after the configure command (the SDK reports the configuration as not taken); trying again in {s} seconds (attempt {nextAttempt} of {ProgramAttempts})..."`,
-  where `{s}` is `ProgramRetryPause.TotalSeconds` formatted with `"0"` and `CultureInfo.InvariantCulture` (so `3`).
+  $"YubiKey {serial}'s programming sequence number did not advance after the configure command (the SDK reports the configuration as not taken); trying again in {s} seconds (attempt {nextAttempt} of {ProgramAttempts}); touch the key again if it flashes..."`,
+  where `{s}` is `ProgramRetryPause.TotalSeconds` formatted with `"0"` and `CultureInfo.InvariantCulture` (so `3`). The
+  trailing "touch the key again if it flashes" is for `--touch`: each successful retry's verify asks for a fresh touch, and a
+  user who has already touched must not let it time out into `VerifyNoAnswer`.
 
 **Seams.** Copy `YubiKeyLock`'s (`YubiKeyLock.cs:38-40`, `:66`):
-- public ctor: `SdkYubiKeyService(TextWriter? verboseOut = null, TextWriter? notices = null)`;
+- public ctor: `SdkYubiKeyService(TextWriter? verboseOut = null, TextWriter? notices = null)`, forwarding `notices` to
+  the internal one (`YubiKeyService_PassesNotices` goes through it, so it fails if the forwarding is dropped);
 - internal ctor: `SdkYubiKeyService(IOtpKeys keys, OSPlatform os, TextWriter? verboseOut = null, TextWriter? notices = null, Action<TimeSpan>? pause = null)`,
   `_pause = pause ?? Thread.Sleep`. No test-only path: release builds take the same code, with `Thread.Sleep` and
   stderr.
@@ -209,7 +232,7 @@ serial, e.Detail)` (the last attempt's detail). **Any other outcome stops at onc
 FIDO2 check: a refusal with nothing written is safe to repeat whatever came before. It runs inside the one
 `LockedYubiKeyService.ProgramSlot2` lock hold (`LockedYubiKeyService.cs:32`), so no other tswap gets the key between
 tries. Summary on `ProgramSlot2`: what it retries, why that is safe (Task 1's evidence, one sentence, citing the SDK's
-`OtpErrorTransform`), and both limits (the 255 → 0 wrap; another program writing between the SDK's status read and
+`OtpErrorTransform`), and both limits (the wrap to 0 while a slot is configured; another program writing between the SDK's status read and
 the command), with the one consequence: only a false "unchanged" on the last attempt goes unrepaired.
 
 **`CliHost`**: `YubiKeyService(byte[]? testKey, YubiKeyLock? hardwareLock, TextWriter? verbose, TextWriter? notices =
@@ -225,9 +248,10 @@ applies; checked after `Busy` and before `ProgramOutcome`, and decremented per c
 **`SdkYubiKeyServiceTests.Service`** (`:19-20`): gains `List<TimeSpan>? pauses = null, TextWriter? notices = null` and
 always passes a pause: `pauses is null ? _ => throw new InvalidOperationException("unexpected pause") : pauses.Add`, so
 a test built through the helper that reaches a pause fails loudly instead of sleeping. The tests that construct the
-service directly (`:498`, `:512`, `:522`, `:535`, `:547`, `new SdkYubiKeyService(fake, OSPlatform.Linux)`) keep the
-default `Thread.Sleep`; none programs a slot, so none reaches a pause, and a future test that sets `NothingWrittenFirst`
-must go through the helper (say so in the helper's comment). (Helper input, not an assertion.)
+service directly (`SdkYubiKeyServiceTests` `:498`, `:512`, `:522`, `:535`, `:547`, `new SdkYubiKeyService(fake,
+OSPlatform.Linux)`; `YubiKeySetupTests` `:1042`, `:1070`, `:1085`, `new SdkYubiKeyService(fake,
+YubiKeyAccessTexts.CurrentOs())`) keep the default `Thread.Sleep`; none programs a slot, so none reaches a pause, and a future test that sets `NothingWrittenFirst`
+must go through the helper (or inject a pause, as the setup tests above do; say so in the helper's comment, listing these sites). (Helper input, not an assertion.)
 
 **Tests** (new methods in `SdkYubiKeyServiceTests` unless named). Every notices writer in an exact-text assertion is
 `new StringWriter { NewLine = "\n" }`, so the assertions hold on the Windows CI leg, where `WriteLine` would otherwise
@@ -235,30 +259,35 @@ write `\r\n`:
 
 | Test | Fake | Outcome |
 |---|---|---|
-| `ProgramSlot2_NothingWrittenTwice_ThenSucceeds` | `WithKey(5)`, `NothingWrittenFirst[5] = 2` | returns; `Programs` = `[(5, true), (5, true), (5, true)]`; pauses = `[3 s, 3 s]`; notices is a `new StringWriter { NewLine = "\n" }` (so the assertion holds on the Windows CI leg, where `WriteLine` would otherwise write `\r\n`), and its text equals `ProgramRetryNotice(5, 2) + "\n" + ProgramRetryNotice(5, 3) + "\n"`; the literal `YubiKey 5's programming sequence number did not advance after the configure command (the SDK reports the configuration as not taken); trying again in 3 seconds (attempt 2 of 3)...` is asserted once as a string literal (so the constant can't drift unseen) |
-| `ProgramSlot2_NothingWrittenEveryTime_StopsAfterThree` | `NothingWrittenFirst[5] = 10` | `YubiKeyProgramException`, `Kind` `NothingWritten`, `Detail` `fake NothingWritten`; exactly 3 `Programs`; pauses `[3 s, 3 s]`; notices (`new StringWriter { NewLine = "\n" }`) text equals `ProgramRetryNotice(5, 2) + "\n" + ProgramRetryNotice(5, 3) + "\n"` |
+| `ProgramSlot2_NothingWrittenTwice_ThenSucceeds` | `WithKey(5)`, `NothingWrittenFirst[5] = 2` | returns; `Programs` = `[(5, true), (5, true), (5, true)]`; pauses = `[SdkYubiKeyService.ProgramRetryPause, SdkYubiKeyService.ProgramRetryPause]` (not literals, so the owner can change the constant); notices is a `new StringWriter { NewLine = "\n" }` (so the assertion holds on the Windows CI leg, where `WriteLine` would otherwise write `\r\n`), and its text equals `ProgramRetryNotice(5, 2) + "\n" + ProgramRetryNotice(5, 3) + "\n"`; the literal `YubiKey 5's programming sequence number did not advance after the configure command (the SDK reports the configuration as not taken); trying again in 3 seconds (attempt 2 of 3); touch the key again if it flashes...` is asserted once as a string literal (so the notice text can't drift unseen; the `3` and "3 seconds" in it are intentional, and the one test that carries the literal changes with the constant) |
+| `ProgramSlot2_NothingWrittenEveryTime_StopsAfterThree` | `NothingWrittenFirst[5] = 10` | `YubiKeyProgramException`, `Kind` `NothingWritten`, `Detail` `fake NothingWritten`; exactly 3 `Programs`; pauses `[ProgramRetryPause, ProgramRetryPause]`; notices (`new StringWriter { NewLine = "\n" }`) text equals `ProgramRetryNotice(5, 2) + "\n" + ProgramRetryNotice(5, 3) + "\n"` |
 | `ProgramSlot2_OtherFailures_NeverRetried` (Theory: `ProgramFailed`, `VerifyWrong`, `VerifyNoAnswer`, `Busy`) | `ProgramOutcome[5]` = kind (for `Busy`: `Busy.Add(5)`) | one `Programs` entry; no pause (the helper's default pause throws); empty notices; the kind as today (`YubiKeyProgramException.Kind`, or `YubiKeyDeviceException.Kind` `Busy`) |
-| `ProgramSlot2_NothingWrittenThenOtherFailure_StopsThere` | `NothingWrittenFirst[5] = 1`, `ProgramOutcome[5] = ProgramFailed` | `YubiKeyProgramException` `ProgramFailed`; 2 `Programs`; pauses `[3 s]` |
-| `ProgramSlot2_NoNoticesWriter_StillRetries` | `NothingWrittenFirst[5] = 1`, notices null | returns; 2 `Programs`; pauses `[3 s]` |
+| `ProgramSlot2_NothingWrittenThenOtherFailure_StopsThere` | `NothingWrittenFirst[5] = 1`, `ProgramOutcome[5] = ProgramFailed` | `YubiKeyProgramException` `ProgramFailed`; 2 `Programs`; pauses `[ProgramRetryPause]` |
+| `ProgramSlot2_NothingWrittenThenBusy_StopsThere` | `NothingWrittenFirst[5] = 1`, `Busy.Add(5)` | `YubiKeyDeviceException` `Kind` `Busy` (through `Describe`, not rewrapped as a `YubiKeyProgramException`); 2 `Programs`; pauses `[ProgramRetryPause]`; notices has exactly one `ProgramRetryNotice(5, 2)` line (`new StringWriter { NewLine = "\n" }`) |
+| `ProgramSlot2_NoNoticesWriter_StillRetries` | `NothingWrittenFirst[5] = 1`, notices null | returns; 2 `Programs`; pauses `[ProgramRetryPause]` |
 | `YubiKeyLockWiringTests.YubiKeyService_PassesNotices` | `CliHost.YubiKeyService(null, null, null, notices: w)` | `IsType<SdkYubiKeyService>`, and `Notices` is `w` (`Assert.Same`) |
+| `YubiKeySetupTests.Setup_KeyRefusesEveryTime_SaysNothingWrittenWithDetail` | `FakeOtpKeys().WithKey(SerialA)`, `Slot2Empty.Add(SerialA)`, `NothingWrittenFirst[SerialA] = 10`; `new SdkYubiKeyService(fake, YubiKeyAccessTexts.CurrentOs(), notices: n, pause: pauses.Add)`; `--no-touch` | exit ≠ 0; 3 `Programs`; `pauses` has two entries; `r.Err` contains `Programming failed (fake NothingWritten): YubiKey {SerialA}'s programming sequence number did not advance` and the "To confirm, run `tswap names`:" text, and not `half-written` (pins the three-refusals text with `Detail` through the real service) |
 | `YubiKeySetupTests.Setup_KeyRefusesTwiceWithNothingWritten_ProgramsOnTheThird` | `FakeOtpKeys().WithKey(SerialA)`, `Slot2Empty.Add(SerialA)`, `NothingWrittenFirst[SerialA] = 2`; `new SdkYubiKeyService(fake, YubiKeyAccessTexts.CurrentOs(), notices: n, pause: pauses.Add)`; `--no-touch` | exit 0; `r.Out` contains `YubiKey {SerialA} slot 2: HMAC-SHA1 challenge-response, no touch required`; 3 `Programs`; `n` (`new StringWriter { NewLine = "\n" }`) text equals `ProgramRetryNotice(SerialA, 2) + "\n" + ProgramRetryNotice(SerialA, 3) + "\n"` |
 
 Break-it-once: set `ProgramAttempts` to 1 → `ProgramSlot2_NothingWrittenTwice_ThenSucceeds` and the setup test fail.
 Widen the retry filter to `NothingWritten or ProgramFailed` → `ProgramSlot2_OtherFailures_NeverRetried(ProgramFailed)`
 fails. Drop the `_pause` call → the pause assertions fail. Drop `notices` from `CliHost.YubiKeyService`'s `new
-SdkYubiKeyService(...)` → `YubiKeyService_PassesNotices` fails. (`:76` passing `console.Error` is seen in the owner's
+SdkYubiKeyService(...)` → `YubiKeyService_PassesNotices` fails. Replace the retry's `catch (OtpKeysException e) when`
+handling of other kinds by a blanket `throw new YubiKeyProgramException(e.Kind, ...)` (so `Busy` is rewrapped) →
+`ProgramSlot2_NothingWrittenThenBusy_StopsThere` fails. (`:76` passing `console.Error` is seen in the owner's
 check: the retry lines on stderr.)
 
 ## Task 3: docs and comments
 
 - `docs/superpowers/fido2-owner-checks.md`, B8 step 2 (`:485-487`): after "Expect setup to go on and program slot 2
   (touch for its check)." add: "Since brief T66 (#302): before that, zero to two lines `YubiKey <spare>'s
-  programming sequence number did not advance after the configure command (the SDK reports the configuration as not taken); trying again in 3 seconds (attempt N of 3)...` may
-  show; record how many. If all three tries are refused, expect `Programming failed (the key refused the
-  configuration: Warning, state of non-volatile memory is unchanged.): YubiKey <spare>'s programming sequence number did not advance after the configure command (the SDK reports the configuration as not taken), so tswap treats slot 2
+  programming sequence number did not advance after the configure command (the SDK reports the configuration as not taken); trying again in 3 seconds (attempt N of 3); touch the key again if it flashes...` may
+  show; record how many. If all three tries are refused, expect `Programming failed (the key's answer to the
+  configure command: Warning, state of non-volatile memory is unchanged.): YubiKey <spare>'s programming sequence number did not advance after the configure command (the SDK reports the configuration as not taken), so tswap treats slot 2
   as unchanged.` and the rest of that
-  message, and check it as it says: `"$T" names` should still open through the OTP slot with a touch and no PIN." Then
-  add the two optional runs of "Owner check" below as B8 steps 3, 4 and 5, in the doc's style (`$T`, `$W`, `<spare>`), and
+  message, and check it as it says: `"$T" names` should still open through the OTP slot with a touch and no PIN." Say in step 3 that the spare still sees the SDK's holder probe (so the run separates "probe is enough" from "needs
+  the PIN assertion"; it is not a no-FIDO2-traffic control, and no prediction is written). Then
+  add the three optional runs of "Owner check" below (cross-key, macOS, Windows) as B8 steps 3, 4 and 5, in the doc's style (`$T`, `$W`, `<spare>`), and
   the note on leftover FIDO2 credentials from "Afterwards".
 - No user doc describes the programming failures (`grep -rn "half-written" docs` finds only plans, briefs and release
   notes); the 0.3.3 release notes, written at release, say #302 is fixed. Nothing else to change.
@@ -268,7 +297,8 @@ Evidence in the commit message: the `grep` output, and `./runtests.sh --unit` pa
 ## Owner check (hardware, not CI)
 
 Who: the owner (PIN and touches). Where: the machine the spare YubiKey 5C (serial 40107596, firmware 5.8.0) is
-plugged into, with only the spare plugged in for steps 1-2. Build this branch's head as in AGENTS.md ("Building and
+plugged into, with only the spare plugged in for steps 1-2. **Start from:** the spare's slot 2 configured (touch-required, as B6 leaves it; set it with `yubikey setup` if unsure)
+and a FIDO2 PIN set on it (without one, `slot add --fido2` takes B9's set-PIN path and the run has an extra step). Build this branch's head as in AGENTS.md ("Building and
 Running"), then, with the owner-checks doc's setup (`T`, `W`):
 
 ```bash
@@ -281,7 +311,7 @@ sudo --preserve-env=TSWAP_CONFIG_DIR "$T" slot add --fido2 --no-password --seria
 ```
 
 **Pass:** setup prints `Checking that the vault's FIDO2 slot still opens it (the key's FIDO2 PIN and a touch)...`,
-then zero to two `... trying again in 3 seconds (attempt N of 3)...` lines, then `YubiKey 40107596 slot 2: HMAC-SHA1
+then zero to two `... trying again in 3 seconds (attempt N of 3); touch the key again if it flashes...` lines, then `YubiKey 40107596 slot 2: HMAC-SHA1
 challenge-response, touch required`, exit 0; `names` then asks for the FIDO2 PIN and opens. **Record how many retry
 lines showed**: none (the first write took), one or two (the retry is what fixed it: the issue's cause is timing), or
 three refusals (still failing; then expect the "tswap treats slot 2 as unchanged" message, and `names` must still
@@ -294,8 +324,10 @@ half-written`); `names` must still open through the OTP slot.
 **Optional: the FIDO2 slot on another key** (B8 step 3 in the doc). Fresh folders (`$W/t66-cross-config`,
 `$W/vault-t66-cross`): `init --yubikey` on the spare as above, then with the Token2 plugged in too,
 `sudo --preserve-env=TSWAP_CONFIG_DIR "$T" slot add --fido2 --no-password` and pick the Token2 (needs libfido2, as in
-C1), then unplug nothing and run the setup command above (the Token2's PIN and touch for the check). Expect no retry
-lines (the spare saw no FIDO2 traffic) and the same pass lines; record them.
+C1), then unplug nothing and run the setup command above (the Token2's PIN and touch for the check). The spare still gets the SDK's silent holder probe (no PIN) before the write, so this run is not "no FIDO2 traffic"; it
+tells which traffic matters. Record whether retry lines show: none means the refusal needs the PIN-authenticated
+assertion on the same key; some means any recent SDK FIDO traffic on the key is enough. Same pass lines either way;
+record them.
 
 **Optional: macOS** (B8 step 4). Steps 1-2 on macOS with a macOS build of this branch (`libtswapse.dylib` next to
 `tswap`); same pass criteria; record the retry count.
@@ -316,7 +348,7 @@ ones. The follow-up issue, if one is needed, names the OSes still unrun.
 `TSWAP_CONFIG_DIR="$W/no-vault" "$T" yubikey setup --replace --no-touch --serial 40107596` (a folder with no vault:
 setup warns that it couldn't check and goes on). The hardware suite needs no start state: B6
 (`SpareKey_ProgrammedSlotMatchesYkmanSemantics`) reprograms slot 2 itself and leaves it touch-required. Then remove
-`$W`. The runs leave FIDO2 credentials on the spare (and on the Token2 after the optional run), as the doc's C checks
+`$W` (the sudo'd `slot add` may leave root-owned files in it: remove those with `sudo`). The runs leave FIDO2 credentials on the spare (and on the Token2 after the optional run), as the doc's C checks
 do; they are harmless on test keys, and tswap never resets a key (a FIDO2 reset with `ykman` removes them if wanted). Paste back: the commit built, the OS, all output, and
 what was touched or typed.
 
@@ -333,7 +365,7 @@ the final `./runtests.sh` summary line.
 - A pause before the first write after a same-key FIDO2 check: not added; the retry pays the wait only when the key
   refuses. Revisit if the owner's check shows a retry every time (controller default; owner may change).
 - Setting the SDK's `UseOldReclaimTimeoutBehavior` switch: it would slow every interface switch of every command.
-- Reading the sequence number ourselves to tell a 255 → 0 wrap from a refusal: the retry with a fresh, verified
+- Reading the sequence number ourselves to tell a wrap to 0 from a refusal: the retry with a fresh, verified
   secret covers it.
 - Windows code: the same SDK path (`YubicoOtpKeys` on every OS) and the same unit tests; no Windows-only code here.
   Whether the firmware behaves the same after a Windows FIDO2 check is the optional Windows run's question.
@@ -351,3 +383,14 @@ the final `./runtests.sh` summary line.
   "If it still opens with this key, nothing is broken; ..." replaces "Otherwise"; optional Windows run, and the
   firmware question stays open per OS until run; the parenthetical on `OtpErrorTransform`'s second 0x6200 branch; the
   report path is fine for an implementer outside the sandbox.
+- Round 4 (GLM r3, each finding checked against f2e3a5a; none rebutted): I-1 the narrative now lists what precedes the
+  write on Linux and macOS (the silent holder probe at `Fido2Service.cs:111` via `VaultUnlocker.cs:463`, which visits every
+  plugged-in YubiKey, then the PIN assertion, then the SDK's dispose-time select), the cross-key run no longer predicts "no
+  retry lines" and says what each result means, B8 step 3 says so; M-1 "three" optional runs; M-2
+  `IYubiKeyService.ProgramSlot2` summary; M-3 the other direct-construction sites; M-4 `Configure`'s detail is
+  neutral ("the key's answer to the configure command"); M-5 "any wrap to 0 while a slot is configured (255 → 0 as the SDK
+  reads it)"; M-6 pause assertions use `ProgramRetryPause`, one deliberate literal; M-7
+  `ProgramSlot2_NothingWrittenThenBusy_StopsThere`; M-8 the filter break-it-once, the `:208` catch named as owner-check
+  covered, and a three-refusals CLI test with `Detail`; M-9 "touch the key again if it flashes" in the notice; M-10 the
+  final message is conditional on a vault using the slot; M-11 a "Start from" line and the sudo note; M-12 the public
+  constructor forwards `notices`.
