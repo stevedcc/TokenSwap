@@ -56,8 +56,9 @@ public interface IYubiKeyService
 
     /// <summary>
     /// Programs slot 2 of the given key for HMAC-SHA1 challenge-response (a fresh secret; touch per
-    /// <paramref name="requireTouch"/>) and checks that it answers. A failure after writing started is a
-    /// <see cref="YubiKeyProgramException"/> carrying its <see cref="OtpFailure"/> kind.
+    /// <paramref name="requireTouch"/>) and checks that it answers. A <see cref="YubiKeyProgramException"/> carries the
+    /// <see cref="OtpFailure"/> kind, <see cref="OtpFailure.NothingWritten"/> (the key's sequence number did not advance:
+    /// nothing written as far as the SDK can tell) among them.
     /// </summary>
     void ProgramSlot2(int serial, bool requireTouch) => throw new NotSupportedException($"{GetType().Name} can't program a YubiKey");
 }

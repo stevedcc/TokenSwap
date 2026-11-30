@@ -283,39 +283,56 @@ public static class Validation
             }
             if (!Wrappers.Contains(program) || SubcommandTools.Contains(program))
                 yield break;
-            WrapperValued.TryGetValue(program, out var valued);
-            var skipLeading = WrapperLeadingPositional.Contains(program);
-            var next = -1;
-            for (var j = i + 1; j < argv.Count && next < 0; j++)
+            if (TasksetOptionsUnclean(program, argv.Skip(i + 1)))
             {
-                var arg = argv[j];
-                if (arg == "--")
-                    continue;
-                if (arg.StartsWith('-'))
-                {
-                    if (valued is not null && valued.Contains(arg, StringComparer.Ordinal))
-                        j++;
-                    continue;
-                }
-                if (arg.Contains('=') && !arg.StartsWith('/') && program.Equals("sudo", StringComparison.OrdinalIgnoreCase))
-                    continue; // sudo VAR=value
-                if (skipLeading)
-                {
-                    skipLeading = false;
-                    continue;
-                }
-                next = j;
+                // Brief T64 review round 2 (C-F1): where its command is can't be told, so every later word is one.
+                for (var j = i + 1; j < argv.Count; j++)
+                    yield return j;
+                yield break;
             }
-            if (next < 0)
+            if (WrappedCommand(argv, i, argv.Count, program) is not { } next)
                 yield break;
             i = next;
         }
     }
 
     /// <summary>
-    /// Brief T47: a token <c>run</c> substituted into argv: a secret token (<c>name</c> or <c>name:previous</c>) or,
-    /// with <paramref name="IsFile"/>, a <c>{{@path}}</c> token (<paramref name="Name"/> is the path as typed); the
-    /// argv index it went into, and the text it was replaced with (the value, or the filled copy's path).
+    /// The position of the command the simple wrapper <paramref name="program"/> at <paramref name="i"/> runs, looking no
+    /// further than <paramref name="end"/>: its options and the values in <see cref="WrapperValued"/> skipped, and a
+    /// leading positional (<see cref="WrapperLeadingPositional"/>); null when it has none.
+    /// </summary>
+    private static int? WrappedCommand(IReadOnlyList<string> argv, int i, int end, string program)
+    {
+        WrapperValued.TryGetValue(program, out var valued);
+        var skipLeading = WrapperLeadingPositional.Contains(program);
+        for (var j = i + 1; j < end; j++)
+        {
+            var arg = argv[j];
+            if (arg == "--")
+                continue;
+            if (arg.StartsWith('-'))
+            {
+                if (valued is not null && valued.Contains(arg, StringComparer.Ordinal))
+                    j++;
+                continue;
+            }
+            if (arg.Contains('=') && !arg.StartsWith('/') && program.Equals("sudo", StringComparison.OrdinalIgnoreCase))
+                continue; // sudo VAR=value
+            if (skipLeading)
+            {
+                skipLeading = false;
+                continue;
+            }
+            return j;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Brief T47: a token <c>run</c> substituted into argv: a secret token (<c>name</c>, <c>name:previous</c> or
+    /// <c>name:totp</c>) or, with <paramref name="IsFile"/>, a <c>{{@path}}</c> token (<paramref name="Name"/> is the
+    /// path as typed); the argv index it went into, and the text it was replaced with (the value, or the filled copy's
+    /// path).
     /// </summary>
     public readonly record struct SubstitutedToken(string Name, int ArgIndex, string Value, bool IsFile = false);
 
@@ -528,7 +545,12 @@ public static class Validation
           "xvfb-run", "dbus-run-session", "systemd-run", "firejail", "bwrap", "unshare", "nsenter",
           "chroot", "caffeinate", "uv", "uvx", "poetry", "pipenv", "pdm", "hatch", "conda", "pixi",
           "npx", "pnpx", "bunx", "npm", "pnpm", "yarn", "bundle", "docker", "podman", "nerdctl",
-          "kubectl", "oc", "lxc", "incus", "flatpak", "snap", "machinectl", "toolbox", "distrobox", "wsl" };
+          "kubectl", "oc", "lxc", "incus", "flatpak", "snap", "machinectl", "toolbox", "distrobox", "wsl",
+          // Brief T65 (#448): WSL's second entry point, checked by CheckWsl as wsl is.
+          "wslg",
+          // Brief T64 Task 2a: so the shared walk (ProgramPositions) reaches runuser's command. GetBlockedInvocation
+          // checks ShellAsUser first, so runuser keeps its -c refusal.
+          "runuser" };
 
     // Run their -c/--command argument through the target user's shell.
     private static readonly HashSet<string> ShellAsUser = new(StringComparer.OrdinalIgnoreCase)
@@ -681,9 +703,7 @@ public static class Validation
         if (BlockedCommands.Contains(program))
             return new(program, $"'{program}' would expose secret values. The 'run' command is for programs that *use* secrets, not display them.");
 
-        if (Wrappers.Contains(program))
-            return CheckWrapper(program, args);
-
+        // Brief T64 Task 2a: before the Wrappers branch, which also holds runuser, so its -c refusal runs first.
         if (ShellAsUser.Contains(program))
         {
             // runuser [-u user] cmd runs cmd: after the -c check below, treat it like a wrapper.
@@ -699,6 +719,9 @@ public static class Validation
             return program.Equals("runuser", StringComparison.OrdinalIgnoreCase) ? CheckWrapper(program, args)
                 : new(program, $"'{program}' without -c starts a shell reading stdin, which can transform and print secrets past redaction. {WayOut}");
         }
+
+        if (Wrappers.Contains(program))
+            return CheckWrapper(program, args, argv[0]);
 
         if (CodeRunners.Contains(program))
             return new(program, $"'{program}' runs code or commands given on its command line, which can transform and print secrets past redaction. {WayOut}");
@@ -799,6 +822,258 @@ public static class Validation
         return null;
     }
 
+    /// <summary>
+    /// Brief T64 (#411): the refusal of a bash that may be WSL's launcher, or null. WSL's bash.exe (System32's, or the WSL
+    /// app's bash.exe alias) runs its whole command line as /bin/bash -c "/bin/bash &lt;command line&gt;" (microsoft/WSL
+    /// 65719878ad3c, WslClient.cpp BashMain), so a substituted value is parsed again. It looks at program positions only,
+    /// the ones CheckWrapper checks (run's program, a wrapper's or runner's command), and, in the exec mode of wsl or
+    /// wslg (brief T65, #448), at its command, which runs inside the distribution, where a bash.exe is the launcher again through interop.
+    /// </summary>
+    /// <remarks>
+    /// On Windows a word naming bash is allowed only when it resolves (<see cref="MsysTarget.Resolve"/>, the raw word) to
+    /// a file <see cref="MsysTarget.IsMsys2"/> accepts, and behind a wrapper or runner only as an absolute path. Off
+    /// Windows, and for the words of a container tool or of wsl's or wslg's exec command, any word naming bash.exe is
+    /// refused.
+    /// A word with quote characters, white space at either end, a trailing <c>.</c>, <c>\</c> or <c>/</c>, or an NTFS
+    /// stream after a bash, wsl or wslg name is refused outright.
+    /// </remarks>
+    public static BlockedInvocation? BashLauncherRefusal(IReadOnlyList<string> argv, bool windows, MsysTarget.Probe? probe) =>
+        argv.Count == 0 ? null : BashLauncherWalk(argv, 0, argv.Count, windows, probe).Verdict;
+
+    private const string BashLauncherWindowsReason =
+        @"'bash' here is not a bash.exe that 'run' recognises as Git Bash or MSYS2 (msys-2.0.dll beside it, or Git's bin\bash.exe launcher). It may be WSL's launcher (System32's bash.exe, or the WSL app's bash.exe alias), which runs its whole command line through the Linux shell (/bin/bash -c), so a substituted value is parsed again and can transform and print secrets past redaction. A bash at a program position (run's own program, or the command of a wrapper or runner such as sudo or uv run) is refused unless it is Git Bash or MSYS2's bash; behind a wrapper or runner it must be given by its full path. For WSL give the command after -e: 'wsl -e ./deploy.sh {{secret}}'; for Git Bash name it by its path: 'run ""C:\Program Files\Git\bin\bash.exe"" ./deploy.sh {{secret}}'.";
+
+    private const string BashLauncherReason =
+        @"'bash.exe' is a Windows program: under WSL it is System32's bash.exe, WSL's launcher, reached through Windows interop, which runs its whole command line through the Linux shell (/bin/bash -c), so a substituted value is parsed again and can transform and print secrets past redaction. Run the Linux shell instead: 'run bash ./deploy.sh {{secret}}'.";
+
+    private const string PaddedWslReason =
+        @"'wsl' written with quote characters, surrounding white space, or a trailing dot, '\' or '/' can't be checked: run reads it as another program, but Windows starts wsl.exe, which runs its command line through the Linux shell. Write it plainly: 'wsl -e ./deploy.sh {{secret}}'.";
+
+    private static readonly BlockedInvocation BashLauncherWindowsRefusal = new("bash", BashLauncherWindowsReason);
+    private static readonly BlockedInvocation BashLauncherRefusalOffWindows = new("bash.exe", BashLauncherReason);
+    private static readonly BlockedInvocation PaddedWslRefusal = new("wsl", PaddedWslReason);
+
+    private const string PaddedWslgReason =
+        @"'wslg' written with quote characters, surrounding white space, or a trailing dot, '\' or '/' can't be checked: run reads it as another program, but Windows starts wslg.exe, which runs its command line through the Linux shell. Write it plainly: 'wslg --shell-type none ./deploy.sh {{secret}}'.";
+
+    private static readonly BlockedInvocation PaddedWslgRefusal = new("wslg", PaddedWslgReason);
+
+    /// <summary>Brief T65 (#448): the padded refusal of the wsl name <paramref name="name"/> (<c>wsl</c> or <c>wslg</c>).</summary>
+    private static BlockedInvocation PaddedWslRefusalFor(string name) => name == "wslg" ? PaddedWslgRefusal : PaddedWslRefusal;
+
+    /// <summary>
+    /// A walk's verdict; <paramref name="Ended"/> when a wsl or wslg word was reached, whose walk owns the rest.
+    /// </summary>
+    private readonly record struct BashWalk(BlockedInvocation? Verdict, bool Ended);
+
+    private enum BashWord { Other, Bash, Wsl, Wrapper }
+
+    /// <summary>
+    /// What a word at a program position names (bash on Windows, bash.exe off Windows, or wsl or wslg), whether it is
+    /// padded, and <c>Known</c>, the set's spelling of a wrapper, a runner, or <c>wsl</c>/<c>wslg</c>
+    /// (refused outright). The word is read with every <c>"</c> removed (cmd.exe's quote toggling), white space trimmed at
+    /// both ends and trailing <c>.</c>, <c>\</c> and <c>/</c> trimmed; a file-name part holding <c>:</c> is cut at its
+    /// first <c>:</c> (an NTFS stream), and a head naming bash, wsl or wslg is padded too.
+    /// </summary>
+    private static (BashWord Kind, bool Padded, string? Known) NameBashWord(string word, bool windows)
+    {
+        // Fail closed: white space, '.', '\' and '/' trimmed from the end until none is left (bash. \ names bash too).
+        var n = word.Replace("\"", "", StringComparison.Ordinal).TrimStart();
+        while (n.Length > 0 && (char.IsWhiteSpace(n[^1]) || n[^1] is '.' or '\\' or '/'))
+            n = n[..^1];
+        var padded = word.Contains('"')
+            || (word.Length > 0 && (char.IsWhiteSpace(word[0]) || char.IsWhiteSpace(word[^1]) || word[^1] is '.' or '\\' or '/'));
+
+        // The stream cut (round 6 I-1): the file-name part is after the last separator, or after an X: drive prefix.
+        var separator = n.LastIndexOfAny(['\\', '/']);
+        var nameStart = separator >= 0 ? separator + 1
+            : n.Length >= 2 && char.IsAsciiLetter(n[0]) && n[1] == ':' ? 2 : 0;
+        var colon = n.IndexOf(':', nameStart);
+        if (colon >= 0)
+        {
+            var head = n[..colon];
+            var (headKind, headKnown) = Names(head);
+            if (headKind != BashWord.Other)
+                return (headKind, true, headKnown);
+        }
+        var (kind, known) = Names(n);
+        return (kind, padded, known);
+
+        (BashWord, string?) Names(string name)
+        {
+            // Brief T65 (#448): wslg too, before the wrapper lookup (it is in Wrappers).
+            if (ProgramName(name) is var p && (p.Equals("wsl", StringComparison.OrdinalIgnoreCase)
+                    || p.Equals("wslg", StringComparison.OrdinalIgnoreCase)))
+                return (BashWord.Wsl, p.Equals("wsl", StringComparison.OrdinalIgnoreCase) ? "wsl" : "wslg");
+            if (windows ? ProgramName(name).Equals("bash", StringComparison.OrdinalIgnoreCase)
+                    : WindowsFileName(name).Equals("bash.exe", StringComparison.OrdinalIgnoreCase))
+                return (BashWord.Bash, null);
+            // Code review round 1 (I1): the set's own spelling, never the word's.
+            if (Wrappers.TryGetValue(ProgramName(name), out var known) || SubcommandTools.TryGetValue(ProgramName(name), out known))
+                return (BashWord.Wrapper, known);
+            return (BashWord.Other, null);
+        }
+    }
+
+    /// <summary>
+    /// Brief T64 code review round 1 (I1): a word naming a wrapper or runner (<see cref="Wrappers"/>,
+    /// <see cref="SubcommandTools"/>) with quote characters, white space at either end, a trailing <c>.</c>, <c>\</c> or
+    /// <c>/</c>, or a stream suffix: the other guards read it as another program and walk no further, but Windows starts
+    /// the wrapper, whose command then goes unchecked. <paramref name="wrapper"/> is the set's spelling.
+    /// </summary>
+    private static BlockedInvocation PaddedWrapperRefusal(string wrapper) => new(wrapper,
+        $"'{wrapper}' written with quote characters, surrounding white space, a trailing dot, '\\' or '/', or a stream suffix can't be checked: " +
+        $"run reads it as another program, but Windows starts {wrapper}, and the command it runs (a bash that may be WSL's launcher, " +
+        "which parses its command line again) is then not checked. Write the name plainly.");
+
+    // C:\..., c:/..., \\server\..., \\?\C:\... ; not \Program Files\... (rooted on the current drive), .\bash or sub\bash.exe.
+    private static bool IsAbsoluteWindowsPath(string word) =>
+        (word.Length >= 3 && char.IsAsciiLetter(word[0]) && word[1] == ':' && word[2] is '\\' or '/')
+        || (word.Length >= 2 && word[0] is '\\' or '/' && word[1] is '\\' or '/');
+
+    /// <summary>
+    /// The rule for a word naming bash at a program position: <paramref name="runProgram"/> is run's own program
+    /// (argv[0]), <paramref name="windows"/> false the off-Windows rule (also a container tool's words, wsl's or wslg's
+    /// command).
+    /// </summary>
+    private static BlockedInvocation? BashRule(string word, bool padded, bool runProgram, bool windows, MsysTarget.Probe? probe)
+    {
+        if (!windows)
+            return BashLauncherRefusalOffWindows;
+        if (padded || probe is null)
+            return BashLauncherWindowsRefusal;
+        if (!runProgram && !IsAbsoluteWindowsPath(word))
+            return BashLauncherWindowsRefusal;
+        return MsysTarget.Resolve(word, probe) is { } file && MsysTarget.IsMsys2(file, probe.FileExists)
+            ? null : BashLauncherWindowsRefusal;
+    }
+
+    /// <summary>
+    /// Rule 4: a wsl or wslg word (<paramref name="name"/>, the set's spelling) at <paramref name="k"/>, its command
+    /// checked by the off-Windows rule in exec mode.
+    /// </summary>
+    private static BlockedInvocation? WslRule(IReadOnlyList<string> argv, int k, int end, string name)
+    {
+        var args = argv.Skip(k + 1).Take(end - k - 1).ToList();
+        var walk = WalkWsl(name, args);
+        if (walk.Ended || !walk.Exec || walk.Command >= args.Count)
+            return null;
+        var inner = args.Skip(walk.Command).ToList();
+        return BashLauncherWalk(inner, 0, inner.Count, windows: false, probe: null).Verdict is { } refusal
+            ? refusal with { Reason = $"'{name}' runs '{refusal.Program}': {refusal.Reason}" }
+            : null;
+    }
+
+    /// <summary>
+    /// Rules 2 and 3: every word of <paramref name="argv"/> from <paramref name="from"/> to <paramref name="end"/> that
+    /// names bash, by the rule of <paramref name="windows"/> as a position behind a wrapper; at the first word naming wsl
+    /// or wslg the scan stops and that word's walk decides (round 4 M-5).
+    /// </summary>
+    private static BashWalk BashScan(IReadOnlyList<string> argv, int from, int end, bool windows, MsysTarget.Probe? probe)
+    {
+        for (var w = from; w < end; w++)
+        {
+            var (kind, padded, known) = NameBashWord(argv[w], windows);
+            if (kind == BashWord.Wsl)
+                return new(padded ? PaddedWslRefusalFor(known!) : WslRule(argv, w, end, known!), Ended: true);
+            if (kind == BashWord.Bash && BashRule(argv[w], padded, runProgram: false, windows, probe) is { } refusal)
+                return new(refusal, Ended: false);
+        }
+        return new(null, Ended: false);
+    }
+
+    // The container, remote and sandbox tools: their command runs elsewhere, taken to be Linux (round 4 M-2).
+    private static readonly HashSet<string> ElsewhereRunners = new(StringComparer.OrdinalIgnoreCase)
+        { "docker", "podman", "nerdctl", "kubectl", "oc", "lxc", "incus", "machinectl", "toolbox", "distrobox", "flatpak", "snap" };
+
+    /// <summary>
+    /// Rule 1: the program positions of <paramref name="argv"/> from <paramref name="start"/> to <paramref name="end"/>,
+    /// as <see cref="ProgramPositions"/> walks them (simple wrappers, <c>find -exec</c>), stopping at <c>command -v</c>,
+    /// with rules 2 to 4 at each.
+    /// </summary>
+    private static BashWalk BashLauncherWalk(IReadOnlyList<string> argv, int start, int end, bool windows, MsysTarget.Probe? probe)
+    {
+        var i = start;
+        while (i < end)
+        {
+            var (kind, padded, known) = NameBashWord(argv[i], windows);
+            if (kind == BashWord.Wrapper && padded)
+                return new(PaddedWrapperRefusal(known!), Ended: false);
+            if (kind == BashWord.Wsl)
+                return new(padded ? PaddedWslRefusalFor(known!) : WslRule(argv, i, end, known!), Ended: true);
+            if (kind == BashWord.Bash)
+                return new(BashRule(argv[i], padded, runProgram: i == 0, windows, probe), Ended: false);
+
+            var program = ProgramName(argv[i]);
+            if (program.Equals("find", StringComparison.OrdinalIgnoreCase))
+            {
+                for (var j = i + 1; j < end; j++)
+                {
+                    if (!FindExecOptions.Contains(argv[j]))
+                        continue;
+                    var sliceEnd = j + 1;
+                    while (sliceEnd < end && argv[sliceEnd] is not (";" or "+"))
+                        sliceEnd++;
+                    if (BashLauncherWalk(argv, j + 1, sliceEnd, windows, probe).Verdict is { } refusal)
+                        return new(refusal, Ended: false);
+                }
+                return new(null, Ended: false);
+            }
+            if (program.Equals("command", StringComparison.OrdinalIgnoreCase)
+                && argv.Skip(i + 1).Take(end - i - 1).Any(a => a is "-v" or "-V"))
+                return new(null, Ended: false); // command -v only looks the name up
+            if (!Wrappers.Contains(program))
+                return new(null, Ended: false);
+
+            if (SubcommandTools.Contains(program))
+            {
+                var rule = windows && !ElsewhereRunners.Contains(program);
+                // Rule 3: an option before the subcommand hides where it is (uv --directory /x run): every later word.
+                if (i + 1 < end && argv[i + 1].StartsWith('-'))
+                    return BashScan(argv, i + 1, end, rule, probe);
+                if (i + 1 < end && ExecSubcommands.Contains(argv[i + 1]))
+                    return BashScan(argv, i + 2, end, rule, probe);
+                return new(null, Ended: false);
+            }
+
+            // Review round 2 (C-F1): taskset with an option it wouldn't accept: every later word.
+            if (TasksetOptionsUnclean(program, argv.Skip(i + 1).Take(end - i - 1)))
+                return BashScan(argv, i + 1, end, windows, probe);
+
+            // Rule 2: behind a wrapper whose options this check doesn't know completely, every later word.
+            if (!TrustedWrappers.Contains(program) && BashScan(argv, i + 1, end, windows, probe) is var scan
+                && (scan.Ended || scan.Verdict is not null))
+                return scan;
+
+            if (WrappedCommand(argv, i, end, program) is not { } next)
+                return new(null, Ended: false);
+            i = next;
+        }
+        return new(null, Ended: false);
+    }
+
+    // taskset as util-linux parses it (e57914591653, schedutils/taskset.c): getopt_long(argc, argv, "+apchV", longopts,
+    // NULL) (:183), so its options end at its first other word or '--', and none takes a value; longopts (:167-173):
+    // all-tasks, pid, cpu-list, help, version. The first positional is the mask (a list with -c) and the next word the
+    // command (WrapperLeadingPositional).
+    private const string TasksetShortOptions = "apchV";
+
+    private static readonly HashSet<string> TasksetLongOptions = new(StringComparer.Ordinal)
+        { "--all-tasks", "--pid", "--cpu-list", "--help", "--version" };
+
+    /// <summary>
+    /// Brief T64 code review round 2 (C-F1): whether <paramref name="program"/> is taskset with an option word, before its
+    /// first other word or <c>--</c>, that it wouldn't accept as written (<c>-c0-3</c>, <c>--cpu-list=0-3</c>, <c>-ca0</c>,
+    /// <c>-x</c>, an abbreviated long option). Then where its command is can't be told, so every guard takes every later
+    /// word as a program position (fail closed); real taskset rejects these spellings anyway.
+    /// </summary>
+    private static bool TasksetOptionsUnclean(string program, IEnumerable<string> args) =>
+        program.Equals("taskset", StringComparison.OrdinalIgnoreCase)
+        && args.TakeWhile(a => a != "--" && a.Length > 1 && a.StartsWith('-'))
+            .Any(a => a.StartsWith("--", StringComparison.Ordinal)
+                ? !TasksetLongOptions.Contains(a)
+                : !a.Skip(1).All(TasksetShortOptions.Contains));
+
     // Wrapper options that take a separate value, so the value isn't taken for the command.
     private static readonly Dictionary<string, string[]> WrapperValued = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -817,12 +1092,14 @@ public static class Validation
         ["nsenter"] = ["-t", "--target"],
         ["chroot"] = ["--userspec", "--groups"],
         ["chrt"] = ["-s", "-T", "-D", "--sched-runtime", "--sched-period", "--sched-deadline"],
-        ["runuser"] = ["-u", "-g", "-G", "--user", "--group", "--supp-group", "-s", "--shell"],
+        ["runuser"] = ["-u", "-g", "-G", "--user", "--group", "--supp-group", "-s", "--shell", "-w", "--whitelist-environment"],
         ["npx"] = ["-p", "--package"],
         ["systemd-run"] = ["-p", "--property", "-u", "--unit", "-E", "--setenv", "-M", "--machine"],
         // Review fix F19: wsl's -e/--exec take no value of their own: the word after them is the command. Brief T51:
         // every run option of wsl.exe that takes the next word (WslValued).
         ["wsl"] = ["-d", "--distribution", "--distribution-id", "-u", "--user", "--cd", "--shell-type", "--parent-console"],
+        // Brief T65 (#448): wslg.exe's options that take the next word (WslgValued, and --shell-type).
+        ["wslg"] = ["-d", "--distribution", "-u", "--user", "--cd", "--shell-type"],
     };
 
     // Wrappers whose first positional argument is not the command (timeout DURATION cmd,
@@ -845,7 +1122,7 @@ public static class Validation
     // non-executing subcommand (docker pull python) is allowed; under run/exec the first checked
     // program after it is the command, checked in full, so a bare interpreter reading stdin
     // (docker run -i img python) is refused.
-    private static BlockedInvocation? CheckWrapper(string program, List<string> args)
+    private static BlockedInvocation? CheckWrapper(string program, List<string> args, string? word = null)
     {
         BlockedInvocation? Wrapped(int from)
         {
@@ -856,9 +1133,10 @@ public static class Validation
         if (program.Equals("command", StringComparison.OrdinalIgnoreCase) && args.Any(a => a is "-v" or "-V"))
             return null; // command -v only looks the name up
 
-        // Brief T51 Task 4 (#405): wsl by wsl.exe's own walk, terminal (A6): nothing below runs for wsl.
-        if (program.Equals("wsl", StringComparison.OrdinalIgnoreCase))
-            return CheckWsl(program, args);
+        // Brief T51 Task 4 (#405): wsl by wsl.exe's own walk, terminal (A6): nothing below runs for wsl. Brief T65
+        // (#448): wslg by wslg.exe's walk, the same way.
+        if (program.Equals("wsl", StringComparison.OrdinalIgnoreCase) || program.Equals("wslg", StringComparison.OrdinalIgnoreCase))
+            return CheckWsl(program, args, word);
 
         // sudo -s/-i run a shell (with any command through its -c), npx -c and flock -c run shell
         // code. Only the wrapper's own options count, before its command (sudo mv -i a b passes).
@@ -893,12 +1171,14 @@ public static class Validation
 
         WrapperValued.TryGetValue(program, out var valued);
         var skipLeading = WrapperLeadingPositional.Contains(program);
-        // taskset -c LIST (or -cLIST, --cpu-list=LIST): an attached list is the leading
-        // positional itself, so nothing more is skipped; a separate list is skipped as usual.
-        if (program.Equals("taskset", StringComparison.OrdinalIgnoreCase)
-            && args.Any(a => (a.StartsWith("-c", StringComparison.Ordinal) && a.Length > 2 && !a.StartsWith("--", StringComparison.Ordinal))
-                || a.StartsWith("--cpu-list=", StringComparison.Ordinal)))
-            skipLeading = false;
+        // Brief T64 review round 2 (C-F1): taskset with an option it wouldn't accept: every later checked program.
+        if (TasksetOptionsUnclean(program, args))
+        {
+            for (var k = 0; k < args.Count; k++)
+                if (IsWrappedCheckedProgram(args[k]) && Wrapped(k) is { } found)
+                    return found;
+            return null;
+        }
         for (var i = 0; i < args.Count; i++)
         {
             var arg = args[i];
@@ -942,6 +1222,14 @@ public static class Validation
     private static readonly HashSet<string> WslValued = new(StringComparer.Ordinal)
         { "-d", "--distribution", "--distribution-id", "-u", "--user", "--cd", "--parent-console" };
 
+    // Brief T65 (#448): wslg.exe (microsoft/WSL at f753835d5464, src/windows/common/WslClient.cpp WslgMain :1376-1475,
+    // its loop :1387-1441; ParseArgument in src/windows/common/helpers.cpp :664-684): the options that take the next
+    // word as their value. --shell-type takes login, standard or none (ParseShellOptionArg :88-107), -- ends the
+    // options, and any other word starting with '-' is WSL_E_INVALID_USAGE (:1435): wslg has no -e/--exec, --system,
+    // management options, --debug-shell or --install.
+    private static readonly HashSet<string> WslgValued = new(StringComparer.Ordinal)
+        { "-d", "--distribution", "-u", "--user", "--cd" };
+
     // Its management options: wsl runs the action and returns, starting no Linux command.
     private static readonly HashSet<string> WslManagement = new(StringComparer.Ordinal)
     {
@@ -960,6 +1248,32 @@ public static class Validation
         "'wsl': an option this check doesn't know (wsl.exe matches its options exactly), so it can't tell what wsl runs. " +
         "Give the command after -e: 'wsl -e ./deploy.sh {{secret}}'. " + WayOut;
 
+    private const string WslgShellModeReason =
+        "'wslg' without --shell-type none runs its command line through the Linux shell (the user's login shell by " +
+        "default), which parses a substituted value again and can transform and print secrets past redaction. Give the " +
+        "command after --shell-type none: 'wslg --shell-type none ./deploy.sh {{secret}}'. " + WayOut;
+
+    private const string WslgUnknownReason =
+        "'wslg': an option or a value this check doesn't know (wslg.exe takes only -d, --distribution, -u, --user, --cd, " +
+        "--shell-type (login, standard or none) and --, matched exactly, and has no -e), so it can't tell what wslg runs. " +
+        "Give the command after --shell-type none: 'wslg --shell-type none ./deploy.sh {{secret}}'. " + WayOut;
+
+    // Brief T65 (#448): wsl.exe and wslg.exe read a valued option's value only up to the first space or tab and take
+    // what follows as their command line (ParseArgument), so run can't tell which words they run. Code review r1 (MiMo
+    // Minor 3): --cd's value (read to its closing quote), an empty value and a value with a '"' or other white space
+    // are refused by the same rule although wsl.exe may read them whole, and the text says so.
+    private static string WslQuotedValueReason(string name) =>
+        $"'{name}': an option's value is empty or holds white space or a double quote. {name}.exe reads a value other " +
+        $"than --cd's only up to its first space or tab and takes the rest as its command line, so run can't tell which " +
+        "words it runs; every such value is refused, by one rule, also where it would be read whole. Give the value " +
+        "without them (cd in a script instead of --cd). " + WayOut;
+
+    /// <summary>
+    /// The words whose quoting can split an option's value: empty, or holding white space or a <c>"</c> (code review
+    /// r1, MiMo Minor 4: a superset of the characters wsl.exe splits at, space and tab).
+    /// </summary>
+    private static bool IsQuotedWord(string word) => word.Length == 0 || word.Any(c => c == '"' || char.IsWhiteSpace(c));
+
     /// <summary>
     /// Brief T51 Task 4 (#405): <c>wsl</c> by wsl.exe's own walk, its words compared exactly and case-sensitively as
     /// wsl.exe compares them. Valued run options skip their value; <c>--shell-type</c> <c>none</c> selects exec mode
@@ -968,17 +1282,60 @@ public static class Validation
     /// <c>--debug-shell</c> and <c>--install</c> start a shell; any other <c>-</c> word is an error in wsl.exe and
     /// unknown here (fail closed); any other word (a legacy <c>~</c> or GUID included) begins the command. In shell
     /// mode wsl.exe runs a command line as <c>$SHELL -c &lt;commandline&gt;</c> and an empty one as a login shell; in
-    /// exec mode it runs the command directly, which is checked as what it runs.
+    /// exec mode it runs the command directly, which is checked as what it runs. Brief T65 (#448): <c>wslg</c> by
+    /// wslg.exe's walk (<c>WslgMain</c>, f753835d5464): <c>WslgValued</c>, <c>--shell-type</c> and <c>--</c>, any other
+    /// <c>-</c> word unknown (it has no <c>-e</c>). For both, a valued option's value that is empty or holds white space
+    /// or a <c>"</c> is refused: wsl.exe reads its options' values only up to a space or tab and keeps quotes
+    /// (<c>ParseArgument</c>), taking what follows as its command line, so it can't be told which words it runs.
     /// </summary>
-    private static BlockedInvocation? CheckWsl(string program, List<string> args)
+    private static BlockedInvocation? CheckWsl(string program, List<string> args, string? word = null)
     {
+        var wslg = program.Equals("wslg", StringComparison.OrdinalIgnoreCase);
+        // Code review r1 (MiMo Minor 2): a wslg word whose stem isn't wslg (wslg.exe.) starts wslg.exe, but its
+        // dispatcher runs WslMain, so the shell-mode text is wsl's: its remedy (-e, which WslMain takes) is the one for
+        // the shell-mode case. Code review r2 (MiMo Minor 1): the walk stays wslg's on purpose (fail closed), so -e
+        // after such a word is still refused as unknown, an over-refusal declared in docs/security-model.md.
+        var wslgText = wslg && (word is null || WslStem(word).Equals("wslg", StringComparison.OrdinalIgnoreCase));
+        var walk = WalkWsl(program, args);
+        if (walk.Ended)
+            return walk.Verdict;
+        var (exec, command) = (walk.Exec, walk.Command);
+        // Shell mode with no command: a shell reading stdin (today's wslg.exe refuses an empty command itself; an older
+        // build can't be read, so it is refused here too). Exec mode with none: an error, nothing runs.
+        if (command >= args.Count)
+            return exec ? null : NoCommandShell(program);
+        if (!exec)
+            return new(program, wslgText ? WslgShellModeReason : WslShellModeReason);
+        var inner = GetBlockedInvocation(WithImageProgram(args.Skip(command).ToList()));
+        return inner is null ? null : inner with { Reason = $"'{program}' runs '{inner.Program}': {inner.Reason}" };
+    }
+
+    /// <summary>
+    /// Brief T64: <see cref="CheckWsl"/>'s option walk, shared with <see cref="BashLauncherRefusal"/>. <c>Ended</c>: the
+    /// walk decided on its own (an unknown option, a <c>--shell-type</c> other than <c>none</c>, <c>login</c> or
+    /// <c>standard</c>, a management option, <c>--debug-shell</c> or <c>--install</c>), with <c>Verdict</c>; otherwise
+    /// <c>Exec</c> (exec mode) and <c>Command</c>, the index in <paramref name="args"/> where the command begins.
+    /// </summary>
+    private readonly record struct WslWalk(bool Ended, BlockedInvocation? Verdict, bool Exec, int Command);
+
+    private static WslWalk WalkWsl(string program, List<string> args)
+    {
+        // Brief T65 (#448): wslg.exe's grammar is WslgMain's; wsl's branches stay as they are.
+        var wslg = program.Equals("wslg", StringComparison.OrdinalIgnoreCase);
+        var valued = wslg ? WslgValued : WslValued;
+        var unknown = new BlockedInvocation(program, wslg ? WslgUnknownReason : WslUnknownReason);
         var exec = false;
         var command = args.Count;
         for (var i = 0; i < args.Count; i++)
         {
             var word = args[i];
-            if (WslValued.Contains(word))
+            if (valued.Contains(word))
             {
+                // Brief T65 (#448), fail closed: a value run's command line quotes is read by wsl.exe or wslg.exe
+                // (whichever grammar this is) only up to its first space or tab, other than --cd's, and what follows
+                // is taken as the command line, so the walk can't follow it; every such value is refused by one rule.
+                if (i + 1 < args.Count && IsQuotedWord(args[i + 1]))
+                    return new(true, new(program, WslQuotedValueReason(wslg ? "wslg" : "wsl")), false, 0);
                 i++;
                 continue;
             }
@@ -990,38 +1347,53 @@ public static class Validation
                 else if (mode is "login" or "standard")
                     exec = false;
                 else
-                    return new(program, WslUnknownReason);
+                    return new(true, unknown, false, 0);
                 continue;
             }
-            if (word == "--system")
+            if (!wslg && word == "--system")
                 continue;
             if (word == "--")
             {
                 command = i + 1;
                 break;
             }
-            if (word is "-e" or "--exec")
+            if (!wslg && word is "-e" or "--exec")
             {
                 exec = true;
                 command = i + 1;
                 break;
             }
-            if (WslManagement.Contains(word))
-                return null;
-            if (word is "--debug-shell" or "--install")
-                return NoCommandShell(program);
+            if (!wslg && WslManagement.Contains(word))
+                return new(true, null, false, 0);
+            if (!wslg && word is "--debug-shell" or "--install")
+                return new(true, NoCommandShell(program), false, 0);
             if (word.StartsWith('-'))
-                return new(program, WslUnknownReason);
+                return new(true, unknown, false, 0);
             command = i;
             break;
         }
+        return new(false, null, exec, command);
+    }
 
-        if (command >= args.Count)
-            return exec ? null : NoCommandShell(program); // exec mode with no command: E_INVALIDARG, nothing runs
-        if (!exec)
-            return new(program, WslShellModeReason);
-        var inner = GetBlockedInvocation(WithImageProgram(args.Skip(command).ToList()));
-        return inner is null ? null : inner with { Reason = $"'{program}' runs '{inner.Program}': {inner.Reason}" };
+    /// <summary>
+    /// Code review r1 (MiMo Minor 2): the stem WSL's dispatcher compares (<c>std::filesystem::path(argv[0]).stem()</c>,
+    /// microsoft/WSL f753835d5464 WslClient.cpp :1890-1891), as MSVC's STL computes it for the Windows binary WSL ships
+    /// (code review r3: microsoft/STL <c>stl/inc/filesystem</c>, <c>_Parse_stem</c> and <c>_Find_extension</c>): the file
+    /// name (after the last <c>\</c> or <c>/</c>, and after an <c>X:</c> drive), with an alternate data stream from its
+    /// first <c>:</c> stripped ("strip alternate data streams in intra-filename decomposition"), then cut at its last
+    /// <c>.</c> unless that is its first character; <c>..</c> stays whole. <c>wslg.exe.</c> gives <c>wslg.exe</c>;
+    /// <c>wslg.</c>, <c>wslg.exe:x</c> and <c>wslg.exe:x.y</c> give <c>wslg</c>.
+    /// </summary>
+    private static string WslStem(string word)
+    {
+        var name = word.Length >= 2 && word[1] == ':' && char.IsAsciiLetter(word[0]) ? word[2..] : word;
+        name = name[(name.LastIndexOfAny(['\\', '/']) + 1)..];
+        if (name.IndexOf(':') is var colon and >= 0)
+            name = name[..colon];
+        if (name == "..")
+            return name;
+        var dot = name.LastIndexOf('.');
+        return dot > 0 ? name[..dot] : name;
     }
 
     private static BlockedInvocation NoCommandShell(string program) =>

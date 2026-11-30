@@ -73,7 +73,7 @@ internal static class CliHost
             // for the key instead of colliding with this one. Its path is resolved at the first take only.
             var hardwareLock = HardwareLock(testKey, getEnv, () => CliEnvironment.YubiKeyLockPath(getEnv, isPrivileged), console.Error,
                 time, owner ?? DirectoryOwnerMatcher.Default);
-            var yubiKeys = YubiKeyService(testKey, hardwareLock, env.Verbose ? console.Out : null);
+            var yubiKeys = YubiKeyService(testKey, hardwareLock, env.Verbose ? console.Out : null, console.Error);
             // Additional hardware backends (TPM on Windows/Linux, Apple Secure Enclave on macOS, or
             // their simulated stand-ins in test mode) register via the additionalBackends argument;
             // the YubiKey backend is always present and VaultUnlocker picks the right one from
@@ -139,9 +139,9 @@ internal static class CliHost
     /// when there is one (brief T29).
     /// </summary>
     internal static IYubiKeyService YubiKeyService(byte[]? testKey, YubiKeyLock? hardwareLock, TextWriter? verbose,
-        Func<IYubiKeyService>? real = null)
+        TextWriter? notices = null, Func<IYubiKeyService>? real = null)
     {
-        IYubiKeyService inner = testKey is not null ? new TestKeyYubiKeyService(testKey) : real?.Invoke() ?? new SdkYubiKeyService(verbose);
+        IYubiKeyService inner = testKey is not null ? new TestKeyYubiKeyService(testKey) : real?.Invoke() ?? new SdkYubiKeyService(verbose, notices);
         return hardwareLock is null ? inner : new LockedYubiKeyService(inner, hardwareLock);
     }
 
