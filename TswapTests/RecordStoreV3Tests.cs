@@ -385,7 +385,8 @@ public sealed class RecordStoreV3Tests : IDisposable
         Assert.Equal((byte?)3, SecretRecordCodec.FormatVersionOf(Bytes("s")));
         var merged = Read("s");
         Assert.Equal(RecordType.Tombstone, merged.Type);
-        Assert.Equal(new RecordExtension(0x7777, data), Assert.Single(merged.Extensions));
+        Assert.Equal(new RecordExtension(0x7777, data), Assert.Single(merged.Extensions.Where(e => e.Type != ValueLineageCodec.Type)));
+        Assert.Equal([live.Version], ValueLineageCodec.Read(merged.Extensions).Lineage!.Discarded.Select(e => e.Version));
     }
 
     [Fact]

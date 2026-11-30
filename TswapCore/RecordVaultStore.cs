@@ -1570,6 +1570,7 @@ public sealed class RecordVaultStore : IFileVaultStore
                     version, TswapCore.Totp.ValueKinds.Classify(value), live ? state!.Version : null),
                 Sealed = sealedPrevious,
             };
+            next = next with { UnsealedDiscards = CarryUnsealed(state?.UnsealedDiscards, next.Extensions) };
         }
         else
         {
@@ -1580,7 +1581,7 @@ public sealed class RecordVaultStore : IFileVaultStore
             if (edits is { Count: > 0 })
                 same = SetFieldsRecord(same, edits, who ?? throw new ArgumentNullException(nameof(who)), nextStamp, checkFieldCaps);
             if (!ReferenceEquals(same, state) && !(same.Burns.SequenceEqual(state.Burns) && same.Extensions.SequenceEqual(state.Extensions)))
-                next = same;
+                next = same with { UnsealedDiscards = CarryUnsealed(state.UnsealedDiscards, same.Extensions) };
         }
         return next is null ? null : RecordMerge.Normalize(next);
     }
@@ -1596,7 +1597,27 @@ public sealed class RecordVaultStore : IFileVaultStore
     {
         if (state.Type == RecordType.Tombstone)
             throw new TswapException($"No secret '{state.Name}'.");
-        return state with { Extensions = FieldEdits.ForWrite(state.Extensions, null, edits, who, nextStamp, state.Name, checkCaps) };
+        var extensions = FieldEdits.ForWrite(state.Extensions, null, edits, who, nextStamp, state.Name, checkCaps);
+        return state with { Extensions = extensions, UnsealedDiscards = CarryUnsealed(state.UnsealedDiscards, extensions) };
+    }
+
+    /// <summary>
+    /// Brief T60 (#312), ruling R1: the unsealed plaintexts a write carries from <paramref name="unsealed"/> (its state's
+    /// <see cref="SecretRecord.UnsealedDiscards"/>): those of the unsealed entries the written lineage
+    /// (<paramref name="extensions"/>) still holds, by reference; null when none.
+    /// </summary>
+    internal static IReadOnlyDictionary<Stamp, byte[]>? CarryUnsealed(IReadOnlyDictionary<Stamp, byte[]>? unsealed,
+        IReadOnlyList<RecordExtension> extensions)
+    {
+        if (unsealed is not { Count: > 0 } || ValueLineageCodec.Read(extensions).Lineage is not { } lineage)
+            return null;
+        Dictionary<Stamp, byte[]> kept = [];
+        foreach (var entry in lineage.Discarded)
+        {
+            if (entry.Section.Length == 0 && unsealed.TryGetValue(entry.Version, out var plaintext))
+                kept[entry.Version] = plaintext;
+        }
+        return kept.Count == 0 ? null : kept;
     }
 
     /// <summary>
@@ -1604,11 +1625,15 @@ public sealed class RecordVaultStore : IFileVaultStore
     /// history; no <c>Fields</c> extension, issue #311, and no <c>ValueKinds</c> one, brief T58; every other
     /// extension kept).
     /// </summary>
-    internal static SecretRecord Tombstone(SecretRecord state, Stamp version) => RecordMerge.Normalize(state with
+    internal static SecretRecord Tombstone(SecretRecord state, Stamp version)
     {
-        Type = RecordType.Tombstone, Version = version, Value = [], Previous = null, Fingerprints = null, Sealed = null,
-        Extensions = FieldEdits.ForTombstone(state.Extensions),
-    });
+        var extensions = FieldEdits.ForTombstone(state.Extensions);
+        return RecordMerge.Normalize(state with
+        {
+            Type = RecordType.Tombstone, Version = version, Value = [], Previous = null, Fingerprints = null, Sealed = null,
+            Extensions = extensions, UnsealedDiscards = CarryUnsealed(state.UnsealedDiscards, extensions),
+        });
+    }
 
     /// <summary>
     /// Brief T6 decision 8: writes every secret of <paramref name="db"/> as a record into an empty

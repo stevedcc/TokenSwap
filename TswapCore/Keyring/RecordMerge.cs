@@ -89,8 +89,16 @@ public static class RecordMerge
     /// Today's content tie-break is gone: two different values under one stamp (only damage or a clock
     /// rollback makes them) fail closed instead of one being picked silently.</item>
     /// <item><b>Retained versions</b> (current and previous): every input holding one of their stamps,
-    /// as its current or its previous value, must hold the same plaintext. Versions the winner doesn't
-    /// retain are ignored: a superseded version's damage no longer matters.</item>
+    /// as its current or its previous value, must hold the same plaintext. A version the winner doesn't
+    /// retain is not dropped silently any more (brief T60, #312): see <b>Value lineage</b>.</item>
+    /// <item><b>Value lineage</b> (extension <c>0x0103</c>, <see cref="ValueLineageMerge"/>, brief T60): a copy's
+    /// current version that the winner neither retains nor knowingly superseded (design §1.1's bound and lineage) is
+    /// kept as a value a merge set aside (an entry), sealed as it was, or unsealed with its plaintext in
+    /// <see cref="SecretRecord.UnsealedDiscards"/> (a format 2 copy, ruling R1); only a person's retirement removes an
+    /// entry. Every holding of an entry's version must agree with every other, so damage in a version the winner
+    /// knowingly superseded is still ignored, but two different values under a version a merge sets aside conflict.
+    /// <paramref name="rule"/> <see cref="LineageRule.WholeList"/>, or any input's lineage of a newer format (ruling
+    /// R8), merges the extension as an unknown type and sets nothing aside.</item>
     /// <item><b>Sections</b> (<see cref="SecretRecord.Sealed"/>): per retained version, the ordinally
     /// smallest section bytes among the inputs holding one. Two machines that each converted a version
     /// hold different ciphertexts of one plaintext (random nonces, ruling 1); the minimum is a fixed
@@ -98,16 +106,16 @@ public static class RecordMerge
     /// <item><b>Fingerprints:</b> per retained version, the set with the highest variant-set version
     /// (null is bottom); two different sets at one variant-set version conflict.</item>
     /// <item><b>Extensions:</b> the whole list of the input with the largest write stamp; ties by the
-    /// ordinal order of the encoded list. The <c>Fields</c> extension (issue #311) is the exception:
-    /// merged per field from every input (<see cref="FieldMerge"/>), dropped on a tombstone
-    /// (<see cref="MergeExtensions"/>).</item>
+    /// ordinal order of the encoded list. The <c>Fields</c> extension (issue #311) is an exception:
+    /// merged per field from every input (<see cref="FieldMerge"/>), dropped on a tombstone; so is the merged
+    /// value lineage, kept on a tombstone, each in its place in the chosen list (<see cref="MergeExtensions"/>).</item>
     /// <item><b>Burns:</b> the union, then <see cref="CanonicalBurns"/>. <b>Write stamp:</b> the largest.</item>
     /// </list>
     /// A conflict is a <see cref="RecordConflictException"/>: the caller marks that record unreadable
     /// (warned, never merged or overwritten) and carries on with the others.
     /// </summary>
     /// <exception cref="ArgumentException">No inputs, or inputs of different records.</exception>
-    public static SecretRecord MergeAll(IReadOnlyList<SecretRecord> inputs)
+    public static SecretRecord MergeAll(IReadOnlyList<SecretRecord> inputs, LineageRule rule = LineageRule.Apply)
     {
         if (inputs.Count == 0)
             throw new ArgumentException("MergeAll needs at least one input", nameof(inputs));
@@ -168,7 +176,12 @@ public static class RecordMerge
         }
 
         var write = inputs.Select(r => r.Write).Aggregate(Stamp.Max);
-        var extensions = MergeExtensions([.. inputs.Select(r => (r.Write, r.Extensions))], write, isTombstone);
+        var lineage = MergeLineage([.. inputs.Select(r => new LineageCopy(r.Version, r.Type == RecordType.Tombstone, r.Previous?.Version,
+            r.Burns, r.Extensions,
+            r.Type == RecordType.Tombstone ? null : new ValueHolding(r.Fingerprints, SectionOf(r.Sealed, r.Version), r.Value),
+            r.Previous is { } p ? new ValueHolding(p.Fingerprints, SectionOf(r.Sealed, p.Version), p.Value) : null,
+            r.UnsealedDiscards))], version, rule);
+        var extensions = MergeExtensions([.. inputs.Select(r => (r.Write, r.Extensions))], write, isTombstone, lineage?.Lineage);
         var burns = CanonicalBurns(inputs.SelectMany(r => r.Burns), version, isTombstone);
         return winner with
         {
@@ -179,6 +192,7 @@ public static class RecordMerge
             Fingerprints = currentFingerprints,
             Extensions = extensions,
             Sealed = sealedSections.Count == 0 ? null : sealedSections,
+            UnsealedDiscards = lineage is { Unsealed.Count: > 0 } merged ? merged.Unsealed : null,
         };
     }
 
@@ -191,10 +205,12 @@ public static class RecordMerge
     /// sets that disagree), differing sections or any other disagreement are a
     /// <see cref="RecordConflictException"/>: the record is unreadable on this path (fail closed)
     /// until a full-load write converges its copies. Returns the merged metadata and the chosen
-    /// section of each retained version (the ordinally smallest, as the full load picks).
+    /// section of each retained version (the ordinally smallest, as the full load picks). Brief T60: the
+    /// value lineage follows <see cref="MergeAll"/>'s rule and <paramref name="rule"/>, with entries compared by
+    /// sections and sets only (no unsealed entries: format 3 only).
     /// </summary>
     public static (RecordMetadata Metadata, IReadOnlyDictionary<Stamp, byte[]> Sealed) MergeAllMetadata(
-        IReadOnlyList<(RecordMetadata Metadata, IReadOnlyDictionary<Stamp, byte[]> Sealed)> inputs)
+        IReadOnlyList<(RecordMetadata Metadata, IReadOnlyDictionary<Stamp, byte[]> Sealed)> inputs, LineageRule rule = LineageRule.Apply)
     {
         if (inputs.Count == 0)
             throw new ArgumentException("MergeAllMetadata needs at least one input", nameof(inputs));
@@ -266,7 +282,12 @@ public static class RecordMerge
         }
 
         var write = inputs.Select(r => r.Metadata.Write).Aggregate(Stamp.Max);
-        var extensions = MergeExtensions([.. inputs.Select(r => (r.Metadata.Write, r.Metadata.Extensions))], write, isTombstone);
+        var lineage = MergeLineage([.. inputs.Select(r => new LineageCopy(r.Metadata.Version, r.Metadata.Type == RecordType.Tombstone,
+            r.Metadata.PreviousVersion, r.Metadata.Burns, r.Metadata.Extensions,
+            r.Metadata.Type == RecordType.Tombstone ? null : new ValueHolding(r.Metadata.Fingerprints, SectionOf(r.Sealed, r.Metadata.Version), null),
+            r.Metadata.PreviousVersion is { } p ? new ValueHolding(r.Metadata.PreviousFingerprints, SectionOf(r.Sealed, p), null) : null,
+            null))], version, rule);
+        var extensions = MergeExtensions([.. inputs.Select(r => (r.Metadata.Write, r.Metadata.Extensions))], write, isTombstone, lineage?.Lineage);
         var burns = CanonicalBurns(inputs.SelectMany(r => r.Metadata.Burns), version, isTombstone);
         return (winner with
         {
@@ -277,6 +298,36 @@ public static class RecordMerge
             PreviousFingerprints = previousFingerprints,
             Extensions = extensions,
         }, sealedSections);
+    }
+
+    private static byte[]? SectionOf(IReadOnlyDictionary<Stamp, byte[]>? sections, Stamp stamp) =>
+        sections is not null && sections.TryGetValue(stamp, out var section) ? section : null;
+
+    /// <summary>
+    /// Brief T60 (#312): the merged value lineage (<see cref="ValueLineageMerge.Merge"/>), or null when the
+    /// <c>0x0103</c> extension follows the whole-list rule: under <see cref="LineageRule.WholeList"/>, when any input's
+    /// lineage is of a newer format (ruling R8, decided from every input, not the chosen list), or when the merged lineage
+    /// is all-zero with nothing set aside (R7).
+    /// </summary>
+    /// <exception cref="RecordConflictException">An input's lineage can't be read, or the rule's own conflicts.</exception>
+    private static (ValueLineage Lineage, IReadOnlyDictionary<Stamp, byte[]> Unsealed)? MergeLineage(
+        IReadOnlyList<LineageCopy> copies, Stamp version, LineageRule rule)
+    {
+        if (rule == LineageRule.WholeList)
+            return null;
+        var newer = false;
+        foreach (var copy in copies)
+        {
+            try
+            {
+                newer |= ValueLineageCodec.Read(copy.Extensions).NewerFormat;
+            }
+            catch (TswapException ex)
+            {
+                throw new RecordConflictException($"a copy's value lineage can't be read ({ex.Message})");
+            }
+        }
+        return newer ? null : ValueLineageMerge.Merge(copies, version);
     }
 
     /// <summary>The plaintexts (and their fingerprints) <paramref name="record"/> holds under <paramref name="stamp"/>.</summary>
@@ -303,53 +354,78 @@ public static class RecordMerge
 
     /// <summary>
     /// The merged extension list, the same rule in both merge paths. Every type but
-    /// <see cref="FieldsExtension"/>: the whole list of the input with the largest write stamp
-    /// (<paramref name="write"/>), its <c>Fields</c> entry left out; ties by the ordinal order of that
-    /// encoded list, then by the earlier <c>Fields</c> position. Then the <c>Fields</c> extension
-    /// (issue #311), merged per field from every input that has one (<see cref="FieldMerge"/>), in the
-    /// place it has in that chosen list (at the end when that list has none): never on a tombstone
-    /// (spec Merge rule 1), always on a live record when any input had one, even with no entries (rule 6).
+    /// <see cref="FieldsExtension"/> and, with a merged <paramref name="lineage"/>, the value lineage (<c>0x0103</c>,
+    /// brief T60): the whole list of the input with the largest write stamp (<paramref name="write"/>), with those two
+    /// left out; ties by the ordinal order of that encoded list, then by the earlier <c>Fields</c> position, then by the
+    /// earlier <c>0x0103</c> position. Then the <c>Fields</c> extension (issue #311), merged per field from every input
+    /// that has one (<see cref="FieldMerge"/>): never on a tombstone (spec Merge rule 1), always on a live record when
+    /// any input had one, even with no entries (rule 6). And the merged lineage, on a tombstone too (design §1.4 rule
+    /// 5). Each goes back at the index it had in the chosen list, the lower index first, so the result is the chosen list
+    /// with their bytes replaced where they stood (ruling R13); one the chosen list doesn't hold is appended,
+    /// <c>Fields</c> first. Without a merged lineage the <c>0x0103</c> follows the whole-list rule, as an unknown type.
     /// A <c>Fields</c> extension that can't be decoded (damage, or a format a later tswap writes) is a
     /// <see cref="RecordConflictException"/>, so only that record is unreadable.
     /// </summary>
     private static IReadOnlyList<RecordExtension> MergeExtensions(
-        IReadOnlyList<(Stamp Write, IReadOnlyList<RecordExtension> Extensions)> inputs, Stamp write, bool isTombstone)
+        IReadOnlyList<(Stamp Write, IReadOnlyList<RecordExtension> Extensions)> inputs, Stamp write, bool isTombstone,
+        ValueLineage? lineage)
     {
-        var (others, fieldsAt, _) = inputs
+        var (others, fieldsAt, lineageAt, _) = inputs
             .Where(r => r.Write.Equals(write))
             .Select(r =>
             {
                 var list = FieldsCodec.With(r.Extensions, null);
-                return (List: list, At: FieldsPosition(r.Extensions), Encoded: EncodeExtensions(list));
+                if (lineage is not null)
+                    list = [.. list.Where(e => e.Type != ValueLineageCodec.Type)];
+                return (List: list, FieldsAt: FieldsPosition(r.Extensions),
+                    LineageAt: lineage is null ? int.MaxValue : Position(r.Extensions, ValueLineageCodec.Type), Encoded: EncodeExtensions(list));
             })
             .Aggregate((x, y) =>
             {
                 var order = y.Encoded.AsSpan().SequenceCompareTo(x.Encoded);
-                return order < 0 || (order == 0 && y.At < x.At) ? y : x;
+                if (order == 0)
+                    order = y.FieldsAt.CompareTo(x.FieldsAt);
+                if (order == 0)
+                    order = y.LineageAt.CompareTo(x.LineageAt);
+                return order < 0 ? y : x;
             });
-        if (isTombstone)
-            return others;
-        List<FieldSet> fields;
-        try
+        List<(int At, int Order, RecordExtension Extension)> putBack = [];
+        if (!isTombstone)
         {
-            fields = [.. inputs.Select(r => FieldsCodec.TryGet(r.Extensions)).OfType<FieldSet>()];
+            List<FieldSet> fields;
+            try
+            {
+                fields = [.. inputs.Select(r => FieldsCodec.TryGet(r.Extensions)).OfType<FieldSet>()];
+            }
+            catch (TswapException ex)
+            {
+                throw new RecordConflictException($"a copy's fields extension can't be read ({ex.Message})");
+            }
+            if (fields.Count > 0)
+                putBack.Add((fieldsAt, 0, new RecordExtension(FieldsExtension.Type, FieldsCodec.Encode(FieldMerge.Merge(fields)))));
         }
-        catch (TswapException ex)
+        if (lineage is not null)
         {
-            throw new RecordConflictException($"a copy's fields extension can't be read ({ex.Message})");
+            // On a tombstone the chosen list's Fields is not put back, so a lineage after it moves up one place.
+            var at = isTombstone && fieldsAt < lineageAt && lineageAt != int.MaxValue ? lineageAt - 1 : lineageAt;
+            putBack.Add((at, 1, new RecordExtension(ValueLineageCodec.Type, ValueLineageCodec.Encode(lineage))));
         }
-        if (fields.Count == 0)
+        if (putBack.Count == 0)
             return others;
         List<RecordExtension> result = [.. others];
-        result.Insert(Math.Min(fieldsAt, result.Count), new RecordExtension(FieldsExtension.Type, FieldsCodec.Encode(FieldMerge.Merge(fields))));
+        foreach (var (at, _, extension) in putBack.OrderBy(p => p.At).ThenBy(p => p.Order))
+            result.Insert(Math.Min(at, result.Count), extension);
         return result;
     }
 
     /// <summary>The index of the <c>Fields</c> extension in <paramref name="extensions"/>, or <see cref="int.MaxValue"/> (none).</summary>
-    private static int FieldsPosition(IReadOnlyList<RecordExtension> extensions)
+    private static int FieldsPosition(IReadOnlyList<RecordExtension> extensions) => Position(extensions, FieldsExtension.Type);
+
+    /// <summary>The index of the first extension of <paramref name="type"/>, or <see cref="int.MaxValue"/> (none).</summary>
+    private static int Position(IReadOnlyList<RecordExtension> extensions, ushort type)
     {
         for (var i = 0; i < extensions.Count; i++)
-            if (extensions[i].Type == FieldsExtension.Type)
+            if (extensions[i].Type == type)
                 return i;
         return int.MaxValue;
     }
@@ -375,7 +451,7 @@ public static class RecordMerge
     /// (else the copies hold different fingerprints: a conflict); their form entries are joined
     /// (<see cref="FingerprintSet.Union"/>, order-independent), so the full load and the metadata path pick the same set.
     /// </summary>
-    private static FingerprintSet JoinGroup(IEnumerable<FingerprintSet> group, Stamp stamp)
+    internal static FingerprintSet JoinGroup(IEnumerable<FingerprintSet> group, Stamp stamp)
     {
         FingerprintSet? joined = null;
         foreach (var set in group)
@@ -418,9 +494,28 @@ public static class RecordMerge
 }
 
 /// <summary>
+/// Brief T60 (#312): how a merge treats the value lineage extension (<c>0x0103</c>, <see cref="ValueLineageCodec"/>).
+/// </summary>
+public enum LineageRule
+{
+    /// <summary>This build's rule (<see cref="ValueLineageMerge"/>): values a merge discards are kept as entries.</summary>
+    Apply,
+
+    /// <summary>The whole-list rule, as for an unknown type: how tswap 0.3.2 merges, which sets nothing aside.</summary>
+    WholeList,
+}
+
+/// <summary>
 /// Brief T16-S1 ruling 11: the copies of one record can't be merged (two different values under one
 /// version stamp, different fingerprint sets at one variant-set version, or fingerprints that don't
 /// match their value). The store marks that record unreadable (warned, never merged, never
 /// overwritten) and carries on with the others; the user removes the damaged copy.
 /// </summary>
-public sealed class RecordConflictException(string message) : TswapException(message);
+public sealed class RecordConflictException(string message) : TswapException(message)
+{
+    /// <summary>
+    /// Brief T60 (#312), ruling R27: the conflict is only that a format 2 file's value can't be compared with a copy
+    /// that keeps that version as a value a merge set aside (sealed, never decrypted to merge), not damage.
+    /// </summary>
+    public bool FormatTwoHolding { get; init; }
+}

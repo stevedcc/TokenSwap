@@ -111,7 +111,7 @@ public static class ValueLineageCodec
     private const byte BurnedFlag = 0x01;
     private const int StampSize = SecretRecordCodec.StampSize;
     private const int FingerprintEntrySize = SecretRecordCodec.FingerprintEntrySize;
-    private const int SectionOverhead = 12 + 16; // AES-GCM nonce + tag
+    internal const int SectionOverhead = 12 + 16; // AES-GCM nonce + tag
     private const int MaxEntriesInLayout = byte.MaxValue;
     private const int MaxLabelBytes = byte.MaxValue;
     private const ushort NoReason = 0xFFFF;
@@ -533,4 +533,232 @@ public static class ValueLineageCodec
 
     private static TswapException Malformed(string what, Exception? inner = null) =>
         new($"Malformed value lineage: {what}", inner: inner);
+}
+
+/// <summary>
+/// Brief T60 (#312), Task 2: what one copy holds under one version stamp, for the merge's agreement check: its
+/// fingerprint set, its value section (null when it has none: a format 2 file's value, or an unsealed entry) and its
+/// plaintext (null on the metadata path and for a sealed entry, which a merge never decrypts).
+/// </summary>
+internal sealed record ValueHolding(FingerprintSet? Fingerprints, byte[]? Section, byte[]? Plaintext);
+
+/// <summary>
+/// Brief T60 (#312), Task 2: one input of a merge as <see cref="ValueLineageMerge.Merge"/> sees it: its version, whether
+/// it is a tombstone, its previous version, burns and extensions, what it holds as its current and previous value, and
+/// the plaintexts of its unsealed entries (its <see cref="SecretRecord.UnsealedDiscards"/>; null on the metadata path).
+/// </summary>
+internal sealed record LineageCopy(Stamp Version, bool IsTombstone, Stamp? PreviousVersion,
+    IReadOnlyList<BurnEntry> Burns, IReadOnlyList<RecordExtension> Extensions,
+    ValueHolding? Current, ValueHolding? Previous,
+    IReadOnlyDictionary<Stamp, byte[]>? Unsealed);
+
+/// <summary>
+/// Brief T60 (#312), Task 2: the value lineage's merge rule (design §1.1, §1.4, §1.4a), a pure function that
+/// <see cref="RecordMerge.MergeAll"/> and <see cref="RecordMerge.MergeAllMetadata"/> both call. For copies with winner
+/// <c>W</c> (the copy whose version is the winning one):
+/// <list type="bullet">
+/// <item><c>R</c> = <c>W</c>'s current and previous versions (none for a tombstone).</item>
+/// <item><c>S</c> = every copy's superseded stamps and previous version, minus <c>R</c>; then the 64 largest.</item>
+/// <item><c>T</c> = every copy's retired stamps, the 64 largest; <c>Forgotten</c> = the largest of every copy's and of
+/// every stamp the cap pushed out of <c>T</c>.</item>
+/// <item>The bound <c>B</c> = <c>min(stated, known)</c>: <c>stated</c> is <c>W</c>'s <c>ExactFrom</c> when its lineage is
+/// exact (<c>AsOf</c> = <c>W</c>'s version; tied winners as a set, ruling R15), else <c>W</c>'s previous version, or its
+/// version for a tombstone or a first value; <c>known</c> = the largest stamp of <c>S</c> and <c>W</c>'s previous.</item>
+/// <item>Entries = every copy's entries and every candidate (a copy's current version above <c>B</c> and outside
+/// <c>R</c>, <c>S</c> and <c>T</c>), minus the stamps in <c>T</c>. Nothing else removes an entry.</item>
+/// <item>Per entry, every two holdings of its stamp (a copy's current or previous value, or an entry) must agree, by
+/// equal sections, equal base fingerprint entries, or, when one has no section, equal plaintexts (ruling R2); never
+/// through a third holding.</item>
+/// </list>
+/// </summary>
+internal static class ValueLineageMerge
+{
+    /// <summary>Null only when the merged lineage would be all-zero (R7) and nothing is set aside (the extension list is then merged as today).</summary>
+    /// <exception cref="RecordConflictException">Holdings of one stamp that don't agree, an entry with no value anywhere (R1), or more than 255 entries.</exception>
+    internal static (ValueLineage Lineage, IReadOnlyDictionary<Stamp, byte[]> Unsealed)? Merge(
+        IReadOnlyList<LineageCopy> copies, Stamp winnerVersion)
+    {
+        ArgumentNullException.ThrowIfNull(copies);
+        var lineages = copies.Select(c => ValueLineageCodec.Read(c.Extensions).Lineage).ToList();
+        var tied = Enumerable.Range(0, copies.Count).Where(i => copies[i].Version.Equals(winnerVersion)).ToList();
+        if (tied.Count == 0)
+            throw new ArgumentException("No copy holds the winning version", nameof(winnerVersion));
+        // Tied copies agree on tombstone-ness and the previous version (RecordMerge checks it), so R is theirs.
+        var winner = copies[tied[0]];
+        HashSet<Stamp> retained = winner.IsTombstone ? [] : [winner.Version];
+        if (!winner.IsTombstone && winner.PreviousVersion is { } winnerPrevious)
+            retained.Add(winnerPrevious);
+
+        // S: subtract R, then cap (a stamp in R must not take one of the 64 places).
+        var superseded = lineages.SelectMany(l => l?.Superseded ?? [])
+            .Concat(copies.Select(c => c.PreviousVersion).OfType<Stamp>())
+            .Where(s => !retained.Contains(s))
+            .Distinct()
+            .Order()
+            .TakeLast(ValueLineageCodec.MaxStamps)
+            .ToList();
+        var allRetired = lineages.SelectMany(l => l?.Retired ?? []).Distinct().Order().ToList();
+        var retired = allRetired.TakeLast(ValueLineageCodec.MaxStamps).ToList();
+        var forgotten = lineages.Select(l => l?.Forgotten ?? Stamp.Zero)
+            .Concat(allRetired.SkipLast(ValueLineageCodec.MaxStamps))
+            .Aggregate(Stamp.Zero, Stamp.Max);
+        var supersededSet = superseded.ToHashSet();
+        var retiredSet = retired.ToHashSet();
+
+        // R15: the tied winners as a set.
+        var exact = tied.Where(i => lineages[i] is { } l && l.AsOf.Equals(winnerVersion)).ToList();
+        Stamp asOf, exactFrom, stated;
+        if (exact.Count > 0)
+        {
+            asOf = winnerVersion;
+            exactFrom = exact.Select(i => lineages[i]!.ExactFrom).Aggregate(Min);
+            stated = exactFrom;
+        }
+        else
+        {
+            var withLineage = tied.Where(i => lineages[i] is not null).ToList();
+            asOf = withLineage.Count == 0 ? Stamp.Zero : withLineage.Select(i => lineages[i]!.AsOf).Aggregate(Min);
+            exactFrom = withLineage.Count == 0 ? Stamp.Zero : withLineage.Select(i => lineages[i]!.ExactFrom).Aggregate(Min);
+            stated = winner.IsTombstone ? winner.Version : winner.PreviousVersion ?? winner.Version;
+        }
+        var known = superseded.Concat(!winner.IsTombstone && winner.PreviousVersion is { } p ? [p] : [])
+            .Aggregate(Stamp.Zero, Stamp.Max);
+        var bound = Min(stated, known);
+
+        var stamps = new SortedSet<Stamp>(lineages.SelectMany(l => l?.Discarded ?? []).Select(e => e.Version));
+        foreach (var copy in copies)
+        {
+            if (!copy.IsTombstone && copy.Version.CompareTo(bound) > 0 && !retained.Contains(copy.Version)
+                && !supersededSet.Contains(copy.Version) && !retiredSet.Contains(copy.Version))
+                stamps.Add(copy.Version);
+        }
+        stamps.RemoveWhere(retiredSet.Contains);
+        if (stamps.Count > byte.MaxValue)
+            throw new RecordConflictException("more than 255 values a merge set aside");
+
+        List<DiscardedValue> entries = [];
+        Dictionary<Stamp, byte[]> unsealed = [];
+        foreach (var stamp in stamps)
+        {
+            var (entry, plaintext) = MergeEntry(stamp, copies, lineages);
+            entries.Add(entry);
+            if (plaintext is not null)
+                unsealed[stamp] = plaintext;
+        }
+
+        var lineage = new ValueLineage(asOf, exactFrom, superseded, retired, forgotten, entries);
+        return lineage.IsNone ? null : (lineage, unsealed);
+    }
+
+    private static Stamp Min(Stamp a, Stamp b) => a.CompareTo(b) <= 0 ? a : b;
+
+    /// <summary>One entry from every holding of <paramref name="stamp"/>, which must agree pairwise.</summary>
+    private static (DiscardedValue Entry, byte[]? Plaintext) MergeEntry(Stamp stamp, IReadOnlyList<LineageCopy> copies,
+        IReadOnlyList<ValueLineage?> lineages)
+    {
+        List<ValueHolding> holdings = [];
+        List<DiscardedValue> asEntries = [];
+        List<(Stamp Stamp, string? Reason)> burns = [];
+        for (var i = 0; i < copies.Count; i++)
+        {
+            var copy = copies[i];
+            if (!copy.IsTombstone && copy.Version.Equals(stamp) && copy.Current is { } current)
+                holdings.Add(current);
+            if (copy.PreviousVersion is { } previous && previous.Equals(stamp) && copy.Previous is { } held)
+                holdings.Add(held);
+            burns.AddRange(copy.Burns.Where(b => b.Version.Equals(stamp)).Select(b => (b.Burn, b.Reason)));
+            foreach (var entry in lineages[i]?.Discarded ?? [])
+            {
+                if (!entry.Version.Equals(stamp))
+                    continue;
+                asEntries.Add(entry);
+                if (entry.Burn is { } burn)
+                    burns.Add((burn.Stamp, burn.Reason));
+                // R1: an unsealed entry's plaintext is its own input's, by reference.
+                holdings.Add(entry.Section.Length > 0
+                    ? new ValueHolding(entry.Fingerprints, entry.Section, null)
+                    : new ValueHolding(entry.Fingerprints, null, copy.Unsealed?.GetValueOrDefault(stamp)));
+            }
+        }
+        // Controller ruling (T60 Task 2): a section shorter than its nonce and tag, which the codec refuses on encode and
+        // decode, can't be set aside (Encode would refuse it), so the merge refuses it too.
+        if (holdings.Any(h => h.Section is { Length: < ValueLineageCodec.SectionOverhead }))
+            throw new RecordConflictException($"a copy holds a value section of the version {stamp} shorter than its nonce and tag");
+        if (holdings.Any(h => h.Section is null && h.Plaintext is null))
+            throw new RecordConflictException($"a copy lists the discarded version {stamp} without its value section");
+
+        // Pairwise, never chained through a third holding (R2's mixed case).
+        var formatTwoOnly = true;
+        var conflict = false;
+        for (var i = 0; i < holdings.Count; i++)
+        {
+            for (var j = i + 1; j < holdings.Count; j++)
+            {
+                switch (Agree(holdings[i], holdings[j]))
+                {
+                    case Agreement.Different:
+                        conflict = true;
+                        formatTwoOnly = false;
+                        break;
+                    case Agreement.Unproven:
+                        conflict = true;
+                        break;
+                }
+            }
+        }
+        if (conflict && formatTwoOnly)
+            throw new RecordConflictException(
+                $"a format 2 file (written by tswap 0.3.2 or older, or in a folder that holds no format 3 file) holds the version {stamp}, " +
+                "which another copy keeps as a value a merge set aside, and a merge never decrypts such a value to compare them")
+            {
+                FormatTwoHolding = true,
+            };
+        if (conflict)
+            throw new RecordConflictException($"two copies hold different values of the discarded version {stamp}");
+
+        byte[]? section = null;
+        foreach (var holding in holdings)
+        {
+            if (holding.Section is { } candidate && (section is null || candidate.AsSpan().SequenceCompareTo(section) < 0))
+                section = candidate;
+        }
+        FingerprintSet? set = null;
+        foreach (var group in holdings.Select(h => h.Fingerprints).OfType<FingerprintSet>().GroupBy(f => f.VariantSetVersion))
+        {
+            var joined = RecordMerge.JoinGroup(group, stamp);
+            if (set is null || joined.VariantSetVersion > set.VariantSetVersion)
+                set = joined;
+        }
+        var acknowledgements = asEntries.SelectMany(e => e.Acknowledgements)
+            .GroupBy(a => a.Stamp)
+            .Select(g => g.OrderBy(a => a.By, StringComparer.Ordinal).First())
+            .OrderBy(a => a.Stamp)
+            .TakeLast(ValueLineageCodec.MaxAcknowledgements)
+            .ToList();
+        var earliest = burns.Count == 0
+            ? ((Stamp, string?)?)null
+            : burns.OrderBy(b => b.Stamp).ThenBy(b => b.Reason, StringComparer.Ordinal).First();
+        var plaintext = section is null ? holdings.First(h => h.Plaintext is not null).Plaintext : null;
+        return (new DiscardedValue(stamp, earliest is { } e ? new DiscardedBurn(e.Item1, e.Item2) : null, acknowledgements, set,
+            section ?? []), plaintext);
+    }
+
+    private enum Agreement { Same, Different, Unproven }
+
+    /// <summary>
+    /// Two holdings of one stamp: the same by equal sections or equal base fingerprint entries when both are sealed;
+    /// by equal plaintexts when one isn't (a format 2 file's value, an unsealed entry) and both are in hand; unproven
+    /// (ruling R27) when a holding without a section meets one whose plaintext isn't in hand (a sealed entry, never
+    /// decrypted to merge), which is counted a holding without a set (R2).
+    /// </summary>
+    private static Agreement Agree(ValueHolding a, ValueHolding b)
+    {
+        if (a.Section is { } sa && b.Section is { } sb)
+            return sa.AsSpan().SequenceEqual(sb) || (a.Fingerprints is { } fa && b.Fingerprints is { } fb && fa.SameBaseEntries(fb))
+                ? Agreement.Same
+                : Agreement.Different;
+        if (a.Plaintext is { } pa && b.Plaintext is { } pb)
+            return pa.AsSpan().SequenceEqual(pb) ? Agreement.Same : Agreement.Different;
+        return Agreement.Unproven;
+    }
 }

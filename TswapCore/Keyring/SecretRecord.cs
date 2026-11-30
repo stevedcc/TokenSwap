@@ -111,6 +111,15 @@ public sealed record SecretRecord(
     /// </summary>
     public IReadOnlyDictionary<Stamp, byte[]>? Sealed { get; init; }
 
+    /// <summary>
+    /// Brief T60 (#312), ruling R1: the plaintexts of the unsealed entries of this record's value lineage (an entry with
+    /// an empty section: a format 2 copy's value a full-load merge set aside), by version stamp, or null. Each array is
+    /// the owning decoded input's value itself, never a copy, so it is zeroed with that input; a write seals the entry
+    /// before encoding. Not part of <see cref="SameState"/>, and, as for every instance field, compared by reference in
+    /// the synthesized <c>Equals</c>: never compare records with <c>Equals</c> (use <see cref="SameState"/>).
+    /// </summary>
+    public IReadOnlyDictionary<Stamp, byte[]>? UnsealedDiscards { get; init; }
+
     /// <summary>The outstanding burn: a burn of the winning version, when that version is a value.</summary>
     public BurnEntry? OutstandingBurn =>
         Type == RecordType.Tombstone ? null : Burns.FirstOrDefault(b => b.Version.Equals(Version));
