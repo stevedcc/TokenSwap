@@ -83,9 +83,11 @@ public sealed class RestoreCommand : ICliCommand
         }
     }
 
-    /// <summary>The accepted forms, or null for any other (a usage error).</summary>
+    /// <summary>The accepted forms (each starts with NAME; code review t5r1), or null for any other (a usage error).</summary>
     private static (string Name, bool Discarded, string? Stamp)? Parse(string[] args)
     {
+        if (args is not [var first, ..] || first.StartsWith("--", StringComparison.Ordinal))
+            return null;
         string? name = null, stamp = null;
         var discarded = false;
         for (var i = 0; i < args.Length; i++)

@@ -9,7 +9,7 @@ public static class Apply
     // merge set aside. One suffix at most.
     private static readonly Regex MarkerRegex = new(@"#\s*tswap\s*:\s*([a-zA-Z0-9_-]+(?::previous|:totp|:discarded)?)");
 
-    // Fix round 3/4: every marker on a line must be 'name', 'name:previous' or 'name:totp'; any other
+    // Fix round 3/4: every marker on a line must be 'name', 'name:previous', 'name:totp' or 'name:discarded'; any other
     // ':suffix' is a typo, refused (naming it) instead of applying 'name'.
     private static readonly Regex AnyMarkerRegex = new(@"#\s*tswap\s*:\s*([a-zA-Z0-9_-]+(?::[^\s#]*)*)");
     // #311: a secret name followed by '.' in a marker is a field (or a typo), never a request for the secret.

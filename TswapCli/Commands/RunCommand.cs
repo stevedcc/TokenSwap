@@ -153,7 +153,8 @@ public sealed partial class RunCommand : ICliCommand
         {
             // Resolve every token first: a missing secret, a missing previous value or an unreadable record
             // (named by its hashed file) refuses before anything is written or started.
-            // A token is a name, 'name:previous' or 'name:totp' (brief T58: an otpauth record gives its code).
+            // A token is a name, 'name:previous', 'name:totp' or 'name:discarded' (brief T58: an otpauth record gives its
+            // code; brief T60: the value a merge set aside).
             Dictionary<string, string> resolved = [];
             foreach (var token in allTokens)
             {
@@ -466,7 +467,10 @@ public sealed partial class RunCommand : ICliCommand
         }
     }
 
-    /// <summary>An --env value: exactly one <c>{{name}}</c>, <c>{{name:previous}}</c> or <c>{{name:totp}}</c>, nothing else.</summary>
+    /// <summary>
+    /// An --env value: exactly one <c>{{name}}</c>, <c>{{name:previous}}</c>, <c>{{name:totp}}</c> or <c>{{name:discarded}}</c>,
+    /// nothing else.
+    /// </summary>
     private static string EnvToken(string name, string value)
     {
         const string exactly = "the value must be exactly one {{name}}, {{name:previous}}, {{name:totp}} or {{name:discarded}} token";

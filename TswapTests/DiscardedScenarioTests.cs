@@ -25,9 +25,6 @@ public sealed class DiscardedScenarioTests : IDisposable
 
     private static int Count(string text, string part) => text.Split(part).Length - 1;
 
-    private static string Elevated(string command) =>
-        OperatingSystem.IsWindows() ? $"'tswap {command}' (from an elevated command prompt)" : $"'sudo tswap {command}'";
-
     private void Folded(string name = X)
     {
         _f.Conflict(name);
@@ -84,6 +81,22 @@ public sealed class DiscardedScenarioTests : IDisposable
 
         Assert.Equal(1, exit);
         Assert.Equal("", stdout);
+        Assert.Equal("\n❌ Error: Usage: sudo tswap restore <name>\n", Lf(stderr));
+        AssertUnchanged(before, _f.Snapshot());
+    }
+
+    /// <summary>Code review t5r1 (GLM Minor 3, MiMo Minor 4): the accepted forms start with NAME; a flag before it is a usage error.</summary>
+    [Theory]
+    [InlineData("--discarded x")]
+    [InlineData("--stamp 1.2@abcdef01 x --discarded")]
+    public void RestoreDiscarded_AFlagBeforeTheName_IsAUsageError(string args)
+    {
+        Folded();
+        var before = _f.Snapshot();
+
+        var (exit, _, stderr) = A.Run("", ["restore", .. args.Split(' ')]);
+
+        Assert.Equal(1, exit);
         Assert.Equal("\n❌ Error: Usage: sudo tswap restore <name>\n", Lf(stderr));
         AssertUnchanged(before, _f.Snapshot());
     }
@@ -480,7 +493,9 @@ public sealed class DiscardedScenarioTests : IDisposable
         foreach (var err in new[] { all.Err, named.Err })
         {
             Assert.Equal(1, Count(err, line));
-            Assert.DoesNotContain("Restore the file from a backup or another copy, or wait", err.Split('\n').Where(l => l.StartsWith("Warning:", StringComparison.Ordinal)).FirstOrDefault() ?? "");
+            // Code review t5r1 (MiMo Minor 6): no warning line at all carries the old UnreadableText way out.
+            Assert.All(err.Split('\n').Where(l => l.StartsWith("Warning:", StringComparison.Ordinal)),
+                l => Assert.DoesNotContain("Restore the file from a backup or another copy, or wait", l));
         }
         Assert.Equal(1, all.Exit);
         Assert.Equal(1, named.Exit);

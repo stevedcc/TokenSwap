@@ -170,7 +170,8 @@ public sealed class DiscardedTokenTests : IDisposable
         Assert.Equal(1, run.Exit);
         Assert.Contains(
             "'{{x:discarded}}': secret 'x' has 2 values a merge set aside, so the token can't tell which. The user can put one back " +
-            "with 'sudo tswap restore x --discarded --stamp <stamp>' (stamps: 'tswap conflicts x').", run.Err);
+            $"with {ConflictDisplay.Elevated("restore x --discarded --stamp <stamp>", OperatingSystem.IsWindows())} (stamps: 'tswap conflicts x').",
+            run.Err);
         Assert.Equal(0, _f.Pty.Starts);
         Assert.Equal(1, restore.Exit);
         Assert.Contains("'x' has 2 values a merge set aside; name one with --stamp (see 'tswap conflicts x').", restore.Err);
@@ -226,7 +227,7 @@ public sealed class DiscardedTokenTests : IDisposable
         Assert.Equal(1, run.Exit);
         Assert.Contains(
             $"'{{{{{X}:discarded}}}}': the value of '{X}' kept from what may be before it was deleted or created again elsewhere " +
-            $"can only be put back by the user: 'sudo tswap restore {X} --discarded'.", run.Err);
+            $"can only be put back by the user: {ConflictDisplay.Elevated($"restore {X} --discarded", OperatingSystem.IsWindows())}.", run.Err);
         Assert.Equal(0, _f.Pty.Starts);
         Assert.Empty(_f.Values);
         var restore = A.Run("", "restore", X, "--discarded");
@@ -518,7 +519,11 @@ public sealed class DiscardedTokenTests : IDisposable
             "values a merge set aside for it. Upgrade tswap.", run.Err);
         Assert.Equal(1, Count(run.Err, "carries value lineage written by a newer tswap; this one keeps it"));
         Assert.Equal(0, _f.Pty.Starts);
-        Assert.Contains("\"missing\"", check.Out, StringComparison.OrdinalIgnoreCase);
+        // Code review t5r1 (GLM I-1): the marker's own status, not the report's count key.
+        Assert.Equal(1, check.Exit);
+        using var doc = System.Text.Json.JsonDocument.Parse(check.Out);
+        Assert.Equal("missing", doc.RootElement.GetProperty("results")[0].GetProperty("status").GetString());
+        Assert.Equal(0, doc.RootElement.GetProperty("ok").GetInt32());
     }
 
     private static int Count(string text, string part) => text.Split(part).Length - 1;

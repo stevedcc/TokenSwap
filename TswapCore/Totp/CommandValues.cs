@@ -4,7 +4,9 @@ namespace TswapCore.Totp;
 /// Brief T58 (#374): the one place a stored value becomes what a command is given (<c>run</c>'s tokens, <c>--env</c>
 /// values and <c>{{@file}}</c> markers, <c>apply</c>, <c>totp</c>). An otpauth record (<see cref="OtpAuthUri.IsOtpAuth"/>)
 /// gives its current code for <c>name</c>, <c>name:previous</c> and <c>name:totp</c>; a bare Base32 seed gives a code
-/// only for <c>name:totp</c>; every other value is passed on as stored. A value that can't give a code is refused
+/// only for <c>name:totp</c>; brief T60 (#312): <c>name:discarded</c>, the value a merge set aside, is decided as
+/// <c>name:previous</c> is (a code for an otpauth value, refused with its own text); every other value is passed on as
+/// stored. A value that can't give a code is refused
 /// (never passed on as itself). Every code is computed at <paramref name="now"/>, one clock reading per command, and
 /// cached per token.
 /// </summary>

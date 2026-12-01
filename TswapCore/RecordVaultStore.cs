@@ -2039,19 +2039,20 @@ public sealed class RecordVaultStore : IFileVaultStore
                     else if (formatTwo == FormatTwoRecords.SkipCountingEntries)
                     {
                         // The copies aren't read yet on this path: read each here, as the loop below does.
-                        List<byte[]> formatThree = [];
+                        // Name and bytes paired as read, so a copy that can't be read shifts nothing (code review t5r1).
+                        List<(string Name, byte[] Bytes)> formatThree = [];
                         foreach (var copy in copies)
                         {
                             try
                             {
-                                formatThree.Add(_owner.ReadAllBytes(Path.Combine(recordsDir, copy.ConflictingFilename)));
+                                formatThree.Add((copy.ConflictingFilename, _owner.ReadAllBytes(Path.Combine(recordsDir, copy.ConflictingFilename))));
                             }
                             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or TswapException)
                             {
                                 WarnUnusableCopy(copy.ConflictingFilename, copy.Tool, fileName, ex.Message);
                             }
                         }
-                        CountEntries(fileName, null, [.. copies.Select(c => c.ConflictingFilename).Zip(formatThree)]);
+                        CountEntries(fileName, null, formatThree);
                     }
                     continue;
                 }
@@ -2215,14 +2216,16 @@ public sealed class RecordVaultStore : IFileVaultStore
                 {
                     if (ValueLineageCodec.Read(metadata.Extensions).Lineage is { Discarded.Count: > 0 })
                     {
-                        // By name only: whether the record is deleted is in its format 2 file, which this path never decrypts.
+                        // By name only (SkippedWithEntries is a list of names): whether the merged record is deleted depends on
+                        // its format 2 file too, which may hold the winning version and which this path never decrypts.
                         skippedWithEntries.Add(metadata.Name);
                         return;
                     }
                 }
                 catch (TswapException)
                 {
-                    // A malformed lineage adds nothing here; the record stays not fingerprinted.
+                    // A malformed lineage adds nothing here; the record stays not fingerprinted. Unreachable for export, whose
+                    // full load refuses such a record before this view is read.
                 }
             }
         }

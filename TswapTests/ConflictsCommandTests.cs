@@ -29,7 +29,7 @@ public sealed class ConflictsCommandTests : IDisposable
         Windows ? $"'tswap {command}' (from an elevated command prompt)" : $"'sudo tswap {command}'";
 
     private static string HintElevated(string command) =>
-        Windows ? $"tswap {command} (from an elevated command prompt)" : $"sudo tswap {command}";
+        Windows ? $"tswap {command}   (from an elevated command prompt)" : $"sudo tswap {command}";
 
     private static string Time(Stamp stamp) =>
         Hlc.ToDisplayDate(stamp.Hlc.PhysicalMs).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
@@ -157,12 +157,11 @@ public sealed class ConflictsCommandTests : IDisposable
         var z = A.Run("", "conflicts", "z");
         var bad = A.Run("", "conflicts", "bad name");
 
-        Assert.Equal(1, y.Exit);
-        Assert.Contains("Secret 'y' not found", y.Err);
-        Assert.Equal(1, z.Exit);
-        Assert.Contains("Secret 'z' not found", z.Err);
+        Assert.Equal((1, "\n❌ Error: Secret 'y' not found\n"), (y.Exit, Lf(y.Err)));
+        Assert.Equal((1, "\n❌ Error: Secret 'z' not found\n"), (z.Exit, Lf(z.Err)));
         Assert.Equal(1, bad.Exit);
-        Assert.Empty(y.Out + z.Out);
+        Assert.Contains("Invalid secret name 'bad name'. Names must contain only letters, digits, underscores, and hyphens", bad.Err);
+        Assert.Empty(y.Out + z.Out + bad.Out);
     }
 
     [Fact]
@@ -227,6 +226,23 @@ public sealed class ConflictsCommandTests : IDisposable
         var discarded = doc.RootElement.GetProperty("conflicts")[0].GetProperty("discarded")[0];
         Assert.False(discarded.GetProperty("open").GetBoolean());
         Assert.Equal("current", discarded.GetProperty("sameAs").GetString());
+    }
+
+    /// <summary>Code review t5r1 (GLM Minor 2): a silent entry shows no "open" status, also when it is forgotten.</summary>
+    [Fact]
+    public void Listing_ASilentForgottenEntry_ShowsItsReason_AndNoOpenStatus()
+    {
+        Folded();
+        var record = _f.Record(X);
+        var entry = _f.LineageOf(X).Discarded.Single();
+        EditLineage(X, l => l with { Forgotten = entry.Version, Discarded = [entry with { Fingerprints = record.Fingerprints }] });
+
+        var (exit, stdout, _) = A.Run("", "conflicts", X);
+
+        Assert.Equal(0, exit);
+        Assert.Contains($"stamp {entry.Version} (same value as the current value)\n", Lf(stdout));
+        Assert.DoesNotContain("(open", stdout);
+        Assert.Contains("\n0 open conflicts.\n", Lf(stdout));
     }
 
     [Fact]
@@ -331,9 +347,14 @@ public sealed class ConflictsCommandTests : IDisposable
             B.Ok($"rotated-{i}-marker", "ingest", "--rotate", "x");
         }
 
+        var entry = _f.LineageOf("x").Discarded.Single();
+        // Code review t5r1 (MiMo Minor 6): the precondition, the entry's burn is no longer in the record's own burn list.
+        Assert.Equal(RecordMerge.MaxBurns, _f.Record("x").Burns.Count);
+        Assert.DoesNotContain(_f.Record("x").Burns, b => b.Version.Equals(entry.Version));
+
         var run = _f.Run(A, "tool", "{{x:discarded}}");
 
-        Assert.NotNull(_f.LineageOf("x").Discarded.Single().Burn);
+        Assert.NotNull(entry.Burn);
         Assert.True(run.Exit == 0, run.Err);
         Assert.Contains("Warning: 'x:discarded' is a burned value", run.Err);
     }
@@ -407,6 +428,10 @@ public sealed class ConflictsCommandTests : IDisposable
         A.Ok("plain-marker", "ingest", "other");
         Older032.Plant(A, _f.Key, theirs with { Fingerprints = RecordVaultTestSupport.Fingerprints(_f.Key, theirs.Value) });
         Older032.Plant(A, _f.Key, mine with { Fingerprints = RecordVaultTestSupport.Fingerprints(_f.Key, mine.Value) }, Copy);
+        // Code review t5r1 (GLM Minor 4): a second copy that loses nothing (the winner, written earlier), so its note prints.
+        var earlier = new Stamp(new Hlc(theirs.Write.Hlc.PhysicalMs, 0), theirs.Write.Origin);
+        Older032.Plant(A, _f.Key, theirs with { Fingerprints = RecordVaultTestSupport.Fingerprints(_f.Key, theirs.Value), Write = earlier },
+            ".sync-conflict-20261114-162021-CCCCCC");
         var printable = Validation.Printable(name);
 
         var conflicts = A.Run("", "conflicts");
@@ -426,6 +451,7 @@ public sealed class ConflictsCommandTests : IDisposable
         foreach (var output in new[] { conflicts.Out, conflicts.Err, names.Err, tocomment.Err, get.Err, export.Err })
             Assert.DoesNotContain("\u001b", output, StringComparison.Ordinal);
         Assert.Contains(printable, names.Err);
+        Assert.Contains($"Note: record {_f.FileOf(name)} ('{printable}') has a ", names.Err);
         Assert.Contains($"({printable})", export.Err);
         Assert.Contains($"x:discarded", tocomment.Err.Replace(printable, "x", StringComparison.Ordinal));
         using var doc = JsonDocument.Parse(json.Out);
@@ -553,7 +579,7 @@ public sealed class ConflictsCommandTests : IDisposable
         var bytes = A.Run("", "conflicts", "--ack", X, "--by", string.Concat(Enumerable.Repeat("😀", 64)));
 
         Assert.Equal(1, long65.Exit);
-        Assert.Contains("--by", long65.Err);
+        Assert.Contains("--by: a label is at most 64 characters.", long65.Err);
         Assert.Equal(1, bytes.Exit);
         Assert.Contains("--by: a label is at most 255 bytes in UTF-8.", bytes.Err);
         // A lone surrogate can't be encoded: refused by the label rules before anything is opened (GLM t3r2 Minor 3).
@@ -815,6 +841,9 @@ public sealed class ConflictsCommandTests : IDisposable
     [InlineData("--clear --x")]
     [InlineData("--json --json")]
     [InlineData("--ack x --by")]
+    [InlineData("--stamp 1.2@abcdef01 --ack x")]
+    [InlineData("--by me --ack x")]
+    [InlineData("--stamp 1.2@abcdef01 --clear x")]
     public void Usage_Errors_ExitOne_TheUsageLine_NothingOpened_AlsoWithoutSudo(string args)
     {
         Folded();

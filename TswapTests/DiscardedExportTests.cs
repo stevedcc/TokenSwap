@@ -107,10 +107,13 @@ public sealed class DiscardedExportTests : IDisposable
         A.Sudo = false;
 
         _f.Run(A, "tool", "{{other}}");
+        // Code review t5r1 (MiMo Minor 6): a positive control, the loads did read metadata.
+        Assert.Contains(_f.FileOf("other"), _f.RecordsDecrypted);
         Assert.DoesNotContain(_f.FileOf("y"), _f.RecordsDecrypted);
         foreach (var args in new[] { new[] { "redact", file }, ["check", file] })
         {
             _f.Cli(A, "", args);
+            Assert.Contains(_f.FileOf("other"), _f.RecordsDecrypted);
             Assert.DoesNotContain(_f.FileOf("y"), _f.RecordsDecrypted);
         }
     }
@@ -190,11 +193,12 @@ public sealed class DiscardedExportTests : IDisposable
     {
         Folded("x");
         A.Ok("", "burn", "x", "seen");
+        var current = _f.Record("x").Version;
 
         var (exit, _, err) = _f.Cli(A, "", "rotate", "x");
 
         Assert.True(exit == 0, err);
-        Assert.Single(_f.Values);
+        Assert.Equal(current, Assert.Single(_f.Values).Version);
     }
 
     [Fact]
@@ -202,12 +206,21 @@ public sealed class DiscardedExportTests : IDisposable
     {
         Folded("x");
         var entry = _f.LineageOf("x").Discarded.Single();
-        using var other = new FleetMachine("discarded-other", SimulatedYubiKeyService.WithKeys(RecordVaultTestSupport.SerialA));
+        using var other = new FleetMachine("discarded-other", SimulatedYubiKeyService.WithKeys(RecordVaultTestSupport.SerialA))
+        {
+            Clock = () => T0.AddMinutes(5),
+        };
         A.CopyVaultTo(other);
+        // Code review t5r1 (GLM Minor 5): the other copy differs (a rotation there), so the merge folds the record.
+        other.Ok("other-folder-marker", "ingest", "--rotate", "x");
 
-        _f.Cli(A, "", "vault", "merge", other.VaultDir!);
+        var merge = _f.Cli(A, "", "vault", "merge", other.VaultDir!);
+        Assert.True(merge.Exit == 0, merge.Err);
+        Assert.Equal("other-folder-marker", A.Get("x"));
         Assert.DoesNotContain(_f.Values, v => v.Version.Equals(entry.Version));
-        _f.Cli(A, "", "list");
+        var list = _f.Cli(A, "", "list");
+        Assert.True(list.Exit == 0, list.Err);
+        Assert.Contains(_f.FileOf("x"), _f.RecordsDecrypted);
         Assert.DoesNotContain(_f.Values, v => v.Version.Equals(entry.Version));
     }
 }

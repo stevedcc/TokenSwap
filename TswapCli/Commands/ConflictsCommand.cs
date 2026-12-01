@@ -49,7 +49,8 @@ public sealed class ConflictsCommand : ICliCommand
     /// <summary>
     /// The accepted forms (GLM r9 M-13): no arguments; <c>NAME</c>; <c>--json</c>; both; <c>--ack NAME</c> with at most
     /// one <c>--stamp S</c> and one <c>--by LABEL</c>; <c>--clear NAME</c> with at most one <c>--stamp S</c>; options of a
-    /// form in any order. Null for anything else.
+    /// form in any order after its mode (an option before <c>--ack</c>/<c>--clear</c> is refused, code review t5r1). Null for
+    /// anything else.
     /// </summary>
     private static Parsed? Parse(string[] args)
     {
@@ -72,7 +73,7 @@ public sealed class ConflictsCommand : ICliCommand
                     i++;
                     break;
                 case "--stamp" or "--by":
-                    if (ValueAt(args, i + 1) is not { } value) return null;
+                    if (mode is null || ValueAt(args, i + 1) is not { } value) return null;
                     if (arg == "--stamp")
                     {
                         if (stamp is not null) return null;
@@ -109,7 +110,7 @@ public sealed class ConflictsCommand : ICliCommand
 
     private static int List(CommandContext ctx, byte[] key, string? name, bool json)
     {
-        var store = (RecordVaultStore)ctx.Storage;
+        var store = ctx.Storage as RecordVaultStore ?? throw new TswapException("This command needs a record vault.");
         var origin = store.OwnOriginId();
         using var view = ctx.OpenVault(key);
         try
@@ -123,7 +124,7 @@ public sealed class ConflictsCommand : ICliCommand
             List<(RecordMetadata Record, IReadOnlyList<DiscardedView> Views)> blocks = [];
             foreach (var record in metadata.Records.OrderBy(r => r.Name, StringComparer.Ordinal))
             {
-                if (NewerFormat(view, metadata, record))
+                if (NewerFormat(view, record))
                 {
                     leftOut = true;
                     continue;
@@ -151,7 +152,7 @@ public sealed class ConflictsCommand : ICliCommand
         view.ThrowIfUnreadable(name);
         var record = metadata.Records.FirstOrDefault(r => r.Name == name)
             ?? throw new TswapException($"Secret '{Validation.Printable(name)}' not found");
-        if (NewerFormat(view, metadata, record))
+        if (NewerFormat(view, record))
         {
             ctx.Console.Error.WriteLine(
                 $"'{Validation.Printable(name)}' carries value lineage written by a newer tswap, so this one can't list the values a merge " +
@@ -167,7 +168,7 @@ public sealed class ConflictsCommand : ICliCommand
     }
 
     /// <summary>A record with a newer-format input (<see cref="VaultMetadata.NewerLineageFiles"/>) or whose own lineage is one.</summary>
-    private static bool NewerFormat(VaultView view, VaultMetadata metadata, RecordMetadata record) =>
+    private static bool NewerFormat(VaultView view, RecordMetadata record) =>
         ValueLineageCodec.Read(record.Extensions).NewerFormat || view.LineageNewerFormat(record.Name);
 
     private static void Write(CommandContext ctx, List<(RecordMetadata Record, IReadOnlyList<DiscardedView> Views)> blocks, bool json,
@@ -200,7 +201,7 @@ public sealed class ConflictsCommand : ICliCommand
                 ctx.Console.Out.WriteLine(Line(entryView, printable, origin));
         }
         var windows = ctx.Os == OSPlatform.Windows;
-        string Elevated(string command) => windows ? $"{ctx.Prefix} {command} {ElevatedCommand.WindowsNote}" : $"sudo {ctx.Prefix} {command}";
+        string Elevated(string command) => ElevatedCommand.Line(ctx.Prefix, command, windows);
         ctx.Console.Out.WriteLine();
         ctx.Console.Out.WriteLine(open == 1 ? "1 open conflict." : $"{open} open conflicts.");
         ctx.Console.Out.WriteLine($"  Use it once:  {ctx.Prefix} run … '{{{{{hintName}:discarded}}}}'");
@@ -240,12 +241,13 @@ public sealed class ConflictsCommand : ICliCommand
     private static string? Status(DiscardedView view)
     {
         var newest = view.Entry.Acknowledgements.Count == 0 ? null : view.Entry.Acknowledgements.MaxBy(a => a.Stamp);
+        // A silent entry (its reason shown) is never called open, forgotten or not (code review t5r1, GLM Minor 2).
         return view.State switch
         {
-            DiscardedState.Forgotten => "(open: its retirement may have been forgotten)",
             DiscardedState.Acknowledged =>
                 $"(acknowledged {Time(newest!.Stamp)}, machine {Short(newest.Stamp)}{(newest.By is { } by ? ", by " + FieldCommand.Escaped(by) : "")})",
             _ when view.SameAs is not null => null,
+            DiscardedState.Forgotten => "(open: its retirement may have been forgotten)",
             DiscardedState.OpenHere => $"(open on this machine; acknowledged on machine {Short(newest!.Stamp)} at {Time(newest.Stamp)})",
             _ => "(open)",
         };
@@ -267,7 +269,7 @@ public sealed class ConflictsCommand : ICliCommand
 
     private static int Ack(CommandContext ctx, byte[] key, string name, string? stamp, string? by, bool windows)
     {
-        var store = (RecordVaultStore)ctx.Storage;
+        var store = ctx.Storage as RecordVaultStore ?? throw new TswapException("This command needs a record vault.");
         using var writer = ctx.OpenVaultForWrite(key);
         try
         {
