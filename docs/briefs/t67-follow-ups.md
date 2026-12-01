@@ -212,9 +212,10 @@ data. Before using it, check one built image of each kind with `objdump -p` (or 
 | `ImportsMsys2_NotAPe_IsFalse(byte[])` | empty; `MZ` alone; 512 bytes of `0x7F 'E' 'L' 'F'` then zeros; the text `#!/bin/sh` | false |
 | `ImportsMsys2_EveryTruncation_NeverThrows` | the first true image cut at every length from 0 to its length − 1 | no exception; false for every length below the offset just past `msys-2.0.dll`'s NUL |
 | `ImportedNames_OfARealAssembly` | `typeof(MsysTarget).Assembly.Location` (a PE32 IL image; `objdump -p` on it shows one `DLL Name: mscoree.dll`) | `["mscoree.dll"]`; `ImportsMsys2` false |
-| `ImportsMsys2_AMissingFile_IsFalse` | a path in a fresh temp folder that doesn't exist | false |
+| `ImportsMsys2_AMissingFile_IsFalse` | a path that doesn't exist inside a fresh temp folder (deleted in `finally`) | false |
 
-`MsysTargetTests`, new rows in `Rows` (a sixth column `string[] native`, empty for the existing rows):
+`MsysTargetTests`, new rows in `Rows` (a sixth column `string[] native`, last, empty for the existing rows; the new rows
+pass `null` for the `NoDefaultCurrentDirectoryInExePath` column, which the table leaves out):
 
 | Program | Extra files | Native | Resolve | IsMsys2 |
 |---|---|---|---|---|
@@ -228,7 +229,8 @@ data. Before using it, check one built image of each kind with `objdump -p` (or 
 `IsMsys2_OnTheRealMachine_…` (existing, `[WindowsFact]`): after its assertions, add: for each of `winpty-agent.exe`,
 `cygwin-console-helper.exe`, `cygcheck.exe`, `strace.exe`, `ldh.exe` that exists in Git's `usr\bin`,
 `Assert.False(MsysTarget.IsMsys2(path, probe), path)`, and write the checked names to the test output. Its existing
-`usr\bin\bash.exe` assertion now reads the real import table; if it fails, stop and report.
+`usr\bin\bash.exe` assertion now reads the real import table; if it, or any of the five new `Assert.False` rows, fails
+(a Git for Windows update could ship one of those programs linked against `msys-2.0.dll`), stop and report.
 
 `RunMsysTargetTests`, new:
 
@@ -241,7 +243,11 @@ native: [@"C:\work\sub\bash.exe"])` and rows `Add(Script(@"C:\work\sub\bash.exe"
 (refused, the Windows reason) and `Add(Script(@"C:\work\sub\bash.exe"), true, "SubMsys", null)` (allowed: the contrast).
 
 Break it once (each in the commit message):
-- In the launcher shape, drop the `ImportsMsys2` of `usr\bin\<name>`. The two new launcher rows must fail.
+- In the launcher shape, drop the conjunct `probe.ImportsMsys2(target)`. The `Rows` row with program `bash` and native
+  `C:\Program Files\Git\usr\bin\bash.exe` must fail (it gives true).
+- In the launcher shape, drop the conjunct `probe.FileExists(target)`. The `Rows` row with program
+  `C:\fake\bin\bash.exe` must fail (it gives true: `FakeProbe`'s import answer is true for any path not listed as
+  native, so only the existence check makes that row false).
 - `IsMsys2`: drop `&& probe.ImportsMsys2(file)`. The new `MsysTargetTests` rows 1-3, `ANativeProgramBesideMsys2Dll_…`
   and the `PlantedDll` row must fail.
 - `ImportedNames`: keep reading past an entry whose Name RVA is 0, taking its name as empty (stop only at the all-zero
@@ -265,7 +271,8 @@ Break it once (each in the commit message):
 - `docs/security-model.md:186`: replace "So does a copy named `bash.exe` with a `msys-2.0.dll` planted beside it, which
   passes the MSYS2 test." with "A copy named `bash.exe` with a `msys-2.0.dll` planted beside it is refused, and so is
   one placed as `bin\bash.exe` in the shape of Git's launcher unless `usr\bin\bash.exe` beside it really imports
-  `msys-2.0.dll` (#426: the program that parses the command line must load that DLL)."
+  `msys-2.0.dll` (#426: the program that parses the command line must load the MSYS2 runtime at startup; a program that
+  merely calls into it is taken as MSYS2 too, the safe side for this check)."
 
 Platforms: the behaviour is Windows-only (`MsysProbe` is null elsewhere); `PeImports` and every test but the
 `[WindowsFact]` run on all three OSes. NativeAOT: `AotWarningTests` scans project text only, so the evidence is the
@@ -494,7 +501,7 @@ by the first test below.
 | `GetPowerShellScript_IsAscii_AndHoldsNoPath` (`InstallScriptTests`) | `GetPowerShellScript()` | every char is `\n`, `\r` or `0x20`-`0x7E`; no match for `[A-Za-z]:[\\/]` (a drive path in either separator), no `\\\\` (a UNC path) and no `TSWAP_` |
 | `GetPowerShellScript_HeaderNamesBothRunLines` (same) | the same | contains `powershell -ExecutionPolicy Bypass -File .\installTswap.ps1` and `pwsh -ExecutionPolicy Bypass -File .\installTswap.ps1`; doesn't contain `pwsh installTswap.ps1` |
 | `GetScript_OnWindows_EmbedsNoPath` (same, `[WindowsFact]`) | `GetScript(@"C:\Users\Bj\u00f6rn\tswap\tswap.exe")` | equals `GetPowerShellScript()` |
-| `ThePowerShellScript_FindsTheBinary(string shell, string where)` (`InstallScriptUpgradeTests`, `[WindowsTheory]`, one row per shell and case; `shell` `powershell` or `pwsh`; `where` as below) | a fresh temp folder `S` = `<temp>\Björn [1]` holding `installTswap.ps1`: the script's text before the line that starts `if ($CopyBinary)` (so the cut ends outside every block), then `[System.IO.File]::WriteAllText([System.IO.Path]::Combine($PSScriptRoot, 'resolved.txt'), "$Binary|$CopyBinary")`, written as ASCII; a fresh folder `P` (`<temp>\path-x`, ASCII: Windows PowerShell 5.1 writes a redirected stdout in the OEM code page, so the stdout check below must not hold a non-ASCII path; `S`'s path reaches the test through `resolved.txt`, written as UTF-8`) and a fresh `USERPROFILE` folder `U`; run `<shell> -NoProfile -ExecutionPolicy Bypass -File <script>` with the working folder another fresh temp folder, and the child's `PATH` = the shell's own folder, `%SystemRoot%\System32`, then the row's extra folder; `USERPROFILE` = `U`. Rows: **beside**: a `tswap.exe` (any bytes) in `S` and in `P`, `P` on `PATH`; **on PATH**: a `tswap.exe` in `P` only, `P` on `PATH`; **installed**: a `tswap.exe` in `U\AppData\Local\Microsoft\WindowsApps` only, that folder on `PATH` | exit 0; `resolved.txt` (read as UTF-8) is **beside**: `S\tswap.exe|True`; **on PATH**: `P\tswap.exe|True`, and stdout contains `using the one on PATH: P\tswap.exe`; **installed**: `U\AppData\Local\Microsoft\WindowsApps\tswap.exe|False` |
+| `ThePowerShellScript_FindsTheBinary(string shell, string where)` (`InstallScriptUpgradeTests`, `[WindowsTheory]`, one row per shell and case; `shell` `powershell` or `pwsh`; `where` as below) | a fresh temp folder `S` = `<temp>\Björn [1]` holding `installTswap.ps1`: the script's text before the line that starts `if ($CopyBinary)` (so the cut ends outside every block), then `[System.IO.File]::WriteAllText([System.IO.Path]::Combine($PSScriptRoot, 'resolved.txt'), "$Binary|$CopyBinary")`, written as ASCII; a fresh folder `P` (`<temp>\path-x`, ASCII: Windows PowerShell 5.1 writes a redirected stdout in the OEM code page, so the stdout check below must not hold a non-ASCII path; `S`'s path reaches the test through `resolved.txt`, written as UTF-8`) and a fresh `USERPROFILE` folder `U`; run `<shell> -NoProfile -ExecutionPolicy Bypass -File <script>` with the working folder another fresh temp folder, and the child's `PATH` = the shell's own folder, `%SystemRoot%\System32`, then the row's extra folder; `USERPROFILE` = `U`. Rows: **beside**: a `tswap.exe` (any bytes) in `S` and in `P`, `P` on `PATH`; **on PATH**: a `tswap.exe` in `P` only, `P` on `PATH`; **installed**: a `tswap.exe` in `U\AppData\Local\Microsoft\WindowsApps` only, that folder on `PATH` | exit 0; `resolved.txt` (read as UTF-8) is **beside**: `S\tswap.exe|True`; **on PATH**: `P\tswap.exe|True`, and stdout contains `using the one on PATH: P\tswap.exe`; **installed**: `U\AppData\Local\Microsoft\WindowsApps\tswap.exe|False` (PowerShell writes the boolean as `True`/`False`; the path part compared ignoring case, since `Get-Command` returns PATH's spelling) |
 | `ThePowerShellScript_FindsNoBinary_Stops(string shell)` (same) | as above with no `tswap.exe` anywhere, only the shell's folder and System32 on `PATH` | exit ≠ 0; stdout + stderr contain `There is no tswap.exe in this script's folder or on PATH` (`throw` under `-File` goes to stderr); no `resolved.txt` |
 | `ThePowerShellScript_CopiesOnlyWhenNotInstalled` (`InstallScriptUpgradeTests`, `[Fact]`) | `GetPowerShellScript()` | the text from `if ($CopyBinary) {` to its `} else {` contains the running-agent check (`agent\s+serve`) and `Copy-Item`; the `else` branch contains neither |
 | `BashWord_TakesThePathLiterally(string name)` (`InstallScriptUpgradeTests`, `[UnixTheory]`) | `path` = `<temp>/<name>/tswap` with `name` one of: ``a$(touch <temp>/pwned)``, ``a`touch <temp>/pwned` ``, `it's`, `a"b`, `a\b`, `a!b`, `$HOME`, `a\nb` (a line feed), `Bj\u00f6rn`; for `GetBashScript(path)` and `GetMacOSScript(path)`: the assignment, the text from `BINARY=` up to the next blank line (a single-quoted path with a line feed spans two lines; in both templates a blank line follows the assignment, `:20`, `:159`), run as `bash -c "<assignment>\nprintf '%s' \"$BINARY\""` | stdout equals `path`; `<temp>/pwned` doesn't exist |
@@ -585,11 +592,13 @@ regex `Failed to open (?:specified |default )?(?:TCTI )?device file (/dev/tpm(?:
 ### Design
 
 `LinuxTpmProbeOutcome.From(int exitCode, string stderr)` keeps its signature and today's text for exit 0, for an empty
-stderr and for the "today's text" case. New texts (constants in `LinuxTpmProbeOutcome`):
+stderr and for the "today's text" case. New texts in `LinuxTpmProbeOutcome`: the missing text a `const string`, the denied
+text a format built per call (a static method or a `const` format with the device filled in):
 - denied: `$"TPM found, but you can't open {device} (permission denied): add yourself to its group (tss on most distributions) with 'sudo usermod -aG tss $USER', then log out and in again"`;
 - missing: `"no TPM found (no TPM device under /dev)"`.
 
-New `internal static string? Detail(int exitCode, string stderr)`: the line that decided, trimmed: for denied, the
+New `internal static string? Detail(int exitCode, string stderr)` (null for exit code 0, as `From` gives no reason
+there): the line that decided, trimmed: for denied, the
 first line that matched with `Permission denied` on `/dev/tpmrm<N>`; for missing, the first line that matched; null for
 today's text (it already holds the first line). The raw line goes behind the
 global verbose flag (`-v`, `CommandContext.Verbose`, `:204`), which exists:
@@ -630,8 +639,8 @@ row says so:
 | 7 | row 1's line with `Device or resource busy` | today's text | null |
 | 8 | row 1's line with ` (retrying)` after `Permission denied` | today's text | null |
 | 9 | `ERROR: Could not load tcti, got: "device"` alone | today's text | null |
-| 11 | row 1's line with `Failed to open TCTI device file` (some tpm2-tss 3.x builds) | denied, `/dev/tpmrm0` | that line |
 | 10 | row 3's two device lines swapped (the `/dev/tpm0` missing line first, the `/dev/tpmrm0` denied line second) | denied, `/dev/tpmrm0` | the `/dev/tpmrm0` line, trimmed |
+| 11 | row 1's line with `Failed to open TCTI device file` (some tpm2-tss 3.x builds) | denied, `/dev/tpmrm0` | that line |
 
 `GuidedInitTests` (two new tests, the machine's `ChipOverride` returning `new MachineChip(null, "<the denied text>",
 "ERROR:tcti:x")`, `Verbose` set on the `FleetMachine` for the first, the guided init run as the file's other tests run
@@ -733,13 +742,14 @@ every OS); null when
   `AuthValue_IsTheRaw32Bytes` (its empty-auth `tpm2_unseal`, asserting `0x98E`, is a counted failure),
   `WrongPassword_OneTpmAttempt_RightMessage`, `StrippedHeader_StillNeedsThePassword`,
   `StrippedHeader_V020RsaSlot_StillNeedsThePassword` (each fails an authorisation), `LockoutProbe_ReadsTheFlag` and
-  `Lockout_RightMessage` (`LinuxTpmPasswordTests.cs:85`, `:112`, `:167`, `:185`, `:199`, `:206`). No assertion
+  `Lockout_RightMessage` (their `[Fact]` lines: `LinuxTpmPasswordTests.cs:84`, `:112`, `:167`, `:185`, `:199`, `:206`). No assertion
   changes; `Lockout_RightMessage`'s own swtpm check and early return (`:210-214`) go (the attribute replaces them, and
   the early return reported a skip as a pass). The constructor's swtpm check (`:34-35`) becomes
   `TpmGate.IsSimulator(...)`.
 - Every `[Fact]` in the two Windows classes becomes `[TpmWindowsFact]` (17 tests). No assertion changes.
 - `runtests.sh --tpm` (`:41`): when neither `TPM2TOOLS_TCTI` nor `TSWAP_TEST_REAL_TPM` is set, `export
-  TPM2TOOLS_TCTI="swtpm:host=127.0.0.1,port=2321"` and print to stderr `==> TPM tests against swtpm at 127.0.0.1:2321
+  TPM2TOOLS_TCTI="swtpm:host=127.0.0.1,port=2321"` (the same string the docs change below quotes, replacing
+  `swtpm:port=2321` in `LinuxTpmPasswordTests`' header and `hardware-backends.md:1060`) and print to stderr `==> TPM tests against swtpm at 127.0.0.1:2321
   (TPM2TOOLS_TCTI). Start it first (docs/design/hardware-backends.md, "Dev/test"), or set TSWAP_TEST_REAL_TPM=1 to
   use this machine's TPM.`; a value already set is kept. The header comment (`:10-12`) says so.
 - `runtests.sh --tpm-windows` (`:44`): the flag is the explicit request, so when `TSWAP_TEST_REAL_TPM` is unset it
@@ -796,7 +806,8 @@ Break it once:
 Docs: `docs/design/hardware-backends.md:600-601` and `:1052-1064`: "The tests run only when `TPM2TOOLS_TCTI` names a
 simulator (`./runtests.sh --tpm` sets swtpm at 127.0.0.1:2321) or `TSWAP_TEST_REAL_TPM=1` is set (#471); the six that
 fail an authorisation or read the lockout need a simulator always." `:995` (Windows TPM): "The `Category=TpmWindows`
-tests run only with `TSWAP_TEST_REAL_TPM=1` (`./runtests.sh --tpm-windows` sets it; #471)." The last sentence there ("Never point these tests
+tests run only with `TSWAP_TEST_REAL_TPM=1` (`./runtests.sh --tpm-windows` sets it; #471)." The last sentence of the
+Dev/test section (`:1063`, "Never point these tests
 at the machine's real TPM...") stays.
 
 Platforms: Linux (the gated tests); `TpmGateTests` run on all three OSes. Release note: none (tests only).
@@ -929,3 +940,11 @@ CA1304/CA1311). Task 3: list every existing template in the repository's tests a
   `PointerToRawData` or `SizeOfRawData` gives null; a row), M-5 (T60 checked again at 665edaf), M-6 (install.md
   wording). Rebutted: GLM M8, since the header's "run it in the shell that wrote it" and `AGENTS.md:28` are the
   controller's chosen text for #465 (its first instruction for this brief) and still true advice.
+- **Brief round 6 (MiMo r5 break-it-once; final, 2026-12-01).** On 34422f6, GLM r5: ready; MiMo r5: ready once its
+  Important 1 is folded. Folded: Important 1 (Task 2's launcher break-it-once names the exact conjuncts and rows, and the
+  `FileExists(target)` half has its own mutation, which fails the planted-launcher row). Minors folded: 1 (where `native` sits), 2 (stop and report on the real-machine `Assert.False` rows),
+  3 (temp folder deleted), 4 (the denied text is built per call; `Detail` is null at exit 0), 5 (Task 6's rows in
+  order; the simulator-only tests cited by their `[Fact]` lines), 6 (`hardware-backends.md:1063`), 7 (the installed
+  row compares the path ignoring case), 9 (the security-model sentence says "loads the MSYS2 runtime at startup"), 10
+  (one swtpm string). Not folded: 8 (the list of `run` texts carried into broker messages belongs to the later wording
+  brief already in Out of scope). No further review round (controller).
