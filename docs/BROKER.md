@@ -721,6 +721,8 @@ any route. `sudo TSWAP_CONFIG_DIR=/home/vault/.config/tswap tswap broker socket 
   image.
 - `{arg}` placeholders are allowed in `argv[1..]` only.
 - Inline interpreter code (`sh -c`, `python -c`, `env`, `xargs`, ...) is refused (#105).
+- `bash.exe` at a program position (argv[0] or a wrapper's command) is refused: under WSL2 it is WSL's launcher, which
+  parses its command line again (#445).
 
 #### Refused and restricted environment names
 
