@@ -831,6 +831,7 @@ public sealed class ValueLineageStoreWriteTests
         Assert.Equal(1, v.Write(w => w.Acknowledge("x", null, "", OriginB)).Acknowledged);
         Assert.Null(Assert.Single(Assert.Single(v.LineageOf("x").Discarded).Acknowledgements).By);
         Assert.Equal(1, v.Write(w => w.Acknowledge("x", B(1).ToString(), new string('é', 127) + "a", OriginB)).Acknowledged);
+        Assert.Equal(new string('é', 127) + "a", Assert.Single(v.LineageOf("x").Discarded).Acknowledgements[^1].By);
     }
 
     // ── the cap's arithmetic at its extremes (rows 1328, 1329) ─────────────────────
@@ -845,16 +846,22 @@ public sealed class ValueLineageStoreWriteTests
         using var v = new Vault();
         var big = new string('€', 65_536);
         v.Concurrent("x", big, "short");
+        // A's value as the copy holds it, sealed under its own version: the fold must keep this section, never re-seal it.
+        var copy = SecretRecordCodec.DecodeMetadataAndSections(File.ReadAllBytes(v.Path("x") + Copy), v.Key)!.Value;
+        var copySection = copy.Sealed[copy.Metadata.Version];
 
         v.M.Ok("next", "ingest", "--rotate", "x");
         var entry = Assert.Single(v.LineageOf("x").Discarded);
-        // The brief's 197,277 assumes a full 12-variant set; this value's set has fewer variants, so the entry is
-        // smaller by 29 bytes per missing variant: the section (BucketSize(4 + 196,608) + 28) and the layout are pinned.
+        Assert.Equal(copySection, entry.Section);
+        // The brief's 197,277 assumes a full 12-variant set; this value has two variants (plain and base64: no
+        // whitespace, its base64url is its base64, and NFC and NFD are the value itself), so the entry is
+        // 37 + 2 × 29 + 196,892 = 196,987 bytes, the section being BucketSize(4 + 196,608) + 28.
         Assert.Equal(196_892, entry.Section.Length);
         Assert.True(entry.Fingerprints!.SameBaseEntries(Fingerprints(v.Key, Encoding.UTF8.GetBytes(big))));
-        var length = 28 + 1 + 1 + 1 + 2 + 29 * entry.Fingerprints.Entries.Count + 4 + 196_892;
+        Assert.Equal([TswapCore.Fingerprints.VariantKind.Plain, TswapCore.Fingerprints.VariantKind.Base64],
+            entry.Fingerprints.Entries.Select(e => e.Kind));
+        var length = 196_987;
         Assert.Equal(length, ValueLineageCodec.EncodedEntryLength(entry));
-        Assert.True(length <= 197_277);
         var bytes = EntryBytes(entry);
 
         v.M.Ok("next-2", "ingest", "--rotate", "x");
@@ -884,7 +891,7 @@ public sealed class ValueLineageStoreWriteTests
         using var v = new Vault();
         v.M.Ok("v0", "ingest", "x");
         // Built through the codec: the longest value's section (196,892 bytes) with a full set of the 12 variant kinds.
-        var fullSet = new TswapCore.Fingerprints.FingerprintSet(2, [.. Enumerable.Range(0, 12).Select(k =>
+        var fullSet = new TswapCore.Fingerprints.FingerprintSet(TswapCore.Fingerprints.SecretVariants.CurrentSetVersion, [.. Enumerable.Range(0, 12).Select(k =>
             new TswapCore.Fingerprints.FingerprintEntry((TswapCore.Fingerprints.VariantKind)k, 65_536, (ulong)k, new byte[16]))]);
         var maximal = v.Entry("x", B(1), new string('€', 65_536)) with { Fingerprints = fullSet };
         Assert.Equal(196_892, maximal.Section.Length);
