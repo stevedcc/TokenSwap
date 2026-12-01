@@ -51,7 +51,7 @@ a follow-up issue, not a defect here.
 
 | File | Also edited by | What this brief changes |
 |---|---|---|
-| `TswapCore/Validation.cs` | T67 Task 2 (`:947`, one call) | seven new `internal` members after `ProgramPositions` (`:296`); nothing else |
+| `TswapCore/Validation.cs` | T67 Task 2 (`:947`, one call) | eight new `internal` members after `ProgramPositions` (`:297`); nothing else |
 | `TswapCore/Broker/Templates/BrokerTemplatePolicy.cs` | T67 Task 3 (a check after `:265-266`) | in `BrokerTemplateValidator` (`:174`): a new check in `Validate` (`:226`) after the unused-argument check (`:303-304`), a private method `ProgramPlaceholderRefusal`, the private name lists of "Name families" (`InterpreterNames`, `AllAfterInterpreters`, `PackageManagers`, `ProgramRunners`, `ExtraExecWords`), the family matcher, two private regexes (the emulator, the dynamic loader) and the private option lists of rules F and H |
 | `TswapTests/BrokerTemplateConfigTests.cs` | T67 Task 3 (new rows) | new theories |
 | `docs/BROKER.md` | T67 Task 3 (a bullet after `:723`) | `:722` and new bullets after T67's |
@@ -83,19 +83,19 @@ case-sensitively; program names ignore case and match by family.
 | trusted wrappers (`TrustedWrappers` `:1436-1438`: sudo, doas, timeout, nice, nohup, setsid, time, stdbuf, ionice, flock, chroot, taskset, chrt) | `WrappedCommand` (`:304-327`): options skipped, the `WrapperValued` options' values skipped (`:1078-1103`), a leading positional for timeout, flock, chroot, taskset, chrt (`:1107-1108`), `sudo VAR=value` skipped (`:319-320`) | at the command, or in a word that would stand at the command if the caller filled it whole (sudo's `VAR=value`): refused (rule A); a word whose option name the caller picks: refused (rule C); `sudo -D/--chdir/-R/--chroot`, `chroot`'s folder, `doas -C`: refused (rule F); other option values (`sudo -u {user}`, `timeout -s {sig}`, `nice -n {n}`, `timeout {secs}`): allowed |
 | other wrappers in `Wrappers` (`:542-553`), except the trusted ones, the subcommand tools and `wsl`/`wslg`: npx, pnpx, bunx, uvx, strace, ltrace, valgrind, xvfb-run, dbus-run-session, systemd-run, firejail, bwrap, unshare, nsenter, caffeinate, unbuffer, exec, command, runuser | options not known completely: `BashLauncherWalk` rule 2 checks every later word for a bash name (`:1043-1046`) | **every** placeholder word after it: refused (rule A: replaced whole by `bash.exe`, every such word is found by that scan, embedded or not: `npx --package={pkg} tool`, `systemd-run --property={p} ./x`) |
 | subcommand tools (`SubcommandTools` `:1111-1114`) | an option before the subcommand: every later word (rule 3, `:1031-1033`); an `ExecSubcommands` word (`:1116-1117`: run, exec, x, dlx, shell, enter, debug, attach, start, create, compose) right after the tool: every word after it; another subcommand: no program; the walk reads only the word right after the tool (`:1031-1035`) | package managers (npm, pnpm, yarn, uv, poetry, pipenv, pdm, hatch, conda, pixi, bundle): every placeholder after the tool, refused (a package's install scripts are code). The others (docker, podman, nerdctl, kubectl, oc, lxc, incus, flatpak, snap, machinectl, toolbox, distrobox): refused in the first two words after the tool, in any word after a literal exec subcommand anywhere after the tool, in an option word (`--kubeconfig={cfg}`) and in the word after a literal option word (`-f {f}`, `--kubeconfig {cfg}`) (rule E) |
-| `find -exec`/`-execdir`/`-ok`/`-okdir` (`:537-538`) | the word after the option, up to `;` or `+` | refused (rule A); a dash-capable word in find's expression: refused (rule C) |
+| `find -exec`/`-execdir`/`-ok`/`-okdir` (`:537-538`) | the word after the option, up to `;` or `+` | refused (rule A); a dash-capable word anywhere in find's own expression, before, between or after `-exec` groups: refused (rule C, by the word's walk region, not the nearest program position); inside a group, a placeholder whose pattern can match `;` or `+` (it could end the group early and turn later literal words into find's expression): refused (rule C) |
 | taskset with an option it wouldn't accept as written (`TasksetOptionsUnclean`) | every later word | refused (rule A) |
 | `wsl` / `wslg` (`WalkWsl` `:1321-1376`) | after `-e`/`--exec`/`--` or `--shell-type none` | at the command: refused (rule A); an option's value: refused (rule B: wsl.exe splits a value with a space) |
 | `command` | `BashLauncherWalk` and `CheckWrapper` return null when `-v`/`-V` appears anywhere after it (`:1022-1024`, `:1133-1134`), before rule 2's scan | every placeholder after it is refused by rule G (`command` is in `ProgramRunners`); `command -v {name}`, which only looks a name up, is an accepted over-refusal |
 | `ssh` (`CheckSsh` `:1703-1732`, `SshValued` `:560`) | option clusters until a valued letter (value attached or next); the first other word is the destination; any word after it is a remote command, refused already by `CheckSsh` | **every** placeholder word after `ssh`, except the destination (if no value of it can start with `-`) and a separate value word right after a literal `-l`, `-p`, `-i`, `-L`, `-R`, `-D` or `-W`: refused (rule H). So `-oProxyCommand={x}`, `-o ProxyCommand={x}`, `-o {opt}`, `-o{opt}`, `-F {cfg}`, `-J {jump}`, `-I {lib}`, `-p{port}` (attached) are all refused |
 | `rsync` (in no `run` set; options parsed by popt: a short option's value is the rest of its cluster or, when the cluster ends with it, the next word, `-ae {x}`; long options exact in popt 1.18 and later, abbreviated in older popt) | not followed (a plain program to `run`) | the value of `-e`, `--rsh`, `--rsync-path` or `-M`/`--remote-option` in every spelling, a word after any short cluster holding `e` or `M`, and a dash-capable word: refused (rule F) |
-| an interpreter (`IsInterpreter` `:1496-1499`: `python*`/`pypy*`, the `Interpreters` table `:503-526`, awk names, pwsh, powershell, cmd, deno), and every family member of those names and of `r`, `irb`, `raku`, `groovy`, `coffee`, `ts-node`, `tsx`, `luajit` ("Name families"; `php8.2`, `ruby3.3`, `node22`: `run` doesn't know them, so their script can't be located) | its script by `run`'s inline-code walks (`CheckInterpreter` `:1735-1790`, the awk branch `:728-775`); `pwsh`, `powershell`, `deno` refuse an input path anywhere after them (`:808-811`, `:1671`) | at or before the script: refused (rule D); after it, the script's arguments, allowed unless dash-capable (rule C); where the script can't be located (`python -m`; pwsh, powershell, deno): every placeholder after it refused; **after awk, gawk, mawk, nawk, expect, jshell, bun or bunx (and their families): every placeholder refused** (awk and expect read options and more program files after the first one: `-f`, `--file=`, `-i`, `-u`, `-e`, `--source=`, expect's `-f`, `-c`; jshell runs every later word as another load file; bun's first word may be its own subcommand, `add`, `install`, `run`, `x`, `test`, choosing a package, a script or a system command); after `php` with a literal `-S`, every placeholder refused (`-S host:port {router}`: the router is a script) |
+| an interpreter (`IsInterpreter` `:1496-1499`: `python*`/`pypy*`, the `Interpreters` table `:503-526`, awk names, pwsh, powershell, cmd, deno), and every family member of those names and of `r`, `irb`, `raku`, `groovy`, `coffee`, `ts-node`, `tsx`, `luajit` ("Name families"; `php8.2`, `ruby3.3`, `node22`: `run` doesn't know them, so their script can't be located) | its script by `run`'s inline-code walks (`CheckInterpreter` `:1735-1790`, the awk branch `:728-775`); `pwsh`, `powershell`, `deno` refuse an input path anywhere after them (`:808-811`, `:1671`) | at or before the script: refused (rule D); after it, the script's arguments, allowed unless dash-capable (rule C); where the script can't be located (`python -m`; pwsh, powershell, deno): every placeholder after it refused; **after awk, gawk, mawk, nawk, expect, jshell or bun (and their families): every placeholder refused** (awk and expect read options and more program files after the first one: gawk's `-f`/`--file`, `-e`/`--source`, `-i`/`--include`, `-E`, `-l`, expect's `-f`, `-c`; jshell runs every later word as another load file; bun's first word may be its own subcommand, `add`, `install`, `run`, `x`, `test`, choosing a package, a script or a system command); after `php` with a literal `-S`, every placeholder refused (`-S host:port {router}`: the router is a script) |
 | a launcher `run` doesn't model (rule G's list) | not followed | every placeholder after it: refused (rule G) |
 | any other program | none: its later words are its arguments | allowed, dash or not (declared residual, controller ruling 2026-12-01) |
 
 ## Design
 
-Seven new `internal` members in `Validation.cs`, after `ProgramPositions` (`:296`), reading existing sets only:
+Eight new `internal` members in `Validation.cs`, after `ProgramPositions` (`:297`), reading existing sets only:
 
 ```csharp
 /// <summary>Brief T68: whether <paramref name="word"/>, at a program position, runs a later word or reads options that
@@ -123,7 +123,15 @@ internal static bool SshTakesValue(char letter) => SshValued.Contains(letter);
 /// the <see cref="Interpreters"/> keys, <see cref="AwkNames"/>, <c>python</c>, <c>pypy</c>, <c>pwsh</c>,
 /// <c>powershell</c>, <c>cmd</c>, <c>deno</c>, <c>find</c>), for the broker's family match.</summary>
 internal static IReadOnlyCollection<string> KnownProgramNames { get; } = [.. ...];
+
+/// <summary>Brief T68: whether <paramref name="option"/> (a word starting with <c>--</c>, cut at its <c>=</c>) is a long
+/// option <c>run</c>'s table for the interpreter <paramref name="interpreterWord"/> knows (its
+/// <c>InterpreterSyntax.InlineLong</c> or <c>ValuedLong</c>; <see cref="PythonSyntax"/> for python and pypy); false for an
+/// interpreter with no table.</summary>
+internal static bool IsKnownLongOption(string interpreterWord, string option);
 ```
+`KnownProgramNames` is `Wrappers`, `SubcommandTools`, the `Interpreters` keys, `AwkNames`, `CodeRunners`,
+`BlockedCommands`, `ShellAsUser`, `python`, `pypy`, `pwsh`, `powershell`, `cmd`, `deno`, `find`, `ssh` and `rsync`.
 
 In `BrokerTemplateValidator.Validate`, after the unused-argument check (`:303-304`), `if (ProgramPlaceholderRefusal(...) is
 { } why) throw Ex(why);`, with the new private
@@ -132,32 +140,51 @@ IReadOnlyDictionary<string, BrokerTemplateArg> args)` returning the refusal text
 `:282-301`, so each word's segments are known). Every program-name comparison in the rules below ignores case
 (`StringComparison.OrdinalIgnoreCase`, as `run`'s sets do). Definitions:
 - `placeholderWords`: the indices `i >= 1` whose `parts[i]` holds an argument segment.
-- `dashWords`, those of them whose **option name** a caller's value can choose: (a) the literal text before the word's
-  first argument segment starts with `-` and holds no `=` (`-{flag}`, `--{name}`, `-v{x}`, `-o{opt}`); or (b) the word
-  has no literal text before some argument segment that allows a leading dash, every argument segment before that one
-  having a pattern that matches `""` (`args[name].Pattern.IsMatch("")`; no timeout concern at length 0) (`{a}{b}`, `{a}` matching `""`, `{b}` dash-allowed). A word such as `--name={who}`
-  is not a dash word: its option is the template's literal. That alone never makes such a word safe: rules A, E, F, H and the all-after clause of D refuse option values that run code or choose a program whatever their spelling.
+- `dashWords`, those of them whose **option name** a caller's value can choose. Drop the word's leading argument
+  segments whose pattern matches `""` (`args[name].Pattern.IsMatch("")`; no timeout concern at length 0); the word is a
+  dash word when what remains starts with an argument segment that allows a leading dash, or with literal text that
+  starts with `-` and holds no `=` before the next argument segment (or the word's end). So `-{flag}`, `--{name}`,
+  `-v{x}`, `-o{opt}`, `{a}{b}` (`a` matching `""`, `b` dash-allowed) and `{a}-{b}` (`a` matching `""`: the caller
+  empties `a` and the word becomes `-<b>`) are dash words. A word such as `--name={who}` is not: its option is the
+  template's literal. That alone never makes such a word safe: rules A, E, F, H and the all-after clause of D refuse
+  option values that run code or choose a program whatever their spelling.
 - `Check(a) = Validation.GetBlockedInvocation(a) ?? Validation.BashLauncherRefusal(a, windows: false, probe: null)`
   (T67 Task 3 guarantees `Check(argv)` is null here).
 - `W(k, w)`: argv with **word** `k` replaced whole by `w` and every other placeholder word replaced whole by `arg`.
 - `positions`: `Validation.ProgramPositions(argv)`, materialised once (a list); `P(k)`: the greatest position in it below `k`.
+- `R(k)`, the program of the walk region word `k` is in: `P(k)`, except when some position `f < k` names `find`
+  (exactly, or by family) and word `k` lies in `find`'s own expression, that is after `f` and outside every `-exec`,
+  `-execdir`, `-ok` or `-okdir` group (a group runs from the word after the literal option to the first literal `;` or
+  `+` after it); then `R(k)` is `f`. Rules C and D read `R(k)`, so a word after a completed group is find's again
+  (MiMo r3 I1).
 - **Name families (controller ruling 2026-12-01: one pattern for every name list).** A word is in the family of a base
-  name `b` when `ProgramNameOf(word)` matches `^` + `Regex.Escape(b)` + `[0-9._-]*(\.exe)?$` with
-  `RegexOptions.IgnoreCase | CultureInvariant`: the base name, then an optional version suffix of digits, dots,
-  underscores or dashes, then an optional `.exe` (`ProgramName` already strips `.exe`, so that part only documents the
-  rule). `python3.12`, `PHP8.2`, `pip3.11`, `node22`, `kubectl1.29` and `tclsh8.6` are in the families of `python`,
-  `php`, `pip`, `node`, `kubectl` and `tclsh`; `node-gyp` and `php-fpm` are not (letters after the base). Every name
-  list below and every program name in rules C to H is matched this way. The lists:
+  name `b` when `ProgramNameOf(word)` matches `^` + `Regex.Escape(b)` + `([-_]?[0-9][0-9._]*[dmtu]?(-[a-z0-9._]+)?)?(\.exe)?$`
+  with `RegexOptions.IgnoreCase | CultureInvariant`: the base name, then an optional version (an optional `-` or `_`, a
+  digit, more digits, dots or underscores, an optional ABI letter `d`, `m`, `t` or `u` as `run`'s own `PythonName` allows,
+  then an optional distribution suffix after a dash), then an optional `.exe` (`ProgramName` already strips `.exe`, so
+  that part only documents the rule). `python3.12`, `python3.13t`, `python3.12-dbg`, `PHP8.2`, `pip3.11`, `node22`,
+  `kubectl1.29`, `ruby3.1-dbg` and `tclsh8.6` are in the families of `python`, `php`, `pip`, `node`, `kubectl`, `ruby`
+  and `tclsh`; `node-gyp`, `php-fpm` and `rm` are not (a version must start with a digit). Each matcher is a
+  `static readonly Regex` built once per base name. The broker's own lists below, and the program names rules F and H
+  compare (`sudo`, `chroot`, `doas`, `rsync`, `ssh`), are matched this way; the `Validation` members that read `run`'s
+  sets (`RunsALaterWord`, `IsInterpreterWord`, `IsSubcommandTool`, `IsExecSubcommand`) stay exact, and rule V refuses
+  after a family member they don't know. The lists:
   - `InterpreterNames`: `sh`, `bash`, `zsh`, `dash`, `ksh`, `mksh`, `ash`, `tcsh`, `csh`, `fish`, `perl`, `ruby`, `node`,
     `nodejs`, `bun`, `php`, `lua`, `luajit`, `julia`, `rscript`, `r`, `irb`, `osascript`, `expect`, `tclsh`, `wish`,
     `jshell`, `python`, `pypy`, `awk`, `gawk`, `mawk`, `nawk`, `pwsh`, `powershell`, `deno`, `cmd`, `raku`, `groovy`,
-    `coffee`, `ts-node`, `tsx`. `IsInterpreterLike(w)`: `w` is in one of these families.
-  - `AllAfterInterpreters` (rule D's first clause): `awk`, `gawk`, `mawk`, `nawk`, `expect`, `jshell`, `bun`, `bunx`.
+    `coffee`, `ts-node`, `tsx`. `IsInterpreterLike(w)`: `Validation.IsInterpreterWord(w)`, or `w` is in one of these
+    families (MiMo r3 I2).
+  - `AllAfterInterpreters` (rule D's first clause): `awk`, `gawk`, `mawk`, `nawk`, `expect`, `jshell`, `bun`. (`bunx`
+    is an untrusted wrapper in `run`'s `Wrappers`: rule A already refuses every placeholder after it.)
   - `PackageManagers` (rule E): `npm`, `pnpm`, `yarn`, `uv`, `poetry`, `pipenv`, `pdm`, `hatch`, `conda`, `pixi`,
     `bundle`.
   - `ProgramRunners` (rule G), listed there.
-  - `ExtraExecWords` (rule E): `ssh`, `build`, `kube`: subcommands that run a command or a definition but aren't in
-    `run`'s `ExecSubcommands` (`podman machine ssh {vm} {cmd}`, `flatpak build repo {cmd}`, `podman kube play {yaml}`).
+  - `ExtraExecWords` (rule E): `ssh`, `build`, `kube`, `install`, `launch`, `plugin`, `set`, `apply`, `replace`, `patch`,
+    `rsh`, `load`, `import`: subcommands that run a command, install or launch code, or change what runs, and aren't in
+    `run`'s `ExecSubcommands` (`podman machine ssh {vm} {cmd}`, `flatpak build repo {cmd}`, `podman kube play {yaml}`,
+    `docker plugin install {name}`, `flatpak install flathub {app}`, `kubectl set image deploy/x app={tag}`, `kubectl
+    apply -n prod {file}`, `oc rsh -c c pod/x {cmd}`; MiMo r3 I3, GLM r3 I4). Matched as `IsExecSubcommand` is: the
+    word normalised by `ProgramName` (`/x/install` is `install`), exactly, ignoring case.
   - **Rule V, a family match `run` doesn't follow:** some position `q < k` in `positions` has a name that is in the
     family of a `Validation.KnownProgramNames` name but is not exactly a name `run` knows (`ProgramNameOf(argv[q])` not
     in `KnownProgramNames` ignoring case, and `IsInterpreterWord` false): `run`'s walks don't follow it, so every
@@ -174,11 +201,16 @@ The first `k` (ascending) for which any rule holds is refused:
   tool` and `systemd-run --property={p} ./x` included: `BashLauncherWalk` rule 2 scans each later word for a bash name,
   `:1043-1046`, and the whole word is now one.)
 - **B, a value wsl.exe would split:** `Check(W(k, "x y"))` is not null.
-- **C, a caller-chosen option after a wrapper, `find` or an interpreter:** `k` is in `dashWords` and `argv[P(k)]` has
-  `RunsALaterWord` or `IsInterpreterLike`.
-- **D, an interpreter's script, module or code:** `argv[P(k)]` has `IsInterpreterLike`, and: it is in an
-  `AllAfterInterpreters` family (every placeholder after it); or it is in the `php` family and a literal `-S` lies
-  between `P(k)` and `k`; or, with `T(j)` = argv with every placeholder word as `arg` and word `j` as
+- **C, a caller-chosen option after a wrapper, `find` or an interpreter:** `k` is in `dashWords` and `argv[R(k)]` has
+  `RunsALaterWord` or `IsInterpreterLike`; or word `k` lies inside a `find` `-exec`-type group and one of its argument
+  segments has a pattern that matches `;` or `+` (it could end the group early).
+- **D, an interpreter's script, module or code:** `argv[R(k)]` has `IsInterpreterLike` (below, `P` stands for
+  `R(k)`), and: it is in an `AllAfterInterpreters` family (every placeholder after it); or it is in the `php` family and
+  a literal `-S` lies between `P` and `k`; or a literal word in the interpreter's option region (after `P`, before
+  the first word that doesn't start with `-` or `+`, and before `k`) starts with `--` and
+  `Validation.IsKnownLongOption(argv[P], word)` is false (an option `run`'s table doesn't know may take the next word,
+  so the script can't be located: every placeholder after the interpreter is refused; GLM r3 I5, fail closed; short
+  options are complete in `run`'s tables, except fish's `-C`, which is treated the same way); or, with `T(j)` = argv with every placeholder word as `arg` and word `j` as
   `/dev/stdin`: the script index `s` (the smallest `j` from `P(k) + 1` to the end of argv, literal and placeholder
   words alike, whose word doesn't start with `-` or `+` and for which `Check(T(j))` is not null) doesn't exist, or the interpreter reads past its script (`Check` of argv with every
   placeholder word as `arg` and `/dev/stdin` appended is not null), or `k <= s`. An interpreter `run` doesn't know
@@ -202,7 +234,8 @@ The first `k` (ascending) for which any rule holds is refused:
   option that is `--rsh`, `--rsync-path`, `--remote-option` or `--config`, or a prefix of one of them at least four
   characters long (`--rs`, `--rsy`, `--conf`; older popt accepts abbreviations; `--config` names an rsyncd.conf whose
   `pre-xfer exec`/`post-xfer exec` run commands); or word `k`'s literal text starts with such a long option and `=`
-  (`--rsh={x}`, `--rsy={x}`, `--config={x}`); or word `k` is in `dashWords` (`-e{x}`, `-ae{x}`). Sudo and doas clusters
+  (`--rsh={x}`, `--rsy={x}`, `--config={x}`); or word `k`'s literal text starts with a short cluster holding `e` or `M`
+  (`-e={x}`, `-M--rsh={x}`); or word `k` is in `dashWords` (`-e{x}`, `-ae{x}`). Sudo and doas clusters
   (`sudo -nD {d}`) need no parser here: the walk doesn't know the cluster holds a value, so the word lands on the
   command and rule A refuses it.
 - **G, a launcher `run` doesn't model (known-launcher list, matched by family; controller rulings 2026-12-01):** some
@@ -216,7 +249,7 @@ The first `k` (ascending) for which any rule holds is refused:
   `rlwrap`, `chronic`, `entr`, `watchexec`, `mpiexec`, `mpirun`, `ccache`, `java`, `dotnet`, `mono`, `go`, `cargo`; a
   user-mode emulator (`^qemu-[a-z0-9_]+(-static)?$`); and the dynamic loader (`^ld(64|[-.][a-z0-9_-]+)*\.so(\.[0-9]+)*$`,
   which takes `ld-linux-x86-64.so.2`, `ld-musl-x86_64.so.1`, `ld.so`, `ld-2.31.so` and `ld64.so.2`, or
-  `^libc\.so(\.[0-9]+)*$`, musl's `libc.so`, which is its loader). Both patterns with
+  `^libc(\.musl-[a-z0-9_]+)?\.so(\.[0-9]+)*$`, musl's `libc.so` and Alpine's `libc.musl-x86_64.so.1`, its loader). Both patterns with
   `RegexOptions.IgnoreCase | CultureInvariant`. (`positions` holds such a word because `ProgramPositions` yields every
   program it reaches before stopping at a non-wrapper.) The other launchers the controller named are covered by
   `run`'s sets: `xargs`, `parallel` refused outright (`CodeRunners`, through `GetBlockedInvocation` at `:265`);
@@ -224,7 +257,7 @@ The first `k` (ascending) for which any rule holds is refused:
   `docker`/`podman`/`kubectl exec` rule E; `ssh` rule H; `rsync -e` rule F; `env`, `printenv` and the other
   `BlockedCommands` (`:75-76`), `su`/`runuser` (`ShellAsUser`) and `watch`, `busybox`, `script` (`CodeRunners`) are
   refused or walked by the existing check at `:265`.
-- **H, after ssh:** `argv[P(k)]` is `ssh` (`ProgramNameOf`, ignoring case). Walk ssh's words as OpenSSH's `getopt`
+- **H, after ssh:** `argv[P(k)]` is in the `ssh` family. Walk ssh's words as OpenSSH's `getopt`
   does: an option word is a cluster of letters until one with `SshTakesValue`, whose value is the rest of the word or
   the next word; **`--` ends the options** (unlike `CheckSsh`, which skips `--` at `:1711` and keeps reading options;
   this walk doesn't inherit that); the first other word is the destination, and every word after it is the remote
@@ -247,7 +280,12 @@ sentinels never reach a message.
 could misuse: `npx tool {a}`, `docker run img deploy {a}`, `npm install {pkg}`, `npm view {pkg}`, `kubectl get {res}`,
 `kubectl get pods -n {ns}`, `docker tag {a} {b}`, `docker compose up {svc}`, `docker start {c}`, `kubectl create
 secret generic {name}`, `awk -f prog.awk {file}`, `pwsh -File ./x.ps1 {a}`, `python3 -m tool {a}`, `deno run x.ts {a}`,
-`sudo BRANCH={b} ./deploy.sh` (pass it through the template's `env`), `ssh -p{port} host` (write `-p {port}`),
+`sudo BRANCH={b} ./deploy.sh` (pass it through the template's `env`), `ssh -p{port} host` (write `-p {port}`), an
+interpreter with a long option `run`'s table doesn't know before its script (`node --no-warnings ./x.js {a}`, `bash
+--norc ./x.sh {a}`, `python3 --isolated ./x.py {a}`), an option's value before a script (`bash -o {opt} ./x.sh`, `python3
+-W {w} ./x.py`, `perl -I {dir} x.pl`, `node -r {mod} x.js`), `wsl -u {user}`, `toolbox create {d}`, everything after
+a literal `install`, `launch`, `plugin`, `set`, `apply`, `replace`, `patch`, `rsh`, `load` or `import` after a subcommand
+tool,
 attached option values of a trusted wrapper (`sudo -u{user}`, `sudo --user={user}`, `timeout -s{sig}`, `nice -n{n}`:
 write them as separate words), a dash-capable argument of a script when the interpreter is the template's program
 (`["/bin/bash", "./x.sh", "{opt}"]` with `allow_leading_dash`, while `sudo ./x.sh {opt}` loads), launcher and
@@ -323,7 +361,7 @@ Refused (the message contains `argv[k] ('<the word>') holds a placeholder`):
 | R53 | `["/usr/bin/poetry", "add", "requests", "{dep}"]` | 3 | E (package manager) |
 | R54 | `["/usr/bin/kubectl", "get", "pods", "--kubeconfig={cfg}"]` | 3 | E (option word) |
 | R55 | `["/usr/bin/kubectl", "get", "pods", "--kubeconfig", "{cfg}"]` | 4 | E (after an option word) |
-| R56 | `["/usr/bin/docker", "build", "-f", "{f}", "."]` | 3 | E (after an option word) |
+| R56 | `["/usr/bin/kubectl", "scale", "--replicas", "{n}", "deploy/x"]` | 3 | E (after an option word) |
 | R57 | `["/usr/bin/doas", "-C", "{conf}", "./deploy.sh"]` | 2 | F |
 | R58 | `["/usr/bin/sshpass", "-e", "{prog}"]` | 2 | G |
 | R59 | `["/usr/bin/docker", "{sub}", "img"]` | 1 | E (slot) |
@@ -333,9 +371,9 @@ Refused (the message contains `argv[k] ('<the word>') holds a placeholder`):
 | R63 | `["/usr/bin/rsync", "--rsy", "{x}", "./src/", "host:/dst/"]` | 2 | F (abbreviated long option) |
 | R64 | `["/usr/bin/rsync", "-avze{x}", "./src/", "host:/dst/"]` | 1 | F (a dash word) |
 | R65 | `["/usr/bin/ssh", "--", "-p", "{port}", "host"]` | 3 | H (after `--`: remote command) |
-| R66 | `["/usr/bin/php8.2", "{script}"]` | 1 | D (versioned name) |
-| R67 | `["/usr/bin/ruby3.1", "./x.rb", "{a}"]` | 2 | D (versioned name; accepted over-refusal) |
-| R68 | `["/usr/bin/NODE22", "{f}"]` | 1 | D (versioned name, case ignored) |
+| R66 | `["/usr/bin/php8.2", "{script}"]` | 1 | V, D (a family member `run` doesn't know) |
+| R67 | `["/usr/bin/ruby3.1", "./x.rb", "{a}"]` | 2 | V, D (accepted over-refusal) |
+| R68 | `["/usr/bin/NODE22", "{f}"]` | 1 | V, D (case ignored) |
 | R69 | `["/usr/bin/command", "{a}", "-v"]` | 1 | G |
 | R70 | `["/usr/bin/sudo", "--chro", "{d}", "./deploy.sh"]` | 2 | A (sudo accepts the abbreviation; the walk doesn't know it, so the value lands on the command) |
 | R71 | `["/usr/lib64/ld64.so.2", "{prog}"]` | 1 | G |
@@ -352,6 +390,24 @@ Refused (the message contains `argv[k] ('<the word>') holds a placeholder`):
 | R82 | `["/usr/bin/podman", "machine", "ssh", "{vm}", "{cmd}"]` | 3 | E (`ExtraExecWords`) |
 | R83 | `["/lib/libc.so", "{prog}"]` | 1 | G (musl's loader) |
 | R84 | `["/usr/bin/kubectl1.29", "get", "pods", "{name}"]` | 3 | V (a family member `run` doesn't follow) |
+| R85 | `["/usr/bin/python3.13t", "{script}"]` | 1 | D (`run` knows `python3.13t`: script at 1) |
+| R86 | `["/usr/bin/python3.12-dbg", "./x.py", "{a}"]` | 2 | V (family with a distribution suffix) |
+| R87 | `["/usr/bin/find", ".", "-exec", "./rotate", "{a}", ";", "{op}", "{tool}", "+"]`, `op` dash-allowed | 6 | C (find's expression after a group) |
+| R88 | `["/usr/bin/find", ".", "-exec", "./x", "{a}", "-delete", ";"]`, `a` pattern `[;a-z]+` | 4 | C (can end the group) |
+| R89 | `["/usr/bin/find", "/srv", "{a}-{b}"]`, `a` pattern `x*`, `b` `[a-z]+` | 2 | C (`{a}-{b}` is a dash word) |
+| R90 | `["/usr/bin/sudo", "{a}-{b}", "./deploy.sh"]`, as R89 | 1 | A |
+| R91 | `["/usr/bin/docker", "build", "-f", "{f}", "."]` | 3 | E (exec word `build`, and the option-word clause) |
+| R92 | `["/usr/bin/docker", "plugin", "install", "{name}"]` | 3 | E (`install`) |
+| R93 | `["/usr/bin/flatpak", "install", "flathub", "{app}"]` | 3 | E (`install`) |
+| R94 | `["/usr/bin/kubectl", "set", "image", "deploy/x", "app={tag}"]` | 4 | E (`set`) |
+| R95 | `["/usr/bin/kubectl", "apply", "-n", "production", "{file}"]` | 4 | E (`apply`) |
+| R96 | `["/usr/bin/oc", "rsh", "-c", "c", "pod/x", "{cmd}"]` | 5 | E (`rsh`) |
+| R97 | `["/usr/bin/node", "--env-file", ".env", "{script}"]` | 3 | D (a long option `run`'s table doesn't know) |
+| R98 | `["/usr/bin/php", "--php-ini", "./php.ini", "{script}"]` | 3 | D (unknown long option) |
+| R99 | `["/usr/bin/fish", "-C", "echo", "{script}"]` | 3 | D (fish's `-C`) |
+| R100 | `["/usr/bin/node", "--no-warnings", "./x.js", "{a}"]` | 3 | D (unknown long option; accepted over-refusal) |
+| R101 | `["/usr/bin/ssh", "host", "{cmd}"]` | 2 | the existing check at `:265` decides first: the message contains `runs the command in a remote shell`, not T68's text |
+| R102 | `["/lib/libc.musl-x86_64.so.1", "{prog}"]` | 1 | G |
 
 Interpreters, in the same theories:
 
@@ -374,7 +430,8 @@ Interpreters, in the same theories:
 | I15 | `["/usr/bin/awk", "-f", "prog.awk", "{opt}"]`, `opt` dash-allowed | 3 | C, D |
 | I16 | `["/usr/bin/expect", "-f", "s.exp", "{opt}"]`, `opt` dash-allowed | 3 | C, D |
 
-Loads:
+Loads (each asserts the parsed policy holds the template, with `Program` equal to the row's argv[0], as
+`AWslArgvWithExec_Loads` does):
 
 | # | argv |
 |---|---|
@@ -394,6 +451,9 @@ Loads:
 | L14 | `["/bin/bash", "./x.sh", "--to={branch}"]` (the shape of `BrokerTemplateCallTests.cs:417`) |
 | L15 | `["/usr/bin/ssh", "--", "{host}"]` |
 | L16 | `["/usr/bin/python3.12", "./x.py", "{a}"]` (`run` knows `python3.12`, so its script is located) |
+| L17 | `["/usr/bin/find", ".", "-name", "{pat}", "-exec", "./x", "{a}", ";"]` (no dash-capable word; neither pattern matches `;` or `+`) |
+| L18 | `["/usr/bin/kubectl", "get", "pods", "-l", "app=x", "{name}"]` (no exec word; the word before is not an option) |
+| L19 | `["/usr/bin/python3.13t", "./x.py", "{a}"]` (`run` knows `python3.13t`) |
 | IL1 | `["/bin/bash", "./deploy.sh", "{a}"]` |
 | IL2 | `["/usr/bin/python3", "-W", "ignore", "./x.py", "{a}"]` |
 | IL4 | `["/usr/bin/sudo", "/usr/bin/node", "./x.js", "{a}"]` |
@@ -416,22 +476,29 @@ Break it once (each in the commit message):
   the option-word clause).
 - Drop rule E's two-slot clause. R59 must fail.
 - Drop rule E's exec-word clause. R17 must fail. Drop `ExtraExecWords`: R82 must fail.
-- Drop rule E's two option clauses. R54, R55 and R56 must fail.
+- Drop rule E's two option clauses. R54, R55 and R56 must fail (R91 stays refused by its exec word).
+- Drop the new `ExtraExecWords` (`install` to `import`). R92-R96 must fail.
 - `IsExecSubcommand` without `ProgramName`. R60 must fail.
 - Drop rule F. R19, R21, R32, R33, R57 and R61-R64 must fail.
 - Drop rule F's rsync cluster clause. R61 and R62 must fail. Drop its abbreviation clause. R63 must fail. Drop
   `--config`: R77 must fail. Drop the attached long-option clause: R78 and R79 must fail.
-- Drop rule G. R22-R25, R34-R36, R40, R58, R69, R71, R76 and R83 must fail.
+- Drop rule G. R22-R25, R34-R36, R40, R58, R69, R71, R76, R83 and R102 must fail.
 - Match names exactly instead of by family. R76 and R84 must fail.
 - Drop rule V. R84 must fail.
 - Drop rule H. R26, R28, R29, R30, R31, R45 and R65 must fail.
 - In rule H, let `--` be skipped as `CheckSsh` does. R65 must fail.
-- `IsInterpreterLike` without the family match (exact names only). R66, R67 and R68 must fail.
+- `IsInterpreterLike` without the family match (`IsInterpreterWord` only). R80 must fail (`r` is in no `run` set; R66-R68
+  stay refused by rule V).
+- The family pattern back to `[0-9._-]*` (no ABI letter, no distribution suffix). R86 must fail.
+- Rules C and D read `P(k)` instead of `R(k)`. R87 must fail.
+- Drop rule C's `;`/`+` clause. R88 must fail.
+- Drop D's unknown-long-option clause. R97 and R98 must fail; drop fish's `-C`: R99 must fail.
 - The family match without `IgnoreCase`. R68 must fail.
 - In rule H, allow every valued option's separate value. R26, R28-R30 and R45 must fail.
 - Make every word whose literal text starts with `-` a dash word. L13 and L14 must fail.
-- Drop clause (b) of `dashWords`. R13, R14, R31, R33 and R39 must fail (a bare dash-allowed placeholder is a dash word
-  only through (b)).
+- `dashWords` without the dash-allowed-segment case. R13, R14, R31, R33 and R39 must fail.
+- `dashWords` without dropping leading empty-matching segments before literal text (only before a dash-allowed
+  segment, as in round 3). R89 must fail.
 
 If an existing broker test's template is now refused, stop and list it.
 
@@ -443,17 +510,18 @@ If an existing broker test's template is now refused, stop and list it.
   - "A placeholder may not stand where a caller's value could choose the program or the code that runs: a wrapper's
     command (`timeout 5 {prog}`, `sudo {prog}`, `find -exec {prog}`, `wsl -e {prog}`), including a word that would be
     the command if the caller filled it (`sudo {v}={x} ./x`, `sudo run-{tool} x`); an interpreter's script, module or
-    anything before its script (`bash {script}`, `python3 -m {mod}`, `perl -M {mod} x.pl`); and anything after `awk`,
-    `expect`, `pwsh`, `powershell` or `deno`."
+    anything before its script (`bash {script}`, `python3 -m {mod}`, `perl -M {mod} x.pl`); and anything after `pwsh`,
+    `powershell` or `deno`."
   - "Nor after a wrapper whose options the check doesn't follow (`npx`, `strace`, `valgrind`, `xvfb-run`, `runuser`,
-    `bwrap`, `systemd-run`, `unshare`, `nsenter`, `firejail`, …), after `bun`, `jshell`, `awk` or `expect`, or a launcher it knows (`prlimit`, `setpriv`, `fakeroot`, `gdb`, `qemu-*`, the dynamic
+    `bwrap`, `systemd-run`, `unshare`, `nsenter`, `firejail`, …), after `bun`, `jshell`, `awk` or `expect` (which read
+    more code after their first program file), or a launcher it knows (`prlimit`, `setpriv`, `fakeroot`, `gdb`, `qemu-*`, the dynamic
     loader, `java`, `dotnet`, `go`, `cargo`, `pip`, `scp`, `sftp`, `sshpass`, `tmux`, …), nor after a package manager
     (`npm`, `pnpm`, `yarn`, `uv`, `poetry`, `pipenv`, `pdm`, `hatch`, `conda`, `pixi`, `bundle`). Every program name
     here matches with a version suffix too (`pip3.11`, `python3.12`, `kubectl1.29`)."
   - "After another tool with subcommands (`docker`, `podman`, `kubectl`, …): not in the first two words after it, not
     in an option word or the word after one (`--kubeconfig={cfg}`, `-f {f}`), and not anywhere when one of `run`,
-    `exec`, `x`, `dlx`, `shell`, `enter`, `debug`, `attach`, `start`, `create`, `compose`, `ssh`, `build` or `kube`
-    follows the tool."
+    `exec`, `x`, `dlx`, `shell`, `enter`, `debug`, `attach`, `start`, `create`, `compose`, `ssh`, `build`, `kube`,
+    `install`, `launch`, `plugin`, `set`, `apply`, `replace`, `patch`, `rsh`, `load` or `import` follows the tool."
   - "Values that pick a folder, a configuration or a command: `sudo -D`/`--chdir`/`-R`/`--chroot`, `chroot`'s folder,
     `doas -C`, `rsync -e`/`--rsh`/`--rsync-path`/`-M`/`--remote-option`/`--config`, and `wsl`'s option values. After `ssh`, only the destination and a
     separate value after `-l`, `-p`, `-i`, `-L`, `-R`, `-D` or `-W` may be a placeholder (write `-p {port}`, not
@@ -463,8 +531,9 @@ If an existing broker test's template is now refused, stop and list it.
     role or type the command runs as. Allow these
     only if that is intended. (`doas -C` only checks a configuration file and exits; it is refused all the same.)"
   - "A value that can start with `-` (`allow_leading_dash`, or a word such as `-{flag}`) is refused when the nearest
-    program before it is a wrapper, `find` or an interpreter, and after `ssh` (at the destination and in every option
-    word or value) or `rsync`; after a plain
+    program before it is a wrapper, `find` (anywhere in find's own expression, also after an `-exec … ;` group) or an
+    interpreter, and after `ssh` (at the destination and in every option word; a separate value after one of ssh's
+    seven allowed options is taken whole by ssh, so a leading dash there doesn't make it an option) or `rsync`; after a plain
     program it is that program's own argument (`sudo ./deploy.sh {opt}` loads). The check fails closed, so it also refuses some templates no value of the
     argument's pattern could misuse (`npx tool {a}`, `docker run img deploy {a}`, `npm install {pkg}`, `kubectl get
     pods -n {ns}`, `docker tag {a} {b}`, `awk -f prog.awk {file}`, `pwsh -File ./x.ps1 {a}`, `python3 -m tool {a}`,
@@ -475,7 +544,7 @@ If an existing broker test's template is now refused, stop and list it.
     every program that runs another program, or every option whose value is code (`make -f {f}`, `psql -f {f}`, `git
     -c {cfg}`): review your templates. A program the check doesn't know is taken as a plain program, whose later words
     are its arguments."
-- `docs/BROKER.md`, the "Changed in v0.2.0 (breaking)" section (`:869`): a sibling "Changed in v0.3.3 (breaking)" line
+- `docs/BROKER.md`, the "Changed in v0.2.0 (breaking)" section (`:869`): a sibling `###` "Changed in v0.3.3 (breaking)" section, with an in-page link to the argv rules (DocLinkTests checks the anchor), as one line
   pointing at the bullets above: a template whose placeholder could choose the program or the code now makes the
   broker refuse its whole configuration at load.
 - `docs/broker-threat-model.md:529-531`, after T67's sentence: "A placeholder where a caller's value could choose the
@@ -484,7 +553,8 @@ If an existing broker test's template is now refused, stop and list it.
   placeholders where a program it knows would run a caller-chosen program or code; it can't know every program that
   runs another program: review your templates."
 
-Platforms: Linux (the broker's only platform). Release note: "The broker refuses at load a template where a placeholder
+Platforms: Linux (the broker's only platform). Release note (give it in the report; there is no
+`docs/release-notes/v0.3.3.md` at a4ddda0, the release brief writes the notes): "The broker refuses at load a template where a placeholder
 could choose the program or the code that runs: a wrapper's command (`timeout 5 {prog}`), a word after a program it
 can't follow or a package manager, an interpreter's script or module (`bash {script}`, `python3 -m {mod}`), an option
 that runs code (`ssh -oProxyCommand={x}`, `kubectl --kubeconfig={cfg}`), or a word whose value (a leading dash, a space,
@@ -500,8 +570,11 @@ a folder) could move the command. Write those words as literals. A template like
   own `psql … -f /srv/reports/{report}.sql` example (`:779-818`) is one: its residual sentence says so. Propose one
   issue in the report (with `run`'s `CheckSsh` `--` gap), naming also `systemctl`, `service`, `crontab`, `perf`, `rr`,
   `crictl`/`ctr`/`runc`, `buildah`/`skopeo`, `mosh --ssh`, `lftp -e`, `ansible -m shell -a`, `tox`, `pytest`,
-  `gradle`, `mvn`, `sbt`, `lein`, and subcommand-tool subcommands that run something but are in neither exec-word list
-  (`lxc config device add`). These are outside the claimed classes (Scope).
+  `gradle`, `mvn`, `sbt`, `lein`, `sudoedit`, `ipython`, `dart`, `swift`, `jq -f`, `octave`, `gnuplot`, `perl6`,
+  `micropython`, `qjs`, `dnf`/`apk`/`pacman`/`brew`, `direnv exec`, `op run --cmd`, `aws-vault exec`, `kubectl delete -n
+  prod {file}`, `wsl`'s management operands (`wsl --import {name} {dir} {tar}`, `--mount {disk}`), and subcommand-tool
+  subcommands that run something but are in neither exec-word list (`lxc config device add`). These are outside the
+  claimed classes (Scope).
 - A placeholder filled into a template at call time is not checked again (the check is at load); the rules above are
   written so that, as far as the check knows the programs involved, no value can choose the program or the code.
 - `run`'s own `CheckSsh` skips `--` (`:1711`), so `tswap run ssh -- -p {{x}} host` is not refused as a remote command;
@@ -572,3 +645,21 @@ read every tracked file.
   and R53's middle words outside `ExecSubcommands`), M-2 (`ssh -vl`, `runuser -u`, `wsl --cd` listed), M-3 (option
   names matched case-sensitively, as each tool does), M-4 (citations), M-5 (a "Changed in v0.3.3 (breaking)" pointer in
   BROKER.md). GLM M11 kept: the `.exe` part of the family pattern is the controller's stated form, harmless.
+- **Brief round 4 (GLM r3 + MiMo r3, both not ready; folded 2026-12-01).** Holes inside claimed classes, folded fail
+  closed under the convergence rule (kept). MiMo I1 (`find`): rules C and D read the word's walk region `R(k)`, so a
+  word in find's expression after a completed `-exec … ;` group is find's (R87); inside a group, a placeholder that can
+  be `;` or `+` is refused (R88). MiMo I2: `IsInterpreterLike` includes `Validation.IsInterpreterWord` (`python3.13t`,
+  R85, L19), and the family pattern allows `run`'s ABI letters and a distribution suffix (`python3.12-dbg`, R86); a
+  version must start with a digit, so `rm` and `node-gyp` stay out. MiMo I3 and GLM I4: `ExtraExecWords` gains `install`,
+  `launch`, `plugin`, `set`, `apply`, `replace`, `patch`, `rsh`, `load`, `import` (R92-R96; L6 and L18 still load). GLM
+  I1: R56 is now a row only the option clause refuses (`kubectl scale --replicas {n}`); the old shape is R91. GLM I2: the
+  family-match mutation now expects R80 (R66-R68 are rule V's, relabelled). GLM I3: `dashWords` drops leading
+  empty-matching segments before literal text too (`{a}-{b}`, R89, R90). GLM I5: an interpreter with a long option
+  `run`'s table doesn't know in its option region, or fish's `-C`, refuses every placeholder after it (new member
+  `IsKnownLongOption`; R97-R100; the over-refusals listed). Minors folded: GLM 1 and MiMo 2 (`bunx` out of the
+  all-after list), GLM 2 (the ssh docs wording), 3 (Alpine's `libc.musl-*.so.1`, R102), 4 (`ExtraExecWords` matching
+  stated), 5 (which names are exact and which are by family), 6 (release-note location; the `###` section and its
+  link), 7 (L rows assert the parsed template), 8 (regexes built once), 9, 10 (rsync `-e=`/`-M--rsh=`), 11, 12, 13,
+  14 (`:297`); MiMo 1 (rules F and H by family; `KnownProgramNames` gains `ssh`, `rsync`, `ShellAsUser`, `CodeRunners`,
+  `BlockedCommands`), 3 (awk's code options corrected: no `-u`), 4 (R101 pins that the existing check decides first;
+  `sudoedit` in the residual).
