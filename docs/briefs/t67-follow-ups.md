@@ -1,4 +1,4 @@
-# Brief T67: follow-ups for 0.3.3: culture-free command words, MSYS2 by import table, bash.exe and placeholders at program positions in broker templates, init's checklist, an ASCII Windows install script, the TPM permission message, gated TPM tests, lazy ValueKinds (#464, #426, #445, #460, #465, #461, #471, #443)
+# Brief T67: follow-ups for 0.3.3: culture-free command words, MSYS2 by import table, bash.exe in broker templates, init's checklist, an ASCII Windows install script, the TPM permission message, gated TPM tests, lazy ValueKinds (#464, #426, #445, #460, #465, #461, #471, #443)
 
 This body is authoritative; the amendment history at the end is a record only.
 
@@ -32,7 +32,7 @@ changes, except two:**
   expected text. **Owner ruling 2026-12-01: #461 assertion change (sanctioned).** Say so in Task 6's commit message.
 
 Call sites in tests change where a signature changes, with no assertion touched, and each is named in its task (Tasks
-2, 5, 8). Task 9 changes test attributes (`[Fact]` to gated ones) and removes one early return that reported a skip as a
+2, 5, 8). Task 2 adds one file to `MsysTargetTests`' fixture list (a named test-input change). Task 9 changes test attributes (`[Fact]` to gated ones) and removes one early return that reported a skip as a
 pass (`LinuxTpmPasswordTests.cs:210-214`); no assertion. If any other existing test fails on an assertion, stop and list it. No message and no custom test failure
 text contains a secret value.
 
@@ -41,22 +41,16 @@ Where a test pins behaviour that already holds (named in its task), it passes as
 break-it-once mutation is the evidence: quote the failure under the mutation instead. Where a task changes only
 comments or docs, show the grep that proves the result.
 
-**One task per issue; each commit closes its issue** (`Closes #n`), except Task 7, which has no issue ("found while
-writing T67", owner ruling 2026-12-01: fixed here, no separate issue). Order: Tasks 1 to 6 in any order (suggested 1,
-2, 3, 4, 5, 6, 9); **Task 7 after Tasks 2 and 3** (it shares a file with each, below); Task 9 (#471) is independent
-and shares no file; **Task 8 last, and after T60** (below).
+**One task per issue; each commit closes its issue** (`Closes #n`). Task 7 has moved to brief T68 (controller ruling
+2026-12-01); its number is kept free. Order: Tasks 1 to 6 and 9 in any order (suggested 1, 2, 3, 4, 5, 6, 9); **Task 8
+last, and after T60** (below). Brief T68 is built after this brief's implementation has merged: it shares files with
+Tasks 2 and 3.
 
 ## File ownership and order
 
-Files two tasks of this brief share (no other file is shared):
-
-| File | Tasks | What each changes |
-|---|---|---|
-| `TswapCore/Validation.cs` | 2, then 7 | Task 2 one call at `:947`; Task 7 adds six `internal` members after `ProgramPositions` (`:296`) |
-| `TswapCore/Broker/Templates/BrokerTemplatePolicy.cs` | 3, then 7 | Task 3 the check at `:264-266`; Task 7 a new check after the arguments are parsed (after `:304`) and one private method |
-| `TswapTests/BrokerTemplateConfigTests.cs` | 3, then 7 | new tests each |
-| `docs/BROKER.md` | 3, then 7 | a bullet each after `:723` |
-| `docs/broker-threat-model.md` | 3, then 7 | a sentence each at `:529-531` |
+No file is shared between two tasks of this brief. Brief T68 (split from this brief's Task 7) later edits
+`TswapCore/Validation.cs` (Task 2 here changes `:947`), `BrokerTemplatePolicy.cs`, `BrokerTemplateConfigTests.cs`,
+`docs/BROKER.md` and `docs/broker-threat-model.md` (Task 3 here); it is built after this brief merges.
 
 Files other briefs also edit:
 
@@ -68,7 +62,7 @@ Files other briefs also edit:
 
 No open brief edits `Validation.cs` now (T60's branch doesn't touch it). **Task 8** starts only after T60 is on
 `origin/main`: then `git fetch origin && git merge origin/main` into `brief/t67` (a merge, AGENTS.md; stop and report
-on a conflict), and build Task 8 on what T60 merged. If Tasks 1 to 7 and 9 are done and T60 hasn't merged, stop and report;
+on a conflict), and build Task 8 on what T60 merged. If Tasks 1 to 6 and 9 are done and T60 hasn't merged, stop and report;
 don't build Task 8 on `origin/brief/t60`. If T61 is running on `RecordWrites.cs` or `RecordVaultStore.cs` at that
 point, stop and ask which goes first.
 
@@ -82,7 +76,7 @@ point, stop and ask which goes first.
 | #460 | `InitCommand.PrintRecoveryKeyBackupWarning` ends with "Backup locations required:" and four boxes, the last "Git repository" (`InitCommand.cs:561-565`). The `--recovery-key-out` path prints the same list after its own "Move it offline now (a password manager, a printed copy)" (`:559-560`). Every caller goes through this method (`InitCommand.cs:384`, `:451`, `:777`, `GuidedInit.cs:467`, `RecordMigration.cs:184`). No test pins the list (`grep -rn "Backup locations\|Git repository" TswapTests` prints nothing); `InitRecoveryKeyOutTests.cs:130` pins `Move it offline now`. |
 | #465 | `InstallScript.PowerShellTemplate` (`InstallScript.cs:202-254`) holds an em dash (`:203`, `:221`) and `✅` (`:253`), and `$Binary = "TSWAP_BINARY_PATH_PLACEHOLDER"` (`:209`) is filled with the running binary's path (`:397-398`, from `Environment.ProcessPath`, `InstallScriptCommand.cs:15`). Its header says `pwsh installTswap.ps1` (`:204`). Also: the path sits in a double-quoted PowerShell string, which expands `$name` and `$(...)`, and `Copy-Item -Force $Binary` (`:224`) takes it as a wildcard pattern (`[`, `]`). The Linux and macOS scripts embed the path too, as `BINARY="<path>"` (`:19`, `:158`, filled at `:262`, `:389`): a bash double-quoted string, so a folder named `a$(cmd)` runs `cmd` when the script runs (checked: `BINARY="/tmp/a$(echo INJECTED >&2)/tswap"` prints `INJECTED` under bash 5). |
 | #461 | `LinuxTpmProbeOutcome.From` (`Tpm2ToolsInterop.cs:525-533`) turns any failure into "no TPM found or no access to it (tpm2_getcap failed: <first stderr line>)", so a TPM the user can't open (`/dev/tpmrm0` is `root:tss 0660`) shows tpm2-tss's raw line; `ChipProbeTests.cs:36-38` pins that text. Guided init prints it as `TPM (not available: ...)` (`GuidedInit.cs:155-157`). |
-| Task 7 (no issue) | A template placeholder is refused in argv[0] only (`BrokerTemplatePolicy.cs:238-239`); the argv checks see the rest with placeholders as literal text (`:265`), so `["/usr/bin/timeout", "5", "{prog}"]` loads and the caller picks the program. Found while writing T67. |
+| Task 7 | Moved to brief T68 (a template placeholder where a caller could choose the program or the code). |
 | #443 | `RecordVaultStore.cs:882` evaluates `ValueKinds.Classify(v.Value)` (a UTF-8 decode of the plaintext into a new string, `ValueKinds.cs:46`) before `RecordWrites.Next` decides whether there is a new version; a same-value write never uses it. On `origin/brief/t60` at 6b1e9cd: `RecordVaultStore.cs:982-985`, `RecordWrites.cs:29-42` (`newKind` is used only at `:41-42`, in the new-version branch). The other two `Classify` calls (`RecordVaultStore.cs:1570`, `:1646` here; `:1840`, `:1959` on T60) are already inside new-version code. |
 
 ## Task 1 (#464): command words lower-cased culture-free
@@ -157,8 +151,8 @@ clean list, and the rule for each (an unreadable case is "not MSYS2"):
     null when `PEHeaders.PEHeader` is null; an empty list when `ImportTableDirectory.RelativeVirtualAddress` is 0;
     null when it is negative (an `int`: a stored RVA of `0x80000000` or more; `GetSectionData` would throw
     `ArgumentOutOfRangeException`) or `ImportTableDirectory.Size` is negative; null, before any `GetSectionData`, when
-    any section's raw extent, `PointerToRawData + SizeOfRawData` (computed as `long`), runs past the end of the
-    stream (fail closed: a file whose sections claim more bytes than it holds is not a well-formed program; `PEReader`
+    any section's `PointerToRawData` or `SizeOfRawData` is negative (both are `int` in `SectionHeader`) or its raw
+    extent, `PointerToRawData + SizeOfRawData` (computed as `long`), runs past the end of the stream (fail closed: a file whose sections claim more bytes than it holds is not a well-formed program; `PEReader`
     itself bounds-checks before it allocates, so this is hardening, not a memory fix); otherwise read entries from `GetSectionData(rva).GetReader()`, 20 bytes each, until an entry whose Name RVA is 0
     (the all-zero entry included); a Name RVA (read as `uint`) above `int.MaxValue` gives null before any
     `GetSectionData` call; for each other entry, the name from `GetSectionData((int)nameRva)`: its bytes up to the first NUL,
@@ -170,16 +164,21 @@ clean list, and the rule for each (an unreadable case is "not MSYS2"):
     Catches `BadImageFormatException` (PEReader's and BlobReader's error for bad headers and over-reads) and
     `IOException` (PEReader reads section data lazily, and a section that runs past the end of the stream surfaces
     as `EndOfStreamException` from `Stream.ReadExactly`), and returns false. No other catch.
-  - `public static bool ImportsMsys2(string path)`: opens `new FileStream(path, FileMode.Open, FileAccess.Read,
+  - `internal static bool ImportsMsys2(string path)`: opens `new FileStream(path, FileMode.Open, FileAccess.Read,
     FileShare.ReadWrite | FileShare.Delete)` and calls the stream form; `IOException` and `UnauthorizedAccessException`
     give false (opening the file; the stream form handles the rest). No other catch.
 - **`MsysTarget.Probe`** gets one member after its positional ones:
   `public Func<string, bool> ImportsMsys2 { get; init; } = PeImports.ImportsMsys2;` with a summary: "Brief T67 (#426):
   whether a file's PE import table names msys-2.0.dll (<see cref="PeImports"/>)."
 - **`MsysTarget.IsMsys2(string path, Probe probe)`** replaces `IsMsys2(string path, Func<string, bool> fileExists)`:
-  the first shape becomes `probe.FileExists(Join(folder, "msys-2.0.dll")) && probe.ImportsMsys2(file)`; the launcher
-  shape (`bin\bash.exe`/`bin\sh.exe` with `..\usr\bin\msys-2.0.dll`) is unchanged and reads no imports (Git's launcher
-  is native and passes its command line on verbatim). Summary: "...`msys-2.0.dll` lies beside it **and its import
+  the first shape becomes `probe.FileExists(Join(folder, "msys-2.0.dll")) && probe.ImportsMsys2(file)`. The launcher
+  shape (`bin\bash.exe`/`bin\sh.exe` with `..\usr\bin\msys-2.0.dll`) now also reads the imports of the file that
+  parses the command line: Git's launcher is native and passes its command line on verbatim to `usr\bin\<its own
+  name>`, so the shape requires `probe.FileExists(Join(root, @"usr\bin\msys-2.0.dll"))`, `probe.FileExists(target)`
+  and `probe.ImportsMsys2(target)`, with `target` = `Join(root, @"usr\bin\" + name)` and `name` the launcher's own
+  `bash.exe` or `sh.exe` (fail closed: a missing or unreadable target is "not MSYS2"). The launcher file itself is not
+  read. If the real-machine test below shows Git's `bin\sh.exe` forwarding elsewhere (it fails for `sh.exe`), stop and
+  report: the target rule comes from the launcher's behaviour, not from this brief. Summary: "...`msys-2.0.dll` lies beside it **and its import
   table names that DLL** (brief T67, #426: native programs ship there too, such as `winpty-agent.exe` and
   `cygcheck.exe`), or it is Git for Windows' launcher...".
 - Callers: `RunCommand.cs:296` and `Validation.cs:947` pass `probe` instead of `probe.FileExists`.
@@ -187,7 +186,9 @@ clean list, and the rule for each (an unreadable case is "not MSYS2"):
   `MsysTargetTests.cs:109`, `:111`, `:112` pass `MsysTarget.Probe.ForThisProcess()!`. `MsysTargetTests.FakeProbe`
   (`:22-33`) gets a third parameter `IEnumerable<string>? native = null` and sets `ImportsMsys2 = path =>
   !nativeSet.Contains(path)` (a case-ignoring set): every existing fake file counts as importing the DLL, so every
-  existing row keeps its outcome. `BashLauncherRefusalTests.Win32Probe` (`with`) keeps it. `Rows` gets a sixth column
+  existing row keeps its outcome. `BashLauncherRefusalTests.Win32Probe` (`with`) keeps it. **A named test-input change**
+  (no assertion): `GitAndMsys64Files` (`:12-20`) gains `@"C:\Program Files\Git\usr\bin\sh.exe"`, the launcher target
+  of the existing `sh.exe` row (Git for Windows ships it), so that row keeps its `true` under the target check. `Rows` gets a sixth column
   (below), so `MsysTargetTests.Rows`' `TheoryData<string, string[], string?, string?, bool>` (`:35`) and
   `Resolve_And_IsMsys2_FollowCreateProcessAndTheTwoShapes`' parameters (`:57-58`) gain a `string[] native`, passed to
   `FakeProbe`; every existing row passes `[]`.
@@ -207,7 +208,7 @@ data. Before using it, check one built image of each kind with `objdump -p` (or 
 | `ImportsMsys2_ReadsTheImportTable(...)`, theory | built images: PE32+ `[msys-2.0.dll, KERNEL32.dll]`; PE32 `[KERNEL32.dll, msys-2.0.dll]`; PE32+ `[MSYS-2.0.DLL]` | true |
 | same theory | PE32+ `[ADVAPI32.dll, KERNEL32.dll, msvcrt.dll, SHELL32.dll, USER32.dll]` (winpty-agent's list); `[KERNEL32.dll, msvcrt.dll]` (ldh's); no import directory; `msys-2.0.dll.`; `msys-2.0.dll ` ; `msys-2.0`; `xmsys-2.0.dll`; `msys-2.0.dllx`; `C:\x\msys-2.0.dll`; `msys-2.0.dlI` (capital i) | false |
 | same theory | `[KERNEL32.dll]`, then the all-zero entry, then an entry naming `msys-2.0.dll`; an entry with Name RVA 0 (other fields non-zero) before `msys-2.0.dll`; `msys-2.0.dll`'s Name RVA outside the section; the last name with no NUL before the section's end; 1100 entries with `msys-2.0.dll` last | false |
-| same theory (hostile values) | the import directory's RVA `0xFFFFFFFF`; its RVA `0x80000000`; a section with `VirtualSize` and `SizeOfRawData` both `0x7FFFFFFF`; `msys-2.0.dll`'s Name RVA `0xFFFFFFFF`; its Name RVA `0x80000000`; a Name RVA inside the headers (below the section's RVA); the section's `SizeOfRawData` `0x7FFFFFFF` (past the end of the file) | false, no exception |
+| same theory (hostile values) | the import directory's RVA `0xFFFFFFFF`; its RVA `0x80000000`; a section with `PointerToRawData` `0xFFFFFFF0` (-16 as `int`) and `SizeOfRawData` 16; a section with `VirtualSize` and `SizeOfRawData` both `0x7FFFFFFF`; `msys-2.0.dll`'s Name RVA `0xFFFFFFFF`; its Name RVA `0x80000000`; a Name RVA inside the headers (below the section's RVA); the section's `SizeOfRawData` `0x7FFFFFFF` (past the end of the file) | false, no exception |
 | `ImportsMsys2_NotAPe_IsFalse(byte[])` | empty; `MZ` alone; 512 bytes of `0x7F 'E' 'L' 'F'` then zeros; the text `#!/bin/sh` | false |
 | `ImportsMsys2_EveryTruncation_NeverThrows` | the first true image cut at every length from 0 to its length − 1 | no exception; false for every length below the offset just past `msys-2.0.dll`'s NUL |
 | `ImportedNames_OfARealAssembly` | `typeof(MsysTarget).Assembly.Location` (a PE32 IL image; `objdump -p` on it shows one `DLL Name: mscoree.dll`) | `["mscoree.dll"]`; `ImportsMsys2` false |
@@ -220,7 +221,9 @@ data. Before using it, check one built image of each kind with `objdump -p` (or 
 | `C:\Program Files\Git\usr\bin\winpty-agent.exe` | that file | that file | that path | false |
 | `C:\msys64\usr\bin\cygcheck.exe` | that file | that file | that path | false |
 | `C:\msys64\usr\bin\bash.exe` | none | `C:\msys64\usr\bin\bash.exe` | that path | false |
-| `bash` | none | `C:\Program Files\Git\bin\bash.exe` | `C:\Program Files\Git\bin\bash.exe` | true (the launcher shape reads no imports) |
+| `bash` | none | `C:\Program Files\Git\bin\bash.exe` | `C:\Program Files\Git\bin\bash.exe` | true (the launcher shape doesn't read the launcher's imports) |
+| `bash` | none | `C:\Program Files\Git\usr\bin\bash.exe` | `C:\Program Files\Git\bin\bash.exe` | false (the launcher's target doesn't import the DLL) |
+| `C:\fake\bin\bash.exe` | `C:\fake\bin\bash.exe`, `C:\fake\usr\bin\msys-2.0.dll` | `C:\fake\bin\bash.exe` | `C:\fake\bin\bash.exe` | false (the launcher shape with no `usr\bin\bash.exe` beside the DLL: a planted WSL launcher) |
 
 `IsMsys2_OnTheRealMachine_…` (existing, `[WindowsFact]`): after its assertions, add: for each of `winpty-agent.exe`,
 `cygwin-console-helper.exe`, `cygcheck.exe`, `strace.exe`, `ldh.exe` that exists in Git's `usr\bin`,
@@ -238,6 +241,7 @@ native: [@"C:\work\sub\bash.exe"])` and rows `Add(Script(@"C:\work\sub\bash.exe"
 (refused, the Windows reason) and `Add(Script(@"C:\work\sub\bash.exe"), true, "SubMsys", null)` (allowed: the contrast).
 
 Break it once (each in the commit message):
+- In the launcher shape, drop the `ImportsMsys2` of `usr\bin\<name>`. The two new launcher rows must fail.
 - `IsMsys2`: drop `&& probe.ImportsMsys2(file)`. The new `MsysTargetTests` rows 1-3, `ANativeProgramBesideMsys2Dll_…`
   and the `PlantedDll` row must fail.
 - `ImportedNames`: keep reading past an entry whose Name RVA is 0, taking its name as empty (stop only at the all-zero
@@ -259,9 +263,9 @@ Break it once (each in the commit message):
   does import `msys-2.0.dll` (for its path conversion, say) still gets MSYS2's quoting; pass the value with `--env`
   there."
 - `docs/security-model.md:186`: replace "So does a copy named `bash.exe` with a `msys-2.0.dll` planted beside it, which
-  passes the MSYS2 test." with "A copy named `bash.exe` with a `msys-2.0.dll` planted beside it is refused (#426: the
-  program must import that DLL), but one placed as `bin\bash.exe` in a folder whose `usr\bin` holds `msys-2.0.dll`,
-  the shape of Git's launcher, still passes."
+  passes the MSYS2 test." with "A copy named `bash.exe` with a `msys-2.0.dll` planted beside it is refused, and so is
+  one placed as `bin\bash.exe` in the shape of Git's launcher unless `usr\bin\bash.exe` beside it really imports
+  `msys-2.0.dll` (#426: the program that parses the command line must load that DLL)."
 
 Platforms: the behaviour is Windows-only (`MsysProbe` is null elsewhere); `PeImports` and every test but the
 `[WindowsFact]` run on all three OSes. NativeAOT: `AotWarningTests` scans project text only, so the evidence is the
@@ -306,7 +310,7 @@ true under WSL interop and stays as it is (changing it changes `run`'s pinned as
 
 What a template's argv can hold beyond its literals: an `{arg}` placeholder at a program position behind a wrapper
 (`["/usr/bin/timeout", "5", "{prog}", ...]`) is checked as the literal text `{prog}`, before any caller fills it, as
-`GetBlockedInvocation` does today: not refused by this task; Task 7 refuses it.
+`GetBlockedInvocation` does today: not refused by this task; brief T68 refuses it.
 
 ### Tests (`BrokerTemplateConfigTests`, `[LinuxTheory("templates are Linux only (bwrap)")]`, `args: WslArg`)
 
@@ -490,12 +494,15 @@ by the first test below.
 | `GetPowerShellScript_IsAscii_AndHoldsNoPath` (`InstallScriptTests`) | `GetPowerShellScript()` | every char is `\n`, `\r` or `0x20`-`0x7E`; no match for `[A-Za-z]:[\\/]` (a drive path in either separator), no `\\\\` (a UNC path) and no `TSWAP_` |
 | `GetPowerShellScript_HeaderNamesBothRunLines` (same) | the same | contains `powershell -ExecutionPolicy Bypass -File .\installTswap.ps1` and `pwsh -ExecutionPolicy Bypass -File .\installTswap.ps1`; doesn't contain `pwsh installTswap.ps1` |
 | `GetScript_OnWindows_EmbedsNoPath` (same, `[WindowsFact]`) | `GetScript(@"C:\Users\Bj\u00f6rn\tswap\tswap.exe")` | equals `GetPowerShellScript()` |
-| `ThePowerShellScript_FindsTheBinary(string shell, string where)` (`InstallScriptUpgradeTests`, `[WindowsFact]` per row; `shell` `powershell` or `pwsh`; `where` as below) | a fresh temp folder `S` = `<temp>\Björn [1]` holding `installTswap.ps1`: the script's text before the line that starts `if ($CopyBinary)` (so the cut ends outside every block), then `[System.IO.File]::WriteAllText([System.IO.Path]::Combine($PSScriptRoot, 'resolved.txt'), "$Binary|$CopyBinary")`, written as ASCII; a fresh folder `P` (`<temp>\path-x`, ASCII: Windows PowerShell 5.1 writes a redirected stdout in the OEM code page, so the stdout check below must not hold a non-ASCII path; `S`'s path reaches the test through `resolved.txt`, written as UTF-8`) and a fresh `USERPROFILE` folder `U`; run `<shell> -NoProfile -ExecutionPolicy Bypass -File <script>` with the working folder another fresh temp folder, and the child's `PATH` = the shell's own folder, `%SystemRoot%\System32`, then the row's extra folder; `USERPROFILE` = `U`. Rows: **beside**: a `tswap.exe` (any bytes) in `S` and in `P`, `P` on `PATH`; **on PATH**: a `tswap.exe` in `P` only, `P` on `PATH`; **installed**: a `tswap.exe` in `U\AppData\Local\Microsoft\WindowsApps` only, that folder on `PATH` | exit 0; `resolved.txt` (read as UTF-8) is **beside**: `S\tswap.exe|True`; **on PATH**: `P\tswap.exe|True`, and stdout contains `using the one on PATH: P\tswap.exe`; **installed**: `U\AppData\Local\Microsoft\WindowsApps\tswap.exe|False` |
+| `ThePowerShellScript_FindsTheBinary(string shell, string where)` (`InstallScriptUpgradeTests`, `[WindowsTheory]`, one row per shell and case; `shell` `powershell` or `pwsh`; `where` as below) | a fresh temp folder `S` = `<temp>\Björn [1]` holding `installTswap.ps1`: the script's text before the line that starts `if ($CopyBinary)` (so the cut ends outside every block), then `[System.IO.File]::WriteAllText([System.IO.Path]::Combine($PSScriptRoot, 'resolved.txt'), "$Binary|$CopyBinary")`, written as ASCII; a fresh folder `P` (`<temp>\path-x`, ASCII: Windows PowerShell 5.1 writes a redirected stdout in the OEM code page, so the stdout check below must not hold a non-ASCII path; `S`'s path reaches the test through `resolved.txt`, written as UTF-8`) and a fresh `USERPROFILE` folder `U`; run `<shell> -NoProfile -ExecutionPolicy Bypass -File <script>` with the working folder another fresh temp folder, and the child's `PATH` = the shell's own folder, `%SystemRoot%\System32`, then the row's extra folder; `USERPROFILE` = `U`. Rows: **beside**: a `tswap.exe` (any bytes) in `S` and in `P`, `P` on `PATH`; **on PATH**: a `tswap.exe` in `P` only, `P` on `PATH`; **installed**: a `tswap.exe` in `U\AppData\Local\Microsoft\WindowsApps` only, that folder on `PATH` | exit 0; `resolved.txt` (read as UTF-8) is **beside**: `S\tswap.exe|True`; **on PATH**: `P\tswap.exe|True`, and stdout contains `using the one on PATH: P\tswap.exe`; **installed**: `U\AppData\Local\Microsoft\WindowsApps\tswap.exe|False` |
 | `ThePowerShellScript_FindsNoBinary_Stops(string shell)` (same) | as above with no `tswap.exe` anywhere, only the shell's folder and System32 on `PATH` | exit ≠ 0; stdout + stderr contain `There is no tswap.exe in this script's folder or on PATH` (`throw` under `-File` goes to stderr); no `resolved.txt` |
 | `ThePowerShellScript_CopiesOnlyWhenNotInstalled` (`InstallScriptUpgradeTests`, `[Fact]`) | `GetPowerShellScript()` | the text from `if ($CopyBinary) {` to its `} else {` contains the running-agent check (`agent\s+serve`) and `Copy-Item`; the `else` branch contains neither |
 | `BashWord_TakesThePathLiterally(string name)` (`InstallScriptUpgradeTests`, `[UnixTheory]`) | `path` = `<temp>/<name>/tswap` with `name` one of: ``a$(touch <temp>/pwned)``, ``a`touch <temp>/pwned` ``, `it's`, `a"b`, `a\b`, `a!b`, `$HOME`, `a\nb` (a line feed), `Bj\u00f6rn`; for `GetBashScript(path)` and `GetMacOSScript(path)`: the assignment, the text from `BINARY=` up to the next blank line (a single-quoted path with a line feed spans two lines; in both templates a blank line follows the assignment, `:20`, `:159`), run as `bash -c "<assignment>\nprintf '%s' \"$BINARY\""` | stdout equals `path`; `<temp>/pwned` doesn't exist |
 | `BashWord_APlainPath_KeepsTodaysForm` (same file, `[Fact]`) | `GetBashScript("/home/u/tswap")` | contains the line `BINARY="/home/u/tswap"` (pins existing behaviour) |
 
+If CI shows that `powershell -File` or `pwsh -File` doesn't take the path `<temp>\Bj\u00f6rn [1]\installTswap.ps1`
+literally (the shell reports the file missing), stop and report it with the CI log: don't rename the folder, since the
+`-LiteralPath` break-it-once needs the `[1]`.
 `ThePowerShellScript_Parses` (existing) must still pass. `pwsh` is on every GitHub Windows runner; if it is missing,
 the `pwsh` row fails, it isn't skipped. Test support (named changes, no assertion): a `WindowsTheoryAttribute` beside
 `WindowsFactAttribute` in `PlatformFacts.cs` (`:103-106`), for the two parameterised PowerShell tests; a
@@ -516,7 +523,8 @@ Break it once (each in the commit message):
 
 `docs/install.md`, under "**Windows.**" (`:314-315`): its first sentence ("Write and run the script in the same shell:
 the two shells write and read the file in different encodings.") becomes "Write and run the script in the same shell,
-as below (the script is ASCII, so either shell can read the other's file, but that keeps the two lines together)." Then: "The script is plain ASCII and holds no
+as below (the script is ASCII, so either shell can read the file the other wrote; the advice keeps each shell's two
+commands together)." Then: "The script is plain ASCII and holds no
 path: it installs the `tswap.exe` in its own folder, or else the first `tswap.exe` on your `PATH` (it prints which), so
 write it in the unpacked folder as below. Run from the installed copy, it does only the per-user steps. On `PATH` it
 takes the first `tswap.exe` it finds, which may be a package manager's shim (scoop, Chocolatey): run it from the
@@ -581,8 +589,9 @@ stderr and for the "today's text" case. New texts (constants in `LinuxTpmProbeOu
 - denied: `$"TPM found, but you can't open {device} (permission denied): add yourself to its group (tss on most distributions) with 'sudo usermod -aG tss $USER', then log out and in again"`;
 - missing: `"no TPM found (no TPM device under /dev)"`.
 
-New `internal static string? Detail(int exitCode, string stderr)`: the first non-empty stderr line (trimmed) when
-`From` gives the denied or missing text, else null (today's text already holds it). The raw line goes behind the
+New `internal static string? Detail(int exitCode, string stderr)`: the line that decided, trimmed: for denied, the
+first line that matched with `Permission denied` on `/dev/tpmrm<N>`; for missing, the first line that matched; null for
+today's text (it already holds the first line). The raw line goes behind the
 global verbose flag (`-v`, `CommandContext.Verbose`, `:204`), which exists:
 - `MachineChip` (`ChipProbe.cs:11`) gets a third positional parameter `string? Detail = null` (existing
   `new MachineChip(a, b)` calls compile unchanged).
@@ -622,7 +631,7 @@ row says so:
 | 8 | row 1's line with ` (retrying)` after `Permission denied` | today's text | null |
 | 9 | `ERROR: Could not load tcti, got: "device"` alone | today's text | null |
 | 11 | row 1's line with `Failed to open TCTI device file` (some tpm2-tss 3.x builds) | denied, `/dev/tpmrm0` | that line |
-| 10 | row 3's two device lines swapped (the `/dev/tpm0` missing line first, the `/dev/tpmrm0` denied line second) | denied, `/dev/tpmrm0` | the first line, trimmed |
+| 10 | row 3's two device lines swapped (the `/dev/tpm0` missing line first, the `/dev/tpmrm0` denied line second) | denied, `/dev/tpmrm0` | the `/dev/tpmrm0` line, trimmed |
 
 `GuidedInitTests` (two new tests, the machine's `ChipOverride` returning `new MachineChip(null, "<the denied text>",
 "ERROR:tcti:x")`, `Verbose` set on the `FleetMachine` for the first, the guided init run as the file's other tests run
@@ -646,307 +655,11 @@ Platforms: Linux only at run time (`ChipProbe.Detect`); the mapping runs on ever
 Release note: "Guided init on Linux now says when the TPM exists but you can't open it, and how to get access (`sudo
 usermod -aG tss $USER`, then log in again), instead of tpm2-tools' raw error; `-v` still shows that line (#461)."
 
-## Task 7 (found while writing T67): a broker template can't let a caller choose the program
+## Task 7: moved to brief T68
 
-Owner ruling 2026-12-01: fixed in this brief for 0.3.3, no separate issue. **After Tasks 2 and 3** (shared files above).
-
-### What is wrong
-
-`BrokerTemplatePolicy.Validate` refuses a placeholder in argv[0] (`BrokerTemplatePolicy.cs:238-239`) and checks the rest
-of argv with the placeholders left as literal text (`:265`), so `["/usr/bin/timeout", "5", "{prog}"]`,
-`["/usr/bin/sudo", "./bin/{tool}"]` or `["/usr/bin/find", ".", "-exec", "{prog}", ";"]` load, and the caller picks the
-program that runs. A placeholder in a wrapper's option region can do the same: with `allow_leading_dash` (checked per
-call, `BrokerTemplateCalls.cs:383`) a value can be an option that takes the next word, so the command starts
-elsewhere; in `wsl`'s option region a value with a space is split by wsl.exe and the rest taken as its command line
-(T65); in a subcommand tool's subcommand slot (`npm {sub} {x}`) a value such as `exec` makes a later word a program.
-The same holds for an interpreter's script, module or code (`["/bin/bash", "{script}"]`, `python3 -m {mod}`, `perl -M
-{mod} x.pl`): the caller picks the code that runs (controller ruling 2026-12-01: included here).
-
-### The walk that decides (parser-first)
-
-The check reuses `run`'s walks and sets; it adds only small lists of its own: rule F's `sudo`, `chroot` and `rsync` options, rule H's seven `ssh` options whose values are allowed, and rule G's launchers `run` doesn't model. What they read (`Validation.cs`):
-
-| Form | How the walk finds the command | A placeholder there |
-|---|---|---|
-| argv[0] | itself | refused already (`BrokerTemplatePolicy.cs:238`) |
-| trusted wrappers (`TrustedWrappers` `:1436-1438`: sudo, doas, timeout, nice, nohup, setsid, time, stdbuf, ionice, flock, chroot, taskset, chrt) | `WrappedCommand` (`:304-327`): options skipped, the `WrapperValued` options' values skipped (`:1078-1103`), a leading positional for timeout, flock, chroot, taskset, chrt (`:1107-1108`), `sudo VAR=value` skipped | at the command: refused (rule A); in the option region: refused if the word can start with `-` (rule C), or if it is `sudo`'s `-D`/`--chdir`/`-R`/`--chroot` value or `chroot`'s folder (rule F) |
-| other wrappers in `Wrappers` (`:542-553`: npx, strace, nsenter, bwrap, systemd-run, firejail, unshare, runuser, xvfb-run, …) | options not known completely: `BashLauncherWalk` rule 2 checks every later word (`:1043-1046`) | anywhere after it: refused (rule A; the walk can't locate the command, so it fails closed) |
-| subcommand tools (`SubcommandTools` `:1111-1114`: uv, npm, docker, kubectl, …) | an option before the subcommand: every later word (rule 3, `:1031-1033`); an `ExecSubcommands` word (`:1116-1117`): every word after it; another subcommand: no program | after an option or an exec subcommand: refused (rule A). The walk reads only the first word after the tool (`:1031-1035`), so a nested subcommand (`uv tool run`, `docker container run`) is invisible to it: rule E refuses a placeholder in the first two words after the tool, and every placeholder after the tool when any later literal word is an exec subcommand |
-| `find -exec`/`-execdir`/`-ok`/`-okdir` (`:537-538`) | the word after the option, up to `;` or `+` | refused (rule A); a dash-allowed one in find's expression: refused (rule C) |
-| taskset with an option it wouldn't accept as written (`TasksetOptionsUnclean`) | every later word | refused (rule A) |
-| `wsl` / `wslg` (`WalkWsl` `:1321-1360`) | after `-e`/`--exec`/`--` or `--shell-type none` | at the command: refused (rule A); as an option's value: refused (rule B's space sentinel; wsl.exe would split a value with a space) |
-| `command -v` | no program | not refused |
-| `ssh` (`CheckSsh` `:1703-1732`, `SshValued` `:560`) | option clusters until a valued letter (value attached or next); the first other word is the destination, any word after it a remote command (refused already) | a dash-capable word anywhere after `ssh`, or any valued option's value except `-l -p -i -L -R -D -W`: refused (rule H) |
-| `rsync` (in no `run` set) | not followed (a plain program to `run`) | the value of `-e`/`--rsh`/`--rsync-path`, or a dash-capable word: refused (rule F) |
-| an interpreter (`IsInterpreter`, `:1496-1499`: `python*`/`pypy*`, the `Interpreters` table `:503-526` (sh, bash, zsh, dash, ksh, mksh, ash, tcsh, csh, fish, perl, ruby, node, nodejs, bun, php, lua, julia, rscript, osascript, expect, tclsh, wish, jshell), awk, gawk, mawk, nawk, pwsh, powershell, cmd, deno) | its script by `run`'s own inline-code walks: `CheckInterpreter` (`:1735-1790`: inline, valued and attached options, `-m` ending the options, `expect -f`), awk's `-f`/`--file` (`:728-775`); `pwsh`, `powershell` and `deno` refuse an input path anywhere after them (`:808-811`, `:1671`), so their script can't be located that way | at or before the script (the script, a module, an option's value such as `perl -M {mod}`): refused (rule D); after it: the script's own arguments, not refused, unless the word can start with `-` (rule C: awk and expect read options after their program file, `:753-760`, `:1764-1773`); where the script can't be located (`python -m`, which ends the walk; pwsh, powershell, deno): every placeholder after the interpreter refused (fail closed) |
-| a program `run`'s sets don't model but that runs a later word or code (`prlimit`, `setpriv`, `capsh`, `fakeroot`, `gdb`, `apptainer`, the dynamic loader, `java`, `dotnet`, `go`, `cargo`, …: rule G's list) | not followed | every placeholder after it: refused (rule G) |
-| any other program | none: its later words are its arguments | not refused, dash or not (declared: a program in no list is taken as plain) |
-
-### Design
-
-Six new `internal` members in `Validation.cs`, after `ProgramPositions` (`:296`), reading existing sets only:
-
-```csharp
-/// <summary>Brief T67 (found while writing T67): whether <paramref name="word"/>, at a program position, runs a later
-/// word or reads options that decide where its command starts: <c>find</c>, or a <see cref="Wrappers"/> name.</summary>
-internal static bool RunsALaterWord(string word) =>
-    ProgramName(word) is var p && (p.Equals("find", StringComparison.OrdinalIgnoreCase) || Wrappers.Contains(p));
-
-/// <summary>Brief T67: whether <paramref name="word"/> names an interpreter <c>run</c> checks for inline code
-/// (<see cref="IsInterpreter"/>).</summary>
-internal static bool IsInterpreterWord(string word) => IsInterpreter(ProgramName(word));
-
-/// <summary>Brief T67: whether <paramref name="word"/> names a tool with subcommands (<see cref="SubcommandTools"/>)
-/// or is one of their command-running subcommands (<see cref="ExecSubcommands"/>).</summary>
-internal static bool IsSubcommandTool(string word) => SubcommandTools.Contains(ProgramName(word));
-internal static bool IsExecSubcommand(string word) => ExecSubcommands.Contains(word);
-
-/// <summary>Brief T67: <see cref="ProgramName"/> for the broker's own list of programs that run a later word.</summary>
-internal static string ProgramNameOf(string word) => ProgramName(word);
-
-/// <summary>Brief T67: whether ssh's option letter <paramref name="letter"/> takes a value (<see cref="SshValued"/>).</summary>
-internal static bool SshTakesValue(char letter) => SshValued.Contains(letter);
-```
-
-In `BrokerTemplatePolicy.Validate`, after the unused-argument check (`:303-304`), a call of a new private
-`ProgramPlaceholderRefusal(argv, placeholderWords, dashWords)`: `placeholderWords` the indices `i >= 1` whose `parts[i]`
-holds an argument segment; `dashWords` those of them whose **option name** a caller's value can choose: (a) the
-literal text before the word's first argument segment starts with `-` and holds no `=` (`-{flag}`, `--{name}`,
-`-v{x}`, `-o{opt}`: the caller picks option letters, a name or an attached value); or (b) the word has no literal text
-before some argument segment that allows a leading dash, every argument segment before that one having a pattern that
-matches the empty string (so `{a}{b}`, `{a}` matching `""` and `{b}` dash-allowed, can start with `-`). A word such as
-`--name={who}` or `--to={branch}` is not a dash word: its option is the template's literal, the caller supplies only
-its value (brief round 4: this corrects round 2's M8 fold, which made every word starting with `-` a dash word and so
-refused two existing templates, below). With `Check(a) =
-Validation.GetBlockedInvocation(a) ?? Validation.BashLauncherRefusal(a, windows: false, probe: null)` (Task 3 guarantees
-`Check(argv)` is null here), `S(k, w, others)` = argv with each argument segment of word `k` replaced by `w` and each
-argument segment of every other placeholder word by `others`, literal text kept (`./bin/{tool}` becomes `./bin/bash.exe`,
-`-{flag}` becomes `-bash.exe`), and `P(k)` = the greatest position `p < k` that `Validation.ProgramPositions(argv)` yields, the first `k`
-(ascending) for which any rule holds:
-
-- **A, program position:** `Check(S(k, "bash.exe", "arg"))` is not null. (A word at a program position, or behind a
-  wrapper whose command can't be located, takes `bash.exe`, which `run`'s off-Windows rule refuses.)
-- **B, a value wsl.exe would split:** `Check(S(k, "x y", "arg"))` is not null. (A value with a space in `wsl`'s or
-  `wslg`'s option region is refused by T65's rule; wsl.exe would take what follows the space as its command line.)
-- **C, a leading dash after a wrapper, `find` or an interpreter:** `k` is in `dashWords` and `argv[P(k)]` has
-  `RunsALaterWord` or `IsInterpreterWord`. (A dash value among a wrapper's options can move its command; after an
-  interpreter's script, awk (`-f prog.awk -e …`, `:753-760`), expect (`-f s.exp -c …`, `:1764-1773`) and GNU
-  getopt's permuting parsers still read options, so the walk can't say it is the script's argument.)
-- **D, an interpreter's script, module or code:** `argv[P(k)]` has `IsInterpreterWord`. With `T(j)` = argv with every
-  placeholder word replaced by `arg` and word `j` by `/dev/stdin` (`run`'s checks refuse an input path at an
-  interpreter's script and wherever else they read code):
-  - the script index `s` is the smallest `j > P(k)` whose word doesn't start with `-` or `+` and for which
-    `Check(T(j))` is not null;
-  - the interpreter **reads past its script** when `Check` of argv with every placeholder word as `arg` and the word
-    `/dev/stdin` appended is not null;
-  - refused when `s` doesn't exist (the walk ended before a script, as at `python -m`), when it reads past its script
-    (pwsh, powershell, deno), or when `k <= s`. A placeholder after a located script (and not a dash word, rule C)
-    is that script's argument.
-- **E, after a tool with subcommands:** `argv[P(k)]` has `IsSubcommandTool`, and `k` is `P(k) + 1` or `P(k) + 2` (a
-  subcommand slot, nested or not), or a literal word at any position after `P(k)`, before or after `k`, has
-  `IsExecSubcommand`. (`run`'s walk reads only the
-  first word after the tool, `Validation.cs:1031-1035`, so `uv tool run {x}` and `docker container run img {cmd}`
-  would pass rules A and B; fail closed.)
-- **F, an option value that picks a folder, a command or the environment:** `argv[P(k)]` is `sudo` and word `k` lies
-  before sudo's command (the next position `ProgramPositions` yields after `P(k)`, or the end) and its text holds `=`
-  without starting with `/` or `-` (sudo(1)'s `VAR=value` operand, which `WrappedCommand` skips at `Validation.cs:319-320`;
-  the caller would name or fill a variable the command runs with, such as `LD_PRELOAD`); or `argv[P(k)]` is `sudo` and word `k` is the value of `-D`,
-  `--chdir`, `-R` or `--chroot` (the next word, or attached: `-D{d}`, `--chdir={d}`); or `argv[P(k)]` is `chroot` and
-  `k` is its leading positional (its first word that isn't an option or an option's value, `WrapperValued["chroot"]`
-  `:1093`); or `argv[P(k)]` is `rsync` and word `k` is the value of `-e`, `--rsh` or `--rsync-path` (next word, or
-  `-e{x}`, `--rsh={x}`, `--rsync-path={x}`), or a word that can start with `-` anywhere after `rsync` (it could be one
-  of those options). (The caller would pick which `./deploy.sh` runs, or rsync's remote shell. `wsl --cd {d}` is rule
-  B's.)
-- **H, ssh's options:** `argv[P(k)]` is `ssh` (`ProgramNameOf`, ignoring case), and word `k` is a word that can start
-  with `-` anywhere after it (a value such as `-oProxyCommand=…` in the destination's slot is an option to ssh), or the value of any valued option (`SshTakesValue`: `-B -b -c -D -E -e -F -I
-  -i -J -L -l -m -O -o -P -p -Q -R -S -W -w`) other than `-l`, `-p`, `-i`, `-L`, `-R`, `-D` and `-W` (login, port,
-  identity file and forwardings: values that neither run nor load code), read as `CheckSsh` reads clusters
-  (`Validation.cs:1706-1728`: letters until a valued one, whose value is the rest of the word or the next word). So
-  every `-o` value is refused, in every spelling (`-o Key=Value`, `-oKey=Value`, `-o "Key Value"`, keys
-  case-insensitive in ssh_config(5)), since the keys include `ProxyCommand`, `LocalCommand`, `PermitLocalCommand`,
-  `KnownHostsCommand`, `Match exec`, `RemoteCommand`, `ProxyJump`, `PKCS11Provider`, `SecurityKeyProvider` and
-  `Include`; so are `-F` (a config file, which can hold any of them), `-J` (ProxyJump), `-I` (a PKCS#11 library),
-  `-S` (a control socket) and every other valued option not in the short list (fail closed: they aren't classified).
-  Any word after the destination is a remote command to `CheckSsh` and refused already through the existing check
-  (`:265`, `ssh host <command>`), so options after the destination never load either.
-- **G, programs `run`'s sets don't model (a known-launcher list; controller ruling 2026-12-01):** some program
-  position `q < k` has `ProgramNameOf(argv[q])` in the broker's own `ProgramRunners` set (in `BrokerTemplatePolicy`,
-  ignoring case): `prlimit`, `setpriv`, `capsh`, `setarch`, `arch`, `linux32`, `linux64`, `chpst`, `envdir`,
-  `envuidgid`, `softlimit`, `setuidgid`, `setlock`, `fakeroot`, `fakechroot`, `eatmydata`, `faketime`, `nocache`,
-  `tsocks`, `torsocks`, `proxychains`, `proxychains4`, `gdb`, `lldb`, `apptainer`, `singularity`, `systemd-nspawn`,
-  `cgexec`, `numactl`, `runcon`, `sg`, `newgrp`, `pkexec`, `pip`, `pip3`, `run0`, `please`, `run-parts`, `catchsegv`, `toybox`,
-  `tmux`, `screen`, `at`, `batch`, `wine`, `proot`, `box64`, `box86`, `flatpak-spawn`, `nix`, `nix-shell`, `guix`,
-  `pipx`, `rye`, `nu`, `scp`, `sftp`, `java`, `dotnet`, `mono`, `go`, `cargo`; a user-mode emulator (a name matching
-  `^qemu-[a-z0-9_]+(-static)?$`); and the dynamic loader (a name matching `^ld([-.][a-z0-9_-]+)*\.so(\.[0-9]+)*$`,
-  which takes `ld-linux-x86-64.so.2`, `ld-musl-x86_64.so.1`, `ld.so` and i386's `ld-2.31.so`). (Every word after one
-  of them may be a program or code; the walk can't follow them, so it refuses after them.) The other launchers the
-  controller named are already covered by `run`'s sets: `xargs` and `parallel` are refused outright (`CodeRunners`,
-  `:531-532`, through `GetBlockedInvocation` at `:265`); `flock`, `nohup`, `setsid` (trusted wrappers) and
-  `systemd-run`, `unshare`, `nsenter`, `firejail`, `bwrap` (`Wrappers`, rule A's every-later-word scan) by rules A and
-  C; `docker exec`, `podman exec`, `kubectl exec` by rule E; `ssh` by rule H and `rsync -e` by rule F.
-
-Refusal, through `Ex`: `$"argv[{k}] ('{BrokerPolicy.Printable(argv[k])}') holds a placeholder where a caller's value could
-choose the program or the code that runs (a program position, an interpreter's script, a word that decides where a
-command starts, or a word after a program the check can't follow). Write it as a literal."`. The sentinels never reach
-a message.
-
-A sentinel can make the walks refuse a word that no value of its pattern could misuse (an argument whose pattern
-allows only digits after `npx tool`): an accepted over-refusal (fail closed); the operator writes it as a literal, or
-calls the program directly. Rule G's two patterns are matched with `RegexOptions.IgnoreCase | CultureInvariant`, as
-the set compares names ignoring case. **Unknown programs stay allowed** (controller ruling 2026-12-01): a program in none of
-`run`'s sets and not in `ProgramRunners` is a plain program to this check, its later words its arguments. Refusing
-every placeholder after an unmodelled program would refuse nearly every real template (`curl`, `psql`), and templates
-are the operator's own; the residual is documented (below).
-
-### Tests (`BrokerTemplateConfigTests`, `[LinuxTheory("templates are Linux only (bwrap)")]`; every argument `pattern` `[a-z0-9./ -]+`, `allow_leading_dash` false unless the row says so)
-
-| # | argv | Outcome |
-|---|---|---|
-| R1 | `["/usr/bin/timeout", "5", "{prog}", "./x"]` | refused, message contains `argv[2] ('{prog}') holds a placeholder` |
-| R2 | `["/usr/bin/sudo", "-u", "deploy", "{prog}"]` | refused, `argv[3]` |
-| R3 | `["/usr/bin/sudo", "./bin/{tool}", "x"]` | refused, `argv[1]` |
-| R4 | `["/usr/bin/nice", "-n", "5", "/usr/bin/timeout", "5", "{prog}"]` | refused, `argv[5]` |
-| R5 | `["/usr/bin/find", ".", "-name", "x", "-exec", "{prog}", ";"]` | refused, `argv[5]` |
-| R6 | `["/usr/bin/npx", "tool", "{a}"]` | refused, `argv[2]` (npx's options aren't known) |
-| R7 | `["/usr/bin/docker", "run", "img", "deploy", "{a}"]` | refused, `argv[4]` |
-| R8 | `["/usr/bin/uv", "--directory", "/x", "run", "{a}"]` | refused, `argv[4]` |
-| R9 | `["/usr/bin/npm", "{sub}", "{a}"]` | refused, `argv[1]` (rule E) |
-| R10 | `["/usr/bin/taskset", "-c0-3", "./x", "{a}"]` | refused, `argv[3]` |
-| R11 | `["/usr/bin/wsl", "-d", "{distro}", "-e", "./deploy.sh"]` | refused, `argv[2]` (rule B) |
-| R12 | `["/usr/bin/wsl", "-e", "{prog}"]` | refused, `argv[2]` |
-| R13 | `["/usr/bin/timeout", "{opt}", "5", "./deploy.sh"]`, `opt` with `allow_leading_dash` | refused, `argv[1]` (rule C) |
-| R14 | `["/usr/bin/find", ".", "-name", "{pat}"]`, `pat` with `allow_leading_dash` | refused, `argv[3]` (rule C) |
-| R15 | `["/usr/bin/sudo", "-{flag}", "./deploy.sh", "{a}"]` (no `allow_leading_dash`) | refused, `argv[1]` (rule C: the word starts with `-`; `{flag}` = `s` would make sudo run a shell) |
-| R16 | `["/usr/bin/uv", "tool", "run", "{x}"]` | refused, `argv[3]` (rule E) |
-| R17 | `["/usr/bin/docker", "container", "run", "img", "{cmd}"]` | refused, `argv[4]` (rule E) |
-| R18 | `["/usr/bin/npm", "install", "{pkg}"]` | refused, `argv[2]` (rule E: a package's install scripts are code; accepted) |
-| R19 | `["/usr/bin/sudo", "--chdir", "{d}", "./deploy.sh"]` | refused, `argv[2]` (rule F) |
-| R20 | `["/usr/bin/sudo", "-D{d}", "./deploy.sh"]` | refused, `argv[1]` (rules C or F) |
-| R21 | `["/usr/sbin/chroot", "{d}", "./deploy.sh"]` | refused, `argv[1]` (rule F) |
-| R22 | `["/usr/bin/prlimit", "--nproc=10", "{prog}"]` | refused, `argv[2]` (rule G) |
-| R23 | `["/usr/bin/setpriv", "--reuid=1000", "./deploy.sh", "{a}"]` | refused, `argv[3]` (rule G: everything after it) |
-| R24 | `["/lib64/ld-linux-x86-64.so.2", "{prog}"]` | refused, `argv[1]` (rule G) |
-| R25 | `["/usr/bin/java", "-jar", "{j}"]` | refused, `argv[2]` (rule G) |
-| R26 | `["/usr/bin/ssh", "-o", "{opt}", "host"]` | refused, `argv[2]` (rule H) |
-| R27 | `["/usr/bin/ssh", "-o{opt}", "host"]` | refused, `argv[1]` (rule H: an attached `-o` value, in a word that starts with `-`) |
-| R28 | `["/usr/bin/ssh", "-F", "{cfg}", "host"]` | refused, `argv[2]` (rule H) |
-| R29 | `["/usr/bin/ssh", "-J", "{jump}", "host"]` | refused, `argv[2]` (rule H) |
-| R30 | `["/usr/bin/ssh", "-vI", "{lib}", "host"]` | refused, `argv[2]` (rule H, a cluster) |
-| R31 | `["/usr/bin/ssh", "{x}"]`, `x` with `allow_leading_dash` | refused, `argv[1]` (rule H: the destination's slot can hold an option) |
-| R32 | `["/usr/bin/rsync", "-e", "{rsh}", "./src/", "host:/dst/"]` | refused, `argv[2]` (rule F) |
-| R33 | `["/usr/bin/rsync", "-a", "./src/", "{x}"]`, `x` with `allow_leading_dash` | refused, `argv[3]` (rule F) |
-| R34 | `["/usr/bin/qemu-x86_64", "{prog}"]` | refused, `argv[1]` (rule G, the emulator pattern) |
-| R35 | `["/lib/i386-linux-gnu/ld-2.31.so", "{prog}"]` | refused, `argv[1]` (rule G, the loader pattern) |
-| R36 | `["/usr/bin/tmux", "new-session", "{cmd}"]` | refused, `argv[2]` (rule G) |
-| R37 | `["/usr/bin/sudo", "{v}={x}", "./deploy.sh"]` | refused, `argv[1]` (rule F: sudo's `VAR=value`) |
-| R38 | `["/usr/bin/sudo", "BRANCH={b}", "./deploy.sh"]` | refused, `argv[1]` (rule F; fail closed for a literal name too) |
-| R39 | `["/bin/bash", "./x.sh", "{a}{b}"]`, `a` pattern `x*`, `b` with `allow_leading_dash` | refused, `argv[2]` (rule C: the word can start with `-`) |
-| R40 | `["/usr/bin/pip", "install", "{pkg}"]` | refused, `argv[2]` (rule G) |
-
-| # | argv | Outcome |
-|---|---|---|
-| L1 | `["/usr/bin/sudo", "-u", "deploy", "./deploy.sh", "{a}"]` | loads |
-| L2 | `["/usr/bin/timeout", "5", "./deploy.sh", "{a}"]` | loads |
-| L3 | `["/usr/bin/timeout", "{secs}", "./deploy.sh"]`, no leading dash | loads (timeout's duration) |
-| L4 | `["/usr/bin/sudo", "./deploy.sh", "{opt}"]`, `opt` with `allow_leading_dash` | loads (the command's own argument) |
-| L5 | `["/usr/bin/find", ".", "-exec", "./x", "{a}", ";"]` | loads |
-| L6 | `["/usr/bin/kubectl", "rollout", "restart", "deployment/{name}"]` | loads (after a non-exec subcommand, past its slots) |
-| L7 | `["/usr/bin/git", "push", "origin", "{branch}"]` (the file's default) and `AWslArgvWithExec_Loads` (existing) | load |
-| L8 | `["/usr/bin/sudo", "-u", "{user}", "./deploy.sh"]` | loads (`-u`'s value is no folder) |
-| L9 | `["/usr/bin/ssh", "-p", "{port}", "-l", "{user}", "-i", "/keys/id", "host"]` | loads (allowed values) |
-| L10 | `["/usr/bin/ssh", "{host}"]` | loads (a destination with no command; no dash) |
-| L11 | `["/usr/bin/rsync", "-a", "./src/", "host:/dst/{dir}"]` | loads |
-| L12 | `["/usr/bin/curl", "-sS", "https://example.org/{path}"]` | loads (a program in no list: the declared residual) |
-| L13 | `["/bin/bash", "./x.sh", "--name={who}", "{who}"]` (the shape of `BrokerSandboxTests.cs:570`) | loads (`--name=` is the template's own option) |
-| L14 | `["/bin/bash", "./x.sh", "--to={branch}"]` (the shape of `BrokerTemplateCallTests.cs:417`) | loads |
-
-Interpreters (rules C and D), in the same theories:
-
-| # | argv | Outcome |
-|---|---|---|
-| I1 | `["/bin/bash", "{script}"]` | refused, `argv[1]` |
-| I2 | `["/usr/bin/python3", "{m}"]` | refused, `argv[1]` |
-| I3 | `["/usr/bin/python3", "-m", "{mod}"]` | refused, `argv[2]` (no script: `-m` ends the walk) |
-| I4 | `["/usr/bin/node", "{f}"]` | refused, `argv[1]` |
-| I5 | `["/usr/bin/perl", "{f}"]` | refused, `argv[1]` |
-| I6 | `["/usr/bin/ruby", "{f}"]` | refused, `argv[1]` |
-| I7 | `["/usr/bin/pwsh", "-File", "{f}"]` | refused, `argv[2]` |
-| I8 | `["/usr/bin/awk", "-f", "{f}", "data.txt"]` | refused, `argv[2]` |
-| I9 | `["/usr/bin/perl", "-M", "{mod}", "./x.pl"]` | refused, `argv[2]` (before the script) |
-| I10 | `["/usr/bin/sudo", "-u", "deploy", "/usr/bin/python3", "{s}"]` | refused, `argv[4]` |
-| I11 | `["/usr/bin/timeout", "5", "/bin/bash", "{s}"]` | refused, `argv[3]` |
-| I12 | `["/usr/bin/find", ".", "-exec", "/bin/bash", "{s}", ";"]` | refused, `argv[4]` |
-| I13 | `["/usr/bin/pwsh", "-File", "./x.ps1", "{a}"]` | refused, `argv[3]` (pwsh reads past its script: accepted over-refusal) |
-| I14 | `["/usr/bin/python3", "-m", "tool", "{a}"]` | refused, `argv[3]` (accepted over-refusal) |
-| I15 | `["/usr/bin/awk", "-f", "prog.awk", "{opt}"]`, `opt` with `allow_leading_dash` | refused, `argv[3]` (rule C) |
-| I16 | `["/usr/bin/expect", "-f", "s.exp", "{opt}"]`, `opt` with `allow_leading_dash` | refused, `argv[3]` (rule C) |
-| IL1 | `["/bin/bash", "./deploy.sh", "{a}"]` | loads |
-| IL2 | `["/usr/bin/python3", "-W", "ignore", "./x.py", "{a}"]` | loads |
-| IL3 | `["/usr/bin/awk", "-f", "prog.awk", "{file}"]` | loads |
-| IL4 | `["/usr/bin/sudo", "/usr/bin/node", "./x.js", "{a}"]` | loads |
-| IL5 | `["/usr/bin/find", ".", "-exec", "/bin/bash", "./x.sh", "{a}", ";"]` | loads |
-
-Break it once (each in the commit message):
-- Drop the whole check. Every R and I row must fail.
-- Drop rule B. R11 must fail.
-- Drop rule C. R13, R14, R15, I15 and I16 must fail.
-- Drop rule D. I1-I14 must fail.
-- In rule D, refuse only `k == s` (not `k <= s`). I9 must fail.
-- Drop rule D's "reads past" test. I13 must fail.
-- In rule D, refuse every placeholder after the interpreter (drop the `k <= s` test). IL1-IL5 must fail (they are
-  then refused).
-- Drop rule E. R9, R16, R17 and R18 must fail.
-- Drop rule F. R19 and R21 must fail.
-- Drop rule G. R22-R25 and R34-R36 must fail.
-- Drop rule H. R26-R31 must fail.
-- In rule H, allow every valued option's value. R26 and R28-R30 must fail.
-- Drop rule F's `rsync` part. R32 and R33 must fail.
-- Drop rule F's `VAR=value` part. R37 and R38 must fail.
-- Make every word whose literal text starts with `-` a dash word (round 2's definition). L13 and L14 must fail.
-- Drop clause (b) of `dashWords`. R39 must fail.
-- In rule A, replace the other placeholders by `bash.exe` instead of `arg`. L-rows still load, but say in the commit
-  message which R row now names a different index, if any (rule A's attribution).
-
-If an existing broker test's template is now refused, stop and list it.
-
-### Docs
-
-- `docs/BROKER.md:722`, "`{arg}` placeholders are allowed in `argv[1..]` only." becomes "`{arg}` placeholders are
-  allowed in `argv[1..]` only, and only where they can't choose the program or the code (below)."
-- `docs/BROKER.md`, after `:723` (after Task 3's bullet): "- A placeholder may not stand where a caller's value could
-  choose the program or the code that runs: argv[0]; a wrapper's command (`timeout 5 {prog}`, `sudo {prog}`, `find
-  -exec {prog}`, `wsl -e {prog}`); any word after a wrapper whose options the check doesn't know (`npx`, `strace`,
-  `bwrap`, `prlimit`, `setpriv`, `java`, …); a subcommand tool's first two words after it, and everything after one
-  of its command-running subcommands (`docker run`, `docker container run`, `uv run`, `uv tool run`); `wsl`'s option
-  values, `sudo --chdir` and `--chroot` values, and `chroot`'s folder; an interpreter's script, module or anything
-  before its script (`bash {script}`, `python3 -m {mod}`, `perl -M {mod} x.pl`; after `pwsh`, `powershell` or
-  `deno`, any word); and a value that can start with `-` (`allow_leading_dash`, or a word such as `-{flag}`) after a
-  wrapper, `find` or an interpreter. Write those words as literals. The check fails closed, so it also refuses some
-  templates no value of the argument's pattern could misuse (`npx tool {a}`, `docker run img deploy {a}`, `npm
-  install {pkg}`, `pwsh -File ./x.ps1 {a}`, `python3 -m tool {a}`, `deno run x.ts {a}`): write such a word as a
-  literal, or call a script of your own that takes the value. It refuses option values of a subcommand tool too
-  (`kubectl --context={ctx} rollout …`, `docker --host {h} run …`, `npm --prefix {p} …`, `kubectl get {res}`,
-  `docker tag {a} {b}`, `npm view {pkg}`, `docker compose up {svc}`), a `sudo` `VAR=value` operand (`sudo
-  BRANCH={b} ./deploy.sh`: pass it through the template's `env` instead), and `ssh`'s option values other than `-l`,
-  `-p`, `-i` and the forwardings (`-o`, `-F`, `-J`, `-I`, …); write an allowed one as its own word (`-p {port}`, not
-  `-p{port}`). The allowed ones still let the caller pick the remote account (`-l`) and open forwards or a stdio
-  tunnel through the remote side (`-L`, `-R`, `-D`, `-W`); allow them only if that is intended. tswap refuses placeholders where a program it knows would run
-  a caller-chosen program or code; it can't know every program that runs another program, or every option whose
-  value is code (`docker build -f {f}`, `make -f {f}`, `psql -f {f}`): review your templates. A program the check
-  doesn't know as a wrapper, a launcher or an interpreter is taken as a plain program, whose later
-  words are its arguments."
-- `docs/broker-threat-model.md:529-531`, after Task 3's sentence: "A placeholder where a caller's value could choose
-  the program or the code (a wrapper's command, an interpreter's script, a word whose value could move them) is
-  refused at load too, as far as the check knows the program (`BROKER.md`, templates). tswap refuses placeholders
-  where a program it knows would run a caller-chosen program or code; it can't know every program that runs another
-  program: review your templates."
-
-Platforms: Linux (the broker's only platform). Release note: "The broker refuses at load a template where a
-placeholder could choose the program or the code that runs: a wrapper's command (`timeout 5 {prog}`), a word after a
-program it can't follow, an interpreter's script or module (`bash {script}`, `python3 -m {mod}`), or a word whose
-value (a leading dash, a space, a folder, an `ssh -o` option) could move the command or choose code. Write those
-words as literals. A template like that makes the broker refuse its whole `broker.json` at load: check yours before
-upgrading."
+Moved, as it stood after this brief's review round 4, to `docs/briefs/t68-broker-program-placeholders.md` on branch
+`brief/t68` (controller ruling 2026-12-01: one task kept reopening the whole brief). Nothing of it is built here. T68
+is built after this brief's implementation merges; it relies on Task 3's check and shares files with Tasks 2 and 3.
 
 ## Task 9 (#471): the TPM tests run only against a simulator or on purpose (Linux and Windows)
 
@@ -995,6 +708,8 @@ internal static class TpmGate
         "it drives the TPM's dictionary-attack counter or reads its lockout auth.";
     internal static bool IsSimulator(string? tcti);                         // the rule above
     internal static string? SkipReason(Func<string, string?> env, bool linux, bool simulatorOnly);
+    public const string NotLinuxText = "Linux TPM tests run on Linux only.";
+    public const string NotWindowsText = "Windows TPM tests run on Windows only.";
     public const string WindowsSkipText = "Uses this machine's TPM (Windows has no TPM simulator tswap can use): set " +
         "TSWAP_TEST_REAL_TPM=1 (./runtests.sh --tpm-windows does) to run it; its wrong-password test counts against " +
         "Windows' TPM lockout.";
@@ -1006,10 +721,11 @@ public sealed class TpmSimulatorFactAttribute : FactAttribute { ... }      // si
 public sealed class TpmWindowsFactAttribute : FactAttribute { ... }        // Skip = WindowsSkipReason(Environment.GetEnvironmentVariable, OperatingSystem.IsWindows())
 ```
 
-`WindowsSkipReason`: off Windows, `PlatformFacts.SkipHere(PlatformRequirement.Windows, null)`'s reason; null when
+`WindowsSkipReason`: off Windows (`windows` false), `NotWindowsText`; null when
 `env("TSWAP_TEST_REAL_TPM")` is exactly `"1"`; otherwise `WindowsSkipText`.
 
-`SkipReason`: off Linux, `PlatformFacts.SkipHere(PlatformRequirement.Linux, null)`'s reason; null when
+`SkipReason`: off Linux (`linux` false), `NotLinuxText` (its own constant, so the test of that row asserts a value on
+every OS); null when
 `IsSimulator(env("TPM2TOOLS_TCTI"))`; with `simulatorOnly` false, also null when `env("TSWAP_TEST_REAL_TPM")` is exactly
 `"1"`; otherwise `SimulatorOnlyText` or `SkipText`.
 
@@ -1049,10 +765,10 @@ public sealed class TpmWindowsFactAttribute : FactAttribute { ... }        // Sk
 | 11 | unset | `true` / `yes` / ` 1` | false | `SkipText` |
 | 12 | `device:/dev/tpmrm0` | `1` | true | `SimulatorOnlyText` |
 | 13 | `swtpm:port=2321` | `1` | true | null |
-| 14 | `swtpm:port=2321`, `linux: false` | unset | false | the Linux-only reason |
+| 14 | `swtpm:port=2321`, `linux: false` | unset | false | `NotLinuxText` |
 
 `WindowsSkipReason` (same file): `windows: true` with `TSWAP_TEST_REAL_TPM` unset → `WindowsSkipText`; `1` → null;
-`true`, ` 1`, `0` → `WindowsSkipText`; `windows: false` with `1` → the Windows-only reason; `TPM2TOOLS_TCTI=swtpm:port=2321`
+`true`, ` 1`, `0` → `WindowsSkipText`; `windows: false` with `1` → `NotWindowsText`; `TPM2TOOLS_TCTI=swtpm:port=2321`
 alone → `WindowsSkipText` (no simulator counts on Windows).
 
 `EveryTpmTest_IsGated` (`[Fact]`): by reflection over the test assembly, every method carrying a `FactAttribute` (or a
@@ -1087,7 +803,8 @@ Platforms: Linux (the gated tests); `TpmGateTests` run on all three OSes. Releas
 
 ## Task 8 (#443): ValueKinds.Classify only for a new version (implement after T60 merges)
 
-Written against `origin/brief/t60` at 6b1e9cd; after the merge (File ownership above) find each place by the member
+Written against `origin/brief/t60` at 6b1e9cd (checked again at 665edaf, its head on 2026-12-01: the cited lines are
+unchanged); after the merge (File ownership above) find each place by the member
 named. If T60 merged with a different shape here (another `Next` signature, `Classify` moved), stop and report.
 
 **Design.** `RecordWrites.Next`'s last-but-one parameter `ValueKind newKind = ValueKind.None` (`RecordWrites.cs:33` on
@@ -1125,7 +842,7 @@ Platforms: the same on all three. Release note: none (no behaviour visible to a 
 - A stderr hint from `installscript` itself when the current folder isn't the binary's. The Windows copy into
   WindowsApps stays an in-place `Copy-Item` (the bash scripts copy and rename); not changed here.
 - Broker templates whose placeholder is data a program runs as code (`psql -f {f}`, `git -C {repo}` with its hooks)
-  or a program in no list (Task 7's declared limit). Propose an issue in the report.
+  or a program in no list: brief T68's (its Out of scope and proposed issue).
 - `Validation.cs:844`'s wording ("msys-2.0.dll beside it") and the padded-wrapper reason's "Windows starts …" under
   the broker: both are `run`'s pinned texts; a later wording brief.
 - The bash templates' non-ASCII text (Linux and macOS: bytes, not transcoded).
@@ -1135,13 +852,9 @@ Platforms: the same on all three. Release note: none (no behaviour visible to a 
 Give, per task: the commit sha, each test's first failure (quoted), each break-it-once mutation and the test that
 failed under it, and the `./runtests.sh --unit` summary line; at the end, the full `./runtests.sh` summary. Also:
 Task 2's `objdump -p` lines for the built images and the Release binary size before and after; the release-note
-lines above (one per issue and one for Task 7; "none" for #443); and the proposed issues (culture-sensitive calls and
-CA1304/CA1311; broker placeholders that are data run as code, and programs in no list, with the family MiMo r2
-named: `tar --checkpoint-action={a}`, `rsync` remote paths, `git -c {cfg}`, `make -f {f}`, `psql -f {f}`, and from
-round 3: `docker build -f {f}`, `sed -e {x}` (GNU `e`), `apt install {pkg}`, `helm --post-renderer {x}`, `ncat -e {x}`,
-`socat … EXEC:{x}`, `redis-cli --eval {x}`, `nmap --script {x}`). For Task 7, list every existing template in
-the repository's tests and docs that the check now refuses (expected: none; round 4 traced the two that round 2's dash
-rule would have refused, `BrokerSandboxTests.cs:570` and `BrokerTemplateCallTests.cs:417`, to load as L13 and L14).
+lines above (one per issue; "none" for #443); and the proposed issue (culture-sensitive calls and
+CA1304/CA1311). Task 3: list every existing template in the repository's tests and docs that its check now refuses
+(expected: none). The broker placeholder issue and its examples are brief T68's.
 
 ## Amendment history
 
@@ -1206,3 +919,13 @@ rule would have refused, `BrokerSandboxTests.cs:570` and `BrokerTemplateCallTest
   changes listed in the rules paragraph, and the `Detail` line's placement. Rebutted: MiMo M1 (`npx` is not in
   `SubcommandTools`, `Validation.cs:1111-1114`; it is an untrusted wrapper, so rule A's every-later-word scan
   (`:1043-1046`) catches R6). No change: GLM M9 (the boxes are today's format, and the heading says "at least one").
+- **Brief round 5 (GLM r4 + MiMo r4, both not ready; folded 2026-12-01). Task 7 moved to brief T68** (controller ruling:
+  one task kept reopening the brief); its number is kept free, and its findings (GLM I1, M1-M5; MiMo I-1, I-2, M-2, M-3)
+  are folded in T68's round 1. GLM I2: Git's launcher shape now reads the imports of the file that parses the command
+  line (`usr\bin\<the launcher's name>`, which must exist), fail closed; two new rows, a named fixture addition
+  (`usr\bin\sh.exe`), the security-model sentence rewritten. Minors folded: GLM M6 (Task 9's off-platform texts are
+  constants, so those rows assert on every OS), M7 (`Detail` is the deciding line; row 10), M9 (`PeImports` all
+  internal), M10 (stop and report if `-File` doesn't take the `[1]` path); MiMo M-1 (`[WindowsTheory]`), M-4 (a negative
+  `PointerToRawData` or `SizeOfRawData` gives null; a row), M-5 (T60 checked again at 665edaf), M-6 (install.md
+  wording). Rebutted: GLM M8, since the header's "run it in the shell that wrote it" and `AGENTS.md:28` are the
+  controller's chosen text for #465 (its first instruction for this brief) and still true advice.
