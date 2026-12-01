@@ -172,6 +172,28 @@ tswap draws a privilege boundary with sudo:
 - `run` blocks `echo`, `printf`, pipes, redirects, and inline shell or interpreter code
   (`sh -c`, `python -c`, ...), so a command can't simply print the value it was given.
 
+### The agent can't read a value, even when told to
+
+This is the difference from most secret tools. With SOPS files, a Kubernetes Secret (sealed in git or not), a vault
+server or a password manager's CLI, whoever can run the read command as you gets the value (`sops -d`,
+`kubectl get secret`, `vault kv get`, `op read`), and an agent running as you can run it. With tswap, reading a value
+needs sudo, and `run` refuses commands that would print it. Asked to show a password, the agent hits both walls and tells you to look it up in your own terminal:
+
+![Told to show a password with tswap, the agent runs tswap get (refused: it needs sudo) and tswap run echo (refused: echo would expose the value), then tells the user to run sudo tswap get in their own terminal](docs/media/agent-cannot-read.gif)
+
+### When an agent does see a value, it's burned, not forgotten
+
+An agent can still see a value by accident: in a file, a log or a command's output, outside tswap. tswap makes that
+visible and recoverable. Here the agent is asked to import a password from a plain Kubernetes secret. Its first
+search of the repo shows the same password pasted into `notes.txt`. It says so, imports the cluster's secret into
+tswap through a pipe without seeing it, burns it (so `tswap burned` lists it until it is rotated), replaces the
+pasted copy with a `# tswap:` marker, and asks before rotating:
+
+![Asked to bring a plain Kubernetes secret under tswap, the agent notices its search exposed the same password in notes.txt, imports the secret through a pipe, burns it, replaces the pasted copy with a tswap marker and asks before rotating](docs/media/agent-burns-what-it-saw.gif)
+
+What tswap does not do, such as confine an agent that sets out to get round it, is in
+[the security model](docs/security-model.md).
+
 **Fields** are bundled storage for convenience: everything about a credential in one place next to its secret
 (username, URL, where it is used, where the master copy lives), as plain visible data, not a second kind of
 secret and not a way into commands ([fields](docs/commands.md#fields-plain-data-next-to-a-secret)).
