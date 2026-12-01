@@ -345,11 +345,53 @@ public sealed class ToCommentDiscardedTests
     [InlineData("ABCDEFGH12\n \n", 3)]
     [InlineData("\nABCDEFGH12", 2)]
     [InlineData("ABCDEFGH12\n", 2)]
+    [InlineData("ABCDEFGH12\r\n", 2)] // code review t4r4 (MiMo Minor 4): the fold over CRLF
     public void AValueWhoseTextIsOnOneLine_WithLineBreaksAroundIt_IsReportedOnce_OverItsLines(string value, int lastLine)
     {
-        var report = Report($"k0: \"{value}\"\n", ("x:discarded", value));
+        var content = $"k0: \"{value}\"\n".Replace("\r\n\"\n", "\r\n\"\r\n");
+
+        var report = Report(content, ("x:discarded", value));
 
         Assert.Equal([SetAside(1, "x:discarded", lastLine)], Skipped(report));
+        // R22 (code review t4r4 nit): never replaced, no marker.
+        Assert.Empty(report.Changes);
+        Assert.Equal(content.Replace("\r\n", "\n"), report.Content);
+    }
+
+    /// <summary>
+    /// Code review t4r4 (GLM Important 1): the controller's r3 fold takes in only a line hit wholly inside its token's
+    /// reported multi-line occurrence. x's secret holds a multi-line value and a one-line value; the one-line value on a
+    /// line of its own, and on the multi-line value's last line but outside its span, is reported on its own.
+    /// </summary>
+    [Theory]
+    [InlineData("k0: \"{0}\"\nk1: {1}\n", 3)]
+    [InlineData("k0: \"{0}\" # {1}\n", 2)]
+    public void AOneLineValueOfASecret_OutsideItsReportedMultiLineValue_IsReportedOnItsOwn(string template, int line)
+    {
+        var report = Report(string.Format(template, $"{P1}\n{P2}", Xv), ("x:discarded", $"{P1}\n{P2}"), ("x:discarded", Xv));
+
+        Assert.Equal([SetAside(1, "x:discarded", 2), SetAside(line, "x:discarded")], Skipped(report));
+    }
+
+    /// <summary>Code review t4r4 (MiMo Minor 3): two disjoint values of one secret stay two reports (the ruling's second half).</summary>
+    [Fact]
+    public void TwoDisjointValuesOfOneSecret_OnOneLine_AreTwoReports()
+    {
+        var report = Report($"say {Xv} and {Zv} here\n", ("x:discarded", Xv), ("x:discarded", Zv));
+
+        Assert.Equal([SetAside(1, "x:discarded"), SetAside(1, "x:discarded")], Skipped(report));
+    }
+
+    /// <summary>
+    /// Code review t4r4 (GLM Minor 2): a multi-line value that overlaps itself (its last line is its first) gives
+    /// overlapping occurrences of one token and one text: one occurrence, reported over all their lines.
+    /// </summary>
+    [Fact]
+    public void AMultiLineEntryOverlappingItself_IsOneOccurrence_OverAllItsLines()
+    {
+        var report = Report("Lone-AAAA1\nLone-AAAA1\nLone-AAAA1\n", ("x:discarded", "Lone-AAAA1\nLone-AAAA1"));
+
+        Assert.Equal([SetAside(1, "x:discarded", 3)], Skipped(report));
     }
 
     /// <summary>

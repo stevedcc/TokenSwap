@@ -567,7 +567,15 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
             foreach (var span in bySpan.OrderBy(static sp => sp.Start).ThenByDescending(static sp => sp.End - sp.Start)
                          .ThenBy(static sp => sp.Token, StringComparer.Ordinal))
             {
-                if (!selected.Exists(k => k.Token == span.Token && k.Start <= span.Start && span.End <= k.End))
+                if (selected.Exists(k => k.Token == span.Token && k.Start <= span.Start && span.End <= k.End))
+                    continue;
+                // Code review t4r4 (GLM Minor 2), as on the line path: a value that overlaps itself is one occurrence; on
+                // several lines it becomes their union, so its report covers every line either part is on.
+                var self = selected.FindIndex(k => k.Token == span.Token && k.Start < span.End && span.Start < k.End
+                    && content.AsSpan(k.Start, k.End - k.Start).SequenceEqual(content.AsSpan(span.Start, span.End - span.Start)));
+                if (self >= 0)
+                    selected[self] = selected[self] with { End = Math.Max(selected[self].End, span.End) };
+                else
                     selected.Add(span);
             }
         }

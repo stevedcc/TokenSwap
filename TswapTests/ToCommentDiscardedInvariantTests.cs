@@ -45,7 +45,8 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
     private static readonly string[] Relations =
         ["none", "y-is-entry", "y-holds-entry", "x-and-z", "straddle-prose", "straddle-comment", "y-is-multi", "space",
          "overlapping-multi", "previous-is-entry", "trailing-lf", "multi-m-and-z", "break-break", "break-space-break",
-         "leading-break", "same-secret-inside", "same-secret-overlap", "same-secret-disjoint"];
+         "leading-break", "same-secret-inside", "same-secret-overlap", "same-secret-disjoint",
+         "multi-and-line-apart", "multi-and-line-outside", "multi-and-line-inside"];
 
     [Fact]
     public void Tocomment_EveryDiscardedOccurrence_EndsInExactlyOneReport_NeverNoneNeverTwo_OverGeneratedFiles()
@@ -106,7 +107,7 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
         string? d5 = null;
         string? overlap = null;
         string relation;
-        switch (rng.Next(21))
+        switch (rng.Next(24))
         {
             case 0 or 1: vy = d1; relation = "y-is-entry"; break; // y's current value is x's entry
             case 2: vy = "Yp-" + d1 + "-q"; relation = "y-holds-entry"; break; // y's value holds x's entry as a proper part
@@ -140,6 +141,20 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
                 relation = "same-secret-overlap";
                 break;
             case 18: d5 = Random(rng, "De", 14); relation = "same-secret-disjoint"; break;
+            // Code review t4r4 (GLM Important 1): x's secret holds a multi-line value and a one-line value, placed apart, on a
+            // line of the multi-line value outside it, or inside it (the r3 fold takes in only the last).
+            case 19 or 20 or 21:
+                var m2 = Random(rng, "Qb", 12);
+                d1 = Random(rng, "Qa", 12) + "\n" + m2;
+                (d5, overlap, relation) = rng.Next(3) switch
+                {
+                    0 => (Random(rng, "Df", 14), null, "multi-and-line-apart"),
+                    1 => (Random(rng, "Df", 14), "", "multi-and-line-outside"),
+                    _ => (m2[1..11], null, "multi-and-line-inside"),
+                };
+                if (overlap == "")
+                    overlap = d1 + " # " + d5;
+                break;
             default: relation = "none"; break;
         }
         // The value each relation is about, and the text that places it (picked first: the pool is used from its end).
@@ -152,7 +167,9 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
             "y-is-multi" or "multi-m-and-z" => (dm, dm),
             "same-secret-inside" => (d5, d1),
             "same-secret-overlap" => (d5, overlap),
-            "same-secret-disjoint" => (d5, d5),
+            "same-secret-disjoint" or "multi-and-line-apart" => (d5, d5),
+            "multi-and-line-outside" => (d5, overlap),
+            "multi-and-line-inside" => (d5, d1),
             _ => ((string?)null, (string?)null),
         };
         List<(string, string)> values =
@@ -163,7 +180,7 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
         List<string> pool = relation == "same-secret-overlap"
             ? [vx, vp, vy, d2, d3, dm, "Pa" + Random(rng, "", 14)]
             : [vx, vp, vy, d1, d2, d3, dm, B64(d1), B64(d2), "Pa" + Random(rng, "", 14)];
-        if (relation == "same-secret-disjoint")
+        if (relation is "same-secret-disjoint" or "multi-and-line-apart")
             pool.Add(d5!);
         if (overlap is not null)
             pool.Add(overlap);
@@ -184,9 +201,10 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
             // A value whose only line break is its last is placed as a block, or as a line (its break the line's own).
             var trailing = multi && p.IndexOf('\n') == p.Length - 1;
             var template = trailing ? new[] { 1, 7 }[rng.Next(2)] : multi ? new[] { 1, 2, 3, 7 }[rng.Next(4)] : rng.Next(1, 10);
-            // Two values of one secret on one line would be two reports of one token there; disjoint ones get lines of their own.
-            if (template == 9 && relation == "same-secret-disjoint")
-                template = 1;
+            // A line of only spaces in a block is a blank line to YAML (its spaces are not content): such a value is never
+            // a block's content, so it is placed as a line.
+            if (template == 7 && p.TrimEnd('\n').Split('\n').Any(static l => l.Length > 0 && string.IsNullOrWhiteSpace(l)))
+                template = 2;
             var shape = multi && template != 7 ? "multi-line" : null;
             switch (template)
             {
@@ -211,8 +229,6 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
                     break;
                 default:
                     var q = pool.Count > 0 ? pool[^1] : vx;
-                    if (relation == "same-secret-disjoint" && (q == d1 || q == d5))
-                        q = vx;
                     if (pool.Count > 0 && !q.Contains('\n'))
                         pool.RemoveAt(pool.Count - 1);
                     lines.Add(q.Contains('\n') ? new($"k{k}: {p}", "value") : new($"k{k}: {p} # {q}", "two-values"));
@@ -244,6 +260,23 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
 
     // ── the oracle ──────────────────────────────────────────────────────────────────
 
+    /// <summary>A placement of a value a merge set aside: where it is, and whether it survived (null: can't be told).</summary>
+    private sealed record Placement(string Value, HashSet<string> Group, int Start, int End, int First, int Last, bool ShortInWord, bool? Survived);
+
+    /// <summary>How many times the first or the last third of <paramref name="text"/> is in <paramref name="within"/> (the larger).</summary>
+    private static int Survivors(string text, string within)
+    {
+        var third = Math.Min(Math.Max(4, text.Length / 3), text.Length);
+        static int Count(string within, string part)
+        {
+            var n = 0;
+            for (var at = within.IndexOf(part, StringComparison.Ordinal); at >= 0; at = within.IndexOf(part, at + 1, StringComparison.Ordinal))
+                n++;
+            return n;
+        }
+        return Math.Max(Count(within, text[..third]), Count(within, text[^third..]));
+    }
+
     /// <summary>The first broken rule (null: none), how many occurrences were checked, and the shape of each.</summary>
     private static (string? Failure, int Checked, List<(string Shape, string Value)> Judged) Check(Case @case, FingerprintKeys keys)
     {
@@ -269,66 +302,79 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
             return i >= 0 ? i + 1 : ~i;
         }
 
-        var checkedCount = 0;
+        // Every placement of every value a merge set aside: each place its text (or its base64) is in the file, and each
+        // block placed with it as content. Code review t4r4 (GLM): a value placed more than once is judged too.
+        List<Placement> placements = [];
         foreach (var value in @case.Values.Where(v => v.Token.EndsWith(SecretsDb.DiscardedSuffix, StringComparison.Ordinal)).Select(v => v.Value).Distinct())
         {
             var group = @case.Values.Where(v => v.Value == value).Select(v => v.Token).ToHashSet(StringComparer.Ordinal);
-            // The placement: the value (or its base64) once in the file, or a block placed with it as its content.
-            List<(int Start, string Text)> found = [];
-            foreach (var text in new[] { value, B64(value) })
+            foreach (var text in new[] { value, B64(value) }.Distinct())
             {
+                List<int> starts = [];
                 for (var at = content.IndexOf(text, StringComparison.Ordinal); at >= 0; at = content.IndexOf(text, at + 1, StringComparison.Ordinal))
-                    found.Add((at, text));
+                    starts.Add(at);
+                // Survival by the text's first and last thirds: all its placements, none, or (mixed) not judged.
+                var placedCount = Survivors(text, content);
+                var survivors = Survivors(text, outputText);
+                foreach (var at in starts)
+                    placements.Add(new(value, group, at, at + text.Length, LineOf(at), LineOf(at + text.Length - 1),
+                        text.Length < Validation.ShortValueLength && !TokenBoundary.IsDelimited(content, at, text.Length),
+                        survivors == 0 ? false : survivors >= placedCount ? true : null));
             }
-            var blocks = @case.Lines.Where(l => l.BlockValue == value).ToList();
-            int first, last;
-            string placed;
-            bool shortInWord;
-            if (found.Count == 1 && blocks.Count == 0)
+            foreach (var block in @case.Lines.Where(l => l.BlockValue == value))
             {
-                var (start, text) = found[0];
-                (first, last, placed) = (LineOf(start), LineOf(start + text.Length - 1), text);
-                shortInWord = text.Length < Validation.ShortValueLength && !TokenBoundary.IsDelimited(content, start, text.Length);
+                var keyLine = LineOf(content.IndexOf(block.Text, StringComparison.Ordinal));
+                // The content lines the generator wrote (code review t4r4, GLM Minor 1, MiMo Minor 1), not the value's.
+                var (first, last) = (keyLine + 1, keyLine + block.Text.Split('\n').Length - 1);
+                var longest = value.Split('\n').MaxBy(static l => l.Length)!;
+                placements.Add(new(value, group, lineStarts[first - 1], last < lineStarts.Count ? lineStarts[last] : content.Length, first, last,
+                    false, Survivors(longest, outputText) > 0));
             }
-            else if (found.Count == 0 && blocks.Count == 1)
-            {
-                var keyLine = LineOf(content.IndexOf(blocks[0].Text, StringComparison.Ordinal));
-                (first, last, placed, shortInWord) = (keyLine + 1, keyLine + value.Split('\n').Length,
-                    value.Split('\n').MaxBy(static l => l.Length)!, false);
-            }
-            else
-                continue; // not placed, or placed more than once: no single occurrence to judge
+        }
 
-            var third = Math.Max(4, placed.Length / 3);
-            var survived = outputText.Contains(placed[..Math.Min(third, placed.Length)], StringComparison.Ordinal)
-                || outputText.Contains(placed[^Math.Min(third, placed.Length)..], StringComparison.Ordinal);
+        var checkedCount = 0;
+        bool Contributes(Placement q) => q.Survived == true && !q.ShortInWord;
+        bool Contains(Placement outer, Placement inner) =>
+            !ReferenceEquals(outer, inner) && outer.Group.Overlaps(inner.Group) && outer.Start <= inner.Start && inner.End <= outer.End
+            && (outer.End - outer.Start > inner.End - inner.Start || outer.Start < inner.Start);
+        // A placement owns a report when it contributes one and no contributing placement of a shared token contains it
+        // (that one's report covers it: the folds of R26 "Once" and the controller's r3 ruling).
+        bool Owns(Placement q) => Contributes(q) && !placements.Exists(o => Contributes(o) && Contains(o, q));
+        foreach (var p in placements)
+        {
+            if (p.Survived is null)
+                continue; // some of a text's placements are gone and some not: no telling which
+            var multi = p.First < p.Last;
+            // The reports that answer for this placement: of a token holding its value, over all its lines. A report over
+            // several lines answers for a one-line placement only when a multi-line placement it covers contains it.
             List<(string Token, string Reason, int First, int Last)> reports =
             [
-                // A report is the placement's when its lines nest with the placement's (one inside the other): a value of
-                // the same token on lines that only overlap (two values of one secret, code review t4r3) is another's.
-                .. report.Skipped.Where(s => group.Contains(s.Token)
-                        && ((first <= s.FirstLine && s.LastLine <= last) || (s.FirstLine <= first && last <= s.LastLine)))
-                    .Select(s => (s.Token, s.Reason.ToString(), s.FirstLine, s.LastLine)),
-                .. report.Unreplaced.Where(u => group.Contains(u.Token) && first <= u.LineNumber && u.LineNumber <= last)
+                .. report.Skipped.Where(r => p.Group.Contains(r.Token) && r.FirstLine <= p.First && p.Last <= r.LastLine
+                        && (multi || r.FirstLine == r.LastLine
+                            || placements.Exists(q => q.First < q.Last && q.Group.Contains(r.Token) && q.Start <= p.Start && p.End <= q.End
+                                                      && r.FirstLine <= q.First && q.Last <= r.LastLine)))
+                    .Select(r => (r.Token, r.Reason.ToString(), r.FirstLine, r.LastLine)),
+                .. report.Unreplaced.Where(u => p.Group.Contains(u.Token) && p.First <= u.LineNumber && u.LineNumber <= p.Last)
                     .Select(u => (u.Token, "Unreplaced", u.LineNumber, u.LineNumber)),
             ];
-            var described = $"value {Escape(value)} of {string.Join("/", group.Order(StringComparer.Ordinal))} on lines {first}-{last} " +
-                $"(survived: {survived}) got [{string.Join(", ", reports.Select(r => $"{r.Token}:{r.Reason}"))}]";
+            // The reports expected there: this placement's (or its container's), and on its one line those of the other
+            // placements of the same token set that own one (two values of one secret side by side stay two).
+            var owners = placements.Where(q => Owns(q) && (ReferenceEquals(q, p) || Contains(q, p)
+                || (!multi && q.First == p.First && q.Last == p.Last && !Contains(p, q) && q.Group.SetEquals(p.Group)))).ToList();
+            if (!multi && placements.Exists(q => !ReferenceEquals(q, p) && Owns(q) && q.First == p.First && q.Last == p.Last
+                    && q.Group.Overlaps(p.Group) && !q.Group.SetEquals(p.Group)))
+                continue; // tokens shared only in part on one line: whose report is whose can't be told
+            var expected = owners.Count;
+            var described = $"value {Escape(p.Value)} of {string.Join("/", p.Group.Order(StringComparer.Ordinal))} on lines {p.First}-{p.Last} " +
+                $"(survived: {p.Survived}, expected {expected}) got [{string.Join(", ", reports.Select(r => $"{r.Token}:{r.Reason}({r.First}-{r.Last})"))}]";
             checkedCount++;
-            shapes.Add((shapeOfLine[first], value));
-            if (shortInWord || !survived)
-            {
-                if (reports.Count != 0)
-                    return ($"{described}, expected none ({(shortInWord ? "a short value inside a word is no occurrence" : "the value is gone")})", checkedCount, shapes);
-                continue;
-            }
+            shapes.Add((shapeOfLine[p.First], p.Value));
             // T63 names every token on a continuation line it keeps: one report per token, at least one (GLM t4r1 M6: only
             // T63's own reason, not T22's InBlockScalar).
-            var continuation = reports.Count > 0 && reports.All(r => r.Reason is nameof(SkippedReason.ContinuationLine));
-            // No same-token double is allowed any more: controller ruling (T60 Task 4 r3), a token's line hit inside its own
-            // reported multi-line occurrence is folded into it, so "never two" holds literally.
-            if (continuation ? reports.Select(r => r.Token).Distinct().Count() != reports.Count : reports.Count != 1)
-                return ($"{described}, expected exactly one", checkedCount, shapes);
+            var continuation = expected > 0 && reports.Count > 0 && reports.All(r => r.Reason is nameof(SkippedReason.ContinuationLine));
+            // No same-token double: controller ruling (T60 Task 4 r3), so "never two" holds literally.
+            if (continuation ? reports.Select(r => r.Token).Distinct().Count() != reports.Count : reports.Count != expected)
+                return ($"{described}, expected {expected}", checkedCount, shapes);
         }
         return (null, checkedCount, shapes);
     }
