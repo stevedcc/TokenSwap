@@ -179,6 +179,12 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
         // Brief T60, R26: T20 blocks equal only to values a merge set aside, left in place and reported once: their
         // content lines and raw range, and the token.
         List<(int FirstLine, int LastLine, int Start, int End, string Token)> setAsideBlocks = [];
+        // Controller ruling (T60 Task 4 r3): a value's one-line SetAside reports wait for the multi-line decision below
+        // (with the raw span of the hit), so one lying wholly inside a reported multi-line occurrence of its own token
+        // is folded into that report instead of reported again.
+        List<(SkippedValue Report, int Start, int End)> lineSetAside = [];
+        void SetAsideOnLine(int line, string token, int start, int end) =>
+            lineSetAside.Add((new SkippedValue(line + 1, line + 1, token, SkippedReason.SetAside), start, end));
         bool InOwnBlock(int line, string token) =>
             setAsideBlocks.Exists(b => b.Token == token && b.FirstLine <= line && line <= b.LastLine);
 
@@ -214,10 +220,10 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
                     replacedRanges.Add((multi.Start, multi.End));
                     // What the line path's finder sees in the kept text: before the value on line a, after it (and after
                     // the marker it consumed) on line b.
-                    ReportKept(original[..(multi.Start - lineStarts[i])], i, skipped);
-                    ReportKept(lines[multi.Last][(multi.MarkerEnd - lineStarts[multi.Last])..], multi.Last, skipped);
+                    ReportKept(original[..(multi.Start - lineStarts[i])], i, lineStarts[i], skipped, SetAsideOnLine);
+                    ReportKept(lines[multi.Last][(multi.MarkerEnd - lineStarts[multi.Last])..], multi.Last, multi.MarkerEnd, skipped, SetAsideOnLine);
                     // Brief T60, R26 (GLM r16 M-2): a value a merge set aside that crosses the edge of the removed text.
-                    ReportCrossing(lines, lineStarts, i, multi.Last, multi.Start, multi.MarkerEnd, skipped);
+                    ReportCrossing(lines, lineStarts, i, multi.Last, multi.Start, multi.MarkerEnd, SetAsideOnLine);
                     lines[i] = after;
                     for (var j = i + 1; j <= multi.Last; j++)
                     {
@@ -243,7 +249,7 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
                 {
                     var keyLine = $"{block.Indent}{block.Key} {ToCommentProcessor.Replacement(token)}";
                     // Brief T60, R26: a value a merge set aside crossing the edge of the replaced lines (none can today).
-                    ReportCrossing(lines, lineStarts, i, block.EndLine - 1, lineStarts[i], blockEnd, skipped);
+                    ReportCrossing(lines, lineStarts, i, block.EndLine - 1, lineStarts[i], blockEnd, SetAsideOnLine);
                     diffs.Add(new LineDiff(i + 1, original, keyLine));
                     replacedNames.Add(BaseName(token));
                     replacedRanges.Add((lineStarts[i], blockEnd));
@@ -259,7 +265,7 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
             var (taken, rejected) = SelectToComment(original);
             var offset = lineStarts[i];
             // Brief T60, R26: the line's occurrences of values a merge set aside, decided before the exits below.
-            ReportSetAside(original, i, offset, taken, rejected, blockContent[i], InsideLeft, InOwnBlock, skipped);
+            ReportSetAside(original, i, offset, taken, rejected, blockContent[i], InsideLeft, InOwnBlock, SetAsideOnLine);
             if (taken.Count == 0 && rejected.Count == 0)
                 continue;
             if (blockContent[i] && EncodedTokens([.. taken.Values, .. rejected]) is [_, ..] encoded)
@@ -331,6 +337,7 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
         // Brief T60, R26 (GLM r14 Minor 13, GLM r15 M-1): a multi-line occurrence of a value a merge set aside, decided
         // once the replacements and the left reports are complete: silent only when a replacement covers it whole,
         // another token's reported left occurrence has its span, or it is the content of its own token's T20 block.
+        List<MultiLineOccurrence> reportedDiscarded = [];
         foreach (var occurrence in discardedMultiLine)
         {
             if (replacedRanges.Exists(r => r.Start <= occurrence.Start && occurrence.End <= r.End)
@@ -338,6 +345,15 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
                 || setAsideBlocks.Exists(b => b.Token == occurrence.Token && b.Start <= occurrence.Start && occurrence.End <= b.End))
                 continue;
             skipped.Add(new SkippedValue(occurrence.First + 1, occurrence.Last + 1, occurrence.Token, SkippedReason.SetAside));
+            reportedDiscarded.Add(occurrence);
+        }
+        // Controller ruling (T60 Task 4 r3), superseding the brief's accepted same-token double (R26 "Once", MiMo r14 I-1 b):
+        // a line hit wholly inside a reported multi-line occurrence of its own token is that occurrence's (its report
+        // covers the hit's line); every other one is reported. Partial overlap of two values stays two reports.
+        foreach (var (report, start, end) in lineSetAside)
+        {
+            if (!reportedDiscarded.Exists(d => d.Token == report.Token && d.Start <= start && end <= d.End))
+                skipped.Add(report);
         }
         List<SkippedValue> ordered = [.. skipped.OrderBy(static s => s.FirstLine).ThenBy(static s => s.LastLine)
             .ThenBy(static s => s.Token, StringComparer.Ordinal)];
@@ -377,7 +393,7 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
     /// is reported <see cref="SkippedReason.SetAside"/> unless one of those reports has its span (nothing in kept text is
     /// replaced).
     /// </summary>
-    private void ReportKept(string kept, int line, List<SkippedValue> skipped)
+    private void ReportKept(string kept, int line, int offset, List<SkippedValue> skipped, Action<int, string, int, int> setAside)
     {
         var (taken, rejected) = SelectToComment(kept);
         var reported = Reportable([.. taken.Values, .. rejected], []);
@@ -386,7 +402,7 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
         foreach (var occurrence in DiscardedOccurrences(kept))
         {
             if (!reported.Exists(s => SameSpan(s, occurrence)))
-                skipped.Add(new SkippedValue(line + 1, line + 1, occurrence.Token, SkippedReason.SetAside));
+                setAside(line, occurrence.Token, offset + occurrence.RawStart, offset + occurrence.RawEnd);
         }
     }
 
@@ -395,7 +411,7 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
     /// <see cref="SelectToComment"/> would give it if its entry were the only one (<see cref="Start"/>..<see cref="End"/>),
     /// and its raw hit (<see cref="RawStart"/>..<see cref="RawEnd"/>).
     /// </summary>
-    private readonly record struct SetAsideOccurrence(int Start, int End, int RawStart, int RawEnd, string Token);
+    private readonly record struct SetAsideOccurrence(int Start, int End, int RawStart, int RawEnd, string Token, string Text);
 
     private static bool SameSpan(Span span, SetAsideOccurrence occurrence) =>
         span.Token != occurrence.Token && span.Start == occurrence.Start && span.End == occurrence.End;
@@ -405,9 +421,13 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
     /// text a replacement keeps on one): every hit of a <c>:discarded</c> token, whether or not
     /// <see cref="ToCommentProcessor.FillsBack"/> holds, except a short value's hit that isn't delimited (T30). Grouped
     /// before anything else: one span held by entries of several secrets is one occurrence, of the ordinally first token;
-    /// a hit of one token inside another of that token is one occurrence (another form of it: base64url inside base64).
-    /// Two hits of one token that only overlap are two: <c>name:discarded</c> names every entry of a secret, so they may be
-    /// two values (code review t4r2).
+    /// a hit of one token inside another of that token is one occurrence (another form of it, base64url inside base64, or
+    /// a value of a secret inside another of its values), and so are two overlapping hits of one token and one text (a
+    /// value that overlaps itself, code review t4r3); then two occurrences whose spans with their quotes are equal are
+    /// one, of the ordinally first token. Two hits of one token and different texts that only overlap are two:
+    /// <c>name:discarded</c> names every entry of a secret, so they may be two values (code review t4r2). Each fold looks
+    /// at raw spans in raw order, so no order of the extended spans lets a contained hit escape (code review t4r3, MiMo
+    /// Minor 2).
     /// </summary>
     private List<SetAsideOccurrence> DiscardedOccurrences(string text)
     {
@@ -425,23 +445,30 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
                 (start, end) = (at, at + match.Length);
                 break;
             }
-            found.Add(new SetAsideOccurrence(start, end, rawStart, rawEnd, hit.Name));
+            found.Add(new SetAsideOccurrence(start, end, rawStart, rawEnd, hit.Name, matched));
         }
         // A hit of one raw span under several tokens is their one value (in that form): the ordinally first token keeps it,
         // before the forms of one token are folded (one inside another), so x's and z's base64url inside their base64 stay
         // one occurrence.
         var bySpan = found.GroupBy(static o => (o.RawStart, o.RawEnd))
             .Select(static g => g.OrderBy(static o => o.Token, StringComparer.Ordinal).First());
-        List<SetAsideOccurrence> grouped = [];
-        foreach (var occurrence in bySpan.OrderBy(static o => o.Start).ThenByDescending(static o => o.End - o.Start)
+        List<SetAsideOccurrence> forms = [];
+        foreach (var occurrence in bySpan.OrderBy(static o => o.RawStart).ThenByDescending(static o => o.RawEnd - o.RawStart)
                      .ThenBy(static o => o.Token, StringComparer.Ordinal))
         {
-            if (grouped.Exists(g => (g.Start == occurrence.Start && g.End == occurrence.End)
-                                    || (g.Token == occurrence.Token && g.RawStart <= occurrence.RawStart && occurrence.RawEnd <= g.RawEnd)))
+            if (forms.Exists(g => g.Token == occurrence.Token
+                                  && ((g.RawStart <= occurrence.RawStart && occurrence.RawEnd <= g.RawEnd)
+                                      || (g.Text == occurrence.Text && g.RawStart < occurrence.RawEnd && occurrence.RawStart < g.RawEnd))))
                 continue;
-            grouped.Add(occurrence);
+            forms.Add(occurrence);
         }
-        return grouped;
+        List<SetAsideOccurrence> grouped = [];
+        foreach (var occurrence in forms.OrderBy(static o => o.Token, StringComparer.Ordinal))
+        {
+            if (!grouped.Exists(g => g.Start == occurrence.Start && g.End == occurrence.End))
+                grouped.Add(occurrence);
+        }
+        return [.. grouped.OrderBy(static o => o.RawStart)];
     }
 
     /// <summary>
@@ -453,7 +480,7 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
     /// <see cref="InsideLeft"/> is not applied to the occurrence itself.
     /// </summary>
     private void ReportSetAside(string line, int i, int offset, SortedList<int, Span> taken, List<Span> rejected, bool blockContent,
-        Func<int, int, bool> insideLeft, Func<int, string, bool> inOwnBlock, List<SkippedValue> skipped)
+        Func<int, int, bool> insideLeft, Func<int, string, bool> inOwnBlock, Action<int, string, int, int> setAside)
     {
         var occurrences = DiscardedOccurrences(line);
         if (occurrences.Count == 0)
@@ -469,7 +496,7 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
                 || (!blockKept && taken.Values.Any(s => s.Token != occurrence.Token && s.Start <= occurrence.Start && occurrence.End <= s.End))
                 || reported.Exists(s => SameSpan(s, occurrence)))
                 continue;
-            skipped.Add(new SkippedValue(i + 1, i + 1, occurrence.Token, SkippedReason.SetAside));
+            setAside(i, occurrence.Token, offset + occurrence.RawStart, offset + occurrence.RawEnd);
         }
     }
 
@@ -480,7 +507,8 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
     /// of the value in the file: reported on the line it starts on. One inside it is removed with it; one wholly outside
     /// it is in the kept text (<see cref="ReportKept"/>).
     /// </summary>
-    private void ReportCrossing(string[] lines, List<int> lineStarts, int first, int last, int removedStart, int removedEnd, List<SkippedValue> skipped)
+    private void ReportCrossing(string[] lines, List<int> lineStarts, int first, int last, int removedStart, int removedEnd,
+        Action<int, string, int, int> setAside)
     {
         for (var j = first; j <= last; j++)
         {
@@ -488,7 +516,7 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
             {
                 var (start, end) = (lineStarts[j] + occurrence.RawStart, lineStarts[j] + occurrence.RawEnd);
                 if (start < removedEnd && removedStart < end && !(removedStart <= start && end <= removedEnd))
-                    skipped.Add(new SkippedValue(j + 1, j + 1, occurrence.Token, SkippedReason.SetAside));
+                    setAside(j, occurrence.Token, start, end);
             }
         }
     }
@@ -508,8 +536,9 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
     /// Brief T50b Task 3 (#399): the occurrences in the raw <paramref name="content"/> (and its line-ending views)
     /// whose raw span holds a <c>\n</c>, selected as <see cref="Select"/> does: priority order, no overlap, short values
     /// only where delimited. Brief T60 (#312), R26: with <paramref name="discarded"/>, the occurrences of values a merge
-    /// set aside instead: none dropped for an overlap; one raw span under several tokens, and one token's form inside
-    /// another of its forms, are one occurrence, and so are two whose spans with their quotes are equal. Without it,
+    /// set aside instead: none dropped for an overlap; one raw span under several tokens, and one token's hit inside
+    /// another of its hits (another form, or another value of the same secret), are one occurrence, and so are two whose
+    /// spans with their quotes are equal. Without it,
     /// every other value.
     /// </summary>
     private List<MultiLineOccurrence> SelectMultiLine(string content, List<int> lineStarts, bool discarded)
@@ -525,12 +554,15 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
         if (discarded)
         {
             // Code review t4r1 (MiMo Finding 1), R26 "Once": no selection among the values a merge set aside, so an
-            // occurrence that overlaps another without equalling it is never dropped. A form of one token inside another
-            // of its forms is one occurrence (code review t4r2: only inside, since one token names every entry of a
-            // secret and two of them may overlap). Equal spans under several tokens are folded after the quotes are
-            // added, below (that fold takes equal raw spans in too).
+            // occurrence that overlaps another without equalling it is never dropped. As on the line path: one raw span
+            // under several tokens is grouped first, to the ordinally first token (R26 "before anything else"; code
+            // review t4r3, MiMo Minor 3: z holding a value x holds inside another of its values); then a hit of one token
+            // inside another of its hits is one occurrence (code review t4r2: only inside, since one token names every
+            // entry of a secret and two of them may overlap); equal spans with their quotes are folded below.
             var bySpan = Entries(content, hits, wholeTokenShortValues: true)
-                .SelectMany(static e => e.Spans.Select(sp => new Span(sp.Start, sp.End, "", e.Entry.Token, e.Entry.Kind)));
+                .SelectMany(static e => e.Spans.Select(sp => new Span(sp.Start, sp.End, "", e.Entry.Token, e.Entry.Kind)))
+                .GroupBy(static sp => (sp.Start, sp.End))
+                .Select(static g => g.OrderBy(static sp => sp.Token, StringComparer.Ordinal).First());
             selected = [];
             foreach (var span in bySpan.OrderBy(static sp => sp.Start).ThenByDescending(static sp => sp.End - sp.Start)
                          .ThenBy(static sp => sp.Token, StringComparer.Ordinal))

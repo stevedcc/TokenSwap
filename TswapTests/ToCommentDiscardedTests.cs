@@ -335,6 +335,60 @@ public sealed class ToCommentDiscardedTests
         Assert.Equal([SetAside(1, "x:discarded", 2)], Skipped(report));
     }
 
+    /// <summary>
+    /// Controller ruling (T60 Task 4 r3): a token's line hit (here its whitespace-stripped form) inside its own reported
+    /// multi-line occurrence is folded into it: one report, over the occurrence's lines, never the brief's former
+    /// same-token double. Values with whitespace line breaks around one line of text.
+    /// </summary>
+    [Theory]
+    [InlineData("ABCDEFGH12\n\n", 3)]
+    [InlineData("ABCDEFGH12\n \n", 3)]
+    [InlineData("\nABCDEFGH12", 2)]
+    [InlineData("ABCDEFGH12\n", 2)]
+    public void AValueWhoseTextIsOnOneLine_WithLineBreaksAroundIt_IsReportedOnce_OverItsLines(string value, int lastLine)
+    {
+        var report = Report($"k0: \"{value}\"\n", ("x:discarded", value));
+
+        Assert.Equal([SetAside(1, "x:discarded", lastLine)], Skipped(report));
+    }
+
+    /// <summary>
+    /// Code review t4r3 (MiMo Minor 2): two values of one secret, one inside the other, the inner one's span extended by a
+    /// quote to start where the outer one's raw span does: still one occurrence on the line path.
+    /// </summary>
+    [Fact]
+    public void AnEntryInsideAnotherOfTheSameSecret_WhoseQuoteExtendsItsSpan_IsOneOccurrence()
+    {
+        var report = Report("k0: \"BCDEFGHI\"\n", ("x:discarded", "\"BCDEFGHI"), ("x:discarded", "BCDEFGHI"));
+
+        Assert.Equal([SetAside(1, "x:discarded")], Skipped(report));
+    }
+
+    /// <summary>
+    /// Code review t4r3 (MiMo Minor 3): x holds V1 and V2 (V2 inside V1), z holds V2's text: placed once as V1, one
+    /// occurrence, of x, as on the line path (one span under several tokens is grouped before anything else).
+    /// </summary>
+    [Fact]
+    public void AMultiLineValueInsideAnotherOfXs_WhichZAlsoHolds_IsOneOccurrence()
+    {
+        var report = Report($"{P1}\n{P2}\n{P3}\n", ("x:discarded", $"{P1}\n{P2}\n{P3}"), ("x:discarded", $"{P2}\n{P3}"),
+            ("z:discarded", $"{P2}\n{P3}"));
+
+        Assert.Equal([SetAside(1, "x:discarded", 3)], Skipped(report));
+    }
+
+    /// <summary>
+    /// Code review t4r3 (GLM Minor 1): a periodic value overlaps itself (two hits of one text, one token, on one line):
+    /// one occurrence, one warning. Two different values of one secret overlapping on a line stay two.
+    /// </summary>
+    [Fact]
+    public void APeriodicEntryOverlappingItselfOnALine_IsOneOccurrence()
+    {
+        var report = Report("k: ABCDABCDABCD\n", ("x:discarded", "ABCDABCD"));
+
+        Assert.Equal([SetAside(1, "x:discarded")], Skipped(report));
+    }
+
     [Fact]
     public void AMultiLineEntryAlone_IsReportedOnceOverItsLines()
     {

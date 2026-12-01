@@ -18,7 +18,7 @@ namespace TswapTests;
 public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
 {
     private const int Seed = 4_312;
-    private const int Cases = 400;
+    private const int Cases = 800;
     private const string Alnum = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     private static readonly byte[] Key = [.. Enumerable.Range(11, 32).Select(i => (byte)i)];
 
@@ -36,7 +36,7 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
     private sealed record Line(string Text, string Shape, string? BlockValue = null);
 
     /// <summary>Code review t4r1 (MiMo Finding 4): each shape and relation must be judged at least this often.</summary>
-    private const int Floor = 5;
+    private const int Floor = 8;
 
     private static readonly string[] Shapes =
         ["value", "quoted", "prose", "in-word", "env", "comment", "block", "block-multi-line", "block-trailing-lf", "continuation",
@@ -44,7 +44,8 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
 
     private static readonly string[] Relations =
         ["none", "y-is-entry", "y-holds-entry", "x-and-z", "straddle-prose", "straddle-comment", "y-is-multi", "space",
-         "overlapping-multi", "previous-is-entry", "trailing-lf", "multi-x-and-z"];
+         "overlapping-multi", "previous-is-entry", "trailing-lf", "multi-m-and-z", "break-break", "break-space-break",
+         "leading-break", "same-secret-inside", "same-secret-overlap", "same-secret-disjoint"];
 
     [Fact]
     public void Tocomment_EveryDiscardedOccurrence_EndsInExactlyOneReport_NeverNoneNeverTwo_OverGeneratedFiles()
@@ -101,9 +102,11 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
         var d3 = Random(rng, "Ds", 4);
         var dm = Random(rng, "Ma", 12) + "\n" + Random(rng, "Mb", 12);
         var vp = Random(rng, "Xp", 14);
+        // A second value of x's secret (code review t4r3, GLM): x:discarded names every entry, so one token holds two values.
+        string? d5 = null;
         string? overlap = null;
         string relation;
-        switch (rng.Next(15))
+        switch (rng.Next(21))
         {
             case 0 or 1: vy = d1; relation = "y-is-entry"; break; // y's current value is x's entry
             case 2: vy = "Yp-" + d1 + "-q"; relation = "y-holds-entry"; break; // y's value holds x's entry as a proper part
@@ -122,21 +125,46 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
                 break;
             case 10: vp = d1; relation = "previous-is-entry"; break; // x's previous value is x's entry (GLM M6)
             case 11: d1 = Random(rng, "Da", 14) + "\n"; relation = "trailing-lf"; break; // only a final line break (GLM I1)
-            case 12: d2 = dm; relation = "multi-x-and-z"; break; // m and z hold one multi-line value (code review t4r2, MiMo F2)
+            case 12: d2 = dm; relation = "multi-m-and-z"; break; // m and z hold one multi-line value (code review t4r2, MiMo F2)
+            // Code review t4r3 (MiMo Important 1): text on one line with whitespace line breaks around it.
+            case 13: d1 = Random(rng, "Da", 14) + "\n\n"; relation = "break-break"; break;
+            case 14: d1 = Random(rng, "Da", 14) + "\n \n"; relation = "break-space-break"; break;
+            case 15: d1 = "\n" + Random(rng, "Da", 14); relation = "leading-break"; break;
+            // Code review t4r3 (GLM): two values of x's secret: one inside the other, overlapping (multi-line), disjoint.
+            case 16: d5 = d1[2..12]; relation = "same-secret-inside"; break;
+            case 17:
+                var p2 = Random(rng, "Pb", 12);
+                d1 = Random(rng, "Pa", 12) + "\n" + p2;
+                d5 = p2 + "\n" + Random(rng, "Pc", 12);
+                overlap = d1 + "\n" + d5.Split('\n')[1];
+                relation = "same-secret-overlap";
+                break;
+            case 18: d5 = Random(rng, "De", 14); relation = "same-secret-disjoint"; break;
             default: relation = "none"; break;
         }
         // The value each relation is about, and the text that places it (picked first: the pool is used from its end).
         var (relationValue, forced) = relation switch
         {
-            "y-is-entry" or "x-and-z" or "space" or "previous-is-entry" or "trailing-lf" => (d1, d1),
+            "y-is-entry" or "x-and-z" or "space" or "previous-is-entry" or "trailing-lf" or "break-break" or "break-space-break"
+                or "leading-break" => (d1, d1),
             "y-holds-entry" => (d1, vy),
             "straddle-prose" or "straddle-comment" or "overlapping-multi" => (d2, overlap),
-            "y-is-multi" or "multi-x-and-z" => (dm, dm),
+            "y-is-multi" or "multi-m-and-z" => (dm, dm),
+            "same-secret-inside" => (d5, d1),
+            "same-secret-overlap" => (d5, overlap),
+            "same-secret-disjoint" => (d5, d5),
             _ => ((string?)null, (string?)null),
         };
         List<(string, string)> values =
             [("x", vx), ("x:previous", vp), ("y", vy), ("x:discarded", d1), ("z:discarded", d2), ("w:discarded", d3), ("m:discarded", dm)];
-        List<string> pool = [vx, vp, vy, d1, d2, d3, dm, B64(d1), B64(d2), "Pa" + Random(rng, "", 14)];
+        if (d5 is not null)
+            values.Add(("x:discarded", d5));
+        // A same-secret overlap is placed only as one text (its two values are never placed apart).
+        List<string> pool = relation == "same-secret-overlap"
+            ? [vx, vp, vy, d2, d3, dm, "Pa" + Random(rng, "", 14)]
+            : [vx, vp, vy, d1, d2, d3, dm, B64(d1), B64(d2), "Pa" + Random(rng, "", 14)];
+        if (relation == "same-secret-disjoint")
+            pool.Add(d5!);
         if (overlap is not null)
             pool.Add(overlap);
         pool = [.. pool.Distinct().OrderBy(_ => rng.Next())];
@@ -156,6 +184,9 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
             // A value whose only line break is its last is placed as a block, or as a line (its break the line's own).
             var trailing = multi && p.IndexOf('\n') == p.Length - 1;
             var template = trailing ? new[] { 1, 7 }[rng.Next(2)] : multi ? new[] { 1, 2, 3, 7 }[rng.Next(4)] : rng.Next(1, 10);
+            // Two values of one secret on one line would be two reports of one token there; disjoint ones get lines of their own.
+            if (template == 9 && relation == "same-secret-disjoint")
+                template = 1;
             var shape = multi && template != 7 ? "multi-line" : null;
             switch (template)
             {
@@ -180,6 +211,8 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
                     break;
                 default:
                     var q = pool.Count > 0 ? pool[^1] : vx;
+                    if (relation == "same-secret-disjoint" && (q == d1 || q == d5))
+                        q = vx;
                     if (pool.Count > 0 && !q.Contains('\n'))
                         pool.RemoveAt(pool.Count - 1);
                     lines.Add(q.Contains('\n') ? new($"k{k}: {p}", "value") : new($"k{k}: {p} # {q}", "two-values"));
@@ -260,7 +293,8 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
             else if (found.Count == 0 && blocks.Count == 1)
             {
                 var keyLine = LineOf(content.IndexOf(blocks[0].Text, StringComparison.Ordinal));
-                (first, last, placed, shortInWord) = (keyLine + 1, keyLine + value.Split('\n').Length, value.Split('\n')[0], false);
+                (first, last, placed, shortInWord) = (keyLine + 1, keyLine + value.Split('\n').Length,
+                    value.Split('\n').MaxBy(static l => l.Length)!, false);
             }
             else
                 continue; // not placed, or placed more than once: no single occurrence to judge
@@ -270,7 +304,10 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
                 || outputText.Contains(placed[^Math.Min(third, placed.Length)..], StringComparison.Ordinal);
             List<(string Token, string Reason, int First, int Last)> reports =
             [
-                .. report.Skipped.Where(s => group.Contains(s.Token) && s.FirstLine <= last && first <= s.LastLine)
+                // A report is the placement's when its lines nest with the placement's (one inside the other): a value of
+                // the same token on lines that only overlap (two values of one secret, code review t4r3) is another's.
+                .. report.Skipped.Where(s => group.Contains(s.Token)
+                        && ((first <= s.FirstLine && s.LastLine <= last) || (s.FirstLine <= first && last <= s.LastLine)))
                     .Select(s => (s.Token, s.Reason.ToString(), s.FirstLine, s.LastLine)),
                 .. report.Unreplaced.Where(u => group.Contains(u.Token) && first <= u.LineNumber && u.LineNumber <= last)
                     .Select(u => (u.Token, "Unreplaced", u.LineNumber, u.LineNumber)),
@@ -288,17 +325,8 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
             // T63 names every token on a continuation line it keeps: one report per token, at least one (GLM t4r1 M6: only
             // T63's own reason, not T22's InBlockScalar).
             var continuation = reports.Count > 0 && reports.All(r => r.Reason is nameof(SkippedReason.ContinuationLine));
-            // The brief's accepted double (R26 "Once", MiMo r14 I-1 b), exactly (code review t4r2, MiMo F1, GLM Minor 2): a
-            // value whose one line break is its last, outside a block, is a multi-line occurrence on its one line and a
-            // line hit of its whitespace-stripped form there: two SetAside reports of the same token, each over exactly
-            // the placement's one line. A T20 block is reported once (its own rule), and a value with a line break inside
-            // it never has a whole form on one of its lines, so a double there is a defect.
-            var sameTokenDouble = value.EndsWith('\n') && !value.AsSpan(0, value.Length - 1).Contains('\n') && first == last
-                && !shapeOfLine[first].StartsWith("block", StringComparison.Ordinal)
-                && reports.Count == 2 && reports.All(r => r == reports[0])
-                && reports[0].Reason == nameof(SkippedReason.SetAside) && reports[0].First == first && reports[0].Last == last;
-            if (sameTokenDouble)
-                continue;
+            // No same-token double is allowed any more: controller ruling (T60 Task 4 r3), a token's line hit inside its own
+            // reported multi-line occurrence is folded into it, so "never two" holds literally.
             if (continuation ? reports.Select(r => r.Token).Distinct().Count() != reports.Count : reports.Count != 1)
                 return ($"{described}, expected exactly one", checkedCount, shapes);
         }

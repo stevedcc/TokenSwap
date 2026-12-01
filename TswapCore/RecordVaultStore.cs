@@ -2289,8 +2289,8 @@ public sealed class RecordVaultStore : IFileVaultStore
             try
             {
                 merged = RecordMerge.MergeAll([.. current?.Inputs ?? [], state]);
-                // Brief T60 (#312), Task 4: an entry this merge created; the hook is raised once the checks below pass
-                // (code review t4r1, GLM M2: a refused merge kept nothing).
+                // Brief T60 (#312), Task 4: an entry this merge created; the hook is raised once the merge is written
+                // (code review t4r1 GLM M2, t4r2 GLM Minor 3: a refused or failed merge kept nothing).
                 if (CreatedEntries([.. (current?.Inputs ?? []).Select(i => i.Extensions), state.Extensions], merged.Extensions).Count > 0)
                     created.Add(merged);
             }
