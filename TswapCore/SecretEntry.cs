@@ -51,6 +51,15 @@ public sealed class SecretEntry : IDisposable
     /// </summary>
     internal IReadOnlyList<(string Path, byte[] Bytes)> FoldedCopies { get; init; } = [];
 
+    /// <summary>
+    /// Brief T60 (#312), ruling R8: the <c>0x0103</c> data of every input of this entry's merge (main file, folded
+    /// copies) whose <see cref="ValueLineageCodec.Read"/> gives <see cref="LineageRead.NewerFormat"/>.
+    /// </summary>
+    internal IReadOnlyList<byte[]> NewerLineages { get; init; } = [];
+
+    /// <summary>Brief T60 (#312), ruling R8: an input of this entry's merge carries a newer build's value lineage.</summary>
+    internal bool LineageNewerFormat => NewerLineages.Count > 0;
+
     /// <summary>Brief T16-S2b: the held value sections of a format 3 entry (null: decoded whole).</summary>
     internal IReadOnlyDictionary<Stamp, byte[]>? Sections => _sections;
 
@@ -129,6 +138,29 @@ public sealed class SecretEntry : IDisposable
             return null;
         return _store.OpenValueSection(_name, FileName, Metadata, version,
             previous ? Metadata.PreviousFingerprints : Metadata.Fingerprints, _sections!, _vaultKey);
+    }
+
+    /// <summary>
+    /// Brief T60 (#312), Task 3: the plaintext of the value a merge set aside under <paramref name="version"/> (an
+    /// entry of the merged lineage). Its section is opened through <see cref="RecordVaultStore.OpenValueSection"/> with
+    /// the entry's set (one <c>ValueDecrypted</c> call, the set checked against the value); an unsealed entry of a record
+    /// decoded whole gives a copy of its plaintext (ruling R1). The caller zeroes the array.
+    /// </summary>
+    /// <exception cref="UnreadableRecordException">No such entry, or its section can't be opened.</exception>
+    public byte[] DecryptDiscarded(Stamp version)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(version);
+        var entry = ValueLineageCodec.Read(Metadata.Extensions).Lineage?.Discarded.FirstOrDefault(e => e.Version.Equals(version))
+            ?? throw new UnreadableRecordException(_name, FileName, "no value a merge set aside has that version");
+        if (entry.Section.Length == 0)
+        {
+            if (_decoded?.UnsealedDiscards?.TryGetValue(version, out var plaintext) == true)
+                return (byte[])plaintext.Clone();
+            throw new UnreadableRecordException(_name, FileName, "a value a merge set aside is listed without its value section");
+        }
+        return _store.OpenValueSection(_name, FileName, Metadata, version, entry.Fingerprints,
+            new Dictionary<Stamp, byte[]> { [version] = entry.Section }, _vaultKey);
     }
 
     /// <summary>Zeroes a format 2 record's decoded values and the held value sections.</summary>

@@ -193,6 +193,103 @@ public sealed class VaultWriter : IDisposable
     }
 
     /// <summary>
+    /// Brief T60 (#312): the opened record's merged metadata, tombstone included; null for no record or an unreadable one.
+    /// </summary>
+    public RecordMetadata? Record(string name)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return Open(name).Entry?.Metadata;
+    }
+
+    /// <summary>
+    /// Brief T60 (#312), Task 3 (<c>restore --discarded</c>): stages the value a merge set aside under
+    /// <paramref name="stamp"/> (or the only one) as a new version; the entry is retired and its own burn issued again.
+    /// Refuses, in order: an unreadable record (named), no record (<c>Secret 'x' not found</c>), a newer-format lineage
+    /// (ruling R8), a tombstone without entries (not found), no entry, several and no stamp, the <c>--stamp</c> texts, a
+    /// section that can't be decrypted. Returns the entry's stamp.
+    /// </summary>
+    public Stamp RestoreDiscarded(string name, string? stamp, DateTime created)
+    {
+        var (entry, lineage) = OpenEntries(name);
+        var shown = Validation.Printable(name);
+        if (lineage.Discarded.Count == 0)
+            throw new TswapException($"'{shown}' has no value a merge set aside.");
+        if (stamp is null && lineage.Discarded.Count > 1)
+            throw new TswapException(
+                $"'{shown}' has {lineage.Discarded.Count} values a merge set aside; name one with --stamp (see 'tswap conflicts {shown}').");
+        var chosen = DiscardedStamps.Select(lineage, name, stamp)[0];
+        byte[] value;
+        try
+        {
+            value = entry.DecryptDiscarded(chosen.Version);
+        }
+        catch (UnreadableRecordException ex)
+        {
+            throw new TswapException(SecretsDb.UnreadableRecordText(name, ex.FileName));
+        }
+        _values.Add(value);
+        Stage(new ValueWrite(name, entry, value, Always: true, Restored: false, created, RestoredDiscarded: chosen.Version));
+        return chosen.Version;
+    }
+
+    /// <summary>
+    /// Brief T60 (#312), Task 3 (<c>conflicts --ack</c>): stages an acknowledgement on the entry <paramref name="stamp"/>
+    /// names, or, without one, on every open entry (<see cref="ConflictDisplay.Warns"/>). An entry at or below the
+    /// lineage's <c>Forgotten</c> is never acknowledged (its state stays forgotten): it is returned in
+    /// <c>Forgotten</c> instead. Refuses as <see cref="RestoreDiscarded"/> does, before naming entries. Returns how many
+    /// entries were acknowledged (0: nothing staged).
+    /// </summary>
+    public (int Acknowledged, IReadOnlyList<DiscardedValue> Forgotten) Acknowledge(string name, string? stamp, string? by, byte[] thisOrigin)
+    {
+        ArgumentNullException.ThrowIfNull(thisOrigin);
+        var (entry, lineage) = OpenEntries(name);
+        var named = stamp is null
+            ? ConflictDisplay.Of(entry.Metadata, thisOrigin).Where(ConflictDisplay.Warns).Select(v => v.Entry).ToList()
+            : DiscardedStamps.Select(lineage, name, stamp);
+        var forgotten = named.Where(e => e.Version.CompareTo(lineage.Forgotten) <= 0).ToList();
+        var acknowledged = named.Where(e => e.Version.CompareTo(lineage.Forgotten) > 0).Select(e => e.Version).ToList();
+        if (acknowledged.Count > 0)
+            Stage(new LineageWrite(name, entry, new AckEdit(acknowledged, by)));
+        return (acknowledged.Count, forgotten);
+    }
+
+    /// <summary>
+    /// Brief T60 (#312), Task 3 (<c>conflicts --clear</c>): stages the retirement of the entry <paramref name="stamp"/>
+    /// names, or of every entry. Refuses as <see cref="RestoreDiscarded"/> does. Returns how many (0: nothing staged).
+    /// </summary>
+    public int ClearDiscarded(string name, string? stamp)
+    {
+        var (entry, lineage) = OpenEntries(name);
+        var named = DiscardedStamps.Select(lineage, name, stamp);
+        if (named.Count > 0)
+            Stage(new LineageWrite(name, entry, new ClearEdit([.. named.Select(e => e.Version)])));
+        return named.Count;
+    }
+
+    /// <summary>
+    /// The entry commands' shared refusals, in order: an unreadable record (named first), no record at all, a newer-format
+    /// lineage (ruling R8: <see cref="ValueLineageCodec.Read"/> hides its entries, so "without entries" can't be decided),
+    /// a tombstone without entries; then the opened entry and its lineage.
+    /// </summary>
+    private (SecretEntry Entry, ValueLineage Lineage) OpenEntries(string name)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_committed)
+            throw new InvalidOperationException("This vault writer has committed already.");
+        var opened = Open(name);
+        if (opened.UnreadableFile is { } file)
+            throw new TswapException(SecretsDb.UnreadableRecordText(name, file));
+        if (opened.Entry is not { } entry)
+            throw new TswapException($"Secret '{Validation.Printable(name)}' not found");
+        if (entry.LineageNewerFormat)
+            throw new TswapException(RecordVaultStore.NewerLineageRefusal(entry.FileName, name));
+        var lineage = ValueLineageCodec.Read(entry.Metadata.Extensions).Lineage ?? ValueLineage.None;
+        if (entry.Metadata.Type == RecordType.Tombstone && lineage.Discarded.Count == 0)
+            throw new TswapException($"Secret '{Validation.Printable(name)}' not found");
+        return (entry, lineage);
+    }
+
+    /// <summary>
     /// Writes everything staged: first the unreadable-record refusal (the ordinally first name),
     /// then every record checked against its bytes as opened, then the writes (nothing on any
     /// refusal). Returns the states written, by name (null: a tombstone); a name whose write

@@ -75,6 +75,7 @@ public sealed class RecordVaultStore : IFileVaultStore
     private int? _markerFormat;
     private string? _markerText;
     private bool _sawV3;
+    private readonly HashSet<string> _formatTwoWarned = new(StringComparer.Ordinal);
 
     /// <param name="configDir">The machine's config dir (holds <c>config.json</c>).</param>
     /// <param name="owner">The file layer (null: <see cref="DirectoryOwnerMatcher.Default"/>).</param>
@@ -485,7 +486,53 @@ public sealed class RecordVaultStore : IFileVaultStore
     private sealed record LoadedRecord(
         string FileName, byte[]? MainBytes, SecretRecord? State, string? UnreadableReason,
         IReadOnlyList<(string Path, byte[] Bytes)>? FoldedCopies = null, SecretRecord? MainState = null,
-        IReadOnlyList<SecretRecord>? Inputs = null);
+        IReadOnlyList<SecretRecord>? Inputs = null)
+    {
+        /// <summary>Brief T60 (#312), ruling R8: the <c>0x0103</c> data of every input whose lineage is a newer format.</summary>
+        public IReadOnlyList<byte[]> NewerLineages { get; init; } = [];
+
+        /// <summary>Brief T60 (#312), ruling R27: the record is unreadable because of R2's false conflict.</summary>
+        public bool FormatTwoHolding { get; init; }
+
+        /// <summary>Ruling R27: the file names of the inputs read from format 2 files (main by its name, a copy by its own), ordinal.</summary>
+        public IReadOnlyList<string> FormatTwoFiles { get; init; } = [];
+
+        /// <summary>Ruling R27: the record's name, from its inputs.</summary>
+        public string? HoldingName { get; init; }
+    }
+
+    /// <summary>
+    /// Brief T60 (#312), ruling R8: the <c>0x0103</c> data of each list whose lineage is a newer format (a list whose
+    /// lineage can't be read is left to the merge, which refuses it).
+    /// </summary>
+    private static List<byte[]> NewerLineagesOf(IEnumerable<IReadOnlyList<RecordExtension>> lists)
+    {
+        List<byte[]> newer = [];
+        foreach (var list in lists)
+        {
+            bool isNewer;
+            try
+            {
+                isNewer = ValueLineageCodec.Read(list).NewerFormat;
+            }
+            catch (TswapException)
+            {
+                continue;
+            }
+            if (isNewer)
+                newer.Add(list.First(e => e.Type == ValueLineageCodec.Type).Data);
+        }
+        return newer;
+    }
+
+    /// <summary>Ruling R8: whether <paramref name="written"/> carries each of <paramref name="newer"/> byte for byte as a <c>0x0103</c>.</summary>
+    private static bool CarriesNewerLineages(IReadOnlyList<RecordExtension> written, IReadOnlyList<byte[]> newer) =>
+        newer.All(data => written.Any(e => e.Type == ValueLineageCodec.Type && e.Data.AsSpan().SequenceEqual(data)));
+
+    /// <summary>Ruling R8's refusal of a write that would have to update a newer build's value lineage.</summary>
+    internal static string NewerLineageRefusal(string fileName, string name) =>
+        $"Refused: record {fileName} of '{Validation.Printable(name)}' carries value lineage written by a newer tswap, and this change " +
+        "would have to update it. Upgrade tswap on this machine. Nothing was written.";
 
     public SecretsDb LoadSecrets(byte[] key, TextWriter? warnings = null)
     {
@@ -709,6 +756,8 @@ public sealed class RecordVaultStore : IFileVaultStore
         if (main.UnreadableReason is { } reason)
         {
             ZeroValues(inputs);
+            if (main.FormatTwoHolding)
+                WarnFormatTwoHolding(main, _warnings);
             throw new UnreadableRecordException(name, fileName, reason);
         }
         if (main.State is not { } state)
@@ -719,6 +768,7 @@ public sealed class RecordVaultStore : IFileVaultStore
         {
             MainBytes = main.MainBytes,
             FoldedCopies = main.FoldedCopies ?? [],
+            NewerLineages = main.NewerLineages,
         };
     }
 
@@ -806,6 +856,7 @@ public sealed class RecordVaultStore : IFileVaultStore
         {
             MainBytes = mainBytes,
             FoldedCopies = folded,
+            NewerLineages = NewerLineagesOf(inputs.Select(i => i.Item1.Extensions)),
         };
     }
 
@@ -847,6 +898,17 @@ public sealed class RecordVaultStore : IFileVaultStore
                 var entry = write.Entry;
                 var fileName = entry?.FileName ?? FilenameHasher.ComputeFilename(namesKey, write.Name);
                 var recordId = FilenameHasher.ComputeRecordId(namesKey, write.Name);
+                // Ruling R8: a write that would have to update a newer build's lineage is refused before any file is touched.
+                if (entry is { LineageNewerFormat: true } && write is ValueWrite or DeleteWrite or LineageWrite)
+                    throw new TswapException(NewerLineageRefusal(fileName, write.Name));
+                // Brief T60 Task 3: the entry cap's exemptions; a new life is always format 3 (C-1), so its Fields keeps Since.
+                var cap = write switch
+                {
+                    LineageWrite { Edit: ClearEdit } or ValueWrite { RestoredDiscarded: not null } => CapExemption.All,
+                    BurnWrite => CapExemption.EntryCount,
+                    _ => CapExemption.None,
+                };
+                var forceV3 = CarriesEdits(write) || (write is ValueWrite && entry?.Metadata.Type == RecordType.Tombstone);
                 if (entry?.Sections is not { } held)
                 {
                     // No record, or a record decoded whole: SaveSecrets' own rules on its plaintext.
@@ -854,17 +916,22 @@ public sealed class RecordVaultStore : IFileVaultStore
                     var next = write switch
                     {
                         ValueWrite v => NextRecord(state, recordId, write.Name, v.Value, v.Always, v.Restored, v.Created, v.ImportedBurnAt,
-                            v.ImportedBurnReason, origin, NextStamp, v.Fields, v.Who, v.CheckFieldCaps),
+                            v.ImportedBurnReason, origin, NextStamp, v.Fields, v.Who, v.CheckFieldCaps, v.RestoredDiscarded),
                         FieldsWrite f when SetFieldsRecord(state!, f.Edits, f.Who, NextStamp) is var withFields
                             && !withFields.Extensions.SequenceEqual(state!.Extensions) => withFields,
                         BurnWrite b when state is { Type: not RecordType.Tombstone } =>
                             NextRecord(state, recordId, write.Name, state.Value, rotated: false, restored: false, default, DateTime.UnixEpoch,
                                 b.Reason, origin, NextStamp),
                         DeleteWrite when state is { Type: not RecordType.Tombstone } live => Tombstone(live, NextStamp()),
+                        LineageWrite l when state is not null => EditLineageRecord(state, LineageEditOf(l.Edit, NextStamp)),
                         _ => null,
                     };
-                    if (next is not null)
-                        records.Add(new RecordWrite(fileName, next, MainBytes: entry?.MainBytes, Copies: entry?.FoldedCopies, ForceV3: CarriesEdits(write)));
+                    if (next is null)
+                        continue;
+                    if (entry is not null && !CarriesNewerLineages(next.Extensions, entry.NewerLineages))
+                        throw new TswapException(NewerLineageRefusal(fileName, write.Name));
+                    records.Add(new RecordWrite(fileName, next, MainBytes: entry?.MainBytes, Copies: entry?.FoldedCopies, ForceV3: forceV3,
+                        Cap: cap, Sets: write is ValueWrite ? EntrySets.FillMissing : EntrySets.Keep));
                     continue;
                 }
 
@@ -879,9 +946,12 @@ public sealed class RecordVaultStore : IFileVaultStore
                         if (RecordWrites.Next(current, held, recordId, write.Name, () => SameValue(write.Name, entry, v.Value, keys), v.Always,
                                 v.Restored, v.Created, v.ImportedBurnAt, v.ImportedBurnReason, origin, NextStamp,
                                 version => (SecretRecordCodec.SealValue(recordId, version, v.Value, key), Fingerprinter.Compute(v.Value, keys)),
-                                v.Fields, v.Who, v.CheckFieldCaps, TswapCore.Totp.ValueKinds.Classify(v.Value))
+                                v.Fields, v.Who, v.CheckFieldCaps, TswapCore.Totp.ValueKinds.Classify(v.Value), v.RestoredDiscarded)
                             is { } next)
                             (metadata, sections) = next;
+                        break;
+                    case LineageWrite l:
+                        metadata = RecordWrites.EditLineage(current, LineageEditOf(l.Edit, NextStamp));
                         break;
                     case FieldsWrite f:
                         var withFields = RecordWrites.SetFields(current, f.Edits, f.Who, NextStamp);
@@ -898,9 +968,11 @@ public sealed class RecordVaultStore : IFileVaultStore
                 }
                 if (metadata is null)
                     continue;
+                if (!CarriesNewerLineages(metadata.Extensions, entry.NewerLineages))
+                    throw new TswapException(NewerLineageRefusal(fileName, write.Name));
                 fingerprintKeys ??= FingerprintKeys.Derive(key);
-                metadata = WithMissingSets(write.Name, fileName, metadata, sections, key, fingerprintKeys);
-                records.Add(new RecordWrite(fileName, null, metadata, sections, entry.MainBytes, entry.FoldedCopies, CarriesEdits(write)));
+                metadata = WithMissingSets(write.Name, fileName, metadata, sections, key, fingerprintKeys, fillEntries: write is ValueWrite);
+                records.Add(new RecordWrite(fileName, null, metadata, sections, entry.MainBytes, entry.FoldedCopies, forceV3, cap));
             }
         }
         finally
@@ -921,6 +993,21 @@ public sealed class RecordVaultStore : IFileVaultStore
     /// (format 2 stores no extensions), as the non-sudo <c>burn</c> converts a format 2 record.
     /// </summary>
     private static bool CarriesEdits(PendingWrite write) => write is FieldsWrite or ValueWrite { Fields.Count: > 0 };
+
+    /// <summary>Brief T60 (#312): a <see cref="LineageWrite"/>'s edit; an acknowledgement takes its stamp now.</summary>
+    private static Func<ValueLineage, ValueLineage> LineageEditOf(LineageEdit edit, Func<Stamp> nextStamp)
+    {
+        switch (edit)
+        {
+            case AckEdit ack:
+                var stamp = nextStamp();
+                return lineage => ValueLineageWrites.Acknowledge(lineage, ack.Entries, stamp, ack.By);
+            case ClearEdit clear:
+                return lineage => ValueLineageWrites.Clear(lineage, clear.Entries);
+            default:
+                throw new ArgumentOutOfRangeException(nameof(edit));
+        }
+    }
 
     /// <summary>
     /// <c>add</c>'s question, without the stored value where possible: the value is the same when the
@@ -962,18 +1049,22 @@ public sealed class RecordVaultStore : IFileVaultStore
     /// decision 9), with one warning naming only the hashed file: the record stays "not
     /// fingerprinted", so its users keep failing closed as before.
     /// </summary>
+    /// <param name="fillEntries">
+    /// Brief T60 (#312), Task 3: a value write also fills its entries' missing sets, each from that entry's own section
+    /// (burn, field, ack and clear writes carry entries as they are).
+    /// </param>
     private RecordMetadata WithMissingSets(string name, string fileName, RecordMetadata metadata, IReadOnlyDictionary<Stamp, byte[]> sections,
-        byte[] key, FingerprintKeys keys)
+        byte[] key, FingerprintKeys keys, bool fillEntries = false)
     {
         var warned = false;
-        FingerprintSet? Fill(Stamp version, FingerprintSet? set)
+        FingerprintSet? Fill(Stamp version, FingerprintSet? set, IReadOnlyDictionary<Stamp, byte[]>? from = null)
         {
             if (set is not null)
                 return set;
             byte[] value;
             try
             {
-                value = OpenValueSection(name, fileName, metadata, version, null, sections, key);
+                value = OpenValueSection(name, fileName, metadata, version, null, from ?? sections, key);
             }
             catch (UnreadableRecordException)
             {
@@ -995,11 +1086,18 @@ public sealed class RecordVaultStore : IFileVaultStore
         }
         if (metadata.Type == RecordType.Tombstone)
             return metadata;
-        return metadata with
+        var filled = metadata with
         {
             Fingerprints = Fill(metadata.Version, metadata.Fingerprints),
             PreviousFingerprints = metadata.PreviousVersion is { } previous ? Fill(previous, metadata.PreviousFingerprints) : null,
         };
+        if (!fillEntries || ValueLineageCodec.Read(filled.Extensions).Lineage is not { } lineage
+            || lineage.Discarded.All(e => e.Fingerprints is not null || e.Section.Length == 0))
+            return filled;
+        var entries = lineage.Discarded.Select(e => e.Fingerprints is not null || e.Section.Length == 0
+            ? e
+            : e with { Fingerprints = Fill(e.Version, null, new Dictionary<Stamp, byte[]> { [e.Version] = e.Section }) }).ToList();
+        return filled with { Extensions = ValueLineageCodec.With(filled.Extensions, lineage with { Discarded = entries }) };
     }
 
     /// <summary>
@@ -1153,7 +1251,12 @@ public sealed class RecordVaultStore : IFileVaultStore
         }
 
         foreach (var record in loaded.Values.Where(r => r.UnreadableReason is not null))
-            warnings?.WriteLine(UnreadableText(record.FileName, record.UnreadableReason!));
+        {
+            if (record.FormatTwoHolding)
+                WarnFormatTwoHolding(record, warnings);
+            else
+                warnings?.WriteLine(UnreadableText(record.FileName, record.UnreadableReason!));
+        }
         var unreadableCount = loaded.Values.Count(r => r.UnreadableReason is not null);
         if (unreadableCount > 0)
             warnings?.WriteLine($"Warning: {unreadableCount} unreadable record(s) in {recordsDir}.");
@@ -1187,6 +1290,34 @@ public sealed class RecordVaultStore : IFileVaultStore
         "present but unknown: commands that need it stop, and nothing overwrites or deletes it. Restore the file " +
         "from a backup or another copy, or wait for the sync to finish.";
 
+    /// <summary>
+    /// Ruling R27's load line for a record that R2's false conflict makes unreadable, or null when this command printed
+    /// it already (it adds nothing to the set: see <see cref="WarnFormatTwoHolding"/>).
+    /// </summary>
+    private string? FormatTwoHoldingLine(LoadedRecord record)
+    {
+        if (_formatTwoWarned.Contains(record.FileName))
+            return null;
+        var name = Validation.Printable(record.HoldingName ?? "");
+        return $"Warning: record {record.FileName} ('{name}') can't be read: {record.UnreadableReason}. This is not damage, and nothing was " +
+            $"changed. Upgrade tswap on every machine that shares this folder, then move {string.Join(", ", record.FormatTwoFiles)} out of " +
+            "the records folder; keep it until you know it holds nothing you need (it may hold the only copy of a value: to read one, swap " +
+            "it back in for the record's other file for a while and change nothing until you swap back, since tswap reads a record whose " +
+            $"only file is a conflicted copy). Until then commands that need '{name}' stop.";
+    }
+
+    /// <summary>
+    /// Ruling R27: writes <see cref="FormatTwoHoldingLine"/> once per record per command; the file goes into the set only
+    /// when the line is written to a writer that is neither null nor <see cref="TextWriter.Null"/> (GLM r17 M8).
+    /// </summary>
+    private void WarnFormatTwoHolding(LoadedRecord record, TextWriter? writer)
+    {
+        if (FormatTwoHoldingLine(record) is not { } line || writer is null || ReferenceEquals(writer, TextWriter.Null))
+            return;
+        writer.WriteLine(line);
+        _formatTwoWarned.Add(record.FileName);
+    }
+
     private static string YearAheadText(string fileName) =>
         $"Warning: record {fileName} carries a time stamp more than a year ahead of this machine's clock " +
         "(a machine with a wrong clock wrote it). It still orders correctly; check that machine's clock.";
@@ -1219,6 +1350,9 @@ public sealed class RecordVaultStore : IFileVaultStore
     {
         main ??= new LoadedRecord(fileName, null, null, null);
         List<SecretRecord> inputs = main.State is null ? [] : [main.State];
+        // Ruling R27: the inputs read from format 2 files, by file name.
+        List<string> formatTwoFiles = main.State is not null && main.MainBytes is { } mainBytes
+            && SecretRecordCodec.FormatVersionOf(mainBytes) == KeyringFormat.RecordFormatVersionV2 ? [fileName] : [];
         List<(string Path, byte[] Bytes)> folded = [];
         foreach (var copy in copies)
         {
@@ -1244,27 +1378,42 @@ public sealed class RecordVaultStore : IFileVaultStore
             warnings?.WriteLine(CopyNote(fileName, copy.Tool, copy.ConflictingFilename, copyState.Version, main.State?.Version));
             inputs.Add(copyState);
             folded.Add((path, bytes));
+            if (SecretRecordCodec.FormatVersionOf(bytes) == KeyringFormat.RecordFormatVersionV2)
+                formatTwoFiles.Add(copy.ConflictingFilename);
         }
         if (main.UnreadableReason is not null || inputs.Count == 0)
             return main with { FoldedCopies = folded };
+        var newer = NewerLineagesOf(inputs.Select(i => i.Extensions));
 
         // Outside the per-copy catch above: a conflict is about the record, not one copy.
         try
         {
             foreach (var input in inputs)
                 RecordMerge.ValidateFingerprints(input, fingerprintKeys);
-            return main with { State = RecordMerge.MergeAll(inputs), FoldedCopies = folded, MainState = main.State, Inputs = inputs };
+            return main with
+            {
+                State = RecordMerge.MergeAll(inputs), FoldedCopies = folded, MainState = main.State, Inputs = inputs, NewerLineages = newer,
+            };
         }
         catch (RecordConflictException ex)
         {
-            return main with
+            var result = main with
             {
                 State = null,
-                UnreadableReason = $"its copies can't be merged: {ex.Message}; remove the damaged conflicted copy",
+                // Ruling R27: R2's false conflict is no damage, so its reason is the message alone.
+                UnreadableReason = ex.FormatTwoHolding ? ex.Message : $"its copies can't be merged: {ex.Message}; remove the damaged conflicted copy",
                 FoldedCopies = null,
                 MainState = main.State,
                 Inputs = null,
+                NewerLineages = newer,
+                FormatTwoHolding = ex.FormatTwoHolding,
+                FormatTwoFiles = [.. formatTwoFiles.Order(StringComparer.Ordinal)],
+                HoldingName = inputs[0].Name,
             };
+            // Brief T60, R27 (GLM r17 M5): no caller zeroes a conflicted fold's decoded plaintexts, so zero them here
+            // (R1's unsealed plaintexts are the same arrays). Only MainState's sections are read after a conflict.
+            ZeroValues(inputs);
+            return result;
         }
     }
 
@@ -1422,6 +1571,9 @@ public sealed class RecordVaultStore : IFileVaultStore
                 alreadyCurrent++;
                 continue;
             }
+            // Ruling R8: a list that wouldn't carry an input's newer-format lineage byte for byte is refused, nothing written.
+            if (!CarriesNewerLineages(state.Extensions, record.NewerLineages))
+                throw new TswapException(NewerLineageRefusal(record.FileName, state.Name));
             writes.Add((record.FileName, state));
         }
         WriteRecords(writes, vaultKey, loaded, reindex: true);
@@ -1438,6 +1590,12 @@ public sealed class RecordVaultStore : IFileVaultStore
         if (SecretRecordCodec.FormatVersionOf(record.MainBytes) != KeyringFormat.RecordFormatVersion)
             return false;
         if (!state.SameState(main) || !SameSections(state.Sealed, main.Sealed))
+            return false;
+        // Brief T60 (#312), Task 3: an entry without a set, unsealed, or with a set that isn't current by metadata alone
+        // (no plaintext for LacksFormsOf), tombstones included.
+        if (ValueLineageCodec.Read(state.Extensions).Lineage is { } lineage
+            && lineage.Discarded.Any(e => e.Section.Length == 0 || e.Fingerprints is not { } set
+                || (set.VariantSetVersion < SecretVariants.CurrentSetVersion && !SecretVariants.IsCurrent(set))))
             return false;
         if (state.Type == RecordType.Tombstone)
             return true;
@@ -1484,6 +1642,7 @@ public sealed class RecordVaultStore : IFileVaultStore
         var origin = OriginId();
         var namesKey = RecordKeyDerivation.DeriveNamesKey(key);
         List<(string FileName, SecretRecord State)> writes = [];
+        HashSet<string> newLives = new(StringComparer.Ordinal);
 
         Stamp NextStamp()
         {
@@ -1500,18 +1659,29 @@ public sealed class RecordVaultStore : IFileVaultStore
                 throw Unreadable(name, fileName);
             var next = NextRecord(current?.State, FilenameHasher.ComputeRecordId(namesKey, name), name, Encoding.UTF8.GetBytes(secret.Value),
                 secret.Rotated, secret.Restored, secret.Created, secret.BurnedAt, secret.BurnReason, origin, NextStamp);
-            if (next is not null)
-                writes.Add((fileName, next));
+            if (next is null)
+                continue;
+            // Ruling R8 (fail closed): a value write is refused on a newer build's lineage; a burn keeps its bytes or is refused.
+            if (current is { NewerLineages.Count: > 0 }
+                && (!next.Version.Equals(current.State?.Version) || !CarriesNewerLineages(next.Extensions, current.NewerLineages)))
+                throw new TswapException(NewerLineageRefusal(fileName, name));
+            writes.Add((fileName, next));
+            // Brief T60 (#312), C-1 (owner ruling 2026-12-01): a new life is always format 3, as CommitWrites writes it, so
+            // its Fields keeps Since (R14).
+            if (current?.State is { Type: RecordType.Tombstone })
+                newLives.Add(fileName);
         }
 
         foreach (var current in loaded.Values)
         {
             if (current.State is not { Type: not RecordType.Tombstone } state || db.Secrets.ContainsKey(state.Name))
                 continue;
+            if (current.NewerLineages.Count > 0)
+                throw new TswapException(NewerLineageRefusal(current.FileName, state.Name));
             writes.Add((current.FileName, Tombstone(state, NextStamp())));
         }
 
-        WriteRecords(writes, key, loaded);
+        WriteRecords(writes, key, loaded, forceV3: newLives);
     }
 
     /// <summary>
@@ -1532,7 +1702,7 @@ public sealed class RecordVaultStore : IFileVaultStore
     /// </param>
     internal static SecretRecord? NextRecord(SecretRecord? state, byte[] recordId, string name, byte[] value, bool rotated, bool restored,
         DateTime created, DateTime? burnedAt, string? burnReason, byte[] origin, Func<Stamp> nextStamp,
-        IReadOnlyList<FieldEdit>? edits = null, FieldWho? who = null, bool checkFieldCaps = true)
+        IReadOnlyList<FieldEdit>? edits = null, FieldWho? who = null, bool checkFieldCaps = true, Stamp? restoredDiscarded = null)
     {
         SecretRecord? next = null;
         if (state is null || state.Type == RecordType.Tombstone || rotated || !state.Value.AsSpan().SequenceEqual(value))
@@ -1555,6 +1725,11 @@ public sealed class RecordVaultStore : IFileVaultStore
             if (restored && live && state!.Previous is { } restoredFrom)
                 foreach (var burn in state.Burns.Where(b => b.Version.Equals(restoredFrom.Version)).ToList())
                     burns.Add(new BurnEntry(version, burn.Burn, burn.Reason));
+            // Brief T60 (#312): restore --discarded issues the entry's own burn again, not the previous value's.
+            var oldLineage = state is null ? null : ValueLineageCodec.Read(state.Extensions).Lineage;
+            if (restoredDiscarded is { } restoredEntry
+                && oldLineage?.Discarded.FirstOrDefault(e => e.Version.Equals(restoredEntry))?.Burn is { } entryBurn)
+                burns.Add(new BurnEntry(version, entryBurn.Stamp, entryBurn.Reason));
             // An imported burned secret keeps its original burn time (fix round 1, C).
             if (burnedAt is { } at)
                 burns.Add(new BurnEntry(version, new Stamp(new Hlc(UnixMs(at), 0), origin), burnReason));
@@ -1565,9 +1740,12 @@ public sealed class RecordVaultStore : IFileVaultStore
             {
                 // Ruling 6: unknown extensions survive every rewrite. Issue #311: a new life gets a fresh
                 // Fields anchor (Since = this version), then the edits, stamped after the version.
-                Extensions = TswapCore.Totp.ValueKinds.ForNewVersion(
+                // Brief T60 (#312), Task 3: then the value lineage per the write table.
+                Extensions = ValueLineageCodec.With(TswapCore.Totp.ValueKinds.ForNewVersion(
                     FieldEdits.ForWrite(state?.Extensions ?? [], live ? null : version, edits, who, nextStamp, name, checkFieldCaps),
                     version, TswapCore.Totp.ValueKinds.Classify(value), live ? state!.Version : null),
+                    ValueLineageWrites.ForNewVersion(oldLineage, state?.Version, live ? state!.Previous?.Version : null,
+                        state is { Type: RecordType.Tombstone }, version, restoredDiscarded)),
                 Sealed = sealedPrevious,
             };
             next = next with { UnsealedDiscards = CarryUnsealed(state?.UnsealedDiscards, next.Extensions) };
@@ -1621,13 +1799,28 @@ public sealed class RecordVaultStore : IFileVaultStore
     }
 
     /// <summary>
+    /// Brief T60 (#312), Task 3: <see cref="RecordWrites.EditLineage"/> on a record held as plaintext (live or a
+    /// tombstone): the lineage replaced by <paramref name="edit"/>'s, everything else kept, the unsealed plaintexts of
+    /// the entries it still holds carried; null when the encoded list doesn't change.
+    /// </summary>
+    internal static SecretRecord? EditLineageRecord(SecretRecord state, Func<ValueLineage, ValueLineage> edit)
+    {
+        var extensions = ValueLineageCodec.With(state.Extensions, edit(ValueLineageCodec.Read(state.Extensions).Lineage ?? ValueLineage.None));
+        return extensions.SequenceEqual(state.Extensions)
+            ? null
+            : state with { Extensions = extensions, UnsealedDiscards = CarryUnsealed(state.UnsealedDiscards, extensions) };
+    }
+
+    /// <summary>
     /// The tombstone a delete writes over the live record <paramref name="state"/> (burns kept as
     /// history; no <c>Fields</c> extension, issue #311, and no <c>ValueKinds</c> one, brief T58; every other
     /// extension kept).
     /// </summary>
     internal static SecretRecord Tombstone(SecretRecord state, Stamp version)
     {
-        var extensions = FieldEdits.ForTombstone(state.Extensions);
+        // Brief T60 (#312), Task 3: every entry retired, current and previous superseded.
+        var extensions = ValueLineageCodec.With(FieldEdits.ForTombstone(state.Extensions),
+            ValueLineageWrites.ForTombstone(ValueLineageCodec.Read(state.Extensions).Lineage, state.Version, state.Previous?.Version, version));
         return RecordMerge.Normalize(state with
         {
             Type = RecordType.Tombstone, Version = version, Value = [], Previous = null, Fingerprints = null, Sealed = null,
@@ -1667,8 +1860,10 @@ public sealed class RecordVaultStore : IFileVaultStore
             writes.Add((FilenameHasher.ToFilename(recordId), RecordMerge.Normalize(new SecretRecord(
                 recordId, Stamp.Zero, RecordType.Value, version, name, UnixMs(secret.Created), value, burns)
             {
-                Extensions = TswapCore.Totp.ValueKinds.ForNewVersion(FieldsCodec.With([], new FieldSet(version, [])), version,
+                // Brief T60 (#312), Task 3: a new version with no record (exact from Stamp.Zero).
+                Extensions = ValueLineageCodec.With(TswapCore.Totp.ValueKinds.ForNewVersion(FieldsCodec.With([], new FieldSet(version, [])), version,
                     TswapCore.Totp.ValueKinds.Classify(value), replaced: null),
+                    ValueLineageWrites.ForNewVersion(null, null, null, false, version, null)),
             })));
         }
         WriteRecords(writes, key, loaded);
@@ -1702,7 +1897,7 @@ public sealed class RecordVaultStore : IFileVaultStore
     {
         warnings ??= _warnings;
         List<RecordMetadata> records = [];
-        List<(string FileName, string Text)> unreadable = [];
+        List<(string FileName, string? Text)> unreadable = [];
         Dictionary<string, IReadOnlyDictionary<Stamp, byte[]>> chosenSections = new(StringComparer.Ordinal);
         int notFingerprinted = 0, olderVariantSet = 0, formatTwoDecoded = 0;
         var recordsDir = RecordsDir;
@@ -1832,7 +2027,10 @@ public sealed class RecordVaultStore : IFileVaultStore
         }
 
         foreach (var (_, text) in unreadable)
-            warnings?.WriteLine(text);
+        {
+            if (text is not null)
+                warnings?.WriteLine(text);
+        }
         if (unreadable.Count > 0)
             warnings?.WriteLine($"Warning: {unreadable.Count} unreadable record(s) in {recordsDir}.");
         var yearAhead = YearAhead();
@@ -1855,7 +2053,15 @@ public sealed class RecordVaultStore : IFileVaultStore
             var folded = FoldConflictCopies(fileName, copies, main, vaultKey, fingerprintKeys, warnings);
             try
             {
-                if (folded.UnreadableReason is { } reason)
+                if (folded.FormatTwoHolding)
+                {
+                    // Ruling R27: the load line, printed by the loop below (null: printed already in this command).
+                    var line = FormatTwoHoldingLine(folded);
+                    unreadable.Add((fileName, line));
+                    if (line is not null && warnings is not null && !ReferenceEquals(warnings, TextWriter.Null))
+                        _formatTwoWarned.Add(fileName);
+                }
+                else if (folded.UnreadableReason is { } reason)
                     unreadable.Add((fileName, UnreadableText(fileName, reason)));
                 else if (folded.State is { } state)
                 {
@@ -1949,9 +2155,15 @@ public sealed class RecordVaultStore : IFileVaultStore
             }
             catch (RecordConflictException ex)
             {
-                _warnings?.WriteLine(
-                    $"Warning: record {fileName} can't be merged with the other copy's version ({ex.Message}); it was skipped and " +
-                    "left as it is. Find the damaged copy (here or in the other folder) and remove it, then merge again.");
+                _warnings?.WriteLine(ex.FormatTwoHolding
+                    // Ruling R27: R2's false conflict is no damage; the way out is a reindex in both folders.
+                    ? $"Warning: record {fileName} can't be merged with the other copy's version ({ex.Message}); it was skipped and left as " +
+                      "it is. This is not damage: upgrade tswap on every machine that uses either folder, then run " +
+                      $"{ConflictDisplay.Elevated("vault reindex", OperatingSystem.IsWindows())} with this release or later in both folders " +
+                      "(it rewrites a format 2 record in format 3 and fills missing fingerprint sets, so the merge can compare the two; after " +
+                      "it the folder writes only format 3, which tswap 0.1 can't read), then merge again. Until then every merge skips this record."
+                    : $"Warning: record {fileName} can't be merged with the other copy's version ({ex.Message}); it was skipped and " +
+                      "left as it is. Find the damaged copy (here or in the other folder) and remove it, then merge again.");
                 continue;
             }
             // Write when the state differs, when the sections differ from the main file's (so both
@@ -1966,6 +2178,22 @@ public sealed class RecordVaultStore : IFileVaultStore
             writes.Add((fileName, merged));
         }
         CheckUnchanged(writes, loaded);
+        // Brief T60 (#312), Task 3, before beforeWrite (the keyring save), so a refusal writes nothing at all: ruling R8
+        // from this folder's inputs and the incoming record's own list; then the entries sealed as they will be written
+        // (Keep: no section opened) and the entry cap measured on them (GLM r14 I-1).
+        foreach (var (fileName, merged) in writes)
+        {
+            var newer = (loaded.GetValueOrDefault(fileName)?.NewerLineages ?? []).Concat(NewerLineagesOf([incoming[fileName].Extensions])).ToList();
+            if (!CarriesNewerLineages(merged.Extensions, newer))
+                throw new TswapException(NewerLineageRefusal(fileName, merged.Name));
+        }
+        using (var keys = writes.Any(w => WritesFormatThree(w.State.Extensions, false, false)) ? FingerprintKeys.Derive(key) : null)
+        {
+            writes = [.. writes.Select(w => WritesFormatThree(w.State.Extensions, false, false)
+                ? (w.FileName, PrepareDiscarded(w.State, key, keys!, EntrySets.Keep))
+                : w)];
+        }
+        CheckEntryCaps(writes.Select(w => (w.FileName, w.State.Name, w.State.Extensions, CapExemption.None)), merge: true);
         beforeWrite?.Invoke();
         WriteRecords(writes, key, loaded);
         return writes.Count;
@@ -1991,10 +2219,13 @@ public sealed class RecordVaultStore : IFileVaultStore
     /// <c>vault reindex</c>: format 3 regardless of the marker, and fingerprint sets of an older
     /// variant-set version are recomputed.
     /// </param>
-    private void WriteRecords(List<(string FileName, SecretRecord State)> writes, byte[] key, Dictionary<string, LoadedRecord> loaded, bool reindex = false) =>
+    /// <param name="forceV3">The records written in format 3 whatever the folder's format (<see cref="SaveSecrets"/>' new lives, C-1).</param>
+    private void WriteRecords(List<(string FileName, SecretRecord State)> writes, byte[] key, Dictionary<string, LoadedRecord> loaded, bool reindex = false,
+        IReadOnlySet<string>? forceV3 = null) =>
         WriteAll(
             [.. writes.Select(w => new RecordWrite(w.FileName, w.State, MainBytes: loaded.GetValueOrDefault(w.FileName)?.MainBytes,
-                Copies: loaded.GetValueOrDefault(w.FileName)?.FoldedCopies))],
+                Copies: loaded.GetValueOrDefault(w.FileName)?.FoldedCopies, ForceV3: forceV3?.Contains(w.FileName) == true,
+                Sets: reindex ? EntrySets.Recompute : EntrySets.Keep))],
             key, reindex,
             (fileName, bytes, written) => loaded[fileName] = new LoadedRecord(fileName, bytes, written, null, MainState: written, Inputs: [written]));
 
@@ -2003,9 +2234,143 @@ public sealed class RecordVaultStore : IFileVaultStore
     /// (brief T16-S2b) format 3 metadata with one held section per retained version; the main file's
     /// bytes it was read as (the guard's reference) and the conflicted copies folded into it.
     /// </summary>
+    /// <param name="Cap">Brief T60 (#312), Task 3: which of the entry caps this write is exempt from.</param>
+    /// <param name="Sets">Brief T60 (#312), Task 3: which entry sets the plaintext branch's sealing fills (<see cref="PrepareDiscarded"/>).</param>
     private sealed record RecordWrite(string FileName, SecretRecord? State, RecordMetadata? Metadata = null,
         IReadOnlyDictionary<Stamp, byte[]>? Sections = null, byte[]? MainBytes = null, IReadOnlyList<(string Path, byte[] Bytes)>? Copies = null,
-        bool ForceV3 = false);
+        bool ForceV3 = false, CapExemption Cap = CapExemption.None, EntrySets Sets = EntrySets.Keep);
+
+    /// <summary>
+    /// Brief T60 (#312), Task 3: whether a record is written in format 3: the folder writes it, a reindex, a forced write
+    /// (field edits, a new life), or a lineage holding entries or retirements (design §1.4 rule 4).
+    /// </summary>
+    private bool WritesFormatThree(IReadOnlyList<RecordExtension> extensions, bool reindex, bool forceV3) =>
+        WritesV3 || reindex || forceV3 || ValueLineageCodec.ForcesFormatThree(extensions);
+
+    /// <summary>
+    /// Brief T60 (#312), Task 3, design §1.4 "Bounds": refuses (nothing written) a record whose lineage holds more than
+    /// <see cref="ValueLineageCodec.MaxEntries"/> entries (unless exempt) or whose entries' encoded bytes, summed over the
+    /// record (<see cref="ValueLineageCodec.EncodedEntryLength"/>, the lineage header not counted), exceed
+    /// <see cref="ValueLineageCodec.MaxEntryBytes"/> (unless <see cref="CapExemption.All"/>). The records are measured
+    /// as they will be written: prepared, so never with an unsealed entry. <paramref name="merge"/> picks
+    /// <c>vault merge</c>'s text.
+    /// </summary>
+    private static void CheckEntryCaps(IEnumerable<(string FileName, string Name, IReadOnlyList<RecordExtension> Extensions, CapExemption Cap)> records,
+        bool merge)
+    {
+        foreach (var (_, name, extensions, cap) in records)
+        {
+            if (cap == CapExemption.All || ValueLineageCodec.Read(extensions).Lineage is not { } lineage)
+                continue;
+            if (lineage.Discarded.Any(e => e.Section.Length == 0))
+                throw new InvalidOperationException("The entry cap measured a value a merge set aside that isn't sealed yet.");
+            var bytes = lineage.Discarded.Sum(e => (long)ValueLineageCodec.EncodedEntryLength(e));
+            if ((cap == CapExemption.None && lineage.Discarded.Count > ValueLineageCodec.MaxEntries) || bytes > ValueLineageCodec.MaxEntryBytes)
+                throw new TswapException(merge ? MergeCapRefusal(name) : CapRefusal(name));
+        }
+    }
+
+    /// <summary>Task 3's cap text (ruling R11), for every write but <c>vault merge</c>.</summary>
+    internal static string CapRefusal(string name)
+    {
+        var shown = Validation.Printable(name);
+        return $"Refused: '{shown}' holds more values a merge set aside than a record can store (64, or 256 KiB). Drop some first with " +
+            $"{ConflictDisplay.Elevated($"conflicts --clear {shown}", OperatingSystem.IsWindows())}. Nothing was written.";
+    }
+
+    /// <summary><c>vault merge</c>'s cap text (GLM r11 Minor 13): the entries may be only in the other folder, or only appear in the merge.</summary>
+    internal static string MergeCapRefusal(string name)
+    {
+        var shown = Validation.Printable(name);
+        return $"Refused: after this merge '{shown}' would hold more values a merge set aside than a record can store (64, or 256 KiB). " +
+            $"Drop some first with {ConflictDisplay.Elevated($"conflicts --clear {shown}", OperatingSystem.IsWindows())} on the machine whose " +
+            $"folder holds them (this one, or the one the other folder came from), or remove the stale conflicted copies of '{shown}' that " +
+            "hold them (the only way when no machine holds them: a backup, or values only this merge would set aside), then merge again. " +
+            "Nothing was written.";
+    }
+
+    /// <summary>
+    /// Brief T60 (#312), Task 3: <paramref name="record"/>'s entries ready to encode. Every unsealed entry is sealed from
+    /// <see cref="SecretRecord.UnsealedDiscards"/> under its own stamp and fingerprinted from that plaintext (no section
+    /// opened); with <see cref="EntrySets.FillMissing"/> a sealed entry's missing set is filled, and with
+    /// <see cref="EntrySets.Recompute"/> an older one too, by opening its section (the plaintext zeroed at once). A section
+    /// that won't open keeps its entry without a set, warned once per record as <see cref="WithMissingSets"/> does. The
+    /// result has <see cref="SecretRecord.UnsealedDiscards"/> null (GLM r9 M-5); a newer-format lineage is left alone.
+    /// </summary>
+    private SecretRecord PrepareDiscarded(SecretRecord record, byte[] vaultKey, FingerprintKeys keys, EntrySets sets)
+    {
+        if (ValueLineageCodec.Read(record.Extensions).Lineage is not { Discarded.Count: > 0 } lineage)
+            return record.UnsealedDiscards is null ? record : record with { UnsealedDiscards = null };
+        var fileName = FilenameHasher.ToFilename(record.RecordId);
+        var warned = false;
+        var entries = new List<DiscardedValue>(lineage.Discarded.Count);
+        foreach (var entry in lineage.Discarded)
+        {
+            if (entry.Section.Length == 0)
+            {
+                var plaintext = record.UnsealedDiscards?.GetValueOrDefault(entry.Version)
+                    ?? throw new InvalidOperationException("A value a merge set aside has neither a section nor its plaintext.");
+                entries.Add(entry with
+                {
+                    Section = SecretRecordCodec.SealValue(record.RecordId, entry.Version, plaintext, vaultKey),
+                    Fingerprints = SetFor(entry.Fingerprints, plaintext),
+                });
+                continue;
+            }
+            var stale = entry.Fingerprints is null
+                || (sets == EntrySets.Recompute && entry.Fingerprints.VariantSetVersion < SecretVariants.CurrentSetVersion
+                    && !SecretVariants.IsCurrent(entry.Fingerprints));
+            if (sets == EntrySets.Keep || !stale)
+            {
+                entries.Add(entry);
+                continue;
+            }
+            byte[] value;
+            try
+            {
+                ValueDecrypted?.Invoke(fileName, entry.Version);
+                value = SecretRecordCodec.OpenSealed(record.RecordId, entry.Version, entry.Section, vaultKey);
+            }
+            catch (Exception ex) when (ex is TswapException or CryptographicException)
+            {
+                if (!warned)
+                    _warnings?.WriteLine(
+                        $"Warning: record {fileName} holds a value version that can't be decrypted, so it was kept as it is without " +
+                        "fingerprints; restore the file from a backup or another copy.");
+                warned = true;
+                entries.Add(entry);
+                continue;
+            }
+            try
+            {
+                entries.Add(entry with { Fingerprints = Fingerprinter.Compute(value, keys) });
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(value);
+            }
+        }
+        return record with
+        {
+            Extensions = ValueLineageCodec.With(record.Extensions, lineage with { Discarded = entries }),
+            UnsealedDiscards = null,
+        };
+
+        // As PrepareV3's For: a set kept unless missing, older under a reindex, or missing forms this plaintext gives.
+        FingerprintSet SetFor(FingerprintSet? stored, byte[] plaintext) =>
+            stored is not null
+            && !(sets == EntrySets.Recompute && stored.VariantSetVersion < SecretVariants.CurrentSetVersion && !SecretVariants.IsCurrent(stored))
+            && !SecretVariants.LacksFormsOf(stored, plaintext, keys)
+                ? stored
+                : Fingerprinter.Compute(plaintext, keys);
+    }
+
+    /// <summary>Brief T60 (#312), Task 3: an encoded record never holds an empty (unsealed) entry section.</summary>
+    private static void AssertSealed(IReadOnlyList<RecordExtension> extensions)
+    {
+        if (ValueLineageCodec.Read(extensions).Lineage is { } lineage && lineage.Discarded.Any(e => e.Section.Length == 0))
+            throw new InvalidOperationException("A record would be written with a value a merge set aside that isn't sealed.");
+    }
 
     /// <summary>
     /// <see cref="WriteRecords"/>' body for either form of record, shared by every write: the newer-marker
@@ -2022,12 +2387,22 @@ public sealed class RecordVaultStore : IFileVaultStore
         var recordsDir = RecordsDir;
         CheckUnchanged(writes.Select(w => (w.FileName, w.MainBytes)));
 
+        // Brief T60 (#312), Task 3, before any mode or folder changes: the keys, then the plaintext branch's entries
+        // sealed (and their sets filled) for every format 3 write, then the entry cap on those prepared records.
+        using var fingerprintKeys = writes.Any(w => WritesFormatThree(w.State?.Extensions ?? w.Metadata?.Extensions ?? [], reindex, w.ForceV3))
+            ? FingerprintKeys.Derive(key)
+            : null;
+        writes = [.. writes.Select(w => w.State is { } state && WritesFormatThree(state.Extensions, reindex, w.ForceV3)
+            ? w with { State = PrepareDiscarded(state, key, fingerprintKeys!, w.Sets) }
+            : w)];
+        CheckEntryCaps(writes.Select(w => (w.FileName, w.State?.Name ?? w.Metadata!.Name, w.State?.Extensions ?? w.Metadata!.Extensions, w.Cap)),
+            merge: false);
+
         TightenModes();
         _owner.CreateDirectory(VaultDir);
         _owner.CreateDirectory(recordsDir);
         var origin = OriginId();
         List<RecordMetadata> result = [];
-        using var fingerprintKeys = WritesV3 || reindex || writes.Any(w => w.ForceV3) ? FingerprintKeys.Derive(key) : null;
         foreach (var write in writes)
         {
             var hlc = Hlc.Next(_highestSeen, _time.GetUtcNow().ToUnixTimeMilliseconds());
@@ -2041,15 +2416,17 @@ public sealed class RecordVaultStore : IFileVaultStore
                 if (!WritesV3)
                     throw new InvalidOperationException("A format 3 record's metadata can only be written in format 3.");
                 var stamped = metadata with { Write = stamp };
+                AssertSealed(stamped.Extensions);
                 bytes = SecretRecordCodec.EncodeV3(stamped, write.Sections!, key);
                 result.Add(stamped);
             }
             else
             {
                 next = write.State! with { Write = stamp };
-                if (WritesV3 || reindex || write.ForceV3)
+                if (WritesFormatThree(next.Extensions, reindex, write.ForceV3))
                 {
                     next = PrepareV3(next, fingerprintKeys!, recomputeOlderSets: reindex);
+                    AssertSealed(next.Extensions);
                     bytes = SecretRecordCodec.Encode(next, key, KeyringFormat.RecordFormatVersion);
                     next = next with { Sealed = next.Type == RecordType.Tombstone ? null : SecretRecordCodec.SectionsOf(bytes, next) };
                 }
@@ -2281,3 +2658,9 @@ public sealed class RecordVaultStore : IFileVaultStore
 /// many of the counted records are deletes (in either group).
 /// </summary>
 public sealed record ReindexResult(int Rewritten, int AlreadyCurrent, int Tombstones);
+
+/// <summary>Brief T60 (#312), Task 3: which entry caps a write is exempt from (design §1.4 "Bounds").</summary>
+internal enum CapExemption { None, EntryCount, All }
+
+/// <summary>Brief T60 (#312), Task 3: which entry fingerprint sets a write fills when it seals its entries.</summary>
+internal enum EntrySets { Keep, FillMissing, Recompute }

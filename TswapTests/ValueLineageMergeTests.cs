@@ -834,11 +834,15 @@ public sealed class ValueLineageMergeTests
         var fields = RecordVaultStore.SetFieldsRecord(merged, [new FieldEdit("host", "db")], who, Stamps(5_000));
         var deleted = RecordVaultStore.Tombstone(merged, S(6_000, OriginB));
 
-        foreach (var written in new[] { rotated, burned, fields, deleted })
+        foreach (var written in new[] { rotated, burned, fields })
         {
             Assert.Equal([S(2_000)], Entries(written));
             Assert.Same(plaintext, Assert.Single(written.UnsealedDiscards!).Value);
         }
+        // Task 3 (the brief's Task 2 wiring: "Tombstone keeps those of the entries a tombstone keeps (none after a delete)"):
+        // a delete retires every entry, so it carries no unsealed plaintext.
+        Assert.Empty(Entries(deleted));
+        Assert.Null(deleted.UnsealedDiscards);
         // A write whose lineage no longer holds the entry carries nothing for it.
         var noLineage = RecordVaultStore.NextRecord(merged with { Extensions = [] }, Id, "x", "c"u8.ToArray(), rotated: true,
             restored: false, default, null, null, OriginB, Stamps(5_000))!;

@@ -767,3 +767,136 @@ internal static class ValueLineageMerge
         return Agreement.Unproven;
     }
 }
+
+/// <summary>
+/// Brief T60 (#312), Task 3: the lineage a write makes (design §1.5), pure, used by both write paths
+/// (<see cref="RecordWrites"/> and <see cref="RecordVaultStore.NextRecord"/>). Every join inserts in stamp order and
+/// keeps the 64 largest; a stamp pushed out of <c>Retired</c> raises <c>Forgotten</c>, as a merge does. Exact is
+/// <c>old</c> present and <c>old.AsOf == oldVersion</c>.
+/// </summary>
+internal static class ValueLineageWrites
+{
+    /// <summary>
+    /// A new value version <paramref name="newVersion"/>: over no record (<paramref name="oldVersion"/> null) exact from
+    /// <see cref="Stamp.Zero"/>; over a live record the dropped old previous joins <c>Superseded</c>; over a tombstone
+    /// (a new life) the tombstone's lists and entries are kept. <c>AsOf</c> = the new version; when not exact,
+    /// <c>ExactFrom</c> = the old previous, or the old version when none. With <paramref name="restoredDiscarded"/>
+    /// (<c>restore --discarded</c>) that entry joins <c>Retired</c> and is removed.
+    /// </summary>
+    internal static ValueLineage ForNewVersion(ValueLineage? old, Stamp? oldVersion, Stamp? oldPrevious, bool oldIsTombstone,
+        Stamp newVersion, Stamp? restoredDiscarded)
+    {
+        ArgumentNullException.ThrowIfNull(newVersion);
+        if (oldVersion is null)
+            return Retire(new ValueLineage(newVersion, Stamp.Zero, [], [], Stamp.Zero, []), restoredDiscarded is { } r ? [r] : []);
+        var lineage = old ?? ValueLineage.None;
+        var exact = old is not null && old.AsOf.Equals(oldVersion);
+        var superseded = !oldIsTombstone && oldPrevious is { } dropped ? Join(lineage.Superseded, [dropped]) : lineage.Superseded;
+        var exactFrom = exact ? lineage.ExactFrom : oldIsTombstone ? oldVersion : oldPrevious ?? oldVersion;
+        var next = lineage with { AsOf = newVersion, ExactFrom = exactFrom, Superseded = superseded };
+        return Retire(next, restoredDiscarded is { } e ? [e] : []);
+    }
+
+    /// <summary>
+    /// The tombstone a delete writes: the current and previous versions join <c>Superseded</c>, every entry's stamp
+    /// joins <c>Retired</c> and the entries are removed; <c>AsOf</c> = the tombstone, <c>ExactFrom</c> as a value write.
+    /// </summary>
+    internal static ValueLineage ForTombstone(ValueLineage? old, Stamp oldVersion, Stamp? oldPrevious, Stamp tombstone)
+    {
+        ArgumentNullException.ThrowIfNull(oldVersion);
+        ArgumentNullException.ThrowIfNull(tombstone);
+        var lineage = old ?? ValueLineage.None;
+        var exact = old is not null && old.AsOf.Equals(oldVersion);
+        var superseded = Join(lineage.Superseded, oldPrevious is { } p ? [oldVersion, p] : [oldVersion]);
+        var next = lineage with
+        {
+            AsOf = tombstone,
+            ExactFrom = exact ? lineage.ExactFrom : oldPrevious ?? oldVersion,
+            Superseded = superseded,
+        };
+        return Retire(next, [.. lineage.Discarded.Select(e => e.Version)]);
+    }
+
+    /// <summary>
+    /// <c>conflicts --ack</c>: an acknowledgement (<paramref name="ack"/>, <paramref name="by"/>) on each named entry,
+    /// the 8 largest kept; nothing else changes.
+    /// </summary>
+    internal static ValueLineage Acknowledge(ValueLineage lineage, IReadOnlyList<Stamp> entries, Stamp ack, string? by)
+    {
+        ArgumentNullException.ThrowIfNull(lineage);
+        var named = entries.ToHashSet();
+        return lineage with
+        {
+            Discarded = [.. lineage.Discarded.Select(e => !named.Contains(e.Version) ? e : e with
+            {
+                Acknowledgements = [.. e.Acknowledgements.Where(a => !a.Stamp.Equals(ack)).Append(new Acknowledgement(ack, by))
+                    .OrderBy(a => a.Stamp).TakeLast(ValueLineageCodec.MaxAcknowledgements)],
+            })],
+        };
+    }
+
+    /// <summary><c>conflicts --clear</c>: each named entry's stamp joins <c>Retired</c>, and the entry is removed.</summary>
+    internal static ValueLineage Clear(ValueLineage lineage, IReadOnlyList<Stamp> entries)
+    {
+        ArgumentNullException.ThrowIfNull(lineage);
+        return Retire(lineage, entries);
+    }
+
+    /// <summary>The stamps join <c>Retired</c> (the 64 largest kept, <c>Forgotten</c> raised past any pushed out) and leave the entries.</summary>
+    private static ValueLineage Retire(ValueLineage lineage, IReadOnlyList<Stamp> stamps)
+    {
+        if (stamps.Count == 0)
+            return lineage;
+        var all = lineage.Retired.Concat(stamps).Distinct().Order().ToList();
+        var forgotten = all.SkipLast(ValueLineageCodec.MaxStamps).Aggregate(lineage.Forgotten, Stamp.Max);
+        var gone = stamps.ToHashSet();
+        return lineage with
+        {
+            Retired = [.. all.TakeLast(ValueLineageCodec.MaxStamps)],
+            Forgotten = forgotten,
+            Discarded = [.. lineage.Discarded.Where(e => !gone.Contains(e.Version))],
+        };
+    }
+
+    private static List<Stamp> Join(IReadOnlyList<Stamp> list, IEnumerable<Stamp> added) =>
+        [.. list.Concat(added).Distinct().Order().TakeLast(ValueLineageCodec.MaxStamps)];
+}
+
+/// <summary>Brief T60 (#312), Task 5's <c>--stamp S</c>, used by Task 3's <see cref="VaultWriter"/> entry commands.</summary>
+public static partial class DiscardedStamps
+{
+    [System.Text.RegularExpressions.GeneratedRegex(@"^[0-9]+\.[0-9]+@([0-9a-fA-F]{8}|[0-9a-fA-F]{32})\z",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex StampPattern();
+
+    /// <summary>
+    /// The entries <paramref name="stamp"/> names (<c>&lt;ms&gt;.&lt;logical&gt;@&lt;8 hex&gt;</c> or <c>@&lt;32 hex&gt;</c>,
+    /// matched on the parsed values, never the text): every entry when it is null, else exactly one.
+    /// </summary>
+    /// <exception cref="TswapException">Not a stamp, two 8-hex matches, or none.</exception>
+    public static IReadOnlyList<DiscardedValue> Select(ValueLineage lineage, string name, string? stamp)
+    {
+        ArgumentNullException.ThrowIfNull(lineage);
+        ArgumentNullException.ThrowIfNull(name);
+        if (stamp is null)
+            return lineage.Discarded;
+        var shownName = Validation.Printable(name);
+        var shownStamp = Validation.Printable(stamp);
+        var at = stamp.IndexOf('@');
+        if (!StampPattern().IsMatch(stamp) || Hlc.TryParse(stamp[..at]) is not { } hlc)
+            throw new TswapException(
+                $"'--stamp {shownStamp}' is not a stamp: give it as 'tswap conflicts {shownName}' prints it (<ms>.<logical>@<8 hex digits>) " +
+                "or in full (@<32 hex digits>).");
+        var origin = Convert.FromHexString(stamp[(at + 1)..]);
+        var matches = lineage.Discarded
+            .Where(e => e.Version.Hlc == hlc && e.Version.Origin.AsSpan().StartsWith(origin))
+            .ToList();
+        return matches.Count switch
+        {
+            1 => matches,
+            0 => throw new TswapException($"No discarded value of '{shownName}' has the stamp {shownStamp}; see 'tswap conflicts {shownName}'."),
+            _ => throw new TswapException(
+                $"Two values of '{shownName}' match the stamp {shownStamp}; give it in full, as 'tswap conflicts {shownName} --json' shows it."),
+        };
+    }
+}

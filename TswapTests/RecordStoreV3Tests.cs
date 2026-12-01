@@ -113,9 +113,11 @@ public sealed class RecordStoreV3Tests : IDisposable
 
         Assert.Equal((byte?)3, SecretRecordCodec.FormatVersionOf(Bytes("b")));
         var record = Read("b");
-        var extension = Assert.Single(record.Extensions);
+        var extension = Assert.Single(record.Extensions.Where(e => e.Type != ValueLineageCodec.Type));
         Assert.Equal(FieldsExtension.Type, extension.Type);
         Assert.Equal(new FieldSet(record.Version, []), FieldsCodec.Decode(extension.Data));
+        // Brief T60 Task 3 (sanctioned): the create's value lineage is exact at its version.
+        Assert.Equal(record.Version, ValueLineageCodec.Read(record.Extensions).Lineage!.AsOf);
     }
 
     [Theory]
