@@ -6,10 +6,21 @@
 
 Maintained by Steven (Steve) Crawford ([stevedcc](https://github.com/stevedcc), [crawford.dev](https://crawford.dev)).
 
-tswap protects a secret **while it is in use**: an AI agent (or any process you invited, running
-as you) can use a password without ever seeing, and so without remembering, its value. The threat
-is retention in a model's context, not disclosure of your repository. That is a different axis
-from Sealed Secrets, SOPS, age or Vault, which protect a secret at rest; use both.
+## What's different about tswap
+
+Most secret tools protect a value **at rest** and give it to whoever runs the read command. An AI agent running as
+you can run it, and then the value is in its context for good. tswap protects a value **while it is in use**: the
+agent uses passwords without ever seeing, and so without remembering, them.
+
+| | SOPS, Sealed Secrets, a vault server, a password manager's CLI | tswap |
+|---|---|---|
+| Can an agent running as you read a value? | Yes: `sops -d`, `kubectl get secret`, `vault kv get`, `op read` | No: reading needs sudo, and `run` refuses commands that would print a value |
+| Can an agent use a value? | Only by reading it first | Yes, through `{{tokens}}` and `{{@file}}` copies, without seeing it |
+| When a value is seen anyway | It's up to you to notice and rotate it (an audit log may show the read) | `tswap burn` marks it exposed, and `tswap burned` lists it until it is rotated |
+| Where the key lives | Usually a key file, a server or a cloud KMS | In hardware: a YubiKey, FIDO2 key, TPM or Secure Enclave; no server |
+
+Use both: keep SOPS or Sealed Secrets for what goes into git, and tswap for what the agent uses. See the difference
+in [How it works](#how-it-works).
 
 1. **AI agents use passwords without seeing them.** tswap substitutes `{{tokens}}` into commands at
    runtime: the agent never handles plaintext, and secrets never appear in shell history.
