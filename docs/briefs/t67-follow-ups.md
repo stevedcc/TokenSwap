@@ -51,7 +51,7 @@ Files two tasks of this brief share (no other file is shared):
 
 | File | Tasks | What each changes |
 |---|---|---|
-| `TswapCore/Validation.cs` | 2, then 7 | Task 2 one call at `:947`; Task 7 adds one `internal` method after `ProgramPositions` (`:296`) |
+| `TswapCore/Validation.cs` | 2, then 7 | Task 2 one call at `:947`; Task 7 adds two `internal` methods after `ProgramPositions` (`:296`) |
 | `TswapCore/Broker/Templates/BrokerTemplatePolicy.cs` | 3, then 7 | Task 3 the check at `:264-266`; Task 7 a new check after the arguments are parsed (after `:304`) and one private method |
 | `TswapTests/BrokerTemplateConfigTests.cs` | 3, then 7 | new tests each |
 | `docs/BROKER.md` | 3, then 7 | a bullet each after `:723` |
@@ -575,6 +575,8 @@ program that runs. A placeholder in a wrapper's option region can do the same: w
 call, `BrokerTemplateCalls.cs:383`) a value can be an option that takes the next word, so the command starts
 elsewhere; in `wsl`'s option region a value with a space is split by wsl.exe and the rest taken as its command line
 (T65); in a subcommand tool's subcommand slot (`npm {sub} {x}`) a value such as `exec` makes a later word a program.
+The same holds for an interpreter's script, module or code (`["/bin/bash", "{script}"]`, `python3 -m {mod}`, `perl -M
+{mod} x.pl`): the caller picks the code that runs (controller ruling 2026-12-01: included here).
 
 ### The walk that decides (parser-first)
 
@@ -590,17 +592,22 @@ The check reuses `run`'s two walks; it adds no wrapper grammar of its own. What 
 | taskset with an option it wouldn't accept as written (`TasksetOptionsUnclean`) | every later word | refused (rule A) |
 | `wsl` / `wslg` (`WalkWsl` `:1321-1360`) | after `-e`/`--exec`/`--` or `--shell-type none` | at the command: refused (rule A); as an option's value: refused (rule B's space sentinel; wsl.exe would split a value with a space) |
 | `command -v` | no program | not refused |
+| an interpreter (`IsInterpreter`, `:1496-1499`: `python*`/`pypy*`, the `Interpreters` table `:503-526` (sh, bash, zsh, dash, ksh, mksh, ash, tcsh, csh, fish, perl, ruby, node, nodejs, bun, php, lua, julia, rscript, osascript, expect, tclsh, wish, jshell), awk, gawk, mawk, nawk, pwsh, powershell, cmd, deno) | its script by `run`'s own inline-code walks: `CheckInterpreter` (`:1735-1790`: inline, valued and attached options, `-m` ending the options, `expect -f`), awk's `-f`/`--file` (`:728-775`); `pwsh`, `powershell` and `deno` refuse an input path anywhere after them (`:808-811`, `:1671`), so their script can't be located that way | at or before the script (the script, a module, an option's value such as `perl -M {mod}`): refused (rule D); after it: the script's own arguments, not refused; where the script can't be located (`python -m`, which ends the walk; pwsh, powershell, deno): every placeholder after the interpreter refused (fail closed) |
 | a plain program | none: its later words are its arguments | not refused, dash or not |
 
 ### Design
 
-One new `internal` method in `Validation.cs`, after `ProgramPositions` (`:296`):
+Two new `internal` methods in `Validation.cs`, after `ProgramPositions` (`:296`), both reading existing sets:
 
 ```csharp
 /// <summary>Brief T67 (found while writing T67): whether <paramref name="word"/>, at a program position, runs a later
 /// word or reads options that decide where its command starts: <c>find</c>, or a <see cref="Wrappers"/> name.</summary>
 internal static bool RunsALaterWord(string word) =>
     ProgramName(word) is var p && (p.Equals("find", StringComparison.OrdinalIgnoreCase) || Wrappers.Contains(p));
+
+/// <summary>Brief T67: whether <paramref name="word"/> names an interpreter <c>run</c> checks for inline code
+/// (<see cref="IsInterpreter"/>).</summary>
+internal static bool IsInterpreterWord(string word) => IsInterpreter(ProgramName(word));
 ```
 
 In `BrokerTemplatePolicy.Validate`, after the unused-argument check (`:303-304`), a call of a new private
@@ -617,6 +624,17 @@ replaced by `w` and every other placeholder word by `others`, the first `k` (asc
   refused by T65's rule.)
 - **C, a leading dash among a wrapper's options:** `k` is in `dashWords`, and the greatest position `p < k` that
   `Validation.ProgramPositions(argv)` yields has `Validation.RunsALaterWord(argv[p])`.
+- **D, an interpreter's script, module or code:** the greatest position `p < k` that `ProgramPositions(argv)` yields
+  has `Validation.IsInterpreterWord(argv[p])`. Its region runs from `p + 1` to `e`: the first `;` or `+` after `p` when
+  an earlier program position names `find`, else the end of argv. With `T(j)` = argv with every placeholder word
+  replaced by `arg` and word `j` by `/dev/stdin` (`run`'s checks refuse an input path at an interpreter's script and
+  wherever else they read code):
+  - the script index `s` is the smallest `j` in the region whose word doesn't start with `-` or `+` and for which
+    `Check(T(j))` is not null;
+  - the interpreter **reads past its script** when `Check` of argv with every placeholder word as `arg` and the word
+    `/dev/stdin` inserted at `e` is not null;
+  - refused when `s` doesn't exist (the walk ended before a script, as at `python -m`), when it reads past its script
+    (pwsh, powershell, deno), or when `k <= s`. A placeholder after a located script is that script's argument.
 
 Refusal, through `Ex`: `$"argv[{k}] ('{BrokerPolicy.Printable(argv[k])}') holds a placeholder where a caller's value could
 choose the program that runs: a program position, a word that decides where a wrapper's command starts, or a word
@@ -656,10 +674,38 @@ calls the program directly.
 | L6 | `["/usr/bin/npm", "install", "{pkg}"]` | loads (a subcommand that runs no command) |
 | L7 | `["/usr/bin/git", "push", "origin", "{branch}"]` (the file's default) and `AWslArgvWithExec_Loads` (existing) | load |
 
+Interpreters (rule D), in the same theories:
+
+| # | argv | Outcome |
+|---|---|---|
+| I1 | `["/bin/bash", "{script}"]` | refused, `argv[1]` |
+| I2 | `["/usr/bin/python3", "{m}"]` | refused, `argv[1]` |
+| I3 | `["/usr/bin/python3", "-m", "{mod}"]` | refused, `argv[2]` (no script: `-m` ends the walk) |
+| I4 | `["/usr/bin/node", "{f}"]` | refused, `argv[1]` |
+| I5 | `["/usr/bin/perl", "{f}"]` | refused, `argv[1]` |
+| I6 | `["/usr/bin/ruby", "{f}"]` | refused, `argv[1]` |
+| I7 | `["/usr/bin/pwsh", "-File", "{f}"]` | refused, `argv[2]` |
+| I8 | `["/usr/bin/awk", "-f", "{f}", "data.txt"]` | refused, `argv[2]` |
+| I9 | `["/usr/bin/perl", "-M", "{mod}", "./x.pl"]` | refused, `argv[2]` (before the script) |
+| I10 | `["/usr/bin/sudo", "-u", "deploy", "/usr/bin/python3", "{s}"]` | refused, `argv[4]` |
+| I11 | `["/usr/bin/timeout", "5", "/bin/bash", "{s}"]` | refused, `argv[3]` |
+| I12 | `["/usr/bin/find", ".", "-exec", "/bin/bash", "{s}", ";"]` | refused, `argv[4]` |
+| I13 | `["/usr/bin/pwsh", "-File", "./x.ps1", "{a}"]` | refused, `argv[3]` (pwsh reads past its script: accepted over-refusal) |
+| I14 | `["/usr/bin/python3", "-m", "tool", "{a}"]` | refused, `argv[3]` (accepted over-refusal) |
+| IL1 | `["/bin/bash", "./deploy.sh", "{a}"]` | loads |
+| IL2 | `["/usr/bin/python3", "-W", "ignore", "./x.py", "{a}"]` | loads |
+| IL3 | `["/usr/bin/awk", "-f", "prog.awk", "{file}"]` | loads |
+| IL4 | `["/usr/bin/sudo", "/usr/bin/node", "./x.js", "{a}"]` | loads |
+| IL5 | `["/usr/bin/find", ".", "-exec", "/bin/bash", "./x.sh", "{a}", ";"]` | loads |
+
 Break it once (each in the commit message):
 - Drop the whole check. Every R row must fail.
 - Drop rule B's `run` sentinel. R9 must fail. Drop its `x y` sentinel. R11 must fail.
 - Drop rule C. R13 and R14 must fail.
+- Drop rule D. I1-I14 must fail (I10-I12 included: rules A to C don't see them).
+- In rule D, refuse only `k == s` (not `k <= s`). I9 must fail.
+- Drop rule D's "reads past" test. I13 must fail.
+- In rule D, end the region at argv's end always. IL5 must fail.
 - In rule A, replace the other placeholders by `bash.exe` instead of `arg`. L-rows still load, but say in the commit
   message which R row now names a different index, if any (rule A's attribution).
 
@@ -670,15 +716,19 @@ If an existing broker test's template is now refused, stop and list it.
 - `docs/BROKER.md`, after `:723` (after Task 3's bullet): "- A placeholder may not stand where a caller's value could
   choose the program: argv[0], a wrapper's command (`timeout 5 {prog}`, `sudo {prog}`, `find -exec {prog}`, `wsl -e
   {prog}`), any word after a wrapper whose options the check doesn't know (`npx`, `strace`, `bwrap`, …) or after
-  `docker run`/`uv run` and the like, a subcommand slot that a later placeholder depends on, `wsl`'s option values, and,
-  for an argument with `allow_leading_dash`, a wrapper's or `find`'s option region. Write those words as literals."
+  `docker run`/`uv run` and the like, a subcommand slot that a later placeholder depends on, `wsl`'s option values, an
+  interpreter's script, module or anything before its script (`bash {script}`, `python3 -m {mod}`, `perl -M {mod}
+  x.pl`; after `pwsh`, `powershell` or `deno`, any word), and, for an argument with `allow_leading_dash`, a wrapper's or
+  `find`'s option region. Write those words as literals. The check fails closed, so it also refuses some templates no
+  value of the argument's pattern could misuse (`npx tool {a}`, `docker run img deploy {a}`, `pwsh -File ./x.ps1
+  {a}`); write such a word as a literal, or call the program directly."
 - `docs/broker-threat-model.md:529-531`, after Task 3's sentence: "A placeholder where a caller's value could choose
   the program (a wrapper's command, a word whose value could move it) is refused at load too."
 
 Platforms: Linux (the broker's only platform). Release note: "The broker refuses at load a template where a
 placeholder could choose the program that runs: argv[0], a wrapper's command (`timeout 5 {prog}`), a word after a
-wrapper whose options it can't follow, or an option region where a value with a leading dash or a space could move
-the command. Write those words as literals."
+wrapper whose options it can't follow, an interpreter's script or module (`bash {script}`, `python3 -m {mod}`), or an
+option region where a value with a leading dash or a space could move the command. Write those words as literals."
 
 ## Task 8 (#443): ValueKinds.Classify only for a new version (implement after T60 merges)
 
@@ -715,9 +765,6 @@ Platforms: the same on all three. Release note: none (no behaviour visible to a 
   `StringComparison`); enabling CA1304/CA1311 project-wide. Propose an issue in the report.
 - An MSYS2 program elsewhere than beside `msys-2.0.dll` (T55 amendment 11, unchanged); Cygwin programs
   (`cygwin1.dll`); a copy of WSL's launcher placed in the shape of Git's launcher (declared in Task 2's docs).
-- A broker template whose placeholder is an interpreter's script or module (`["/bin/bash", "{script}"]`,
-  `["/usr/bin/python3", "-m", "{mod}"]`): the caller picks the code, not the program, and the argument's `pattern` is
-  the operator's guard. Task 7's walks don't read interpreter grammars; propose an issue in the report.
 - A non-English `LC_MESSAGES` for Task 6's probe: a translated `strerror` keeps today's text (fail safe); running
   `tpm2_getcap` under `LC_ALL=C` would change the shared tool runner (`Tpm2ToolsInterop.Start`), not done here.
 - A stderr hint from `installscript` itself when the current folder isn't the binary's.
@@ -729,7 +776,7 @@ Give, per task: the commit sha, each test's first failure (quoted), each break-i
 failed under it, and the `./runtests.sh --unit` summary line; at the end, the full `./runtests.sh` summary. Also:
 Task 2's `objdump -p` lines for the built images and the Release binary size before and after; the release-note
 lines above (one per issue and one for Task 7; "none" for #443); and the proposed issues (culture-sensitive calls and
-CA1304/CA1311; a broker placeholder as an interpreter's script or module). For Task 7, list every existing template in
+CA1304/CA1311). For Task 7, list every existing template in
 the repository's tests and docs that the check now refuses (expected: none).
 
 ## Amendment history
@@ -740,3 +787,7 @@ the repository's tests and docs that the check now refuses (expected: none).
   The PEReader size is reported, no limit (controller). #461 sanctioned (owner): the stub became Task 6, with the
   `ChipProbeTests.cs:36-38` assertion change. A placeholder where a caller could choose the program is refused at load
   (owner): new Task 7, reusing `run`'s walks, after Tasks 2 and 3; #443 renumbered to Task 8.
+- **Controller ruling, 2026-12-01: interpreters in Task 7.** A placeholder at an interpreter's script, module or code
+  position, or before its script, is refused at load (rule D, reusing `run`'s interpreter list and inline-code walks;
+  where the script can't be located, everything after the interpreter is refused); rows I1-I14 and IL1-IL5; the
+  BROKER.md bullet names the accepted over-refusals. The Out of scope item and its proposed issue are gone.
