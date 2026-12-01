@@ -405,7 +405,9 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
     /// text a replacement keeps on one): every hit of a <c>:discarded</c> token, whether or not
     /// <see cref="ToCommentProcessor.FillsBack"/> holds, except a short value's hit that isn't delimited (T30). Grouped
     /// before anything else: one span held by entries of several secrets is one occurrence, of the ordinally first token;
-    /// two hits of one token that overlap are one occurrence (another form of it).
+    /// a hit of one token inside another of that token is one occurrence (another form of it: base64url inside base64).
+    /// Two hits of one token that only overlap are two: <c>name:discarded</c> names every entry of a secret, so they may be
+    /// two values (code review t4r2).
     /// </summary>
     private List<SetAsideOccurrence> DiscardedOccurrences(string text)
     {
@@ -426,7 +428,8 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
             found.Add(new SetAsideOccurrence(start, end, rawStart, rawEnd, hit.Name));
         }
         // A hit of one raw span under several tokens is their one value (in that form): the ordinally first token keeps it,
-        // before the forms of one token are folded, so x's and z's base64url inside their base64 stay one occurrence.
+        // before the forms of one token are folded (one inside another), so x's and z's base64url inside their base64 stay
+        // one occurrence.
         var bySpan = found.GroupBy(static o => (o.RawStart, o.RawEnd))
             .Select(static g => g.OrderBy(static o => o.Token, StringComparer.Ordinal).First());
         List<SetAsideOccurrence> grouped = [];
@@ -434,7 +437,7 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
                      .ThenBy(static o => o.Token, StringComparer.Ordinal))
         {
             if (grouped.Exists(g => (g.Start == occurrence.Start && g.End == occurrence.End)
-                                    || (g.Token == occurrence.Token && g.RawStart < occurrence.RawEnd && occurrence.RawStart < g.RawEnd)))
+                                    || (g.Token == occurrence.Token && g.RawStart <= occurrence.RawStart && occurrence.RawEnd <= g.RawEnd)))
                 continue;
             grouped.Add(occurrence);
         }
@@ -505,7 +508,9 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
     /// Brief T50b Task 3 (#399): the occurrences in the raw <paramref name="content"/> (and its line-ending views)
     /// whose raw span holds a <c>\n</c>, selected as <see cref="Select"/> does: priority order, no overlap, short values
     /// only where delimited. Brief T60 (#312), R26: with <paramref name="discarded"/>, the occurrences of values a merge
-    /// set aside instead, every one of them (grouped, never dropped for an overlap); without it, every other value.
+    /// set aside instead: none dropped for an overlap; one raw span under several tokens, and one token's form inside
+    /// another of its forms, are one occurrence, and so are two whose spans with their quotes are equal. Without it,
+    /// every other value.
     /// </summary>
     private List<MultiLineOccurrence> SelectMultiLine(string content, List<int> lineStarts, bool discarded)
     {
@@ -520,18 +525,17 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
         if (discarded)
         {
             // Code review t4r1 (MiMo Finding 1), R26 "Once": no selection among the values a merge set aside, so an
-            // occurrence that overlaps another without equalling it is never dropped. As on the line path
-            // (DiscardedOccurrences): one raw span under several tokens is their one value (the ordinally first token
-            // keeps it), then the overlapping forms of one token are one occurrence.
+            // occurrence that overlaps another without equalling it is never dropped. A form of one token inside another
+            // of its forms is one occurrence (code review t4r2: only inside, since one token names every entry of a
+            // secret and two of them may overlap). Equal spans under several tokens are folded after the quotes are
+            // added, below (that fold takes equal raw spans in too).
             var bySpan = Entries(content, hits, wholeTokenShortValues: true)
-                .SelectMany(static e => e.Spans.Select(sp => new Span(sp.Start, sp.End, "", e.Entry.Token, e.Entry.Kind)))
-                .GroupBy(static sp => (sp.Start, sp.End))
-                .Select(static g => g.OrderBy(static sp => sp.Token, StringComparer.Ordinal).First());
+                .SelectMany(static e => e.Spans.Select(sp => new Span(sp.Start, sp.End, "", e.Entry.Token, e.Entry.Kind)));
             selected = [];
             foreach (var span in bySpan.OrderBy(static sp => sp.Start).ThenByDescending(static sp => sp.End - sp.Start)
                          .ThenBy(static sp => sp.Token, StringComparer.Ordinal))
             {
-                if (!selected.Exists(k => k.Token == span.Token && k.Start < span.End && span.Start < k.End))
+                if (!selected.Exists(k => k.Token == span.Token && k.Start <= span.Start && span.End <= k.End))
                     selected.Add(span);
             }
         }
@@ -572,7 +576,11 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
                 markerEnd = end + marker.Length;
             found.Add(new MultiLineOccurrence(start, end, markerEnd, LineOf(start), LineOf(end - 1), span.Token, atLineBreak));
         }
-        return found;
+        // Brief T60, R26 "Once" (code review t4r2, MiMo F4): as on the line path, two occurrences of values a merge set aside
+        // whose spans (with their quotes) are equal are one, of the ordinally first token.
+        return discarded
+            ? [.. found.GroupBy(static o => (o.Start, o.End)).Select(static g => g.MinBy(static o => o.Token, StringComparer.Ordinal)!)]
+            : found;
     }
 
     /// <summary>Brief T50b: R2 when any line of <paramref name="occurrence"/> is block-scalar content, else R1.</summary>

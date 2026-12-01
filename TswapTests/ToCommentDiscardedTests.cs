@@ -282,6 +282,59 @@ public sealed class ToCommentDiscardedTests
         Assert.Equal([SetAside(1, "x:discarded", 2), SetAside(2, "z:discarded", 3)], Skipped(report));
     }
 
+    private const string P1 = "partone-AAAA1", P2 = "parttwo-BBBB2", P3 = "partthree-CC3";
+
+    /// <summary>Code review t4r2 (MiMo F2): one multi-line value two entries hold is one occurrence, of the ordinally first.</summary>
+    [Fact]
+    public void AMultiLineValueThatIsBothXsAndZsEntry_IsReportedOnce_AsTheOrdinallyFirst()
+    {
+        var report = Report($"see {P1}\n{P2} here\n", ("z:discarded", $"{P1}\n{P2}"), ("x:discarded", $"{P1}\n{P2}"));
+
+        Assert.Equal([SetAside(1, "x:discarded", 2)], Skipped(report));
+    }
+
+    /// <summary>
+    /// Code review t4r2: two entries of one secret (one token, x:discarded) whose multi-line values overlap without one
+    /// containing the other are two occurrences; folding them as forms of one value would leave line 3 unreported.
+    /// </summary>
+    [Fact]
+    public void TwoOverlappingMultiLineEntriesOfOneSecret_AreEachReported()
+    {
+        var report = Report($"{P1}\n{P2}\n{P3}\n", ("x:discarded", $"{P1}\n{P2}"), ("x:discarded", $"{P2}\n{P3}"));
+
+        Assert.Equal([SetAside(1, "x:discarded", 2), SetAside(2, "x:discarded", 3)], Skipped(report));
+    }
+
+    /// <summary>Code review t4r2 (MiMo F2): an entry's value inside another entry of the same secret is one occurrence.</summary>
+    [Fact]
+    public void AMultiLineEntryInsideAnotherOfTheSameSecret_IsOneOccurrence()
+    {
+        var report = Report($"{P1}\n{P2}\n{P3}\n", ("x:discarded", $"{P1}\n{P2}\n{P3}"), ("x:discarded", $"{P2}\n{P3}"));
+
+        Assert.Equal([SetAside(1, "x:discarded", 3)], Skipped(report));
+    }
+
+    /// <summary>The line path's twin of <see cref="TwoOverlappingMultiLineEntriesOfOneSecret_AreEachReported"/>.</summary>
+    [Fact]
+    public void TwoOverlappingEntriesOfOneSecret_OnOneLine_AreEachReported()
+    {
+        var report = Report("say AAAA-BBBB-11 # BBBB-11-CCCC2\n", ("x:discarded", "AAAA-BBBB-11"), ("x:discarded", "BBBB-11 # BBBB"));
+
+        Assert.Equal([SetAside(1, "x:discarded"), SetAside(1, "x:discarded")], Skipped(report));
+    }
+
+    /// <summary>
+    /// Code review t4r2 (MiMo F4): z's entry is x's multi-line value with its quotes, so both occurrences have one span
+    /// (x's extended to its quotes): one occurrence, of the ordinally first token, as on the line path.
+    /// </summary>
+    [Fact]
+    public void TwoMultiLineEntriesWithOneQuotedSpan_AreOneOccurrence()
+    {
+        var report = Report($"say \"{P1}\n{P2}\" here\n", ("z:discarded", $"\"{P1}\n{P2}\""), ("x:discarded", $"{P1}\n{P2}"));
+
+        Assert.Equal([SetAside(1, "x:discarded", 2)], Skipped(report));
+    }
+
     [Fact]
     public void AMultiLineEntryAlone_IsReportedOnceOverItsLines()
     {

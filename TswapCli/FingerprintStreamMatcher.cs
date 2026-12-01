@@ -36,7 +36,7 @@ namespace TswapCli;
 /// same <see cref="FindMatches"/> call (a scan hit or a short form) is left out, so the label is the other name's
 /// whatever order the redactor merges equal matches in. The cost while entries exist: every window is hashed and
 /// scanned twice, and each thread carries a second scan state (a copy of its last window); none when no entry exists
-/// (the second scanner and its state are made only then).
+/// (the second scanner and its state are made only while entries exist).
 /// </para>
 /// </summary>
 internal sealed class FingerprintStreamMatcher : IStreamMatcher, IDisposable

@@ -548,7 +548,7 @@ public sealed class ValueLineageStoreWriteTests
     [Theory]
     [InlineData(64, false)]
     [InlineData(63, true)]
-    public void VaultMerge_ThatSetsAValueAside_RaisesConflictCreated_OnlyWhenItIsWritten(int otherEntries, bool written)
+    public void VaultMerge_ThatSetsAValueAside_RaisesConflictCreated_OnlyWhenItsChecksPassAndItIsWritten(int otherEntries, bool written)
     {
         using var v = new Vault();
         v.M.Ok("v0", "ingest", "x");
@@ -572,6 +572,7 @@ public sealed class ValueLineageStoreWriteTests
         store.LoadSecrets(v.Key);
         List<string> raised = [];
         store.ConflictCreated = record => raised.Add(record.Name);
+        var before = v.Snapshot();
 
         var refusal = Record.Exception(() => store.MergeRecords(states.States, v.Key, incomingReadFormat3: true));
 
@@ -585,7 +586,45 @@ public sealed class ValueLineageStoreWriteTests
         {
             Assert.Equal(MergeCapText, Assert.IsType<TswapException>(refusal).Message);
             Assert.Empty(raised);
+            Assert.Equal(before, v.Snapshot());
         }
+    }
+
+    /// <summary>
+    /// Code review t4r2 (GLM Minor 3): a vault merge refused after every check, by the write itself (here
+    /// <c>beforeWrite</c>, the keyring save, throws), raises no ConflictCreated: nothing was kept.
+    /// </summary>
+    [Fact]
+    public void VaultMerge_ThatSetsAValueAside_ButWhoseWriteFails_RaisesNoConflictCreated()
+    {
+        using var v = new Vault();
+        v.M.Ok("v0", "ingest", "x");
+        var record0 = v.Rec("x");
+        v.Tick();
+        v.M.Ok("mine-marker", "ingest", "--rotate", "x");
+        var theirs = B(5_000);
+        var other = OtherFolder(v, path => File.WriteAllBytes(path, SecretRecordCodec.Encode(record0 with
+        {
+            Version = theirs,
+            Write = B(1_000_000_000),
+            Value = "theirs-marker"u8.ToArray(),
+            Fingerprints = Fingerprints(v.Key, "theirs-marker"u8.ToArray()),
+            Previous = new PreviousValue(record0.Version, record0.Value, record0.Fingerprints),
+            Sealed = null,
+        }, v.Key, 3)));
+        var states = RecordVaultStore.ForFolder(other, v.M.Config).LoadRecordStates(v.Key);
+        var store = v.Store();
+        store.LoadSecrets(v.Key);
+        List<string> raised = [];
+        store.ConflictCreated = record => raised.Add(record.Name);
+        var before = v.Snapshot();
+
+        var refusal = Assert.Throws<TswapException>(() => store.MergeRecords(states.States, v.Key, incomingReadFormat3: true,
+            beforeWrite: () => throw new TswapException("keyring save failed")));
+
+        Assert.Equal("keyring save failed", refusal.Message);
+        Assert.Empty(raised);
+        Assert.Equal(before, v.Snapshot());
     }
 
     [Theory]

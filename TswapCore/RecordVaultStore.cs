@@ -82,8 +82,8 @@ public sealed class RecordVaultStore : IFileVaultStore
     /// Brief T60 (#312), Task 4: raised once per record whose merge created an entry (a value set aside under a stamp
     /// no input held as an entry), on every load path (<see cref="FoldConflictCopies"/>, the single-record open,
     /// <see cref="LoadMetadata"/>, <see cref="MergeRecords"/>), with the merged record's metadata (fingerprint sets
-    /// included). Never raised when the merge refused; <see cref="MergeRecords"/> raises it only once its stale-write,
-    /// newer-lineage and entry-cap checks have passed, right before the write. The CLI warns there
+    /// included). Never raised when the merge refused; <see cref="MergeRecords"/> raises it only once the merge is
+    /// written (its checks, the keyring save and the write all done). The CLI warns there
     /// (<c>ConflictWarnings.ForSecret</c>).
     /// </summary>
     public Action<RecordMetadata>? ConflictCreated { get; set; }
@@ -2335,10 +2335,13 @@ public sealed class RecordVaultStore : IFileVaultStore
                 : w)];
         }
         CheckEntryCaps(writes.Select(w => (w.FileName, w.State.Name, w.State.Extensions, CapExemption.None)), merge: true);
-        foreach (var record in created)
-            ConflictCreated?.Invoke(MetadataWithSets(record));
+        // Code review t4r2 (GLM Minor 3): the hook only once the merge is written; a refusal by the keyring save or the
+        // write's own guard kept nothing. The metadata is taken before the write.
+        var kept = created.Select(MetadataWithSets).ToList();
         beforeWrite?.Invoke();
         WriteRecords(writes, key, loaded);
+        foreach (var record in kept)
+            ConflictCreated?.Invoke(record);
         return writes.Count;
     }
 
