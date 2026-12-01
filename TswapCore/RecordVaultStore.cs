@@ -76,6 +76,15 @@ public sealed class RecordVaultStore : IFileVaultStore
     private string? _markerText;
     private bool _sawV3;
     private readonly HashSet<string> _formatTwoWarned = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _newerLineageWarned = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Brief T60 (#312), Task 4: raised once per record whose merge created an entry (a value set aside under a stamp
+    /// no input held as an entry), on every load path (<see cref="FoldConflictCopies"/>, the single-record open,
+    /// <see cref="LoadMetadata"/>, <see cref="MergeRecords"/>), with the merged record's metadata (fingerprint sets
+    /// included). Never raised when the merge refused. The CLI warns there (<c>ConflictWarnings.ForSecret</c>).
+    /// </summary>
+    public Action<RecordMetadata>? ConflictCreated { get; set; }
 
     /// <param name="configDir">The machine's config dir (holds <c>config.json</c>).</param>
     /// <param name="owner">The file layer (null: <see cref="DirectoryOwnerMatcher.Default"/>).</param>
@@ -703,11 +712,16 @@ public sealed class RecordVaultStore : IFileVaultStore
                 _warnings?.WriteLine(note);
             notes.Clear();
         }
-        var entry = OpenFromMetadata(name, fileName, files, vaultKey, forWrite, notes);
+        var entry = OpenFromMetadata(name, fileName, files, vaultKey, forWrite, notes, out var created);
         if (entry is null) // writes only: the copies need their plaintext to merge
             return OpenFull(name, fileName, copies, mainExists, vaultKey, forWrite, formatTwo: false);
         foreach (var note in notes)
             _warnings?.WriteLine(note);
+        // Brief T60 (#312), Task 4: per record, the notes (and the R8 warning among them), then the hook.
+        if (entry.LineageNewerFormat)
+            WarnNewerLineage(fileName, _warnings);
+        if (created)
+            ConflictCreated?.Invoke(entry.Metadata);
         return entry;
     }
 
@@ -790,8 +804,9 @@ public sealed class RecordVaultStore : IFileVaultStore
     /// is the one taken (the whole-record path prints its own).
     /// </summary>
     private SecretEntry? OpenFromMetadata(string name, string fileName, List<(string File, SyncConflictTool? Tool, byte[] Bytes)> files,
-        byte[] vaultKey, bool forWrite, List<string> notes)
+        byte[] vaultKey, bool forWrite, List<string> notes, out bool created)
     {
+        created = false;
         List<(RecordMetadata, IReadOnlyDictionary<Stamp, byte[]>)> inputs = [];
         List<(string Path, byte[] Bytes)> folded = [];
         byte[]? mainBytes = null;
@@ -852,14 +867,21 @@ public sealed class RecordVaultStore : IFileVaultStore
         {
             if (forWrite)
                 return null;
+            // Ruling R8's warning also when the merge refused (the whole-record path warns for a write).
+            if (NewerLineagesOf(inputs.Select(i => i.Item1.Extensions)).Count > 0)
+                WarnNewerLineage(fileName, _warnings);
             var reason = $"its copies can't be merged ({ex.Message})";
             throw new UnreadableRecordException(name, fileName, reason,
                 $"The record of '{name}' can't be read: {reason}. Remove the damaged conflicted copy.");
         }
+        // Brief T60 (#312), Task 4: a copy whose current version became a new entry gets the conflict warning, not a note.
+        var newEntries = CreatedEntries(inputs.Select(i => i.Item1.Extensions), merged.Metadata.Extensions);
+        created = newEntries.Count > 0;
         if (forWrite)
         {
             // The full load's notes about this record, in its order (copies, then the stamp check).
-            notes.AddRange(copyVersions.Select(c => CopyNote(fileName, c.Tool, c.File, c.Version, mainMetadata?.Version)));
+            notes.AddRange(copyVersions.Where(c => !newEntries.Contains(c.Version))
+                .Select(c => CopyNote(fileName, name, c.Tool, c.File, c.Version, mainMetadata?.Version)));
             if (MaxPhysical(merged.Metadata) > YearAhead())
                 notes.Add(YearAheadText(fileName));
         }
@@ -1338,10 +1360,54 @@ public sealed class RecordVaultStore : IFileVaultStore
         $"Warning: {copyName} ({ToolName(tool)} conflicted copy of record {fileName}) can't be used ({reason}). " +
         "It is kept as it is and never chosen; remove it once you no longer need it.";
 
-    private static string CopyNote(string fileName, SyncConflictTool tool, string copyName, Stamp copyVersion, Stamp? mainVersion) =>
-        $"Note: record {fileName} has a {ToolName(tool)} conflicted copy ({copyName}): version {copyVersion} " +
+    /// <summary>Brief T60 (#312), Task 4: the note now names the record's secret (through <see cref="Validation.Printable"/>, R24).</summary>
+    private static string CopyNote(string fileName, string name, SyncConflictTool tool, string copyName, Stamp copyVersion, Stamp? mainVersion) =>
+        $"Note: record {fileName} ('{Validation.Printable(name)}') has a {ToolName(tool)} conflicted copy ({copyName}): version {copyVersion} " +
         $"vs {(mainVersion is null ? "no main file" : $"version {mainVersion}")}. Combined by the merge rules; the copy is " +
         "removed the next time this record is written.";
+
+    /// <summary>
+    /// Brief T60 (#312), Task 4: the stamps of the merged list's entries that no input held as an entry (a merge that
+    /// set a value aside). A list whose lineage can't be read (or is a newer format) adds nothing.
+    /// </summary>
+    private static HashSet<Stamp> CreatedEntries(IEnumerable<IReadOnlyList<RecordExtension>> inputs, IReadOnlyList<RecordExtension> merged)
+    {
+        static IEnumerable<Stamp> Entries(IReadOnlyList<RecordExtension> list)
+        {
+            try
+            {
+                return ValueLineageCodec.Read(list).Lineage?.Discarded.Select(e => e.Version) ?? [];
+            }
+            catch (TswapException)
+            {
+                return [];
+            }
+        }
+        var held = inputs.SelectMany(Entries).ToHashSet();
+        return [.. Entries(merged).Where(v => !held.Contains(v))];
+    }
+
+    /// <summary>
+    /// Brief T60 (#312), Task 4, ruling R8: the load warning for a record one of whose inputs carries a newer-format
+    /// lineage, once per record per command (a file goes into the set only when the line is written to a writer that is
+    /// neither null nor <see cref="TextWriter.Null"/>, as R27's line, so a line nobody saw silences nothing).
+    /// </summary>
+    private void WarnNewerLineage(string fileName, TextWriter? writer)
+    {
+        if (_newerLineageWarned.Contains(fileName) || writer is null || ReferenceEquals(writer, TextWriter.Null))
+            return;
+        writer.WriteLine(NewerLineageWarning(fileName));
+        _newerLineageWarned.Add(fileName);
+    }
+
+    private static string NewerLineageWarning(string fileName) =>
+        $"Warning: record {fileName} carries value lineage written by a newer tswap; this one keeps it as it is but can't keep, list, " +
+        "use or mask the values a merge set aside for that secret ('tswap conflicts' can't show them and redact and run don't mask " +
+        "them). Upgrade tswap.";
+
+    /// <summary>Brief T60 (#312), Task 4: a decoded record's metadata with its fingerprint sets, for the display rules.</summary>
+    internal static RecordMetadata MetadataWithSets(SecretRecord state) =>
+        MetadataOf(state) with { Fingerprints = state.Fingerprints, PreviousFingerprints = state.Previous?.Fingerprints };
 
     /// <summary>
     /// Decision 4: folds a record's sync-conflict copies into its main file by the merge rules. A
@@ -1366,6 +1432,9 @@ public sealed class RecordVaultStore : IFileVaultStore
         List<string> formatTwoFiles = main.State is not null && main.MainBytes is { } mainBytes
             && SecretRecordCodec.FormatVersionOf(mainBytes) == KeyringFormat.RecordFormatVersionV2 ? [fileName] : [];
         List<(string Path, byte[] Bytes)> folded = [];
+        // Brief T60 (#312), Task 4: the copies' notes, printed after the merge (a copy whose current version became a new
+        // entry gets the conflict warning instead).
+        List<(ConflictWarning Copy, Stamp Version)> notes = [];
         foreach (var copy in copies)
         {
             var path = Path.Combine(RecordsDir, copy.ConflictingFilename);
@@ -1387,7 +1456,7 @@ public sealed class RecordVaultStore : IFileVaultStore
             ObserveAll(copyState);
             if (main.UnreadableReason is not null)
                 continue;
-            warnings?.WriteLine(CopyNote(fileName, copy.Tool, copy.ConflictingFilename, copyState.Version, main.State?.Version));
+            notes.Add((copy, copyState.Version));
             inputs.Add(copyState);
             folded.Add((path, bytes));
             if (SecretRecordCodec.FormatVersionOf(bytes) == KeyringFormat.RecordFormatVersionV2)
@@ -1396,19 +1465,23 @@ public sealed class RecordVaultStore : IFileVaultStore
         if (main.UnreadableReason is not null || inputs.Count == 0)
             return main with { FoldedCopies = folded };
         var newer = NewerLineagesOf(inputs.Select(i => i.Extensions));
+        var name = inputs[0].Name;
 
         // Outside the per-copy catch above: a conflict is about the record, not one copy.
+        SecretRecord merged;
         try
         {
             foreach (var input in inputs)
                 RecordMerge.ValidateFingerprints(input, fingerprintKeys);
-            return main with
-            {
-                State = RecordMerge.MergeAll(inputs), FoldedCopies = folded, MainState = main.State, Inputs = inputs, NewerLineages = newer,
-            };
+            merged = RecordMerge.MergeAll(inputs);
         }
         catch (RecordConflictException ex)
         {
+            // Every usable copy's note, before the record's unreadable text (it says which copies were found); no hook.
+            foreach (var (copy, version) in notes)
+                warnings?.WriteLine(CopyNote(fileName, name, copy.Tool, copy.ConflictingFilename, version, main.State?.Version));
+            if (newer.Count > 0)
+                WarnNewerLineage(fileName, warnings);
             var result = main with
             {
                 State = null,
@@ -1427,6 +1500,15 @@ public sealed class RecordVaultStore : IFileVaultStore
             ZeroValues(inputs);
             return result;
         }
+        // Brief T60 (#312), Task 4: per record, the notes, the R8 warning, then the hook.
+        var created = CreatedEntries(inputs.Select(i => i.Extensions), merged.Extensions);
+        foreach (var (copy, version) in notes.Where(n => !created.Contains(n.Version)))
+            warnings?.WriteLine(CopyNote(fileName, name, copy.Tool, copy.ConflictingFilename, version, main.State?.Version));
+        if (newer.Count > 0)
+            WarnNewerLineage(fileName, warnings);
+        if (created.Count > 0)
+            ConflictCreated?.Invoke(MetadataWithSets(merged));
+        return main with { State = merged, FoldedCopies = folded, MainState = main.State, Inputs = inputs, NewerLineages = newer };
     }
 
     private LoadedRecord ReadRecord(string fileName, byte[] key)
@@ -1913,6 +1995,8 @@ public sealed class RecordVaultStore : IFileVaultStore
         List<(string FileName, string? Text)> unreadable = [];
         Dictionary<string, IReadOnlyDictionary<Stamp, byte[]>> chosenSections = new(StringComparer.Ordinal);
         int notFingerprinted = 0, olderVariantSet = 0, formatTwoDecoded = 0;
+        // Brief T60 (#312), Task 4 (Interfaces): records whose merge had a newer-format lineage among its inputs.
+        HashSet<string> newerLineageFiles = new(StringComparer.Ordinal);
         var recordsDir = RecordsDir;
         if (!_owner.AsOwner(recordsDir, () => Directory.Exists(recordsDir)))
         {
@@ -1983,6 +2067,8 @@ public sealed class RecordVaultStore : IFileVaultStore
                         main = d.Metadata;
                     }
                 }
+                // Brief T60 (#312), Task 4: the copies' notes, printed after the merge.
+                List<(string Name, SyncConflictTool Tool, Stamp Version)> notes = [];
                 foreach (var (copyName, tool, bytes) in copyBytes)
                 {
                     RecordMetadata copyMetadata;
@@ -2003,7 +2089,7 @@ public sealed class RecordVaultStore : IFileVaultStore
                         continue;
                     }
                     if (mainProblem is null)
-                        warnings?.WriteLine(CopyNote(fileName, tool, copyName, copyMetadata.Version, main?.Version));
+                        notes.Add((copyName, tool, copyMetadata.Version));
                 }
                 if (mainProblem is not null)
                 {
@@ -2013,6 +2099,10 @@ public sealed class RecordVaultStore : IFileVaultStore
                 if (inputs.Count == 0)
                     continue;
 
+                var recordName = inputs[0].Item1.Name;
+                var newer = NewerLineagesOf(inputs.Select(i => i.Item1.Extensions));
+                if (newer.Count > 0)
+                    newerLineageFiles.Add(fileName);
                 (RecordMetadata Metadata, IReadOnlyDictionary<Stamp, byte[]> Sealed) merged;
                 try
                 {
@@ -2020,15 +2110,29 @@ public sealed class RecordVaultStore : IFileVaultStore
                 }
                 catch (RecordConflictException ex)
                 {
+                    foreach (var (copyName, tool, version) in notes)
+                        warnings?.WriteLine(CopyNote(fileName, recordName, tool, copyName, version, main?.Version));
+                    if (newer.Count > 0)
+                        WarnNewerLineage(fileName, warnings);
                     unreadable.Add((fileName,
                         $"Warning: record {fileName} can't be read: its copies can't be merged ({ex.Message}). Remove the damaged " +
                         "conflicted copy; a full load (any command that writes this record) may still be able to merge them."));
                     continue;
                 }
+                // Brief T60 (#312), Task 4: per record, the notes, the R8 warning, then the hook.
+                var created = CreatedEntries(inputs.Select(i => i.Item1.Extensions), merged.Metadata.Extensions);
+                foreach (var (copyName, tool, version) in notes.Where(n => !created.Contains(n.Version)))
+                    warnings?.WriteLine(CopyNote(fileName, recordName, tool, copyName, version, main?.Version));
+                if (newer.Count > 0)
+                    WarnNewerLineage(fileName, warnings);
+                if (created.Count > 0)
+                    ConflictCreated?.Invoke(merged.Metadata);
                 records.Add(merged.Metadata);
                 chosenSections[fileName] = merged.Sealed;
                 var retained = merged.Metadata.RetainedVersions().ToList();
-                if (retained.Any(v => v.Fingerprints is null))
+                // Brief T60 (#312), Task 4: an entry without a fingerprint set can't be found by a scan either, so its
+                // record (tombstones included) is not fingerprinted: redact and tocomment refuse, the others warn.
+                if (retained.Any(v => v.Fingerprints is null) || HasSetLessEntry(merged.Metadata.Extensions))
                     notFingerprinted++;
                 if (retained.Any(v => v.Fingerprints is { } set && set.VariantSetVersion < SecretVariants.CurrentSetVersion && !SecretVariants.IsCurrent(set)))
                     olderVariantSet++;
@@ -2053,6 +2157,7 @@ public sealed class RecordVaultStore : IFileVaultStore
         return new VaultMetadata(records, notFingerprinted, olderVariantSet, [.. unreadable.Select(u => u.FileName).Order(StringComparer.Ordinal)])
         {
             FormatTwoDecoded = formatTwoDecoded,
+            NewerLineageFiles = newerLineageFiles,
         };
 
         void WarnUnusableCopy(string copyName, SyncConflictTool tool, string fileName, string reason) =>
@@ -2064,6 +2169,9 @@ public sealed class RecordVaultStore : IFileVaultStore
             fingerprintKeys ??= FingerprintKeys.Derive(vaultKey);
             var main = mains.Contains(fileName) ? ReadRecord(fileName, vaultKey) : null;
             var folded = FoldConflictCopies(fileName, copies, main, vaultKey, fingerprintKeys, warnings);
+            // Interfaces (GLM r16 I-2): a newer-format input beside a format 2 file, whether the fold merged or refused.
+            if (folded.NewerLineages.Count > 0)
+                newerLineageFiles.Add(fileName);
             try
             {
                 if (folded.FormatTwoHolding)
@@ -2087,6 +2195,19 @@ public sealed class RecordVaultStore : IFileVaultStore
             {
                 ZeroValues((folded.Inputs ?? []).Concat(folded.State is null ? [] : [folded.State]));
             }
+        }
+    }
+
+    /// <summary>Brief T60 (#312), Task 4: whether the list's lineage holds an entry without a fingerprint set (a newer format: no).</summary>
+    private static bool HasSetLessEntry(IReadOnlyList<RecordExtension> extensions)
+    {
+        try
+        {
+            return ValueLineageCodec.Read(extensions).Lineage?.Discarded.Any(e => e.Fingerprints is null) == true;
+        }
+        catch (TswapException)
+        {
+            return false;
         }
     }
 
@@ -2165,6 +2286,9 @@ public sealed class RecordVaultStore : IFileVaultStore
             try
             {
                 merged = RecordMerge.MergeAll([.. current?.Inputs ?? [], state]);
+                // Brief T60 (#312), Task 4: the hook for an entry this merge created.
+                if (CreatedEntries([.. (current?.Inputs ?? []).Select(i => i.Extensions), state.Extensions], merged.Extensions).Count > 0)
+                    ConflictCreated?.Invoke(MetadataWithSets(merged));
             }
             catch (RecordConflictException ex)
             {
@@ -2642,6 +2766,9 @@ public sealed class RecordVaultStore : IFileVaultStore
     /// the machine config alone (no keyring), for the who-record of a field change.
     /// </summary>
     public string ShortOriginId() => Convert.ToHexStringLower(OriginId())[..8];
+
+    /// <summary>Brief T60 (#312), Task 4: this machine's origin id (16 bytes), for the writer's-machine rule of <see cref="ConflictDisplay.Of"/>.</summary>
+    public byte[] OwnOriginId() => OriginId();
 
     private byte[] OriginId()
     {

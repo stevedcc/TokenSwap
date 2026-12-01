@@ -78,6 +78,26 @@ public sealed class VaultView(RecordVaultStore store, byte[] vaultKey, TextWrite
     }
 
     /// <summary>
+    /// Brief T60 (#312), Task 4: <paramref name="name"/>'s record as merged metadata, tombstones included: from
+    /// <see cref="LoadAll"/>'s records when loaded, else from that one record (a record decoded whole with its sets);
+    /// null for no record or an unreadable one. Decrypts no value, except a format 2 record's, as <see cref="Find"/>.
+    /// </summary>
+    public RecordMetadata? Record(string name)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_byName is not null)
+        {
+            if (_byName.TryGetValue(name, out var metadata))
+                return metadata;
+            if (_loadedWith == FormatTwoRecords.Decode || _unreadable!.Contains(FileOf(name)))
+                return null;
+        }
+        return Open(name).Entry is { } entry
+            ? entry.Decoded is { } decoded ? RecordVaultStore.MetadataWithSets(decoded) : entry.Metadata
+            : null;
+    }
+
+    /// <summary>
     /// Issue #311: <paramref name="name"/>'s fields (delete markers included), or null when there is no
     /// live secret (no record, a tombstone, or a record that can't be read). From metadata, as
     /// <see cref="Find"/>; decrypts no value. A record written before fields existed has none: an empty
@@ -135,10 +155,39 @@ public sealed class VaultView(RecordVaultStore store, byte[] vaultKey, TextWrite
         return FingerprintIndex.Build(
             from record in metadata.Records
             where !excluded.Contains(record.Name)
-            from version in record.RetainedVersions()
-            where version.Fingerprints is not null
-            select (record.Name, version.IsPrevious, version.Fingerprints!),
+            from set in IndexSets(record)
+            select set,
             keys);
+    }
+
+    /// <summary>
+    /// The fingerprint sets a record contributes to the masking index: each retained value version that has one (current
+    /// as <c>name</c>, previous as <c>name:previous</c>), and, brief T60 (#312) Task 4, each value a merge set aside that
+    /// has one, as <c>name:discarded</c> with <c>IsPrevious</c> false, tombstones included. A newer-format lineage
+    /// adds nothing (its entries can't be read; ruling R8).
+    /// </summary>
+    public static IEnumerable<(string Name, bool IsPrevious, FingerprintSet Set)> IndexSets(RecordMetadata record)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        foreach (var version in record.RetainedVersions())
+        {
+            if (version.Fingerprints is not null)
+                yield return (record.Name, version.IsPrevious, version.Fingerprints);
+        }
+        ValueLineage? lineage;
+        try
+        {
+            lineage = ValueLineageCodec.Read(record.Extensions).Lineage;
+        }
+        catch (TswapException)
+        {
+            yield break; // a merge refuses such a list; nothing to index
+        }
+        foreach (var entry in lineage?.Discarded ?? [])
+        {
+            if (entry.Fingerprints is not null)
+                yield return (record.Name + SecretsDb.DiscardedSuffix, false, entry.Fingerprints);
+        }
     }
 
     /// <summary>

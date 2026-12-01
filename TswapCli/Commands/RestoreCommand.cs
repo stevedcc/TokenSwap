@@ -29,6 +29,8 @@ public sealed class RestoreCommand : ICliCommand
         using var writer = ctx.OpenVaultForWrite(key);
         try
         {
+            // Brief T60 (#312), Task 4: on the record as opened, before staging.
+            ConflictWarnings.ForSecret(ctx, writer.Record(name));
             writer.Restore(name);
             var restored = writer.Commit()[name];
 

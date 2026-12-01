@@ -11,7 +11,8 @@ namespace TswapCore;
 /// Records the fingerprint scan may not see: any record with a format 2 main file or conflicted
 /// copy (never decrypted on this path, ruling 12, so a format 2 tombstone is counted too: its type
 /// is unknown without decrypting it), or a live record with a retained value version without a
-/// fingerprint set. A format 3 tombstone is never counted.
+/// fingerprint set. A format 3 tombstone is counted only when it holds a value a merge set aside without a
+/// fingerprint set (brief T60, Task 4: such an entry is counted on a live record too).
 /// </param>
 /// <param name="OlderVariantSet">
 /// Records fingerprinted by an older variant computation than this build's
@@ -44,6 +45,13 @@ public sealed record VaultMetadata(
     /// tombstones included, one that failed to decrypt not; 0 with <see cref="FormatTwoRecords.Skip"/>.
     /// </summary>
     public int FormatTwoDecoded { get; init; }
+
+    /// <summary>
+    /// Brief T60 (#312), Interfaces: the hashed file names of records whose merge had an input carrying a newer-format
+    /// value lineage (ruling R8): from the metadata path's inputs, and for a record decoded whole because of a format 2
+    /// file, from its fold's inputs, whether the fold merged or refused.
+    /// </summary>
+    public IReadOnlySet<string> NewerLineageFiles { get; init; } = new HashSet<string>();
 }
 
 /// <summary>

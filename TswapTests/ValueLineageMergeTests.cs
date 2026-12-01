@@ -1246,6 +1246,25 @@ public sealed class ValueLineageMergeTests
         Assert.Equal(new ushort[] { ValueLineageCodec.Type, 0x7777 }, merged.Extensions.Select(e => e.Type));
     }
 
+    /// <summary>
+    /// Brief T60 Task 4's R13 row: two copies of one write stamp whose lists, without Fields and 0x0103, encode equal,
+    /// one [0x7777, 0x0103, 0x7778], the other [0x0103, 0x7777, 0x7778]: [0x0103, 0x7777, 0x7778] in every input order
+    /// (the earlier 0x0103 position).
+    /// </summary>
+    [Fact]
+    public void TwoSameWriteStampCopies_TheLineageAmongTwoOthersAtDifferentIndices_TakeTheEarlierPosition_InEveryOrder()
+    {
+        RecordExtension other = new(0x7777, [1]), more = new(0x7778, [2]);
+        var created = Create(V0, "v0");
+        var a = Rotate(created, S(2_000), "a");
+        var b = Rotate(created, S(2_100, OriginB), "b", write: S(9_000, OriginB));
+        var lineageOfB = b.Extensions.Single();
+
+        var merged = Both(a, b with { Extensions = [other, lineageOfB, more] }, b with { Extensions = [lineageOfB, other, more] });
+
+        Assert.Equal(new ushort[] { ValueLineageCodec.Type, 0x7777, 0x7778 }, merged.Extensions.Select(e => e.Type));
+    }
+
     // ── the parity property ─────────────────────────────────────────────────────────
 
     /// <summary>

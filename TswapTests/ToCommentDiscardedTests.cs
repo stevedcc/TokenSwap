@@ -1,0 +1,394 @@
+using System.Text;
+using TswapCore;
+using TswapCore.Fingerprints;
+using Xunit;
+
+namespace TswapTests;
+
+/// <summary>
+/// Brief T60 (#312), Task 4, rulings R22 and R26: <c>tocomment</c> over an index holding values a merge set aside
+/// (<c>name:discarded</c>, as <see cref="VaultView.BuildIndex(FingerprintKeys, string?)"/> builds it). Such a value never
+/// reserves a span against another token, is never replaced, gets no marker, and every occurrence of it is reported once
+/// (<see cref="SkippedReason.SetAside"/>) unless another token's replacement covers it whole or another token's report has
+/// its span. Values are inert markers.
+/// </summary>
+public sealed class ToCommentDiscardedTests
+{
+    private static readonly byte[] Key = [.. Enumerable.Range(7, 32).Select(i => (byte)i)];
+
+    /// <summary>The matcher over <paramref name="values"/> (token: <c>name</c>, <c>name:previous</c> or <c>name:discarded</c>).</summary>
+    internal static SecretMatcher Matcher(IReadOnlyCollection<string> burned, params (string Token, string Value)[] values)
+    {
+        var keys = FingerprintKeys.Derive(Key);
+        List<(string, bool, FingerprintSet)> sets = [];
+        foreach (var (token, value) in values)
+        {
+            var previous = token.EndsWith(SecretsDb.PreviousSuffix, StringComparison.Ordinal);
+            sets.Add((previous ? token[..^SecretsDb.PreviousSuffix.Length] : token, previous, Fingerprinter.Compute(Encoding.UTF8.GetBytes(value), keys)));
+        }
+        return new SecretMatcher(FingerprintIndex.Build(sets, keys), burned.ToHashSet(StringComparer.Ordinal));
+    }
+
+    private static ToCommentReport Report(string content, params (string Token, string Value)[] values) =>
+        Matcher([], values).ToCommentReport(content);
+
+    private static (int, int, string, SkippedReason)[] Skipped(ToCommentReport report) =>
+        [.. report.Skipped.Select(s => (s.FirstLine, s.LastLine, s.Token, s.Reason))];
+
+    private static (int, int, string, SkippedReason) SetAside(int first, string token, int? last = null) =>
+        (first, last ?? first, token, SkippedReason.SetAside);
+
+    private static (int, int, string, SkippedReason) NotWhole(int first, string token, int? last = null) =>
+        (first, last ?? first, token, SkippedReason.NotWholeValue);
+
+    private const string Xv = "xentry-Q7p2Lm9w";
+    private const string Yv = "ycurrent-R4t8Kd3s";
+    private const string Zv = "zentry-H5n1Vb6c";
+    private const string Wv = "wcurrent-J2f9Xa4e";
+
+    // ── the line path ───────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void AnEntrysValueInProse_IsReportedSetAside_AndLeftInPlace()
+    {
+        var content = $"contact {Xv} for help\n";
+
+        var report = Report(content, ("x:discarded", Xv));
+
+        Assert.Equal([SetAside(1, "x:discarded")], Skipped(report));
+        Assert.Empty(report.Changes);
+        Assert.Equal(content, report.Content);
+    }
+
+    [Fact]
+    public void AnEntrysValueAsAWholeValue_IsLeftInPlace_NoMarker()
+    {
+        var content = $"key: {Xv}\n";
+
+        var report = Report(content, ("x:discarded", Xv));
+
+        Assert.Equal([SetAside(1, "x:discarded")], Skipped(report));
+        Assert.Equal(content, report.Content);
+        Assert.DoesNotContain("tswap:", report.Content);
+    }
+
+    [Theory]
+    [InlineData("contact {0} for help")]
+    [InlineData("contact \"{0}\" for help")]
+    public void AValueThatIsYsAndAnEntrysInProse_IsReportedOnceAsY(string line)
+    {
+        var report = Report(string.Format(line, Yv) + "\n", ("y", Yv), ("x:discarded", Yv));
+
+        Assert.Equal([NotWhole(1, "y")], Skipped(report));
+    }
+
+    [Fact]
+    public void AnEntrysValueAsAProperPartOfYsValueInProse_IsReportedBesideY()
+    {
+        var y = "pre-" + Xv + "-post";
+
+        var report = Report($"contact {y} for help\n", ("y", y), ("x:discarded", Xv));
+
+        Assert.Equal([SetAside(1, "x:discarded"), NotWhole(1, "y")], Skipped(report));
+    }
+
+    [Fact]
+    public void AnEntryInsideARejectedSpanThatATakenSpanDropped_IsReported_AndStaysInTheFile()
+    {
+        // z is replaced; y starts inside z's value and runs past it (rejected, and dropped: a taken span overlaps it);
+        // x's entry lies inside y's span, outside z's.
+        const string z = "ZVAL.1234";
+        const string y = "1234 # note XVAL5678";
+        const string x = "XVAL5678";
+
+        var report = Report($"key: {z} # note {x}\n", ("z", z), ("y", y), ("x:discarded", x));
+
+        Assert.Equal("key: \"\"  # tswap: z # note XVAL5678\n", report.Content);
+        Assert.Equal([SetAside(1, "x:discarded")], Skipped(report));
+    }
+
+    /// <summary>
+    /// y holds x's entry value; y's span starts inside z's replaced value (rejected, and dropped by Reportable since the
+    /// taken span overlaps it), so y's report never comes: the entry is reported itself (a rejected span that is not
+    /// reported silences nothing).
+    /// </summary>
+    [Fact]
+    public void AnEntryWhoseSameSpanRejectedSpanReportableDrops_IsReported()
+    {
+        const string z = "ZVAL.1234";
+        const string shared = "1234 # note";
+
+        var report = Report($"key: {z} # note\n", ("z", z), ("y", shared), ("x:discarded", shared));
+
+        Assert.Equal("key: \"\"  # tswap: z # note\n", report.Content);
+        Assert.Equal([SetAside(1, "x:discarded")], Skipped(report));
+    }
+
+    [Fact]
+    public void AnEntryThatAReplacementCoversOnlyInPart_IsReported()
+    {
+        const string z = "ZVAL.1234";
+        const string x = "1234 # note";
+
+        var report = Report($"key: {z} # note\n", ("z", z), ("x:discarded", x));
+
+        Assert.Equal("key: \"\"  # tswap: z # note\n", report.Content);
+        Assert.Equal([SetAside(1, "x:discarded")], Skipped(report));
+    }
+
+    [Fact]
+    public void AShortEntryInsideAWord_IsNoOccurrence_AloneInProseItIs_AndALongOneInsideAWordIs()
+    {
+        const string shortValue = "k3Pq9z";
+        Assert.Empty(Report($"abc{shortValue}def\n", ("x:discarded", shortValue)).Skipped);
+        Assert.Equal([SetAside(1, "x:discarded")], Skipped(Report($"use {shortValue} here\n", ("x:discarded", shortValue))));
+        Assert.Equal([SetAside(1, "x:discarded")], Skipped(Report($"abc{Xv}def\n", ("x:discarded", Xv))));
+    }
+
+    [Fact]
+    public void AValueThatIsBothXsAndZsEntry_IsReportedOnce_AsTheOrdinallyFirst()
+    {
+        var report = Report($"contact {Xv} for help\n", ("z:discarded", Xv), ("x:discarded", Xv));
+
+        Assert.Equal([SetAside(1, "x:discarded")], Skipped(report));
+    }
+
+    /// <summary>Found by the invariant test: the base64url form inside the base64 form of one value two entries hold.</summary>
+    [Fact]
+    public void TheBase64OfAValueThatIsBothXsAndZsEntry_IsReportedOnce_AsTheOrdinallyFirst()
+    {
+        var encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(Xv + "1"));
+        Assert.EndsWith("=", encoded);
+
+        var report = Report($"K0={encoded}\n", ("z:discarded", Xv + "1"), ("x:discarded", Xv + "1"));
+
+        Assert.Equal([SetAside(1, "x:discarded")], Skipped(report));
+    }
+
+    [Fact]
+    public void AValueThatIsXsCurrentAndXsSameValueEntry_IsReplacedAsX_NoWarning()
+    {
+        var report = Report($"key: {Xv}\n", ("x", Xv), ("x:discarded", Xv));
+
+        Assert.Equal("key: \"\"  # tswap: x\n", report.Content);
+        Assert.Empty(report.Skipped);
+    }
+
+    [Fact]
+    public void AnEntrysValueBesideYsCurrentValue_YIsReplaced_TheEntryLeftWithAWarning_ItsLineUnchanged()
+    {
+        var content = $"key: {Yv}\nother: {Xv}\n";
+
+        var report = Report(content, ("y", Yv), ("x:discarded", Xv));
+
+        Assert.Equal($"key: \"\"  # tswap: y\nother: {Xv}\n", report.Content);
+        Assert.Equal([SetAside(2, "x:discarded")], Skipped(report));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnEntryReservesNoSpan_ASharedValueIsReplacedAsTheOtherName_LineBlockAndMultiLine(bool yBurned)
+    {
+        // "db:discarded" sorts before "dbuser" (and, burned, the tie-breaks would read the entry as live).
+        const string v = "shared-Pv5Tq8Zr";
+        const string multi = "shared-line-one\nshared-line-two";
+        var burned = yBurned ? new[] { "dbuser" } : [];
+        var matcher = Matcher(burned, ("dbuser", v), ("db:discarded", v));
+        var multiMatcher = Matcher(burned, ("dbuser", multi), ("db:discarded", multi));
+
+        var line = matcher.ToCommentReport($"key: {v}\n");
+        var block = matcher.ToCommentReport($"key: |\n  {v}\n");
+        var multiLine = multiMatcher.ToCommentReport($"key: \"{multi}\"\n");
+
+        Assert.Equal("key: \"\"  # tswap: dbuser\n", line.Content);
+        Assert.Equal("key: \"\"  # tswap: dbuser\n", block.Content);
+        Assert.Equal("key: \"\"  # tswap: dbuser\n", multiLine.Content);
+        Assert.All(new[] { line, block, multiLine }, r => Assert.Empty(r.Skipped));
+    }
+
+    // ── ReportKept and the replaced lines ───────────────────────────────────────────
+
+    private const string YMulti = "ymulti-line-one-A\nymulti-line-two-B";
+
+    [Fact]
+    public void AnEntryInTheTextAMultiLineReplacementKeeps_IsSetAside_NotNotWholeValue()
+    {
+        var report = Report($"note {Xv} key: \"{YMulti}\"\n", ("y", YMulti), ("x:discarded", Xv));
+
+        Assert.Equal($"note {Xv} key: \"\"  # tswap: y\n", report.Content);
+        Assert.Equal([SetAside(1, "x:discarded")], Skipped(report));
+    }
+
+    [Fact]
+    public void InKeptText_AnEntryPartlyInsideWsRejectedSpan_IsReportedBesideW()
+    {
+        const string w = "WVAL.12345";
+        const string x = "12345 now";
+
+        var report = Report($"use {w} now key: \"{YMulti}\"\n", ("y", YMulti), ("w", w), ("x:discarded", x));
+
+        Assert.Equal([NotWhole(1, "w"), SetAside(1, "x:discarded")], Skipped(report));
+        Assert.StartsWith($"use {w} now key: \"\"  # tswap: y", report.Content);
+    }
+
+    [Fact]
+    public void AnEntryStraddlingTheEdgeOfAReplacedMultiLineValue_IsReported_OnItsLine()
+    {
+        // First line: x starts in the kept text and ends inside y's value; last line: starts inside it, ends after.
+        const string y = "ymulti-one-A\nymulti-two-B";
+        var first = Report($"note ABCD key: \"{y}\"\n", ("y", y), ("x:discarded", "ABCD key: \"ymulti"));
+        var last = Report($"key: \"{y}\" # tail-1234\n", ("y", y), ("x:discarded", "two-B\" # tail-1234"));
+
+        Assert.Equal("note ABCD key: \"\"  # tswap: y\n", first.Content);
+        Assert.Equal("key: \"\"  # tswap: y # tail-1234\n", last.Content);
+        Assert.Equal([SetAside(1, "x:discarded")], Skipped(first));
+        Assert.Equal([SetAside(2, "x:discarded")], Skipped(last));
+    }
+
+    // ── multi-line values ───────────────────────────────────────────────────────────
+
+    [Fact]
+    public void AnEntryAsAPartOfALineOfYsLeftMultiLineValue_IsReportedBesideY()
+    {
+        const string y = "yline-one-AAAA\nyline-two-BBBB";
+
+        var report = Report($"see {y} here\n", ("y", y), ("x:discarded", "two-BBBB"));
+
+        Assert.Equal([NotWhole(1, "y", 2), SetAside(2, "x:discarded")], Skipped(report));
+    }
+
+    [Fact]
+    public void AMultiLineEntryWithTheSameSpanAsYsLeftOccurrence_IsSilent()
+    {
+        const string y = "yline-one-AAAA\nyline-two-BBBB";
+
+        var report = Report($"see {y} here\n", ("y", y), ("x:discarded", y));
+
+        Assert.Equal([NotWhole(1, "y", 2)], Skipped(report));
+    }
+
+    [Fact]
+    public void AMultiLineEntryAlone_IsReportedOnceOverItsLines()
+    {
+        const string x = "xline-one-AAAA\nxline-two-BBBB";
+
+        var report = Report($"see {x} here\nnext\n", ("x:discarded", x));
+
+        Assert.Equal([SetAside(1, "x:discarded", 2)], Skipped(report));
+    }
+
+    // ── T20 literal blocks ──────────────────────────────────────────────────────────
+
+    [Fact]
+    public void ABlockEqualOnlyToAnEntry_OneLineAndThree_IsLeftInPlace_ReportedOnce()
+    {
+        var one = $"key: |\n  {Xv}\nnext: 1\n";
+        var three = "key: |\n  xblock-one-AAAA\n  xblock-two-BBBB\n  xblock-three-CC\nnext: 1\n";
+
+        var oneReport = Report(one, ("x:discarded", Xv));
+        var threeReport = Report(three, ("x:discarded", "xblock-one-AAAA\nxblock-two-BBBB\nxblock-three-CC\n"));
+
+        Assert.Equal([SetAside(2, "x:discarded")], Skipped(oneReport));
+        Assert.Equal(one, oneReport.Content);
+        Assert.Equal([SetAside(2, "x:discarded", 4)], Skipped(threeReport));
+        Assert.Equal(three, threeReport.Content);
+    }
+
+    [Fact]
+    public void AStripChompedBlockEqualOnlyToAnEntry_IsReportedOnce()
+    {
+        var content = "key: |-\n  xblock-one-AAAA\n  xblock-two-BBBB\n  xblock-three-CC\nnext: 1\n";
+
+        var report = Report(content, ("x:discarded", "xblock-one-AAAA\nxblock-two-BBBB\nxblock-three-CC"));
+
+        Assert.Equal([SetAside(2, "x:discarded", 4)], Skipped(report));
+    }
+
+    [Fact]
+    public void ABlockEqualToBothXsAndZsEntry_IsReportedOnce_AsX()
+    {
+        const string value = "xblock-one-AAAA\nxblock-two-BBBB\nxblock-three-CC\n";
+        var three = "key: |\n  xblock-one-AAAA\n  xblock-two-BBBB\n  xblock-three-CC\n";
+        var one = $"key: |\n  {Xv}\n";
+
+        Assert.Equal([SetAside(2, "x:discarded", 4)], Skipped(Report(three, ("z:discarded", value), ("x:discarded", value))));
+        Assert.Equal([SetAside(2, "x:discarded")], Skipped(Report(one, ("z:discarded", Xv), ("x:discarded", Xv))));
+    }
+
+    [Fact]
+    public void ABlockEqualOnlyToXsEntry_WithZsEntryInsideALine_ReportsBoth()
+    {
+        var content = "key: |\n  xblock-one-AAAA\n  xblock-two-BBBB\n";
+
+        var report = Report(content, ("x:discarded", "xblock-one-AAAA\nxblock-two-BBBB\n"), ("z:discarded", "two-BBBB"));
+
+        Assert.Equal([SetAside(2, "x:discarded", 3), SetAside(3, "z:discarded")], Skipped(report));
+    }
+
+    [Fact]
+    public void ABlockEqualToBurnedYsValueAndXsEntry_AndTheSameAsALine_AreReplacedAsY()
+    {
+        var matcher = Matcher(["y"], ("y", Yv), ("x:discarded", Yv));
+
+        Assert.Equal("key: \"\"  # tswap: y\n", matcher.ToCommentReport($"key: |\n  {Yv}\n").Content);
+        Assert.Equal("key: \"\"  # tswap: y\n", matcher.ToCommentReport($"key: {Yv}\n").Content);
+        Assert.Empty(matcher.ToCommentReport($"key: |\n  {Yv}\n").Skipped);
+        Assert.Empty(matcher.ToCommentReport($"key: {Yv}\n").Skipped);
+    }
+
+    [Fact]
+    public void ABlockEqualToAnEntry_BesideYsReplacedValue_IsLeftWithTheWarning()
+    {
+        var content = $"key: {Yv}\nblock: |\n  {Xv}\n";
+
+        var report = Report(content, ("y", Yv), ("x:discarded", Xv));
+
+        Assert.Equal($"key: \"\"  # tswap: y\nblock: |\n  {Xv}\n", report.Content);
+        Assert.Equal([SetAside(3, "x:discarded")], Skipped(report));
+    }
+
+    // ── block content and continuation lines ────────────────────────────────────────
+
+    private static string B64(string value) => Convert.ToBase64String(Encoding.UTF8.GetBytes(value));
+
+    [Fact]
+    public void ABlockContentLineWithAnEncodedValueAndAnEntry_IsKept_TheEntrySetAside_NotInBlockScalar()
+    {
+        var content = $"data: |\n  {B64(Yv)} {Xv}\n";
+        var withThird = $"data: |\n  {B64(Yv)} {Xv} {Wv}\n";
+
+        var report = Report(content, ("y", Yv), ("x:discarded", Xv));
+        var third = Report(withThird, ("y", Yv), ("x:discarded", Xv), ("w", Wv));
+
+        Assert.Equal([new UnreplacedLine(2, "y")], report.Unreplaced);
+        Assert.Equal([SetAside(2, "x:discarded")], Skipped(report));
+        Assert.Equal(content, report.Content);
+        Assert.Equal([(2, 2, "w", SkippedReason.InBlockScalar), SetAside(2, "x:discarded")], Skipped(third));
+    }
+
+    [Fact]
+    public void AContinuationLineHoldingAnEntry_IsCommentedOut_AsT63Does()
+    {
+        const string x = "Xentrybase64Q7p2Lm9wAbCd";
+        var content = $"key: {Yv}\n    {x}\nnext: 1\n";
+
+        var report = Report(content, ("y", Yv), ("x:discarded", x));
+
+        Assert.Equal($"key: \"\"  # tswap: y\n    # {x}\nnext: 1\n", report.Content);
+        Assert.Equal([(2, 2, "x:discarded", SkippedReason.ContinuationLine)], Skipped(report));
+        Assert.DoesNotContain("tswap: x:discarded", report.Content);
+    }
+
+    [Fact]
+    public void AContinuationRun_StopsAtTheFirstLineOfAMultiLineEntry_LeftAndReportedOnce()
+    {
+        const string x = "Xmultibase64Q7p2Lm9wAb\nXmultibase64second12345";
+        var content = $"key: {Yv}\n    Xmultibase64Q7p2Lm9wAb\nXmultibase64second12345\n";
+
+        var report = Report(content, ("y", Yv), ("x:discarded", x));
+
+        Assert.Equal($"key: \"\"  # tswap: y\n    Xmultibase64Q7p2Lm9wAb\nXmultibase64second12345\n", report.Content);
+        Assert.Equal([SetAside(2, "x:discarded", 3)], Skipped(report));
+    }
+}

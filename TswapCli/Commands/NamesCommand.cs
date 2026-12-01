@@ -40,7 +40,16 @@ public sealed partial class NamesCommand : ICliCommand
         using var view = ctx.OpenVault(key);
         try
         {
-            Write(ctx, view.LoadAll(FormatTwoRecords.Decode).Secrets, json, patterns);
+            var metadata = view.LoadAll(FormatTwoRecords.Decode);
+            // Brief T60 (#312), Task 4: the secrets holding a value a merge set aside that warns (from metadata).
+            var origin = ((RecordVaultStore)ctx.Storage).OwnOriginId();
+            var conflicts = metadata.Records
+                .Where(r => r.Type != TswapCore.Keyring.RecordType.Tombstone
+                    && TswapCore.Keyring.ConflictDisplay.Of(r, origin).Any(TswapCore.Keyring.ConflictDisplay.Warns))
+                .Select(r => r.Name)
+                .ToHashSet(StringComparer.Ordinal);
+            ConflictWarnings.Summary(ctx, metadata.Records);
+            Write(ctx, metadata.Secrets, json, patterns, conflicts);
             return 0;
         }
         finally
@@ -58,25 +67,25 @@ public sealed partial class NamesCommand : ICliCommand
     /// (of the whole vault, so the lines are those plain <c>names</c> prints); none: nothing (or <c>[]</c>) on stdout and
     /// <see cref="NoMatchText"/> on stderr.
     /// </summary>
-    private static void Write(CommandContext ctx, IReadOnlyList<SecretInfo> secrets, bool json, string[] patterns)
+    private static void Write(CommandContext ctx, IReadOnlyList<SecretInfo> secrets, bool json, string[] patterns, IReadOnlySet<string> conflicts)
     {
         if (patterns.Length == 0)
         {
-            Write(ctx, secrets, json);
+            Write(ctx, secrets, json, conflicts);
             return;
         }
         var shown = secrets
             .Where(s => patterns.Any(p => FileSystemName.MatchesSimpleExpression(p, s.Name, ignoreCase: true)))
             .ToList();
         if (json)
-            Write(ctx, shown, json: true);
+            Write(ctx, shown, json: true, conflicts);
         else if (shown.Count > 0)
-            WriteLines(ctx, shown, Width(secrets));
+            WriteLines(ctx, shown, Width(secrets), conflicts);
         if (shown.Count == 0)
             ctx.Console.Error.WriteLine(NoMatchText);
     }
 
-    private static void Write(CommandContext ctx, IReadOnlyList<SecretInfo> secrets, bool json)
+    private static void Write(CommandContext ctx, IReadOnlyList<SecretInfo> secrets, bool json, IReadOnlySet<string> conflicts)
     {
         if (json)
         {
@@ -87,7 +96,7 @@ public sealed partial class NamesCommand : ICliCommand
                     TswapCore.Totp.ValueKind.Totp => "totp",
                     TswapCore.Totp.ValueKind.OtpAuthUnusable => "otpauth-unusable",
                     _ => null,
-                }))
+                }, conflicts.Contains(s.Name) ? true : null))
                 .ToList();
             ctx.Console.Out.WriteLine(JsonSerializer.Serialize(entries, CliJsonContext.Default.ListNameEntry));
             return;
@@ -101,12 +110,12 @@ public sealed partial class NamesCommand : ICliCommand
 
         // Brief T6 decision 3: the time shown is when the current value was written (for a record
         // store, its HLC's physical part; "far future" when a bad clock put it beyond DateTime).
-        WriteLines(ctx, secrets, Width(secrets));
+        WriteLines(ctx, secrets, Width(secrets), conflicts);
     }
 
     private static int Width(IReadOnlyList<SecretInfo> secrets) => Math.Min(40, secrets.Max(s => s.Name.Length));
 
-    private static void WriteLines(CommandContext ctx, IReadOnlyList<SecretInfo> secrets, int width)
+    private static void WriteLines(CommandContext ctx, IReadOnlyList<SecretInfo> secrets, int width, IReadOnlySet<string> conflicts)
     {
         foreach (var secret in secrets.OrderBy(s => s.Name))
         {
@@ -118,7 +127,9 @@ public sealed partial class NamesCommand : ICliCommand
                 TswapCore.Totp.ValueKind.OtpAuthUnusable => " [OTPAUTH: unusable]",
                 _ => "",
             };
-            ctx.Console.Out.WriteLine($"{secret.Name.PadRight(width)}  {TswapCore.Keyring.Hlc.Display(secret.Modified)}{kind}{burned}");
+            // Brief T60 (#312), Task 4: after the date and T58's mark, before the burn.
+            var conflict = conflicts.Contains(secret.Name) ? " [CONFLICT]" : "";
+            ctx.Console.Out.WriteLine($"{secret.Name.PadRight(width)}  {TswapCore.Keyring.Hlc.Display(secret.Modified)}{kind}{conflict}{burned}");
         }
     }
 }

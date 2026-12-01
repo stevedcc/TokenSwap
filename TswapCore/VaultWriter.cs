@@ -198,7 +198,8 @@ public sealed class VaultWriter : IDisposable
     public RecordMetadata? Record(string name)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        return Open(name).Entry?.Metadata;
+        // Brief T60 (#312), Task 4: a record decoded whole carries its sets in its decoded state (the display rules need them).
+        return Open(name).Entry is { } entry ? entry.Decoded is { } decoded ? RecordVaultStore.MetadataWithSets(decoded) : entry.Metadata : null;
     }
 
     /// <summary>
@@ -250,7 +251,7 @@ public sealed class VaultWriter : IDisposable
             throw new TswapException("--by: a label is at most 255 bytes in UTF-8.");
         var (entry, lineage) = OpenEntries(name);
         var named = stamp is null
-            ? ConflictDisplay.Of(entry.Metadata, thisOrigin).Where(ConflictDisplay.Warns).Select(v => v.Entry).ToList()
+            ? ConflictDisplay.Of(Record(name)!, thisOrigin).Where(ConflictDisplay.Warns).Select(v => v.Entry).ToList()
             : DiscardedStamps.Select(lineage, name, stamp);
         var forgotten = named.Where(e => e.Version.CompareTo(lineage.Forgotten) <= 0).ToList();
         var acknowledged = named.Where(e => e.Version.CompareTo(lineage.Forgotten) > 0).Select(e => e.Version).ToList();

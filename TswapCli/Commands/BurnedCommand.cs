@@ -20,7 +20,9 @@ public sealed class BurnedCommand : ICliCommand
         using var view = ctx.OpenVault(key);
         try
         {
-            Write(ctx, view.LoadAll(FormatTwoRecords.Decode).Secrets, json);
+            var metadata = view.LoadAll(FormatTwoRecords.Decode);
+            ConflictWarnings.Summary(ctx, metadata.Records);
+            Write(ctx, metadata.Secrets, json);
             return 0;
         }
         finally

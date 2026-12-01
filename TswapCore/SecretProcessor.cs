@@ -45,6 +45,13 @@ public enum SkippedReason
     /// removed; it holds a stored value, so it was commented out instead.
     /// </summary>
     ContinuationLine,
+
+    /// <summary>
+    /// Brief T60 (#312), rulings R22 and R26: a value a merge set aside (<c>name:discarded</c>): never replaced and given no
+    /// marker, since a file must not come to depend on one; reported unless another token's replacement covers it whole
+    /// or another token's report has its span.
+    /// </summary>
+    SetAside,
 }
 
 /// <summary>

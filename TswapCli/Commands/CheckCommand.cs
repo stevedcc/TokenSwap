@@ -37,8 +37,9 @@ public sealed class CheckCommand : ICliCommand
         using var view = ctx.OpenVault(key);
         try
         {
-            view.LoadAll(FormatTwoRecords.Skip);
+            var metadata = view.LoadAll(FormatTwoRecords.Skip);
             view.ThrowIfAnyUnreadable("check");
+            ConflictWarnings.Summary(ctx, metadata.Records);
             var results = Check.CheckMarkers(markers, view);
             return json ? WriteJson(ctx, results) : WriteText(ctx, results);
         }

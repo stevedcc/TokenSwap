@@ -121,6 +121,8 @@ public sealed class FieldCommand : ICliCommand
                 writer.ThrowIfUnreadable(name);
                 throw new TswapException($"No secret '{name}'.");
             }
+            // Brief T60 (#312), Task 4: on the record as opened, before staging.
+            ConflictWarnings.ForSecret(ctx, writer.Record(name));
 
             using (var keys = FingerprintKeys.Derive(key))
             {
@@ -346,6 +348,7 @@ public sealed class FieldCommand : ICliCommand
                 view.ThrowIfUnreadable(name);
                 throw new TswapException($"No secret '{name}'.");
             }
+            ConflictWarnings.ForSecret(ctx, view.Record(name));
             // Names are escaped on every display path: a merged or damaged copy can carry one no write accepts.
             var all = set.Entries.OrderBy(e => e.Name, StringComparer.Ordinal).ToList();
             var live = all.Where(e => !e.Deleted).ToList();

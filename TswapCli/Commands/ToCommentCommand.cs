@@ -25,6 +25,7 @@ public sealed class ToCommentCommand : ICliCommand
         using var view = ctx.OpenVault(key);
         using var keys = FingerprintKeys.Derive(key);
         var matcher = FingerprintRedaction.Matcher(ctx, view, keys, "tocomment", changesFile: true);
+        ConflictWarnings.Summary(ctx, view.LoadAll(FormatTwoRecords.Skip).Records);
 
         var content = File.ReadAllText(filePath);
         var report = Redact.ToCommentReport(content, matcher);
@@ -119,6 +120,16 @@ public sealed class ToCommentCommand : ICliCommand
                 // Brief T63 (#419): commented out, not left in place as it was.
                 ctx.Console.Error.WriteLine(
                     $"Warning: {where}: the value of '{value.Token}' (or an encoded form of it) is on a continuation line of a replaced value; tocomment commented that line out ('# ' after its indentation) instead of removing it, because it holds a stored value. Move the value out by hand.");
+                continue;
+            }
+            if (value.Reason == SkippedReason.SetAside)
+            {
+                // Brief T60 (#312), R22: a value a merge set aside is never replaced and gets no marker (R24: names printable).
+                var token = TswapCore.Validation.Printable(value.Token);
+                var name = TswapCore.Validation.Printable(value.Token[..^TswapCore.SecretsDb.DiscardedSuffix.Length]);
+                ctx.Console.Error.WriteLine(
+                    $"Warning: {where}: the value of '{token}' (or an encoded form of it) was left in place: it is a value a merge set aside, " +
+                    $"and tocomment writes no marker for one. If it is the secret there, move it out by hand; see '{ctx.Prefix} conflicts {name}'.");
                 continue;
             }
             var reason = value.Reason == SkippedReason.InBlockScalar

@@ -138,7 +138,11 @@ public sealed partial class RunCommand : ICliCommand
         using var view = ctx.OpenVault(key);
         var metadata = view.LoadAll(FormatTwoRecords.Skip);
         // Brief T58 (#374): what the child is given (codes for otpauth records), one clock reading for the command.
-        var values = new CommandValues(view, ctx.Time.GetUtcNow(), ctx.Prefix, windows);
+        var values = new CommandValues(view, ctx.Time.GetUtcNow(), ctx.Prefix, windows)
+        {
+            // Brief T60 (#312), Task 4: every secret a token, --env value or {{@file}} marker names.
+            Using = n => ConflictWarnings.ForSecret(ctx, view.Record(n)),
+        };
         // Every other fingerprinted value version of the vault is masked too (the matcher), and what
         // can't be is said before the child starts and again after it exits.
         RunCoverage.Warn(ctx.Console.Error, ctx.Prefix, metadata);

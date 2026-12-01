@@ -10,7 +10,8 @@ namespace TswapCli;
 /// vault format. Property names serialise as camelCase; null fields are omitted.
 /// </summary>
 /// <param name="Kind">Brief T58 (#374): <c>"totp"</c> or <c>"otpauth-unusable"</c> for a marked otpauth record; null (omitted) otherwise.</param>
-public sealed record NameEntry(string Name, bool Burned, DateTime? BurnedAt, string? Kind = null);
+/// <param name="Conflict">Brief T60 (#312), Task 4: true when the secret holds a value a merge set aside that warns; null (omitted) otherwise.</param>
+public sealed record NameEntry(string Name, bool Burned, DateTime? BurnedAt, string? Kind = null, bool? Conflict = null);
 
 /// <param name="Status">Brief T6: "outstanding", or "rotated" for a burn a newer value superseded.</param>
 public sealed record BurnedEntry(string Name, DateTime? BurnedAt, string? Reason, string? Status = null);

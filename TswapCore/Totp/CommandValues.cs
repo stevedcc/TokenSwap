@@ -17,6 +17,12 @@ public sealed class CommandValues(ISecretLookup inner, DateTimeOffset now, strin
     private readonly Dictionary<string, TotpCode> _codes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IReadOnlyList<string>> _storedForms = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// Brief T60 (#312), Task 4: called with the secret's name before each value is resolved (a token, an
+    /// <c>--env</c> value, a marker, <c>totp</c>'s read), so the CLI can warn about values a merge set aside.
+    /// </summary>
+    public Action<string>? Using { get; init; }
+
     /// <inheritdoc/>
     public bool Contains(string name) => inner.Contains(name);
 
@@ -74,6 +80,7 @@ public sealed class CommandValues(ISecretLookup inner, DateTimeOffset now, strin
     private (TotpCode? Code, string Stored) Resolve(string token, string shown, string? where)
     {
         var lookup = StripTotp(token, out var totp);
+        Using?.Invoke(NameOf(lookup));
         if (_codes.TryGetValue(token, out var cached))
             return (cached, _storedForms[token][0]);
         var stored = inner.ResolveToken(lookup, where);

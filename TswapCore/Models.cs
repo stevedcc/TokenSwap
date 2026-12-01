@@ -260,6 +260,9 @@ public record SecretsDb(Dictionary<string, Secret> Secrets) : ISecretLookup
     /// <summary>Brief T58 (#374): the suffix of a token or marker that asks for the current code of a TOTP seed.</summary>
     public const string TotpSuffix = ":totp";
 
+    /// <summary>Brief T60 (#312): the suffix of a value a merge set aside (an entry), <c>name:discarded</c>.</summary>
+    public const string DiscardedSuffix = ":discarded";
+
     /// <inheritdoc/>
     public bool Contains(string name) => Secrets.ContainsKey(name);
 
