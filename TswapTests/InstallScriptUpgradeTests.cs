@@ -381,11 +381,12 @@ public class InstallScriptUpgradeTests
             PathFolder = Path.Combine(_root, "path-x");
             Profile = Path.Combine(_root, "profile");
             _work = Path.Combine(_root, "work");
-            foreach (var folder in new[] { Script, PathFolder, Profile, _work })
-                Directory.CreateDirectory(folder);
+            // The cut is checked before any folder is made, so a failed check leaves nothing behind.
             var text = InstallScript.GetPowerShellScript();
             var cut = text.IndexOf("\nif ($CopyBinary)", StringComparison.Ordinal);
             Assert.True(cut >= 0, "no line starting 'if ($CopyBinary)'");
+            foreach (var folder in new[] { Script, PathFolder, Profile, _work })
+                Directory.CreateDirectory(folder);
             File.WriteAllText(Path.Combine(Script, "installTswap.ps1"), text[..(cut + 1)] +
                 "[System.IO.File]::WriteAllText([System.IO.Path]::Combine($PSScriptRoot, 'resolved.txt'), \"$Binary|$CopyBinary\")\n");
         }
@@ -438,8 +439,8 @@ public class InstallScriptUpgradeTests
     // ── Brief T67 (#465): the bash scripts quote the binary's path for bash ────
 
     [UnixTheory("no bash")]
-    [InlineData("a$(touch <temp>/pwned)")]
-    [InlineData("a`touch <temp>/pwned`")]
+    [InlineData("a$(touch <temp>/pwned)x")]
+    [InlineData("a`touch <temp>/pwned`x")]
     [InlineData("it's")]
     [InlineData("a\"b")]
     [InlineData("a\\b")]

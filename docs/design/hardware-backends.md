@@ -599,7 +599,7 @@ length-prefixed public portion followed by the private (encrypted) portion. In a
 the vault key. Registered in `TswapCli/Program.cs` behind `OperatingSystem.IsLinux()`.
 `TswapTests/LinuxTpmHardwareServiceTests.cs` holds the trait-gated tests (`Category=Tpm`, run with
 `./runtests.sh --tpm`). The tests run only when `TPM2TOOLS_TCTI` names a
-simulator (`./runtests.sh --tpm` sets swtpm at 127.0.0.1:2321) or `TSWAP_TEST_REAL_TPM=1` is set (#471); the six that
+simulator (`./runtests.sh --tpm` sets swtpm at 127.0.0.1:2321 when neither variable is set) or `TSWAP_TEST_REAL_TPM=1` is set (#471); the six that
 fail an authorisation or read the lockout need a simulator always.
 
 **No persisted primary key.** A TPM 2.0 primary key is deterministic — the same hierarchy plus
@@ -1064,7 +1064,7 @@ TPM2TOOLS_TCTI=swtpm:host=127.0.0.1,port=2321 ./runtests.sh --tpm
 ```
 
 The tests run only when `TPM2TOOLS_TCTI` names a
-simulator (`./runtests.sh --tpm` sets swtpm at 127.0.0.1:2321) or `TSWAP_TEST_REAL_TPM=1` is set (#471); the six that
+simulator (`./runtests.sh --tpm` sets swtpm at 127.0.0.1:2321 when neither variable is set) or `TSWAP_TEST_REAL_TPM=1` is set (#471); the six that
 fail an authorisation or read the lockout need a simulator always.
 
 Never point these tests at the machine's real TPM: the lockout test locks the TPM it runs on.

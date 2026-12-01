@@ -232,8 +232,10 @@ public static class InstallScript
         if (-not $Binary) {
             throw "There is no tswap.exe in this script's folder or on PATH. Save the script where tswap.exe is: cd to that folder, then run .\tswap installscript > installTswap.ps1"
         }
-        # Already the installed copy (a reinstall from PATH): nothing to copy, only the per-user steps.
-        $CopyBinary = -not ([System.IO.Path]::GetFullPath($Binary) -ieq [System.IO.Path]::GetFullPath($Installed))
+        # Already the installed copy (a reinstall from PATH): nothing to copy, only the per-user steps. The paths are
+        # compared ordinally, ignoring case (-ieq would use the culture's rules). Another spelling of the same file (an
+        # 8.3 short name, a junction) isn't recognised: the copy below then stops, as a file can't be copied onto itself.
+        $CopyBinary = -not [string]::Equals([System.IO.Path]::GetFullPath($Binary), [System.IO.Path]::GetFullPath($Installed), [System.StringComparison]::OrdinalIgnoreCase)
 
         if ($CopyBinary) {
             # A running unlock agent (tswap agent serve) locks tswap.exe, so the copy below would fail halfway.

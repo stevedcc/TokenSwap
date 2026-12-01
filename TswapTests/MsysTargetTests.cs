@@ -136,6 +136,9 @@ public class MsysTargetTests(ITestOutputHelper output)
         var usrBash = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(bash)!, "..", "usr", "bin", "bash.exe"));
         Assert.True(MsysTarget.IsMsys2(usrBash, MsysTarget.Probe.ForThisProcess()!), $"{usrBash} not recognised as an MSYS2 program");
         Assert.False(MsysTarget.IsMsys2(Path.Combine(Environment.SystemDirectory, "bash.exe"), MsysTarget.Probe.ForThisProcess()!));
+        // Brief T67 code review round 1 (MiMo 3): Git's bin\sh.exe launcher, whose target usr\bin\sh.exe must import msys-2.0.dll.
+        var sh = Path.Combine(Path.GetDirectoryName(bash)!, "sh.exe");
+        Assert.True(MsysTarget.IsMsys2(sh, MsysTarget.Probe.ForThisProcess()!), $"{sh} not recognised as Git's launcher");
         Assert.NotNull(MsysTarget.Probe.ForThisProcess());
 
         // Brief T67 (#426): native programs Git ships beside msys-2.0.dll don't import it, so they aren't MSYS2. A Git for

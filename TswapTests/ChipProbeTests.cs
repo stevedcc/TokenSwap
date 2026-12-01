@@ -96,8 +96,9 @@ public class ChipProbeTests
     [MemberData(nameof(ProbeRows))]
     public void LinuxTpmProbe_ThroughTheProbe(string row, string stderr, string reason, string? detail)
     {
+        // [LinuxTheory] skips it elsewhere; this throw (not a return) keeps a broken gate from passing vacuously.
         if (!OperatingSystem.IsLinux())
-            return;
+            throw new Xunit.Sdk.XunitException("Tpm2ToolsInterop.Probe runs on Linux only");
         List<string> commands = [];
         using var _ = TswapCore.Vault.Interop.Tpm2ToolsInterop.UseRunner((command, _, _, _) =>
         {
