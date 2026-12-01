@@ -540,6 +540,54 @@ public sealed class ValueLineageStoreWriteTests
         Assert.Equal(before, v.Snapshot());
     }
 
+    /// <summary>
+    /// Code review t4r1 (GLM M2): a vault merge that sets this folder's value aside but is then refused (here by the entry
+    /// cap) raises no ConflictCreated: nothing was kept, so nothing may say "tswap kept the replaced value". Accepted,
+    /// it raises the hook once.
+    /// </summary>
+    [Theory]
+    [InlineData(64, false)]
+    [InlineData(63, true)]
+    public void VaultMerge_ThatSetsAValueAside_RaisesConflictCreated_OnlyWhenItIsWritten(int otherEntries, bool written)
+    {
+        using var v = new Vault();
+        v.M.Ok("v0", "ingest", "x");
+        var record0 = v.Rec("x");
+        v.Tick();
+        v.M.Ok("mine-marker", "ingest", "--rotate", "x");
+        // The other folder's x: the same v0 rotated elsewhere to another value, later, holding otherEntries entries.
+        var theirs = B(5_000);
+        var other = OtherFolder(v, path => File.WriteAllBytes(path, SecretRecordCodec.Encode(record0 with
+        {
+            Version = theirs,
+            Write = B(1_000_000_000),
+            Value = "theirs-marker"u8.ToArray(),
+            Fingerprints = Fingerprints(v.Key, "theirs-marker"u8.ToArray()),
+            Previous = new PreviousValue(record0.Version, record0.Value, record0.Fingerprints),
+            Sealed = null,
+            Extensions = ValueLineageCodec.With(record0.Extensions, ValueLineage.None with { AsOf = theirs, ExactFrom = record0.Version, Discarded = Entries(v, otherEntries) }),
+        }, v.Key, 3)));
+        var states = RecordVaultStore.ForFolder(other, v.M.Config).LoadRecordStates(v.Key);
+        var store = v.Store();
+        store.LoadSecrets(v.Key);
+        List<string> raised = [];
+        store.ConflictCreated = record => raised.Add(record.Name);
+
+        var refusal = Record.Exception(() => store.MergeRecords(states.States, v.Key, incomingReadFormat3: true));
+
+        if (written)
+        {
+            Assert.Null(refusal);
+            Assert.Equal(["x"], raised);
+            Assert.Equal(otherEntries + 1, v.LineageOf("x").Discarded.Count);
+        }
+        else
+        {
+            Assert.Equal(MergeCapText, Assert.IsType<TswapException>(refusal).Message);
+            Assert.Empty(raised);
+        }
+    }
+
     [Theory]
     [InlineData(false)] // under the cap with the sealed section alone, over it only with the set sealing computes
     [InlineData(true)] // under the cap unsealed (sectionLength 0), over it once sealed

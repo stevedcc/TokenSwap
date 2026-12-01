@@ -23,13 +23,27 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
     private static readonly byte[] Key = [.. Enumerable.Range(11, 32).Select(i => (byte)i)];
 
     /// <summary>One generated file: the values of its tokens and its lines (each a template over one or two placements).</summary>
-    private sealed record Case(IReadOnlyList<(string Token, string Value)> Values, IReadOnlyList<Line> Lines)
+    private sealed record Case(IReadOnlyList<(string Token, string Value)> Values, IReadOnlyList<Line> Lines, string Relation)
     {
         public string Render() => string.Concat(Lines.Select(l => l.Text + "\n"));
     }
 
-    /// <summary>A generated line (or a few, for a block or a continuation), and a block placement of a multi-line value.</summary>
-    private sealed record Line(string Text, string? BlockValue = null);
+    /// <summary>
+    /// A generated line (or a few, for a block or a continuation), its generator shape, and a block placement of a
+    /// multi-line value.
+    /// </summary>
+    private sealed record Line(string Text, string Shape, string? BlockValue = null);
+
+    /// <summary>Code review t4r1 (MiMo Finding 4): each shape and relation must be judged at least this often.</summary>
+    private const int Floor = 5;
+
+    private static readonly string[] Shapes =
+        ["value", "quoted", "prose", "in-word", "env", "comment", "block", "block-multi-line", "block-trailing-lf", "continuation",
+         "two-values", "multi-line"];
+
+    private static readonly string[] Relations =
+        ["none", "y-is-entry", "y-holds-entry", "x-and-z", "straddle-prose", "straddle-comment", "y-is-multi", "space",
+         "overlapping-multi", "previous-is-entry", "trailing-lf"];
 
     [Fact]
     public void Tocomment_EveryDiscardedOccurrence_EndsInExactlyOneReport_NeverNoneNeverTwo_OverGeneratedFiles()
@@ -37,14 +51,18 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
         using var keys = FingerprintKeys.Derive(Key);
         var rng = new Random(Seed);
         var checkedOccurrences = 0;
+        Dictionary<string, int> byShape = Shapes.ToDictionary(s => s, _ => 0), byRelation = Relations.ToDictionary(r => r, _ => 0);
         for (var n = 0; n < Cases; n++)
         {
             var @case = Generate(rng);
-            var (failure, count) = Check(@case, keys);
+            var (failure, count, shapes) = Check(@case, keys);
+            foreach (var shape in shapes)
+                byShape[shape]++;
+            byRelation[@case.Relation] += count;
             if (failure is not null)
             {
                 var minimal = Shrink(@case, keys);
-                var (minimalFailure, _) = Check(minimal, keys);
+                var (minimalFailure, _, _) = Check(minimal, keys);
                 Assert.Fail($"Case {n} (seed {Seed}) breaks the invariant: {minimalFailure ?? failure}\n" +
                     $"Minimal counter-example (values: {string.Join(", ", minimal.Values.Select(v => $"{v.Token}={Escape(v.Value)}"))}):\n" +
                     minimal.Render());
@@ -52,7 +70,12 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
             checkedOccurrences += count;
         }
         output.WriteLine($"{checkedOccurrences} occurrences checked over {Cases} files.");
+        output.WriteLine("By shape: " + string.Join(", ", byShape.Select(kv => $"{kv.Key} {kv.Value}")));
+        output.WriteLine("By relation: " + string.Join(", ", byRelation.Select(kv => $"{kv.Key} {kv.Value}")));
         Assert.True(checkedOccurrences >= Cases, $"Only {checkedOccurrences} occurrences were checked: the generator places too few.");
+        // Code review t4r1 (MiMo Finding 4): an edit that stops exercising one shape or relation fails here, not silently.
+        Assert.All(byShape, kv => Assert.True(kv.Value >= Floor, $"Shape '{kv.Key}' was judged {kv.Value} times (floor {Floor})."));
+        Assert.All(byRelation, kv => Assert.True(kv.Value >= Floor, $"Relation '{kv.Key}' was judged {kv.Value} times (floor {Floor})."));
     }
 
     private static string Escape(string value) => value.Replace("\n", "\\n");
@@ -72,24 +95,43 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
         var d2 = Random(rng, "Db", 14);
         var d3 = Random(rng, "Ds", 4);
         var dm = Random(rng, "Ma", 12) + "\n" + Random(rng, "Mb", 12);
+        var vp = Random(rng, "Xp", 14);
         string? overlap = null;
-        switch (rng.Next(10))
+        string relation;
+        switch (rng.Next(14))
         {
-            case 0 or 1: vy = d1; break; // y's current value is x's entry
-            case 2: vy = "Yp-" + d1 + "-q"; break; // y's value holds x's entry as a proper part
-            case 3: d2 = d1; break; // x and z hold one value
+            case 0 or 1: vy = d1; relation = "y-is-entry"; break; // y's current value is x's entry
+            case 2: vy = "Yp-" + d1 + "-q"; relation = "y-holds-entry"; break; // y's value holds x's entry as a proper part
+            case 3: d2 = d1; relation = "x-and-z"; break; // x and z hold one value
             // z's entry starts inside x's value and runs past it: into prose, or into a comment, so that x is replaced and
             // covers the entry only in part.
-            case 4: d2 = vx[^5..] + " tl" + Random(rng, "", 4); overlap = vx + d2[5..]; break;
-            case 7: d2 = vx[^5..] + " # n" + Random(rng, "", 4); overlap = vx + d2[5..]; break;
-            case 5: vy = dm; break; // y's current value is m's multi-line entry
-            case 6: d1 = Random(rng, "Da", 6) + " " + Random(rng, "Dc", 6); break; // an entry with a space
+            case 4: d2 = vx[^5..] + " tl" + Random(rng, "", 4); overlap = vx + d2[5..]; relation = "straddle-prose"; break;
+            case 7: d2 = vx[^5..] + " # n" + Random(rng, "", 4); overlap = vx + d2[5..]; relation = "straddle-comment"; break;
+            case 5: vy = dm; relation = "y-is-multi"; break; // y's current value is m's multi-line entry
+            case 6: d1 = Random(rng, "Da", 6) + " " + Random(rng, "Dc", 6); relation = "space"; break; // an entry with a space
+            // Code review t4r1 (MiMo Finding 1): z's multi-line entry starts on the last line of m's and runs past it.
+            case 8 or 9:
+                d2 = dm.Split('\n')[1] + "\n" + Random(rng, "Mc", 12);
+                overlap = dm + "\n" + d2.Split('\n')[1];
+                relation = "overlapping-multi";
+                break;
+            case 10: vp = d1; relation = "previous-is-entry"; break; // x's previous value is x's entry (GLM M6)
+            case 11: d1 = Random(rng, "Da", 14) + "\n"; relation = "trailing-lf"; break; // only a final line break (GLM I1)
+            default: relation = "none"; break;
         }
-        List<(string, string)> values = [("x", vx), ("y", vy), ("x:discarded", d1), ("z:discarded", d2), ("w:discarded", d3), ("m:discarded", dm)];
-        List<string> pool = [vx, vy, d1, d2, d3, dm, B64(d1), B64(d2), "Pa" + Random(rng, "", 14)];
+        List<(string, string)> values =
+            [("x", vx), ("x:previous", vp), ("y", vy), ("x:discarded", d1), ("z:discarded", d2), ("w:discarded", d3), ("m:discarded", dm)];
+        List<string> pool = [vx, vp, vy, d1, d2, d3, dm, B64(d1), B64(d2), "Pa" + Random(rng, "", 14)];
         if (overlap is not null)
             pool.Add(overlap);
         pool = [.. pool.Distinct().OrderBy(_ => rng.Next())];
+        // The relations that need their value placed: picked first (the pool is used from its end).
+        if (relation is "trailing-lf" or "overlapping-multi")
+        {
+            var first = relation == "trailing-lf" ? d1 : overlap!;
+            pool.Remove(first);
+            pool.Add(first);
+        }
 
         List<Line> lines = [];
         var count = rng.Next(1, 5);
@@ -98,32 +140,40 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
             var p = pool[^1];
             pool.RemoveAt(pool.Count - 1);
             var multi = p.Contains('\n');
-            var template = multi ? new[] { 1, 2, 3, 7 }[rng.Next(4)] : rng.Next(1, 10);
+            // A value whose only line break is its last is placed as a block, or as a line (its break the line's own).
+            var trailing = multi && p.IndexOf('\n') == p.Length - 1;
+            var template = trailing ? new[] { 1, 7 }[rng.Next(2)] : multi ? new[] { 1, 2, 3, 7 }[rng.Next(4)] : rng.Next(1, 10);
+            var shape = multi && template != 7 ? "multi-line" : null;
             switch (template)
             {
-                case 1: lines.Add(new($"k{k}: {(multi ? "\"" + p + "\"" : p)}")); break;
-                case 2: lines.Add(new($"k{k}: \"{p}\"")); break;
-                case 3: lines.Add(new($"say {p} here")); break;
-                case 4: lines.Add(new($"ab{p}cd")); break;
-                case 5: lines.Add(new($"K{k}={p}")); break;
-                case 6: lines.Add(new($"k{k}: {p} # note")); break;
+                case 1 when trailing: lines.Add(new($"k{k}: {p[..^1]}", "value")); break;
+                case 1: lines.Add(new($"k{k}: {(multi ? "\"" + p + "\"" : p)}", shape ?? "value")); break;
+                case 2: lines.Add(new($"k{k}: \"{p}\"", shape ?? "quoted")); break;
+                case 3: lines.Add(new($"say {p} here", shape ?? "prose")); break;
+                case 4: lines.Add(new($"ab{p}cd", "in-word")); break;
+                case 5: lines.Add(new($"K{k}={p}", "env")); break;
+                case 6: lines.Add(new($"k{k}: {p} # note", "comment")); break;
                 case 7:
-                    var content = string.Join("\n", p.Split('\n').Select(l => "  " + l));
-                    lines.Add(new($"b{k}: |{(rng.Next(2) == 0 ? "-" : "")}\n{content}", multi ? p : null));
+                    var content = string.Join("\n", p.TrimEnd('\n').Split('\n').Select(l => "  " + l));
+                    var chomp = trailing ? "" : new[] { "", "-", "+" }[rng.Next(3)];
+                    lines.Add(new($"b{k}: |{chomp}\n{content}", trailing ? "block-trailing-lf" : multi ? "block-multi-line" : "block",
+                        multi && !trailing ? p : null));
                     break;
                 case 8:
                     // A replaced value, then a deeper-indented base64-looking continuation line (T63) when p looks like one.
-                    lines.Add(new(p.Length >= 16 && p.All(char.IsLetterOrDigit) ? $"k{k}: {vx}\n    {p}" : $"k{k}: {p}"));
+                    lines.Add(p.Length >= 16 && p.All(char.IsLetterOrDigit)
+                        ? new($"k{k}: {vx}\n    {p}", "continuation")
+                        : new($"k{k}: {p}", "value"));
                     break;
                 default:
                     var q = pool.Count > 0 ? pool[^1] : vx;
                     if (pool.Count > 0 && !q.Contains('\n'))
                         pool.RemoveAt(pool.Count - 1);
-                    lines.Add(new(q.Contains('\n') ? $"k{k}: {p}" : $"k{k}: {p} # {q}"));
+                    lines.Add(q.Contains('\n') ? new($"k{k}: {p}", "value") : new($"k{k}: {p} # {q}", "two-values"));
                     break;
             }
         }
-        return new Case(values, lines);
+        return new Case(values, lines, relation);
     }
 
     private static Case Shrink(Case @case, FingerprintKeys keys)
@@ -148,13 +198,20 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
 
     // ── the oracle ──────────────────────────────────────────────────────────────────
 
-    /// <summary>The first broken rule (null: none) and how many occurrences were checked.</summary>
-    private static (string? Failure, int Checked) Check(Case @case, FingerprintKeys keys)
+    /// <summary>The first broken rule (null: none), how many occurrences were checked, and the shape of each.</summary>
+    private static (string? Failure, int Checked, List<string> Shapes) Check(Case @case, FingerprintKeys keys)
     {
         var content = @case.Render();
+        List<string> shapeOfLine = [""];
+        foreach (var line in @case.Lines)
+            shapeOfLine.AddRange(Enumerable.Repeat(line.Shape, line.Text.Split('\n').Length));
+        List<string> shapes = [];
         List<(string, bool, FingerprintSet)> sets = [];
         foreach (var (token, value) in @case.Values)
-            sets.Add((token, false, Fingerprinter.Compute(Encoding.UTF8.GetBytes(value), keys)));
+        {
+            var previous = token.EndsWith(SecretsDb.PreviousSuffix, StringComparison.Ordinal);
+            sets.Add((previous ? token[..^SecretsDb.PreviousSuffix.Length] : token, previous, Fingerprinter.Compute(Encoding.UTF8.GetBytes(value), keys)));
+        }
         var report = new SecretMatcher(FingerprintIndex.Build(sets, keys), new HashSet<string>()).ToCommentReport(content);
         var outputText = report.Content;
         List<int> lineStarts = [0];
@@ -206,17 +263,27 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
             var described = $"value {Escape(value)} of {string.Join("/", group.Order(StringComparer.Ordinal))} on lines {first}-{last} " +
                 $"(survived: {survived}) got [{string.Join(", ", reports.Select(r => $"{r.Token}:{r.Reason}"))}]";
             checkedCount++;
+            shapes.Add(shapeOfLine[first]);
             if (shortInWord || !survived)
             {
                 if (reports.Count != 0)
-                    return ($"{described}, expected none ({(shortInWord ? "a short value inside a word is no occurrence" : "the value is gone")})", checkedCount);
+                    return ($"{described}, expected none ({(shortInWord ? "a short value inside a word is no occurrence" : "the value is gone")})", checkedCount, shapes);
                 continue;
             }
-            // T63 names every token on a continuation line it keeps: one report per token, at least one.
-            var continuation = reports.Count > 0 && reports.All(r => r.Reason is nameof(SkippedReason.ContinuationLine) or nameof(SkippedReason.InBlockScalar));
+            // T63 names every token on a continuation line it keeps: one report per token, at least one (GLM t4r1 M6: only
+            // T63's own reason, not T22's InBlockScalar).
+            var continuation = reports.Count > 0 && reports.All(r => r.Reason is nameof(SkippedReason.ContinuationLine));
+            // The brief's accepted double (R26 "Once", MiMo r14 I-1 b): a value with a line break, outside a block, is a
+            // multi-line occurrence and, on a line inside it, a hit of one of its own forms (its whitespace-stripped one):
+            // two reports of the same token, never none. A T20 block is reported once (its own rule), so not there.
+            var sameTokenDouble = value.Contains('\n') && !shapeOfLine[first].StartsWith("block", StringComparison.Ordinal)
+                && reports.Count == 2 && reports.All(r => r == reports[0])
+                && reports[0].Reason == nameof(SkippedReason.SetAside);
+            if (sameTokenDouble)
+                continue;
             if (continuation ? reports.Select(r => r.Token).Distinct().Count() != reports.Count : reports.Count != 1)
-                return ($"{described}, expected exactly one", checkedCount);
+                return ($"{described}, expected exactly one", checkedCount, shapes);
         }
-        return (null, checkedCount);
+        return (null, checkedCount, shapes);
     }
 }

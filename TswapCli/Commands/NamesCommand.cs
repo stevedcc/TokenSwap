@@ -42,12 +42,14 @@ public sealed partial class NamesCommand : ICliCommand
         {
             var metadata = view.LoadAll(FormatTwoRecords.Decode);
             // Brief T60 (#312), Task 4: the secrets holding a value a merge set aside that warns (from metadata).
-            var origin = ((RecordVaultStore)ctx.Storage).OwnOriginId();
-            var conflicts = metadata.Records
-                .Where(r => r.Type != TswapCore.Keyring.RecordType.Tombstone
-                    && TswapCore.Keyring.ConflictDisplay.Of(r, origin).Any(TswapCore.Keyring.ConflictDisplay.Warns))
-                .Select(r => r.Name)
-                .ToHashSet(StringComparer.Ordinal);
+            // Code review t4r1 (MiMo Finding 3): a pattern match, as ConflictWarnings does, not a cast.
+            var conflicts = ctx.Storage is RecordVaultStore store
+                ? metadata.Records
+                    .Where(r => r.Type != TswapCore.Keyring.RecordType.Tombstone
+                        && TswapCore.Keyring.ConflictDisplay.Of(r, store.OwnOriginId()).Any(TswapCore.Keyring.ConflictDisplay.Warns))
+                    .Select(r => r.Name)
+                    .ToHashSet(StringComparer.Ordinal)
+                : [];
             ConflictWarnings.Summary(ctx, metadata.Records);
             Write(ctx, metadata.Secrets, json, patterns, conflicts);
             return 0;

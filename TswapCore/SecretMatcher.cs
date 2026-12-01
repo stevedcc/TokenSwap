@@ -504,7 +504,8 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
     /// <summary>
     /// Brief T50b Task 3 (#399): the occurrences in the raw <paramref name="content"/> (and its line-ending views)
     /// whose raw span holds a <c>\n</c>, selected as <see cref="Select"/> does: priority order, no overlap, short values
-    /// only where delimited.
+    /// only where delimited. Brief T60 (#312), R26: with <paramref name="discarded"/>, the occurrences of values a merge
+    /// set aside instead, every one of them (grouped, never dropped for an overlap); without it, every other value.
     /// </summary>
     private List<MultiLineOccurrence> SelectMultiLine(string content, List<int> lineStarts, bool discarded)
     {
@@ -515,17 +516,40 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
             && content.AsSpan(h.RawStart, h.RawEnd - h.RawStart).Contains('\n'))];
         if (hits.Count == 0)
             return [];
-        SortedList<int, Span> taken = [];
-        foreach (var (entry, spans) in Entries(content, hits, wholeTokenShortValues: true))
+        List<Span> selected;
+        if (discarded)
         {
-            var position = 0;
-            foreach (var (s, e) in spans)
+            // Code review t4r1 (MiMo Finding 1), R26 "Once": no selection among the values a merge set aside, so an
+            // occurrence that overlaps another without equalling it is never dropped. As on the line path
+            // (DiscardedOccurrences): one raw span under several tokens is their one value (the ordinally first token
+            // keeps it), then the overlapping forms of one token are one occurrence.
+            var bySpan = Entries(content, hits, wholeTokenShortValues: true)
+                .SelectMany(static e => e.Spans.Select(sp => new Span(sp.Start, sp.End, "", e.Entry.Token, e.Entry.Kind)))
+                .GroupBy(static sp => (sp.Start, sp.End))
+                .Select(static g => g.OrderBy(static sp => sp.Token, StringComparer.Ordinal).First());
+            selected = [];
+            foreach (var span in bySpan.OrderBy(static sp => sp.Start).ThenByDescending(static sp => sp.End - sp.Start)
+                         .ThenBy(static sp => sp.Token, StringComparer.Ordinal))
             {
-                if (s < position || Overlaps(taken, s, e))
-                    continue;
-                taken.Add(s, new Span(s, e, "", entry.Token, entry.Kind));
-                position = e;
+                if (!selected.Exists(k => k.Token == span.Token && k.Start < span.End && span.Start < k.End))
+                    selected.Add(span);
             }
+        }
+        else
+        {
+            SortedList<int, Span> taken = [];
+            foreach (var (entry, spans) in Entries(content, hits, wholeTokenShortValues: true))
+            {
+                var position = 0;
+                foreach (var (s, e) in spans)
+                {
+                    if (s < position || Overlaps(taken, s, e))
+                        continue;
+                    taken.Add(s, new Span(s, e, "", entry.Token, entry.Kind));
+                    position = e;
+                }
+            }
+            selected = [.. taken.Values];
         }
         int LineOf(int at)
         {
@@ -533,7 +557,7 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
             return index >= 0 ? index : ~index - 1;
         }
         List<MultiLineOccurrence> found = [];
-        foreach (var span in taken.Values)
+        foreach (var span in selected)
         {
             var (start, end) = (span.Start, span.End);
             // Code review (MiMo I-1): a final CR that is the CR of a CRLF, or the file's last character, ends at a line

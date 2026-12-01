@@ -27,10 +27,16 @@ namespace TswapCli;
 /// </para>
 /// <para>
 /// Brief T60 (#312), Task 4: values a merge set aside are masked too, labelled <c>[REDACTED: name:discarded]</c>, from a
-/// second scanner of their own: one scanner keeps one hit per span (the ordinally first name, and <c>db:discarded</c>
-/// sorts before <c>dbuser</c>), so a shared value must not meet the other name there. A <c>:discarded</c> match whose
-/// start and length equal a non-<c>:discarded</c> match's in the same <see cref="FindMatches"/> call (a scan hit or a
-/// short form) is left out, so the label is the other name's whatever order the redactor merges equal matches in.
+/// second scanner of their own. Why two: <see cref="FingerprintScanner"/> reports hits of one span once, the first in
+/// its tie order (name ordinal), and <c>db:discarded</c> sorts before <c>dbuser</c>; in one scanner a value both hold
+/// would reach <see cref="FindMatches"/> only as <c>db:discarded</c>, and no filter here could bring <c>dbuser</c> back.
+/// Changing that tie order is <see cref="FingerprintScanner"/>'s own contract (pinned by its tests) and outside brief
+/// T60; a later change can put non-<c>:discarded</c> names first there and retire this scanner (controller ruling,
+/// code review t4r1). A <c>:discarded</c> match whose start and length equal a non-<c>:discarded</c> match's in the
+/// same <see cref="FindMatches"/> call (a scan hit or a short form) is left out, so the label is the other name's
+/// whatever order the redactor merges equal matches in. The cost while entries exist: every window is hashed and
+/// scanned twice, and each thread carries a second scan state (a copy of its last window); none when no entry exists
+/// (the second scanner and its state are made only then).
 /// </para>
 /// </summary>
 internal sealed class FingerprintStreamMatcher : IStreamMatcher, IDisposable
@@ -45,12 +51,13 @@ internal sealed class FingerprintStreamMatcher : IStreamMatcher, IDisposable
     // caps, never a figure derived exactly from a value's length (0: no short forms of that class).
     private readonly int _shortHoldWhitespaceFree, _shortHoldWithWhitespace;
     private readonly ThreadLocal<FingerprintScanner.ScanState> _state = new(() => new(), trackAllValues: true);
-    private readonly ThreadLocal<FingerprintScanner.ScanState> _discardedState = new(() => new(), trackAllValues: true);
+    private readonly ThreadLocal<FingerprintScanner.ScanState>? _discardedState;
 
     private FingerprintStreamMatcher(FingerprintScanner scanner, FingerprintScanner? discarded, IReadOnlyDictionary<string, string>? shortForms)
     {
         _scanner = scanner;
         _discarded = discarded;
+        _discardedState = discarded is null ? null : new(() => new(), trackAllValues: true);
         _shortForms = shortForms is null ? [] : [.. shortForms.Where(f => f.Key.Length > 0).Select(f => (f.Key, f.Value))];
         var longest = _shortForms.Length == 0 ? 0 : _shortForms.Max(f => f.Text.Length);
         // Per class, at least its longest short form is held (an occurrence ending at the window's end waits
@@ -68,7 +75,8 @@ internal sealed class FingerprintStreamMatcher : IStreamMatcher, IDisposable
 
     /// <summary>
     /// A matcher for every retained version of every record in <paramref name="metadata"/> that has a
-    /// fingerprint set (short ones whole-token only), and for <paramref name="shortForms"/> (text to label),
+    /// fingerprint set, and (brief T60) every value a merge set aside that has one, as <c>name:discarded</c>
+    /// (<see cref="VaultView.IndexSets"/>; short ones whole-token only), and for <paramref name="shortForms"/> (text to label),
     /// each matched only where it is delimited. Works only while <paramref name="keys"/> stay undisposed.
     /// </summary>
     public static FingerprintStreamMatcher For(VaultMetadata metadata, FingerprintKeys keys, IReadOnlyDictionary<string, string>? shortForms = null)
@@ -92,7 +100,7 @@ internal sealed class FingerprintStreamMatcher : IStreamMatcher, IDisposable
         List<FingerprintHit> hits = [];
         _scanner.Scan(window, hits, _state.Value);
         if (_discarded is not null)
-            _discarded.Scan(window, hits, _discardedState.Value);
+            _discarded.Scan(window, hits, _discardedState!.Value);
         foreach (var hit in hits)
             found.Add(new StreamMatch(hit.Start, hit.Length, Label(hit)));
         // Every delimited occurrence of every short form, overlapping ones included (the redactor merges them).
@@ -125,7 +133,7 @@ internal sealed class FingerprintStreamMatcher : IStreamMatcher, IDisposable
         var n = window.Length;
         var pending = _scanner.PendingFrom(window, _state.Value);
         if (_discarded is not null)
-            pending = Math.Min(pending, _discarded.PendingFrom(window, _discardedState.Value));
+            pending = Math.Min(pending, _discarded.PendingFrom(window, _discardedState!.Value));
         // Brief T39: an occurrence of a form without whitespace that reaches the window's end lies inside the
         // trailing non-whitespace run, so holding from that run's start (or the class's bound, when the run is
         // longer) keeps it whole; a window that ends in a line break holds nothing for this class.
@@ -141,10 +149,10 @@ internal sealed class FingerprintStreamMatcher : IStreamMatcher, IDisposable
     /// <summary>Clears every thread's carried state (the last window's text is output) once the run is over.</summary>
     public void Dispose()
     {
-        foreach (var state in _state.Values.Concat(_discardedState.Values))
+        foreach (var state in _state.Values.Concat(_discardedState?.Values ?? []))
             state.Clear();
         _state.Dispose();
-        _discardedState.Dispose();
+        _discardedState?.Dispose();
     }
 
     /// <summary>

@@ -55,7 +55,8 @@ public enum SkippedReason
 }
 
 /// <summary>
-/// Brief T50b (#394, #399): an occurrence of the value of <see cref="Token"/> (<c>name</c> or <c>name:previous</c>)
+/// Brief T50b (#394, #399): an occurrence of the value of <see cref="Token"/> (<c>name</c>, <c>name:previous</c>, or, brief
+/// T60, <c>name:discarded</c>)
 /// that <c>tocomment</c> found and left in place, on lines <see cref="FirstLine"/> to <see cref="LastLine"/> of the
 /// input file (equal for a value on one line). It carries no text.
 /// </summary>

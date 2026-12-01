@@ -268,6 +268,20 @@ public sealed class ToCommentDiscardedTests
         Assert.Equal([NotWhole(1, "y", 2)], Skipped(report));
     }
 
+    /// <summary>
+    /// Code review t4r1 (MiMo Finding 1): two entries of different values whose multi-line occurrences overlap without
+    /// being equal are two occurrences, each reported over its own lines (neither takes a span from the other).
+    /// </summary>
+    [Fact]
+    public void TwoOverlappingMultiLineEntriesOfDifferentValues_AreEachReported()
+    {
+        const string p1 = "partone-AAAA1", p2 = "parttwo-BBBB2", p3 = "partthree-CC3";
+
+        var report = Report($"{p1}\n{p2}\n{p3}\n", ("x:discarded", $"{p1}\n{p2}"), ("z:discarded", $"{p2}\n{p3}"));
+
+        Assert.Equal([SetAside(1, "x:discarded", 2), SetAside(2, "z:discarded", 3)], Skipped(report));
+    }
+
     [Fact]
     public void AMultiLineEntryAlone_IsReportedOnceOverItsLines()
     {
@@ -293,6 +307,22 @@ public sealed class ToCommentDiscardedTests
         Assert.Equal(one, oneReport.Content);
         Assert.Equal([SetAside(2, "x:discarded", 4)], Skipped(threeReport));
         Assert.Equal(three, threeReport.Content);
+    }
+
+    /// <summary>
+    /// Code review t4r1 (GLM I1): a value whose only line break is its trailing one, in a clip or keep block: its raw span
+    /// (the content line with its line break) is also a multi-line occurrence of the block's own token, which the
+    /// block's one report covers.
+    /// </summary>
+    [Theory]
+    [InlineData("key: |\n  xblock-one-AAAA\nnext: 1\n")]
+    [InlineData("key: |+\n  xblock-one-AAAA\nnext: 1\n")]
+    public void ABlockEqualOnlyToAnEntryEndingInALineBreak_IsReportedOnce(string content)
+    {
+        var report = Report(content, ("x:discarded", "xblock-one-AAAA\n"));
+
+        Assert.Equal([SetAside(2, "x:discarded")], Skipped(report));
+        Assert.Equal(content, report.Content);
     }
 
     [Fact]

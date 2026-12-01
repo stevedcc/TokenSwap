@@ -82,7 +82,9 @@ public sealed class RecordVaultStore : IFileVaultStore
     /// Brief T60 (#312), Task 4: raised once per record whose merge created an entry (a value set aside under a stamp
     /// no input held as an entry), on every load path (<see cref="FoldConflictCopies"/>, the single-record open,
     /// <see cref="LoadMetadata"/>, <see cref="MergeRecords"/>), with the merged record's metadata (fingerprint sets
-    /// included). Never raised when the merge refused. The CLI warns there (<c>ConflictWarnings.ForSecret</c>).
+    /// included). Never raised when the merge refused; <see cref="MergeRecords"/> raises it only once its stale-write,
+    /// newer-lineage and entry-cap checks have passed, right before the write. The CLI warns there
+    /// (<c>ConflictWarnings.ForSecret</c>).
     /// </summary>
     public Action<RecordMetadata>? ConflictCreated { get; set; }
 
@@ -2272,6 +2274,7 @@ public sealed class RecordVaultStore : IFileVaultStore
         if (incomingReadFormat3)
             _sawV3 = true;
         List<(string FileName, SecretRecord State)> writes = [];
+        List<SecretRecord> created = [];
         foreach (var (fileName, state) in incoming.OrderBy(kv => kv.Key, StringComparer.Ordinal))
         {
             ObserveAll(state);
@@ -2286,9 +2289,10 @@ public sealed class RecordVaultStore : IFileVaultStore
             try
             {
                 merged = RecordMerge.MergeAll([.. current?.Inputs ?? [], state]);
-                // Brief T60 (#312), Task 4: the hook for an entry this merge created.
+                // Brief T60 (#312), Task 4: an entry this merge created; the hook is raised once the checks below pass
+                // (code review t4r1, GLM M2: a refused merge kept nothing).
                 if (CreatedEntries([.. (current?.Inputs ?? []).Select(i => i.Extensions), state.Extensions], merged.Extensions).Count > 0)
-                    ConflictCreated?.Invoke(MetadataWithSets(merged));
+                    created.Add(merged);
             }
             catch (RecordConflictException ex)
             {
@@ -2331,6 +2335,8 @@ public sealed class RecordVaultStore : IFileVaultStore
                 : w)];
         }
         CheckEntryCaps(writes.Select(w => (w.FileName, w.State.Name, w.State.Extensions, CapExemption.None)), merge: true);
+        foreach (var record in created)
+            ConflictCreated?.Invoke(MetadataWithSets(record));
         beforeWrite?.Invoke();
         WriteRecords(writes, key, loaded);
         return writes.Count;

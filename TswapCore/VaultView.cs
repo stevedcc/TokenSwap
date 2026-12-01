@@ -136,7 +136,8 @@ public sealed class VaultView(RecordVaultStore store, byte[] vaultKey, TextWrite
     /// (loaded with <see cref="FormatTwoRecords.Skip"/> when nothing is loaded yet); decrypts nothing.
     /// The index refers to <paramref name="keys"/>, which the caller keeps undisposed while it is used.
     /// Issue #311: <paramref name="except"/> leaves that one secret's versions out (<c>field adopt</c>, whose
-    /// source secret is deleted in the same commit).
+    /// source secret is deleted in the same commit). Brief T60 (#312), Task 4: also every value a merge set aside that has
+    /// a set, as <c>name:discarded</c>, tombstones included (<see cref="IndexSets"/>).
     /// </summary>
     public FingerprintIndex BuildIndex(FingerprintKeys keys, string? except = null) =>
         BuildIndex(keys, except is null ? new HashSet<string>() : new HashSet<string>([except], StringComparer.Ordinal));
@@ -181,7 +182,7 @@ public sealed class VaultView(RecordVaultStore store, byte[] vaultKey, TextWrite
         }
         catch (TswapException)
         {
-            yield break; // a merge refuses such a list; nothing to index
+            yield break; // a merge refuses such a list: no entry to add (the retained versions were yielded above)
         }
         foreach (var entry in lineage?.Discarded ?? [])
         {

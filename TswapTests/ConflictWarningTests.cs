@@ -124,13 +124,14 @@ public sealed class ConflictWarningTests : IDisposable
             Conflict(n);
         foreach (var n in new[] { "a", "b" })
             FoldOnB(n);
-        Assert.Contains("⚠ 2 secrets have values a merge set aside: a, b. See 'tswap conflicts'.", _a.Run("", "names").Err);
+        Assert.Contains("⚠ 2 secrets have values a merge set aside: a, b. See 'tswap conflicts'." + Environment.NewLine, _a.Run("", "names").Err);
 
         foreach (var n in new[] { "c", "d", "e", "f", "g" })
             Conflict(n);
         foreach (var n in new[] { "c", "d", "e", "f", "g" })
             FoldOnB(n);
-        Assert.Contains("⚠ 7 secrets have values a merge set aside: a, b, c, d, e and 2 more. See 'tswap conflicts'.", _a.Run("", "names").Err);
+        Assert.Contains("⚠ 7 secrets have values a merge set aside: a, b, c, d, e and 2 more. See 'tswap conflicts'." + Environment.NewLine,
+            _a.Run("", "names").Err);
     }
 
     /// <summary>B deletes x while A's rotation was in flight: the fold keeps A's value on the tombstone.</summary>
@@ -592,6 +593,25 @@ public sealed class ConflictWarningTests : IDisposable
 
         Assert.Equal(0, exit);
         Assert.Equal(1, Count(stderr, R8Warning()));
+    }
+
+    /// <summary>
+    /// Code review t4r1 (GLM M5): a load whose writer is TextWriter.Null (as export's metadata view) prints nothing and so
+    /// silences nothing: a later load on the same store with a real writer prints the R8 line, once.
+    /// </summary>
+    [Fact]
+    public void ANewerFormatLineage_ALineNobodySaw_SilencesNothing()
+    {
+        _a.Ok("v0-marker", "ingest", X);
+        PlantNewer(X);
+        var store = StoreOf(_a);
+        var seen = new StringWriter();
+
+        store.LoadMetadata(_key, TextWriter.Null);
+        store.LoadMetadata(_key, seen);
+        store.LoadMetadata(_key, seen);
+
+        Assert.Equal(1, Count(seen.ToString(), R8Warning()));
     }
 
     [Fact]
