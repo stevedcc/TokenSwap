@@ -164,9 +164,14 @@ release page; on Windows, check the signature with `Get-AuthenticodeSignature` (
 (Windows)](#signed-binaries-windows)). On a Mac, the built-in tools check the platform signature without `gh`:
 
 ```bash
-pkgutil --check-signature tswap-osx-arm64.pkg   # "signed by a developer certificate issued by Apple for distribution", "Notarization: trusted by the Apple notary service", "Developer ID Installer: …"
-codesign -dv --verbose=2 tswap                   # from the .tar.gz: "Authority=Developer ID Application: …" and the TeamIdentifier
+pkgutil --check-signature tswap-osx-arm64.pkg
+codesign -dv --verbose=2 tswap                   # the binary from the .tar.gz
 ```
+
+`pkgutil` prints "signed by a developer certificate issued by Apple for distribution",
+"Notarization: trusted by the Apple notary service",
+and a chain that starts with `Developer ID Installer: …`; `codesign` prints `Authority=Developer ID Application: …`
+and the `TeamIdentifier`.
 
 ### macOS installer package
 

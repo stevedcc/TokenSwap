@@ -102,7 +102,7 @@ powershell -ExecutionPolicy Bypass -File .\installTswap.ps1
 You need one hardware backend: a YubiKey (on Linux with Yubico's udev rule), a FIDO2 security key, a TPM 2.0
 (Windows, or Linux with `tpm2-tools`) or a Mac's Secure Enclave ([prerequisites](docs/install.md#prerequisites)).
 Every release file and the `.tar.gz` for macOS: [Installing tswap](docs/install.md); releases before v0.3.0
-are unsigned (on Windows, before v0.3.1): [Older releases](docs/install.md#older-releases-unsigned).
+are unsigned (on Windows, before v0.3.1-rc.2): [Older releases](docs/install.md#older-releases-unsigned).
 
 ### Setting up: the guided `tswap init`
 
