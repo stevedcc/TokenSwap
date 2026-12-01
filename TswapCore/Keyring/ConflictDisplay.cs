@@ -13,8 +13,8 @@ public sealed record DiscardedView(DiscardedValue Entry, DiscardedState State, s
 
 /// <summary>
 /// Brief T60 (#312): what a person sees of a record's entries, decided from metadata only (pure). Task 3 adds it for
-/// <see cref="VaultWriter.Acknowledge"/>'s default scope and the elevation words of its refusal texts; Task 4 builds the
-/// warnings on it.
+/// <see cref="VaultWriter.Acknowledge"/>'s default scope, and <see cref="Elevated"/> for the cap texts and <c>vault merge</c>'s
+/// R27 text; Task 4 builds the warnings on it.
 /// </summary>
 public static class ConflictDisplay
 {

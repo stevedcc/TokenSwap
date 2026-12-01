@@ -76,7 +76,7 @@ public sealed class SaveSecretsGoldenTests
             {
                 ["step"] = what,
                 ["lastHlc"] = vault.LastHlc,
-                // Brief T60 Task 3 (sanctioned, GLM r13 M-E): each record described with its 0x0103 left out; the fixture is unchanged.
+                // Brief T60 Task 3 (sanctioned, GLM r13 M-E): each record described with its 0x0103 left out. Owner ruling 2026-12-01: a new life is format 3, which changed the unmarked history from "create beta again" on.
                 ["records"] = new JsonArray([.. vault.Records().Select(r => (JsonNode)Describe(r.File, r.Format,
                     r.State with { Extensions = [.. r.State.Extensions.Where(e => e.Type != ValueLineageCodec.Type)] }))]),
             });

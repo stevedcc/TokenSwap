@@ -529,6 +529,17 @@ public sealed class RecordVaultStore : IFileVaultStore
     private static bool CarriesNewerLineages(IReadOnlyList<RecordExtension> written, IReadOnlyList<byte[]> newer) =>
         newer.All(data => written.Any(e => e.Type == ValueLineageCodec.Type && e.Data.AsSpan().SequenceEqual(data)));
 
+    /// <summary>
+    /// Ruling R8, the check <see cref="Reindex"/> and <see cref="WriteSnapshot"/> share: a record whose written list wouldn't
+    /// carry an input's newer-format lineage byte for byte is refused, nothing written (a no-op for a snapshot, which has
+    /// no input).
+    /// </summary>
+    private static void CheckNewerLineages(string fileName, SecretRecord state, IReadOnlyList<byte[]> newer)
+    {
+        if (!CarriesNewerLineages(state.Extensions, newer))
+            throw new TswapException(NewerLineageRefusal(fileName, state.Name));
+    }
+
     /// <summary>Ruling R8's refusal of a write that would have to update a newer build's value lineage.</summary>
     internal static string NewerLineageRefusal(string fileName, string name) =>
         $"Refused: record {fileName} of '{Validation.Printable(name)}' carries value lineage written by a newer tswap, and this change " +
@@ -901,13 +912,14 @@ public sealed class RecordVaultStore : IFileVaultStore
                 // Ruling R8: a write that would have to update a newer build's lineage is refused before any file is touched.
                 if (entry is { LineageNewerFormat: true } && write is ValueWrite or DeleteWrite or LineageWrite)
                     throw new TswapException(NewerLineageRefusal(fileName, write.Name));
-                // Brief T60 Task 3: the entry cap's exemptions; a new life is always format 3 (C-1), so its Fields keeps Since.
+                // Brief T60 Task 3: the entry cap's exemptions.
                 var cap = write switch
                 {
                     LineageWrite { Edit: ClearEdit } or ValueWrite { RestoredDiscarded: not null } => CapExemption.All,
                     BurnWrite => CapExemption.EntryCount,
                     _ => CapExemption.None,
                 };
+                // A new life is always format 3 (C-1), so its Fields keeps Since (R14).
                 var forceV3 = CarriesEdits(write) || (write is ValueWrite && entry?.Metadata.Type == RecordType.Tombstone);
                 if (entry?.Sections is not { } held)
                 {
@@ -1571,9 +1583,7 @@ public sealed class RecordVaultStore : IFileVaultStore
                 alreadyCurrent++;
                 continue;
             }
-            // Ruling R8: a list that wouldn't carry an input's newer-format lineage byte for byte is refused, nothing written.
-            if (!CarriesNewerLineages(state.Extensions, record.NewerLineages))
-                throw new TswapException(NewerLineageRefusal(record.FileName, state.Name));
+            CheckNewerLineages(record.FileName, state, record.NewerLineages);
             writes.Add((record.FileName, state));
         }
         WriteRecords(writes, vaultKey, loaded, reindex: true);
@@ -1866,6 +1876,9 @@ public sealed class RecordVaultStore : IFileVaultStore
                     ValueLineageWrites.ForNewVersion(null, null, null, false, version, null)),
             })));
         }
+        // Ruling R8, the shared check (MiMo r4 I-1): an empty folder has no input, so it never refuses here.
+        foreach (var (fileName, state) in writes)
+            CheckNewerLineages(fileName, state, loaded.GetValueOrDefault(fileName)?.NewerLineages ?? []);
         WriteRecords(writes, key, loaded);
         return _highestSeen;
     }

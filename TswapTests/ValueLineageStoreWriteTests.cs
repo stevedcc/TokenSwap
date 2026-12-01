@@ -17,12 +17,15 @@ public sealed class ValueLineageStoreWriteTests
 {
     private static readonly byte[] OriginB = [.. Enumerable.Repeat((byte)0xB2, 16)];
     private const string Copy = ".sync-conflict-20261107-120000-ABCDEFG";
-    private const string CapText =
+    // R16: the elevation words as this platform gives them (Windows CI runs the suite too).
+    private static string Elevated(string command) => ConflictDisplay.Elevated(command, OperatingSystem.IsWindows());
+
+    private static readonly string CapText =
         "Refused: 'x' holds more values a merge set aside than a record can store (64, or 256 KiB). Drop some first with " +
-        "'sudo tswap conflicts --clear x'. Nothing was written.";
-    private const string MergeCapText =
+        $"{Elevated("conflicts --clear x")}. Nothing was written.";
+    private static readonly string MergeCapText =
         "Refused: after this merge 'x' would hold more values a merge set aside than a record can store (64, or 256 KiB). Drop some " +
-        "first with 'sudo tswap conflicts --clear x' on the machine whose folder holds them (this one, or the one the other folder came " +
+        $"first with {Elevated("conflicts --clear x")} on the machine whose folder holds them (this one, or the one the other folder came " +
         "from), or remove the stale conflicted copies of 'x' that hold them (the only way when no machine holds them: a backup, or values " +
         "only this merge would set aside), then merge again. Nothing was written.";
     private static readonly FieldWho Who = new("b2b2b2b2", "u", Elevated: false, Terminal: false, By: null);
@@ -322,13 +325,14 @@ public sealed class ValueLineageStoreWriteTests
         v.Plant("x", l => l with { Discarded = entries });
         var before = v.Snapshot();
 
-        var (fieldExit, _, fieldErr) = v.M.Run("", "field", "set", "x", "k=v");
+        // Store-level, since from Task 4 the CLI's field set refuses a record with a set-less entry vault-wide (row 1333).
+        var field = v.Refused(w => w.SetFields("x", [new FieldEdit("k", "v")], Who));
         var (rotateExit, _, rotateErr) = v.M.Run("v1", "ingest", "--rotate", "x");
         var ack = v.Refused(w => w.Acknowledge("x", null, null, OriginB));
         var reindex = Assert.Throws<TswapException>(() => v.Store().Reindex(v.Key)).Message;
 
-        Assert.Equal((1, 1), (fieldExit, rotateExit));
-        Assert.Contains(CapText, fieldErr);
+        Assert.Equal(1, rotateExit);
+        Assert.Equal(CapText, field);
         Assert.Contains(CapText, rotateErr);
         Assert.Equal(CapText, ack);
         Assert.Equal(CapText, reindex);
@@ -687,9 +691,12 @@ public sealed class ValueLineageStoreWriteTests
         using var v = new Vault();
         v.M.Ok("v0", "ingest", "x");
         PlantNewer(v, v.Rec("x").Write);
+        // Not current (its value has no set), so reindex rewrites it.
+        Older032.Plant(v.M, v.Key, v.Rec("x") with { Fingerprints = null });
 
-        v.Store().Reindex(v.Key);
+        Assert.Equal(1, v.Store().Reindex(v.Key).Rewritten);
         Assert.Equal(Newer, LineageBytes(v.Rec("x")));
+        Assert.NotNull(v.Rec("x").Fingerprints);
 
         var record = v.Rec("x");
         Older032.Plant(v.M, v.Key, record with
@@ -758,6 +765,147 @@ public sealed class ValueLineageStoreWriteTests
 
         Assert.Equal(R8(v), refusal);
         Assert.False(ran);
+        Assert.Equal(before, v.Snapshot());
+    }
+
+    [Fact]
+    public void VaultMerge_WhereTheIncomingMergedRecordCarriesANewerLineage_ThatThisFoldersLargerWriteWouldDrop_IsRefused()
+    {
+        using var v = new Vault();
+        v.M.Ok("v0", "ingest", "x");
+        var record = v.Rec("x");
+        // The other folder's merged record carries newer bytes (they won there); this folder's main file has a format 1
+        // lineage and the larger write stamp, so the merged list would drop them.
+        // A burn there makes the merged record differ, so this merge would write it.
+        var other = OtherFolder(v, path => File.WriteAllBytes(path, SecretRecordCodec.Encode(record with
+        {
+            Write = B(0), Burns = [new BurnEntry(record.Version, B(0), "seen")],
+            Extensions = [.. record.Extensions.Where(e => e.Type != ValueLineageCodec.Type), NewerLineage],
+        }, v.Key, 3)));
+        Older032.Plant(v.M, v.Key, record with { Write = new Stamp(new Hlc(record.Write.Hlc.PhysicalMs + 10, 0), OriginB) });
+        var before = v.Snapshot();
+
+        var (_, ran, refusal) = Merge(v, other);
+
+        Assert.Equal(R8(v), refusal);
+        Assert.False(ran);
+        Assert.Equal(before, v.Snapshot());
+    }
+
+    [Fact]
+    public void VaultMerge_OfARecordWithASetLessEntry_OpensNoEntrySection_TheSetStillMissing()
+    {
+        using var v = new Vault();
+        var entry = SetLessEntry(v);
+        var record = v.Rec("x");
+        // The other folder holds a later burn of the same version, so the merge writes this record.
+        var other = OtherFolder(v, path => File.WriteAllBytes(path, SecretRecordCodec.Encode(record with
+        {
+            Write = new Stamp(new Hlc(record.Write.Hlc.PhysicalMs + 10, 0), OriginB),
+            Burns = [new BurnEntry(record.Version, new Stamp(new Hlc(record.Write.Hlc.PhysicalMs + 10, 0), OriginB), "seen")],
+        }, v.Key, 3)));
+
+        var (written, _, refusal) = Merge(v, other);
+
+        Assert.Null(refusal);
+        Assert.Equal(1, written);
+        Assert.NotNull(v.Rec("x").OutstandingBurn);
+        Assert.DoesNotContain(v.Decrypted, d => d.Version.Equals(entry.Version));
+        Assert.Null(Assert.Single(v.LineageOf("x").Discarded).Fingerprints);
+    }
+
+    // ── VaultWriter.Acknowledge's label (R5) ───────────────────────────────────────
+
+    [Fact]
+    public void Acknowledge_WithALabelOver255Utf8Bytes_IsRefused_AndAnEmptyLabelIsNoLabel()
+    {
+        using var v = new Vault();
+        v.M.Ok("v0", "ingest", "x");
+        v.Plant("x", l => l with { Discarded = [v.Entry("x", B(1), "set-aside")] });
+        var before = v.Snapshot();
+
+        var refused = v.Refused(w => w.Acknowledge("x", null, new string('é', 128), OriginB));
+
+        Assert.Equal("--by: a label is at most 255 bytes in UTF-8.", refused);
+        Assert.Equal(before, v.Snapshot());
+        Assert.Equal(1, v.Write(w => w.Acknowledge("x", null, "", OriginB)).Acknowledged);
+        Assert.Null(Assert.Single(Assert.Single(v.LineageOf("x").Discarded).Acknowledgements).By);
+        Assert.Equal(1, v.Write(w => w.Acknowledge("x", B(1).ToString(), new string('é', 127) + "a", OriginB)).Acknowledged);
+    }
+
+    // ── the cap's arithmetic at its extremes (rows 1328, 1329) ─────────────────────
+
+    /// <summary>
+    /// Row 1328: A and B rotate x concurrently from v0, A to 65,536 characters of U+20AC (196,608 UTF-8 bytes), B to a
+    /// short value that wins; then rotate (the fold), burn, field set and --ack on A.
+    /// </summary>
+    [Fact]
+    public void AMaximalValue_SetAsideByAFold_IsWritten_AndNeverReSealedOrMeasuredLarger_ThroughRotateBurnFieldSetAndAck()
+    {
+        using var v = new Vault();
+        var big = new string('€', 65_536);
+        v.Concurrent("x", big, "short");
+
+        v.M.Ok("next", "ingest", "--rotate", "x");
+        var entry = Assert.Single(v.LineageOf("x").Discarded);
+        // The brief's 197,277 assumes a full 12-variant set; this value's set has fewer variants, so the entry is
+        // smaller by 29 bytes per missing variant: the section (BucketSize(4 + 196,608) + 28) and the layout are pinned.
+        Assert.Equal(196_892, entry.Section.Length);
+        Assert.True(entry.Fingerprints!.SameBaseEntries(Fingerprints(v.Key, Encoding.UTF8.GetBytes(big))));
+        var length = 28 + 1 + 1 + 1 + 2 + 29 * entry.Fingerprints.Entries.Count + 4 + 196_892;
+        Assert.Equal(length, ValueLineageCodec.EncodedEntryLength(entry));
+        Assert.True(length <= 197_277);
+        var bytes = EntryBytes(entry);
+
+        v.M.Ok("next-2", "ingest", "--rotate", "x");
+        Assert.Equal(bytes, EntryBytes(Assert.Single(v.LineageOf("x").Discarded)));
+        v.M.Ok("", "burn", "x", "seen");
+        Assert.Equal(bytes, EntryBytes(Assert.Single(v.LineageOf("x").Discarded)));
+        v.Write(w => { w.SetFields("x", [new FieldEdit("k", "v")], Who); return 0; });
+        Assert.Equal(bytes, EntryBytes(Assert.Single(v.LineageOf("x").Discarded)));
+
+        Assert.Equal(1, v.Write(w => w.Acknowledge("x", null, null, OriginB)).Acknowledged);
+        var acked = Assert.Single(v.LineageOf("x").Discarded);
+        Assert.Equal(length + 29, ValueLineageCodec.EncodedEntryLength(acked));
+        Assert.Single(acked.Acknowledgements);
+        Assert.Equal(bytes, EntryBytes(acked with { Acknowledgements = [] }));
+    }
+
+    /// <summary>
+    /// Row 1329: that maximal entry (197,277 bytes) with 8 acknowledgements whose labels are 255 UTF-8 bytes each and a
+    /// burn whose reason is 62,565 bytes totals exactly 262,144 (the lineage header not counted): a burn is written; with a
+    /// 62,566-byte reason it is refused.
+    /// </summary>
+    [Theory]
+    [InlineData(62_565, true)]
+    [InlineData(62_566, false)]
+    public void TheMaximalEntry_WithEightFullLabelsAndABurnReason_AtTheCap_IsWritten_OneByteMore_IsRefused(int reasonBytes, bool written)
+    {
+        using var v = new Vault();
+        v.M.Ok("v0", "ingest", "x");
+        // Built through the codec: the longest value's section (196,892 bytes) with a full set of the 12 variant kinds.
+        var fullSet = new TswapCore.Fingerprints.FingerprintSet(2, [.. Enumerable.Range(0, 12).Select(k =>
+            new TswapCore.Fingerprints.FingerprintEntry((TswapCore.Fingerprints.VariantKind)k, 65_536, (ulong)k, new byte[16]))]);
+        var maximal = v.Entry("x", B(1), new string('€', 65_536)) with { Fingerprints = fullSet };
+        Assert.Equal(196_892, maximal.Section.Length);
+        Assert.Equal(197_277, ValueLineageCodec.EncodedEntryLength(maximal));
+        var entry = maximal with
+        {
+            Acknowledgements = [.. Enumerable.Range(1, 8).Select(i => new Acknowledgement(B(10 + i), new string('l', 255)))],
+            Burn = new DiscardedBurn(B(5), new string('r', reasonBytes)),
+        };
+        Assert.Equal(262_144 + (written ? 0 : 1), ValueLineageCodec.EncodedEntryLength(entry));
+        v.Plant("x", l => l with { Discarded = [entry] });
+        var before = v.Snapshot();
+
+        if (written)
+        {
+            v.Write(w => { w.Burn("x", "seen"); return 0; });
+            Assert.NotNull(v.Rec("x").OutstandingBurn);
+            Assert.Equal(EntryBytes(entry), EntryBytes(Assert.Single(v.LineageOf("x").Discarded)));
+            return;
+        }
+        Assert.Equal(CapText, v.Refused(w => w.Burn("x", "seen")));
         Assert.Equal(before, v.Snapshot());
     }
 
@@ -866,7 +1014,7 @@ public sealed class ValueLineageStoreWriteTests
             $"Warning: record {v.FileOf("x")} can't be merged with the other copy's version (a format 2 file (written by tswap 0.3.2 or older, " +
             $"or in a folder that holds no format 3 file) holds the version {s}, which another copy keeps as a value a merge set aside, and a " +
             "merge never decrypts such a value to compare them); it was skipped and left as it is. This is not damage: upgrade tswap on every " +
-            "machine that uses either folder, then run 'sudo tswap vault reindex' with this release or later in both folders (it rewrites a " +
+            $"machine that uses either folder, then run {Elevated("vault reindex")} with this release or later in both folders (it rewrites a " +
             "format 2 record in format 3 and fills missing fingerprint sets, so the merge can compare the two; after it the folder writes only " +
             "format 3, which tswap 0.1 can't read), then merge again. Until then every merge skips this record.",
             v.Warnings.ToString());

@@ -842,7 +842,7 @@ internal static class ValueLineageWrites
         return Retire(lineage, entries);
     }
 
-    /// <summary>The stamps join <c>Retired</c> (the 64 largest kept, <c>Forgotten</c> raised past any pushed out) and leave the entries.</summary>
+    /// <summary>The stamps join <c>Retired</c> (the 64 largest kept, <c>Forgotten</c> raised past any pushed out), and the named entries are removed.</summary>
     private static ValueLineage Retire(ValueLineage lineage, IReadOnlyList<Stamp> stamps)
     {
         if (stamps.Count == 0)

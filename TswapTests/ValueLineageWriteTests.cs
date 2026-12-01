@@ -333,6 +333,13 @@ public sealed class ValueLineageWriteTests
         Assert.Empty(LineageOf(merged.Extensions).Discarded);
     }
 
+    [Fact]
+    public void Elevated_GivesTheUnixAndTheWindowsForm_R16()
+    {
+        Assert.Equal("'sudo tswap conflicts --clear x'", ConflictDisplay.Elevated("conflicts --clear x", windows: false));
+        Assert.Equal("'tswap conflicts --clear x' (from an elevated command prompt)", ConflictDisplay.Elevated("conflicts --clear x", windows: true));
+    }
+
     // ── parity of the two write paths ───────────────────────────────────────────────
 
     /// <summary>

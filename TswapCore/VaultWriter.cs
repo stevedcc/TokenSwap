@@ -239,9 +239,15 @@ public sealed class VaultWriter : IDisposable
     /// <c>Forgotten</c> instead. Refuses as <see cref="RestoreDiscarded"/> does, before naming entries. Returns how many
     /// entries were acknowledged (0: nothing staged).
     /// </summary>
+    /// <exception cref="TswapException">Also ruling R5's: a label of more than 255 UTF-8 bytes (an empty one is no label).</exception>
     public (int Acknowledged, IReadOnlyList<DiscardedValue> Forgotten) Acknowledge(string name, string? stamp, string? by, byte[] thisOrigin)
     {
         ArgumentNullException.ThrowIfNull(thisOrigin);
+        // Ruling R5: --by "" is no label; more than 255 UTF-8 bytes is refused (the codec's bound, as a TswapException).
+        if (by == "")
+            by = null;
+        if (by is not null && Encoding.UTF8.GetByteCount(by) > 255)
+            throw new TswapException("--by: a label is at most 255 bytes in UTF-8.");
         var (entry, lineage) = OpenEntries(name);
         var named = stamp is null
             ? ConflictDisplay.Of(entry.Metadata, thisOrigin).Where(ConflictDisplay.Warns).Select(v => v.Entry).ToList()
