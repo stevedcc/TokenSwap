@@ -1,53 +1,75 @@
-# Brief T67: follow-ups for 0.3.3: culture-free command words, MSYS2 by import table, bash.exe in broker templates, init's checklist, an ASCII Windows install script, lazy ValueKinds (#464, #426, #445, #460, #465, #443)
+# Brief T67: follow-ups for 0.3.3: culture-free command words, MSYS2 by import table, bash.exe and placeholders at program positions in broker templates, init's checklist, an ASCII Windows install script, the TPM permission message, lazy ValueKinds (#464, #426, #445, #460, #465, #461, #443)
 
 This body is authoritative; the amendment history at the end is a record only.
 
 Milestone 0.3.3. Base: `origin/main` at a4ddda0 (this brief's branch, `brief/t67`, starts there). Every citation is at
-a4ddda0 unless it says otherwise; Task 6's are on `origin/brief/t60` at 6b1e9cd (T60, not merged). Read AGENTS.md and
-CLAUDE.md first, then the six issues with their comments (`gh issue view <n> -R stevedcc/TokenSwap --comments`), and:
+a4ddda0 unless it says otherwise; Task 8's are on `origin/brief/t60` at 6b1e9cd (T60, not merged). Read AGENTS.md and
+CLAUDE.md first, then the seven issues with their comments (`gh issue view <n> -R stevedcc/TokenSwap --comments`), and:
 `TswapCli/CommandRegistry.cs` (`:52-87`); `TswapCore/MsysTarget.cs` (`Probe` `:14-27`, `IsMsys2` `:80-98`);
-`TswapCli/Commands/RunCommand.cs:288-306`; `TswapCore/Validation.cs` (`BashLauncherRefusal` to `BashRule`, `:824-948`);
-`TswapCore/Broker/Templates/BrokerTemplatePolicy.cs:220-266`; `TswapCli/Commands/InitCommand.cs:513-566`;
-`TswapCore/InstallScript.cs` (all); the tests `MsysTargetTests`, `RunMsysTargetTests` (the fixture), `BashLauncherRefusalTests`
-(`ProbeFor`, the rows), `BrokerTemplateConfigTests` (`Refused`, `:240-268`), `InitRecoveryKeyOutTests`
-(`RecoveryKeyOut_KeyOnlyInTheFile`), `InstallScriptTests`, `InstallScriptUpgradeTests` (`Bash`, `ThePowerShellScript_Parses`),
-`BrokerLockedTests.BrokerTimes_AreTheSameInEveryCulture`; `docs/scripts.md:44-68`, `docs/install.md:300-330`. For Task
-6: `TswapCore/Keyring/RecordWrites.cs` (`Next`, `NewVersion`) and `TswapCore/RecordVaultStore.cs` (`CommitWrites`'s
-metadata path) as they stand on `origin/main` after T60 merges, and `RecordWritesTests`.
+`TswapCli/Commands/RunCommand.cs:288-306`; `TswapCore/Validation.cs` (`ProgramPositions` and `WrappedCommand`
+`:260-327`, `Wrappers` `:540-553`, `BashLauncherRefusal` to `BashLauncherWalk` `:824-1057`, `WrapperValued` to
+`ExecSubcommands` `:1078-1117`, `WalkWsl` `:1321-1360`, `TrustedWrappers` `:1436-1438`);
+`TswapCore/Broker/Templates/BrokerTemplatePolicy.cs:220-310`; `TswapCore/Broker/Templates/BrokerTemplateCalls.cs:375-390`;
+`TswapCli/Commands/InitCommand.cs:513-566`; `TswapCore/InstallScript.cs` (all); `TswapCore/Vault/Interop/Tpm2ToolsInterop.cs`
+(`Probe` `:119-134`, `LinuxTpmProbeOutcome` `:518-536`); `TswapCli/ChipProbe.cs`; `TswapCli/Commands/GuidedInit.cs:135-170`;
+the tests `MsysTargetTests`, `RunMsysTargetTests` (the fixture), `BashLauncherRefusalTests` (`ProbeFor`, the rows),
+`BrokerTemplateConfigTests` (`Refused`, `:240-268`), `InitRecoveryKeyOutTests` (`RecoveryKeyOut_KeyOnlyInTheFile`),
+`InstallScriptTests`, `InstallScriptUpgradeTests` (`Bash`, `ThePowerShellScript_Parses`), `ChipProbeTests`,
+`GuidedInitTests` (its `ChipOverride`, `FleetMachine.cs:210`), `BrokerLockedTests.BrokerTimes_AreTheSameInEveryCulture`;
+`docs/scripts.md:44-68`, `docs/install.md:300-330`, `docs/BROKER.md:690-770`. For Task 8: `TswapCore/Keyring/RecordWrites.cs`
+(`Next`, `NewVersion`) and `TswapCore/RecordVaultStore.cs` (`CommitWrites`'s metadata path) as they stand on
+`origin/main` after T60 merges, and `RecordWritesTests`.
 
 One commit per task, test first, a break-it-once check per key test (name in the commit message which line you
 changed and which test failed), `./runtests.sh --unit` after each task, the full `./runtests.sh` at the end. No
 hardware suites, `ykman`, `sudo`, real YubiKeys or `~/.config/tswap`. Commits end with
 `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, explicit-path commits, no push or rebase; the only merge is
-the one Task 6 names. Stop and report when the brief can't be built as written. **No existing test's assertion
-changes, except one the issue itself sanctions:** `InstallScriptTests.GetPowerShellScript_EmbedsBinaryPath` (Task 5;
-#465 asks for a script with no embedded path) is replaced. Call sites in tests change where a signature changes, with
-no assertion touched, and each is named in its task (Tasks 2, 5, 6). If any other existing test fails on an assertion,
-stop and list it. No message and no custom test failure text contains a secret value.
+the one Task 8 names. Stop and report when the brief can't be built as written. **No existing test's assertion
+changes, except two:**
+- `InstallScriptTests.GetPowerShellScript_EmbedsBinaryPath` (Task 5) is replaced: #465 itself asks for a script with
+  no embedded path.
+- `ChipProbeTests.LinuxTpmProbe_ReportsWhyNot`'s first `Assert.Equal` (`ChipProbeTests.cs:36-38`, Task 6) changes its
+  expected text. **Owner ruling 2026-12-01: #461 assertion change (sanctioned).** Say so in Task 6's commit message.
+
+Call sites in tests change where a signature changes, with no assertion touched, and each is named in its task (Tasks
+2, 5, 8). If any other existing test fails on an assertion, stop and list it. No message and no custom test failure
+text contains a secret value.
 
 **Test first, every task:** for each test below, write the test, run it and quote the failure, then write the code.
 Where a test pins behaviour that already holds (named in its task), it passes as soon as it is written; then its
 break-it-once mutation is the evidence: quote the failure under the mutation instead. Where a task changes only
 comments or docs, show the grep that proves the result.
 
-**One task per issue; each commit closes its issue** (`Closes #n`). Tasks 1 to 5 are independent: any order; the
-suggested order is 1, 2, 3, 4, 5. **Task 6 is last and waits for T60** (below). Task 7 is a stub: don't build it.
+**One task per issue; each commit closes its issue** (`Closes #n`), except Task 7, which has no issue ("found while
+writing T67", owner ruling 2026-12-01: fixed here, no separate issue). Order: Tasks 1 to 6 in any order (suggested 1,
+2, 3, 4, 5, 6); **Task 7 after Tasks 2 and 3** (it shares a file with each, below); **Task 8 last, and after T60**
+(below).
 
 ## File ownership and order
 
-No file is shared between two tasks of this brief. Files other briefs also edit:
+Files two tasks of this brief share (no other file is shared):
+
+| File | Tasks | What each changes |
+|---|---|---|
+| `TswapCore/Validation.cs` | 2, then 7 | Task 2 one call at `:947`; Task 7 adds one `internal` method after `ProgramPositions` (`:296`) |
+| `TswapCore/Broker/Templates/BrokerTemplatePolicy.cs` | 3, then 7 | Task 3 the check at `:264-266`; Task 7 a new check after the arguments are parsed (after `:304`) and one private method |
+| `TswapTests/BrokerTemplateConfigTests.cs` | 3, then 7 | new tests each |
+| `docs/BROKER.md` | 3, then 7 | a bullet each after `:723` |
+| `docs/broker-threat-model.md` | 3, then 7 | a sentence each at `:529-531` |
+
+Files other briefs also edit:
 
 | File | Task | Lines here | The other brief |
 |---|---|---|---|
 | `TswapCli/Commands/RunCommand.cs` | 2 | `:296` (one call) | T60 edits `:138-145` (the `CommandValues` initialiser); a text merge |
 | `TswapCli/Commands/InitCommand.cs` | 4 | `:557-565` | T61 (brief only so far) will edit `:496-510` (`init --vault-dir`'s config); a text merge |
-| `TswapCore/Keyring/RecordWrites.cs`, `TswapCore/RecordVaultStore.cs`, `TswapTests/RecordWritesTests.cs` | 6 | see Task 6 | T60 changes all three (on `origin/brief/t60`); T61 will change the first two after T60 |
+| `TswapCore/Keyring/RecordWrites.cs`, `TswapCore/RecordVaultStore.cs`, `TswapTests/RecordWritesTests.cs` | 8 | see Task 8 | T60 changes all three (on `origin/brief/t60`); T61 will change the first two after T60 |
 
-Task 2 edits one line of `TswapCore/Validation.cs` (`:947`); no open brief edits that file now (T60's branch doesn't
-touch it). **Task 6** starts only after T60 is on `origin/main`: then `git fetch origin && git merge origin/main` into
-`brief/t67` (a merge, AGENTS.md; stop and report on a conflict), and build Task 6 on what T60 merged. If Tasks 1 to 5
-are done and T60 hasn't merged, stop and report; don't build Task 6 on `origin/brief/t60`. If T61 is running on
-`RecordWrites.cs` or `RecordVaultStore.cs` at that point, stop and ask which goes first.
+No open brief edits `Validation.cs` now (T60's branch doesn't touch it). **Task 8** starts only after T60 is on
+`origin/main`: then `git fetch origin && git merge origin/main` into `brief/t67` (a merge, AGENTS.md; stop and report
+on a conflict), and build Task 8 on what T60 merged. If Tasks 1 to 7 are done and T60 hasn't merged, stop and report;
+don't build Task 8 on `origin/brief/t60`. If T61 is running on `RecordWrites.cs` or `RecordVaultStore.cs` at that
+point, stop and ask which goes first.
 
 ## Checked at a4ddda0: what is wrong
 
@@ -58,6 +80,8 @@ are done and T60 hasn't merged, stop and report; don't build Task 6 on `origin/b
 | #445 | `BrokerTemplatePolicy.Validate` runs `Validation.GetBlockedInvocation` on a template's argv (`BrokerTemplatePolicy.cs:265`) and nothing else of `run`'s argv checks; T64's `Validation.BashLauncherRefusal` (`Validation.cs:840-841`) is called only by `run` (`RunCommand.cs:97`, `:264`, `:269`). So a template `["/mnt/c/Windows/System32/bash.exe", "./deploy.sh", "{arg}"]` loads, and under WSL2 interop that program is WSL's launcher, which runs its command line through `/bin/bash -c`. |
 | #460 | `InitCommand.PrintRecoveryKeyBackupWarning` ends with "Backup locations required:" and four boxes, the last "Git repository" (`InitCommand.cs:561-565`). The `--recovery-key-out` path prints the same list after its own "Move it offline now (a password manager, a printed copy)" (`:559-560`). Every caller goes through this method (`InitCommand.cs:384`, `:451`, `:777`, `GuidedInit.cs:467`, `RecordMigration.cs:184`). No test pins the list (`grep -rn "Backup locations\|Git repository" TswapTests` prints nothing); `InitRecoveryKeyOutTests.cs:130` pins `Move it offline now`. |
 | #465 | `InstallScript.PowerShellTemplate` (`InstallScript.cs:202-254`) holds an em dash (`:203`, `:221`) and `✅` (`:253`), and `$Binary = "TSWAP_BINARY_PATH_PLACEHOLDER"` (`:209`) is filled with the running binary's path (`:397-398`, from `Environment.ProcessPath`, `InstallScriptCommand.cs:15`). Its header says `pwsh installTswap.ps1` (`:204`). Also: the path sits in a double-quoted PowerShell string, which expands `$name` and `$(...)`, and `Copy-Item -Force $Binary` (`:224`) takes it as a wildcard pattern (`[`, `]`). The Linux and macOS scripts embed the path too, as `BINARY="<path>"` (`:19`, `:158`, filled at `:262`, `:389`): a bash double-quoted string, so a folder named `a$(cmd)` runs `cmd` when the script runs (checked: `BINARY="/tmp/a$(echo INJECTED >&2)/tswap"` prints `INJECTED` under bash 5). |
+| #461 | `LinuxTpmProbeOutcome.From` (`Tpm2ToolsInterop.cs:525-533`) turns any failure into "no TPM found or no access to it (tpm2_getcap failed: <first stderr line>)", so a TPM the user can't open (`/dev/tpmrm0` is `root:tss 0660`) shows tpm2-tss's raw line; `ChipProbeTests.cs:36-38` pins that text. Guided init prints it as `TPM (not available: ...)` (`GuidedInit.cs:155-157`). |
+| Task 7 (no issue) | A template placeholder is refused in argv[0] only (`BrokerTemplatePolicy.cs:238-239`); the argv checks see the rest with placeholders as literal text (`:265`), so `["/usr/bin/timeout", "5", "{prog}"]` loads and the caller picks the program. Found while writing T67. |
 | #443 | `RecordVaultStore.cs:882` evaluates `ValueKinds.Classify(v.Value)` (a UTF-8 decode of the plaintext into a new string, `ValueKinds.cs:46`) before `RecordWrites.Next` decides whether there is a new version; a same-value write never uses it. On `origin/brief/t60` at 6b1e9cd: `RecordVaultStore.cs:982-985`, `RecordWrites.cs:29-42` (`newKind` is used only at `:41-42`, in the new-version branch). The other two `Classify` calls (`RecordVaultStore.cs:1570`, `:1646` here; `:1840`, `:1959` on T60) are already inside new-version code. |
 
 ## Task 1 (#464): command words lower-cased culture-free
@@ -252,7 +276,7 @@ The message is today's, with `run`'s reason after it (the issue: "the same reaso
 
 What a template's argv can hold beyond its literals: an `{arg}` placeholder at a program position behind a wrapper
 (`["/usr/bin/timeout", "5", "{prog}", ...]`) is checked as the literal text `{prog}`, before any caller fills it, as
-`GetBlockedInvocation` does today: not refused by this task (Out of scope).
+`GetBlockedInvocation` does today: not refused by this task; Task 7 refuses it.
 
 ### Tests (`BrokerTemplateConfigTests`, `[LinuxTheory("templates are Linux only (bwrap)")]`, `args: WslArg`)
 
@@ -335,13 +359,17 @@ rather than every place on the list (#460)."
 - **The strings.** In PowerShell a double-quoted string expands `$name`, `$(...)` and backtick escapes; a
   single-quoted string is literal (`''` is a quote). `Copy-Item -Path` takes `[`, `]`, `*`, `?` as wildcards;
   `-LiteralPath` doesn't. `$PSScriptRoot` (PowerShell 3.0 and later) is the folder of the running script file, and empty
-  when the code isn't run from a file.
+  when the code isn't run from a file. `Get-Command tswap.exe -CommandType Application` searches the folders of
+  `$env:PATH` in order (PowerShell never runs a program from the current folder by its bare name, and a name with
+  `.exe` needs no `PATHEXT`), so its first hit is the file a bare `tswap.exe` would start; its `.Path` is that file's
+  full path.
 - **Bash** (`installTswap.sh`, Linux and macOS): `>` passes tswap's bytes through unchanged and bash reads bytes, so the
   encoding problem doesn't arise there. In a double-quoted bash string `$`, `` ` ``, `\` and `"` are special (and `!`
   when history expansion is on, which it isn't in `bash installTswap.sh`); in single quotes every character is literal
   and a `'` can't occur, so it is written `'\''` (bash manual, "Quoting").
 
-So: Windows gets an ASCII-only script that embeds no path and finds `tswap.exe` beside itself when it runs. Linux and
+So: Windows gets an ASCII-only script that embeds no path and finds `tswap.exe` when it runs: beside itself first,
+then on `PATH` (controller ruling 2026-12-01: no regression for a reinstall from a `tswap.exe` on `PATH`). Linux and
 macOS keep the embedded path, which is what lets `tswap installscript` run from a tswap on `PATH` (and the bytes pass
 unchanged there), but the path is now quoted for bash: **"no embedded path" doesn't apply there; literal quoting
 does.** The bash templates' em dash and `✅` stay (bytes, no transcoding).
@@ -349,32 +377,56 @@ does.** The bash templates' em dash and `✅` stay (bytes, no transcoding).
 ### Design
 
 **Windows.** `GetPowerShellScript()` takes no parameter; `GetScript` calls it without the path. The template's lines
-from its start through `$Binary = ...` (`:203-209`) become:
+from its start up to the running-agent check (`:203-209`) become the block below; `$InstallDir` moves up into it from
+`:220`, and the running-agent check (`:211-217`) and the copy (`:222-225`) run only when `$CopyBinary` is true:
 
 ```powershell
 # tswap install script - generated by: tswap installscript
 # Review this script, then run it in the shell that wrote it:
 #   Windows PowerShell: powershell -ExecutionPolicy Bypass -File .\installTswap.ps1
 #   PowerShell 7:       pwsh -ExecutionPolicy Bypass -File .\installTswap.ps1
-# It installs the tswap.exe in this script's folder: save the script in the folder that holds tswap.exe.
+# It installs the tswap.exe in this script's folder, or else the first tswap.exe on PATH.
 # Requires PowerShell 5.1 or later.
 
 $ErrorActionPreference = 'Stop'
 
-# The binary is the tswap.exe beside this script, found when the script runs: the script holds no path.
-if (-not $PSScriptRoot) {
-    throw "Run this script as a file: powershell -ExecutionPolicy Bypass -File .\installTswap.ps1"
+# Install to WindowsApps: this directory is on PATH by default for the current user
+$InstallDir = "$env:USERPROFILE\AppData\Local\Microsoft\WindowsApps"
+$Installed = [System.IO.Path]::Combine($InstallDir, 'tswap.exe')
+
+# The binary is found when the script runs (the script holds no path): the tswap.exe beside this script, else the
+# first tswap.exe on PATH.
+$Binary = $null
+if ($PSScriptRoot) {
+    $Beside = [System.IO.Path]::Combine($PSScriptRoot, 'tswap.exe')
+    if (Test-Path -LiteralPath $Beside -PathType Leaf) { $Binary = $Beside }
 }
-$Binary = [System.IO.Path]::Combine($PSScriptRoot, 'tswap.exe')
-if (-not (Test-Path -LiteralPath $Binary -PathType Leaf)) {
-    throw "There is no tswap.exe in this script's folder ($PSScriptRoot). Save the script where tswap.exe is: cd to that folder, then run .\tswap installscript > installTswap.ps1"
+if (-not $Binary) {
+    $OnPath = Get-Command tswap.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($OnPath) {
+        $Binary = $OnPath.Path
+        Write-Host "==> No tswap.exe beside this script; using the one on PATH: $Binary"
+    }
 }
+if (-not $Binary) {
+    throw "There is no tswap.exe in this script's folder or on PATH. Save the script where tswap.exe is: cd to that folder, then run .\tswap installscript > installTswap.ps1"
+}
+# Already the installed copy (a reinstall from PATH): nothing to copy, only the per-user steps.
+$CopyBinary = -not ([System.IO.Path]::GetFullPath($Binary) -ieq [System.IO.Path]::GetFullPath($Installed))
 ```
 
-and further down: `:221` `# Install to WindowsApps: this directory is on PATH by default for the current user`;
-`:224` `Copy-Item -Force -LiteralPath $Binary -Destination "$InstallDir\tswap.exe"`; `:253`
-`Write-Host "tswap installed successfully."`. `BinaryPathPlaceholder` is no longer used by this template. Every
-character of the template is then ASCII.
+The copy branch then reads `if ($CopyBinary) { <the running-agent check, unchanged>; Write-Host "==> Installing tswap
+binary..."; New-Item ... $InstallDir ...; Copy-Item -Force -LiteralPath $Binary -Destination $Installed; Write-Host "
+Installed to $Installed" } else { Write-Host "==> tswap.exe is already installed at $Installed; installing the
+per-user parts only (skill, Claude Code link, completion)" }`. The later steps call `"$InstallDir\tswap.exe"` as today.
+`:253` becomes `Write-Host "tswap installed successfully."`. `BinaryPathPlaceholder` is no longer used by this
+template. Every character of the template is then ASCII.
+
+What the run can meet, and the outcome: a `tswap.exe` beside the script (it wins, even with one on `PATH`); none
+beside but one on `PATH` (that one, its path printed); that one being `$Installed` itself (no copy, the per-user steps
+run); none anywhere (the `throw`, nothing changed); the code pasted into a console (`$PSScriptRoot` empty: `PATH`, then
+the `throw`). A folder name with `[`, `]`, `$`, a backtick or non-ASCII letters is read literally (`-LiteralPath`, and no
+path text is ever parsed as script).
 
 **Linux and macOS.** A private helper in `InstallScript`:
 
@@ -401,8 +453,9 @@ by the first test below.
 | `GetPowerShellScript_IsAscii_AndHoldsNoPath` (`InstallScriptTests`) | `GetPowerShellScript()` | every char is `\n`, `\r` or `0x20`-`0x7E`; contains no `:\`, no `TSWAP_` and no `"C:` |
 | `GetPowerShellScript_HeaderNamesBothRunLines` (same) | the same | contains `powershell -ExecutionPolicy Bypass -File .\installTswap.ps1` and `pwsh -ExecutionPolicy Bypass -File .\installTswap.ps1`; doesn't contain `pwsh installTswap.ps1` |
 | `GetScript_OnWindows_EmbedsNoPath` (same, `[WindowsFact]`) | `GetScript(@"C:\Users\Bj\u00f6rn\tswap\tswap.exe")` | equals `GetPowerShellScript()` |
-| `ThePowerShellScript_FindsTheBinaryBesideIt(string shell)` (`InstallScriptUpgradeTests`, `[WindowsFact]` per shell: `powershell`, `pwsh`) | a fresh temp folder `<temp>\Bj\u00f6rn [1]` holding a `tswap.exe` (any bytes) and `installTswap.ps1`: the script's text up to the line `# A running unlock agent`, then `[System.IO.File]::WriteAllText([System.IO.Path]::Combine($PSScriptRoot, 'resolved.txt'), $Binary)`, written as ASCII; run `<shell> -NoProfile -ExecutionPolicy Bypass -File <script>` with the working folder set to another fresh temp folder | exit 0; `resolved.txt` (read as UTF-8) equals `Path.Combine(folder, "tswap.exe")` |
-| `ThePowerShellScript_WithoutABinaryBesideIt_Stops(string shell)` (same) | the same with no `tswap.exe` | exit ≠ 0; output contains `There is no tswap.exe in this script's folder`; no `resolved.txt` |
+| `ThePowerShellScript_FindsTheBinary(string shell, string where)` (`InstallScriptUpgradeTests`, `[WindowsFact]` per row; `shell` `powershell` or `pwsh`; `where` as below) | a fresh temp folder `S` = `<temp>\Björn [1]` holding `installTswap.ps1`: the script's text up to the line `# A running unlock agent`, then `[System.IO.File]::WriteAllText([System.IO.Path]::Combine($PSScriptRoot, 'resolved.txt'), "$Binary|$CopyBinary")`, written as ASCII; a fresh folder `P` (`<temp>\päth`) and a fresh `USERPROFILE` folder `U`; run `<shell> -NoProfile -ExecutionPolicy Bypass -File <script>` with the working folder another fresh temp folder, and the child's `PATH` = the shell's own folder, `%SystemRoot%\System32`, then the row's extra folder; `USERPROFILE` = `U`. Rows: **beside**: a `tswap.exe` (any bytes) in `S` and in `P`, `P` on `PATH`; **on PATH**: a `tswap.exe` in `P` only, `P` on `PATH`; **installed**: a `tswap.exe` in `U\AppData\Local\Microsoft\WindowsApps` only, that folder on `PATH` | exit 0; `resolved.txt` (read as UTF-8) is **beside**: `S\tswap.exe|True`; **on PATH**: `P\tswap.exe|True`, and stdout contains `using the one on PATH: P\tswap.exe`; **installed**: `U\AppData\Local\Microsoft\WindowsApps\tswap.exe|False` |
+| `ThePowerShellScript_FindsNoBinary_Stops(string shell)` (same) | as above with no `tswap.exe` anywhere, only the shell's folder and System32 on `PATH` | exit ≠ 0; output contains `There is no tswap.exe in this script's folder or on PATH`; no `resolved.txt` |
+| `ThePowerShellScript_CopiesOnlyWhenNotInstalled` (`InstallScriptUpgradeTests`, `[Fact]`) | `GetPowerShellScript()` | the text from `if ($CopyBinary) {` to its `} else {` contains the running-agent check (`agent\s+serve`) and `Copy-Item`; the `else` branch contains neither |
 | `BashWord_TakesThePathLiterally(string name)` (`InstallScriptUpgradeTests`, `[UnixTheory]`) | `path` = `<temp>/<name>/tswap` with `name` one of: ``a$(touch <temp>/pwned)``, ``a`touch <temp>/pwned` ``, `it's`, `a"b`, `a\b`, `a!b`, `$HOME`, `a\nb` (a line feed), `Bj\u00f6rn`; for `GetBashScript(path)` and `GetMacOSScript(path)`: the line starting `BINARY=`, run as `bash -c "<line>\nprintf '%s' \"$BINARY\""` | stdout equals `path`; `<temp>/pwned` doesn't exist |
 | `BashWord_APlainPath_KeepsTodaysForm` (same file, `[Fact]`) | `GetBashScript("/home/u/tswap")` | contains the line `BINARY="/home/u/tswap"` (pins existing behaviour) |
 
@@ -411,24 +464,223 @@ the `pwsh` row fails, it isn't skipped.
 
 Break it once (each in the commit message):
 - Put `✅` back at `:253`. `GetPowerShellScript_IsAscii_…` must fail.
-- In the template, `$PSScriptRoot` → `$PWD` in the `Combine`. `ThePowerShellScript_FindsTheBinaryBesideIt` must fail (on
-  Windows CI; locally say it is Windows-only and name the CI run).
-- `-LiteralPath` → `-Path` in the `Test-Path`. `ThePowerShellScript_FindsTheBinaryBesideIt` must fail (the `[1]` folder).
+- In the template, `$PSScriptRoot` → `$PWD` in the `Combine`. The **beside** rows must fail (on Windows CI; locally
+  say it is Windows-only and name the CI run).
+- `-LiteralPath` → `-Path` in the `Test-Path`. The **beside** rows must fail (the `[1]` folder).
+- Drop the `Get-Command` fallback. The **on PATH** and **installed** rows must fail.
+- `$CopyBinary = $true` always. The **installed** rows must fail.
 - `BashWord` returns `"\"" + path + "\""` always. The `$(touch ...)` and backtick rows must fail.
 
 ### Docs
 
-`docs/install.md`, under "**Windows.**" (`:315-316`), after its first sentence: "The script is plain ASCII and installs
-the `tswap.exe` in its own folder, so write it in the unpacked folder (or the folder of the `tswap.exe` you want to
-install), as below; elsewhere it stops and says so." No README change (its Windows flow already runs in `~\tswap`).
+`docs/install.md`, under "**Windows.**" (`:315-316`), after its first sentence: "The script is plain ASCII and holds no
+path: it installs the `tswap.exe` in its own folder, or else the first `tswap.exe` on your `PATH` (it prints which), so
+write it in the unpacked folder as below. Run from the installed copy, it does only the per-user steps." No README
+change (its Windows flow already runs in `~\tswap`).
 
 Platforms: Windows (the new script and its runtime tests), Linux and macOS (`BashWord`; the `[UnixTheory]` runs on
 both). Release note: "On Windows, `installscript` writes a plain-ASCII script that finds `tswap.exe` in its own folder
-when it runs, instead of holding the path it was made from, so a user name with non-ASCII letters (or `$`) no longer
-breaks it: save the script in the folder that holds `tswap.exe`. On Linux and macOS a binary path holding `$`, a
+when it runs (beside the script, else on `PATH`), instead of holding the path it was made from, so a user name with
+non-ASCII letters (or `$`) no longer breaks it; run from the installed copy it does only the per-user steps. On Linux and macOS a binary path holding `$`, a
 backtick, `\`, `"` or `!` is now quoted so bash takes it literally (#465)."
 
-## Task 6 (#443): ValueKinds.Classify only for a new version (implement after T60 merges)
+## Task 6 (#461): a TPM that exists but can't be opened says so, and how to get access
+
+Owner ruling 2026-12-01: #461 is in this brief, and the assertion at `ChipProbeTests.cs:36-38` changes (sanctioned).
+
+### What tpm2-tools prints (parser-first)
+
+`tswap` runs `tpm2_getcap properties-fixed` (`Tpm2ToolsInterop.cs:127`) with no TCTI set, so tpm2-tools loads its
+default TCTI, the device TCTI on `/dev/tpmrm0` (then `/dev/tpm0`). When the device can't be opened, tpm2-tss's
+`src/tss2-tcti/tcti-device.c` (`Tss2_Tcti_Device_Init`) logs `Failed to open specified TCTI device file %s: %s` (tpm2-tss
+3.x and 4.x; older releases: `Failed to open device file %s: %s`), the second `%s` being `strerror(errno)`, after a
+`ERROR:tcti:src/tss2-tcti/tcti-device.c:<line>:Tss2_Tcti_Device_Init() ` prefix; the loader then adds lines such as
+`ERROR: Could not load tcti, got: "device"`. Both spellings are on record: the existing test's input
+(`ChipProbeTests.cs:38`, `:452`, "Failed to open device file /dev/tpmrm0: Permission denied") and the issue's
+(`:421`, "Failed to open specified TCTI device file /dev/tpmrm0: Permission denied"). `strerror` is translated under
+a non-English `LC_MESSAGES` (glibc: `Keine Berechtigung`), and `EACCES` is "Permission denied", `ENOENT` "No such file
+or directory" in the C locale. The device is `root:tss 0660` on Fedora, Debian, Ubuntu and Arch (tpm2-tss's udev rule).
+
+The rule, over **every** stderr line (each trimmed), with
+`Failed to open (?:specified TCTI )?device file (/dev/tpm(?:rm)?[0-9]+): (Permission denied|No such file or directory)$`
+(culture-invariant, ordinal; the match may start anywhere in the line, the reason must end it):
+- some line matches with `Permission denied`: **denied**, naming the first such device;
+- else at least one line matches and every match says `No such file or directory`: **missing**;
+- else (no match, a translated reason, any other errno, text after the reason): **today's text**, unchanged.
+
+### Design
+
+`LinuxTpmProbeOutcome.From(int exitCode, string stderr)` keeps its signature and today's text for exit 0, for an empty
+stderr and for the "today's text" case. New texts (constants in `LinuxTpmProbeOutcome`):
+- denied: `$"TPM found, but you can't open {device} (permission denied): add yourself to its group (tss on most distributions) with 'sudo usermod -aG tss $USER', then log out and in again"`;
+- missing: `"no TPM found (no TPM device under /dev)"`.
+
+New `internal static string? Detail(int exitCode, string stderr)`: the first non-empty stderr line (trimmed) when
+`From` gives the denied or missing text, else null (today's text already holds it). The raw line goes behind the
+global verbose flag (`-v`, `CommandContext.Verbose`, `:204`), which exists:
+- `MachineChip` (`ChipProbe.cs:11`) gets a third positional parameter `string? Detail = null` (existing
+  `new MachineChip(a, b)` calls compile unchanged).
+- `Tpm2ToolsInterop.Probe()` returns `(bool Available, string? Reason, string? Detail)` (one `tpm2_getcap` run, `From`
+  and `Detail` on its result; the tools-missing path gives `Detail` null); `LinuxTpmHardwareService.Probe()`
+  (`LinuxTpmHardwareService.cs:47`) and `HardwareServices.LinuxTpmProbe()` (`HardwareServices.cs:118`) pass the
+  triple on; `ChipProbe.ProbeLinuxTpm` (`ChipProbe.cs:50`) and a new `FromLinuxProbe` build the `MachineChip` with it.
+  The Windows and Secure Enclave paths are unchanged.
+- `GuidedInit.cs:156-157`: after the "not available" line, `if (ctx.Verbose && chip.Detail is { } detail)
+  c.Out.WriteLine($"    tpm2_getcap: {detail}");`.
+
+### Tests
+
+`ChipProbeTests.LinuxTpmProbe_ReportsWhyNot`: **the first `Assert.Equal` (`:36-38`) changes** its expected value to
+`(false, "TPM found, but you can't open /dev/tpmrm0 (permission denied): add yourself to its group (tss on most
+distributions) with 'sudo usermod -aG tss $USER', then log out and in again")`, same input. Its other three
+assertions are unchanged. New theory `LinuxTpmProbe_ReadsTheDeviceError(string stderr, string expected)` (`ChipProbeTests`,
+exit code 1):
+
+| # | stderr | `From`'s reason | `Detail` |
+|---|---|---|---|
+| 1 | the issue's line (`...tcti-device.c:421:Tss2_Tcti_Device_Init() Failed to open specified TCTI device file /dev/tpmrm0: Permission denied`) | denied, `/dev/tpmrm0` | that line |
+| 2 | `...Failed to open specified TCTI device file /dev/tpmrm0: No such file or directory` then the same for `/dev/tpm0`, then `ERROR: Could not load tcti, got: "device"` | missing | the first line |
+| 3 | `/dev/tpmrm0: No such file or directory` then `/dev/tpm0: Permission denied` (both in the 3.x form) | denied, `/dev/tpm0` | the first line |
+| 4 | the same line as 1 with `Keine Berechtigung` | today's text with that line | null |
+| 5 | the same line as 1 with `Device or resource busy` | today's text | null |
+| 6 | the line of 1 with ` (retrying)` after `Permission denied` | today's text | null |
+| 7 | `ERROR: Could not load tcti, got: "device"` alone | today's text | null |
+
+`GuidedInitTests` (two new tests, `ChipOverride` returning `new MachineChip(null, "<the denied text>", "ERROR:tcti:x")`,
+the guided init run as the file's other tests run it, on Linux): with `-v` stdout contains `    tpm2_getcap: ERROR:tcti:x`;
+without it, stdout doesn't contain `ERROR:tcti:x`, and both contain `(not available: TPM found, but you can't open`.
+
+Break it once:
+- Drop the `Permission denied` branch (denied falls to today's text). The changed `:36-38` assertion and rows 1 and 3
+  must fail.
+- Look at the first line only. Row 3 must fail.
+- Drop the `$` anchor of the regex. Row 6 must fail.
+- Drop the `ctx.Verbose &&` guard. The test without `-v` must fail.
+
+Platforms: Linux only at run time (`ChipProbe.Detect`); the mapping and its tests run on every OS. No docs
+(`docs/portable.md:49-50` already gives the `tss` group command). Release note: "Guided init on Linux now says when
+the TPM exists but you can't open it, and how to get access (`sudo usermod -aG tss $USER`, then log in again),
+instead of tpm2-tools' raw error; `-v` still shows that line (#461)."
+
+## Task 7 (found while writing T67): a broker template can't let a caller choose the program
+
+Owner ruling 2026-12-01: fixed in this brief for 0.3.3, no separate issue. **After Tasks 2 and 3** (shared files above).
+
+### What is wrong
+
+`BrokerTemplatePolicy.Validate` refuses a placeholder in argv[0] (`BrokerTemplatePolicy.cs:238-239`) and checks the rest
+of argv with the placeholders left as literal text (`:265`), so `["/usr/bin/timeout", "5", "{prog}"]`,
+`["/usr/bin/sudo", "./bin/{tool}"]` or `["/usr/bin/find", ".", "-exec", "{prog}", ";"]` load, and the caller picks the
+program that runs. A placeholder in a wrapper's option region can do the same: with `allow_leading_dash` (checked per
+call, `BrokerTemplateCalls.cs:383`) a value can be an option that takes the next word, so the command starts
+elsewhere; in `wsl`'s option region a value with a space is split by wsl.exe and the rest taken as its command line
+(T65); in a subcommand tool's subcommand slot (`npm {sub} {x}`) a value such as `exec` makes a later word a program.
+
+### The walk that decides (parser-first)
+
+The check reuses `run`'s two walks; it adds no wrapper grammar of its own. What they read (`Validation.cs`):
+
+| Form | How the walk finds the command | A placeholder there |
+|---|---|---|
+| argv[0] | itself | refused already (`BrokerTemplatePolicy.cs:238`) |
+| trusted wrappers (`TrustedWrappers` `:1436-1438`: sudo, doas, timeout, nice, nohup, setsid, time, stdbuf, ionice, flock, chroot, taskset, chrt) | `WrappedCommand` (`:304-327`): options skipped, the `WrapperValued` options' values skipped (`:1078-1103`), a leading positional for timeout, flock, chroot, taskset, chrt (`:1107-1108`), `sudo VAR=value` skipped | at the command: refused (rule A); in the option region: refused only if its argument allows a leading dash (rule C) |
+| other wrappers in `Wrappers` (`:542-553`: npx, strace, nsenter, bwrap, systemd-run, firejail, unshare, runuser, xvfb-run, …) | options not known completely: `BashLauncherWalk` rule 2 checks every later word (`:1043-1046`) | anywhere after it: refused (rule A; the walk can't locate the command, so it fails closed) |
+| subcommand tools (`SubcommandTools` `:1111-1114`: uv, npm, docker, kubectl, …) | an option before the subcommand: every later word (rule 3, `:1031-1033`); an `ExecSubcommands` word (`:1116-1117`): every word after it; another subcommand: no program | after an option or an exec subcommand: refused (rule A); in the subcommand slot: refused when some later placeholder would then be at a program position (rule B), or when its argument allows a leading dash (rule C) |
+| `find -exec`/`-execdir`/`-ok`/`-okdir` (`:537-538`) | the word after the option, up to `;` or `+` | refused (rule A); a dash-allowed one in find's expression: refused (rule C) |
+| taskset with an option it wouldn't accept as written (`TasksetOptionsUnclean`) | every later word | refused (rule A) |
+| `wsl` / `wslg` (`WalkWsl` `:1321-1360`) | after `-e`/`--exec`/`--` or `--shell-type none` | at the command: refused (rule A); as an option's value: refused (rule B's space sentinel; wsl.exe would split a value with a space) |
+| `command -v` | no program | not refused |
+| a plain program | none: its later words are its arguments | not refused, dash or not |
+
+### Design
+
+One new `internal` method in `Validation.cs`, after `ProgramPositions` (`:296`):
+
+```csharp
+/// <summary>Brief T67 (found while writing T67): whether <paramref name="word"/>, at a program position, runs a later
+/// word or reads options that decide where its command starts: <c>find</c>, or a <see cref="Wrappers"/> name.</summary>
+internal static bool RunsALaterWord(string word) =>
+    ProgramName(word) is var p && (p.Equals("find", StringComparison.OrdinalIgnoreCase) || Wrappers.Contains(p));
+```
+
+In `BrokerTemplatePolicy.Validate`, after the unused-argument check (`:303-304`), a call of a new private
+`ProgramPlaceholderRefusal(argv, placeholderWords, dashWords)`: `placeholderWords` the indices `i >= 1` whose `parts[i]`
+holds an argument segment; `dashWords` those whose **first** segment is an argument with `AllowLeadingDash` (only such a
+word can start with `-`). With `Check(a) = Validation.GetBlockedInvocation(a) ?? Validation.BashLauncherRefusal(a,
+windows: false, probe: null)` (Task 3 guarantees `Check(argv)` is null here), and `S(k, w, others)` = argv with word `k`
+replaced by `w` and every other placeholder word by `others`, the first `k` (ascending) for which any rule holds:
+
+- **A, program position:** `Check(S(k, "bash.exe", "arg"))` is not null. (A word at a program position, or behind a
+  wrapper whose command can't be located, takes `bash.exe`, which `run`'s off-Windows rule refuses.)
+- **B, a word that moves where a command starts:** `Check(S(k, "run", "bash.exe"))` or `Check(S(k, "x y", "arg"))` is
+  not null. (`run` in a subcommand slot makes later words programs; a value with a space in `wsl`'s option region is
+  refused by T65's rule.)
+- **C, a leading dash among a wrapper's options:** `k` is in `dashWords`, and the greatest position `p < k` that
+  `Validation.ProgramPositions(argv)` yields has `Validation.RunsALaterWord(argv[p])`.
+
+Refusal, through `Ex`: `$"argv[{k}] ('{BrokerPolicy.Printable(argv[k])}') holds a placeholder where a caller's value could
+choose the program that runs: a program position, a word that decides where a wrapper's command starts, or a word
+behind a wrapper whose command the check can't locate (found while writing T67). Write it as a literal."`. The sentinels
+never reach a message.
+
+A sentinel can make the walks refuse a word that no value of its pattern could misuse (an argument whose pattern
+allows only digits after `npx tool`): an accepted over-refusal (fail closed); the operator writes it as a literal, or
+calls the program directly.
+
+### Tests (`BrokerTemplateConfigTests`, `[LinuxTheory("templates are Linux only (bwrap)")]`; every argument `pattern` `[a-z./ -]+`, `allow_leading_dash` false unless the row says so)
+
+| # | argv | Outcome |
+|---|---|---|
+| R1 | `["/usr/bin/timeout", "5", "{prog}", "./x"]` | refused, message contains `argv[2] ('{prog}') holds a placeholder` |
+| R2 | `["/usr/bin/sudo", "-u", "deploy", "{prog}"]` | refused, `argv[3]` |
+| R3 | `["/usr/bin/sudo", "./bin/{tool}", "x"]` | refused, `argv[1]` |
+| R4 | `["/usr/bin/nice", "-n", "5", "/usr/bin/timeout", "5", "{prog}"]` | refused, `argv[5]` |
+| R5 | `["/usr/bin/find", ".", "-name", "x", "-exec", "{prog}", ";"]` | refused, `argv[5]` |
+| R6 | `["/usr/bin/npx", "tool", "{a}"]` | refused, `argv[2]` (npx's options aren't known) |
+| R7 | `["/usr/bin/docker", "run", "img", "deploy", "{a}"]` | refused, `argv[4]` |
+| R8 | `["/usr/bin/uv", "--directory", "/x", "run", "{a}"]` | refused, `argv[4]` |
+| R9 | `["/usr/bin/npm", "{sub}", "{a}"]` | refused, `argv[1]` (rule B) |
+| R10 | `["/usr/bin/taskset", "-c0-3", "./x", "{a}"]` | refused, `argv[3]` |
+| R11 | `["/usr/bin/wsl", "-d", "{distro}", "-e", "./deploy.sh"]` | refused, `argv[2]` (rule B) |
+| R12 | `["/usr/bin/wsl", "-e", "{prog}"]` | refused, `argv[2]` |
+| R13 | `["/usr/bin/timeout", "{opt}", "5", "./deploy.sh"]`, `opt` with `allow_leading_dash` | refused, `argv[1]` (rule C) |
+| R14 | `["/usr/bin/find", ".", "-name", "{pat}"]`, `pat` with `allow_leading_dash` | refused, `argv[3]` (rule C) |
+
+| # | argv | Outcome |
+|---|---|---|
+| L1 | `["/usr/bin/sudo", "-u", "deploy", "./deploy.sh", "{a}"]` | loads |
+| L2 | `["/usr/bin/timeout", "5", "./deploy.sh", "{a}"]` | loads |
+| L3 | `["/usr/bin/timeout", "{secs}", "./deploy.sh"]`, no leading dash | loads (timeout's duration) |
+| L4 | `["/usr/bin/sudo", "./deploy.sh", "{opt}"]`, `opt` with `allow_leading_dash` | loads (the command's own argument) |
+| L5 | `["/usr/bin/find", ".", "-exec", "./x", "{a}", ";"]` | loads |
+| L6 | `["/usr/bin/npm", "install", "{pkg}"]` | loads (a subcommand that runs no command) |
+| L7 | `["/usr/bin/git", "push", "origin", "{branch}"]` (the file's default) and `AWslArgvWithExec_Loads` (existing) | load |
+
+Break it once (each in the commit message):
+- Drop the whole check. Every R row must fail.
+- Drop rule B's `run` sentinel. R9 must fail. Drop its `x y` sentinel. R11 must fail.
+- Drop rule C. R13 and R14 must fail.
+- In rule A, replace the other placeholders by `bash.exe` instead of `arg`. L-rows still load, but say in the commit
+  message which R row now names a different index, if any (rule A's attribution).
+
+If an existing broker test's template is now refused, stop and list it.
+
+### Docs
+
+- `docs/BROKER.md`, after `:723` (after Task 3's bullet): "- A placeholder may not stand where a caller's value could
+  choose the program: argv[0], a wrapper's command (`timeout 5 {prog}`, `sudo {prog}`, `find -exec {prog}`, `wsl -e
+  {prog}`), any word after a wrapper whose options the check doesn't know (`npx`, `strace`, `bwrap`, …) or after
+  `docker run`/`uv run` and the like, a subcommand slot that a later placeholder depends on, `wsl`'s option values, and,
+  for an argument with `allow_leading_dash`, a wrapper's or `find`'s option region. Write those words as literals."
+- `docs/broker-threat-model.md:529-531`, after Task 3's sentence: "A placeholder where a caller's value could choose
+  the program (a wrapper's command, a word whose value could move it) is refused at load too."
+
+Platforms: Linux (the broker's only platform). Release note: "The broker refuses at load a template where a
+placeholder could choose the program that runs: argv[0], a wrapper's command (`timeout 5 {prog}`), a word after a
+wrapper whose options it can't follow, or an option region where a value with a leading dash or a space could move
+the command. Write those words as literals."
+
+## Task 8 (#443): ValueKinds.Classify only for a new version (implement after T60 merges)
 
 Written against `origin/brief/t60` at 6b1e9cd; after the merge (File ownership above) find each place by the member
 named. If T60 merged with a different shape here (another `Next` signature, `Classify` moved), stop and report.
@@ -456,29 +708,19 @@ after the change.
 
 Platforms: the same on all three. Release note: none (no behaviour visible to a user).
 
-## Task 7 (pending owner): #461, don't build
-
-Not in this brief unless the owner sanctions the assertion change. What would change: `LinuxTpmProbeOutcome.From`
-(`Tpm2ToolsInterop.cs:525-533`) would tell a permission denial on `/dev/tpmrm0` (or `/dev/tpm0`) apart from a missing
-TPM and say how to get access (the issue: "TPM (found, but you can't use it yet: add yourself to the tss group, `sudo
-usermod -aG tss $USER`, then log in again)"), keeping "no TPM found" for a missing device and the raw tpm2-tools line
-for `-v`. The assertion that changes: `ChipProbeTests.LinuxTpmProbe_ReportsWhyNot`'s first `Assert.Equal`
-(`ChipProbeTests.cs:36-38`), which pins `"no TPM found or no access to it (tpm2_getcap failed: ERROR:tcti:...
-/dev/tpmrm0: Permission denied)"` for exactly that input. With the owner's ruling, it becomes its own brief or a task
-added here.
-
 ## Out of scope
 
-- #468, #461 (Task 7).
+- #468.
 - Other culture-sensitive calls (`Prompt.cs:181` lower-cases hex, which holds no `I`; string comparisons without a
   `StringComparison`); enabling CA1304/CA1311 project-wide. Propose an issue in the report.
 - An MSYS2 program elsewhere than beside `msys-2.0.dll` (T55 amendment 11, unchanged); Cygwin programs
   (`cygwin1.dll`); a copy of WSL's launcher placed in the shape of Git's launcher (declared in Task 2's docs).
-- A broker template's `{arg}` placeholder at a program position behind a wrapper (`["/usr/bin/timeout", "5",
-  "{prog}"]`): the caller then picks the program, and no argv check sees the filled value. Propose an issue in the report.
-- Reinstalling on Windows from a `tswap.exe` on `PATH` while in another folder: the script now stops with Task 5's
-  message (cd to the binary's folder first). A stderr hint from `installscript` itself when the current folder isn't the
-  binary's.
+- A broker template whose placeholder is an interpreter's script or module (`["/bin/bash", "{script}"]`,
+  `["/usr/bin/python3", "-m", "{mod}"]`): the caller picks the code, not the program, and the argument's `pattern` is
+  the operator's guard. Task 7's walks don't read interpreter grammars; propose an issue in the report.
+- A non-English `LC_MESSAGES` for Task 6's probe: a translated `strerror` keeps today's text (fail safe); running
+  `tpm2_getcap` under `LC_ALL=C` would change the shared tool runner (`Tpm2ToolsInterop.Start`), not done here.
+- A stderr hint from `installscript` itself when the current folder isn't the binary's.
 - The bash templates' non-ASCII text (Linux and macOS: bytes, not transcoded).
 
 ## Report
@@ -486,9 +728,15 @@ added here.
 Give, per task: the commit sha, each test's first failure (quoted), each break-it-once mutation and the test that
 failed under it, and the `./runtests.sh --unit` summary line; at the end, the full `./runtests.sh` summary. Also:
 Task 2's `objdump -p` lines for the built images and the Release binary size before and after; the release-note
-lines above (one per issue; "none" for #443); and the proposed issues (culture-sensitive calls and CA1304/CA1311; a
-broker placeholder at a program position).
+lines above (one per issue and one for Task 7; "none" for #443); and the proposed issues (culture-sensitive calls and
+CA1304/CA1311; a broker placeholder as an interpreter's script or module). For Task 7, list every existing template in
+the repository's tests and docs that the check now refuses (expected: none).
 
 ## Amendment history
 
-(none yet)
+- **Owner and controller answers, 2026-12-01.** #465: the Windows script falls back to the first `tswap.exe` on `PATH`
+  (its path printed) and skips the copy when that is the installed copy, so a reinstall from `PATH` still works; tests
+  for beside, on `PATH`, installed and none (controller). The Linux/macOS bash quoting stays in Task 5 (controller).
+  The PEReader size is reported, no limit (controller). #461 sanctioned (owner): the stub became Task 6, with the
+  `ChipProbeTests.cs:36-38` assertion change. A placeholder where a caller could choose the program is refused at load
+  (owner): new Task 7, reusing `run`'s walks, after Tasks 2 and 3; #443 renumbered to Task 8.
