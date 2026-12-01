@@ -589,15 +589,22 @@ public sealed class ToCommentDiscardedTests
     public void AShortMultiLineValueInABlockNoPathReads_IsReportedByTheSafetyNet(string content, int first, int last)
     {
         foreach (var token in new[] { "x", "x:discarded" })
-            Assert.Equal([(first, last, token, SkippedReason.UnconvertedValue)], Skipped(Report(content, (token, "a1\nb2"))));
+        {
+            var report = Report(content, (token, "a1\nb2"));
+            Assert.Equal([(first, last, token, SkippedReason.UnconvertedValue)], Skipped(report));
+            // Reported, never converted (code review t4r9, MiMo Minor 5).
+            Assert.Equal(content, report.Content);
+            Assert.Empty(report.Changes);
+        }
         // Undelimited (inside a word on both edges), it is no occurrence (T30).
         Assert.Empty(Report("key: |#c\n  za1\n  b2z\n", ("x", "a1\nb2")).Skipped);
     }
 
     /// <summary>
-    /// Code review t4r8 (MiMo Minor 2): the stripped form twice in a block, once over two lines and once inside a word on
-    /// the last line: the two-line occurrence is reported; the in-word one is no occurrence of a current value (tocomment's
-    /// word boundary), as on every other path.
+    /// Code review t4r8 (MiMo Minor 2): the stripped form twice in a block, once over two lines and once glued to it on the
+    /// last line: the two-line occurrence is reported. The glued one is on one line, so the net (which reports only hits
+    /// over several lines) has no occurrence of it, and the line path's word boundary gives it no span (code review t4r9,
+    /// MiMo Minor 2: the net itself has no word boundary for a long value; a glued form over two lines is reported).
     /// </summary>
     [Fact]
     public void AStrippedFormTwiceInABlock_TheTwoLineOccurrenceIsReported()
@@ -634,8 +641,10 @@ public sealed class ToCommentDiscardedTests
 
     /// <summary>
     /// Code review t4r8 (MiMo Minor 3, GLM 5): the net folds as R26 "Once": two overlapping values of one secret stay two
-    /// reports; one inside another is one; one value under two tokens is the ordinally first's; a one-line report of the
-    /// token inside its net occurrence folds into it. And a CRLF file (GLM 9).
+    /// reports; one value under two tokens is the ordinally first's. The "inside" case is the one-line fold (code review
+    /// t4r9): its inner value is on one line, so the net has no hit of it; the line path's SetAside report of it on line 3
+    /// lies inside the outer value's net occurrence and folds into it. And a CRLF file (GLM 9). The net's containment and
+    /// self-overlap clauses have their own rows below.
     /// </summary>
     [Fact]
     public void TheSafetyNetFoldsAsR26Once()
@@ -649,6 +658,34 @@ public sealed class ToCommentDiscardedTests
         Assert.Equal([(2, 3, "x:discarded", SkippedReason.UnconvertedValue)], Skipped(inside));
         Assert.Equal([(2, 3, "x:discarded", SkippedReason.UnconvertedValue)], Skipped(shared));
         Assert.Equal([(2, 3, "x", SkippedReason.UnconvertedValue)], Skipped(crlf));
+    }
+
+    /// <summary>
+    /// Code review t4r9 (MiMo Important 1, GLM 1): a multi-line value of one secret inside another of its multi-line values,
+    /// in a block no path reads: one net occurrence, the outer one (R26 "Once", containment).
+    /// </summary>
+    [Fact]
+    public void TheSafetyNet_AMultiLineValueInsideAnotherOfItsSecret_IsOneReport()
+    {
+        const string content = "key: |#c\n  ABCDEFGHIJ\n  KLMNOPQRST\n  UVWXYZabcd\n";
+        var report = Report(content, ("x:discarded", "ABCDEFGHIJ\nKLMNOPQRST\nUVWXYZabcd"), ("x:discarded", "FGHIJ\nKLMNO"));
+
+        Assert.Equal([(2, 4, "x:discarded", SkippedReason.UnconvertedValue)], Skipped(report));
+        Assert.Equal(content, report.Content);
+    }
+
+    /// <summary>
+    /// Code review t4r9 (MiMo Important 1): a periodic value whose text overlaps itself in the file is one occurrence over
+    /// the union (R26 "Once", one text's self-overlap), not two.
+    /// </summary>
+    [Fact]
+    public void TheSafetyNet_AValueOverlappingItself_IsOneReportOverTheUnion()
+    {
+        const string content = "u0: |  # c\n  Lone-AAAA1\n  Lone-AAAA1\n  Lone-AAAA1\n";
+        var report = Report(content, ("x", "Lone-AAAA1\nLone-AAAA1"));
+
+        Assert.Equal([(2, 4, "x", SkippedReason.UnconvertedValue)], Skipped(report));
+        Assert.Equal(content, report.Content);
     }
 
     [Fact]

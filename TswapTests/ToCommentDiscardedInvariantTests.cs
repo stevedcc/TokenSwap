@@ -19,9 +19,12 @@ namespace TswapTests;
 /// overlaps its own only in part is not judged (whose report is whose can't be told; generated sets are equal or
 /// disjoint); and (code review t4r7, Case 321) a one-line placement is not judged when a placement of an overlapping token
 /// set whose lines take in its line has a survival that can't be told (some of its text's places survived, some not),
-/// since how many reports that line owes can't be told either. Both are counted and capped per run (code review t4r8). Blocks whose header tswap recognises but doesn't read must be reported
-/// once each, on the header line (controller ruling T60 Task 4 r6), unless the r7 safety net reports a value inside the
-/// block (that report is then the one).
+/// since how many reports that line owes can't be told either. Both are counted and capped per run (code review t4r8).
+/// Blocks whose header tswap recognises but doesn't read must be reported once each, on the header line (controller
+/// ruling T60 Task 4 r6), unless the r7 safety net reports a value inside the block (that report is then the one).
+/// A multi-line value is placed wherever its text, its base64 or its whitespace-stripped form over several lines is in
+/// the file (the last: what the safety net reads, so a value inside another in an indented block is judged too), and a
+/// value's placements that overlap each other are one occurrence over their union (R26 "Once"; code review t4r9).
 /// The generator is seeded (no clock, no unseeded randomness);
 /// a failing file is shrunk line by line and printed. Every value is an inert random marker.
 /// </summary>
@@ -65,7 +68,8 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
         ["none", "y-is-entry", "y-holds-entry", "x-and-z", "straddle-prose", "straddle-comment", "y-is-multi", "space",
          "overlapping-multi", "previous-is-entry", "trailing-lf", "multi-m-and-z", "break-break", "break-space-break",
          "leading-break", "same-secret-inside", "same-secret-overlap", "same-secret-disjoint",
-         "multi-and-line-apart", "multi-and-line-outside", "multi-and-line-inside", "short-multi"];
+         "multi-and-line-apart", "multi-and-line-outside", "multi-and-line-inside", "short-multi",
+         "same-secret-inside-multi", "periodic"];
 
     /// <summary>Code review t4r8 (GLM 6, MiMo Minor 4): the most placements each carve-out may leave unjudged, per run.</summary>
     private const int CarveOutCeiling = 25;
@@ -139,7 +143,7 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
         string? d5 = null;
         string? overlap = null;
         string relation;
-        switch (rng.Next(26))
+        switch (rng.Next(28))
         {
             case 0 or 1: vy = d1; relation = "y-is-entry"; break; // y's current value is x's entry
             case 2: vy = "Yp-" + d1 + "-q"; relation = "y-holds-entry"; break; // y's value holds x's entry as a proper part
@@ -159,8 +163,6 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
             case 10: vp = d1; relation = "previous-is-entry"; break; // x's previous value is x's entry (GLM M6)
             case 11: d1 = Random(rng, "Da", 14) + "\n"; relation = "trailing-lf"; break; // only a final line break (GLM I1)
             case 12: d2 = dm; relation = "multi-m-and-z"; break; // m and z hold one multi-line value (code review t4r2, MiMo F2)
-            // Code review t4r8 (MiMo Important 1): a short multi-line value (under 8 characters), reported where delimited.
-            case 24: d1 = Random(rng, "s", 2) + "\n" + Random(rng, "t", 2); relation = "short-multi"; break;
             // Code review t4r3 (MiMo Important 1): text on one line with whitespace line breaks around it.
             case 13: d1 = Random(rng, "Da", 14) + "\n\n"; relation = "break-break"; break;
             case 14: d1 = Random(rng, "Da", 14) + "\n \n"; relation = "break-space-break"; break;
@@ -189,6 +191,22 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
                 if (overlap == "")
                     overlap = d1 + " # " + d5;
                 break;
+            // Code review t4r8 (MiMo Important 1): a short multi-line value (under 8 characters), reported where delimited.
+            case 24: d1 = Random(rng, "s", 2) + "\n" + Random(rng, "t", 2); relation = "short-multi"; break;
+            // Code review t4r9 (MiMo Important 1): a multi-line value of x's secret inside another (the net's containment).
+            case 25:
+                var (i1, i2) = (Random(rng, "Ib", 8), Random(rng, "Ic", 8));
+                d1 = Random(rng, "Ia", 8) + "\n" + i1 + "\n" + i2;
+                d5 = i1[5..] + "\n" + i2[..5];
+                relation = "same-secret-inside-multi";
+                break;
+            // Code review t4r9 (MiMo Important 1): a periodic value placed overlapping itself (the net's self-overlap).
+            case 26:
+                var period = Random(rng, "Pr", 8);
+                d1 = period + "\n" + period;
+                overlap = d1 + "\n" + period;
+                relation = "periodic";
+                break;
             default: relation = "none"; break;
         }
         // The value each relation is about, and the text that places it (picked first: the pool is used from its end).
@@ -203,7 +221,8 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
             "same-secret-overlap" => (d5, overlap),
             "same-secret-disjoint" or "multi-and-line-apart" => (d5, d5),
             "multi-and-line-outside" => (d5, overlap),
-            "multi-and-line-inside" => (d5, d1),
+            "multi-and-line-inside" or "same-secret-inside-multi" => (d5, d1),
+            "periodic" => (d1, overlap),
             _ => ((string?)null, (string?)null),
         };
         List<(string, string)> values =
@@ -337,6 +356,30 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
     /// <summary>A placement of a value a merge set aside: where it is, and whether it survived (null: can't be told).</summary>
     private sealed record Placement(string Value, HashSet<string> Group, int Start, int End, int First, int Last, bool ShortInWord, bool? Survived);
 
+    /// <summary>The text without the whitespace the stripped variant removes (CR, LF, space, tab).</summary>
+    private static string Stripped(string text) => string.Concat(text.Where(static c => c is not ('\r' or '\n' or ' ' or '\t')));
+
+    /// <summary>The stripped text and, for each of its characters, the raw position it came from.</summary>
+    private static (string View, List<int> Raw) StrippedView(string text)
+    {
+        List<int> raw = [];
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] is not ('\r' or '\n' or ' ' or '\t'))
+                raw.Add(i);
+        }
+        return (string.Concat(raw.Select(i => text[i])), raw);
+    }
+
+    /// <summary>How many times <paramref name="part"/> is in <paramref name="within"/>, overlaps included.</summary>
+    private static int Count(string within, string part)
+    {
+        var n = 0;
+        for (var at = within.IndexOf(part, StringComparison.Ordinal); at >= 0; at = within.IndexOf(part, at + 1, StringComparison.Ordinal))
+            n++;
+        return n;
+    }
+
     /// <summary>How many times the first or the last third of <paramref name="text"/> is in <paramref name="within"/> (the larger).</summary>
     private static int Survivors(string text, string within)
     {
@@ -395,6 +438,24 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
                         text.Length < Validation.ShortValueLength && !TokenBoundary.IsDelimited(content, at, text.Length),
                         survivors == 0 ? false : survivors >= placedCount ? true : null));
             }
+            // Code review t4r9 (MiMo Important 1): a multi-line value is also in the file wherever its whitespace-stripped
+            // form is, over several lines (indented in a block, or overlapping itself): the places the safety net reads.
+            if (value.Contains('\n') && Stripped(value) is { Length: > 0 } strippedValue)
+            {
+                var (view, raw) = StrippedView(content);
+                var placedCount = Count(view, strippedValue);
+                var survivors = Count(StrippedView(outputText).View, strippedValue);
+                for (var at = view.IndexOf(strippedValue, StringComparison.Ordinal); at >= 0; at = view.IndexOf(strippedValue, at + 1, StringComparison.Ordinal))
+                {
+                    var (start, end) = (raw[at], raw[at + strippedValue.Length - 1] + 1);
+                    var (first, last) = (LineOf(start), LineOf(end - 1));
+                    if (first == last || placements.Exists(q => q.Value == value && q.First == first && q.Last == last))
+                        continue;
+                    placements.Add(new(value, group, start, end, first, last,
+                        strippedValue.Length < Validation.ShortValueLength && !TokenBoundary.IsDelimited(content, start, end - start),
+                        survivors == 0 ? false : survivors >= placedCount ? true : null));
+                }
+            }
             foreach (var block in @case.Lines.Where(l => l.BlockValue == value))
             {
                 var keyLine = LineOf(content.IndexOf(block.Text, StringComparison.Ordinal));
@@ -416,6 +477,26 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
             }
         }
 
+        // Code review t4r9 (MiMo Important 1): one text overlapping itself is one occurrence over the union (R26 "Once"), so
+        // its overlapping placements are judged as one.
+        foreach (var value in placements.Select(static q => q.Value).Distinct().ToList())
+        {
+            var mine = placements.Where(q => q.Value == value).OrderBy(static q => q.Start).ToList();
+            for (var i = 0; i + 1 < mine.Count; i++)
+            {
+                var (a, b) = (mine[i], mine[i + 1]);
+                if (b.Start >= a.End || b.End <= a.End || b.Start == a.Start)
+                    continue;
+                var union = a with
+                {
+                    End = b.End, Last = b.Last, ShortInWord = a.ShortInWord && b.ShortInWord,
+                    Survived = a.Survived == b.Survived ? a.Survived : null,
+                };
+                placements.Remove(a);
+                placements[placements.IndexOf(b)] = union;
+                mine[i + 1] = union;
+            }
+        }
         var checkedCount = 0;
         bool Contributes(Placement q) => q.Survived == true && !q.ShortInWord;
         bool Contains(Placement outer, Placement inner) =>

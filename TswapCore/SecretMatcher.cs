@@ -185,8 +185,9 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
         // is folded into that report instead of reported again.
         List<(SkippedValue Report, int Start, int End)> lineSetAside = [];
         // Code review t4r8 (MiMo Minor 2): the raw span of every other one-line report of a value (NotWholeValue,
-        // InBlockScalar, UnreplacedLine), so the safety net can fold the ones inside its occurrence.
-        List<(object Report, int Start, int End)> lineSpans = [];
+        // InBlockScalar, UnreplacedLine), so the safety net can fold the ones inside its occurrence. Keyed by reference
+        // (code review t4r9, MiMo Minor 3): two equal reports are two; a struct report type would not compile here.
+        var lineSpans = new LineSpans();
         void SetAsideOnLine(int line, string token, int start, int end) =>
             lineSetAside.Add((new SkippedValue(line + 1, line + 1, token, SkippedReason.SetAside), start, end));
         bool InOwnBlock(int line, string token) =>
@@ -285,7 +286,7 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
                     var line = new UnreplacedLine(i + 1, t);
                     unreplaced.Add(line);
                     var mine = taken.Values.Concat(rejected).Where(sp => sp.Token == t && sp.Kind.BaseKind() != VariantKind.Plain).ToList();
-                    lineSpans.Add((line, offset + mine.Min(static sp => sp.Start), offset + mine.Max(static sp => sp.End)));
+                    lineSpans.Unreplaced[line] = (offset + mine.Min(static sp => sp.Start), offset + mine.Max(static sp => sp.End));
                 }
                 // Brief T50b: the plain occurrences on a line T22 keeps whole are left too, none silently.
                 foreach (var span in taken.Values.Concat(rejected).Where(static s => s.Kind.BaseKind() == VariantKind.Plain))
@@ -294,7 +295,7 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
                     {
                         var report = new SkippedValue(i + 1, i + 1, span.Token, SkippedReason.InBlockScalar);
                         skipped.Add(report);
-                        lineSpans.Add((report, offset + span.Start, offset + span.End));
+                        lineSpans.Skipped[report] = (offset + span.Start, offset + span.End);
                     }
                 }
                 continue;
@@ -305,7 +306,7 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
                 {
                     var report = new SkippedValue(i + 1, i + 1, span.Token, SkippedReason.NotWholeValue);
                     skipped.Add(report);
-                    lineSpans.Add((report, offset + span.Start, offset + span.End));
+                    lineSpans.Skipped[report] = (offset + span.Start, offset + span.End);
                 }
             }
             if (taken.Count == 0)
@@ -379,7 +380,8 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
             if (!reportedDiscarded.Exists(d => d.Token == report.Token && d.Start <= start && end <= d.End))
                 skipped.Add(report);
         }
-        lineSpans.AddRange(lineSetAside.Select(static l => ((object)l.Report, l.Start, l.End)));
+        foreach (var (report, start, end) in lineSetAside)
+            lineSpans.Skipped[report] = (start, end);
         // The reported multi-line occurrences and set-aside blocks, with their spans: another token's covers a net hit
         // only with the same span (its value is the same text).
         List<(int Start, int End, string Token)> reportedSpans =
@@ -427,7 +429,7 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
     /// is reported <see cref="SkippedReason.SetAside"/> unless one of those reports has its span (nothing in kept text is
     /// replaced).
     /// </summary>
-    private void ReportKept(string kept, int line, int offset, List<SkippedValue> skipped, List<(object Report, int Start, int End)> lineSpans,
+    private void ReportKept(string kept, int line, int offset, List<SkippedValue> skipped, LineSpans lineSpans,
         Action<int, string, int, int> setAside)
     {
         var (taken, rejected) = SelectToComment(kept);
@@ -436,7 +438,7 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
         {
             var report = new SkippedValue(line + 1, line + 1, span.Token, SkippedReason.NotWholeValue);
             skipped.Add(report);
-            lineSpans.Add((report, offset + span.Start, offset + span.End));
+            lineSpans.Skipped[report] = (offset + span.Start, offset + span.End);
         }
         foreach (var occurrence in DiscardedOccurrences(kept))
         {
@@ -717,13 +719,16 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
     /// hits fold as R26 "Once": one span under several tokens is the ordinally first's, a hit of a token inside another
     /// of its hits is that one, and one text overlapping itself is one occurrence over the union; two different values of
     /// one secret that only overlap are two. Every one-line report of a token (SetAside, NotWholeValue, InBlockScalar,
-    /// UnreplacedLine) whose raw span lies inside that token's net occurrence folds into its report (the r3 rule). A
+    /// UnreplacedLine) whose raw span lies inside that token's net occurrence folds into its report (the r3 rule). Today
+    /// only SetAside can lie there (a second value of one secret, inside the first's text: a net occurrence's span holds
+    /// only its own characters and whitespace); the other three are recorded and folded defensively (code review t4r9,
+    /// GLM 2), and T63's continuation-line reports carry no span and never fold. A
     /// block warning with no token (<see cref="SkippedReason.UnreadBlockHeader"/>, <see cref="SkippedReason.AmbiguousBlock"/>)
     /// whose content holds a net report is dropped: the occurrence's report is the one report for it. The scan is one more
     /// pass over the file like <see cref="SelectMultiLine"/>'s (the index's rolling hash per stored length).
     /// </summary>
     private void SafetyNet(string content, List<int> lineStarts, bool[] blockContent, List<(int Start, int End)> replacedRanges,
-        List<SkippedValue> skipped, List<UnreplacedLine> unreplaced, List<(object Report, int Start, int End)> lineSpans,
+        List<SkippedValue> skipped, List<UnreplacedLine> unreplaced, LineSpans lineSpans,
         List<(int Start, int End, string Token)> reportedSpans)
     {
         if (!content.Contains('\n'))
@@ -793,10 +798,11 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
         }
         foreach (var hit in kept)
             skipped.Add(new SkippedValue(hit.First + 1, hit.Last + 1, hit.Token, SkippedReason.UnconvertedValue));
-        bool InsideNet(object report, string token) =>
-            lineSpans.Exists(l => ReferenceEquals(l.Report, report) && kept.Exists(k => k.Token == token && k.Start <= l.Start && l.End <= k.End));
-        skipped.RemoveAll(r => r.FirstLine == r.LastLine && r.Reason is not SkippedReason.UnconvertedValue && InsideNet(r, r.Token));
-        unreplaced.RemoveAll(u => InsideNet(u, u.Token));
+        bool InsideNet((int Start, int End) span, string token) =>
+            kept.Exists(k => k.Token == token && k.Start <= span.Start && span.End <= k.End);
+        // Net reports are never one-line, so this takes in only the one-line reports with a recorded span.
+        skipped.RemoveAll(r => lineSpans.Skipped.TryGetValue(r, out var span) && InsideNet(span, r.Token));
+        unreplaced.RemoveAll(u => lineSpans.Unreplaced.TryGetValue(u, out var span) && InsideNet(span, u.Token));
         skipped.RemoveAll(r => r.Token.Length == 0 && r.Reason is SkippedReason.UnreadBlockHeader or SkippedReason.AmbiguousBlock
             && kept.Exists(k => r.FirstLine <= k.First && k.Last <= BlockLast(r.FirstLine - 1)));
         int BlockLast(int header)
@@ -810,6 +816,15 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
 
     /// <summary>The whitespace the stripped variant removes (<see cref="SecretVariants"/>): CR, LF, space, tab.</summary>
     private static bool IsStripped(char c) => c is '\r' or '\n' or ' ' or '\t';
+
+    /// <summary>
+    /// The raw spans of one-line reports, keyed by reference (two equal records are two reports), for the safety net's fold.
+    /// </summary>
+    private sealed class LineSpans
+    {
+        public Dictionary<SkippedValue, (int Start, int End)> Skipped { get; } = new(ReferenceEqualityComparer.Instance);
+        public Dictionary<UnreplacedLine, (int Start, int End)> Unreplaced { get; } = new(ReferenceEqualityComparer.Instance);
+    }
 
     /// <summary>A safety-net hit: raw span, 0-based lines, token and the stripped text it matched.</summary>
     private sealed record NetHit(int Start, int End, int First, int Last, string Token, string Text);
