@@ -14,13 +14,14 @@ agent uses passwords without ever seeing, and so without remembering, them.
 
 | | SOPS, Sealed Secrets, a vault server, a password manager's CLI | tswap |
 |---|---|---|
-| Can an agent running as you read a value? | Yes: `sops -d`, `kubectl get secret`, `vault kv get`, `op read` | No: reading needs sudo, and `run` refuses commands that would print a value |
-| Can an agent use a value? | Only by reading it first | Yes, through `{{tokens}}` and `{{@file}}` copies, without seeing it |
+| Can an agent running as you read a value? | Yes: `sops -d`, `kubectl get secret`, `vault kv get`, `op read` | Not with the reading commands: `get` needs sudo, and `run` refuses the obvious ways to print a value (`echo`, pipes, `sh -c`, …). A program that prints what it is given still can: the blocklist is shallow by design |
+| Can an agent use a value without seeing it? | Yes (`sops exec-env`, `op run`, a workload's Secret), but nothing stops the same agent reading it afterwards | Yes, through `{{tokens}}` and `{{@file}}` copies, and reading it needs sudo |
 | When a value is seen anyway | It's up to you to notice and rotate it (an audit log may show the read) | `tswap burn` marks it exposed, and `tswap burned` lists it until it is rotated |
-| Where the key lives | Usually a key file, a server or a cloud KMS | In hardware: a YubiKey, FIDO2 key, TPM or Secure Enclave; no server |
+| Where the key lives | Usually a key file, a server or a cloud KMS | In hardware: a YubiKey, FIDO2 key, TPM or Secure Enclave (plus an offline recovery key); no server |
 
-Use both: keep SOPS or Sealed Secrets for what goes into git, and tswap for what the agent uses. See the difference
-in [How it works](#how-it-works).
+tswap stops accidental and casual exposure; it doesn't confine an agent that sets out to get round it
+([the security model](docs/security-model.md)). Use both: keep SOPS or Sealed Secrets for what goes into git, and
+tswap for what the agent uses. See the difference in [How it works](#how-it-works).
 
 1. **AI agents use passwords without seeing them.** tswap substitutes `{{tokens}}` into commands at
    runtime: the agent never handles plaintext, and secrets never appear in shell history.
@@ -183,14 +184,17 @@ tswap draws a privilege boundary with sudo:
 - `run` blocks `echo`, `printf`, pipes, redirects, and inline shell or interpreter code
   (`sh -c`, `python -c`, ...), so a command can't simply print the value it was given.
 
-### The agent can't read a value, even when told to
+**Fields** are bundled storage for convenience: everything about a credential in one place next to its secret
+(username, URL, where it is used, where the master copy lives), as plain visible data, not a second kind of
+secret and not a way into commands ([fields](docs/commands.md#fields-plain-data-next-to-a-secret)).
 
-This is the difference from most secret tools. With SOPS files, a Kubernetes Secret (sealed in git or not), a vault
-server or a password manager's CLI, whoever can run the read command as you gets the value (`sops -d`,
-`kubectl get secret`, `vault kv get`, `op read`), and an agent running as you can run it. With tswap, reading a value
-needs sudo, and `run` refuses commands that would print it. Asked to show a password, the agent hits both walls and tells you to look it up in your own terminal:
+### Told to show a password, the agent is refused and hands it back to you
 
-![Told to show a password with tswap, the agent runs tswap get (refused: it needs sudo) and tswap run echo (refused: echo would expose the value), then tells the user to run sudo tswap get in their own terminal](docs/media/agent-cannot-read.gif)
+With SOPS files, a Kubernetes Secret (sealed in git or not), a vault server or a password manager's CLI, whoever can
+run the read command as you gets the value (`sops -d`, `kubectl get secret`, `vault kv get`, `op read`), and an agent
+running as you can run it. With tswap, `get` needs sudo, and `run` refuses the obvious ways to print a value. Asked to show a password, the agent hits both walls and tells you to look it up in your own terminal:
+
+![Told to show a password with tswap, the agent runs tswap get (refused: it needs sudo) and tswap run echo (refused: echo would expose the value), then tells the user to run sudo tswap get in their own terminal; a cooperating agent, not a sandbox](docs/media/agent-refused.gif)
 
 ### When an agent does see a value, it's burned, not forgotten
 
@@ -202,12 +206,9 @@ pasted copy with a `# tswap:` marker, and asks before rotating:
 
 ![Asked to bring a plain Kubernetes secret under tswap, the agent notices its search exposed the same password in notes.txt, imports the secret through a pipe, burns it, replaces the pasted copy with a tswap marker and asks before rotating](docs/media/agent-burns-what-it-saw.gif)
 
-What tswap does not do, such as confine an agent that sets out to get round it, is in
+Neither clip shows an agent trying hard: `run`'s blocklist is shallow by design, and a program or script that prints
+or sends what it is given can still take a value out. What tswap does and doesn't protect against is in
 [the security model](docs/security-model.md).
-
-**Fields** are bundled storage for convenience: everything about a credential in one place next to its secret
-(username, URL, where it is used, where the master copy lives), as plain visible data, not a second kind of
-secret and not a way into commands ([fields](docs/commands.md#fields-plain-data-next-to-a-secret)).
 
 ## Where to go next
 
