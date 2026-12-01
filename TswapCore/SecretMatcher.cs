@@ -235,7 +235,13 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
                 left.Add((multi, BlockReason(multi, blockContent)));
             }
             // Brief T20 (#315): a literal block scalar holding exactly one stored value is adopted whole.
-            if (ToCommentProcessor.LiteralBlockAt(lines, i) is { } block && WholeValueToken(block.Candidate) is { } token)
+            // Controller ruling (T60 Task 4 r6): a block tswap doesn't read as a whole is reported, never silent.
+            var literal = ToCommentProcessor.LiteralBlockAt(lines, i, out var ambiguous);
+            if (ambiguous)
+                skipped.Add(new SkippedValue(i + 1, i + 1, "", SkippedReason.AmbiguousBlock));
+            else if (literal is null && ToCommentProcessor.IsUnreadBlockHeader(lines, i, blockContent))
+                skipped.Add(new SkippedValue(i + 1, i + 1, "", SkippedReason.UnreadBlockHeader));
+            if (literal is { } block && WholeValueToken(block.Candidate) is { } token)
             {
                 var blockEnd = block.EndLine < lineStarts.Count ? lineStarts[block.EndLine] : content.Length;
                 if (IsDiscarded(token))
@@ -548,8 +554,9 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
     /// whose raw span holds a <c>\n</c>, selected as <see cref="Select"/> does: priority order, no overlap, short values
     /// only where delimited. Brief T60 (#312), R26: with <paramref name="discarded"/>, the occurrences of values a merge
     /// set aside instead: none dropped for an overlap; one raw span under several tokens, and one token's hit inside
-    /// another of its hits (another form, or another value of the same secret), are one occurrence, and so are two whose
-    /// spans with their quotes are equal. Without it,
+    /// another of its hits (another form, or another value of the same secret), are one occurrence, and so are its
+    /// overlapping hits of one matched text (a value overlapping itself, folded transitively into their union) and two
+    /// whose spans with their quotes are equal. Without it,
     /// every other value.
     /// </summary>
     private List<MultiLineOccurrence> SelectMultiLine(string content, List<int> lineStarts, bool discarded)

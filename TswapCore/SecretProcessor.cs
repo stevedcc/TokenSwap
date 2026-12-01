@@ -52,6 +52,20 @@ public enum SkippedReason
     /// or another token's report has its span.
     /// </summary>
     SetAside,
+
+    /// <summary>
+    /// Controller ruling (T60 Task 4 r6): a YAML block scalar whose header tswap doesn't read (an indentation indicator,
+    /// a tag or an anchor, a comment, a folded <c>&gt;</c>, a bare <c>- |</c>): its value as a whole was not checked or
+    /// converted. Reported on the header's line, with no token.
+    /// </summary>
+    UnreadBlockHeader,
+
+    /// <summary>
+    /// Code review t4r6 (GLM Important 1, Minor 2): a literal block tswap refuses to read because YAML would read it
+    /// differently or refuse it (a tab in its indentation, a leading blank line longer than it). Reported on the key's
+    /// line, with no token.
+    /// </summary>
+    AmbiguousBlock,
 }
 
 /// <summary>

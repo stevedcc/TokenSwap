@@ -470,6 +470,7 @@ public sealed class ToCommentDiscardedTests
         var report = Report($"key: |\n  {V1}\n{blank}\n  {V2}\nnext: 1\n", ("x", $"{V1}\n\n{V2}"));
 
         Assert.Equal("key: \"\"  # tswap: x\nnext: 1\n", report.Content);
+        Assert.Empty(report.Skipped);
     }
 
     /// <summary>
@@ -484,6 +485,77 @@ public sealed class ToCommentDiscardedTests
 
         Assert.Equal([SetAside(1, "x:discarded")], Skipped(line));
         Assert.Equal([SetAside(1, "x:discarded", 4)], Skipped(multi));
+    }
+
+    private static (int, int, string, SkippedReason) Unread(int line) => (line, line, "", SkippedReason.UnreadBlockHeader);
+
+    private static (int, int, string, SkippedReason) Ambiguous(int line) => (line, line, "", SkippedReason.AmbiguousBlock);
+
+    /// <summary>
+    /// Code review t4r6 (GLM Important 1, MiMo Finding 2): the r5 reader's fail-closed refusals, a leading blank line
+    /// longer than the indentation, and a tab inside a line's indentation (blank or not): not adopted, and never silent,
+    /// for a current value and a value a merge set aside alike.
+    /// </summary>
+    [Theory]
+    [InlineData("key: |\n   \n  {0}\n  {1}\nnext: 1\n", "\n{0}\n{1}")]
+    [InlineData("key: |\n  {0}\n \t\n  {1}\nnext: 1\n", "{0}\n\n{1}")]
+    [InlineData("key: |\n  {0}\n \t{1}\nnext: 1\n", "{0}\n{1}")]
+    public void ABlockTswapRefusesToRead_IsLeftAndReported_ForACurrentValueAndAnEntry(string template, string valueTemplate)
+    {
+        var content = string.Format(template, V1, V2);
+        var value = string.Format(valueTemplate, V1, V2);
+
+        foreach (var token in new[] { "x", "x:discarded" })
+        {
+            var report = Report(content, (token, value));
+
+            Assert.Equal(content, report.Content);
+            Assert.Empty(report.Changes);
+            Assert.Equal([Ambiguous(1)], Skipped(report));
+        }
+    }
+
+    /// <summary>
+    /// Controller ruling (T60 Task 4 r6, fail closed, bounded): a block scalar whose header tswap doesn't read is reported
+    /// on its header line, whatever it holds; its value is not read as a whole (a follow-up reads these headers).
+    /// </summary>
+    [Theory]
+    [InlineData("key: |2\n")]
+    [InlineData("key: |2-\n")]
+    [InlineData("key: &a |\n")]
+    [InlineData("key: !tag |\n")]
+    [InlineData("key: |  # note\n")]
+    [InlineData("key: >\n")]
+    [InlineData("- |\n")]
+    public void ABlockWithAHeaderTswapDoesntRead_IsReportedOnItsHeaderLine(string header)
+    {
+        var content = header + $"  {V1}\n  {V2}\n";
+
+        foreach (var token in new[] { "x", "x:discarded" })
+        {
+            var report = Report(content, (token, $"{V1}\n{V2}"));
+
+            Assert.Equal(content, report.Content);
+            Assert.Equal([Unread(1)], Skipped(report));
+        }
+        Assert.Equal([Unread(1)], Skipped(Report(content, ("other", "unrelated-marker-1"))));
+    }
+
+    [Fact]
+    public void APlainLiteralBlock_GetsNoUnreadBlockReport()
+    {
+        var report = Report($"key: |\n  {V1}\n  {V2}\nnext: 1\n", ("other", "unrelated-marker-1"));
+
+        Assert.Empty(report.Skipped);
+    }
+
+    /// <summary>Code review t4r6 (GLM Minor 3): the self-overlap fold compares matched text, so a CRLF file folds too.</summary>
+    [Fact]
+    public void AMultiLineEntryOverlappingItself_InACrlfFile_IsOneOccurrence()
+    {
+        var report = Report("Lone-AAAA1\r\nLone-AAAA1\r\nLone-AAAA1\r\n", ("x:discarded", "Lone-AAAA1\nLone-AAAA1"));
+
+        Assert.Equal([SetAside(1, "x:discarded", 3)], Skipped(report));
     }
 
     [Fact]

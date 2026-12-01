@@ -122,6 +122,21 @@ public sealed class ToCommentCommand : ICliCommand
                     $"Warning: {where}: the value of '{value.Token}' (or an encoded form of it) is on a continuation line of a replaced value; tocomment commented that line out ('# ' after its indentation) instead of removing it, because it holds a stored value. Move the value out by hand.");
                 continue;
             }
+            // Controller ruling (T60 Task 4 r6): a block tswap didn't read as a whole (no token).
+            if (value.Reason == SkippedReason.UnreadBlockHeader)
+            {
+                ctx.Console.Error.WriteLine(
+                    $"Warning: {where}: a YAML block there uses a header form tswap doesn't read (an indentation indicator, a tag or " +
+                    "an anchor, a comment, a folded '>' or a bare '- |'); values in it were not checked or converted as a whole. Check it by hand.");
+                continue;
+            }
+            if (value.Reason == SkippedReason.AmbiguousBlock)
+            {
+                ctx.Console.Error.WriteLine(
+                    $"Warning: {where}: a YAML literal block there has a tab in its indentation, or a first blank line longer than its " +
+                    "indentation, which YAML refuses; values in it were not checked or converted as a whole. Check it by hand.");
+                continue;
+            }
             if (value.Reason == SkippedReason.SetAside)
             {
                 // Brief T60 (#312), R22: a value a merge set aside is never replaced and gets no marker (R24: names printable).

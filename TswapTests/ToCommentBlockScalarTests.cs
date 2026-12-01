@@ -132,7 +132,7 @@ public sealed class ToCommentBlockScalarTests
         Assert.Equal("key: \"\"  # tswap: pem\nnext: 1\n", result);
         Assert.Equal(1 + PemLines.Length + 2, changes.Count);
         if (blank.Length > 0)
-            AssertUnchanged(content, Db(("pem", Pem + "\n\n\n"))); // the spaces dropped: not the block's value
+            AssertUnchanged(content, Db(("pem", Pem + "\n\n\n"))); // the value without those spaces is not what the block holds
         AssertUnchanged(content, Db(("pem", Pem + "\n"))); // fewer LFs than the block holds: no match
     }
 

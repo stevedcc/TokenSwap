@@ -15,7 +15,10 @@ namespace TswapTests;
 /// that one's report (R26 "Once", the controller's r3 fold); a value no longer in the file (a replacement covered it
 /// whole), or a short value inside a word (T30), gets none of its own. The reports judged are SetAside and the other
 /// skipped reasons, and T22's unreplaced lines (which only a token sharing the value, never a <c>:discarded</c> one,
-/// can carry). The generator is seeded (no clock, no unseeded randomness);
+/// can carry). One carve-out: a one-line placement sharing its line with another placement whose token set overlaps its
+/// own only in part is not judged (whose report is whose can't be told; generated sets are equal or disjoint). Blocks
+/// whose header tswap doesn't read must be reported once each, on the header line (controller ruling T60 Task 4 r6).
+/// The generator is seeded (no clock, no unseeded randomness);
 /// a failing file is shrunk line by line and printed. Every value is an inert random marker.
 /// </summary>
 public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
@@ -36,14 +39,17 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
     /// A generated line (or a few, for a block or a continuation), its generator shape, and a block placement of a
     /// multi-line value.
     /// </summary>
-    private sealed record Line(string Text, string Shape, string? BlockValue = null);
+    /// <param name="Unread">Controller ruling (T60 Task 4 r6): a block whose header tswap doesn't read (expected: its warning).</param>
+    private sealed record Line(string Text, string Shape, string? BlockValue = null, bool Unread = false);
+
+    private static readonly string[] UnreadHeaders = ["|2", "|2-", "&a |", "!t |", "|  # c", ">", ">-"];
 
     /// <summary>Code review t4r1 (MiMo Finding 4): each shape and relation must be judged at least this often.</summary>
     private const int Floor = 8;
 
     private static readonly string[] Shapes =
         ["value", "quoted", "prose", "in-word", "env", "comment", "block", "block-multi-line", "block-trailing-lf", "continuation",
-         "two-values", "multi-line"];
+         "two-values", "multi-line", "unread-header", "unread-block"];
 
     private static readonly string[] Relations =
         ["none", "y-is-entry", "y-holds-entry", "x-and-z", "straddle-prose", "straddle-comment", "y-is-multi", "space",
@@ -66,7 +72,7 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
             {
                 byShape[shape]++;
                 // Code review t4r2 (GLM Minor 1): a relation counts only occurrences of its own value.
-                if (@case.RelationValue is null || value == @case.RelationValue)
+                if (value.Length > 0 && (@case.RelationValue is null || value == @case.RelationValue))
                     byRelation[@case.Relation]++;
             }
             if (failure is not null)
@@ -203,7 +209,7 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
             var multi = p.Contains('\n');
             // A value whose only line break is its last is placed as a block, or as a line (its break the line's own).
             var trailing = multi && p.IndexOf('\n') == p.Length - 1;
-            var template = trailing ? new[] { 1, 7 }[rng.Next(2)] : multi ? new[] { 1, 2, 3, 7 }[rng.Next(4)] : rng.Next(1, 10);
+            var template = trailing ? new[] { 1, 7, 10 }[rng.Next(3)] : multi ? new[] { 1, 2, 3, 7, 10 }[rng.Next(5)] : rng.Next(1, 11);
             var shape = multi && template != 7 ? "multi-line" : null;
             switch (template)
             {
@@ -216,7 +222,7 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
                 case 6: lines.Add(new($"k{k}: {p} # note", "comment")); break;
                 case 7:
                     // A block whose value, as YAML reads it, is p: its lines, then an empty line per trailing line break
-                    // past the first, kept by '+'; one trailing break is clip's (or '+''s); none, any chomping (clip adds
+                    // past the first, kept by `|+`; one trailing break is clip's (or `|+`'s); none, any chomping (clip adds
                     // one, which T20 allows). Code review t4r5: '|-' over a value ending in a break held another value.
                     var body = p.TrimEnd('\n');
                     var breaks = p.Length - body.Length;
@@ -224,6 +230,12 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
                     var chomp = breaks switch { 0 => new[] { "", "-", "+" }[rng.Next(3)], 1 => new[] { "", "+" }[rng.Next(2)], _ => "+" };
                     lines.Add(new($"b{k}: |{chomp}\n{content}", trailing ? "block-trailing-lf" : multi ? "block-multi-line" : "block",
                         multi && !trailing ? p : null));
+                    break;
+                case 10:
+                    // Controller ruling (T60 Task 4 r6): a block scalar whose header tswap doesn't read, or a bare '- |'.
+                    var lines10 = string.Join("\n", p.TrimEnd('\n').Split('\n').Select(l => "  " + l));
+                    var header = rng.Next(UnreadHeaders.Length + 1) is var h && h == UnreadHeaders.Length ? "- |" : $"u{k}: {UnreadHeaders[h]}";
+                    lines.Add(new($"{header}\n{lines10}", "unread-block", Unread: true));
                     break;
                 case 8:
                     // A replaced value, then a deeper-indented base64-looking continuation line (T63) when p looks like one.
@@ -344,6 +356,21 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
         // A placement owns a report when it contributes one and no contributing placement of a shared token contains it
         // (that one's report covers it: the folds of R26 "Once" and the controller's r3 ruling).
         bool Owns(Placement q) => Contributes(q) && !placements.Exists(o => Contributes(o) && Contains(o, q));
+        // Controller ruling (T60 Task 4 r6): every block whose header tswap doesn't read is reported once, on its header
+        // line, and no other line gets that report.
+        List<int> unreadHeaders = [];
+        var headerLine = 1;
+        foreach (var line in @case.Lines)
+        {
+            if (line.Unread)
+                unreadHeaders.Add(headerLine);
+            headerLine += line.Text.Split('\n').Length;
+        }
+        var unreadReports = report.Skipped.Where(r => r.Reason == SkippedReason.UnreadBlockHeader).Select(r => r.FirstLine).ToList();
+        if (!unreadReports.Order().SequenceEqual(unreadHeaders))
+            return ($"blocks with a header tswap doesn't read at lines [{string.Join(", ", unreadHeaders)}], reported at " +
+                $"[{string.Join(", ", unreadReports)}]", checkedCount, shapes);
+        shapes.AddRange(unreadHeaders.Select(_ => ("unread-header", "")));
         foreach (var p in placements)
         {
             if (p.Survived is null)

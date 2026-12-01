@@ -793,6 +793,27 @@ public sealed class ConflictWarningTests : IDisposable
         Assert.Equal(text, File.ReadAllText(file));
     }
 
+    /// <summary>
+    /// Controller ruling (T60 Task 4 r6): a block whose header tswap doesn't read, and one it refuses to read, are reported,
+    /// so a file holding only such a block never gets "No secrets found."
+    /// </summary>
+    [Theory]
+    [InlineData("key: >\n  some folded text\n", "Warning: line 1: a YAML block there uses a header form tswap doesn't read (an indentation indicator, a tag or an anchor, a comment, a folded '>' or a bare '- |'); values in it were not checked or converted as a whole. Check it by hand.")]
+    [InlineData("key: |\n  some text\n \tmore text\n", "Warning: line 1: a YAML literal block there has a tab in its indentation, or a first blank line longer than its indentation, which YAML refuses; values in it were not checked or converted as a whole. Check it by hand.")]
+    public void ToComment_OfABlockTswapDoesntRead_WarnsAndNeverSaysNoSecretsFound(string text, string warning)
+    {
+        var file = System.IO.Path.Combine(_a.Dir, "input.yaml");
+        File.WriteAllText(file, text);
+
+        var (exit, _, stderr) = _a.Run("", "tocomment", file);
+
+        Assert.Equal(0, exit);
+        Assert.Contains(warning + Environment.NewLine, stderr);
+        Assert.Contains("File unchanged.", stderr);
+        Assert.DoesNotContain("No secrets found.", stderr);
+        Assert.Equal(text, File.ReadAllText(file));
+    }
+
     [Fact]
     public void ToComment_OfAnEntrysValueBesideAnotherSecret_ReplacesTheOther_WarnsForTheEntry()
     {

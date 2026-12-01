@@ -153,10 +153,13 @@ public static class ToCommentProcessor
     /// that line is no such key, there is no block (no non-blank line after it, or the first one is not
     /// indented deeper than the key), or YAML would end the block on a line indented between the key and
     /// the content (then the block is not adopted). <paramref name="lines"/> is the file split on LF; a
-    /// final empty element (the file's last newline) is not a line.
+    /// final empty element (the file's last newline) is not a line. Brief T60 (r5, r6): also null, with
+    /// <paramref name="ambiguous"/> set, when YAML would read the block otherwise or refuse it: a leading blank line longer
+    /// than the content indentation, or a tab within any line's indentation.
     /// </summary>
-    internal static LiteralBlock? LiteralBlockAt(string[] lines, int index)
+    internal static LiteralBlock? LiteralBlockAt(string[] lines, int index, out bool ambiguous)
     {
+        ambiguous = false;
         var key = LiteralBlockKey.Match(lines[index]);
         if (!key.Success)
             return null;
@@ -191,20 +194,26 @@ public static class ToCommentProcessor
 
         // Controller ruling (T60 Task 4 r5): the value as YAML (libyaml, PyYAML) reads it. A whitespace-only line is an
         // empty line when it is no longer than the indentation; the spaces beyond the indentation are content. A leading
-        // one longer than the indentation (YAML refuses it), or one with a tab within the indentation, is ambiguous: not
-        // adopted (fail closed: the line path still reports the value's forms it finds).
+        // one longer than the indentation (YAML refuses it), or any line with a tab within the indentation (code review
+        // t4r6, MiMo Finding 2: YAML refuses that too), is ambiguous: not adopted, and reported by the caller.
         var value = new System.Text.StringBuilder();
         for (var j = index + 1; j < end; j++)
         {
             var line = lines[j];
+            if (line.AsSpan(0, Math.Min(line.Length, contentIndent)).ContainsAnyExcept(' '))
+            {
+                ambiguous = true;
+                return null;
+            }
             if (IsBlank(line))
             {
-                if (line.AsSpan(0, Math.Min(line.Length, contentIndent)).ContainsAnyExcept(' '))
-                    return null;
                 if (line.Length > contentIndent)
                 {
                     if (j < first)
+                    {
+                        ambiguous = true;
                         return null;
+                    }
                     value.Append(line, contentIndent, line.Length - contentIndent);
                 }
             }
@@ -214,6 +223,15 @@ public static class ToCommentProcessor
         }
         return new LiteralBlock(key.Groups[1].Value, key.Groups[2].Value, index + 1, end, Chomp(value.ToString(), key.Groups[3].Value));
     }
+
+    /// <summary>
+    /// Controller ruling (T60 Task 4 r6, fail closed, bounded): whether line <paramref name="index"/> starts a block scalar
+    /// (T22's <c>BlockStart</c>, not itself block content) with content lines, whose header <see cref="LiteralBlockAt"/>
+    /// doesn't read (an indentation indicator, a tag or an anchor, a comment, a folded <c>&gt;</c>, a bare <c>- |</c>).
+    /// </summary>
+    internal static bool IsUnreadBlockHeader(string[] lines, int index, bool[] blockContent) =>
+        !blockContent[index] && index + 1 < blockContent.Length && blockContent[index + 1]
+        && BlockStart.IsMatch(lines[index]) && !LiteralBlockKey.IsMatch(lines[index]);
 
     // Brief T22 (#319): a block start. After the indentation: a mapping key (LiteralBlockKey's shape), or a
     // sequence entry '- ' optionally followed by such a key; then node properties (an anchor '&name' and/or
