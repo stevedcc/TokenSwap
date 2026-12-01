@@ -38,6 +38,9 @@ public class BashLauncherRefusalTests
         "Work" => MsysTargetTests.FakeProbe([@"C:\work\bash.exe"]),
         "Tools" => MsysTargetTests.FakeProbe([@"C:\tools\bash.exe"]),
         "SubMsys" => MsysTargetTests.FakeProbe([@"C:\work\sub\bash.exe", @"C:\work\sub\msys-2.0.dll"]),
+        // Brief T67 (#426): a copy of WSL's bash.exe with a msys-2.0.dll planted beside it (it doesn't import the DLL).
+        "PlantedDll" => MsysTargetTests.FakeProbe([@"C:\work\sub\bash.exe", @"C:\work\sub\msys-2.0.dll"],
+            native: [@"C:\work\sub\bash.exe"]),
         "Empty" => new MsysTarget.Probe(@"C:\tools", @"C:\work", @"C:\Windows\System32", @"C:\Windows", _ => null, _ => false),
         "null" => null,
         _ => throw new ArgumentOutOfRangeException(nameof(probe), probe, null),
@@ -110,6 +113,9 @@ public class BashLauncherRefusalTests
         Add(["sudo", @"C:\Program Files\Git\bin\bash.exe", "./x.sh", "{{x}}"], true, "Git", null);
         Add(["sudo", @".\bash", "./x.sh", "{{x}}"], true, "Git", "bash");
         Add(["sudo", @"sub\bash.exe", "./x.sh", "{{x}}"], true, "SubMsys", "bash");
+        // Brief T67 (#426): beside a planted msys-2.0.dll that it doesn't import, refused; the contrast, allowed.
+        Add(Script(@"C:\work\sub\bash.exe"), true, "PlantedDll", "bash");
+        Add(Script(@"C:\work\sub\bash.exe"), true, "SubMsys", null);
         Add(["sudo", @"\Program Files\Git\bin\bash.exe", "./x.sh", "{{x}}"], true, "Git", "bash");
         Add(["timeout", "5", @"C:\Windows\System32\bash.exe", "./x.sh", "{{x}}"], true, "WSL", "bash");
         Add(["bwrap", "--tmpfs", "/x", "bash", "./x.sh", "{{x}}"], true, "WSL", "bash");

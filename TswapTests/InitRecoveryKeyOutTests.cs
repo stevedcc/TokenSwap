@@ -133,6 +133,19 @@ public sealed class InitRecoveryKeyOutTests : IDisposable
     }
 
     [Fact]
+    public void RecoveryKeyOut_PrintsTheChecklist()
+    {
+        // Issue #460: the --recovery-key-out path prints the same checklist as the terminal path.
+        var m = Machine();
+        var keyFile = Path.Combine(Outside(), "recovery-key");
+
+        var (exit, stdout, stderr) = m.RunWithStdoutRedirected("", "init", "--tpm", "--no-password", "--recovery-key-out", keyFile);
+
+        Assert.True(exit == 0, stderr);
+        Assert.Contains(RecoveryKeyChecklistTests.Checklist, stdout.ReplaceLineEndings("\n"));
+    }
+
+    [Fact]
     public void RecoveryKeyOut_FileOpensTheVault()
     {
         var m = Machine();

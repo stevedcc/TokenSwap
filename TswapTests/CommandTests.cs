@@ -1112,6 +1112,38 @@ public class CommandTests : IDisposable
         Assert.Contains("Unknown command", stderr);
     }
 
+    [Theory]
+    [InlineData("INIT")]
+    [InlineData("VERSION")]
+    [InlineData("LIST")]
+    [InlineData("MIGRATE")]
+    [InlineData("INGEST")]
+    public void UpperCaseCommandWord_ResolvesInATurkishCulture(string word)
+    {
+        // Issue #464: under tr-TR, ToLower() turns 'I' into the dotless 'ı', so "INIT" became "ınıt".
+        // Precondition: in .NET's invariant mode tr-TR is cased as the invariant culture, and this test
+        // would pass with or without the fix.
+        Assert.Equal('\u0131', new System.Globalization.CultureInfo("tr-TR").TextInfo.ToLower('I'));
+        var previous = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("tr-TR");
+            var (upperExit, upperOut, upperErr) = RunTswap(word, "--help");
+            var (lowerExit, lowerOut, lowerErr) = RunTswap(word.ToLowerInvariant(), "--help");
+
+            Assert.Equal("", upperErr);
+            Assert.Equal("", lowerErr);
+            Assert.Equal(0, upperExit);
+            Assert.Equal(0, lowerExit);
+            Assert.NotEqual("", lowerOut);
+            Assert.Equal(lowerOut, upperOut);
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = previous;
+        }
+    }
+
     // --- Determinism ---
 
     [Fact]

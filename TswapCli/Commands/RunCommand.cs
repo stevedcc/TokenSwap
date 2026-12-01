@@ -293,7 +293,7 @@ public sealed partial class RunCommand : ICliCommand
                 var childArgv = argv;
                 string? windowsArguments = null;
                 if (msysProbe is { } probe
-                    && MsysTarget.Resolve(argv[0], probe) is { } program && MsysTarget.IsMsys2(program, probe.FileExists))
+                    && MsysTarget.Resolve(argv[0], probe) is { } program && MsysTarget.IsMsys2(program, probe))
                 {
                     string? ChildVariable(string name) =>
                         environment.Where(kv => kv.Key.Equals(name, StringComparison.OrdinalIgnoreCase)).Select(kv => kv.Value).FirstOrDefault()

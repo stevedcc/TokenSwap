@@ -786,6 +786,35 @@ public sealed class GuidedInitTests : IDisposable
         AssertNothingWritten(m);
     }
 
+    // Brief T67 (#461): tpm2-tools' own line behind the reason only with -v.
+    private const string DeniedChipText =
+        "TPM found, but you can't open /dev/tpmrm0 (permission denied): add yourself to its group (tss on most distributions) with 'sudo usermod -aG tss $USER', then log out and in again";
+
+    [Fact]
+    public void Guided_UnusableChip_Verbose_ShowsTheToolsLine()
+    {
+        var m = Machine();
+        m.ChipOverride = () => new MachineChip(null, DeniedChipText, "ERROR:tcti:x");
+        m.Verbose = true;
+
+        var (_, stdout, _) = m.RunOnTerminal("\n1\n", "init");
+
+        Assert.Contains("(not available: TPM found, but you can't open", stdout);
+        Assert.Contains("    tpm2_getcap: ERROR:tcti:x", stdout);
+    }
+
+    [Fact]
+    public void Guided_UnusableChip_NotVerbose_HidesTheToolsLine()
+    {
+        var m = Machine();
+        m.ChipOverride = () => new MachineChip(null, DeniedChipText, "ERROR:tcti:x");
+
+        var (_, stdout, _) = m.RunOnTerminal("\n1\n", "init");
+
+        Assert.Contains("(not available: TPM found, but you can't open", stdout);
+        Assert.DoesNotContain("ERROR:tcti:x", stdout);
+    }
+
     // ------------------------------------------------------------------ failures write nothing
 
     [Fact]

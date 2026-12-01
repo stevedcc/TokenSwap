@@ -264,6 +264,9 @@ public static class BrokerTemplateValidator
         // Inline interpreter code and blocked commands (#105), placeholders left in place.
         if (Validation.GetBlockedInvocation(t.Argv) is { } blocked)
             throw Ex($"argv is refused as inline code or a blocked command (#105): {blocked.Reason}");
+        // Brief T67 (#445): WSL's bash.exe launcher by run's off-Windows rule, placeholders left in place.
+        if (Validation.BashLauncherRefusal(t.Argv, windows: false, probe: null) is { } launcher)
+            throw Ex($"argv is refused as a program that parses its command line again (#445): {launcher.Reason}");
 
         // Arguments: every placeholder declared, every declared argument used.
         Dictionary<string, BrokerTemplateArg> args = [with(StringComparer.Ordinal)];

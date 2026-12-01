@@ -2233,7 +2233,7 @@ public class EndToEndTests : IClassFixture<TswapBinaryFixture>, IDisposable
         var probe = new MsysTarget.Probe(Path.GetDirectoryName(_binaryPath), work.FullName, Environment.SystemDirectory,
             Environment.GetFolderPath(Environment.SpecialFolder.Windows), Environment.GetEnvironmentVariable, File.Exists);
         var resolved = MsysTarget.Resolve("bash", probe);
-        var msys = resolved is not null && MsysTarget.IsMsys2(resolved, probe.FileExists);
+        var msys = resolved is not null && MsysTarget.IsMsys2(resolved, probe);
         _output.WriteLine($"T64 leg 2: bare bash resolves to {resolved ?? "(not found)"}: {(msys ? "MSYS2, runs" : "not MSYS2, refused")}");
         var (exit2, out2, err2) = RunTswapIn(work, "run", "bash", "./capture.sh", "{{v}}");
         if (!msys)
