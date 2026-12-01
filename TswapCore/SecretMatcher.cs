@@ -452,14 +452,25 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
         // one occurrence.
         var bySpan = found.GroupBy(static o => (o.RawStart, o.RawEnd))
             .Select(static g => g.OrderBy(static o => o.Token, StringComparer.Ordinal).First());
+        // Code review t4r5 (MiMo Minor 2): the self-overlap fold is transitive: a hit folds into the occurrence one of whose
+        // folded hits (not the widened union) it overlaps with the same text; the occurrence's raw span grows to cover it.
         List<SetAsideOccurrence> forms = [];
+        List<(int Form, SetAsideOccurrence Hit)> members = [];
         foreach (var occurrence in bySpan.OrderBy(static o => o.RawStart).ThenByDescending(static o => o.RawEnd - o.RawStart)
                      .ThenBy(static o => o.Token, StringComparer.Ordinal))
         {
-            if (forms.Exists(g => g.Token == occurrence.Token
-                                  && ((g.RawStart <= occurrence.RawStart && occurrence.RawEnd <= g.RawEnd)
-                                      || (g.Text == occurrence.Text && g.RawStart < occurrence.RawEnd && occurrence.RawStart < g.RawEnd))))
+            if (forms.Exists(g => g.Token == occurrence.Token && g.RawStart <= occurrence.RawStart && occurrence.RawEnd <= g.RawEnd))
                 continue;
+            var self = members.FindIndex(m => m.Hit.Token == occurrence.Token && m.Hit.Text == occurrence.Text
+                                              && m.Hit.RawStart < occurrence.RawEnd && occurrence.RawStart < m.Hit.RawEnd);
+            if (self >= 0)
+            {
+                var form = members[self].Form;
+                forms[form] = forms[form] with { RawEnd = Math.Max(forms[form].RawEnd, occurrence.RawEnd) };
+                members.Add((form, occurrence));
+                continue;
+            }
+            members.Add((forms.Count, occurrence));
             forms.Add(occurrence);
         }
         List<SetAsideOccurrence> grouped = [];
@@ -560,23 +571,30 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
             // inside another of its hits is one occurrence (code review t4r2: only inside, since one token names every
             // entry of a secret and two of them may overlap); equal spans with their quotes are folded below.
             var bySpan = Entries(content, hits, wholeTokenShortValues: true)
-                .SelectMany(static e => e.Spans.Select(sp => new Span(sp.Start, sp.End, "", e.Entry.Token, e.Entry.Kind)))
-                .GroupBy(static sp => (sp.Start, sp.End))
-                .Select(static g => g.OrderBy(static sp => sp.Token, StringComparer.Ordinal).First());
+                .SelectMany(static e => e.Spans.Select(sp => (Span: new Span(sp.Start, sp.End, "", e.Entry.Token, e.Entry.Kind), e.Entry.Text)))
+                .GroupBy(static h => (h.Span.Start, h.Span.End))
+                .Select(static g => g.OrderBy(static h => h.Span.Token, StringComparer.Ordinal).First());
             selected = [];
-            foreach (var span in bySpan.OrderBy(static sp => sp.Start).ThenByDescending(static sp => sp.End - sp.Start)
-                         .ThenBy(static sp => sp.Token, StringComparer.Ordinal))
+            List<(int Selected, Span Hit, string Text)> members = [];
+            foreach (var (span, text) in bySpan.OrderBy(static h => h.Span.Start).ThenByDescending(static h => h.Span.End - h.Span.Start)
+                         .ThenBy(static h => h.Span.Token, StringComparer.Ordinal))
             {
                 if (selected.Exists(k => k.Token == span.Token && k.Start <= span.Start && span.End <= k.End))
                     continue;
-                // Code review t4r4 (GLM Minor 2), as on the line path: a value that overlaps itself is one occurrence; on
-                // several lines it becomes their union, so its report covers every line either part is on.
-                var self = selected.FindIndex(k => k.Token == span.Token && k.Start < span.End && span.Start < k.End
-                    && content.AsSpan(k.Start, k.End - k.Start).SequenceEqual(content.AsSpan(span.Start, span.End - span.Start)));
+                // Code review t4r4 (GLM Minor 2), t4r5 (MiMo Minor 2), as on the line path: a value that overlaps itself is
+                // one occurrence, transitively (a hit overlapping one of its folded hits, with the same matched text, so
+                // the \n and \r\n spellings compare alike); on several lines it becomes their union, so its report covers
+                // every line any part is on.
+                var self = members.FindIndex(m => m.Hit.Token == span.Token && m.Text == text && m.Hit.Start < span.End && span.Start < m.Hit.End);
                 if (self >= 0)
-                    selected[self] = selected[self] with { End = Math.Max(selected[self].End, span.End) };
-                else
-                    selected.Add(span);
+                {
+                    var at = members[self].Selected;
+                    selected[at] = selected[at] with { End = Math.Max(selected[at].End, span.End) };
+                    members.Add((at, span, text));
+                    continue;
+                }
+                members.Add((selected.Count, span, text));
+                selected.Add(span);
             }
         }
         else

@@ -189,11 +189,27 @@ public static class ToCommentProcessor
             break;
         }
 
+        // Controller ruling (T60 Task 4 r5): the value as YAML (libyaml, PyYAML) reads it. A whitespace-only line is an
+        // empty line when it is no longer than the indentation; the spaces beyond the indentation are content. A leading
+        // one longer than the indentation (YAML refuses it), or one with a tab within the indentation, is ambiguous: not
+        // adopted (fail closed: the line path still reports the value's forms it finds).
         var value = new System.Text.StringBuilder();
         for (var j = index + 1; j < end; j++)
         {
-            if (!IsBlank(lines[j]))
-                value.Append(lines[j], contentIndent, lines[j].Length - contentIndent);
+            var line = lines[j];
+            if (IsBlank(line))
+            {
+                if (line.AsSpan(0, Math.Min(line.Length, contentIndent)).ContainsAnyExcept(' '))
+                    return null;
+                if (line.Length > contentIndent)
+                {
+                    if (j < first)
+                        return null;
+                    value.Append(line, contentIndent, line.Length - contentIndent);
+                }
+            }
+            else
+                value.Append(line, contentIndent, line.Length - contentIndent);
             value.Append('\n');
         }
         return new LiteralBlock(key.Groups[1].Value, key.Groups[2].Value, index + 1, end, Chomp(value.ToString(), key.Groups[3].Value));

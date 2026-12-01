@@ -348,6 +348,7 @@ public sealed class ToCommentDiscardedTests
     [InlineData("ABCDEFGH12\r\n", 2)] // code review t4r4 (MiMo Minor 4): the fold over CRLF
     public void AValueWhoseTextIsOnOneLine_WithLineBreaksAroundIt_IsReportedOnce_OverItsLines(string value, int lastLine)
     {
+        // The CRLF row: the line after the closing quote ends in CRLF too.
         var content = $"k0: \"{value}\"\n".Replace("\r\n\"\n", "\r\n\"\r\n");
 
         var report = Report(content, ("x:discarded", value));
@@ -429,6 +430,60 @@ public sealed class ToCommentDiscardedTests
         var report = Report("k: ABCDABCDABCD\n", ("x:discarded", "ABCDABCD"));
 
         Assert.Equal([SetAside(1, "x:discarded")], Skipped(report));
+    }
+
+    private const string V1 = "block-one-AAAA", V2 = "block-two-BBBB";
+
+    /// <summary>
+    /// Controller ruling (T60 Task 4 r5): a literal block is read as YAML reads it: a whitespace-only line keeps the spaces
+    /// beyond the block's indentation as content. A value holding such a line is the block's value (a value a merge set
+    /// aside: reported once over its content lines).
+    /// </summary>
+    [Fact]
+    public void ABlockHoldingAnEntryWithASpacesOnlyLine_IsReportedOnce()
+    {
+        var content = $"key: |\n  {V1}\n   \n  {V2}\n";
+
+        var report = Report(content, ("x:discarded", $"{V1}\n \n{V2}"));
+
+        Assert.Equal([SetAside(2, "x:discarded", 4)], Skipped(report));
+        Assert.Equal(content, report.Content);
+    }
+
+    /// <summary>The live twin: a current value with a spaces-only line, in a block, is adopted as any other T20 block value.</summary>
+    [Fact]
+    public void ABlockHoldingACurrentValueWithASpacesOnlyLine_IsAdopted()
+    {
+        var report = Report($"key: |\n  {V1}\n   \n  {V2}\nnext: 1\n", ("x", $"{V1}\n \n{V2}"));
+
+        Assert.Equal("key: \"\"  # tswap: x\nnext: 1\n", report.Content);
+        Assert.Empty(report.Skipped);
+    }
+
+    /// <summary>A whitespace-only line shorter than the indentation, and one holding exactly it, are empty content lines.</summary>
+    [Theory]
+    [InlineData(" ")]
+    [InlineData("  ")]
+    [InlineData("")]
+    public void ABlockWithAnEmptyLine_ShorterThanOrAtTheIndent_HoldsAnEmptyLine(string blank)
+    {
+        var report = Report($"key: |\n  {V1}\n{blank}\n  {V2}\nnext: 1\n", ("x", $"{V1}\n\n{V2}"));
+
+        Assert.Equal("key: \"\"  # tswap: x\nnext: 1\n", report.Content);
+    }
+
+    /// <summary>
+    /// Code review t4r5 (MiMo Minor 2): the self-overlap fold is transitive. Three chained hits of a periodic value are
+    /// one occurrence, on one line and over several.
+    /// </summary>
+    [Fact]
+    public void ThreeChainedHitsOfAPeriodicEntry_AreOneOccurrence()
+    {
+        var line = Report("k: ABCDABCDABCDABCD\n", ("x:discarded", "ABCDABCD"));
+        var multi = Report("Lone-AAAA1\nLone-AAAA1\nLone-AAAA1\nLone-AAAA1\n", ("x:discarded", "Lone-AAAA1\nLone-AAAA1"));
+
+        Assert.Equal([SetAside(1, "x:discarded")], Skipped(line));
+        Assert.Equal([SetAside(1, "x:discarded", 4)], Skipped(multi));
     }
 
     [Fact]

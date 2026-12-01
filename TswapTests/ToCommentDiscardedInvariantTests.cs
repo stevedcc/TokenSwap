@@ -11,8 +11,11 @@ namespace TswapTests;
 /// <c>tocomment</c>. Every occurrence of a value the index holds as a value a merge set aside (<c>name:discarded</c>)
 /// ends in <b>exactly one</b> report, never none and never two: its own <see cref="SkippedReason.SetAside"/>, the report of
 /// another token that holds the same value (taken, so the value is gone, or rejected and reported), or T63's continuation
-/// reasons (which name every token on such a line). A value no longer in the file (a replacement covered it whole) has
-/// none; a short value inside a word is no occurrence (T30). The generator is seeded (no clock, no unseeded randomness);
+/// reasons (which name every token on such a line). An occurrence inside another of a token it shares is answered by
+/// that one's report (R26 "Once", the controller's r3 fold); a value no longer in the file (a replacement covered it
+/// whole), or a short value inside a word (T30), gets none of its own. The reports judged are SetAside and the other
+/// skipped reasons, and T22's unreplaced lines (which only a token sharing the value, never a <c>:discarded</c> one,
+/// can carry). The generator is seeded (no clock, no unseeded randomness);
 /// a failing file is shrunk line by line and printed. Every value is an inert random marker.
 /// </summary>
 public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
@@ -201,10 +204,6 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
             // A value whose only line break is its last is placed as a block, or as a line (its break the line's own).
             var trailing = multi && p.IndexOf('\n') == p.Length - 1;
             var template = trailing ? new[] { 1, 7 }[rng.Next(2)] : multi ? new[] { 1, 2, 3, 7 }[rng.Next(4)] : rng.Next(1, 10);
-            // A line of only spaces in a block is a blank line to YAML (its spaces are not content): such a value is never
-            // a block's content, so it is placed as a line.
-            if (template == 7 && p.TrimEnd('\n').Split('\n').Any(static l => l.Length > 0 && string.IsNullOrWhiteSpace(l)))
-                template = 2;
             var shape = multi && template != 7 ? "multi-line" : null;
             switch (template)
             {
@@ -216,8 +215,13 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
                 case 5: lines.Add(new($"K{k}={p}", "env")); break;
                 case 6: lines.Add(new($"k{k}: {p} # note", "comment")); break;
                 case 7:
-                    var content = string.Join("\n", p.TrimEnd('\n').Split('\n').Select(l => "  " + l));
-                    var chomp = trailing ? "" : new[] { "", "-", "+" }[rng.Next(3)];
+                    // A block whose value, as YAML reads it, is p: its lines, then an empty line per trailing line break
+                    // past the first, kept by '+'; one trailing break is clip's (or '+''s); none, any chomping (clip adds
+                    // one, which T20 allows). Code review t4r5: '|-' over a value ending in a break held another value.
+                    var body = p.TrimEnd('\n');
+                    var breaks = p.Length - body.Length;
+                    var content = string.Join("\n", body.Split('\n').Select(l => "  " + l).Concat(Enumerable.Repeat("", Math.Max(0, breaks - 1))));
+                    var chomp = breaks switch { 0 => new[] { "", "-", "+" }[rng.Next(3)], 1 => new[] { "", "+" }[rng.Next(2)], _ => "+" };
                     lines.Add(new($"b{k}: |{chomp}\n{content}", trailing ? "block-trailing-lf" : multi ? "block-multi-line" : "block",
                         multi && !trailing ? p : null));
                     break;
