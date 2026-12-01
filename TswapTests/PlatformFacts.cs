@@ -105,6 +105,12 @@ public sealed class WindowsFactAttribute : FactAttribute
     public WindowsFactAttribute(string? why = null) => Skip = PlatformFacts.SkipHere(PlatformRequirement.Windows, why);
 }
 
+/// <summary>A theory that runs on Windows only.</summary>
+public sealed class WindowsTheoryAttribute : TheoryAttribute
+{
+    public WindowsTheoryAttribute(string? why = null) => Skip = PlatformFacts.SkipHere(PlatformRequirement.Windows, why);
+}
+
 /// <summary>A fact that runs on Windows and macOS and is skipped on Linux.</summary>
 public sealed class NotLinuxFactAttribute : FactAttribute
 {

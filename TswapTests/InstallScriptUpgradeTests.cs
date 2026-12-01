@@ -156,7 +156,7 @@ public class InstallScriptUpgradeTests
     [Fact]
     public void Windows_StopsBeforeCopying_WhenAnAgentRuns()
     {
-        var script = InstallScript.GetPowerShellScript("C:\\tswap.exe");
+        var script = InstallScript.GetPowerShellScript();
         Assert.DoesNotContain("semodule", script);
         var check = script.IndexOf("agent\\s+serve", StringComparison.Ordinal);
         Assert.True(check >= 0, "no running-agent check");
@@ -258,7 +258,7 @@ public class InstallScriptUpgradeTests
     public void ThePowerShellScript_Parses()
     {
         var path = Path.Combine(Path.GetTempPath(), $"tswap-install-{Guid.NewGuid():N}.ps1");
-        File.WriteAllText(path, InstallScript.GetPowerShellScript("C:\\tswap.exe"));
+        File.WriteAllText(path, InstallScript.GetPowerShellScript());
         try
         {
             var psi = new ProcessStartInfo("powershell") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
@@ -274,6 +274,210 @@ public class InstallScriptUpgradeTests
         {
             File.Delete(path);
         }
+    }
+
+    // ── Brief T67 (#465): the Windows script finds tswap.exe when it runs ──────
+
+    /// <summary>
+    /// The script's text before the line that starts <c>if ($CopyBinary)</c> (so the cut ends outside every block), then a
+    /// line writing what it found to <c>resolved.txt</c> beside the script, run by <paramref name="shell"/> with
+    /// <c>-File</c> from a folder named <c>Björn [1]</c>, with a fresh <c>USERPROFILE</c> and a <c>PATH</c> of the shell's
+    /// folder, System32 and <paramref name="where"/>'s folder.
+    /// </summary>
+    [WindowsTheory("Windows PowerShell and pwsh run on Windows only")]
+    [InlineData("powershell", "beside")]
+    [InlineData("powershell", "on PATH")]
+    [InlineData("powershell", "installed")]
+    [InlineData("pwsh", "beside")]
+    [InlineData("pwsh", "on PATH")]
+    [InlineData("pwsh", "installed")]
+    public void ThePowerShellScript_FindsTheBinary(string shell, string where)
+    {
+        using var run = new PowerShellRun(shell);
+        var installed = Path.Combine(run.Profile, "AppData", "Local", "Microsoft", "WindowsApps");
+        string? extra = null;
+        string expectedPath;
+        bool expectedCopy;
+        switch (where)
+        {
+            case "beside":
+                run.Binary(run.Script);
+                run.Binary(run.PathFolder);
+                extra = run.PathFolder;
+                (expectedPath, expectedCopy) = (Path.Combine(run.Script, "tswap.exe"), true);
+                break;
+            case "on PATH":
+                run.Binary(run.PathFolder);
+                extra = run.PathFolder;
+                (expectedPath, expectedCopy) = (Path.Combine(run.PathFolder, "tswap.exe"), true);
+                break;
+            default:
+                Directory.CreateDirectory(installed);
+                run.Binary(installed);
+                extra = installed;
+                (expectedPath, expectedCopy) = (Path.Combine(installed, "tswap.exe"), false);
+                break;
+        }
+
+        var (exit, stdout, stderr) = run.Run(extra);
+
+        Assert.True(exit == 0, $"exit {exit}: {stdout}{stderr}");
+        Assert.True(File.Exists(run.Resolved), $"no resolved.txt: {stdout}{stderr}");
+        var parts = File.ReadAllText(run.Resolved, System.Text.Encoding.UTF8).Split('|');
+        Assert.Equal(2, parts.Length);
+        if (where == "installed")
+            Assert.Equal(expectedPath, parts[0], ignoreCase: true);
+        else
+            Assert.Equal(expectedPath, parts[0]);
+        Assert.Equal(expectedCopy ? "True" : "False", parts[1]);
+        if (where == "on PATH")
+            Assert.Contains($"using the one on PATH: {expectedPath}", stdout);
+    }
+
+    [WindowsTheory("Windows PowerShell and pwsh run on Windows only")]
+    [InlineData("powershell")]
+    [InlineData("pwsh")]
+    public void ThePowerShellScript_FindsNoBinary_Stops(string shell)
+    {
+        using var run = new PowerShellRun(shell);
+
+        var (exit, stdout, stderr) = run.Run(extra: null);
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains("There is no tswap.exe in this script's folder or on PATH", stdout + stderr);
+        Assert.False(File.Exists(run.Resolved), "resolved.txt written: the script went on");
+    }
+
+    [Fact]
+    public void ThePowerShellScript_CopiesOnlyWhenNotInstalled()
+    {
+        var script = InstallScript.GetPowerShellScript();
+        var copy = script.IndexOf("if ($CopyBinary) {", StringComparison.Ordinal);
+        Assert.True(copy >= 0, "no copy branch");
+        var elseAt = script.IndexOf("} else {", copy, StringComparison.Ordinal);
+        Assert.True(elseAt > copy, "no else branch");
+        var elseEnd = script.IndexOf("\n}", elseAt, StringComparison.Ordinal);
+        Assert.True(elseEnd > elseAt, "the else branch doesn't end");
+        var copyBranch = script[copy..elseAt];
+        var elseBranch = script[elseAt..elseEnd];
+
+        Assert.Contains("agent\\s+serve", copyBranch);
+        Assert.Contains("Copy-Item", copyBranch);
+        Assert.DoesNotContain("agent\\s+serve", elseBranch);
+        Assert.DoesNotContain("Copy-Item", elseBranch);
+    }
+
+    /// <summary>A fresh set of folders for one run of the cut Windows script, deleted on dispose.</summary>
+    private sealed class PowerShellRun : IDisposable
+    {
+        private readonly string _root = Path.Combine(Path.GetTempPath(), $"tswap-ps-{Guid.NewGuid():N}");
+        private readonly string _shell;
+        private readonly string _work;
+
+        public PowerShellRun(string shell)
+        {
+            _shell = FindOnPath(shell + ".exe") ?? throw new Xunit.Sdk.XunitException($"{shell}.exe is not on PATH");
+            Script = Path.Combine(_root, "Bj\u00f6rn [1]");
+            PathFolder = Path.Combine(_root, "path-x");
+            Profile = Path.Combine(_root, "profile");
+            _work = Path.Combine(_root, "work");
+            foreach (var folder in new[] { Script, PathFolder, Profile, _work })
+                Directory.CreateDirectory(folder);
+            var text = InstallScript.GetPowerShellScript();
+            var cut = text.IndexOf("\nif ($CopyBinary)", StringComparison.Ordinal);
+            Assert.True(cut >= 0, "no line starting 'if ($CopyBinary)'");
+            File.WriteAllText(Path.Combine(Script, "installTswap.ps1"), text[..(cut + 1)] +
+                "[System.IO.File]::WriteAllText([System.IO.Path]::Combine($PSScriptRoot, 'resolved.txt'), \"$Binary|$CopyBinary\")\n");
+        }
+
+        /// <summary>The folder holding the script (S).</summary>
+        public string Script { get; }
+
+        /// <summary>A folder a row may put on PATH (P).</summary>
+        public string PathFolder { get; }
+
+        /// <summary>The child's USERPROFILE (U).</summary>
+        public string Profile { get; }
+
+        public string Resolved => Path.Combine(Script, "resolved.txt");
+
+        public void Binary(string folder) => File.WriteAllBytes(Path.Combine(folder, "tswap.exe"), [0x4D, 0x5A]);
+
+        public (int Exit, string Out, string Error) Run(string? extra)
+        {
+            var psi = new ProcessStartInfo(_shell)
+            {
+                UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = _work,
+            };
+            foreach (var a in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(Script, "installTswap.ps1") })
+                psi.ArgumentList.Add(a);
+            List<string> path = [Path.GetDirectoryName(_shell)!, Environment.SystemDirectory];
+            if (extra is not null)
+                path.Add(extra);
+            psi.Environment["PATH"] = string.Join(';', path);
+            psi.Environment["USERPROFILE"] = Profile;
+            using var p = Process.Start(psi)!;
+            var stderr = p.StandardError.ReadToEndAsync();
+            var stdout = p.StandardOutput.ReadToEnd();
+            p.WaitForExit();
+            return (p.ExitCode, stdout, stderr.Result);
+        }
+
+        private static string? FindOnPath(string name) =>
+            (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+                .Select(dir => Path.Combine(dir.Trim('"'), name))
+                .FirstOrDefault(File.Exists);
+
+        public void Dispose()
+        {
+            if (Directory.Exists(_root))
+                Directory.Delete(_root, recursive: true);
+        }
+    }
+
+    // ── Brief T67 (#465): the bash scripts quote the binary's path for bash ────
+
+    [UnixTheory("no bash")]
+    [InlineData("a$(touch <temp>/pwned)")]
+    [InlineData("a`touch <temp>/pwned`")]
+    [InlineData("it's")]
+    [InlineData("a\"b")]
+    [InlineData("a\\b")]
+    [InlineData("a!b")]
+    [InlineData("$HOME")]
+    [InlineData("a\nb")]
+    [InlineData("Bj\u00f6rn")]
+    public void BashWord_TakesThePathLiterally(string name)
+    {
+        var temp = Path.Combine(Path.GetTempPath(), $"tswap-bashword-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(temp);
+        try
+        {
+            var path = $"{temp}/{name.Replace("<temp>", temp)}/tswap";
+            foreach (var script in new[] { InstallScript.GetBashScript(path), InstallScript.GetMacOSScript(path) })
+            {
+                var start = script.IndexOf("BINARY=", StringComparison.Ordinal);
+                Assert.True(start >= 0, "no BINARY= line");
+                var end = script.IndexOf("\n\n", start, StringComparison.Ordinal);
+                var assignment = script[start..end];
+
+                var (exit, stdout, stderr) = BashOut(["-c", assignment + "\nprintf '%s' \"$BINARY\""], "");
+
+                Assert.True(exit == 0, stderr);
+                Assert.Equal(path, stdout);
+                Assert.False(File.Exists(Path.Combine(temp, "pwned")), "the path ran a command");
+            }
+        }
+        finally
+        {
+            Directory.Delete(temp, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void BashWord_APlainPath_KeepsTodaysForm()
+    {
+        Assert.Contains("BINARY=\"/home/u/tswap\"", InstallScript.GetBashScript("/home/u/tswap").Split('\n'));
     }
 
     // ── helpers ───────────────────────────────────────────────────────────────
@@ -302,6 +506,24 @@ public class InstallScriptUpgradeTests
         Assert.True(start >= 0, $"no function {name} in the script");
         var end = script.IndexOf("\n}", start, StringComparison.Ordinal);
         return script[start..(end + 2)];
+    }
+
+    /// <summary><see cref="Bash"/>, also returning stdout (brief T67).</summary>
+    private static (int Exit, string Out, string Error) BashOut(string[] args, string stdin)
+    {
+        var psi = new ProcessStartInfo("bash")
+        {
+            UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+        };
+        foreach (var a in args)
+            psi.ArgumentList.Add(a);
+        using var p = Process.Start(psi)!;
+        p.StandardInput.Write(stdin);
+        p.StandardInput.Close();
+        var error = p.StandardError.ReadToEndAsync();
+        var output = p.StandardOutput.ReadToEnd();
+        p.WaitForExit();
+        return (p.ExitCode, output, error.Result);
     }
 
     private static (int Exit, string Error) Bash(string[] args, string stdin)

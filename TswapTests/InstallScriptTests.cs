@@ -85,24 +85,45 @@ public class InstallScriptTests
 
     // ── PowerShell script ──────────────────────────────────────────────────────
 
+    // Brief T67 (#465), replacing GetPowerShellScript_EmbedsBinaryPath (the issue asks for a script with no embedded
+    // path): ASCII only, so it survives every code page and either shell; no drive or UNC path and no placeholder.
     [Fact]
-    public void GetPowerShellScript_EmbedsBinaryPath()
+    public void GetPowerShellScript_IsAscii_AndHoldsNoPath()
     {
-        var script = InstallScript.GetPowerShellScript(@"C:\Users\user\Downloads\tswap.exe");
-        Assert.Contains(@"C:\Users\user\Downloads\tswap.exe", script);
+        var script = InstallScript.GetPowerShellScript();
+        var other = script.Select((c, i) => (c, i)).Where(x => x.c is not ('\n' or '\r') && x.c is < (char)0x20 or > (char)0x7E).ToList();
+        Assert.True(other.Count == 0, "non-ASCII characters: " + string.Join(", ", other.Select(x => $"U+{(int)x.c:X4} at {x.i}")));
+        Assert.DoesNotMatch(@"[A-Za-z]:[\\/]", script);
+        Assert.DoesNotContain(@"\\", script);
+        Assert.DoesNotContain("TSWAP_", script);
+    }
+
+    [Fact]
+    public void GetPowerShellScript_HeaderNamesBothRunLines()
+    {
+        var script = InstallScript.GetPowerShellScript();
+        Assert.Contains(@"powershell -ExecutionPolicy Bypass -File .\installTswap.ps1", script);
+        Assert.Contains(@"pwsh -ExecutionPolicy Bypass -File .\installTswap.ps1", script);
+        Assert.DoesNotContain("pwsh installTswap.ps1", script);
+    }
+
+    [WindowsFact("GetScript picks the PowerShell script on Windows only")]
+    public void GetScript_OnWindows_EmbedsNoPath()
+    {
+        Assert.Equal(InstallScript.GetPowerShellScript(), InstallScript.GetScript("C:\\Users\\Bj\u00f6rn\\tswap\\tswap.exe"));
     }
 
     [Fact]
     public void GetPowerShellScript_HasNoShebang()
     {
-        var script = InstallScript.GetPowerShellScript(@"C:\tmp\tswap.exe");
+        var script = InstallScript.GetPowerShellScript();
         Assert.False(script.StartsWith("#!"), "PowerShell script must not start with a shebang");
     }
 
     [Fact]
     public void GetPowerShellScript_InstallsToWindowsApps()
     {
-        var script = InstallScript.GetPowerShellScript(@"C:\tmp\tswap.exe");
+        var script = InstallScript.GetPowerShellScript();
         Assert.Contains("WindowsApps", script);
         Assert.Contains("tswap.exe", script);
     }
@@ -110,7 +131,7 @@ public class InstallScriptTests
     [Fact]
     public void GetPowerShellScript_InstallsSkillMdWithUtf8Encoding()
     {
-        var script = InstallScript.GetPowerShellScript(@"C:\tmp\tswap.exe");
+        var script = InstallScript.GetPowerShellScript();
         Assert.Contains(".agents\\skills\\tswap", script);
         Assert.Contains("SKILL.md", script);
         // Must use WriteAllLines (no BOM on PS 5.1) — Out-File -Encoding utf8 writes a BOM
@@ -122,7 +143,7 @@ public class InstallScriptTests
     [Fact]
     public void GetPowerShellScript_CreatesClaudeSymlink()
     {
-        var script = InstallScript.GetPowerShellScript(@"C:\tmp\tswap.exe");
+        var script = InstallScript.GetPowerShellScript();
         Assert.Contains(".claude\\skills", script);
         // Junction or symlink
         Assert.Contains("Junction", script);
@@ -131,7 +152,7 @@ public class InstallScriptTests
     [Fact]
     public void GetPowerShellScript_IsIdempotent_RemovesExistingLink()
     {
-        var script = InstallScript.GetPowerShellScript(@"C:\tmp\tswap.exe");
+        var script = InstallScript.GetPowerShellScript();
         Assert.Contains("Remove-Item", script);
         Assert.Contains("Test-Path", script);
     }
@@ -139,7 +160,7 @@ public class InstallScriptTests
     [Fact]
     public void GetPowerShellScript_SetsErrorActionPreference()
     {
-        var script = InstallScript.GetPowerShellScript(@"C:\tmp\tswap.exe");
+        var script = InstallScript.GetPowerShellScript();
         Assert.Contains("ErrorActionPreference", script);
         Assert.Contains("Stop", script);
     }
@@ -147,7 +168,7 @@ public class InstallScriptTests
     [Fact]
     public void GetPowerShellScript_InstallsCompletion()
     {
-        var script = InstallScript.GetPowerShellScript(@"C:\tmp\tswap.exe");
+        var script = InstallScript.GetPowerShellScript();
         Assert.Contains("completion powershell", script);
         Assert.Contains("tswap.completion.ps1", script);
         // Same BOM-avoidance rule as SKILL.md: WriteAllLines, never Out-File.
