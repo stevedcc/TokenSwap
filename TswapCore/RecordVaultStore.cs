@@ -1999,6 +1999,8 @@ public sealed class RecordVaultStore : IFileVaultStore
         int notFingerprinted = 0, olderVariantSet = 0, formatTwoDecoded = 0;
         // Brief T60 (#312), Task 4 (Interfaces): records whose merge had a newer-format lineage among its inputs.
         HashSet<string> newerLineageFiles = new(StringComparer.Ordinal);
+        // Brief T60 (#312), Task 5: SkipCountingEntries' names of skipped records whose format 3 files hold entries.
+        SortedSet<string> skippedWithEntries = new(StringComparer.Ordinal);
         var recordsDir = RecordsDir;
         if (!_owner.AsOwner(recordsDir, () => Directory.Exists(recordsDir)))
         {
@@ -2034,6 +2036,23 @@ public sealed class RecordVaultStore : IFileVaultStore
                     notFingerprinted++;
                     if (formatTwo == FormatTwoRecords.Decode)
                         DecodeFormatTwo(fileName, copies);
+                    else if (formatTwo == FormatTwoRecords.SkipCountingEntries)
+                    {
+                        // The copies aren't read yet on this path: read each here, as the loop below does.
+                        List<byte[]> formatThree = [];
+                        foreach (var copy in copies)
+                        {
+                            try
+                            {
+                                formatThree.Add(_owner.ReadAllBytes(Path.Combine(recordsDir, copy.ConflictingFilename)));
+                            }
+                            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or TswapException)
+                            {
+                                WarnUnusableCopy(copy.ConflictingFilename, copy.Tool, fileName, ex.Message);
+                            }
+                        }
+                        CountEntries(fileName, null, [.. copies.Select(c => c.ConflictingFilename).Zip(formatThree)]);
+                    }
                     continue;
                 }
 
@@ -2055,6 +2074,8 @@ public sealed class RecordVaultStore : IFileVaultStore
                     notFingerprinted++;
                     if (formatTwo == FormatTwoRecords.Decode)
                         DecodeFormatTwo(fileName, copies);
+                    else if (formatTwo == FormatTwoRecords.SkipCountingEntries)
+                        CountEntries(fileName, mainBytes, [.. copyBytes.Select(c => (c.Name, c.Bytes))]);
                     continue;
                 }
 
@@ -2160,7 +2181,51 @@ public sealed class RecordVaultStore : IFileVaultStore
         {
             FormatTwoDecoded = formatTwoDecoded,
             NewerLineageFiles = newerLineageFiles,
+            SkippedWithEntries = [.. skippedWithEntries],
         };
+
+        // Brief T60 (#312), Task 5 (SkipCountingEntries): a skipped record is named when its format 3 main file or any
+        // format 3 copy that decodes holds a value a merge set aside (metadata only, no value decrypted). A file that
+        // can't be read adds nothing (the record stays not fingerprinted, as with Skip).
+        void CountEntries(string fileName, byte[]? main, IReadOnlyList<(string Name, byte[] Bytes)> copyFiles)
+        {
+            List<RecordMetadata> read = [];
+            if (main is not null && SecretRecordCodec.FormatVersionOf(main) != KeyringFormat.RecordFormatVersionV2
+                && ReadMainMetadata(fileName, main, vaultKey, out var decoded) is null && decoded is { } d)
+                read.Add(d.Metadata);
+            foreach (var (copyName, bytes) in copyFiles)
+            {
+                if (SecretRecordCodec.FormatVersionOf(bytes) == KeyringFormat.RecordFormatVersionV2)
+                    continue;
+                try
+                {
+                    RecordDecrypted?.Invoke(copyName);
+                    if (SecretRecordCodec.DecodeMetadataAndSections(bytes, vaultKey) is { } copy
+                        && FilenameHasher.ToFilename(copy.Metadata.RecordId) == fileName)
+                        read.Add(copy.Metadata);
+                }
+                catch (Exception ex) when (ex is TswapException or CryptographicException)
+                {
+                    // Can't be read: adds nothing.
+                }
+            }
+            foreach (var metadata in read)
+            {
+                try
+                {
+                    if (ValueLineageCodec.Read(metadata.Extensions).Lineage is { Discarded.Count: > 0 })
+                    {
+                        // By name only: whether the record is deleted is in its format 2 file, which this path never decrypts.
+                        skippedWithEntries.Add(metadata.Name);
+                        return;
+                    }
+                }
+                catch (TswapException)
+                {
+                    // A malformed lineage adds nothing here; the record stays not fingerprinted.
+                }
+            }
+        }
 
         void WarnUnusableCopy(string copyName, SyncConflictTool tool, string fileName, string reason) =>
             warnings?.WriteLine(UnusableCopyText(copyName, tool, fileName, reason));

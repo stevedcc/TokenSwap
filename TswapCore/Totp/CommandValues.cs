@@ -33,6 +33,9 @@ public sealed class CommandValues(ISecretLookup inner, DateTimeOffset now, strin
     public void ThrowIfUnreadable(string name) => inner.ThrowIfUnreadable(name);
 
     /// <inheritdoc/>
+    public bool HasDiscardedValue(string name) => inner.HasDiscardedValue(name);
+
+    /// <inheritdoc/>
     /// <remarks><c>name:totp</c> answers for <c>name</c>'s current value.</remarks>
     public bool IsBurnedToken(string token) => inner.IsBurnedToken(StripTotp(token, out _));
 
@@ -58,6 +61,22 @@ public sealed class CommandValues(ISecretLookup inner, DateTimeOffset now, strin
     /// </summary>
     public string BurnedSeedAdvice(string token) =>
         $"the seed was seen; ask the service for a new one and pipe its URI to {prefix} ingest --rotate {NameOf(StripTotp(token, out _))}";
+
+    /// <summary>
+    /// Brief T60 (#312): the end of a burned warning for <paramref name="token"/>: for a <c>:discarded</c> token (a code or
+    /// not) the advice to drop the value once nothing uses it; otherwise <see cref="BurnedSeedAdvice"/> when the token gave a
+    /// code, else null (the caller's own advice: rotate).
+    /// </summary>
+    public string? BurnedAdvice(string token)
+    {
+        var lookup = StripTotp(token, out _);
+        if (lookup.EndsWith(SecretsDb.DiscardedSuffix, StringComparison.Ordinal))
+            return "it is a value a merge set aside: once nothing uses it, the user drops it with " +
+                (windows
+                    ? $"'{prefix} conflicts --clear {Validation.Printable(NameOf(lookup))}' (from an elevated command prompt)"
+                    : $"'sudo {prefix} conflicts --clear {Validation.Printable(NameOf(lookup))}'");
+        return GaveCode(token) ? BurnedSeedAdvice(token) : null;
+    }
 
     /// <summary>
     /// <c>totp</c>'s read: the code of <paramref name="name"/> as <c>name:totp</c> resolves it (a bare Base32 seed
@@ -96,8 +115,9 @@ public sealed class CommandValues(ISecretLookup inner, DateTimeOffset now, strin
         }
         catch (TotpSeedException ex)
         {
-            throw new TswapException(lookup.Length != name.Length
-                ? PreviousRefusalText(shown, name, ex.Reason)
+            throw new TswapException(
+                lookup.EndsWith(SecretsDb.DiscardedSuffix, StringComparison.Ordinal) ? DiscardedRefusalText(shown, name, ex.Reason, prefix, windows)
+                : lookup.Length != name.Length ? PreviousRefusalText(shown, name, ex.Reason)
                 : RefusalText(shown, name, ex.Reason, prefix, windows));
         }
         using (seed)
@@ -117,7 +137,9 @@ public sealed class CommandValues(ISecretLookup inner, DateTimeOffset now, strin
     }
 
     private static string NameOf(string lookup) =>
-        lookup.EndsWith(SecretsDb.PreviousSuffix, StringComparison.Ordinal) ? lookup[..^SecretsDb.PreviousSuffix.Length] : lookup;
+        lookup.EndsWith(SecretsDb.PreviousSuffix, StringComparison.Ordinal) ? lookup[..^SecretsDb.PreviousSuffix.Length]
+        : lookup.EndsWith(SecretsDb.DiscardedSuffix, StringComparison.Ordinal) ? lookup[..^SecretsDb.DiscardedSuffix.Length]
+        : lookup;
 
     /// <summary>
     /// Code review round 1 (Claude M-2): the refusal for an unusable previous value. It names no <c>get</c> or <c>add</c>,
@@ -125,6 +147,18 @@ public sealed class CommandValues(ISecretLookup inner, DateTimeOffset now, strin
     /// </summary>
     internal static string PreviousRefusalText(string shown, string name, string reason) =>
         $"{shown}: the previous value of secret '{name}' isn't a usable otpauth URI ({reason}) and can give no code, so nothing was substituted.";
+
+    /// <summary>
+    /// Brief T60 (#312): the refusal for a value a merge set aside that is an otpauth URI tswap can't use. It names
+    /// <c>restore --discarded</c> (where the user can correct it), never <c>get</c> or <c>add</c>, which act on the current value.
+    /// </summary>
+    internal static string DiscardedRefusalText(string shown, string name, string reason, string prefix, bool windows) =>
+        $"{shown}: the value of secret '{Validation.Printable(name)}' that a merge set aside isn't a usable otpauth URI ({reason}) and can give " +
+        "no code, so nothing was substituted. The user can put it back with " +
+        (windows
+            ? $"'{prefix} restore {Validation.Printable(name)} --discarded' (from an elevated command prompt)"
+            : $"'sudo {prefix} restore {Validation.Printable(name)} --discarded'") +
+        " and correct it there.";
 
     /// <summary>The refusal for a value that can't give a code; <paramref name="reason"/> holds nothing of the value.</summary>
     internal static string RefusalText(string shown, string name, string reason, string prefix, bool windows) =>

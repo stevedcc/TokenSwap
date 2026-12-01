@@ -15,6 +15,13 @@ internal static class ElevatedCommand
     internal static string For(string prefix, string command, bool windows) =>
         windows ? $"`{prefix} {command}` {WindowsNote}" : $"`sudo {prefix} {command}`";
 
+    /// <summary>
+    /// Brief T60 (#312), ruling R16: the command quoted as a CLI text names it: <c>'sudo {prefix} {command}'</c>, or on
+    /// Windows <c>'{prefix} {command}' (from an elevated command prompt)</c>.
+    /// </summary>
+    internal static string Quoted(string prefix, string command, bool windows) =>
+        windows ? $"'{prefix} {command}' {WindowsNote}" : $"'sudo {prefix} {command}'";
+
     /// <summary>A guide line: the bare command, elevated for this platform (no backticks).</summary>
     public static string Line(string prefix, string command) =>
         OperatingSystem.IsWindows() ? $"{prefix} {command}   {WindowsNote}" : $"sudo {prefix} {command}";

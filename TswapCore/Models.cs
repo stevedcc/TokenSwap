@@ -275,6 +275,9 @@ public record SecretsDb(Dictionary<string, Secret> Secrets) : ISecretLookup
     /// </summary>
     public bool IsBurnedToken(string token)
     {
+        // Brief T60 (#312): a value a merge set aside is never resolved here (ResolveToken refuses it).
+        if (token.EndsWith(DiscardedSuffix, StringComparison.Ordinal))
+            return false;
         var previous = token.EndsWith(PreviousSuffix, StringComparison.Ordinal);
         var name = previous ? token[..^PreviousSuffix.Length] : token;
         return Secrets.TryGetValue(name, out var secret) && (previous ? secret.PreviousBurned : secret.BurnedAt.HasValue);
@@ -288,6 +291,9 @@ public record SecretsDb(Dictionary<string, Secret> Secrets) : ISecretLookup
     /// </summary>
     public string ResolveToken(string token, string? where = null)
     {
+        // Brief T60 (#312): checked before the name lookup and with no 'where', as the ':previous' refusals below.
+        if (token.EndsWith(DiscardedSuffix, StringComparison.Ordinal))
+            throw new TswapException($"'{{{{{token}}}}}': values a merge set aside are read through 'tswap run' on a record vault only.");
         var previous = token.EndsWith(PreviousSuffix, StringComparison.Ordinal);
         var name = previous ? token[..^PreviousSuffix.Length] : token;
         if (!Secrets.TryGetValue(name, out var secret))

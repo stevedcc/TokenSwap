@@ -11,16 +11,20 @@ namespace TswapCli.Commands;
 public sealed class RestoreCommand : ICliCommand
 {
     public string Name => "restore";
-    public string HelpUsage => "restore <name>";
+    public string HelpUsage => "restore <name> [--discarded [--stamp S]]";
     public string Description => "Put back the value a rotation replaced, as a new version (record store)";
     public bool RequiresSudo => true;
 
     public int Execute(CommandContext ctx, string[] args)
     {
-        if (args is not [var name] || name.StartsWith("--"))
+        // Brief T60 (#312): NAME, NAME --discarded, NAME --discarded --stamp S (--stamp S either side of --discarded);
+        // every other form gives the usage line as it was (GLM r9 I-2).
+        if (Parse(args) is not var (name, discarded, stamp))
             throw new UsageException($"sudo {ctx.Prefix} restore <name>");
         Validation.ValidateName(name);
         ctx.RequireSudo("restore");
+        if (discarded)
+            return RestoreDiscarded(ctx, name, stamp);
 
         var config = ctx.Storage.LoadConfig();
         var key = ctx.Unlock(config);
@@ -44,5 +48,66 @@ public sealed class RestoreCommand : ICliCommand
         {
             FingerprintTexts.WarnFormatTwo(ctx.Console.Error, ctx.Prefix, writer.FormatTwoDecoded, FormatTwoUse.Write);
         }
+    }
+
+    /// <summary>
+    /// Brief T60 (#312): <c>restore NAME --discarded [--stamp S]</c>, the value a merge set aside as a new version (the
+    /// entry is retired and its own burn is outstanding again). No per-secret warning (ruling R17: it acts on the entry).
+    /// </summary>
+    private static int RestoreDiscarded(CommandContext ctx, string name, string? stamp)
+    {
+        var config = ctx.Storage.LoadConfig();
+        var key = ctx.Unlock(config);
+        using var writer = ctx.OpenVaultForWrite(key);
+        try
+        {
+            var deleted = writer.Record(name) is { Type: TswapCore.Keyring.RecordType.Tombstone };
+            var version = writer.RestoreDiscarded(name, stamp, ctx.Time.GetUtcNow().UtcDateTime);
+            var restored = writer.Commit()[name];
+
+            var printable = Validation.Printable(name);
+            ctx.Console.Out.WriteLine(
+                $"\n✓ Secret '{printable}' restored to the value machine {ConflictsCommand.Short(version)} wrote at {ConflictsCommand.Time(version)}, " +
+                "which a merge had set aside " +
+                (deleted ? "(the secret is back)." : "(a new version; the value it replaced is now the previous one)."));
+            if (restored?.BurnedAt is not null)
+                ctx.Console.Out.WriteLine(
+                    $"  ⚠ That value was burned ({(restored.BurnReason is { } reason ? BurnedCommand.OneLine(reason) : "no reason given")}); " +
+                    "the burn is outstanding again. Rotate it once the service uses it.");
+            ctx.Console.Out.WriteLine("  Remember to update the external system that uses it.");
+            return 0;
+        }
+        finally
+        {
+            FingerprintTexts.WarnFormatTwo(ctx.Console.Error, ctx.Prefix, writer.FormatTwoDecoded, FormatTwoUse.Write);
+        }
+    }
+
+    /// <summary>The accepted forms, or null for any other (a usage error).</summary>
+    private static (string Name, bool Discarded, string? Stamp)? Parse(string[] args)
+    {
+        string? name = null, stamp = null;
+        var discarded = false;
+        for (var i = 0; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--discarded":
+                    if (discarded) return null;
+                    discarded = true;
+                    break;
+                case "--stamp":
+                    if (stamp is not null || i + 1 >= args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal)) return null;
+                    stamp = args[++i];
+                    break;
+                default:
+                    if (args[i].StartsWith("--", StringComparison.Ordinal) || name is not null) return null;
+                    name = args[i];
+                    break;
+            }
+        }
+        if (name is null || (stamp is not null && !discarded))
+            return null;
+        return (name, discarded, stamp);
     }
 }

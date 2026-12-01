@@ -582,7 +582,7 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
     /// </summary>
     private sealed record MultiLineOccurrence(int Start, int End, int MarkerEnd, int First, int Last, string Token, bool AtLineBreak);
 
-    private static readonly Regex ConsumedMarker = new(@"\G\s*#\s*tswap\s*:\s*[a-zA-Z0-9_-]+(?::previous|:totp)?(?![-\w])");
+    private static readonly Regex ConsumedMarker = new(@"\G\s*#\s*tswap\s*:\s*[a-zA-Z0-9_-]+(?::previous|:totp|:discarded)?(?![-\w])");
 
     /// <summary>
     /// Brief T50b Task 3 (#399): the occurrences in the raw <paramref name="content"/> (and its line-ending views)
@@ -835,9 +835,11 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
     /// <summary>Brief T60 (#312): a hit of a value a merge set aside (indexed as <c>name:discarded</c>, never as a previous value).</summary>
     private static bool IsDiscardedHit(FingerprintHit hit) => !hit.IsPrevious && IsDiscarded(hit.Name);
 
-    /// <summary>Brief T50b: the secret's name in <paramref name="token"/>, without <c>:previous</c>.</summary>
+    /// <summary>Brief T50b: the secret's name in <paramref name="token"/>, without <c>:previous</c> or <c>:discarded</c> (brief T60).</summary>
     private static string BaseName(string token) =>
-        token.EndsWith(SecretsDb.PreviousSuffix, StringComparison.Ordinal) ? token[..^SecretsDb.PreviousSuffix.Length] : token;
+        token.EndsWith(SecretsDb.PreviousSuffix, StringComparison.Ordinal) ? token[..^SecretsDb.PreviousSuffix.Length]
+        : IsDiscarded(token) ? token[..^SecretsDb.DiscardedSuffix.Length]
+        : token;
 
     /// <summary>
     /// Brief T22: the distinct tokens of the encoded (not plain) spans in <paramref name="spans"/>, ordinally. Brief T54:

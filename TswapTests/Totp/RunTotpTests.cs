@@ -395,10 +395,10 @@ public sealed class RunTotpTests : IDisposable
 
         Assert.Equal(1, token.Exit);
         Assert.Contains(
-            "Unknown token '{{t:previous:totp}}': the suffixes are ':previous' (the value the last rotation replaced) and ':totp' (the current code of a TOTP seed).",
+            "Unknown token '{{t:previous:totp}}': the suffixes are ':previous' (the value the last rotation replaced), ':totp' (the current code of a TOTP seed) and ':discarded' (a value a merge set aside).",
             token.Err);
         Assert.Equal(1, marker.Exit);
-        Assert.Contains("Unknown marker '# tswap: t:previous:totp' (line 1): the suffixes are ':previous' and ':totp'.", marker.Err);
+        Assert.Contains("Unknown marker '# tswap: t:previous:totp' (line 1): the suffixes are ':previous', ':totp' and ':discarded'.", marker.Err);
         Assert.Equal(0, _pty.Starts);
     }
 

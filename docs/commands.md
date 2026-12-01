@@ -10,13 +10,15 @@ environment variables against the code; the Files section is not checked.
 
 ## Which commands need sudo
 
-A command whose usage line below starts with `sudo` needs sudo. Four commands mix the two:
+A command whose usage line below starts with `sudo` needs sudo. Five commands mix the two:
 
 - `slot` is marked `sudo` as a whole, but only some of its subcommands check for it.
 - `broker` is marked without `sudo`, but the subcommands that change `broker.json` need it.
 - `vault` is marked `sudo` as a whole, but `vault move` needs none.
 - `field` is marked without `sudo`: setting, removing and showing fields needs none; only `field adopt`, which turns
   a secret value into a visible field, needs it.
+- `conflicts` is marked without `sudo`: listing values a merge set aside and `--ack` need none; only `--clear`, which
+  drops such a value for good, needs it.
 
 This table lists each of their subcommands. "sudo" means it refuses to run without sudo.
 
@@ -49,6 +51,8 @@ This table lists each of their subcommands. "sudo" means it refuses to run witho
 | `field unset` | no | Removes plain fields; no secret value is read or changed |
 | `field show` | no | Prints plain fields only; no secret value is decrypted |
 | `field adopt` | sudo | Decrypts a secret's value and turns it into a visible field (deleting that secret): the one deliberate path from secret to visible, so the owner approves each |
+| `conflicts --ack` | no | Marks a kept value as seen on this machine; it shows and drops no value |
+| `conflicts --clear` | sudo | Drops a value a merge set aside, for good: the only way back to it is an older file put back from before the clear |
 
 A FIDO2 slot, on a YubiKey or a security key of another brand, needs tswap 0.3.0 or newer on every
 machine that opens it: 0.2.x has no FIDO2 slots and can't open a vault through one.
@@ -452,6 +456,14 @@ tswap burned [--json]
 
 List all burned secrets
 
+### conflicts
+
+```
+tswap conflicts [name] [--json] | conflicts --ack <name> [--stamp S] [--by LABEL] | conflicts --clear <name> [--stamp S]
+```
+
+List values a merge set aside, without the values; --ack quietens one, sudo --clear drops it
+
 ### field
 
 ```
@@ -519,7 +531,7 @@ Delete a secret
 ### restore
 
 ```
-sudo tswap restore <name>
+sudo tswap restore <name> [--discarded [--stamp S]]
 ```
 
 Put back the value a rotation replaced, as a new version (record store)

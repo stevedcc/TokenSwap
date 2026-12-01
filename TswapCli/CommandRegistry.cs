@@ -30,6 +30,7 @@ public static class CommandRegistry
         new ApplyCommand(),
         new BurnCommand(),
         new BurnedCommand(),
+        new ConflictsCommand(),
         new FieldCommand(),
         new PromptCommand(),
         new PromptHashCommand(),

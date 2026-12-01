@@ -218,10 +218,63 @@ public sealed class VaultView(RecordVaultStore store, byte[] vaultKey, TextWrite
     public bool HasPreviousValue(string name) => Find(name)?.HasPrevious ?? false;
 
     /// <inheritdoc/>
+    /// <remarks>Brief T60 (#312): <c>name:discarded</c> is burned when the record holds exactly one such value and it is burned.</remarks>
     public bool IsBurnedToken(string token)
     {
-        var (name, previous) = Split(token);
-        return Find(name) is { } info && (previous ? info.PreviousBurned : info.BurnedAt.HasValue);
+        var (name, kind) = Split(token);
+        if (kind == Suffix.Discarded)
+            return !LineageNewerFormat(name) && Discarded(name) is [{ Burn: not null }];
+        return Find(name) is { } info && (kind == Suffix.Previous ? info.PreviousBurned : info.BurnedAt.HasValue);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Brief T60 (#312): from metadata; a tombstone, or a record with a newer-format lineage, gives false.</remarks>
+    public bool HasDiscardedValue(string name)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return Record(name) is { } record && record.Type != RecordType.Tombstone && !LineageNewerFormat(name) && Discarded(name).Count > 0;
+    }
+
+    /// <summary>
+    /// Brief T60 (#312): for a <c>name:discarded</c> token already resolved whose value a merge set aside has no fingerprint
+    /// set, the set computed from the decrypted value with <paramref name="keys"/> (the keys <c>run</c> builds its index with),
+    /// so <c>run</c> masks it; null otherwise. Nothing is written.
+    /// </summary>
+    public FingerprintSet? ComputedSet(string token, FingerprintKeys keys)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(keys);
+        var (name, kind) = Split(token);
+        if (kind != Suffix.Discarded || !_resolved.TryGetValue(token, out var value) || Discarded(name) is not [{ Fingerprints: null }])
+            return null;
+        var bytes = Encoding.UTF8.GetBytes(value);
+        try
+        {
+            return Fingerprinter.Compute(bytes, keys);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+        }
+    }
+
+    /// <summary>The values a merge set aside of <paramref name="name"/>'s record, from its metadata ([] for none or no record).</summary>
+    private IReadOnlyList<DiscardedValue> Discarded(string name) =>
+        Record(name) is { } record ? ValueLineageCodec.Read(record.Extensions).Lineage?.Discarded ?? [] : [];
+
+    /// <summary>
+    /// Brief T60 (#312), ruling R8: true when <paramref name="name"/>'s record had an input with a newer-format lineage (its file in
+    /// <see cref="VaultMetadata.NewerLineageFiles"/> when <see cref="LoadAll"/> listed it, else the opened entry's), or its
+    /// own merged lineage is one.
+    /// </summary>
+    public bool LineageNewerFormat(string name)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (Record(name) is { } record && ValueLineageCodec.Read(record.Extensions).NewerFormat)
+            return true;
+        if (_byName is not null && _byName.ContainsKey(name))
+            return _metadata!.NewerLineageFiles.Contains(FileOf(name));
+        return Open(name).Entry?.LineageNewerFormat == true;
     }
 
     /// <inheritdoc/>
@@ -233,7 +286,10 @@ public sealed class VaultView(RecordVaultStore store, byte[] vaultKey, TextWrite
     public string ResolveToken(string token, string? where = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var (name, previous) = Split(token);
+        var (name, kind) = Split(token);
+        if (kind == Suffix.Discarded)
+            return ResolveDiscarded(token, name, where);
+        var previous = kind == Suffix.Previous;
         if (Find(name) is not { } info)
         {
             ThrowIfUnreadable(name);
@@ -259,6 +315,74 @@ public sealed class VaultView(RecordVaultStore store, byte[] vaultKey, TextWrite
         }
         if (bytes is null) // the record changed since its metadata was read
             throw new TswapException($"Secret '{name}' not found{where}");
+        try
+        {
+            var value = Encoding.UTF8.GetString(bytes);
+            _resolved[token] = value;
+            return value;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+        }
+    }
+
+    /// <summary>
+    /// Brief T60 (#312): <c>name:discarded</c>, the one value a merge set aside of a live record, decrypted once (its
+    /// section only) and cached; every other case refuses, in the brief's order (no record, a newer-format lineage, a
+    /// tombstone, none, several, an earlier-life entry, a section that can't be decrypted).
+    /// </summary>
+    private string ResolveDiscarded(string token, string name, string? where)
+    {
+        var shown = where is null ? $"'{{{{{Validation.Printable(token)}}}}}'" : $"'# tswap: {Validation.Printable(token)}'{where}";
+        var printable = Validation.Printable(name);
+        if (Record(name) is not { } record)
+        {
+            ThrowIfUnreadable(name);
+            throw new TswapException($"Secret '{name}' not found{where}");
+        }
+        if (LineageNewerFormat(name))
+            throw new TswapException(
+                $"{shown}: the record of '{printable}' carries value lineage written by a newer tswap, so this one can't read the values a " +
+                "merge set aside for it. Upgrade tswap.");
+        var views = ConflictDisplay.Of(record, []);
+        if (record.Type == RecordType.Tombstone)
+        {
+            if (views.Count == 0)
+                throw new TswapException($"Secret '{name}' not found{where}");
+            throw new TswapException($"{shown}: '{printable}' was deleted; it has {views.Count} kept value(s): see 'tswap conflicts {printable}'.");
+        }
+        switch (views.Count)
+        {
+            case 0:
+                throw new TswapException($"{shown}: secret '{printable}' has no value a merge set aside.");
+            case > 1:
+                throw new TswapException(
+                    $"{shown}: secret '{printable}' has {views.Count} values a merge set aside, so the token can't tell which. The user can put one " +
+                    $"back with {ConflictDisplay.Elevated($"restore {printable} --discarded --stamp <stamp>", OperatingSystem.IsWindows())} " +
+                    $"(stamps: 'tswap conflicts {printable}').");
+        }
+        if (views[0].EarlierLife)
+            throw new TswapException(
+                $"{shown}: the value of '{printable}' kept from what may be before it was deleted or created again elsewhere can only be put " +
+                $"back by the user: {ConflictDisplay.Elevated($"restore {printable} --discarded", OperatingSystem.IsWindows())}.");
+        if (_resolved.TryGetValue(token, out var cached))
+            return cached;
+
+        var opened = Open(name);
+        if (opened.UnreadableFile is { } file)
+            throw new TswapException(SecretsDb.UnreadableRecordText(name, file));
+        if (opened.Entry is not { } entry)
+            throw new TswapException($"Secret '{name}' not found{where}");
+        byte[] bytes;
+        try
+        {
+            bytes = entry.DecryptDiscarded(views[0].Entry.Version);
+        }
+        catch (UnreadableRecordException ex)
+        {
+            throw new TswapException(SecretsDb.UnreadableRecordText(name, ex.FileName));
+        }
         try
         {
             var value = Encoding.UTF8.GetString(bytes);
@@ -327,9 +451,10 @@ public sealed class VaultView(RecordVaultStore store, byte[] vaultKey, TextWrite
         return FilenameHasher.ComputeFilename(_namesKey, name);
     }
 
-    private static (string Name, bool Previous) Split(string token)
-    {
-        var previous = token.EndsWith(SecretsDb.PreviousSuffix, StringComparison.Ordinal);
-        return (previous ? token[..^SecretsDb.PreviousSuffix.Length] : token, previous);
-    }
+    private enum Suffix { None, Previous, Discarded }
+
+    private static (string Name, Suffix Kind) Split(string token) =>
+        token.EndsWith(SecretsDb.PreviousSuffix, StringComparison.Ordinal) ? (token[..^SecretsDb.PreviousSuffix.Length], Suffix.Previous)
+        : token.EndsWith(SecretsDb.DiscardedSuffix, StringComparison.Ordinal) ? (token[..^SecretsDb.DiscardedSuffix.Length], Suffix.Discarded)
+        : (token, Suffix.None);
 }

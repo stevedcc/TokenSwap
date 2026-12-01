@@ -77,13 +77,15 @@ internal sealed class FingerprintStreamMatcher : IStreamMatcher, IDisposable
     /// A matcher for every retained version of every record in <paramref name="metadata"/> that has a
     /// fingerprint set, and (brief T60) every value a merge set aside that has one, as <c>name:discarded</c>
     /// (<see cref="VaultView.IndexSets"/>; short ones whole-token only), and for <paramref name="shortForms"/> (text to label),
-    /// each matched only where it is delimited. Works only while <paramref name="keys"/> stay undisposed.
+    /// each matched only where it is delimited. Works only while <paramref name="keys"/> stay undisposed. Brief T60 (#312),
+    /// Task 5: <paramref name="extra"/> adds sets that aren't stored (a set computed for a value a merge set aside that has none).
     /// </summary>
-    public static FingerprintStreamMatcher For(VaultMetadata metadata, FingerprintKeys keys, IReadOnlyDictionary<string, string>? shortForms = null)
+    public static FingerprintStreamMatcher For(VaultMetadata metadata, FingerprintKeys keys, IReadOnlyDictionary<string, string>? shortForms = null,
+        IEnumerable<(string Name, bool IsPrevious, FingerprintSet Set)>? extra = null)
     {
         ArgumentNullException.ThrowIfNull(metadata);
         // Brief T60 (#312), Task 4: values a merge set aside too, as name:discarded, in a scanner of their own.
-        var sets = metadata.Records.SelectMany(VaultView.IndexSets).ToList();
+        var sets = metadata.Records.SelectMany(VaultView.IndexSets).Concat(extra ?? []).ToList();
         var discarded = sets.Where(s => IsDiscarded(s.Name)).ToList();
         return new FingerprintStreamMatcher(
             FingerprintScanner.Build(sets.Where(s => !IsDiscarded(s.Name)), keys, ShortValueMatching.WholeToken),

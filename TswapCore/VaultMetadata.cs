@@ -52,6 +52,13 @@ public sealed record VaultMetadata(
     /// file, from its fold's inputs, whether the fold merged or refused.
     /// </summary>
     public IReadOnlySet<string> NewerLineageFiles { get; init; } = new HashSet<string>();
+
+    /// <summary>
+    /// Brief T60 (#312), Task 5: with <see cref="FormatTwoRecords.SkipCountingEntries"/>, the names of records skipped for a
+    /// format 2 file whose format 3 files hold values a merge set aside (tombstones included), read from metadata; empty
+    /// otherwise.
+    /// </summary>
+    public IReadOnlyList<string> SkippedWithEntries { get; init; } = [];
 }
 
 /// <summary>
@@ -65,4 +72,10 @@ public enum FormatTwoRecords
 
     /// <summary>Decoded whole, listed without fingerprints, its values zeroed at once (owner decision 1).</summary>
     Decode,
+
+    /// <summary>
+    /// Brief T60 (#312), Task 5: as <see cref="Skip"/>, and the format 3 files of a skipped record have their metadata read
+    /// to name it in <see cref="VaultMetadata.SkippedWithEntries"/>; <c>export</c> only.
+    /// </summary>
+    SkipCountingEntries,
 }

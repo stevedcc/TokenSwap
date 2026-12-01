@@ -98,7 +98,9 @@ internal static partial class CommandReference
     /// The subcommands of a usage line in either shape: <c>name &lt;a|b|c&gt; ...</c> (the group after the name, split on
     /// <c>|</c>), or <c>name a ... | name b ...</c> (top-level alternatives; in each, the first word after the name once
     /// <c>[...]</c>, <c>&lt;...&gt;</c> and <c>(...)</c> fragments are removed and options skipped). An alternative that does
-    /// not start with the name (an option's other spelling) names none.
+    /// not start with the name (an option's other spelling) names none. Brief T60 (#312): an alternative with no non-option
+    /// word after the name once groups are removed names its first word after the name, an option, as its mode
+    /// (<c>conflicts --ack &lt;name&gt; …</c> gives <c>--ack</c>).
     /// </summary>
     public static IReadOnlyList<string> Subcommands(string name, string helpUsage)
     {
@@ -116,7 +118,7 @@ internal static partial class CommandReference
             var words = alternative.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             if (words.Length < 2 || words[0] != name)
                 continue;
-            var sub = words.Skip(1).FirstOrDefault(w => !w.StartsWith('-'));
+            var sub = words.Skip(1).FirstOrDefault(w => !w.StartsWith('-')) ?? words[1];
             if (sub is not null && !found.Contains(sub))
                 found.Add(sub);
         }

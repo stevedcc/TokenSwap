@@ -283,6 +283,12 @@ public sealed class FieldCommand : ICliCommand
                 if (own.Count > 0)
                     throw new TswapException(
                         $"'{secret}' has fields of its own ({string.Join(", ", own.Select(n => Escaped(n)))}); move them first.");
+                // Brief T60 (#312), Task 5 (design §1.7): adopting deletes SECRET, which drops its values a merge set aside.
+                if (writer.Record(secret) is { } record
+                    && TswapCore.Keyring.ValueLineageCodec.Read(record.Extensions).Lineage is { Discarded.Count: > 0 and var count })
+                    throw new TswapException(
+                        $"'{Validation.Printable(secret)}' has {count} value(s) a merge set aside; see '{ctx.Prefix} conflicts {Validation.Printable(secret)}', " +
+                        "then clear or restore them before adopting it.");
 
                 // As restore decrypts the one it puts back, burned or not.
                 var value = view.ResolveToken(secret);
@@ -424,7 +430,7 @@ public sealed class FieldCommand : ICliCommand
     /// the line and paragraph separators; <c>\</c>, <c>\n</c>, <c>\r</c> and <c>\t</c> as such; with
     /// <paramref name="quote"/> also <c>"</c>.
     /// </summary>
-    private static string Escaped(string text, bool quote = false)
+    internal static string Escaped(string text, bool quote = false)
     {
         var builder = new StringBuilder(text.Length + 2);
         for (var i = 0; i < text.Length; i++)
@@ -458,7 +464,7 @@ public sealed class FieldCommand : ICliCommand
         return builder.ToString();
     }
 
-    private static bool IsShown(UnicodeCategory category) => category is not (UnicodeCategory.Control or UnicodeCategory.Format
+    internal static bool IsShown(UnicodeCategory category) => category is not (UnicodeCategory.Control or UnicodeCategory.Format
         or UnicodeCategory.Surrogate or UnicodeCategory.PrivateUse or UnicodeCategory.OtherNotAssigned
         or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator);
 }
