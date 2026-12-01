@@ -2,7 +2,7 @@
 
 **Let your AI agent use passwords without ever seeing them. Hardware-backed (YubiKey, FIDO2, TPM, Secure Enclave), no server, Linux, macOS (Apple silicon) and Windows.**
 
-![Claude Code deploys a Helm chart that needs two passwords: tswap generates them, values.yaml gets # tswap: markers, helm runs through tswap run, and the admin login works without the agent holding a password](docs/media/demo.gif)
+![Asked only to deploy a Helm chart and check the admin login, Claude Code loads the tswap skill by itself: tswap generates both passwords, values.yaml gets # tswap: markers, helm runs through tswap run, and the admin login works without the agent holding a password](docs/media/demo.gif)
 
 Maintained by Steven (Steve) Crawford ([stevedcc](https://github.com/stevedcc), [crawford.dev](https://crawford.dev)).
 
@@ -49,6 +49,11 @@ completions for your user.
 mkdir -p ~/tswap && cd ~/tswap
 curl -LO https://github.com/stevedcc/TokenSwap/releases/latest/download/tswap-osx-arm64.pkg
 sudo installer -pkg tswap-osx-arm64.pkg -target /
+```
+
+Then write the per-user install script:
+
+```bash
 tswap installscript > installTswap.sh
 ```
 
@@ -97,7 +102,7 @@ powershell -ExecutionPolicy Bypass -File .\installTswap.ps1
 You need one hardware backend: a YubiKey (on Linux with Yubico's udev rule), a FIDO2 security key, a TPM 2.0
 (Windows, or Linux with `tpm2-tools`) or a Mac's Secure Enclave ([prerequisites](docs/install.md#prerequisites)).
 Every release file and the `.tar.gz` for macOS: [Installing tswap](docs/install.md); releases before v0.3.0
-are unsigned: [Older releases](docs/install.md#older-releases-unsigned).
+are unsigned (on Windows, before v0.3.1-rc.2): [Older releases](docs/install.md#older-releases-unsigned).
 
 ### Setting up: the guided `tswap init`
 
