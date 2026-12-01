@@ -16,11 +16,13 @@ namespace TswapTests;
 /// local swtpm, never the machine's real TPM:
 /// <code>
 ///   swtpm socket --tpm2 --tpmstate dir=&lt;tmp&gt; --server type=tcp,port=2321 --ctrl type=tcp,port=2322 --flags not-need-init,startup-clear
-///   TPM2TOOLS_TCTI=swtpm:port=2321 ./runtests.sh --tpm
+///   TPM2TOOLS_TCTI=swtpm:host=127.0.0.1,port=2321 ./runtests.sh --tpm
 /// </code>
-/// Each wrong-password test counts towards the TPM's dictionary-attack counter. On a simulator
-/// (<c>TPM2TOOLS_TCTI</c> starting <c>swtpm</c>) the class clears the counter before each test with the empty
-/// lockout auth swtpm starts with; on any other TPM it never touches the lockout.
+/// Each wrong-password test counts towards the TPM's dictionary-attack counter. Issue #471: every test is gated
+/// (<see cref="TpmGate"/>): it runs only when <c>TPM2TOOLS_TCTI</c> names a simulator or <c>TSWAP_TEST_REAL_TPM=1</c>,
+/// and the six that fail an authorisation or read the lockout (<c>[TpmSimulatorFact]</c>) on a simulator only. On a
+/// simulator the class clears the counter before each test with the empty lockout auth swtpm starts with; on any other
+/// TPM it never touches the lockout.
 /// </summary>
 [SupportedOSPlatform("linux")]
 [Trait("Category", "Tpm")]
@@ -32,7 +34,7 @@ public sealed class LinuxTpmPasswordTests
     public LinuxTpmPasswordTests(ITestOutputHelper output)
     {
         _output = output;
-        if (Environment.GetEnvironmentVariable("TPM2TOOLS_TCTI")?.StartsWith("swtpm", StringComparison.Ordinal) == true)
+        if (TpmGate.IsSimulator(Environment.GetEnvironmentVariable("TPM2TOOLS_TCTI")))
             TpmTestTools.Run("tpm2_dictionarylockout", null, "-c");
     }
 
@@ -70,7 +72,7 @@ public sealed class LinuxTpmPasswordTests
         return loaded;
     }
 
-    [Fact]
+    [TpmFact]
     public void SealUnseal_WithPassword_RoundTrips()
     {
         IHardwareEnrolmentService enrolment = new LinuxTpmHardwareService();
@@ -81,7 +83,7 @@ public sealed class LinuxTpmPasswordTests
         Assert.Equal(kek, new LinuxTpmHardwareService().Unlock(ConfigWith(hwBlob), _ => 0, () => password.Clone()));
     }
 
-    [Fact]
+    [TpmSimulatorFact]
     public void AuthValue_IsTheRaw32Bytes()
     {
         // Sealed through tswap with stretched bytes S: tpm2_unseal -p hex:<S> opens it, an empty auth doesn't.
@@ -109,7 +111,7 @@ public sealed class LinuxTpmPasswordTests
         }
     }
 
-    [Fact]
+    [TpmSimulatorFact]
     public void WrongPassword_OneTpmAttempt_RightMessage()
     {
         using var right = Password(0x11);
@@ -137,7 +139,7 @@ public sealed class LinuxTpmPasswordTests
         Assert.Contains("0x98E", Assert.Single(stderrs), StringComparison.OrdinalIgnoreCase); // the code seen (ruling 18)
     }
 
-    [Fact]
+    [TpmFact]
     public void Attributes_HaveNoNoda()
     {
         using var password = Password(0x33);
@@ -164,7 +166,7 @@ public sealed class LinuxTpmPasswordTests
         }
     }
 
-    [Fact]
+    [TpmSimulatorFact]
     public void StrippedHeader_StillNeedsThePassword()
     {
         // Ruling 3: without the password bit the slot looks password-free; the unseal then has no auth, and the
@@ -182,7 +184,7 @@ public sealed class LinuxTpmPasswordTests
         Assert.Equal(VaultPasswordMessages.StrippedHeader, ex.Message);
     }
 
-    [Fact]
+    [TpmSimulatorFact]
     public void StrippedHeader_V020RsaSlot_StillNeedsThePassword()
     {
         // A v0.2.0 password slot (RSA, TSTP 0x01) with its header removed: read as a legacy package, the RSA
@@ -196,23 +198,18 @@ public sealed class LinuxTpmPasswordTests
         Assert.Equal(VaultPasswordMessages.StrippedHeader, ex.Message);
     }
 
-    [Fact]
+    [TpmSimulatorFact]
     public void LockoutProbe_ReadsTheFlag()
     {
         // swtpm starts with an empty lockout auth.
         Assert.True(TpmLockoutProbe.IsLockoutAuthEmpty());
     }
 
-    [Fact]
+    [TpmSimulatorFact]
     public void Lockout_RightMessage()
     {
-        // swtpm only: drive the TPM into dictionary-attack lockout with wrong passwords, then check the
-        // message. The class's constructor clears the lockout again for the next test.
-        if (Environment.GetEnvironmentVariable("TPM2TOOLS_TCTI")?.StartsWith("swtpm", StringComparison.Ordinal) != true)
-        {
-            _output.WriteLine("SKIPPED: only against swtpm (it would lock a real TPM out)");
-            return;
-        }
+        // A simulator only ([TpmSimulatorFact], issue #471): drive the TPM into dictionary-attack lockout with wrong
+        // passwords, then check the message. The class's constructor clears the lockout again for the next test.
         using var right = Password(0x55);
         using var wrong = Password(0x66);
         IHardwareEnrolmentService enrolment = new LinuxTpmHardwareService();
