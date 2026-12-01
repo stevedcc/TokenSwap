@@ -562,6 +562,7 @@ public sealed class ToCommentDiscardedTests
     [InlineData("list:\n  - |\n    {0}\n    {1}\n", 3, 4)] // nested under a list
     [InlineData("key: &anchor |\n  {0}\n  {1}\n", 2, 3)] // an anchor
     [InlineData("key: >\n  {0}\n  {1}\n", 2, 3)] // folded: the stripped form ignores how the lines are joined
+    [InlineData("key: |\n  {0}\n  {1}\n  extra line\n", 2, 3)] // code review t4r8 (GLM 4): a plain block holding the value plus a line
     public void AMultiLineValueInABlockNoPathReads_IsReportedOnceByTheSafetyNet(string template, int first, int last)
     {
         var content = string.Format(template, V1, V2);
@@ -574,6 +575,80 @@ public sealed class ToCommentDiscardedTests
             Assert.Empty(report.Changes);
             Assert.Equal([(first, last, token, SkippedReason.UnconvertedValue)], Skipped(report));
         }
+    }
+
+    /// <summary>
+    /// Code review t4r8 (MiMo Important 1, GLM 3): a short multi-line value (under 8 characters) delimited where it stands
+    /// is found by the safety net too (T30's rule: short values only where delimited, as everywhere else).
+    /// </summary>
+    [Theory]
+    [InlineData("key: |#c\n  a1\n  b2\n", 2, 3)]
+    [InlineData("h#y: |\n  a1\n  b2\n", 2, 3)]
+    [InlineData("items:\n  - key: |\n      a1\n      b2\n    sib: x\n", 3, 4)]
+    [InlineData("key: |\n    a1\n    b2\n  # note\n", 2, 3)]
+    public void AShortMultiLineValueInABlockNoPathReads_IsReportedByTheSafetyNet(string content, int first, int last)
+    {
+        foreach (var token in new[] { "x", "x:discarded" })
+            Assert.Equal([(first, last, token, SkippedReason.UnconvertedValue)], Skipped(Report(content, (token, "a1\nb2"))));
+        // Undelimited (inside a word on both edges), it is no occurrence (T30).
+        Assert.Empty(Report("key: |#c\n  za1\n  b2z\n", ("x", "a1\nb2")).Skipped);
+    }
+
+    /// <summary>
+    /// Code review t4r8 (MiMo Minor 2): the stripped form twice in a block, once over two lines and once inside a word on
+    /// the last line: the two-line occurrence is reported; the in-word one is no occurrence of a current value (tocomment's
+    /// word boundary), as on every other path.
+    /// </summary>
+    [Fact]
+    public void AStrippedFormTwiceInABlock_TheTwoLineOccurrenceIsReported()
+    {
+        const string v = "QaoOCXJSnhbwcg\nQbIJAhc6rGdI5p";
+        var report = Report("u0: |  # c\n  QaoOCXJSnhbwcg\n  QbIJAhc6rGdI5pQaoOCXJSnhbwcgQbIJAhc6rGdI5p\n", ("x", v));
+
+        Assert.Equal([(2, 3, "x", SkippedReason.UnconvertedValue)], Skipped(report));
+        Assert.Empty(report.Unreplaced);
+    }
+
+    /// <summary>Code review t4r8 (GLM 2): an encoded form on a line of the value no longer silences the value.</summary>
+    [Fact]
+    public void AnEncodedFormOnALineOfTheValue_SilencesNothing()
+    {
+        var b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes("AAAA\nBBBB"));
+        var report = Report($"key: |\n  {b64} AAAA\n  BBBB\n", ("x", "AAAA\nBBBB"));
+
+        Assert.Equal([new UnreplacedLine(2, "x")], report.Unreplaced);
+        Assert.Equal([(2, 3, "x", SkippedReason.UnconvertedValue)], Skipped(report));
+    }
+
+    /// <summary>
+    /// Code review t4r8 (GLM 1): a live value the selection dropped, on the same lines as the selected one's report, is
+    /// reported: another value's report over its lines covers it only when that occurrence has its span.
+    /// </summary>
+    [Fact]
+    public void AValueTheSelectionDropped_OnTheSameLinesAsAnother_IsReported()
+    {
+        var report = Matcher([], ("s1", "one-x\ntwo-x"), ("s2", "Aone-x\ntwo")).ToCommentReport("k: Aone-x\ntwo-x\n");
+
+        Assert.Equal([(1, 2, "s1", SkippedReason.NotWholeValue), (1, 2, "s2", SkippedReason.UnconvertedValue)], Skipped(report));
+    }
+
+    /// <summary>
+    /// Code review t4r8 (MiMo Minor 3, GLM 5): the net folds as R26 "Once": two overlapping values of one secret stay two
+    /// reports; one inside another is one; one value under two tokens is the ordinally first's; a one-line report of the
+    /// token inside its net occurrence folds into it. And a CRLF file (GLM 9).
+    /// </summary>
+    [Fact]
+    public void TheSafetyNetFoldsAsR26Once()
+    {
+        var overlap = Report($"key: |#c\n  {P1}\n  {P2}\n  {P3}\n", ("x:discarded", $"{P1}\n{P2}"), ("x:discarded", $"{P2}\n{P3}"));
+        var inside = Report("key: |#c\n  AB\n  CDEFGHIJ\n", ("x:discarded", "AB\nCDEFGHIJ"), ("x:discarded", "CDEFGHIJ"));
+        var shared = Report($"key: |#c\n  {V1}\n  {V2}\n", ("z:discarded", $"{V1}\n{V2}"), ("x:discarded", $"{V1}\n{V2}"));
+        var crlf = Report($"key: |#c\r\n  {V1}\r\n  {V2}\r\n", ("x", $"{V1}\n{V2}"));
+
+        Assert.Equal([(2, 3, "x:discarded", SkippedReason.UnconvertedValue), (3, 4, "x:discarded", SkippedReason.UnconvertedValue)], Skipped(overlap));
+        Assert.Equal([(2, 3, "x:discarded", SkippedReason.UnconvertedValue)], Skipped(inside));
+        Assert.Equal([(2, 3, "x:discarded", SkippedReason.UnconvertedValue)], Skipped(shared));
+        Assert.Equal([(2, 3, "x", SkippedReason.UnconvertedValue)], Skipped(crlf));
     }
 
     [Fact]

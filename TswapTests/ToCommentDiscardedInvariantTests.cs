@@ -18,8 +18,8 @@ namespace TswapTests;
 /// can carry). Two carve-outs, each narrow: a one-line placement sharing its line with another placement whose token set
 /// overlaps its own only in part is not judged (whose report is whose can't be told; generated sets are equal or
 /// disjoint); and (code review t4r7, Case 321) a one-line placement is not judged when a placement of an overlapping token
-/// set on its line has a survival that can't be told (some of its text's places survived, some not), since how many
-/// reports that line owes can't be told either. Blocks whose header tswap recognises but doesn't read must be reported
+/// set whose lines take in its line has a survival that can't be told (some of its text's places survived, some not),
+/// since how many reports that line owes can't be told either. Both are counted and capped per run (code review t4r8). Blocks whose header tswap recognises but doesn't read must be reported
 /// once each, on the header line (controller ruling T60 Task 4 r6), unless the r7 safety net reports a value inside the
 /// block (that report is then the one).
 /// The generator is seeded (no clock, no unseeded randomness);
@@ -65,7 +65,10 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
         ["none", "y-is-entry", "y-holds-entry", "x-and-z", "straddle-prose", "straddle-comment", "y-is-multi", "space",
          "overlapping-multi", "previous-is-entry", "trailing-lf", "multi-m-and-z", "break-break", "break-space-break",
          "leading-break", "same-secret-inside", "same-secret-overlap", "same-secret-disjoint",
-         "multi-and-line-apart", "multi-and-line-outside", "multi-and-line-inside"];
+         "multi-and-line-apart", "multi-and-line-outside", "multi-and-line-inside", "short-multi"];
+
+    /// <summary>Code review t4r8 (GLM 6, MiMo Minor 4): the most placements each carve-out may leave unjudged, per run.</summary>
+    private const int CarveOutCeiling = 25;
 
     [Fact]
     public void Tocomment_EveryDiscardedOccurrence_EndsInExactlyOneReport_NeverNoneNeverTwo_OverGeneratedFiles()
@@ -74,12 +77,18 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
         var rng = new Random(Seed);
         var checkedOccurrences = 0;
         Dictionary<string, int> byShape = Shapes.ToDictionary(s => s, _ => 0), byRelation = Relations.ToDictionary(r => r, _ => 0);
+        Dictionary<string, int> carveOuts = new() { ["~partial-token-set"] = 0, ["~unknown-survival"] = 0 };
         for (var n = 0; n < Cases; n++)
         {
             var @case = Generate(rng);
             var (failure, count, judged) = Check(@case, keys);
             foreach (var (shape, value) in judged)
             {
+                if (carveOuts.ContainsKey(shape))
+                {
+                    carveOuts[shape]++;
+                    continue;
+                }
                 byShape[shape]++;
                 // Code review t4r2 (GLM Minor 1): a relation counts only occurrences of its own value.
                 if (value.Length > 0 && (@case.RelationValue is null || value == @case.RelationValue))
@@ -98,6 +107,10 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
         output.WriteLine($"{checkedOccurrences} occurrences checked over {Cases} files.");
         output.WriteLine("By shape: " + string.Join(", ", byShape.Select(kv => $"{kv.Key} {kv.Value}")));
         output.WriteLine("By relation: " + string.Join(", ", byRelation.Select(kv => $"{kv.Key} {kv.Value}")));
+        output.WriteLine("Carve-outs (not judged): " + string.Join(", ", carveOuts.Select(kv => $"{kv.Key[1..]} {kv.Value}")));
+        // Code review t4r8: the carve-outs stay narrow: counted, with a ceiling.
+        Assert.All(carveOuts, kv => Assert.True(kv.Value <= CarveOutCeiling,
+            $"Carve-out '{kv.Key[1..]}' left {kv.Value} placements unjudged (ceiling {CarveOutCeiling})."));
         Assert.True(checkedOccurrences >= Cases, $"Only {checkedOccurrences} occurrences were checked: the generator places too few.");
         // Code review t4r1 (MiMo Finding 4): an edit that stops exercising one shape or relation fails here, not silently.
         Assert.All(byShape, kv => Assert.True(kv.Value >= Floor, $"Shape '{kv.Key}' was judged {kv.Value} times (floor {Floor})."));
@@ -126,7 +139,7 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
         string? d5 = null;
         string? overlap = null;
         string relation;
-        switch (rng.Next(24))
+        switch (rng.Next(26))
         {
             case 0 or 1: vy = d1; relation = "y-is-entry"; break; // y's current value is x's entry
             case 2: vy = "Yp-" + d1 + "-q"; relation = "y-holds-entry"; break; // y's value holds x's entry as a proper part
@@ -146,6 +159,8 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
             case 10: vp = d1; relation = "previous-is-entry"; break; // x's previous value is x's entry (GLM M6)
             case 11: d1 = Random(rng, "Da", 14) + "\n"; relation = "trailing-lf"; break; // only a final line break (GLM I1)
             case 12: d2 = dm; relation = "multi-m-and-z"; break; // m and z hold one multi-line value (code review t4r2, MiMo F2)
+            // Code review t4r8 (MiMo Important 1): a short multi-line value (under 8 characters), reported where delimited.
+            case 24: d1 = Random(rng, "s", 2) + "\n" + Random(rng, "t", 2); relation = "short-multi"; break;
             // Code review t4r3 (MiMo Important 1): text on one line with whitespace line breaks around it.
             case 13: d1 = Random(rng, "Da", 14) + "\n\n"; relation = "break-break"; break;
             case 14: d1 = Random(rng, "Da", 14) + "\n \n"; relation = "break-space-break"; break;
@@ -179,7 +194,7 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
         // The value each relation is about, and the text that places it (picked first: the pool is used from its end).
         var (relationValue, forced) = relation switch
         {
-            "y-is-entry" or "x-and-z" or "space" or "previous-is-entry" or "trailing-lf" or "break-break" or "break-space-break"
+            "y-is-entry" or "x-and-z" or "space" or "previous-is-entry" or "trailing-lf" or "break-break" or "break-space-break" or "short-multi"
                 or "leading-break" => (d1, d1),
             "y-holds-entry" => (d1, vy),
             "straddle-prose" or "straddle-comment" or "overlapping-multi" => (d2, overlap),
@@ -219,7 +234,7 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
             var multi = p.Contains('\n');
             // A value whose only line break is its last is placed as a block, or as a line (its break the line's own).
             var trailing = multi && p.IndexOf('\n') == p.Length - 1;
-            var template = trailing ? new[] { 1, 7, 10 }[rng.Next(3)] : multi ? new[] { 1, 2, 3, 7, 10 }[rng.Next(5)] : rng.Next(1, 11);
+            var template = trailing ? new[] { 1, 7, 7, 10 }[rng.Next(4)] : multi ? new[] { 1, 2, 3, 7, 10 }[rng.Next(5)] : rng.Next(1, 11);
             var shape = multi && template != 7 ? "multi-line" : null;
             switch (template)
             {
@@ -391,6 +406,8 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
                     var textLines = block.Text.Split('\n');
                     var valueLines = value.Split('\n');
                     var own = Array.FindIndex(textLines, l => l.Trim() == valueLines[0]);
+                    if (own < 0)
+                        throw new InvalidOperationException($"the generator placed a block without its value's first line: {Escape(block.Text)}");
                     (first, last) = (keyLine + own, keyLine + own + valueLines.Length - 1);
                 }
                 var longest = value.Split('\n').MaxBy(static l => l.Length)!;
@@ -449,9 +466,18 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
                 || (!multi && q.First == p.First && q.Last == p.Last && !Contains(p, q) && q.Group.SetEquals(p.Group)))).ToList();
             if (!multi && placements.Exists(q => !ReferenceEquals(q, p) && Owns(q) && q.First == p.First && q.Last == p.Last
                     && q.Group.Overlaps(p.Group) && !q.Group.SetEquals(p.Group)))
+            {
+                shapes.Add(("~partial-token-set", ""));
                 continue; // tokens shared only in part on one line: whose report is whose can't be told
-            if (!multi && placements.Exists(q => !ReferenceEquals(q, p) && q.Survived is null && q.First == p.First && q.Group.Overlaps(p.Group)))
-                continue; // a line-mate whose survival can't be told: how many reports the line owes can't be told either
+            }
+            // A placement of an overlapping token set whose lines take in this placement's line, with a survival that can't
+            // be told: how many reports the line owes can't be told either.
+            if (!multi && placements.Exists(q => !ReferenceEquals(q, p) && q.Survived is null && q.First <= p.First && p.First <= q.Last
+                    && q.Group.Overlaps(p.Group)))
+            {
+                shapes.Add(("~unknown-survival", ""));
+                continue;
+            }
             var expected = owners.Count;
             var described = $"value {Escape(p.Value)} of {string.Join("/", p.Group.Order(StringComparer.Ordinal))} on lines {p.First}-{p.Last} " +
                 $"(survived: {p.Survived}, expected {expected}) got [{string.Join(", ", reports.Select(r => $"{r.Token}:{r.Reason}({r.First}-{r.Last})"))}]";

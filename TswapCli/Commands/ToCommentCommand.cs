@@ -137,7 +137,8 @@ public sealed class ToCommentCommand : ICliCommand
                     "indentation, which YAML refuses; values in it were not checked or converted as a whole. Check it by hand.");
                 continue;
             }
-            // Controller ruling (T60 Task 4 r7): the safety net's report (names printable, R24).
+            // Controller ruling (T60 Task 4 r7): the safety net's report (names printable, R24); always over several lines,
+            // so "lines N-M hold".
             if (value.Reason == SkippedReason.UnconvertedValue)
             {
                 ctx.Console.Error.WriteLine(

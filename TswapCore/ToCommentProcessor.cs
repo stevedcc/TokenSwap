@@ -229,8 +229,8 @@ public static class ToCommentProcessor
     /// T22's <c>BlockStart</c> recognises (not itself block content, followed by a content line, a blank one counting as
     /// T22 counts it) whose header is not <c>LiteralBlockKey</c>'s plain <c>key: |</c> form (an indentation indicator, a
     /// tag or an anchor, a comment, a folded <c>&gt;</c>, a bare <c>- |</c>). Shapes <c>BlockStart</c> doesn't recognise
-    /// (a comment glued to the header, a key holding <c>#</c>) get no warning here; the r7 safety net reports a value in
-    /// them.
+    /// (a comment glued to the header, a key holding <c>#</c>) get no warning here; the r7 safety net reports a multi-line
+    /// value tswap holds in them (a short one only where delimited, as T30 has it).
     /// </summary>
     internal static bool IsUnreadBlockHeader(string[] lines, int index, bool[] blockContent) =>
         !blockContent[index] && index + 1 < blockContent.Length && blockContent[index + 1]

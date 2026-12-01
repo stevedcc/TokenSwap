@@ -68,9 +68,10 @@ public enum SkippedReason
     AmbiguousBlock,
 
     /// <summary>
-    /// Controller ruling (T60 Task 4 r7, fail closed): a multi-line value tswap holds, found in the file with its line
-    /// structure and indentation ignored (its whitespace-stripped form over several lines), that no other path reported or
-    /// replaced (in a block tswap couldn't read, or dropped by a selection). Never converted.
+    /// Controller ruling (T60 Task 4 r7, fail closed): a form of a multi-line value tswap holds, found in the file with its
+    /// line structure and indentation ignored (its whitespace-stripped form over several lines; a short value only where
+    /// delimited, T30), that no other path reported or replaced (in a block tswap couldn't read, or dropped by a selection).
+    /// Never converted. Always over several lines.
     /// </summary>
     UnconvertedValue,
 }
