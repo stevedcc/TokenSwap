@@ -814,6 +814,28 @@ public sealed class ConflictWarningTests : IDisposable
         Assert.Equal(text, File.ReadAllText(file));
     }
 
+    /// <summary>
+    /// Controller ruling (T60 Task 4 r7): end to end, a multi-line value in a block tswap can't read (a comment glued to
+    /// its header) is reported by the safety net; the file is unchanged and "No secrets found." is never printed.
+    /// </summary>
+    [Fact]
+    public void ToComment_OfAStoredMultiLineValueInABlockTswapCantRead_Warns()
+    {
+        _a.Ok("LineOne-aaaa\nLineTwo-bbbb", "ingest", "pem");
+        var file = System.IO.Path.Combine(_a.Dir, "input.yaml");
+        const string text = "key: |#note\n  LineOne-aaaa\n  LineTwo-bbbb\n";
+        File.WriteAllText(file, text);
+
+        var (exit, _, stderr) = _a.Run("", "tocomment", file);
+
+        Assert.Equal(0, exit);
+        Assert.Contains("Warning: lines 2-3 hold a value tswap has ('pem') that it couldn't convert. Check it by hand."
+            + Environment.NewLine, stderr);
+        Assert.Contains("File unchanged.", stderr);
+        Assert.DoesNotContain("No secrets found.", stderr);
+        Assert.Equal(text, File.ReadAllText(file));
+    }
+
     [Fact]
     public void ToComment_OfAnEntrysValueBesideAnotherSecret_ReplacesTheOther_WarnsForTheEntry()
     {

@@ -61,16 +61,24 @@ public enum SkippedReason
     UnreadBlockHeader,
 
     /// <summary>
-    /// Code review t4r6 (GLM Important 1, Minor 2): a literal block tswap refuses to read because YAML would read it
-    /// differently or refuse it (a tab in its indentation, a leading blank line longer than it). Reported on the key's
-    /// line, with no token.
+    /// Code review t4r6 (GLM Important 1, Minor 2): a literal block tswap refuses to read because YAML refuses it (a tab in
+    /// its indentation, a leading blank line longer than it). Reported on the key's line, with no token (r7: dropped when
+    /// the safety net reports a value inside the block).
     /// </summary>
     AmbiguousBlock,
+
+    /// <summary>
+    /// Controller ruling (T60 Task 4 r7, fail closed): a multi-line value tswap holds, found in the file with its line
+    /// structure and indentation ignored (its whitespace-stripped form over several lines), that no other path reported or
+    /// replaced (in a block tswap couldn't read, or dropped by a selection). Never converted.
+    /// </summary>
+    UnconvertedValue,
 }
 
 /// <summary>
 /// Brief T50b (#394, #399): an occurrence of the value of <see cref="Token"/> (<c>name</c>, <c>name:previous</c>, or, brief
-/// T60, <c>name:discarded</c>)
+/// T60, <c>name:discarded</c>), or (T60 r6, <see cref="SkippedReason.UnreadBlockHeader"/> and
+/// <see cref="SkippedReason.AmbiguousBlock"/>) a block reported with an empty <see cref="Token"/> and no occurrence,
 /// that <c>tocomment</c> found and left in place, on lines <see cref="FirstLine"/> to <see cref="LastLine"/> of the
 /// input file (equal for a value on one line). It carries no text.
 /// </summary>

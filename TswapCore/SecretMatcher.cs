@@ -361,6 +361,7 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
             if (!reportedDiscarded.Exists(d => d.Token == report.Token && d.Start <= start && end <= d.End))
                 skipped.Add(report);
         }
+        SafetyNet(content, lineStarts, blockContent, replacedRanges, skipped, unreplaced, lineSetAside);
         List<SkippedValue> ordered = [.. skipped.OrderBy(static s => s.FirstLine).ThenBy(static s => s.LastLine)
             .ThenBy(static s => s.Token, StringComparer.Ordinal)];
         return new ToCommentReport(string.Join('\n', lines.Where((_, i) => !linesToRemove.Contains(i))), diffs, unreplaced,
@@ -672,6 +673,78 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
         if (!ToCommentProcessor.FillsBack(before, last[valueEnd..markerEnd], after, envForm: false))
             return null;
         return before + ToCommentProcessor.Replacement(occurrence.Token) + after;
+    }
+
+    /// <summary>
+    /// Controller ruling (T60 Task 4 r7, fail closed): after every other path, the file is scanned with its whitespace
+    /// (CR, LF, space, tab) removed, so a multi-line value's whitespace-stripped form is found whatever the indentation,
+    /// line structure, header or chomping of the block holding it. A hit over several lines that no replacement removed
+    /// whole and no report covers (one of its own token on its lines, or another token's over all of them) is reported
+    /// <see cref="SkippedReason.UnconvertedValue"/>, never converted; occurrences fold as R26 "Once" folds them. A block warning
+    /// with no token (<see cref="SkippedReason.UnreadBlockHeader"/>, <see cref="SkippedReason.AmbiguousBlock"/>) whose
+    /// content holds such a report is dropped: the occurrence's report is the one report for it. The scan is one more pass
+    /// over the file like <see cref="SelectMultiLine"/>'s (the index's rolling hash per stored length).
+    /// </summary>
+    private void SafetyNet(string content, List<int> lineStarts, bool[] blockContent, List<(int Start, int End)> replacedRanges,
+        List<SkippedValue> skipped, List<UnreplacedLine> unreplaced, List<(SkippedValue Report, int Start, int End)> lineSetAside)
+    {
+        var view = new System.Text.StringBuilder(content.Length);
+        List<int> raw = new(content.Length);
+        for (var i = 0; i < content.Length; i++)
+        {
+            if (content[i] is '\r' or '\n' or ' ' or '\t')
+                continue;
+            view.Append(content[i]);
+            raw.Add(i);
+        }
+        int LineOf(int at)
+        {
+            var index = lineStarts.BinarySearch(at);
+            return index >= 0 ? index : ~index - 1;
+        }
+        List<(int Start, int End, int First, int Last, string Token)> found = [];
+        foreach (var hit in index.Scan(view.ToString()))
+        {
+            if (hit.Kind.BaseKind() != VariantKind.WhitespaceStripped || index.IsShortValue(hit))
+                continue;
+            var (start, end) = (raw[hit.Start], raw[hit.Start + hit.Length - 1] + 1);
+            var (first, last) = (LineOf(start), LineOf(end - 1));
+            if (first == last)
+                continue;
+            var token = hit.IsPrevious ? hit.Name + SecretsDb.PreviousSuffix : hit.Name;
+            var gone = Enumerable.Range(hit.Start, hit.Length).All(v => replacedRanges.Exists(r => r.Start <= raw[v] && raw[v] < r.End));
+            // Covered only by a report over all its lines (its own token's, or another token's holding the same text).
+            var reported = skipped.Exists(r => r.Token.Length > 0 && r.FirstLine <= first + 1 && last + 1 <= r.LastLine)
+                           || unreplaced.Exists(u => u.Token == token && first + 1 <= u.LineNumber && u.LineNumber <= last + 1);
+            if (!gone && !reported)
+                found.Add((start, end, first, last, token));
+        }
+        // R26 "Once": one span under several tokens is the ordinally first's; one token's overlapping hits are one.
+        List<(int Start, int End, int First, int Last, string Token)> kept = [];
+        foreach (var hit in found.GroupBy(static f => (f.Start, f.End)).Select(static g => g.MinBy(static f => f.Token, StringComparer.Ordinal))
+                     .OrderBy(static f => f.Start).ThenByDescending(static f => f.End))
+        {
+            var same = kept.FindIndex(k => k.Token == hit.Token && k.Start < hit.End && hit.Start < k.End);
+            if (same >= 0)
+                kept[same] = kept[same] with { End = Math.Max(kept[same].End, hit.End), Last = Math.Max(kept[same].Last, hit.Last) };
+            else
+                kept.Add(hit);
+        }
+        foreach (var hit in kept)
+            skipped.Add(new SkippedValue(hit.First + 1, hit.Last + 1, hit.Token, SkippedReason.UnconvertedValue));
+        // As the controller's r3 fold: a one-line report of a token wholly inside its own safety-net occurrence is that one.
+        skipped.RemoveAll(r => lineSetAside.Exists(l => ReferenceEquals(l.Report, r)
+            && kept.Exists(k => k.Token == r.Token && k.Start <= l.Start && l.End <= k.End)));
+        // A block warning whose block holds a safety-net report is that report's (one report for one occurrence).
+        skipped.RemoveAll(r => r.Token.Length == 0 && r.Reason is SkippedReason.UnreadBlockHeader or SkippedReason.AmbiguousBlock
+            && kept.Exists(k => BlockLast(r.FirstLine - 1) is var end && r.FirstLine <= k.First && k.Last <= end));
+        int BlockLast(int header)
+        {
+            var j = header + 1;
+            while (j < blockContent.Length && blockContent[j])
+                j++;
+            return j - 1;
+        }
     }
 
     /// <summary>Brief T60 (#312): whether <paramref name="token"/> names a value a merge set aside (<c>name:discarded</c>).</summary>

@@ -496,11 +496,15 @@ public sealed class ToCommentDiscardedTests
     /// longer than the indentation, and a tab inside a line's indentation (blank or not): not adopted, and never silent,
     /// for a current value and a value a merge set aside alike.
     /// </summary>
+    /// <remarks>
+    /// Controller ruling r7: the value is then found by the safety net, whose report over its lines replaces the block
+    /// warning (one report per occurrence); a block holding no known value keeps the warning (the CLI row).
+    /// </remarks>
     [Theory]
-    [InlineData("key: |\n   \n  {0}\n  {1}\nnext: 1\n", "\n{0}\n{1}")]
-    [InlineData("key: |\n  {0}\n \t\n  {1}\nnext: 1\n", "{0}\n\n{1}")]
-    [InlineData("key: |\n  {0}\n \t{1}\nnext: 1\n", "{0}\n{1}")]
-    public void ABlockTswapRefusesToRead_IsLeftAndReported_ForACurrentValueAndAnEntry(string template, string valueTemplate)
+    [InlineData("key: |\n   \n  {0}\n  {1}\nnext: 1\n", "\n{0}\n{1}", 3, 4)]
+    [InlineData("key: |\n  {0}\n \t\n  {1}\nnext: 1\n", "{0}\n\n{1}", 2, 4)]
+    [InlineData("key: |\n  {0}\n \t{1}\nnext: 1\n", "{0}\n{1}", 2, 3)]
+    public void ABlockTswapRefusesToRead_IsLeftAndReported_ForACurrentValueAndAnEntry(string template, string valueTemplate, int first, int last)
     {
         var content = string.Format(template, V1, V2);
         var value = string.Format(valueTemplate, V1, V2);
@@ -511,13 +515,16 @@ public sealed class ToCommentDiscardedTests
 
             Assert.Equal(content, report.Content);
             Assert.Empty(report.Changes);
-            Assert.Equal([Ambiguous(1)], Skipped(report));
+            Assert.Equal([(first, last, token, SkippedReason.UnconvertedValue)], Skipped(report));
         }
+        Assert.Equal([Ambiguous(1)], Skipped(Report(content, ("other", "unrelated-marker-1"))));
     }
 
     /// <summary>
     /// Controller ruling (T60 Task 4 r6, fail closed, bounded): a block scalar whose header tswap doesn't read is reported
-    /// on its header line, whatever it holds; its value is not read as a whole (a follow-up reads these headers).
+    /// on its header line, whatever it holds; its value is not read as a whole (a follow-up reads these headers). Controller
+    /// ruling r7: when the block holds a multi-line value tswap knows, the safety net's report for that value replaces the
+    /// header warning (one report per occurrence); an unrelated block keeps the header warning.
     /// </summary>
     [Theory]
     [InlineData("key: |2\n")]
@@ -536,9 +543,37 @@ public sealed class ToCommentDiscardedTests
             var report = Report(content, (token, $"{V1}\n{V2}"));
 
             Assert.Equal(content, report.Content);
-            Assert.Equal([Unread(1)], Skipped(report));
+            Assert.Equal([(2, 3, token, SkippedReason.UnconvertedValue)], Skipped(report));
         }
         Assert.Equal([Unread(1)], Skipped(Report(content, ("other", "unrelated-marker-1"))));
+    }
+
+    /// <summary>
+    /// Controller ruling (T60 Task 4 r7, fail closed): the safety net. A multi-line value tswap holds, in a block no other
+    /// path reads (whatever its header or indentation), is found by its whitespace-stripped form and reported once over
+    /// its lines; nothing is converted. Live values and values a merge set aside alike.
+    /// </summary>
+    [Theory]
+    [InlineData("items:\n  - key: |\n      {0}\n      {1}\n    sib: x\n", 3, 4)] // a compact entry with a sibling key (GLM I1)
+    [InlineData("key: |\n    {0}\n    {1}\n  # note\nnext: 1\n", 2, 3)] // a comment line between the indentations
+    [InlineData("key: |#note\n  {0}\n  {1}\n", 2, 3)] // a comment glued to the header (MiMo I1)
+    [InlineData("key: |2#c\n  {0}\n  {1}\n", 2, 3)]
+    [InlineData("ke#y: |\n  {0}\n  {1}\n", 2, 3)] // a key holding '#'
+    [InlineData("list:\n  - |\n    {0}\n    {1}\n", 3, 4)] // nested under a list
+    [InlineData("key: &anchor |\n  {0}\n  {1}\n", 2, 3)] // an anchor
+    [InlineData("key: >\n  {0}\n  {1}\n", 2, 3)] // folded: the stripped form ignores how the lines are joined
+    public void AMultiLineValueInABlockNoPathReads_IsReportedOnceByTheSafetyNet(string template, int first, int last)
+    {
+        var content = string.Format(template, V1, V2);
+
+        foreach (var token in new[] { "x", "x:discarded" })
+        {
+            var report = Report(content, (token, $"{V1}\n{V2}"));
+
+            Assert.Equal(content, report.Content);
+            Assert.Empty(report.Changes);
+            Assert.Equal([(first, last, token, SkippedReason.UnconvertedValue)], Skipped(report));
+        }
     }
 
     [Fact]

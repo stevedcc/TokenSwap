@@ -137,6 +137,13 @@ public sealed class ToCommentCommand : ICliCommand
                     "indentation, which YAML refuses; values in it were not checked or converted as a whole. Check it by hand.");
                 continue;
             }
+            // Controller ruling (T60 Task 4 r7): the safety net's report (names printable, R24).
+            if (value.Reason == SkippedReason.UnconvertedValue)
+            {
+                ctx.Console.Error.WriteLine(
+                    $"Warning: {where} hold a value tswap has ('{TswapCore.Validation.Printable(value.Token)}') that it couldn't convert. Check it by hand.");
+                continue;
+            }
             if (value.Reason == SkippedReason.SetAside)
             {
                 // Brief T60 (#312), R22: a value a merge set aside is never replaced and gets no marker (R24: names printable).

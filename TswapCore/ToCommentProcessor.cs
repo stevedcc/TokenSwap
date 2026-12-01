@@ -154,8 +154,8 @@ public static class ToCommentProcessor
     /// indented deeper than the key), or YAML would end the block on a line indented between the key and
     /// the content (then the block is not adopted). <paramref name="lines"/> is the file split on LF; a
     /// final empty element (the file's last newline) is not a line. Brief T60 (r5, r6): also null, with
-    /// <paramref name="ambiguous"/> set, when YAML would read the block otherwise or refuse it: a leading blank line longer
-    /// than the content indentation, or a tab within any line's indentation.
+    /// <paramref name="ambiguous"/> set, when YAML refuses the block: a leading blank line longer than the content
+    /// indentation, or a tab within any line's indentation.
     /// </summary>
     internal static LiteralBlock? LiteralBlockAt(string[] lines, int index, out bool ambiguous)
     {
@@ -226,8 +226,11 @@ public static class ToCommentProcessor
 
     /// <summary>
     /// Controller ruling (T60 Task 4 r6, fail closed, bounded): whether line <paramref name="index"/> starts a block scalar
-    /// (T22's <c>BlockStart</c>, not itself block content) with content lines, whose header <see cref="LiteralBlockAt"/>
-    /// doesn't read (an indentation indicator, a tag or an anchor, a comment, a folded <c>&gt;</c>, a bare <c>- |</c>).
+    /// T22's <c>BlockStart</c> recognises (not itself block content, followed by a content line, a blank one counting as
+    /// T22 counts it) whose header is not <c>LiteralBlockKey</c>'s plain <c>key: |</c> form (an indentation indicator, a
+    /// tag or an anchor, a comment, a folded <c>&gt;</c>, a bare <c>- |</c>). Shapes <c>BlockStart</c> doesn't recognise
+    /// (a comment glued to the header, a key holding <c>#</c>) get no warning here; the r7 safety net reports a value in
+    /// them.
     /// </summary>
     internal static bool IsUnreadBlockHeader(string[] lines, int index, bool[] blockContent) =>
         !blockContent[index] && index + 1 < blockContent.Length && blockContent[index + 1]

@@ -15,9 +15,13 @@ namespace TswapTests;
 /// that one's report (R26 "Once", the controller's r3 fold); a value no longer in the file (a replacement covered it
 /// whole), or a short value inside a word (T30), gets none of its own. The reports judged are SetAside and the other
 /// skipped reasons, and T22's unreplaced lines (which only a token sharing the value, never a <c>:discarded</c> one,
-/// can carry). One carve-out: a one-line placement sharing its line with another placement whose token set overlaps its
-/// own only in part is not judged (whose report is whose can't be told; generated sets are equal or disjoint). Blocks
-/// whose header tswap doesn't read must be reported once each, on the header line (controller ruling T60 Task 4 r6).
+/// can carry). Two carve-outs, each narrow: a one-line placement sharing its line with another placement whose token set
+/// overlaps its own only in part is not judged (whose report is whose can't be told; generated sets are equal or
+/// disjoint); and (code review t4r7, Case 321) a one-line placement is not judged when a placement of an overlapping token
+/// set on its line has a survival that can't be told (some of its text's places survived, some not), since how many
+/// reports that line owes can't be told either. Blocks whose header tswap recognises but doesn't read must be reported
+/// once each, on the header line (controller ruling T60 Task 4 r6), unless the r7 safety net reports a value inside the
+/// block (that report is then the one).
 /// The generator is seeded (no clock, no unseeded randomness);
 /// a failing file is shrunk line by line and printed. Every value is an inert random marker.
 /// </summary>
@@ -39,17 +43,23 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
     /// A generated line (or a few, for a block or a continuation), its generator shape, and a block placement of a
     /// multi-line value.
     /// </summary>
-    /// <param name="Unread">Controller ruling (T60 Task 4 r6): a block whose header tswap doesn't read (expected: its warning).</param>
+    /// <param name="Unread">
+    /// Controller ruling (T60 Task 4 r6): a block whose header tswap recognises but doesn't read: expected, its warning,
+    /// unless the r7 safety net reports a value inside it (that report is then the one).
+    /// </param>
     private sealed record Line(string Text, string Shape, string? BlockValue = null, bool Unread = false);
 
     private static readonly string[] UnreadHeaders = ["|2", "|2-", "&a |", "!t |", "|  # c", ">", ">-"];
+
+    /// <summary>Controller ruling (T60 Task 4 r7): block shapes no path reads and no header warning names (only the safety net).</summary>
+    private static readonly string[] UnrecognisedShapes = ["glued", "hash-key", "compact-sibling", "comment-between"];
 
     /// <summary>Code review t4r1 (MiMo Finding 4): each shape and relation must be judged at least this often.</summary>
     private const int Floor = 8;
 
     private static readonly string[] Shapes =
         ["value", "quoted", "prose", "in-word", "env", "comment", "block", "block-multi-line", "block-trailing-lf", "continuation",
-         "two-values", "multi-line", "unread-header", "unread-block"];
+         "two-values", "multi-line", "unread-header", "unread-block", "unrecognised-block"];
 
     private static readonly string[] Relations =
         ["none", "y-is-entry", "y-holds-entry", "x-and-z", "straddle-prose", "straddle-comment", "y-is-multi", "space",
@@ -232,10 +242,30 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
                         multi && !trailing ? p : null));
                     break;
                 case 10:
-                    // Controller ruling (T60 Task 4 r6): a block scalar whose header tswap doesn't read, or a bare '- |'.
-                    var lines10 = string.Join("\n", p.TrimEnd('\n').Split('\n').Select(l => "  " + l));
-                    var header = rng.Next(UnreadHeaders.Length + 1) is var h && h == UnreadHeaders.Length ? "- |" : $"u{k}: {UnreadHeaders[h]}";
-                    lines.Add(new($"{header}\n{lines10}", "unread-block", Unread: true));
+                    // Controller ruling (T60 Task 4 r6): a block scalar whose header tswap doesn't read, or a bare '- |'; and
+                    // (r7) shapes no header warning names: a comment glued to the header, a key holding '#', a compact
+                    // sequence entry with a sibling key, a comment line between the indentations. A multi-line value with
+                    // text on its first and last lines is judged there (the safety net's report covers those lines).
+                    var judged = multi && p[0] != '\n' && p[^1] != '\n';
+                    if (rng.Next(2) == 0)
+                    {
+                        var lines10 = string.Join("\n", p.TrimEnd('\n').Split('\n').Select(l => "  " + l));
+                        var header = rng.Next(UnreadHeaders.Length + 1) is var h && h == UnreadHeaders.Length ? "- |" : $"u{k}: {UnreadHeaders[h]}";
+                        lines.Add(new($"{header}\n{lines10}", "unread-block", judged ? p : null, Unread: true));
+                    }
+                    else
+                    {
+                        var form = UnrecognisedShapes[rng.Next(UnrecognisedShapes.Length)];
+                        var deep = form == "compact-sibling" ? "      " : form == "comment-between" ? "    " : "  ";
+                        var body10 = string.Join("\n", p.TrimEnd('\n').Split('\n').Select(l => deep + l));
+                        lines.Add(new(form switch
+                        {
+                            "glued" => $"g{k}: |#c\n{body10}",
+                            "hash-key" => $"h#{k}: |\n{body10}",
+                            "compact-sibling" => $"l{k}:\n  - e: |\n{body10}\n    sib: s",
+                            _ => $"c{k}: |\n{body10}\n  # note",
+                        }, "unrecognised-block", judged ? p : null));
+                    }
                     break;
                 case 8:
                     // A replaced value, then a deeper-indented base64-looking continuation line (T63) when p looks like one.
@@ -275,6 +305,19 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
     }
 
     // ── the oracle ──────────────────────────────────────────────────────────────────
+
+    /// <summary>The 1-based number of <paramref name="line"/>'s first line in the file.</summary>
+    private static int LineNumberOf(Case @case, Line line)
+    {
+        var number = 1;
+        foreach (var l in @case.Lines)
+        {
+            if (ReferenceEquals(l, line))
+                return number;
+            number += l.Text.Split('\n').Length;
+        }
+        throw new InvalidOperationException("not a line of the case");
+    }
 
     /// <summary>A placement of a value a merge set aside: where it is, and whether it survived (null: can't be told).</summary>
     private sealed record Placement(string Value, HashSet<string> Group, int Start, int End, int First, int Last, bool ShortInWord, bool? Survived);
@@ -342,6 +385,14 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
                 var keyLine = LineOf(content.IndexOf(block.Text, StringComparison.Ordinal));
                 // The content lines the generator wrote (code review t4r4, GLM Minor 1, MiMo Minor 1), not the value's.
                 var (first, last) = (keyLine + 1, keyLine + block.Text.Split('\n').Length - 1);
+                if (block.Shape is "unread-block" or "unrecognised-block")
+                {
+                    // Code review t4r7: the value's own lines in the block (a header or a sibling line may surround them).
+                    var textLines = block.Text.Split('\n');
+                    var valueLines = value.Split('\n');
+                    var own = Array.FindIndex(textLines, l => l.Trim() == valueLines[0]);
+                    (first, last) = (keyLine + own, keyLine + own + valueLines.Length - 1);
+                }
                 var longest = value.Split('\n').MaxBy(static l => l.Length)!;
                 placements.Add(new(value, group, lineStarts[first - 1], last < lineStarts.Count ? lineStarts[last] : content.Length, first, last,
                     false, Survivors(longest, outputText) > 0));
@@ -366,6 +417,10 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
                 unreadHeaders.Add(headerLine);
             headerLine += line.Text.Split('\n').Length;
         }
+        // Controller ruling r7: a header whose block holds a safety-net report gets that report instead.
+        var netReports = report.Skipped.Where(r => r.Reason == SkippedReason.UnconvertedValue).ToList();
+        unreadHeaders = [.. unreadHeaders.Where(hl => !netReports.Exists(r => r.FirstLine > hl
+            && r.LastLine <= hl + @case.Lines.First(l => l.Unread && LineNumberOf(@case, l) == hl).Text.Split('\n').Length - 1))];
         var unreadReports = report.Skipped.Where(r => r.Reason == SkippedReason.UnreadBlockHeader).Select(r => r.FirstLine).ToList();
         if (!unreadReports.Order().SequenceEqual(unreadHeaders))
             return ($"blocks with a header tswap doesn't read at lines [{string.Join(", ", unreadHeaders)}], reported at " +
@@ -395,6 +450,8 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
             if (!multi && placements.Exists(q => !ReferenceEquals(q, p) && Owns(q) && q.First == p.First && q.Last == p.Last
                     && q.Group.Overlaps(p.Group) && !q.Group.SetEquals(p.Group)))
                 continue; // tokens shared only in part on one line: whose report is whose can't be told
+            if (!multi && placements.Exists(q => !ReferenceEquals(q, p) && q.Survived is null && q.First == p.First && q.Group.Overlaps(p.Group)))
+                continue; // a line-mate whose survival can't be told: how many reports the line owes can't be told either
             var expected = owners.Count;
             var described = $"value {Escape(p.Value)} of {string.Join("/", p.Group.Order(StringComparer.Ordinal))} on lines {p.First}-{p.Last} " +
                 $"(survived: {p.Survived}, expected {expected}) got [{string.Join(", ", reports.Select(r => $"{r.Token}:{r.Reason}({r.First}-{r.Last})"))}]";
