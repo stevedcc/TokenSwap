@@ -28,11 +28,12 @@ the one Task 8 names. Stop and report when the brief can't be built as written. 
 changes, except two:**
 - `InstallScriptTests.GetPowerShellScript_EmbedsBinaryPath` (Task 5) is replaced: #465 itself asks for a script with
   no embedded path.
-- `ChipProbeTests.LinuxTpmProbe_ReportsWhyNot`'s first `Assert.Equal` (`ChipProbeTests.cs:36-38`, Task 6) changes its
+- `ChipProbeTests.LinuxTpmProbe_ReportsWhyNot`'s second `Assert.Equal` (`ChipProbeTests.cs:36-38`, Task 6; the first, `:35`, is unchanged) changes its
   expected text. **Owner ruling 2026-12-01: #461 assertion change (sanctioned).** Say so in Task 6's commit message.
 
 Call sites in tests change where a signature changes, with no assertion touched, and each is named in its task (Tasks
-2, 5, 8). If any other existing test fails on an assertion, stop and list it. No message and no custom test failure
+2, 5, 8). Task 9 changes test attributes (`[Fact]` to gated ones) and removes one early return that reported a skip as a
+pass (`LinuxTpmPasswordTests.cs:210-214`); no assertion. If any other existing test fails on an assertion, stop and list it. No message and no custom test failure
 text contains a secret value.
 
 **Test first, every task:** for each test below, write the test, run it and quote the failure, then write the code.
@@ -51,7 +52,7 @@ Files two tasks of this brief share (no other file is shared):
 
 | File | Tasks | What each changes |
 |---|---|---|
-| `TswapCore/Validation.cs` | 2, then 7 | Task 2 one call at `:947`; Task 7 adds five `internal` members after `ProgramPositions` (`:296`) |
+| `TswapCore/Validation.cs` | 2, then 7 | Task 2 one call at `:947`; Task 7 adds six `internal` members after `ProgramPositions` (`:296`) |
 | `TswapCore/Broker/Templates/BrokerTemplatePolicy.cs` | 3, then 7 | Task 3 the check at `:264-266`; Task 7 a new check after the arguments are parsed (after `:304`) and one private method |
 | `TswapTests/BrokerTemplateConfigTests.cs` | 3, then 7 | new tests each |
 | `docs/BROKER.md` | 3, then 7 | a bullet each after `:723` |
@@ -156,8 +157,9 @@ clean list, and the rule for each (an unreadable case is "not MSYS2"):
     null when `PEHeaders.PEHeader` is null; an empty list when `ImportTableDirectory.RelativeVirtualAddress` is 0;
     null when it is negative (an `int`: a stored RVA of `0x80000000` or more; `GetSectionData` would throw
     `ArgumentOutOfRangeException`) or `ImportTableDirectory.Size` is negative; null, before any `GetSectionData`, when
-    any section's `min(VirtualSize, SizeOfRawData)` runs past the end of the stream from its `PointerToRawData`
-    (`PEReader` would allocate that size, up to 2 GB, to read it); otherwise read entries from `GetSectionData(rva).GetReader()`, 20 bytes each, until an entry whose Name RVA is 0
+    any section's raw extent, `PointerToRawData + SizeOfRawData` (computed as `long`), runs past the end of the
+    stream (fail closed: a file whose sections claim more bytes than it holds is not a well-formed program; `PEReader`
+    itself bounds-checks before it allocates, so this is hardening, not a memory fix); otherwise read entries from `GetSectionData(rva).GetReader()`, 20 bytes each, until an entry whose Name RVA is 0
     (the all-zero entry included); a Name RVA (read as `uint`) above `int.MaxValue` gives null before any
     `GetSectionData` call; for each other entry, the name from `GetSectionData((int)nameRva)`: its bytes up to the first NUL,
     each kept as one Latin-1 char. Null when a block is empty (the RVA maps to no section), when fewer than 20 bytes are
@@ -458,7 +460,9 @@ What the run can meet, and the outcome: a `tswap.exe` beside the script (it wins
 beside but one on `PATH` (that one, its path printed); that one being `$Installed` itself (no copy, the per-user steps
 run); none anywhere (the `throw`, nothing changed); the code pasted into a console (`$PSScriptRoot` empty: `PATH`, then
 the `throw`). A folder name with `[`, `]`, `$`, a backtick or non-ASCII letters is read literally (`-LiteralPath`, and no
-path text is ever parsed as script).
+path text is ever parsed as script). That covers the binary's path only: `$InstallDir` and the per-user folders
+(`New-Item -Path $InstallDir`, `"$env:USERPROFILE\.agents\..."`) are still read as today, so a profile folder holding
+`[` or `]` behaves as before (pre-existing; Out of scope).
 
 **Linux and macOS.** A private helper in `InstallScript`:
 
@@ -483,7 +487,7 @@ by the first test below.
 
 | Test (file) | Setup | Outcome |
 |---|---|---|
-| `GetPowerShellScript_IsAscii_AndHoldsNoPath` (`InstallScriptTests`) | `GetPowerShellScript()` | every char is `\n`, `\r` or `0x20`-`0x7E`; contains no `:\`, no `TSWAP_` and no `"C:` |
+| `GetPowerShellScript_IsAscii_AndHoldsNoPath` (`InstallScriptTests`) | `GetPowerShellScript()` | every char is `\n`, `\r` or `0x20`-`0x7E`; no match for `[A-Za-z]:[\\/]` (a drive path in either separator), no `\\\\` (a UNC path) and no `TSWAP_` |
 | `GetPowerShellScript_HeaderNamesBothRunLines` (same) | the same | contains `powershell -ExecutionPolicy Bypass -File .\installTswap.ps1` and `pwsh -ExecutionPolicy Bypass -File .\installTswap.ps1`; doesn't contain `pwsh installTswap.ps1` |
 | `GetScript_OnWindows_EmbedsNoPath` (same, `[WindowsFact]`) | `GetScript(@"C:\Users\Bj\u00f6rn\tswap\tswap.exe")` | equals `GetPowerShellScript()` |
 | `ThePowerShellScript_FindsTheBinary(string shell, string where)` (`InstallScriptUpgradeTests`, `[WindowsFact]` per row; `shell` `powershell` or `pwsh`; `where` as below) | a fresh temp folder `S` = `<temp>\Björn [1]` holding `installTswap.ps1`: the script's text before the line that starts `if ($CopyBinary)` (so the cut ends outside every block), then `[System.IO.File]::WriteAllText([System.IO.Path]::Combine($PSScriptRoot, 'resolved.txt'), "$Binary|$CopyBinary")`, written as ASCII; a fresh folder `P` (`<temp>\path-x`, ASCII: Windows PowerShell 5.1 writes a redirected stdout in the OEM code page, so the stdout check below must not hold a non-ASCII path; `S`'s path reaches the test through `resolved.txt`, written as UTF-8`) and a fresh `USERPROFILE` folder `U`; run `<shell> -NoProfile -ExecutionPolicy Bypass -File <script>` with the working folder another fresh temp folder, and the child's `PATH` = the shell's own folder, `%SystemRoot%\System32`, then the row's extra folder; `USERPROFILE` = `U`. Rows: **beside**: a `tswap.exe` (any bytes) in `S` and in `P`, `P` on `PATH`; **on PATH**: a `tswap.exe` in `P` only, `P` on `PATH`; **installed**: a `tswap.exe` in `U\AppData\Local\Microsoft\WindowsApps` only, that folder on `PATH` | exit 0; `resolved.txt` (read as UTF-8) is **beside**: `S\tswap.exe|True`; **on PATH**: `P\tswap.exe|True`, and stdout contains `using the one on PATH: P\tswap.exe`; **installed**: `U\AppData\Local\Microsoft\WindowsApps\tswap.exe|False` |
@@ -587,14 +591,14 @@ global verbose flag (`-v`, `CommandContext.Verbose`, `:204`), which exists:
   (`LinuxTpmHardwareService.cs:47`) and `HardwareServices.LinuxTpmProbe()` (`HardwareServices.cs:118`) pass the
   triple on (no test calls any of the three); `ChipProbe.ProbeLinuxTpm` (`ChipProbe.cs:50`) and a new `FromLinuxProbe`
   build the `MachineChip` with it. The Windows and Secure Enclave paths are unchanged.
-- `GuidedInit.cs:156-157`: after the "not available" line, `if (ctx.Verbose && chip.Detail is { } detail)
-  c.Out.WriteLine($"    tpm2_getcap: {detail}");`.
+- `GuidedInit.cs:156-157`: inside the existing `if (chip.Backend is null)`, after the "not available" line,
+  `if (ctx.Verbose && chip.Detail is { } detail) c.Out.WriteLine($"    tpm2_getcap: {detail}");`.
 - Test support (a named change, no assertion): `FleetMachine` gets `public bool Verbose { get; set; }`, and
   `Context` (`FleetMachine.cs:188-190`) sets `Verbose = Verbose` instead of `false`.
 
 ### Tests
 
-`ChipProbeTests.LinuxTpmProbe_ReportsWhyNot`: **the first `Assert.Equal` (`:36-38`) changes** its expected value to
+`ChipProbeTests.LinuxTpmProbe_ReportsWhyNot`: **the second `Assert.Equal` (`:36-38`) changes** (the first, `:35`, stays) its expected value to
 `(false, "TPM found, but you can't open /dev/tpmrm0 (permission denied): add yourself to its group (tss on most
 distributions) with 'sudo usermod -aG tss $USER', then log out and in again")`, same input. Its other three
 assertions are unchanged.
@@ -706,8 +710,14 @@ internal static bool SshTakesValue(char letter) => SshValued.Contains(letter);
 
 In `BrokerTemplatePolicy.Validate`, after the unused-argument check (`:303-304`), a call of a new private
 `ProgramPlaceholderRefusal(argv, placeholderWords, dashWords)`: `placeholderWords` the indices `i >= 1` whose `parts[i]`
-holds an argument segment; `dashWords` those of them that can start with `-`: the word's literal text starts with `-`
-(`-{flag}`), or its first segment is an argument with `AllowLeadingDash`. With `Check(a) =
+holds an argument segment; `dashWords` those of them whose **option name** a caller's value can choose: (a) the
+literal text before the word's first argument segment starts with `-` and holds no `=` (`-{flag}`, `--{name}`,
+`-v{x}`, `-o{opt}`: the caller picks option letters, a name or an attached value); or (b) the word has no literal text
+before some argument segment that allows a leading dash, every argument segment before that one having a pattern that
+matches the empty string (so `{a}{b}`, `{a}` matching `""` and `{b}` dash-allowed, can start with `-`). A word such as
+`--name={who}` or `--to={branch}` is not a dash word: its option is the template's literal, the caller supplies only
+its value (brief round 4: this corrects round 2's M8 fold, which made every word starting with `-` a dash word and so
+refused two existing templates, below). With `Check(a) =
 Validation.GetBlockedInvocation(a) ?? Validation.BashLauncherRefusal(a, windows: false, probe: null)` (Task 3 guarantees
 `Check(argv)` is null here), `S(k, w, others)` = argv with each argument segment of word `k` replaced by `w` and each
 argument segment of every other placeholder word by `others`, literal text kept (`./bin/{tool}` becomes `./bin/bash.exe`,
@@ -737,7 +747,10 @@ argument segment of every other placeholder word by `others`, literal text kept 
   `IsExecSubcommand`. (`run`'s walk reads only the
   first word after the tool, `Validation.cs:1031-1035`, so `uv tool run {x}` and `docker container run img {cmd}`
   would pass rules A and B; fail closed.)
-- **F, an option value that picks a folder or a command:** `argv[P(k)]` is `sudo` and word `k` is the value of `-D`,
+- **F, an option value that picks a folder, a command or the environment:** `argv[P(k)]` is `sudo` and word `k` lies
+  before sudo's command (the next position `ProgramPositions` yields after `P(k)`, or the end) and its text holds `=`
+  without starting with `/` or `-` (sudo(1)'s `VAR=value` operand, which `WrappedCommand` skips at `Validation.cs:319-320`;
+  the caller would name or fill a variable the command runs with, such as `LD_PRELOAD`); or `argv[P(k)]` is `sudo` and word `k` is the value of `-D`,
   `--chdir`, `-R` or `--chroot` (the next word, or attached: `-D{d}`, `--chdir={d}`); or `argv[P(k)]` is `chroot` and
   `k` is its leading positional (its first word that isn't an option or an option's value, `WrapperValued["chroot"]`
   `:1093`); or `argv[P(k)]` is `rsync` and word `k` is the value of `-e`, `--rsh` or `--rsync-path` (next word, or
@@ -761,7 +774,7 @@ argument segment of every other placeholder word by `others`, literal text kept 
   ignoring case): `prlimit`, `setpriv`, `capsh`, `setarch`, `arch`, `linux32`, `linux64`, `chpst`, `envdir`,
   `envuidgid`, `softlimit`, `setuidgid`, `setlock`, `fakeroot`, `fakechroot`, `eatmydata`, `faketime`, `nocache`,
   `tsocks`, `torsocks`, `proxychains`, `proxychains4`, `gdb`, `lldb`, `apptainer`, `singularity`, `systemd-nspawn`,
-  `cgexec`, `numactl`, `runcon`, `sg`, `newgrp`, `pkexec`, `run0`, `please`, `run-parts`, `catchsegv`, `toybox`,
+  `cgexec`, `numactl`, `runcon`, `sg`, `newgrp`, `pkexec`, `pip`, `pip3`, `run0`, `please`, `run-parts`, `catchsegv`, `toybox`,
   `tmux`, `screen`, `at`, `batch`, `wine`, `proot`, `box64`, `box86`, `flatpak-spawn`, `nix`, `nix-shell`, `guix`,
   `pipx`, `rye`, `nu`, `scp`, `sftp`, `java`, `dotnet`, `mono`, `go`, `cargo`; a user-mode emulator (a name matching
   `^qemu-[a-z0-9_]+(-static)?$`); and the dynamic loader (a name matching `^ld([-.][a-z0-9_-]+)*\.so(\.[0-9]+)*$`,
@@ -779,7 +792,8 @@ a message.
 
 A sentinel can make the walks refuse a word that no value of its pattern could misuse (an argument whose pattern
 allows only digits after `npx tool`): an accepted over-refusal (fail closed); the operator writes it as a literal, or
-calls the program directly. **Unknown programs stay allowed** (controller ruling 2026-12-01): a program in none of
+calls the program directly. Rule G's two patterns are matched with `RegexOptions.IgnoreCase | CultureInvariant`, as
+the set compares names ignoring case. **Unknown programs stay allowed** (controller ruling 2026-12-01): a program in none of
 `run`'s sets and not in `ProgramRunners` is a plain program to this check, its later words its arguments. Refusing
 every placeholder after an unmodelled program would refuse nearly every real template (`curl`, `psql`), and templates
 are the operator's own; the residual is documented (below).
@@ -824,6 +838,10 @@ are the operator's own; the residual is documented (below).
 | R34 | `["/usr/bin/qemu-x86_64", "{prog}"]` | refused, `argv[1]` (rule G, the emulator pattern) |
 | R35 | `["/lib/i386-linux-gnu/ld-2.31.so", "{prog}"]` | refused, `argv[1]` (rule G, the loader pattern) |
 | R36 | `["/usr/bin/tmux", "new-session", "{cmd}"]` | refused, `argv[2]` (rule G) |
+| R37 | `["/usr/bin/sudo", "{v}={x}", "./deploy.sh"]` | refused, `argv[1]` (rule F: sudo's `VAR=value`) |
+| R38 | `["/usr/bin/sudo", "BRANCH={b}", "./deploy.sh"]` | refused, `argv[1]` (rule F; fail closed for a literal name too) |
+| R39 | `["/bin/bash", "./x.sh", "{a}{b}"]`, `a` pattern `x*`, `b` with `allow_leading_dash` | refused, `argv[2]` (rule C: the word can start with `-`) |
+| R40 | `["/usr/bin/pip", "install", "{pkg}"]` | refused, `argv[2]` (rule G) |
 
 | # | argv | Outcome |
 |---|---|---|
@@ -839,6 +857,8 @@ are the operator's own; the residual is documented (below).
 | L10 | `["/usr/bin/ssh", "{host}"]` | loads (a destination with no command; no dash) |
 | L11 | `["/usr/bin/rsync", "-a", "./src/", "host:/dst/{dir}"]` | loads |
 | L12 | `["/usr/bin/curl", "-sS", "https://example.org/{path}"]` | loads (a program in no list: the declared residual) |
+| L13 | `["/bin/bash", "./x.sh", "--name={who}", "{who}"]` (the shape of `BrokerSandboxTests.cs:570`) | loads (`--name=` is the template's own option) |
+| L14 | `["/bin/bash", "./x.sh", "--to={branch}"]` (the shape of `BrokerTemplateCallTests.cs:417`) | loads |
 
 Interpreters (rules C and D), in the same theories:
 
@@ -881,6 +901,9 @@ Break it once (each in the commit message):
 - Drop rule H. R26-R31 must fail.
 - In rule H, allow every valued option's value. R26 and R28-R30 must fail.
 - Drop rule F's `rsync` part. R32 and R33 must fail.
+- Drop rule F's `VAR=value` part. R37 and R38 must fail.
+- Make every word whose literal text starts with `-` a dash word (round 2's definition). L13 and L14 must fail.
+- Drop clause (b) of `dashWords`. R39 must fail.
 - In rule A, replace the other placeholders by `bash.exe` instead of `arg`. L-rows still load, but say in the commit
   message which R row now names a different index, if any (rule A's attribution).
 
@@ -888,6 +911,8 @@ If an existing broker test's template is now refused, stop and list it.
 
 ### Docs
 
+- `docs/BROKER.md:722`, "`{arg}` placeholders are allowed in `argv[1..]` only." becomes "`{arg}` placeholders are
+  allowed in `argv[1..]` only, and only where they can't choose the program or the code (below)."
 - `docs/BROKER.md`, after `:723` (after Task 3's bullet): "- A placeholder may not stand where a caller's value could
   choose the program or the code that runs: argv[0]; a wrapper's command (`timeout 5 {prog}`, `sudo {prog}`, `find
   -exec {prog}`, `wsl -e {prog}`); any word after a wrapper whose options the check doesn't know (`npx`, `strace`,
@@ -901,10 +926,14 @@ If an existing broker test's template is now refused, stop and list it.
   install {pkg}`, `pwsh -File ./x.ps1 {a}`, `python3 -m tool {a}`, `deno run x.ts {a}`): write such a word as a
   literal, or call a script of your own that takes the value. It refuses option values of a subcommand tool too
   (`kubectl --context={ctx} rollout …`, `docker --host {h} run …`, `npm --prefix {p} …`, `kubectl get {res}`,
-  `docker tag {a} {b}`, `npm view {pkg}`, `docker compose up {svc}`), and `ssh`'s option values other than `-l`, `-p`,
-  `-i` and the forwardings (`-o`, `-F`, `-J`, `-I`, …). tswap refuses placeholders where a program it knows would run
-  a caller-chosen program or code; it can't know every program that runs another program: review your templates. A
-  program the check doesn't know as a wrapper, a launcher or an interpreter is taken as a plain program, whose later
+  `docker tag {a} {b}`, `npm view {pkg}`, `docker compose up {svc}`), a `sudo` `VAR=value` operand (`sudo
+  BRANCH={b} ./deploy.sh`: pass it through the template's `env` instead), and `ssh`'s option values other than `-l`,
+  `-p`, `-i` and the forwardings (`-o`, `-F`, `-J`, `-I`, …); write an allowed one as its own word (`-p {port}`, not
+  `-p{port}`). The allowed ones still let the caller pick the remote account (`-l`) and open forwards or a stdio
+  tunnel through the remote side (`-L`, `-R`, `-D`, `-W`); allow them only if that is intended. tswap refuses placeholders where a program it knows would run
+  a caller-chosen program or code; it can't know every program that runs another program, or every option whose
+  value is code (`docker build -f {f}`, `make -f {f}`, `psql -f {f}`): review your templates. A program the check
+  doesn't know as a wrapper, a launcher or an interpreter is taken as a plain program, whose later
   words are its arguments."
 - `docs/broker-threat-model.md:529-531`, after Task 3's sentence: "A placeholder where a caller's value could choose
   the program or the code (a wrapper's command, an interpreter's script, a word whose value could move them) is
@@ -919,7 +948,7 @@ value (a leading dash, a space, a folder, an `ssh -o` option) could move the com
 words as literals. A template like that makes the broker refuse its whole `broker.json` at load: check yours before
 upgrading."
 
-## Task 9 (#471): the Linux TPM tests run only against a simulator or on purpose
+## Task 9 (#471): the TPM tests run only against a simulator or on purpose (Linux and Windows)
 
 Independent of every other task: it shares no file with them (its attributes go in a new file, not
 `PlatformFacts.cs`, which Task 5 edits). Any order before Task 8.
@@ -933,7 +962,11 @@ the machine's real TPM (Task 6's evidence: the default loader opens `/dev/tpmrm0
 against its dictionary-attack counter (#471: 3 of 31 after one such run on 2026-12-01), and
 `LockoutProbe_ReadsTheFlag` (`LinuxTpmPasswordTests.cs:199-204`) assumes swtpm's empty lockout auth. The YubiKey and
 FIDO2 suites are gated by variables (`YubiKeyHardwareFido2Tests.cs:23`); these aren't. `./runtests.sh --tpm`
-(`:41`) sets nothing.
+(`:41`) sets nothing. The same holds for the Windows TPM classes (`Category=TpmWindows`: `WindowsTpmHardwareServiceTests.cs:32`,
+14 tests; `WindowsTpmPasswordTests.cs:21`, 3, whose header says "Don't run this class in a loop": its
+`WrongPassword_RightMessage` spends a try of Windows' TPM lockout), plain `[Fact]` too (controller ruling 2026-12-01:
+gate them the same way). CI filters both categories out (`.github/workflows/ci.yml:122`, `release.yml:81`) and runs
+neither, so CI needs no change.
 
 ### The TCTI string (parser-first)
 
@@ -956,32 +989,46 @@ internal static class TpmGate
 {
     public const string RealTpmVariable = "TSWAP_TEST_REAL_TPM";
     public const string SkipText = "Uses a TPM: set TPM2TOOLS_TCTI to a simulator (swtpm:..., mssim:... or libtpms:...; " +
-        "./runtests.sh --tpm sets swtpm) or TSWAP_TEST_REAL_TPM=1 to use this machine's TPM (its wrong-password tests " +
-        "count against the TPM's lockout).";
+        "./runtests.sh --tpm sets swtpm) or TSWAP_TEST_REAL_TPM=1 to use this machine's TPM (the tests that fail an " +
+        "authorisation or read the lockout still need a simulator).";
     public const string SimulatorOnlyText = "Needs a TPM simulator (TPM2TOOLS_TCTI=swtpm:..., mssim:... or libtpms:...): " +
         "it drives the TPM's dictionary-attack counter or reads its lockout auth.";
     internal static bool IsSimulator(string? tcti);                         // the rule above
     internal static string? SkipReason(Func<string, string?> env, bool linux, bool simulatorOnly);
+    public const string WindowsSkipText = "Uses this machine's TPM (Windows has no TPM simulator tswap can use): set " +
+        "TSWAP_TEST_REAL_TPM=1 (./runtests.sh --tpm-windows does) to run it; its wrong-password test counts against " +
+        "Windows' TPM lockout.";
+    internal static string? WindowsSkipReason(Func<string, string?> env, bool windows);
 }
 public sealed class TpmFactAttribute : FactAttribute { ... }               // Skip = SkipReason(Environment.GetEnvironmentVariable, OperatingSystem.IsLinux(), false)
 public sealed class TpmTheoryAttribute : TheoryAttribute { ... }           // the same
 public sealed class TpmSimulatorFactAttribute : FactAttribute { ... }      // simulatorOnly: true
+public sealed class TpmWindowsFactAttribute : FactAttribute { ... }        // Skip = WindowsSkipReason(Environment.GetEnvironmentVariable, OperatingSystem.IsWindows())
 ```
+
+`WindowsSkipReason`: off Windows, `PlatformFacts.SkipHere(PlatformRequirement.Windows, null)`'s reason; null when
+`env("TSWAP_TEST_REAL_TPM")` is exactly `"1"`; otherwise `WindowsSkipText`.
 
 `SkipReason`: off Linux, `PlatformFacts.SkipHere(PlatformRequirement.Linux, null)`'s reason; null when
 `IsSimulator(env("TPM2TOOLS_TCTI"))`; with `simulatorOnly` false, also null when `env("TSWAP_TEST_REAL_TPM")` is exactly
 `"1"`; otherwise `SimulatorOnlyText` or `SkipText`.
 
-- Every `[Fact]` in the three classes becomes `[TpmFact]`, except five that become `[TpmSimulatorFact]`:
+- Every `[Fact]` in the three Linux classes becomes `[TpmFact]`, except six that become `[TpmSimulatorFact]`:
+  `AuthValue_IsTheRaw32Bytes` (its empty-auth `tpm2_unseal`, asserting `0x98E`, is a counted failure),
   `WrongPassword_OneTpmAttempt_RightMessage`, `StrippedHeader_StillNeedsThePassword`,
   `StrippedHeader_V020RsaSlot_StillNeedsThePassword` (each fails an authorisation), `LockoutProbe_ReadsTheFlag` and
-  `Lockout_RightMessage` (`LinuxTpmPasswordTests.cs:112`, `:167`, `:185`, `:199`, `:206`). No assertion changes;
-  `Lockout_RightMessage`'s own swtpm check and early return (`:210-214`) go (the attribute replaces them, and the early
-  return reported a skip as a pass). The constructor's swtpm check (`:21`) becomes `TpmGate.IsSimulator(...)`.
+  `Lockout_RightMessage` (`LinuxTpmPasswordTests.cs:85`, `:112`, `:167`, `:185`, `:199`, `:206`). No assertion
+  changes; `Lockout_RightMessage`'s own swtpm check and early return (`:210-214`) go (the attribute replaces them, and
+  the early return reported a skip as a pass). The constructor's swtpm check (`:34-35`) becomes
+  `TpmGate.IsSimulator(...)`.
+- Every `[Fact]` in the two Windows classes becomes `[TpmWindowsFact]` (17 tests). No assertion changes.
 - `runtests.sh --tpm` (`:41`): when neither `TPM2TOOLS_TCTI` nor `TSWAP_TEST_REAL_TPM` is set, `export
   TPM2TOOLS_TCTI="swtpm:host=127.0.0.1,port=2321"` and print to stderr `==> TPM tests against swtpm at 127.0.0.1:2321
   (TPM2TOOLS_TCTI). Start it first (docs/design/hardware-backends.md, "Dev/test"), or set TSWAP_TEST_REAL_TPM=1 to
   use this machine's TPM.`; a value already set is kept. The header comment (`:10-12`) says so.
+- `runtests.sh --tpm-windows` (`:44`): the flag is the explicit request, so when `TSWAP_TEST_REAL_TPM` is unset it
+  exports `TSWAP_TEST_REAL_TPM=1` and prints to stderr `==> Windows TPM tests against this machine's TPM
+  (TSWAP_TEST_REAL_TPM=1); one test spends a try of its lockout.`; the header comment (`:13-15`) says so.
 
 ### Tests (new `TswapTests/TpmGateTests.cs`, plain `[Fact]`/`[Theory]`: they run everywhere, in `--unit`)
 
@@ -1004,9 +1051,14 @@ public sealed class TpmSimulatorFactAttribute : FactAttribute { ... }      // si
 | 13 | `swtpm:port=2321` | `1` | true | null |
 | 14 | `swtpm:port=2321`, `linux: false` | unset | false | the Linux-only reason |
 
+`WindowsSkipReason` (same file): `windows: true` with `TSWAP_TEST_REAL_TPM` unset → `WindowsSkipText`; `1` → null;
+`true`, ` 1`, `0` → `WindowsSkipText`; `windows: false` with `1` → the Windows-only reason; `TPM2TOOLS_TCTI=swtpm:port=2321`
+alone → `WindowsSkipText` (no simulator counts on Windows).
+
 `EveryTpmTest_IsGated` (`[Fact]`): by reflection over the test assembly, every method carrying a `FactAttribute` (or a
 subclass) in a type with `[Trait("Category", "Tpm")]` carries `TpmFactAttribute`, `TpmTheoryAttribute` or
-`TpmSimulatorFactAttribute`; at least 28 such methods are found; the five named above carry `TpmSimulatorFactAttribute`.
+`TpmSimulatorFactAttribute`; at least 28 such methods are found; the six named above carry `TpmSimulatorFactAttribute`;
+and every such method in a type with `[Trait("Category", "TpmWindows")]` carries `TpmWindowsFactAttribute` (at least 17).
 
 "Skips without spawning `tpm2_*`": xUnit never constructs a test class for a skipped test, and `TpmDeviceCollection`
 (`LinuxTpmPasswordTests.cs:236-239`) has no fixture, so with both rules pinned nothing runs. Evidence in the commit
@@ -1019,12 +1071,16 @@ Break it once:
 - `SkipReason` returns null always. Rows 1, 7, 8, 11, 12 must fail.
 - `IsSimulator` uses `StartsWith("swtpm", StringComparison.Ordinal)`. Row 8's `swtpmx:port=1` must fail.
 - `TSWAP_TEST_REAL_TPM` compared ignoring case and trimmed. Row 11 must fail.
-- One `[TpmFact]` back to `[Fact]`. `EveryTpmTest_IsGated` must fail.
+- One `[TpmFact]` back to `[Fact]`, then one `[TpmWindowsFact]` back to `[Fact]`. `EveryTpmTest_IsGated` must fail
+  each time.
+- `AuthValue_IsTheRaw32Bytes` as `[TpmFact]`. `EveryTpmTest_IsGated` must fail.
+- `WindowsSkipReason` returns null always. Its unset row must fail.
 - `simulatorOnly` ignored. Row 12 must fail.
 
 Docs: `docs/design/hardware-backends.md:600-601` and `:1052-1064`: "The tests run only when `TPM2TOOLS_TCTI` names a
-simulator (`./runtests.sh --tpm` sets swtpm at 127.0.0.1:2321) or `TSWAP_TEST_REAL_TPM=1` is set (#471); the five that
-fail an authorisation or read the lockout need a simulator always." The last sentence there ("Never point these tests
+simulator (`./runtests.sh --tpm` sets swtpm at 127.0.0.1:2321) or `TSWAP_TEST_REAL_TPM=1` is set (#471); the six that
+fail an authorisation or read the lockout need a simulator always." `:995` (Windows TPM): "The `Category=TpmWindows`
+tests run only with `TSWAP_TEST_REAL_TPM=1` (`./runtests.sh --tpm-windows` sets it; #471)." The last sentence there ("Never point these tests
 at the machine's real TPM...") stays.
 
 Platforms: Linux (the gated tests); `TpmGateTests` run on all three OSes. Release note: none (tests only).
@@ -1081,8 +1137,11 @@ failed under it, and the `./runtests.sh --unit` summary line; at the end, the fu
 Task 2's `objdump -p` lines for the built images and the Release binary size before and after; the release-note
 lines above (one per issue and one for Task 7; "none" for #443); and the proposed issues (culture-sensitive calls and
 CA1304/CA1311; broker placeholders that are data run as code, and programs in no list, with the family MiMo r2
-named: `tar --checkpoint-action={a}`, `rsync` remote paths, `git -c {cfg}`, `make -f {f}`, `psql -f {f}`). For Task 7, list every existing template in
-the repository's tests and docs that the check now refuses (expected: none).
+named: `tar --checkpoint-action={a}`, `rsync` remote paths, `git -c {cfg}`, `make -f {f}`, `psql -f {f}`, and from
+round 3: `docker build -f {f}`, `sed -e {x}` (GNU `e`), `apt install {pkg}`, `helm --post-renderer {x}`, `ncat -e {x}`,
+`socat … EXEC:{x}`, `redis-cli --eval {x}`, `nmap --script {x}`). For Task 7, list every existing template in
+the repository's tests and docs that the check now refuses (expected: none; round 4 traced the two that round 2's dash
+rule would have refused, `BrokerSandboxTests.cs:570` and `BrokerTemplateCallTests.cs:417`, to load as L13 and L14).
 
 ## Amendment history
 
@@ -1131,3 +1190,19 @@ the repository's tests and docs that the check now refuses (expected: none).
   (`WindowsTheoryAttribute`), M3 (rule E "before or after k"), M4, M5, M6 (temp folders deleted), and two citation
   drifts (`CommandRegistry.cs:55-59`, `install.md:314-315`). MiMo M7: no change (the rows are already conditional and
   the names checked are written to the test output).
+- **Brief round 4 (GLM r3 + MiMo r3, both not ready; folded 2026-12-01).** MiMo I1: round 2's dash rule refused two
+  existing templates (`BrokerSandboxTests.cs:570`, `--name={who}`; `BrokerTemplateCallTests.cs:417`, `--to={branch}`).
+  Rather than move their placeholders, `dashWords` now means a word whose option name the caller can choose (a literal
+  `-` prefix with no `=`, or a dash-allowed argument reachable through empty-matching ones, GLM M5); both load (L13, L14),
+  so no test input or assertion changes and the Report's "expected: none" holds. MiMo I2: the Task 2 guard is on the raw
+  extent (`PointerToRawData + SizeOfRawData`), so the `SizeOfRawData` row gives false; the allocation claim is corrected
+  (MiMo M3). MiMo I3 (controller): Task 9 gates `Category=TpmWindows` too (`TSWAP_TEST_REAL_TPM=1`;
+  `--tpm-windows` sets it; CI runs neither category, so no CI change). GLM I1: `AuthValue_IsTheRaw32Bytes` is the sixth
+  simulator-only test. GLM I2 (controller: fail closed): rule F refuses a placeholder in sudo's `VAR=value` operand (R37,
+  R38). Minors: GLM M1 (six members), M2 and MiMo M2 ("second" `Assert.Equal`; constructor check at `:34-35`; the
+  Trait line is `:26`, as cited), M3 (`BROKER.md:722`), M4 (attached allowed ssh values; what `-l`/`-L`/`-R`/`-D`/`-W`
+  still allow), M6 (rule G patterns ignore case), M7 (other install paths declared), M8 (`pip`, `pip3`; the proposed
+  issue's examples); MiMo M4 (`docker build -f {f}` in the docs and the issue), M5 (a drive-path regex), the test-code
+  changes listed in the rules paragraph, and the `Detail` line's placement. Rebutted: MiMo M1 (`npx` is not in
+  `SubcommandTools`, `Validation.cs:1111-1114`; it is an untrusted wrapper, so rule A's every-later-word scan
+  (`:1043-1046`) catches R6). No change: GLM M9 (the boxes are today's format, and the heading says "at least one").
