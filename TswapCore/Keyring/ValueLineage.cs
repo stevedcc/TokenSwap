@@ -111,7 +111,7 @@ public static class ValueLineageCodec
     private const byte BurnedFlag = 0x01;
     private const int StampSize = SecretRecordCodec.StampSize;
     private const int FingerprintEntrySize = SecretRecordCodec.FingerprintEntrySize;
-    internal const int SectionOverhead = 12 + 16; // AES-GCM nonce + tag
+    internal const int SectionOverhead = SecretRecordCodec.SectionOverhead; // AES-GCM nonce + tag
     private const int MaxEntriesInLayout = byte.MaxValue;
     private const int MaxLabelBytes = byte.MaxValue;
     private const ushort NoReason = 0xFFFF;
@@ -574,7 +574,11 @@ internal sealed record LineageCopy(Stamp Version, bool IsTombstone, Stamp? Previ
 internal static class ValueLineageMerge
 {
     /// <summary>Null only when the merged lineage would be all-zero (R7) and nothing is set aside (the extension list is then merged as today).</summary>
-    /// <exception cref="RecordConflictException">Holdings of one stamp that don't agree, an entry with no value anywhere (R1), or more than 255 entries.</exception>
+    /// <exception cref="RecordConflictException">
+    /// Holdings of one stamp that don't agree (ruling R27's <see cref="RecordConflictException.FormatTwoHolding"/> form when
+    /// only format 2 or unsealed holdings meet sealed entries), an entry with no value anywhere (R1), a holding whose section
+    /// is shorter than its nonce and tag (the controller's Task 2 ruling), or more than 255 entries.
+    /// </exception>
     internal static (ValueLineage Lineage, IReadOnlyDictionary<Stamp, byte[]> Unsealed)? Merge(
         IReadOnlyList<LineageCopy> copies, Stamp winnerVersion)
     {
@@ -629,9 +633,10 @@ internal static class ValueLineageMerge
         foreach (var copy in copies)
         {
             if (!copy.IsTombstone && copy.Version.CompareTo(bound) > 0 && !retained.Contains(copy.Version)
-                && !supersededSet.Contains(copy.Version) && !retiredSet.Contains(copy.Version))
+                && !supersededSet.Contains(copy.Version))
                 stamps.Add(copy.Version);
         }
+        // T removes candidates and existing entries alike.
         stamps.RemoveWhere(retiredSet.Contains);
         if (stamps.Count > byte.MaxValue)
             throw new RecordConflictException("more than 255 values a merge set aside");

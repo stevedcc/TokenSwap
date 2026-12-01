@@ -90,12 +90,13 @@ public static class RecordMerge
     /// rollback makes them) fail closed instead of one being picked silently.</item>
     /// <item><b>Retained versions</b> (current and previous): every input holding one of their stamps,
     /// as its current or its previous value, must hold the same plaintext. A version the winner doesn't
-    /// retain is not dropped silently any more (brief T60, #312): see <b>Value lineage</b>.</item>
+    /// retain is kept or dropped by the value lineage's rule (brief T60, #312): see <b>Value lineage</b>.</item>
     /// <item><b>Value lineage</b> (extension <c>0x0103</c>, <see cref="ValueLineageMerge"/>, brief T60): a copy's
     /// current version that the winner neither retains nor knowingly superseded (design §1.1's bound and lineage) is
     /// kept as a value a merge set aside (an entry), sealed as it was, or unsealed with its plaintext in
-    /// <see cref="SecretRecord.UnsealedDiscards"/> (a format 2 copy, ruling R1); only a person's retirement removes an
-    /// entry. Every holding of an entry's version must agree with every other, so damage in a version the winner
+    /// <see cref="SecretRecord.UnsealedDiscards"/> (a format 2 copy, ruling R1). A version at or below the bound, in the
+    /// superseded stamps or retired is still dropped without an entry (the design's documented misses, and a person's
+    /// drop); only a person's retirement removes an existing entry. Every holding of an entry's version must agree with every other, so damage in a version the winner
     /// knowingly superseded is still ignored, but two different values under a version a merge sets aside conflict.
     /// <paramref name="rule"/> <see cref="LineageRule.WholeList"/>, or any input's lineage of a newer format (ruling
     /// R8), merges the extension as an unknown type and sets nothing aside.</item>

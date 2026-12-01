@@ -556,7 +556,32 @@ public sealed class ValueLineageMergeTests
         var one = Val(V2, "v2", lineage: L(V2, entries: [E(S(1_500), "a")]));
         var two = Val(V2, "v2", write: S(9_000), lineage: L(V2, entries: [E(S(1_500), "a", set: false, section: Sec(S(1_500), "a", "resealed"))]));
 
-        BothRefuse(one, two);
+        var ex = BothRefuse(one, two);
+
+        Assert.Equal($"two copies hold different values of the discarded version {S(1_500)}", ex.Message);
+        Assert.False(ex.FormatTwoHolding);
+    }
+
+    /// <summary>
+    /// Task 2 review (GLM M2): two copies holding one losing stamp as their current value, sealed under different sections
+    /// with one set missing, conflict on both paths (design §1.4 rule 2: a merge compares plaintext only per R2).
+    /// </summary>
+    [Fact]
+    public void TwoCopiesHoldingOneLosingStampAsCurrent_DifferentSections_OneSetMissing_ConflictOnBothPaths()
+    {
+        var created = Create(V0, "v0");
+        var a = Rotate(created, S(2_000), "a");
+        var resealed = a with
+        {
+            Write = S(2_050),
+            Fingerprints = null,
+            Sealed = new Dictionary<Stamp, byte[]>(a.Sealed!) { [S(2_000)] = Sec(S(2_000), "a", "resealed") },
+        };
+
+        var ex = BothRefuse(a, resealed, Rotate(created, S(2_100, OriginB), "b"));
+
+        Assert.Equal($"two copies hold different values of the discarded version {S(2_000)}", ex.Message);
+        Assert.False(ex.FormatTwoHolding);
     }
 
     [Fact]
@@ -682,6 +707,25 @@ public sealed class ValueLineageMergeTests
         var winner = Val(S(3_000, OriginB), "c", (V0, "v0"), lineage: L(S(3_000, OriginB), entries: [E(S(2_000), "s")]));
 
         Assert.Null(Full([formatTwo, formatThree, winner], out var ex));
+
+        Assert.Equal(string.Format(FormatTwoText, S(2_000)), ex!.Message);
+        Assert.True(ex.FormatTwoHolding);
+    }
+
+    /// <summary>
+    /// Task 2 review (GLM M1, MiMo Minor 1): an unsealed entry (a format 2 loser a fold set aside, ruling R1) against
+    /// another copy's sealed entry of the same stamp is R27's conflict: nothing proves the values differ.
+    /// </summary>
+    [Fact]
+    public void AnUnsealedEntry_AgainstASealedEntryOfTheSameStamp_IsTheFormatTwoConflict()
+    {
+        var winner = Rotate(Create(V0, "v0"), S(2_100, OriginB), "b");
+        var folded = Full([FormatTwo(Val(S(2_000), "a", (V0, "v0"))), winner], out _)!;
+        Assert.Empty(Assert.Single(LineageOf(folded).Discarded).Section);
+        var sealedElsewhere = WithLineage(winner, L(winner.Version, LineageOf(winner).ExactFrom, LineageOf(winner).Superseded,
+            entries: [E(S(2_000), "a", section: Sec(S(2_000), "a", "sealed elsewhere"))]));
+
+        Assert.Null(Full([folded, sealedElsewhere], out var ex));
 
         Assert.Equal(string.Format(FormatTwoText, S(2_000)), ex!.Message);
         Assert.True(ex.FormatTwoHolding);
@@ -899,6 +943,17 @@ public sealed class ValueLineageMergeTests
         var two = Val(V2, "v2", write: S(90_001), lineage: L(V2, entries: Enumerable.Range(41, 25).Select(i => E(S(1_100 + i), $"e{i}"))));
 
         Assert.Equal(65, Entries(Both(one, two)).Length);
+    }
+
+    /// <summary>Task 2 review (MiMo Minor 2): a merge whose result would hold 256 entries refuses, on both paths.</summary>
+    [Fact]
+    public void AMergeOf256Entries_IsAConflict()
+    {
+        var full = Val(V2, "v2", write: S(90_000),
+            lineage: L(V2, entries: Enumerable.Range(1, 255).Select(i => E(S(1_000 + i), $"e{i}", set: false))));
+        var concurrent = Val(S(1_900, OriginB), "z", (V0, "v0"));
+
+        Assert.Equal("more than 255 values a merge set aside", BothRefuse(full, concurrent).Message);
     }
 
     // ── R8: malformed and newer lineages ────────────────────────────────────────────
