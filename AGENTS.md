@@ -120,7 +120,7 @@ Commands are split by whether they require sudo (the user-facing table, subcomma
 - **No sudo, joining a shared vault folder**: `init --vault-dir <folder>` writes this machine's own config only. `slot accept <file>` on a record-store machine, and `slot accept <file> --vault-dir <folder>`, also write the new slot into the **shared keyring** (a union with the file) without sudo: the human gate for that slot is the earlier `sudo tswap slot approve` on an enrolled machine, which produced the approve file.
 - **No sudo, the broker** ([docs/BROKER.md](docs/BROKER.md)): `broker serve` runs as the vault's own user (it refuses root), and `broker forward` and `broker call` run inside a container (they need no vault). `broker unlock|lock|status` (brief T17: a broker whose slot has the vault password starts locked) run as the vault user and refuse sudo. `broker route add|remove`, `broker socket add|bind|remove` and `broker template add|remove` require sudo. On the help screen `broker` is listed without `[sudo]` because its main subcommands never need it.
 - **No sudo, the vault-password agent** (brief T17): `agent start [--timeout <d>]`, `agent serve [--foreground]`, `agent stop`, `agent status`. `agent start|serve` refuse root; `agent stop|status` work under sudo too (they report `(as root, for <name>'s agent)`). The agent holds the stretched vault password and returns the vault key over a socket to the vault user's own commands (and root); no command prints a secret value from it. `TSWAP_AGENT_SOCK` overrides the socket path (Unix only), for clients and for `agent start|serve`; sudo drops it, and root's client then finds the owner's agent through the vault folder's owner. `agent start` and `broker unlock` read the password at a terminal: an AI agent asks the user to run them.
-- **Requires sudo**: `add <name>`, `get <name>`, `list`, `delete <name>`, `export <path>`, `import <path>`, `slot approve <request-file> <approve-file>` (or `-` for either), `slot add --yubikey|--fido2|--tpm|--secure-enclave`, `slot merge <file>` (or `-`), `slot approve --staged <id> --expect <sha256>` and `slot merge --staged <id> --expect <sha256>` (brief T28: the staged file, refused unless its SHA-256 matches), `recover --yubikey|--tpm|--secure-enclave`, `migrate --to-records [--vault-dir <dir>]`, `vault merge <other-vault-dir>`, `vault reindex`, `restore <name>`, `restore <name> --discarded`, `conflicts --clear <name>`, `apply <file>` — exposes secret values or changes what the vault holds
+- **Requires sudo**: `add <name>`, `get <name>`, `list`, `delete <name>`, `export <path>`, `import <path>`, `slot approve <request-file> <approve-file>` (or `-` for either), `slot add --yubikey|--fido2|--tpm|--secure-enclave`, `slot merge <file>` (or `-`), `slot approve --staged <id> --expect <sha256>` and `slot merge --staged <id> --expect <sha256>` (brief T28: the staged file, refused unless its SHA-256 matches), `recover --yubikey|--tpm|--secure-enclave`, `migrate --to-records [--vault-dir <dir>]`, `vault merge <other-vault-dir>`, `vault reindex`, `restore <name>`, `restore <name> --discarded`, `conflicts --clear <name>`, `apply <file>`, `vault accept-rollback <name>|--file <hash>|--all`, `vault restore-slots [--yes]` — exposes secret values or changes what the vault holds
 
 **Classic vaults are migration-only (v0.2, brief T16-S1):** on a classic single-file vault every
 command that opens the store refuses (`ICliCommand.WorksOnClassicVault`, checked once when
@@ -260,6 +260,8 @@ Pattern `{{secret-name}}` in commands is replaced with actual values only in the
 Config directory: `~/.config/tswap/`
 - `config.json` — YubiKey serials + XOR share (plaintext, not secret)
 - `secrets.json.enc` — AES-256-GCM encrypted secrets database
+- `seen-records-<16 hex>.json` — brief T61: the newest state of each record this machine read (hashed names and stamps), for rollback detection; 0600
+- `seen-keyring-<16 hex>` — brief T61: every keyring slot this machine read (a complete keyring); 0600
 
 A record vault's folder may also hold `vault-password` (brief T17, `VaultPasswordFile`, 130 bytes):
 the vault password's Argon2id salt and parameters, a verifier and a key check, all useless without
@@ -274,7 +276,7 @@ single-file implementation. Commands depend on the interface, so an alternative 
 
 **The record store** (brief T6, `RecordVaultStore`, selected by `"Store": "records"` in
 `config.json` via `VaultStores.Open`): `config.json` keeps machine fields only (`VaultDir`,
-`OriginId`, `LastHlc` and the backend's own); the shareable vault folder holds `keyring` and
+`OriginId`, `LastHlc`, `VaultId` and the backend's own); the shareable vault folder holds `keyring` and
 `records/<HMAC(K_names, name) hex>`, one `SecretRecordCodec` record per secret (value, tombstone
 or burned; HLC write stamp + origin id authenticated in the header; padded to 256-byte buckets).
 `LoadConfig` composes `Config.Keyring` from the folder (a union with sync conflict copies);

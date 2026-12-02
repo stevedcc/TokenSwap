@@ -451,6 +451,32 @@ or older leaves them out too, with no warning (it has no such code).
 Older machines: a 0.3.x tswap still drops such values in its own merges, and an older `check` reads a `:discarded`
 marker as the plain name: [mixed versions](multi-machine.md#the-merge-rules).
 
+## Rolled-back records and slots
+
+Each machine remembers, in its own config folder, the newest state of every record and every keyring slot it has
+read (`seen-records-<16 hex>.json`, `seen-keyring-<16 hex>`). When a record file goes back to an older copy (a sync
+tool's "restore previous version", a backup put back, a stale copy, or someone with access to the vault folder), the
+next command that reads it warns: `⚠ Record 3f2a…c9 (secret 'x') is older than the copy this machine saw on …`, or, for
+a record file that is gone, `⚠ Record <64 hex>, which this machine saw on …, is missing from the vault folder`. Two or
+more such records in one listing give one summary line. A value a merge set aside that went missing, lost its burn, or
+came back after it was dropped is a `⚠ x: …` line of its own. If a sync is in progress, wait for it to finish and run
+the command again.
+
+Changes to a rolled-back record are refused (`Refused: the record of 'x' is older than the copy this machine saw …`)
+until it is repaired, except `burn` (a compromised value is always marked) and `vault merge` (it is the repair). The
+three repairs:
+
+- `sudo tswap vault merge <a newer copy>`: fold in a copy of the vault folder that still has the newer file;
+- `sudo tswap vault accept-rollback x` (or `--file <64 hex>` for a missing record, `--all` for every one): keep the
+  record as it now is, on this machine only;
+- `sudo tswap vault restore-slots`: put back keyring slots this machine saw that the vault folder's keyring lost (it
+  shows each slot's fingerprint first and needs no unlock).
+
+A rolled-back record that also holds as many values a merge set aside as a record can store is repaired in this order:
+`sudo tswap vault accept-rollback x`, then `sudo tswap conflicts --clear x`, then `sudo tswap vault merge <a newer
+copy>` if one exists. See [When a file goes back](multi-machine.md#when-a-file-goes-back) for what is detected and what
+isn't.
+
 ## Commands
 
 `sudo tswap add <name>` stores the value exactly as it was typed or piped. When the value ends in

@@ -502,6 +502,12 @@ sudo tswap vault merge /mnt/usb/tswap-vault
   folder that writes format 2) reports any copy that still holds the deleted value, a `vault merge` of a backup from
   before the delete included: after the upgrade, the first such merge reports every secret deleted since the backup
   was taken.
+  Rollback detection (0.3.3) adds: a machine warns that a value a merge set aside is gone on every machine that had
+  the value **in a file**; a value no machine had written yet (set aside only in a merge's memory) is lost without a
+  later warning when an older tswap merges the copies, and a 0.3.x format 2 write drops the value lineage, its values
+  and the dropped list together. A value set aside is kept once a machine running this release writes the record, so
+  in a folder with older machines run `tswap conflicts` after every machine is upgraded. An older tswap's merge or
+  format 2 write can bring back a value a person dropped, which this release then reports as a value that came back.
   `:discarded` markers and tokens need this release: an older `check` reads `# tswap: x:discarded` as the plain name
   `x`, and an older `apply` or `run` refuses it.
   **Format 3 takes the whole folder.** A folder writes format 2 only while it holds no format 3 file at all: the
@@ -544,6 +550,50 @@ sudo tswap vault merge /mnt/usb/tswap-vault
    when it has an open value to acknowledge): until then the set-aside value is in the main file or in a conflicted
    copy, whichever lost, so keep the main file and every conflicted copy until the next write, and don't let a sync tool
    clean up the copies before it.
+
+## When a file goes back
+
+Every machine remembers the newest state of each record it read (its write stamp, its value version, whether it was
+deleted or burned, the values a merge had set aside and the ones a person dropped) and every keyring slot it read, in
+two files in its own config folder: `seen-records-<16 hex>.json` and `seen-keyring-<16 hex>` (0600, owner only). Read
+commands may write these two files, and `VaultId` in `config.json` once; they never write the vault folder.
+
+What is detected, on each machine that saw the newer state:
+
+- a record file replaced by an older copy: an older value, a value back after a delete, a burn gone, or a change to its
+  fields or write stamp missing;
+- a record file that is gone;
+- a value a merge had set aside that is gone from its record, whose burn is gone, or that a person dropped and an older
+  tswap's merge or a rolled-back file brought back;
+- a keyring slot this machine saw that the vault folder's keyring lost, or one that changed.
+
+A sync in progress can look like this for a moment (a conflicted copy removed before the newer main file arrives): the
+warning says to wait for the sync to finish and run again. If no newer file arrives, the record stays flagged until it
+is repaired.
+
+On a flagged record only `burn` and `vault merge` write: `burn`, because a compromised value is always marked; `vault
+merge`, because it is the repair. Every other change, `delete` included, is refused, since writing over the older copy
+could undo a change made elsewhere (a delete, a burn). The repairs are `sudo tswap vault merge <a newer copy>` (a
+merge that writes a newer state clears the flag; a merge of an older copy leaves it), `sudo tswap vault accept-rollback
+NAME` (keep the record as it now is) and `sudo tswap vault restore-slots` (put back lost keyring slots). Each machine
+accepts for itself: an accept changes only that machine's own record of what it saw.
+
+Two commands saving at once can leave this machine's record lower than it could be (less detection), never higher
+than a state that existed; such a lost update can also undo an `accept-rollback` made at the same moment, which then
+shows the warning again: run the accept again. The upgrade notice ("this machine starts tracking record versions for
+this vault now") can show again after an older tswap rewrites `config.json`, since it drops `VaultId`.
+
+Limits (not detected):
+
+- a stale machine's newer re-creation of a deleted name, and a value a person dropped that a put-back file brought back
+  and a stale machine then wrote over (no "older" warning; a machine that saw the drop warns that the value is back);
+- a file put back with an older value and then rotated on by a machine whose stamps are above what this machine saw:
+  the flag ends, and the newer value rolled away is gone with no entry and no warning;
+- a deleted newer conflicted copy of a record whose copies couldn't be merged (an unreadable record records nothing);
+- a `burn` on a record whose burn was rolled away clears the "older" warning, so the original burn's time and reason
+  (the incident record) are gone without a report;
+- a value a merge set aside whose drop was pushed out of the record's list of dropped values by 64 later drops, before
+  this machine saw it, warns as gone.
 
 ## Sync transports
 

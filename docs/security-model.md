@@ -238,6 +238,11 @@ and doesn't make the record format 2.
 | `vault merge`, `vault reindex` | Every value for now (a follow-up, #271, narrows them); of the values a merge set aside, `vault merge` none and `vault reindex` only those without a current fingerprint set | The same |
 | `run` with `{{x:discarded}}`, `restore --discarded` | The one value a merge set aside that it uses or puts back | None (a format 2 record holds no such value) |
 | `conflicts` (every mode) | No value | Decrypted whole to read its names and states, as `names` does; the values are wiped unused; a warning |
+| `vault accept-rollback` | No value; every record's metadata | Decrypted whole, as `names` does; a warning |
+| `vault restore-slots` | Nothing (no unlock) | Nothing |
+
+The write commands' save-time rollback check decodes only record files that are new or changed since the command read
+them (metadata only, a format 2 file whole), so it decrypts nothing more in the usual case.
 
 The write commands' exceptions are confined to a record of a name they are given, and decrypt only
 that record's values:
@@ -877,11 +882,22 @@ How to share one, and the merge rules: [multi-machine.md](multi-machine.md#shari
     doesn't link one machine across vaults.
   - If a stamp is more than a year ahead of the clock (a machine with a badly wrong clock), tswap
     warns, and `tswap names` shows "far future".
-- **What is not detected yet:** deletes and burns are protected when versions are *merged* (an
-  older copy can't undo them). But a sync tool's "restore previous version" of a single file, or
-  someone with write access to the folder replacing a record (or the keyring) with an older copy of
-  itself, is taken as the current state: **tswap does not yet notice a record or keyring going back
-  in time.** Keep the vault folder's write access to your own machines and sync account.
+- **Rolled-back files:** deletes and burns are protected when versions are *merged* (an older copy
+  can't undo them), and since 0.3.3 a record or keyring file put back to an older copy is noticed on
+  every machine that saw the newer state (below, "Rolled-back files"). Keep the vault folder's write
+  access to your own machines and sync account.
+- **Rolled-back files** (0.3.3, issue #197): each machine keeps `seen-records-<16 hex>.json` (hashed record names with
+  their write, version, burn and set-aside stamps) and `seen-keyring-<16 hex>` (a complete copy of the vault's keyring)
+  in its config folder, 0600, owner only. A record older than what this machine saw, a record file that is gone, a
+  value a merge set aside that went missing or lost its burn, and a keyring slot lost or changed are warned about, and
+  changes to such a record are refused until it is repaired. Detection rests only on files this machine
+  authenticated, never on a merge's in-memory result. Not detected: a vault rolled back before a machine first saw it;
+  a stale machine's newer re-creation of a deleted name or of a dropped value; a value put back older and then rotated
+  on by a machine above what this one saw; a process running as the vault's user that edits the config folder too; and
+  a `seen-*` file lost, damaged or restored from a backup (detection starts again from then). Whoever reads the config
+  folder sees hashed record names with burn and conflict times; a backup of the config folder holds the vault's
+  wrapped key material (the seen keyring). A resurrected deleted secret is still handed out by `run`, `get` and the
+  broker, with the warning.
 - **Export and import** keep the single-file encrypted format. An export is a snapshot of the
   current values, burn state and fields (no deletes, no history, no removed fields). Importing into
   a record-store vault writes each secret as a new version, so importing an old export **can bring

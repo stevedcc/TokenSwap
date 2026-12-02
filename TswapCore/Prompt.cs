@@ -98,6 +98,8 @@ Rules for fields:
 - `sudo %CMD% migrate --to-records [--vault-dir <dir>]` - Converts the vault to one file per secret (human use only)
 - `sudo %CMD% vault merge <folder>` - Merges another copy of the vault folder into this one (human use only)
 - `sudo %CMD% restore <name>` - Puts back the value the last rotation replaced (human use only; ask the user)
+- `sudo %CMD% vault accept-rollback <name>` - Keeps a rolled-back record as it is (human use only; ask the user)
+- `sudo %CMD% vault restore-slots` - Puts lost slots back into the keyring (human use only)
 - `sudo %CMD% apply <file>` - Prints a file with the secret values filled in (human use only; use `%CMD% run ... {{@file}}` instead)
 - `sudo %CMD% field adopt NAME FIELD --from SECRET` - Turns SECRET's value into the visible field NAME.FIELD and removes
   SECRET (human use only; when a secret is really a setting, such as a username stored as a secret, ask the user)
@@ -141,6 +143,8 @@ Rules for fields:
 12. NEVER store usernames, ports, hostnames or other non-secret settings as secrets: store them as fields of
    the secret they belong to (see ""Fields"" above). tswap hides a short value wherever it stands as a
    whole word or number, so they get hidden in unrelated output and get burned for no reason
+13. If a command warns that a record or the keyring is older than this machine saw, or refuses a change for that
+   reason, stop and tell the user what it says. Never run the repairs yourself.
 
 ## Keeping secrets out of config files:
 - In Helm values.yaml and similar config files, replace plaintext secrets with empty

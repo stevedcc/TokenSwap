@@ -232,6 +232,10 @@ If T60 as merged names any of these differently, use T60's names; if one is miss
   or below the merged record's version (`!held.ContainsKey(e.Stamp) && !merged.Retired.Contains(e.Stamp) &&
   e.Stamp.CompareTo(merged.Version) > 0` in `Check`'s `EntriesGone`), the "superseded means dropped" reading the
   original mutation stood for.
+- **Existing assertions that change (owner-sanctioned 2026-12-02):** `ShortValueWarningTests.Prompt_LastKeyRule_NeverStoreNonSecretSettings`,
+  renamed `Prompt_KeyRule12_NeverStoreNonSecretSettings`: Task 5's key rule 13 follows rule 12, so the test allows
+  rules 1-13 and finds the "never store non-secret settings" rule by its number (12) instead of as the last rule; its
+  text checks are unchanged.
 - Minor rulings taken by the implementer (kept): the r15 Minors as listed in the T61 report; the write-failure warning is
   once per store; the summary joins items with `, ` and adds ` and <k> more` after five; a null `Records` value's
   reason is `record <file>'s floor is null`.
