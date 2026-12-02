@@ -161,9 +161,19 @@ made by this build's `init` and `add` (the fixture `OtpVault()`, `:62-69`; `Snap
     record can store, repair it in this order: 'sudo tswap vault accept-rollback x', then 'sudo tswap conflicts
     --clear x', then 'sudo tswap vault merge <a newer copy>' if one exists. Nothing was written.`
 
+  A known round trip, not changed here (GLM r13 M-6, for the design owner): `MergeCapRefusal`'s order sentence says
+  `conflicts --clear x` without its preceding sentence's "on the machine whose folder holds them". When every
+  over-cap entry is only in the other folder, this machine's clear drops nothing, and the next merge refuses again,
+  with the plain text once the record is accepted. The order sentence is Appendix A's and stays word for word.
+
   **How the tests assert them** (round 13, ruling a): as every other text row in this brief does, the **exact
   literal text** above, with `256 KiB` written out, not text rebuilt from the constants or by calling `CapRefusal`. A
-  later change to T60's figure then fails these rows visibly and is updated with it. With `rolledBack: false`, both
+  later change to T60's figure then fails these rows visibly and is updated with it. **Only the elevation words are
+  built** (round 14; GLM r13 I-1): the four quoted commands come from `ConflictDisplay.Elevated(command,
+  OperatingSystem.IsWindows())` (the `conflicts --clear` command) and `SeenFloor.Sudo(command,
+  OperatingSystem.IsWindows())` (the order sentence's three), through the test helper `RollbackTexts` (Task 2, "Store-built
+  texts in the tests"), so the rows pass on the Windows CI leg. The figure, the parenthetical and every other word stay
+  literal. The texts above are their non-Windows form. With `rolledBack: false`, both
   functions print exactly what they print at e909db0 (T60's own tests unchanged).
   `CheckEntryCaps` decides `rolledBack` (Task 2, "How the cap refusal knows the record is `Older`").
 - **T60's 0.3.2-shaped test helpers** (T60 brief at 0a4d63a, "Interfaces T61 relies on"): `internal static class
@@ -187,6 +197,31 @@ made by this build's `init` and `add` (the fixture `OtpVault()`, `:62-69`; `Snap
   these members, stop and report**; don't write one here.
 
 If T60 as merged names any of these differently, use T60's names; if one is missing, stop and report.
+
+## Amendments (brief round 14: GLM r13, MiMo r13; controller rulings)
+
+- **GLM I-1 (Windows):** ruling (a)'s figure and wording stay literal. Only the elevation words are built, with
+  `ConflictDisplay.Elevated(command, OperatingSystem.IsWindows())` and `SeenFloor.Sudo(command,
+  OperatingSystem.IsWindows())` as T60's rows do. One test helper, `RollbackTexts` (`TswapTests/RollbackTexts.cs`),
+  builds every store-built text the `FleetMachine` rows assert (Task 2, "Store-built texts in the tests").
+- **MiMo Important 1 (fail closed):** a `TswapException` from the save-time check's `seen-records` re-read propagates,
+  as the cap check's does: both are before any write, so nothing is written (Task 1, "The two mid-write re-reads").
+  The "(the first read passes)" row now arms the failure only at the save's own re-read (`BeforeSeenSave`). Two rows
+  (the check's re-read, and the cap check's, which is GLM M-4) and one break-it-once each. There is a new seam,
+  `BeforeCapLookup`.
+- GLM M-1: `SeenSession` (nested, internal constructor) and `CheckEntryCaps` are `internal`.
+- GLM M-2: at the save-time check, "at the cap" is `>= MaxEntries`, or an `EncodedEntryLength` sum `>= MaxEntryBytes`,
+  measured on the unsealed entries without the unsealed guard (a miss costs one round trip). The staging measure uses
+  `>=` too.
+- GLM M-3: `Acknowledge` runs argument validation (`--by`) first, then the rollback check, then `OpenEntries`.
+- GLM M-5: the save-time merge is silent (no hook, no `_foldedInMemory`, no notes). The planted-copy `rotate` row
+  also asserts no `[CONFLICT]` line and `MergedInMemoryOnly` false, plus a break-it-once.
+- GLM M-6: `MergeCapRefusal`'s known round trip is noted for the design owner. The text is unchanged.
+- MiMo M-2: when `WriteAll` reaches the cap variant is restated (no session; a `BurnWrite` at the byte cap; a floor
+  that rose after open). MiMo M-3: the session's open runs before the rollback check, and `OpenEntries` never does;
+  `Restore` keeps the body's order. MiMo's ambiguities: the save-time check's gate (`WriteAll(..., SeenSession? seen,
+  bool checkAtSave)`, per caller), the pre-seal measurement (GLM M-2), the `--by` order (GLM M-3), and the R8-first
+  ordering on a newer-lineage record flagged after open (accepted, stated).
 
 ## Amendments (brief round 13: T60 merged, controller rulings a-d)
 
@@ -654,8 +689,18 @@ one: the same text).
   the read is **not** Unreadable (GLM r9 M-5): `DirectoryOwnerMatcher.ReadAllBytes` throws one for a file the folder's
   owner can't read, naming the `chown` that fixes it (`FileOwnership.cs:331-351`), and an `OwnerSwitchException` is one
   too. **At an operation's start** (the read that gives the floors or the seen keyring) it propagates unchanged: the
-  command fails with that text, exit 1, as it does for a root-owned `config.json` today. **At the end-of-operation save
-  and in `WriteKeyring`'s trailing `SaveKeyring`** (GLM r11 M-3) it never propagates: the save's re-read failing with a
+  command fails with that text, exit 1, as it does for a root-owned `config.json` today. **The two mid-write re-reads
+  do the same** (round 14; MiMo r13 Important 1, GLM r13 M-4). These are the save-time check's re-read (Task 2, "R1 is
+  checked again at save", step 2) and the cap check's re-read (Task 2, "How the cap refusal knows the record is
+  `Older`"). A `TswapException` from either propagates unchanged and fails the command, exit 1. Both come before any
+  write (the save-time check before `WriteAll`'s first write, the cap check before `MergeRecords`' `beforeWrite` and
+  before `WriteAll`'s first write), so nothing is written: no record file, no keyring, no `config.json`, no seen file.
+  Treating the failure as the end-of-operation warning would skip the R1 check and write a rolled-back record (fail
+  open). An Unreadable failure (`IOException`, `UnauthorizedAccessException`) at either re-read is Unreadable as
+  anywhere: the "can't be read now" warning, nothing checked, the write goes on (the save-time check) or the plain cap
+  text (the cap check). **At the end-of-operation save
+  (`SaveRecords`' own re-read and write, after the operation's writes) and in `WriteKeyring`'s trailing
+  `SaveKeyring`** (GLM r11 M-3) it never propagates: the save's re-read failing with a
   `TswapException` is reported as the write-failure warning (below; its `<message>` is the exception's), nothing is
   written, and the command goes on. Reason: by then the operation's own write is usually durable, and a `finally` throw
   would replace an exception already in flight (a refusal, an `IOException`) or turn a finished command into exit 1.
@@ -796,8 +841,10 @@ Tests (`SeenStateTests`, files in a temp config folder; `MachineConfigVaultIdTes
 | `seen-keyring` with another vault id; with bytes the codec refuses | Damaged with its reason |
 | `seen-keyring` whose first byte is 4 (the rest a valid keyring), then a command whose folder keyring has a slot the file lacks (GLM r9 M-2) | Newer: the "newer tswap" warning once; no lost-slot or "differs" line; the file's bytes unchanged; `KeyringFolder.Seen` null |
 | the `Read` seam throws a `TswapException` (`… can't be read by its folder's owner …`), for each file, at an operation's start (GLM r9 M-5) | the command fails with that text, exit 1; no "can't be read now" warning; the file's bytes unchanged |
-| the same exception, thrown only by the end-of-operation save's re-read (the first read passes), for each file; and by `WriteKeyring`'s trailing `SaveKeyring` (GLM r11 M-3) | exit 0 where the command succeeded, the operation's own write intact, one write-failure warning carrying the exception's message; the seen file's bytes unchanged; `WriteKeyring` then still writes `config.json` |
+| the same exception, thrown only by the end-of-operation save's own re-read (the `Read` seam armed from `BeforeSeenSave`, so the read that gives the floors, the save-time check's re-read and any cap check's re-read all pass; round 14), for each file; and by `WriteKeyring`'s trailing `SaveKeyring` (GLM r11 M-3) | exit 0 where the command succeeded, the operation's own write intact, one write-failure warning carrying the exception's message; the seen file's bytes unchanged; `WriteKeyring` then still writes `config.json` |
 | a write session whose write already threw (an `IOException` from the vault write, and, in another row, the save-time refusal), and the save's re-read then throws that `TswapException` or the `Write` seam throws `OwnerSwitchException` | the original exception or refusal text and exit code, unchanged; the write-failure warning printed; nothing from the save replaces it |
+| a write command (`rotate x`, `x` floored and not rolled back); the `Read` seam armed from `BeforeSaveCheck` throws that `TswapException` for `seen-records`, so only the save-time check's re-read fails (round 14; MiMo r13 Important 1) | the command fails with that text, exit 1; no write-failure warning; `x`'s record file, `config.json` and `seen-records` byte for byte unchanged |
+| `vault merge <folder>` that would put an `Older` record over the cap (the 64-entry row of Task 2); the `Read` seam armed from `BeforeCapLookup` throws that `TswapException`, so only the cap check's re-read fails (round 14; GLM r13 M-4) | the command fails with that text, exit 1; neither cap text; `beforeWrite` not run (the folder's `keyring` unchanged); the vault folder and the config folder byte for byte unchanged |
 | the `Read` seam throws `IOException`, at an operation's start and at save, for each file | Unreadable: the "can't be read now" warning once; nothing checked; the file's bytes unchanged (no save) |
 | `seen-records` with `Format` 3 | Newer: the "newer tswap" warning; nothing checked; the file's bytes unchanged after a write command |
 | `Format` 2 with an unknown property and a stamp in another spelling | Newer (the pre-pass decides before the strict parse); bytes unchanged after a write command |
@@ -834,7 +881,10 @@ negative-milliseconds row must fail. Catch `TswapException` as Unreadable; the `
 `finally`; the end-of-operation row and the in-flight row must fail (GLM r11 M-3). Treat
 `FileNotFoundException` as Unreadable; the Missing row's "no warning" must fail (GLM r11 M-2). Skip `SaveConfig`'s write when
 `VaultId` is already valid; the `SaveConfig`-of-a-changed-config row (MiMo r10 M-6) must fail (GLM r11 M-7). Add `State` to the
-serialised document; the "no `State` in the bytes" row must fail (GLM r11 M-6).
+serialised document; the "no `State` in the bytes" row must fail (GLM r11 M-6). Round 14: treat the save-time check's
+re-read `TswapException` as the end-of-operation write-failure warning; the `BeforeSaveCheck` `TswapException` row
+must fail (exit 0, `x` written). Catch the cap check's re-read `TswapException` as Unreadable; the `BeforeCapLookup` row
+must fail (it prints the plain `MergeCapRefusal`).
 
 ## Task 2: the record checks, the warnings and the refusal
 
@@ -861,8 +911,9 @@ An **operation** is one call to a public or internal store member that authentic
 `LoadRecordStates` (for this folder), `LoadMetadata`, one `OpenSecret`/`ReadSecretValue`, one write session
 (`BeginWrite` to `CommitWrites` or `EndWrite`), `MergeRecords`, `Reindex`, `AcceptRollback`. `SaveSecrets`
 (`:1472`, a test oracle; `StaleWriteGuardTests.cs:70` and others call it) is not an operation: its `WriteAll` has no
-`SeenSession` and raises nothing (`WriteAll` treats a null session as "raise nothing"). Each creates one private
-`SeenSession`: it reads `seen-records` once at its start (no copy is kept
+`SeenSession` and raises nothing (`WriteAll` treats a null session as "raise nothing"). Each creates one
+`SeenSession`, an `internal sealed class` nested in `RecordVaultStore` as `WriteSession` is, with an `internal`
+constructor (GLM r13 M-1: the `CheckEntryCaps` unit rows build one). It reads `seen-records` once at its start (no copy is kept
 between operations, so the broker's long-lived store, `BrokerSecrets.cs:66-128`, reads it per operation), collects what
 the operation authenticated, and saves **once** at its end through `SeenState.SaveRecords`, applying `SeenFloor.Raise`
 per authenticated record **against the floors on disk at save time**, never writing back anything read earlier. Each
@@ -921,7 +972,15 @@ nothing else in the file, so a concurrent `slot approve` or `vault move` isn't r
 valid (`init`, `slot accept` and every other caller save as before).
 
 **R1 is checked again at save** (design §2.3, round 8 Claude 8), in `WriteAll` for writes from `CommitWrites` and
-`Reindex`, in this order (round 3, I-4):
+`Reindex` only. **The gate** (round 14, MiMo r13 ambiguity): `WriteAll` gains two parameters, `SeenSession? seen` and
+`bool checkAtSave`, and `WriteRecords` passes them through:
+- `CommitWrites` passes its session with `checkAtSave: true`;
+- `Reindex` passes its session with `true`;
+- `MergeRecords` passes its session with `false` (it raises from what it wrote but is never checked: it is the repair,
+  and a merge of an older copy must write);
+- `SaveSecrets` and `WriteSnapshot` pass `null`, `false`.
+
+The check runs in this order (round 3, I-4):
 1. `CheckUnchanged` (`:2202-2210` at 66c3620) first, as today: a main file that changed since it was opened gives the
    existing stale-write refusal, never a rollback text.
 2. Re-read `seen-records`, then for each record about to be written build its state **as it is on disk now**, decoding
@@ -936,7 +995,11 @@ valid (`init`, `slot accept` and every other caller save as before).
    - otherwise only the files that are new or whose bytes changed are decoded (authenticated, as `OpenFromMetadata`
      does; the full decode for a format 2 file), firing `RecordDecrypted` (and `ValueDecrypted` for a format 2 file)
      for those files only, and merged with the session's decoded metadata of the unchanged files (null when no file
-     exists). The main file can't be among them (step 1 refused that).
+     exists). The main file can't be among them (step 1 refused that). **This merge is silent** (round 14; GLM r13
+     M-5): it calls `RecordMerge.MergeAllMetadata` (or `MergeAll` for a format 2 file) directly, never
+     `FoldConflictCopies` or `OpenFromMetadata`. It raises no `ConflictCreated`, adds nothing to `_foldedInMemory`, and
+     prints no copy note or year-ahead text. Nothing of it is written (the write goes on from the opened state), and
+     the new copy folds, with its hook and notes, at the next load.
    A new or changed copy that can't be decoded, or whose merge with the rest throws (`RecordConflictException`), is
    left out of this state and the check runs on the rest (GLM r3 M-5): no new refusal, and the write goes on as
    today, the copy staying for the next load to report (R3) as it does today. Leaving it out can only make the state
@@ -948,29 +1011,49 @@ valid (`init`, `slot accept` and every other caller save as before).
    names a warning that is there; a record clean at open printed nothing before (GLM r9 M-1). In `CommitWrites` the
    text is `Commit`'s refusal below for that kind, with the lines `Commit`
    would add: `RecordWrite` gains `RefusedWrite? Refused` (set by `CommitWrites` from the staged write's kind; null
-   for a `BurnWrite`, which is exempt), so a `DeleteWrite` gets the delete line and a record at T60's entry cap (its
-   written metadata at `MaxEntries` or `MaxEntryBytes`) the order sentence. In `Reindex` the text is the reindex
-   refusal below for that one file.
+   for a `BurnWrite`, which is exempt), so a `DeleteWrite` gets the delete line. A record **at or over** T60's entry
+   cap gets the order sentence (round 14, GLM r13 M-2). "At or over" means its written lineage, as staged, holds
+   `>= ValueLineageCodec.MaxEntries` entries, or the sum of `ValueLineageCodec.EncodedEntryLength` over its entries is
+   `>= ValueLineageCodec.MaxEntryBytes`. It is measured **before sealing** (step 3 runs before `PrepareDiscarded`, so
+   an unsealed entry counts with its empty section), with no unsealed-entry guard (`CheckEntryCaps`' own
+   `InvalidOperationException` for an unsealed entry, `:2520-2521`, is not reused here). An unsealed entry is short by
+   the 28-byte section overhead and its value, so a record near the byte cap can miss the sentence. The miss costs one
+   round trip (the plain `Older` refusal, then the cap text after the accept), never a wrong write. In `Reindex` the
+   text is the reindex refusal below for that one file.
 
    Steps 2-3 run straight after step 1 (`CheckUnchanged`), before T60's sealing (`PrepareDiscarded`) and
    `CheckEntryCaps` in `WriteAll` (round 13). A record that is both `Older` and over the cap therefore gets the
-   save-time refusal, which already carries the order sentence when the record is at the cap. `CheckEntryCaps`'
-   rollback variant is reached from `WriteAll` only when no save-time check ran (none does today besides
-   `CommitWrites` and `Reindex`, and `Reindex` refuses `Older` records first). Its real caller is `MergeRecords`, which
-   is never checked otherwise.
+   save-time refusal, which carries the order sentence at or over the cap. `CheckEntryCaps`' rollback variant is
+   reached from `WriteAll` only when the save-time check didn't already refuse the record (round 14, MiMo r13 M-2).
+   That happens in three cases:
+   - a write without a session (only `SaveSecrets` and `WriteSnapshot`; their lookup is off, so they print the plain
+     text);
+   - a `BurnWrite` (exempt from the save-time refusal, and from the count cap but not the byte cap, `:2523`) on a
+     record that was `Older` as loaded and is at the byte cap;
+   - a floor that rose after the record was opened while a new conflicted copy moved the on-disk state past it (the
+     save-time check passes; the lookup against the state as loaded gives `Older`).
+
+   All three print a correct text (the record was rolled back as loaded). In practice `MergeRecords`, never checked
+   otherwise, is the variant's real caller.
+
+   One ordering detail (MiMo r13): a record with a newer-format lineage that becomes flagged only after it was opened
+   meets `CommitWrites`' ruling R8 refusal (`NewerLineageRefusal`, `:968`) before the save-time check, so the person
+   sees the "upgrade tswap" text, not the rollback text. Both refuse with nothing written. That is accepted, and no
+   row pins it.
 
 **Which lineage decides "at the cap"** (GLM r9 M-9). T60's cap refusals in `CheckEntryCaps` (from `WriteAll` and
 `MergeRecords`) judge the lineage the write would produce (T60 brief, Task 3); the save-time check above judges the
 same written metadata. The staging refusal
 in `Commit` (below) writes nothing, so it judges the entry's **current** lineage as opened: the order sentence is
-added when that lineage holds `ValueLineageCodec.MaxEntries` entries or its encoded entries are `MaxEntryBytes`
-bytes, the state in which `vault merge` can't add one more. The two differ on purpose: staging says which repair
+added when that lineage holds `>= ValueLineageCodec.MaxEntries` entries, or the sum of `EncodedEntryLength` over
+its entries is `>= ValueLineageCodec.MaxEntryBytes` (round 14). The lineage as opened is sealed, so this measure is
+exact. That is the state in which `vault merge` can't add one more. The two differ on purpose: staging says which repair
 order applies to the record as it is, the cap says whether this write fits.
 
 **How the cap refusal knows the record is `Older`** (GLM r9 M-9; round 13, ruling c): the load that flagged it may
 have been an earlier operation (`vault merge` runs `LoadSecrets` first, `VaultCommand.cs:123`, and `MergeRecords` is
-never checked). **The lookup lives in `CheckEntryCaps`, once, for both callers.** It becomes an instance method
-taking the operation's `SeenSession` (null for `SaveSecrets`, which has none, and for a detached store or no vault id:
+never checked). **The lookup lives in `CheckEntryCaps`, once, for both callers.** It becomes an `internal` instance
+method (GLM r13 M-1: the unit rows call it) taking the operation's `SeenSession` (null for `SaveSecrets`, which has none, and for a detached store or no vault id:
 then no lookup, T60's plain texts). When a cap fires on a record, and only then, it re-reads `seen-records` and takes
 `SeenFloor.Check(floor, the record's state as this operation loaded it).Rollback`, where "as loaded" means the
 session's merged `SeenRecord` for that file name:
@@ -983,8 +1066,9 @@ session's merged `SeenRecord` for that file name:
 variants pinned under "What T61 uses from T60". Anything else gives T60's plain texts unchanged: no floor, `None`,
 `Missing`, no vault id, or a seen file Missing, Damaged, Unreadable or Newer. The re-read fires no decrypt seam
 (the state is the one already loaded). An Unreadable re-read prints its "can't be read now" warning under Task 1's
-rule and gives the plain text. A `TswapException` from it propagates (the cap check is before any write, the start of
-the write, as Task 1's start-of-operation rule). Neither `WriteAll` nor `MergeRecords` makes its own lookup. Both
+rule and gives the plain text. A `TswapException` from it propagates (Task 1, "The two mid-write re-reads": the cap
+check is before any write, so nothing is written). The re-read runs right after the new seam `BeforeCapLookup`
+(below). Neither `WriteAll` nor `MergeRecords` makes its own lookup. Both
 callers and `CheckEntryCaps` are in `RecordVaultStore.cs`, already this brief's file, so file ownership is unchanged
 (T443's edits are `RecordWrites.Next` and one metadata-path call site in `RecordVaultStore`, neither of them
 `CheckEntryCaps`, `CapRefusal`, `MergeCapRefusal` or their callers' cap lines).
@@ -999,9 +1083,26 @@ only moved the write stamp past it clears the flag (§2.5).
 On a **missing** `seen-records` file the operation checks nothing (a baseline) and prints the notice only per R-7; on a
 **damaged** one, the damaged warning and a baseline.
 
-Four test seams on the store: `internal Action? BeforeSeenSave { get; set; }` (runs before the save's re-read),
-`internal Action? BeforeSaveCheck { get; set; }` (runs before step 1 of the save-time check), and `SeenState.Write`
-and `SeenState.Read` (through `internal SeenState? Seen`).
+Five test seams on the store: `internal Action? BeforeSeenSave { get; set; }` (runs before the end-of-operation
+save's re-read), `internal Action? BeforeSaveCheck { get; set; }` (runs before step 1 of the save-time check),
+`internal Action? BeforeCapLookup { get; set; }` (runs before the cap check's re-read of `seen-records`, only when a
+cap fires; round 14), and `SeenState.Write` and `SeenState.Read` (through `internal SeenState? Seen`). To fail one read
+and not the others, a row arms the `Read` seam from the seam that runs just before it.
+
+**Store-built texts in the tests** (round 14; GLM r13 I-1). `FleetMachine` runs commands in-process
+(`FleetMachine.cs:14`, `:181`), and CI runs the suite on Windows too (`.github/workflows/ci.yml`, `windows-latest`). So
+every text the store builds prints its elevation words for the OS the test runs on. Every `FleetMachine` row that
+asserts a store-built text (R1, R2, the summary, R4, the refusals and their delete line and order sentence, the
+reindex refusal, the cap variants, the keyring lines, the own-slot unlock texts) builds the expected text through **one
+helper**, `internal static class RollbackTexts` in `TswapTests/RollbackTexts.cs`. Its elevation words come only from
+`RollbackTexts.Sudo(string command) => SeenFloor.Sudo(command, OperatingSystem.IsWindows())`, and from
+`RollbackTexts.Elevated(string command) => ConflictDisplay.Elevated(command, OperatingSystem.IsWindows())` for the
+T60 command inside the cap texts, as T60's rows do (`ValueLineageStoreWriteTests.cs:20-21`, `ConflictsCommandTests.cs:26-31`).
+Its other words are literals in the test file: the figure `(64, or 256 KiB)`, the parenthetical and the order
+sentence's wording. It never calls `CapRefusal`, `MergeCapRefusal`, `OlderWarning` or any other production text
+builder, and never derives the figure from the constants (ruling a). The windows-only rows (the Windows delete
+line, "every Core-built text with `windows: true`") keep calling the Core builders with `windows: true` directly, as
+before. Texts built in `VaultCommand.cs` follow `ctx.Os`/`ctx.Prefix` as Task 4 says.
 
 ### The warnings (stderr; each record at most once per state seen)
 
@@ -1083,9 +1184,15 @@ refusal and `Secret 'x' not found` before anything is staged. An R2 name (no fil
 `ConflictsCommand` also returns 0 without calling `Commit` when nothing was staged (`--ack`:
 `ConflictsCommand.cs:285-290`; `--clear`: `No value conflicts for 'x'.`, `:311-315`), so a refusal deferred to `Commit`
 would never be printed. So each of the three T60 methods (`RestoreDiscarded`, `Acknowledge`, `ClearDiscarded`)
-asks `RollbackOf` for the name **first, before `OpenEntries`** (the open itself runs, since `RollbackOf` needs the
-session's check, but none of `OpenEntries`' refusals is reached), and throws the refusal for `Older` or `Missing`.
-`Restore` keeps its order below. A rolled-back record refuses with the R1 or R2 refusal
+asks `RollbackOf` for the name **before `OpenEntries`**, and throws the refusal for `Older` or `Missing`. The
+session's open runs before that check (`VaultWriter.Open` → `OpenForWrite`, cached), since `RollbackOf` needs the
+session's check, but none of `OpenEntries`' refusals is reached for a flagged name. In each method the order is:
+1. argument validation (`Acknowledge`'s `--by` length check, `VaultWriter.cs:248-251`, which reads no record);
+2. the rollback check;
+3. `OpenEntries` (round 14; GLM r13 M-3, as the CLI checks its arguments first).
+
+`Restore` keeps the order the body gives below: the unreadable refusal, then the rollback refusal, then "not found" or
+"no previous value". A rolled-back record refuses with the R1 or R2 refusal
 naming it, never with "not found" or the unreadable refusal. A flagged record is never also unreadable: R1 and R2
 come only from a checked state or from no file at all, and an R3 record is neither (Task 2, "An R3 record raises
 nothing"). So putting the rollback check first contradicts nothing in `Restore`'s order below. The order sentence
@@ -1222,7 +1329,7 @@ Tests (`RollbackDetectionTests`: `FleetMachine` A, B, C sharing or copying one v
 | the same through `names`, `x` never seen (no floor) | only the copy warning, as today |
 | on a vault where every record is floored: `add a` of a new value (format 3), and `rotate b` of a format 2 record, with the `RecordDecrypted` and `ValueDecrypted` seams watched as `WriteCommandDecryptionTests` does | the same lists as without T61 (`add a`: `[a's file]` once; format 2 `rotate b`: `b`'s file once in each); the existing `WriteCommandDecryptionTests` pass unchanged (GLM r3 I-1) |
 | P1 opens `x` for `rotate`; `BeforeSaveCheck` plants a new conflicted copy of `x`; P1 commits | `RecordDecrypted` lists `x`'s main file once (at open) and the new copy once (at save), nothing else |
-| P1 opens `x` for `rotate`; `BeforeSaveCheck` plants a new conflicted copy of `x` holding entry `c` (a value a merge set aside, persisted in that copy); P1 commits (the write doesn't fold it); the copy is then deleted before any other load; `names` | R4 "is gone" for `c` (the save floored it; MiMo r6 I-2), with R1 as well when the copy's write stamp was above P1's |
+| P1 opens `x` for `rotate`; `BeforeSaveCheck` plants a new conflicted copy of `x` holding entry `c` (a value a merge set aside, persisted in that copy); P1 commits (the write doesn't fold it); the copy is then deleted before any other load; `names` | R4 "is gone" for `c` (the save floored it; MiMo r6 I-2), with R1 as well when the copy's write stamp was above P1's. Also, from P1's commit (round 14; GLM r13 M-5): no `[CONFLICT]` line on stderr and no `ConflictCreated` call (the save-time merge is silent); `store.MergedInMemoryOnly(<x's metadata>, c)` is false after the commit and stays false until the next load |
 | P1 opens `x` for `rotate`; `BeforeSaveCheck` plants a copy of `x` that can't be decoded, or one whose merge throws | written, no refusal; the copy kept; the next `names` reports it as today (GLM r3 M-5) |
 | a `BareRecordVault` (no `keyring` file, `config.json` with `LastHlc`): `LoadSecrets`, a `VaultWriter` create and commit, `SaveSecrets` | no exception; no `seen-*` file in the config folder; no notice or other text on the warnings writer; `config.json` gets no `VaultId` (GLM r3 I-2) |
 | the "`Older` refusal at save (step 3)" row above, for `delete x` instead of a write | the R1 text for `x`, then the `Older` refusal with the delete line (the save-time text matches staging's) |
@@ -1278,7 +1385,8 @@ save-time refusal without printing the R1 text first (the `BeforeSaveCheck` put-
 make the `Older` lookup in `WriteAll` only, not in `CheckEntryCaps` (the 64-entry `vault merge` row gets T60's plain
 `MergeCapRefusal`); put the rollback check after `OpenEntries` in `ClearDiscarded` (the R2 `conflicts --clear` row
 prints `Secret 'x' not found`); defer `Acknowledge`'s refusal to `Commit` through `Stageable` (the R1 `--ack` row exits
-0 with no refusal).
+0 with no refusal). Round 14: merge the save-time step 2 state through `OpenFromMetadata` instead of
+`RecordMerge.MergeAllMetadata` (the planted-copy `c` row gets a `[CONFLICT]` line and `MergedInMemoryOnly` true).
 
 ## Task 3: the keyring check, the unlock texts and `restore-slots`
 
