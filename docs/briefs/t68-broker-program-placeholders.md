@@ -18,7 +18,7 @@ conflict), then find each place by the member named, since T67 moves lines in `V
 
 Read AGENTS.md and CLAUDE.md first, then: `docs/briefs/t67-follow-ups.md` on `origin/main` after the merge above (it is not at a4ddda0; Task 3, the broker check
 this builds on); `TswapCore/Validation.cs` (`ProgramPositions` `:269-297` and `WrappedCommand` `:304-329`, `CodeRunners`
-`:531-532`, `FindExecOptions` `:537-538`, `Wrappers` `:542-553`, `SshValued` `:560`, `CheckInterpreter`'s awk branch
+`:531-532`, `FindExecOptions` `:537-538`, `Wrappers` `:542-553`, `SshValued` `:560`, `GetBlockedInvocation`'s `AwkNames` branch
 `:728-775`, `BashLauncherRefusal` to `BashLauncherWalk` `:824-1057`, `WrapperValued` to `ExecSubcommands` `:1078-1117`,
 `CheckWrapper` `:1125-1218`, `WalkWsl` `:1321-1376`, `TrustedWrappers` `:1436-1438`, `IsInterpreter` `:1496-1499`,
 `CheckSsh` `:1703-1732`, `CheckInterpreter` `:1735-1790`, `ProgramName` `:1829-1836`);
@@ -58,7 +58,7 @@ a follow-up issue, not a defect here.
 | File | Also edited by | What this brief changes |
 |---|---|---|
 | `TswapCore/Validation.cs` | T67 Task 2 (`:947`, one call) | thirteen new `internal` members after `ProgramPositions` (`:297`; `KnownProgramNames` initialised lazily, see Design) and one new private list, `WrapperZeroArgFlags` (read only by `WrapperOptionsExplained`); `WrapperValued` and every other existing set untouched |
-| `TswapCore/Broker/Templates/BrokerTemplatePolicy.cs` | T67 Task 3 (a check after `:265-266`) | in `BrokerTemplateValidator` (`:174`): a new check in `Validate` (`:226`) after the unused-argument check (`:303-304`), a private method `ProgramPlaceholderRefusal`, the private name lists of "Name families" (`InterpreterNames`, `AllAfterInterpreters`, `PackageManagers`, `ProgramRunners`), the family matcher, three private regexes, built once (QEMU, the dynamic loader, musl's `libc`) and the private option lists of rules F and H |
+| `TswapCore/Broker/Templates/BrokerTemplatePolicy.cs` | T67 Task 3 (a check after `:265-266`) | in `BrokerTemplateValidator` (`:174`): a new check in `Validate` (`:226`) after the unused-argument check (`:303-304`), a private method `ProgramPlaceholderRefusal`, the private name lists of "Name families" (`InterpreterNames`, `AllAfterInterpreters`, `PackageManagers`, `ProgramRunners`), the family matcher, three private regexes, built once (QEMU, the dynamic loader, musl's `libc`) and the private option lists of rule F's rsync/sudo/doas option spellings and rule H's seven allowed options (chroot's valued options are read through `Validation.WrapperTakesValue`, not copied) |
 | `TswapTests/BrokerTemplateConfigTests.cs` | T67 Task 3 (new rows) | new theories |
 | `docs/BROKER.md` | T67 Task 3 (a bullet after `:723`) | `:722` and new bullets after T67's |
 | `docs/broker-threat-model.md` | T67 Task 3 (a sentence at `:529-531`) | a sentence after T67's |
@@ -192,7 +192,9 @@ take values and stay unknown).
 /// <c>NameBashWord(word, windows: false).Kind == BashWord.Wsl</c>, as <c>BashScan</c> does, so <c>wslg.</c> and
 /// <c>wsl.exe:x</c> work, and <c>.Known</c> then carries which of the two; <c>Known</c> alone is not the test, since it
 /// is set for every wrapper word), as an argv index (<c>wslPos + 1 + Command</c>); <c>argv.Count</c> when the walk
-/// neither ends nor finds a command; null whenever the walk ends (<c>Ended</c>), whatever its verdict.</summary>
+/// neither ends nor finds a command; null whenever the walk ends (<c>Ended</c>), whatever its verdict, and null for a
+/// word whose kind isn't <c>BashWord.Wsl</c> (a family-only member such as <c>wsl2</c>, which rule B matches by family):
+/// rule B then refuses every placeholder after it, fail closed, with no wsl grammar invented for it.</summary>
 internal static int? WslCommandStart(IReadOnlyList<string> argv, int wslPos);
 
 /// <summary>Brief T68: <paramref name="word"/> names one of <c>run</c>'s trusted wrappers
@@ -329,9 +331,8 @@ The first `k` (ascending) for which any rule holds is refused:
 - **F, an option value that picks a folder, a configuration or a command:** `argv[P(k)]` is `sudo` and word `k` is the
   value of `-D`, `--chdir`, `-R` or `--chroot` (the next word, or attached: `-D{d}`, `--chdir={d}`); or `argv[P(k)]` is
   `chroot` and `k` is its leading positional (its first word that isn't an option or an option's value; an unknown
-  `--flag` is skipped, as `WrappedCommand` skips it,
-  `WrapperValued["chroot"]` `:1093`, mirrored in the broker's own `--userspec`/`--groups` list, the one rule F's scan
-  reads); or `argv[P(k)]` is `doas` and word `k` is the value of `-C` (a configuration
+  `--flag` is skipped, as `WrappedCommand` skips it; the valued options are asked of
+  `Validation.WrapperTakesValue("chroot", option)` (`WrapperValued["chroot"]`, `Validation.cs:1093`), never copied); or `argv[P(k)]` is `doas` and word `k` is the value of `-C` (a configuration
   file; doas then only checks the file and exits, so this refuses a template that runs nothing: fail closed; next word
   or attached); or `argv[P(k)]` is `rsync` and: word `k - 1` is a literal short cluster (`^-[^-]`) holding `e` or `M`
   (`-e`, `-ae`, `-avze`: in popt a valued letter takes the rest of its cluster, or the next word when it ends the
@@ -400,7 +401,7 @@ interpreter with an option `run`'s table doesn't list before its script (`node -
 flag not in `WrapperZeroArgFlags` (`flock -n /run/lock/x ./x {a}`, `time -v ./x {a}`, `setsid -w ./x {a}`, `doas -n ./x {a}`, `sudo -B
 ./x {a}`; `sudo -n`, `-E`, `-H`, `-k`, `-K` are listed and load), a trusted wrapper with no command (`sudo -u {user}`:
 sudo would start that user's shell), an option's value before a script (`bash -o {opt} ./x.sh`, `python3
--W {w} ./x.py`, `perl -I {dir} x.pl`, `node -r {mod} x.js`), `wsl -u {user}`, `toolbox create {d}`,
+-W {w} ./x.py`), `toolbox create {d}`,
 attached option values of a trusted wrapper (`sudo -u{user}`, `sudo --user={user}`, `timeout -s{sig}`, `nice -n{n}`:
 write them as separate words), a dash-capable argument of a script when the interpreter is the template's program
 (`["/bin/bash", "./x.sh", "{opt}"]` with `allow_leading_dash`, while `sudo ./x.sh {opt}` loads), launcher and
@@ -413,7 +414,9 @@ before the script (`php -f x.php {a}`), and a trusted wrapper's attached option 
 with subcommands only the two slots, `run`'s `ExecSubcommands` words (and words whose file name is one, such as
 `deploy/x`) and the option clauses refuse; other subcommands (`docker plugin install {name}`, `kubectl apply -n prod
 {file}`, `docker build --file Dockerfile {ctx}`, `oc rsh pod {cmd}`) load under this brief and are brief T68b's. The
-operator writes the word as a literal or calls a script of their own that takes the value. **Unknown programs stay
+operator writes the word as a literal or calls a script of their own that takes the value. Not over-refusals but real protections,
+refused by the same rules: `perl -I {dir} x.pl` and `node -r {mod} x.js` (a chosen include folder or preload module
+supplies code) and `wsl -u {user}` (it picks the account the command runs as). **Unknown programs stay
 allowed** (controller ruling 2026-12-01): a program in none of `run`'s sets and not in `ProgramRunners` is a plain
 program, its later words its arguments; refusing after every unmodelled program would refuse nearly every real template
 (`curl`, `psql`), and templates are the operator's own. The residual is documented (below).
@@ -738,7 +741,7 @@ If an existing broker test's template is now refused, stop and list it.
   broker refuse its whole configuration at load; then the common shapes it now over-refuses (from the accepted
   over-refusals above: `python3 -u ./x.py {a}`, `bash -e ./x.sh {a}`, `node --no-warnings ./x.js {a}`, `kubectl get pods
   -n {ns}`, `docker pull {image}`, `docker run img … {a}`, `kubectl set image deploy/x app={tag}`, `flock -n …`,
-  `doas -n …`, `php -f x.php {a}`, `stdbuf -oL …`, and the rest of that list, which names no subcommand beyond `run`'s
+  `doas -n …`, `php -f x.php {a}`, `stdbuf -oL …`, and the rest of that list, none of which is refused for a subcommand beyond `run`'s
   exec words), so an operator can check a `broker.json` before upgrading.
 - `docs/broker-threat-model.md:529-531`, after T67's sentence: "A placeholder where a caller's value could choose the
   program or the code (a wrapper's command, an interpreter's script, an option that runs code, a word whose value
@@ -762,7 +765,7 @@ a folder) could move the command. Write those words as literals. A template like
   --script {x}`, positional code (`sqlite3 {db} {sql}`, `psql -c {sql}`, `mysql -e {sql}`), `vim -s {script}`. `docs/BROKER.md`'s
   own `psql … -f /srv/reports/{report}.sql` example (`:779-818`) is one: its residual sentence says so. Propose one
   issue in the report (with `run`'s `CheckSsh` `--` gap, and `run`'s `WrapperValued` lacking flock's `--start`/
-  `--length` and chrt's `-P`/`-U`/`-X`, so `tswap run flock --start 0 /run/lock/x bash -c …` walks to `/run/lock/x`
+  `--length`, chrt's `-P`/`-U`/`-X` and BSD sudo's `-c`/`--login-class` (`parse_args.c:130`, `:320-328`; R119), so `tswap run flock --start 0 /run/lock/x bash -c …` walks to `/run/lock/x`
   as the command), naming also `systemctl`, `service`, `crontab`, `perf`, `rr`,
   `crictl`/`ctr`/`runc`, `buildah`/`skopeo`, `mosh --ssh`, `lftp -e`, `ansible -m shell -a`, `tox`, `pytest`,
   `gradle`, `mvn`, `sbt`, `lein`, `sudoedit`, `ipython`, `dart`, `swift`, `jq -f`, `octave`, `gnuplot`, `perl6`,
@@ -985,3 +988,13 @@ read every tracked file.
   `php -f` and `stdbuf -oL` as over-refusals (6), the sudo comment's bare spellings (7), the flock/chrt `run` gaps in
   the proposed issue (8). MiMo minors: `WslCommandStart` tests `.Kind == BashWord.Wsl` (M-1), flock's non-existent
   `--fd` is dropped (M-2). Sweep for references to the moved table, rows and words: see the round-11 reply.
+- **Brief round 12 (MiMo r11; GLM r11 to be rerun; folded 2026-12-02).** MiMo I-a: rule F's chroot clause still
+  described a broker-side `--userspec`/`--groups` copy, which contradicted round 11's `WrapperTakesValue`. Rule F now
+  asks `Validation.WrapperTakesValue("chroot", option)` and copies nothing. The ownership row names only rule F's
+  rsync/sudo/doas option spellings and rule H's seven allowed options. A sweep found no other broker-side chroot list:
+  the remaining `--userspec`/`--groups` mentions are `WrapperTakesValue`'s summary, the Name families note that
+  points to it, the docs warning and the history. Minors: the breaking-section
+  phrase now reads "none of which is refused for a subcommand beyond `run`'s exec words" (M-1); the awk branch is
+  cited as `GetBlockedInvocation`'s (M-2); `WslCommandStart` returns null for a family-only wsl word, so rule B
+  refuses after it (M-3); BSD sudo's `-c`/`--login-class` is in the proposed issue (M-4); `perl -I`, `node -r` and
+  `wsl -u` moved out of the over-refusals into a "real protections" sentence (M-5).
