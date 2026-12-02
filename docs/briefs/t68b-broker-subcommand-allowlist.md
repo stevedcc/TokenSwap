@@ -7,6 +7,10 @@ open owner questions below are for review first.
 **Owner decisions (2026-12-02).** 1. An allow-list, not T68's per-tool blocklist (owner: "allow list"). 2. Operators
 can add shapes in `broker.json` (owner: "Users should be able to modify for what they want … I have done enough
 maintaining fixed lists in customer projects"): see "Operator shapes". So the built-in seed list stays small.
+3. Package managers (owner: there are too many, one or more per language, for a complete built-in list): T68a's
+built-in package-manager families keep refusing every placeholder after them unless an operator shape matches
+(`npm view {}`), and a second `broker.json` list lets the operator name more programs that run code: see "Operator
+programs that run code".
 
 This body is authoritative; the amendment history at the end is a record only.
 
@@ -25,21 +29,23 @@ allowed shape is safe", which a reviewer can check shape by shape, and a verb no
 
 ## Scope
 
-T68b claims precise coverage of one class: a placeholder after a program that `Validation.IsSubcommandTool` accepts
-and that is not in a `PackageManagers` family (T68a's "Name families"). Every such placeholder refuses unless the
+T68b claims precise coverage of one class: a placeholder after a program that `Validation.IsSubcommandTool` accepts,
+package managers included (T68a's `PackageManagers` families are all `SubcommandTools` names). Every such placeholder refuses unless the
 template's words after the tool match an allowed shape exactly: a built-in shape or one the operator added in
 `broker.json` ("Operator shapes"). Each built-in shape carries a reason why no value
 of its placeholder can choose the program, the code, or a configuration that names either. A shape whose reason is
-wrong is a defect of this brief; an operator shape is the operator's to judge (the docs say how). A subcommand path with no shape is refused, not a residual. Package managers keep
-T68a's rule (every placeholder after them refuses) unless the owner chooses otherwise (question 3).
+wrong is a defect of this brief; an operator shape is the operator's to judge (the docs say how). A subcommand path with no shape is refused, not a residual. For a package manager
+no shape is built in: T68a's rule (every placeholder after it refuses) holds unless an operator shape matches. A
+package manager or other code-running program that `run` doesn't know stays the documented residual, unless the
+operator names it in `refuse_after` ("Operator programs that run code").
 
 ## File ownership
 
 | File | What this brief changes |
 |---|---|
-| `TswapCore/Broker/Templates/BrokerTemplatePolicy.cs` | T68a's rule E for non-package-manager tools is replaced by a private `SubcommandShapes` list and a matcher; the package-manager clause stays |
-| `TswapCore/Broker/BrokerConfig.cs` | a new `AllowShapes` property (`allow_shapes` under the file's snake-case naming, `:224`) on the `broker.json` record |
-| `TswapCore/Broker/BrokerPolicy.cs` | `Validate` parses and checks `allow_shapes` before the templates (`:155`) and hands the built-in plus operator shapes to the template validator |
+| `TswapCore/Broker/Templates/BrokerTemplatePolicy.cs` | T68a's rule E for non-package-manager tools is replaced by a private `SubcommandShapes` list and a matcher; the package-manager clause consults the operator shapes first; a new clause for the operator's `refuse_after` families |
+| `TswapCore/Broker/BrokerConfig.cs` | new `AllowShapes` and `RefuseAfter` properties (`allow_shapes`, `refuse_after` under the file's snake-case naming, `:224`) on the `broker.json` record |
+| `TswapCore/Broker/BrokerPolicy.cs` | `Validate` parses and checks `allow_shapes` and `refuse_after` before the templates (`:155`) and hands the built-in plus operator shapes to the template validator |
 | `TswapCli/Commands/BrokerCommand.cs` | `broker shape add` and `broker shape remove` (dispatch beside `template add`/`remove`, `:64-65`); `Usage` |
 | `TswapTests/BrokerTemplateConfigTests.cs` | new theories (below) |
 | `TswapTests/BrokerCommandTests.cs` | the two commands |
@@ -87,7 +93,8 @@ add it: sudo tswap broker shape add <tool> <word>...` Only `BrokerPolicy.Printab
   existing reload behaviour). The message names the entry: `broker.json: allow_shapes[<i>] ('<tool> <words>'): <reason>`,
   with `BrokerPolicy.Printable` text. Malformed means any of these:
   - `tool` isn't exactly a name `Validation.IsSubcommandTool` accepts. A family member (`kubectl1.29`), a path, a
-    wrapper (`sudo`) or a plain program (`curl`) is refused. A package manager is refused too, while question 3 is open.
+    wrapper (`sudo`) or a plain program (`curl`) is refused. A package manager (`npm`, `uv`, …) is accepted: its
+    shape is the only way a placeholder after it loads (owner decision 3).
   - `words` is empty, or has no placeholder word.
   - A word fits none of the four forms. That covers `{}` with text after it (`{}x`), two placeholders in one word
     (`{}={}`), a placeholder in a prefix, a prefix that doesn't end in `=` or `/`, a word starting `<` that isn't
@@ -116,6 +123,29 @@ add it: sudo tswap broker shape add <tool> <word>...` Only `BrokerPolicy.Printab
       `oc login {}`).
   - One safe and one unsafe example: `kubectl get pods {}` is safe, `kubectl apply -f {}` is not.
   - Prefer a script of your own that checks the value.
+
+### Operator programs that run code (owner decision 3)
+
+- **Field.** `broker.json` gains `refuse_after`, a list of bare program names (`["mix", "nimble", "cabal"]`). Each
+  names a family, matched as T68a's built-in lists match (its "Name families" pattern, the same timeout rule, so
+  `mix1.15` is in `mix`'s family). A placeholder after a program position (T68a's `positions`) whose name is in one
+  of those families is refused, whatever follows. It works like T68a's package-manager clause, and operator shapes
+  don't apply to these names. Message: `argv[k] ('<word>') holds a placeholder after '<program>', which broker.json's
+  refuse_after lists as running code; write the word as a literal or call a script of your own.`
+- **Only adds.** An entry can only add refusals. Nothing in `refuse_after` can remove or narrow a built-in family:
+  there is no negation syntax, and a malformed entry refuses the file. An entry that names a built-in family (`npm`)
+  loads with a warning.
+- **Validated on load, fail closed**, like `allow_shapes`: a malformed entry refuses the whole `broker.json` with
+  `broker.json: refuse_after[<i>] ('<name>'): <reason>`. Malformed means:
+  - not a string, or empty;
+  - not matching `^[a-z0-9][a-z0-9._+-]*$` (ignoring case), which rules out a path, a space, a `!` or `-` prefix, and
+    a pattern character (`*`, `?`, `[`);
+  - a repeat of another entry.
+- **No command for now.** The operator edits `refuse_after` by hand, with sudo, as the file needs. A
+  `broker shape`-style command can come later if operators ask.
+- **Docs.** A program the check doesn't know is taken as a plain program (the documented residual). Operators should
+  add the package managers and task runners of the languages they use (`mix`, `nimble`, `cabal`, `stack`, `dub`,
+  `opam`, `rebar3`, …) to `refuse_after`.
 
 ### Seed shapes (from T68a's L rows and its accepted over-refusals; BROKER.md has no subcommand-tool template)
 
@@ -201,9 +231,15 @@ Operator shapes (`BrokerTemplateConfigTests` for loading, `BrokerCommandTests` f
 | O1 | `allow_shapes: [{"tool": "docker", "words": ["start", "{}"]}]`, template `["/usr/bin/docker", "start", "{c}"]` | loads (`Program` is `/usr/bin/docker`) |
 | O2 | the O1 template with no `allow_shapes` | refused with the shape message (k=2; T68a's slot clause decides first if it still runs, so assert the message T68b gives) |
 | O3 | the O1 shape, its template's `c` dash-allowed | refused (a dash-allowed placeholder never matches) |
-| O4 | `allow_shapes` entries, one file each: `{"tool": "kubectl1.29", …}`, `{"tool": "sudo", …}`, `{"tool": "curl", …}`, `{"tool": "npm", …}`, `"words": []`, `"words": ["start"]`, `["start", "{}x"]`, `["get", "{}={}"]`, `["get", "<x>"]`, `["get", "a{}"]`, a duplicate of another operator shape | the whole file refused with `allow_shapes[<i>]` in the message; no template loads |
+| O4 | `allow_shapes` entries, one file each: `{"tool": "kubectl1.29", …}`, `{"tool": "sudo", …}`, `{"tool": "curl", …}`, `"words": []`, `"words": ["start"]`, `["start", "{}x"]`, `["get", "{}={}"]`, `["get", "<x>"]`, `["get", "a{}"]`, a duplicate of another operator shape | the whole file refused with `allow_shapes[<i>]` in the message; no template loads |
 | O5 | an operator shape equal to the built-in `image inspect {}` for docker | loads, with one warning |
 | O6 | `sudo tswap broker shape add docker start {}`, then `shape remove docker start {}` | the saved `broker.json` holds the shape, then doesn't; without sudo both refuse; `shape add docker start {}x` refuses and leaves the file unchanged |
+| O7 | `allow_shapes: [{"tool": "npm", "words": ["view", "{}"]}]`, template `["/usr/bin/npm", "view", "{pkg}"]` | loads |
+| O8 | the O7 template with no `allow_shapes` | refused (T68a's package-manager clause) |
+| O9 | `refuse_after: ["mix"]`, templates `["/usr/bin/mix", "run", "{x}"]` and `["/usr/bin/mix1.15", "deps.get", "./x", "{x}"]` | both refused (k=2 and k=3), with the `refuse_after` message |
+| O10 | the O9 templates with no `refuse_after` | `mix run {x}` loads (a program in no list: the residual); `mix1.15` loads too |
+| O11 | `refuse_after` entries, one file each: `""`, `"/usr/bin/mix"`, `"mix run"`, `"mi*"`, `"!npm"`, `"-npm"`, `5`, a duplicate | the whole file refused with `refuse_after[<i>]` in the message |
+| O12 | `refuse_after: ["mix", "npm"]`, template `["/usr/bin/npm", "install", "--save-dev", "{pkg}"]` | still refused by T68a's package-manager clause, with its message (the built-in family is kept); the file loads with one warning for `npm` |
 
 T68a's refused rows after subcommand tools (R17, R54-R56, R59, R60, R91, R94, R96, R134, R137, R138, R141, R159)
 must still refuse, with the messages T68a gives where its other rules decide first.
@@ -214,16 +250,18 @@ Break it once:
 - Match a shape as a prefix of the words, not all of them. B11, B12 and B13 must fail.
 - Let `<lit>` and the prefix of `prefix{}` hold a placeholder. B14 and B15 must fail.
 - Ignore `allow_leading_dash`. B16 and O3 must fail.
-- Ignore `allow_shapes`. O1 must fail.
+- Ignore `allow_shapes`. O1 and O7 must fail.
+- Ignore `refuse_after`. O9 must fail (both templates).
+- Match `refuse_after` names exactly, not by family. O9's `mix1.15` template must fail.
+- Let a `refuse_after` entry that names a built-in family take that family out of the built-in list. O12 must fail
+  (it is refused with the `refuse_after` message instead of T68a's).
 - Accept every operator shape without the load-time check. O4 must fail, each entry on its own.
 
 ## Questions for the owner
 
-Questions 1 (allow-list or blocklist) and 2 (operator shapes) were decided on 2026-12-02 (top of this brief). Still
-open:
+Questions 1 (allow-list or blocklist), 2 (operator shapes) and 3 (package managers) were decided on 2026-12-02 (top
+of this brief). Still open:
 
-3. Should package managers get shapes too (`npm view {}`), or keep T68a's rule that refuses every placeholder after
-   them? Draft: keep it. If they get shapes, `allow_shapes` accepts their names too.
 4. Which of the candidate shapes above should be seeded? Operators can add any of them themselves, so the draft
    keeps the seed list small.
 
@@ -242,3 +280,7 @@ open:
   Added the "Operator shapes" design: the `allow_shapes` field, load-time validation that fails closed,
   `broker shape add|remove` (no `list`, matching the sibling commands), the docs' safety text, rows O1-O6 and three
   more break-it-once mutations. Questions 3 and 4 stay open.
+- **Owner decision (package managers, 2026-12-02).** Question 3: the built-in package-manager families keep refusing
+  unless an operator shape matches. A second `broker.json` list, `refuse_after`, lets the operator name more programs
+  that run code; it matches by family, is validated on load, fails closed and can only add refusals. Rows O7-O12 and
+  four more break-it-once mutations. Only question 4 is still open.
