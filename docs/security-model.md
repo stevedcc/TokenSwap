@@ -176,7 +176,7 @@ deployment.
 | Another local user (no root) with the hardware or a copy of the vault folder | Optional **vault password** on a slot (0.2): the TPM or Secure Enclave checks it, a YubiKey slot mixes it into the key; held by `tswap agent` or typed per command. A vault is only as strong as the weakest slot usable on that machine. See [What the vault password does and doesn't protect](#what-the-vault-password-does-and-doesnt-protect) |
 | Privilege escalation by agents | sudo boundary — `get`, `add`, `list`, `apply`, `delete`, `restore`, `import`, `export`, rotating a secret that isn't burned ([rotating-and-burning.md](rotating-and-burning.md)), and vault administration require sudo; agents should never run sudo |
 | Recognising a value in the vault folder | Record format 3 keeps keyed fingerprints of every value only inside AES-GCM-encrypted metadata sections (keys derived from the vault key): no cleartext hash of any value exists to test guesses against |
-| A reading command decrypting values it doesn't use | Since 0.3 the reading commands and `run` decrypt only the value versions they print or substitute (`run`: its `{{name}}` / `{{name:previous}}` / `{{name:totp}}` tokens and its files' markers): `redact`, `tocomment`, `check`, `names`, `list` and `burned` decrypt none on format 3 records, `get`, `apply` and `totp` only the ones they output or compute from. The write commands do the same: `create`, `ingest`, `burn`, `delete`, `add` and `import` decrypt no value on format 3 records, `rotate` only the current value (to refuse a TOTP seed, #374) and `restore` only the one it puts back, each reading only the records of the names it is given (`import`: every exported name, to skip the ones the vault holds), except where such a record itself can only be decided or merged by its value ([what each command decrypts](#what-each-command-decrypts)) |
+| A reading command decrypting values it doesn't use | Since 0.3 the reading commands and `run` decrypt only the value versions they print or substitute (`run`: its `{{name}}` / `{{name:previous}}` / `{{name:totp}}` / `{{name:discarded}}` tokens and its files' markers): `redact`, `tocomment`, `check`, `names`, `list` and `burned` decrypt none on format 3 records, `get`, `apply` and `totp` only the ones they output or compute from. The write commands do the same: `create`, `ingest`, `burn`, `delete`, `add` and `import` decrypt no value on format 3 records, `rotate` only the current value (to refuse a TOTP seed, #374) and `restore` only the one it puts back, each reading only the records of the names it is given (`import`: every exported name, to skip the ones the vault holds), except where such a record itself can only be decided or merged by its value ([what each command decrypts](#what-each-command-decrypts)) |
 
 ### What tswap does not protect against
 
@@ -234,8 +234,10 @@ and doesn't make the record format 2.
 | `field set`, `field unset`; `create`, `ingest`, `rotate`, `ingest --rotate`, `add` with `--field`/`--fields` | No value: every record's metadata, for the check that no field holds a stored value ([fields](#fields-plain-visible-data)); the value command's own value as above | None: the write is refused before anything is written, and asks for `sudo tswap vault reindex` (`field unset` sets no value and isn't refused) |
 | `field show` | No value: the one record's metadata | That record, decrypted whole; a warning |
 | `field adopt` | The one value it turns into a field (the current version of SECRET), and every record's metadata | None: refused as `field set` is |
-| `export`, `migrate` | Every value, by their nature | The same |
-| `vault merge`, `vault reindex` | Every value for now (a follow-up, #271, narrows them) | The same |
+| `export`, `migrate` | Every value, by their nature; no value a merge set aside (`export` leaves them out, and decrypts the metadata, not the values, of the format 3 files of records that have a format 2 file, to name them in its warning) | The same |
+| `vault merge`, `vault reindex` | Every value for now (a follow-up, #271, narrows them); of the values a merge set aside, `vault merge` none and `vault reindex` only those without a current fingerprint set | The same |
+| `run` with `{{x:discarded}}`, `restore --discarded` | The one value a merge set aside that it uses or puts back | None (a format 2 record holds no such value) |
+| `conflicts` (every mode) | No value | Decrypted whole to read its names and states, as `names` does; the values are wiped unused; a warning |
 
 The write commands' exceptions are confined to a record of a name they are given, and decrypt only
 that record's values:
@@ -256,6 +258,13 @@ a value or its length. The count is what anyone who can list the vault folder ca
 record's format is a cleartext byte of its file. The texts about one record that can't be read or
 used (an unreadable record, `add`'s refusal above, a kept version without fingerprints) are
 different: they name that record's hashed file, so the user can restore it, and never a value.
+
+**Values a merge set aside** (0.3.3, [commands.md](commands.md#values-a-merge-set-aside)). Each is sealed under its
+own version's key in the record's encrypted metadata, and no merge ever decrypts one (a merge compares them by their
+sealed bytes and fingerprints only). Besides the rows above, the value writes decrypt only that record's set-aside
+values that have no fingerprints yet, to fill them in; `burn`, field writes and `conflicts` decrypt none. `names`
+decrypts the metadata that holds them while their values stay sealed, so its metadata decrypt cost grows with the size
+of the values set aside (at most 256 KiB per record).
 
 Limits of reading metadata only:
 
@@ -296,7 +305,7 @@ exits; `run` keeps working (owner decision).
 | Output contains | Masked |
 |---|---|
 | A substituted value's forms (raw, escaped in a file, base64/base64url padded and unpadded, the `\r\n`, `\n`, lone-`\r` and PTY-printed forms of a multi-line value and their encodings) | yes¹ |
-| Any other vault value, current or previous, burned included: verbatim, whitespace-stripped, base64 padded, base64url unpadded | yes¹ (a value made only of whitespace: when it arrives in one read, see below) |
+| Any other vault value, current or previous, burned included, and since 0.3.3 a value a merge set aside (labelled `x:discarded`; one another secret also holds is labelled with that secret): verbatim, whitespace-stripped, base64 padded, base64url unpadded | yes¹ (a value made only of whitespace: when it arrives in one read, see below) |
 | … base64url with padding | the unpadded core¹; the `=` stay visible |
 | … base64 with its padding removed; wrapped base64; a re-indented PEM (YAML block); JSON, URL or hex encodings; inside a larger base64 blob | no (a later variant-set version) |
 | … multi-line, through a pipe (line breaks as stored, or all written as `\n`, `\r\n` or a lone `\r`; a value whose own breaks are all one kind is found whatever the output's mix) or a PTY (`\n` printed as `\r\n`), except a value made only of whitespace (see Limits) | yes¹ |
@@ -778,9 +787,10 @@ formats: [commands.md](commands.md#fields-plain-data-next-to-a-secret).
   field. A password manager is the place for a person's own credentials; a field can say where the master
   copy lives (`source`).
 - **Guard rail 1: no secret in a field.** Every value a write sets is checked against the keyed
-  fingerprints of every stored value (every retained version of every live secret, burned ones included;
-  no value is decrypted), and with a value command also against the value of that call. A value that
-  contains one is refused without naming which secret (`field adopt`, under sudo, names them). A long
+  fingerprints of every stored value (every retained version of every live secret, burned ones included, and since 0.3.3 every
+  value a merge set aside, also of a deleted secret; no value is decrypted), and with a value command also against the value of that call. A value that
+  contains one is refused without naming which secret (`field adopt`, under sudo, names them, a value a merge set aside as
+  `x:discarded`). A long
   random-looking value only gets a warning.
   On a vault with records that have no fingerprints yet (format 2) every field write that sets a value is
   refused until `sudo tswap vault reindex`, since the check can't see those values (`field unset` sets

@@ -135,6 +135,26 @@ part of the block's text, a shell comment; `run --user …` is not. Markers are 
 marker under `data:` in a `kind: Secret` manifest, where Kubernetes expects base64 but the marker gets
 the raw value: use `stringData:` (JSON status `data-not-base64`).
 
+Since 0.3.3 `tocomment` reads a literal block's value as YAML does: a blank line's spaces beyond the block's
+indentation are part of the value, and a blank line no longer than the indentation is an empty line. It reads the
+plain headers only (`key: |`, `|-`, `|+`). A block whose header uses another form (an indentation indicator such as
+`|2`, a tag or an anchor, a comment after the header, a folded `>`, or a bare `- |`) is not read as a whole, and
+`tocomment` warns on its header line: `Warning: line N: a YAML block there uses a header form tswap doesn't read (an
+indentation indicator, a tag or an anchor, a comment, a folded '>' or a bare '- |'); values in it were not checked or
+converted as a whole. Check it by hand.` A literal block that YAML itself refuses (a tab in its indentation, or a
+first blank line longer than its indentation) is left with the same kind of warning (`a YAML literal block there has
+a tab in its indentation, or a first blank line longer than its indentation, which YAML refuses; …`). Reading those
+headers is [#470](https://github.com/stevedcc/TokenSwap/issues/470).
+After every other check, `tocomment` also looks for each stored multi-line value in the file with all its white space
+(spaces, tabs, line breaks) removed, so it finds one whatever the block's header, indentation, chomping or folding
+(a folded `>` block included); a value shorter than 8 characters only where it stands alone. Such a value over
+several lines that nothing replaced or reported is reported, never converted:
+`Warning: lines N-M hold a value tswap has ('<name>') that it couldn't convert. Check it by hand.` For a block that
+holds such a value this line takes the place of the block's header warning; a block holding no stored value keeps
+its warning. Each occurrence is reported once, also where it lies inside another report's lines. The extra scan costs
+about 7% of a run (a 10,000-line file, 500 stored values: 1.43 s against 1.33 s). With any of these warnings the run
+never ends with `No secrets found.`
+
 Since 0.3.3 a value found in its other Unicode spelling (an accented letter composed, NFC, or
 decomposed, NFD, the other way from how it is stored) is replaced too, by the whole-value rules below. `apply` and
 `run` then fill in the **stored** spelling, so the file's bytes for that value change.
@@ -230,7 +250,7 @@ tswap field show opnsense-root --history    # each field's last changes, removed
 
   `username`, `url`, `host` and `port` are conventions, not checked.
 - **No secret in a field.** Every value is checked against the fingerprints of every stored value (every retained
-  version of every live secret, burned ones included; no value is decrypted), and with a value command also against
+  version of every live secret, burned ones included, and every value a merge set aside; no value is decrypted), and with a value command also against
   the value of that call. A value that contains one is refused without naming which secret (`field adopt`, under
   sudo, names them):
   `Refused: the value for 'NAME.FIELD' contains a stored secret value. Fields are visible; a secret never goes in
@@ -270,6 +290,153 @@ tswap field show opnsense-root --history    # each field's last changes, removed
   [export note](security-model.md#a-shared-vault-folder-what-a-sync-provider-sees-and-what-isnt-detected) on a
   field removed after an export. `import` applies no caps, as a merge doesn't: a secret a merge left over 64 fields
   or 64 KiB is restored with every field, and afterwards accepts only writes that shrink it.
+
+## Values a merge set aside
+
+Since 0.3.3 a merge keeps a value it would have thrown away (#312). When two machines change one secret before
+their copies meet (both rotate `db-pw` offline, say), the later write wins, as before; the other value is no longer
+lost but **set aside** in the record, sealed under its own version and never decrypted by a merge, so a service
+already updated with it can still be reached. Every merge does this: a sync-conflict copy folded on load and
+`sudo tswap vault merge` alike ([the merge rules](multi-machine.md#the-merge-rules)).
+
+**When a value is kept.** A copy's current value is set aside when the merged record neither holds it (as its current
+or previous value) nor knows that it was replaced on purpose: each record now carries a short list of the versions
+its writers knowingly replaced or dropped, so a copy that is simply behind (a laptop off for a week, an old USB copy)
+is not a conflict. A value someone dropped (`--clear`, `restore --discarded` or `delete`, below) doesn't come back
+from a copy that still holds it; only an older file put back from before the drop, a stale copy after 64 later drops
+on that secret, or a merge done by an older tswap can bring it back, and then tswap warns about it again. Three cases
+are still missed, with no warning, as before this release:
+
+- a record whose list an older tswap wrote (or none at all): a concurrent value stamped before the winner's
+  previous value is dropped;
+- a record this release first wrote over such an older one: a concurrent value stamped before that first write is
+  dropped;
+- past the list's 64 stamps (a secret rotated or dropped more than 64 times since): a copy more than 64 rotations
+  stale may be kept or dropped, depending on the order its copies merge in.
+
+**The warning.** A command that uses or changes a secret with a set-aside value prints one line per such value on
+stderr, naming the machines and times, never a value:
+
+```
+⚠ sync-conflict-test: two machines changed its value at the same time. The value machine 5d918462 (this machine) wrote at 2026-11-14T16:20:16Z was replaced by the one machine c7cad1d5 wrote at 2026-11-14T16:20:20Z. tswap kept the replaced value. If a service was updated with it, see 'tswap conflicts sync-conflict-test'.
+```
+
+(Other forms: the value was "set aside by a merge; the current value is …" when the record moved on since; "it was
+deleted while machine … changed its value" for a deleted secret; "may be from before 'x' was deleted or created again
+elsewhere" for an earlier-life value, below.) `run`, `totp`, `get`, `apply`, `field show`, `rotate`, `ingest`, `add`,
+`import`, `restore`, `burn` and `field set`/`unset` print it for the secrets they name (`{{x:discarded}}` counts as
+naming `x`); `names`, `burned`, `list`, `check`, `redact` and `tocomment` print one summary line instead
+(`⚠ 1 secret has a value a merge set aside: x. See 'tswap conflicts'.`); a load that sets a value aside warns on
+every command. `names` marks such a secret `[CONFLICT]` (`names --json`: `"conflict": true`).
+
+**`tswap conflicts`** (no sudo) lists them, without the values, one block per secret:
+
+```
+sync-conflict-test
+  current    2026-11-14T16:20:20Z  machine c7cad1d5
+  discarded  2026-11-14T16:20:16Z  machine 5d918462 (this machine)  stamp 1794673216219.0@5d918462  (open)
+
+1 open conflict.
+  Use it once:  tswap run … '{{sync-conflict-test:discarded}}'
+  Put it back:  sudo tswap restore sync-conflict-test --discarded
+  Keep it, stop the warning:  tswap conflicts --ack sync-conflict-test
+  Drop it:      sudo tswap conflicts --clear sync-conflict-test
+```
+
+With more than one secret listed the hint lines say `NAME`. A deleted secret's block is headed `x (deleted)`, with no
+`current` line. The status is `(open)`, `(open on this machine; acknowledged on machine … at …)`,
+`(acknowledged …, machine …[, by LABEL])` or `(open: its retirement may have been forgotten)` (below); a burned value
+shows `[BURNED <time>: <reason>]`, one without fingerprints `[not fingerprinted]`. **Silent values** are listed but
+never warned about or counted as open, and get no status: one equal to the current value
+(` (same value as the current value)`), one that is (or equals) the previous value
+(` (same value as the previous value)`), and one a writer that held it replaced on purpose
+(` (replaced knowingly by a later value)`). `tswap conflicts NAME` lists one secret (`Secret 'x' not found`, exit 1,
+when it has no record, or is deleted and holds none); `--json` gives the same as one object (stamps in full, `"open"`
+false for a silent value). `conflicts` exits 1 whenever it had to leave a record out (one it can't read, or one
+whose list a newer tswap wrote, below), with `No value conflicts in the records this tswap could read; see the warnings
+above.` when nothing else is listed, so a script can rely on exit 0 meaning every record was listed. None of its
+modes decrypts a value.
+
+- **`tswap conflicts --ack NAME [--stamp S] [--by LABEL]`** (no sudo) keeps the values and stops their warning on
+  every machine but the one that wrote the value, which needs its own acknowledgement (until then it shows
+  `(open on this machine; …)`): `✓ Acknowledged 1 value of 'x' that a merge set aside. It is kept
+  until 'sudo tswap conflicts --clear x' or 'sudo tswap restore x --discarded'.` A record keeps the 8 newest
+  acknowledgements. `--by` is a label as for fields (at most 64 characters, and 255 bytes in UTF-8).
+- **`sudo tswap conflicts --clear NAME [--stamp S]`** drops them, for good. Its output ends: "A machine that still
+  holds this value as its current value (it hasn't merged yet) loses it too, with no warning there: check
+  'tswap conflicts x --json' on each machine before clearing. If that machine rotates first, it keeps the value as
+  its previous value until its next rotation after that."
+- **`sudo tswap restore NAME --discarded [--stamp S]`** makes the set-aside value the current value again (a new
+  version; the value it replaced becomes the previous one), also for a deleted secret, which is then back.
+- **`--stamp S`** names one value when a secret holds several: `<ms>.<logical>@<8 hex digits>` as `conflicts`
+  prints it, or `@<32 hex digits>` as `--json` shows it. A value whose stamp prints with a minus sign (only a damaged
+  or planted record has one) can't be named with `--stamp`: acknowledge or drop it without `--stamp` (every value of
+  that secret), or put it back with `restore --discarded` when it is the only one.
+
+**Using one: `{{name:discarded}}`.** In `run` (an argument, `--env` or a `{{@file}}`'s `# tswap: name:discarded`
+marker) and `sudo tswap apply`, it gives the one value a merge set aside for that secret, treated as `{{name}}` treats
+a value: an otpauth URI gives its current code; there is no `{{name:discarded:totp}}`, so a discarded bare Base32
+seed is handed out as its text (store TOTP seeds as otpauth URIs). It is refused, naming the reason, when the secret
+holds no such value, several (put one back with `restore --discarded --stamp`), or only an earlier-life one, and on a
+deleted secret. `run` also prints the secret's warning above. `check` reports `Missing` for a `# tswap:
+name:discarded` marker when the secret holds no such value, but doesn't test which one a token would use, so a secret
+holding several, or only an earlier-life one, passes it. `tocomment` never writes a `:discarded` marker (below).
+
+**Masking.** `run` and `redact` mask a set-aside value like any other stored value, as `[REDACTED: x:discarded]`; a
+value another secret `y` also holds is masked as `[REDACTED: y]`. The broker masks only the secret it serves
+([broker threat model](broker-threat-model.md#redaction-is-best-effort)). A value set aside without fingerprints (from a
+copy that had none) makes its record "not fingerprinted": `redact` and `tocomment` refuse, `run`
+warns, and `field set` with a value, a value write with `--field`/`--fields` and `field adopt` refuse vault-wide,
+until `sudo tswap vault reindex` fills them (or, for a section that won't open, until
+`sudo tswap conflicts --clear x` drops it). A value write of that secret fills its own. `field set` refuses a field
+holding a set-aside value, as for any stored value; `field adopt` names the holder `x:discarded`, and refuses a
+SECRET that holds set-aside values (`see 'tswap conflicts <secret>', then clear or restore them before adopting it`).
+
+**`tocomment`** leaves a set-aside value in a file as it is, writes no marker for it, and warns:
+`Warning: line N: the value of 'x:discarded' (or an encoded form of it) was left in place: it is a value a merge set
+aside, and tocomment writes no marker for one. If it is the secret there, move it out by hand; see 'tswap conflicts
+x'.` Move it out by hand. Its exit code stays 0, and a file holding only such a value ends with `File unchanged.`
+(no longer `No secrets found.`), so the stderr warning, not the exit code, is the signal: a script must not read
+success as "the file holds nothing from the vault".
+
+**Caps.** A record keeps at most 64 set-aside values and 256 KiB of them (enough for one value of the longest length
+tswap ingests, 65,536 characters). A write that would store more is refused with a text that says so, writing
+nothing. `--clear` and `restore --discarded` are exempt from both caps, since each only shrinks the list, so a record
+a merge grew past a cap can stay past it after them until enough values are dropped; meanwhile a `burn` of it is
+refused by the 256 KiB cap (`burn` is exempt from the count only), and value, field and `--ack` writes by either cap,
+while `--clear`, `restore --discarded` and `delete` still write. The warning that a value version "was kept as it is
+without fingerprints" can print before such a refusal; nothing is written then.
+
+**Burning a set-aside value.** There is no burn of one in place: put it back, burn it, then put the other value back
+(`sudo tswap restore x --discarded`, `tswap burn x "<reason>"`, `sudo tswap restore x`). `run` and `apply` warn when
+`{{x:discarded}}` names a burned one and say to drop it with `sudo tswap conflicts --clear x` once nothing uses it.
+
+**Deleting.** `delete` drops a secret's set-aside values with it and says so (`It also dropped 1 value set aside by a
+merge; it can no longer be restored.`). A record keeps its last 64 drops; past that, a stale copy still holding an
+older one can bring it back, shown as open (`(open: its retirement may have been forgotten)`), and an acknowledgement
+can't quieten it: drop it again or put it back.
+
+**Earlier lives.** A value set aside from before the secret was deleted and created again elsewhere is an
+earlier-life value: only `sudo tswap restore x --discarded` brings it back, `{{x:discarded}}` refuses it, and the
+texts say it "may be from before 'x' was deleted or created again elsewhere": tswap can't tell a delete from two
+machines creating the name at once, so both are refused. A record with no fields list (re-created by v0.3.0, or
+written in a format 2 folder by a build before 0.3.3) can't tell them apart: every value set aside on it counts as
+current-life, so there `{{x:discarded}}` can hand out a value from the deleted life without sudo.
+
+**A newer tswap's list.** On a record whose list a newer tswap wrote, this one keeps it as it is but can't list, use
+or mask its set-aside values (a load warning says so): `conflicts` says so and exits 1, `{{x:discarded}}` refuses,
+`check` reports `Missing`, and `redact` and `run` don't mask them; a write that would have to change that list (a
+value write, `delete`, `--ack`, `--clear`, `restore --discarded`) is refused (`… Upgrade tswap on this machine.
+Nothing was written.`), and so is a `burn` or field write that would lose it.
+
+**`export`** leaves set-aside values out, and warns, naming the secrets (`x (deleted)` for a deleted one): `Warning: 1
+secret has a value a merge set aside (x); this export doesn't include it, nor the record's lineage of dropped values,
+so after an import a value dropped earlier can come back from a stale copy. Restore or clear it first if it matters.`
+It doesn't name a record whose list a newer tswap wrote (the load warning above covers it). An export made by v0.3.2
+or older leaves them out too, with no warning (it has no such code).
+
+Older machines: a 0.3.x tswap still drops such values in its own merges, and an older `check` reads a `:discarded`
+marker as the plain name: [mixed versions](multi-machine.md#the-merge-rules).
 
 ## Commands
 
@@ -617,7 +784,7 @@ batch file with `setlocal EnableDelayedExpansion` as `!PW!`: [Passing secrets to
 (not tswap's, not the calling shell's), so the value is not in its arguments; it is masked in the output like a
 `{{name}}` in an argument. Give `--env NAME={{name}}` (or `--env=NAME={{name}}`) once per variable, at most 64, before
 the command; an optional `--` ends them, and an `--env` after the command is the command's own argument. The value
-is exactly one `{{name}}`, `{{name:previous}}` or `{{name:totp}}` token: a literal is refused (it isn't a secret, so set it in your
+is exactly one `{{name}}`, `{{name:previous}}`, `{{name:totp}}` or `{{name:discarded}}` token: a literal is refused (it isn't a secret, so set it in your
 shell, where the command inherits it), and so is a `{{@file}}` (put that in the command). Refused names, compared
 ignoring case: `PATH`, `PATHEXT`, `LC_ALL`, `PWD`, `LD_*`, `DYLD_*`, `ComSpec`, `PSModulePath`, and the names and
 prefixes the broker's command templates refuse because they can make a program run code or load files they name
@@ -660,10 +827,13 @@ recognised, since any random value may be Base32.
 | `{{name}}`, `# tswap: name`, `--env N={{name}}` | its current code | the stored text, as any value | the value |
 | `{{name:previous}}`, `# tswap: name:previous` | the code of the seed the last rotation replaced | the stored text | the value |
 | `{{name:totp}}`, `# tswap: name:totp` | its current code | its current code (SHA1, 6 digits, 30 s) | refused |
+| `{{name:discarded}}`, `# tswap: name:discarded` | its current code | the stored text | the value |
 
 So a bare seed gives a code only through `{{name:totp}}` (and `tswap totp`), and `{{name}}` still hands it out: store
-seeds as URIs. There is one suffix at most: `{{name:previous:totp}}` is not a token, so the previous value of a secret
-stored as a bare seed can't give a code. One command reads the clock once, so `{{x}}`, `{{x:totp}}` and a marker of
+seeds as URIs. There is one suffix at most: `{{name:previous:totp}}` and `{{name:discarded:totp}}` are not tokens, so the previous
+value of a secret stored as a bare seed, and a value a merge set aside of one
+([`:discarded`](#values-a-merge-set-aside): the one value a merge set aside, treated as `{{name}}` treats a value),
+can't give a code. One command reads the clock once, so `{{x}}`, `{{x:totp}}` and a marker of
 `x` in one `run` get the same code. `sudo tswap apply` fills markers exactly as `run`'s `{{@file}}` does (codes);
 the seed itself only ever comes from `sudo tswap get <name>`. A code filled into a `{{@file}}` copy expires within
 one period: codes belong in arguments or `--env`, at the moment they are used. `check` reports `Ok` for a
