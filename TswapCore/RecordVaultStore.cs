@@ -90,8 +90,8 @@ public sealed class RecordVaultStore : IFileVaultStore
 
     /// <summary>
     /// Whole-feature review r1 (GLM Important 2): the entries a load's fold created in memory, by record file, until this
-    /// store writes that record. Until then the merge is in memory only: the set-aside value is in whichever of the main
-    /// file and the conflicted copy lost (whole-feature review r2, GLM I-1), so both files must survive.
+    /// store writes that record. Until then the merge is in memory only: the set-aside value is in whichever of the record's
+    /// files lost (whole-feature review r2, GLM I-1), so keep the main file and every conflicted copy until the next write.
     /// </summary>
     private readonly Dictionary<string, HashSet<Stamp>> _foldedInMemory = new(StringComparer.Ordinal);
 
@@ -106,7 +106,7 @@ public sealed class RecordVaultStore : IFileVaultStore
     /// Whole-feature review r1 (GLM Important 2): true when the entry <paramref name="version"/> of
     /// <paramref name="record"/> was created by a fold in this store's loads and the record hasn't been written since: the
     /// merge that set the value aside is in memory only, and the value is still only in one of the record's files (the
-    /// main file or a conflicted copy, whichever lost).
+    /// main file or one of its conflicted copies, whichever lost).
     /// </summary>
     public bool MergedInMemoryOnly(RecordMetadata record, Stamp version)
     {

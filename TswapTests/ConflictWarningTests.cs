@@ -95,10 +95,10 @@ public sealed class ConflictWarningTests : IDisposable
 
     /// <summary>
     /// A warning line for an entry a load's fold made in memory only: until the record is next written, the set-aside value
-    /// is in one of the two files (the main file or the conflicted copy, whichever lost), so both must survive.
+    /// is in one of the record's files (the main file or a conflicted copy, whichever lost), so every one must survive.
     /// </summary>
     private static string InMemoryOnly(string line, string name = X) =>
-        line[..^1] + $" (the merge is in memory only until '{name}' is next written; don't delete either file).";
+        line[..^1] + $" (the merge is in memory only until '{name}' is next written; don't delete any of its files).";
 
     // ── names ───────────────────────────────────────────────────────────────────────
 

@@ -331,9 +331,10 @@ every command. `names` marks such a secret `[CONFLICT]` (`names --json`: `"confl
 
 **Until the next write, the merge is in memory only.** A command that only reads (`get`, `run`, `names`, `conflicts` and
 the like) folds a sync-conflict copy in memory: until a write of that secret puts the merge in the record, the
-set-aside value is still in whichever of the two files lost, the main file or the `<hash>.sync-conflict-…` copy, and
-the other holds the current value. Its warning then ends with `(the merge is in memory only until 'x' is next written;
-don't delete either file)`. Keep both files, and don't let a sync tool clean up the copy, until that write: any
+set-aside value is still in whichever of the record's files lost, the main file or a `<hash>.sync-conflict-…` copy, and
+another holds the current value (or the delete, for a deleted secret). Its warning then ends with `(the merge is in
+memory only until 'x' is next written; don't delete any of its files)`. Keep the main file and every conflicted copy,
+and don't let a sync tool clean up the copies, until that write: any
 rotation, `sudo tswap vault reindex`, or `tswap conflicts --ack x` when it has an open value to acknowledge (with none it
 writes nothing; then rotate or reindex).
 

@@ -28,10 +28,10 @@ internal static class ConflictWarnings
         foreach (var view in warns)
         {
             var line = Line(ctx.Prefix, record, view, origin);
-            // Whole-feature review r1 (GLM Important 2), r2 (GLM I-1): merged in memory only, the value is still in whichever of
-            // the main file and the conflicted copy lost, so neither may be deleted before the next write.
+            // Whole-feature review r1 (GLM Important 2), r2 (GLM I-1), r3: merged in memory only, the value is still in whichever
+            // of the record's files lost (the main file or a conflicted copy), so none may be deleted before the next write.
             if (store.MergedInMemoryOnly(record, view.Entry.Version))
-                line = line[..^1] + $" (the merge is in memory only until '{Validation.Printable(record.Name)}' is next written; don't delete either file).";
+                line = line[..^1] + $" (the merge is in memory only until '{Validation.Printable(record.Name)}' is next written; don't delete any of its files).";
             ctx.Console.Error.WriteLine(line);
         }
     }

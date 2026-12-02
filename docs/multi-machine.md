@@ -541,8 +541,9 @@ sudo tswap vault merge /mnt/usb/tswap-vault
    read records written after it).
 2. Then run `tswap conflicts` and deal with what it lists. A merge of a sync-conflict copy is in memory only until a
    write of that secret puts it in the record (any rotation, `sudo tswap vault reindex`, or `tswap conflicts --ack x`
-   when it has an open value to acknowledge): until then the set-aside value is in the main file or in the copy,
-   whichever lost, so keep both files, and don't let a sync tool clean up the copy, before that write.
+   when it has an open value to acknowledge): until then the set-aside value is in the main file or in a conflicted
+   copy, whichever lost, so keep the main file and every conflicted copy until the next write, and don't let a sync tool
+   clean up the copies before it.
 
 ## Sync transports
 
