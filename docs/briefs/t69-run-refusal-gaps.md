@@ -9,10 +9,9 @@ until the owner publishes the advisory (see Docs).
 Found by brief T68a's implementer (its "Proposed issue"). Owner-approved as a private security fix, 2026-12-02.
 
 **Base and order.** Branch `fix/t69` starts at `main` 4d5e7a0; every `Validation.cs` citation is at 4d5e7a0. Brief
-T68a (PR #478, unmerged) edits the same file and reads `WrapperValued`. If T68a has merged when you start, merge
-`origin/main` into `fix/t69` (a merge, never a rebase; stop and report on a conflict), find each place by its member
-name, and apply "Interaction with T68a" below. Otherwise build on 4d5e7a0 and leave that section to whichever of the
-two merges second.
+T68a has merged (PR #478, merge 101f663), so T69 merges second. Before starting, merge `origin/main` (101f663 or later)
+into `fix/t69` (a merge, never a rebase; stop and report on a conflict). Find each place by its member name, since T68a
+moved lines, and apply "Interaction with T68a" below.
 
 Read AGENTS.md and CLAUDE.md first, then `TswapCore/Validation.cs`:
 - `ProgramPositions` `:271-297`, `WrappedCommand` `:307-329`;
@@ -41,16 +40,19 @@ Tests: `TswapTests/InlineCodeBlockTests.cs` (`InlineCodeOrBlockedProgram_IsRefus
 
 ## Scope
 
-Two classes in `run`'s check (`Validation.GetBlockedInvocation`), designed from each program's own parser and failing
-closed:
+Three classes in `run`'s check (`Validation.GetBlockedInvocation`), designed from each program's own parser and
+failing closed:
 1. `ssh`'s destination and remote command when the options end with `--` (Task 1).
 2. The options of `run`'s trusted wrappers (`TrustedWrappers`: `sudo`, `doas`, `timeout`, `nice`, `nohup`, `setsid`,
    `time`, `stdbuf`, `ionice`, `flock`, `chroot`, `taskset`, `chrt`) (Task 2). After this brief, every option word a
    trusted wrapper's own parser accepts before its command is modelled with its real arity, and any other option word
    is refused. Then `run`'s walk lands on the command the wrapper really runs. `taskset` is already closed this way
    (T64 C-F1, `TasksetOptionsUnclean`) and is unchanged.
+3. The options of the shells `run` knows (`Interpreters`' shell entries: `sh`, `bash`, `zsh`, `dash`, `ksh`, `mksh`,
+   `ash`, `tcsh`, `csh`, `fish`), every one that runs inline code, reads code from stdin, or names an init file that
+   could be stdin (Task 3). `pwsh`, `powershell` and `cmd` were checked and need no change (Task 3, "Already closed").
 
-A hole inside these two classes is a defect of this brief. The untrusted wrappers in `WrapperValued` (`strace`,
+A hole inside these three classes is a defect of this brief. The untrusted wrappers in `WrapperValued` (`strace`,
 `ltrace`, `nsenter`, `runuser`, `npx`, `systemd-run`) and `wsl`/`wslg` are out of scope; see Out of scope. `env` isn't
 a wrapper in `run`: it is in `BlockedCommands` (`:79`), so `run` refuses it outright.
 
@@ -60,7 +62,8 @@ a wrapper in `run`: it is in `BlockedCommands` (`:79`), so `run` refuses it outr
 |---|---|
 | `TswapCore/Validation.cs` | `CheckSsh`; `WrapperValued` (new entries, one removed); a new private `WrapperFlags`; a new private helper `TakesNextWord`; `WrappedCommand`, `CheckWrapper`, `OwnOptions` and `FlockRunsShell` read it; chrt's and flock's leading-positional rules; a new refusal in `CheckWrapper` |
 | `TswapTests/RunWrapperOptionsTests.cs` (new) | Task 2's rows |
-| `TswapTests/InlineCodeBlockTests.cs` | Task 1's rows, added to the existing theories (no existing row changes) |
+| `TswapTests/InlineCodeBlockTests.cs` | Task 1's and Task 3's rows, added to the existing theories (no existing row changes) |
+| `TswapCore/Validation.cs` (Task 3) | `InterpreterSyntax` (four new fields), the shell entries of `Interpreters` (one syntax per shell instead of the shared `ShellSyntax`), `CheckInterpreter` |
 | `docs/release-notes/` | nothing: T69 commits no release-note text. The line is given in the report and added in the release PR (Docs) |
 
 ## Task 1: ssh after `--`
@@ -75,8 +78,11 @@ OpenSSH reads it differently (openssh-portable 7eb0ba1cbe23, `ssh.c`):
 
 So `tswap run ssh -- -p {{x}} host` runs the remote command `{{x}} host` on a destination named `-p`. `run` reads `-p`
 as an option, `{{x}}` as its value and `host` as the destination, and lets it through. Whether ssh then accepts `-p` as
-a host (its `ssh_valid_hostname`, `:1173`, is in `misc.c`) or a `Host` alias in ssh_config matches it is not something
-the check may rely on.
+a host is not something the check may rely on. At 7eb0ba1cbe23 ssh does refuse it: `ssh_valid_hostname` (`:1173`, defined in
+`readconf.c:3498-3511`) rejects a leading `-`, so S1 and S2 end in `fatal("hostname contains invalid characters")`
+there. OpenSSH V_7_5_P1 and V_8_2_P1 have no such check, so the shape is real on those releases when `-p` resolves
+(a `Host -p` alias, a resolver). The code change stands as fail-closed hardening; the owner words the advisory with
+that version range (GLM r2 M-1).
 
 **Design.** In `CheckSsh`, while no destination has been found, a word that is exactly `--` ends the options: the word
 after it is the destination, whatever it starts with, and any word after the destination is refused with today's
@@ -84,7 +90,7 @@ remote-command reason (`:1732`). Before `--` nothing changes: clusters and value
 `CheckSsh` refuses every word after the destination, it is already stricter than ssh's second option pass; that stays.
 A `--` after the destination is already refused as a word after it.
 
-Rows (`InlineCodeBlockTests`; refused rows join `InlineCodeOrBlockedProgram_IsRefused`, loading rows the allowed theory):
+Rows (`InlineCodeBlockTests`; refused rows join `InlineCodeOrBlockedProgram_IsRefused`, allowed rows join `ScriptFileOrOrdinaryProgram_IsAllowed`, `:304-307`):
 
 | Row | argv | Expected |
 |---|---|---|
@@ -94,6 +100,7 @@ Rows (`InlineCodeBlockTests`; refused rows join `InlineCodeOrBlockedProgram_IsRe
 | S4 | `["ssh", "--", "deploy@host"]` | allowed |
 | S5 | `["ssh", "-p", "2222", "--", "host"]` | allowed |
 | S6 | `["ssh", "-i", "{{x}}", "--", "host"]` | allowed (the existing `:244` shape with `--`) |
+| S7 | `["ssh", "-i", "--", "host"]` | allowed (`-i` takes `--` as its value, as getopt does; `host` is the destination) |
 
 Break it once: skip `--` again (today's code). S1 and S2 must fail.
 
@@ -119,7 +126,7 @@ does for the broker. A trusted wrapper's option word that this check can't expla
 | `sudo` | sudo-project/sudo 62dc2ea160e9, `src/parse_args.c:110` (`"+Aa:BbC:c:D:Eeg:Hh::iKklNnPp:R:r:SsT:t:U:u:Vv"`), long options `:113-146`; `-h` is `h::`, and sudo itself takes the word after a bare `-h` as the host when it doesn't start with `-` and isn't `VAR=value` (`:268-277`, `:370-383`), else `-h` is help and nothing runs, so listing `-h` as value-taking only over-reads where sudo runs nothing; its `WrapperValued` comment cites these lines so no later change "fixes" it to attached-only | `a C c D g h p R r T t U u`; `--auth-type --close-from --login-class --chdir --group --host --prompt --chroot --role --command-timeout --type --user --other-user` | `A B b E e H i K k l N n P S s V v`; `--background --preserve-env --edit --set-home --login --remove-timestamp --list --preserve-groups --shell --validate --askpass --bell --help --reset-timestamp --no-update --non-interactive --stdin --version` | `-c`, `--login-class` |
 | `doas` | openbsd/src 03d53ff4bb1b, `usr.bin/doas/doas.c:338` (`getopt(argc, argv, "a:C:Lnsu:")`, no long options) | `a C u` | `L n s` | none |
 | `timeout` | coreutils 4a2b8aa5d3e3, `src/timeout.c:102-107`, `:599` (`"+fk:pqs:v"`) | `k s`; `--kill-after --signal` | `f p q v`; `--foreground --preserve-status --quiet --verbose --help --version` | none |
-| `nice` | coreutils 4a2b8aa5d3e3, `src/nice.c:57-63` (long options), `:140` (`"+n:"`); a word `-N`, `--N` or `-+N` whose next character after the sign is a digit is the legacy adjustment, `:121`) | `n`; `--adjustment` | `--help --version` | none |
+| `nice` | coreutils 4a2b8aa5d3e3, `src/nice.c:57-63` (long options), `:140` (`"+n:"`); a word `-N`, `--N` or `-+N` whose next character after the sign is a digit is the legacy adjustment, `:123`) | `n`; `--adjustment` | `--help --version` | none |
 | `nohup` | coreutils 4a2b8aa5d3e3, `src/nohup.c:100` (`parse_gnu_standard_options_only`) | none | `--help --version` | none |
 | `setsid` | util-linux 902c296f8095, `sys-utils/setsid.c:60-64`, `:73` (`"+Vhcfw"`) | none | `c f w V h`; `--ctty --fork --wait --version --help` | none |
 | `time` | GNU time 1.9 (Fedora `time-1.9-28`, the binary's option string `+af:o:pqvV` and its `--help`) | `f o`; `--format --output-file` | `a p q v V`; `--append --portability --quiet --verbose --help --version` | `--output-file` (`--output`, already listed, is getopt_long's abbreviation of it; keep it) |
@@ -133,7 +140,8 @@ does for the broker. A trusted wrapper's option word that this check can't expla
 ### Design
 
 1. **`WrapperValued`.** Add the entries in the last column. Remove chrt's `-s`: the existing refused row with chrt
-   (`InlineCodeBlockTests.cs:155`) is still refused, now by step 5 as well as by its `python -c`.
+   (`InlineCodeBlockTests.cs:155`) is still refused, now by step 5 first (the closing rule reaches `-s` before the walk
+   reaches `python -c`).
 2. **`WrapperFlags`** (new, private): the no-value column per wrapper, exactly as listed, one dictionary like
    `WrapperValued`. A comment above each entry cites its source.
 3. **`TakesNextWord(program, word)`** (new, private): true when `word` is exactly in `WrapperValued[program]`, or is a
@@ -141,14 +149,26 @@ does for the broker. A trusted wrapper's option word that this check can't expla
    `program` (in `WrapperFlags` as `-x`) and whose last letter is a value-taking short letter (`-nu`, `-fk`, `-Eu`).
    `WrappedCommand`, `CheckWrapper`'s loop, `OwnOptions` and `FlockRunsShell` call it wherever they now test
    `valued.Contains(arg)`. `FlockRunsShell`'s own copy of flock's valued options (`:1447`) is deleted.
+   **sudo's `VAR=value` operands (GLM r2 I-1).** sudo reads `VAR=value` operands in the same loop as its options and
+   calls `getopt_long` again after each (sudo `parse_args.c:275-277`, `is_envar`, inside the `for (;;)` loop from
+   `:282`), so an option may follow an env var: `sudo A=B -s rev {{x}}` runs `$SHELL -c 'rev {{x}}'`. A word is an env
+   var operand, as `is_envar` decides, when its first character is neither `/` nor `=` and it holds `=`. `OwnOptions`
+   passes over such words for sudo and goes on reading options; it still stops at `--` and at the first other word.
+   The closing rule (step 5) uses the same walk as `OwnOptions`, one helper, so the two can't drift. The loops'
+   existing env-var test (`:322`, `:1196`, `Contains('=') && !StartsWith('/')`) also excludes a word starting with
+   `=` (sudo's command, not an env var).
 4. **Operands.**
-   - **chrt.** The priority is skipped only when it is all ASCII digits and another word follows. Otherwise there is
-     no priority and that word is the command. That is util-linux master's rule (`chrt.c:611-621`): with `--other`,
-     `--batch`, `--idle` or `--deadline` the priority may be left out, so `chrt -o bash -c …` runs `bash`. v2.41
+   - **chrt.** The priority is skipped only when it is one or more ASCII digits and another word follows. Otherwise
+     there is no priority and that word is the command. That is util-linux master's rule (`chrt.c:611-621`): with
+     `--other`, `--batch`, `--idle`, `--ext` or `--deadline` the priority may be left out, so `chrt -o bash -c …` runs
+     `bash`. v2.41
      (`:497`) always reads a priority and fails on a non-number, so the rule only over-refuses there.
    - **flock.** When its options hold `--fd` (separate or `--fd=N`), flock has no lock-file operand
      (`flock.c:358-381`: `use_fd` makes `argv[optind]` the command). The first positional is then the command.
-   - Both rules apply in `WrappedCommand`, in `CheckWrapper`'s loop and in `FlockRunsShell`.
+   - The chrt rule applies in `WrappedCommand` and `CheckWrapper`'s loop. The flock rule applies there too, and in
+     `FlockRunsShell`. With `--fd`, its "the lock file, then `-c` right after it" shortcut doesn't apply, since there
+     is no lock file. A `-c`/`--command` among flock's own options is still flock's (`flock --fd 3 -c …`), and a `-c`
+     after the command belongs to the command, so `flock --fd=3 sh -c …` is refused as `sh` (W19).
 5. **The closing rule** (in `CheckWrapper`, for a `TrustedWrappers` program other than taskset, after the shell-option
    refusal at `:1144-1150` so that its messages stay, before the loop). Scan the wrapper's option words as the loop
    scans them: every word starting with `-` before the command, with values skipped through `TakesNextWord` and
@@ -165,10 +185,17 @@ does for the broker. A trusted wrapper's option word that this check can't expla
      at `nice.c:123`, `s[0] == '-' && c_isdigit (s[1 + (s[1] == '-' || s[1] == '+')])`. It doesn't match `+5` or `5`.
 
    Anything else is unexplained: an abbreviated long option (getopt_long would accept `--sig`; this check doesn't
-   resolve prefixes, fail closed), an option the parser doesn't have, or doas with any `--x` word. Reason:
-   `'<wrapper>' has an option tswap doesn't know ('<word>'): it may take the next word as its value, so where its
-   command starts can't be told. Spell the option as '<wrapper> --help' lists it, not abbreviated, or put the command
-   in a script.` Here `<word>` is the word as typed, before substitution. After substitution `run` prints its generic
+   resolve prefixes, fail closed), an option the parser doesn't have, doas with any `--x` word, or a lone `-` (getopt
+   reads it as an operand, which the walk would skip as an option: `flock - sh -ec …`; MiMo r2 M-D, GLM r2 M-3).
+   **A word holding a placeholder is not judged here** (controller ruling 2026-12-02, MiMo r2 Fix-1): a `run` token
+   (`{{name}}`, `{{name:…}}`, `{{@file}}`) or a broker placeholder (`{name}`, `BrokerTemplatePolicy.cs:208`'s pattern)
+   anywhere in the word. `run` checks the substituted argv again (`RunCommand.cs:269-287`) and refuses it there
+   (C1, C2). The broker refuses it through T68a's `WrapperOptionsExplained` placeholder clause, with its own message
+   (R15 unchanged). A placeholder only in an attached `=value` can't move the command, since such a word never takes
+   the next word. Reason: `'<wrapper>' has an option tswap doesn't know ('<word>'): it may take the next word as its
+   value, so where its command starts can't be told. Spell the option as '<wrapper> --help' lists it, not abbreviated,
+   or put the command in a script.` Here `<word>` is `Validation.Printable(word)`, the word as typed, before
+   substitution (MiMo r2 M-C, GLM r2 M-7). After substitution `run` prints its generic
    message, which doesn't repeat the word (`RunCommand.cs:274-286`).
    A secret value that lands in a trusted wrapper's option region (`timeout {{x}} …` with a value starting with `-`)
    is then refused after substitution: an accepted over-refusal.
@@ -183,7 +210,7 @@ stays as it is (unclean options make every later word a program position), becau
 
 ### Rows (`RunWrapperOptionsTests`; `GetBlockedInvocation` not null for refused, null for allowed; refused rows also assert the `Program` in their column: the innermost refusing program, as `CheckWrapper`'s `Wrapped` keeps it)
 
-Refused (each was allowed before this brief, traced; W13 to W15 pin the closing rule):
+Refused (each was allowed before this brief, traced, except W19, which is refused today as `flock`; W13 to W15 and W20 pin the closing rule):
 
 | Row | argv | `Program` | Why |
 |---|---|---|---|
@@ -203,6 +230,22 @@ Refused (each was allowed before this brief, traced; W13 to W15 pin the closing 
 | W14 | `["nice", "--niceness", "5", "./tool", "{{x}}"]` | `nice` | an option nice doesn't have: the closing rule |
 | W15 | `["sudo", "nice", "--sig", "./tool", "{{x}}"]` | `nice` | the closing rule behind another wrapper (`Program` is `nice`; the reason starts `'sudo' runs 'nice'`) |
 | W16 | `["sudo", "-nc", "staff", "-s", "echo {{x}}"]` | `sudo` | a cluster ending in valued `c`: `OwnOptions` must skip `staff` to see `-s` |
+| W17 | `["sudo", "A=B", "-s", "rev", "{{x}}"]` | `sudo` | an option after an env var operand (GLM r2 I-1) |
+| W18 | `["sudo", "A=B", "-c", "staff", "-s", "rev", "{{x}}"]` | `sudo` | as W17, with a valued option between |
+| W19 | `["flock", "--fd=3", "sh", "-c", "echo {{x}}"]` | `sh` | with `--fd`, `sh` is the command, not a lock file (today `FlockRunsShell` refuses it as `flock`) |
+| W20 | `["flock", "-", "sh", "-ec", "echo {{x}}"]` | `flock` | a lone `-`: the closing rule |
+
+W13, W14, W15 and W20 also assert the reason: `Contains("an option tswap doesn't know")`, and for W15 the prefix
+`'sudo' runs 'nice'` (GLM r2 M-11).
+
+After substitution (`CommandTests`, beside `Run_InlineCodeFlagFromATokenAfterSubstitution_IsRefused` (`:861-875`),
+through `RunWithFlagAndCodeTokens` (`:880-895`): the refusal names the token, the code never runs, and the value is
+never printed):
+
+| Row | Value of `{{a}}` | Command | Why |
+|---|---|---|---|
+| C1 | `-chro` | `["sudo", "-{{a}}", "/", "python3", "-c", "{{b}}"]` | `-{{a}}` is passed over before substitution (it holds a token); after it, `--chro` is unexplained (controller ruling) |
+| C2 | `--sig` | `["timeout", "{{a}}", "5", "python3", "-c", "{{b}}"]` | before substitution `{{a}}` is the duration; after it, `--sig` is unexplained (GLM r2 M-6) |
 
 Allowed:
 
@@ -216,6 +259,8 @@ Allowed:
 | WL6 | `["timeout", "-s", "KILL", "5", "./tool", "{{x}}"]`, `["timeout", "-sKILL", "5", "./tool", "{{x}}"]`, `["timeout", "--signal=KILL", "5", "./tool", "{{x}}"]`, `["timeout", "--preserve-status", "5", "./tool", "{{x}}"]` |
 | WL7 | `["nice", "-n", "5", "./tool", "{{x}}"]`, `["nice", "-10", "./tool", "{{x}}"]`, `["nice", "--5", "./tool", "{{x}}"]` |
 | WL8 | `["time", "-v", "./tool", "{{x}}"]`, `["time", "--output-file", "/tmp/t", "./tool", "{{x}}"]` |
+| WL10 | `["timeout", "-s9", "5", "./tool", "{{x}}"]`, `["nice", "-n5", "./tool", "{{x}}"]`, `["nice", "-+5", "./tool", "{{x}}"]`, `["sudo", "-hhost", "./tool", "{{x}}"]`, `["ionice", "-c2n0", "./tool", "{{x}}"]` (MiMo r2 M-K) |
+| WL11 | `["sudo", "-u", "{{x}}", "./tool"]` and `["sudo", "-{{x}}", "./tool"]` (a word holding a token is passed over before substitution) |
 | WL9 | `["setsid", "-w", "./tool", "{{x}}"]`, `["stdbuf", "-oL", "./tool", "{{x}}"]`, `["ionice", "-c2", "-n0", "./tool", "{{x}}"]`, `["doas", "-n", "./tool", "{{x}}"]`, `["chroot", "--skip-chdir", "/", "./tool", "{{x}}"]`, `["nohup", "./tool", "{{x}}"]` |
 
 And every existing row of `InlineCodeBlockTests`, `TasksetWalkTests`, `BashLauncherRefusalTests` and `WslgWalkTests`
@@ -225,7 +270,13 @@ Break it once:
 - Drop the new `WrapperValued` entries. The W rows stay refused (the closing rule then refuses the unknown options),
   so the evidence is the allowed rows: WL2, WL5's `-c` row and WL8's `--output-file` row must fail.
 - `TakesNextWord` back to an exact match only, everywhere. WL5's `-nu` row must fail (the closing rule no longer
-  explains `-nu`), and W11 and W12 stay refused.
+  explains `-nu`). W11 and W12 fail too, on their `Program` assertion: the closing rule refuses them as `timeout` and
+  `sudo`, not as `bash` (GLM r2 M-2, MiMo r2 M-A).
+- `OwnOptions` stopping at a `VAR=value` word again: W17 must fail.
+- The closing rule judging words that hold a placeholder: WL11's `-{{x}}` row must fail (refused before
+  substitution).
+- Drop the closing rule's lone-`-` case: W20 must fail.
+- `FlockRunsShell` keeping its lock-file shortcut under `--fd`: W19 must fail on `Program` (`flock`, not `sh`).
 - Drop chrt's digits-only priority rule: W6 must fail.
 - Drop flock's `--fd` operand rule: W3 must fail.
 - `OwnOptions` without `TakesNextWord` (the rest unchanged): W16 must fail.
@@ -234,28 +285,178 @@ Break it once:
 - Drop nice's legacy form from the closing rule: WL7's `-10` and `--5` must then be refused (the allowed theory
   fails).
 
-## Interaction with T68a (PR #478)
+## Task 3: the shells' own options
 
-The broker's check runs `GetBlockedInvocation` first (`BrokerTemplatePolicy.cs:265`), so templates gain both refusals
-at load. T68a's own members read `WrapperValued` directly or through `WrapperTakesValue` (`WrappedCommand`,
-`WrapperOptionsExplained`, rule F's chroot clause), so the broker also gains the new valued entries. That is the
-intended direction. T68a keeps its own, narrower `WrapperZeroArgFlags`, which leaves sudo's `-e -i -s -l -v` out on
-purpose. This brief's list is named `WrapperFlags` so the two don't collide: don't merge them. T68a's rows, traced
-against this brief's changes:
-- R117 (`flock --start 0 /run/lock/deploy {cmd}`) and R118 (`chrt -f -P 100 99 {cmd}`) are still refused, now by
-  T68a's rule A as well, since the walk lands on `{cmd}`. Same message, no change.
-- R125, R126, R146 and R147 are still refused by T68a's rule T (its own flag list). No change.
-- **R119** (`sudo -c default ./deploy.sh {a}`) changes: `-c` is now in `WrapperValued`, so T68a's
-  `WrapperOptionsExplained` explains it, the command is `./deploy.sh`, and the template **loads**. That is correct
-  behaviour, but it changes an existing assertion.
-- **R70** (`sudo --chro {d} ./deploy.sh`) is now refused first by this brief's closing rule (an abbreviation), with
-  its message instead of T68a's. An assertion change.
+**What is wrong.** All the shells except fish share one syntax, `ShellSyntax` (`:504`: inline letters `cs`, valued
+letters `oO`, `--rcfile`/`--init-file` taking the next word, `+` options). fish's entry differs only by `--command`
+(`:511`). `CheckInterpreter` (`:1735-1790`) reads an unknown letter as a flag and an unknown `--` word as a flag with no
+value, then takes the next other word as the script and stops. So it misses:
+- inline or stdin options a shell has beyond `-c`/`-s`;
+- a valued option it doesn't know, whose value it then takes for the script;
+- a value that names stdin.
 
-Whichever of T68a and T69 merges second turns R119 into a loading row and expects this brief's message for R70. That
-needs the owner's sanction (question 1). If T68a's tests are on `main` when you build, add those two changes in this
-brief's Task 2 commit, citing the sanction, and add broker-side rows: W1's and W7's shapes as templates
-(`["/usr/bin/flock", "--start", "0", "/run/lock/x", "/bin/bash", "-c", "{code}"]` refused;
-`["/usr/bin/sudo", "-c", "staff", "./deploy.sh", "{a}"]` loads).
+Verified (sources pinned below; bash on this machine, `bash --rcfile /dev/stdin -i ./x.sh` with harmless input, ran the
+code read from stdin):
+- **fish `-C`/`--init-command`** (the T68a report's item): `run` allows `fish -C 'echo {{x}}' ./x.fish` and
+  `fish --init-command 'echo {{x}}' ./x.fish`.
+- **fish's other valued options** (`-p`, `-d`, `-f`, `-D` and their long forms, and `--debug-output`) are read as flags,
+  so `fish -p /tmp/p -c 'echo {{x}}'` passes: `/tmp/p` is taken as the script.
+- **fish accepts abbreviated long options** (`--comm` for `--command`, `--init` for `--init-command`).
+- **bash's `--rcfile`/`--init-file`** values are skipped unchecked, so `--rcfile /dev/stdin -i` reads code from stdin.
+- **`-o stdin`** (dash, mksh, ash; zsh's `shinstdin`/`stdin`, also as `--shin-stdin`) is the same mode as `-s`.
+- **zsh's `--emulate NAME`** takes a value.
+- **mksh `-T NAME`** and **ksh93 `-A NAME`/`-R FILE`** take values.
+- **tcsh/csh `-i` and `-t`** read from stdin just as `-s` does: they set `nofile`, so the first positional is not read as
+  a script.
+
+### The parsers
+
+| Shell | Source | Inline / stdin | Valued (short; long) | Long options |
+|---|---|---|---|---|
+| `bash` | GNU bash 5.3.9 (Fedora `bash-5.3.9-3`): `bash --help` ("-ilrsD or -c command or -O shopt_option", "-abefhkmnptuvxBCEHPT or -o option", GNU long options) and bash(1) OPTIONS; tried: `--rcf` and `--rcfile=x` are "invalid option" (no abbreviations, no `=` form) | `c`; `s` | `o O`; `--rcfile --init-file` | `--debug --debugger --dump-po-strings --dump-strings --help --init-file --login --noediting --noprofile --norc --posix --pretty-print --rcfile --rpm-requires --restricted --verbose --version` (`--rpm-requires` is Fedora's) |
+| `sh` | bash's table (`sh` may be bash or dash; dash rejects bash's long options, which only over-refuses) | as bash | as bash | as bash |
+| `dash`, `ash` | dash 0a896bfccbef, `src/options.c:66-80` (`optnames`, `"stdin"` at `:73`) | `c`; `s`, `-o stdin` | `o` | none |
+| `zsh` | zsh-users/zsh fc0197106219, `Src/init.c:428-520` (`parseopts`: `--version`, `--help`, `--emulate NAME`, any other `--name` is the option `name` with `-` as `_`; `-o NAME`; `-c`; `-b`), `Src/options.c:248`, `:279` (`shinstdin`, its alias `stdin`), `:686-716` (`optlookup`: lower-cased, `_` removed, a `no` prefix negates) | `c`; `s`, `-o`/`--` names `shinstdin`, `stdin` | `o`; `--emulate` | option names (not closed) |
+| `ksh` | ksh93/ksh 33b2131cc466, `src/cmd/ksh93/sh/args.c:140-215` (`optget` with `sh_optksh`; `A` and `o` take `opt_info.arg`, `R` the KIA file), `data/builtins.c:1581-1650` | `c`; `s` | `o A R` | none known: refused |
+| `mksh` | MirBSD/mksh 341752823184, `sh_flags.opt:32-36` (`o:`, `T:`), `:151-152` (`-s`, long name `stdin`) | `c`; `s`, `-o stdin` | `o T` | none |
+| `tcsh` | tcsh-org/tcsh deb2ee64d601, `sh.c:890-897` (`--version`, `--help` only as the first word), `:909-1045` (letters; `-b`: the next word is the script; `-c`; `-i`, `-s`, `-t` set `nofile`), `:1048-1052` (a script only when `nofile == 0`) | `c`; `s t i` | none | `--version --help` |
+| `csh` | openbsd/src 03d53ff4bb1b, `bin/csh/csh.c:335-410` (as tcsh: `-i`, `-s`, `-t` set `nofile`), `:418` | `c`; `s t i` | none | none |
+| `fish` | fish-shell/fish-shell fedc4bb3ec9f, `src/bin/fish.rs:221-244` (`"+hPilNnvc:C:p:d:f:D:o:"` and the long table); `crates/wgetopt/src/lib.rs:431-463`, `:520-521` (unique abbreviations of long options are accepted) | `c C`; none (`s` stays refused: fish rejects it) | `o p d f D` (`O` stays valued: fish rejects it); `--features --debug --debug-output --debug-stack-frames --profile --profile-startup` | `--command --init-command` (inline), `--interactive --login --no-config --no-execute --print-rusage-self --print-debug-categories --private --help --version` |
+
+**Already closed, no change.** `cmd` (`:801-804`) is always refused: `/c` or `/k` runs inline code, and without them it
+reads stdin. `pwsh` and `powershell` (`:806-818`) are refused for every prefix of `-Command`, `-EncodedCommand` and
+`-CommandWithArgs` and for `-ec` and `-cwa` (`IsPowerShellInline`, `:1521-1526`, review fix F9). They are also refused
+for an input path anywhere after them (H1, T51). Their positional rules are `CheckPwsh` and `CheckWindowsPowerShell`
+(T49). A pwsh profile or `-SettingsFile` names a file, which `run`'s model allows like any script file (issue #105:
+code must come from a file), and a stdin path there is already refused.
+
+### Design
+
+`InterpreterSyntax` gains four fields:
+- **`KnownLong`**: the long options that take no value.
+- **`ClosedLong`**: when true, a `--name` or `--name=…` word whose name is in none of `InlineLong`, `ValuedLong` and
+  `KnownLong` is refused: `'<shell> <word>': an option tswap doesn't know, or an abbreviation, which may take the next
+  word or run code. Spell it as '<shell> --help' lists it.`
+- **`InputValuedLong`**: long options whose value, separate or after `=`, is refused when `IsInputPath` holds, with
+  today's stdin reason.
+- **`StdinOptionNames`**: when true, an `-o`/`+o` value (separate, or attached as in `-ostdin`) that normalises to
+  `stdin` or `shinstdin` is refused with the stdin reason. Normalising means ASCII lower-case with `_` and `-` removed,
+  as zsh's `optlookup` does.
+
+As in Task 2, a word holding a placeholder (a `run` token or a broker `{name}`) is not judged by `ClosedLong` or
+`StdinOptionNames` before substitution. `run` checks it again after substitution, and the broker's rule D still covers
+it.
+
+For zsh only, a `--name` word other than `--emulate`, `--help` and `--version` is an option name. It is refused when it
+normalises to one of those two names, and otherwise passed over as a flag (zsh's option names aren't listed:
+not closed).
+
+The shell entries become, with `Plus: true` kept everywhere as today:
+
+| Entry | `Inline` | `Valued` | `ValuedLong` | `InputValuedLong` | `KnownLong` | `ClosedLong` | `StdinOptionNames` | other |
+|---|---|---|---|---|---|---|---|---|
+| `bash`, `sh` | `cs` | `oO` | `--rcfile --init-file` | the same two | the rest of bash's list | yes | yes | |
+| `dash`, `ash` | `cs` | `oO` | | | | yes | yes | |
+| `zsh` | `cs` | `oO` | `--emulate` | | `--help --version` | no (option names) | yes, and its `--name` words | |
+| `ksh` | `cs` | `oOAR` | | | | yes | yes | |
+| `mksh` | `cs` | `oOT` | | | | yes | yes | |
+| `tcsh`, `csh` | `csti` | `oO` | | | `--version --help` | yes | no | `EndsOptions: "b"` |
+| `fish` | `csC` | `oOpdfD` | fish's six | | fish's nine | yes | no | `InlineLong: ["--command", "--init-command"]` |
+
+`O` stays in every `Valued` string where it is today: dropping a letter would only loosen the check, since a word read as
+a value isn't checked as a program, and the shells that lack `-O` reject it. The `Inline` letters `s`, `t` and `i` give
+today's inline reason. Keep it: the message says "inline code" for `-s` today too.
+
+### Rows
+
+These are added to `InlineCodeBlockTests`' theories. Every refused row was allowed before this brief, by trace through
+`CheckInterpreter`.
+
+Refused:
+
+| Row | argv |
+|---|---|
+| X1 | `["fish", "-C", "echo {{x}}", "./x.fish"]` |
+| X2 | `["fish", "--init-command", "echo {{x}}", "./x.fish"]` |
+| X3 | `["fish", "--init-command=echo {{x}}", "./x.fish"]` |
+| X4 | `["fish", "--init", "echo {{x}}", "./x.fish"]` (an abbreviation) |
+| X5 | `["fish", "--comm", "echo {{x}}"]` (an abbreviation) |
+| X6 | `["fish", "-p", "/tmp/p", "-c", "echo {{x}}"]` |
+| X7 | `["fish", "--debug-output", "/tmp/d", "-c", "echo {{x}}"]` |
+| X8 | `["fish", "--profile-s", "/tmp/p", "-c", "echo {{x}}"]` (an abbreviation) |
+| X9 | `["bash", "--rcfile", "/dev/stdin", "-i", "./x.sh", "{{x}}"]` |
+| X10 | `["bash", "--init-file", "/proc/self/fd/0", "-i", "./x.sh", "{{x}}"]` |
+| X11 | `["dash", "-o", "stdin", "./x.sh", "{{x}}"]` |
+| X12 | `["mksh", "-ostdin", "./x.sh", "{{x}}"]` |
+| X13 | `["zsh", "-o", "SHIN_STDIN", "./x.zsh", "{{x}}"]` |
+| X14 | `["zsh", "--shin-stdin", "./x.zsh", "{{x}}"]` |
+| X15 | `["zsh", "--emulate", "sh", "-c", "echo {{x}}"]` |
+| X16 | `["tcsh", "-i", "./x.csh", "{{x}}"]` |
+| X17 | `["csh", "-t", "./x.csh", "{{x}}"]` |
+| X18 | `["mksh", "-T", "tty2", "-c", "echo {{x}}"]` |
+| X19 | `["ksh", "-A", "arr", "-c", "echo {{x}}"]` |
+| X20 | `["bash", "--norcfile", "./x.sh", "{{x}}"]` (an unknown long option) |
+
+Allowed:
+
+| Row | argv |
+|---|---|
+| XL1 | `["bash", "--norc", "--rcfile", "./rc", "./x.sh", "{{x}}"]` |
+| XL2 | `["fish", "--no-config", "./x.fish", "{{x}}"]` and `["fish", "--debug-output", "/tmp/d", "./x.fish", "{{x}}"]` |
+| XL3 | `["zsh", "-o", "errexit", "./x.zsh", "{{x}}"]` and `["zsh", "--no-rcs", "./x.zsh", "{{x}}"]` |
+| XL4 | `["dash", "-o", "errexit", "./x.sh", "{{x}}"]` |
+| XL5 | `["tcsh", "-f", "./x.csh", "{{x}}"]` |
+| XL6 | `["ksh", "-o", "pipefail", "./x.ksh", "{{x}}"]` |
+
+Every existing row of `InlineCodeBlockTests` and `EndToEndTests` (`zsh -f ./capture.zsh`, `:2076`) keeps its outcome.
+
+Break it once:
+- fish without `C` in `Inline`: X1 must fail.
+- fish's `InlineLong` without `--init-command`: X2 and X3 must fail. X4 stays refused by `ClosedLong`.
+- `ClosedLong` false for every shell: X4, X5, X8 and X20 must fail.
+- fish's `Valued` back to `oO`: X6 must fail.
+- fish's `ValuedLong` empty: XL2's `--debug-output` row must fail. `ClosedLong` refuses it, and X7 stays refused.
+- `InputValuedLong` empty: X9 and X10 must fail.
+- `StdinOptionNames` false: X11, X12 and X13 must fail. zsh's `--name` check dropped: X14 must fail.
+- zsh's `ValuedLong` without `--emulate`: X15 must fail.
+- tcsh and csh `Inline` back to `cs`: X16 and X17 must fail.
+- mksh without `T`: X18 must fail. ksh without `A`: X19 must fail.
+
+## Interaction with T68a (merged, 101f663)
+
+The broker's check runs `GetBlockedInvocation` first (`BrokerTemplatePolicy.cs:265`), so templates gain all three
+tasks' refusals at load. T68a's own members read `WrapperValued` directly or through `WrapperTakesValue`
+(`WrappedCommand`, `WrapperOptionsExplained`, rule F's chroot clause), and read the interpreter tables through
+`OptionRegionExplained`, so the broker also gains the new valued entries. That is the intended direction. Every
+T68a rule gives one shared message (`BrokerTemplatePolicy.cs:668-669`), so a row changes only when it starts or stops
+loading, or when the earlier check now decides it first.
+
+T68a keeps its own, narrower `WrapperZeroArgFlags`, which leaves sudo's `-e -i -s -l -v` out on purpose. This brief's
+list is named `WrapperFlags` so the two don't collide: don't merge them.
+
+**Every T68a row traced against T69** (`BrokerTemplateConfigTests` on `main` 101f663). Four rows change, each
+explained and sanctioned or asked:
+
+| Row | argv | After T69 | Change |
+|---|---|---|---|
+| R65 | `ssh -- -p {port} host` | Task 1's `CheckSsh` refuses it first: "'ssh -p <command>' runs the command in a remote shell" | **Sanctioned (owner, 2026-12-02):** move it into `APlaceholderTheExistingCheckRefuses_KeepsItsMessage` (`:491-500`), expected `"runs the command in a remote shell"`, as R101 is |
+| R70 | `sudo --chro {d} ./deploy.sh` | Task 2's closing rule refuses `--chro` first (an abbreviation) | **Sanctioned (owner, 2026-12-02):** move it into `APlaceholderTheExistingCheckRefuses_KeepsItsMessage`, expected `"has an option tswap doesn't know"` |
+| R119 | `sudo -c default ./deploy.sh {a}` | `-c` is in `WrapperValued`, so T68a's `WrapperOptionsExplained` explains it, the command is `./deploy.sh`: it **loads** | **Sanctioned (owner, earlier):** remove it from the refused theory and add it to `APlaceholderThatCantChooseTheProgram_Loads` as L31 (the load theory's guard is `^I?L[0-9]+$`, `:540`), with the comment "was R119 (T69: sudo's -c takes a value)" |
+| R99 | `fish -C echo {script}` | Task 3's fish entry refuses `-C` first: "'fish -C' runs inline code" | **Not yet sanctioned (question 1):** the same move as R65, expected `"runs inline code"` |
+
+Rows traced and unchanged: R15 (`sudo -{flag}`: the closing rule passes over a word holding a placeholder, so T68a's
+rule T still refuses it with its message); R117 and R118 (the walk now lands on `{cmd}`, so T68a's rule A refuses it
+at the same `k`, same message); R125, R126, R128, R146 and R147 (still T68a's rule T); R106 (`fish -f somefeature
+{script}`: `f` is now valued, so `OptionRegionExplained` explains it and rule D refuses the script position, same `k`);
+R1-R4, R10, R13, R19-R21, R26-R31, R37, R38, R44, R45, R49, R57, R90, R114, R115, R171, I1, I10-I12, L1-L4, L8-L10,
+L13-L15, L20, L22-L24, L28, L30, IL1, IL4 and IL5 (no option or shape that T69 changes decides them). Every other T68a
+row names no program T69 touches. There are 0 unexplained changes.
+
+New broker rows, in the same commit as the moves:
+- **R172** `["/usr/bin/flock", "--start", "0", "/run/lock/x", "/bin/bash", "-c", "{code}"]` in
+  `APlaceholderTheExistingCheckRefuses_KeepsItsMessage`, expected `"runs inline code"`: the existing check now reaches
+  `bash -c` (MiMo r2 M-I).
+- **L31**, the old R119 (above).
 
 ## Docs
 
@@ -265,8 +466,12 @@ brief's Task 2 commit, citing the sanction, and add broker-side rows: W1's and W
   2. CI runs.
   3. It merges, and the release is tagged the same day.
   4. The advisory is published right after the release exists, never before.
-- **The release-note line** is added in the release PR, not by T69. Give it in the report: "run: two argument shapes
-  that could run a command tswap didn't check are now refused (advisory GHSA-3qjj-r586-r785)."
+- **The release-note line** is added in the release PR, not by T69. Give it in the report: "run and broker
+  templates: argument shapes that could run a command or code tswap didn't check are now refused, and so is an
+  option of a wrapper such as sudo, timeout or flock, or of a shell, that tswap doesn't know, including an
+  abbreviation: check templates and scripts before upgrading (advisory GHSA-3qjj-r586-r785)." (GLM r2 M-9.)
+- **The window before publication.** A fix PR on the public repository shows its test rows as soon as it is opened.
+  The owner accepts that window or uses a private advisory-fork PR (GLM r2 M-8, the owner's call).
 - **After publication** (a follow-up commit the owner asks for; draft it in the report, don't commit it):
   - `docs/security-model.md`, the "Casual exfiltration via `run`" row: "A wrapper tswap trusts (`sudo`, `timeout`,
     `flock`, `chrt`, …) with an option tswap doesn't know, or spelt in a form it doesn't parse (an abbreviation), is
@@ -282,18 +487,22 @@ brief's Task 2 commit, citing the sanction, and add broker-side rows: W1's and W
   them. Only `ProgramPositions` (used by `GetFileTokenRefusal`) follows `WrappedCommand` for them, so a missing valued
   option there can move a `{{@file}}` check off the command. Name it in a follow-up issue, filed after publication.
 - `wsl`/`wslg` (their own walks, T51 and T65).
+- Startup files a shell finds through its environment (`BASH_ENV`, `ENV`, `ZDOTDIR`): `run` passes the caller's
+  environment, which isn't argv, and the files are code from a file, which `run`'s model allows.
+- Interpreters that aren't shells (python, perl, ruby, node, …): their tables are not reviewed here.
 - `taskset` (closed by T64; unchanged).
 - Resolving getopt_long abbreviations to their option: refused instead (fail closed); a later brief may resolve unique
   prefixes against the tables above.
 
 ## Questions for the owner
 
-1. Sanction the two T68a assertion changes (R119 becomes a loading row; R70 expects this brief's message), for
-   whichever of T68a and T69 merges second.
+1. Sanction R99's move (Task 3): `fish -C echo {script}` is now refused by the earlier check, with "runs inline
+   code", like R65's. The R65, R70 and R119 changes are sanctioned (Interaction with T68a).
 
 ## Report
 
-Write it to `~/RiderProjects/tswap-wt/t69-report.md`, never into the repository. It contains:
+Write it outside the clone (`/tmp/t69-report.md`, or in your final message), never inside the repository, where
+`SpellingTests` and `DocLinkTests` would read it (GLM r2 M-10, MiMo r2 M-H). It contains:
 - the commit shas;
 - each test's first failure, quoted;
 - each break-it-once mutation and the test that failed under it;
@@ -324,3 +533,42 @@ Write it to `~/RiderProjects/tswap-wt/t69-report.md`, never into the repository.
 - **Round 2 Minors (MiMo r1 M-4 to M-7, 2026-12-02).** Citations: the shell-option refusal `:1144-1150`, nice
   `:57-63` and `:140`, `CheckSsh`'s reason `:1732`. Each refused W row now names the `Program` it asserts. The
   `-c2n0` example is reworded. sudo's `-h` cites `parse_args.c:268-277` and `:370-383`.
+- **Round 3 (GLM r2 + MiMo r2, Task 3 shells; 2026-12-02).**
+  - **GLM I-1:** sudo's `VAR=value` operands no longer hide a later `-s`/`-i`. `OwnOptions` passes over them as
+    `is_envar` does and keeps reading options, and the closing rule shares that walk. Rows W17 and W18, one
+    break-it-once.
+  - **MiMo I-1 and I-2:** T68a has merged (101f663), so T69 merges second. The Interaction section now traces every
+    T68a row. The owner's sanctions are recorded:
+    - R65 and R70 move to the existing-check theory with the earlier check's text;
+    - R119 becomes L31.
+  - **R15:** per the controller, the closing rule (and Task 3's `ClosedLong` and `StdinOptionNames`) don't judge a
+    word holding a placeholder before substitution. R15 is unchanged. Rows C1 and C2 and WL11 show `run` refuses
+    after substitution.
+  - **R99:** Task 3 changes it too, and it awaits sanction (question 1).
+  - **New row:** broker row R172.
+  - **Minors:**
+    - GLM M-1: ssh's hostname check is at `readconf.c` and rejects `-p` on 7eb0ba1cbe23, but not on older releases.
+    - GLM M-2 / MiMo M-A: the TakesNextWord break-it-once wording.
+    - GLM M-3 / MiMo M-D: a lone `-` is refused, W20.
+    - GLM M-4: the theory name and the `:155` and nice citations.
+    - GLM M-6: rows C1 and C2.
+    - GLM M-7 / MiMo M-C: `Printable`.
+    - GLM M-8: the publication window is the owner's call.
+    - GLM M-9: a fuller release note.
+    - GLM M-10 / MiMo M-H: the report goes outside the clone.
+    - GLM M-11: W13-W15 and W20 assert the reason.
+    - MiMo M-E: `FlockRunsShell` under `--fd`, W19.
+    - MiMo M-F and M-G: chrt's `--ext` and "one or more digits".
+    - MiMo M-I: broker row mechanics.
+    - MiMo M-J: the placeholder deferral.
+    - MiMo M-K: WL10 and S7.
+    - Not changed: GLM M-5. `ShortCluster`'s valued letters stay as they are, so `sudo -cs` and `-as` keep being
+      refused, an over-refusal; adding `c` and `a` would loosen it.
+  - **Task 3 (new):** the shells' own options.
+    - fish: `-C`/`--init-command` and its other valued options, and its long-option abbreviations.
+    - bash: an `--rcfile`/`--init-file` value naming stdin.
+    - dash, mksh and ash: `-o stdin`; zsh: `shinstdin`/`stdin` and `--emulate`.
+    - mksh: `-T`; ksh93: `-A` and `-R`.
+    - tcsh and csh: `-i` and `-t`.
+    - Parsers cited at pinned commits. Rows X1-X20 and XL1-XL6, ten break-it-once lines.
+    - `cmd`, `pwsh` and `powershell` were checked and are already closed.
