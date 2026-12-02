@@ -358,4 +358,136 @@ public sealed class KeyringRollbackTests : IDisposable
         }
         Assert.Equal(bytes, File.ReadAllBytes(path));
     }
+
+    // ── remaining Task 3 rows ───────────────────────────────────────────────────────
+
+    [Fact]
+    public void SecureEnclaveOnly_OwnSlotLost_ThoughThisMachineSawIt_NoHint()
+    {
+        using var mac = new FleetMachine("kr-se", _keys) { SecureEnclave = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32) };
+        mac.Ok("", "init", "--secure-enclave", "--no-touch");
+        mac.Ok("", "names");
+        var path = Path.Combine(mac.VaultDir!, "keyring");
+        var keyring = KeyringCodec.Decode(File.ReadAllBytes(path));
+        var own = Convert.FromBase64String(mac.Config.KeyringSlotId!);
+        File.WriteAllBytes(path, KeyringCodec.Encode(keyring with { Slots = [.. keyring.Slots.Where(s => !s.SlotId.AsSpan().SequenceEqual(own))] }));
+        var err = mac.Run("", "names").Err;
+        Assert.Contains("though this machine saw it there before", err);
+        Assert.DoesNotContain(VaultUnlocker.ForeignHardwareSlotHint, err);
+    }
+
+    [Fact]
+    public void KeyringSlotIdNull_ItsSlotLost_TheUnwrapFailureAsToday_RestoreSlotsPutsItBack()
+    {
+        using var m = new FleetMachine("kr-xor", _keys);
+        _keys.PluggedIn = [SerialA, SerialB];
+        ClassicVaultTestSupport.CreateXorVault(m, secrets: new Dictionary<string, Secret> { ["s"] = new("marker-v", DateTime.UnixEpoch, DateTime.UnixEpoch) });
+        m.Ok("1\n", "migrate", "--to-records");
+        Assert.Null(m.Config.KeyringSlotId);
+        m.Ok("", "names");
+        var path = Path.Combine(m.VaultDir!, "keyring");
+        var keyring = KeyringCodec.Decode(File.ReadAllBytes(path));
+        var first = keyring.Slots.First(s => s.Kind == SlotKind.Machine);
+        File.WriteAllBytes(path, KeyringCodec.Encode(keyring with { Slots = [.. keyring.Slots.Where(s => s != first)] }));
+        var err = m.Run("", "names").Err;
+        Assert.DoesNotContain("This machine's slot", err);
+        var restore = m.Run("", "vault", "restore-slots", "--yes");
+        Assert.True(restore.Exit == 0, restore.Err);
+        Assert.Contains(KeyringCodec.Decode(File.ReadAllBytes(path)).Slots, s => s.SlotId.AsSpan().SequenceEqual(first.SlotId));
+        Assert.Equal(0, m.Run("", "names").Exit);
+    }
+
+    [Fact]
+    public void RestoreSlots_OnAClassicVault_WithoutSudo_TheRecordStoreText()
+    {
+        using var m = new FleetMachine("kr-classic", _keys);
+        _keys.PluggedIn = [SerialA, SerialB];
+        ClassicVaultTestSupport.CreateXorVault(m);
+        m.Sudo = false;
+        var (exit, _, err) = m.Run("", "vault", "restore-slots");
+        Assert.Equal(1, exit);
+        // The store's classic-vault refusal comes first, as for 'vault merge' (CommandContext.Storage refuses a classic
+        // vault for every command but init, migrate and export); the command's own record-store text is behind it.
+        Assert.Contains("This is a classic single-file v", err);
+        Assert.DoesNotContain("requires", err);
+    }
+
+    [Fact]
+    public void RestoreSlots_AgainstAnotherVaultsKeyring_NoRecord()
+    {
+        _router.Ok("", "names");
+        var other = Folder with { VaultId = Enumerable.Repeat((byte)0x5C, 16).ToArray() };
+        File.WriteAllBytes(KeyringPath, KeyringCodec.Encode(other));
+        var bytes = File.ReadAllBytes(KeyringPath);
+        var (exit, _, err) = _router.Run("", "vault", "restore-slots", "--yes");
+        Assert.Equal(1, exit);
+        Assert.Contains($"This machine has no record of slots for vault {Convert.ToHexStringLower(other.VaultId)[..16]}; nothing to put back.", err);
+        Assert.Equal(bytes, File.ReadAllBytes(KeyringPath));
+    }
+
+    [Fact]
+    public void TheConfigPointedAtAnotherVault_ItsOwnBaseline_TheFirstUntouched()
+    {
+        _router.Ok("", "names");
+        var first = SeenKeyring(_router);
+        var firstBytes = File.ReadAllBytes(first);
+        using var other = new FleetMachine("kr-other", _keys) { Tpm = _tpm };
+        other.Ok("", "init", "--tpm");
+        File.WriteAllText(_router.ConfigPath, System.Text.Json.JsonSerializer.Serialize(_router.Config with { VaultDir = other.VaultDir, VaultId = other.Config.VaultId },
+            TswapJsonContext.Default.Config));
+        _router.Run("", "names");
+        Assert.Equal(2, Directory.GetFiles(_router.Dir, "seen-keyring-*").Length);
+        Assert.Equal(firstBytes, File.ReadAllBytes(first));
+    }
+
+    [Fact]
+    public void TwoCommandsSeenKeyringWritesInterleaved_AUnionOfBoth()
+    {
+        _router.Ok("", "names");
+        var vaultId = Folder.VaultId;
+        var p1 = new SeenState(_router.Dir, DirectoryOwnerMatcher.Default, null);
+        var p2 = new SeenState(_router.Dir, DirectoryOwnerMatcher.Default, null);
+        var y = new Slot(Enumerable.Repeat((byte)0x11, 16).ToArray(), new byte[32], [1], SlotKind.Machine, null);
+        var z = new Slot(Enumerable.Repeat((byte)0x22, 16).ToArray(), new byte[32], [2], SlotKind.Machine, null);
+        _ = p1.ReadKeyring(vaultId); // P1 read before P2 wrote
+        p2.SaveKeyring(Folder, [y]);
+        p1.SaveKeyring(Folder, [z]);
+        var seen = KeyringCodec.Decode(File.ReadAllBytes(SeenKeyring(_router)));
+        Assert.Contains(seen.Slots, s => s.SlotId.AsSpan().SequenceEqual(y.SlotId));
+        Assert.Contains(seen.Slots, s => s.SlotId.AsSpan().SequenceEqual(z.SlotId));
+    }
+
+    [UnixFact("identity switches")]
+    public void UnderSudo_SeenWritesAsTheConfigFoldersOwner_TheKeyringAsTheVaultFoldersOwner()
+    {
+        Join();
+        Replace(s => !IsSlot(s, _desktop));
+        foreach (var seenFile in Directory.GetFiles(_router.Dir, "seen-records-*"))
+            File.Delete(seenFile);
+        var fake = new FileOwnershipTests.FakeOwnership(privileged: true, euid: 0);
+        fake.Owners[Path.TrimEndingDirectorySeparator(Path.GetFullPath(_router.VaultDir!))] = (2000, 2000);
+        _router.Ownership = new DirectoryOwnerMatcher(fake);
+        _router.SudoEscalated = true;
+        _router.Run("", "names");
+        Assert.True(_router.Run("", "vault", "restore-slots", "--yes").Exit == 0);
+        var keyring = KeyringPath;
+        Assert.Contains(fake.Switches, sw => sw.Path == Path.GetFullPath(SeenKeyring(_router)) && sw.Uid == 1000);
+        Assert.Contains(fake.Switches, sw => sw.Path.StartsWith(Path.Combine(_router.Dir, "seen-records-"), StringComparison.Ordinal) && sw.Uid == 1000);
+        Assert.Contains(fake.Switches, sw => sw.Path == Path.GetFullPath(keyring) && sw.Uid == 2000);
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(SeenKeyring(_router)));
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(keyring));
+    }
+
+    [Fact]
+    public void TheConfigFolderResolution_AndIsRecordStore_WithBothSeenFilesPresent_Unchanged()
+    {
+        // A proxy for the PR-time 0.3.2 reader check (Task 5): the seen files beside config.json change nothing a reader decides.
+        _router.Ok("marker-v", "ingest", "kr-s");
+        _router.Ok("", "names");
+        Assert.NotEmpty(Directory.GetFiles(_router.Dir, "seen-records-*"));
+        Assert.NotEmpty(Directory.GetFiles(_router.Dir, "seen-keyring-*"));
+        Assert.True(VaultStores.IsRecordStore(_router.Dir));
+        Assert.IsType<RecordVaultStore>(VaultStores.Open(_router.Dir));
+        Assert.Equal(0, _router.Run("", "names").Exit);
+    }
 }
