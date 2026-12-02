@@ -33,8 +33,9 @@ public sealed record PreviousValue(Stamp Version, byte[] Value, FingerprintSet? 
 
 /// <summary>
 /// Brief T16-S1 (ruling 6): one entry of a v3 metadata section's extension list. This build defines
-/// one extension type, <c>Fields</c> (issue #311; <see cref="TswapCore.Fields.FieldsExtension"/>, which
-/// also lists the types taken); it keeps the ones it doesn't know byte for byte on every rewrite, so
+/// three extension types, <c>Fields</c> (issue #311; <see cref="TswapCore.Fields.FieldsExtension"/>, which
+/// also lists the types taken), <c>ValueKinds</c> (<c>0x0101</c>, brief T58) and <c>ValueLineage</c> (<c>0x0103</c>,
+/// brief T60); it keeps the ones it doesn't know byte for byte on every rewrite, so
 /// data a later build adds (tags, #221) survives an older machine's merges and burns.
 /// </summary>
 public sealed record RecordExtension(ushort Type, byte[] Data)
@@ -109,6 +110,15 @@ public sealed record SecretRecord(
     /// sections of one plaintext are the same state (<see cref="RecordMerge.MergeAll"/> picks one).
     /// </summary>
     public IReadOnlyDictionary<Stamp, byte[]>? Sealed { get; init; }
+
+    /// <summary>
+    /// Brief T60 (#312), ruling R1: the plaintexts of the unsealed entries of this record's value lineage (an entry with
+    /// an empty section: a format 2 copy's value a full-load merge set aside), by version stamp, or null. Each array is
+    /// the owning decoded input's value itself, never a copy, so it is zeroed with that input; a write seals the entry
+    /// before encoding. Not part of <see cref="SameState"/>, and, as for every instance field, compared by reference in
+    /// the synthesized <c>Equals</c>: never compare records with <c>Equals</c> (use <see cref="SameState"/>).
+    /// </summary>
+    public IReadOnlyDictionary<Stamp, byte[]>? UnsealedDiscards { get; init; }
 
     /// <summary>The outstanding burn: a burn of the winning version, when that version is a value.</summary>
     public BurnEntry? OutstandingBurn =>

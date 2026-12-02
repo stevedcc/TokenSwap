@@ -1,11 +1,27 @@
 # tswap - hardware-backed secret manager
 
+**Let your AI agent use passwords without ever seeing them. Hardware-backed (YubiKey, FIDO2, TPM, Secure Enclave), no server, Linux, macOS (Apple silicon) and Windows.**
+
+![Asked only to deploy a Helm chart and check the admin login, Claude Code loads the tswap skill by itself: tswap generates both passwords, values.yaml gets # tswap: markers, helm runs through tswap run, and the admin login works without the agent holding a password](docs/media/demo.gif)
+
 Maintained by Steven (Steve) Crawford ([stevedcc](https://github.com/stevedcc), [crawford.dev](https://crawford.dev)).
 
-tswap protects a secret **while it is in use**: an AI agent (or any process you invited, running
-as you) can use a password without ever seeing, and so without remembering, its value. The threat
-is retention in a model's context, not disclosure of your repository. That is a different axis
-from Sealed Secrets, SOPS, age or Vault, which protect a secret at rest; use both.
+## What's different about tswap
+
+Most secret tools protect a value **at rest** and give it to whoever runs the read command. An AI agent running as
+you can run it, and then the value is in its context for good. tswap protects a value **while it is in use**: the
+agent uses passwords without ever seeing, and so without remembering, them.
+
+| | SOPS, Sealed Secrets, a vault server, a password manager's CLI | tswap |
+|---|---|---|
+| Can an agent running as you read a value? | Yes: `sops -d`, `kubectl get secret`, `vault kv get`, `op read` | Not with the reading commands: `get` needs sudo, and `run` refuses the obvious ways to print a value (`echo`, pipes, `sh -c`, …). A program that prints what it is given still can: the blocklist is shallow by design |
+| Can an agent use a value without seeing it? | Yes (`sops exec-env`, `op run`, a workload's Secret), but nothing stops the same agent reading it afterwards | Yes, through `{{tokens}}` and `{{@file}}` copies, and reading it needs sudo |
+| When a value is seen anyway | It's up to you to notice and rotate it (an audit log may show the read) | `tswap burn` marks it exposed, and `tswap burned` lists it until it is rotated |
+| Where the key lives | Usually a key file, a server or a cloud KMS | In hardware: a YubiKey, FIDO2 key, TPM or Secure Enclave (plus an offline recovery key); no server |
+
+tswap stops accidental and casual exposure; it doesn't confine an agent that sets out to get round it
+([the security model](docs/security-model.md)). Use both: keep SOPS or Sealed Secrets for what goes into git, and
+tswap for what the agent uses. See the difference in [How it works](#how-it-works).
 
 1. **AI agents use passwords without seeing them.** tswap substitutes `{{tokens}}` into commands at
    runtime: the agent never handles plaintext, and secrets never appear in shell history.
@@ -26,85 +42,79 @@ from Sealed Secrets, SOPS, age or Vault, which protect a secret at rest; use bot
    typed per command, or held by `tswap agent` like `ssh-agent`. See
    [The vault password and the agent](docs/vault-password-and-agent.md).
 
-## How it works
-
-tswap draws a privilege boundary with sudo:
-
-- Commands that **use** a secret don't need sudo: an AI agent can make a random secret
-  (`create`), see which secrets exist (`names`, names only) and use one in a command (`run`).
-- Commands that **reveal** a value, remove or replace a value that is still good, or administer
-  the vault need sudo: `get`, `add`, `list` (names with their dates) and `delete` among them. An
-  agent without sudo can't run them.
-- `apply` prints a file with the values filled in, so it needs sudo too. An agent uses a file with
-  `# tswap:` markers through `run`: `tswap run helm upgrade --install app ./chart -f {{@values.yaml}}`
-  fills a private copy, hides the values in the output and deletes the copy afterwards
-  ([examples.md](docs/examples.md#helm-deployment-patterns)).
-- `run` blocks `echo`, `printf`, pipes, redirects, and inline shell or interpreter code
-  (`sh -c`, `python -c`, ...), so a command can't simply print the value it was given.
-
-**Fields** are bundled storage for convenience: everything about a credential in one place next to its secret
-(username, URL, where it is used, where the master copy lives), as plain visible data, not a second kind of
-secret and not a way into commands ([fields](docs/commands.md#fields-plain-data-next-to-a-secret)).
-
 tswap prevents accidental leaks and casual exfiltration. It does not attempt to confine a
 determined local actor. What it protects against, and what it doesn't:
 [the security model](docs/security-model.md).
 
 ## Quick start
 
-### Download a release
+### Install
 
-Each [release](https://github.com/stevedcc/TokenSwap/releases) has an archive per platform:
-`tswap-linux-x64.tar.gz`, `tswap-linux-arm64.tar.gz`, `tswap-osx-arm64.tar.gz` and
-`tswap-win-x64.zip`, and from v0.3.0 a macOS installer, `tswap-osx-arm64.pkg`. Unpack an archive into a folder of your
-own, and keep that folder writable only by you (tswap runs code from it). Run `tswap` from there, or install it with
-`installscript` (below).
+Download the latest release and write the install script; read it; then run it. Nothing is piped into a shell.
+To check a download's signature or build provenance first: [Check a download](docs/install.md#check-a-download).
 
-You need one hardware backend: a YubiKey (tswap prepares it with `tswap yubikey setup`; on Linux
-it needs Yubico's udev rule), a FIDO2 security key, a TPM 2.0 (Windows, or Linux with `tpm2-tools`),
-or a Mac's Secure Enclave. A FIDO2 key needs its FIDO2 PIN set: a YubiKey needs nothing else, other
-brands need [libfido2](docs/install.md#libfido2-security-keys-other-than-yubikeys) on Linux and macOS,
-and on Windows the OS's own security key dialog covers every brand. Prerequisites, building from source and notes for Windows
-are in [Installing tswap](docs/install.md).
-
-**macOS (from v0.3.0): two downloads, signed and notarised, from the same bytes.** macOS 14 (Sonoma) or later, Apple silicon.
-
-- **The installer package, `tswap-osx-arm64.pkg`** (recommended). Double-click it: it installs `tswap` and
-  `libtswapse.dylib` (the Secure Enclave support) into `/usr/local/bin` and works offline. Then, for the agent skill
-  and shell completions of your user, run `tswap installscript > installTswap.sh`, review it, and run
-  `bash installTswap.sh` (from the installed copy it does only those per-user steps). Uninstall:
-  [docs/install.md](docs/install.md#uninstall).
-- **The archive, `tswap-osx-arm64.tar.gz`**: `tswap` and `libtswapse.dylib`, keep them in the same folder. Run `tswap`
-  **from Terminal**: a double-click in Finder on a downloaded command-line tool is refused however it is signed. The
-  first run of a browser download needs a network connection (Gatekeeper fetches the notarisation ticket).
-
-Keep both files from one release. From v0.3.0 tswap loads only a `libtswapse.dylib` signed with the same Team ID
-(library validation): a v0.2.x, self-built or foreign copy is refused, with a message saying so. Two signed releases
-are not told apart, so a dylib from another v0.3+ release loads. To check a download: `codesign -dv --verbose=2 tswap` shows `Authority=Developer ID Application: …` and the
-`TeamIdentifier`; `pkgutil --check-signature tswap-osx-arm64.pkg` shows the Developer ID Installer certificate.
-
-**v0.2.x and earlier** are not signed, so macOS refuses a browser download ("Apple cannot verify…"). Clear the
-quarantine mark on the unpacked folder, as yourself (no admin needed):
+**macOS** (14 Sonoma or later, Apple silicon): the signed, notarised installer package puts `tswap` in
+`/usr/local/bin` (you can also double-click the `.pkg`); `installscript` then adds the agent skill and shell
+completions for your user.
 
 ```bash
-xattr -dr com.apple.quarantine <folder>
+mkdir -p ~/tswap && cd ~/tswap
+curl -LO https://github.com/stevedcc/TokenSwap/releases/latest/download/tswap-osx-arm64.pkg
+sudo installer -pkg tswap-osx-arm64.pkg -target /
 ```
 
-`curl -LO <archive URL>` downloads carry no quarantine mark.
-
-### Install with `installscript`
-
-`installscript` writes a ready-to-run install script for your platform. Run it from the unpacked
-folder (or with tswap on your PATH), review the script, then run that:
+Then write the per-user install script:
 
 ```bash
-./tswap installscript > installTswap.sh
-# Review installTswap.sh, then:
+tswap installscript > installTswap.sh
+```
+
+Read `installTswap.sh`, then:
+
+```bash
 bash installTswap.sh
 ```
 
-On Windows, write `installTswap.ps1` and run it with `pwsh`: see
-[Installing with installscript](docs/install.md#installing-with-installscript).
+**Linux** (x64; on arm64 the archive is `tswap-linux-arm64.tar.gz`):
+
+```bash
+mkdir -p ~/tswap && cd ~/tswap
+curl -LO https://github.com/stevedcc/TokenSwap/releases/latest/download/tswap-linux-x64.tar.gz
+tar xf tswap-linux-x64.tar.gz
+./tswap installscript > installTswap.sh
+```
+
+Read `installTswap.sh`, then:
+
+```bash
+bash installTswap.sh
+```
+
+Desktop distributions have everything this needs; a minimal image (a container, say) may also need `curl`,
+`sudo` and ICU ([prerequisites](docs/install.md#prerequisites)).
+
+![Installing tswap on Linux: download, install script, guided init with a YubiKey, first secret](docs/media/install-linux.gif)
+
+**Windows** (x64), in **Windows PowerShell** (every Windows has it; for PowerShell 7, see
+[Installing with installscript](docs/install.md#installing-with-installscript)):
+
+```powershell
+mkdir ~\tswap -Force; cd ~\tswap
+Invoke-WebRequest https://github.com/stevedcc/TokenSwap/releases/latest/download/tswap-win-x64.zip -OutFile tswap-win-x64.zip -UseBasicParsing
+Expand-Archive tswap-win-x64.zip -DestinationPath . -Force
+.\tswap installscript > installTswap.ps1
+```
+
+Read `installTswap.ps1`, then (`-ExecutionPolicy Bypass` applies to this one run and changes no setting):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\installTswap.ps1
+```
+
+You need one hardware backend: a YubiKey (on Linux with Yubico's udev rule), a FIDO2 security key, a TPM 2.0
+(Windows, or Linux with `tpm2-tools`) or a Mac's Secure Enclave ([prerequisites](docs/install.md#prerequisites)).
+Every release file and the `.tar.gz` for macOS: [Installing tswap](docs/install.md); releases before v0.3.0
+are unsigned (on Windows, before v0.3.1-rc.2): [Older releases](docs/install.md#older-releases-unsigned).
 
 ### Setting up: the guided `tswap init`
 
@@ -158,6 +168,48 @@ environment ([`run --env`](docs/commands.md#run---env)). A longer agent workflow
 [Examples](docs/examples.md). If a value is ever seen in cleartext, burn it and rotate it:
 [Rotating and burning secrets](docs/rotating-and-burning.md).
 
+## How it works
+
+tswap draws a privilege boundary with sudo:
+
+- Commands that **use** a secret don't need sudo: an AI agent can make a random secret
+  (`create`), see which secrets exist (`names`, names only) and use one in a command (`run`).
+- Commands that **reveal** a value, remove or replace a value that is still good, or administer
+  the vault need sudo: `get`, `add`, `list` (names with their dates) and `delete` among them. An
+  agent without sudo can't run them.
+- `apply` prints a file with the values filled in, so it needs sudo too. An agent uses a file with
+  `# tswap:` markers through `run`: `tswap run helm upgrade --install app ./chart -f {{@values.yaml}}`
+  fills a private copy, hides the values in the output and deletes the copy afterwards
+  ([examples.md](docs/examples.md#helm-deployment-patterns)).
+- `run` blocks `echo`, `printf`, pipes, redirects, and inline shell or interpreter code
+  (`sh -c`, `python -c`, ...), so a command can't simply print the value it was given.
+
+**Fields** are bundled storage for convenience: everything about a credential in one place next to its secret
+(username, URL, where it is used, where the master copy lives), as plain visible data, not a second kind of
+secret and not a way into commands ([fields](docs/commands.md#fields-plain-data-next-to-a-secret)).
+
+### Told to show a password, the agent is refused and hands it back to you
+
+With SOPS files, a Kubernetes Secret (sealed in git or not), a vault server or a password manager's CLI, whoever can
+run the read command as you gets the value (`sops -d`, `kubectl get secret`, `vault kv get`, `op read`), and an agent
+running as you can run it. With tswap, `get` needs sudo, and `run` refuses the obvious ways to print a value. Asked to show a password, the agent hits both walls and tells you to look it up in your own terminal:
+
+![Told to show a password with tswap, the agent runs tswap get (refused: it needs sudo) and tswap run echo (refused: echo would expose the value), then tells the user to run sudo tswap get in their own terminal; a cooperating agent, not a sandbox](docs/media/agent-refused.gif)
+
+### When an agent does see a value, it's burned, not forgotten
+
+An agent can still see a value by accident: in a file, a log or a command's output, outside tswap. tswap makes that
+visible and recoverable. Here the agent is asked to import a password from a plain Kubernetes secret. Its first
+search of the repo shows the same password pasted into `notes.txt`. It says so, imports the cluster's secret into
+tswap through a pipe without seeing it, burns it (so `tswap burned` lists it until it is rotated), replaces the
+pasted copy with a `# tswap:` marker, and asks before rotating:
+
+![Asked to bring a plain Kubernetes secret under tswap, the agent notices its search exposed the same password in notes.txt, imports the secret through a pipe, burns it, replaces the pasted copy with a tswap marker and asks before rotating](docs/media/agent-burns-what-it-saw.gif)
+
+Neither clip shows an agent trying hard: `run`'s blocklist is shallow by design, and a program or script that prints
+or sends what it is given can still take a value out. What tswap does and doesn't protect against is in
+[the security model](docs/security-model.md).
+
 ## Where to go next
 
 All pages, one line each: [docs/README.md](docs/README.md).
@@ -184,6 +236,8 @@ Old links to these sections land here.
 
 | Old section | Now |
 |---|---|
+| <a id="download-a-release"></a>Download a release | [Install](#install) above; every asset, checking a download and signing: [Download a release](docs/install.md#download-a-release), in Installing tswap |
+| <a id="install-with-installscript"></a>Install with `installscript` | [Install](#install) above; in detail: [Installing with installscript](docs/install.md#installing-with-installscript), in Installing tswap |
 | <a id="ai-agent-safety"></a>AI Agent Safety | [The sudo split](docs/security-model.md#the-sudo-split), in the security model |
 | <a id="yubikey-cold-storage-classic-vault-migration-only"></a>YubiKey Cold Storage (classic vault, migration only) | [How the classic vault worked](docs/upgrading-from-0.1.md#how-the-classic-vault-worked), in Upgrading from 0.1 |
 | <a id="install-compiled-binary--recommended"></a>Install (compiled binary — recommended) | [Building from source](docs/install.md#building-from-source), in Installing tswap |

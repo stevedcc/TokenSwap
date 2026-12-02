@@ -27,6 +27,8 @@ public sealed class BurnCommand : ICliCommand
                 writer.ThrowIfUnreadable(name);
                 throw new TswapException($"Secret '{name}' not found");
             }
+            // Brief T60 (#312), Task 4: on the record as opened, before staging.
+            ConflictWarnings.ForSecret(ctx, writer.Record(name));
 
             if (existing.BurnedAt.HasValue)
             {

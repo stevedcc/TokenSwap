@@ -13,7 +13,7 @@ public static class ToCommentProcessor
     // Optionally consume an existing tswap marker immediately following the value. This prevents
     // duplication when processing `tswap apply` output, which emits lines like:
     // key: "actual-secret"  # tswap: secret-name
-    private const string ExistingMarker = @"(?:\s*#\s*tswap\s*:\s*[a-zA-Z0-9_-]+(?::previous|:totp)?)?";
+    private const string ExistingMarker = @"(?:\s*#\s*tswap\s*:\s*[a-zA-Z0-9_-]+(?::previous|:totp|:discarded)?)?";
 
     /// <summary>
     /// The value <paramref name="searchText"/> double-quoted, single-quoted, or unquoted, each as its
@@ -153,10 +153,13 @@ public static class ToCommentProcessor
     /// that line is no such key, there is no block (no non-blank line after it, or the first one is not
     /// indented deeper than the key), or YAML would end the block on a line indented between the key and
     /// the content (then the block is not adopted). <paramref name="lines"/> is the file split on LF; a
-    /// final empty element (the file's last newline) is not a line.
+    /// final empty element (the file's last newline) is not a line. Brief T60 (r5, r6): also null, with
+    /// <paramref name="ambiguous"/> set, when YAML refuses the block: a leading blank line longer than the content
+    /// indentation, or a tab within any line's indentation.
     /// </summary>
-    internal static LiteralBlock? LiteralBlockAt(string[] lines, int index)
+    internal static LiteralBlock? LiteralBlockAt(string[] lines, int index, out bool ambiguous)
     {
+        ambiguous = false;
         var key = LiteralBlockKey.Match(lines[index]);
         if (!key.Success)
             return null;
@@ -189,15 +192,49 @@ public static class ToCommentProcessor
             break;
         }
 
+        // Controller ruling (T60 Task 4 r5): the value as YAML (libyaml, PyYAML) reads it. A whitespace-only line is an
+        // empty line when it is no longer than the indentation; the spaces beyond the indentation are content. A leading
+        // one longer than the indentation (YAML refuses it), or any line with a tab within the indentation (code review
+        // t4r6, MiMo Finding 2: YAML refuses that too), is ambiguous: not adopted, and reported by the caller.
         var value = new System.Text.StringBuilder();
         for (var j = index + 1; j < end; j++)
         {
-            if (!IsBlank(lines[j]))
-                value.Append(lines[j], contentIndent, lines[j].Length - contentIndent);
+            var line = lines[j];
+            if (line.AsSpan(0, Math.Min(line.Length, contentIndent)).ContainsAnyExcept(' '))
+            {
+                ambiguous = true;
+                return null;
+            }
+            if (IsBlank(line))
+            {
+                if (line.Length > contentIndent)
+                {
+                    if (j < first)
+                    {
+                        ambiguous = true;
+                        return null;
+                    }
+                    value.Append(line, contentIndent, line.Length - contentIndent);
+                }
+            }
+            else
+                value.Append(line, contentIndent, line.Length - contentIndent);
             value.Append('\n');
         }
         return new LiteralBlock(key.Groups[1].Value, key.Groups[2].Value, index + 1, end, Chomp(value.ToString(), key.Groups[3].Value));
     }
+
+    /// <summary>
+    /// Controller ruling (T60 Task 4 r6, fail closed, bounded): whether line <paramref name="index"/> starts a block scalar
+    /// T22's <c>BlockStart</c> recognises (not itself block content, followed by a content line, a blank one counting as
+    /// T22 counts it) whose header is not <c>LiteralBlockKey</c>'s plain <c>key: |</c> form (an indentation indicator, a
+    /// tag or an anchor, a comment, a folded <c>&gt;</c>, a bare <c>- |</c>). Shapes <c>BlockStart</c> doesn't recognise
+    /// (a comment glued to the header, a key holding <c>#</c>) get no warning here; the r7 safety net reports a multi-line
+    /// value tswap holds in them (a short one only where delimited, as T30 has it).
+    /// </summary>
+    internal static bool IsUnreadBlockHeader(string[] lines, int index, bool[] blockContent) =>
+        !blockContent[index] && index + 1 < blockContent.Length && blockContent[index + 1]
+        && BlockStart.IsMatch(lines[index]) && !LiteralBlockKey.IsMatch(lines[index]);
 
     // Brief T22 (#319): a block start. After the indentation: a mapping key (LiteralBlockKey's shape), or a
     // sequence entry '- ' optionally followed by such a key; then node properties (an anchor '&name' and/or

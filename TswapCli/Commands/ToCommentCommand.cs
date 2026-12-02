@@ -25,6 +25,7 @@ public sealed class ToCommentCommand : ICliCommand
         using var view = ctx.OpenVault(key);
         using var keys = FingerprintKeys.Derive(key);
         var matcher = FingerprintRedaction.Matcher(ctx, view, keys, "tocomment", changesFile: true);
+        ConflictWarnings.Summary(ctx, view.LoadAll(FormatTwoRecords.Skip).Records);
 
         var content = File.ReadAllText(filePath);
         var report = Redact.ToCommentReport(content, matcher);
@@ -67,6 +68,13 @@ public sealed class ToCommentCommand : ICliCommand
                 ctx.Console.Error.WriteLine($"  - [removed block line]");
                 ctx.Console.Error.WriteLine($"  + (removed)");
             }
+            else if (diff is CommentedLineDiff)
+            {
+                // Brief T63 (#419): a continuation line kept because it holds a stored value; like a removed one, it can
+                // hold a fragment of the replaced value, so its text is never printed.
+                ctx.Console.Error.WriteLine($"  - [continuation line holding a stored value]");
+                ctx.Console.Error.WriteLine($"  + (commented out)");
+            }
             else if (diff.After == "")
             {
                 // Continuation line being removed. Its content is a raw base64 fragment that
@@ -107,6 +115,46 @@ public sealed class ToCommentCommand : ICliCommand
         foreach (var value in report.Skipped)
         {
             var where = value.FirstLine == value.LastLine ? $"line {value.FirstLine}" : $"lines {value.FirstLine}-{value.LastLine}";
+            if (value.Reason == SkippedReason.ContinuationLine)
+            {
+                // Brief T63 (#419): commented out, not left in place as it was.
+                ctx.Console.Error.WriteLine(
+                    $"Warning: {where}: the value of '{value.Token}' (or an encoded form of it) is on a continuation line of a replaced value; tocomment commented that line out ('# ' after its indentation) instead of removing it, because it holds a stored value. Move the value out by hand.");
+                continue;
+            }
+            // Controller ruling (T60 Task 4 r6): a block tswap didn't read as a whole (no token).
+            if (value.Reason == SkippedReason.UnreadBlockHeader)
+            {
+                ctx.Console.Error.WriteLine(
+                    $"Warning: {where}: a YAML block there uses a header form tswap doesn't read (an indentation indicator, a tag or " +
+                    "an anchor, a comment, a folded '>' or a bare '- |'); values in it were not checked or converted as a whole. Check it by hand.");
+                continue;
+            }
+            if (value.Reason == SkippedReason.AmbiguousBlock)
+            {
+                ctx.Console.Error.WriteLine(
+                    $"Warning: {where}: a YAML literal block there has a tab in its indentation, or a first blank line longer than its " +
+                    "indentation, which YAML refuses; values in it were not checked or converted as a whole. Check it by hand.");
+                continue;
+            }
+            // Controller ruling (T60 Task 4 r7): the safety net's report (names printable, R24); always over several lines,
+            // so "lines N-M hold".
+            if (value.Reason == SkippedReason.UnconvertedValue)
+            {
+                ctx.Console.Error.WriteLine(
+                    $"Warning: {where} hold a value tswap has ('{TswapCore.Validation.Printable(value.Token)}') that it couldn't convert. Check it by hand.");
+                continue;
+            }
+            if (value.Reason == SkippedReason.SetAside)
+            {
+                // Brief T60 (#312), R22: a value a merge set aside is never replaced and gets no marker (R24: names printable).
+                var token = TswapCore.Validation.Printable(value.Token);
+                var name = TswapCore.Validation.Printable(value.Token[..^TswapCore.SecretsDb.DiscardedSuffix.Length]);
+                ctx.Console.Error.WriteLine(
+                    $"Warning: {where}: the value of '{token}' (or an encoded form of it) was left in place: it is a value a merge set aside, " +
+                    $"and tocomment writes no marker for one. If it is the secret there, move it out by hand; see '{ctx.Prefix} conflicts {name}'.");
+                continue;
+            }
             var reason = value.Reason == SkippedReason.InBlockScalar
                 ? "it is inside a YAML block scalar"
                 : "it is not a whole value that apply fills back ('key: value', or 'KEY=value' without control characters)";

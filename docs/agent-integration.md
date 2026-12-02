@@ -23,8 +23,10 @@ a secret value:
 | `ingest <name>` | Import secret from stdin pipe; name max 64 chars, value up to 64 KB | None — agent constructs the pipeline but never sees the value |
 | `names` | List secret names, all or those matching a pattern | Reveals what secrets exist (names only) |
 | `run <cmd>` | Use secrets via `{{token}}`, a file with `# tswap:` markers via `{{@file}}`, or an environment variable via `--env NAME={{name}}` ([`run --env`](commands.md#run---env)) | Secrets passed to subprocess; exfiltration blocklist applies, and with `{{@file}}` printers, encoders, copiers, shells and interpreters are refused too ([limits](security-model.md#files-with-secrets-run-with-file)) |
+| `totp <name>` | Print a TOTP secret's current code (stdout) and how long it stays valid (stderr) | The code is a live credential for one period (30 s by default); the seed is never shown |
 | `burn <name> [reason]` | Mark secret as compromised | None — write-only operation |
 | `burned` | List burned secrets | Reveals names + burn metadata |
+| `conflicts [name]` / `conflicts --ack <name>` | List values a merge set aside; acknowledge one | Reveals names, stamps and machine ids, no value |
 | `check <path>` | Verify `# tswap:` markers | None — reads markers, not values |
 | `redact <file>` | View file with values masked | None — replaces values with `[REDACTED]` |
 | `tocomment <file>` | Annotate file with markers | Requires unlocked vault to match values |
@@ -82,6 +84,7 @@ These commands expose or modify secret values. Only human operators should use t
 | `list` | List secrets with metadata | Reveals creation/modification timestamps |
 | `delete <name>` | Remove a secret | Irreversible — requires operator judgement |
 | `rotate <name>` of a secret that isn't burned, `restore <name>`, `import <file>` | Replace a value that is still good | Services using the old value stop working |
+| `conflicts --clear <name>`, `restore <name> --discarded` | Drop a value a merge set aside; put one back | A dropped value can't be restored; a restored one replaces the value services use |
 | `apply <file>` | Print a file with the values filled in | The output holds every value; agents use `run … {{@file}}` |
 | `export <file>` | Encrypted backup | The backup holds every value |
 | `field adopt NAME FIELD --from SECRET` | Turn a secret that is really a setting (a username) into a field | Makes a secret's value visible and deletes that secret |
@@ -92,13 +95,13 @@ These commands expose or modify secret values. Only human operators should use t
 If your environment supports command allowlists (for example a wrapper script, a CI/CD policy, or
 agent framework permissions), configure the agent's allowed commands to match the agent role above.
 This sketch checks the first word only: it can't tell `slot request` from `slot approve`, plain
-`migrate` from `migrate --to-records`, or a burned secret's `rotate` from another, and it leaves out
-`slot` and `agent`. `init` is left out on purpose: agents shouldn't run it. For an agent without
-sudo, tswap's own sudo check refuses the operator's commands either way.
+`migrate` from `migrate --to-records`, a burned secret's `rotate` from another, or `conflicts --clear` from
+the listing, and it leaves out `slot` and `agent`. `init` is left out on purpose: agents shouldn't run it.
+For an agent without sudo, tswap's own sudo check refuses the operator's commands either way.
 
 ```bash
 # Example allowlist for an AI agent wrapper
-ALLOWED_COMMANDS="create|ingest|rotate|names|slots|run|totp|burn|burned|check|redact|tocomment|prompt|prompt-hash|migrate"
+ALLOWED_COMMANDS="create|ingest|rotate|names|slots|run|totp|burn|burned|conflicts|check|redact|tocomment|prompt|prompt-hash|migrate"
 
 # Reject anything not in the allowlist
 if ! echo "$1" | grep -qE "^($ALLOWED_COMMANDS)$"; then

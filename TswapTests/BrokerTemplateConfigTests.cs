@@ -267,6 +267,29 @@ public class BrokerTemplateConfigTests : IDisposable
         Assert.Equal("/usr/bin/wsl", policy.Templates["deploy"].Program);
     }
 
+    // Brief T67 (#445): a bash.exe at a program position is WSL's launcher under WSL2 (reached through interop), which runs
+    // its command line through /bin/bash -c: refused by run's off-Windows rule, as run refuses it.
+    [LinuxTheory("templates are Linux only (bwrap)")]
+    [InlineData("""["/usr/bin/bash.exe", "./deploy.sh", "{arg}"]""", "'bash.exe' is a Windows program")]
+    [InlineData("""["/mnt/c/Windows/System32/bash.exe", "./deploy.sh", "{arg}"]""", "'bash.exe' is a Windows program")]
+    [InlineData("""["/mnt/c/Windows/System32/BASH.EXE", "./deploy.sh", "{arg}"]""", "'bash.exe' is a Windows program")]
+    [InlineData("""["/usr/bin/bash.exe.", "./deploy.sh", "{arg}"]""", "'bash.exe' is a Windows program")]
+    [InlineData("""["/usr/bin/timeout", "5", "/mnt/c/Windows/System32/bash.exe", "./deploy.sh", "{arg}"]""", "'bash.exe' is a Windows program")]
+    [InlineData("""["/usr/bin/wsl", "-e", "bash.exe", "./deploy.sh", "{arg}"]""", "'wsl' runs 'bash.exe'")]
+    [InlineData("""["/usr/bin/sudo.", "./deploy.sh", "{arg}"]""", "'sudo' written with quote characters")]
+    public void AWslBashLauncherArgv_IsRefused(string argv, string expected)
+    {
+        Refused(WithTemplate(Template(argv: argv, args: WslArg)), expected);
+    }
+
+    [LinuxFact("templates are Linux only (bwrap)")]
+    public void ALinuxBashArgv_Loads()
+    {
+        var policy = Parse(WithTemplate(Template(argv: """["/usr/bin/bash", "./deploy.sh", "{arg}"]""", args: WslArg)));
+
+        Assert.Equal("/usr/bin/bash", policy.Templates["deploy"].Program);
+    }
+
     [LinuxTheory("templates are Linux only (bwrap)")]
     [InlineData("(?i)brief/.*")]
     [InlineData("brief/(?s:.*)")]

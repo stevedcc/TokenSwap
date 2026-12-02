@@ -58,6 +58,9 @@ public sealed class FleetMachine : IDisposable
     /// </summary>
     public Func<MachineChip>? ChipOverride { get; set; }
 
+    /// <summary>Brief T67 (#461): the global <c>-v</c> flag for this machine's commands.</summary>
+    public bool Verbose { get; set; }
+
     /// <summary>Brief T7 item 4: the TSWAP_YUBIKEY_SERIAL value this machine's commands see (null: unset).</summary>
     public string? YubiKeySerialVariable { get; set; }
 
@@ -187,7 +190,7 @@ public sealed class FleetMachine : IDisposable
     {
         var env = new CliEnvironment
         {
-            Prefix = "tswap", ConfigDir = Dir, Verbose = false, CommandArgs = args, YubiKeySerialVariable = YubiKeySerialVariable,
+            Prefix = "tswap", ConfigDir = Dir, Verbose = Verbose, CommandArgs = args, YubiKeySerialVariable = YubiKeySerialVariable,
             AgentSocketVariable = AgentSocket, SudoEscalated = SudoEscalated,
             CurrentDirectory = CurrentDirectory ?? Directory.GetCurrentDirectory,
         };

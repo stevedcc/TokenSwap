@@ -556,13 +556,14 @@ public sealed class InitCommand : ICliCommand
             c.Out.WriteLine(Convert.ToBase64String(recoveryPrivateKey));
         }
         else
-            c.Out.WriteLine($"\nRecovery private key written to {keyFile} (readable by you only). Move it offline now " +
-                            "(a password manager, a printed copy) and delete it here: tswap keeps no copy.");
-        c.Out.WriteLine("\nBackup locations required:");
-        c.Out.WriteLine("  [ ] Password manager (Bitwarden/1Password)");
-        c.Out.WriteLine("  [ ] Printed copy (home safe)");
-        c.Out.WriteLine("  [ ] Second printed copy (off-site)");
-        c.Out.WriteLine("  [ ] Git repository");
+            c.Out.WriteLine($"\nRecovery private key written to {keyFile} (readable by you only). Move it offline now, " +
+                            "to one of the places below, and delete it here: tswap keeps no copy.");
+        c.Out.WriteLine("\nKeep at least one copy somewhere safe and offline, for example:");
+        c.Out.WriteLine("  [ ] a password manager (Bitwarden, 1Password)");
+        c.Out.WriteLine("  [ ] a printed copy in a home safe");
+        c.Out.WriteLine("  [ ] a second printed copy, kept off-site");
+        c.Out.WriteLine("Not in a Git repository or as a plain file in a synced folder: copies there");
+        c.Out.WriteLine("spread to clones, mirrors and backups that you can't track or erase.");
     }
 
     /// <summary>

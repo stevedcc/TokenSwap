@@ -76,7 +76,9 @@ public sealed class SaveSecretsGoldenTests
             {
                 ["step"] = what,
                 ["lastHlc"] = vault.LastHlc,
-                ["records"] = new JsonArray([.. vault.Records().Select(r => (JsonNode)Describe(r.File, r.Format, r.State))]),
+                // Brief T60 Task 3 (sanctioned, GLM r13 M-E): each record described with its 0x0103 left out. Owner ruling 2026-12-01: a new life is format 3, which changed the unmarked history from "create beta again" on.
+                ["records"] = new JsonArray([.. vault.Records().Select(r => (JsonNode)Describe(r.File, r.Format,
+                    r.State with { Extensions = [.. r.State.Extensions.Where(e => e.Type != ValueLineageCodec.Type)] }))]),
             });
         }
 
@@ -110,6 +112,12 @@ public sealed class SaveSecretsGoldenTests
         Step("burn ext", true, () => Legacy.Burn(vault, "ext", "extension"));
         Step("rotate ext", true, () => Legacy.Rotate(vault, "ext", "ext-2"));
         Step("delete alpha", true, () => Legacy.Delete(vault, "alpha"));
+        if (marked)
+        {
+            // Brief T60 Task 3 (sanctioned): the last step's alpha carries a value lineage exact at its version.
+            var alpha = vault.Records().Single(r => r.State.Name == "alpha").State;
+            Assert.Equal(alpha.Version, ValueLineageCodec.Read(alpha.Extensions).Lineage!.AsOf);
+        }
         return steps;
     }
 }

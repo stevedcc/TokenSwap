@@ -53,6 +53,22 @@ public sealed class RunMsysTargetTests : IDisposable
     }
 
     [Fact]
+    public void ANativeProgramBesideMsys2Dll_StartsAsBefore()
+    {
+        // Brief T67 (#426): winpty-agent.exe lies beside msys-2.0.dll but doesn't import it, so its C runtime parses its
+        // command line: it starts as before, the value quoted by the C runtime's rules.
+        const string agent = @"C:\Program Files\Git\usr\bin\winpty-agent.exe";
+        Secret("pw", Value);
+
+        var (exit, _, err) = Run(OSPlatform.Windows, MsysTargetTests.FakeProbe([agent], native: [agent]), agent, "{{pw}}");
+
+        Assert.True(exit == 0, err);
+        Assert.Equal(1, _pty.Starts);
+        Assert.Equal([agent, Value], _pty.Argv!);
+        Assert.Null(_pty.Options!.WindowsArguments);
+    }
+
+    [Fact]
     public void AProgramNotFound_StartsAsBefore()
     {
         Secret("pw", Value);

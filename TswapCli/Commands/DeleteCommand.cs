@@ -1,4 +1,5 @@
 using TswapCore;
+using TswapCore.Keyring;
 
 namespace TswapCli.Commands;
 
@@ -29,10 +30,26 @@ public sealed class DeleteCommand : ICliCommand
                 throw new TswapException($"Secret '{name}' not found");
             }
 
+            // Brief T60 (#312): the values a merge set aside that this delete drops, counted from the record as opened
+            // (Commit returns no lineage). No per-secret warning (ruling R17): the line below says what happened to them.
+            var lineage = writer.Record(name) is { } record ? ValueLineageCodec.Read(record.Extensions).Lineage : null;
+            var dropped = lineage?.Discarded.Count ?? 0;
+            var pastCap = lineage is not null
+                && lineage.Retired.Concat(lineage.Discarded.Select(e => e.Version)).ToHashSet().Count > ValueLineageCodec.MaxStamps;
             writer.Delete(name);
             writer.Commit();
 
             ctx.Console.Out.WriteLine($"\n✓ Secret '{name}' deleted");
+            if (dropped > 0)
+            {
+                var values = dropped == 1 ? "1 value" : $"{dropped} values";
+                ctx.Console.Out.WriteLine(pastCap
+                    ? $"It also dropped {values} set aside by a merge. This record keeps only its last 64 drops, so a stale copy still " +
+                      "holding an older one can bring it back, shown as open; the others can no longer be restored."
+                    : dropped == 1
+                        ? "It also dropped 1 value set aside by a merge; it can no longer be restored."
+                        : $"It also dropped {values} set aside by a merge; they can no longer be restored.");
+            }
             return 0;
         }
         finally

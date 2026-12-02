@@ -39,6 +39,8 @@ public sealed class IngestCommand : ICliCommand
             if (rotate)
             {
                 var existing = SecretRotation.Check(ctx, writer, name, "ingest --rotate");
+                // Brief T60 (#312), Task 4: on the record as opened, before staging.
+                ConflictWarnings.ForSecret(ctx, writer.Record(name));
                 SecretRotation.Write(ctx, key, writer, fields, name, value, "ingest --rotate");
                 SecretRotation.Report(ctx, name, existing, "new value from stdin");
                 fields.Report(ctx, warnIfValueInAField: true);
@@ -47,6 +49,7 @@ public sealed class IngestCommand : ICliCommand
             }
 
             writer.ThrowIfUnreadable(name);
+            ConflictWarnings.ForSecret(ctx, writer.Record(name));
             if (writer.Find(name) is not null)
                 throw new TswapException(
                     $"Secret '{name}' already exists. To replace its value, use: <source> | {ctx.Prefix} ingest --rotate {name}");

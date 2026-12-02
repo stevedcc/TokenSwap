@@ -37,6 +37,8 @@ public sealed class RotateCommand : ICliCommand
         try
         {
             var existing = SecretRotation.Check(ctx, writer, name, "rotate");
+            // Brief T60 (#312), Task 4: on the record as opened, before staging.
+            ConflictWarnings.ForSecret(ctx, writer.Record(name));
             RefuseTotpSeed(ctx, writer, name);
 
             var value = CreateCommand.GenerateValue(ctx, config, length);

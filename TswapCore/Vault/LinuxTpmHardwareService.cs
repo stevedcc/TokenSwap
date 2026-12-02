@@ -43,8 +43,8 @@ public sealed class LinuxTpmHardwareService : TpmHardwareServiceBase, IHardwareE
     /// <summary>Whether this machine can use the chip (a cheap presence check; creates no key). Lets the CLI probe without naming the interop.</summary>
     public static bool IsAvailable() => Tpm2ToolsInterop.IsAvailable();
 
-    /// <summary><see cref="IsAvailable"/>, with why not (guided init lists the reason).</summary>
-    public static (bool Available, string? Reason) Probe() => Tpm2ToolsInterop.Probe();
+    /// <summary><see cref="IsAvailable"/>, with why not (guided init lists the reason) and tpm2-tools' own line for <c>-v</c>.</summary>
+    public static (bool Available, string? Reason, string? Detail) Probe() => Tpm2ToolsInterop.Probe();
 
     /// <summary>
     /// Enrolment seam (issue #151): generates a random <c>KEK_slot</c> and seals it to this

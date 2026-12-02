@@ -32,7 +32,10 @@ public sealed class TotpCommand : ICliCommand
         using var view = ctx.OpenVault(key);
         try
         {
-            var values = new CommandValues(view, ctx.Time.GetUtcNow(), ctx.Prefix, ctx.Os == OSPlatform.Windows);
+            var values = new CommandValues(view, ctx.Time.GetUtcNow(), ctx.Prefix, ctx.Os == OSPlatform.Windows)
+            {
+                Using = n => ConflictWarnings.ForSecret(ctx, view.Record(n)),
+            };
             var code = values.Code(name);
             if (values.IsBurnedToken(name))
                 ctx.Console.Error.WriteLine($"Warning: '{name}' is a burned value — using it anyway; {values.BurnedSeedAdvice(name)}.");

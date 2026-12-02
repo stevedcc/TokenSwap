@@ -15,6 +15,14 @@ public sealed record MultiLineDiff(int LineNumber, int LastLineNumber, string Be
     : LineDiff(LineNumber, Before, After);
 
 /// <summary>
+/// Brief T63 (#419): a continuation line of a replaced value that <c>tocomment</c> would have removed, commented out
+/// (<c># </c> after its indentation) because it holds a stored value. Its text can hold a fragment of the replaced
+/// value, as a removed line can, so it is never printed (<c>--dry-run</c> shows
+/// <c>[continuation line holding a stored value]</c>).
+/// </summary>
+public sealed record CommentedLineDiff(int LineNumber, string Before, string After) : LineDiff(LineNumber, Before, After);
+
+/// <summary>
 /// Brief T22 (#319): a line <c>tocomment</c> left as it was because it is YAML block-scalar content
 /// holding an encoded form (base64, base64url, whitespace-stripped) of the value of <see cref="Token"/>
 /// (<c>name</c> or <c>name:previous</c>): a marker is filled with the plain value, so replacing it would
@@ -31,10 +39,47 @@ public enum SkippedReason
 
     /// <summary>A plain value on a line of YAML block-scalar content that T22 leaves whole, or a multi-line value inside one.</summary>
     InBlockScalar,
+
+    /// <summary>
+    /// Brief T63 (#419): a continuation line of a replaced value (indented deeper, base64-like) that tocomment would have
+    /// removed; it holds a stored value, so it was commented out instead.
+    /// </summary>
+    ContinuationLine,
+
+    /// <summary>
+    /// Brief T60 (#312), rulings R22 and R26: a value a merge set aside (<c>name:discarded</c>): never replaced and given no
+    /// marker, since a file must not come to depend on one; reported unless another token's replacement covers it whole
+    /// or another token's report has its span.
+    /// </summary>
+    SetAside,
+
+    /// <summary>
+    /// Controller ruling (T60 Task 4 r6): a YAML block scalar whose header tswap doesn't read (an indentation indicator,
+    /// a tag or an anchor, a comment, a folded <c>&gt;</c>, a bare <c>- |</c>): its value as a whole was not checked or
+    /// converted. Reported on the header's line, with no token.
+    /// </summary>
+    UnreadBlockHeader,
+
+    /// <summary>
+    /// Code review t4r6 (GLM Important 1, Minor 2): a literal block tswap refuses to read because YAML refuses it (a tab in
+    /// its indentation, a leading blank line longer than it). Reported on the key's line, with no token (r7: dropped when
+    /// the safety net reports a value inside the block).
+    /// </summary>
+    AmbiguousBlock,
+
+    /// <summary>
+    /// Controller ruling (T60 Task 4 r7, fail closed): a form of a multi-line value tswap holds, found in the file with its
+    /// line structure and indentation ignored (its whitespace-stripped form over several lines; a short value only where
+    /// delimited, T30), that no other path reported or replaced (in a block tswap couldn't read, or dropped by a selection).
+    /// Never converted. Always over several lines.
+    /// </summary>
+    UnconvertedValue,
 }
 
 /// <summary>
-/// Brief T50b (#394, #399): an occurrence of the value of <see cref="Token"/> (<c>name</c> or <c>name:previous</c>)
+/// Brief T50b (#394, #399): an occurrence of the value of <see cref="Token"/> (<c>name</c>, <c>name:previous</c>, or, brief
+/// T60, <c>name:discarded</c>), or (T60 r6, <see cref="SkippedReason.UnreadBlockHeader"/> and
+/// <see cref="SkippedReason.AmbiguousBlock"/>) a block reported with an empty <see cref="Token"/> and no occurrence,
 /// that <c>tocomment</c> found and left in place, on lines <see cref="FirstLine"/> to <see cref="LastLine"/> of the
 /// input file (equal for a value on one line). It carries no text.
 /// </summary>

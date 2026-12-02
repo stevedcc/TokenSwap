@@ -19,6 +19,9 @@ public static class MsysTarget
     public sealed record Probe(string? ExeDirectory, string CurrentDirectory, string SystemDirectory, string WindowsDirectory,
         Func<string, string?> GetVariable, Func<string, bool> FileExists)
     {
+        /// <summary>Brief T67 (#426): whether a file's PE import table names msys-2.0.dll (<see cref="PeImports"/>).</summary>
+        public Func<string, bool> ImportsMsys2 { get; init; } = PeImports.ImportsMsys2;
+
         /// <summary>The real machine on Windows; null on every other OS.</summary>
         public static Probe? ForThisProcess() =>
             OperatingSystem.IsWindows()
@@ -79,22 +82,28 @@ public static class MsysTarget
 
     /// <summary>
     /// Whether <paramref name="path"/> (a file <see cref="Resolve"/> returned) is an MSYS2 program: <c>msys-2.0.dll</c>
-    /// lies beside it, or it is Git for Windows' launcher, a <c>bash.exe</c> or <c>sh.exe</c> in a <c>bin</c> folder
-    /// whose parent holds <c>usr\bin\msys-2.0.dll</c> (the launcher passes its command line on to
-    /// <c>usr\bin\bash.exe</c> verbatim). Anything else, WSL's <c>System32\bash.exe</c> included, is not.
+    /// lies beside it <b>and its import table names that DLL</b> (brief T67, #426: native programs ship there too, such
+    /// as <c>winpty-agent.exe</c> and <c>cygcheck.exe</c>), or it is Git for Windows' launcher, a <c>bash.exe</c> or
+    /// <c>sh.exe</c> in a <c>bin</c> folder whose parent holds <c>usr\bin\msys-2.0.dll</c> and a
+    /// <c>usr\bin\&lt;the launcher's name&gt;</c> that imports it (the launcher is native and passes its command line on
+    /// to that file verbatim, so that file is the one that parses it; the launcher itself is not read). Anything else,
+    /// WSL's <c>System32\bash.exe</c> included, and any file whose imports can't be read, is not.
     /// </summary>
-    public static bool IsMsys2(string path, Func<string, bool> fileExists)
+    public static bool IsMsys2(string path, Probe probe)
     {
         var file = path.Replace('/', '\\');
         if (Parent(file) is not { } folder)
             return false;
-        if (fileExists(Join(folder, "msys-2.0.dll")))
+        if (probe.FileExists(Join(folder, "msys-2.0.dll")) && probe.ImportsMsys2(file))
             return true;
         var name = LastComponent(file);
         return (name.Equals("bash.exe", StringComparison.OrdinalIgnoreCase) || name.Equals("sh.exe", StringComparison.OrdinalIgnoreCase))
                && LastComponent(folder).Equals("bin", StringComparison.OrdinalIgnoreCase)
                && Parent(folder) is { } root
-               && fileExists(Join(root, @"usr\bin\msys-2.0.dll"));
+               && probe.FileExists(Join(root, @"usr\bin\msys-2.0.dll"))
+               && Join(root, @"usr\bin\" + name) is var target
+               && probe.FileExists(target)
+               && probe.ImportsMsys2(target);
     }
 
     /// <summary>
@@ -196,12 +205,14 @@ public static class MsysTarget
     // not hold. Accepted over-refusals: nonoglob, --glob, no-glob, "no"glob and glob:"x" leave globbing on but count as
     // changed.
     // The scan is linear (brief T62): s is the word without its quotes, and boundary[i] marks 0, s.Length and every
-    // position where a '"' stood. P[x] (prefix[x]) is the length of the greedy run of "no" and '-' units at x. A run
-    // s[a..b] (a and b boundaries) changes the option exactly when, with g = a + P[a] and s[g..g+4] "glob" and e = g +
-    // 4, either P[a] > 0 and (boundary[e] or s[e] is ':' or '='), or P[a] == 0, s[e] is ':' or '=' and boundary[e + 1]:
-    // greedy stripping is deterministic, "glob" starts with neither 'n' nor '-', and a prefixed run with a separator
-    // can always be extended to the word's end, so only a run's start matters. step (tests only) is called once per
-    // position visited.
+    // position where a '"' stood. P[x] (prefix[x]) is the length of the greedy run of "no" and '-' units at x. Some run
+    // starting at a boundary a changes the option exactly when, with g = a + P[a], s[g..g+4] "glob" (case ignored) and
+    // e = g + 4, either P[a] > 0 and (boundary[e] or s[e] is ':' or '='), or P[a] == 0, s[e] is ':' or '=' and
+    // boundary[e + 1]; the word changes it when that holds for some a. The condition is about a start, not one run: in
+    // -"glob:x (s = -glob:x, boundaries 0, 1 and 7) it holds at a = 0 through the run s[0..7], while the run s[0..1]
+    // ("-") changes nothing. Greedy stripping is deterministic, "glob" starts with neither 'n' nor '-', and a prefixed
+    // run with a separator can always be extended to the word's end, so only the start matters. step (tests only) is
+    // called once per position visited.
     private static bool ChangesGlobOption(string? msys) => ChangesGlobOption(msys, null);
 
     internal static bool ChangesGlobOption(string? msys, Action? step) =>

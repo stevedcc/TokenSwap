@@ -91,6 +91,10 @@ public sealed partial class RunCommand : ICliCommand
         // or be a shell or interpreter, and the file is never the program.
         if (fileTokens.Count > 0)
             ThrowIfBlocked(Validation.GetFileTokenRefusal(commandArgs), windows);
+        // Brief T64 (#411): a bash that may be WSL's launcher (it parses its command line again with bash -c), after the
+        // refusals above so they keep their precedence, and before unlock, so no key is asked for.
+        var msysProbe = windows ? ctx.MsysProbe() : null;
+        ThrowIfBlocked(Validation.BashLauncherRefusal(commandArgs, windows, msysProbe), windows);
 
         // Block shell output redirection in the command template (secrets could be written
         // to readable files). Note: this check runs before token substitution. Secret values
@@ -134,7 +138,11 @@ public sealed partial class RunCommand : ICliCommand
         using var view = ctx.OpenVault(key);
         var metadata = view.LoadAll(FormatTwoRecords.Skip);
         // Brief T58 (#374): what the child is given (codes for otpauth records), one clock reading for the command.
-        var values = new CommandValues(view, ctx.Time.GetUtcNow(), ctx.Prefix, windows);
+        var values = new CommandValues(view, ctx.Time.GetUtcNow(), ctx.Prefix, windows)
+        {
+            // Brief T60 (#312), Task 4: every secret a token, --env value or {{@file}} marker names.
+            Using = n => ConflictWarnings.ForSecret(ctx, view.Record(n)),
+        };
         // Every other fingerprinted value version of the vault is masked too (the matcher), and what
         // can't be is said before the child starts and again after it exits.
         RunCoverage.Warn(ctx.Console.Error, ctx.Prefix, metadata);
@@ -145,7 +153,8 @@ public sealed partial class RunCommand : ICliCommand
         {
             // Resolve every token first: a missing secret, a missing previous value or an unreadable record
             // (named by its hashed file) refuses before anything is written or started.
-            // A token is a name, 'name:previous' or 'name:totp' (brief T58: an otpauth record gives its code).
+            // A token is a name, 'name:previous', 'name:totp' or 'name:discarded' (brief T58: an otpauth record gives its
+            // code; brief T60: the value a merge set aside).
             Dictionary<string, string> resolved = [];
             foreach (var token in allTokens)
             {
@@ -153,7 +162,7 @@ public sealed partial class RunCommand : ICliCommand
                 // Warn about a burned value (current or previous), as apply does.
                 if (values.IsBurnedToken(token))
                     ctx.Console.Error.WriteLine($"Warning: '{token}' is a burned value — using it anyway; " +
-                        $"{(values.GaveCode(token) ? values.BurnedSeedAdvice(token) : "rotate it after use")}.");
+                        $"{values.BurnedAdvice(token) ?? "rotate it after use"}.");
             }
 
             // Brief T26: the child's environment, kept apart from the argv tokens' values: an env value is
@@ -176,12 +185,17 @@ public sealed partial class RunCommand : ICliCommand
             // whole word or number; a long value's forms are masked anywhere, as RedactingPty replacements.
             Dictionary<string, string> redactions = new(StringComparer.Ordinal);
             Dictionary<string, string> shortForms = new(StringComparer.Ordinal);
+            // Brief T60 (#312, MiMo r15 M5): the first token in resolved order labels a shared form, except that a value a merge
+            // set aside never keeps a form another token also gives (the masking index's rule): {{x:discarded}} before {{y}}
+            // with one shared value still masks as [REDACTED: y].
+            HashSet<string> usedTokens = new(StringComparer.Ordinal);
             void Redact(string name, string raw, IEnumerable<string> written)
             {
+                usedTokens.Add(name);
                 var target = !string.IsNullOrEmpty(raw) && Validation.IsShortValue(raw) ? shortForms : redactions;
                 foreach (var form in written.Prepend(raw))
                     foreach (var variant in Redaction.Variants(form))
-                        target.TryAdd(variant, $"[REDACTED: {name}]");
+                        Label(target, variant, $"[REDACTED: {name}]");
             }
             // Brief T58: a token that gave a code also masks its stored forms (the URI, the secret text, the seed's
             // spellings), each routed by its own length: all are long, so they are masked anywhere.
@@ -256,12 +270,14 @@ public sealed partial class RunCommand : ICliCommand
                 // `run {{cmd}} arg` where {{cmd}} expands to `echo`, or `run sh {{opt}} ...` expanding
                 // to `-c`) would bypass the pre-substitution check above.
                 // The word refused here came from a secret's value, so the refusal names the token.
-                if (Validation.GetBlockedInvocation(argv) is { } blocked)
+                // Brief T64: the bash launcher check too; the message stays the generic one (review F5).
+                if ((Validation.GetBlockedInvocation(argv) ?? Validation.BashLauncherRefusal(argv, windows, msysProbe)) is { } blocked)
                 {
                     if (secretValues.Count == 0)
                         ThrowIfBlocked(blocked, windows);
                     var named = NameCulprit(commandArgs, secretValues, filePaths,
-                        a => Validation.GetBlockedInvocation(a) is not null, "makes", "together make");
+                        a => Validation.GetBlockedInvocation(a) is not null || Validation.BashLauncherRefusal(a, windows, msysProbe) is not null,
+                        "makes", "together make");
                     throw new TswapException(
                         $"After substitution, {named} this a command 'run' refuses, which could expose secret values: " +
                         "a program that prints its arguments or environment, or a shell or interpreter given inline code " +
@@ -286,8 +302,8 @@ public sealed partial class RunCommand : ICliCommand
                 // The child's environment is the --env pairs, then tswap's own (names ignoring case, as on Windows).
                 var childArgv = argv;
                 string? windowsArguments = null;
-                if (windows && ctx.MsysProbe() is { } probe
-                    && MsysTarget.Resolve(argv[0], probe) is { } program && MsysTarget.IsMsys2(program, probe.FileExists))
+                if (msysProbe is { } probe
+                    && MsysTarget.Resolve(argv[0], probe) is { } program && MsysTarget.IsMsys2(program, probe))
                 {
                     string? ChildVariable(string name) =>
                         environment.Where(kv => kv.Key.Equals(name, StringComparison.OrdinalIgnoreCase)).Select(kv => kv.Value).FirstOrDefault()
@@ -311,8 +327,11 @@ public sealed partial class RunCommand : ICliCommand
                 // PTY output is still intercepted and redacted before reaching our terminal.
                 // Longest value first so a shorter secret sharing a prefix never clobbers a longer one.
                 // A text that is also a long value's form is masked anywhere, with that value's label (brief T30).
-                foreach (var text in redactions.Keys)
-                    shortForms.Remove(text);
+                foreach (var text in redactions.Keys.ToList())
+                {
+                    if (shortForms.Remove(text, out var shortLabel))
+                        Label(redactions, text, shortLabel);
+                }
                 var replacements = redactions
                     .OrderByDescending(kv => kv.Key.Length)
                     .Select(kv => new StreamReplacement(kv.Key, kv.Value))
@@ -322,7 +341,15 @@ public sealed partial class RunCommand : ICliCommand
                 // resolution path; output held back for a possible multi-line secret is released when the
                 // child waits for terminal input.
                 fingerprintKeys = FingerprintKeys.Derive(key);
-                matcher = FingerprintStreamMatcher.For(metadata, fingerprintKeys, shortForms);
+                // Brief T60 (#312): a value a merge set aside that run used and that has no fingerprint set is masked from
+                // the set computed from its value (nothing is written).
+                var keys = fingerprintKeys;
+                var computed = usedTokens
+                    .Select(token => (Name: token, Set: view.ComputedSet(token, keys)))
+                    .Where(c => c.Set is not null)
+                    .Select(c => (c.Name, false, c.Set!))
+                    .ToList();
+                matcher = FingerprintStreamMatcher.For(metadata, fingerprintKeys, shortForms, computed);
                 // Brief T35 (#349): on a Windows console the child's window-title sequences are dropped too.
                 var stdoutMode = ctx.StdoutConsoleMode();
                 var options = new RedactionOptions
@@ -440,10 +467,13 @@ public sealed partial class RunCommand : ICliCommand
         }
     }
 
-    /// <summary>An --env value: exactly one <c>{{name}}</c>, <c>{{name:previous}}</c> or <c>{{name:totp}}</c>, nothing else.</summary>
+    /// <summary>
+    /// An --env value: exactly one <c>{{name}}</c>, <c>{{name:previous}}</c>, <c>{{name:totp}}</c> or <c>{{name:discarded}}</c>,
+    /// nothing else.
+    /// </summary>
     private static string EnvToken(string name, string value)
     {
-        const string exactly = "the value must be exactly one {{name}}, {{name:previous}} or {{name:totp}} token";
+        const string exactly = "the value must be exactly one {{name}}, {{name:previous}}, {{name:totp}} or {{name:discarded}} token";
         if (value.Contains("{{@", StringComparison.Ordinal))
             throw new TswapException(
                 $"'--env {name}': a {{{{@file}}}} token can't be an --env value (a file path isn't a secret): put it in the command.");
@@ -507,9 +537,22 @@ public sealed partial class RunCommand : ICliCommand
     /// <summary>The refusal of a command with no token at all.</summary>
     public const string NoTokensText = "No {{tokens}} or {{@file}} tokens found in command";
 
+    /// <summary>
+    /// Brief T60 (#312): labels <paramref name="text"/> in <paramref name="map"/>: the first label stays, except that a
+    /// <c>[REDACTED: x:discarded]</c> label gives way to another token's, never the reverse.
+    /// </summary>
+    private static void Label(Dictionary<string, string> map, string text, string label)
+    {
+        if (!map.TryAdd(text, label) && IsDiscardedLabel(map[text]) && !IsDiscardedLabel(label))
+            map[text] = label;
+    }
+
+    private static bool IsDiscardedLabel(string label) => label.EndsWith(SecretsDb.DiscardedSuffix + "]", StringComparison.Ordinal);
+
     // Brief T35 (#348.1): a whole argument that is a token with one pair of braces removed, as PowerShell does to an
-    // unquoted {{name}} (a script block): {name}, {name:previous}, {name:totp} or {@path}. Never part of a longer argument.
-    [GeneratedRegex(@"^\{[a-zA-Z0-9_-]{1,64}(?::previous|:totp)?\}$")]
+    // unquoted {{name}} (a script block): {name}, {name:previous}, {name:totp}, {name:discarded} (brief T60) or {@path}.
+    // Never part of a longer argument.
+    [GeneratedRegex(@"^\{[a-zA-Z0-9_-]{1,64}(?::previous|:totp|:discarded)?\}$")]
     private static partial Regex BracedNameRegex { get; }
 
     [GeneratedRegex(@"^\{@[^{}]+\}$")]
@@ -525,8 +568,8 @@ public sealed partial class RunCommand : ICliCommand
 
     /// <summary>
     /// Brief T43 (#348): a token PowerShell passed on as a script block, <c>-encodedCommand &lt;Base64&gt;</c>: the
-    /// decoded body (<c>{name}</c>, <c>{name:previous}</c> or <c>{@path}</c>) and the argument before the pair when it
-    /// ends with <c>=</c> (PowerShell splits <c>--password={{db-pw}}</c> there), else null.
+    /// decoded body (<c>{name}</c>, <c>{name:previous}</c>, <c>{name:totp}</c> or <c>{@path}</c>) and the argument
+    /// before the pair when it ends with <c>=</c> (PowerShell splits <c>--password={{db-pw}}</c> there), else null.
     /// </summary>
     internal readonly record struct EncodedToken(string Braced, string? Prefix);
 

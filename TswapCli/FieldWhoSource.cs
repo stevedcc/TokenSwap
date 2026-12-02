@@ -26,7 +26,7 @@ public static class FieldWhoSource
     }
 
     /// <summary>Validates the label and returns it in the form that is stored (NFC, as a field value is).</summary>
-    private static string ValidateBy(string by)
+    internal static string ValidateBy(string by)
     {
         var label = FieldRules.NormaliseValue(by);
         // The label's own cap first: the value rules' cap (4096) is a field's.

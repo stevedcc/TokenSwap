@@ -38,6 +38,12 @@ POPCNT: Intel Nehalem or AMD Bulldozer and later). .NET 11 raised this floor fro
 older CPU the binary stops at start with "The current CPU is missing one or more of the following
 instruction sets". Arm64 (Linux, Apple Silicon) is unchanged.
 
+On Linux the binary also needs ICU (`libicu`), which .NET uses for text handling. Desktop and server
+distributions install it; minimal images (containers, some cloud images) may not, and then tswap stops at
+start with "Couldn't find a valid ICU package installed on the system". Install it with your package manager:
+`sudo dnf install libicu` (Fedora, RHEL) or `sudo apt install libicu74` (Ubuntu 24.04; the number follows the
+release, `apt search libicu` shows it).
+
 ### YubiKey prerequisites
 
 - **No YubiKey tool to install.** tswap talks to the key itself, through Yubico's .NET SDK built into
@@ -129,7 +135,7 @@ Each [release](https://github.com/stevedcc/TokenSwap/releases) has an archive pe
 and, from v0.3.0, the macOS installer package `tswap-osx-arm64.pkg` ([below](#macos-installer-package)).
 
 Unpack it into a folder of your own and run `tswap` from there, or install it with
-[`installscript`](#installing-with-installscript).
+[`installscript`](#installing-with-installscript). tswap runs code from that folder, so keep it writable only by you.
 
 **macOS: two files.** The macOS archive holds `tswap` and `libtswapse.dylib` (the Secure Enclave
 support). Both need macOS 14 (Sonoma) or later: from the .NET 11 build on, tswap itself targets macOS 14
@@ -152,6 +158,20 @@ The command works the same for each release file. It needs the GitHub CLI (`gh`,
 checks the file's SHA-256, so a changed or substituted file fails. On macOS and (from 0.3.1)
 Windows it comes on top of the platform signature: the signature says who published the file, the
 attestation says which build made it.
+
+Without `gh`: on Linux, compare `sha256sum <file>` with the SHA-256 digest GitHub shows next to the file on the
+release page; on Windows, check the signature with `Get-AuthenticodeSignature` ([Signed binaries
+(Windows)](#signed-binaries-windows)). On a Mac, the built-in tools check the platform signature without `gh`:
+
+```bash
+pkgutil --check-signature tswap-osx-arm64.pkg
+codesign -dv --verbose=2 tswap                   # the binary from the .tar.gz
+```
+
+`pkgutil` prints "signed by a developer certificate issued by Apple for distribution",
+"Notarization: trusted by the Apple notary service",
+and a chain that starts with `Developer ID Installer: …`; `codesign` prints `Authority=Developer ID Application: …`
+and the `TeamIdentifier`.
 
 ### macOS installer package
 
@@ -280,23 +300,42 @@ copy TswapCli\bin\Release\net11.0\win-x64\publish\tswap.exe %USERPROFILE%\AppDat
 ## Installing with installscript
 
 `installscript` writes a ready-to-run install script for your current platform. Run it from the
-unpacked folder, or with tswap on your PATH. Review the script before you run it.
+unpacked folder (as `./tswap`, or `.\tswap` in PowerShell), or as `tswap` once it is on your PATH. Review the
+script before you run it.
 
 **Linux / macOS**
 
 ```bash
-tswap installscript > installTswap.sh
+./tswap installscript > installTswap.sh
 # Review installTswap.sh, then:
 bash installTswap.sh
 ```
 
-**Windows (PowerShell)**
+**Windows.** Write and run the script in the same shell, as below (the script is ASCII, so either shell can read
+the file the other wrote; the advice keeps each shell's two commands together). The script is plain ASCII and holds no
+path: it installs the `tswap.exe` in its own folder, or else the first `tswap.exe` on your `PATH` (it prints which), so
+write it in the unpacked folder as below. Run from the installed copy, it does only the per-user steps. On `PATH` it
+takes the first `tswap.exe` it finds, which may be a package manager's shim (scoop, Chocolatey): run it from the
+unpacked folder instead.
+
+In Windows PowerShell (5.1, on every Windows):
 
 ```powershell
-tswap installscript > installTswap.ps1
+.\tswap installscript > installTswap.ps1
 # Review installTswap.ps1, then:
-pwsh installTswap.ps1
+powershell -ExecutionPolicy Bypass -File .\installTswap.ps1
 ```
+
+In PowerShell 7:
+
+```powershell
+.\tswap installscript > installTswap.ps1
+# Review installTswap.ps1, then:
+pwsh -ExecutionPolicy Bypass -File .\installTswap.ps1
+```
+
+The script needs Windows PowerShell 5.1 or later. On Windows, the default execution policy of both shells refuses
+to run any script file; `-ExecutionPolicy Bypass` lifts that for this one run and changes no setting.
 
 ## Windows notes
 

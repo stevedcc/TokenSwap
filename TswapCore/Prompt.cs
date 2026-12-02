@@ -31,15 +31,17 @@ automated/silent unlocking by malicious processes.
   `%CMD% rotate db-pw && %CMD% run psql ""postgresql://app:{{db-pw:previous}}@db/app"" -c ""ALTER ROLE app PASSWORD '{{db-pw}}'""`
   (that works for a burned db-pw; if it isn't burned, the user runs the rotate with sudo, then you run the `run`).
   A rotation is visible (the burn stays in the record) and reversible: the user can run `sudo %CMD% restore <name>`
-- `%CMD% names [<pattern>...]` - List secret names (no values shown); with quoted glob patterns (`*`, `?`, whole names, case ignored) only the names that match, e.g. `%CMD% names 'k8s-*'`; `[TOTP]` marks TOTP secrets
+- `%CMD% names [<pattern>...]` - List secret names (no values shown); with quoted glob patterns (`*`, `?`, whole names, case ignored) only the names that match, e.g. `%CMD% names 'k8s-*'`; `[TOTP]` marks TOTP secrets; `[CONFLICT]` marks secrets holding a value a merge set aside
 - `%CMD% migrate` - Guide to upgrade YubiKey slots for touch requirement
 - `%CMD% run <command>` - Execute a command with {{secret-name}} token substitution; `{{@path}}` hands the command a private copy of a file whose `# tswap:` markers are filled in; in PowerShell quote each argument holding a token (`'{{name}}'`, `'{{@file}}'`), or PowerShell turns it into a script block and run finds no token
   A TOTP secret (an `otpauth://totp/` URI) gives its current code in `{{name}}` and in `# tswap:` markers, never its
   seed; `{{name:totp}}` is for a secret stored as a bare Base32 seed. Store a URI alone, not inside other text; the
   seed is for the user only (`sudo %CMD% get <name>`)
+  A value a merge set aside (listed by `%CMD% conflicts`) is used once with `{{name:discarded}}` (or `# tswap: name:discarded` in a file); use it only when the user asks for it, and leave putting it back to the user (`sudo %CMD% restore <name> --discarded`).
 - `%CMD% totp <name>` - Print the current code of a TOTP secret on stdout and how many seconds it stays valid on stderr. A code is a short-lived live credential, not the seed: use it at once, never store it; seeing a code needs no burn.
 - `%CMD% burn <name> [reason]` - Mark a secret as burned if you accidentally see its value
 - `%CMD% burned` - List all burned secrets that need rotation
+- `%CMD% conflicts [name]` - Lists values a merge set aside (no values shown). On a merge warning, tell the user what it says and that `%CMD% conflicts` has the details; never acknowledge, clear or restore one unless the user asks.
 - `%CMD% check <path>` - Scan a file or directory for `# tswap:` markers; exits 1 if any secret is missing; otherwise exits 2 if any secret is burned or a marker is under `data:` in a Kubernetes Secret (base64 expected; use `stringData:`)
 - `%CMD% redact <file>` - Print file to stdout with all known secret values replaced by [REDACTED] labels (it recognises them by fingerprints and decrypts no value)
 - `%CMD% tocomment <file> [--dry-run]` - Replace inline secret values with empty values plus `# tswap: <name>` markers (fingerprints too); also adopts a YAML literal block scalar (`key: |`) holding a stored multi-line value

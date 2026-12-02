@@ -105,6 +105,12 @@ public sealed class WindowsFactAttribute : FactAttribute
     public WindowsFactAttribute(string? why = null) => Skip = PlatformFacts.SkipHere(PlatformRequirement.Windows, why);
 }
 
+/// <summary>A theory that runs on Windows only.</summary>
+public sealed class WindowsTheoryAttribute : TheoryAttribute
+{
+    public WindowsTheoryAttribute(string? why = null) => Skip = PlatformFacts.SkipHere(PlatformRequirement.Windows, why);
+}
+
 /// <summary>A fact that runs on Windows and macOS and is skipped on Linux.</summary>
 public sealed class NotLinuxFactAttribute : FactAttribute
 {
@@ -136,5 +142,5 @@ public sealed class IcuFactAttribute : FactAttribute
     public IcuFactAttribute() => Skip = HasIcu ? null : SkipReason;
 
     /// <summary>Whether this process normalises Unicode (false in invariant mode).</summary>
-    public static bool HasIcu => "José".Normalize(System.Text.NormalizationForm.FormD).Length == 5;
+    public static bool HasIcu => "Jos\u00e9".Normalize(System.Text.NormalizationForm.FormD).Length == 5;
 }

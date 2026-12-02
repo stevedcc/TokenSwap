@@ -523,6 +523,17 @@ public sealed class YubiKeyCommand : ICliCommand
                     $"challenge (a touch that timed out counts). `{ctx.Prefix} yubikey setup` refuses an occupied slot, so check " +
                     $"it by enrolling it: {ElevatedCommand.For(ctx.Prefix, "slot add --yubikey")}, which checks it before enrolling it " +
                     $"(or `{ctx.Prefix} init --yubikey` for a new vault).",
+                OtpFailure.NothingWritten =>
+                    $"Programming failed{detail}: YubiKey {serial}'s programming sequence number did not advance after the configure " +
+                    "command (the SDK reports the configuration as not taken), so tswap treats slot 2 as unchanged. To confirm, run " +
+                    $"`{ctx.Prefix} names`: if a vault uses this key's slot 2, it should open with it as before, without asking " +
+                    "for another key, a FIDO2 PIN or the recovery key. If it no longer opens with this key, run " +
+                    $"`{ctx.Prefix} yubikey setup --replace` again, then enrol the key again: with " +
+                    $"{ElevatedCommand.For(ctx.Prefix, "slot add --yubikey")} (it opens the vault through another slot), or, if only " +
+                    $"the recovery key is left, with {ElevatedCommand.For(ctx.Prefix, "recover --yubikey")} (the recovery key on " +
+                    "stdin). If it still opens with this key (or no vault uses it), nothing is broken; to finish programming, run " +
+                    $"`{ctx.Prefix} yubikey setup --replace` again (with --touch or --no-touch); if it keeps failing, check that " +
+                    "slot 2 has no access code set with another tool (tswap sends none, so such a slot refuses every write), then report it.",
                 _ =>
                     $"Programming failed{detail}: slot 2 of YubiKey {serial} may now be empty or half-written (or, if the " +
                     "failure came before anything was written, unchanged). Don't enrol it as it is: run " +

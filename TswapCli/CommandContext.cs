@@ -64,12 +64,22 @@ public sealed record CommandContext(
                 if (!ClassicVaultAllowed && IsClassicVault(store))
                     throw ClassicVaultRefusal(Prefix);
                 _classicChecked = true;
+                // Brief T60 (#312), Task 4: a load whose merge sets a value aside warns, on every command (R23), on this
+                // command's own stderr (never the load's writer, which may be TextWriter.Null).
+                if (store is RecordVaultStore records)
+                    records.ConflictCreated ??= record => ConflictWarnings.ForSecret(this, record);
             }
             return store;
         }
     }
 
     private bool _classicChecked;
+
+    /// <summary>
+    /// Brief T60 (#312), Task 4: the secrets <see cref="ConflictWarnings.ForSecret"/> warned about in this command
+    /// (once per secret; <see cref="ConflictWarnings.Summary"/> leaves them out).
+    /// </summary>
+    internal HashSet<string> ConflictsWarned { get; } = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Brief T16-S1: whether the running command may open a classic vault

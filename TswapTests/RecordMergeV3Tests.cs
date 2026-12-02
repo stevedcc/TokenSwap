@@ -196,8 +196,13 @@ public class RecordMergeV3Tests
     private static SecretRecord Tombstone(Stamp version, Stamp? write = null) =>
         RecordMerge.Normalize(new SecretRecord(Id, write ?? version, RecordType.Tombstone, version, "s", 1, [], []));
 
+    /// <summary>
+    /// Brief T60 Task 2 (sanctioned by the controller, round 8, GLM r7 I-1 b): damage in a version the winner knowingly
+    /// superseded is ignored; under a tombstone without a lineage (B = Stamp.Zero), the two damaged copies are both
+    /// values a merge sets aside, and two different values under one stamp conflict.
+    /// </summary>
     [Fact]
-    public void MergeAll_DamageInASupersededVersion_IsIgnored()
+    public void MergeAll_DamageInAKnowinglySupersededVersion_IsIgnored_UnderALineagelessTombstone_IsAConflict()
     {
         var a = Rec(S(1000), "x");
         var b = Rec(S(1000), "y");
@@ -207,8 +212,15 @@ public class RecordMergeV3Tests
 
         Assert.Equal("z"u8.ToArray(), merged.Value);
         Assert.Equal("w"u8.ToArray(), merged.Previous!.Value);
-        // And a tombstone superseding damage.
-        Assert.Equal(RecordType.Tombstone, MergeEveryOrder([a, b, Tombstone(S(3000))])!.Type);
+        // A lineage-less tombstone over the damage: a and b are set aside under one stamp with different values.
+        Assert.Null(MergeEveryOrder([a, b, Tombstone(S(3000))]));
+        // A tombstone whose exact lineage lists S(1000) as superseded: the damage is ignored.
+        var knowing = Tombstone(S(3000)) with
+        {
+            Extensions = [new RecordExtension(ValueLineageCodec.Type,
+                ValueLineageCodec.Encode(new ValueLineage(S(3000), Stamp.Zero, [S(1000)], [], Stamp.Zero, [])))],
+        };
+        Assert.Equal(RecordType.Tombstone, MergeEveryOrder([a, b, knowing])!.Type);
     }
 
     [Fact]
@@ -403,7 +415,8 @@ public class RecordMergeV3Tests
         var merged = MergeEveryOrder([live, deleted])!;
 
         Assert.Equal(RecordType.Tombstone, merged.Type);
-        Assert.Equal([new RecordExtension(0x7777, [1])], merged.Extensions);
+        Assert.Equal([new RecordExtension(0x7777, [1])], merged.Extensions.Where(e => e.Type != ValueLineageCodec.Type));
+        Assert.Equal([S(1000)], ValueLineageCodec.Read(merged.Extensions).Lineage!.Discarded.Select(e => e.Version));
         Assert.Null(FieldsCodec.TryGet(merged.Extensions));
     }
 
@@ -446,7 +459,8 @@ public class RecordMergeV3Tests
         Assert.NotNull(fields); // rule 6: the empty extension stays, with its lineage stamp
         Assert.Equal(S(3000), fields.Since);
         Assert.Empty(fields.Entries);
-        Assert.Equal([FieldsExt(S(3000))], merged.Extensions);
+        Assert.Equal([FieldsExt(S(3000))], merged.Extensions.Where(e => e.Type != ValueLineageCodec.Type));
+        Assert.Equal([S(1000)], ValueLineageCodec.Read(merged.Extensions).Lineage!.Discarded.Select(e => e.Version));
     }
 
     [Fact]
