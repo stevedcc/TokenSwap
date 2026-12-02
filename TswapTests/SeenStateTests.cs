@@ -517,6 +517,7 @@ public sealed class SeenStateTests : IDisposable
     }
 
     [UnixFact("Unix file modes")]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public void Chmodded0644_Narrowed_AtTheNextChangingSave()
     {
         _seen.Write = null; // the production write

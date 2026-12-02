@@ -947,17 +947,130 @@ public sealed class RunFileTokenTests : IDisposable
 
     // A path the OS can't take is a refusal naming the token, never an unhandled exception. NUL is
     // refused on every OS, so it is the case tested here; < > | " on Windows reach the same catch.
-    [Fact]
-    public void RunFileToken_InvalidPathRefused()
+    // #474: the token is shown escaped, as every other printed name is (R24): no raw NUL or ESC on stderr.
+    [Theory]
+    [InlineData("bad\0name.yaml", "bad?name.yaml")]
+    [InlineData("a\u001b[2Jb\0c.yaml", "a?[2Jb?c.yaml")]
+    public void RunFileToken_InvalidPathRefused(string path, string shown)
     {
-        var (exit, _, err) = Run("run", "helm", "template", "-f", "{{@bad\0name.yaml}}");
+        var (exit, _, err) = Run("run", "helm", "template", "-f", "{{@" + path + "}}");
 
         Assert.NotEqual(0, exit);
-        Assert.Contains("'{{@bad\0name.yaml}}' is not a valid path: ", err);
+        Assert.Contains($"'{{{{@{shown}}}}}' is not a valid path: ", err, StringComparison.Ordinal);
+        Assert.DoesNotContain("\0", err, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u001b", err, StringComparison.Ordinal);
         Assert.DoesNotContain("Unhandled", err);
         Assert.DoesNotContain("   at ", err);
         Assert.Equal(0, _pty.Starts);
         Assert.Empty(RunFolders());
+    }
+
+    // #474 sweep: run's {{@file}} messages that name the token, the path, the OS's message or a marker read from the
+    // file show it escaped (printable ASCII, as every other printed name is); the malformed and unknown-suffix token
+    // refusals are in RunFileToken_EmptyOrNestedTokenRefused and RunToken_UnknownSuffix_ShownEscaped. A file name can
+    // hold an ESC on Unix only (Windows refuses control characters in names), so the tests that create one are Unix only.
+    // Review M-8: a missing file is created by nobody, so this one runs on Windows too, where opening a name with an ESC
+    // may fail as an invalid name ("Can't read") rather than as a missing file.
+    [Fact]
+    public void RunFileToken_MissingFile_NamedEscaped()
+    {
+        var (exit, _, err) = Run("run", "helm", "template", "-f", "{{@mi\u001b[2Jss.yaml}}");
+
+        Assert.NotEqual(0, exit);
+        if (OperatingSystem.IsWindows())
+            Assert.Matches(@"(File|Can't read) 'mi\?\[2Jss\.yaml' \(", err);
+        else
+        {
+            Assert.Contains("File 'mi?[2Jss.yaml' (", err, StringComparison.Ordinal);
+            Assert.Contains("mi?[2Jss.yaml) not found.", err, StringComparison.Ordinal);
+        }
+        Assert.DoesNotContain("\u001b", err, StringComparison.Ordinal);
+        Assert.Equal(0, _pty.Starts);
+    }
+
+    [UnixFact("an ESC in a file name")]
+    public void RunFileToken_NoMarkers_NamedEscaped()
+    {
+        WriteFile("pl\u001b[2Jain.yaml", "plain: text\n");
+
+        var (exit, _, err) = Run("run", "helm", "template", "-f", "{{@pl\u001b[2Jain.yaml}}");
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains("'pl?[2Jain.yaml' has no '# tswap:' markers", err, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u001b", err, StringComparison.Ordinal);
+        Assert.Equal(0, _pty.Starts);
+    }
+
+    [UnixNonRootFact("an ESC in a file name; a mode-0 file binds only a non-root user")]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public void RunFileToken_UnreadableSource_NamedEscaped_TheOsMessageToo()
+    {
+        var path = WriteFile("un\u001b[2Jread.yaml", ValuesYaml);
+        File.SetUnixFileMode(path, UnixFileMode.None);
+
+        var (exit, _, err) = Run("run", "helm", "template", "-f", "{{@un\u001b[2Jread.yaml}}");
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains("Can't read 'un?[2Jread.yaml' (", err, StringComparison.Ordinal);
+        Assert.Contains("un?[2Jread.yaml' is denied.", err, StringComparison.Ordinal); // the OS's message names the path
+        Assert.DoesNotContain("\u001b", err, StringComparison.Ordinal);
+        Assert.Equal(0, _pty.Starts);
+    }
+
+    [UnixFact("an ESC in a file name")]
+    public void RunFileToken_VerboseFoundFiles_NamedEscaped()
+    {
+        WriteFile("v\u001b[2Jals.yaml", ValuesYaml);
+
+        var (exit, stdout, err) = Run("-v", "run", "helm", "template", "-f", "{{@v\u001b[2Jals.yaml}}");
+
+        Assert.True(exit == 0, err);
+        Assert.Contains("Found files: v?[2Jals.yaml", stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u001b", stdout, StringComparison.Ordinal);
+    }
+
+    // Review M-7: a failed write of the filled copy is a refusal naming the copy escaped (its name is the source's), not
+    // a raw IOException through the generic printer. The disk can't be made to fail here, so the copy's open is the seam.
+    [UnixFact("an ESC in a file name")]
+    public void RunFileToken_CopyWriteFails_RefusalNamesTheCopyEscaped()
+    {
+        WriteFile("wr\u001b[2Jite.yaml", ValuesYaml);
+        _env = _env with { OpenCopy = (path, _) => throw new IOException($"No space left on device : '{path}'") };
+
+        var (exit, _, err) = Run("run", "helm", "template", "-f", "{{@wr\u001b[2Jite.yaml}}");
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains("Couldn't write the filled copy ", err, StringComparison.Ordinal);
+        Assert.Contains("wr?[2Jite.yaml: No space left on device : '", err, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u001b", err, StringComparison.Ordinal);
+        Assert.Equal(0, _pty.Starts);
+        Assert.Empty(RunFolders()); // the folder is removed after the failed write
+    }
+
+    // Review r2 Mi-3: the refusal keeps the IO failure as its cause.
+    [Fact]
+    public void FilledFiles_CopyWriteFails_KeepsTheCause()
+    {
+        var failure = new IOException("disk full");
+        using var files = new FilledFiles(_env with { OpenCopy = (_, _) => throw failure });
+
+        var ex = Assert.Throws<TswapException>(() => files.Add(Path.Combine(_work, "values.yaml"), ValuesYaml));
+
+        Assert.StartsWith("Couldn't write the filled copy ", ex.Message, StringComparison.Ordinal);
+        Assert.Same(failure, ex.InnerException);
+    }
+
+    [Fact]
+    public void RunFileToken_UnknownMarker_ShownEscaped()
+    {
+        WriteFile("values.yaml", "password: \"\"  # tswap: db-pw:bo\u001b[2Jgus\n");
+
+        var (exit, _, err) = Run("run", "helm", "template", "-f", "{{@values.yaml}}");
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains("Unknown marker '# tswap: db-pw:bo?[2Jgus' (line 1)", err, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u001b", err, StringComparison.Ordinal);
+        Assert.Equal(0, _pty.Starts);
     }
 
     // Short values: the plain form first, then base64 padded and unpadded (base64url equals base64
@@ -1050,16 +1163,36 @@ public sealed class RunFileTokenTests : IDisposable
     [InlineData(new[] { "true", "{{@va{lues}}" }, "{{@va{lues}}")]
     [InlineData(new[] { "true", "{{@values.yaml" }, "{{@values.yaml")]
     [InlineData(new[] { "helm", "upgrade", "app", "./chart", "-f", "{{@va{lues}}", "{{name}}" }, "{{@va{lues}}")]
+    // #474 review I-2: the token is shown escaped (printable ASCII): no raw ESC, and no LF to forge a line.
+    [InlineData(new[] { "true", "{{@va{l\u001b[2Jues}}" }, "{{@va{l?[2Jues}}")]
+    [InlineData(new[] { "true", "{{@val\u001b[2Jues\nforged" }, "{{@val?[2Jues?forged")]
     public void RunFileToken_EmptyOrNestedTokenRefused(string[] command, string token)
     {
         var (exit, _, err) = Run(["run", .. command]);
 
         Assert.NotEqual(0, exit);
         Assert.Contains($"file token '{token}", err);
+        var lines = err.ReplaceLineEndings("\n").Split('\n'); // review r2 I-1: Windows ends lines in CRLF
+        Assert.Contains(lines, line => line.Contains($"file token '{token}'", StringComparison.Ordinal)
+            && line.EndsWith("the path without braces.", StringComparison.Ordinal)); // one line, nothing forged
+        Assert.DoesNotContain("\u001b", err, StringComparison.Ordinal);
         Assert.DoesNotContain("No {{tokens}}", err);
         Assert.DoesNotContain("not found", err);
         Assert.Equal(0, _pty.Starts);
         Assert.Empty(RunFolders());
+    }
+
+    // #474 review I-2: the unknown-suffix refusal shows the token escaped: no raw ESC, no LF to forge a line.
+    [Fact]
+    public void RunToken_UnknownSuffix_ShownEscaped()
+    {
+        var (exit, _, err) = Run("run", "true", "{{x:bo\u001b[2J\nforged}}");
+
+        Assert.NotEqual(0, exit);
+        var lines = err.ReplaceLineEndings("\n").Split('\n'); // review r2 I-1: Windows ends lines in CRLF
+        Assert.Contains(lines, line => line.Contains("Unknown token '{{x:bo?[2J?forged}}': the suffixes are", StringComparison.Ordinal));
+        Assert.DoesNotContain("\u001b", err, StringComparison.Ordinal);
+        Assert.Equal(0, _pty.Starts);
     }
 
     // ------------------------------------------------------------------ signals

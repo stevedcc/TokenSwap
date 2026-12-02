@@ -124,7 +124,7 @@ public sealed partial class RunCommand : ICliCommand
         {
             ctx.Console.Out.WriteLine($"Found tokens: {string.Join(", ", allTokens)}");
             if (fileTokens.Count > 0)
-                ctx.Console.Out.WriteLine($"Found files: {string.Join(", ", fileTokens)}");
+                ctx.Console.Out.WriteLine($"Found files: {string.Join(", ", fileTokens.Select(Validation.Printable))}"); // #474: printable only
             // The names only, never the values.
             if (envPairs.Count > 0)
                 ctx.Console.Out.WriteLine($"Environment: {string.Join(", ", envPairs.Select(p => p.Name))}");
@@ -498,12 +498,15 @@ public sealed partial class RunCommand : ICliCommand
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
-            throw new TswapException($"'{{{{@{token}}}}}' is not a valid path: {ex.Message}");
+            // #474: printable ASCII only (R24). The message too: on Windows a PathTooLongException names the path.
+            throw new TswapException($"'{{{{@{Validation.Printable(token)}}}}}' is not a valid path: {Validation.Printable(ex.Message)}");
         }
     }
 
+    // #474: the token, the path and the OS's message (which names the path) are shown printable ASCII only (R24).
     private static string ReadSource(string token, string path)
     {
+        var shown = Validation.Printable(token);
         string content;
         try
         {
@@ -511,15 +514,15 @@ public sealed partial class RunCommand : ICliCommand
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
-            throw new TswapException($"File '{token}' ({path}) not found.");
+            throw new TswapException($"File '{shown}' ({Validation.Printable(path)}) not found.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            throw new TswapException($"Can't read '{token}' ({path}): {ex.Message}");
+            throw new TswapException($"Can't read '{shown}' ({Validation.Printable(path)}): {Validation.Printable(ex.Message)}");
         }
         if (!Apply.HasMarkers(content))
             throw new TswapException(
-                $"'{token}' has no '# tswap:' markers, so there is nothing to fill: pass the file to the program as it is.");
+                $"'{shown}' has no '# tswap:' markers, so there is nothing to fill: pass the file to the program as it is.");
         return content;
     }
 
