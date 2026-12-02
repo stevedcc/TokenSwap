@@ -197,20 +197,23 @@ does for the broker. A trusted wrapper's option word that this check can't expla
    resolve prefixes, fail closed), an option the parser doesn't have, doas with any `--x` word, or a lone `-` (getopt
    reads it as an operand, which the walk would skip as an option: `flock - sh -ec …`; MiMo r2 M-D, GLM r2 M-3).
    **A word holding a placeholder is not judged here** (controller ruling 2026-12-02, MiMo r2 Fix-1): a `run` token
-   (`{{name}}`, `{{name:…}}`, `{{@file}}`) or a broker placeholder (`{name}`, `BrokerTemplatePolicy.cs:208`'s pattern)
-   anywhere in the word. `run` checks the substituted argv again (`RunCommand.cs:269-287`) and refuses it there
+   (`{{name}}`, `{{name:…}}`, `{{@file}}`) or a broker placeholder (`{name}`) anywhere in the word, detected by
+   `Contains('{')` (below). `run` checks the substituted argv again (`RunCommand.cs:269-287`) and refuses it there
    (C1, C2). The broker refuses it through T68a's `WrapperOptionsExplained` placeholder clause, with its own message
    (R15 unchanged). A placeholder only in an attached `=value` can't move the command, since such a word never takes
    the next word. Reason: `'<wrapper>' has an option tswap doesn't know ('<word>'): it may take the next word as its
    value, so where its command starts can't be told. Spell the option as '<wrapper> --help' lists it, not abbreviated,
    or put the command in a script.` Here `<word>` is `Validation.Printable(word)`, the word as typed, before
-   substitution (MiMo r2 M-C, GLM r2 M-7).
+   substitution (MiMo r2 M-C, GLM r2 M-7). After substitution `run` prints its generic message, which doesn't repeat
+   the word (`RunCommand.cs:274-286`). A secret value that lands in a trusted wrapper's option region (`timeout {{x}} …`
+   with a value starting with `-`) is then refused after substitution: an accepted over-refusal.
    **Placeholder test** (GLM r3 M-3): "holds a placeholder" is `word.Contains('{')`, as T68a's
    `WrapperOptionsExplained` already tests it. No copy of the broker's private placeholder regex is made. A literal `{`
    never spells a real option, and in an attached `=value` it can't move the command.
    **Stale comments to update** (GLM r3 M-7): `WrapperOptionsExplained`'s "walks as `WrappedCommand` does" (it now
-   differs: no clusters and no chrt/flock operand rules there), and `RunCommand`'s "every reason ends with the way
-   out", which the new reasons don't.
+   differs: no clusters and no chrt/flock operand rules there); its "a cluster's letters are never a
+   `WrapperValued` letter" (the closing rule explains `-nu`-style clusters, GLM r5 M-8); and `RunCommand`'s "every
+   reason ends with the way out", which the new reasons don't.
 6. **sudo with no command** (controller ruling 2026-12-02, GLM r3 I-2; a tightening, fail closed). sudo with no
    command and no mode option starts the target user's shell reading stdin (sudo 62dc2ea160e9 `parse_args.c:532-543`,
    mode defaults to `MODE_RUN`; `:590-593`, `argc == 0 && mode == MODE_RUN` sets `MODE_IMPLIED_SHELL`). `sudo` joins
@@ -227,10 +230,10 @@ does for the broker. A trusted wrapper's option word that this check can't expla
    The parser decides when `-h` is help (`:268-269` `got_host_flag`, `:377-390`). `-h` is help when it ends a cluster
    (`-nh`), and when the word is exactly `-h` and no host word follows it. A host word is a next word that exists,
    doesn't start with `-`, and isn't an env var (`is_envar`, `:275-277`). So `sudo -h host` (no command) is a shell,
-   and is refused. `-hhost` is a host too (`h::`, an attached value). After substitution `run` prints its generic
-   message, which doesn't repeat the word (`RunCommand.cs:274-286`).
-   A secret value that lands in a trusted wrapper's option region (`timeout {{x}} …` with a value starting with `-`)
-   is then refused after substitution: an accepted over-refusal.
+   and is refused. `-hhost` is a host too (`h::`, an attached value). The "next word" is read from `CheckWrapper`'s
+   `args`, at the position after `-h`; `OwnOptions` gives the words, the scan gives their positions (GLM r5 M-2). A
+   mode letter counts inside a cluster of sudo's no-value letters as well (`-nk`, `-nv`, `-ne`), as sudo's getopt
+   reads it.
 
 **Why refuse, not only list.** A list fixes today's options; the next util-linux option would open the same hole. The
 closing rule is the broker's rule T applied to `run`. It doesn't break a documented use: no doc runs a trusted wrapper
@@ -329,7 +332,7 @@ Break it once:
 
 **What is wrong.** All the shells except fish share one syntax, `ShellSyntax` (`:504`: inline letters `cs`, valued
 letters `oO`, `--rcfile`/`--init-file` taking the next word, `+` options). fish's entry differs only by `--command`
-(`:511`). `CheckInterpreter` (`:1735-1790`) reads an unknown letter as a flag and an unknown `--` word as a flag with no
+(`:511`). `CheckInterpreter` (`:1738-1790`) reads an unknown letter as a flag and an unknown `--` word as a flag with no
 value, then takes the next other word as the script and stops. So it misses:
 - inline or stdin options a shell has beyond `-c`/`-s`;
 - a valued option it doesn't know, whose value it then takes for the script;
@@ -393,7 +396,7 @@ code must come from a file), and a stdin path there is already refused.
     `-oc`. That is a fail-open today: `bash -oc errexit 'echo {{x}}'` is allowed.
 
 Reason texts (GLM r3 M-4), with `Validation.Printable` words:
-- `InputValuedLong`: `'<shell> <option> <value>' reads code from stdin or the terminal`, plus today's tail (`:1748`).
+- `InputValuedLong`: `'<shell> <option> <value>' reads code from stdin or the terminal`, plus today's tail (`:1746`).
 - `StdinOptionNames`: `'<shell> <option word>[ <value word>]' reads code from stdin`, plus the same tail. For example
   `'dash -o stdin'`, `'mksh -ostdin'`, `'zsh --shin-stdin'`.
 - `ClosedLong`: as given above.
@@ -487,9 +490,10 @@ Refused:
 
 X26 to X29 and X30 are refused today and pin that this brief doesn't open them; every other X row was allowed today.
 Each refused X row also asserts its reason fragment (GLM r3 M-8):
-- "runs inline code": X1-X3, X6, X7, X15, X18, X19, X21-X27, X30-X32;
+- "runs inline code": X1-X3, X6, X7, X15, X16, X17, X18, X19, X21-X33 except the next line's (the `Inline` letters
+  `s`, `t`, `i` give today's inline reason, GLM r5 M-1);
 - "an option tswap doesn't know": X4, X5, X8, X20;
-- "reads code from stdin": X9-X14, X16, X17, X28, X29, X33.
+- "reads code from stdin": X9-X14 (`InputValuedLong` and `StdinOptionNames`).
 
 Allowed:
 
@@ -525,7 +529,7 @@ Break it once:
 ## Task 4: interpreters' module, eval and interactive options
 
 **What is wrong.**
-- **python `-m`.** `PythonSyntax` (`:528`) has `EndsOptions: "m"`, so `CheckInterpreter` returns at `-m` and allows
+- **python `-m`.** `PythonSyntax` (`:530`) has `EndsOptions: "m"`, so `CheckInterpreter` returns at `-m` and allows
   any module. Several standard-library modules run code from their arguments or from stdin:
   - `python3 -m code` and `-m asyncio` (a REPL on stdin);
   - `-m timeit 'stmt'` (statements from argv);
@@ -543,7 +547,7 @@ Break it once:
   - osascript's `-i` and expect's `-i` (their man pages: interactive mode, commands from stdin).
 - **Code inside a module option.**
   - perl's `-M`/`-m` value is compiled as `use <value>;`. Anything after the module name that isn't `=args` is code
-    (`perl.c:2199-2232`; perlrun: "You can use quotes to add extra code after the module name", `perlrun.pod:720`).
+    (`perl.c:2199-2235`, `use_args`; perlrun: "You can use quotes to add extra code after the module name", `perlrun.pod:720`).
     Since 5.39.8 the value may also be the next word (`:728-731`). perl's `-d` runs the debugger, which reads stdin,
     and `-d:Mod…` is compiled into `use Devel::…` with the rest of the word (`perl.c:3830-3856`).
   - node's `--import` accepts a `data:` URL, whose text is the module's code (`esm.md:231`, "data: imports";
@@ -557,6 +561,24 @@ Break it once:
     required-argument long options.
 
 ### Design
+
+**Values that name code or a file of code** (GLM r5 C-1 and I-3, fail closed). An option whose value is a file the
+interpreter runs, preloads or reads settings from is not skipped unchecked. Its value (attached, after `=`, or the
+next word) is refused with the stdin reason when `IsInputPath` holds after a leading `file://` is stripped. Today
+`IsInputPath("file:///dev/stdin")` is false. Two fields carry these options, `InputValued` (short letters) and
+`InputValuedLong`, extending Task 3's field of that name. The survey of every value-taking option in the tables:
+- **node:** `-r`/`--require`, `--import`, `--loader`, `--experimental-loader`, `--entry-url`, and `--env-file` and
+  `--env-file-if-exists` (an env file can carry `NODE_OPTIONS`).
+- **php:** `-f`/`--file`, `-F`/`--process-file`, `-c`/`--php-ini` (an ini file can set `auto_prepend_file`), and
+  `-z` (a Zend extension). php's `-d`/`--define` value is refused when its key, before `=` and compared ignoring
+  case, is `auto_prepend_file` or `auto_append_file`.
+- **julia:** `-L`/`--load`, and `-J`/`--sysimage`.
+- **ruby:** `-r`.
+- **bun:** `-r`/`--preload`, `--require`, `--import`, `-c`/`--config` (a bunfig can list preloads) and `--env-file`.
+- **bash:** `--rcfile` and `--init-file` (Task 3).
+- No such option: python (`-W`, `-X` and `--check-hash-based-pycs` take settings), perl (`-M`/`-m` take module names
+  and are checked as such; `-I` takes a folder), lua (`-l` names a module, not a path), Rscript (`--file` is refused
+  outright), tclsh, wish (`-encoding` takes a name) and jshell (refused outright).
 
 - **python.** `PythonSyntax` becomes:
   - `Inline: "ci"` (`-i` reads stdin);
@@ -588,38 +610,119 @@ Break it once:
     and which `InlineCodeBlockTests.cs:221` pins. The standard library is the one fixed set python ships, and
     `stdlib_module_names` lists it exactly.
   - A module name holding a placeholder (`{`) is not judged before substitution, as in Tasks 2 and 3.
+  - Third-party REPLs (`python -m IPython`, `duckdb`, `pgcli`) stay allowed under the "third-party module is a file"
+    rule. That is an accepted consequence of issue #105's model (GLM r5 M-6). `pip` is not in the header, so
+    `python -m pip` loads.
 - **node, nodejs.** `Inline: "epi"` (`-i` reads stdin), `InlineLong: ["--eval", "--print", "--interactive"]`, and
-  `ClosedLong: true` with `KnownLong` and `ValuedLong` generated from the `###` headings of `doc/api/cli.md` at
-  nodejs/node 8612d93aed94, together with v20.18.0's. A heading written `--name=…`, `--name value` or with a quoted
-  argument is valued; any other is a flag. node matches options exactly. The two lists go in the code with a comment
-  naming both commits. Recheck them when a new Node major is released. A value of `--import`,
-  `--experimental-loader` or `--loader` (separate or after `=`) that starts with `data:`, compared ignoring case, is
-  refused as inline code.
+  `ClosedLong: true` with `KnownLong` and `ValuedLong` taken from **node's own option parser**, not from the doc
+  headings (GLM r5 I-1: the headings' shape misreads about 25 valued options as flags).
+  - Every `AddOption` in `src/node_options.cc` at nodejs/node 8612d93aed94, and at v20.18.0, is classified by the
+    type of the member it binds in `src/node_options.h`. A `bool` is a flag. A `std::string`,
+    `std::vector<std::string>`, integer or `HostPort` takes a value, separate or after `=`.
+  - `AddAlias` entries take their target's arity.
+  - The V8 options node lists (`V8Option{}`) are classified the same way, as their `--help` gives them.
+  - The two lists go in the code with a comment naming both commits and the method. An option in neither list is
+    refused by `ClosedLong`. Recheck them when a new Node major is released.
+  - A value of `--import`, `--experimental-loader`, `--loader` or `--entry-url` (separate or after `=`) that starts
+    with `data:`, compared ignoring case, is refused as inline code. `--entry-url` accepts a `data:` URL
+    (`cli.md:1339`; GLM r5 I-2).
 - **perl.** `Inline: "eEd"` (`-d` in every form). A `-M`/`-m` value, attached or the next word, must match
-  `^-?[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z0-9_]+)*(=.*)?$`. That is a module name, then nothing or `=args`, which perl
-  quotes with NUL delimiters (`perl.c:2228-2231`). Anything else is refused as inline code.
+  `^-?[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z0-9_]+)*(=.*)?\z`. That is a module name, then nothing or `=args`, which perl
+  quotes with NUL delimiters (`perl.c:2228-2231`). Anything else is refused as inline code. The documented form
+  `-M'Module qw(args)'` (`perl.c:2202`) is refused: an accepted over-refusal (write `-MModule=args`; GLM r5 M-3).
 - **php.**
-  - `Inline: "rBREa"`, and `Valued: "cdztSFf"`;
+  - `Inline: "rBREa"`, `Valued: "cdztSFf"`, and `InputValued: "fFcz"` (see "Values that name code or a file of
+    code"; GLM r5 C-1: with `f` valued and unchecked, `php -f /dev/stdin {{x}}` would be allowed, while today it is
+    refused);
   - `InlineLong: ["--run", "--process-code", "--process-begin", "--process-end", "--interactive"]`;
-  - `ValuedLong: ["--php-ini", "--define", "--process-file", "--file", "--server", "--docroot"]`;
+  - `ValuedLong: ["--php-ini", "--define", "--process-file", "--file", "--server", "--docroot"]`, with
+    `InputValuedLong: ["--file", "--process-file", "--php-ini"]`, and the `-d`/`--define` key check;
   - `KnownLong`: php's no-argument names (`--no-chdir`, `--profile-info`, `--help`, `--info`, `--syntax-check`,
     `--modules`, `--no-php-ini`, `--no-header`, `--hide-args`, `--syntax-highlight`, `--syntax-highlighting`,
     `--strip`, `--usage`, `--version`);
   - `ClosedLong: true`.
 - **lua.** `Inline: "ei"`.
 - **julia.**
-  - `Inline: "eEi"`, and `Valued: "HJLtpCOgmP"` (`AttachedOnly` dropped: `O` and `g` take the next word, and a word
-    that isn't one of their values makes julia stop with an error);
+  - `Inline: "eEi"`, `Valued: "HJLtpCmP"`, and `InputValued: "LJ"`.
+  - `O` and `g` follow julia's parser exactly (GLM r5 I-4, option (a)). With an attached value they are one word.
+    Bare, they take the next word only when it is a value their case accepts: `O` takes `0`-`3` (`jloptions.c:883-894`),
+    and `g` takes the values its case lists (`:600-612`: `0`, `1`, `2`; the implementer copies that case's list as
+    it stands). Any other next word is not consumed. So the existing refused row `InlineCodeBlockTests.cs:94`
+    (`julia -O -e …`) stays refused, and Y27 (`-O 3 -e …`) is refused.
   - `InlineLong: ["--eval", "--print", "--interactive"]`;
-  - `ValuedLong`: the `required_argument` long options of `jloptions.c:458-545` other than `--eval` and `--print`;
+  - `ValuedLong`: the `required_argument` long options of `jloptions.c:457-531` other than `--eval` and `--print`,
+    with `InputValuedLong: ["--load", "--sysimage"]`;
   - `KnownLong`: its `no_argument` and `optional_argument` ones (an optional argument is never the next word);
   - `ClosedLong: true` (getopt_long: abbreviations are refused, fail closed).
 - **osascript, expect.** `i` joins `Inline`.
 
-Residual, kept under the advisory for a later T69 round and never in a public issue:
-- ruby's long options (its `-r` names a library, not code);
-- bun's options;
-- `Rscript`, `tclsh`, `wish` and `jshell` (no inline or interactive option found that `run` misses).
+**ruby, bun, Rscript, tclsh, wish and jshell** (round 6; the round-5 residual, now inside the class). Each is
+checked against its own source. Five fail-opens today are closed here.
+
+- **ruby.** Source: ruby/ruby 7d4cb932e33b, `ruby.c`.
+  - Short letters (`proc_options`, `:1560-1760`): `-e` takes the rest or the next word as code (`:1657-1663`). `-r`
+    (`:1665-1674`), `-I` (`:1726-1734`), `-E` (`:1710-1715`), and `-C`/`-X` (`:1692-1700`, a folder) take the rest
+    or the next word. `F`, `i`, `x`, `0`, `W` and `K` take only attached text. An unknown letter raises an error
+    (`:1748-1766`).
+  - Long options (`proc_long_options`, `:1424-1550`): matched exactly, with `=` or the next word as the value
+    (`need_argument`, `:1429-1432`). `--enable`, `--disable`, `--encoding`, `--internal-encoding`,
+    `--external-encoding`, `--parser`, `--source-encoding`, `--backtrace-limit` and `--crash-report` take the next
+    word. `--dump` takes only `=`. `--debug`, `--yjit` and `--zjit` take an optional attached value. `--enable-x`,
+    `--disable-x`, `--debug-x`, `--yjit-x` and `--zjit-x` carry their value after a hyphen (`allow_hyphen`).
+    `--copyright`, `--version`, `--verbose`, `--jit`, `--yydebug` and `--help` are flags. An unknown name is an
+    error.
+  - **Fail-opens today:** ruby's entry has no `ValuedLong`, so `ruby --encoding utf-8 -e 'code'` reads `utf-8` as
+    the script and is allowed. `-X` is missing from `Valued`, so `ruby -X /tmp -e 'code'` is allowed.
+  - **Design:** `Valued: "IrCEX"`. `ValuedLong` gets the nine above. `KnownLong` gets the flags plus `--dump`,
+    `--debug`, `--yjit` and `--zjit`. `ClosedLong: true`, and a word starting with `--enable-`, `--disable-`,
+    `--debug-`, `--yjit-` or `--zjit-` counts as known (new field `KnownLongPrefixes`, ruby only). The attached-only
+    letters stay read as letters, as today, so `-Fe` stays refused: an over-refusal kept, since changing it would
+    loosen the check. ruby reads a script from stdin only with no script or `-`, which is already refused. `-n` and
+    `-p` wrap the script's own code. `-r` names a library, which is code from a file.
+- **bun.** Source: oven-sh/bun c24943ad0fae, `src/runtime/cli/Arguments.rs` (the `parse_param!` tables:
+  `BASE_PARAMS_` `:136`, `TRANSPILER_PARAMS_` `:165`, `RUNTIME_PARAMS_` `:210`, `AUTO_OR_RUN_PARAMS` `:392`,
+  `AUTO_PARAMS` `:431`, `RUN_PARAMS` `:635`) and `src/runtime/cli/mod.rs` (the root commands, `:760-905`).
+  - **`exec` and `repl` (fail-open today):**
+    - `bun exec '<script>'` runs its argument as a Bun Shell script (`exec_command.rs:6`, `positionals[1]`), so
+      `bun exec 'echo {{x}}'` is allowed today (`exec` is read as the script name).
+    - `bun repl` reads stdin, as `--interactive` does (`Arguments.rs:236`, "Start a Node.js-compatible REPL").
+    - **Design:** bun's first positional word is its subcommand. `exec` and `repl` are refused as inline code. `x`
+      is checked as `bunx` is: an untrusted wrapper, every later checked word. `run` and a file name are scripts
+      or `package.json` scripts, which are files. Other subcommands (`install`, `test`, `build`, …) run code from
+      files and packages, as `npm` does in `run`.
+  - **Options:**
+    - `Inline: "ep"` (`-i` is auto-install, `:284`, not a REPL) and
+      `InlineLong: ["--eval", "--print", "--interactive"]`.
+    - `Valued: "rdluF"`, and `ValuedLong` and `KnownLong` generated from `RUN_PARAMS` and `AUTO_PARAMS`. A spec with
+      `<…>` is valued. A spec with `<…>?` (an optional value, such as `--config`, `--inspect`) is read as a flag:
+      if bun did take the next word, the scan would only check one word more. `ClosedLong: true`.
+    - The `data:` check applies to `--import`, as for node.
+    - **Fail-open today:** `bun --env-file .env -e 'code'` reads `.env` as the script.
+- **Rscript.** Source: wch/r-source 36ee6ce05446, `src/unix/Rscript.c:302-335`.
+  - Rscript reads `-e EXPR` (code) and passes every `--` word before the file to R. Its own options are only
+    `--verbose` and `--default-packages=LIST`.
+  - R's `--file=FILE` names R's input (`Rscript.c:346` adds its own after the user's), so a caller's `--file=` could
+    name stdin.
+  - **Design:** a `--file` or `--file=…` word is refused. `-e` stays inline. `-` stays an input path.
+- **tclsh, wish.** Source: tcltk/tcl ca997eb7dcf3, `generic/tclMain.c:323-345`, and tcltk/tk 3815bc3192ef,
+  `generic/tkMain.c:249-266`.
+  - The script is `argv[1]` only when it doesn't start with `-`, or `argv[3]` after `-encoding NAME`. Any other
+    first word starting with `-` means no script, and the interactive loop reads stdin (`tclMain.c:434-460`). wish's
+    Tk options (`-display`, `-geometry`, `-name`, `-sync`, `-use`, `-visual`, `-colormap`, `tkWindow.c:3232-3244`)
+    don't change that.
+  - **Fail-open today:** `tclsh -x ./s.tcl {{x}}` and `wish -geometry 1x1 ./s.tcl` are allowed today, because `run`
+    takes the first non-option word as the script.
+  - **Design:** for tclsh and wish, a first argument that starts with `-` is refused with the stdin reason, unless it
+    is exactly `-encoding` with at least two words after it. In that case the third word is the script.
+- **jshell.** Source: openjdk/jdk 9af29f823dfd, `jdk.jshell/.../resources/l10n.properties:203-252`
+  (`jshell <option>... <load-file>...`).
+  - The load files run first, and then the interactive session reads stdin unless a file ends with `/exit`, which
+    the check can't see. `--startup <file>` replaces the startup definitions.
+  - **Fail-open today:** `jshell ./x.jsh {{x}}` is allowed.
+  - **Design:** jshell is refused in every form, as `cmd` is: `'jshell' reads code from stdin after its load files`
+    plus `WayOut`.
+
+With these, Task 4's class has no named residual.
 
 ### Rows (`InlineCodeBlockTests`; each refused row was allowed today, by trace)
 
@@ -655,6 +758,24 @@ Refused:
 | Y26 | `["julia", "-i", "./x.jl", "{{x}}"]` | "runs inline code" |
 | Y27 | `["julia", "-O", "3", "-e", "println(\"{{x}}\")"]` | "runs inline code" |
 | Y28 | `["osascript", "-i"]` and `["expect", "-i", "./x.exp", "{{x}}"]` | "runs inline code" |
+| Y29 | `["ruby", "--encoding", "utf-8", "-e", "puts '{{x}}'"]` | "runs inline code" |
+| Y40 | `["php", "-f", "/dev/stdin", "{{x}}"]`, `["php", "--file=/dev/stdin", "{{x}}"]`, `["php", "-F", "-", "{{x}}"]` (GLM r5 C-1) | "reads code from stdin" |
+| Y41 | `["php", "-d", "auto_prepend_file=/dev/stdin", "./x.php", "{{x}}"]` and `["php", "-c", "/dev/stdin", "./x.php", "{{x}}"]` | "reads code from stdin" |
+| Y42 | `["node", "--cpu-prof-dir", "./x.js"]` (GLM r5 I-1: `./x.js` is the folder, so there is no script and node reads stdin), plus a `CommandTests` row running it with `--env X={{x}}` | "reads code from stdin" (`'node' with no script file`) |
+| Y43 | `["node", "--entry-url", "data:text/javascript,console.log('{{x}}')"]` (GLM r5 I-2) | "runs inline code" |
+| Y44 | `["node", "--import", "/dev/stdin", "./x.js", "{{x}}"]`, `["node", "--require", "file:///dev/stdin", "./x.js", "{{x}}"]`, `["node", "--env-file", "/dev/stdin", "./x.js", "{{x}}"]` | "reads code from stdin" |
+| Y45 | `["julia", "-L", "/dev/stdin", "./x.jl", "{{x}}"]` and `["julia", "--sysimage", "/proc/self/fd/0", "./x.jl"]` | "reads code from stdin" |
+| Y46 | `["ruby", "-r", "/dev/stdin", "./x.rb", "{{x}}"]` and `["bun", "--preload", "/dev/fd/0", "./x.ts", "{{x}}"]` | "reads code from stdin" |
+| Y30 | `["ruby", "-X", "/tmp", "-e", "puts '{{x}}'"]` | "runs inline code" |
+| Y31 | `["ruby", "--encodin", "utf-8", "./x.rb"]` | "an option tswap doesn't know" |
+| Y32 | `["bun", "exec", "echo {{x}}"]` | "runs inline code" |
+| Y33 | `["bun", "repl"]` and `["bun", "--interactive"]` | "runs inline code" |
+| Y34 | `["bun", "--env-file", ".env", "-e", "console.log('{{x}}')"]` | "runs inline code" |
+| Y35 | `["bun", "x", "python3", "-c", "print('{{x}}')"]` | "runs inline code" (behind `x`, as `bunx`) |
+| Y36 | `["bun", "--import", "data:text/javascript,console.log('{{x}}')", "./x.ts"]` | "runs inline code" |
+| Y37 | `["Rscript", "--file=/dev/stdin", "./x.R", "{{x}}"]` | "reads code from stdin" |
+| Y38 | `["tclsh", "-x", "./s.tcl", "{{x}}"]` and `["wish", "-geometry", "1x1", "./s.tcl"]` | "reads code from stdin" |
+| Y39 | `["jshell", "./x.jsh", "{{x}}"]` and `["jshell", "--no-startup"]` | "reads code from stdin" |
 
 Allowed:
 
@@ -664,6 +785,9 @@ Allowed:
 | YL2 | `["node", "--import", "./setup.mjs", "./x.js", "{{x}}"]`, `["node", "--no-warnings", "./x.js", "{{x}}"]`, `["node", "--env-file=.env", "./x.js", "{{x}}"]`, `["node", "--experimental-loader", "./l.mjs", "./x.js", "{{x}}"]` |
 | YL3 | `["perl", "-Mstrict", "./x.pl", "{{x}}"]`, `["perl", "-MList::Util=sum,max", "./x.pl", "{{x}}"]` |
 | YL4 | `["php", "--php-ini", "x.ini", "./x.php", "{{x}}"]` |
+| YL6 | `["ruby", "--encoding=utf-8", "./x.rb", "{{x}}"]`, `["ruby", "--enable-frozen-string-literal", "./x.rb", "{{x}}"]`, `["ruby", "-rjson", "./x.rb", "{{x}}"]` |
+| YL7 | `["bun", "./x.ts", "{{x}}"]`, `["bun", "run", "deploy", "{{x}}"]`, `["bun", "--env-file", ".env", "./x.ts", "{{x}}"]`, `["bun", "install"]` |
+| YL8 | `["Rscript", "--vanilla", "./x.R", "{{x}}"]`, `["tclsh", "-encoding", "utf-8", "./s.tcl", "{{x}}"]`, `["tclsh", "./s.tcl", "-x", "{{x}}"]` |
 | YL5 | `["julia", "-O3", "./x.jl", "{{x}}"]`, `["julia", "--project", "./x.jl", "{{x}}"]`, `["julia", "--home", "/opt/julia/bin", "./x.jl", "{{x}}"]` |
 
 Break it once:
@@ -680,6 +804,20 @@ Break it once:
 - lua without `i`: Y25 must fail. julia without `i`: Y26 must fail. julia `O` back to `AttachedOnly`: Y27 must fail.
   julia's `ValuedLong` without `--home`: YL5's `--home` row must fail.
 - osascript and expect without `i`: Y28 must fail.
+- Drop the `InputValued`/`InputValuedLong` check: Y40, Y44, Y45 and Y46 must fail. Drop php's `-d` key check: Y41's
+  `-d` row must fail. Drop the `file://` strip: Y44's `--require` row must fail.
+- node's lists from the headings instead of `node_options.cc` (`--cpu-prof-dir` a flag): Y42 must fail.
+- `--entry-url` out of the `data:` check: Y43 must fail.
+- julia's `O` consuming any next word: `InlineCodeBlockTests.cs:94` must fail (allowed).
+- ruby's `ValuedLong` without `--encoding`: YL6's `--encoding=` row must fail. `ClosedLong` refuses it, and Y29 stays
+  refused. ruby without `X`: Y30 must fail.
+  ruby `ClosedLong` false: Y31 must fail.
+- bun without the subcommand rule: Y32, Y33's `repl` row and Y35 must fail. bun's `ValuedLong` without `--env-file`:
+  YL7's `--env-file` row must fail (`ClosedLong` refuses it); with it, Y34 is refused at `-e`.
+- Drop the bun `data:` check: Y36 must fail.
+- Drop Rscript's `--file` rule: Y37 must fail.
+- Drop the tclsh/wish first-word rule: Y38 must fail. Drop its `-encoding` exception: YL8's `-encoding` row must fail.
+- Drop jshell's refusal: Y39 must fail.
 
 T68a rows traced against Task 4. None changes:
 - R81 (`php -S …`): `S` is now valued, so the script position is reached, same `k`.
@@ -688,9 +826,20 @@ T68a rows traced against Task 4. None changes:
 - R100 (`node --no-warnings`): T68a's `OptionRegionExplained` is not taught `KnownLong`, so the broker stays stricter
   and R100 stays refused.
 - R108 (`--check-hash-based-pycs`): valued now; refused at the script position.
+- No T68a row uses php `-f`, node `--import`/`--require` with a stdin path, julia `-L`, or ruby `-r` (traced): C-1 and
+  I-3 change no row.
 - I3 and I9: placeholders, so not judged before substitution; rule D refuses them.
 - I14 (`python3 -m tool`): a third-party module; rule D refuses it.
 - Unchanged and untouched: R43, I16, L16, L19, IL2 and IL4.
+- Round 6:
+  - **R75** (`jshell ./x.jsh {f}`) is now refused first by the jshell rule, with "reads code from stdin". It stays
+    refused, so it is sanctioned by the standing rule: move it into
+    `APlaceholderTheExistingCheckRefuses_KeepsItsMessage` in Task 4's commit.
+  - R72-R74 (`bun add|run|x {…}`): the earlier check still passes them (`add`, `run`, and `x` with a placeholder),
+    and T68a's all-after rule refuses them as today.
+  - R105 (`tclsh -encoding utf-8 {script}`): the `-encoding` exception, so the earlier check passes it and rule D
+    refuses it as today.
+  - R67 and I6 (ruby): unchanged.
 
 ## Interaction with T68a (merged, 101f663)
 
@@ -730,8 +879,10 @@ row names no program T69 touches. There are 0 unexplained changes.
 task's commit carries its own moves and rows, and its message names the sanctioned changes by row ID:
 - Task 1: R65.
 - Task 2: R70, R119 → L31, R172, and R128 once sanctioned.
-- Task 3: R99, and the `OptionRegionExplained` line.
-- Task 4: no broker row changes.
+- Task 3: R99; the `OptionRegionExplained` line, pinned by two new load rows L32 `["/bin/bash", "-o", "pipefail",
+  "./x.sh", "{a}"]` and L33 `["/bin/sh", "-o", "errexit", "./x.sh", "{a}"]` (break-it-once: drop the line, L32 and L33
+  must fail; GLM r5 I-5).
+- Task 4: R75 (round 6, the standing sanction).
 
 New broker rows:
 - **R172** `["/usr/bin/flock", "--start", "0", "/run/lock/x", "/bin/bash", "-c", "{code}"]` in
@@ -751,8 +902,12 @@ New broker rows:
   - Test names stay as they are (no renaming to hide them).
 - **The release-note line** is added in the release PR, not by T69. Give it in the report: "run and broker
   templates: argument shapes that could run a command or code tswap didn't check are now refused, and so is an
-  option of a wrapper such as sudo, timeout or flock, or of a shell, that tswap doesn't know, including an
-  abbreviation: check templates and scripts before upgrading (advisory GHSA-3qjj-r586-r785)." (GLM r2 M-9.)
+  option of a wrapper such as sudo, timeout or flock, or of a shell or interpreter, that tswap doesn't know, including
+  an abbreviation. An interpreter's option that reads code from stdin, from its arguments or from a module is
+  refused too: `python -i`, and `python -m <module>` for every standard-library module except venv, ensurepip,
+  unittest, compileall, py_compile, site, sysconfig, platform, calendar and zipapp; `node -i`, `node --import data:…`;
+  `php -a`; `jshell`; and others. Check templates and scripts before upgrading (advisory GHSA-3qjj-r586-r785)."
+  (GLM r2 M-9, GLM r5 M-4.)
 - **The window before publication.** A fix PR on the public repository shows its test rows as soon as it is opened.
   The owner accepts that window, kept within the hour by the order above (GLM r2 M-8).
 - **After publication** (a follow-up commit the owner asks for; draft it in the report, don't commit it):
@@ -904,3 +1059,39 @@ Write it outside the clone (`/tmp/t69-report.md`, or in your final message), nev
     - Rows Y1-Y28 and YL1-YL5, with break-it-once lines.
     - T68a rows re-traced: none changes.
     - Residual for a later round, under the advisory: ruby's long options, bun, Rscript, tclsh, wish and jshell.
+- **Round 6 (GLM r5; MiMo r5 to be rerun; with the round-5 residual; 2026-12-02).**
+  - **C-1 (Critical):** php's `-f`/`-F`/`--file`/`--process-file` values are checked for stdin, so the new tables
+    don't open `php -f /dev/stdin`. Every value-taking option the tables add was surveyed for a value that names code
+    or a file of code, into a new paragraph "Values that name code or a file of code" with `InputValued`/
+    `InputValuedLong`:
+    - node: `--require`, `--import`, the loaders, `--entry-url` and `--env-file`;
+    - php: `-c`, `-z` and `-d auto_prepend_file`;
+    - julia: `-L`, `-J`;
+    - ruby: `-r`;
+    - bun: `--preload`, `--require`, `--import`, `--config`, `--env-file`.
+
+    A `file://` prefix is stripped first. Rows Y40, Y41, Y44-Y46.
+  - **I-1:** node's arities come from `src/node_options.cc` (`AddOption` member types in `node_options.h`), not the
+    doc headings. Row Y42.
+  - **I-2:** `--entry-url data:` is refused. Row Y43.
+  - **I-3:** see C-1.
+  - **I-4:** option (a), julia's precise `-O`/`-g` reading. `:94` stays refused with no owner question.
+  - **I-5:** broker rows L32 and L33 pin the `OptionRegionExplained` line.
+  - **I-6:** ruby's long options are closed by the residual section. Its nine next-word long options are
+    `ValuedLong`, `--dump` takes only `=` (`next_arg` false at `ruby.c` `is_option_with_arg("dump", Qfalse, Qfalse)`),
+    and an unknown long option is refused. That closes `ruby --encoding utf-8 -e …` exactly (Y29). bun's
+    `--env-file` is valued in its `parse_param!` spec (`<STR>...`, next word), so its row Y34 holds.
+  - **Minors:**
+    - M-1: the X reason fragments.
+    - M-2: sudo `-h`'s next word, and mode letters in clusters.
+    - M-3: the perl `\z` and the `-M'… qw()'` over-refusal.
+    - M-4: the release note names interpreter options and `python -m`.
+    - M-5: jshell is refused outright.
+    - M-6: third-party REPLs stay allowed, said in the brief.
+    - M-7: citations.
+    - M-8: the `WrapperOptionsExplained` comment.
+
+    Also fixed: two step-5 sentences that round 4 had left under step 6.
+  - **Residual interpreters, folded from the draft:** ruby, bun (`exec`, `repl`, `x`), Rscript `--file`,
+    tclsh/wish's leading `-` word, and jshell refused. Rows Y29-Y39 and YL6-YL8; R75 moves under the standing
+    sanction. The brief names no residual inside class 4.
