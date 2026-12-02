@@ -90,7 +90,8 @@ public sealed class RecordVaultStore : IFileVaultStore
 
     /// <summary>
     /// Whole-feature review r1 (GLM Important 2): the entries a load's fold created in memory, by record file, until this
-    /// store writes that record. Until then such a value is only in the conflicted copy the fold read.
+    /// store writes that record. Until then the merge is in memory only: the set-aside value is in whichever of the main
+    /// file and the conflicted copy lost (whole-feature review r2, GLM I-1), so both files must survive.
     /// </summary>
     private readonly Dictionary<string, HashSet<Stamp>> _foldedInMemory = new(StringComparer.Ordinal);
 
@@ -103,10 +104,11 @@ public sealed class RecordVaultStore : IFileVaultStore
 
     /// <summary>
     /// Whole-feature review r1 (GLM Important 2): true when the entry <paramref name="version"/> of
-    /// <paramref name="record"/> was created by a fold in this store's loads (a conflicted copy's value set aside) and the
-    /// record hasn't been written since, so the value is still only in that conflicted copy.
+    /// <paramref name="record"/> was created by a fold in this store's loads and the record hasn't been written since: the
+    /// merge that set the value aside is in memory only, and the value is still only in one of the record's files (the
+    /// main file or a conflicted copy, whichever lost).
     /// </summary>
-    public bool OnlyInConflictedCopy(RecordMetadata record, Stamp version)
+    public bool MergedInMemoryOnly(RecordMetadata record, Stamp version)
     {
         ArgumentNullException.ThrowIfNull(record);
         ArgumentNullException.ThrowIfNull(version);
@@ -2697,7 +2699,7 @@ public sealed class RecordVaultStore : IFileVaultStore
                     next.Fingerprints, next.Previous?.Version, next.Previous?.Fingerprints, next.Extensions));
             }
             _owner.WriteDurable(Path.Combine(recordsDir, write.FileName), bytes);
-            _foldedInMemory.Remove(write.FileName); // its entries are in the main file now
+            _foldedInMemory.Remove(write.FileName); // the merge, its entries included, is in the main file now
             // Decision 4: the copies merged into what was just written are redundant now.
             if (write.Copies is { Count: > 0 } copies)
                 RemoveRedundantCopies(copies);

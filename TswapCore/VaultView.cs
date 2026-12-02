@@ -375,7 +375,7 @@ public sealed class VaultView(RecordVaultStore store, byte[] vaultKey, TextWrite
         if (opened.UnreadableFile is { } file)
             throw new TswapException(SecretsDb.UnreadableRecordText(name, file));
         if (opened.Entry is not { } entry)
-            throw new TswapException($"Secret '{name}' not found{where}");
+            throw new TswapException($"Secret '{printable}' not found{where}");
         byte[] bytes;
         try
         {

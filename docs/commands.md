@@ -329,11 +329,13 @@ naming `x`); `names`, `burned`, `list`, `check`, `redact` and `tocomment` print 
 (`⚠ 1 secret has a value a merge set aside: x. See 'tswap conflicts'.`); a load that sets a value aside warns on
 every command. `names` marks such a secret `[CONFLICT]` (`names --json`: `"conflict": true`).
 
-**Until the next write, the value is only in the conflicted copy.** A command that only reads (`get`, `run`, `names`,
-`conflicts` and the like) folds a sync-conflict copy in memory: the set-aside value is still only in that
-`<hash>.sync-conflict-…` file until a write of that secret puts it in the record (any rotation, `tswap conflicts --ack x`,
-or `sudo tswap vault reindex`). Its warning then ends with `(it is only in that conflicted copy until 'x' is next
-written; don't delete the copy)`. Don't delete such a copy, and don't let a sync tool clean it up, before that write.
+**Until the next write, the merge is in memory only.** A command that only reads (`get`, `run`, `names`, `conflicts` and
+the like) folds a sync-conflict copy in memory: until a write of that secret puts the merge in the record, the
+set-aside value is still in whichever of the two files lost, the main file or the `<hash>.sync-conflict-…` copy, and
+the other holds the current value. Its warning then ends with `(the merge is in memory only until 'x' is next written;
+don't delete either file)`. Keep both files, and don't let a sync tool clean up the copy, until that write: any
+rotation, `sudo tswap vault reindex`, or `tswap conflicts --ack x` when it has an open value to acknowledge (with none it
+writes nothing; then rotate or reindex).
 
 **`tswap conflicts`** (no sudo) lists them, without the values, one block per secret:
 

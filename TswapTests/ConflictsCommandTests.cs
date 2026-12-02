@@ -246,11 +246,11 @@ public sealed class ConflictsCommandTests : IDisposable
     }
 
     /// <summary>
-    /// Whole-feature review r1 (GLM Important 2): a fold made by a load marks its new entries as only in the conflicted
-    /// copy; the store's write of that record clears the mark.
+    /// Whole-feature review r1 (GLM Important 2): a fold made by a load marks its new entries as merged in memory only; the
+    /// store's write of that record clears the mark.
     /// </summary>
     [Fact]
-    public void AFoldInMemory_MarksTheEntryAsOnlyInTheCopy_UntilTheRecordIsWritten()
+    public void AFoldInMemory_MarksTheEntryAsMergedInMemoryOnly_UntilTheRecordIsWritten()
     {
         _f.Conflict();
         var store = new RecordVaultStore(A.Dir, time: new FuncTimeProvider(() => T0.AddMinutes(2)));
@@ -258,7 +258,7 @@ public sealed class ConflictsCommandTests : IDisposable
         using (var view = new VaultView(store, _f.Key, TextWriter.Null))
             record = view.Record(X)!;
         var entry = ValueLineageCodec.Read(record.Extensions).Lineage!.Discarded.Single();
-        Assert.True(store.OnlyInConflictedCopy(record, entry.Version));
+        Assert.True(store.MergedInMemoryOnly(record, entry.Version));
 
         using (var writer = new VaultWriter(store, _f.Key, TextWriter.Null))
         {
@@ -266,7 +266,7 @@ public sealed class ConflictsCommandTests : IDisposable
             writer.Commit();
         }
 
-        Assert.False(store.OnlyInConflictedCopy(record, entry.Version));
+        Assert.False(store.MergedInMemoryOnly(record, entry.Version));
         Assert.False(File.Exists(_f.Path(X) + Copy));
     }
 
@@ -285,6 +285,11 @@ public sealed class ConflictsCommandTests : IDisposable
         Assert.Contains($"  discarded  far future  machine {Short(A)} (this machine)  stamp {far}", Lf(listing.Out));
         Assert.Contains("wrote at far future", get.Err);
         Assert.DoesNotContain("9999-12-31", listing.Out + get.Err);
+        // Whole-feature review r2 (MiMo M-2): --json keeps an ISO time (the clamped maximum), so it stays parseable.
+        var json = A.Run("", "conflicts", X, "--json");
+        using var doc = JsonDocument.Parse(json.Out);
+        var time = doc.RootElement.GetProperty("conflicts")[0].GetProperty("discarded")[0].GetProperty("time").GetString();
+        Assert.Equal("9999-12-31T23:59:59Z", time);
     }
 
     /// <summary>
