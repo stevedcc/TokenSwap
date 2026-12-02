@@ -22,13 +22,13 @@ public static class CliRunner
         }
         catch (TswapException ex)
         {
-            ctx.Console.Error.WriteLine($"\n❌ Error: {ex.Message}");
+            ctx.Console.Error.WriteLine($"\n❌ Error: {Validation.TerminalSafe(ex.Message)}"); // #474
             WriteIfFolderGone(ctx);
             return ex.ExitCode;
         }
         catch (Exception ex)
         {
-            ctx.Console.Error.WriteLine($"\n❌ Error: {ex.Message}");
+            ctx.Console.Error.WriteLine($"\n❌ Error: {Validation.TerminalSafe(ex.Message)}"); // #474
             WriteIfFolderGone(ctx);
             return 1;
         }

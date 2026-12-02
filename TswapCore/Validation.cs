@@ -62,6 +62,36 @@ public static class Validation
     /// <summary>Text echoed in a message: anything outside printable ASCII becomes '?' (no terminal or log injection).</summary>
     public static string Printable(string text) => Regex.Replace(text, @"[^\x20-\x7E]", "?");
 
+    /// <summary>
+    /// Text printed to the terminal as it is otherwise (an exception's message): unlike <see cref="Printable"/>, only the
+    /// control and bidi/format characters become '?' (C0 but TAB and LF, a CR not before LF, DEL, C1, U+200B-U+200F,
+    /// U+202A-U+202E, U+2066-U+2069, U+FEFF); the rest of Unicode stays readable.
+    /// </summary>
+    public static string TerminalSafe(string text)
+    {
+        if (!text.AsSpan().ContainsAny(TerminalUnsafe))
+            return text;
+        return string.Create(text.Length, text, static (span, source) =>
+        {
+            for (var i = 0; i < source.Length; i++)
+            {
+                var c = source[i];
+                var lineEnding = c == '\r' && i + 1 < source.Length && source[i + 1] == '\n'; // Environment.NewLine on Windows
+                span[i] = TerminalUnsafe.Contains(c) && !lineEnding ? '?' : c;
+            }
+        });
+    }
+
+    private static readonly System.Buffers.SearchValues<char> TerminalUnsafe = System.Buffers.SearchValues.Create(
+    [
+        .. Enumerable.Range(0x00, 0x20).Where(c => c is not (0x09 or 0x0A)).Select(c => (char)c),
+        .. Enumerable.Range(0x7F, 0x21).Select(c => (char)c), // DEL and C1
+        .. Enumerable.Range(0x200B, 5).Select(c => (char)c),
+        .. Enumerable.Range(0x202A, 5).Select(c => (char)c),
+        .. Enumerable.Range(0x2066, 4).Select(c => (char)c),
+        (char)0xFEFF,
+    ]);
+
     /// <summary>True when <paramref name="text"/> is a valid field name.</summary>
     public static bool IsFieldName(string text) => TswapCore.Fields.FieldRules.ValidateName(text) is null;
 

@@ -107,12 +107,12 @@ internal static class CliHost
         // (e.g. malformed TSWAP_TEST_KEY), keeping the same output format.
         catch (TswapException ex)
         {
-            console.Error.WriteLine($"\n❌ Error: {ex.Message}");
+            console.Error.WriteLine($"\n❌ Error: {Validation.TerminalSafe(ex.Message)}"); // #474
             return ex.ExitCode;
         }
         catch (Exception ex)
         {
-            console.Error.WriteLine($"\n❌ Error: {ex.Message}");
+            console.Error.WriteLine($"\n❌ Error: {Validation.TerminalSafe(ex.Message)}"); // #474
             return 1;
         }
     }
