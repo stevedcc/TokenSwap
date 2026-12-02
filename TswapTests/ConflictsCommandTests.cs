@@ -631,6 +631,8 @@ public sealed class ConflictsCommandTests : IDisposable
     [Fact]
     public void Clear_WithoutSudo_IsRefused_TheFileUnchanged()
     {
+        if (Environment.IsPrivilegedProcess)
+            return; // only meaningful when this process is unprivileged (Windows CI runs elevated; see SlotCommandTests)
         Folded();
         var before = _f.Snapshot();
         A.Sudo = false;
@@ -638,7 +640,8 @@ public sealed class ConflictsCommandTests : IDisposable
         var (exit, _, stderr) = A.Run("", "conflicts", "--clear", X);
 
         Assert.Equal(1, exit);
-        Assert.Contains("The 'conflicts --clear' command requires sudo", stderr);
+        // Platform-neutral (AGENTS.md): Windows says "requires an administrator prompt".
+        Assert.Contains("The 'conflicts --clear' command requires", stderr);
         AssertUnchanged(before, _f.Snapshot());
     }
 
@@ -859,7 +862,7 @@ public sealed class ConflictsCommandTests : IDisposable
             stderr.Trim().Replace("❌ Error: ", "", StringComparison.Ordinal));
         Assert.Empty(stdout);
         Assert.Empty(_f.RecordsDecrypted);
-        Assert.DoesNotContain("requires sudo", stderr);
+        Assert.DoesNotContain("command requires", stderr); // platform-neutral: no sudo refusal on any OS
         AssertUnchanged(before, _f.Snapshot());
     }
 
