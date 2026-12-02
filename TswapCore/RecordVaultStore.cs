@@ -583,6 +583,9 @@ public sealed partial class RecordVaultStore : IFileVaultStore
         /// <summary>Brief T60 (#312), ruling R27: the record is unreadable because of R2's false conflict.</summary>
         public bool FormatTwoHolding { get; init; }
 
+        /// <summary>Brief T61 (code review r1 I-2): the conflicted copies read but skipped as unusable, with their bytes (by file name).</summary>
+        public IReadOnlyList<(string Name, byte[] Bytes)> SkippedCopies { get; init; } = [];
+
         /// <summary>Ruling R27: the file names of the inputs read from format 2 files (main by its name, a copy by its own), ordinal.</summary>
         public IReadOnlyList<string> FormatTwoFiles { get; init; } = [];
 
@@ -1596,10 +1599,11 @@ public sealed partial class RecordVaultStore : IFileVaultStore
         // Brief T60 (#312), Task 4: the copies' notes, printed after the merge (a copy whose current version became a new
         // entry gets the conflict warning instead).
         List<(ConflictWarning Copy, Stamp Version)> notes = [];
+        List<(string Name, byte[] Bytes)> skipped = [];
         foreach (var copy in copies)
         {
             var path = Path.Combine(RecordsDir, copy.ConflictingFilename);
-            byte[] bytes;
+            byte[]? bytes = null;
             SecretRecord copyState;
             try
             {
@@ -1612,6 +1616,8 @@ public sealed partial class RecordVaultStore : IFileVaultStore
             {
                 var reason = ex is CryptographicException ? "it can't be decrypted or authenticated" : ex.Message;
                 warnings?.WriteLine(UnusableCopyText(copy.ConflictingFilename, copy.Tool, fileName, reason));
+                if (bytes is not null)
+                    skipped.Add((copy.ConflictingFilename, bytes));
                 continue;
             }
             ObserveAll(copyState);
@@ -1624,7 +1630,7 @@ public sealed partial class RecordVaultStore : IFileVaultStore
                 formatTwoFiles.Add(copy.ConflictingFilename);
         }
         if (main.UnreadableReason is not null || inputs.Count == 0)
-            return main with { FoldedCopies = folded };
+            return main with { FoldedCopies = folded, SkippedCopies = skipped };
         var newer = NewerLineagesOf(inputs.Select(i => i.Extensions));
         var name = inputs[0].Name;
 
@@ -1672,7 +1678,7 @@ public sealed partial class RecordVaultStore : IFileVaultStore
             FoldedInMemory(fileName, created);
             ConflictCreated?.Invoke(MetadataWithSets(merged));
         }
-        return main with { State = merged, FoldedCopies = folded, MainState = main.State, Inputs = inputs, NewerLineages = newer };
+        return main with { State = merged, FoldedCopies = folded, MainState = main.State, Inputs = inputs, NewerLineages = newer, SkippedCopies = skipped };
     }
 
     private LoadedRecord ReadRecord(string fileName, byte[] key)

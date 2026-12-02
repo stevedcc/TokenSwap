@@ -279,6 +279,16 @@ public sealed class AcceptRollbackTests : IDisposable
         Assert.Contains($"Secret '{Name}' not found", err);
     }
 
+    [Fact]
+    public void DeleteOfAFlaggedRecord_Refused_ThenAccept_ThenDeleted()
+    {
+        RolledBack();
+        Assert.Equal(1, A.Run("", "delete", Name).Exit);
+        A.Ok("", "vault", "accept-rollback", Name);
+        Assert.Equal(0, A.Run("", "delete", Name).Exit);
+        Assert.Equal(RecordType.Tombstone, _f.Record(Name).Type);
+    }
+
     // ── Task 2's rows that need the accept (P1/P2 through the seams) ────────────────
 
     [Fact]

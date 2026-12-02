@@ -309,6 +309,9 @@ public sealed class RollbackDetectionTests : IDisposable
 
         Assert.DoesNotContain("⚠", err);
         Assert.NotEqual(before, File.ReadAllBytes(SeenRecordsPath(A)));
+        // Code review r1 M-4: the floor is B's rotation exactly.
+        var floor = Floors(SeenRecordsPath(A))[_f.FileOf(Name)];
+        Assert.Equal((_f.Record(Name).Write, _f.Record(Name).Version), (floor.Write, floor.Version));
     }
 
     [Theory]
@@ -616,21 +619,22 @@ public sealed class RollbackDetectionTests : IDisposable
             case "damaged": File.WriteAllText(path, "not json"); break;
             case "newer": File.WriteAllText(path, "{\"Format\":2}"); break;
         }
-        if (state == "unreadable")
+        // The unreadable case: the platform-neutral Read seam (code review r1 I-3), on every OS.
+        Action<RecordVaultStore>? arm = state == "unreadable"
+            ? store => store.Seen!.Read = p => p == path ? throw new IOException("EIO") : File.ReadAllBytes(p)
+            : null;
+
+        var (exit, _, err) = _f.Run(A, arm, "probe", $"{{{{{Name}:discarded}}}}");
+
+        Assert.True(exit == 0, err);
+        Assert.Equal(["probe", "marker-e"], _f.Pty.Argv);
+        Assert.DoesNotContain("is a burned value", err);
+        switch (state)
         {
-            if (OperatingSystem.IsWindows())
-                return; // the unreadable case uses a mode-000 file (Unix); the Read seam row covers Unreadable elsewhere
-            File.SetUnixFileMode(path, UnixFileMode.None);
-        }
-        try
-        {
-            var (_, _, err) = _f.Run(A, "probe", $"{{{{{Name}:discarded}}}}");
-            Assert.DoesNotContain("is a burned value", err);
-        }
-        finally
-        {
-            if (state == "unreadable")
-                File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            case "damaged": Assert.Contains($"{path} can't be read (it is not valid JSON)", err); break;
+            case "newer": Assert.Contains($"{path} was written by a newer tswap", err); break;
+            case "unreadable": Assert.Contains($"{path} can't be read now (EIO)", err); break;
+            default: Assert.DoesNotContain(path, err); break;
         }
     }
 
@@ -774,6 +778,19 @@ public sealed class RollbackDetectionTests : IDisposable
     }
 
     [Fact]
+    public void SaveTimeCheck_ACopyWhoseMergeThrows_WrittenAnyway()
+    {
+        // Code review r1 M-8: the row's second shape: a copy that decodes but whose merge with the rest throws.
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        _f.SetAll(T0.AddMinutes(2));
+        var conflicting = _f.Record(Name) with { CreatedMs = 1 }; // the same version, other content
+        var (exit, _, err) = WithStore(A, store => store.BeforeSaveCheck = () => Older032.Plant(A, _f.Key, conflicting, Copy),
+            "marker-v2", "ingest", "--rotate", Name);
+        Assert.True(exit == 0, err);
+        Assert.True(File.Exists(_f.Path(Name) + Copy));
+    }
+
+    [Fact]
     public void SaveTimeCheck_UndecodableOrUnmergeableCopy_WrittenAnyway()
     {
         Write(A, Name, "marker-v1", T0.AddMinutes(1));
@@ -808,16 +825,167 @@ public sealed class RollbackDetectionTests : IDisposable
     [Fact]
     public void FloorEverywhere_AddAndFormatTwoRotate_DecryptAsWithoutT61()
     {
+        // Code review r1 M-7: `add a` of a new value over a floored format 3 record (WriteCommandDecryptionTests'
+        // Add_ChangedValue: a's file once, no value), and `rotate b` of a floored format 2 record (b's file once in each).
         Write(A, Name, "marker-v1", T0.AddMinutes(1));
         A.Ok("", "names");
-        List<string> decrypted = [];
-        var (exit, _, err) = WithStore(A, store => store.RecordDecrypted = decrypted.Add, "marker-new", "ingest", Other);
+        List<string> records = [];
+        List<string> values = [];
+        void Arm(RecordVaultStore store)
+        {
+            store.RecordDecrypted = records.Add;
+            store.ValueDecrypted = (file, _) => values.Add(file);
+        }
+        var (exit, _, err) = WithStore(A, Arm, "marker-new\nmarker-new\n", "add", Name);
         Assert.True(exit == 0, err);
-        Assert.Empty(decrypted);
-        decrypted.Clear();
-        (exit, _, err) = WithStore(A, store => store.RecordDecrypted = decrypted.Add, "marker-v2", "ingest", "--rotate", Name);
+        Assert.Equal([_f.FileOf(Name)], records);
+        Assert.Empty(values);
+
+        using var f2 = new DiscardedFleet(formatTwo: true);
+        f2.SetNow(f2.A, T0.AddMinutes(1));
+        f2.A.Ok("marker-b1", "ingest", Other);
+        f2.A.Ok("", "names");
+        records.Clear();
+        values.Clear();
+        f2.A.StoreOpened = Arm;
+        (exit, _, err) = f2.A.Run("marker-b2", "ingest", "--rotate", Other);
+        f2.A.StoreOpened = null;
         Assert.True(exit == 0, err);
-        Assert.Equal([_f.FileOf(Name)], decrypted);
+        Assert.Equal([f2.FileOf(Other)], records);
+        Assert.Equal([f2.FileOf(Other)], values);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FullDecodePath_AnUnusableCopy_IsDecryptedOnce_NotAgainAtSave(bool anotherCopyArrives)
+    {
+        using var f2 = new DiscardedFleet(formatTwo: true);
+        f2.SetNow(f2.A, T0.AddMinutes(1));
+        f2.A.Ok("marker-v1", "ingest", Name);
+        File.WriteAllBytes(f2.Path(Name) + Copy, [2, 9, 9, 9]); // a format 2 byte, then garbage: unusable
+        f2.SetAll(T0.AddMinutes(2));
+        List<string> records = [];
+        List<string> values = [];
+        f2.A.StoreOpened = store =>
+        {
+            store.RecordDecrypted = records.Add;
+            store.ValueDecrypted = (file, _) => values.Add(file);
+            // With another (new) copy arriving the state on disk has changed, so the save decodes: the unchanged
+            // unusable copy must still be skipped (the Decoded branch's skip rule).
+            if (anotherCopyArrives)
+                store.BeforeSaveCheck = () => File.WriteAllBytes(f2.Path(Name) + " (1)", [2, 7, 7]);
+        };
+        var (exit, _, err) = f2.A.Run("marker-v2", "ingest", "--rotate", Name);
+        f2.A.StoreOpened = null;
+        Assert.True(exit == 0, err);
+        Assert.Equal(1, records.Count(r => r == f2.FileOf(Name) + Copy));
+        Assert.Equal(1, records.Count(r => r == f2.FileOf(Name)));
+        Assert.DoesNotContain(f2.FileOf(Name) + Copy, values);
+    }
+
+    [Fact]
+    public void ConcurrentBurns_OfOneVersion_NoWarning()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        var before = Bytes(Name);
+        _f.SetNow(A, T0.AddMinutes(2));
+        A.Ok("", "burn", Name, "a");
+        var aBurn = Bytes(Name);
+        PutBack(Name, before);
+        _f.SetNow(B, T0.AddMinutes(2).AddSeconds(5));
+        B.Ok("", "burn", Name, "b");
+        File.WriteAllBytes(_f.Path(Name) + Copy, aBurn);
+        _f.SetAll(T0.AddMinutes(3));
+        Assert.DoesNotContain("⚠", A.Run("", "names").Err);
+        Assert.DoesNotContain("⚠", B.Run("", "names").Err);
+    }
+
+    [Fact]
+    public void R2WithOnlyAnUnusableCopy_NeverSeen_OnlyTheCopyWarning()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        foreach (var seen in Directory.GetFiles(A.Dir, "seen-records-*"))
+            File.Delete(seen); // never seen
+        File.Move(_f.Path(Name), _f.Path(Name) + Copy);
+        File.WriteAllBytes(_f.Path(Name) + Copy, [3, 1, 2]);
+        var err = A.Run("", "names").Err;
+        Assert.Contains("can't be", err);
+        Assert.DoesNotContain("is missing from the vault folder", err);
+    }
+
+    [Fact]
+    public void P1At64Entries_FloorRaisedAtSave_TheOlderRefusalWithTheOrderSentence()
+    {
+        AtTheCap(rolledBack: false);
+        var opened = Bytes(Name);
+        var (exit, _, err) = WithStore(A, store => store.BeforeSaveCheck = () =>
+        {
+            Write(B, Name, "marker-b", T0.AddMinutes(4), rotate: true);
+            A.Ok("", "names");
+            File.WriteAllBytes(_f.Path(Name), opened);
+        }, "marker-v9", "ingest", "--rotate", Name);
+        Assert.Equal(1, exit);
+        Assert.Contains(OlderRefusal(Name) + " " + OrderSentence(Name) + " Nothing was written.", err);
+        Assert.Equal(opened, Bytes(Name));
+    }
+
+    [Fact]
+    public void RolledBackAt64_TheRepairSequenceWorks()
+    {
+        var (other, _) = AtTheCap(rolledBack: true);
+        Assert.Equal(1, A.Run("", "vault", "merge", other, "--yes").Exit);
+        Assert.Equal(1, A.Run("", "conflicts", "--clear", Name).Exit);
+        Assert.Equal(0, A.Run("", "vault", "accept-rollback", Name).Exit);
+        Assert.Equal(0, A.Run("", "conflicts", "--clear", Name).Exit);
+        var merge = A.Run("", "vault", "merge", other, "--yes");
+        Assert.True(merge.Exit == 0, merge.Err);
+    }
+
+    /// <summary>Round 13 (c): the cap lookup in CheckEntryCaps, for both callers, through every state.</summary>
+    [Theory]
+    [InlineData(false, "older")]
+    [InlineData(true, "older")]
+    [InlineData(false, "no-floor")]
+    [InlineData(true, "none")]
+    [InlineData(false, "missing-state")]
+    [InlineData(true, "no-vault-id")]
+    [InlineData(false, "seen-missing")]
+    [InlineData(true, "seen-damaged")]
+    [InlineData(false, "seen-newer")]
+    [InlineData(true, "seen-unreadable")]
+    public void CheckEntryCaps_TheLookup(bool merge, string state)
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        A.Ok("", "names");
+        var file = _f.FileOf(Name);
+        var path = SeenRecordsPath(A);
+        var store = new RecordVaultStore(A.Dir, time: new FuncTimeProvider(() => T0.AddMinutes(2)));
+        store.LoadConfig();
+        var vaultId = Convert.FromBase64String(A.Config.VaultId!);
+        var floors = Floors(path);
+        var current = SeenFloor.Observe(_f.Record(Name));
+        var session = new RecordVaultStore.SeenSession(vaultId, new SeenRecordsFile(SeenFileState.Present, floors), notice: false);
+        switch (state)
+        {
+            case "older": session.AsLoaded[file] = current with { Write = At(T0, 0x01) }; break;
+            case "no-floor": floors.Remove(file); WriteFloors(path, floors); session.AsLoaded[file] = current; break;
+            case "none": session.AsLoaded[file] = current; break;
+            case "missing-state": break;
+            case "seen-missing": File.Delete(path); session.AsLoaded[file] = current with { Write = At(T0, 0x01) }; break;
+            case "seen-damaged": File.WriteAllText(path, "not json"); session.AsLoaded[file] = current with { Write = At(T0, 0x01) }; break;
+            case "seen-newer": File.WriteAllText(path, "{\"Format\":2}"); session.AsLoaded[file] = current with { Write = At(T0, 0x01) }; break;
+            case "seen-unreadable":
+                store.Seen!.Read = p => p == path ? throw new IOException("EIO") : File.ReadAllBytes(p);
+                session.AsLoaded[file] = current with { Write = At(T0, 0x01) };
+                break;
+        }
+        var entries = Enumerable.Range(1, 65).Select(i => Entry(Name, At(T0.AddSeconds(i)), $"marker-e{i}")).ToList();
+        var extensions = WithEntries(Name, entries).Extensions;
+        var ex = Assert.Throws<TswapException>(() => store.CheckEntryCaps([(file, Name, extensions, CapExemption.None)], merge,
+            state == "no-vault-id" ? null : session));
+        var rolledBack = state == "older";
+        Assert.Equal(merge ? MergeCap(Name, rolledBack) : Cap(Name, rolledBack), ex.Message);
     }
 
     // ── concurrent saves through the seams ───────────────────────────────────────────
@@ -831,16 +999,20 @@ public sealed class RollbackDetectionTests : IDisposable
         var path = SeenRecordsPath(A);
         var big = new Stamp(new Hlc(T0.AddMinutes(9).ToUnixTimeMilliseconds(), 0), new byte[16]);
 
+        var smaller = new Stamp(new Hlc(T0.ToUnixTimeMilliseconds(), 0), new byte[16]);
         WithStore(A, store => store.BeforeSeenSave = () =>
         {
             var floors = Floors(path);
             var f = floors[file];
-            floors[file] = f with { Write = big };
+            // Code review r1 M-3: a larger Write and a smaller pair (an older version, a burn) on disk.
+            floors[file] = f with { Write = big, Version = smaller, Burn = smaller };
             WriteFloors(path, floors);
         }, "", "names");
 
         var after = Floors(path)[file];
         Assert.Equal(big, after.Write);
+        Assert.Equal(_f.Record(Name).Version, after.Version); // the pair whole from P1's larger version
+        Assert.Null(after.Burn);
     }
 
     private static Dictionary<string, RecordFloor> Floors(string path)
@@ -1080,16 +1252,68 @@ public sealed class RollbackDetectionTests : IDisposable
         Assert.Equal(seen, File.ReadAllBytes(path));
     }
 
-    [Fact]
-    public void WriteThrewAndTheSaveFails_TheOriginalErrorStands()
+    /// <summary>
+    /// Code review r1 M-2: a write session whose write already threw (the save-time refusal; a vault write that fails),
+    /// and the end save then fails (its re-read throws a TswapException, or its write an OwnerSwitchException): the original
+    /// error and exit code stand, and the write-failure warning is printed.
+    /// </summary>
+    [Theory]
+    [InlineData("read")]
+    [InlineData("write")]
+    public void WriteThrewAndTheSaveFails_TheOriginalErrorStands(string failing)
     {
-        RolledBackValue(A);
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        var opened = Bytes(Name);
+        _f.SetAll(T0.AddMinutes(2));
         var path = SeenRecordsPath(A);
-        var (exit, _, err) = WithStore(A, store => store.BeforeSeenSave = () => store.Seen!.Write = (_, _) =>
-            throw new OwnerSwitchException("switch failed", 7), "marker-v3", "ingest", "--rotate", Name);
+        var armed = false;
+        var (exit, _, err) = WithStore(A, store =>
+        {
+            if (armed)
+                return; // the nested `names` below runs on A too: arm only the rotate's store
+            armed = true;
+            store.BeforeSaveCheck = () =>
+            {
+                Write(B, Name, "marker-v2", T0.AddMinutes(2), rotate: true);
+                A.Ok("", "names");
+                File.WriteAllBytes(_f.Path(Name), opened);
+            };
+            store.BeforeSeenSave = () =>
+            {
+                if (failing == "read")
+                    store.Seen!.Read = p => p == path ? throw new TswapException("owner can't read it") : File.ReadAllBytes(p);
+                else
+                {
+                    File.Delete(path); // the save then has a floor to write
+                    store.Seen!.Write = (_, _) => throw new OwnerSwitchException("switch failed", 7);
+                }
+            };
+        }, "marker-v3", "ingest", "--rotate", Name);
         Assert.Equal(1, exit);
         Assert.Contains(OlderRefusal(Name), err);
-        _ = path;
+        Assert.Contains(failing == "read" ? "can't be written (owner can't read it)" : "can't be written (switch failed)", err);
+    }
+
+    [UnixFact("a read-only records folder")]
+    public void AVaultWriteThatFails_AndTheSaveFails_TheOriginalErrorStands()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        foreach (var seen in Directory.GetFiles(A.Dir, "seen-records-*"))
+            File.Delete(seen); // so the end save has something to write
+        var mode = File.GetUnixFileMode(A.RecordsDir);
+        File.SetUnixFileMode(A.RecordsDir, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        try
+        {
+            var (exit, _, err) = WithStore(A, store => store.BeforeSeenSave = () => store.Seen!.Write = (_, _) =>
+                throw new OwnerSwitchException("switch failed", 7), "marker-v2", "ingest", "--rotate", Name);
+            Assert.NotEqual(0, exit);
+            Assert.NotEqual(7, exit);
+            Assert.Contains("can't be written (switch failed)", err);
+        }
+        finally
+        {
+            File.SetUnixFileMode(A.RecordsDir, mode);
+        }
     }
 
     [Fact]
@@ -1613,7 +1837,9 @@ public sealed class RollbackDetectionTests : IDisposable
     public void NewTexts_HoldNoMarker()
     {
         RolledBackValue(A);
-        var all = A.Run("", "names").Err + A.Run("marker-v3", "ingest", "--rotate", Name).Err + A.Run("", "delete", Name).Err;
+        // Code review r1 M-5: both streams.
+        var all = string.Concat(new[] { A.Run("", "names"), A.Run("marker-v3", "ingest", "--rotate", Name), A.Run("", "delete", Name) }
+            .Select(r => r.Out + r.Err));
         foreach (var marker in new[] { "marker-v1", "marker-v2", "marker-v3" })
             foreach (var form in Redaction.Variants(marker))
                 Assert.DoesNotContain(form, all);
@@ -1627,7 +1853,9 @@ public sealed class RollbackDetectionTests : IDisposable
         var texts = string.Join("\n", SeenFloor.OlderWarning(new string('a', 64), floor, merged, true),
             SeenFloor.MissingWarning(new string('a', 64), floor, true), SeenFloor.Summary([("a", "x"), ("b", null)], true),
             SeenFloor.Refusal("x", Rollback.Older, true, true, true), SeenFloor.Refusal("x", Rollback.Missing, true, false, true),
-            SeenFloor.ReindexRefusal(["f"], true));
+            SeenFloor.ReindexRefusal(["f"], true),
+            string.Join("\n", SeenFloor.R4Lines("x", new FloorCheck(Rollback.None, [new FloorEntry(floor.Write, false)],
+                [new FloorEntry(floor.Write, true)], [new FloorEntry(floor.Write, false)]), true)));
         Assert.DoesNotContain("sudo", texts);
         Assert.DoesNotContain("&&", texts);
         Assert.Contains("'tswap vault merge <a newer copy>' (from an elevated command prompt)", texts);

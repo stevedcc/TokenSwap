@@ -229,7 +229,10 @@ public sealed partial class RecordVaultStore
     public void RestoreSlots(Keyring.Keyring folder, IReadOnlyList<Slot> slots) => WriteKeyring(folder with { Slots = [.. folder.Slots, .. slots] });
 
     /// <summary>Brief T61: one record's files as an operation read them, for the save-time check (step 2).</summary>
-    /// <param name="Files">Every file name the operation read for the record (main and copies, usable or not) with its bytes.</param>
+    /// <param name="Files">
+    /// Every file the operation read for the record, with its bytes: the main file, the copies it folded, and the copies it
+    /// read but skipped as unusable (on the full-decode path, <see cref="LoadedRecord.SkippedCopies"/>).
+    /// </param>
     /// <param name="Metadata">Format 3 inputs decoded on the metadata path, by file name (null: the record was decoded whole).</param>
     /// <param name="Decoded">Inputs decoded whole, by file name (null: the metadata path).</param>
     internal sealed record RecordSnapshot(
@@ -329,6 +332,9 @@ public sealed partial class RecordVaultStore
             files[Path.GetFileName(path)] = bytes;
             decoded[Path.GetFileName(path)] = input;
         }
+        // Code review r1 (I-2): the copies the open skipped as unusable, by their bytes, so an unchanged one isn't decoded again.
+        foreach (var (name, bytes) in record.SkippedCopies)
+            files[name] = bytes;
         var merged = SeenFloor.Observe(state) with { LineageUnknown = record.NewerLineages.Count > 0 };
         ObserveRecord(session, record.FileName, merged, PersistedLineage.Of(inputs), new RecordSnapshot(files, null, decoded));
     }
@@ -561,9 +567,11 @@ public sealed partial class RecordVaultStore
             List<SecretRecord> inputs = [];
             foreach (var (name, bytes) in now)
             {
-                if (snapshot.Files.TryGetValue(name, out var old) && old.AsSpan().SequenceEqual(bytes) && decodedWhole.TryGetValue(name, out var kept))
+                if (snapshot.Files.TryGetValue(name, out var old) && old.AsSpan().SequenceEqual(bytes))
                 {
-                    inputs.Add(kept);
+                    // Unchanged: its decoded state when it was used, else a copy the open skipped as unusable (still unusable).
+                    if (decodedWhole.TryGetValue(name, out var kept))
+                        inputs.Add(kept);
                     continue;
                 }
                 try
@@ -571,8 +579,7 @@ public sealed partial class RecordVaultStore
                     var state = DecodeFull(name, bytes, key);
                     if (FilenameHasher.ToFilename(state.RecordId) != fileName)
                         continue;
-                    var merged = RecordMerge.MergeAll([.. inputs, state]);
-                    _ = merged;
+                    _ = RecordMerge.MergeAll([.. inputs, state]);
                     inputs.Add(state);
                     if (name != fileName)
                         extra.Add((SeenFloor.Observe(state), PersistedLineage.Of([state])));

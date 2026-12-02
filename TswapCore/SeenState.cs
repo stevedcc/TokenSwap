@@ -450,8 +450,7 @@ internal sealed partial class SeenState(string configDir, DirectoryOwnerMatcher 
     }
 
     /// <summary>
-    /// The write-failure warning: once per command (the first failure, whichever file; again in a long-lived store only
-    /// after a later write succeeded).
+    /// The write-failure warning: once per store (the first failure, whichever file); in the CLI that is once per command.
     /// </summary>
     public void WriteFailed(string path, string message)
     {
