@@ -49,6 +49,9 @@ internal sealed record FilledFilesEnvironment
     /// <summary>The effective uid (Unix).</summary>
     public Func<uint> EffectiveUid { get; init; } = () => new UnixOwnership().EffectiveUid;
 
+    /// <summary>Opens a filled copy for writing (a test seam: the disk can't be made to fail in a test).</summary>
+    public Func<string, FileStreamOptions, Stream> OpenCopy { get; init; } = (path, options) => new FileStream(path, options);
+
     /// <summary>The sweep's clock.</summary>
     public TimeProvider Time { get; init; } = TimeProvider.System;
 
@@ -162,10 +165,15 @@ internal sealed class FilledFiles : IDisposable
             var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
             if (!OperatingSystem.IsWindows())
                 options.UnixCreateMode = PrivateFile;
-            using var stream = new FileStream(copy, options);
+            using var stream = _env.OpenCopy(copy, options);
             _files.Add(copy); // ours from here on: cleanup zeroes and deletes it, also after a failed write
             stream.Write(bytes);
             stream.Flush();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // #474 review M-7: a refusal, not a raw IO exception; the copy's name is the source's, so it is shown escaped.
+            throw new TswapException($"Couldn't write the filled copy {Validation.Printable(copy)}: {Validation.Printable(ex.Message)}");
         }
         finally
         {

@@ -967,15 +967,23 @@ public sealed class RunFileTokenTests : IDisposable
 
     // #474 sweep: run's {{@file}} messages that name the token, the path, the OS's message or a marker read from the
     // file show it escaped (printable ASCII, as every other printed name is); the malformed and unknown-suffix token
-    // refusals are in RunFileToken_EmptyOrNestedTokenRefused and RunToken_UnknownSuffix_ShownEscaped. A file name can hold an ESC on Unix only (Windows refuses control characters in names).
-    [UnixFact("an ESC in a file name")]
+    // refusals are in RunFileToken_EmptyOrNestedTokenRefused and RunToken_UnknownSuffix_ShownEscaped. A file name can
+    // hold an ESC on Unix only (Windows refuses control characters in names), so the tests that create one are Unix only.
+    // Review M-8: a missing file is created by nobody, so this one runs on Windows too, where opening a name with an ESC
+    // may fail as an invalid name ("Can't read") rather than as a missing file.
+    [Fact]
     public void RunFileToken_MissingFile_NamedEscaped()
     {
         var (exit, _, err) = Run("run", "helm", "template", "-f", "{{@mi\u001b[2Jss.yaml}}");
 
         Assert.NotEqual(0, exit);
-        Assert.Contains("File 'mi?[2Jss.yaml' (", err, StringComparison.Ordinal);
-        Assert.Contains("mi?[2Jss.yaml) not found.", err, StringComparison.Ordinal);
+        if (OperatingSystem.IsWindows())
+            Assert.Matches(@"(File|Can't read) 'mi\?\[2Jss\.yaml' \(", err);
+        else
+        {
+            Assert.Contains("File 'mi?[2Jss.yaml' (", err, StringComparison.Ordinal);
+            Assert.Contains("mi?[2Jss.yaml) not found.", err, StringComparison.Ordinal);
+        }
         Assert.DoesNotContain("\u001b", err, StringComparison.Ordinal);
         Assert.Equal(0, _pty.Starts);
     }
@@ -1019,6 +1027,24 @@ public sealed class RunFileTokenTests : IDisposable
         Assert.True(exit == 0, err);
         Assert.Contains("Found files: v?[2Jals.yaml", stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("\u001b", stdout, StringComparison.Ordinal);
+    }
+
+    // Review M-7: a failed write of the filled copy is a refusal naming the copy escaped (its name is the source's), not
+    // a raw IOException through the generic printer. The disk can't be made to fail here, so the copy's open is the seam.
+    [UnixFact("an ESC in a file name")]
+    public void RunFileToken_CopyWriteFails_RefusalNamesTheCopyEscaped()
+    {
+        WriteFile("wr\u001b[2Jite.yaml", ValuesYaml);
+        _env = _env with { OpenCopy = (path, _) => throw new IOException($"No space left on device : '{path}'") };
+
+        var (exit, _, err) = Run("run", "helm", "template", "-f", "{{@wr\u001b[2Jite.yaml}}");
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains("Couldn't write the filled copy ", err, StringComparison.Ordinal);
+        Assert.Contains("wr?[2Jite.yaml: No space left on device : '", err, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u001b", err, StringComparison.Ordinal);
+        Assert.Equal(0, _pty.Starts);
+        Assert.Empty(RunFolders()); // the folder is removed after the failed write
     }
 
     [Fact]
