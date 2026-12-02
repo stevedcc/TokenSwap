@@ -607,14 +607,21 @@ public static class BrokerTemplateValidator
 
     // Rule F: rsync's long options whose value is a command, a configuration, a file or a folder rsync reads or writes.
     // Checked against rsync 3.5.2 (rsync --help: every option taking FILE, DIR or a command) and rsync's options.c
-    // long-option table on the master branch as of 2026-12-02 (:789, :790, :823 for the three options newer than 3.5.2).
-    // An rsync option added later is unknown and is a residual: recheck the list when upgrading.
+    // long-option table on the master branch as of 2026-12-02 (commit 4da56401d840; :789, :790, :823 for the three options
+    // newer than 3.5.2, and :821, --rrsync-log-file, hidden from --help). Code review r1: the whole table, DOC_HIDDEN entries
+    // included, was rescanned for options that take a value; every one naming a command, a file or a folder is here. The
+    // rest take a number, a size, a mode, a name list, a format, a charset, an algorithm, a time or socket options
+    // (--chmod-dest, --skip-dir-with: a mode and a marker file name); --copy-as, --chown, --usermap and --groupmap pick a
+    // user or group (warned in BROKER.md). An rsync option added later is unknown and is a residual: recheck the list when
+    // upgrading.
     private static readonly string[] RsyncRefusedLong =
         ["--rsh", "--rsync-path", "--remote-option", "--config", "--dparam",
          "--password-file", "--files-from", "--exclude-from", "--include-from", "--filter", "--early-input", "--read-batch",
          "--compare-dest", "--copy-dest", "--link-dest", "--backup-dir", "--temp-dir", "--partial-dir", "--log-file",
          "--write-batch", "--only-write-batch", "--confine-root",
-         "--compare-dest-per-dir", "--copy-dest-per-dir", "--placement-log"];
+         "--compare-dest-per-dir", "--copy-dest-per-dir", "--placement-log",
+         // Code review r1 (MiMo 2): hidden from --help (POPT_ARGFLAG_DOC_HIDDEN, options.c:821), a log file rsync writes.
+         "--rrsync-log-file"];
 
     // Rule F: real rsync options that are prefixes of a refused one, which popt takes as themselves (the complete set).
     private static readonly string[] RsyncExactOptions = ["--exclude", "--include", "--partial", "--backup"];
@@ -700,6 +707,12 @@ public static class BrokerTemplateValidator
         bool InFindGroup(int k) =>
             positions.Any(f => f < k && IsFind(argv[f]) && FindGroups(f).Any(g => g.Start <= k && k < g.End));
 
+        // A word's literal text: its literal segments joined (a pure placeholder's is empty). Code review r1 (MiMo 1): every
+        // "starts with" option test in rules E, F and H reads it, so an argument segment before an option ({a}--rsh={x},
+        // a matching "") can't hide the option; a word whose literal text starts with '-' after an argument segment
+        // counts as an option word (fail closed).
+        string Lit(int i) => string.Concat(parts[i].Where(s => !s.IsArg).Select(s => s.Text));
+
         IEnumerable<BrokerTemplateArg> ArgsOf(int k) => parts[k].Where(p => p.IsArg).Select(p => args[p.Text]);
 
         // dashWords: whether a caller's value can choose the option name of word i.
@@ -778,7 +791,7 @@ public static class BrokerTemplateValidator
             int? found = null;
             for (var j = p + 1; j < argv.Count && found is null; j++)
             {
-                var literal = string.Concat(parts[j].Where(s => !s.IsArg).Select(s => s.Text));
+                var literal = Lit(j);
                 if (!literal.StartsWith('-') && !literal.StartsWith('+') && Check(With(j, "/dev/stdin")))
                     found = j;
             }
@@ -798,14 +811,14 @@ public static class BrokerTemplateValidator
             for (var j = p + 1; j < argv.Count; j++)
                 if (!placeholders.Contains(j) && Validation.IsExecSubcommand(argv[j]))
                     return true;
-            return argv[k].StartsWith('-') || argv[k - 1].StartsWith('-');
+            return Lit(k).StartsWith('-') || Lit(k - 1).StartsWith('-');
         }
 
         // Rule F: an option value that picks a folder, a configuration or a command.
         bool RuleF(int k)
         {
             var program = argv[P(k)];
-            var (word, before) = (argv[k], argv[k - 1]);
+            var (word, before) = (Lit(k), Lit(k - 1));
             if (InFamily(SudoFamily, program) && (SudoFolderOptions.Contains(before) || word.StartsWith("-D", StringComparison.Ordinal)
                     || word.StartsWith("-R", StringComparison.Ordinal) || word.StartsWith("--chdir=", StringComparison.Ordinal)
                     || word.StartsWith("--chroot=", StringComparison.Ordinal)))
@@ -822,7 +835,7 @@ public static class BrokerTemplateValidator
                 return true;
             if (word.StartsWith("--", StringComparison.Ordinal) && word.IndexOf('=') is var eq and > 0 && RsyncRefusedOption(word[..eq]))
                 return true;
-            if (parts[k] is [(var lead, false), ..] && RsyncValuedCluster(lead))
+            if (RsyncValuedCluster(word))
                 return true;
             return IsDashWord(k);
         }
@@ -856,8 +869,8 @@ public static class BrokerTemplateValidator
             var ended = false;
             for (var j = p + 1; j < argv.Count; j++)
             {
-                var word = argv[j];
-                if (!ended && word == "--")
+                var word = Lit(j);
+                if (!ended && argv[j] == "--")
                 {
                     ended = true;
                     continue;

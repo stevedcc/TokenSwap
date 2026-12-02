@@ -608,6 +608,11 @@ Refused (the message contains `argv[k] ('<the word>') holds a placeholder`):
 | R164 | `["/usr/bin/rsync", "-af", "{rule}", "./src/", "host:/dst/"]` | 2 | F (a cluster holding `f`, `--filter`) |
 | R165 | `["/usr/bin/rsync", "--files-from={f}", "./src/", "host:/dst/"]` | 1 | F (`--files-from`, attached) |
 | R166 | `["/usr/bin/rsync", "--copy-dest-per-dir", "{d}", "./src/", "host:/dst/"]` | 2 | F (`--copy-dest-per-dir`, a separate value; not a prefix of any older listed option) |
+| R167 | `["/usr/bin/rsync", "--rrsync-log-file", "{f}", "./src/", "host:/dst/"]` | 2 | F (`--rrsync-log-file`, hidden from `--help`; implementation ruling, code review r1) |
+| R168 | `["/usr/bin/rsync", "{a}--rsh={x}", "./src/", "host:/dst/"]`, `a` pattern `x*` | 1 | F (literal text `--rsh=`; implementation ruling, code review r1) |
+| R169 | `["/usr/bin/rsync", "{a}-e={x}", "./src/", "host:/dst/"]`, `a` pattern `x*` | 1 | F (literal text starts with a cluster holding `e`) |
+| R170 | `["/usr/bin/kubectl", "get", "pods", "{a}--kubeconfig={cfg}"]`, `a` pattern `x*` | 3 | E (literal text starts with `-`) |
+| R171 | `["/usr/bin/ssh", "{a}-oProxyCommand={x}"]`, `a` pattern `x*` | 1 | H (literal text starts with `-`: an option word) |
 
 R82, R92, R93, R95, R132, R133, R135, R136, R139, R140, R142-R145 and R148-R158 (refused only by round 8-9's per-tool
 list) moved to brief T68b, whose allow-list must still refuse them; their numbers are not reused here. R127 was never
@@ -733,6 +738,8 @@ Break it once (each in the commit message). Every prediction below was traced th
 - The family match without `IgnoreCase`. R68 must fail.
 - Rules C and D read `P(k)` instead of `R(k)`. R87 must fail.
 - Drop rule C's `;`/`+` clause. R88 must fail.
+- (Code review r1.) Rule F reading the raw word instead of its literal text: R168 and R169 must fail. Rule E's
+  option-word clause on the raw word: R170. Rule H reading the raw word: R171. Drop `--rrsync-log-file`: R167.
 - Make every word whose literal text starts with `-` a dash word. L13 and L14 must fail.
 - `dashWords` without the dash-allowed-segment case. R13, R14, R31, R33 and R39 must fail.
 - `dashWords` without dropping leading empty-matching segments before literal text (only before a dash-allowed
@@ -1103,3 +1110,15 @@ read every tracked file.
   `RunsALaterWord` does, with family members left to rule V (M-2); `dashWords` is an ordered procedure (M-3); a
   placeholder word's literal text is defined for rule D's probe (M-4); the report's inventory adds
   `BrokerTemplateConfigTests` `:208`, `:306` and `:670` (M-5). The code review checks this fold; no further brief round.
+- **Implementation rulings, code review round 1 (MiMo r1 on f80aee1; coordinator, 2026-12-02).** (1) Rules E, F and H
+  read a placeholder word's **literal text** (its literal segments joined, as round 15 M-4 defined it for rule D) in
+  every "starts with" option test, not the raw word or its first segment: `rsync {a}--rsh={x}` with `a` matching `""`
+  became `rsync --rsh=<command>`, a fail-open hole. Fail closed: a word whose literal text starts with `-` after an
+  argument segment counts as an option word. Rows R168-R171, break-it-once lines above. chroot's leading-positional scan
+  keeps the raw word on purpose: a placeholder-led word there is taken as the folder and refused (fail closed). (2)
+  `--rrsync-log-file` (rsync `master` `options.c:821`, `POPT_ARGFLAG_DOC_HIDDEN`, a log file rsync writes) joins
+  `RsyncRefusedLong` (R167). The whole of master's option table (commit 4da56401d840, 2026-12-02), `DOC_HIDDEN` entries
+  included, was rescanned for options taking a value: no other one names a command, a file or a folder (the rest take a
+  number, a size, a mode (`--chmod-dest`), a marker file name (`--skip-dir-with`), a name list, a format, a charset, an
+  algorithm, a time or socket options; `--copy-as`, `--chown`, `--usermap`, `--groupmap` pick a user or group and are
+  warned in BROKER.md).

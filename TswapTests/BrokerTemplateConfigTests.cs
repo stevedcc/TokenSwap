@@ -459,6 +459,11 @@ public class BrokerTemplateConfigTests : IDisposable
     [InlineData("R164", """["/usr/bin/rsync", "-af", "{rule}", "./src/", "host:/dst/"]""", 2)]
     [InlineData("R165", """["/usr/bin/rsync", "--files-from={f}", "./src/", "host:/dst/"]""", 1)]
     [InlineData("R166", """["/usr/bin/rsync", "--copy-dest-per-dir", "{d}", "./src/", "host:/dst/"]""", 2)]
+    [InlineData("R167", """["/usr/bin/rsync", "--rrsync-log-file", "{f}", "./src/", "host:/dst/"]""", 2)]
+    [InlineData("R168", """["/usr/bin/rsync", "{a}--rsh={x}", "./src/", "host:/dst/"]""", 1, "a=x*")]
+    [InlineData("R169", """["/usr/bin/rsync", "{a}-e={x}", "./src/", "host:/dst/"]""", 1, "a=x*")]
+    [InlineData("R170", """["/usr/bin/kubectl", "get", "pods", "{a}--kubeconfig={cfg}"]""", 3, "a=x*")]
+    [InlineData("R171", """["/usr/bin/ssh", "{a}-oProxyCommand={x}"]""", 1, "a=x*")]
     [InlineData("I1", """["/bin/bash", "{script}"]""", 1)]
     [InlineData("I2", """["/usr/bin/python3", "{m}"]""", 1)]
     [InlineData("I3", """["/usr/bin/python3", "-m", "{mod}"]""", 2)]
@@ -477,7 +482,7 @@ public class BrokerTemplateConfigTests : IDisposable
     [InlineData("I16", """["/usr/bin/expect", "-f", "s.exp", "{opt}"]""", 3, "opt dash")]
     public void APlaceholderThatCouldChooseTheProgram_IsRefused(string row, string argv, int k, string args = "")
     {
-        Assert.NotEmpty(row);
+        Assert.Matches("^[RI][0-9]+$", row); // a refused row (R or I), not a load row filed here by mistake
         var word = ArgvOf(argv)[k];
         Refused(WithTemplate(Template(argv: argv, args: ArgsFor(argv, args))), $"argv[{k}] ('{word}') holds a placeholder");
     }
@@ -488,7 +493,7 @@ public class BrokerTemplateConfigTests : IDisposable
     [InlineData("R131", """["/usr/bin/wsl", "-x", "{a}", "-e", "./x"]""", "an option this check doesn't know")]
     public void APlaceholderTheExistingCheckRefuses_KeepsItsMessage(string row, string argv, string expected)
     {
-        Assert.NotEmpty(row);
+        Assert.Matches("^R[0-9]+$", row); // an R row
         var ex = Assert.Throws<BrokerConfigException>(() => Parse(WithTemplate(Template(argv: argv, args: ArgsFor(argv, "")))));
         Assert.Contains(expected, ex.Message);
         Assert.DoesNotContain("holds a placeholder", ex.Message);
@@ -532,7 +537,7 @@ public class BrokerTemplateConfigTests : IDisposable
     [InlineData("IL5", """["/usr/bin/find", ".", "-exec", "/bin/bash", "./x.sh", "{a}", ";"]""")]
     public void APlaceholderThatCantChooseTheProgram_Loads(string row, string argv, string args = "")
     {
-        Assert.NotEmpty(row);
+        Assert.Matches("^I?L[0-9]+$", row); // a load row (L or IL), not a refused row filed here by mistake
         var policy = Parse(WithTemplate(Template(argv: argv, args: ArgsFor(argv, args))));
 
         Assert.Equal(ArgvOf(argv)[0], policy.Templates["deploy"].Program);
