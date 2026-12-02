@@ -245,6 +245,70 @@ public sealed class ConflictsCommandTests : IDisposable
         Assert.Contains("\n0 open conflicts.\n", Lf(stdout));
     }
 
+    /// <summary>
+    /// Whole-feature review r1 (GLM Important 2): a fold made by a load marks its new entries as only in the conflicted
+    /// copy; the store's write of that record clears the mark.
+    /// </summary>
+    [Fact]
+    public void AFoldInMemory_MarksTheEntryAsOnlyInTheCopy_UntilTheRecordIsWritten()
+    {
+        _f.Conflict();
+        var store = new RecordVaultStore(A.Dir, time: new FuncTimeProvider(() => T0.AddMinutes(2)));
+        RecordMetadata record;
+        using (var view = new VaultView(store, _f.Key, TextWriter.Null))
+            record = view.Record(X)!;
+        var entry = ValueLineageCodec.Read(record.Extensions).Lineage!.Discarded.Single();
+        Assert.True(store.OnlyInConflictedCopy(record, entry.Version));
+
+        using (var writer = new VaultWriter(store, _f.Key, TextWriter.Null))
+        {
+            writer.Burn(X, "written");
+            writer.Commit();
+        }
+
+        Assert.False(store.OnlyInConflictedCopy(record, entry.Version));
+        Assert.False(File.Exists(_f.Path(X) + Copy));
+    }
+
+    /// <summary>Whole-feature review r1 (GLM Minor, helpers): a planted far-future stamp prints "far future", as names does.</summary>
+    [Fact]
+    public void Listing_AndTheWarning_OfAFarFutureEntry_SayFarFuture()
+    {
+        Folded();
+        var entry = _f.LineageOf(X).Discarded.Single();
+        var far = new Stamp(new Hlc(Hlc.MaxDisplayableMs + 1000, 0), entry.Version.Origin);
+        EditLineage(X, l => l with { Discarded = [entry with { Version = far }] });
+
+        var listing = A.Run("", "conflicts", X);
+        var get = A.Run("", "get", X);
+
+        Assert.Contains($"  discarded  far future  machine {Short(A)} (this machine)  stamp {far}", Lf(listing.Out));
+        Assert.Contains("wrote at far future", get.Err);
+        Assert.DoesNotContain("9999-12-31", listing.Out + get.Err);
+    }
+
+    /// <summary>
+    /// Whole-feature review r1 (GLM Minor, older-variant entry sets): a value write refreshes an entry whose set is of an
+    /// older variant set (not current), as it fills a missing one, opening that one section.
+    /// </summary>
+    [Fact]
+    public void AValueWrite_RefreshesAnEntrysOlderVariantSet()
+    {
+        Folded();
+        var entry = _f.LineageOf(X).Discarded.Single();
+        var older = new TswapCore.Fingerprints.FingerprintSet(1, [.. entry.Fingerprints!.Entries.Where(e => e.Kind == TswapCore.Fingerprints.VariantKind.Plain)]);
+        Assert.False(TswapCore.Fingerprints.SecretVariants.IsCurrent(older));
+        EditLineage(X, l => l with { Discarded = [entry with { Fingerprints = older }] });
+        _f.SetNow(A, T0.AddMinutes(5));
+
+        var (exit, _, err) = _f.Cli(A, "next-marker", "ingest", "--rotate", X);
+
+        Assert.True(exit == 0, err);
+        var refreshed = _f.LineageOf(X).Discarded.Single().Fingerprints!;
+        Assert.Equal(TswapCore.Fingerprints.SecretVariants.CurrentSetVersion, refreshed.VariantSetVersion);
+        Assert.Contains(_f.Values, v => v.Version.Equals(entry.Version));
+    }
+
     [Fact]
     public void Listing_ASetLessEntry_IsNotFingerprinted_AndClearWorks()
     {

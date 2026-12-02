@@ -539,8 +539,9 @@ sudo tswap vault merge /mnt/usb/tswap-vault
 **Upgrading a shared folder to 0.3.3:**
 1. Upgrade every machine that shares the folder (required: once the folder holds a format 3 file, 0.1 machines can't
    read records written after it).
-2. Then run `tswap conflicts` and deal with what it lists. Until a machine running this release writes a record, an
-   older tswap's fold of its conflicted copies can drop a set-aside value with no warning anywhere.
+2. Then run `tswap conflicts` and deal with what it lists. A value set aside from a sync-conflict copy is only in that
+   copy until a write of that secret puts it in the record (any rotation, `tswap conflicts --ack x`, or
+   `sudo tswap vault reindex`), so don't delete conflicted copies, or let a sync tool clean them up, before that.
 
 ## Sync transports
 

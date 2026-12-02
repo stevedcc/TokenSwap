@@ -41,6 +41,29 @@ public static class ConflictDisplay
             SameAsOf(entry, record, live, superseded), since is { } s && entry.Version.CompareTo(s) < 0))];
     }
 
+    /// <summary>
+    /// Whole-feature review r1 (GLM Minor): the burn that applies to an entry: its own (a merge already carries any copy's
+    /// burn of that version onto the entry); else, for an entry holding the same value as the current or previous version
+    /// (<see cref="DiscardedView.SameAs"/>), that version's burn (the earliest). A burn marks a version, so a set-aside
+    /// copy of a burned value is burned too. Null when none applies.
+    /// </summary>
+    public static DiscardedBurn? EffectiveBurn(RecordMetadata record, DiscardedView view)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        ArgumentNullException.ThrowIfNull(view);
+        if (view.Entry.Burn is { } own)
+            return own;
+        DiscardedBurn? Of(Stamp? version) =>
+            version is null ? null
+            : record.Burns.Where(b => b.Version.Equals(version)).MinBy(b => b.Burn) is { } burn ? new DiscardedBurn(burn.Burn, burn.Reason) : null;
+        return view.SameAs switch
+        {
+            "current" => Of(record.Version),
+            "previous" => Of(record.PreviousVersion),
+            _ => null,
+        };
+    }
+
     /// <summary>Whether an entry warns: not acknowledged here and not silent.</summary>
     public static bool Warns(DiscardedView view)
     {

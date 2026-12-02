@@ -93,6 +93,10 @@ public sealed class ConflictWarningTests : IDisposable
 
     private static int Count(string text, string part) => text.Split(part).Length - 1;
 
+    /// <summary>A warning line for an entry folded in memory only: the value is still only in the conflicted copy.</summary>
+    private static string InCopyOnly(string line, string name = X) =>
+        line[..^1] + $" (it is only in that conflicted copy until '{name}' is next written; don't delete the copy).";
+
     // ── names ───────────────────────────────────────────────────────────────────────
 
     [Fact]
@@ -173,9 +177,13 @@ public sealed class ConflictWarningTests : IDisposable
         {
             Assert.Equal(0, exit);
             Assert.Equal("from-b", stdout.Trim());
-            Assert.Equal(1, Count(stderr, Replaced()));
             Assert.Equal(1, Count(stderr, "⚠"));
         }
+        // Whole-feature review r1 (GLM Important 2): before any write the value is only in the conflicted copy, and the
+        // line says so; once the fold is written, it doesn't.
+        Assert.Contains(InCopyOnly(Replaced()) + Environment.NewLine, before.Err);
+        Assert.Contains(Replaced() + Environment.NewLine, after.Err);
+        Assert.DoesNotContain("only in that conflicted copy", after.Err);
     }
 
     [Fact]
@@ -186,7 +194,7 @@ public sealed class ConflictWarningTests : IDisposable
         var (exit, _, stderr) = _a.Run("", "get", X);
 
         Assert.Equal(0, exit);
-        Assert.Equal(1, Count(stderr, Replaced()));
+        Assert.Equal(1, Count(stderr, InCopyOnly(Replaced())));
     }
 
     [Fact]
@@ -244,9 +252,9 @@ public sealed class ConflictWarningTests : IDisposable
 
         var (_, _, stderr) = _a.Run("", "names");
 
-        Assert.Contains(
+        Assert.Contains(InCopyOnly(
             $"⚠ {X}: it was deleted while machine {Short(_a)} (this machine) changed its value (at 2026-11-14T16:20:16Z). " +
-            $"tswap kept that value. See 'tswap conflicts {X}'.", stderr);
+            $"tswap kept that value. See 'tswap conflicts {X}'."), stderr);
     }
 
     [Fact]
@@ -269,9 +277,9 @@ public sealed class ConflictWarningTests : IDisposable
 
         var (_, _, stderr) = _a.Run("", "get", X);
 
-        Assert.Contains(
+        Assert.Contains(InCopyOnly(
             $"⚠ {X}: tswap kept a value machine {Short(_a)} (this machine) wrote at 2026-11-14T16:20:16Z that may be from before " +
-            $"'{X}' was deleted or created again elsewhere. See 'tswap conflicts {X}'.", stderr);
+            $"'{X}' was deleted or created again elsewhere. See 'tswap conflicts {X}'."), stderr);
     }
 
     [Fact]
@@ -328,12 +336,12 @@ public sealed class ConflictWarningTests : IDisposable
         FoldOnB("y");
 
         var withY = _a.Run("", "names").Err;
-        Assert.Equal(1, Count(withY, Replaced()));
+        Assert.Equal(1, Count(withY, InCopyOnly(Replaced())));
         Assert.Contains("⚠ 1 secret has a value a merge set aside: y. See 'tswap conflicts'.", withY);
 
         _a.Ok("", "delete", "y");
         var alone = _a.Run("", "names").Err;
-        Assert.Equal(1, Count(alone, Replaced()));
+        Assert.Equal(1, Count(alone, InCopyOnly(Replaced())));
         Assert.DoesNotContain("set aside: ", alone);
     }
 
@@ -344,7 +352,7 @@ public sealed class ConflictWarningTests : IDisposable
 
         var (_, _, stderr) = RunChild(_ => "", "psql", $"{{{{{X}}}}}");
 
-        Assert.Equal(1, Count(stderr, Replaced()));
+        Assert.Equal(1, Count(stderr, InCopyOnly(Replaced())));
         Assert.DoesNotContain("Note: record", stderr);
     }
 
@@ -374,7 +382,7 @@ public sealed class ConflictWarningTests : IDisposable
         var (exit, _, stderr) = _a.Run("", "delete", X);
 
         Assert.Equal(0, exit);
-        Assert.Equal(1, Count(stderr, Replaced()));
+        Assert.Equal(1, Count(stderr, InCopyOnly(Replaced())));
     }
 
     // ── acknowledgements, clears and Forgotten, through the vault ────────────────────

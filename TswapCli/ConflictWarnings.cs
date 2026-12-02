@@ -26,7 +26,13 @@ internal static class ConflictWarnings
             return;
         ctx.ConflictsWarned.Add(record.Name);
         foreach (var view in warns)
-            ctx.Console.Error.WriteLine(Line(ctx.Prefix, record, view, origin));
+        {
+            var line = Line(ctx.Prefix, record, view, origin);
+            // Whole-feature review r1 (GLM Important 2): folded in memory only, the value is still only in the copy.
+            if (store.OnlyInConflictedCopy(record, view.Entry.Version))
+                line = line[..^1] + $" (it is only in that conflicted copy until '{Validation.Printable(record.Name)}' is next written; don't delete the copy).";
+            ctx.Console.Error.WriteLine(line);
+        }
     }
 
     /// <summary>
@@ -72,10 +78,24 @@ internal static class ConflictWarnings
             $"{Time(entry)} {what} {prefix} kept the replaced value. If a service was updated with it, see '{prefix} conflicts {name}'.";
     }
 
-    /// <summary>The first 8 hex digits of the stamp's origin, plus <c> (this machine)</c> for this machine's.</summary>
-    private static string Machine(Stamp stamp, byte[] origin) =>
-        Convert.ToHexStringLower(stamp.Origin)[..8] + (stamp.Origin.AsSpan().SequenceEqual(origin) ? " (this machine)" : "");
+    /// <summary>
+    /// The first 8 hex digits of the stamp's origin, plus <c> (this machine)</c> for this machine's. Shared by every T60
+    /// text (whole-feature review r1).
+    /// </summary>
+    internal static string Machine(Stamp stamp, byte[] origin) =>
+        Short(stamp) + (stamp.Origin.AsSpan().SequenceEqual(origin) ? " (this machine)" : "");
 
-    private static string Time(Stamp stamp) =>
+    /// <summary>The first 8 hex digits of the stamp's origin.</summary>
+    internal static string Short(Stamp stamp) => Convert.ToHexStringLower(stamp.Origin)[..8];
+
+    /// <summary>
+    /// The time of a stamp's physical part as every T60 text shows it, <c>yyyy-MM-ddTHH:mm:ssZ</c>, or <c>far future</c>
+    /// for a stamp past the displayable range, as <see cref="Hlc.Display"/> says it (whole-feature review r1).
+    /// </summary>
+    internal static string Time(Stamp stamp) =>
+        Hlc.ToDisplayDate(stamp.Hlc.PhysicalMs) is var date && date == DateTime.MaxValue ? "far future" : JsonTime(stamp);
+
+    /// <summary>The stamp's time for <c>--json</c>: always an ISO time (a far-future stamp is the clamped maximum).</summary>
+    internal static string JsonTime(Stamp stamp) =>
         Hlc.ToDisplayDate(stamp.Hlc.PhysicalMs).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
 }

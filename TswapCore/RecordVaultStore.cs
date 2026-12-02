@@ -88,6 +88,31 @@ public sealed class RecordVaultStore : IFileVaultStore
     /// </summary>
     public Action<RecordMetadata>? ConflictCreated { get; set; }
 
+    /// <summary>
+    /// Whole-feature review r1 (GLM Important 2): the entries a load's fold created in memory, by record file, until this
+    /// store writes that record. Until then such a value is only in the conflicted copy the fold read.
+    /// </summary>
+    private readonly Dictionary<string, HashSet<Stamp>> _foldedInMemory = new(StringComparer.Ordinal);
+
+    private void FoldedInMemory(string fileName, IEnumerable<Stamp> created)
+    {
+        if (!_foldedInMemory.TryGetValue(fileName, out var set))
+            _foldedInMemory[fileName] = set = [];
+        set.UnionWith(created);
+    }
+
+    /// <summary>
+    /// Whole-feature review r1 (GLM Important 2): true when the entry <paramref name="version"/> of
+    /// <paramref name="record"/> was created by a fold in this store's loads (a conflicted copy's value set aside) and the
+    /// record hasn't been written since, so the value is still only in that conflicted copy.
+    /// </summary>
+    public bool OnlyInConflictedCopy(RecordMetadata record, Stamp version)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        ArgumentNullException.ThrowIfNull(version);
+        return _foldedInMemory.TryGetValue(FilenameHasher.ToFilename(record.RecordId), out var set) && set.Contains(version);
+    }
+
     /// <param name="configDir">The machine's config dir (holds <c>config.json</c>).</param>
     /// <param name="owner">The file layer (null: <see cref="DirectoryOwnerMatcher.Default"/>).</param>
     /// <param name="time">The clock of HLC stamps and backup names (null: the system clock).</param>
@@ -714,7 +739,8 @@ public sealed class RecordVaultStore : IFileVaultStore
                 _warnings?.WriteLine(note);
             notes.Clear();
         }
-        var entry = OpenFromMetadata(name, fileName, files, vaultKey, forWrite, notes, out var created);
+        var entry = OpenFromMetadata(name, fileName, files, vaultKey, forWrite, notes, out var createdEntries);
+        var created = createdEntries.Count > 0;
         if (entry is null) // writes only: the copies need their plaintext to merge
             return OpenFull(name, fileName, copies, mainExists, vaultKey, forWrite, formatTwo: false);
         foreach (var note in notes)
@@ -723,7 +749,10 @@ public sealed class RecordVaultStore : IFileVaultStore
         if (entry.LineageNewerFormat)
             WarnNewerLineage(fileName, _warnings);
         if (created)
+        {
+            FoldedInMemory(fileName, createdEntries);
             ConflictCreated?.Invoke(entry.Metadata);
+        }
         return entry;
     }
 
@@ -806,9 +835,9 @@ public sealed class RecordVaultStore : IFileVaultStore
     /// is the one taken (the whole-record path prints its own).
     /// </summary>
     private SecretEntry? OpenFromMetadata(string name, string fileName, List<(string File, SyncConflictTool? Tool, byte[] Bytes)> files,
-        byte[] vaultKey, bool forWrite, List<string> notes, out bool created)
+        byte[] vaultKey, bool forWrite, List<string> notes, out IReadOnlySet<Stamp> created)
     {
-        created = false;
+        created = new HashSet<Stamp>();
         List<(RecordMetadata, IReadOnlyDictionary<Stamp, byte[]>)> inputs = [];
         List<(string Path, byte[] Bytes)> folded = [];
         byte[]? mainBytes = null;
@@ -878,7 +907,7 @@ public sealed class RecordVaultStore : IFileVaultStore
         }
         // Brief T60 (#312), Task 4: a copy whose current version became a new entry gets the conflict warning, not a note.
         var newEntries = CreatedEntries(inputs.Select(i => i.Item1.Extensions), merged.Metadata.Extensions);
-        created = newEntries.Count > 0;
+        created = newEntries;
         if (forWrite)
         {
             // The full load's notes about this record, in its order (copies, then the stamp check).
@@ -1086,8 +1115,9 @@ public sealed class RecordVaultStore : IFileVaultStore
     /// fingerprinted", so its users keep failing closed as before.
     /// </summary>
     /// <param name="fillEntries">
-    /// Brief T60 (#312), Task 3: a value write also fills its entries' missing sets, each from that entry's own section
-    /// (burn, field, ack and clear writes carry entries as they are).
+    /// Brief T60 (#312), Task 3: a value write also fills its entries' missing sets (and, whole-feature review r1, refreshes
+    /// an older variant set that isn't current), each from that entry's own section (burn, field, ack and clear writes
+    /// carry entries as they are).
     /// </param>
     private RecordMetadata WithMissingSets(string name, string fileName, RecordMetadata metadata, IReadOnlyDictionary<Stamp, byte[]> sections,
         byte[] key, FingerprintKeys keys, bool fillEntries = false)
@@ -1127,12 +1157,15 @@ public sealed class RecordVaultStore : IFileVaultStore
             Fingerprints = Fill(metadata.Version, metadata.Fingerprints),
             PreviousFingerprints = metadata.PreviousVersion is { } previous ? Fill(previous, metadata.PreviousFingerprints) : null,
         };
-        if (!fillEntries || ValueLineageCodec.Read(filled.Extensions).Lineage is not { } lineage
-            || lineage.Discarded.All(e => e.Fingerprints is not null || e.Section.Length == 0))
+        // Whole-feature review r1 (GLM Minor): an entry's older variant set that isn't current is stale too, like a missing one.
+        static bool Stale(DiscardedValue e) =>
+            e.Section.Length > 0 && (e.Fingerprints is null
+                || (e.Fingerprints.VariantSetVersion < SecretVariants.CurrentSetVersion && !SecretVariants.IsCurrent(e.Fingerprints)));
+        if (!fillEntries || ValueLineageCodec.Read(filled.Extensions).Lineage is not { } lineage || !lineage.Discarded.Any(Stale))
             return filled;
-        var entries = lineage.Discarded.Select(e => e.Fingerprints is not null || e.Section.Length == 0
+        var entries = lineage.Discarded.Select(e => !Stale(e)
             ? e
-            : e with { Fingerprints = Fill(e.Version, null, new Dictionary<Stamp, byte[]> { [e.Version] = e.Section }) }).ToList();
+            : e with { Fingerprints = Fill(e.Version, null, new Dictionary<Stamp, byte[]> { [e.Version] = e.Section }) ?? e.Fingerprints }).ToList();
         return filled with { Extensions = ValueLineageCodec.With(filled.Extensions, lineage with { Discarded = entries }) };
     }
 
@@ -1509,7 +1542,10 @@ public sealed class RecordVaultStore : IFileVaultStore
         if (newer.Count > 0)
             WarnNewerLineage(fileName, warnings);
         if (created.Count > 0)
+        {
+            FoldedInMemory(fileName, created);
             ConflictCreated?.Invoke(MetadataWithSets(merged));
+        }
         return main with { State = merged, FoldedCopies = folded, MainState = main.State, Inputs = inputs, NewerLineages = newer };
     }
 
@@ -2150,7 +2186,10 @@ public sealed class RecordVaultStore : IFileVaultStore
                 if (newer.Count > 0)
                     WarnNewerLineage(fileName, warnings);
                 if (created.Count > 0)
+                {
+                    FoldedInMemory(fileName, created);
                     ConflictCreated?.Invoke(merged.Metadata);
+                }
                 records.Add(merged.Metadata);
                 chosenSections[fileName] = merged.Sealed;
                 var retained = merged.Metadata.RetainedVersions().ToList();
@@ -2506,8 +2545,8 @@ public sealed class RecordVaultStore : IFileVaultStore
     /// <summary>
     /// Brief T60 (#312), Task 3: <paramref name="record"/>'s entries ready to encode. Every unsealed entry is sealed from
     /// <see cref="SecretRecord.UnsealedDiscards"/> under its own stamp and fingerprinted from that plaintext (no section
-    /// opened); with <see cref="EntrySets.FillMissing"/> a sealed entry's missing set is filled, and with
-    /// <see cref="EntrySets.Recompute"/> an older one too, by opening its section (the plaintext zeroed at once). A section
+    /// opened); with <see cref="EntrySets.FillMissing"/> (a value write) or <see cref="EntrySets.Recompute"/> (reindex) a
+    /// sealed entry's missing set, or an older variant set that isn't current, is filled by opening its section (the plaintext zeroed at once). A section
     /// that won't open keeps its entry without a set, warned once per record as <see cref="WithMissingSets"/> does. The
     /// result has <see cref="SecretRecord.UnsealedDiscards"/> null (GLM r9 M-5); a newer-format lineage is left alone.
     /// </summary>
@@ -2531,8 +2570,9 @@ public sealed class RecordVaultStore : IFileVaultStore
                 });
                 continue;
             }
+            // Whole-feature review r1 (GLM Minor): an older variant set is stale on a value write too, like a missing one.
             var stale = entry.Fingerprints is null
-                || (sets == EntrySets.Recompute && entry.Fingerprints.VariantSetVersion < SecretVariants.CurrentSetVersion
+                || (sets != EntrySets.Keep && entry.Fingerprints.VariantSetVersion < SecretVariants.CurrentSetVersion
                     && !SecretVariants.IsCurrent(entry.Fingerprints));
             if (sets == EntrySets.Keep || !stale)
             {
@@ -2570,10 +2610,10 @@ public sealed class RecordVaultStore : IFileVaultStore
             UnsealedDiscards = null,
         };
 
-        // As PrepareV3's For: a set kept unless missing, older under a reindex, or missing forms this plaintext gives.
+        // As PrepareV3's For: a set kept unless missing, older on a value write or reindex, or missing forms this plaintext gives.
         FingerprintSet SetFor(FingerprintSet? stored, byte[] plaintext) =>
             stored is not null
-            && !(sets == EntrySets.Recompute && stored.VariantSetVersion < SecretVariants.CurrentSetVersion && !SecretVariants.IsCurrent(stored))
+            && !(sets != EntrySets.Keep && stored.VariantSetVersion < SecretVariants.CurrentSetVersion && !SecretVariants.IsCurrent(stored))
             && !SecretVariants.LacksFormsOf(stored, plaintext, keys)
                 ? stored
                 : Fingerprinter.Compute(plaintext, keys);
@@ -2657,6 +2697,7 @@ public sealed class RecordVaultStore : IFileVaultStore
                     next.Fingerprints, next.Previous?.Version, next.Previous?.Fingerprints, next.Extensions));
             }
             _owner.WriteDurable(Path.Combine(recordsDir, write.FileName), bytes);
+            _foldedInMemory.Remove(write.FileName); // its entries are in the main file now
             // Decision 4: the copies merged into what was just written are redundant now.
             if (write.Copies is { Count: > 0 } copies)
                 RemoveRedundantCopies(copies);

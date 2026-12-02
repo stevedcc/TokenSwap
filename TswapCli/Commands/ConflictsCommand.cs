@@ -9,7 +9,8 @@ namespace TswapCli.Commands;
 /// <summary>
 /// Brief T60 (#312), Task 5: <c>tswap conflicts</c>, the values a merge set aside (entries), without the values.
 /// The listing (<c>[name] [--json]</c>) and <c>--ack</c> need no sudo; <c>--clear</c>, which drops such a value for good,
-/// does. No mode decrypts a value: the listing reads metadata, and <c>--ack</c>/<c>--clear</c> copy sections and sets
+/// does. No mode decrypts a value section: the listing reads metadata (a record with a format 2 file is decoded whole to
+/// read it, its values zeroed unused, as <c>names</c> does), and <c>--ack</c>/<c>--clear</c> copy sections and sets
 /// byte for byte. Names are printed through <see cref="Validation.Printable"/> (ruling R24); <c>--json</c> keeps them.
 /// </summary>
 public sealed class ConflictsCommand : ICliCommand
@@ -198,7 +199,7 @@ public sealed class ConflictsCommand : ICliCommand
             if (live)
                 ctx.Console.Out.WriteLine($"  current    {Time(record.Version)}  machine {Machine(record.Version, origin)}");
             foreach (var entryView in views)
-                ctx.Console.Out.WriteLine(Line(entryView, printable, origin));
+                ctx.Console.Out.WriteLine(Line(record, entryView, printable, origin));
         }
         var windows = ctx.Os == OSPlatform.Windows;
         string Elevated(string command) => ElevatedCommand.Line(ctx.Prefix, command, windows);
@@ -215,11 +216,11 @@ public sealed class ConflictsCommand : ICliCommand
     /// silence reason, then, after two spaces, the status (none for a silent entry that is otherwise open: its reason says
     /// why it doesn't warn), then the earlier-life note.
     /// </summary>
-    private static string Line(DiscardedView view, string printableName, byte[] origin)
+    private static string Line(RecordMetadata record, DiscardedView view, string printableName, byte[] origin)
     {
         var entry = view.Entry;
         var line = $"  discarded  {Time(entry.Version)}  machine {Machine(entry.Version, origin)}  stamp {entry.Version}";
-        if (entry.Burn is { } burn)
+        if (ConflictDisplay.EffectiveBurn(record, view) is { } burn)
             line += $" [BURNED {Time(burn.Stamp)}{(burn.Reason is { } reason ? ": " + BurnedCommand.OneLine(reason) : "")}]";
         if (entry.Fingerprints is null)
             line += " [not fingerprinted]";
@@ -257,12 +258,12 @@ public sealed class ConflictsCommand : ICliCommand
     {
         var live = record.Type != RecordType.Tombstone;
         return new ConflictJson(record.Name, !live,
-            live ? new ConflictVersionJson(Full(record.Version), Short(record.Version), Mine(record.Version, origin), Time(record.Version)) : null,
+            live ? new ConflictVersionJson(Full(record.Version), Short(record.Version), Mine(record.Version, origin), JsonTime(record.Version)) : null,
             [.. views.Select(v => new DiscardedJson(Full(v.Entry.Version), Short(v.Entry.Version), Mine(v.Entry.Version, origin),
-                Time(v.Entry.Version), v.EarlierLife, v.Entry.Burn is not null,
-                v.Entry.Burn is { } burn ? new BurnJson(Time(burn.Stamp), burn.Reason) : null,
+                JsonTime(v.Entry.Version), v.EarlierLife, ConflictDisplay.EffectiveBurn(record, v) is not null,
+                ConflictDisplay.EffectiveBurn(record, v) is { } burn ? new BurnJson(JsonTime(burn.Stamp), burn.Reason) : null,
                 ConflictDisplay.Warns(v), v.Entry.Fingerprints is not null, v.SameAs,
-                [.. v.Entry.Acknowledgements.Select(a => new AckJson(Time(a.Stamp), Short(a.Stamp), a.By))]))]);
+                [.. v.Entry.Acknowledgements.Select(a => new AckJson(JsonTime(a.Stamp), Short(a.Stamp), a.By))]))]);
     }
 
     // ── --ack and --clear ───────────────────────────────────────────────────────────
@@ -332,17 +333,16 @@ public sealed class ConflictsCommand : ICliCommand
 
     // ── shared display ──────────────────────────────────────────────────────────────
 
-    /// <summary>The time of a stamp's physical part, as every T60 text shows it.</summary>
-    internal static string Time(Stamp stamp) =>
-        Hlc.ToDisplayDate(stamp.Hlc.PhysicalMs).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+    internal static string Time(Stamp stamp) => ConflictWarnings.Time(stamp);
 
-    /// <summary>The first 8 hex digits of the stamp's origin.</summary>
-    internal static string Short(Stamp stamp) => Convert.ToHexStringLower(stamp.Origin)[..8];
+    internal static string Short(Stamp stamp) => ConflictWarnings.Short(stamp);
+
+    private static string JsonTime(Stamp stamp) => ConflictWarnings.JsonTime(stamp);
 
     /// <summary>A stamp in full: <c>&lt;ms&gt;.&lt;logical&gt;@&lt;32 hex&gt;</c>.</summary>
     internal static string Full(Stamp stamp) => $"{stamp.Hlc}@{Convert.ToHexStringLower(stamp.Origin)}";
 
     private static bool Mine(Stamp stamp, byte[] origin) => stamp.Origin.AsSpan().SequenceEqual(origin);
 
-    private static string Machine(Stamp stamp, byte[] origin) => Short(stamp) + (Mine(stamp, origin) ? " (this machine)" : "");
+    private static string Machine(Stamp stamp, byte[] origin) => ConflictWarnings.Machine(stamp, origin);
 }

@@ -616,6 +616,20 @@ public sealed class ToCommentDiscardedTests
         Assert.Empty(report.Unreplaced);
     }
 
+    /// <summary>
+    /// Whole-feature review r1 (GLM Minor, the safety-net label): a value left in a file that both an entry of db and the
+    /// secret dbuser hold is reported under dbuser, as run, redact and tocomment's other paths label it.
+    /// </summary>
+    [Fact]
+    public void TheSafetyNet_OfAValueAnEntryAndAnotherSecretShare_NamesTheOtherSecret()
+    {
+        const string v = "QaoOCXJSnhbwcg\nQbIJAhc6rGdI5p";
+        var report = Report("u0: |  # c\n  QaoOCXJSnhbwcg\n  QbIJAhc6rGdI5pQaoOCXJSnhbwcgQbIJAhc6rGdI5p\n", ("db:discarded", v), ("dbuser", v));
+
+        Assert.Equal([(2, 3, "dbuser", SkippedReason.UnconvertedValue)],
+            Skipped(report).Where(s => s.Item4 == SkippedReason.UnconvertedValue).ToArray());
+    }
+
     /// <summary>Code review t4r8 (GLM 2): an encoded form on a line of the value no longer silences the value.</summary>
     [Fact]
     public void AnEncodedFormOnALineOfTheValue_SilencesNothing()

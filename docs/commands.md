@@ -329,6 +329,12 @@ naming `x`); `names`, `burned`, `list`, `check`, `redact` and `tocomment` print 
 (`⚠ 1 secret has a value a merge set aside: x. See 'tswap conflicts'.`); a load that sets a value aside warns on
 every command. `names` marks such a secret `[CONFLICT]` (`names --json`: `"conflict": true`).
 
+**Until the next write, the value is only in the conflicted copy.** A command that only reads (`get`, `run`, `names`,
+`conflicts` and the like) folds a sync-conflict copy in memory: the set-aside value is still only in that
+`<hash>.sync-conflict-…` file until a write of that secret puts it in the record (any rotation, `tswap conflicts --ack x`,
+or `sudo tswap vault reindex`). Its warning then ends with `(it is only in that conflicted copy until 'x' is next
+written; don't delete the copy)`. Don't delete such a copy, and don't let a sync tool clean it up, before that write.
+
 **`tswap conflicts`** (no sudo) lists them, without the values, one block per secret:
 
 ```
@@ -355,7 +361,8 @@ when it has no record, or is deleted and holds none); `--json` gives the same as
 false for a silent value). `conflicts` exits 1 whenever it had to leave a record out (one it can't read, or one
 whose list a newer tswap wrote, below), with `No value conflicts in the records this tswap could read; see the warnings
 above.` when nothing else is listed, so a script can rely on exit 0 meaning every record was listed. None of its
-modes decrypts a value.
+modes decrypts a value section; a record with a format 2 file is decoded whole to read its names and states, its values
+wiped unused, as `names` does.
 
 - **`tswap conflicts --ack NAME [--stamp S] [--by LABEL]`** (no sudo) keeps the values and stops their warning on
   every machine but the one that wrote the value, which needs its own acknowledgement (until then it shows

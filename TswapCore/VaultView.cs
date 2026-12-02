@@ -223,7 +223,9 @@ public sealed class VaultView(RecordVaultStore store, byte[] vaultKey, TextWrite
     {
         var (name, kind) = Split(token);
         if (kind == Suffix.Discarded)
-            return !LineageNewerFormat(name) && Discarded(name) is [{ Burn: not null }];
+            // Whole-feature review r1 (GLM Minor): the entry's own burn, or one of a version holding the same value.
+            return !LineageNewerFormat(name) && Record(name) is { } record
+                && ConflictDisplay.Of(record, []) is [var only] && ConflictDisplay.EffectiveBurn(record, only) is not null;
         return Find(name) is { } info && (kind == Suffix.Previous ? info.PreviousBurned : info.BurnedAt.HasValue);
     }
 
@@ -339,7 +341,7 @@ public sealed class VaultView(RecordVaultStore store, byte[] vaultKey, TextWrite
         if (Record(name) is not { } record)
         {
             ThrowIfUnreadable(name);
-            throw new TswapException($"Secret '{name}' not found{where}");
+            throw new TswapException($"Secret '{printable}' not found{where}");
         }
         if (LineageNewerFormat(name))
             throw new TswapException(
@@ -349,7 +351,7 @@ public sealed class VaultView(RecordVaultStore store, byte[] vaultKey, TextWrite
         if (record.Type == RecordType.Tombstone)
         {
             if (views.Count == 0)
-                throw new TswapException($"Secret '{name}' not found{where}");
+                throw new TswapException($"Secret '{printable}' not found{where}");
             throw new TswapException($"{shown}: '{printable}' was deleted; it has {views.Count} kept value(s): see 'tswap conflicts {printable}'.");
         }
         switch (views.Count)

@@ -716,7 +716,8 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
     /// raw text (T30, code review t4r8). A hit over several lines that no replacement removed whole is reported
     /// <see cref="SkippedReason.UnconvertedValue"/>, never converted, unless it is covered: by a report of its own token
     /// over all its lines, or by another token's reported occurrence with the same span (one text two tokens hold). The
-    /// hits fold as R26 "Once": one span under several tokens is the ordinally first's, a hit of a token inside another
+    /// hits fold as R26 "Once": one span under several tokens is the ordinally first's (a non-<c>:discarded</c> token
+    /// before any <c>:discarded</c> one, whole-feature review r1), a hit of a token inside another
     /// of its hits is that one, and one text overlapping itself is one occurrence over the union; two different values of
     /// one secret that only overlap are two. Every one-line report of a token (SetAside, NotWholeValue, InBlockScalar,
     /// UnreplacedLine) whose raw span lies inside that token's net occurrence folds into its report (the r3 rule). Today
@@ -785,7 +786,9 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
             skipped.Exists(r => r.Token == hit.Token && r.FirstLine <= hit.First + 1 && hit.Last + 1 <= r.LastLine)
             || reportedSpans.Exists(o => o.Token != hit.Token && SameSpan(o.Start, o.End, hit.Start, hit.End));
         List<NetHit> kept = [];
-        foreach (var hit in found.GroupBy(static f => (f.Start, f.End)).Select(static g => g.MinBy(static f => f.Token, StringComparer.Ordinal)!)
+        // Whole-feature review r1 (GLM Minor): a non-:discarded token first, as run, redact and the other paths label it.
+        foreach (var hit in found.GroupBy(static f => (f.Start, f.End))
+                     .Select(static g => g.OrderBy(static f => IsDiscarded(f.Token)).ThenBy(static f => f.Token, StringComparer.Ordinal).First())
                      .Where(h => !Covered(h)).OrderBy(static f => f.Start).ThenByDescending(static f => f.End))
         {
             if (kept.Exists(k => k.Token == hit.Token && k.Start <= hit.Start && hit.End <= k.End))

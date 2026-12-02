@@ -478,6 +478,33 @@ public sealed class DiscardedTokenTests : IDisposable
         Assert.Contains("code: \"050471\"", apply.Out);
     }
 
+    /// <summary>
+    /// Whole-feature review r1 (GLM Minor): a burn marks a version; an entry holding the same value as the burned current
+    /// version (silent, "same value as the current value") is burned too, for the token's warning and in the listing.
+    /// </summary>
+    [Fact]
+    public void AnEntryHoldingTheSameValueAsABurnedCurrentVersion_WarnsAsBurned_AndIsListedBurned()
+    {
+        _f.Conflict("x", a: "same-marker", b: "same-marker");
+        _f.FoldOnB("x");
+        var entry = _f.LineageOf("x").Discarded.Single();
+        Assert.Null(entry.Burn);
+        A.Ok("", "burn", "x", "seen");
+
+        var run = _f.Run(A, "tool", "{{x:discarded}}");
+        var listing = A.Run("", "conflicts", "x");
+        var json = A.Run("", "conflicts", "x", "--json");
+
+        Assert.True(run.Exit == 0, run.Err);
+        Assert.Contains("Warning: 'x:discarded' is a burned value", run.Err);
+        Assert.Contains($"stamp {entry.Version} [BURNED ", listing.Out);
+        Assert.Contains(": seen] (same value as the current value)", listing.Out);
+        using var doc = System.Text.Json.JsonDocument.Parse(json.Out);
+        var discarded = doc.RootElement.GetProperty("conflicts")[0].GetProperty("discarded")[0];
+        Assert.True(discarded.GetProperty("burned").GetBoolean());
+        Assert.Equal("seen", discarded.GetProperty("burn").GetProperty("reason").GetString());
+    }
+
     [Fact]
     public void ABurnedDiscardedPlainValue_EndsWithTheClearAdvice()
     {
