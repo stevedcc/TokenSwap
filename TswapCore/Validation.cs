@@ -102,8 +102,9 @@ public static class Validation
 
     /// <summary>
     /// A character <see cref="TerminalSafe"/> doesn't print: Unicode categories Cc and Cf (C0, DEL, C1, the bidi controls
-    /// U+061C, U+200E-F, U+202A-E and U+2066-9, zero-width characters, the BOM, the tag characters...), plus U+180E (Cn in
-    /// some Unicode versions) and the line and paragraph separators (Zl, Zp), except TAB and LF.
+    /// U+061C, U+200E-F, U+202A-E and U+2066-9, zero-width characters, the BOM, the tag characters...), plus U+180E
+    /// MONGOLIAN VOWEL SEPARATOR, listed explicitly because its category changed between Unicode versions (Zs until
+    /// Unicode 6.3, Cf since), and the line and paragraph separators (Zl, Zp); except TAB and LF.
     /// </summary>
     private static bool IsTerminalUnsafe(System.Text.Rune rune) =>
         rune.Value is not ('\t' or '\n')
