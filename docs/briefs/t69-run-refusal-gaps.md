@@ -65,9 +65,10 @@ a wrapper in `run`: it is in `BlockedCommands` (`:79`), so `run` refuses it outr
 |---|---|
 | `TswapCore/Validation.cs` | `CheckSsh`; `WrapperValued` (new entries, one removed); a new private `WrapperFlags`; a new private helper `TakesNextWord`; `WrappedCommand`, `CheckWrapper`, `OwnOptions` and `FlockRunsShell` read it; chrt's and flock's leading-positional rules; a new refusal in `CheckWrapper` |
 | `TswapTests/RunWrapperOptionsTests.cs` (new) | Task 2's rows |
-| `TswapTests/CommandTests.cs` | Task 2's rows C1 and C2 (after substitution) |
+| `TswapTests/CommandTests.cs` | Task 2's rows C1 and C2 (after substitution); Task 4's Y42 `--env` row and C3 (`python3 -m {{a}}` with the value `code`, refused after substitution, naming the token) |
 | `TswapTests/BrokerTemplateConfigTests.cs` | the sanctioned moves of T68a rows and the new broker rows, each in its task's commit (Interaction with T68a) |
 | `TswapTests/InlineCodeBlockTests.cs` | Task 1's and Task 3's rows, added to the existing theories (no existing row changes) |
+| `TswapCore/Broker/Templates/BrokerTemplatePolicy.cs` (Task 4) | T68a's script probe `Script()` (`:787-799`): a valued option's separate value is never a script candidate (C1) |
 | `TswapCore/Validation.cs` (Task 4) | `PythonSyntax` and the entries of `node`, `nodejs`, `perl`, `php`, `lua`, `julia`, `osascript`, `expect`; new private `PythonStdlibModules` and `PythonModuleAllowList`; `CheckInterpreter`'s `-m` handling; two new checks (a node `data:` import, a perl `-M`/`-m` value) |
 | `TswapCore/Validation.cs` (Task 3) | `InterpreterSyntax` (four new fields), the shell entries of `Interpreters` (one syntax per shell instead of the shared `ShellSyntax`), `CheckInterpreter` |
 | `docs/release-notes/` | nothing: T69 commits no release-note text. The line is given in the report and added in the release PR (Docs) |
@@ -110,6 +111,30 @@ Rows (`InlineCodeBlockTests`; refused rows join `InlineCodeOrBlockedProgram_IsRe
 | S7 | `["ssh", "-i", "--", "host"]` | allowed (`-i` takes `--` as its value, as getopt does; `host` is the destination) |
 
 S1 and S2 also assert `Contains("runs the command in a remote shell")` (GLM r3 M-8).
+
+**ssh options that run a command** (GLM r6 I4, controller ruling: `run` refuses them as the broker does). Some
+ssh_config keywords make ssh run a command, or load a configuration that can:
+- `ProxyCommand`, `LocalCommand` (run when `PermitLocalCommand` is set), `KnownHostsCommand`, `RemoteCommand` (the
+  remote shell);
+- `Match` (its `exec` criterion runs a command);
+- `Include` (loads further configuration).
+
+ssh_config(5) and `readconf.c` at openssh-portable 7eb0ba1cbe23 list them. `ProxyUseFdpass` only changes how
+`ProxyCommand`'s output is used, so it needs no rule of its own.
+- `CheckSsh` refuses an `-o` whose key is one of these six, in every spelling: `-oKey=v`, `-o Key=v`, `-o "Key v"`,
+  `-o "Key = v"`, compared ignoring case as ssh does.
+- It also refuses `-F` when its value names stdin.
+- A key holding a placeholder is not judged before substitution (as in Task 2). A literal key with a placeholder
+  value is judged: `ssh -oProxyCommand={{x}} host` is refused.
+- Reason: `'ssh -o <Key>' runs a command, which can transform and print secrets past redaction.` plus `WayOut`.
+- Rows (refused):
+  - S8 `["ssh", "-oProxyCommand=sh -c 'echo {{x}}'", "host"]`;
+  - S9 `["ssh", "-o", "localcommand=echo {{x}}", "-o", "PermitLocalCommand=yes", "host"]`;
+  - S10 `["ssh", "-o", "KnownHostsCommand sh -c 'echo {{x}}'", "host"]`;
+  - S11 `["ssh", "-o", "Include=/tmp/cfg", "host"]`;
+  - S12 `["ssh", "-F", "/dev/stdin", "host"]`.
+- Rows (allowed): S13 `["ssh", "-o", "BatchMode=yes", "host"]` and `["ssh", "-o", "Port={{x}}", "host"]`.
+- Break it once: drop the key rule, and S8 to S11 must fail.
 
 Break it once: skip `--` again (today's code). S1 and S2 must fail.
 
@@ -385,7 +410,8 @@ code must come from a file), and a stdin path there is already refused.
 - **`StdinOptionNames`**: when true, an `-o`/`+o` value (separate, or attached as in `-ostdin` where the shell reads
   an attached value) that normalises to `stdin` or `shinstdin` is refused with the stdin reason. Normalising means
   ASCII lower-case with `_` and `-` removed, as zsh's `optlookup` does.
-- **`NextWordLetters`** (round 4): letters that take the next word as their value while the rest of the cluster is
+- **`NextWordLetters`** (round 4; it applies after `+` as after `-`, so the existing refused row `bash +o posix -c …`
+  (`InlineCodeBlockTests.cs:45`) stays refused; GLM r6 Minor 4): letters that take the next word as their value while the rest of the cluster is
   still read as letters. bash does this for `-o`/`-O`, and dash for `-o`.
   - bash (verified here on bash 5.3.9 with a harmless `echo`): `bash -oc errexit 'echo …'` runs the `echo`, and
     `bash -ostdin x` reports "x: invalid option name".
@@ -562,6 +588,16 @@ Break it once:
 
 ### Design
 
+**The broker's script probe** (GLM r6 C1). T68a's `Script()` (`BrokerTemplatePolicy.cs:787-799`) takes as the
+script the first word after the interpreter that doesn't start with `-` and whose replacement by `/dev/stdin` makes
+the earlier check refuse. Once Task 4 checks valued options' values for stdin, that probe would stop at a value
+(`node --env-file /dev/stdin …`). Then `s` would be the value's index, and rule D would let R97, R98, R107 and R109
+load.
+- **The change:** `Script()` skips word `j` when word `j - 1` is a valued long option without `=`, or a short cluster
+  that ends in a `Valued` or `NextWordLetters` letter. A valued option's separate value is never a script candidate.
+- R97, R98, R107 and R109 stay in the refused theory at the same `k`, as pins.
+- Break it once: drop the skip, and all four must fail (they load).
+
 **Values that name code or a file of code** (GLM r5 C-1 and I-3, fail closed). An option whose value is a file the
 interpreter runs, preloads or reads settings from is not skipped unchecked. Its value (attached, after `=`, or the
 next word) is refused with the stdin reason when `IsInputPath` holds after a leading `file://` is stripped. Today
@@ -592,7 +628,8 @@ next word) is refused with the stdin reason when `IsInputPath` holds after a lea
   <module>' runs a standard-library module that can run code from its arguments or stdin, which can transform and
   print secrets past redaction.` plus `WayOut`. Any other module is a third-party module, which is code from files,
   as a script is. It is allowed as today, and the scan stops there as today.
-  - `PythonStdlibModules`: CPython's `Python/stdlib_module_names.h` at python/cpython f9704be (the source of
+  - `PythonStdlibModules`: CPython's `Python/stdlib_module_names.h` at python/cpython
+    f9704bedd09b961dac0d9485df0eaf53b8cdd6ee (main, 2026-12-02) (the source of
     `sys.stdlib_module_names`), plus `test`, `__hello__` and `__phello__`, which the header leaves out. A module
     the standard library adds later is a third-party name to this check: recheck the list when a new CPython is
     released, as with rsync's table in T68a.
@@ -610,6 +647,8 @@ next word) is refused with the stdin reason when `IsInputPath` holds after a lea
     and which `InlineCodeBlockTests.cs:221` pins. The standard library is the one fixed set python ships, and
     `stdlib_module_names` lists it exactly.
   - A module name holding a placeholder (`{`) is not judged before substitution, as in Tasks 2 and 3.
+  - `PythonSyntax` keeps `EndsOptions: "m"`. `CheckInterpreter`'s `EndsOptions` branch runs the module check before
+    it returns, so T68a's readers, which stop at `-m`, see the same syntax (I3 and I14 stay refused).
   - Third-party REPLs (`python -m IPython`, `duckdb`, `pgcli`) stay allowed under the "third-party module is a file"
     rule. That is an accepted consequence of issue #105's model (GLM r5 M-6). `pip` is not in the header, so
     `python -m pip` loads.
@@ -623,9 +662,80 @@ next word) is refused with the stdin reason when `IsInputPath` holds after a lea
   - The V8 options node lists (`V8Option{}`) are classified the same way, as their `--help` gives them.
   - The two lists go in the code with a comment naming both commits and the method. An option in neither list is
     refused by `ClosedLong`. Recheck them when a new Node major is released.
-  - A value of `--import`, `--experimental-loader`, `--loader` or `--entry-url` (separate or after `=`) that starts
-    with `data:`, compared ignoring case, is refused as inline code. `--entry-url` accepts a `data:` URL
-    (`cli.md:1339`; GLM r5 I-2).
+  - A value of `-r`/`--require`, `--import`, `--experimental-loader` or `--loader` (separate or after `=`) that
+    starts with `data:`, compared ignoring case, is refused as inline code.
+  - `--entry-url` is a flag (`entry_is_url`, a `bool`). It makes the script word a URL, so with it the script word
+    is refused when it starts with `data:` (`cli.md:1339`; GLM r5 I-2), or when it names stdin after `file://` is
+    stripped.
+  - `--inspect`, `--inspect-brk`, `--inspect-wait`, `--inspect-brk-node`, `--debug`, `--debug-brk`, `--force-fips`
+    and `--stack-trace-limit` take a value only after `=`. Node registers the `=` forms as separate options
+    (`--inspect=` and so on); a separate word is never consumed. They are flags here.
+  - Node accepts `--no-<name>` for a boolean option: such a word is known when `--<name>` is a flag.
+  - V8 flags node doesn't register are refused by `ClosedLong`: an over-refusal.
+  - **The generated lists** (round 7; GLM r6 I6), from both commits by the method above. An option valued in one
+    commit and a flag in the other would be refused; none is left after the `=`-form rule above.
+    - **Valued (95):** `--allow-env --allow-fs-read --allow-fs-write --bench-gc --bench-isolation
+      --bench-name-pattern --bench-reporter --bench-reporter-destination --bench-samples --bench-warmup --build-sea
+      --build-snapshot-config --conditions --config-file --cpu-prof-dir --cpu-prof-interval --cpu-prof-name
+      --debug-port --diagnostic-dir --disable-proto --disable-warning --dns-result-order --env-file
+      --env-file-if-exists --eval --experimental-config-file --experimental-default-config-file
+      --experimental-default-type --experimental-loader --experimental-package-map --experimental-policy
+      --experimental-sea-config --experimental-test-isolation --experimental-test-tag-filter --heap-prof-dir
+      --heap-prof-interval --heap-prof-name --heapsnapshot-near-heap-limit --heapsnapshot-signal --import
+      --input-type --inspect-port --inspect-publish-uid --loader --localstorage-file --max-http-header-size
+      --max-old-space-size-percentage --network-family-autoselection-attempt-timeout --openssl-config
+      --policy-integrity --process-timeout --redirect-warnings --report-dir --report-directory --report-filename
+      --report-signal --require --run --secure-heap --secure-heap-min --security-revert --security-reverts
+      --snapshot-blob --test-concurrency --test-coverage-branches --test-coverage-exclude --test-coverage-functions
+      --test-coverage-include --test-coverage-lines --test-global-setup --test-isolation --test-name-pattern
+      --test-random-seed --test-reporter --test-reporter-destination --test-rerun-failures --test-shard
+      --test-skip-pattern --test-timeout --title --tls-cipher-list --tls-keylog --trace-event-categories
+      --trace-event-file-pattern --trace-events-enabled --trace-require-module --unhandled-rejections
+      --use-largepages --v8-pool-size --vfs-load --watch-kill-signal --watch-path -C -e -r`.
+    - **Flags (172):** the eight `=`-form options above, plus these 164:
+      `--abort-on-uncaught-exception --addons --allow-addons --allow-child-process --allow-ffi --allow-fs-vfs
+      --allow-inspector --allow-net --allow-openssl-store --allow-wasi --allow-worker --bench --build-snapshot
+      --check --completion-bash --cpu-prof --debug-arraybuffer-allocations --deprecation --disable-sigusr1
+      --disable-wasm-trap-handler --disallow-code-generation-from-strings --enable-etw-stack-walking --enable-fips
+      --enable-fips-indicator-events --enable-network-family-autoselection --enable-source-maps --entry-url
+      --es-module-specifier-resolution --experimental-abortcontroller --experimental-addon-modules
+      --experimental-bench --experimental-detect-module --experimental-eventsource --experimental-fetch
+      --experimental-ffi --experimental-global-customevent --experimental-global-navigator
+      --experimental-global-webcrypto --experimental-import-meta-resolve --experimental-import-text
+      --experimental-inspector-network-resource --experimental-json-modules --experimental-modules
+      --experimental-network-imports --experimental-network-inspection --experimental-permission
+      --experimental-print-required-tla --experimental-repl-await --experimental-report
+      --experimental-require-module --experimental-shadow-realm --experimental-specifier-resolution
+      --experimental-sqlite --experimental-storage-inspection --experimental-stream-iter
+      --experimental-strip-private-modules --experimental-strip-types --experimental-test-coverage
+      --experimental-test-module-mocks --experimental-test-snapshots --experimental-top-level-await
+      --experimental-vfs --experimental-vm-modules --experimental-wasi-unstable-preview1
+      --experimental-wasm-modules --experimental-web-worker --experimental-websocket --experimental-webstorage
+      --experimental-worker --experimental-worker-inspection --expose-gc --expose-internals
+      --extra-info-on-fatal-exception --force-async-hooks-checks --force-context-aware
+      --force-node-api-uncaught-exceptions-policy --frozen-intrinsics --global-search-paths --harmony-shadow-realm
+      --heap-prof --help --hide-internal-stack-frames --http-parser --huge-max-old-generation-size
+      --insecure-http-parser --interactive --interpreted-frames-native-stack --jitless --max-heap-size
+      --max-old-space-size --max-semi-space-size --napi-modules --network-family-autoselection --node-memory-debug
+      --node-snapshot --openssl-legacy-provider --openssl-shared-config --pending-deprecation --perf-basic-prof
+      --perf-basic-prof-only-functions --perf-prof --perf-prof-unwinding-info --permission --permission-audit
+      --preserve-symlinks --preserve-symlinks-main --print --process-timeout-worker-stacks --prof --prof-process
+      --report-compact --report-exclude-env --report-exclude-network --report-on-fatalerror
+      --report-on-process-timeout --report-on-signal --report-uncaught-exception --require-module --strip-types
+      --test --test-coverage-include-all --test-forbid-only --test-force-exit --test-only --test-randomize
+      --test-udp-no-try-send --test-update-snapshots --throw-deprecation --tls-max-v1.2 --tls-max-v1.3
+      --tls-min-v1.0 --tls-min-v1.1 --tls-min-v1.2 --tls-min-v1.3 --trace-atomics-wait --trace-deprecation
+      --trace-env --trace-env-js-stack --trace-env-native-stack --trace-exit --trace-promises --trace-sigint
+      --trace-sync-io --trace-tls --trace-uncaught --trace-warnings --track-heap-objects --use-env-proxy
+      --use-system-ca --v8-options --verify-base-objects --version --warnings --watch --watch-preserve-output
+      --webstorage --worker-snapshot --zero-fill-buffers -c -h -i -p -pe -v`.
+    - The V8 options node registers (`V8Option{}`) are flags here: node hands the word to V8 and never takes the next
+      word.
+  - **A loop test per program** (GLM r6 I6) checks every valued option:
+    - `["node", "<opt>", "x", "./x.js", "-e", "code"]` is refused;
+    - for each `InputValuedLong` option, `["node", "<opt>", "/dev/stdin", "./x.js", "{{x}}"]` is refused.
+
+    bun gets the same loop.
 - **perl.** `Inline: "eEd"` (`-d` in every form). A `-M`/`-m` value, attached or the next word, must match
   `^-?[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z0-9_]+)*(=.*)?\z`. That is a module name, then nothing or `=args`, which perl
   quotes with NUL delimiters (`perl.c:2228-2231`). Anything else is refused as inline code. The documented form
@@ -643,18 +753,30 @@ next word) is refused with the stdin reason when `IsInputPath` holds after a lea
   - `ClosedLong: true`.
 - **lua.** `Inline: "ei"`.
 - **julia.**
-  - `Inline: "eEi"`, `Valued: "HJLtpCmP"`, and `InputValued: "LJ"`.
-  - `O` and `g` follow julia's parser exactly (GLM r5 I-4, option (a)). With an attached value they are one word.
-    Bare, they take the next word only when it is a value their case accepts: `O` takes `0`-`3` (`jloptions.c:883-894`),
-    and `g` takes the values its case lists (`:600-612`: `0`, `1`, `2`; the implementer copies that case's list as
-    it stands). Any other next word is not consumed. So the existing refused row `InlineCodeBlockTests.cs:94`
-    (`julia -O -e …`) stays refused, and Y27 (`-O 3 -e …`) is refused.
+  - `Inline: "eEi"`, `Valued: "HJLtpCmP"`, and `InputValued: "LJ"`. Per JuliaLang/julia d920365b4fea
+    `src/jloptions.c` (GLM r6):
+    - `:456` gives the letters;
+    - `:470` maps `--print` to `-E` (inline, `:621-622`);
+    - `:482` maps `--project` to `-P`, an optional long option whose short form requires its value (`P:`,
+      `:783-785`), so `P` is valued;
+    - `-m` is `--module`, a package's entry point, which is code from files.
+  - `O` and `g`: getopt (`O:`, `g:`) consumes the next word unconditionally, and julia then rejects any value
+    outside its case and exits, running nothing (`O`: `0`-`3`, `:883-894`; `g`: the values of its case,
+    `:600-612`). The check consumes the next word only when it is one of those values.
+    - For an accepted value, that is what julia does.
+    - For any other word julia runs nothing, so reading that word as a further option only over-refuses.
+    - This is how `InlineCodeBlockTests.cs:94` (`julia -O -e …`) stays refused: `-e` is not an `O` value, so it is
+      read as `-e` and refused as inline code, while real julia exits on "invalid argument to -O".
+    - Y27 (`-O 3 -e …`) is refused at `-e`.
   - `InlineLong: ["--eval", "--print", "--interactive"]`;
   - `ValuedLong`: the `required_argument` long options of `jloptions.c:457-531` other than `--eval` and `--print`,
     with `InputValuedLong: ["--load", "--sysimage"]`;
   - `KnownLong`: its `no_argument` and `optional_argument` ones (an optional argument is never the next word);
   - `ClosedLong: true` (getopt_long: abbreviations are refused, fail closed).
-- **osascript, expect.** `i` joins `Inline`.
+- **osascript, expect.** `i` joins `Inline` (osascript(1): "Interactive mode: osascript will prompt for one line at a
+  time"; expect(1): "-i … interactively prompt for commands"). expect's `-D` joins it too. expect(1): "The -D flag
+  enables an interactive debugger. An integer value should follow." The debugger reads stdin, as perl's `-d` does
+  (GLM r6 I3).
 
 **ruby, bun, Rscript, tclsh, wish and jshell** (round 6; the round-5 residual, now inside the class). Each is
 checked against its own source. Five fail-opens today are closed here.
@@ -687,23 +809,60 @@ checked against its own source. Five fail-opens today are closed here.
       `bun exec 'echo {{x}}'` is allowed today (`exec` is read as the script name).
     - `bun repl` reads stdin, as `--interactive` does (`Arguments.rs:236`, "Start a Node.js-compatible REPL").
     - **Design:** bun's first positional word is its subcommand. `exec` and `repl` are refused as inline code. `x`
-      is checked as `bunx` is: an untrusted wrapper, every later checked word. `run` and a file name are scripts
-      or `package.json` scripts, which are files. Other subcommands (`install`, `test`, `build`, …) run code from
+      is checked as `bunx` is: an untrusted wrapper, every later checked word. A file name is a script.
+    - **`run` (GLM r6 I2):** after `run`, the scan goes on with bare bun's option rules (`RUN_PARAMS`, `:635-640`,
+      include `-e`/`--eval` and `--interactive`). `-` is refused: `bun run -` reads the script from stdin
+      (`run_command.rs:2358-2361`). `bun run --interactive` starts the REPL (`mod.rs:1304-1313`), and
+      `bun run -e …` is inline code. Its first other word is a script or a `package.json` script, both of which are
+      files. Other subcommands (`install`, `test`, `build`, …) run code from
       files and packages, as `npm` does in `run`.
   - **Options:**
     - `Inline: "ep"` (`-i` is auto-install, `:284`, not a REPL) and
       `InlineLong: ["--eval", "--print", "--interactive"]`.
-    - `Valued: "rdluF"`, and `ValuedLong` and `KnownLong` generated from `RUN_PARAMS` and `AUTO_PARAMS`. A spec with
+    - `Valued: "rdluF"`, and `ValuedLong` and `KnownLong` generated from `RUN_PARAMS` and `AUTO_PARAMS` (the groups at
+      `:136-430` and `:626-640`). The generated lists (GLM r6 I6):
+      - **valued (57):** `--aot-checked --aot-decode-crash-report --aot-graph-fd --breakpoint-resolve --conditions
+        --console-depth --cpu-prof-dir --cpu-prof-interval --cpu-prof-name --cron-period --cron-title --cwd --define
+        --disable-warning --dns-result-order --drop --elide-lines --env-file --eval --extension-order --feature
+        --fetch-preconnect --filter --heap-prof-dir --heap-prof-interval --heap-prof-name --import --install
+        --jsx-factory --jsx-fragment --jsx-import-source --jsx-runtime --loader --main-fields --max-http-header-size
+        --origin --port --preload --print --redirect-warnings --require --shell --stack-trace-limit --title
+        --trace-event-categories --trace-event-file-pattern --tsconfig-override --unhandled-rejections --user-agent
+        --watch-kill-signal -F -d -e -l -p -r -u`;
+      - **an optional value, a flag here:** `--config --disallow-code-generation-from-strings --inspect --inspect-brk
+        --inspect-wait -c`;
+      - **flags (71):** `--all --aot --aot-allow-code-from-disk --aot-build-id --aot-huge-heap --bun --check
+        --cpu-prof --cpu-prof-md --debug-aot --experimental-http2-fetch --experimental-http3-fetch
+        --experimental-stream-iter --expose-gc --expose-internals --heap-prof --heap-prof-md --help --hot --if-present
+        --ignore-dce-annotations --insecure-http-parser --interactive --jsx-side-effects --no-addons --no-clear-screen
+        --no-deprecation --no-env-file --no-exit-on-error --no-ffi-cc --no-install --no-macros --no-orphans
+        --no-warnings --parallel --pending-deprecation --prefer-latest --prefer-offline --preserve-symlinks
+        --preserve-symlinks-main --redis-preconnect --revision --sequential --silent --smol --sql-preconnect
+        --throw-deprecation --tls-max-v1.2 --tls-max-v1.3 --tls-min-v1.0 --tls-min-v1.1 --tls-min-v1.2
+        --tls-min-v1.3 --trace-deprecation --trace-env --trace-env-js-stack --trace-env-native-stack
+        --trace-events-enabled --trace-exit --trace-warnings --use-bundled-ca --use-openssl-ca --use-system-ca
+        --version --watch --workspaces --zero-fill-buffers -b -h -i -v`.
+      - `-e`/`--eval`, `-p`/`--print` and `--interactive` stay inline before their arity matters. `-d`/`--define`
+        substitutes the caller's text into the script as code, so it is refused as inline code (fail closed). A spec with
       `<…>` is valued. A spec with `<…>?` (an optional value, such as `--config`, `--inspect`) is read as a flag:
       if bun did take the next word, the scan would only check one word more. `ClosedLong: true`.
-    - The `data:` check applies to `--import`, as for node.
+    - The `data:` check applies to `-r`/`--preload`, `--require` and `--import`, since `--import` is an alias of
+      `--preload` (`Arguments.rs:241-242`; GLM r6 Minor 7).
     - **Fail-open today:** `bun --env-file .env -e 'code'` reads `.env` as the script.
 - **Rscript.** Source: wch/r-source 36ee6ce05446, `src/unix/Rscript.c:302-335`.
   - Rscript reads `-e EXPR` (code) and passes every `--` word before the file to R. Its own options are only
     `--verbose` and `--default-packages=LIST`.
   - R's `--file=FILE` names R's input (`Rscript.c:346` adds its own after the user's), so a caller's `--file=` could
     name stdin.
-  - **Design:** a `--file` or `--file=…` word is refused. `-e` stays inline. `-` stays an input path.
+  - **Design:** a `--file` or `--file=…` word is refused. `-e` stays inline. `-` stays an input path. Whether R
+    honours the caller's `--file=` or Rscript's own later one doesn't matter: the refusal holds either way (GLM r6
+    Minor 10).
+- **R** (GLM r6 I5). Same source tree, `src/unix/system.c` (R's command line).
+  - R itself gets an entry (key `r`; today only `rscript` has one): `Inline: "e"`, `ScriptOption: "f"`, and
+    `--file=…` read as the script option.
+  - R takes its script only from `-f`/`--file`. A plain word is not a script (R prints "ARGUMENT … __ignored__" and
+    reads stdin). So an `R` with no `-f`, no `--file` and no `-e` is refused with the stdin reason.
+  - The script option's value is refused when `IsInputPath` holds.
 - **tclsh, wish.** Source: tcltk/tcl ca997eb7dcf3, `generic/tclMain.c:323-345`, and tcltk/tk 3815bc3192ef,
   `generic/tkMain.c:249-266`.
   - The script is `argv[1]` only when it doesn't start with `-`, or `argv[3]` after `-encoding NAME`. Any other
@@ -712,8 +871,9 @@ checked against its own source. Five fail-opens today are closed here.
     don't change that.
   - **Fail-open today:** `tclsh -x ./s.tcl {{x}}` and `wish -geometry 1x1 ./s.tcl` are allowed today, because `run`
     takes the first non-option word as the script.
-  - **Design:** for tclsh and wish, a first argument that starts with `-` is refused with the stdin reason, unless it
-    is exactly `-encoding` with at least two words after it. In that case the third word is the script.
+  - **Design:** for tclsh and wish, a first argument that starts with `-` is refused with the stdin reason. The one
+    exception is exactly `-encoding` with at least two words after it, where the third word doesn't start with `-`
+    (`tclMain.c:332-333`, `tkMain.c:256-257`, `'-' != argv[3][0]`; GLM r6 I1). Then the third word is the script.
 - **jshell.** Source: openjdk/jdk 9af29f823dfd, `jdk.jshell/.../resources/l10n.properties:203-252`
   (`jshell <option>... <load-file>...`).
   - The load files run first, and then the interactive session reads stdin unless a file ends with `/exit`, which
@@ -759,7 +919,12 @@ Refused:
 | Y27 | `["julia", "-O", "3", "-e", "println(\"{{x}}\")"]` | "runs inline code" |
 | Y28 | `["osascript", "-i"]` and `["expect", "-i", "./x.exp", "{{x}}"]` | "runs inline code" |
 | Y29 | `["ruby", "--encoding", "utf-8", "-e", "puts '{{x}}'"]` | "runs inline code" |
-| Y40 | `["php", "-f", "/dev/stdin", "{{x}}"]`, `["php", "--file=/dev/stdin", "{{x}}"]`, `["php", "-F", "-", "{{x}}"]` (GLM r5 C-1) | "reads code from stdin" |
+| Y40 | `["php", "-f", "/dev/stdin", "{{x}}"]`, `["php", "-f/dev/stdin", "{{x}}"]`, `["php", "--file=/dev/stdin", "{{x}}"]`, `["php", "-F", "-", "{{x}}"]` (GLM r5 C-1, r6 Minor 6) | "reads code from stdin" |
+| Y47 | `["tclsh", "-encoding", "utf-8", "-x", "./s.tcl", "{{x}}"]` and the `wish` twin (GLM r6 I1) | "reads code from stdin" |
+| Y48 | `["bun", "run", "-"]`, `["bun", "run", "--interactive"]`, `["bun", "run", "-e", "console.log('{{x}}')"]` (GLM r6 I2) | "reads code from stdin" / "runs inline code" |
+| Y49 | `["expect", "-D", "1", "./x.exp", "{{x}}"]` (GLM r6 I3) | "runs inline code" |
+| Y50 | `["R", "-e", "cat('{{x}}')"]`, `["R", "-f", "/dev/stdin"]`, `["R", "--file=/dev/stdin", "./x.R"]`, `["R", "./x.R", "{{x}}"]` (GLM r6 I5) | "runs inline code" / "reads code from stdin" |
+| Y51 | `["node", "--entry-url", "file:///dev/stdin"]` | "reads code from stdin" |
 | Y41 | `["php", "-d", "auto_prepend_file=/dev/stdin", "./x.php", "{{x}}"]` and `["php", "-c", "/dev/stdin", "./x.php", "{{x}}"]` | "reads code from stdin" |
 | Y42 | `["node", "--cpu-prof-dir", "./x.js"]` (GLM r5 I-1: `./x.js` is the folder, so there is no script and node reads stdin), plus a `CommandTests` row running it with `--env X={{x}}` | "reads code from stdin" (`'node' with no script file`) |
 | Y43 | `["node", "--entry-url", "data:text/javascript,console.log('{{x}}')"]` (GLM r5 I-2) | "runs inline code" |
@@ -785,6 +950,7 @@ Allowed:
 | YL2 | `["node", "--import", "./setup.mjs", "./x.js", "{{x}}"]`, `["node", "--no-warnings", "./x.js", "{{x}}"]`, `["node", "--env-file=.env", "./x.js", "{{x}}"]`, `["node", "--experimental-loader", "./l.mjs", "./x.js", "{{x}}"]` |
 | YL3 | `["perl", "-Mstrict", "./x.pl", "{{x}}"]`, `["perl", "-MList::Util=sum,max", "./x.pl", "{{x}}"]` |
 | YL4 | `["php", "--php-ini", "x.ini", "./x.php", "{{x}}"]` |
+| YL9 | `["R", "-f", "./x.R", "--args", "{{x}}"]`, `["R", "--file=./x.R", "--args", "{{x}}"]`, `["node", "--inspect", "./x.js", "{{x}}"]`, `["node", "--no-deprecation", "./x.js", "{{x}}"]` |
 | YL6 | `["ruby", "--encoding=utf-8", "./x.rb", "{{x}}"]`, `["ruby", "--enable-frozen-string-literal", "./x.rb", "{{x}}"]`, `["ruby", "-rjson", "./x.rb", "{{x}}"]` |
 | YL7 | `["bun", "./x.ts", "{{x}}"]`, `["bun", "run", "deploy", "{{x}}"]`, `["bun", "--env-file", ".env", "./x.ts", "{{x}}"]`, `["bun", "install"]` |
 | YL8 | `["Rscript", "--vanilla", "./x.R", "{{x}}"]`, `["tclsh", "-encoding", "utf-8", "./s.tcl", "{{x}}"]`, `["tclsh", "./s.tcl", "-x", "{{x}}"]` |
@@ -816,30 +982,13 @@ Break it once:
   YL7's `--env-file` row must fail (`ClosedLong` refuses it); with it, Y34 is refused at `-e`.
 - Drop the bun `data:` check: Y36 must fail.
 - Drop Rscript's `--file` rule: Y37 must fail.
-- Drop the tclsh/wish first-word rule: Y38 must fail. Drop its `-encoding` exception: YL8's `-encoding` row must fail.
+- Drop the tclsh/wish first-word rule: Y38 must fail. Drop its `-encoding` exception: YL8's `-encoding` row must
+  fail. Drop the third-word condition: Y47 must fail.
+- bun `run` not scanned on: Y48 must fail. expect without `D`: Y49 must fail. No `r` entry: Y50 must fail.
+- `--entry-url`'s script-URL check dropped: Y51 must fail.
 - Drop jshell's refusal: Y39 must fail.
 
-T68a rows traced against Task 4. None changes:
-- R81 (`php -S …`): `S` is now valued, so the script position is reached, same `k`.
-- R97 and R107 (`node --env-file`): valued now; rule D refuses at the script position, same `k`.
-- R98 and R109 (`php --php-ini`): as R97.
-- R100 (`node --no-warnings`): T68a's `OptionRegionExplained` is not taught `KnownLong`, so the broker stays stricter
-  and R100 stays refused.
-- R108 (`--check-hash-based-pycs`): valued now; refused at the script position.
-- No T68a row uses php `-f`, node `--import`/`--require` with a stdin path, julia `-L`, or ruby `-r` (traced): C-1 and
-  I-3 change no row.
-- I3 and I9: placeholders, so not judged before substitution; rule D refuses them.
-- I14 (`python3 -m tool`): a third-party module; rule D refuses it.
-- Unchanged and untouched: R43, I16, L16, L19, IL2 and IL4.
-- Round 6:
-  - **R75** (`jshell ./x.jsh {f}`) is now refused first by the jshell rule, with "reads code from stdin". It stays
-    refused, so it is sanctioned by the standing rule: move it into
-    `APlaceholderTheExistingCheckRefuses_KeepsItsMessage` in Task 4's commit.
-  - R72-R74 (`bun add|run|x {…}`): the earlier check still passes them (`add`, `run`, and `x` with a placeholder),
-    and T68a's all-after rule refuses them as today.
-  - R105 (`tclsh -encoding utf-8 {script}`): the `-encoding` exception, so the earlier check passes it and rule D
-    refuses it as today.
-  - R67 and I6 (ruby): unchanged.
+T68a rows: see the full re-trace in "Interaction with T68a".
 
 ## Interaction with T68a (merged, 101f663)
 
@@ -853,36 +1002,235 @@ loading, or when the earlier check now decides it first.
 T68a keeps its own, narrower `WrapperZeroArgFlags`, which leaves sudo's `-e -i -s -l -v` out on purpose. This brief's
 list is named `WrapperFlags` so the two don't collide: don't merge them.
 
-**Every T68a row traced against T69** (`BrokerTemplateConfigTests` on `main` 101f663). Five rows change, each
-explained and sanctioned:
+**Every T68a row, re-traced from scratch against round 7's text** (`BrokerTemplateConfigTests` on `main` 101f663,
+all 194 rows; GLM r6 C1: round 6's `InputValued` changed the probe's answer, and the earlier incremental trace went
+stale). Eight rows change, each explained and sanctioned:
 
 | Row | argv | After T69 | Change |
 |---|---|---|---|
+| R44 | `ssh -oProxyCommand={x} host` | Task 1's ssh `-o` key rule refuses it first: "runs a command" | **Standing sanction:** move it into `APlaceholderTheExistingCheckRefuses_KeepsItsMessage`, expected `"runs a command"` |
+| R45 | `ssh -o ProxyCommand={x} host` | as R44 | as R44 |
 | R65 | `ssh -- -p {port} host` | Task 1's `CheckSsh` refuses it first: "'ssh -p <command>' runs the command in a remote shell" | **Sanctioned (owner, 2026-12-02):** move it into `APlaceholderTheExistingCheckRefuses_KeepsItsMessage` (`:491-500`), expected `"runs the command in a remote shell"`, as R101 is |
-| R70 | `sudo --chro {d} ./deploy.sh` | Task 2's closing rule refuses `--chro` first (an abbreviation) | **Sanctioned (owner, 2026-12-02):** move it into `APlaceholderTheExistingCheckRefuses_KeepsItsMessage`, expected `"has an option tswap doesn't know"` |
-| R119 | `sudo -c default ./deploy.sh {a}` | `-c` is in `WrapperValued`, so T68a's `WrapperOptionsExplained` explains it, the command is `./deploy.sh`: it **loads** | **Sanctioned (owner, earlier):** remove it from the refused theory and add it to `APlaceholderThatCantChooseTheProgram_Loads` as L31 (the load theory's guard is `^I?L[0-9]+$`, `:540`), with the comment "was R119 (T69: sudo's -c takes a value)" |
-| R99 | `fish -C echo {script}` | Task 3's fish entry refuses `-C` first: "'fish -C' runs inline code" | **Sanctioned (owner, 2026-12-02):** it stays refused; move it into `APlaceholderTheExistingCheckRefuses_KeepsItsMessage`, expected `"runs inline code"` |
-| R128 | `sudo -u {user}` | Task 2 step 6 refuses it first: "'sudo' with no command starts a shell reading stdin" (it was T68a's rule T, same outcome) | **Sanctioned (owner's standing sanction, 2026-12-02):** move it into `APlaceholderTheExistingCheckRefuses_KeepsItsMessage`, expected `"with no command starts a shell"` |
+| R70 | `sudo --chro {d} ./deploy.sh` | Task 2's closing rule refuses `--chro` first (an abbreviation) | **Sanctioned (owner, 2026-12-02):** the same move, expected `"has an option tswap doesn't know"` |
+| R75 | `jshell ./x.jsh {f}` | Task 4's jshell rule refuses it first | **Standing sanction:** the same move, expected `"reads code from stdin"` |
+| R99 | `fish -C echo {script}` | Task 3's fish entry refuses `-C` first: "'fish -C' runs inline code" | **Sanctioned (owner, 2026-12-02):** the same move, expected `"runs inline code"` |
+| R119 | `sudo -c default ./deploy.sh {a}` | `-c` is in `WrapperValued`, so T68a's `WrapperOptionsExplained` explains it, the command is `./deploy.sh`: it **loads** | **Sanctioned (owner, earlier):** remove it from the refused theory and add it to `APlaceholderThatCantChooseTheProgram_Loads` as L31 (guard `^I?L[0-9]+$`, `:540`), with the comment "was R119 (T69: sudo's -c takes a value)" |
+| R128 | `sudo -u {user}` | Task 2 step 6 refuses it first: "'sudo' with no command starts a shell reading stdin" (it was T68a's rule T) | **Standing sanction:** the same move, expected `"with no command starts a shell"` |
 
-Rows traced and unchanged: R15 (`sudo -{flag}`: the closing rule passes over a word holding a placeholder, so T68a's
-rule T still refuses it with its message); R117 and R118 (the walk now lands on `{cmd}`, so T68a's rule A refuses it
-at the same `k`, same message); R125, R126, R146 and R147 (still T68a's rule T; each has a command, so step 6 doesn't
-apply); L28 (`sudo -h {host} ./deploy.sh` has a command); the bash rows R39, I1, I11, I12, L13, L14, L20, IL1 and IL5 (no
-`-o`/`-O`: T68a's `OptionRegionExplained` reads `NextWordLetters` as it reads `Valued`, a one-line change to that
-member in Task 3's commit, so a `bash -o pipefail ./x.sh {a}` template keeps loading); R106 (`fish -f somefeature
-{script}`: `f` is still valued, so `OptionRegionExplained` explains it and rule D refuses the script position, same `k`);
-R1-R4, R10, R13, R19-R21, R26-R31, R37, R38, R44, R45, R49, R57, R90, R114, R115, R171, I1, I10-I12, L1-L4, L8-L10,
-L13-L15, L20, L22-L24, L28, L30, IL1, IL4 and IL5 (no option or shape that T69 changes decides them). Every other T68a
-row names no program T69 touches. There are 0 unexplained changes.
+The full table follows. "Before" is the row's outcome on `main`, and "After" is its outcome with all four tasks. "Same"
+means the same theory, the same `k` and the same message. The rule named is the one that decides it after T69.
+
+| Row | argv | Before | After | Why |
+|---|---|---|---|---|
+| R1 | `["/usr/bin/timeout", "5", "{prog}", "./x"]` | refused at k=2 | same | walk unchanged; rule A |
+| R2 | `["/usr/bin/sudo", "-u", "deploy", "{prog}"]` | refused at k=3 | same | rule A |
+| R3 | `["/usr/bin/sudo", "./bin/{tool}", "x"]` | refused at k=1 | same | rule A |
+| R4 | `["/usr/bin/nice", "-n", "5", "/usr/bin/timeout", "5", "{prog}"]` | refused at k=5 | same | rule A |
+| R5 | `["/usr/bin/find", ".", "-name", "x", "-exec", "{prog}", ";"]` | refused at k=5 | same | names no program T69 changes |
+| R6 | `["/usr/bin/npx", "tool", "{a}"]` | refused at k=2 | same | names no program T69 changes |
+| R7 | `["/usr/bin/docker", "run", "img", "deploy", "{a}"]` | refused at k=4 | same | names no program T69 changes |
+| R8 | `["/usr/bin/uv", "--directory", "/x", "run", "{a}"]` | refused at k=4 | same | names no program T69 changes |
+| R9 | `["/usr/bin/npm", "{sub}", "{a}"]` | refused at k=1 | same | names no program T69 changes |
+| R10 | `["/usr/bin/taskset", "-c0-3", "./x", "{a}"]` | refused at k=3 | same | names no program T69 changes |
+| R11 | `["/usr/bin/wsl", "-d", "{distro}", "-e", "./deploy.sh"]` | refused at k=2 | same | names no program T69 changes |
+| R12 | `["/usr/bin/wsl", "-e", "{prog}"]` | refused at k=2 | same | names no program T69 changes |
+| R13 | `["/usr/bin/timeout", "{opt}", "5", "./deploy.sh"]` | refused at k=1 | same | `{opt}` is the duration; rule C |
+| R14 | `["/usr/bin/find", ".", "-name", "{pat}"]` | refused at k=3 | same | names no program T69 changes |
+| R15 | `["/usr/bin/sudo", "-{flag}", "./deploy.sh", "{a}"]` | refused at k=1 | same | placeholder option word not judged by the closing rule; rule T |
+| R16 | `["/usr/bin/uv", "tool", "run", "{x}"]` | refused at k=3 | same | names no program T69 changes |
+| R17 | `["/usr/bin/docker", "container", "run", "img", "{cmd}"]` | refused at k=4 | same | names no program T69 changes |
+| R18 | `["/usr/bin/npm", "install", "{pkg}"]` | refused at k=2 | same | names no program T69 changes |
+| R19 | `["/usr/bin/sudo", "--chdir", "{d}", "./deploy.sh"]` | refused at k=2 | same | `--chdir` valued; rule F |
+| R20 | `["/usr/bin/sudo", "-D{d}", "./deploy.sh"]` | refused at k=1 | same | rule F |
+| R21 | `["/usr/sbin/chroot", "{d}", "./deploy.sh"]` | refused at k=1 | same | rule F |
+| R22 | `["/usr/bin/prlimit", "--nproc=10", "{prog}"]` | refused at k=2 | same | names no program T69 changes |
+| R23 | `["/usr/bin/setpriv", "--reuid=1000", "./deploy.sh", "{a}"]` | refused at k=3 | same | names no program T69 changes |
+| R24 | `["/lib64/ld-linux-x86-64.so.2", "{prog}"]` | refused at k=1 | same | names no program T69 changes |
+| R25 | `["/usr/bin/java", "-jar", "{j}"]` | refused at k=2 | same | names no program T69 changes |
+| R26 | `["/usr/bin/ssh", "-o", "{opt}", "host"]` | refused at k=2 | same | `-o` value holds a placeholder: not judged; rule H |
+| R27 | `["/usr/bin/ssh", "-o{opt}", "host"]` | refused at k=1 | same | as R26 |
+| R28 | `["/usr/bin/ssh", "-F", "{cfg}", "host"]` | refused at k=2 | same | `-F` value holds a placeholder; rule H |
+| R29 | `["/usr/bin/ssh", "-J", "{jump}", "host"]` | refused at k=2 | same | rule H |
+| R30 | `["/usr/bin/ssh", "-vI", "{lib}", "host"]` | refused at k=2 | same | rule H |
+| R31 | `["/usr/bin/ssh", "{x}"]` | refused at k=1 | same | destination; rule H |
+| R32 | `["/usr/bin/rsync", "-e", "{rsh}", "./src/", "host:/dst/"]` | refused at k=2 | same | names no program T69 changes |
+| R33 | `["/usr/bin/rsync", "-a", "./src/", "{x}"]` | refused at k=3 | same | names no program T69 changes |
+| R34 | `["/usr/bin/qemu-x86_64", "{prog}"]` | refused at k=1 | same | names no program T69 changes |
+| R35 | `["/lib/i386-linux-gnu/ld-2.31.so", "{prog}"]` | refused at k=1 | same | names no program T69 changes |
+| R36 | `["/usr/bin/tmux", "new-session", "{cmd}"]` | refused at k=2 | same | names no program T69 changes |
+| R37 | `["/usr/bin/sudo", "{v}={x}", "./deploy.sh"]` | refused at k=1 | same | env-var operand, command `./deploy.sh`; rule A |
+| R38 | `["/usr/bin/sudo", "BRANCH={b}", "./deploy.sh"]` | refused at k=1 | same | as R37 |
+| R39 | `["/bin/bash", "./x.sh", "{a}{b}"]` | refused at k=2 | same | bash script `./x.sh`; rule C |
+| R40 | `["/usr/bin/pip", "install", "{pkg}"]` | refused at k=2 | same | names no program T69 changes |
+| R41 | `["/usr/bin/awk", "-f", "prog.awk", "--file={x}", "data.txt"]` | refused at k=3 | same | names no program T69 changes |
+| R42 | `["/usr/bin/awk", "-f", "prog.awk", "-i", "{x}"]` | refused at k=4 | same | names no program T69 changes |
+| R43 | `["/usr/bin/expect", "-f", "s.exp", "-f", "{x}"]` | refused at k=4 | same | expect script `s.exp`, no inline letter; all-after |
+| R44 | `["/usr/bin/ssh", "-oProxyCommand={x}", "host"]` | refused at k=1 | refused first by Task 1 ssh -o key rule; moves to the existing-check theory, expected "runs a command" (standing sanction) |  |
+| R45 | `["/usr/bin/ssh", "-o", "ProxyCommand={x}", "host"]` | refused at k=2 | as R44 |  |
+| R46 | `["/usr/bin/awk", "-f", "prog.awk", "{file}"]` | refused at k=3 | same | names no program T69 changes |
+| R47 | `["/usr/bin/npx", "--package={pkg}", "tool"]` | refused at k=1 | same | names no program T69 changes |
+| R48 | `["/usr/bin/systemd-run", "--property={p}", "./deploy.sh"]` | refused at k=1 | same | names no program T69 changes |
+| R49 | `["/usr/bin/sudo", "run-{tool}", "x"]` | refused at k=1 | same | rule A |
+| R50 | `["/usr/bin/npm", "install", "--save-dev", "{pkg}"]` | refused at k=3 | same | names no program T69 changes |
+| R51 | `["/usr/bin/npm", "view", "left-pad", "{pkg}"]` | refused at k=3 | same | names no program T69 changes |
+| R52 | `["/usr/bin/uv", "tool", "list", "{x}"]` | refused at k=3 | same | names no program T69 changes |
+| R53 | `["/usr/bin/poetry", "add", "requests", "{dep}"]` | refused at k=3 | same | names no program T69 changes |
+| R54 | `["/usr/bin/kubectl", "get", "pods", "--kubeconfig={cfg}"]` | refused at k=3 | same | names no program T69 changes |
+| R55 | `["/usr/bin/kubectl", "get", "pods", "--kubeconfig", "{cfg}"]` | refused at k=4 | same | names no program T69 changes |
+| R56 | `["/usr/bin/kubectl", "scale", "--replicas", "{n}", "deploy/web"]` | refused at k=3 | same | names no program T69 changes |
+| R57 | `["/usr/bin/doas", "-C", "{conf}", "./deploy.sh"]` | refused at k=2 | same | `-C` valued; rule F |
+| R58 | `["/usr/bin/sshpass", "-e", "{prog}"]` | refused at k=2 | same | names no program T69 changes |
+| R59 | `["/usr/bin/docker", "{sub}", "img"]` | refused at k=1 | same | names no program T69 changes |
+| R60 | `["/usr/bin/docker", "container", "/x/run", "img", "{cmd}"]` | refused at k=4 | same | names no program T69 changes |
+| R61 | `["/usr/bin/rsync", "-ae", "{rsh}", "./src/", "host:/dst/"]` | refused at k=2 | same | names no program T69 changes |
+| R62 | `["/usr/bin/rsync", "./src/", "host:/dst/", "-avze", "{rsh}"]` | refused at k=4 | same | names no program T69 changes |
+| R63 | `["/usr/bin/rsync", "--rsy", "{x}", "./src/", "host:/dst/"]` | refused at k=2 | same | names no program T69 changes |
+| R64 | `["/usr/bin/rsync", "-avze{x}", "./src/", "host:/dst/"]` | refused at k=1 | same | names no program T69 changes |
+| R65 | `["/usr/bin/ssh", "--", "-p", "{port}", "host"]` | refused at k=3 | refused first by Task 1 `CheckSsh` (`--`); moves, expected "runs the command in a remote shell" (sanctioned) |  |
+| R66 | `["/usr/bin/php8.2", "{script}"]` | refused at k=1 | same | family name, not a `run` key; rule V/D |
+| R67 | `["/usr/bin/ruby3.1", "./x.rb", "{a}"]` | refused at k=2 | same | rule V |
+| R68 | `["/usr/bin/NODE22", "{f}"]` | refused at k=1 | same | names no program T69 changes |
+| R69 | `["/usr/bin/command", "{a}", "-v"]` | refused at k=1 | same | names no program T69 changes |
+| R70 | `["/usr/bin/sudo", "--chro", "{d}", "./deploy.sh"]` | refused at k=2 | refused first by Task 2 closing rule; moves, expected "has an option tswap doesn't know" (sanctioned) |  |
+| R71 | `["/usr/lib64/ld64.so.2", "{prog}"]` | refused at k=1 | same | names no program T69 changes |
+| R72 | `["/usr/bin/bun", "add", "{pkg}"]` | refused at k=2 | same | bun `add`: allowed by `run`; all-after |
+| R73 | `["/usr/bin/bun", "run", "{x}"]` | refused at k=2 | same | bun `run {x}`: placeholder script; all-after |
+| R74 | `["/usr/bin/bun", "x", "{pkg}"]` | refused at k=2 | same | bun `x`: scanned as bunx, nothing checked; all-after |
+| R75 | `["/usr/bin/jshell", "./x.jsh", "{f}"]` | refused at k=2 | refused first by Task 4 jshell rule; moves, expected "reads code from stdin" (standing sanction) |  |
+| R76 | `["/usr/bin/pip3.11", "install", "{pkg}"]` | refused at k=2 | same | names no program T69 changes |
+| R77 | `["/usr/bin/rsync", "--config", "{cfg}", "--daemon"]` | refused at k=2 | same | names no program T69 changes |
+| R78 | `["/usr/bin/rsync", "--rsh={x}", "./src/", "host:/dst/"]` | refused at k=1 | same | names no program T69 changes |
+| R79 | `["/usr/bin/rsync", "--remote-option={x}", "./src/", "host:/dst/"]` | refused at k=1 | same | names no program T69 changes |
+| R80 | `["/usr/bin/R", "-f", "{f}"]` | refused at k=2 | same | R: `-f`'s value is the script option; probe finds s=2; rule D |
+| R81 | `["/usr/bin/php", "-S", "127.0.0.1:8000", "{router}"]` | refused at k=3 | same | `-S` value skipped by the probe (C1); s=3; rule D |
+| R83 | `["/lib/libc.so", "{prog}"]` | refused at k=1 | same | names no program T69 changes |
+| R84 | `["/usr/bin/kubectl1.29", "get", "pods", "{name}"]` | refused at k=3 | same | names no program T69 changes |
+| R85 | `["/usr/bin/python3.13t", "{script}"]` | refused at k=1 | same | rule D |
+| R86 | `["/usr/bin/python3.12-dbg", "./x.py", "{a}"]` | refused at k=2 | same | rule V |
+| R87 | `["/usr/bin/find", ".", "-exec", "./rotate", "{a}", ";", "{op}", "{tool}", "+"]` | refused at k=6 | same | names no program T69 changes |
+| R88 | `["/usr/bin/find", ".", "-exec", "./x", "{a}", "-delete", ";"]` | refused at k=4 | same | names no program T69 changes |
+| R89 | `["/usr/bin/find", "/srv", "{a}-{b}"]` | refused at k=2 | same | names no program T69 changes |
+| R90 | `["/usr/bin/sudo", "{a}-{b}", "./deploy.sh"]` | refused at k=1 | same | command word; rule A |
+| R91 | `["/usr/bin/docker", "build", "-f", "{f}", "."]` | refused at k=3 | same | names no program T69 changes |
+| R94 | `["/usr/bin/kubectl", "set", "image", "deploy/x", "app={tag}"]` | refused at k=4 | same | names no program T69 changes |
+| R96 | `["/usr/bin/oc", "rsh", "-c", "c", "pod/x", "{cmd}"]` | refused at k=5 | same | names no program T69 changes |
+| R97 | `["/usr/bin/node", "--env-file", ".env", "{script}"]` | refused at k=3 | same | value skipped by the probe (C1); s=3; rule D (pin) |
+| R98 | `["/usr/bin/php", "--php-ini", "./php.ini", "{script}"]` | refused at k=3 | same | as R97 (pin) |
+| R99 | `["/usr/bin/fish", "-C", "echo", "{script}"]` | refused at k=3 | refused first by Task 3 fish `-C`; moves, expected "runs inline code" (sanctioned) |  |
+| R100 | `["/usr/bin/node", "--no-warnings", "./x.js", "{a}"]` | refused at k=3 | same | `OptionRegionExplained` not taught `KnownLong`; rule D |
+| R102 | `["/lib/libc.musl-x86_64.so.1", "{prog}"]` | refused at k=1 | same | names no program T69 changes |
+| R103 | `["/usr/bin/rsync", "{a}e", "{rsh}", "./src/", "host:/dst/"]` | refused at k=1 | same | names no program T69 changes |
+| R104 | `["/usr/bin/find", ".", "{a}", "-exec", "./x", ";"]` | refused at k=2 | same | names no program T69 changes |
+| R105 | `["/usr/bin/tclsh", "-encoding", "utf-8", "{script}"]` | refused at k=3 | same | tclsh `-encoding NAME` with a third word not starting with `-`; region unexplained to T68a; rule D |
+| R106 | `["/usr/bin/fish", "-f", "somefeature", "{script}"]` | refused at k=3 | same | `-f` valued, value skipped (C1); s=3; rule D |
+| R107 | `["/usr/bin/node", "--require", "./m.js", "--env-file", ".env", "{script}"]` | refused at k=5 | same | values skipped (C1); s=5; rule D (pin) |
+| R108 | `["/usr/bin/python3", "-W", "ignore", "--check-hash-based-pycs", "always", "{script}"]` | refused at k=5 | same | values skipped (C1); s=5; rule D |
+| R109 | `["/usr/bin/php", "-c", "ini", "--php-ini", "x", "{script}"]` | refused at k=5 | same | values skipped (C1); s=5; rule D (pin) |
+| R110 | `["/usr/bin/python3", "-u", "./x.py", "{a}"]` | refused at k=3 | same | `-u` unexplained to T68a; rule D |
+| R111 | `["/usr/bin/qemu-system-x86_64", "-hda", "{img}"]` | refused at k=2 | same | names no program T69 changes |
+| R112 | `["/usr/bin/rsync", "-e={x}", "./src/", "host:/dst/"]` | refused at k=1 | same | names no program T69 changes |
+| R113 | `["/usr/bin/rsync", "-M--rsh={x}", "./src/", "host:/dst/"]` | refused at k=1 | same | names no program T69 changes |
+| R114 | `["/usr/bin/sudo", "--chdir={d}", "./deploy.sh"]` | refused at k=1 | same | rule F |
+| R115 | `["/usr/bin/doas", "-C{c}", "./deploy.sh"]` | refused at k=1 | same | rule F |
+| R116 | `["/usr/bin/rsync", "--dparam", "{p}", "--daemon"]` | refused at k=2 | same | names no program T69 changes |
+| R117 | `["/usr/bin/flock", "--start", "0", "/run/lock/deploy", "{cmd}"]` | refused at k=4 | same | walk lands on `{cmd}`; rule A |
+| R118 | `["/usr/bin/chrt", "-f", "-P", "100", "99", "{cmd}"]` | refused at k=5 | same | walk lands on `{cmd}`; rule A |
+| R119 | `["/usr/bin/sudo", "-c", "default", "./deploy.sh", "{a}"]` | refused at k=4 | loads (sudo `-c` valued); becomes L31 (sanctioned) |  |
+| R121 | `["/usr/bin/wsl", "--unregister", "{name}"]` | refused at k=2 | same | names no program T69 changes |
+| R122 | `["/usr/bin/wsl", "--export", "{name}", "./x.tar"]` | refused at k=2 | same | names no program T69 changes |
+| R123 | `["/usr/bin/wsl", "--set-version", "{name}", "2"]` | refused at k=2 | same | names no program T69 changes |
+| R124 | `["/usr/bin/rsync", "--dp", "{p}", "--daemon"]` | refused at k=2 | same | names no program T69 changes |
+| R125 | `["/usr/bin/sudo", "-nu", "deploy", "./deploy.sh", "{a}"]` | refused at k=4 | same | `run` explains `-nu`; T68a's flags don't; rule T |
+| R126 | `["/usr/bin/sudo", "-B", "./deploy.sh", "{a}"]` | refused at k=3 | same | rule T |
+| R128 | `["/usr/bin/sudo", "-u", "{user}"]` | refused at k=2 | refused first by Task 2 step 6; moves, expected "with no command starts a shell" (standing sanction) |  |
+| R129 | `["/usr/bin/strace", "-b", "execve", "wsl", "-d", "{distro}", "-e", "./x"]` | refused at k=5 | same | names no program T69 changes |
+| R130 | `["/usr/bin/xvfb-run", "-w", "3", "wsl", "--export", "{name}", "./x.tar"]` | refused at k=5 | same | names no program T69 changes |
+| R134 | `["/usr/bin/podman", "unshare", "./x", "{a}"]` | refused at k=3 | same | names no program T69 changes |
+| R137 | `["/usr/bin/kubectl", "edit", "deploy/x", "{field}"]` | refused at k=3 | same | names no program T69 changes |
+| R138 | `["/usr/bin/oc", "new-app", "https://git.example/x", "{name}"]` | refused at k=3 | same | names no program T69 changes |
+| R141 | `["/usr/bin/lxc", "file", "push", "./x", "{target}"]` | refused at k=4 | same | names no program T69 changes |
+| R146 | `["/usr/bin/sudo", "-e", "./x", "{a}"]` | refused at k=3 | same | rule T |
+| R147 | `["/usr/bin/sudo", "-l", "x", "{a}"]` | refused at k=3 | same | rule T |
+| R159 | `["/usr/bin/oc", "login", "{server}"]` | refused at k=2 | same | names no program T69 changes |
+| R160 | `["/usr/bin/find", "/srv", "{op}", "-name", "x", "-print"]` | refused at k=2 | same | names no program T69 changes |
+| R161 | `["/usr/bin/rsync", "-a", "--password-file={f}", "./src/", "host::mod/"]` | refused at k=2 | same | names no program T69 changes |
+| R162 | `["/usr/bin/rsync", "-aT", "{dir}", "./src/", "host:/dst/"]` | refused at k=2 | same | names no program T69 changes |
+| R163 | `["/usr/bin/find", "/srv", "-name", "x", "{op}", "-exec", "./rotate", "{}", ";"]` | refused at k=4 | same | names no program T69 changes |
+| R164 | `["/usr/bin/rsync", "-af", "{rule}", "./src/", "host:/dst/"]` | refused at k=2 | same | names no program T69 changes |
+| R165 | `["/usr/bin/rsync", "--files-from={f}", "./src/", "host:/dst/"]` | refused at k=1 | same | names no program T69 changes |
+| R166 | `["/usr/bin/rsync", "--copy-dest-per-dir", "{d}", "./src/", "host:/dst/"]` | refused at k=2 | same | names no program T69 changes |
+| R167 | `["/usr/bin/rsync", "--rrsync-log-file", "{f}", "./src/", "host:/dst/"]` | refused at k=2 | same | names no program T69 changes |
+| R168 | `["/usr/bin/rsync", "{a}--rsh={x}", "./src/", "host:/dst/"]` | refused at k=1 | same | names no program T69 changes |
+| R169 | `["/usr/bin/rsync", "{a}-e={x}", "./src/", "host:/dst/"]` | refused at k=1 | same | names no program T69 changes |
+| R170 | `["/usr/bin/kubectl", "get", "pods", "{a}--kubeconfig={cfg}"]` | refused at k=3 | same | names no program T69 changes |
+| R171 | `["/usr/bin/ssh", "{a}-oProxyCommand={x}"]` | refused at k=1 | same | not an option word to `CheckSsh`; rule H |
+| I1 | `["/bin/bash", "{script}"]` | refused at k=1 | same | rule D |
+| I2 | `["/usr/bin/python3", "{m}"]` | refused at k=1 | same | rule D |
+| I3 | `["/usr/bin/python3", "-m", "{mod}"]` | refused at k=2 | same | module holds a placeholder: not judged; `EndsOptions` kept for T68a; rule D |
+| I4 | `["/usr/bin/node", "{f}"]` | refused at k=1 | same | rule D |
+| I5 | `["/usr/bin/perl", "{f}"]` | refused at k=1 | same | rule D |
+| I6 | `["/usr/bin/ruby", "{f}"]` | refused at k=1 | same | rule D |
+| I7 | `["/usr/bin/pwsh", "-File", "{f}"]` | refused at k=2 | same | names no program T69 changes |
+| I8 | `["/usr/bin/awk", "-f", "{f}", "data.txt"]` | refused at k=2 | same | names no program T69 changes |
+| I9 | `["/usr/bin/perl", "-M", "{mod}", "./x.pl"]` | refused at k=2 | same | `-M` value holds a placeholder; probe skips it (C1); s=3; rule D |
+| I10 | `["/usr/bin/sudo", "-u", "deploy", "/usr/bin/python3", "{s}"]` | refused at k=4 | same | rule D |
+| I11 | `["/usr/bin/timeout", "5", "/bin/bash", "{s}"]` | refused at k=3 | same | rule D |
+| I12 | `["/usr/bin/find", ".", "-exec", "/bin/bash", "{s}", ";"]` | refused at k=4 | same | rule D |
+| I13 | `["/usr/bin/pwsh", "-File", "./x.ps1", "{a}"]` | refused at k=3 | same | names no program T69 changes |
+| I14 | `["/usr/bin/python3", "-m", "tool", "{a}"]` | refused at k=3 | same | third-party module; `-m` ends the probe; rule D |
+| I15 | `["/usr/bin/awk", "-f", "prog.awk", "{opt}"]` | refused at k=3 | same | names no program T69 changes |
+| I16 | `["/usr/bin/expect", "-f", "s.exp", "{opt}"]` | refused at k=3 | same | all-after |
+| R101 | `["/usr/bin/ssh", "host", "{cmd}"]` | refused, existing check | same | unchanged |
+| R131 | `["/usr/bin/wsl", "-x", "{a}", "-e", "./x"]` | refused, existing check | same | names no program T69 changes |
+| L1 | `["/usr/bin/sudo", "-u", "deploy", "./deploy.sh", "{a}"]` | loads | same |  |
+| L2 | `["/usr/bin/timeout", "5", "./deploy.sh", "{a}"]` | loads | same |  |
+| L3 | `["/usr/bin/timeout", "{secs}", "./deploy.sh"]` | loads | same | `{secs}` is the duration |
+| L4 | `["/usr/bin/sudo", "./deploy.sh", "{opt}"]` | loads | same |  |
+| L5 | `["/usr/bin/find", ".", "-exec", "./x", "{a}", ";"]` | loads | same | names no program T69 changes |
+| L6 | `["/usr/bin/kubectl", "rollout", "restart", "deployment/{name}"]` | loads | same | names no program T69 changes |
+| L7 | `["/usr/bin/git", "push", "origin", "{branch}"]` | loads | same | names no program T69 changes |
+| L8 | `["/usr/bin/sudo", "-u", "{user}", "./deploy.sh"]` | loads | same | command present |
+| L9 | `["/usr/bin/ssh", "-p", "{port}", "-l", "{user}", "-i", "/keys/id", "host"]` | loads | same | no `-o` key, no `--` |
+| L10 | `["/usr/bin/ssh", "{host}"]` | loads | same |  |
+| L11 | `["/usr/bin/rsync", "-a", "./src/", "host:/dst/{dir}"]` | loads | same | names no program T69 changes |
+| L12 | `["/usr/bin/curl", "-sS", "https://example.org/{path}"]` | loads | same | names no program T69 changes |
+| L13 | `["/bin/bash", "./x.sh", "--name={who}", "{who}"]` | loads | same |  |
+| L14 | `["/bin/bash", "./x.sh", "--to={branch}"]` | loads | same |  |
+| L15 | `["/usr/bin/ssh", "--", "{host}"]` | loads | same | `--` then destination only |
+| L16 | `["/usr/bin/python3.12", "./x.py", "{a}"]` | loads | same |  |
+| L17 | `["/usr/bin/find", ".", "-name", "{pat}", "-exec", "./x", "{a}", ";"]` | loads | same | names no program T69 changes |
+| L18 | `["/usr/bin/kubectl", "get", "pods", "-l", "app=x", "{name}"]` | loads | same | names no program T69 changes |
+| L19 | `["/usr/bin/python3.13t", "./x.py", "{a}"]` | loads | same |  |
+| L20 | `["/bin/bash", "--", "./x.sh", "{a}"]` | loads | same |  |
+| L21 | `["/usr/bin/find", ".", "-name", "{pat}"]` | loads | same | names no program T69 changes |
+| L22 | `["/usr/bin/flock", "-w", "5", "/run/lock/x", "./deploy.sh", "{a}"]` | loads | same |  |
+| L23 | `["/usr/bin/sudo", "-n", "./deploy.sh", "{a}"]` | loads | same | `-n` a flag |
+| L24 | `["/usr/bin/sudo", "-nE", "-u", "deploy", "./deploy.sh", "{a}"]` | loads | same | `-nE` flags |
+| L25 | `["/usr/bin/curl", "wsl", "{a}"]` | loads | same | names no program T69 changes |
+| L26 | `["/usr/bin/docker", "image", "inspect", "{img}"]` | loads | same | names no program T69 changes |
+| L27 | `["/usr/bin/kubectl", "config", "use-context", "{ctx}"]` | loads | same | names no program T69 changes |
+| L28 | `["/usr/bin/sudo", "-h", "{host}", "./deploy.sh"]` | loads | same | `-h` takes `{host}`; command present |
+| L29 | `["/usr/bin/rsync", "-a", "--exclude", "{pat}", "./src/", "host:/dst/"]` | loads | same | names no program T69 changes |
+| L30 | `["/usr/bin/ssh", "-i", "/keys/id_{n}", "host"]` | loads | same |  |
+| IL1 | `["/bin/bash", "./deploy.sh", "{a}"]` | loads | same |  |
+| IL2 | `["/usr/bin/python3", "-W", "ignore", "./x.py", "{a}"]` | loads | same | `-W` value skipped (C1); s=3, k=4 |
+| IL4 | `["/usr/bin/sudo", "/usr/bin/node", "./x.js", "{a}"]` | loads | same |  |
+| IL5 | `["/usr/bin/find", ".", "-exec", "/bin/bash", "./x.sh", "{a}", ";"]` | loads | same |  |
+
+Summary:
+- 194 rows: 8 change (above), and 84 name a program T69 changes, are re-traced, and keep their outcome.
+- 102 name no program T69 changes.
+- New rows: L31 (the old R119), L32, L33 and R172.
+- 0 unexplained changes.
 
 **Which commit carries which change** (GLM r3 M-2): `./runtests.sh --unit` must pass after each task, so each
 task's commit carries its own moves and rows, and its message names the sanctioned changes by row ID:
-- Task 1: R65.
-- Task 2: R70, R119 → L31, R172, and R128 once sanctioned.
+- Task 1: R65, R44, R45.
+- Task 2: R70, R119 → L31, R172, R128.
 - Task 3: R99; the `OptionRegionExplained` line, pinned by two new load rows L32 `["/bin/bash", "-o", "pipefail",
   "./x.sh", "{a}"]` and L33 `["/bin/sh", "-o", "errexit", "./x.sh", "{a}"]` (break-it-once: drop the line, L32 and L33
   must fail; GLM r5 I-5).
-- Task 4: R75 (round 6, the standing sanction).
+- Task 4: R75, and the probe change (C1 below), pinned by R97, R98, R107 and R109.
 
 New broker rows:
 - **R172** `["/usr/bin/flock", "--start", "0", "/run/lock/x", "/bin/bash", "-c", "{code}"]` in
@@ -906,7 +1254,10 @@ New broker rows:
   an abbreviation. An interpreter's option that reads code from stdin, from its arguments or from a module is
   refused too: `python -i`, and `python -m <module>` for every standard-library module except venv, ensurepip,
   unittest, compileall, py_compile, site, sysconfig, platform, calendar and zipapp; `node -i`, `node --import data:…`;
-  `php -a`; `jshell`; and others. Check templates and scripts before upgrading (advisory GHSA-3qjj-r586-r785)."
+  `php -a`; `jshell`; and others. Check templates and scripts before upgrading: one refused template stops the whole
+  broker configuration loading, so load the `broker.json` with the new version (start it once, or run the broker
+  tests) before upgrading the running broker. BusyBox spellings of these tools' options are refused, since the tables
+  are GNU's and util-linux's (advisory GHSA-3qjj-r586-r785)."
   (GLM r2 M-9, GLM r5 M-4.)
 - **The window before publication.** A fix PR on the public repository shows its test rows as soon as it is opened.
   The owner accepts that window, kept within the hour by the order above (GLM r2 M-8).
@@ -927,7 +1278,9 @@ New broker rows:
 - `wsl`/`wslg` (their own walks, T51 and T65).
 - Startup files a shell finds through its environment (`BASH_ENV`, `ENV`, `ZDOTDIR`): `run` passes the caller's
   environment, which isn't argv, and the files are code from a file, which `run`'s model allows.
-- Interpreters that aren't shells (python, perl, ruby, node, …): their tables are not reviewed here.
+- Interpreters `run` doesn't know, which T68a's broker list names (`irb`, `luajit`, `raku`, `groovy`, `coffee`,
+  `ts-node`, `tsx`): programs in no `run` table, the documented residual. Name them in the follow-up issue, filed
+  after publication (GLM r6 Minor 11).
 - `taskset` (closed by T64; unchanged).
 - Resolving getopt_long abbreviations to their option: refused instead (fail closed); a later brief may resolve unique
   prefixes against the tables above.
@@ -1095,3 +1448,33 @@ Write it outside the clone (`/tmp/t69-report.md`, or in your final message), nev
   - **Residual interpreters, folded from the draft:** ruby, bun (`exec`, `repl`, `x`), Rscript `--file`,
     tclsh/wish's leading `-` word, and jshell refused. Rows Y29-Y39 and YL6-YL8; R75 moves under the standing
     sanction. The brief names no residual inside class 4.
+- **Round 7 (GLM r6; MiMo still out of balance; 2026-12-02).**
+  - **C1:** T68a's script probe skips a valued option's separate value (Task 4, `BrokerTemplatePolicy.cs` added to
+    file ownership), so R97, R98, R107 and R109 stay refused at the same `k` as pins. The T68a trace was redone from
+    scratch for all 194 rows, with before and after for each: 8 change (R44, R45, R65, R70, R75, R99, R119, R128),
+    all sanctioned (R44 and R45 under the standing sanction). 84 touched rows keep their outcome, 102 rows name
+    nothing T69 changes, and 0 change unexplained.
+  - **julia:**
+    - `-P` is `--project`, and `-E`/`--print` is inline code.
+    - Citations fixed.
+    - getopt consumes `-O`'s and `-g`'s value unconditionally and julia then runs nothing on a bad value. The check
+      reads only accepted values as consumed, which keeps `:94` refused.
+  - **I1:** tclsh/wish's third-word condition, Y47.
+  - **I2:** bun `run` is scanned on (`-`, `--interactive`, `-e`), Y48.
+  - **I3:** expect `-D`, Y49.
+  - **I4:** ssh `-o` keys that run a command (`ProxyCommand`, `LocalCommand`, `KnownHostsCommand`,
+    `RemoteCommand`, `Match`, `Include`) and `-F` with stdin, refused by `run`. Rows S8-S13. T68a's R44 and R45 move.
+  - **I5:** an `R` entry, Y50.
+  - **I6:** node's and bun's option lists enumerated in the brief from their own parsers.
+    - node: valued 95, flags 172, with the `=`-form options as flags and `--entry-url` corrected to a flag that makes
+      the script word a URL, Y51.
+    - bun: valued 57, flags 71, optional-value options as flags.
+    - A loop test per program.
+  - **Minors:**
+    - CPython pinned by full sha.
+    - `NextWordLetters` after `+`.
+    - `CommandTests` ownership, and rows C3, Y40's attached form and Y51.
+    - bun's `data:` check on `--preload`/`--require`/`--import`.
+    - The release note gains the upgrade path and BusyBox.
+    - The R `--file` order is noted.
+    - The unknown interpreters are named in the follow-up issue.
