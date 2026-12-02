@@ -390,7 +390,11 @@ public sealed class KeyringRollbackTests : IDisposable
         var first = keyring.Slots.First(s => s.Kind == SlotKind.Machine);
         File.WriteAllBytes(path, KeyringCodec.Encode(keyring with { Slots = [.. keyring.Slots.Where(s => s != first)] }));
         var err = m.Run("", "names").Err;
+        // Code review r1 M2: none of the new own-slot texts (KeyringSlotId null takes the first machine slot, today's
+        // behaviour). The "unwrap failure" itself can't be observed here: this fixture's legacy pair opens in test mode
+        // (TSWAP_TEST_KEY) without unwrapping a slot, so the unlock's outcome is not pinned beyond "no new text".
         Assert.DoesNotContain("This machine's slot", err);
+        Assert.DoesNotContain("machine slot is missing", err);
         var restore = m.Run("", "vault", "restore-slots", "--yes");
         Assert.True(restore.Exit == 0, restore.Err);
         Assert.Contains(KeyringCodec.Decode(File.ReadAllBytes(path)).Slots, s => s.SlotId.AsSpan().SequenceEqual(first.SlotId));
@@ -489,5 +493,88 @@ public sealed class KeyringRollbackTests : IDisposable
         Assert.True(VaultStores.IsRecordStore(_router.Dir));
         Assert.IsType<RecordVaultStore>(VaultStores.Open(_router.Dir));
         Assert.Equal(0, _router.Run("", "names").Exit);
+    }
+
+    // ── code review r1 (Tasks 3-5): I1, I2, M6 ─────────────────────────────────────
+
+    [Fact]
+    public void DesktopLosesItsOwnSlot_WhileKeyBsOneKeySlotStays_NotPluggedIn_ThoughThisMachineSawIt()
+    {
+        Join();
+        _keys.PluggedIn = [SerialB];
+        _router.Ok("", "slot", "add", "--yubikey"); // a one-key slot of key B
+        _keys.PluggedIn = [SerialA];
+        _desktop.Ok("", "names");
+        Replace(s => !IsSlot(s, _desktop));
+        _keys.PluggedIn = [];
+        var (exit, _, err) = _desktop.Run("", "names");
+        Assert.NotEqual(0, exit);
+        Assert.Contains($"This machine's slot {Id8(_desktop.Config.KeyringSlotId!)} is missing from the keyring in {_router.VaultDir}, though this " +
+            "machine saw it there before", err);
+        Assert.DoesNotContain("Config is corrupted", err);
+    }
+
+    [Fact]
+    public void DesktopsOwnSlotDiffers_TheDiffersText_RestoreSlotsSkipsIt_WithTheSameInstruction()
+    {
+        Join();
+        _keys.PluggedIn = [SerialA];
+        _desktop.Ok("", "names");
+        var folder = Folder;
+        File.WriteAllBytes(KeyringPath, KeyringCodec.Encode(folder with
+        {
+            Slots = [.. folder.Slots.Select(s => IsSlot(s, _desktop) ? s with { Wrapped = [.. s.Wrapped.Select(b => (byte)(b ^ 1))] } : s)],
+        }));
+        var id8 = Id8(_desktop.Config.KeyringSlotId!);
+        var instruction = $"Then run {Sudo("vault restore-slots")} on each other machine, so slots added since this machine last read the keyring come back too.";
+        var (exit, _, err) = _desktop.Run("", "names");
+        Assert.NotEqual(0, exit);
+        Assert.Contains($"This machine's slot {id8} in the keyring in {_router.VaultDir} differs from the one this machine saw: the keyring was " +
+            "damaged or tampered with.", err);
+        Assert.Contains(instruction, err);
+
+        var bytes = File.ReadAllBytes(KeyringPath);
+        var restore = _desktop.Run("", "vault", "restore-slots", "--yes");
+        Assert.Equal(0, restore.Exit);
+        Assert.Contains($"Warning: slot {id8} in the vault folder's keyring differs from the one this machine saw.", restore.Err);
+        Assert.Contains($"Then run {Cli("vault restore-slots")} on each other machine", restore.Err);
+        Assert.Contains("Nothing to put back.", restore.Out);
+        Assert.Equal(bytes, File.ReadAllBytes(KeyringPath));
+    }
+
+    [Fact]
+    public void OnWindows_RestoreSlotsInstructionElevated_UsageAndRecordStoreTextLiteralSudo()
+    {
+        Join();
+        _keys.PluggedIn = [SerialA];
+        _desktop.Ok("", "names");
+        var folder = Folder;
+        File.WriteAllBytes(KeyringPath, KeyringCodec.Encode(folder with
+        {
+            Slots = [.. folder.Slots.Select(s => IsSlot(s, _desktop) ? s with { Wrapped = [.. s.Wrapped.Select(b => (byte)(b ^ 1))] } : s)],
+        }));
+        _desktop.Os = System.Runtime.InteropServices.OSPlatform.Windows;
+        Assert.Contains("Then run 'tswap vault restore-slots' (from an elevated command prompt) on each other machine",
+            _desktop.Run("", "vault", "restore-slots", "--yes").Err);
+        Assert.Contains("Usage: sudo tswap vault restore-slots [--yes]", _desktop.Run("", "vault", "restore-slots", "--force").Err);
+        Assert.Contains("Usage: sudo tswap vault accept-rollback <name>… [--file <64 hex>]… | sudo tswap vault accept-rollback --all",
+            _desktop.Run("", "vault", "accept-rollback", "--all", "x").Err);
+    }
+
+    [Fact]
+    public void SeenKeyringNewer_ACommandWarnsOnce_NoSlotLines_BytesUnchanged_SeenNull()
+    {
+        Join();
+        var path = SeenKeyring(_router);
+        var bytes = File.ReadAllBytes(path);
+        bytes[0] = 4;
+        File.WriteAllBytes(path, bytes);
+        Replace(s => !IsSlot(s, _desktop));
+        var err = _router.Run("", "names").Err;
+        Assert.Equal(1, err.Split("was written by a newer tswap; this one doesn't use or change it.").Length - 1);
+        Assert.DoesNotContain("has lost", err);
+        Assert.DoesNotContain("differs", err);
+        Assert.Equal(bytes, File.ReadAllBytes(path));
+        Assert.Null(RecordVaultTestSupport.Store(_router).LoadConfig().KeyringFolder!.Seen);
     }
 }

@@ -236,6 +236,11 @@ If T60 as merged names any of these differently, use T60's names; if one is miss
   renamed `Prompt_KeyRule12_NeverStoreNonSecretSettings`: Task 5's key rule 13 follows rule 12, so the test allows
   rules 1-13 and finds the "never store non-secret settings" rule by its number (12) instead of as the last rule; its
   text checks are unchanged.
+- **Classic vault and `restore-slots` (code review r1 M1, implementer ruling, to confirm):** on a classic vault
+  `CommandContext.Storage` refuses every command but `init`, `migrate` and `export` before the command runs, exactly as
+  for `vault merge`, so the row "`restore-slots` on a classic vault, without sudo" gets the store's classic-vault
+  refusal, not the command's record-store text (which is unreachable there). The row asserts that text, exit 1, and no
+  "requires" text; the command keeps its record-store check for completeness.
 - Minor rulings taken by the implementer (kept): the r15 Minors as listed in the T61 report; the write-failure warning is
   once per store; the summary joins items with `, ` and adds ` and <k> more` after five; a null `Records` value's
   reason is `record <file>'s floor is null`.

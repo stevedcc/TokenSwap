@@ -890,7 +890,7 @@ How to share one, and the merge rules: [multi-machine.md](multi-machine.md#shari
   their write, version, burn and set-aside stamps) and `seen-keyring-<16 hex>` (a complete copy of the vault's keyring)
   in its config folder, 0600, owner only. A record older than what this machine saw, a record file that is gone, a
   value a merge set aside that went missing or lost its burn, and a keyring slot lost or changed are warned about, and
-  changes to such a record are refused until it is repaired. Detection rests only on files this machine
+  changes to such a record are refused until it is repaired, except `burn` and `vault merge`. Detection rests only on files this machine
   authenticated, never on a merge's in-memory result. Not detected: a vault rolled back before a machine first saw it;
   a stale machine's newer re-creation of a deleted name or of a dropped value; a value put back older and then rotated
   on by a machine above what this one saw; a process running as the vault's user that edits the config folder too; and

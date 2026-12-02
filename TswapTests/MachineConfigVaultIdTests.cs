@@ -53,6 +53,8 @@ public sealed class MachineConfigVaultIdTests : IDisposable
         laptop.Ok("", "init", "--vault-dir", shared);
         Assert.Equal(VaultIdOf(shared), laptop.Config.VaultId);
         Assert.Empty(SeenFiles(laptop));
+        // Brief T61 row 52 (code review r1 M-8): the detached store wrote no seen file into the shared folder.
+        Assert.Empty(Directory.GetFiles(shared, "seen-*", SearchOption.AllDirectories));
     }
 
     [Fact]
@@ -69,6 +71,7 @@ public sealed class MachineConfigVaultIdTests : IDisposable
         router.Ok("", "slot", "approve", request, approve);
         desktop.Ok("", "slot", "accept", approve);
         Assert.Equal(VaultIdOf(desktop.VaultDir!), desktop.Config.VaultId);
+        Assert.Empty(Directory.GetFiles(desktop.VaultDir!, "seen-*", SearchOption.AllDirectories));
     }
 
     [Fact]
@@ -79,6 +82,9 @@ public sealed class MachineConfigVaultIdTests : IDisposable
         ClassicVaultTestSupport.CreateXorVault(m, secrets: new Dictionary<string, Secret> { ["s"] = new("v", DateTime.UnixEpoch, DateTime.UnixEpoch) });
         m.Ok("1\n", "migrate", "--to-records");
         Assert.Equal(VaultIdOf(m.VaultDir!), m.Config.VaultId);
+        // Row 52: the temp folder the migration filled through a detached store, now the vault folder, holds no seen file.
+        Assert.Empty(Directory.GetFiles(m.VaultDir!, "seen-*", SearchOption.AllDirectories));
+        Assert.Empty(Directory.GetDirectories(m.Dir, "vault.tmp-*"));
     }
 
     [Fact]
@@ -119,5 +125,22 @@ public sealed class MachineConfigVaultIdTests : IDisposable
 
         Assert.Equal(changed.KeyringSlotId, m.Config.KeyringSlotId);
         Assert.Equal(vaultId, m.Config.VaultId);
+    }
+
+    [Fact]
+    public void SlotAcceptIntoASharedFolder_WritesNoSeenFileThere()
+    {
+        // Brief T61 row 52 (code review r1 M-8): `slot accept --vault-dir` (a detached store over the shared folder).
+        var router = Machine("vid-share-router", System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        var desktop = Machine("vid-share-desktop");
+        _keys.PluggedIn = [];
+        router.Ok("", "init", "--tpm");
+        var request = desktop.PathOf("request.json");
+        var approve = desktop.PathOf("approve.json");
+        _keys.PluggedIn = [SerialA];
+        desktop.Ok("", "slot", "request", request);
+        router.Ok("", "slot", "approve", request, approve);
+        desktop.Ok("", "slot", "accept", approve, "--vault-dir", router.VaultDir!);
+        Assert.Empty(Directory.GetFiles(router.VaultDir!, "seen-*", SearchOption.AllDirectories));
     }
 }

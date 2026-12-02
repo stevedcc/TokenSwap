@@ -272,7 +272,7 @@ public sealed class ShortValueWarningTests : IDisposable
 
     // --- the agent prompt ---
 
-    /// <summary>The new rule is appended as the last key rule (rules 1 to 11 keep their numbers).</summary>
+    /// <summary>Rule 12 of the key rules (rules 1 to 11 keep their numbers; rule 13, brief T61, follows it).</summary>
     [Fact]
     public void Prompt_KeyRule12_NeverStoreNonSecretSettings()
     {

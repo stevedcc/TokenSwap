@@ -141,6 +141,7 @@ public sealed class AcceptRollbackTests : IDisposable
         A.Sudo = false;
         var (exit, _, err) = A.Run("", "vault", "accept-rollback", "bad name");
         Assert.Equal(1, exit);
+        Assert.Contains("Invalid secret name 'bad name'. Names must contain only letters, digits, underscores, and hyphens", err);
         Assert.DoesNotContain("requires", err);
     }
 
@@ -169,6 +170,7 @@ public sealed class AcceptRollbackTests : IDisposable
         Assert.Equal(0, A.Run("", "delete", "-foo").Exit);
         var bad = A.Run("", "vault", "accept-rollback", "-x!");
         Assert.Equal(1, bad.Exit);
+        Assert.Contains("Invalid secret name '-x!'.", bad.Err);
         Assert.DoesNotContain("Usage:", bad.Err);
     }
 
@@ -287,6 +289,19 @@ public sealed class AcceptRollbackTests : IDisposable
         A.Ok("", "vault", "accept-rollback", Name);
         Assert.Equal(0, A.Run("", "delete", Name).Exit);
         Assert.Equal(RecordType.Tombstone, _f.Record(Name).Type);
+    }
+
+    [Fact]
+    public void AnUnreadableRecord_NothingToAccept_ItsRecordCantBeRead_SeenRecordsUnchanged()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        A.Ok("", "names");
+        File.WriteAllBytes(_f.Path(Name), [3, 1, 2, 3]);
+        var bytes = File.ReadAllBytes(SeenRecordsPath);
+        var (exit, output, _) = A.Run("", "vault", "accept-rollback", Name);
+        Assert.Equal(0, exit);
+        Assert.Contains($"Nothing to accept for '{Name}': its record can't be read (see the warning above).", output);
+        Assert.Equal(bytes, File.ReadAllBytes(SeenRecordsPath));
     }
 
     // ── Task 2's rows that need the accept (P1/P2 through the seams) ────────────────

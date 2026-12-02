@@ -1062,6 +1062,44 @@ public sealed class RollbackDetectionTests : IDisposable
         Assert.Equal(mtime, File.GetLastWriteTimeUtc(path));
     }
 
+    /// <summary>R2's premise (code review r1 M-8): no write command removes a main record file.</summary>
+    [Theory]
+    [InlineData("create")]
+    [InlineData("ingest")]
+    [InlineData("add")]
+    [InlineData("rotate")]
+    [InlineData("ingest-rotate")]
+    [InlineData("burn")]
+    [InlineData("restore")]
+    [InlineData("field-set")]
+    [InlineData("field-unset")]
+    [InlineData("delete")]
+    public void EachWriteCommand_KeepsEveryMainFile(string command)
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        Write(A, Name, "marker-v2", T0.AddMinutes(2), rotate: true);
+        _f.SetNow(A, T0.AddMinutes(3));
+        A.Ok("", "field", "set", Name, "note=n");
+        var before = Directory.GetFiles(A.RecordsDir);
+        _f.SetNow(A, T0.AddMinutes(4));
+        var (exit, _, err) = command switch
+        {
+            "create" => A.Run("", "create", Other),
+            "ingest" => A.Run("marker-o", "ingest", Other),
+            "add" => A.Run("marker-o\nmarker-o\n", "add", Other),
+            "rotate" => A.Run("", "rotate", Name),
+            "ingest-rotate" => A.Run("marker-v3", "ingest", "--rotate", Name),
+            "burn" => A.Run("", "burn", Name, "seen"),
+            "restore" => A.Run("", "restore", Name),
+            "field-set" => A.Run("", "field", "set", Name, "k=v"),
+            "field-unset" => A.Run("", "field", "unset", Name, "note"),
+            _ => A.Run("", "delete", Name),
+        };
+        Assert.True(exit == 0, err);
+        foreach (var file in before)
+            Assert.True(File.Exists(file), $"{command} removed {file}");
+    }
+
     [Fact]
     public void EveryWriteCommand_KeepsTheMainFile()
     {
@@ -1163,6 +1201,28 @@ public sealed class RollbackDetectionTests : IDisposable
     }
 
     // ── seen-records states ─────────────────────────────────────────────────────────
+
+    [Fact]
+    public void SeenRecordsMissing_Baseline_NoText_NothingRefused()
+    {
+        RolledBackValue(A);
+        File.Delete(SeenRecordsPath(A));
+        var err = A.Run("", "names").Err;
+        Assert.DoesNotContain("⚠", err);
+        Assert.DoesNotContain("Warning", err);
+        Assert.True(File.Exists(SeenRecordsPath(A)));
+        Assert.Equal(0, A.Run("marker-v3", "ingest", "--rotate", Name).Exit);
+    }
+
+    [Fact]
+    public void RestoreDiscarded_OnAnR1RecordWithNoEntry_OlderRefusal_NothingDecrypted()
+    {
+        RolledBackValue(A);
+        var (exit, _, err) = _f.Cli(A, "", "restore", Name, "--discarded");
+        Assert.Equal(1, exit);
+        Assert.Contains(OlderRefusal(Name), err);
+        Assert.Empty(_f.Values);
+    }
 
     [Fact]
     public void SeenRecordsDamaged_Missing_Baseline_NothingRefused()
@@ -1760,6 +1820,7 @@ public sealed class RollbackDetectionTests : IDisposable
         Older032.Plant(A, _f.Key, _f.Record(Name) with { Write = At(T0.AddSeconds(1)) });
         var (exit, _, err) = _f.Run(A, "probe", $"{{{{{Name}:discarded}}}}");
         Assert.Equal(0, exit);
+        Assert.Equal(["probe", "from-a"], _f.Pty.Argv); // the value a merge set aside (A's), given to the child
         Assert.Contains("is older than the copy this machine saw", err);
     }
 
