@@ -198,6 +198,28 @@ made by this build's `init` and `add` (the fixture `OtpVault()`, `:62-69`; `Snap
 
 If T60 as merged names any of these differently, use T60's names; if one is missing, stop and report.
 
+## Amendments (brief round 15: GLM r14; controller rulings)
+
+- **GLM I-1:**
+  - The Windows rule now covers every row, `FleetMachine` or store-level (the `CheckEntryCaps` unit rows too), that
+    asserts a text holding a quoted elevated command, whatever builds it.
+  - `RollbackTexts` gains `Cli(command) => ElevatedCommand.Quoted("tswap", command, OperatingSystem.IsWindows())` for
+    the texts `VaultCommand.cs` builds.
+  - Task 4's Windows row is narrowed to the quoted commands.
+  - The usage lines and the record-store refusals stay literal `sudo` on every OS, as `vault merge`'s do (Task 2,
+    "Texts with an elevated command, in the tests").
+- **GLM M-1:** the round-14 silent-merge assertions couldn't fail (the persisted `c` is no created entry). The `c` row
+  is now for R4 only. A new row plants a concurrent value whose merge creates an entry `e`, and asserts a zero
+  `ConflictCreated` count and `MergedInMemoryOnly(x, e)` false, taken in `AfterRecordWritten` after `a`'s write
+  (before `x`'s write clears `_foldedInMemory`). The break-it-once (the read open, `OpenSecret(…, forWrite: false)`)
+  is traced to the lines that make both fail. The copy-note assertion is marked a guard.
+- **GLM M-2:** `BeforeSaveCheck` is one-shot. The `TswapException` rows' `Read` seam throws once. The end save runs
+  exactly once, also when `CommitWrites` threw.
+- **GLM M-3:** in the T60 methods, the writer's disposed and committed guards run before the session's open (and stay
+  in `OpenEntries`); then the argument checks, the rollback check, then `OpenEntries`.
+- **GLM M-4:** citations fixed (`ConflictsCommandTests.cs:26-31` builds the words by hand; `IsBurnedToken` `:222` at
+  e909db0; `RecordMerge.cs` and `RecordWrites.cs` under `TswapCore/Keyring/`).
+
 ## Amendments (brief round 14: GLM r13, MiMo r13; controller rulings)
 
 - **GLM I-1 (Windows):** ruling (a)'s figure and wording stay literal. Only the elevation words are built, with
