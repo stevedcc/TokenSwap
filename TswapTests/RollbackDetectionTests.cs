@@ -1362,6 +1362,7 @@ public sealed class RollbackDetectionTests : IDisposable
     }
 
     [UnixFact("a read-only records folder")]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public void AVaultWriteThatFails_AndTheSaveFails_TheOriginalErrorStands()
     {
         Write(A, Name, "marker-v1", T0.AddMinutes(1));
@@ -1399,6 +1400,7 @@ public sealed class RollbackDetectionTests : IDisposable
     }
 
     [UnixFact("a read-only folder")]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public void ReadOnlyConfigFolder_Names_OneWarning_Exit0()
     {
         Write(A, Name, "marker-v1", T0.AddMinutes(1));

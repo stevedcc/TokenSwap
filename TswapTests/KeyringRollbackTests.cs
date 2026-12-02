@@ -464,6 +464,7 @@ public sealed class KeyringRollbackTests : IDisposable
     }
 
     [UnixFact("identity switches")]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public void UnderSudo_SeenWritesAsTheConfigFoldersOwner_TheKeyringAsTheVaultFoldersOwner()
     {
         Join();
