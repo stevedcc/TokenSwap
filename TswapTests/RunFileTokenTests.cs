@@ -953,7 +953,7 @@ public sealed class RunFileTokenTests : IDisposable
         var (exit, _, err) = Run("run", "helm", "template", "-f", "{{@bad\0name.yaml}}");
 
         Assert.NotEqual(0, exit);
-        Assert.Contains("'{{@bad\0name.yaml}}' is not a valid path: ", err);
+        Assert.Contains("'{{@bad\0name.yaml}}' is not a valid path: ", err, StringComparison.Ordinal);
         Assert.DoesNotContain("Unhandled", err);
         Assert.DoesNotContain("   at ", err);
         Assert.Equal(0, _pty.Starts);
