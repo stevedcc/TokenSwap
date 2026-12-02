@@ -127,7 +127,8 @@ internal static bool SshTakesValue(char letter) => SshValued.Contains(letter);
 /// <see cref="SubcommandTools"/>, the <see cref="Interpreters"/> keys, <see cref="AwkNames"/>, <see cref="CodeRunners"/>,
 /// <see cref="BlockedCommands"/>, <see cref="ShellAsUser"/>, <c>python</c>, <c>pypy</c>, <c>pwsh</c>, <c>powershell</c>,
 /// <c>cmd</c>, <c>deno</c>, <c>find</c>, <c>ssh</c>, <c>rsync</c>.</summary>
-internal static IReadOnlyCollection<string> KnownProgramNames { get; } = [.. ...];
+internal static IReadOnlySet<string> KnownProgramNames { get; } =
+    new HashSet<string>([.. Wrappers, .. SubcommandTools, /* … */], StringComparer.OrdinalIgnoreCase);
 
 /// <summary>Brief T68: whether every option word <c>run</c>'s walk passes over between the interpreter at
 /// <paramref name="interpreterPos"/> and its script at <paramref name="scriptPos"/> is fully explained by that
@@ -146,7 +147,8 @@ internal static bool OptionRegionExplained(IReadOnlyList<string> argv, int inter
 /// <see cref="WrappedCommand"/> does (passing over <c>--</c>, a <see cref="WrapperValued"/> option and its value, sudo's
 /// <c>VAR=value</c> operands and the <see cref="WrapperLeadingPositional"/> word) up to its command, and require every
 /// option word met (a word starting with <c>-</c>) to be exactly <c>--</c>, exactly a <see cref="WrapperValued"/> entry,
-/// exactly a <see cref="WrapperZeroArgFlags"/> entry, or a short cluster every letter of which is listed there; for
+/// exactly a <see cref="WrapperZeroArgFlags"/> entry, or a short cluster every letter of which is one of
+/// <see cref="WrapperZeroArgFlags"/>' letters for that wrapper (never a <see cref="WrapperValued"/> letter); for
 /// taskset, the clean option words <see cref="TasksetOptionsUnclean"/> accepts (letters <c>apchV</c>, its five long
 /// options) and its mask. A word starting with <c>-</c> is never a <c>VAR=value</c> operand, and a word holding a
 /// placeholder is never an explained option word. False at the first option word that isn't explained, and false when
@@ -174,7 +176,8 @@ take values and stay unknown).
 
 /// <summary>Brief T68: the position where the <c>wsl</c>/<c>wslg</c> word at <paramref name="wslPos"/> starts its
 /// command, as <see cref="WalkWsl"/> finds it (after <c>-e</c>/<c>--exec</c>/<c>--</c>/<c>--shell-type none</c>, or the
-/// first bare word in shell mode), as an argv index (<c>wslPos + 1 + Command</c>); <c>argv.Count</c> when the walk
+/// first bare word in shell mode; the wsl or wslg spelling taken as <c>NameBashWord(word, windows: false).Known</c>,
+/// as <c>BashScan</c> does, so <c>wslg.</c> and <c>wsl.exe:x</c> work), as an argv index (<c>wslPos + 1 + Command</c>); <c>argv.Count</c> when the walk
 /// neither ends nor finds a command; null whenever the walk ends (<c>Ended</c>), whatever its verdict.</summary>
 internal static int? WslCommandStart(IReadOnlyList<string> argv, int wslPos);
 
@@ -255,23 +258,34 @@ IReadOnlyDictionary<string, BrokerTemplateArg> args)` returning the refusal text
 
     | Tool | Reference | Words |
     |---|---|---|
-    | `docker` | Docker CLI reference, docs.docker.com/reference/cli/docker (Engine 27) | `build`, `buildx`, `bake`, `builder`, `load`, `import`, `plugin`, `install`, `enable`, `upgrade`, `stack`, `deploy`, `service`, `cp`, `context`, `config`, `secret` |
-    | `podman` | Podman 5 commands, docs.podman.io/en/v5.0/Commands.html | the `docker` words, plus `kube`, `play`, `machine`, `ssh`, `init`, `runlabel`, `unshare`, `quadlet`, `generate`, `farm`, `artifact` |
-    | `nerdctl` | nerdctl command reference, github.com/containerd/nerdctl `docs/command-reference.md` (v2.0) | the `docker` words, plus `apparmor`, `ipfs` |
-    | `kubectl` | kubectl reference, kubernetes.io/docs/reference/kubectl (v1.31) | `apply`, `replace`, `patch`, `edit`, `set`, `cp`, `plugin`, `label`, `annotate`, `kustomize`, `auth` |
-    | `oc` | OpenShift CLI reference, docs.openshift.com/container-platform/4.16/cli_reference/openshift_cli/developer-cli-commands.html | the `kubectl` words, plus `rsh`, `rsync`, `new-app`, `new-build`, `start-build`, `import-image`, `tag`, `process`, `adm`, `must-gather`, `image`, `extract` |
-    | `lxc` | LXD 5.21 CLI reference, documentation.ubuntu.com/lxd/en/stable-5.21/reference/manpages/lxc | `launch`, `init`, `rebuild`, `file`, `push`, `config`, `profile`, `device`, `add`, `set`, `edit`, `image`, `import`, `restore`, `copy`, `move`, `publish` |
+    | `docker` | Docker CLI reference, docs.docker.com/reference/cli/docker (Engine 27) | `build`, `buildx`, `bake`, `builder`, `load`, `import`, `save`, `export`, `pull`, `cp`, `plugin`, `install`, `enable`, `upgrade`, `stack`, `deploy`, `service`, `context`, `config`, `secret`, `join` |
+    | `podman` | Podman commands, docs.podman.io/en/latest/Commands.html (5.x) | `build`, `buildx`, `farm`, `load`, `import`, `save`, `export`, `pull`, `cp`, `scp`, `kube`, `play`, `apply`, `generate`, `machine`, `ssh`, `init`, `runlabel`, `unshare`, `quadlet`, `install`, `artifact`, `extract`, `service`, `secret`, `volume` |
+    | `nerdctl` | nerdctl command reference, github.com/containerd/nerdctl `docs/command-reference.md` (v2.0); only the commands it implements | `build`, `builder`, `load`, `save`, `export`, `pull`, `cp`, `apparmor`, `ipfs` |
+    | `kubectl` | kubectl reference, kubernetes.io/docs/reference/kubectl (v1.31) | `apply`, `replace`, `patch`, `edit`, `edit-last-applied`, `set`, `set-last-applied`, `set-credentials`, `set-cluster`, `set-context`, `cp`, `plugin`, `label`, `annotate`, `kustomize`, `auth` |
+    | `oc` | OpenShift CLI reference, docs.openshift.com/container-platform/4.16/cli_reference/openshift_cli/developer-cli-commands.html | the `kubectl` words, plus `rsh`, `rsync`, `observe`, `new-app`, `new-build`, `start-build`, `import-image`, `tag`, `process`, `adm`, `must-gather`, `policy`, `add-role-to-user`, `new-admin-kubeconfig`, `new-kubelet-bootstrap-kubeconfig`, `image`, `extract` |
+    | `lxc` | LXD 5.21 CLI reference, documentation.ubuntu.com/lxd/en/stable-5.21/reference/manpages/lxc | `launch`, `init`, `rebuild`, `file`, `push`, `pull`, `config`, `profile`, `device`, `add`, `set`, `edit`, `image`, `import`, `export`, `restore`, `copy`, `move`, `publish`, `remote`, `query` |
     | `incus` | Incus 6 CLI reference, linuxcontainers.org/incus/docs/main/reference/manpages/incus | the `lxc` words, plus `admin` |
-    | `flatpak` | flatpak(1), docs.flatpak.org/en/latest/flatpak-command-reference.html (1.14) | `install`, `update`, `build`, `build-init`, `build-finish`, `build-export`, `build-bundle`, `build-import-bundle`, `build-update-repo`, `remote-add`, `remote-modify`, `override`, `permission-set` |
-    | `snap` | snap command reference, snapcraft.io/docs/snap-command-reference (snapd 2.63) | `install`, `refresh`, `revert`, `try`, `set`, `connect`, `alias`, `ack`, `pack` |
-    | `machinectl` | machinectl(1), systemd 256 | `login`, `pull-tar`, `pull-raw`, `import-tar`, `import-raw`, `import-fs`, `copy-to`, `bind`, `clone`, `enable` |
+    | `flatpak` | flatpak(1), docs.flatpak.org/en/latest/flatpak-command-reference.html (1.14) | `install`, `update`, `build`, `build-init`, `build-finish`, `build-export`, `build-bundle`, `build-import-bundle`, `build-update-repo`, `remote-add`, `remote-modify`, `override`, `permission-set`, `document-export`, `create-usb` |
+    | `snap` | snapd 2.63 command list, `snap help --all` and snapcraft.io/docs/commands-and-aliases | `install`, `refresh`, `revert`, `try`, `set`, `connect`, `alias`, `ack`, `pack`, `remodel`, `download`, `import-snapshot`, `export-snapshot`, `restore` |
+    | `machinectl` | machinectl(1), systemd 256 | `login`, `enable`, `bind`, `copy-to`, `copy-from`, `clone`, `edit`; and, for machinectl of systemd 255 and earlier (since 256 they are `importctl`'s), `pull-tar`, `pull-raw`, `import-tar`, `import-raw`, `import-fs`, `export-tar`, `export-raw` |
     | `toolbox` | toolbox(1), containers/toolbox 0.0.99 | `create`, `enter`, `run` (all `ExecSubcommands` already) and nothing else |
-    | `distrobox` | distrobox command docs, distrobox.it (1.8) | `ephemeral`, `assemble`, `export`, `upgrade`, `generate-entry` |
+    | `distrobox` | the `distrobox` dispatcher, 89luca89/distrobox 1.8 (`assemble create enter ls list stop rm upgrade generate-entry ephemeral version help`; `distrobox-export` and `distrobox-host-exec` are separate programs) | `assemble`, `ephemeral`, `upgrade`, `generate-entry` |
 
+    Completeness pass (round 9), done for every row against its reference: both directions of every file or copy verb
+    (`cp`, `load`/`save`, `import`/`export`, `push`/`pull`, `copy-to`/`copy-from`, `rsync`, `import-snapshot`/
+    `export-snapshot`, `document-export`/`create-usb`, `scp`), and every subcommand that runs a caller-chosen command or
+    hook (`observe`, `rsh`, `ssh`, `unshare`, `exec`, `run`, `debug`, `must-gather`, `query`) or writes a configuration
+    that names one (`set-credentials`, `new-admin-kubeconfig`, `remote`, `policy`, `add-role-to-user`, `remodel`). Leaf
+    words are matched exactly (`set-credentials` is not caught by `set`), so a compound leaf is listed itself. A tool in
+    `run`'s `SubcommandTools` that is neither a package manager nor in this table refuses every placeholder after it
+    (fail closed against a tool `run` adds later); a unit test, `EverySubcommandToolIsCovered`, asserts that every
+    `SubcommandTools` name is in a `PackageManagers` family or has a row (it walks `KnownProgramNames` and keeps the names
+    `IsSubcommandTool` accepts, so no thirteenth member).
     The package managers (`npm`, `pnpm`, `yarn`, `uv`, `poetry`, `pipenv`, `pdm`, `hatch`, `conda`, `pixi`, `bundle`) need
     no list: every placeholder after them is refused. A subcommand of a listed tool that isn't in its row runs nothing
     from a caller value as far as its reference says, or chooses among things the operator already has (`kubectl
-    rollout restart deployment/{name}`, `docker image inspect {img}`); those load, and the rest are named in Out of scope.
+    rollout restart deployment/{name}`, `docker image inspect {img}`, `kubectl config use-context {ctx}`, which picks the
+    server the client talks to and is warned about in the docs); those load, and the rest are named in Out of scope.
   - **Rule V, a family match `run` doesn't follow:** some position `q < k` in `positions` has a name that is in the
     family of a `Validation.KnownProgramNames` name but is not exactly a name `run` knows (`ProgramNameOf(argv[q])` not
     in `KnownProgramNames`, a `HashSet<string>` with `StringComparer.OrdinalIgnoreCase` as `run`'s sets are, and
@@ -324,14 +338,18 @@ The first `k` (ascending) for which any rule holds is refused:
   (a family member such as `ruby3.3`, or `r`, `irb`, `raku`) gives no `s`, so every placeholder after it is refused
   (rule V says the same for the versioned ones).
 - **E, after a tool with subcommands:** `argv[P(k)]` has `IsSubcommandTool`, and: it is in a `PackageManagers`
-  family; or `k` is `P(k) + 1` or `P(k) + 2`; or a literal word at any position after `P(k)`, before or after `k`, has
+  family; or the tool is in neither a `PackageManagers` family nor a `SubcommandExecWords` row (fail closed against a
+  tool `run` adds later); or `k` is `P(k) + 1` or `P(k) + 2`; or a literal word at any position after `P(k)`, before or after `k`, has
   `IsExecSubcommand` or is in the tool's `SubcommandExecWords` row (the tool named by family); or word
-  `k`'s text starts with `-`; or word `k - 1` is a literal word starting with `-`. (`IsExecSubcommand` normalises a
+  `k`'s text starts with `-`; or word `k - 1` starts with `-` (a literal word, or one holding a placeholder: fail
+  closed). Row words match whole leaf words exactly: `set` does not catch `set-credentials`, so a compound leaf is
+  listed itself. (`IsExecSubcommand` normalises a
   path to its file name, so a word such as `./x` or `/opt/start` after the tool also counts as an exec word: fail
   closed.)
 - **F, an option value that picks a folder, a configuration or a command:** `argv[P(k)]` is `sudo` and word `k` is the
   value of `-D`, `--chdir`, `-R` or `--chroot` (the next word, or attached: `-D{d}`, `--chdir={d}`); or `argv[P(k)]` is
-  `chroot` and `k` is its leading positional (its first word that isn't an option or an option's value,
+  `chroot` and `k` is its leading positional (its first word that isn't an option or an option's value; an unknown
+  `--flag` is skipped, as `WrappedCommand` skips it,
   `WrapperValued["chroot"]` `:1093`, mirrored in the broker's own `--userspec`/`--groups` list, the one rule F's scan
   reads); or `argv[P(k)]` is `doas` and word `k` is the value of `-C` (a configuration
   file; doas then only checks the file and exits, so this refuses a template that runs nothing: fail closed; next word
@@ -392,7 +410,7 @@ script of your own that takes the value."`. The
 sentinels never reach a message.
 
 **Accepted over-refusals (fail closed):** a sentinel or a positional rule can refuse a word that no value of its pattern
-could misuse: `npx tool {a}`, `docker run img deploy {a}`, `npm install {pkg}`, `npm view {pkg}`, `kubectl get {res}`,
+could misuse: `npx tool {a}`, `docker run img deploy {a}`, `docker run --rm -e K={v} img`, `docker cp app:/out/{f} /x`, `flatpak update {app}`, `snap refresh {snap}`, `npm install {pkg}`, `npm view {pkg}`, `kubectl get {res}`,
 `kubectl get pods -n {ns}`, `docker tag {a} {b}`, `docker compose up {svc}`, `docker start {c}`, `kubectl create
 secret generic {name}`, `awk -f prog.awk {file}`, `pwsh -File ./x.ps1 {a}`, `python3 -m tool {a}`, `deno run x.ts {a}`,
 `sudo BRANCH={b} ./deploy.sh` (pass it through the template's `env`), `ssh -p{port} host` (write `-p {port}`), an
@@ -568,8 +586,19 @@ Refused (the message contains `argv[k] ('<the word>') holds a placeholder`):
 | R143 | `["/usr/bin/flatpak", "remote-add", "flathub2", "{url}"]` | 3 | E (`flatpak`: `remote-add`) |
 | R144 | `["/usr/bin/snap", "set", "mysnap", "{kv}"]` | 3 | E (`snap`: `set`) |
 | R145 | `["/usr/bin/machinectl", "import-tar", "./x.tar", "{name}"]` | 3 | E (`machinectl`: `import-tar`) |
-| R146 | `["/usr/bin/sudo", "-e", "./x", "{a}"]` | 3 | T (`-e` is not a listed flag; if the existing check refuses it first, say so in the report and keep the row as a refusal) |
-| R147 | `["/usr/bin/sudo", "-l", "x", "{a}"]` | 3 | T (`-l` is not a listed flag; as R146) |
+| R146 | `["/usr/bin/sudo", "-e", "./x", "{a}"]` | 3 | T (`-e` is not a listed flag; traced: the existing check doesn't refuse it) |
+| R147 | `["/usr/bin/sudo", "-l", "x", "{a}"]` | 3 | T (`-l` is not a listed flag; traced as R146) |
+| R148 | `["/usr/bin/oc", "observe", "services", "--", "/bin/sh", "{script}"]` | 5 | E (`oc`: `observe`) |
+| R149 | `["/usr/bin/machinectl", "copy-from", "m", "/etc/hosts", "{dst}"]` | 4 | E (`machinectl`: `copy-from`) |
+| R150 | `["/usr/bin/lxc", "export", "c1", "{file}"]` | 3 | E (`lxc`: `export`) |
+| R151 | `["/usr/bin/incus", "export", "c1", "{file}"]` | 3 | E (`incus`: `export`) |
+| R152 | `["/usr/bin/machinectl", "edit", "m", "{x}"]` | 3 | E (`machinectl`: `edit`) |
+| R153 | `["/usr/bin/oc", "policy", "add-role-to-user", "admin", "{user}"]` | 4 | E (`oc`: `policy`, `add-role-to-user`) |
+| R154 | `["/usr/bin/snap", "remodel", "./m.assert", "{x}"]` | 3 | E (`snap`: `remodel`) |
+| R155 | `["/usr/bin/kubectl", "config", "set-credentials", "u", "{x}"]` | 4 | E (`kubectl`: `set-credentials`) |
+| R156 | `["/usr/bin/docker", "image", "pull", "{img}"]` | 3 | E (`docker`: `pull`) |
+| R157 | `["/usr/bin/docker", "save", "-o", "x.tar", "{img}"]` | 4 | E (`docker`: `save`) |
+| R158 | `["/usr/bin/lxc", "query", "/1.0/instances", "{x}"]` | 3 | E (`lxc`: `query`) |
 
 Interpreters, in the same theories:
 
@@ -651,7 +680,11 @@ Break it once (each in the commit message). Every prediction below was traced th
   stays refused by the two-slot clause, R50 by the option-word clause).
 - Drop rule E's two-slot clause. R59 must fail.
 - Drop rule E's exec-word clause (`run`'s `ExecSubcommands`). R17 must fail.
-- Drop `SubcommandExecWords`. R82, R92-R96 and R132-R145 must fail (R91 stays refused by the option-word clause).
+- Drop `SubcommandExecWords`. R82, R92-R96, R132-R145 and R148-R158 must fail (R91 stays refused by the option-word
+  clause; R157's `-o` is two words before `k`, so no option clause catches it).
+- Remove `toolbox`'s row in a scratch edit: `EverySubcommandToolIsCovered` must fail, and a probe of
+  `["/usr/bin/toolbox", "list", "x", "{a}"]` (it loads with the row) must be refused by the no-row clause. Then drop
+  the no-row clause as well: the probe must load. Restore both.
 - Drop rule E's two option clauses. R54, R55 and R56 must fail (R91 stays refused by its exec word).
 - `IsExecSubcommand` without `ProgramName`. R60 must fail.
 - Drop rule F. R19, R21, R32, R33, R57, R61-R64, R77-R79, R103, R112, R113, R116 and R124 must fail.
@@ -663,8 +696,7 @@ Break it once (each in the commit message). Every prediction below was traced th
 - Drop rule H. R26, R28, R29, R30, R31, R45 and R65 must fail.
 - In rule H, let `--` be skipped as `CheckSsh` does. R65 must fail.
 - In rule H, allow every valued option's separate value. R26, R28-R30 and R45 must fail.
-- Drop rule T. R117-R119, R125, R126, R128, R146 and R147 must fail (R146, R147 only if the existing check doesn't
-  refuse them first; the report says which).
+- Drop rule T. R117-R119, R125, R126, R128, R146 and R147 must fail.
 - `WrapperOptionsExplained` explaining a cluster when any one letter is listed (not every letter). R125 must fail.
 - `WrapperOptionsExplained` true when `WrappedCommand` finds no command. R128 must fail.
 - Drop `WrapperZeroArgFlags`. L23 and L24 must fail (they are then refused by rule T).
@@ -703,9 +735,18 @@ If an existing broker test's template is now refused, stop and list it.
     (`npm`, `pnpm`, `yarn`, `uv`, `poetry`, `pipenv`, `pdm`, `hatch`, `conda`, `pixi`, `bundle`). Every program name
     here matches with a version suffix too (`pip3.11`, `python3.12`, `kubectl1.29`)."
   - "After another tool with subcommands (`docker`, `podman`, `kubectl`, …): not in the first two words after it, not
-    in an option word or the word after one (`--kubeconfig={cfg}`, `-f {f}`), not where a value can start with `-`, and not anywhere when one of `run`,
-    `exec`, `x`, `dlx`, `shell`, `enter`, `debug`, `attach`, `start`, `create`, `compose`, `ssh`, `build`, `kube`,
-    `install`, `launch`, `plugin`, `set`, `apply`, `replace`, `patch`, `rsh`, `load` or `import` follows the tool."
+    in an option word or the word after one (`--kubeconfig={cfg}`, `-f {f}`, `docker run --rm -e K={v} img`), not
+    where a value can start with `-`, and not anywhere after `run`, `exec`, `x`, `dlx`, `shell`, `enter`, `debug`,
+    `attach`, `start`, `create`, `compose` or another subcommand of that tool that runs, installs or launches code or
+    configuration (the per-tool table `SubcommandExecWords` in `BrokerTemplatePolicy.cs` lists them: `docker cp`,
+    `docker pull`, `kubectl edit`, `kubectl apply`, `flatpak update`, `snap refresh`, `machinectl login`, `oc
+    start-build`, `lxc file push`, …). A tool with subcommands that the table doesn't name refuses every placeholder
+    after it. `kubectl config use-context {ctx}` and `oc login {server}` load, and
+    pick the server the client talks to: allow them only if that is intended."
+  - "After a trusted wrapper (`sudo`, `doas`, `timeout`, `nice`, `flock`, `chrt`, …), an option the check doesn't model
+    refuses every placeholder after the wrapper: `flock -n`, `time -v`, `setsid -w`, `chrt -f`, `sudo -B`, `sudo
+    --user=deploy`, `doas -n`. Only `sudo -n`, `-E`, `-H`, `-k`, `-K` (and their long names) are known flags; write an
+    option's value as its own word (`sudo -u deploy`)."
   - "Values that pick a folder code runs from, a configuration that names a command, or a command: `sudo -D`/`--chdir`/`-R`/`--chroot`, `chroot`'s folder,
     `doas -C`, `rsync -e`/`--rsh`/`--rsync-path`/`-M`/`--remote-option`/`--config`/`--dparam`, and every placeholder in `wsl`'s options and management operands. After `ssh`, only the destination and a
     separate value after `-l`, `-p`, `-i`, `-L`, `-R`, `-D` or `-W` may be a placeholder (write `-p {port}`, not
@@ -723,7 +764,7 @@ If an existing broker test's template is now refused, stop and list it.
     seven allowed options is taken whole by ssh, so a leading dash there doesn't make it an option) or `rsync`; after a plain
     program the check doesn't refuse it (`sudo ./deploy.sh {opt}` loads), but for a program in no list a caller-chosen
     option name can still be flag injection (`tar -{a}`): the declared residual. The check fails closed, so it also refuses some templates no value of the
-    argument's pattern could misuse (`npx tool {a}`, `docker run img deploy {a}`, `npm install {pkg}`, `kubectl get
+    argument's pattern could misuse (`npx tool {a}`, `docker run img deploy {a}`, `docker run --rm -e K={v} img`, `docker cp app:/out/{f} /x`, `flatpak update {app}`, `snap refresh {snap}`, `npm install {pkg}`, `kubectl get
     pods -n {ns}`, `docker tag {a} {b}`, `awk -f prog.awk {file}`, `pwsh -File ./x.ps1 {a}`, `python3 -m tool {a}`,
     `deno run x.ts {a}`, `java -jar app.jar {arg}`, `uv run ./deploy.py {a}`, `npm test -- {a}`, `ruby3.1 ./x.rb {a}`,
     `sudo -u{user} ./x` (write `-u {user}`), `sudo BRANCH={b} ./x`: use the template's `env` there): write such a word as
@@ -767,9 +808,9 @@ a folder) could move the command. Write those words as literals. A template like
   `run`'s own `fish -C 'code'` gap, and wsl's exec-command arguments should wsl.exe re-split them beyond option values
   (`wsl -e ./x {a}` loads, pinned by `AWslArgvWithExec_Loads`). Named residual for subcommand tools: the subcommands of
   each tool's cited reference that are not in its `SubcommandExecWords` row, which choose among things the operator
-  already has or run nothing from a caller value (`kubectl rollout`, `scale`, `get`, `describe`, `logs`, `delete`;
-  `docker image inspect`, `ps`, `logs`, `pull`, `tag`; `snap info`, `list`; `lxc list`, `info`, `stop`; `machinectl
-  status`, `poweroff`), and any subcommand a later version of a tool adds.
+  already has or run nothing from a caller value (`kubectl rollout`, `scale`, `get`, `describe`, `logs`, `delete`,
+  `config use-context`; `docker image inspect`, `ps`, `logs`, `tag`; `snap info`, `list`; `lxc list`, `info`, `stop`;
+  `machinectl status`, `poweroff`), and any subcommand a later version of a tool adds.
 - A placeholder filled into a template at call time is not checked again (the check is at load); the rules above are
   written so that, as far as the check knows the programs involved, no value can choose the program or the code.
 - `run`'s own `CheckSsh` skips `--` (`:1711`), so `tswap run ssh -- -p {{x}} host` is not refused as a remote command;
@@ -924,3 +965,25 @@ read every tracked file.
   checking only option words), M-2 (taskset's clean words named), M-3 (argv index), M-6 (rsync destination warning),
   M-7 (wsl exec-command re-splitting in the residual). GLM M-2 (more sudo flags) not taken: optional, and R126 pins
   `-B` as unlisted. Every break-it-once prediction was re-traced after these changes.
+- **Brief round 9 (MiMo r8 not ready, GLM r8 ready with Minors; folded 2026-12-02; convergence rule kept).** MiMo I-1:
+  `oc observe` in oc's row (R148). MiMo I-2: the outbound halves `machinectl copy-from` and `lxc`/`incus` `export`
+  (R149-R151). Completeness pass (controller item 2), done per tool against its cited reference, both directions of
+  every file or copy verb and every subcommand that runs a caller-chosen command or hook: docker (added `save`,
+  `export`, `pull`, `join`), podman (row stated on its own, without docker-only words: added `save`, `export`, `pull`,
+  `scp`, `artifact`, `extract`, `service`, `secret`, `volume`), nerdctl (only implemented commands: dropped `import`,
+  `plugin`, `context`, `service`, `config`, `secret`, `stack`, `deploy`; added `save`, `export`, `pull`), kubectl (added
+  `edit-last-applied`, `set-last-applied`, `set-credentials`, `set-cluster`, `set-context`), oc (added `observe`,
+  `policy`, `add-role-to-user`, `new-admin-kubeconfig`, `new-kubelet-bootstrap-kubeconfig`), lxc and incus (added
+  `pull`, `export`, `remote`, `query`), flatpak (added `document-export`, `create-usb`), snap (added `remodel`,
+  `download`, `import-snapshot`, `export-snapshot`, `restore`), machinectl (added `copy-from`, `edit`; the importctl
+  verbs marked as systemd 255 and earlier, with `export-tar`, `export-raw`), toolbox (nothing to add), distrobox
+  (dropped `export`, not a subcommand). Rows R148-R158 and their break-it-once. Minors folded: GLM M1 (working
+  citations: podman's latest command list, snap's command list; rows trimmed to each reference), M2 (BROKER.md bullet 3
+  names the table and its common shapes, a rule-T bullet, `docker run --rm -e K={v} img`), M3 (`pull`, `service`,
+  `policy`, `join`, `remote` listed; the server-picking subcommands warned), M4 (`KnownProgramNames` declared once, as
+  a case-ignoring set), M5 (`WslCommandStart` takes the spelling from `NameBashWord`; a subcommand tool with no row
+  refuses everything after it, guarded by `EverySubcommandToolIsCovered`); MiMo M-1 to M-6 (`machinectl edit` R152,
+  `oc policy` R153, `snap remodel` R154, `set-credentials` R155 and the exact-leaf sentence, machinectl and distrobox
+  citations) and the ambiguities (the cluster letters are `WrapperZeroArgFlags`' only; a `-` word before `k` counts
+  whether literal or not; chroot's scan skips unknown `--flag`s; R146 and R147 traced to rule T). Every break-it-once
+  prediction was re-traced after these changes.
