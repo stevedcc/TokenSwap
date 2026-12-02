@@ -51,8 +51,11 @@ failing closed:
 3. The options of the shells `run` knows (`Interpreters`' shell entries: `sh`, `bash`, `zsh`, `dash`, `ksh`, `mksh`,
    `ash`, `tcsh`, `csh`, `fish`), every one that runs inline code, reads code from stdin, or names an init file that
    could be stdin (Task 3). `pwsh`, `powershell` and `cmd` were checked and need no change (Task 3, "Already closed").
+4. The module, eval, preload and interactive options of `python` (all its names), `node`, `perl`, `php`, `lua`,
+   `julia`, `osascript` and `expect` (Task 4): every one that runs code from an argument, reads code from stdin, or
+   runs a standard-library module that does either.
 
-A hole inside these three classes is a defect of this brief. The untrusted wrappers in `WrapperValued` (`strace`,
+A hole inside these four classes is a defect of this brief. The untrusted wrappers in `WrapperValued` (`strace`,
 `ltrace`, `nsenter`, `runuser`, `npx`, `systemd-run`) and `wsl`/`wslg` are out of scope; see Out of scope. `env` isn't
 a wrapper in `run`: it is in `BlockedCommands` (`:79`), so `run` refuses it outright.
 
@@ -65,6 +68,7 @@ a wrapper in `run`: it is in `BlockedCommands` (`:79`), so `run` refuses it outr
 | `TswapTests/CommandTests.cs` | Task 2's rows C1 and C2 (after substitution) |
 | `TswapTests/BrokerTemplateConfigTests.cs` | the sanctioned moves of T68a rows and the new broker rows, each in its task's commit (Interaction with T68a) |
 | `TswapTests/InlineCodeBlockTests.cs` | Task 1's and Task 3's rows, added to the existing theories (no existing row changes) |
+| `TswapCore/Validation.cs` (Task 4) | `PythonSyntax` and the entries of `node`, `nodejs`, `perl`, `php`, `lua`, `julia`, `osascript`, `expect`; new private `PythonStdlibModules` and `PythonModuleAllowList`; `CheckInterpreter`'s `-m` handling; two new checks (a node `data:` import, a perl `-M`/`-m` value) |
 | `TswapCore/Validation.cs` (Task 3) | `InterpreterSyntax` (four new fields), the shell entries of `Interpreters` (one syntax per shell instead of the shared `ShellSyntax`), `CheckInterpreter` |
 | `docs/release-notes/` | nothing: T69 commits no release-note text. The line is given in the report and added in the release PR (Docs) |
 
@@ -518,6 +522,176 @@ Break it once:
   X23 must fail.
 - `O` back in zsh's `Valued`: X24 and X25 must fail.
 
+## Task 4: interpreters' module, eval and interactive options
+
+**What is wrong.**
+- **python `-m`.** `PythonSyntax` (`:528`) has `EndsOptions: "m"`, so `CheckInterpreter` returns at `-m` and allows
+  any module. Several standard-library modules run code from their arguments or from stdin:
+  - `python3 -m code` and `-m asyncio` (a REPL on stdin);
+  - `-m timeit 'stmt'` (statements from argv);
+  - `-m pdb ./x.py` (a debugger reading commands from stdin);
+  - `-m runpy code` and `-m cProfile -m code` (run another named module);
+  - `-m idlelib -c 'code'`.
+
+  These are bypasses in released versions, kept under the advisory and out of any public issue.
+- **Interactive flags read code from stdin after the script**, and none of them is refused today:
+  - python's `-i` (`initconfig.c:407`, `:3092-3093`);
+  - node's `-i`/`--interactive` ("Opens the REPL even if stdin does not appear to be a terminal", `cli.md:2209-2215`);
+  - lua's `-i` (`lua.c:326-327`, `:764-765`);
+  - julia's `-i`/`--interactive` (`jloptions.c:464`, `:919`);
+  - php's `-a`/`--interactive` (`php_cli.c:115`, `:662-673`);
+  - osascript's `-i` and expect's `-i` (their man pages: interactive mode, commands from stdin).
+- **Code inside a module option.**
+  - perl's `-M`/`-m` value is compiled as `use <value>;`. Anything after the module name that isn't `=args` is code
+    (`perl.c:2199-2232`; perlrun: "You can use quotes to add extra code after the module name", `perlrun.pod:720`).
+    Since 5.39.8 the value may also be the next word (`:728-731`). perl's `-d` runs the debugger, which reads stdin,
+    and `-d:Mod…` is compiled into `use Devel::…` with the rest of the word (`perl.c:3830-3856`).
+  - node's `--import` accepts a `data:` URL, whose text is the module's code (`esm.md:231`, "data: imports";
+    `cli.md:2031`). So does `--experimental-loader`/`--loader` on Node 20 (`v20.18.0` `cli.md:949`).
+- **Valued options read as flags**, so the value is taken for the script and the scan stops before `-e`/`-c`/`-r`:
+  - python's `--check-hash-based-pycs` (`getopt.c:45`);
+  - node's `--experimental-loader` and `--env-file`, and every other valued option `run`'s node table lacks;
+  - php's `-S`, `-F`, `-f` and all its long options (`php_cli.c:105-140`). `--run`, `--process-code`,
+    `--process-begin` and `--process-end` take code;
+  - julia's `-H`, `-m`, `-P`, and `-O`/`-g`, which take the next word (`jloptions.c:456`, `:883-894`), and its
+    required-argument long options.
+
+### Design
+
+- **python.** `PythonSyntax` becomes:
+  - `Inline: "ci"` (`-i` reads stdin);
+  - `Valued: "WX"` (`Q` was Python 2's and python 3 rejects it, so dropping it is tighter);
+  - `ValuedLong: ["--check-hash-based-pycs"]`, `KnownLong: ["--help", "--version", "--help-env", "--help-xoptions",
+    "--help-all"]`, `ClosedLong: true` (CPython matches long options exactly, `getopt.c:133`);
+  - and `-m` handled instead of `EndsOptions`.
+
+  The module is the rest of the cluster or the next word. Let `top` be its name up to the first `.`. If `top` is in
+  `PythonStdlibModules` and the whole name is not in `PythonModuleAllowList`, the word is refused: `'<python> -m
+  <module>' runs a standard-library module that can run code from its arguments or stdin, which can transform and
+  print secrets past redaction.` plus `WayOut`. Any other module is a third-party module, which is code from files,
+  as a script is. It is allowed as today, and the scan stops there as today.
+  - `PythonStdlibModules`: CPython's `Python/stdlib_module_names.h` at python/cpython f9704be (the source of
+    `sys.stdlib_module_names`), plus `test`, `__hello__` and `__phello__`, which the header leaves out. A module
+    the standard library adds later is a third-party name to this check: recheck the list when a new CPython is
+    released, as with rsync's table in T68a.
+  - `PythonModuleAllowList`, standard-library modules that run no code from their arguments or stdin and run no
+    other module:
+    - `venv`, `ensurepip`, `unittest` (imports test modules by name: code from files);
+    - `compileall` and `py_compile` (compile, never run);
+    - `site`, `sysconfig`, `platform`, `calendar`, `zipapp`.
+
+    Kept off it on purpose: printers, encoders and copiers, which `run` refuses as programs (`base64`, `quopri`,
+    `gzip`, `zipfile`, `tarfile`, `json.tool`, `http.server`, `pickle`), and anything that is a REPL, a debugger, a
+    profiler or a module runner.
+  - **Why a stdlib allow-list, not a full allow-list.** Refusing every module but a short list would refuse
+    `python -m mytool`, the module form of a script file, which `run` allows by design (issue #105: code from files)
+    and which `InlineCodeBlockTests.cs:221` pins. The standard library is the one fixed set python ships, and
+    `stdlib_module_names` lists it exactly.
+  - A module name holding a placeholder (`{`) is not judged before substitution, as in Tasks 2 and 3.
+- **node, nodejs.** `Inline: "epi"` (`-i` reads stdin), `InlineLong: ["--eval", "--print", "--interactive"]`, and
+  `ClosedLong: true` with `KnownLong` and `ValuedLong` generated from the `###` headings of `doc/api/cli.md` at
+  nodejs/node 8612d93aed94, together with v20.18.0's. A heading written `--name=…`, `--name value` or with a quoted
+  argument is valued; any other is a flag. node matches options exactly. The two lists go in the code with a comment
+  naming both commits. Recheck them when a new Node major is released. A value of `--import`,
+  `--experimental-loader` or `--loader` (separate or after `=`) that starts with `data:`, compared ignoring case, is
+  refused as inline code.
+- **perl.** `Inline: "eEd"` (`-d` in every form). A `-M`/`-m` value, attached or the next word, must match
+  `^-?[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z0-9_]+)*(=.*)?$`. That is a module name, then nothing or `=args`, which perl
+  quotes with NUL delimiters (`perl.c:2228-2231`). Anything else is refused as inline code.
+- **php.**
+  - `Inline: "rBREa"`, and `Valued: "cdztSFf"`;
+  - `InlineLong: ["--run", "--process-code", "--process-begin", "--process-end", "--interactive"]`;
+  - `ValuedLong: ["--php-ini", "--define", "--process-file", "--file", "--server", "--docroot"]`;
+  - `KnownLong`: php's no-argument names (`--no-chdir`, `--profile-info`, `--help`, `--info`, `--syntax-check`,
+    `--modules`, `--no-php-ini`, `--no-header`, `--hide-args`, `--syntax-highlight`, `--syntax-highlighting`,
+    `--strip`, `--usage`, `--version`);
+  - `ClosedLong: true`.
+- **lua.** `Inline: "ei"`.
+- **julia.**
+  - `Inline: "eEi"`, and `Valued: "HJLtpCOgmP"` (`AttachedOnly` dropped: `O` and `g` take the next word, and a word
+    that isn't one of their values makes julia stop with an error);
+  - `InlineLong: ["--eval", "--print", "--interactive"]`;
+  - `ValuedLong`: the `required_argument` long options of `jloptions.c:458-545` other than `--eval` and `--print`;
+  - `KnownLong`: its `no_argument` and `optional_argument` ones (an optional argument is never the next word);
+  - `ClosedLong: true` (getopt_long: abbreviations are refused, fail closed).
+- **osascript, expect.** `i` joins `Inline`.
+
+Residual, kept under the advisory for a later T69 round and never in a public issue:
+- ruby's long options (its `-r` names a library, not code);
+- bun's options;
+- `Rscript`, `tclsh`, `wish` and `jshell` (no inline or interactive option found that `run` misses).
+
+### Rows (`InlineCodeBlockTests`; each refused row was allowed today, by trace)
+
+Refused:
+
+| Row | argv | Reason fragment |
+|---|---|---|
+| Y1 | `["python3", "-m", "code"]` | "standard-library module" |
+| Y2 | `["python3", "-mcode"]` | as Y1 |
+| Y3 | `["python3", "-m", "timeit", "print('{{x}}')"]` | as Y1 |
+| Y4 | `["python3", "-m", "pdb", "./x.py", "{{x}}"]` | as Y1 |
+| Y5 | `["python3", "-m", "asyncio"]` | as Y1 |
+| Y6 | `["python3", "-m", "cProfile", "-m", "code"]` | as Y1 (`cProfile` itself) |
+| Y7 | `["python3", "-m", "runpy", "code"]` | as Y1 |
+| Y8 | `["python3", "-m", "idlelib", "-c", "print('{{x}}')"]` | as Y1 |
+| Y9 | `["pypy3", "-m", "code"]` and `["python3.12", "-m", "code"]` | as Y1 |
+| Y10 | `["python3", "-i", "./x.py", "{{x}}"]` | "runs inline code" |
+| Y11 | `["python3", "--check-hash-based-pycs", "always", "-c", "print('{{x}}')"]` | "runs inline code" |
+| Y12 | `["python3", "--check-hash", "always", "./x.py"]` | "an option tswap doesn't know" |
+| Y13 | `["node", "--import", "data:text/javascript,console.log('{{x}}')", "./x.js"]` | "runs inline code" |
+| Y14 | `["node", "--import=DATA:text/javascript,console.log('{{x}}')", "./x.js"]` | as Y13 |
+| Y15 | `["node", "--experimental-loader", "./l.mjs", "-e", "console.log('{{x}}')"]` | "runs inline code" |
+| Y16 | `["node", "-i", "./x.js", "{{x}}"]` | "runs inline code" |
+| Y17 | `["node", "--env-file", ".env", "-e", "console.log('{{x}}')"]` | "runs inline code" |
+| Y18 | `["perl", "-Mstrict;print q({{x}})", "./x.pl"]` | "runs inline code" |
+| Y19 | `["perl", "-M", "strict;print q({{x}})", "./x.pl"]` | as Y18 |
+| Y20 | `["perl", "-d", "./x.pl", "{{x}}"]` and `["perl", "-d:Foo;print 1", "./x.pl"]` | "runs inline code" |
+| Y21 | `["php", "-a"]` | "runs inline code" |
+| Y22 | `["php", "--run", "echo '{{x}}';"]` | "runs inline code" |
+| Y23 | `["php", "-S", "0:8000", "-r", "echo '{{x}}';"]` | "runs inline code" |
+| Y24 | `["php", "--php-ini", "x.ini", "-r", "echo '{{x}}';"]` | "runs inline code" |
+| Y25 | `["lua", "-i", "./x.lua", "{{x}}"]` | "runs inline code" |
+| Y26 | `["julia", "-i", "./x.jl", "{{x}}"]` | "runs inline code" |
+| Y27 | `["julia", "-O", "3", "-e", "println(\"{{x}}\")"]` | "runs inline code" |
+| Y28 | `["osascript", "-i"]` and `["expect", "-i", "./x.exp", "{{x}}"]` | "runs inline code" |
+
+Allowed:
+
+| Row | argv |
+|---|---|
+| YL1 | `["python3", "-m", "venv", "./venv"]`, `["python3", "-m", "unittest", "tests.test_x"]` (and the existing `-m mytool`, `-mcalendar` rows) |
+| YL2 | `["node", "--import", "./setup.mjs", "./x.js", "{{x}}"]`, `["node", "--no-warnings", "./x.js", "{{x}}"]`, `["node", "--env-file=.env", "./x.js", "{{x}}"]`, `["node", "--experimental-loader", "./l.mjs", "./x.js", "{{x}}"]` |
+| YL3 | `["perl", "-Mstrict", "./x.pl", "{{x}}"]`, `["perl", "-MList::Util=sum,max", "./x.pl", "{{x}}"]` |
+| YL4 | `["php", "--php-ini", "x.ini", "./x.php", "{{x}}"]` |
+| YL5 | `["julia", "-O3", "./x.jl", "{{x}}"]`, `["julia", "--project", "./x.jl", "{{x}}"]`, `["julia", "--home", "/opt/julia/bin", "./x.jl", "{{x}}"]` |
+
+Break it once:
+- `-m` back to `EndsOptions`: Y1 to Y9 must fail.
+- `PythonModuleAllowList` empty: YL1's `venv` and `unittest` rows, and the existing `-mcalendar` row, must fail.
+- python `Inline` without `i`: Y10 must fail.
+- python `ValuedLong` empty: Y11 must fail. python `ClosedLong` false: Y12 must fail.
+- Drop the `data:` check: Y13 and Y14 must fail. Compare `data:` case-sensitively: Y14 must fail.
+- node's `ValuedLong` without `--experimental-loader`: YL2's loader row must fail. With it, `ClosedLong` keeps Y15
+  refused. node `Inline` without `i`: Y16 must fail.
+- Drop perl's `-M`/`-m` value check: Y18 and Y19 must fail. perl `Inline` without `d`: Y20 must fail.
+- php `Inline` without `a`: Y21 must fail. php `InlineLong` empty: Y22 must fail. php `Valued` without `S`: Y23 must
+  fail.
+- lua without `i`: Y25 must fail. julia without `i`: Y26 must fail. julia `O` back to `AttachedOnly`: Y27 must fail.
+  julia's `ValuedLong` without `--home`: YL5's `--home` row must fail.
+- osascript and expect without `i`: Y28 must fail.
+
+T68a rows traced against Task 4. None changes:
+- R81 (`php -S …`): `S` is now valued, so the script position is reached, same `k`.
+- R97 and R107 (`node --env-file`): valued now; rule D refuses at the script position, same `k`.
+- R98 and R109 (`php --php-ini`): as R97.
+- R100 (`node --no-warnings`): T68a's `OptionRegionExplained` is not taught `KnownLong`, so the broker stays stricter
+  and R100 stays refused.
+- R108 (`--check-hash-based-pycs`): valued now; refused at the script position.
+- I3 and I9: placeholders, so not judged before substitution; rule D refuses them.
+- I14 (`python3 -m tool`): a third-party module; rule D refuses it.
+- Unchanged and untouched: R43, I16, L16, L19, IL2 and IL4.
+
 ## Interaction with T68a (merged, 101f663)
 
 The broker's check runs `GetBlockedInvocation` first (`BrokerTemplatePolicy.cs:265`), so templates gain all three
@@ -531,7 +705,7 @@ T68a keeps its own, narrower `WrapperZeroArgFlags`, which leaves sudo's `-e -i -
 list is named `WrapperFlags` so the two don't collide: don't merge them.
 
 **Every T68a row traced against T69** (`BrokerTemplateConfigTests` on `main` 101f663). Five rows change, each
-explained; four are sanctioned, and one is asked:
+explained and sanctioned:
 
 | Row | argv | After T69 | Change |
 |---|---|---|---|
@@ -539,7 +713,7 @@ explained; four are sanctioned, and one is asked:
 | R70 | `sudo --chro {d} ./deploy.sh` | Task 2's closing rule refuses `--chro` first (an abbreviation) | **Sanctioned (owner, 2026-12-02):** move it into `APlaceholderTheExistingCheckRefuses_KeepsItsMessage`, expected `"has an option tswap doesn't know"` |
 | R119 | `sudo -c default ./deploy.sh {a}` | `-c` is in `WrapperValued`, so T68a's `WrapperOptionsExplained` explains it, the command is `./deploy.sh`: it **loads** | **Sanctioned (owner, earlier):** remove it from the refused theory and add it to `APlaceholderThatCantChooseTheProgram_Loads` as L31 (the load theory's guard is `^I?L[0-9]+$`, `:540`), with the comment "was R119 (T69: sudo's -c takes a value)" |
 | R99 | `fish -C echo {script}` | Task 3's fish entry refuses `-C` first: "'fish -C' runs inline code" | **Sanctioned (owner, 2026-12-02):** it stays refused; move it into `APlaceholderTheExistingCheckRefuses_KeepsItsMessage`, expected `"runs inline code"` |
-| R128 | `sudo -u {user}` | Task 2 step 6 refuses it first: "'sudo' with no command starts a shell reading stdin" (it was T68a's rule T, same outcome) | **Not yet sanctioned (question 1):** the same move, expected `"with no command starts a shell"` |
+| R128 | `sudo -u {user}` | Task 2 step 6 refuses it first: "'sudo' with no command starts a shell reading stdin" (it was T68a's rule T, same outcome) | **Sanctioned (owner's standing sanction, 2026-12-02):** move it into `APlaceholderTheExistingCheckRefuses_KeepsItsMessage`, expected `"with no command starts a shell"` |
 
 Rows traced and unchanged: R15 (`sudo -{flag}`: the closing rule passes over a word holding a placeholder, so T68a's
 rule T still refuses it with its message); R117 and R118 (the walk now lands on `{cmd}`, so T68a's rule A refuses it
@@ -557,6 +731,7 @@ task's commit carries its own moves and rows, and its message names the sanction
 - Task 1: R65.
 - Task 2: R70, R119 → L31, R172, and R128 once sanctioned.
 - Task 3: R99, and the `OptionRegionExplained` line.
+- Task 4: no broker row changes.
 
 New broker rows:
 - **R172** `["/usr/bin/flock", "--start", "0", "/run/lock/x", "/bin/bash", "-c", "{code}"]` in
@@ -601,14 +776,12 @@ New broker rows:
 - `taskset` (closed by T64; unchanged).
 - Resolving getopt_long abbreviations to their option: refused instead (fail closed); a later brief may resolve unique
   prefixes against the tables above.
-- `EndsOptions`' early return for python's `-m`: `python -m code {{x}}` (the stdlib `code` module, a REPL on stdin) is
-  allowed. Name it in the follow-up issue (GLM r3 M-10).
 
 ## Questions for the owner
 
-1. Sanction R128's move (Task 2 step 6): `sudo -u {user}` is now refused first by the earlier check, with "'sudo' with
-   no command starts a shell reading stdin". It was refused before by T68a's rule T, so the outcome is the same and
-   only the message changes. The R65, R70, R99 and R119 changes and the disclosure order are decided (2026-12-02).
+None open. Standing sanction (owner, 2026-12-02): a broker test row that stays refused and only changes its expected
+reason to an earlier, stricter check's message is sanctioned without asking. A loosening, or any other assertion
+change, still needs the owner and goes here as a question.
 
 ## Report
 
@@ -713,3 +886,21 @@ Write it outside the clone (`/tmp/t69-report.md`, or in your final message), nev
     - M-8: the reason assertions.
     - M-9: the ssh version range.
     - M-10: python `-m code` goes in the follow-up issue.
+- **Round 5 (owner sanction; python -m; 2026-12-02).**
+  - **Standing sanction (owner):** a broker test row that stays refused and only takes an earlier, stricter check's
+    message is sanctioned without asking. R128 is sanctioned under it. Loosenings and other assertion changes still
+    go to the owner as questions. None is open.
+  - **Owner:** `python -m code` stays under the advisory, out of any public issue.
+  - **Task 4 (new):**
+    - python `-m`: standard-library modules are refused unless they are on a short allow-list. The list is CPython's
+      `stdlib_module_names.h` at f9704be, plus `test` and the `__hello__` modules. Third-party modules are allowed
+      as files. Reasons are given in the brief.
+    - python's `-i` and `--check-hash-based-pycs`, and closed long options.
+    - node: `-i`/`--interactive`, `data:` imports, and closed long options generated from `cli.md`.
+    - perl: `-M`/`-m` values must be a module name with optional `=args`; `-d` is refused.
+    - php: `-a`, the code long options, its valued options, and closed long options.
+    - lua and julia: `-i`. julia also gets its valued letters and closed long options.
+    - osascript and expect: `-i`.
+    - Rows Y1-Y28 and YL1-YL5, with break-it-once lines.
+    - T68a rows re-traced: none changes.
+    - Residual for a later round, under the advisory: ruby's long options, bun, Rscript, tclsh, wish and jshell.
