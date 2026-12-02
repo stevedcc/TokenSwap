@@ -113,7 +113,7 @@ public sealed class RecordStoreV3Tests : IDisposable
 
         Assert.Equal((byte?)3, SecretRecordCodec.FormatVersionOf(Bytes("b")));
         var record = Read("b");
-        var extension = Assert.Single(record.Extensions.Where(e => e.Type != ValueLineageCodec.Type));
+        var extension = Assert.Single(record.Extensions, e => e.Type != ValueLineageCodec.Type);
         Assert.Equal(FieldsExtension.Type, extension.Type);
         Assert.Equal(new FieldSet(record.Version, []), FieldsCodec.Decode(extension.Data));
         // Brief T60 Task 3 (sanctioned): the create's value lineage is exact at its version.
@@ -387,7 +387,7 @@ public sealed class RecordStoreV3Tests : IDisposable
         Assert.Equal((byte?)3, SecretRecordCodec.FormatVersionOf(Bytes("s")));
         var merged = Read("s");
         Assert.Equal(RecordType.Tombstone, merged.Type);
-        Assert.Equal(new RecordExtension(0x7777, data), Assert.Single(merged.Extensions.Where(e => e.Type != ValueLineageCodec.Type)));
+        Assert.Equal(new RecordExtension(0x7777, data), Assert.Single(merged.Extensions, e => e.Type != ValueLineageCodec.Type));
         Assert.Equal([live.Version], ValueLineageCodec.Read(merged.Extensions).Lineage!.Discarded.Select(e => e.Version));
     }
 

@@ -151,7 +151,7 @@ public sealed class MigrateToRecordsTests : IDisposable
         foreach (var file in files)
         {
             var record = SecretRecordCodec.Decode(File.ReadAllBytes(file), masterKey);
-            var extension = Assert.Single(record.Extensions.Where(e => e.Type != ValueLineageCodec.Type));
+            var extension = Assert.Single(record.Extensions, e => e.Type != ValueLineageCodec.Type);
             Assert.Equal(FieldsExtension.Type, extension.Type);
             Assert.Equal(new FieldSet(record.Version, []), FieldsCodec.Decode(extension.Data));
             // Brief T60 Task 3 (sanctioned): each record a new version with no record, its lineage exact at it.

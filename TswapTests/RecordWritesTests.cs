@@ -213,7 +213,7 @@ public sealed class RecordWritesTests
 
         foreach (var extensions in new[] { metadata.Extensions, plain.Extensions })
         {
-            var extension = Assert.Single(extensions.Where(e => e.Type != ValueLineageCodec.Type));
+            var extension = Assert.Single(extensions, e => e.Type != ValueLineageCodec.Type);
             Assert.Equal(FieldsExtension.Type, extension.Type);
             Assert.Equal(new FieldSet(At(5_000), []), FieldsCodec.Decode(extension.Data));
             // Brief T60 Task 3 (sanctioned): a create's value lineage is exact at the new version.
