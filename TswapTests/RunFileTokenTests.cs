@@ -965,6 +965,80 @@ public sealed class RunFileTokenTests : IDisposable
         Assert.Empty(RunFolders());
     }
 
+    // #474 sweep: every {{@file}} message that names the token, the path, the OS's message or a marker read from
+    // the file shows it escaped (printable ASCII, as every other printed name is): a raw ESC never reaches the
+    // terminal. A file name can hold an ESC on Unix only (Windows refuses control characters in names).
+    [UnixFact("an ESC in a file name")]
+    public void RunFileToken_MissingFile_NamedEscaped()
+    {
+        var (exit, _, err) = Run("run", "helm", "template", "-f", "{{@mi\u001b[2Jss.yaml}}");
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains("File 'mi?[2Jss.yaml' (", err, StringComparison.Ordinal);
+        Assert.Contains("mi?[2Jss.yaml) not found.", err, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u001b", err, StringComparison.Ordinal);
+        Assert.Equal(0, _pty.Starts);
+    }
+
+    [UnixFact("an ESC in a file name")]
+    public void RunFileToken_NoMarkers_NamedEscaped()
+    {
+        WriteFile("pl\u001b[2Jain.yaml", "plain: text\n");
+
+        var (exit, _, err) = Run("run", "helm", "template", "-f", "{{@pl\u001b[2Jain.yaml}}");
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains("'pl?[2Jain.yaml' has no '# tswap:' markers", err, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u001b", err, StringComparison.Ordinal);
+        Assert.Equal(0, _pty.Starts);
+    }
+
+    [UnixFact("an ESC in a file name; Unix permissions")]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public void RunFileToken_UnreadableSource_NamedEscaped_TheOsMessageToo()
+    {
+        if (new UnixOwnership().EffectiveUid == 0)
+        {
+            _output.WriteLine("SKIPPED: needs Unix permissions that bind (not root).");
+            return;
+        }
+        var path = WriteFile("un\u001b[2Jread.yaml", ValuesYaml);
+        File.SetUnixFileMode(path, UnixFileMode.None);
+
+        var (exit, _, err) = Run("run", "helm", "template", "-f", "{{@un\u001b[2Jread.yaml}}");
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains("Can't read 'un?[2Jread.yaml' (", err, StringComparison.Ordinal);
+        Assert.Contains("un?[2Jread.yaml' is denied.", err, StringComparison.Ordinal); // the OS's message names the path
+        Assert.DoesNotContain("\u001b", err, StringComparison.Ordinal);
+        Assert.Equal(0, _pty.Starts);
+    }
+
+    [UnixFact("an ESC in a file name")]
+    public void RunFileToken_VerboseFoundFiles_NamedEscaped()
+    {
+        WriteFile("v\u001b[2Jals.yaml", ValuesYaml);
+
+        var (exit, stdout, err) = Run("-v", "run", "helm", "template", "-f", "{{@v\u001b[2Jals.yaml}}");
+
+        Assert.True(exit == 0, err);
+        Assert.Contains("Found files: v?[2Jals.yaml", stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u001b", stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RunFileToken_UnknownMarker_ShownEscaped()
+    {
+        WriteFile("values.yaml", "password: \"\"  # tswap: db-pw:bo\u001b[2Jgus\n");
+
+        var (exit, _, err) = Run("run", "helm", "template", "-f", "{{@values.yaml}}");
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains("Unknown marker '# tswap: db-pw:bo?[2Jgus' (line 1)", err, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u001b", err, StringComparison.Ordinal);
+        Assert.Equal(0, _pty.Starts);
+    }
+
     // Short values: the plain form first, then base64 padded and unpadded (base64url equals base64
     // here), no empty form, and nothing throws.
     [Theory]

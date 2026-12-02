@@ -79,7 +79,7 @@ public static class Apply
             foreach (Match marker in AnyMarkerRegex.Matches(line))
                 if (!ValidMarkerTail.IsMatch(marker.Groups[1].Value))
                     throw new TswapException(
-                        $"Unknown marker '# tswap: {marker.Groups[1].Value}' (line {i + 1}): the suffixes are ':previous', ':totp' and ':discarded'.");
+                        $"Unknown marker '# tswap: {Validation.Printable(marker.Groups[1].Value)}' (line {i + 1}): the suffixes are ':previous', ':totp' and ':discarded'.");
 
             var secretName = markerMatch.Groups[1].Value;
 
