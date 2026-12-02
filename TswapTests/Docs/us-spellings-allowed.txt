@@ -31,6 +31,7 @@ TswapTests/SdkYubiKeyServiceTests.cs	Assert.Contains("yubikey-personalization", 
 TswapTests/Slot2VerifyTests.cs	/// HMAC_LT64 gives. The rule is Yubico's (yubikey-personalization, <c>ykpersonalize.1.adoc</c>, <c>hmac-lt64</c>):	external name: Yubico's yubikey-personalization project and its ykpersonalize man page
 TswapTests/Tpm2ArgvTests.cs	return new TpmToolRun(1, [], "ERROR: Esys_Unseal(0x921) - tpm:warn(2.0): authorizations for objects subject to DA protection are not allowed at this time because the TPM is in DA lockout mode");	quoted tool error: tpm2-tools' message
 TswapTests/Tpm2ArgvTests.cs	return new TpmToolRun(1, [], "ERROR: Esys_Unseal(0x98E) - tpm:session(1):the authorization HMAC check failed and DA counter incremented");	quoted tool error: tpm2-tools' message
+TswapTests/ChipProbeTests.cs	"ERROR:tcti:src/tss2-tcti/tctildr-dl.c:149:tcti_from_file() Could not initialize TCTI file: device \n" +	quoted tool error: tpm2-tss's TCTI loader message (brief T67, #461)
 contrib/packaging/macos/distribution.xml	<options customize="never" require-scripts="false" hostArchitectures="arm64"/>	external name: Apple's distribution.xml customize attribute
 contrib/packaging/package.sh	# the runtime flag; Apple's notarisation check for "other code" (codesign -vvvv --test-requirement='=notarized'	external name: codesign's notarized requirement
 contrib/packaging/package.sh	# --check-notarization), asked again every TSWAP_NOTARY_CHECK_INTERVAL seconds (20) while it answers 3 (the ticket	external name: codesign's --check-notarization option
@@ -56,3 +57,4 @@ TswapTests/MacPkgScriptTests.cs	Assert.Contains("spctl -a -t install did not say
 contrib/packaging/package-pkg.sh	if ! printf '%s\n' "$spctl_out" | grep -q ': accepted' || ! printf '%s\n' "$spctl_out" | grep -qx 'source=Notarized Developer ID'; then	Apple's tool output, quoted verbatim
 contrib/packaging/package-pkg.sh	die "spctl -a -t install did not say accepted with source=Notarized Developer ID"	Apple's tool output, quoted verbatim
 AGENTS.md	<a id="code-organization-tswapcli"></a>	released anchor
+docs/install.md	"Notarization: trusted by the Apple notary service",	Apple's tool output, quoted verbatim

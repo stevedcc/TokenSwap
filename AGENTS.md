@@ -25,7 +25,7 @@ dotnet publish TswapCli/TswapCli.csproj -c Release
 # Linux/macOS:
 tswap installscript > installTswap.sh && bash installTswap.sh
 # Windows (PowerShell):
-# tswap installscript > installTswap.ps1; pwsh installTswap.ps1
+# tswap installscript > installTswap.ps1; powershell -ExecutionPolicy Bypass -File .\installTswap.ps1   # (PowerShell 7: pwsh -ExecutionPolicy Bypass -File …, same shell that wrote it)
 
 tswap <command>
 ```

@@ -49,7 +49,7 @@ public sealed class LinuxTpmEccPrimaryTests(ITestOutputHelper output)
 
     // ------------------------------------------------------------------ the pinned templates
 
-    [Fact]
+    [TpmFact]
     public void PinnedEccTemplate_IsTheDefaultEcc256PublicArea_AndTheCommittedTemplate()
     {
         var key = RandomNumberGenerator.GetBytes(32);
@@ -68,7 +68,7 @@ public sealed class LinuxTpmEccPrimaryTests(ITestOutputHelper output)
         }
     }
 
-    [Fact]
+    [TpmFact]
     public void PinnedRsaTemplate_IsTheDefaultRsa2048PublicArea_AndTheCommittedTemplate()
     {
         var key = RandomNumberGenerator.GetBytes(32);
@@ -86,7 +86,7 @@ public sealed class LinuxTpmEccPrimaryTests(ITestOutputHelper output)
 
     // ------------------------------------------------------------------ new slots
 
-    [Fact]
+    [TpmFact]
     public void NewSlot_WithoutPassword_HasBit1_AndUnseals()
     {
         IHardwareEnrolmentService enrolment = new LinuxTpmHardwareService();
@@ -97,7 +97,7 @@ public sealed class LinuxTpmEccPrimaryTests(ITestOutputHelper output)
             () => throw new InvalidOperationException("a password-free slot must not ask for the password")));
     }
 
-    [Fact]
+    [TpmFact]
     public void NewSlot_WithPassword_HasBits0And1_AndUnseals()
     {
         using var password = Password(0x00);
@@ -112,7 +112,7 @@ public sealed class LinuxTpmEccPrimaryTests(ITestOutputHelper output)
         Assert.Equal(1, provided);
     }
 
-    [Fact]
+    [TpmFact]
     public void PublicSeal_ThenUnsealWithEccPrimary_RoundTrips()
     {
         var svc = new LinuxTpmHardwareService();
@@ -126,7 +126,7 @@ public sealed class LinuxTpmEccPrimaryTests(ITestOutputHelper output)
 
     // ------------------------------------------------------------------ slots sealed by v0.2.0
 
-    [Fact]
+    [TpmFact]
     public void V020RsaSlot_WithoutPassword_StillUnseals()
     {
         var kek = RandomNumberGenerator.GetBytes(32);
@@ -136,7 +136,7 @@ public sealed class LinuxTpmEccPrimaryTests(ITestOutputHelper output)
             () => throw new InvalidOperationException("a password-free slot must not ask for the password")));
     }
 
-    [Fact]
+    [TpmFact]
     public void V020RsaSlot_WithPassword_StillUnseals()
     {
         using var password = Password(0x00);
@@ -152,7 +152,7 @@ public sealed class LinuxTpmEccPrimaryTests(ITestOutputHelper output)
 
     // ------------------------------------------------------------------ the flag decides, both ways
 
-    [Fact]
+    [TpmFact]
     public void EccPackage_ThroughTheRsaPath_Fails()
     {
         IHardwareEnrolmentService enrolment = new LinuxTpmHardwareService();
@@ -173,7 +173,7 @@ public sealed class LinuxTpmEccPrimaryTests(ITestOutputHelper output)
         }
     }
 
-    [Fact]
+    [TpmFact]
     public void RsaPackage_ThroughTheEccPath_Fails()
     {
         var package = TpmTestTools.V020Seal(RandomNumberGenerator.GetBytes(32), password: null);

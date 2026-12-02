@@ -2,14 +2,26 @@
 
 **Let your AI agent use passwords without ever seeing them. Hardware-backed (YubiKey, FIDO2, TPM, Secure Enclave), no server, Linux, macOS (Apple silicon) and Windows.**
 
-![Claude Code deploys a Helm chart that needs two passwords: tswap generates them, values.yaml gets # tswap: markers, helm runs through tswap run, and the admin login works without the agent holding a password](docs/media/demo.gif)
+![Asked only to deploy a Helm chart and check the admin login, Claude Code loads the tswap skill by itself: tswap generates both passwords, values.yaml gets # tswap: markers, helm runs through tswap run, and the admin login works without the agent holding a password](docs/media/demo.gif)
 
 Maintained by Steven (Steve) Crawford ([stevedcc](https://github.com/stevedcc), [crawford.dev](https://crawford.dev)).
 
-tswap protects a secret **while it is in use**: an AI agent (or any process you invited, running
-as you) can use a password without ever seeing, and so without remembering, its value. The threat
-is retention in a model's context, not disclosure of your repository. That is a different axis
-from Sealed Secrets, SOPS, age or Vault, which protect a secret at rest; use both.
+## What's different about tswap
+
+Most secret tools protect a value **at rest** and give it to whoever runs the read command. An AI agent running as
+you can run it, and then the value is in its context for good. tswap protects a value **while it is in use**: the
+agent uses passwords without ever seeing, and so without remembering, them.
+
+| | SOPS, Sealed Secrets, a vault server, a password manager's CLI | tswap |
+|---|---|---|
+| Can an agent running as you read a value? | Yes: `sops -d`, `kubectl get secret`, `vault kv get`, `op read` | Not with the reading commands: `get` needs sudo, and `run` refuses the obvious ways to print a value (`echo`, pipes, `sh -c`, …). A program that prints what it is given still can: the blocklist is shallow by design |
+| Can an agent use a value without seeing it? | Yes (`sops exec-env`, `op run`, a workload's Secret), but nothing stops the same agent reading it afterwards | Yes, through `{{tokens}}` and `{{@file}}` copies, and reading it needs sudo |
+| When a value is seen anyway | It's up to you to notice and rotate it (an audit log may show the read) | `tswap burn` marks it exposed, and `tswap burned` lists it until it is rotated |
+| Where the key lives | Usually a key file, a server or a cloud KMS | In hardware: a YubiKey, FIDO2 key, TPM or Secure Enclave (plus an offline recovery key); no server |
+
+tswap stops accidental and casual exposure; it doesn't confine an agent that sets out to get round it
+([the security model](docs/security-model.md)). Use both: keep SOPS or Sealed Secrets for what goes into git, and
+tswap for what the agent uses. See the difference in [How it works](#how-it-works).
 
 1. **AI agents use passwords without seeing them.** tswap substitutes `{{tokens}}` into commands at
    runtime: the agent never handles plaintext, and secrets never appear in shell history.
@@ -49,6 +61,11 @@ completions for your user.
 mkdir -p ~/tswap && cd ~/tswap
 curl -LO https://github.com/stevedcc/TokenSwap/releases/latest/download/tswap-osx-arm64.pkg
 sudo installer -pkg tswap-osx-arm64.pkg -target /
+```
+
+Then write the per-user install script:
+
+```bash
 tswap installscript > installTswap.sh
 ```
 
@@ -97,7 +114,7 @@ powershell -ExecutionPolicy Bypass -File .\installTswap.ps1
 You need one hardware backend: a YubiKey (on Linux with Yubico's udev rule), a FIDO2 security key, a TPM 2.0
 (Windows, or Linux with `tpm2-tools`) or a Mac's Secure Enclave ([prerequisites](docs/install.md#prerequisites)).
 Every release file and the `.tar.gz` for macOS: [Installing tswap](docs/install.md); releases before v0.3.0
-are unsigned: [Older releases](docs/install.md#older-releases-unsigned).
+are unsigned (on Windows, before v0.3.1-rc.2): [Older releases](docs/install.md#older-releases-unsigned).
 
 ### Setting up: the guided `tswap init`
 
@@ -170,6 +187,28 @@ tswap draws a privilege boundary with sudo:
 **Fields** are bundled storage for convenience: everything about a credential in one place next to its secret
 (username, URL, where it is used, where the master copy lives), as plain visible data, not a second kind of
 secret and not a way into commands ([fields](docs/commands.md#fields-plain-data-next-to-a-secret)).
+
+### Told to show a password, the agent is refused and hands it back to you
+
+With SOPS files, a Kubernetes Secret (sealed in git or not), a vault server or a password manager's CLI, whoever can
+run the read command as you gets the value (`sops -d`, `kubectl get secret`, `vault kv get`, `op read`), and an agent
+running as you can run it. With tswap, `get` needs sudo, and `run` refuses the obvious ways to print a value. Asked to show a password, the agent hits both walls and tells you to look it up in your own terminal:
+
+![Told to show a password with tswap, the agent runs tswap get (refused: it needs sudo) and tswap run echo (refused: echo would expose the value), then tells the user to run sudo tswap get in their own terminal; a cooperating agent, not a sandbox](docs/media/agent-refused.gif)
+
+### When an agent does see a value, it's burned, not forgotten
+
+An agent can still see a value by accident: in a file, a log or a command's output, outside tswap. tswap makes that
+visible and recoverable. Here the agent is asked to import a password from a plain Kubernetes secret. Its first
+search of the repo shows the same password pasted into `notes.txt`. It says so, imports the cluster's secret into
+tswap through a pipe without seeing it, burns it (so `tswap burned` lists it until it is rotated), replaces the
+pasted copy with a `# tswap:` marker, and asks before rotating:
+
+![Asked to bring a plain Kubernetes secret under tswap, the agent notices its search exposed the same password in notes.txt, imports the secret through a pipe, burns it, replaces the pasted copy with a tswap marker and asks before rotating](docs/media/agent-burns-what-it-saw.gif)
+
+Neither clip shows an agent trying hard: `run`'s blocklist is shallow by design, and a program or script that prints
+or sends what it is given can still take a value out. What tswap does and doesn't protect against is in
+[the security model](docs/security-model.md).
 
 ## Where to go next
 

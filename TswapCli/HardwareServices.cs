@@ -115,7 +115,7 @@ internal static class HardwareServices
 
     /// <summary>On Linux the probe also says why the TPM isn't usable (tpm2-tools missing, no TPM, no access).</summary>
     [System.Runtime.Versioning.SupportedOSPlatform("linux")]
-    public static (bool Available, string? Reason) LinuxTpmProbe() => LinuxTpmHardwareService.Probe();
+    public static (bool Available, string? Reason, string? Detail) LinuxTpmProbe() => LinuxTpmHardwareService.Probe();
 
     /// <summary>On Windows too: why the Platform Crypto Provider can't be used.</summary>
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]

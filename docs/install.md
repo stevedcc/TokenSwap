@@ -164,9 +164,14 @@ release page; on Windows, check the signature with `Get-AuthenticodeSignature` (
 (Windows)](#signed-binaries-windows)). On a Mac, the built-in tools check the platform signature without `gh`:
 
 ```bash
-pkgutil --check-signature tswap-osx-arm64.pkg   # "Developer ID Installer: …" and "signed by a developer certificate issued by Apple"
-codesign -dv --verbose=2 tswap                   # from the .tar.gz: "Authority=Developer ID Application: …" and the TeamIdentifier
+pkgutil --check-signature tswap-osx-arm64.pkg
+codesign -dv --verbose=2 tswap                   # the binary from the .tar.gz
 ```
+
+`pkgutil` prints "signed by a developer certificate issued by Apple for distribution",
+"Notarization: trusted by the Apple notary service",
+and a chain that starts with `Developer ID Installer: …`; `codesign` prints `Authority=Developer ID Application: …`
+and the `TeamIdentifier`.
 
 ### macOS installer package
 
@@ -295,23 +300,28 @@ copy TswapCli\bin\Release\net11.0\win-x64\publish\tswap.exe %USERPROFILE%\AppDat
 ## Installing with installscript
 
 `installscript` writes a ready-to-run install script for your current platform. Run it from the
-unpacked folder, or with tswap on your PATH. Review the script before you run it.
+unpacked folder (as `./tswap`, or `.\tswap` in PowerShell), or as `tswap` once it is on your PATH. Review the
+script before you run it.
 
 **Linux / macOS**
 
 ```bash
-tswap installscript > installTswap.sh
+./tswap installscript > installTswap.sh
 # Review installTswap.sh, then:
 bash installTswap.sh
 ```
 
-**Windows.** Write and run the script in the same shell: the two shells write and read the file in different
-encodings.
+**Windows.** Write and run the script in the same shell, as below (the script is ASCII, so either shell can read
+the file the other wrote; the advice keeps each shell's two commands together). The script is plain ASCII and holds no
+path: it installs the `tswap.exe` in its own folder, or else the first `tswap.exe` on your `PATH` (it prints which), so
+write it in the unpacked folder as below. Run from the installed copy, it does only the per-user steps. On `PATH` it
+takes the first `tswap.exe` it finds, which may be a package manager's shim (scoop, Chocolatey): run it from the
+unpacked folder instead.
 
 In Windows PowerShell (5.1, on every Windows):
 
 ```powershell
-tswap installscript > installTswap.ps1
+.\tswap installscript > installTswap.ps1
 # Review installTswap.ps1, then:
 powershell -ExecutionPolicy Bypass -File .\installTswap.ps1
 ```
@@ -319,7 +329,7 @@ powershell -ExecutionPolicy Bypass -File .\installTswap.ps1
 In PowerShell 7:
 
 ```powershell
-tswap installscript > installTswap.ps1
+.\tswap installscript > installTswap.ps1
 # Review installTswap.ps1, then:
 pwsh -ExecutionPolicy Bypass -File .\installTswap.ps1
 ```

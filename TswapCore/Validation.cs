@@ -947,7 +947,7 @@ public static class Validation
             return BashLauncherWindowsRefusal;
         if (!runProgram && !IsAbsoluteWindowsPath(word))
             return BashLauncherWindowsRefusal;
-        return MsysTarget.Resolve(word, probe) is { } file && MsysTarget.IsMsys2(file, probe.FileExists)
+        return MsysTarget.Resolve(word, probe) is { } file && MsysTarget.IsMsys2(file, probe)
             ? null : BashLauncherWindowsRefusal;
     }
 

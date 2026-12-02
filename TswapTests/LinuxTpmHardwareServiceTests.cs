@@ -27,7 +27,7 @@ namespace TswapTests;
 [Collection(TpmDeviceCollection.Name)]
 public class LinuxTpmHardwareServiceTests
 {
-    [Fact]
+    [TpmFact]
     public void SealUnseal_RoundTripsKey()
     {
         // The core primitive: a key sealed to the TPM must unseal back to itself, and the
@@ -42,7 +42,7 @@ public class LinuxTpmHardwareServiceTests
         Assert.NotEqual(key, sealedKey);
     }
 
-    [Fact]
+    [TpmFact]
     public void Enrol_ThenUnlock_RecoversTheEnrolledKekSlot()
     {
         // Enrolment seam (issue #151): Enrol generates KEK_slot itself and returns the blob;
@@ -60,7 +60,7 @@ public class LinuxTpmHardwareServiceTests
         Assert.NotEqual(kekSlot, hwBlob);
     }
 
-    [Fact]
+    [TpmFact]
     public void Enrol_Blob_ClassifiesAsLinuxTpm()
     {
         // Brief T36 (#350): `tswap slots` reads a slot's kind from its blob. A real enrolment carries the ECC bit, and
@@ -73,7 +73,7 @@ public class LinuxTpmHardwareServiceTests
         Assert.True(TswapCore.Keyring.HardwareSlotKinds.IsLinuxTpmPackage(TswapCore.Keyring.TpmSlotBlob.Split(hwBlob).Package));
     }
 
-    [Fact]
+    [TpmFact]
     public void KeyringVault_HwBlobInTheMachineSlot_UnlocksToTheVaultKey()
     {
         // Issue #154: what 'tswap init' writes now. The blob is the machine slot's hwBlob in a
@@ -89,7 +89,7 @@ public class LinuxTpmHardwareServiceTests
         Assert.Equal(vaultKey, recovered);
     }
 
-    [Fact]
+    [TpmFact]
     public void Unlock_RecoversVaultKeyFromSlot()
     {
         var svc = new LinuxTpmHardwareService();
@@ -106,7 +106,7 @@ public class LinuxTpmHardwareServiceTests
         Assert.Equal(vaultKey, recovered);
     }
 
-    [Fact]
+    [TpmFact]
     public void Unlock_MissingSealedKey_ThrowsClearError()
     {
         var svc = new LinuxTpmHardwareService();
@@ -116,7 +116,7 @@ public class LinuxTpmHardwareServiceTests
         Assert.Contains("tpm", ex.Message);
     }
 
-    [Fact]
+    [TpmFact]
     public void Unlock_InvalidBase64_ThrowsClearError()
     {
         var svc = new LinuxTpmHardwareService();
@@ -128,7 +128,7 @@ public class LinuxTpmHardwareServiceTests
         Assert.Contains("base64", ex.Message);
     }
 
-    [Fact]
+    [TpmFact]
     public void Unlock_WrongLengthKey_ThrowsClearError()
     {
         // Unseal is a generic primitive (round-trips whatever was sealed, per
@@ -145,7 +145,7 @@ public class LinuxTpmHardwareServiceTests
         Assert.Contains("32-byte", ex.Message);
     }
 
-    [Fact]
+    [TpmFact]
     public void Unseal_TooShortBlob_ThrowsClearError()
     {
         var svc = new LinuxTpmHardwareService();
@@ -154,7 +154,7 @@ public class LinuxTpmHardwareServiceTests
         Assert.Contains("too short", ex.Message);
     }
 
-    [Fact]
+    [TpmFact]
     public void Unseal_HugeLengthPrefix_ThrowsClearErrorInsteadOfOverflowing()
     {
         // A pubLen near int.MaxValue makes the naive "4 + pubLen > wrapped.Length" bounds
@@ -169,7 +169,7 @@ public class LinuxTpmHardwareServiceTests
         Assert.Contains("length prefix", ex.Message);
     }
 
-    [Fact]
+    [TpmFact]
     public void Unseal_SealedOnADifferentTpm_ThrowsClearError()
     {
         // Simulates the "wrong machine" case by corrupting the private portion of a real

@@ -534,4 +534,6 @@ socket's templates, or make the template run in or read a folder it can write.
   `git -c core.sshCommand=...`, `tar --checkpoint-action=exec=...`, `rsync -e ...`. The inline-code
   check (#105) looks at the shape of `argv`, not at every tool's options. It is `run`'s check, so it
   also refuses `wsl` without `-e` and `wslg` without `--shell-type none` (both run that command line
-  through the Linux shell): write `wsl -e ./deploy.sh {arg}`.
+  through the Linux shell): write `wsl -e ./deploy.sh {arg}`. It refuses a `bash.exe` at a
+  program position too (argv[0], a wrapper's command, `wsl -e`'s command): under WSL2 that is WSL's
+  launcher, reached through interop, which runs its command line through `/bin/bash -c` (#445).

@@ -56,16 +56,20 @@ public static class CommandRegistry
     /// <summary>
     /// Brief T52 (#403): whether <paramref name="args"/> run a command that prints secret values
     /// (<see cref="ICliCommand.PrintsSecretValues"/>), found as <see cref="Dispatch"/> finds it: the global flags
-    /// skipped, the name lowercased. False for no command or an unknown one. <c>--version</c> is not mapped here; it prints no value.
+    /// skipped, the name lower-cased culture-free (#464). False for no command or an unknown one. <c>--version</c> is not mapped here; it prints no value.
     /// </summary>
     public static bool PrintsSecretValues(string[] args)
     {
         var (_, commandArgs) = CliEnvironment.SplitGlobalFlags(args);
         if (commandArgs is not [var first, ..])
             return false;
-        var name = first.ToLower();
+        var name = CommandWord(first);
         return Commands.FirstOrDefault(c => c.Name == name)?.PrintsSecretValues ?? false;
     }
+
+    /// <summary>Issue #464: a command word as the registry matches it, lower-cased culture-free (as
+    /// <see cref="VersionCommand.IsBareRequest"/> does): under tr-TR, ToLower() turns INIT into "\u0131n\u0131t" (dotless i).</summary>
+    private static string CommandWord(string word) => word.ToLowerInvariant();
 
     public static int Dispatch(CommandContext ctx, string[] args)
     {
@@ -75,7 +79,7 @@ public static class CommandRegistry
             return 0;
         }
 
-        var name = args[0].ToLower();
+        var name = CommandWord(args[0]);
         // Brief T18: `--version` with more after it is the version command's usage error (alone, CliHost answers it).
         if (name == "--version")
             name = "version";

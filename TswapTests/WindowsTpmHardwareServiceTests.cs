@@ -32,7 +32,7 @@ namespace TswapTests;
 [Trait("Category", "TpmWindows")]
 public class WindowsTpmHardwareServiceTests
 {
-    [Fact]
+    [TpmWindowsFact]
     public void WrapUnwrap_RoundTripsKey()
     {
         // The core primitive: a key wrapped to the TPM must unwrap back to itself, and the
@@ -47,7 +47,7 @@ public class WindowsTpmHardwareServiceTests
         Assert.NotEqual(key, wrapped);
     }
 
-    [Fact]
+    [TpmWindowsFact]
     public void Wrap_TwoCallsUseIndependentKeys()
     {
         // The fix for the real bug Copilot flagged: a fixed key name meant a second Wrap()
@@ -64,7 +64,7 @@ public class WindowsTpmHardwareServiceTests
         Assert.Equal(key2, svc.Unwrap(wrapped2));
     }
 
-    [Fact]
+    [TpmWindowsFact]
     public void Enrol_ThenUnlock_RecoversTheEnrolledKekSlot()
     {
         // Enrolment seam (issue #151): Enrol generates KEK_slot itself and returns the blob;
@@ -82,7 +82,7 @@ public class WindowsTpmHardwareServiceTests
         Assert.NotEqual(kekSlot, hwBlob);
     }
 
-    [Fact]
+    [TpmWindowsFact]
     public void Enrol_Blob_ClassifiesAsWindowsTpm()
     {
         // Brief T36 (#350): a password-free Windows slot is the header-less package, told by its CNG key name.
@@ -92,7 +92,7 @@ public class WindowsTpmHardwareServiceTests
         Assert.Equal(TswapCore.Keyring.HardwareSlotKind.WindowsTpm, TswapCore.Keyring.HardwareSlotKinds.Classify(hwBlob));
     }
 
-    [Fact]
+    [TpmWindowsFact]
     public void KeyringVault_HwBlobInTheMachineSlot_UnlocksToTheVaultKey()
     {
         // Issue #154: what 'tswap init' writes now. The blob is the machine slot's hwBlob in a
@@ -108,7 +108,7 @@ public class WindowsTpmHardwareServiceTests
         Assert.Equal(vaultKey, recovered);
     }
 
-    [Fact]
+    [TpmWindowsFact]
     public void Unlock_RecoversVaultKeyFromSlot()
     {
         var svc = new WindowsTpmHardwareService();
@@ -124,7 +124,7 @@ public class WindowsTpmHardwareServiceTests
         Assert.Equal(vaultKey, recovered);
     }
 
-    [Fact]
+    [TpmWindowsFact]
     public void Unlock_MissingSealedKey_ThrowsClearError()
     {
         var svc = new WindowsTpmHardwareService();
@@ -134,7 +134,7 @@ public class WindowsTpmHardwareServiceTests
         Assert.Contains("tpm", ex.Message);
     }
 
-    [Fact]
+    [TpmWindowsFact]
     public void Unlock_InvalidBase64_ThrowsClearError()
     {
         var svc = new WindowsTpmHardwareService();
@@ -146,7 +146,7 @@ public class WindowsTpmHardwareServiceTests
         Assert.Contains("base64", ex.Message);
     }
 
-    [Fact]
+    [TpmWindowsFact]
     public void Unlock_WrongLengthKey_ThrowsClearError()
     {
         // Unwrap is a generic primitive (round-trips whatever was wrapped, per
@@ -162,7 +162,7 @@ public class WindowsTpmHardwareServiceTests
         Assert.Contains("32-byte", ex.Message);
     }
 
-    [Fact]
+    [TpmWindowsFact]
     public void Unwrap_TooShortBlob_ThrowsClearError()
     {
         var svc = new WindowsTpmHardwareService();
@@ -171,7 +171,7 @@ public class WindowsTpmHardwareServiceTests
         Assert.Contains("too short", ex.Message);
     }
 
-    [Fact]
+    [TpmWindowsFact]
     public void Unwrap_HugeLengthPrefix_ThrowsClearErrorInsteadOfOverflowing()
     {
         // A nameLen near int.MaxValue makes the naive "4 + nameLen > wrapped.Length" bounds
@@ -186,7 +186,7 @@ public class WindowsTpmHardwareServiceTests
         Assert.Contains("length prefix", ex.Message);
     }
 
-    [Fact]
+    [TpmWindowsFact]
     public void Unwrap_KeyDoesNotExist_ThrowsClearError()
     {
         // A blob whose embedded key name was never created by Wrap() — simulates either a
@@ -203,7 +203,7 @@ public class WindowsTpmHardwareServiceTests
         Assert.Contains("no matching TPM key", ex.Message);
     }
 
-    [Fact]
+    [TpmWindowsFact]
     public void Unwrap_MalformedCiphertext_ThrowsClearError()
     {
         // A blob with a real, existing key name (so it passes the "does the key exist" check)
@@ -221,7 +221,7 @@ public class WindowsTpmHardwareServiceTests
         Assert.Contains("Could not unlock", ex.Message);
     }
 
-    [Fact]
+    [TpmWindowsFact]
     public void Unwrap_WrongLengthCiphertext_ThrowsClearError()
     {
         var svc = new WindowsTpmHardwareService();
