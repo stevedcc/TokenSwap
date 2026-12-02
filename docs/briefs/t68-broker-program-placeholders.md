@@ -43,7 +43,11 @@ evidence.
 T68 claims precise coverage of these classes only: the wrappers `run` already models (its `Wrappers`,
 `TrustedWrappers`, `SubcommandTools`, `find -exec`, `taskset`, `wsl`/`wslg` walks); the interpreter, launcher and
 package-manager families listed below (every name matched by family, "Name families"); and the option rules for
-`ssh`, `rsync`, `sudo`, `chroot`, `doas` and `find`. A hole inside a claimed class is a defect of this brief. A newly
+`ssh`, `rsync`, `sudo`, `chroot`, `doas` and `find`. For the subcommand tools that aren't package managers the claim is
+the enumerated per-tool list in rule E (`SubcommandExecWords`), verified against each tool's command reference cited
+there: a subcommand path in that reference that runs, installs or launches code or configuration from a caller-chosen
+value and is missing from the list is a defect; a subcommand outside it is the named residual (Out of scope). A hole
+inside a claimed class is a defect of this brief. A newly
 named program outside those classes is a documented residual (BROKER.md's "review your templates" sentence), handled by
 a follow-up issue, not a defect here.
 
@@ -51,8 +55,8 @@ a follow-up issue, not a defect here.
 
 | File | Also edited by | What this brief changes |
 |---|---|---|
-| `TswapCore/Validation.cs` | T67 Task 2 (`:947`, one call) | ten new `internal` members after `ProgramPositions` (`:297`) and one new private list, `WrapperZeroArgFlags` (read only by `WrapperOptionsExplained`); `WrapperValued` and every other existing set untouched |
-| `TswapCore/Broker/Templates/BrokerTemplatePolicy.cs` | T67 Task 3 (a check after `:265-266`) | in `BrokerTemplateValidator` (`:174`): a new check in `Validate` (`:226`) after the unused-argument check (`:303-304`), a private method `ProgramPlaceholderRefusal`, the private name lists of "Name families" (`InterpreterNames`, `AllAfterInterpreters`, `PackageManagers`, `ProgramRunners`, `ExtraExecWords`), the family matcher, three private regexes, built once (QEMU, the dynamic loader, musl's `libc`) and the private option lists of rules F and H |
+| `TswapCore/Validation.cs` | T67 Task 2 (`:947`, one call) | twelve new `internal` members after `ProgramPositions` (`:297`) and one new private list, `WrapperZeroArgFlags` (read only by `WrapperOptionsExplained`); `WrapperValued` and every other existing set untouched |
+| `TswapCore/Broker/Templates/BrokerTemplatePolicy.cs` | T67 Task 3 (a check after `:265-266`) | in `BrokerTemplateValidator` (`:174`): a new check in `Validate` (`:226`) after the unused-argument check (`:303-304`), a private method `ProgramPlaceholderRefusal`, the private name lists of "Name families" (`InterpreterNames`, `AllAfterInterpreters`, `PackageManagers`, `ProgramRunners`, `SubcommandExecWords`), the family matcher, three private regexes, built once (QEMU, the dynamic loader, musl's `libc`) and the private option lists of rules F and H |
 | `TswapTests/BrokerTemplateConfigTests.cs` | T67 Task 3 (new rows) | new theories |
 | `docs/BROKER.md` | T67 Task 3 (a bullet after `:723`) | `:722` and new bullets after T67's |
 | `docs/broker-threat-model.md` | T67 Task 3 (a sentence at `:529-531`) | a sentence after T67's |
@@ -95,7 +99,7 @@ case-sensitively; program names ignore case and match by family.
 
 ## Design
 
-Ten new `internal` members in `Validation.cs`, after `ProgramPositions` (`:297`), reading existing sets and walks, plus one new private list:
+Twelve new `internal` members in `Validation.cs`, after `ProgramPositions` (`:297`), reading existing sets and walks, plus one new private list:
 
 ```csharp
 /// <summary>Brief T68: whether <paramref name="word"/>, at a program position, runs a later word or reads options that
@@ -134,18 +138,20 @@ internal static IReadOnlyCollection<string> KnownProgramNames { get; } = [.. ...
 /// exactly <c>--</c> is explained; a <c>+</c> word of a <c>Plus</c> shell is read as a cluster, as
 /// <see cref="CheckInterpreter"/> reads it. True when the region holds no word; false at the first word that isn't
 /// explained. Rule D calls it only for an interpreter that isn't in the all-after list (pwsh, powershell, deno and cmd,
-/// which have no table, are in that list; awk, expect, jshell and bun have tables but are in it too).</summary>
+/// which have no table, are in that list, as is awk, which has no table either (its own branch, <c>:728-775</c>);
+/// expect, jshell and bun have tables but are in it too). For an interpreter with no table it returns false.</summary>
 internal static bool OptionRegionExplained(IReadOnlyList<string> argv, int interpreterPos, int scriptPos);
 
-/// <summary>Brief T68: whether every literal option word between the trusted wrapper at <paramref name="wrapperPos"/>
-/// and its command (as <see cref="WrappedCommand"/> finds it; to the end of argv when it finds none) is explained by
-/// <c>run</c>'s model of that wrapper. Read in this order: exactly <c>--</c>; a word that is exactly one of
-/// <see cref="WrapperValued"/>'s entries for it (its value then passed over); otherwise a word that is exactly one of
-/// <see cref="WrapperZeroArgFlags"/>' entries for it, or a short cluster every letter of which is listed there; for sudo,
-/// a <c>VAR=value</c> operand; for taskset, words <see cref="TasksetOptionsUnclean"/> accepts. Any other word starting
-/// with <c>-</c> (an unlisted flag, an attached value, an abbreviation, an option the tables lack) is not. False when
+/// <summary>Brief T68: for a trusted wrapper at <paramref name="wrapperPos"/>, walk its words exactly as
+/// <see cref="WrappedCommand"/> does (passing over <c>--</c>, a <see cref="WrapperValued"/> option and its value, sudo's
+/// <c>VAR=value</c> operands and the <see cref="WrapperLeadingPositional"/> word) up to its command, and require every
+/// option word met (a word starting with <c>-</c>) to be exactly <c>--</c>, exactly a <see cref="WrapperValued"/> entry,
+/// exactly a <see cref="WrapperZeroArgFlags"/> entry, or a short cluster every letter of which is listed there; for
+/// taskset, the clean option words <see cref="TasksetOptionsUnclean"/> accepts (letters <c>apchV</c>, its five long
+/// options) and its mask. A word starting with <c>-</c> is never a <c>VAR=value</c> operand, and a word holding a
+/// placeholder is never an explained option word. False at the first option word that isn't explained, and false when
 /// <see cref="WrappedCommand"/> finds no command (sudo with no command starts the target user's shell, reading the
-/// caller's input: fail closed). True when the region holds no such word and there is a command.</summary>
+/// caller's input: fail closed). True otherwise, and true for a position that isn't a trusted wrapper.</summary>
 internal static bool WrapperOptionsExplained(IReadOnlyList<string> argv, int wrapperPos);
 
 // Brief T68 (round 7): zero-argument flags per trusted wrapper, each verified in that tool's own option parser.
@@ -168,8 +174,16 @@ take values and stay unknown).
 
 /// <summary>Brief T68: the position where the <c>wsl</c>/<c>wslg</c> word at <paramref name="wslPos"/> starts its
 /// command, as <see cref="WalkWsl"/> finds it (after <c>-e</c>/<c>--exec</c>/<c>--</c>/<c>--shell-type none</c>, or the
-/// first bare word in shell mode); null whenever the walk ends (<c>Ended</c>), whatever its verdict.</summary>
+/// first bare word in shell mode), as an argv index (<c>wslPos + 1 + Command</c>); <c>argv.Count</c> when the walk
+/// neither ends nor finds a command; null whenever the walk ends (<c>Ended</c>), whatever its verdict.</summary>
 internal static int? WslCommandStart(IReadOnlyList<string> argv, int wslPos);
+
+/// <summary>Brief T68: <paramref name="word"/> names one of <c>run</c>'s trusted wrappers
+/// (<see cref="TrustedWrappers"/>). The broker keeps no copy of that list: a copy could drift fail-open.</summary>
+internal static bool IsTrustedWrapper(string word) => TrustedWrappers.Contains(ProgramName(word));
+
+/// <summary>Brief T68: <paramref name="word"/> names wsl or wslg, read as the bash-launcher walk reads a word.</summary>
+internal static bool NamesWslOrWslg(string word) => NameBashWord(word, windows: false).Kind == BashWord.Wsl;
 ```
 `KnownProgramNames` (the one list; the summary above names its parts) is `Wrappers`, `SubcommandTools`, the
 `Interpreters` keys, `AwkNames`, `CodeRunners`, `BlockedCommands`, `ShellAsUser` (which holds `su`), `python`, `pypy`,
@@ -232,12 +246,32 @@ IReadOnlyDictionary<string, BrokerTemplateArg> args)` returning the refusal text
   - Two small option lists the broker keeps itself (not read from `run`'s private sets): find's group options `-exec`,
     `-execdir`, `-ok`, `-okdir` (for `R(k)` and rule C's groups) and chroot's valued options `--userspec`, `--groups`
     (for rule F's leading positional).
-  - `ExtraExecWords` (rule E): `ssh`, `build`, `kube`, `install`, `launch`, `plugin`, `set`, `apply`, `replace`, `patch`,
-    `rsh`, `load`, `import`: subcommands that run a command, install or launch code, or change what runs, and aren't in
-    `run`'s `ExecSubcommands` (`podman machine ssh {vm} {cmd}`, `flatpak build repo {cmd}`, `podman kube play {yaml}`,
-    `docker plugin install {name}`, `flatpak install flathub {app}`, `kubectl set image deploy/x app={tag}`, `kubectl
-    apply -n prod {file}`, `oc rsh -c c pod/x {cmd}`; MiMo r3 I3, GLM r3 I4). Matched as `IsExecSubcommand` is: the
-    word normalised by `ProgramName` (`/x/install` is `install`), exactly, ignoring case.
+  - `SubcommandExecWords` (rule E), per tool, matched as `IsExecSubcommand` is (the word normalised by `ProgramName`,
+    exactly, ignoring case), anywhere after the tool. It lists, for every non-package-manager tool in `run`'s
+    `SubcommandTools`, the subcommand words (the leaf word of a path, so `docker image build` is caught by `build`) that
+    run, install or launch code or configuration from a caller-chosen value, beyond `run`'s `ExecSubcommands` (`run exec
+    x dlx shell enter debug attach start create compose`, which apply to every tool). Enumerated from each tool's command
+    reference (MiMo r7 I-1, controller ruling 2026-12-02):
+
+    | Tool | Reference | Words |
+    |---|---|---|
+    | `docker` | Docker CLI reference, docs.docker.com/reference/cli/docker (Engine 27) | `build`, `buildx`, `bake`, `builder`, `load`, `import`, `plugin`, `install`, `enable`, `upgrade`, `stack`, `deploy`, `service`, `cp`, `context`, `config`, `secret` |
+    | `podman` | Podman 5 commands, docs.podman.io/en/v5.0/Commands.html | the `docker` words, plus `kube`, `play`, `machine`, `ssh`, `init`, `runlabel`, `unshare`, `quadlet`, `generate`, `farm`, `artifact` |
+    | `nerdctl` | nerdctl command reference, github.com/containerd/nerdctl `docs/command-reference.md` (v2.0) | the `docker` words, plus `apparmor`, `ipfs` |
+    | `kubectl` | kubectl reference, kubernetes.io/docs/reference/kubectl (v1.31) | `apply`, `replace`, `patch`, `edit`, `set`, `cp`, `plugin`, `label`, `annotate`, `kustomize`, `auth` |
+    | `oc` | OpenShift CLI reference, docs.openshift.com/container-platform/4.16/cli_reference/openshift_cli/developer-cli-commands.html | the `kubectl` words, plus `rsh`, `rsync`, `new-app`, `new-build`, `start-build`, `import-image`, `tag`, `process`, `adm`, `must-gather`, `image`, `extract` |
+    | `lxc` | LXD 5.21 CLI reference, documentation.ubuntu.com/lxd/en/stable-5.21/reference/manpages/lxc | `launch`, `init`, `rebuild`, `file`, `push`, `config`, `profile`, `device`, `add`, `set`, `edit`, `image`, `import`, `restore`, `copy`, `move`, `publish` |
+    | `incus` | Incus 6 CLI reference, linuxcontainers.org/incus/docs/main/reference/manpages/incus | the `lxc` words, plus `admin` |
+    | `flatpak` | flatpak(1), docs.flatpak.org/en/latest/flatpak-command-reference.html (1.14) | `install`, `update`, `build`, `build-init`, `build-finish`, `build-export`, `build-bundle`, `build-import-bundle`, `build-update-repo`, `remote-add`, `remote-modify`, `override`, `permission-set` |
+    | `snap` | snap command reference, snapcraft.io/docs/snap-command-reference (snapd 2.63) | `install`, `refresh`, `revert`, `try`, `set`, `connect`, `alias`, `ack`, `pack` |
+    | `machinectl` | machinectl(1), systemd 256 | `login`, `pull-tar`, `pull-raw`, `import-tar`, `import-raw`, `import-fs`, `copy-to`, `bind`, `clone`, `enable` |
+    | `toolbox` | toolbox(1), containers/toolbox 0.0.99 | `create`, `enter`, `run` (all `ExecSubcommands` already) and nothing else |
+    | `distrobox` | distrobox command docs, distrobox.it (1.8) | `ephemeral`, `assemble`, `export`, `upgrade`, `generate-entry` |
+
+    The package managers (`npm`, `pnpm`, `yarn`, `uv`, `poetry`, `pipenv`, `pdm`, `hatch`, `conda`, `pixi`, `bundle`) need
+    no list: every placeholder after them is refused. A subcommand of a listed tool that isn't in its row runs nothing
+    from a caller value as far as its reference says, or chooses among things the operator already has (`kubectl
+    rollout restart deployment/{name}`, `docker image inspect {img}`); those load, and the rest are named in Out of scope.
   - **Rule V, a family match `run` doesn't follow:** some position `q < k` in `positions` has a name that is in the
     family of a `Validation.KnownProgramNames` name but is not exactly a name `run` knows (`ProgramNameOf(argv[q])` not
     in `KnownProgramNames`, a `HashSet<string>` with `StringComparer.OrdinalIgnoreCase` as `run`'s sets are, and
@@ -254,9 +288,9 @@ The first `k` (ascending) for which any rule holds is refused:
   it is sudo's command. And every word after a wrapper whose options the walk doesn't follow, `npx --package={pkg}
   tool` and `systemd-run --property={p} ./x` included: `BashLauncherWalk` rule 2 scans each later word for a bash name,
   `:1043-1046`, and the whole word is now one.)
-- **B, wsl's own options and operands:** some word `q < k` names `wsl` or `wslg` (by family, read as `NameBashWord`
-  reads a word) and is either a position in `positions` or lies after a position whose word is an untrusted wrapper
-  (in `Wrappers` but not `TrustedWrappers` and not a subcommand tool), where `run`'s walk can't tell whether it is a
+- **B, wsl's own options and operands:** some word `q < k` names `wsl` or `wslg` (`Validation.NamesWslOrWslg`, or by
+  family) and is either a position in `positions` or lies after a position whose word is an untrusted wrapper
+  (`Validation.RunsALaterWord` true, `Validation.IsTrustedWrapper` false, `Validation.IsSubcommandTool` false), where `run`'s walk can't tell whether it is a
   program (GLM r6 I-1: `strace -b execve wsl -d {distro} -e ./x`, `xvfb-run -w 3 wsl --export {name} ./x.tar`; treating
   such a word as `wsl` is fail closed). Then, with `Validation.WslCommandStart(argv, q)`: it is null (whenever
   `WalkWsl` ends, `Ended`, whatever its verdict: a management option such as `--unregister`, `--export`, `--terminate`,
@@ -265,7 +299,7 @@ The first `k` (ascending) for which any rule holds is refused:
   is refused (controller ruling 2026-12-02: the walk claims wsl, so all of wsl's own options are in the class). This
   replaces round 5's `"x y"` sentinel, which it covers.
 - **T, a trusted wrapper's option `run` doesn't model (general clause, controller ruling 2026-12-02; GLM r5 I-1):**
-  some position `q < k` in `positions` names a trusted wrapper (exactly, or by family) and
+  some position `q < k` in `positions` names a trusted wrapper (`Validation.IsTrustedWrapper`, or by family) and
   `Validation.WrapperOptionsExplained(argv, q)` is false: an option whose arity tswap doesn't know may take the next
   word and move the command one word later (`flock --start 0 /run/lock/x {cmd}` runs `{cmd}`, which `run`'s walk takes
   as an argument), so every placeholder after the wrapper is refused. The same clause as rule D's for interpreters,
@@ -291,7 +325,7 @@ The first `k` (ascending) for which any rule holds is refused:
   (rule V says the same for the versioned ones).
 - **E, after a tool with subcommands:** `argv[P(k)]` has `IsSubcommandTool`, and: it is in a `PackageManagers`
   family; or `k` is `P(k) + 1` or `P(k) + 2`; or a literal word at any position after `P(k)`, before or after `k`, has
-  `IsExecSubcommand` or is one of `ExtraExecWords`; or word
+  `IsExecSubcommand` or is in the tool's `SubcommandExecWords` row (the tool named by family); or word
   `k`'s text starts with `-`; or word `k - 1` is a literal word starting with `-`. (`IsExecSubcommand` normalises a
   path to its file name, so a word such as `./x` or `/opt/start` after the tool also counts as an exec word: fail
   closed.)
@@ -327,7 +361,9 @@ The first `k` (ascending) for which any rule holds is refused:
   which takes `ld-linux-x86-64.so.2`, `ld-musl-x86_64.so.1`, `ld.so`, `ld-2.31.so` and `ld64.so.2`, or
   `^libc(\.musl-[a-z0-9_]+)?\.so(\.[0-9]+)*$`, musl's `libc.so` and Alpine's `libc.musl-x86_64.so.1`, its loader). Every
   pattern here and every family matcher uses `RegexOptions.IgnoreCase | CultureInvariant` and the broker's match timeout
-  (`ArgMatchTimeout`, as `BrokerTemplatePolicy.cs:203-208` does for its regexes); a timeout is a refusal (fail closed). (`positions` holds such a word because `ProgramPositions` yields every
+  (`ArgMatchTimeout`, `BrokerTemplatePolicy.cs:192`, 100 ms, the one `CompileArgPattern` uses at `:540-541`); a timeout is
+  a refusal (fail closed), and a `RegexMatchTimeoutException` from `Pattern.IsMatch("")`, `IsMatch(";")` or
+  `IsMatch("+")` counts as a match. (`positions` holds such a word because `ProgramPositions` yields every
   program it reaches before stopping at a non-wrapper.) The other launchers the controller named are covered by
   `run`'s sets: `xargs`, `parallel` refused outright (`CodeRunners`, through `GetBlockedInvocation` at `:265`);
   `flock`, `nohup`, `setsid` trusted wrappers (A, C); `systemd-run`, `unshare`, `nsenter`, `firejail`, `bwrap` rule A;
@@ -363,7 +399,7 @@ secret generic {name}`, `awk -f prog.awk {file}`, `pwsh -File ./x.ps1 {a}`, `pyt
 interpreter with an option `run`'s table doesn't list before its script (`node --no-warnings ./x.js {a}`, `bash
 --norc ./x.sh {a}`, `python3 --isolated ./x.py {a}`, and plain flags the tables leave out: `python3 -u ./x.py {a}`,
 `bash -e ./x.sh {a}`, `perl -w x.pl {a}`; adding them to `run`'s tables later would narrow this), a trusted wrapper's
-flag not in `WrapperZeroArgFlags` (`flock -n /run/lock/x ./x {a}`, `time -v ./x {a}`, `setsid -w ./x {a}`, `sudo -B
+flag not in `WrapperZeroArgFlags` (`flock -n /run/lock/x ./x {a}`, `time -v ./x {a}`, `setsid -w ./x {a}`, `doas -n ./x {a}`, `sudo -B
 ./x {a}`; `sudo -n`, `-E`, `-H`, `-k`, `-K` are listed and load), a trusted wrapper with no command (`sudo -u {user}`:
 sudo would start that user's shell), an option's value before a script (`bash -o {opt} ./x.sh`, `python3
 -W {w} ./x.py`, `perl -I {dir} x.pl`, `node -r {mod} x.js`), `wsl -u {user}`, `toolbox create {d}`, everything after
@@ -470,7 +506,7 @@ Refused (the message contains `argv[k] ('<the word>') holds a placeholder`):
 | R79 | `["/usr/bin/rsync", "--remote-option={x}", "./src/", "host:/dst/"]` | 1 | F (attached long option) |
 | R80 | `["/usr/bin/R", "-f", "{f}"]` | 2 | D (`r` is an interpreter `run` doesn't know: no script located) |
 | R81 | `["/usr/bin/php", "-S", "127.0.0.1:8000", "{router}"]` | 3 | D (`-S` isn't in php's table: unexplained option) |
-| R82 | `["/usr/bin/podman", "machine", "ssh", "{vm}", "{cmd}"]` | 3 | E (`ExtraExecWords`) |
+| R82 | `["/usr/bin/podman", "machine", "ssh", "{vm}", "{cmd}"]` | 3 | E (`SubcommandExecWords`) |
 | R83 | `["/lib/libc.so", "{prog}"]` | 1 | G (musl's loader) |
 | R84 | `["/usr/bin/kubectl1.29", "get", "pods", "{name}"]` | 3 | V (a family member `run` doesn't follow) |
 | R85 | `["/usr/bin/python3.13t", "{script}"]` | 1 | D (`run` knows `python3.13t`: script at 1) |
@@ -518,6 +554,22 @@ Refused (the message contains `argv[k] ('<the word>') holds a placeholder`):
 | R129 | `["/usr/bin/strace", "-b", "execve", "wsl", "-d", "{distro}", "-e", "./x"]` | 5 | B (wsl behind an untrusted wrapper) |
 | R130 | `["/usr/bin/xvfb-run", "-w", "3", "wsl", "--export", "{name}", "./x.tar"]` | 5 | B (wsl behind an untrusted wrapper, no command) |
 | R131 | `["/usr/bin/wsl", "-x", "{a}", "-e", "./x"]` | 2 | the existing check at `:265` decides first (`CheckWsl`'s unknown-option refusal) |
+| R132 | `["/usr/bin/docker", "stack", "deploy", "{file}"]` | 3 | E (`docker`: `stack`, `deploy`) |
+| R133 | `["/usr/bin/docker", "buildx", "bake", "{target}"]` | 3 | E (`docker`: `buildx`, `bake`) |
+| R134 | `["/usr/bin/podman", "unshare", "./x", "{a}"]` | 3 | E (`podman`: `unshare`, which runs `./x`; the argument is refused with it, fail closed) |
+| R135 | `["/usr/bin/podman", "container", "runlabel", "install", "{image}"]` | 4 | E (`podman`: `runlabel`) |
+| R136 | `["/usr/bin/nerdctl", "apparmor", "load", "{profile}"]` | 3 | E (`nerdctl`: `apparmor`, `load`) |
+| R137 | `["/usr/bin/kubectl", "edit", "deploy/x", "{field}"]` | 3 | E (`kubectl`: `edit`) |
+| R138 | `["/usr/bin/oc", "new-app", "https://git.example/x", "{name}"]` | 3 | E (`oc`: `new-app`) |
+| R139 | `["/usr/bin/oc", "adm", "must-gather", "{image}"]` | 3 | E (`oc`: `adm`, `must-gather`) |
+| R140 | `["/usr/bin/lxc", "config", "device", "add", "c1", "{name}", "disk", "source=/srv"]` | 5 | E (`lxc`: `config`, `device`, `add`) |
+| R141 | `["/usr/bin/lxc", "file", "push", "./x", "{target}"]` | 4 | E (`lxc`: `file`, `push`) |
+| R142 | `["/usr/bin/incus", "launch", "images:debian/12", "{name}"]` | 3 | E (`incus`: `launch`) |
+| R143 | `["/usr/bin/flatpak", "remote-add", "flathub2", "{url}"]` | 3 | E (`flatpak`: `remote-add`) |
+| R144 | `["/usr/bin/snap", "set", "mysnap", "{kv}"]` | 3 | E (`snap`: `set`) |
+| R145 | `["/usr/bin/machinectl", "import-tar", "./x.tar", "{name}"]` | 3 | E (`machinectl`: `import-tar`) |
+| R146 | `["/usr/bin/sudo", "-e", "./x", "{a}"]` | 3 | T (`-e` is not a listed flag; if the existing check refuses it first, say so in the report and keep the row as a refusal) |
+| R147 | `["/usr/bin/sudo", "-l", "x", "{a}"]` | 3 | T (`-l` is not a listed flag; as R146) |
 
 Interpreters, in the same theories:
 
@@ -570,6 +622,9 @@ Loads (each asserts the parsed policy holds the template, with `Program` equal t
 | L23 | `["/usr/bin/sudo", "-n", "./deploy.sh", "{a}"]` (`-n` is a listed zero-argument flag; was R120) |
 | L24 | `["/usr/bin/sudo", "-nE", "-u", "deploy", "./deploy.sh", "{a}"]` (a cluster of listed flags, then a valued option) |
 | L25 | `["/usr/bin/curl", "wsl", "{a}"]` (`wsl` as a plain program's argument, not after an untrusted wrapper) |
+| L26 | `["/usr/bin/docker", "image", "inspect", "{img}"]` (no listed word for `docker`) |
+| L27 | `["/usr/bin/kubectl", "config", "use-context", "{ctx}"]` (`config` and `use-context` aren't in `kubectl`'s row) |
+| L28 | `["/usr/bin/sudo", "-h", "{host}", "./deploy.sh"]` (a `WrapperValued` value; picks the policy host: warned in the docs) |
 | IL1 | `["/bin/bash", "./deploy.sh", "{a}"]` |
 | IL2 | `["/usr/bin/python3", "-W", "ignore", "./x.py", "{a}"]` |
 | IL4 | `["/usr/bin/sudo", "/usr/bin/node", "./x.js", "{a}"]` |
@@ -583,10 +638,9 @@ Break it once (each in the commit message). Every prediction below was traced th
 - Drop rule B. R11, R121-R123, R129 and R130 must fail. Rule B without its management part (option values only):
   R121-R123 and R130 must fail. Rule B keyed on positions only: R129 and R130 must fail.
 - Drop rule C. R13, R14 and R39 must fail.
-- Drop rule D's all-after clause. R41, R42, R43, R46, R72-R75 and I13 must fail (with the clause gone, awk's, expect's,
-  bun's, jshell's and pwsh's script is located by `run`'s walk and a placeholder after it loads; I7 and I8 stay refused,
-  their placeholder being at the script). Drop `jshell` from it: R75 must fail. Drop `bun`: R72-R74 must fail. Drop
-  `pwsh`: I13 must fail.
+- Drop rule D's all-after clause. R43 and R72-R75 must fail (expect, bun and jshell have tables, so their script is
+  located and a placeholder after it loads; awk and pwsh have none, so `OptionRegionExplained` is false and R41, R42,
+  R46, I7, I8 and I13 stay refused). Drop `jshell` from it: R75 must fail. Drop `bun`: R72-R74 must fail.
 - Drop the rest of rule D (keep the all-after clause). I1-I6, I9-I12 and I14 must fail.
 - In rule D, refuse only `k == s`. I9 must fail.
 - In rule D, refuse every placeholder after any interpreter. IL1, IL2, IL4, IL5, L13, L14, L16, L19 and L20 must fail.
@@ -597,7 +651,7 @@ Break it once (each in the commit message). Every prediction below was traced th
   stays refused by the two-slot clause, R50 by the option-word clause).
 - Drop rule E's two-slot clause. R59 must fail.
 - Drop rule E's exec-word clause (`run`'s `ExecSubcommands`). R17 must fail.
-- Drop `ExtraExecWords`. R82 and R92-R96 must fail (R91 stays refused by the option-word clause).
+- Drop `SubcommandExecWords`. R82, R92-R96 and R132-R145 must fail (R91 stays refused by the option-word clause).
 - Drop rule E's two option clauses. R54, R55 and R56 must fail (R91 stays refused by its exec word).
 - `IsExecSubcommand` without `ProgramName`. R60 must fail.
 - Drop rule F. R19, R21, R32, R33, R57, R61-R64, R77-R79, R103, R112, R113, R116 and R124 must fail.
@@ -609,7 +663,8 @@ Break it once (each in the commit message). Every prediction below was traced th
 - Drop rule H. R26, R28, R29, R30, R31, R45 and R65 must fail.
 - In rule H, let `--` be skipped as `CheckSsh` does. R65 must fail.
 - In rule H, allow every valued option's separate value. R26, R28-R30 and R45 must fail.
-- Drop rule T. R117-R119, R125, R126 and R128 must fail.
+- Drop rule T. R117-R119, R125, R126, R128, R146 and R147 must fail (R146, R147 only if the existing check doesn't
+  refuse them first; the report says which).
 - `WrapperOptionsExplained` explaining a cluster when any one letter is listed (not every letter). R125 must fail.
 - `WrapperOptionsExplained` true when `WrappedCommand` finds no command. R128 must fail.
 - Drop `WrapperZeroArgFlags`. L23 and L24 must fail (they are then refused by rule T).
@@ -657,7 +712,9 @@ If an existing broker test's template is now refused, stop and list it.
     `-p{port}`); those still let the caller pick the remote account (`-l`) and open forwards or a stdio tunnel through
     the remote side (`-L`, `-R`, `-D`, `-W`), pick the identity file (`-i`) and the port (`-p`); after `--` only the
     destination may be one; and a caller-chosen destination picks the host the template's identity and secrets are
-    offered to. Likewise `sudo -u {user}` (and `-g`, `-r`, `-t`), `doas -u {user}` and `chroot --userspec`/`--groups`
+    offered to; a caller-chosen rsync destination ships the template's files wherever the caller names. Likewise `sudo
+    -u {user}` (and `-g`, `-r`, `-t`, `-U`), `sudo -h`/`--host {host}` (the host sudo's policy is matched against, which
+    the command and its environment follow), `time -o {file}` (a caller-chosen write path), `doas -u {user}` and `chroot --userspec`/`--groups`
     let the caller pick the user, group, role or type the command runs as. Allow these
     only if that is intended. (`doas -C` only checks a configuration file and exits; it is refused all the same.)"
   - "A value that can start with `-` (`allow_leading_dash`, or a word such as `-{flag}`) is refused when the nearest
@@ -677,7 +734,9 @@ If an existing broker test's template is now refused, stop and list it.
     are its arguments."
 - `docs/BROKER.md`, the "Changed in v0.2.0 (breaking)" section (`:869`): a sibling `###` "Changed in v0.3.3 (breaking)" section, with an in-page link to the argv rules (DocLinkTests checks the anchor), as one line
   pointing at the bullets above: a template whose placeholder could choose the program or the code now makes the
-  broker refuse its whole configuration at load.
+  broker refuse its whole configuration at load; then the common shapes it now over-refuses (from the accepted
+  over-refusals above: `python3 -u ./x.py {a}`, `bash -e ./x.sh {a}`, `node --no-warnings ./x.js {a}`, `kubectl get pods
+  -n {ns}`, `flock -n …`, `doas -n …`, and the rest), so an operator can check a `broker.json` before upgrading.
 - `docs/broker-threat-model.md:529-531`, after T67's sentence: "A placeholder where a caller's value could choose the
   program or the code (a wrapper's command, an interpreter's script, an option that runs code, a word whose value
   could move them) is refused at load too, as far as the check knows the program ([BROKER.md](BROKER.md#the-argv-rules)). tswap refuses
@@ -705,9 +764,12 @@ a folder) could move the command. Write those words as literals. A template like
   `micropython`, `qjs`, `dnf`/`apk`/`pacman`/`brew`, `direnv exec`, `op run --cmd`, `aws-vault exec`, `kubectl delete -n
   prod {file}`, `php-cgi {f}`, `php-fpm -y {cfg}`, `podman-remote`, `nix-env`, `nix-develop`, `corepack`, `volta`, `fnm`,
   `asdf`, `mise`, `ssh-agent {prog}`, `ssh-add -s {lib}`, `ssh-keygen -D {lib}`, the `RSYNC_RSH` environment name,
-  `run`'s own `fish -C 'code'` gap, and subcommand-tool
-  subcommands that run something but are in neither exec-word list (`lxc config device add`). These are outside the
-  claimed classes (Scope).
+  `run`'s own `fish -C 'code'` gap, and wsl's exec-command arguments should wsl.exe re-split them beyond option values
+  (`wsl -e ./x {a}` loads, pinned by `AWslArgvWithExec_Loads`). Named residual for subcommand tools: the subcommands of
+  each tool's cited reference that are not in its `SubcommandExecWords` row, which choose among things the operator
+  already has or run nothing from a caller value (`kubectl rollout`, `scale`, `get`, `describe`, `logs`, `delete`;
+  `docker image inspect`, `ps`, `logs`, `pull`, `tag`; `snap info`, `list`; `lxc list`, `info`, `stop`; `machinectl
+  status`, `poweroff`), and any subcommand a later version of a tool adds.
 - A placeholder filled into a template at call time is not checked again (the check is at load); the rules above are
   written so that, as far as the check knows the programs involved, no value can choose the program or the code.
 - `run`'s own `CheckSsh` skips `--` (`:1711`), so `tswap run ssh -- -p {{x}} host` is not refused as a remote command;
@@ -846,3 +908,19 @@ read every tracked file.
   message's remedy), M7 (residual names), M8 (the threat-model link), M9 (mutation lists completed), M10 (wording);
   MiMo M2 (wsl management operands removed from the residual: rule B covers them), M3 (rule F's chroot scan reads the
   broker's mirror list). Every break-it-once prediction was traced again after these changes.
+- **Brief round 8 (GLM r7 + MiMo r7, both not ready; folded 2026-12-02; convergence rule kept).** GLM I-1: two more
+  members, `IsTrustedWrapper` (reads `TrustedWrappers` through `ProgramName`) and `NamesWslOrWslg` (reads a word as
+  `NameBashWord` does); twelve in all; the broker keeps no copy of either list, since a copy could drift fail-open;
+  `WrapperOptionsExplained` is true for a position that isn't a trusted wrapper. GLM M-1 in the same edit: awk has no
+  table (`OptionRegionExplained` is false for it), so the all-after mutation now predicts R43 and R72-R75 only. MiMo
+  I-1 (controller: close by enumeration): `ExtraExecWords` became the per-tool `SubcommandExecWords`, enumerated from
+  each non-package-manager subcommand tool's cited command reference (docker, podman, nerdctl, kubectl, oc, lxc, incus,
+  flatpak, snap, machinectl, toolbox, distrobox); Scope now claims exactly that list; "outside the claimed classes" is
+  gone from Out of scope, which names the residual subcommands instead; rows R132-R145, L26, L27. Minors folded: GLM
+  M-3 and MiMo M-5 (`sudo -h`/`--host`, `-U`, `time -o` in the warning; L28), M-4 (timeout citation `:192`; timeouts
+  count as a match; `WslCommandStart`'s `argv.Count` and argv-index return; placeholder words are never explained
+  options), M-5 (`runlabel`, R135), M-6 (the breaking-change section lists the over-refused shapes), M-7 (`doas -n`),
+  M-8 (R146, R147 pin sudo `-e`/`-l` as unknown); MiMo M-1 (`WrapperOptionsExplained` walks as `WrappedCommand` does,
+  checking only option words), M-2 (taskset's clean words named), M-3 (argv index), M-6 (rsync destination warning),
+  M-7 (wsl exec-command re-splitting in the residual). GLM M-2 (more sudo flags) not taken: optional, and R126 pins
+  `-B` as unlisted. Every break-it-once prediction was re-traced after these changes.
