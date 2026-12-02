@@ -25,12 +25,14 @@ internal static class RecordWrites
     /// otherwise null (nothing to write). Stamps are taken only for what is written. Issue #311:
     /// <paramref name="edits"/> are written with the new version, or, when the value is the same, as a
     /// metadata-only field write (<see cref="SetFields"/>; the version stays).
+    /// <paramref name="classify"/>: the new value's kind (brief T58), asked only when a new version is written
+    /// (issue #443: a same-value write makes no plaintext copy for it).
     /// </summary>
     public static (RecordMetadata Metadata, IReadOnlyDictionary<Stamp, byte[]> Sections)? Next(
         RecordMetadata? state, IReadOnlyDictionary<Stamp, byte[]> heldSections, byte[] recordId, string name, Func<bool> sameValue,
         bool rotated, bool restored, DateTime created, DateTime? burnedAt, string? burnReason, byte[] origin, Func<Stamp> nextStamp,
         Func<Stamp, (byte[] Section, FingerprintSet Fingerprints)> seal, IReadOnlyList<FieldEdit>? edits = null, FieldWho? who = null,
-        bool checkFieldCaps = true, ValueKind newKind = ValueKind.None, Stamp? restoredDiscarded = null)
+        bool checkFieldCaps = true, Func<ValueKind>? classify = null, Stamp? restoredDiscarded = null)
     {
         // NextRecord's order: a new version when there is no live record, when rotated, or when the
         // value differs (asked last, so add's comparison runs only when it decides something).
@@ -39,7 +41,7 @@ internal static class RecordWrites
             var version = nextStamp();
             var (section, fingerprints) = seal(version);
             return NewVersion(state, heldSections, recordId, name, version, section, fingerprints, restored, created, burnedAt, burnReason, origin,
-                edits, who, nextStamp, checkFieldCaps, newKind, restoredDiscarded);
+                edits, who, nextStamp, checkFieldCaps, classify?.Invoke() ?? ValueKind.None, restoredDiscarded);
         }
         // The same value: a burn of the current version, stamped now, when it has none; then the
         // field edits (issue #311), as a metadata-only write; null when neither changes anything.

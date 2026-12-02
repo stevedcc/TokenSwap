@@ -196,6 +196,75 @@ public sealed class RecordWritesTests
         Assert.Equal(At(4_000), ValueLineageCodec.Read(tombstone.Extensions).Lineage!.AsOf);
     }
 
+    // Brief T67 Task 8 (#443): the new value's kind is asked for only when Next writes a new version.
+
+    /// <summary>A stamp source from <paramref name="ms"/> on, one millisecond per stamp.</summary>
+    private static Func<Stamp> StampsFrom(long ms) => () => At(ms++);
+
+    [Theory]
+    [InlineData("nothing else")]
+    [InlineData("burn")]
+    [InlineData("field edit")]
+    public void Next_SameValue_NeverClassifies(string write)
+    {
+        var state = Live("v1");
+        var calls = 0;
+        IReadOnlyList<FieldEdit>? edits = write == "field edit" ? [new FieldEdit("kind", "token")] : null;
+        DateTime? burnedAt = write == "burn" ? new DateTime(2025, 7, 1, 0, 0, 0, DateTimeKind.Utc) : null;
+
+        var result = RecordWrites.Next(Meta(state), state.Sealed!, state.RecordId, state.Name, () => true, rotated: false, restored: false,
+            Created, burnedAt, "leaked", OriginA, StampsFrom(4_000), _ => (Section(), Fp("v1"u8.ToArray())), edits,
+            edits is null ? null : Claude, classify: () =>
+            {
+                calls++;
+                return TswapCore.Totp.ValueKind.Totp;
+            });
+
+        Assert.Equal(0, calls);
+        switch (write)
+        {
+            case "nothing else":
+                Assert.Null(result);
+                break;
+            case "burn":
+                AssertSame(RecordWrites.Burn(Meta(state), At(4_000), "leaked")!, result!.Value.Metadata, "burn");
+                Assert.Same(state.Sealed, result.Value.Sections);
+                break;
+            default:
+                AssertSame(RecordWrites.SetFields(Meta(state), edits!, Claude, StampsFrom(4_000)), result!.Value.Metadata, "field write");
+                Assert.Same(state.Sealed, result.Value.Sections);
+                break;
+        }
+    }
+
+    [Theory]
+    [InlineData("new value")]
+    [InlineData("rotated, same value")]
+    [InlineData("create")]
+    [InlineData("over a tombstone")]
+    public void Next_NewVersion_ClassifiesOnce_AndMarksIt(string write)
+    {
+        var live = Live("v1");
+        RecordMetadata? state = write switch
+        {
+            "create" => null,
+            "over a tombstone" => Meta(RecordVaultStore.Tombstone(live, At(3_000))),
+            _ => Meta(live),
+        };
+        IReadOnlyDictionary<Stamp, byte[]> held = write is "create" or "over a tombstone" ? new Dictionary<Stamp, byte[]>() : live.Sealed!;
+        var calls = 0;
+
+        var result = RecordWrites.Next(state, held, live.RecordId, live.Name, () => write != "new value", rotated: write == "rotated, same value",
+            restored: false, Created, null, null, OriginA, StampsFrom(4_000), _ => (Section(), Fp("v2"u8.ToArray())), classify: () =>
+            {
+                calls++;
+                return TswapCore.Totp.ValueKind.Totp;
+            });
+
+        Assert.Equal(1, calls);
+        Assert.Equal(TswapCore.Totp.ValueKind.Totp, TswapCore.Totp.ValueKinds.Of(result!.Value.Metadata));
+    }
+
     private static readonly FieldWho Claude = new("a1a1a1a1", "steve", Elevated: false, Terminal: false, By: "claude");
 
     private static RecordExtension FieldsExtensionOf(FieldSet set) => new(FieldsExtension.Type, FieldsCodec.Encode(set));
@@ -444,7 +513,7 @@ public sealed class RecordWritesTests
                         {
                             section = Section();
                             return (section, Fp(value));
-                        }, edits, edits is null ? null : Claude, newKind: TswapCore.Totp.ValueKinds.Classify(value));
+                        }, edits, edits is null ? null : Claude, classify: () => TswapCore.Totp.ValueKinds.Classify(value));
                     valueWritesWithEdits += edits is null ? 0 : 1;
                     Assert.Equal(expected is null, actual is null);
                     if (expected is not null)
