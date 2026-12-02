@@ -145,7 +145,7 @@ public class CommandReferenceTests
 
     // ------------------------------------------------------------------ the sudo table
 
-    private static readonly string[] MixedCommands = ["slot", "broker", "vault", "field"];
+    private static readonly string[] MixedCommands = ["slot", "broker", "vault", "field", "conflicts"];
 
     /// <summary>The rows of the "Which commands need sudo" table: the subcommand (backticks dropped) and its Sudo cell.</summary>
     internal static List<(string Row, string Sudo)> SudoTable(string page)
@@ -205,6 +205,8 @@ public class CommandReferenceTests
             CommandReference.Subcommands(CommandRegistry.All.Single(c => c.Name == "broker")));
         // An option alternative ('|' inside or outside brackets) never counts as a subcommand.
         Assert.Equal(["a", "b"], CommandReference.Subcommands("x", "x a [--p|--q] <f> | x b --r|--s (a and b take --t)"));
+        // Brief T60 (#312): an alternative with no word but options after the name names its first option as a mode.
+        Assert.Equal(["--ack", "--clear"], CommandReference.Subcommands(CommandRegistry.All.Single(c => c.Name == "conflicts")));
     }
 
     private const string SudoRefusal = "command requires"; // "The '<name>' command requires sudo" (Windows: "an administrator prompt")
@@ -450,6 +452,11 @@ internal static class SudoTableDrive
         f.Ok("sudo-table-user", "ingest", "s-user");
         f.Sudo = false;
         results["field adopt"] = R(f.Run("", "field", "adopt", "s", "username", "--from", "s-user"));
+
+        // ---- conflicts (brief T60): --ack driven to its job on a secret with no value a merge set aside; --clear to its refusal.
+        var ack = f.Run("", "conflicts", "--ack", "s");
+        results["conflicts --ack"] = R(ack, ack.Exit == 0 && ack.Out == "No open value conflicts for 's'.\n");
+        results["conflicts --clear"] = R(f.Run("", "conflicts", "--clear", "s"));
 
         // ---- broker unlock|lock|status: a password broker's control socket, the real password proof.
         using var d = new FleetMachine("sudo-d") { Tpm = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32) };

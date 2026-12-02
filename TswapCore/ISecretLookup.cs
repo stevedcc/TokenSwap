@@ -4,7 +4,8 @@ namespace TswapCore;
 /// Brief T16-S2: what <c>apply</c>, <c>check</c> and <c>run</c> ask of the vault about the secrets a
 /// file or a command names. <see cref="SecretsDb"/> answers it from a full load; <see cref="VaultView"/>
 /// from metadata, decrypting only the value versions <see cref="ResolveToken"/> returns. Both give
-/// the same answers and the same exception texts.
+/// the same answers and the same exception texts, except for <c>name:discarded</c> (brief T60, #312: a value a merge set
+/// aside), which only <see cref="VaultView"/> resolves and <see cref="SecretsDb"/> refuses.
 /// </summary>
 public interface ISecretLookup
 {
@@ -26,4 +27,11 @@ public interface ISecretLookup
 
     /// <summary>Throws, naming the hashed file, when <paramref name="name"/>'s record can't be read.</summary>
     void ThrowIfUnreadable(string name);
+
+    /// <summary>
+    /// Brief T60 (#312): true when <paramref name="name"/> is a live secret holding at least one value a merge set aside
+    /// that this build can read (from metadata, no value decrypted). False by default (<see cref="SecretsDb"/>, which
+    /// refuses <c>:discarded</c> anyway).
+    /// </summary>
+    bool HasDiscardedValue(string name) => false;
 }

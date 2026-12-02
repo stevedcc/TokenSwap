@@ -24,6 +24,7 @@ public sealed class GetCommand : ICliCommand
         using var view = ctx.OpenVault(key);
         try
         {
+            ConflictWarnings.ForSecret(ctx, view.Record(name));
             ctx.Console.Out.WriteLine(view.ResolveToken(name));
             return 0;
         }

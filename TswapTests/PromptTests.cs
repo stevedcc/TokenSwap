@@ -159,6 +159,27 @@ public class PromptTests
         Assert.Contains("reversible", text);
     }
 
+    /// <summary>
+    /// Brief T60 (#312), Task 6, R21: the run bullet names {{name:discarded}} after its TOTP lines, and the conflicts
+    /// bullet follows burned; names marks such secrets [CONFLICT].
+    /// </summary>
+    [Fact]
+    public void Prompt_NamesTheDiscardedTokenAndConflicts()
+    {
+        var text = Prompt.GetText("tswap").ReplaceLineEndings("\n");
+
+        const string discarded =
+            "  A value a merge set aside (listed by `tswap conflicts`) is used once with `{{name:discarded}}` (or `# tswap: name:discarded` in a file); " +
+            "use it only when the user asks for it, and leave putting it back to the user (`sudo tswap restore <name> --discarded`).\n";
+        Assert.Contains("seed is for the user only (`sudo tswap get <name>`)\n" + discarded + "- `tswap totp <name>`", text);
+
+        const string conflicts =
+            "- `tswap conflicts [name]` - Lists values a merge set aside (no values shown). On a merge warning, tell the user what it says and " +
+            "that `tswap conflicts` has the details; never acknowledge, clear or restore one unless the user asks.\n";
+        Assert.Contains("- `tswap burned` - List all burned secrets that need rotation\n" + conflicts + "- `tswap check <path>`", text);
+        Assert.Contains("`[CONFLICT]` marks", text);
+    }
+
     [Fact]
     public void Template_TellsTheAgentToLeaveTheVaultPasswordToTheUser()
     {

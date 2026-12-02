@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using TswapCore;
 
@@ -20,7 +21,9 @@ public sealed class BurnedCommand : ICliCommand
         using var view = ctx.OpenVault(key);
         try
         {
-            Write(ctx, view.LoadAll(FormatTwoRecords.Decode).Secrets, json);
+            var metadata = view.LoadAll(FormatTwoRecords.Decode);
+            ConflictWarnings.Summary(ctx, metadata.Records);
+            Write(ctx, metadata.Secrets, json);
             return 0;
         }
         finally
@@ -108,17 +111,30 @@ public sealed class BurnedCommand : ICliCommand
     }
 
     /// <summary>
-    /// A stored reason as one display line: every control character (line feed, carriage return, tab, escape, U+0085
-    /// and the rest) and U+2028 and U+2029 become one space, so a reason can't print a row without a state (#396).
-    /// Other characters, non-ASCII ones included, are kept; the stored reason and <c>--json</c> are unchanged.
+    /// A stored reason as one display line: every UTF-16 unit of a code point in a category <see cref="FieldCommand.IsShown"/>
+    /// refuses becomes one space (control characters such as line feed, carriage return, tab, escape and U+0085, U+2028
+    /// and U+2029, and, brief T60 ruling R25, format characters such as the bidi overrides U+202E and U+2066-U+2069,
+    /// private-use and unassigned code points and unpaired surrogates), so a reason can't print a row without a state
+    /// (#396) or reorder one on screen. A surrogate pair is judged by its scalar (an emoji is kept; a refused astral code
+    /// point gives two spaces, so the length is unchanged). Other characters, non-ASCII ones included, are kept; the
+    /// stored reason and <c>--json</c> are unchanged. <c>conflicts</c> and <c>restore --discarded</c> print a burn reason
+    /// through it too (brief T60).
     /// </summary>
-    private static string OneLine(string reason) =>
+    internal static string OneLine(string reason) =>
         string.Create(reason.Length, reason, static (span, text) =>
         {
             for (var i = 0; i < text.Length; i++)
             {
                 var c = text[i];
-                span[i] = char.IsControl(c) || c is '\u2028' or '\u2029' ? ' ' : c;
+                if (char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+                {
+                    var shown = FieldCommand.IsShown(CharUnicodeInfo.GetUnicodeCategory(char.ConvertToUtf32(c, text[i + 1])));
+                    span[i] = shown ? c : ' ';
+                    span[i + 1] = shown ? text[i + 1] : ' ';
+                    i++;
+                    continue;
+                }
+                span[i] = FieldCommand.IsShown(CharUnicodeInfo.GetUnicodeCategory(c)) ? c : ' ';
             }
         });
 }

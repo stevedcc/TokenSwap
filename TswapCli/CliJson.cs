@@ -10,7 +10,8 @@ namespace TswapCli;
 /// vault format. Property names serialise as camelCase; null fields are omitted.
 /// </summary>
 /// <param name="Kind">Brief T58 (#374): <c>"totp"</c> or <c>"otpauth-unusable"</c> for a marked otpauth record; null (omitted) otherwise.</param>
-public sealed record NameEntry(string Name, bool Burned, DateTime? BurnedAt, string? Kind = null);
+/// <param name="Conflict">Brief T60 (#312), Task 4: true when the secret holds a value a merge set aside that warns; null (omitted) otherwise.</param>
+public sealed record NameEntry(string Name, bool Burned, DateTime? BurnedAt, string? Kind = null, bool? Conflict = null);
 
 /// <param name="Status">Brief T6: "outstanding", or "rotated" for a burn a newer value superseded.</param>
 public sealed record BurnedEntry(string Name, DateTime? BurnedAt, string? Reason, string? Status = null);
@@ -28,6 +29,30 @@ public sealed record FieldHistoryEntry(string Time, string? User, bool Elevated,
 /// <summary>Issue #311: <c>field show --history --json</c>, the fields (as <c>field show --json</c> prints them) and their histories.</summary>
 public sealed record FieldHistoryReport(Dictionary<string, string> Fields, Dictionary<string, List<FieldHistoryEntry>> History);
 
+/// <summary>
+/// Brief T60 (#312), Task 5: <c>conflicts --json</c>: the open count (entries that warn) and each secret with values a merge
+/// set aside. Nullable properties are written as null (ruling R9), so the shape is stable.
+/// </summary>
+public sealed record ConflictsReport(int Open, List<ConflictJson> Conflicts);
+
+/// <param name="Current">The current version; null for a tombstone.</param>
+public sealed record ConflictJson(string Name, bool Deleted,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] ConflictVersionJson? Current, List<DiscardedJson> Discarded);
+
+/// <param name="Stamp">In full, <c>&lt;ms&gt;.&lt;logical&gt;@&lt;32 hex&gt;</c>.</param>
+public sealed record ConflictVersionJson(string Stamp, string Machine, bool ThisMachine, string Time);
+
+/// <param name="Open">Whether the entry warns here; false for a silent one.</param>
+/// <param name="SameAs"><c>"current"</c>, <c>"previous"</c>, <c>"superseded"</c> or null: why a silent entry doesn't warn.</param>
+public sealed record DiscardedJson(string Stamp, string Machine, bool ThisMachine, string Time, bool EarlierLife, bool Burned,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] BurnJson? Burn, bool Open, bool Fingerprinted,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? SameAs, List<AckJson> Acknowledged);
+
+/// <param name="Reason">The stored reason, as given.</param>
+public sealed record BurnJson(string Time, [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? Reason);
+
+public sealed record AckJson(string Time, string Machine, [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? By);
+
 [JsonSourceGenerationOptions(
     WriteIndented = true,
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
@@ -37,6 +62,7 @@ public sealed record FieldHistoryReport(Dictionary<string, string> Fields, Dicti
 [JsonSerializable(typeof(CheckReport))]
 [JsonSerializable(typeof(Dictionary<string, string>))]
 [JsonSerializable(typeof(FieldHistoryReport))]
+[JsonSerializable(typeof(ConflictsReport))]
 public partial class CliJsonContext : JsonSerializerContext { }
 
 /// <summary>Helpers for the shared <c>--json</c> flag.</summary>

@@ -186,9 +186,14 @@ public sealed class RecordWritesTests
         var extension = new RecordExtension(0x7777, [1, 2, 3]);
         var state = Live() with { Extensions = [extension] };
 
-        Assert.Equal([extension], NewVersionOf(state, "v2").Metadata.Extensions);
+        var written = NewVersionOf(state, "v2").Metadata;
+        Assert.Equal([extension], written.Extensions.Where(e => e.Type != ValueLineageCodec.Type));
         Assert.Equal([extension], RecordWrites.Burn(Meta(state), At(4_000), null)!.Extensions);
-        Assert.Equal([extension], RecordWrites.Tombstone(Meta(state), At(4_000)).Extensions);
+        var tombstone = RecordWrites.Tombstone(Meta(state), At(4_000));
+        Assert.Equal([extension], tombstone.Extensions.Where(e => e.Type != ValueLineageCodec.Type));
+        // Brief T60 Task 3 (sanctioned): each write's value lineage is exact at what it wrote.
+        Assert.Equal(written.Version, ValueLineageCodec.Read(written.Extensions).Lineage!.AsOf);
+        Assert.Equal(At(4_000), ValueLineageCodec.Read(tombstone.Extensions).Lineage!.AsOf);
     }
 
     private static readonly FieldWho Claude = new("a1a1a1a1", "steve", Elevated: false, Terminal: false, By: "claude");
@@ -208,9 +213,11 @@ public sealed class RecordWritesTests
 
         foreach (var extensions in new[] { metadata.Extensions, plain.Extensions })
         {
-            var extension = Assert.Single(extensions);
+            var extension = Assert.Single(extensions, e => e.Type != ValueLineageCodec.Type);
             Assert.Equal(FieldsExtension.Type, extension.Type);
             Assert.Equal(new FieldSet(At(5_000), []), FieldsCodec.Decode(extension.Data));
+            // Brief T60 Task 3 (sanctioned): a create's value lineage is exact at the new version.
+            Assert.Equal(At(5_000), ValueLineageCodec.Read(extensions).Lineage!.AsOf);
         }
     }
 
@@ -234,7 +241,9 @@ public sealed class RecordWritesTests
 
         foreach (var extensions in new[] { metadata.Extensions, plain.Extensions })
         {
-            Assert.Equal([FieldsExtensionOf(new FieldSet(At(5_000), [])), other], extensions);
+            Assert.Equal([FieldsExtensionOf(new FieldSet(At(5_000), [])), other], extensions.Where(e => e.Type != ValueLineageCodec.Type));
+            // Brief T60 Task 3 (sanctioned): the new life's value lineage is exact at the new version.
+            Assert.Equal(At(5_000), ValueLineageCodec.Read(extensions).Lineage!.AsOf);
         }
         var fields = FieldsIn(withEdits.Extensions);
         Assert.Equal(At(5_000), fields.Since);
@@ -257,8 +266,10 @@ public sealed class RecordWritesTests
         var fields = FieldsExtensionOf(new FieldSet(At(2_000), [new FieldEntry("owner", "x", false, At(2_100), Claude, [])]));
         var state = Live() with { Extensions = [a, fields, b] };
 
-        Assert.Equal([a, b], RecordWrites.Tombstone(Meta(state), At(4_000)).Extensions);
-        Assert.Equal([a, b], RecordVaultStore.Tombstone(state, At(4_000)).Extensions);
+        Assert.Equal([a, b], RecordWrites.Tombstone(Meta(state), At(4_000)).Extensions.Where(e => e.Type != ValueLineageCodec.Type));
+        Assert.Equal([a, b], RecordVaultStore.Tombstone(state, At(4_000)).Extensions.Where(e => e.Type != ValueLineageCodec.Type));
+        // Brief T60 Task 3 (sanctioned): the tombstone's value lineage is exact at the tombstone.
+        Assert.Equal(At(4_000), ValueLineageCodec.Read(RecordWrites.Tombstone(Meta(state), At(4_000)).Extensions).Lineage!.AsOf);
     }
 
     // ------------------------------------------------------------------ against the plaintext rules

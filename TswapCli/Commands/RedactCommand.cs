@@ -24,6 +24,7 @@ public sealed class RedactCommand : ICliCommand
         using var view = ctx.OpenVault(key);
         using var keys = FingerprintKeys.Derive(key);
         var matcher = FingerprintRedaction.Matcher(ctx, view, keys, "redact", changesFile: false);
+        ConflictWarnings.Summary(ctx, view.LoadAll(FormatTwoRecords.Skip).Records);
 
         var content = File.ReadAllText(filePath);
         var redacted = Redact.RedactContent(content, matcher);

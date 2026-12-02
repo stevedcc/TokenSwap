@@ -838,7 +838,8 @@ dictionary-attack counter](broker-threat-model.md#the-tpms-dictionary-attack-cou
   neither half matches a known form and both pass. Ordering them for certain would mean holding
   back all output, which the broker doesn't. Within one stream, a secret split across reads is
   always caught. The forms redacted are the routes' (see [Redaction is best-effort](broker-threat-model.md#redaction-is-best-effort), including
-  what it doesn't cover) for every secret the template uses.
+  what it doesn't cover) for every secret the template uses: its current value only, never a previous value or a value
+  a merge set aside.
 - The output is counted, never buffered whole: beyond `max_output_bytes` the rest is read and
   discarded while the child runs on to its end or timeout. A cut never ends inside the held-back
   window: the window is dropped at the cut, so no fragment of a secret the cut separated from its

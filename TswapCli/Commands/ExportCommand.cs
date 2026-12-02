@@ -15,6 +15,26 @@ public sealed class ExportCommand : ICliCommand
     /// <summary>Brief T16-S1 (ruling 5): a user can always take their secrets out of a classic vault.</summary>
     public bool WorksOnClassicVault => true;
 
+    /// <summary>
+    /// Brief T60 (#312), Task 5: export's stderr lines about values a merge set aside: the warning naming
+    /// <paramref name="names"/> (when any), then one line per record (<paramref name="unreadableFiles"/>, hashed names) its
+    /// metadata view couldn't read, so it can't tell whether that record holds such a value (fail closed).
+    /// </summary>
+    internal static IReadOnlyList<string> ConflictWarningLines(IReadOnlyList<string> names, IReadOnlyList<string> unreadableFiles)
+    {
+        List<string> lines = [];
+        if (names.Count == 1)
+            lines.Add($"Warning: 1 secret has a value a merge set aside ({names[0]}); this export doesn't include it, nor the record's lineage " +
+                "of dropped values, so after an import a value dropped earlier can come back from a stale copy. Restore or clear it first if it matters.");
+        else if (names.Count > 1)
+            lines.Add($"Warning: {names.Count} secrets have values a merge set aside ({string.Join(", ", names)}); this export doesn't include " +
+                "them, nor the record's lineage of dropped values, so after an import a value dropped earlier can come back from a stale " +
+                "copy. Restore or clear them first if they matter.");
+        foreach (var file in unreadableFiles)
+            lines.Add($"Warning: record {file} couldn't be read without its values, so this export can't tell whether it holds a value a merge set aside.");
+        return lines;
+    }
+
     public int Execute(CommandContext ctx, string[] args)
     {
         if (args is not [var path, ..])
@@ -61,6 +81,23 @@ public sealed class ExportCommand : ICliCommand
             kdf
         );
         ctx.WriteOutputFile(path, JsonSerializer.Serialize(exportFile, TswapJsonContext.Default.ExportFile));
+
+        // Brief T60 (#312), Task 5: the full load skips tombstones, so the values a merge set aside are counted from metadata,
+        // on a record vault only (a classic vault has none). TextWriter.Null, never null: a null writer falls back to the
+        // store's (stderr), and the full load above has printed every note already.
+        if (ctx.Storage is RecordVaultStore store)
+        {
+            using var view = new VaultView(store, key, TextWriter.Null);
+            var metadata = view.LoadAll(FormatTwoRecords.SkipCountingEntries);
+            var names = metadata.Records
+                .Where(r => (TswapCore.Keyring.ValueLineageCodec.Read(r.Extensions).Lineage?.Discarded.Count ?? 0) > 0)
+                .Select(r => Validation.Printable(r.Name) + (r.Type == TswapCore.Keyring.RecordType.Tombstone ? " (deleted)" : ""))
+                .Concat(metadata.SkippedWithEntries.Select(Validation.Printable))
+                .Order(StringComparer.Ordinal)
+                .ToList();
+            foreach (var line in ConflictWarningLines(names, metadata.Unreadable))
+                ctx.Console.Error.WriteLine(line);
+        }
 
         var nonBurned = db.Secrets.Count(kv => kv.Value.BurnedAt is null);
         var burned = db.Secrets.Count(kv => kv.Value.BurnedAt is not null);
