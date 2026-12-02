@@ -16,7 +16,7 @@ citations marked "at 66c3620" are taken there; main is now at f2e3a5a (T64: only
 origin/main`** (a merge, as AGENTS.md asks; stop and report on a conflict outside this brief's file), so the branch
 holds T60. The file and line citations are at dcc4c04; T58 moved `RecordVaultStore.cs`, `VaultWriter.cs`, `Models.cs`
 and `Prompt.cs` by a few lines (686f1fe), and T60 will move more, so find each place by the member named. No other brief that
-edits `RecordVaultStore.cs`, `RecordMerge.cs`, `RecordWrites.cs` or the token grammar runs beside this one.
+edits `RecordVaultStore.cs`, `TswapCore/Keyring/RecordMerge.cs`, `TswapCore/Keyring/RecordWrites.cs` or the token grammar runs beside this one.
 
 Read AGENTS.md and CLAUDE.md first (AGENTS.md "The record store", "Privilege Boundary"). Then: the design's Part 2,
 §1.3 (`ValueLineage`), §1.5 (writes), the T61 test table and "Briefs"; `TswapCore/RecordVaultStore.cs` (`ForFolder`
@@ -185,7 +185,7 @@ made by this build's `init` and `add` (the fixture `OtpVault()`, `:62-69`; `Snap
   - `Delete(SecretRecord state, Stamp version)` (drops only `Fields`);
   - `MergeAll(IReadOnlyList<SecretRecord> inputs)` and `MergeAllMetadata(…)`, through T60's production option
     `RecordMerge.MergeAll(inputs, LineageRule.WholeList)` (`public enum LineageRule { Apply, WholeList }` in
-    `RecordMerge.cs`, T60 brief at d9d621b);
+    `TswapCore/Keyring/RecordMerge.cs`, T60 brief at d9d621b);
   - `Plant(FleetMachine machine, byte[] vaultKey, SecretRecord record, string? conflictSuffix = null)` (format 3, as the
     main file or as `<hash><conflictSuffix>`).
 
@@ -483,7 +483,7 @@ M-4) and `SaveConfig` behaves exactly as today: that covers `init` (`InitCommand
   Unreadable or Newer (GLM r9 M-10; a `TswapException` from the read propagates, Task 1), or no such entry),
   and `IsBurnedToken` for `x:discarded` is also true when it returns true for that entry's stamp. No new carrier is
   needed (MiMo r10 M-5): `VaultView` already holds the store, its primary constructor's `RecordVaultStore store`
-  (`TswapCore/VaultView.cs:24`), and there is no `VaultView` without one; `IsBurnedToken` (`:171`) calls
+  (`TswapCore/VaultView.cs:24`), and there is no `VaultView` without one; `IsBurnedToken` (`:222` at e909db0) calls
   `store.FloorSawBurned(<the record's file name>, <the entry's stamp>)` directly. Nothing else in `VaultView.cs`
   changes.
 - **R-10, the slot kind word** in the lost-slot warning is a short word computed in Core (the `slots` descriptions live
@@ -585,7 +585,7 @@ public static class SeenFloor
 ```
 
 - `Observe`: `Deleted` = tombstone; `Burn` = the earliest burn stamp among the `Burns` entries whose `Version` equals
-  the record's version (`CanonicalBurns` normally leaves one, `RecordMerge.cs:32-48`; `Observe` does not rely on it),
+  the record's version (`CanonicalBurns` normally leaves one, `TswapCore/Keyring/RecordMerge.cs:32-48`; `Observe` does not rely on it),
   null for a tombstone or none; `Entries`
   and `Retired` from T60's lineage of the merged state (empty without it), `Burned` = `DiscardedValue.Burn != null`.
 - `PersistedLineage.Of` takes the record's **authenticated input files** only: `LoadedRecord.Inputs`
@@ -843,8 +843,8 @@ Tests (`SeenStateTests`, files in a temp config folder; `MachineConfigVaultIdTes
 | the `Read` seam throws a `TswapException` (`… can't be read by its folder's owner …`), for each file, at an operation's start (GLM r9 M-5) | the command fails with that text, exit 1; no "can't be read now" warning; the file's bytes unchanged |
 | the same exception, thrown only by the end-of-operation save's own re-read (the `Read` seam armed from `BeforeSeenSave`, so the read that gives the floors, the save-time check's re-read and any cap check's re-read all pass; round 14), for each file; and by `WriteKeyring`'s trailing `SaveKeyring` (GLM r11 M-3) | exit 0 where the command succeeded, the operation's own write intact, one write-failure warning carrying the exception's message; the seen file's bytes unchanged; `WriteKeyring` then still writes `config.json` |
 | a write session whose write already threw (an `IOException` from the vault write, and, in another row, the save-time refusal), and the save's re-read then throws that `TswapException` or the `Write` seam throws `OwnerSwitchException` | the original exception or refusal text and exit code, unchanged; the write-failure warning printed; nothing from the save replaces it |
-| a write command (`rotate x`, `x` floored and not rolled back); the `Read` seam armed from `BeforeSaveCheck` throws that `TswapException` for `seen-records`, so only the save-time check's re-read fails (round 14; MiMo r13 Important 1) | the command fails with that text, exit 1; no write-failure warning; `x`'s record file, `config.json` and `seen-records` byte for byte unchanged |
-| `vault merge <folder>` that would put an `Older` record over the cap (the 64-entry row of Task 2); the `Read` seam armed from `BeforeCapLookup` throws that `TswapException`, so only the cap check's re-read fails (round 14; GLM r13 M-4) | the command fails with that text, exit 1; neither cap text; `beforeWrite` not run (the folder's `keyring` unchanged); the vault folder and the config folder byte for byte unchanged |
+| a write command (`rotate x`, `x` floored and not rolled back); the one-shot `BeforeSaveCheck` arms the `Read` seam to throw that `TswapException` for `seen-records` **once** (the seam disarms itself after its first throw), so only the save-time check's re-read fails, and the end-of-operation save in `CommitWrites`' `finally` re-reads normally (round 14, MiMo r13 Important 1; round 15, GLM r14 M-2) | the command fails with that text, exit 1; no write-failure warning; the end-of-operation save runs exactly once (`EndWrite` from `VaultWriter.Dispose` is a no-op after `CommitWrites`' `finally` saved, also when `CommitWrites` threw) and writes nothing (nothing rose); `x`'s record file, `config.json` and `seen-records` byte for byte unchanged |
+| `vault merge <folder>` that would put an `Older` record over the cap (the 64-entry row of Task 2); the `Read` seam armed from `BeforeCapLookup` throws that `TswapException` once (it disarms itself, as in the row above), so only the cap check's re-read fails (round 14; GLM r13 M-4) | the command fails with that text, exit 1; neither cap text; `beforeWrite` not run (the folder's `keyring` unchanged); the vault folder and the config folder byte for byte unchanged |
 | the `Read` seam throws `IOException`, at an operation's start and at save, for each file | Unreadable: the "can't be read now" warning once; nothing checked; the file's bytes unchanged (no save) |
 | `seen-records` with `Format` 3 | Newer: the "newer tswap" warning; nothing checked; the file's bytes unchanged after a write command |
 | `Format` 2 with an unknown property and a stamp in another spelling | Newer (the pre-pass decides before the strict parse); bytes unchanged after a write command |
@@ -1084,25 +1084,45 @@ On a **missing** `seen-records` file the operation checks nothing (a baseline) a
 **damaged** one, the damaged warning and a baseline.
 
 Five test seams on the store: `internal Action? BeforeSeenSave { get; set; }` (runs before the end-of-operation
-save's re-read), `internal Action? BeforeSaveCheck { get; set; }` (runs before step 1 of the save-time check),
+save's re-read), `internal Action? BeforeSaveCheck { get; set; }` (runs before step 1 of the save-time check; **one-shot**, round 15,
+GLM r14 M-2: the store sets it to null before invoking it, so it runs at most once per time a test sets it),
 `internal Action? BeforeCapLookup { get; set; }` (runs before the cap check's re-read of `seen-records`, only when a
 cap fires; round 14), and `SeenState.Write` and `SeenState.Read` (through `internal SeenState? Seen`). To fail one read
 and not the others, a row arms the `Read` seam from the seam that runs just before it.
 
-**Store-built texts in the tests** (round 14; GLM r13 I-1). `FleetMachine` runs commands in-process
-(`FleetMachine.cs:14`, `:181`), and CI runs the suite on Windows too (`.github/workflows/ci.yml`, `windows-latest`). So
-every text the store builds prints its elevation words for the OS the test runs on. Every `FleetMachine` row that
-asserts a store-built text (R1, R2, the summary, R4, the refusals and their delete line and order sentence, the
-reindex refusal, the cap variants, the keyring lines, the own-slot unlock texts) builds the expected text through **one
-helper**, `internal static class RollbackTexts` in `TswapTests/RollbackTexts.cs`. Its elevation words come only from
-`RollbackTexts.Sudo(string command) => SeenFloor.Sudo(command, OperatingSystem.IsWindows())`, and from
-`RollbackTexts.Elevated(string command) => ConflictDisplay.Elevated(command, OperatingSystem.IsWindows())` for the
-T60 command inside the cap texts, as T60's rows do (`ValueLineageStoreWriteTests.cs:20-21`, `ConflictsCommandTests.cs:26-31`).
-Its other words are literals in the test file: the figure `(64, or 256 KiB)`, the parenthetical and the order
-sentence's wording. It never calls `CapRefusal`, `MergeCapRefusal`, `OlderWarning` or any other production text
-builder, and never derives the figure from the constants (ruling a). The windows-only rows (the Windows delete
-line, "every Core-built text with `windows: true`") keep calling the Core builders with `windows: true` directly, as
-before. Texts built in `VaultCommand.cs` follow `ctx.Os`/`ctx.Prefix` as Task 4 says.
+**Texts with an elevated command, in the tests** (round 14, GLM r13 I-1; scope widened in round 15, GLM r14 I-1).
+`FleetMachine` runs commands in-process (`FleetMachine.cs:14`, `:181`), its `Context` sets `Os = Os ??
+YubiKeyAccessTexts.CurrentOs()` (`FleetMachine.cs:216`), and CI runs the unit suite on Windows too
+(`.github/workflows/ci.yml`, `windows-latest`). So every text holding a quoted elevated command prints it for the OS
+the test runs on, whether the store or `VaultCommand.cs` builds it. **The rule covers every row, `FleetMachine` or
+store-level (the `CheckEntryCaps` unit rows included), that asserts a text holding a quoted elevated command,
+whatever builds it.** Such a row builds the expected text through **one helper**, `internal static class
+RollbackTexts` in `TswapTests/RollbackTexts.cs`, whose elevation words come only from these three, each for the
+host OS:
+- `RollbackTexts.Sudo(string command) => SeenFloor.Sudo(command, OperatingSystem.IsWindows())`, for the Core-built
+  T61 texts: R1, R2, the summary, R4, the staging and save-time refusals with their delete line and order sentence,
+  the reindex refusal, the keyring lines, the own-slot unlock texts.
+- `RollbackTexts.Elevated(string command) => ConflictDisplay.Elevated(command, OperatingSystem.IsWindows())`, for
+  T60's `conflicts --clear` command inside the cap texts.
+- `RollbackTexts.Cli(string command) => ElevatedCommand.Quoted("tswap", command, OperatingSystem.IsWindows())`
+  (`TswapCli/ElevatedCommand.cs:22`; the tests see TswapCli's internals), for the CLI-built texts. These are
+  `accept-rollback`'s lines (R-17's `drop them with … conflicts --clear <name>` and any other), and `restore-slots`'
+  lines, including the own-slot "differs" instruction it prints. `ctx.Prefix` is `tswap` in the tests and `ctx.Os`
+  defaults to the host, so the words match.
+
+T60's rows do the same thing by other means: `ValueLineageStoreWriteTests.cs:20-21` calls `ConflictDisplay.Elevated`,
+and `ConflictsCommandTests.cs:26-31` builds the same words by hand with `Windows ? … : …`. The helper's other words
+are literals in the test file: the figure `(64, or 256 KiB)`, the parenthetical and the order sentence's wording. It
+never calls `CapRefusal`, `MergeCapRefusal`, `OlderWarning` or any other production text builder, and never derives
+the figure from the constants (ruling a). The windows-only rows (the Windows delete line, "every Core-built text with
+`windows: true`") keep calling the Core builders with `windows: true` directly, as before, and set no host OS.
+
+**What stays literal `sudo` on every OS** (round 15): the usage lines (`Usage: sudo tswap vault accept-rollback …`,
+`Usage: sudo tswap vault restore-slots [--yes]`, the catch-all `vault` usage) and the record-store refusals (`'vault
+accept-rollback' works on record-store vaults only. Convert this vault first: sudo tswap migrate --to-records`, and
+`restore-slots`' alike). `vault merge`'s usage and record-store refusal are literal `sudo` today (`VaultCommand.cs:53`;
+no `ctx.Os` in that file at e909db0), and T61 builds these lines the same way. They are not quoted elevated
+commands, and their rows assert them literally, as Task 3 and Task 4 give them.
 
 ### The warnings (stderr; each record at most once per state seen)
 
@@ -1187,6 +1207,13 @@ would never be printed. So each of the three T60 methods (`RestoreDiscarded`, `A
 asks `RollbackOf` for the name **before `OpenEntries`**, and throws the refusal for `Older` or `Missing`. The
 session's open runs before that check (`VaultWriter.Open` → `OpenForWrite`, cached), since `RollbackOf` needs the
 session's check, but none of `OpenEntries`' refusals is reached for a flagged name. In each method the order is:
+0. the writer's own guards, first (round 15, GLM r14 M-3): `ObjectDisposedException.ThrowIf(_disposed, this)` and the
+   `_committed` check (`InvalidOperationException("This vault writer has committed already.")`), which today are the
+   first lines of `OpenEntries` (`VaultWriter.cs:283-285` at e909db0). They run before the session's open, so a call on
+   a disposed or committed writer throws exactly as today and never opens or caches a new `SecretEntry` after
+   `Dispose` zeroed the others (`VaultWriter.Open`, `:366-380`, has no guard of its own). They stay in `OpenEntries`
+   too. `Acknowledge`'s `ArgumentNullException.ThrowIfNull(thisOrigin)` (`:246`) already runs before them and stays
+   first;
 1. argument validation (`Acknowledge`'s `--by` length check, `VaultWriter.cs:248-251`, which reads no record);
 2. the rollback check;
 3. `OpenEntries` (round 14; GLM r13 M-3, as the CLI checks its arguments first).
@@ -1329,7 +1356,8 @@ Tests (`RollbackDetectionTests`: `FleetMachine` A, B, C sharing or copying one v
 | the same through `names`, `x` never seen (no floor) | only the copy warning, as today |
 | on a vault where every record is floored: `add a` of a new value (format 3), and `rotate b` of a format 2 record, with the `RecordDecrypted` and `ValueDecrypted` seams watched as `WriteCommandDecryptionTests` does | the same lists as without T61 (`add a`: `[a's file]` once; format 2 `rotate b`: `b`'s file once in each); the existing `WriteCommandDecryptionTests` pass unchanged (GLM r3 I-1) |
 | P1 opens `x` for `rotate`; `BeforeSaveCheck` plants a new conflicted copy of `x`; P1 commits | `RecordDecrypted` lists `x`'s main file once (at open) and the new copy once (at save), nothing else |
-| P1 opens `x` for `rotate`; `BeforeSaveCheck` plants a new conflicted copy of `x` holding entry `c` (a value a merge set aside, persisted in that copy); P1 commits (the write doesn't fold it); the copy is then deleted before any other load; `names` | R4 "is gone" for `c` (the save floored it; MiMo r6 I-2), with R1 as well when the copy's write stamp was above P1's. Also, from P1's commit (round 14; GLM r13 M-5): no `[CONFLICT]` line on stderr and no `ConflictCreated` call (the save-time merge is silent); `store.MergedInMemoryOnly(<x's metadata>, c)` is false after the commit and stays false until the next load |
+| P1 opens `x` for `rotate`; `BeforeSaveCheck` plants a new conflicted copy of `x` holding entry `c` (a value a merge set aside, persisted in that copy); P1 commits (the write doesn't fold it); the copy is then deleted before any other load; `names` | R4 "is gone" for `c` (the save floored it; MiMo r6 I-2), with R1 as well when the copy's write stamp was above P1's (this row is for R4 only; round 15) |
+| A store-level writer (a `VaultWriter` on P1's store, as `VaultWriterTests` builds one; a counter on P1's `ConflictCreated`) opens `a` and `x` and stages a `SetValue` of each. `BeforeSaveCheck` plants a new conflicted copy of `x` holding B's rotation of `x` from the base P1 opened: a value concurrent with the main file's, so a merge of the main file and the copy sets one of the two aside as an entry that **no input holds** (a created entry, stamp `e`; `CreatedEntries`, `RecordVaultStore.cs:1410-1423`). P1 commits. In `AfterRecordWritten` after `a`'s write (`CommitWrites` writes in ordinal name order, `:962`, so `a` is written before `x`), the test records `store.MergedInMemoryOnly(<x's metadata>, e)` (round 15; GLM r14 M-1) | the commit succeeds (`x` not flagged); the counter is 0 for the whole commit; the value recorded in `AfterRecordWritten` is false; the warnings writer holds no copy note and no conflict warning for `x` |
 | P1 opens `x` for `rotate`; `BeforeSaveCheck` plants a copy of `x` that can't be decoded, or one whose merge throws | written, no refusal; the copy kept; the next `names` reports it as today (GLM r3 M-5) |
 | a `BareRecordVault` (no `keyring` file, `config.json` with `LastHlc`): `LoadSecrets`, a `VaultWriter` create and commit, `SaveSecrets` | no exception; no `seen-*` file in the config folder; no notice or other text on the warnings writer; `config.json` gets no `VaultId` (GLM r3 I-2) |
 | the "`Older` refusal at save (step 3)" row above, for `delete x` instead of a write | the R1 text for `x`, then the `Older` refusal with the delete line (the save-time text matches staging's) |
@@ -1385,8 +1413,21 @@ save-time refusal without printing the R1 text first (the `BeforeSaveCheck` put-
 make the `Older` lookup in `WriteAll` only, not in `CheckEntryCaps` (the 64-entry `vault merge` row gets T60's plain
 `MergeCapRefusal`); put the rollback check after `OpenEntries` in `ClearDiscarded` (the R2 `conflicts --clear` row
 prints `Secret 'x' not found`); defer `Acknowledge`'s refusal to `Commit` through `Stageable` (the R1 `--ack` row exits
-0 with no refusal). Round 14: merge the save-time step 2 state through `OpenFromMetadata` instead of
-`RecordMerge.MergeAllMetadata` (the planted-copy `c` row gets a `[CONFLICT]` line and `MergedInMemoryOnly` true).
+0 with no refusal). Round 15 (replacing round 14's, which couldn't fail; GLM r14 M-1): build the save-time step 2
+state with the read open, `OpenSecret(name, vaultKey, session.Scan, forWrite: false)`, instead of a direct
+`RecordMerge.MergeAllMetadata`. The created-entry row fails, traced at e909db0:
+- that open runs `OpenFromMetadata`, whose merge sets the concurrent value aside, and `CreatedEntries` returns `{e}`
+  (no input held `e` as an entry);
+- back in `OpenSecret`, `created` is true, so it calls `FoldedInMemory(fileName, {e})` and `ConflictCreated`
+  (`:753-757`);
+- so the counter is 1, not 0;
+- the value recorded in `AfterRecordWritten` after `a`'s write is true, not false. `x`'s own write, which runs
+  `_foldedInMemory.Remove` (`:2702`), comes after `a`'s, which is why the assertion is taken there and not after the
+  commit: after the commit it is false either way.
+
+The "no copy note" assertion is a guard only. The read open adds copy notes only for a write (`if (forWrite)`, `:914-917`), and never for
+a copy whose version became an entry, so it doesn't fail under this mutation. The CLI's `⚠ … two machines changed its value …` line comes only
+from `ConflictCreated` (`CommandContext.cs:70`, `ConflictWarnings.ForSecret`), so the counter stands for it.
 
 ## Task 3: the keyring check, the unlock texts and `restore-slots`
 
@@ -1645,7 +1686,7 @@ Tests (`AcceptRollbackTests`):
 | `accept-rollback x --file <x's hash>` | one line for `x` |
 | `accept-rollback x` after a delete was rolled back | the "it was deleted" line; then `delete x` works |
 | `accept-rollback x` on a "retired value back" record | the R-17 line; R4 silent afterwards; `conflicts --clear x` then retires it again and R4 stays silent |
-| every `accept-rollback` and `restore-slots` text on Windows (`ctx.Os`) | `'<prefix> …' (from an elevated command prompt)`, the prefix from `ctx.Prefix` |
+| every **quoted command** in an `accept-rollback` or `restore-slots` text, with `FleetMachine.Os` set to Windows (`ctx.Os`) (round 15, GLM r14 I-1) | each quoted command reads `'<prefix> …' (from an elevated command prompt)`, the prefix from `ctx.Prefix`; the usage lines and the record-store refusal unchanged, literal `sudo` (they are not quoted commands) |
 
 Break-it-once: refuse every argument that starts with `-` as a usage error (the `-foo` row fails); let `accept-rollback` run without sudo (its refusal row fails); accept only R1 under `--all` (the R2
 and R4 parts of the first row stay flagged); keep `Retired` unchanged in `Accept` (the "retired value back" row still
