@@ -435,14 +435,14 @@ T68a keeps its own, narrower `WrapperZeroArgFlags`, which leaves sudo's `-e -i -
 list is named `WrapperFlags` so the two don't collide: don't merge them.
 
 **Every T68a row traced against T69** (`BrokerTemplateConfigTests` on `main` 101f663). Four rows change, each
-explained and sanctioned or asked:
+explained and sanctioned:
 
 | Row | argv | After T69 | Change |
 |---|---|---|---|
 | R65 | `ssh -- -p {port} host` | Task 1's `CheckSsh` refuses it first: "'ssh -p <command>' runs the command in a remote shell" | **Sanctioned (owner, 2026-12-02):** move it into `APlaceholderTheExistingCheckRefuses_KeepsItsMessage` (`:491-500`), expected `"runs the command in a remote shell"`, as R101 is |
 | R70 | `sudo --chro {d} ./deploy.sh` | Task 2's closing rule refuses `--chro` first (an abbreviation) | **Sanctioned (owner, 2026-12-02):** move it into `APlaceholderTheExistingCheckRefuses_KeepsItsMessage`, expected `"has an option tswap doesn't know"` |
 | R119 | `sudo -c default ./deploy.sh {a}` | `-c` is in `WrapperValued`, so T68a's `WrapperOptionsExplained` explains it, the command is `./deploy.sh`: it **loads** | **Sanctioned (owner, earlier):** remove it from the refused theory and add it to `APlaceholderThatCantChooseTheProgram_Loads` as L31 (the load theory's guard is `^I?L[0-9]+$`, `:540`), with the comment "was R119 (T69: sudo's -c takes a value)" |
-| R99 | `fish -C echo {script}` | Task 3's fish entry refuses `-C` first: "'fish -C' runs inline code" | **Not yet sanctioned (question 1):** the same move as R65, expected `"runs inline code"` |
+| R99 | `fish -C echo {script}` | Task 3's fish entry refuses `-C` first: "'fish -C' runs inline code" | **Sanctioned (owner, 2026-12-02):** it stays refused; move it into `APlaceholderTheExistingCheckRefuses_KeepsItsMessage`, expected `"runs inline code"` |
 
 Rows traced and unchanged: R15 (`sudo -{flag}`: the closing rule passes over a word holding a placeholder, so T68a's
 rule T still refuses it with its message); R117 and R118 (the walk now lands on `{cmd}`, so T68a's rule A refuses it
@@ -461,17 +461,19 @@ New broker rows, in the same commit as the moves:
 ## Docs
 
 - **In the fix commits:** no doc text that describes either shape, and no release-note text.
-- **Release order** (controller ruling, 2026-12-02):
-  1. The fix PR is opened.
-  2. CI runs.
-  3. It merges, and the release is tagged the same day.
-  4. The advisory is published right after the release exists, never before.
+- **Release order** (owner's decision, 2026-12-02: a public PR, released within the same hour):
+  1. The full suite runs locally under the suite lock, plus the VM run.
+  2. The PR is pushed, and CI is awaited.
+  3. Straight away after CI: merge, tag, and publish the advisory. The advisory is never published before the
+     release exists.
+  - The PR body names no argument shape: "Fixes a security issue; details in the advisory at release."
+  - Test names stay as they are (no renaming to hide them).
 - **The release-note line** is added in the release PR, not by T69. Give it in the report: "run and broker
   templates: argument shapes that could run a command or code tswap didn't check are now refused, and so is an
   option of a wrapper such as sudo, timeout or flock, or of a shell, that tswap doesn't know, including an
   abbreviation: check templates and scripts before upgrading (advisory GHSA-3qjj-r586-r785)." (GLM r2 M-9.)
 - **The window before publication.** A fix PR on the public repository shows its test rows as soon as it is opened.
-  The owner accepts that window or uses a private advisory-fork PR (GLM r2 M-8, the owner's call).
+  The owner accepts that window, kept within the hour by the order above (GLM r2 M-8).
 - **After publication** (a follow-up commit the owner asks for; draft it in the report, don't commit it):
   - `docs/security-model.md`, the "Casual exfiltration via `run`" row: "A wrapper tswap trusts (`sudo`, `timeout`,
     `flock`, `chrt`, …) with an option tswap doesn't know, or spelt in a form it doesn't parse (an abbreviation), is
@@ -496,8 +498,7 @@ New broker rows, in the same commit as the moves:
 
 ## Questions for the owner
 
-1. Sanction R99's move (Task 3): `fish -C echo {script}` is now refused by the earlier check, with "runs inline
-   code", like R65's. The R65, R70 and R119 changes are sanctioned (Interaction with T68a).
+None. The owner sanctioned the R65, R70, R99 and R119 changes and chose the disclosure order (2026-12-02).
 
 ## Report
 
@@ -572,3 +573,9 @@ Write it outside the clone (`/tmp/t69-report.md`, or in your final message), nev
     - tcsh and csh: `-i` and `-t`.
     - Parsers cited at pinned commits. Rows X1-X20 and XL1-XL6, ten break-it-once lines.
     - `cmd`, `pwsh` and `powershell` were checked and are already closed.
+- **Owner decisions (2026-12-02).**
+  - R99 is sanctioned: it stays refused, its expected message becomes "runs inline code", and it moves to
+    `APlaceholderTheExistingCheckRefuses_KeepsItsMessage`. No owner questions remain.
+  - Disclosure is a public PR released within the same hour, in this order: the full suite under the lock plus the
+    VM run; push the PR and wait for CI; merge, tag and publish the advisory straight away.
+  - The PR body names no shapes, and test names stay as they are.
