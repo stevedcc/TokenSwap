@@ -7,7 +7,7 @@ using TswapCore.Keyring;
 namespace TswapCore;
 
 /// <summary>Brief T61 (#197), Task 1: how a seen file read went.</summary>
-internal enum SeenFileState { Present, Missing, Damaged, Unreadable, Newer }
+public enum SeenFileState { Present, Missing, Damaged, Unreadable, Newer }
 
 /// <summary>Brief T61: the result of reading <c>seen-records</c> (never serialised).</summary>
 internal sealed record SeenRecordsFile(SeenFileState State, IReadOnlyDictionary<string, RecordFloor> Floors);

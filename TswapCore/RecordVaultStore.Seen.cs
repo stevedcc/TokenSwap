@@ -35,6 +35,136 @@ public sealed partial class RecordVaultStore
     /// <summary>Test seam (round 14): runs before the cap check's re-read of <c>seen-records</c>, only when a cap fires.</summary>
     internal Action? BeforeCapLookup { get; set; }
 
+    /// <summary>Brief T61 (Task 3): the seen copy of the keyring the last keyring read compared with (null: none usable).</summary>
+    private Keyring.Keyring? _seenKeyring;
+
+    /// <summary>
+    /// Task 3: compares the folder's keyring (after the union with its conflicted copies) with this machine's seen copy,
+    /// slot by slot by id (<see cref="KeyringUnion.SameSlot"/>, never <see cref="KeyringUnion.Union"/>): a lost slot is one
+    /// line, a differing same-id slot a warning (not added), new slots are added; a seen copy of another format version
+    /// or k is evidence, left as it is (I-7).
+    /// </summary>
+    private void CheckSeenKeyring(Keyring.Keyring folder)
+    {
+        _seenKeyring = null;
+        if (_detached)
+            return;
+        var seenState = Seen!;
+        seenState.Warnings = _warnings;
+        var (state, seen) = seenState.ReadKeyring(folder.VaultId);
+        if (state is SeenFileState.Unreadable or SeenFileState.Newer)
+            return;
+        if (seen is null)
+        {
+            seenState.SaveKeyring(folder, folder.Slots);
+            return;
+        }
+        if (!SeenState.SameHeader(seen, folder))
+        {
+            var path = seenState.KeyringPath(folder.VaultId);
+            seenState.WarnOnce("keyring-header", KeyringDiffersWarning(KeyringFile, path));
+            return;
+        }
+        _seenKeyring = seen;
+        var windows = OperatingSystem.IsWindows();
+        var lost = seen.Slots.Where(s => !folder.Slots.Any(f => f.SlotId.AsSpan().SequenceEqual(s.SlotId))).ToList();
+        if (lost.Count > 0)
+        {
+            var own = OwnSlotId();
+            var items = string.Join(", ", lost.Select(s => $"{Convert.ToHexStringLower(s.SlotId)[..8]} ({SlotKindWord(s)}" +
+                (own is not null && s.SlotId.AsSpan().SequenceEqual(own) ? ", this machine's" : "") + ")"));
+            seenState.WarnOnce("keyring-lost", $"⚠ The vault folder's keyring has lost {lost.Count} {(lost.Count == 1 ? "slot" : "slots")} this machine saw " +
+                $"before: {items}. The keyring file was replaced by an older copy (a sync restore, a stale copy, or someone with access to the folder); " +
+                $"machines whose slot is missing can't open the vault. Put it back with {SeenFloor.Sudo("vault restore-slots", windows)}.");
+        }
+        List<Slot> add = [];
+        foreach (var slot in folder.Slots)
+        {
+            var known = seen.Slots.FirstOrDefault(s => s.SlotId.AsSpan().SequenceEqual(slot.SlotId));
+            if (known is null)
+                add.Add(slot);
+            else if (!KeyringUnion.SameSlot(known, slot))
+                seenState.WarnOnce($"keyring-differs-{Convert.ToHexStringLower(slot.SlotId)}", SlotDiffersWarning(slot, KeyringFile, seenState.KeyringPath(folder.VaultId)));
+        }
+        if (add.Count > 0)
+            seenState.SaveKeyring(folder, add);
+    }
+
+    private byte[]? OwnSlotId()
+    {
+        try
+        {
+            return MachineConfig.KeyringSlotId is { } id ? Convert.FromBase64String(id) : null;
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>I-7's warning: the folder keyring and the seen copy disagree on format version or k.</summary>
+    public static string KeyringDiffersWarning(string folderKeyring, string seenPath) =>
+        $"Warning: the vault folder's keyring ({folderKeyring}) and the copy this machine saw ({seenPath}) have a different keyring version or k, " +
+        "which tswap never changes, so one of them was damaged or replaced; the keyring's slots aren't checked until they agree. Compare both " +
+        $"with the keyring on another machine: if the vault folder's is the odd one, copy {seenPath} to {folderKeyring}; if this machine's copy is, " +
+        $"delete {seenPath} and this machine starts tracking the keyring's slots again.";
+
+    /// <summary>A same-id slot with other bytes than the copy this machine saw.</summary>
+    public static string SlotDiffersWarning(Slot slot, string folderKeyring, string seenPath) =>
+        $"Warning: slot {Convert.ToHexStringLower(slot.SlotId)[..8]} in the vault folder's keyring differs from the one this machine saw. Slots " +
+        "never change once written, so the keyring was damaged or tampered with; this machine keeps the copy it saw. Compare " +
+        $"{folderKeyring} with {seenPath}.";
+
+    /// <summary>R-10: the slot kind word.</summary>
+    internal static string SlotKindWord(Slot slot)
+    {
+        if (slot.Kind == SlotKind.Recovery)
+            return "recovery";
+        switch (YubiKeySlotKinds.Classify(slot.HwBlob))
+        {
+            case YubiKeySlotKind.Otp:
+                return "YubiKey";
+            case YubiKeySlotKind.Fido2:
+                return "FIDO2";
+            case YubiKeySlotKind.NeedsNewerTswap or YubiKeySlotKind.Corrupt:
+                return "unknown kind";
+        }
+        if (slot.HwBlob is null || slot.HwBlob.Length == 0)
+            return "YubiKey";
+        return HardwareSlotKinds.Classify(slot.HwBlob) switch
+        {
+            HardwareSlotKind.LinuxTpmEcc or HardwareSlotKind.LinuxTpmRsa or HardwareSlotKind.WindowsTpm or HardwareSlotKind.TpmPlatformNotRecorded => "TPM",
+            HardwareSlotKind.SecureEnclave => "Secure Enclave",
+            _ => "hardware",
+        };
+    }
+
+    // ---------------------------------------------------------------- restore-slots (Task 3)
+
+    /// <summary>config.json only (no keyring read): <c>vault restore-slots</c> needs no unlock.</summary>
+    public Config LoadMachineConfig() => ReadMachineConfig();
+
+    /// <summary>The vault folder's <c>keyring</c> decoded (null: no file); a codec refusal throws.</summary>
+    public Keyring.Keyring? ReadFolderKeyring() =>
+        _owner.FileExists(KeyringFile) ? KeyringCodec.Decode(_owner.ReadAllBytes(KeyringFile)) : null;
+
+    /// <summary>This machine's seen copy for <paramref name="vaultId"/>: its state and keyring (null unless Present).</summary>
+    public (SeenFileState State, Keyring.Keyring? Keyring) ReadSeenKeyring(byte[] vaultId)
+    {
+        var seen = Seen!;
+        seen.Warnings = _warnings;
+        return seen.ReadKeyring(vaultId);
+    }
+
+    /// <summary>I-7: the two keyrings share format version and k.</summary>
+    public static bool SameKeyringHeader(Keyring.Keyring seen, Keyring.Keyring folder) => SeenState.SameHeader(seen, folder);
+
+    /// <summary>The <c>seen-keyring-*</c> files in the config folder, ordinal (full paths).</summary>
+    public IReadOnlyList<string> SeenKeyringFiles() => [.. Seen!.KeyringFiles().Select(n => Path.Combine(ConfigDir, n))];
+
+    /// <summary>Adds <paramref name="slots"/> to the folder keyring (through <see cref="WriteKeyring"/>'s union, as the folder's owner).</summary>
+    public void RestoreSlots(Keyring.Keyring folder, IReadOnlyList<Slot> slots) => WriteKeyring(folder with { Slots = [.. folder.Slots, .. slots] });
+
     /// <summary>Brief T61: one record's files as an operation read them, for the save-time check (step 2).</summary>
     /// <param name="Files">Every file name the operation read for the record (main and copies, usable or not) with its bytes.</param>
     /// <param name="Metadata">Format 3 inputs decoded on the metadata path, by file name (null: the record was decoded whole).</param>

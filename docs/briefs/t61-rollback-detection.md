@@ -210,6 +210,28 @@ If T60 as merged names any of these differently, use T60's names; if one is miss
   starting state on all three machines). The tests are named in Task 2's commit; every expected value stays.
 - **Stop 2, `run` and R-4:** `run`'s metadata-only load checks and raises silently; only an open of the secret reports
   R1/R2 (R-4 amended), so the two `run` rows stand. A row: `run '{{y}}'` with `x` flagged prints nothing about `x`.
+- **Task 3, an existing test (controller ruling):** `TpmInitCliTests.TpmKeyringVault_WhoseMachineSlotHasNoHwBlob_FailsWithAClearError`
+  reads the config through its `LoadConfig` helper (a keyring read, which now takes the seen-keyring baseline) and
+  then strips every slot's HwBlob, so the own slot differs from the copy this machine saw and the "differs" text
+  replaces "Config is corrupted". Test-input change, assertion unchanged: after the helper's read and before the strip
+  it deletes that machine's `seen-keyring-*` ("T61: without this, the strip is a keyring that differs from the copy
+  this machine saw"). `KeyringRollbackTests` gains the row "seen copy present, own slot's HwBlob stripped → the
+  differs text".
+- **Docs moved from Task 5 (controller ruling):** the sudo-table rows, their two `SudoTableDrive` drivers and the
+  regenerated `vault` block land in the commit that changes `HelpUsage` (`restore-slots` in Task 3, `accept-rollback`
+  in Task 4), so the unit suite is never red between tasks.
+- **The "R4 through S" break-it-once is moot as written (controller ruling: record it).** The brief's mutation ("let R4
+  accept a stamp through `S` instead of the retired list; the clear-then-0.3.2-merge row warns, the dropped-entry row is
+  silent") assumed R4 consults the record's lists only. With round 8's floor `Retired` list, a `conflicts --clear` on
+  this machine moves the stamp from the floor's `Discarded` to its `Retired` (`SeenFloor.Raise`: "minus every stamp now
+  in Retired"). So after the clear the floor holds no `Discarded` entry for it, and `Check`'s `EntriesGone` (from
+  `F.Discarded`) is empty whatever the merged record's `S` or `T` hold: no mutation of which merged list excuses a
+  stamp can make the clear-then-merge row warn. On the dropped-entry row the entry is in no merged list at all
+  (0.3.2's whole-list rule drops `0x0103`), so adding `S` changes nothing either. The substitute that does make the
+  dropped-entry row (`AnEntryDroppedByA032Merge_R4IsGone_WritesWork`) fail: excuse every floor entry whose stamp is at
+  or below the merged record's version (`!held.ContainsKey(e.Stamp) && !merged.Retired.Contains(e.Stamp) &&
+  e.Stamp.CompareTo(merged.Version) > 0` in `Check`'s `EntriesGone`), the "superseded means dropped" reading the
+  original mutation stood for.
 - Minor rulings taken by the implementer (kept): the r15 Minors as listed in the T61 report; the write-failure warning is
   once per store; the summary joins items with `, ` and adds ` and <k> more` after five; a null `Records` value's
   reason is `record <file>'s floor is null`.

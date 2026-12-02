@@ -222,7 +222,12 @@ public sealed partial class RecordVaultStore : IFileVaultStore
         var config = ReadMachineConfig();
         TightenVaultFolderOnOpen();
         var keyring = ReadKeyring();
-        return config with { Keyring = Convert.ToBase64String(KeyringCodec.Encode(keyring)) };
+        return config with
+        {
+            Keyring = Convert.ToBase64String(KeyringCodec.Encode(keyring)),
+            // Brief T61 (R-11): the unlock names a lost or differing own slot from these.
+            KeyringFolder = _detached ? null : new KeyringFolderFacts(VaultDir, Seen!.KeyringPath(keyring.VaultId), _seenKeyring),
+        };
     }
 
     public void SaveConfig(Config config)
@@ -354,6 +359,7 @@ public sealed partial class RecordVaultStore : IFileVaultStore
             keyring = KeyringUnion.Union(keyring, copyKeyring, $"the keyring's conflicted copy {copy.ConflictingFilename}");
             folded.Add((copyPath, bytes));
         }
+        CheckSeenKeyring(keyring);
         return (keyring, folded);
     }
 
@@ -377,6 +383,18 @@ public sealed partial class RecordVaultStore : IFileVaultStore
         _owner.CreateDirectory(VaultDir);
         _owner.WriteDurable(KeyringFile, KeyringCodec.Encode(keyring));
         RemoveRedundantCopies(folded);
+        // Brief T61 (GLM r3 M-8): the slots just written are seen at once; a failure is the write-failure warning only.
+        if (!_detached)
+        {
+            try
+            {
+                Seen!.SaveKeyring(keyring, keyring.Slots, atSave: true);
+            }
+            catch (OwnerSwitchException ex)
+            {
+                Seen!.WriteFailed(Seen.KeyringPath(keyring.VaultId), ex.Message);
+            }
+        }
     }
 
     /// <summary>

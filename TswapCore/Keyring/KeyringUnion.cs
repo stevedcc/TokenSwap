@@ -9,6 +9,9 @@ namespace TswapCore.Keyring;
 /// </summary>
 public static class KeyringUnion
 {
+    // Brief T61 (#197): slots are never removed, by this union or anywhere else; this machine's seen-keyring and
+    // 'vault restore-slots' rely on that (a slot missing from the folder is a rollback). A revocation brief must
+    // revisit both.
     /// <summary>
     /// <paramref name="first"/>'s slots in order, then <paramref name="second"/>'s new ones in order.
     /// <paramref name="secondName"/> names the second copy in messages.
