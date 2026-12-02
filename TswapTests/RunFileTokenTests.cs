@@ -947,13 +947,18 @@ public sealed class RunFileTokenTests : IDisposable
 
     // A path the OS can't take is a refusal naming the token, never an unhandled exception. NUL is
     // refused on every OS, so it is the case tested here; < > | " on Windows reach the same catch.
-    [Fact]
-    public void RunFileToken_InvalidPathRefused()
+    // #474: the token is shown escaped, as every other printed name is (R24): no raw NUL or ESC on stderr.
+    [Theory]
+    [InlineData("bad\0name.yaml", "bad?name.yaml")]
+    [InlineData("a\u001b[2Jb\0c.yaml", "a?[2Jb?c.yaml")]
+    public void RunFileToken_InvalidPathRefused(string path, string shown)
     {
-        var (exit, _, err) = Run("run", "helm", "template", "-f", "{{@bad\0name.yaml}}");
+        var (exit, _, err) = Run("run", "helm", "template", "-f", "{{@" + path + "}}");
 
         Assert.NotEqual(0, exit);
-        Assert.Contains("'{{@bad\0name.yaml}}' is not a valid path: ", err, StringComparison.Ordinal);
+        Assert.Contains($"'{{{{@{shown}}}}}' is not a valid path: ", err, StringComparison.Ordinal);
+        Assert.DoesNotContain("\0", err, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u001b", err, StringComparison.Ordinal);
         Assert.DoesNotContain("Unhandled", err);
         Assert.DoesNotContain("   at ", err);
         Assert.Equal(0, _pty.Starts);

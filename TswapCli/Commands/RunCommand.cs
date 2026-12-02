@@ -498,7 +498,8 @@ public sealed partial class RunCommand : ICliCommand
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
-            throw new TswapException($"'{{{{@{token}}}}}' is not a valid path: {ex.Message}");
+            // #474: printable ASCII only (R24). The message too: on Windows a PathTooLongException names the path.
+            throw new TswapException($"'{{{{@{Validation.Printable(token)}}}}}' is not a valid path: {Validation.Printable(ex.Message)}");
         }
     }
 
