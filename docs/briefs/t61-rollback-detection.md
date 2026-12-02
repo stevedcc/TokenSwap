@@ -122,20 +122,50 @@ made by this build's `init` and `add` (the fixture `OtpVault()`, `:62-69`; `Snap
 - T60's write staging in `VaultWriter` for `conflicts --ack`, `conflicts --clear` and `restore --discarded`
   (`Acknowledge` and `ClearDiscarded` stage a `LineageWrite`, `RestoreDiscarded` a `ValueWrite`), and its
   `{{x:discarded}}` resolution with `ISecretLookup.IsBurnedToken` in `VaultView.cs`.
-- T60's entry-cap refusal and its cap, `ValueLineageCodec.MaxEntries` (64) entries or `MaxEntryBytes` (65 536) encoded
-  entry bytes, checked in `WriteAll` before the first write (T60 brief at e4f415b, Task 3), so `CommitWrites`,
-  `MergeRecords` (`vault merge`) and `Reindex` are all capped; each `RecordWrite` carries `CapExemption Cap`
-  (`internal enum CapExemption { None, EntryCount, All }`: `All` for a `ClearEdit` and `restore --discarded`,
-  `EntryCount` for a `BurnWrite`, `None` for `MergeRecords` and `Reindex`). There is no predicate method: compare
-  with the two constants. Per the design's round 8 ruling on T60's R11, T60 writes it without
-  the rollback parenthetical: `Refused: 'x' holds more values a merge set aside than a record can store (64, or 64
-  KiB). Drop some first with 'sudo tswap conflicts --clear x'. Nothing was written.` On a record whose check is
-  `Older`, T61 makes it exactly (one line; GLM r3 M-6): `Refused: 'x' holds more values a merge set aside than a
-  record can store (64, or 64 KiB). Drop some first with 'sudo tswap conflicts --clear x' (on a rolled-back record,
-  accept it first). Because it also holds as many set-aside values as a record can store, repair it in this order:
-  'sudo tswap vault accept-rollback x', then 'sudo tswap conflicts --clear x', then 'sudo tswap vault merge <a newer
-  copy>' if one exists. Nothing was written.` The order sentence is the one constant Task 2's refusal also uses,
-  kept word for word as Appendix A gives it.
+- T60's entry caps and their two refusals, as merged (main e909db0; round 13). The caps are
+  `ValueLineageCodec.MaxEntries` (64) entries and `ValueLineageCodec.MaxEntryBytes` (262 144) encoded entry bytes
+  (`TswapCore/Keyring/ValueLineage.cs:98`, `:105`), both checked in one place, the private static
+  `RecordVaultStore.CheckEntryCaps(records, bool merge)` (`RecordVaultStore.cs:2513-2526` at e909db0). It has two callers:
+  - `WriteAll` (`:2654`, `merge: false`), before the first write, which covers `CommitWrites` and `Reindex`;
+  - `MergeRecords` (`:2446`, `merge: true`), before its `beforeWrite` (the keyring save) and before `WriteRecords`, so
+    a `vault merge` over the cap is refused there and never reaches `WriteAll`'s check.
+
+  Each `RecordWrite` carries `CapExemption Cap` (`internal enum CapExemption { None, EntryCount, All }`: `All` for a
+  `ClearEdit` and `restore --discarded`, `EntryCount` for a `BurnWrite`, `None` for `MergeRecords` and `Reindex`).
+  There is no predicate method: compare with the two constants. **The brief pins no cap figure.** The texts are
+  T60's `internal static string CapRefusal(string name)` (`:2529-2534`, for every write but `vault merge`) and
+  `MergeCapRefusal(string name)` (`:2537-2545`, `vault merge`), whatever figure they print (at e909db0 both print
+  `(64, or 256 KiB)`, from the two constants). T60 writes neither with the rollback additions (the design's round 8
+  ruling on T60's R11). **T61 gives each a rollback variant** (one line each; GLM r3 M-6; round 13), used when the
+  record's check is `Older`: each function gains a parameter `bool rolledBack = false`, and with `true` the text
+  changes in two places and nowhere else:
+  1. ` (on a rolled-back record, accept it first)` goes straight after the `conflicts --clear <name>` command as
+     `ConflictDisplay.Elevated` prints it (on Windows that is after its ` (from an elevated command prompt)`), before
+     what follows it (the full stop in `CapRefusal`, ` on the machine whose folder holds them` in `MergeCapRefusal`);
+  2. the **order sentence** goes before the closing ` Nothing was written.`: `Because it also holds as many set-aside
+     values as a record can store, repair it in this order: 'sudo tswap vault accept-rollback <name>', then 'sudo
+     tswap conflicts --clear <name>', then 'sudo tswap vault merge <a newer copy>' if one exists.` It is word for word
+     as Appendix A gives it, the one constant Task 2's staging refusal also uses, built by `SeenFloor.Sudo` (R-16).
+
+  At e909db0 the two variants read exactly:
+  - `CapRefusal(x, rolledBack: true)`: `Refused: 'x' holds more values a merge set aside than a record can store (64,
+    or 256 KiB). Drop some first with 'sudo tswap conflicts --clear x' (on a rolled-back record, accept it first).
+    Because it also holds as many set-aside values as a record can store, repair it in this order: 'sudo tswap vault
+    accept-rollback x', then 'sudo tswap conflicts --clear x', then 'sudo tswap vault merge <a newer copy>' if one
+    exists. Nothing was written.`
+  - `MergeCapRefusal(x, rolledBack: true)`: `Refused: after this merge 'x' would hold more values a merge set aside than
+    a record can store (64, or 256 KiB). Drop some first with 'sudo tswap conflicts --clear x' (on a rolled-back
+    record, accept it first) on the machine whose folder holds them (this one, or the one the other folder came from),
+    or remove the stale conflicted copies of 'x' that hold them (the only way when no machine holds them: a backup, or
+    values only this merge would set aside), then merge again. Because it also holds as many set-aside values as a
+    record can store, repair it in this order: 'sudo tswap vault accept-rollback x', then 'sudo tswap conflicts
+    --clear x', then 'sudo tswap vault merge <a newer copy>' if one exists. Nothing was written.`
+
+  **How the tests assert them** (round 13, ruling a): as every other text row in this brief does, the **exact
+  literal text** above, with `256 KiB` written out, not text rebuilt from the constants or by calling `CapRefusal`. A
+  later change to T60's figure then fails these rows visibly and is updated with it. With `rolledBack: false`, both
+  functions print exactly what they print at e909db0 (T60's own tests unchanged).
+  `CheckEntryCaps` decides `rolledBack` (Task 2, "How the cap refusal knows the record is `Older`").
 - **T60's 0.3.2-shaped test helpers** (T60 brief at 0a4d63a, "Interfaces T61 relies on"): `internal static class
   Older032` in `TswapTests/Older032.cs`, which keeps `0x0101` and `0x0103` byte for byte and merges them by the
   whole-list rule, as v0.3.2 does:
@@ -157,6 +187,26 @@ made by this build's `init` and `add` (the fixture `OtpVault()`, `:62-69`; `Snap
   these members, stop and report**; don't write one here.
 
 If T60 as merged names any of these differently, use T60's names; if one is missing, stop and report.
+
+## Amendments (brief round 13: T60 merged, controller rulings a-d)
+
+The branch now holds main e909db0 (T60, PR #475). The implementer's citation check against it stopped on T60's cap
+refusals, and the controller ruled as follows (all in the body):
+- **(a) Cap figure.** No figure is pinned. The rollback variant changes whatever `CapRefusal` prints; at e909db0 that is
+  `(64, or 256 KiB)`, since `MaxEntryBytes` is 262 144, not 65 536. Rows assert the exact literal text, as the brief's
+  other text rows do ("What T61 uses from T60").
+- **(b) `vault merge`'s cap.** T60's merge path refuses in `MergeRecords` with its own `MergeCapRefusal`, before
+  `WriteAll`. It gets a rollback variant built as `CapRefusal`'s is: the parenthetical after the quoted `conflicts
+  --clear` command, and the order sentence before `Nothing was written.`. Its exact text is pinned, and the 64-entry
+  row points at it. A row for the plain text when not rolled back is added.
+- **(c) The `Older` lookup** is in `CheckEntryCaps`, once, for `WriteAll` and `MergeRecords` alike: an instance
+  method given the operation's `SeenSession`, looking up only when a cap fires. File ownership is unchanged
+  (`RecordVaultStore.cs`). The save-time R1 check runs before T60's sealing and cap in `WriteAll`, so in practice
+  `MergeRecords` is the variant's real caller. Unit rows on `CheckEntryCaps` cover both callers' texts.
+- **(d) `conflicts --ack`/`--clear`** (and `restore --discarded`) ask for the rollback **before `OpenEntries`** and throw
+  at once: an R2 name gives the `Missing` refusal, never "not found". They don't use `Stageable`, because
+  `ConflictsCommand` returns 0 without `Commit` when nothing was staged. Rows for `--ack` and `--clear` on R2, and
+  `--ack` on R1 with open entries. Break-it-once checks for (c) and (d).
 
 ## Amendments (brief round 12: GLM r11 minors, at 0cd47ed)
 
@@ -902,19 +952,42 @@ valid (`init`, `slot accept` and every other caller save as before).
    written metadata at `MaxEntries` or `MaxEntryBytes`) the order sentence. In `Reindex` the text is the reindex
    refusal below for that one file.
 
-**Which lineage decides "at the cap"** (GLM r9 M-9). T60's cap refusal in `WriteAll` judges the lineage the write
-would produce (T60 brief, Task 3); the save-time check above judges the same written metadata. The staging refusal
+   Steps 2-3 run straight after step 1 (`CheckUnchanged`), before T60's sealing (`PrepareDiscarded`) and
+   `CheckEntryCaps` in `WriteAll` (round 13). A record that is both `Older` and over the cap therefore gets the
+   save-time refusal, which already carries the order sentence when the record is at the cap. `CheckEntryCaps`'
+   rollback variant is reached from `WriteAll` only when no save-time check ran (none does today besides
+   `CommitWrites` and `Reindex`, and `Reindex` refuses `Older` records first). Its real caller is `MergeRecords`, which
+   is never checked otherwise.
+
+**Which lineage decides "at the cap"** (GLM r9 M-9). T60's cap refusals in `CheckEntryCaps` (from `WriteAll` and
+`MergeRecords`) judge the lineage the write would produce (T60 brief, Task 3); the save-time check above judges the
+same written metadata. The staging refusal
 in `Commit` (below) writes nothing, so it judges the entry's **current** lineage as opened: the order sentence is
 added when that lineage holds `ValueLineageCodec.MaxEntries` entries or its encoded entries are `MaxEntryBytes`
 bytes, the state in which `vault merge` can't add one more. The two differ on purpose: staging says which repair
 order applies to the record as it is, the cap says whether this write fits.
 
-**How `WriteAll`'s cap refusal knows the record is `Older`** (GLM r9 M-9): the load that flagged it may have been an
-earlier operation (`vault merge` runs `LoadSecrets` first, `VaultCommand.cs:123`, and `MergeRecords` is never checked).
-So when T60's cap fires on a record, `WriteAll` re-reads `seen-records` and takes `SeenFloor.Check(floor, the record's
-state as this operation loaded it).Rollback`: `Older` gives the rollback variant pinned under "What T61 uses from T60",
-anything else (also no vault id, or a seen file Missing, Damaged, Unreadable or Newer) T60's plain text. The re-read
-fires no decrypt seam (the state is the one already loaded).
+**How the cap refusal knows the record is `Older`** (GLM r9 M-9; round 13, ruling c): the load that flagged it may
+have been an earlier operation (`vault merge` runs `LoadSecrets` first, `VaultCommand.cs:123`, and `MergeRecords` is
+never checked). **The lookup lives in `CheckEntryCaps`, once, for both callers.** It becomes an instance method
+taking the operation's `SeenSession` (null for `SaveSecrets`, which has none, and for a detached store or no vault id:
+then no lookup, T60's plain texts). When a cap fires on a record, and only then, it re-reads `seen-records` and takes
+`SeenFloor.Check(floor, the record's state as this operation loaded it).Rollback`, where "as loaded" means the
+session's merged `SeenRecord` for that file name:
+- for `CommitWrites`, the one from its `OpenForWrite`;
+- for `Reindex`, from its own `LoadRecords`;
+- for `MergeRecords`, this folder's state from its own load, before the incoming copy is merged (`loaded[fileName]`);
+- for a file name the session holds no state for (a new record), null, so never `Older`.
+
+`Older` passes `rolledBack: true` to `CapRefusal` (`merge: false`) or `MergeCapRefusal` (`merge: true`), giving the
+variants pinned under "What T61 uses from T60". Anything else gives T60's plain texts unchanged: no floor, `None`,
+`Missing`, no vault id, or a seen file Missing, Damaged, Unreadable or Newer. The re-read fires no decrypt seam
+(the state is the one already loaded). An Unreadable re-read prints its "can't be read now" warning under Task 1's
+rule and gives the plain text. A `TswapException` from it propagates (the cap check is before any write, the start of
+the write, as Task 1's start-of-operation rule). Neither `WriteAll` nor `MergeRecords` makes its own lookup. Both
+callers and `CheckEntryCaps` are in `RecordVaultStore.cs`, already this brief's file, so file ownership is unchanged
+(T443's edits are `RecordWrites.Next` and one metadata-path call site in `RecordVaultStore`, neither of them
+`CheckEntryCaps`, `CapRefusal`, `MergeCapRefusal` or their callers' cap lines).
 
 A record that only moved forward (a newer conflicted copy arrived, another process raised the floor from it) passes
 step 3, and the write goes on: the new copy is not one the write folded, so it stays and folds later, as today.
@@ -997,11 +1070,27 @@ add; the entry's current lineage, when there is an entry, says whether the cap s
 decides" above). `Burn` (`:149-153` at f2e3a5a; at 66c3620
 it calls `Stageable` at `VaultWriter.cs:151`) passes `refused: null`: it stages as today and records nothing, so a
 flagged `burn` writes (the design's one carve-out). **Every other staging path passes its kind**: `SetValue`,
-`SetFields`, `Delete`, and T60's `Acknowledge` and `ClearDiscarded` (if T60 stages one through `Stage` directly, route
-it through `Stageable` rather than leaving it unchecked). `Restore` and T60's `RestoreDiscarded` have one rule only
-(GLM r9 M-7): on a flagged record they throw at once (below) and never reach staging; on an unflagged one they stage
-as today (`Restore` through `Stage`, `VaultWriter.cs:192` at 66c3620), and `CommitWrites` sets the `RecordWrite`'s
-`Refused` to `RefusedWrite.Restore` for the save-time check. `Commit` (`:201-215` at f2e3a5a) throws, after
+`SetFields` and `Delete`. `Restore`, and T60's `RestoreDiscarded`, `Acknowledge` and `ClearDiscarded`, have one rule
+only (GLM r9 M-7; round 13, ruling d): on a flagged record they throw the `Older` or `Missing` refusal at once (below)
+and never reach staging. On an unflagged record they stage as today (`Restore` through `Stage`, `VaultWriter.cs:192` at
+66c3620; the three T60 methods through `Stage` after `OpenEntries`, `VaultWriter.cs:212-276` at e909db0), and
+`CommitWrites` sets the `RecordWrite`'s `Refused` (`RefusedWrite.Restore` for a restore of either kind,
+`RefusedWrite.Lineage` for a `LineageWrite`) for the save-time check.
+
+**Why `--ack` and `--clear` throw at once rather than through `Stageable`** (round 13, ruling d): T60's `Acknowledge`
+and `ClearDiscarded` start with `OpenEntries` (`VaultWriter.cs:281-297` at e909db0), which throws the unreadable
+refusal and `Secret 'x' not found` before anything is staged. An R2 name (no file) would therefore get "not found".
+`ConflictsCommand` also returns 0 without calling `Commit` when nothing was staged (`--ack`:
+`ConflictsCommand.cs:285-290`; `--clear`: `No value conflicts for 'x'.`, `:311-315`), so a refusal deferred to `Commit`
+would never be printed. So each of the three T60 methods (`RestoreDiscarded`, `Acknowledge`, `ClearDiscarded`)
+asks `RollbackOf` for the name **first, before `OpenEntries`** (the open itself runs, since `RollbackOf` needs the
+session's check, but none of `OpenEntries`' refusals is reached), and throws the refusal for `Older` or `Missing`.
+`Restore` keeps its order below. A rolled-back record refuses with the R1 or R2 refusal
+naming it, never with "not found" or the unreadable refusal. A flagged record is never also unreadable: R1 and R2
+come only from a checked state or from no file at all, and an R3 record is neither (Task 2, "An R3 record raises
+nothing"). So putting the rollback check first contradicts nothing in `Restore`'s order below. The order sentence
+follows the same rule as `Commit`'s ("Which lineage decides" above, on the entry's lineage as opened). On an R2 name
+there is no entry and so no order sentence. `Commit` (`:201-215` at f2e3a5a) throws, after
 the unreadable refusal and before `CommitWrites`, for the ordinally first name, exit 1, nothing written:
 
 - `Older`: `Refused: the record of '<name>' is older than the copy this machine saw (see the warning above), so
@@ -1025,19 +1114,23 @@ the unreadable refusal and before `CommitWrites`, for the ordinally first name, 
   it calls `writer.Delete(name)` and `writer.Commit()`, which throw the `Missing` refusal with the line above.
 - when the record is also at T60's entry cap, before `Nothing was written.`: `Because it also holds as many set-aside
   values as a record can store, repair it in this order: 'sudo tswap vault accept-rollback <name>', then 'sudo tswap
-  conflicts --clear <name>', then 'sudo tswap vault merge <a newer copy>' if one exists.` The same sentence is in
-  T60's cap refusal in `WriteAll` when it fires on an `Older` record, whose full text is pinned under "What T61 uses
-  from T60" (T60 brief at e4f415b, Task 3: `MergeRecords` passes `CapExemption.None`, so `vault merge` is capped).
+  conflicts --clear <name>', then 'sudo tswap vault merge <a newer copy>' if one exists.` The same sentence ends both
+  of T60's cap refusals' rollback variants (`CapRefusal` and `MergeCapRefusal` with `rolledBack: true`, from
+  `CheckEntryCaps`, for `WriteAll` and `MergeRecords` alike), whose full texts are pinned under "What T61 uses from
+  T60". T60 as merged caps `MergeRecords`' writes (`CheckEntryCaps(..., merge: true)`, `RecordVaultStore.cs:2446` at
+  e909db0), so the 64-entry row below can be built.
 - order of the lines: the refusal sentence, then the delete line, then the order sentence, then `Nothing was
-  written.` If T60 as merged doesn't cap `MergeRecords`' writes,
-  stop and report: the 64-entry row below can't be built without it.
+  written.`
 
 `Restore` (`:168-193` at f2e3a5a), and T60's `RestoreDiscarded`, throw the refusal at once, before decrypting
 anything, exit 1, in this order (GLM r3 M-7; fail-closed: a rolled-back record is never answered from its rolled-back
 contents): first the unreadable-record refusal (`ThrowIfUnreadable`, as today), then the `Older` or `Missing`
 refusal, and only then today's `Secret '<name>' not found` and `no previous value` (`Restore`) or T60's refusals in
-T60's order (`RestoreDiscarded`). So `restore x` on an R2 name gives the `Missing` refusal, not "not found", and on an
-R1 record with no previous value the `Older` refusal. This
+T60's order (`RestoreDiscarded`, `Acknowledge`, `ClearDiscarded`: the rollback check before `OpenEntries`, as said
+above; the unreadable refusal and the rollback refusals never apply to one record, so the two orders agree). So
+`restore x` on an R2 name gives the `Missing` refusal, not "not found", and on an R1 record with no previous value the
+`Older` refusal; `conflicts --ack x` and `conflicts --clear x` on an R2 name give the `Missing` refusal, not "not
+found". This
 covers `create`, `ingest`, `add`, `rotate`, `ingest --rotate`, `restore`, `delete`, `field set`/`unset`/`adopt`,
 `import`, `conflicts --ack`/`--clear` and `restore --discarded`. `vault merge` is never refused (it is the repair).
 `Reindex` (`:1401-1430`) refuses, after its unreadable check and before writing, on `Older` records only (it writes no
@@ -1076,10 +1169,16 @@ Tests (`RollbackDetectionTests`: `FleetMachine` A, B, C sharing or copying one v
 | A burns `v10`; B rotates to `v12`; sync; `names`, `rotate` on A | no warning; `rotate` works |
 | A and B burn `v10` concurrently; sync | no warning |
 | `conflicts --ack`, `--clear`, `restore --discarded` on an R1 record | each the `Older` refusal |
+| `conflicts --ack x` where `x` is R2 (floored, its record file gone, no copy) (round 13, ruling d) | the `Missing` refusal naming `x`, exit 1; not `Secret 'x' not found`; nothing written (`records/` unchanged) |
+| `conflicts --clear x` where `x` is R2 (as above) (round 13, ruling d) | the `Missing` refusal naming `x`, exit 1; not `Secret 'x' not found` and not `No value conflicts for 'x'.`; nothing written |
+| `conflicts --ack x` on an R1 record that holds open entries (round 13, ruling d) | the `Older` refusal, exit 1; not `✓ Acknowledged …`; the record's bytes unchanged |
 | `restore x` on an R2 name; `restore y` on an R1 record never rotated (no previous value); `restore --discarded y` on an R1 record with no entry | the `Missing` refusal; the `Older` refusal; the `Older` refusal; each exit 1, nothing decrypted (`ValueDecrypted` empty) |
 | `{{x:discarded}}` on an R1 record | the value given to the child; the R1 text on stderr |
 | `delete x` on a flagged record; then `accept-rollback x`, `delete x` | the refusal with the delete line; then deleted |
-| a rolled-back record at 64 entries: `vault merge` (adds one), `conflicts --clear`; then `accept-rollback`, `--clear`, `vault merge` | the first two refused (cap, rollback), both with the order sentence; the sequence works |
+| a rolled-back record at 64 entries: `vault merge` (adds one), `conflicts --clear`; then `accept-rollback`, `--clear`, `vault merge` | the first two refused, both with the order sentence: `vault merge` with exactly the `MergeCapRefusal(x, rolledBack: true)` text pinned under "What T61 uses from T60" (the literal text, `256 KiB` written out; round 13, rulings a-b), `conflicts --clear` with the `Older` refusal plus the order sentence; nothing written by either; then the sequence works |
+| the same 64-entry record **not** rolled back (no floor above it): `vault merge` (adds one) | T60's plain `MergeCapRefusal` text exactly, no parenthetical, no order sentence (round 13) |
+| P1 opens `x` (64 entries) for `rotate`; `BeforeSaveCheck` makes `x` `Older` (as the save-time rows do); P1 commits | the save-time `Older` refusal with the order sentence; nothing written |
+| `CheckEntryCaps` unit rows (an internal seam: a store, a `SeenSession` holding the record's `SeenRecord`, a floor written to `seen-records`): `merge: false` and `merge: true`, each with the floor `Older` than the session's state, and with no floor, `None`, `Missing`, no vault id, and a Missing, Damaged, Newer or Unreadable seen file | `Older`: exactly the `CapRefusal`/`MergeCapRefusal` rollback variant; each other case: T60's plain text exactly |
 | `vault reindex` with an R1 record | the reindex refusal naming its file; nothing written |
 | a command on an unchanged vault | `seen-records` bytes and mtime unchanged |
 | `seen-records` missing; another vault id's file only; content naming another vault id; not JSON | baseline, no text / baseline, no text / the damaged warning, no floor / the damaged warning; nothing refused |
@@ -1175,7 +1274,11 @@ a newer-format lineage (that row warns); let `DeleteCommand` return "not found" 
 prints "not found"); decode every file at save instead of only the changed ones (the `add a` decryption row lists
 `a`'s file twice); call `ReadKeyring()` without the `FileExists` guard (the `BareRecordVault` row throws "has no
 keyring file"); raise a written record from its written state only (the planted-copy R4 row is silent); throw the
-save-time refusal without printing the R1 text first (the `BeforeSaveCheck` put-back row finds no R1 text).
+save-time refusal without printing the R1 text first (the `BeforeSaveCheck` put-back row finds no R1 text). Round 13:
+make the `Older` lookup in `WriteAll` only, not in `CheckEntryCaps` (the 64-entry `vault merge` row gets T60's plain
+`MergeCapRefusal`); put the rollback check after `OpenEntries` in `ClearDiscarded` (the R2 `conflicts --clear` row
+prints `Secret 'x' not found`); defer `Acknowledge`'s refusal to `Commit` through `Stageable` (the R1 `--ack` row exits
+0 with no refusal).
 
 ## Task 3: the keyring check, the unlock texts and `restore-slots`
 
