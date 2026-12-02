@@ -149,7 +149,7 @@ After every other check, `tocomment` also looks for each stored multi-line value
 (spaces, tabs, line breaks) removed, so it finds one whatever the block's header, indentation, chomping or folding
 (a folded `>` block included); a value shorter than 8 characters only where it stands alone. Such a value over
 several lines that nothing replaced or reported is reported, never converted:
-`Warning: lines N-M hold a value tswap has ('<name>') that it couldn't convert. Check it by hand.` For a block that
+`Warning: lines N-M hold a value tswap has ('<token>') that it couldn't convert. Check it by hand.` For a block that
 holds such a value this line takes the place of the block's header warning; a block holding no stored value keeps
 its warning. Each occurrence is reported once, also where it lies inside another report's lines. The extra scan costs
 about 7% of a run (a 10,000-line file, 500 stored values: 1.43 s against 1.33 s). With any of these warnings the run
@@ -405,7 +405,8 @@ nothing. `--clear` and `restore --discarded` are exempt from both caps, since ea
 a merge grew past a cap can stay past it after them until enough values are dropped; meanwhile a `burn` of it is
 refused by the 256 KiB cap (`burn` is exempt from the count only), and value, field and `--ack` writes by either cap,
 while `--clear`, `restore --discarded` and `delete` still write. The warning that a value version "was kept as it is
-without fingerprints" can print before such a refusal; nothing is written then.
+without fingerprints" can print before a write is refused, by a cap or because a newer tswap wrote the record's list
+(below); nothing is written then.
 
 **Burning a set-aside value.** There is no burn of one in place: put it back, burn it, then put the other value back
 (`sudo tswap restore x --discarded`, `tswap burn x "<reason>"`, `sudo tswap restore x`). `run` and `apply` warn when
