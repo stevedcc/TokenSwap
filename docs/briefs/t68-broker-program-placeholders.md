@@ -57,7 +57,7 @@ a follow-up issue, not a defect here.
 
 | File | Also edited by | What this brief changes |
 |---|---|---|
-| `TswapCore/Validation.cs` | T67 Task 2 (`:947`, one call) | twelve new `internal` members after `ProgramPositions` (`:297`; `KnownProgramNames` initialised lazily, see Design) and one new private list, `WrapperZeroArgFlags` (read only by `WrapperOptionsExplained`); `WrapperValued` and every other existing set untouched |
+| `TswapCore/Validation.cs` | T67 Task 2 (`:947`, one call) | thirteen new `internal` members after `ProgramPositions` (`:297`; `KnownProgramNames` initialised lazily, see Design) and one new private list, `WrapperZeroArgFlags` (read only by `WrapperOptionsExplained`); `WrapperValued` and every other existing set untouched |
 | `TswapCore/Broker/Templates/BrokerTemplatePolicy.cs` | T67 Task 3 (a check after `:265-266`) | in `BrokerTemplateValidator` (`:174`): a new check in `Validate` (`:226`) after the unused-argument check (`:303-304`), a private method `ProgramPlaceholderRefusal`, the private name lists of "Name families" (`InterpreterNames`, `AllAfterInterpreters`, `PackageManagers`, `ProgramRunners`), the family matcher, three private regexes, built once (QEMU, the dynamic loader, musl's `libc`) and the private option lists of rules F and H |
 | `TswapTests/BrokerTemplateConfigTests.cs` | T67 Task 3 (new rows) | new theories |
 | `docs/BROKER.md` | T67 Task 3 (a bullet after `:723`) | `:722` and new bullets after T67's |
@@ -101,7 +101,7 @@ case-sensitively; program names ignore case and match by family.
 
 ## Design
 
-Twelve new `internal` members in `Validation.cs`, after `ProgramPositions` (`:297`), reading existing sets and walks, plus one new private list. `KnownProgramNames` is built on first use (`field ??=`), not by a static initialiser: C# runs static initialisers in textual order, and the sets it reads (`Wrappers` `:542`, `Interpreters` `:503`, `CodeRunners` `:531`, `AwkNames` `:534`, `ShellAsUser` `:556`, `SubcommandTools` `:1111`, `TrustedWrappers` `:1436`) are declared after `:297`, so an initialiser there would read them while still null (GLM r9 M-8):
+Thirteen new `internal` members in `Validation.cs`, after `ProgramPositions` (`:297`), reading existing sets and walks, plus one new private list. `KnownProgramNames` is built on first use (`field ??=`), not by a static initialiser: C# runs static initialisers in textual order, and the sets it reads (`Wrappers` `:542`, `Interpreters` `:503`, `CodeRunners` `:531`, `AwkNames` `:534`, `ShellAsUser` `:556`, `SubcommandTools` `:1111`, `TrustedWrappers` `:1436`) are declared after `:297`, so an initialiser there would read them while still null (GLM r9 M-8):
 
 ```csharp
 /// <summary>Brief T68: whether <paramref name="word"/>, at a program position, runs a later word or reads options that
@@ -125,6 +125,12 @@ internal static string ProgramNameOf(string word) => ProgramName(word);
 /// <summary>Brief T68: whether ssh's option letter <paramref name="letter"/> takes a value (<see cref="SshValued"/>).</summary>
 internal static bool SshTakesValue(char letter) => SshValued.Contains(letter);
 
+/// <summary>Brief T68 (round 11): whether <paramref name="option"/> takes a separate value after the wrapper
+/// <paramref name="wrapper"/> (<see cref="WrapperValued"/>; chroot's <c>--userspec</c>, <c>--groups</c>), so rule F
+/// reads <c>run</c>'s list instead of a copy that could drift fail-open.</summary>
+internal static bool WrapperTakesValue(string wrapper, string option) =>
+    WrapperValued.TryGetValue(ProgramName(wrapper), out var values) && values.Contains(option);
+
 /// <summary>Brief T68: every program name <c>run</c>'s walks know, for the broker's family match: <see cref="Wrappers"/>,
 /// <see cref="SubcommandTools"/>, the <see cref="Interpreters"/> keys, <see cref="AwkNames"/>, <see cref="CodeRunners"/>,
 /// <see cref="BlockedCommands"/>, <see cref="ShellAsUser"/>, <c>python</c>, <c>pypy</c>, <c>pwsh</c>, <c>powershell</c>,
@@ -139,7 +145,8 @@ internal static IReadOnlySet<string> KnownProgramNames =>
 /// <see cref="CheckInterpreter"/> reads them, a valued letter taking the rest of the cluster or the next word, which is
 /// then passed over), a long option (cut at <c>=</c>) is in <c>InlineLong</c> or <c>ValuedLong</c>, and a word that is
 /// exactly <c>--</c> is explained; a <c>+</c> word of a <c>Plus</c> shell is read as a cluster, as
-/// <see cref="CheckInterpreter"/> reads it. True when the region holds no word; false at the first word that isn't
+/// <see cref="CheckInterpreter"/> reads it, except that <c>Inline</c> letters count only in a word starting with
+/// <c>-</c> (<c>:1762</c>). True when the region holds no word; false at the first word that isn't
 /// explained. Rule D calls it only for an interpreter that isn't in the all-after list (pwsh, powershell, deno and cmd,
 /// which have no table, are in that list, as is awk, which has no table either (its own branch, <c>:728-775</c>);
 /// expect, jshell and bun have tables but are in it too). For an interpreter with no table it returns false.</summary>
@@ -162,7 +169,10 @@ internal static bool WrapperOptionsExplained(IReadOnlyList<string> argv, int wra
 // Consulted only by WrapperOptionsExplained, after WrapperValued, never by WrappedCommand or CheckWrapper (a word
 // listed in WrapperValued has its next word skipped as a value; a flag must not). sudo: src/parse_args.c,
 // sudo_short_opts = "+Aa:BbC:c:D:Eeg:Hh::iKklNnPp:R:r:SsT:t:U:u:Vv", and the matching long options. -e, -i, -s, -l,
-// -v are left out on purpose (they change what the command words mean, or run nothing).
+// -v are left out on purpose (they change what the command words mean, or run nothing). Only the bare spellings are
+// zero-argument: -E and --preserve-env take a list when attached (--preserve-env=PATH, optional_argument), which is
+// not listed and stays unknown; -h is h:: (attached, or the next word by parse_args.c's own special case), which is why
+// it is in WrapperValued; glibc getopt_long accepts abbreviations, which are not listed and stay unknown.
 private static readonly Dictionary<string, string[]> WrapperZeroArgFlags = new(StringComparer.OrdinalIgnoreCase)
 {
     ["sudo"] = ["-n", "-E", "-H", "-k", "-K", "--non-interactive", "--preserve-env", "--set-home", "--reset-timestamp",
@@ -172,14 +182,16 @@ private static readonly Dictionary<string, string[]> WrapperZeroArgFlags = new(S
 The cluster letters for sudo are `n`, `E`, `H`, `k`, `K`: `-nE` is explained, `-nu` (with the valued `u`) is not. Long
 options are matched by exact name only; an abbreviation (`--non-int`) and BSD sudo's `-c class` (R119) stay unknown.
 Other wrappers get flags here only when they are verified the same way, against the tool's own parser, with the
-source cited in the comment; this brief adds none for them (chrt's `-P`/`-U`/`-X` and flock's `--start`/`--length`/`--fd`
+source cited in the comment; this brief adds none for them (chrt's `-P`/`-U`/`-X` and flock's `--start`/`--length`
 take values and stay unknown).
 ```csharp
 
 /// <summary>Brief T68: the position where the <c>wsl</c>/<c>wslg</c> word at <paramref name="wslPos"/> starts its
 /// command, as <see cref="WalkWsl"/> finds it (after <c>-e</c>/<c>--exec</c>/<c>--</c>/<c>--shell-type none</c>, or the
-/// first bare word in shell mode; the wsl or wslg spelling taken as <c>NameBashWord(word, windows: false).Known</c>,
-/// as <c>BashScan</c> does, so <c>wslg.</c> and <c>wsl.exe:x</c> work), as an argv index (<c>wslPos + 1 + Command</c>); <c>argv.Count</c> when the walk
+/// first bare word in shell mode; the word at <paramref name="wslPos"/> is wsl or wslg when
+/// <c>NameBashWord(word, windows: false).Kind == BashWord.Wsl</c>, as <c>BashScan</c> does, so <c>wslg.</c> and
+/// <c>wsl.exe:x</c> work, and <c>.Known</c> then carries which of the two; <c>Known</c> alone is not the test, since it
+/// is set for every wrapper word), as an argv index (<c>wslPos + 1 + Command</c>); <c>argv.Count</c> when the walk
 /// neither ends nor finds a command; null whenever the walk ends (<c>Ended</c>), whatever its verdict.</summary>
 internal static int? WslCommandStart(IReadOnlyList<string> argv, int wslPos);
 
@@ -231,8 +243,9 @@ IReadOnlyDictionary<string, BrokerTemplateArg> args)` returning the refusal text
   normalises the name: it strips `.exe`, `.cmd`, `.bat`, `.com`, a stream suffix and trailing dots and spaces, so
   that part only documents the rule). `python3.12`, `python3.13t`, `python3.12-dbg`, `PHP8.2`, `pip3.11`, `node22`,
   `kubectl1.29`, `ruby3.1-dbg` and `tclsh8.6` are in the families of `python`, `php`, `pip`, `node`, `kubectl`, `ruby`
-  and `tclsh`; `node-gyp`, `php-fpm` and `rm` are not (a version must start with a digit). Each matcher is a
-  `static readonly Regex` built once per base name. The broker's own lists below, and the program names rules F and H
+  and `tclsh`; `node-gyp`, `php-fpm` and `rm` are not (a version must start with a digit). Each list has one
+  `static readonly Regex`, an alternation of its base names, declared after the list it is built from (static
+  initialisers run in textual order). The broker's own lists below, and the program names rules F and H
   compare (`sudo`, `chroot`, `doas`, `rsync`, `ssh`), are matched this way; the `Validation` members that read `run`'s
   sets (`RunsALaterWord`, `IsInterpreterWord`, `IsSubcommandTool`, `IsExecSubcommand`) stay exact, and rule V refuses
   after a family member they don't know. The lists:
@@ -248,9 +261,9 @@ IReadOnlyDictionary<string, BrokerTemplateArg> args)` returning the refusal text
   - `PackageManagers` (rule E): `npm`, `pnpm`, `yarn`, `uv`, `poetry`, `pipenv`, `pdm`, `hatch`, `conda`, `pixi`,
     `bundle`.
   - `ProgramRunners` (rule G), listed there.
-  - Two small option lists the broker keeps itself (not read from `run`'s private sets): find's group options `-exec`,
-    `-execdir`, `-ok`, `-okdir` (for `R(k)` and rule C's groups) and chroot's valued options `--userspec`, `--groups`
-    (for rule F's leading positional).
+  - One small option list the broker keeps itself (not read from `run`'s private sets): find's group options `-exec`,
+    `-execdir`, `-ok`, `-okdir` (for `R(k)` and rule C's groups). chroot's valued options (`--userspec`, `--groups`, for
+    rule F's leading positional) come from `Validation.WrapperTakesValue("chroot", …)` (GLM r10 minor 5).
     For the subcommand tools that aren't package managers rule E knows only `run`'s `ExecSubcommands` (`run exec x
     dlx shell enter debug attach start create compose`), the two slots and the option clauses; their other subcommands
     are brief T68b's (Scope). The package managers (`npm`, `pnpm`, `yarn`, `uv`, `poetry`, `pipenv`, `pdm`, `hatch`,
@@ -387,9 +400,7 @@ interpreter with an option `run`'s table doesn't list before its script (`node -
 flag not in `WrapperZeroArgFlags` (`flock -n /run/lock/x ./x {a}`, `time -v ./x {a}`, `setsid -w ./x {a}`, `doas -n ./x {a}`, `sudo -B
 ./x {a}`; `sudo -n`, `-E`, `-H`, `-k`, `-K` are listed and load), a trusted wrapper with no command (`sudo -u {user}`:
 sudo would start that user's shell), an option's value before a script (`bash -o {opt} ./x.sh`, `python3
--W {w} ./x.py`, `perl -I {dir} x.pl`, `node -r {mod} x.js`), `wsl -u {user}`, `toolbox create {d}`, everything after
-a literal `install`, `launch`, `plugin`, `set`, `apply`, `replace`, `patch`, `rsh`, `load` or `import` after a subcommand
-tool,
+-W {w} ./x.py`, `perl -I {dir} x.pl`, `node -r {mod} x.js`), `wsl -u {user}`, `toolbox create {d}`,
 attached option values of a trusted wrapper (`sudo -u{user}`, `sudo --user={user}`, `timeout -s{sig}`, `nice -n{n}`:
 write them as separate words), a dash-capable argument of a script when the interpreter is the template's program
 (`["/bin/bash", "./x.sh", "{opt}"]` with `allow_leading_dash`, while `sudo ./x.sh {opt}` loads), launcher and
@@ -397,8 +408,11 @@ package-manager run forms (`java -jar app.jar {arg}`, `dotnet run -- {arg}`, `go
 `uv run ./deploy.py {a}`, `poetry run …`, `bundle exec rake … {a}`, `npm test -- {a}`), a versioned interpreter's
 script arguments (`ruby3.1 ./x.rb {a}`), `command -v {name}`, `doas -C {conf}`, everything after `bun`
 (`bun ./x.ts {a}`), `ssh -vl {user} host` (a cluster; write `-l {user}` as its own word), `runuser -u {user} cmd`, `wsl
---cd {dir}` (refused by rule B although wsl reads `--cd`'s value whole), and everything after a literal `build`, `ssh` or
-`kube` after a subcommand tool (`docker build …`). The
+--cd {dir}` (refused by rule B although wsl reads `--cd`'s value whole), an interpreter option its table leaves out
+before the script (`php -f x.php {a}`), and a trusted wrapper's attached option (`stdbuf -oL ./x {a}`). After a tool
+with subcommands only the two slots, `run`'s `ExecSubcommands` words (and words whose file name is one, such as
+`deploy/x`) and the option clauses refuse; other subcommands (`docker plugin install {name}`, `kubectl apply -n prod
+{file}`, `docker build --file Dockerfile {ctx}`, `oc rsh pod {cmd}`) load under this brief and are brief T68b's. The
 operator writes the word as a literal or calls a script of their own that takes the value. **Unknown programs stay
 allowed** (controller ruling 2026-12-01): a program in none of `run`'s sets and not in `ProgramRunners` is a plain
 program, its later words its arguments; refusing after every unmodelled program would refuse nearly every real template
@@ -465,7 +479,7 @@ Refused (the message contains `argv[k] ('<the word>') holds a placeholder`):
 | R53 | `["/usr/bin/poetry", "add", "requests", "{dep}"]` | 3 | E (package manager) |
 | R54 | `["/usr/bin/kubectl", "get", "pods", "--kubeconfig={cfg}"]` | 3 | E (option word) |
 | R55 | `["/usr/bin/kubectl", "get", "pods", "--kubeconfig", "{cfg}"]` | 4 | E (after an option word) |
-| R56 | `["/usr/bin/kubectl", "scale", "--replicas", "{n}", "deploy/x"]` | 3 | E (after an option word) |
+| R56 | `["/usr/bin/kubectl", "scale", "--replicas", "{n}", "deploy/web"]` | 3 | E (after an option word; traced: no slot, no word names an exec word, word `k - 1` is `--replicas`) |
 | R57 | `["/usr/bin/doas", "-C", "{conf}", "./deploy.sh"]` | 2 | F |
 | R58 | `["/usr/bin/sshpass", "-e", "{prog}"]` | 2 | G |
 | R59 | `["/usr/bin/docker", "{sub}", "img"]` | 1 | E (slot) |
@@ -608,6 +622,8 @@ Loads (each asserts the parsed policy holds the template, with `Program` equal t
 Break it once (each in the commit message). Every prediction below was traced through the rules and `run`'s walks
 (round 6): the rows named fail under the mutation; rows not named may or may not.
 - Drop the whole check. Every R row but R101 and R131 (refused by the existing check) and every I row must fail.
+- Drop rule A. R1-R6, R12, R37, R38 and R47-R49 must fail (R15 stays refused by C, R27 and R44 by H, R70, R114 and
+  R115 by T; GLM r10's trace, checked row by row).
 - Rule A with segment replacement (each argument segment replaced, literal text kept) instead of the whole word. R37,
   R38, R47, R48 and R49 must fail.
 - Drop rule B. R11, R121-R123, R129 and R130 must fail. Rule B without its management part (option values only):
@@ -622,6 +638,8 @@ Break it once (each in the commit message). Every prediction below was traced th
 - Drop D's unexplained-option clause. R81, R97-R99 and R105-R110 must fail.
 - That clause with round 4's region (only `--` words before the first non-option). R81, R99, R105-R110 must fail.
 - `--` not explained. L20 must fail.
+- `OptionRegionExplained` not passing over a valued letter's separate value. IL2 must fail (`ignore` is read as an
+  unexplained word).
 - Drop rule E's package-manager clause. R51, R52 and R53 must fail (their middle words are in no exec-word list; R18
   stays refused by the two-slot clause, R50 by the option-word clause).
 - Drop rule E's two-slot clause. R59 and R159 must fail. The two-slot clause as `P(k) + 1` only: R159 must fail.
@@ -680,7 +698,8 @@ If an existing broker test's template is now refused, stop and list it.
     where a value can start with `-`, and not anywhere after `run`, `exec`, `x`, `dlx`, `shell`, `enter`, `debug`,
     `attach`, `start`, `create` or `compose` (or a word whose file name is one of those, such as `./x` or `deploy/x`).
     The check knows no other subcommand of these tools: review a template that calls one that runs, installs or
-    publishes something (`flatpak spawn`, `kubectl apply`, `docker image push`, `oc observe`, …).
+    publishes something (`flatpak spawn`, `kubectl apply`, `docker image push`, `oc observe`, `docker build --file
+    Dockerfile {ctx}`, `oc rsh pod {cmd}`, …); these load.
     `kubectl config use-context {ctx}` loads and picks the server the client talks to (`oc login {server}` is refused,
     a placeholder in the first two words): allow it only if that is intended."
   - "After a trusted wrapper (`sudo`, `doas`, `timeout`, `nice`, `flock`, `chrt`, …), an option the check doesn't model
@@ -719,7 +738,8 @@ If an existing broker test's template is now refused, stop and list it.
   broker refuse its whole configuration at load; then the common shapes it now over-refuses (from the accepted
   over-refusals above: `python3 -u ./x.py {a}`, `bash -e ./x.sh {a}`, `node --no-warnings ./x.js {a}`, `kubectl get pods
   -n {ns}`, `docker pull {image}`, `docker run img … {a}`, `kubectl set image deploy/x app={tag}`, `flock -n …`,
-  `doas -n …`, and the rest), so an operator can check a `broker.json` before upgrading.
+  `doas -n …`, `php -f x.php {a}`, `stdbuf -oL …`, and the rest of that list, which names no subcommand beyond `run`'s
+  exec words), so an operator can check a `broker.json` before upgrading.
 - `docs/broker-threat-model.md:529-531`, after T67's sentence: "A placeholder where a caller's value could choose the
   program or the code (a wrapper's command, an interpreter's script, an option that runs code, a word whose value
   could move them) is refused at load too, as far as the check knows the program ([BROKER.md](BROKER.md#the-argv-rules)). tswap refuses
@@ -741,7 +761,9 @@ a folder) could move the command. Write those words as literals. A template like
   `apt install {pkg}`, `helm --post-renderer {x}`, `ncat -e {x}`, `socat … EXEC:{x}`, `redis-cli --eval {x}`, `nmap
   --script {x}`, positional code (`sqlite3 {db} {sql}`, `psql -c {sql}`, `mysql -e {sql}`), `vim -s {script}`. `docs/BROKER.md`'s
   own `psql … -f /srv/reports/{report}.sql` example (`:779-818`) is one: its residual sentence says so. Propose one
-  issue in the report (with `run`'s `CheckSsh` `--` gap), naming also `systemctl`, `service`, `crontab`, `perf`, `rr`,
+  issue in the report (with `run`'s `CheckSsh` `--` gap, and `run`'s `WrapperValued` lacking flock's `--start`/
+  `--length` and chrt's `-P`/`-U`/`-X`, so `tswap run flock --start 0 /run/lock/x bash -c …` walks to `/run/lock/x`
+  as the command), naming also `systemctl`, `service`, `crontab`, `perf`, `rr`,
   `crictl`/`ctr`/`runc`, `buildah`/`skopeo`, `mosh --ssh`, `lftp -e`, `ansible -m shell -a`, `tox`, `pytest`,
   `gradle`, `mvn`, `sbt`, `lein`, `sudoedit`, `ipython`, `dart`, `swift`, `jq -f`, `octave`, `gnuplot`, `perl6`,
   `micropython`, `qjs`, `dnf`/`apk`/`pacman`/`brew`, `direnv exec`, `op run --cmd`, `aws-vault exec`, `kubectl delete -n
@@ -751,7 +773,7 @@ a folder) could move the command. Write those words as literals. A template like
   (`wsl -e ./x {a}` loads, pinned by `AWslArgvWithExec_Loads`), and `importctl` (the image verbs machinectl moved
   there in systemd 256), `distrobox-export` and `distrobox-host-exec` (separate programs, in no list).
 - Subcommands of the tools with subcommands beyond rule E's clauses (`flatpak spawn`, `oc observe`, `docker image
-  push`, `kubectl apply`, `lxc file push`, …): brief T68b (`docs/briefs/t68b-broker-subcommand-allowlist.md`, a
+  push`, `kubectl apply`, `snap install`, …): brief T68b (`docs/briefs/t68b-broker-subcommand-allowlist.md`, a
   draft allow-list), not a residual of this brief. Rounds 8 and 9 tried a per-tool blocklist; each review found one
   more missing verb, so it moved there.
 - A placeholder filled into a template at call time is not checked again (the check is at load); the rules above are
@@ -951,3 +973,15 @@ read every tracked file.
   `:1106-1107`). Moved to T68b with the table: GLM I-1, M-3 to M-7, M-9, M-10's subcommand items; MiMo I-1, M-1 to
   M-3. File ownership and the member count (twelve, plus `WrapperZeroArgFlags`) are unchanged apart from
   `SubcommandExecWords` leaving the broker's list.
+- **Brief round 11 (GLM r10 + MiMo r10, both not ready on the same two split leftovers; folded 2026-12-02).** I-1 (both):
+  the accepted-over-refusals paragraph still claimed refusals after `install`, `launch`, `plugin`, `set`, `apply`,
+  `replace`, `patch`, `rsh`, `load`, `import`, `build`, `ssh` and `kube`, which rule E no longer has. Both clauses are
+  gone, and the paragraph now says which subcommand shapes load and are T68b's. The breaking-section list draws only
+  from the corrected paragraph, and docs bullet 3 names `docker build --file Dockerfile {ctx}` and `oc rsh pod {cmd}`
+  as loading. I-2 (both): R56's `deploy/x` named the exec word `x`, so dropping the option clauses didn't free it; its
+  target is now `deploy/web`, traced to the option clause alone. GLM minors: a drop-rule-A mutation (1), an IL2
+  mutation for `OptionRegionExplained`'s value skip (2), `Inline` letters only in a `-` word (3), one regex per list
+  declared after it (4), a thirteenth member `WrapperTakesValue` for chroot's valued options instead of a copy (5),
+  `php -f` and `stdbuf -oL` as over-refusals (6), the sudo comment's bare spellings (7), the flock/chrt `run` gaps in
+  the proposed issue (8). MiMo minors: `WslCommandStart` tests `.Kind == BashWord.Wsl` (M-1), flock's non-existent
+  `--fd` is dropped (M-2). Sweep for references to the moved table, rows and words: see the round-11 reply.
