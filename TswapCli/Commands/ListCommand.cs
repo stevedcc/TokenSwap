@@ -18,8 +18,10 @@ public sealed class ListCommand : ICliCommand
         using var view = ctx.OpenVault(key);
         try
         {
-            var secrets = view.LoadAll(FormatTwoRecords.Decode).Secrets;
+            var metadata = view.LoadAll(FormatTwoRecords.Decode);
+            var secrets = metadata.Secrets;
             view.ThrowIfAnyUnreadable("list");
+            ConflictWarnings.Summary(ctx, metadata.Records);
             Write(ctx, secrets);
             return 0;
         }

@@ -5,7 +5,7 @@ namespace TswapCore;
 public static class Check
 {
     // Fix round 3: '# tswap: name:previous' markers are checked against the previous value.
-    private static readonly Regex MarkerRegex = new(@"#\s*tswap\s*:\s*([a-zA-Z0-9_-]+(?::previous|:totp)?)");
+    private static readonly Regex MarkerRegex = new(@"#\s*tswap\s*:\s*([a-zA-Z0-9_-]+(?::previous|:totp|:discarded)?)");
 
     /// <summary>
     /// One marker. Brief T20 (#315): <paramref name="UnderSecretData"/> when the marker line is inside a
@@ -155,8 +155,12 @@ public static class Check
         {
             var previous = marker.SecretName.EndsWith(SecretsDb.PreviousSuffix, StringComparison.Ordinal);
             // Brief T58: a ':totp' marker is checked from metadata like a plain one; the seed itself isn't tested.
+            // Brief T60 (#312): a ':discarded' marker is Missing when the secret is, or when it holds no value a merge set
+            // aside (from metadata; a newer-format lineage, which this build can't list, holds none it can use).
+            var discarded = marker.SecretName.EndsWith(SecretsDb.DiscardedSuffix, StringComparison.Ordinal);
             var name = previous ? marker.SecretName[..^SecretsDb.PreviousSuffix.Length]
                 : marker.SecretName.EndsWith(SecretsDb.TotpSuffix, StringComparison.Ordinal) ? marker.SecretName[..^SecretsDb.TotpSuffix.Length]
+                : discarded ? marker.SecretName[..^SecretsDb.DiscardedSuffix.Length]
                 : marker.SecretName;
             if (!db.Contains(name))
             {
@@ -165,12 +169,15 @@ public static class Check
             }
             if (previous && !db.HasPreviousValue(name))
                 return new CheckResult(marker, SecretStatus.Missing);
+            if (discarded && !db.HasDiscardedValue(name))
+                return new CheckResult(marker, SecretStatus.Missing);
             // Brief T20 (#315): missing > data-not-base64 > burned > ok.
             if (marker.UnderSecretData)
                 return new CheckResult(marker, SecretStatus.DataNotBase64);
             if (previous)
                 return new CheckResult(marker, SecretStatus.Ok);
-            return new CheckResult(marker, db.IsBurnedToken(name) ? SecretStatus.Burned : SecretStatus.Ok);
+            // Brief T60 (MiMo r15 M2): the whole token for ':discarded' (the entry's burn, not the current value's).
+            return new CheckResult(marker, db.IsBurnedToken(discarded ? marker.SecretName : name) ? SecretStatus.Burned : SecretStatus.Ok);
         }).ToList();
     }
 }

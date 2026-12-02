@@ -5,15 +5,16 @@ namespace TswapCore;
 public static class Apply
 {
     // Fix round 1, B: '# tswap: name:previous' names the value the last rotation replaced. Brief T58 (#374):
-    // '# tswap: name:totp' the current code of a TOTP seed. One suffix at most.
-    private static readonly Regex MarkerRegex = new(@"#\s*tswap\s*:\s*([a-zA-Z0-9_-]+(?::previous|:totp)?)");
+    // '# tswap: name:totp' the current code of a TOTP seed. Brief T60 (#312): '# tswap: name:discarded' the value a
+    // merge set aside. One suffix at most.
+    private static readonly Regex MarkerRegex = new(@"#\s*tswap\s*:\s*([a-zA-Z0-9_-]+(?::previous|:totp|:discarded)?)");
 
-    // Fix round 3/4: every marker on a line must be 'name', 'name:previous' or 'name:totp'; any other
+    // Fix round 3/4: every marker on a line must be 'name', 'name:previous', 'name:totp' or 'name:discarded'; any other
     // ':suffix' is a typo, refused (naming it) instead of applying 'name'.
     private static readonly Regex AnyMarkerRegex = new(@"#\s*tswap\s*:\s*([a-zA-Z0-9_-]+(?::[^\s#]*)*)");
     // #311: a secret name followed by '.' in a marker is a field (or a typo), never a request for the secret.
     private static readonly Regex DottedMarkerRegex = new(@"#\s*tswap\s*:\s*([a-zA-Z0-9_-]+)\.([^\s#]*)");
-    private static readonly Regex ValidMarkerTail = new(@"^[a-zA-Z0-9_-]+(?::previous|:totp)?$");
+    private static readonly Regex ValidMarkerTail = new(@"^[a-zA-Z0-9_-]+(?::previous|:totp|:discarded)?$");
     
     // Match empty string patterns with quotes: key: "" or key: ''
     private static readonly Regex EmptyValueRegex = new(@"^(.*[:=]\s*)([""'])\2(\s*)$");
@@ -71,14 +72,14 @@ public static class Apply
                 var shown = Validation.Printable(dotted.Value);
                 throw new TswapException((Validation.IsFieldName(dotted.Groups[2].Value)
                     ? Validation.FieldTokenMessage(shown, dotted.Groups[1].Value)
-                    : $"'{shown}' is not a valid marker: a marker is # tswap: NAME, # tswap: NAME:previous or # tswap: NAME:totp, " +
+                    : $"'{shown}' is not a valid marker: a marker is # tswap: NAME, # tswap: NAME:previous, # tswap: NAME:totp or # tswap: NAME:discarded, " +
                       "and fields aren't substituted into commands.") + $" (line {i + 1})");
             }
 
             foreach (Match marker in AnyMarkerRegex.Matches(line))
                 if (!ValidMarkerTail.IsMatch(marker.Groups[1].Value))
                     throw new TswapException(
-                        $"Unknown marker '# tswap: {marker.Groups[1].Value}' (line {i + 1}): the suffixes are ':previous' and ':totp'.");
+                        $"Unknown marker '# tswap: {marker.Groups[1].Value}' (line {i + 1}): the suffixes are ':previous', ':totp' and ':discarded'.");
 
             var secretName = markerMatch.Groups[1].Value;
 
@@ -86,6 +87,7 @@ public static class Apply
             var previous = secretName.EndsWith(SecretsDb.PreviousSuffix, StringComparison.Ordinal);
             var baseName = previous ? secretName[..^SecretsDb.PreviousSuffix.Length]
                 : secretName.EndsWith(SecretsDb.TotpSuffix, StringComparison.Ordinal) ? secretName[..^SecretsDb.TotpSuffix.Length]
+                : secretName.EndsWith(SecretsDb.DiscardedSuffix, StringComparison.Ordinal) ? secretName[..^SecretsDb.DiscardedSuffix.Length]
                 : secretName;
             if (!db.Contains(baseName))
             {
@@ -167,10 +169,11 @@ public static class Apply
 
     /// <summary>
     /// The end of a burned line's warning: rotate, or for a marker that gave a TOTP code (code review round 1), the
-    /// advice to replace the seed, which can't be rotated.
+    /// advice to replace the seed, which can't be rotated; brief T60 (#312): for a <c>:discarded</c> marker, the advice to
+    /// drop the value a merge set aside (<see cref="Totp.CommandValues.BurnedAdvice"/>).
     /// </summary>
     private static string BurnedAdvice(ISecretLookup db, string marker) =>
-        db is Totp.CommandValues values && values.GaveCode(marker) ? values.BurnedSeedAdvice(marker) : "rotate this secret after use";
+        (db as Totp.CommandValues)?.BurnedAdvice(marker) ?? "rotate this secret after use";
 
     /// <summary>
     /// Brief T20 (#315): a line whose separator (the last non-space character of the prefix) is

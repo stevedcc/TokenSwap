@@ -100,6 +100,8 @@ public sealed class ImportCommand : ICliCommand
                     skippedBurned++;
                     continue;
                 }
+                // Brief T60 (#312), Task 4: through the same open Find makes; also for a name then skipped as existing.
+                ConflictWarnings.ForSecret(ctx, writer.Record(name));
                 if (writer.Find(name) is not null)
                 {
                     ctx.Console.Out.WriteLine($"  ⚠ Skipped '{name}' (already exists)");

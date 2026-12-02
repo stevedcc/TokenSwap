@@ -6,14 +6,15 @@ public static class Validation
 {
     // Fix round 1, B: '{{name:previous}}' names the value the last rotation replaced. ':' is not a
     // name character (ValidNameRegex), so the suffix can't collide with a secret name. Brief T58 (#374):
-    // '{{name:totp}}' names the current code of a TOTP seed. One suffix at most.
-    public static readonly Regex TokenRegex = new(@"\{\{([a-zA-Z0-9_-]+(?::previous|:totp)?)\}\}");
+    // '{{name:totp}}' names the current code of a TOTP seed. Brief T60 (#312): '{{name:discarded}}' names the value a
+    // merge set aside. One suffix at most.
+    public static readonly Regex TokenRegex = new(@"\{\{([a-zA-Z0-9_-]+(?::previous|:totp|:discarded)?)\}\}");
 
     // Fix round 3: any other '{{name:suffix}}' is a typo, never passed through as literal text.
     private static readonly Regex SuffixedTokenRegex = new(@"\{\{([a-zA-Z0-9_-]+:[^{}]*)\}\}");
 
     /// <summary>
-    /// Throws for a <c>{{name:suffix}}</c> token whose suffix is not <c>previous</c> or <c>totp</c> (one suffix
+    /// Throws for a <c>{{name:suffix}}</c> token whose suffix is not <c>previous</c>, <c>totp</c> or <c>discarded</c> (one suffix
     /// at most: <c>{{name:previous:totp}}</c> is unknown), naming it.
     /// </summary>
     public static void ThrowIfUnknownTokenSuffix(string command)
@@ -22,9 +23,11 @@ public static class Validation
         {
             var inner = m.Groups[1].Value;
             if (inner.Count(ch => ch == ':') != 1
-                || !(inner.EndsWith(SecretsDb.PreviousSuffix, StringComparison.Ordinal) || inner.EndsWith(SecretsDb.TotpSuffix, StringComparison.Ordinal)))
+                || !(inner.EndsWith(SecretsDb.PreviousSuffix, StringComparison.Ordinal) || inner.EndsWith(SecretsDb.TotpSuffix, StringComparison.Ordinal)
+                    || inner.EndsWith(SecretsDb.DiscardedSuffix, StringComparison.Ordinal)))
                 throw new TswapException(
-                    $"Unknown token '{{{{{inner}}}}}': the suffixes are ':previous' (the value the last rotation replaced) and ':totp' (the current code of a TOTP seed).");
+                    $"Unknown token '{{{{{inner}}}}}': the suffixes are ':previous' (the value the last rotation replaced), ':totp' (the current code of a TOTP seed) " +
+                    "and ':discarded' (a value a merge set aside).");
         }
     }
 
@@ -51,7 +54,7 @@ public static class Validation
             if (inner.Count(ch => ch == '.') == 1 && ValidNameRegex.IsMatch(name) && IsFieldName(field))
                 throw new TswapException(FieldTokenMessage(shown, name));
             throw new TswapException(
-                $"'{shown}' is not a valid token: a token is {{{{NAME}}}}, {{{{NAME:previous}}}} or {{{{NAME:totp}}}}, " +
+                $"'{shown}' is not a valid token: a token is {{{{NAME}}}}, {{{{NAME:previous}}}}, {{{{NAME:totp}}}} or {{{{NAME:discarded}}}}, " +
                 "and fields aren't substituted into commands.");
         }
     }
@@ -173,7 +176,7 @@ public static class Validation
     public static readonly Regex FileTokenRegex = new(@"\{\{@([^{}]+)\}\}");
 
     // Both token kinds, for the one substitution pass over the command as typed.
-    private static readonly Regex AnyTokenRegex = new(@"\{\{(?:@([^{}]+)|([a-zA-Z0-9_-]+(?::previous|:totp)?))\}\}");
+    private static readonly Regex AnyTokenRegex = new(@"\{\{(?:@([^{}]+)|([a-zA-Z0-9_-]+(?::previous|:totp|:discarded)?))\}\}");
 
     /// <summary>The distinct paths of the <c>{{@path}}</c> tokens in <paramref name="command"/>, in order.</summary>
     public static IReadOnlyList<string> ExtractFileTokens(string command) =>
@@ -944,7 +947,7 @@ public static class Validation
             return BashLauncherWindowsRefusal;
         if (!runProgram && !IsAbsoluteWindowsPath(word))
             return BashLauncherWindowsRefusal;
-        return MsysTarget.Resolve(word, probe) is { } file && MsysTarget.IsMsys2(file, probe.FileExists)
+        return MsysTarget.Resolve(word, probe) is { } file && MsysTarget.IsMsys2(file, probe)
             ? null : BashLauncherWindowsRefusal;
     }
 

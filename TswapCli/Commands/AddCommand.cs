@@ -34,6 +34,8 @@ public sealed class AddCommand : ICliCommand
         using var writer = ctx.OpenVaultForWrite(key);
         try
         {
+            // Brief T60 (#312), Task 4: on the record as opened, before staging.
+            ConflictWarnings.ForSecret(ctx, writer.Record(name));
             fields.Stage(ctx, key, writer, name, value, ctx.Time.GetUtcNow().UtcDateTime, always: false, "add");
             writer.Commit();
 

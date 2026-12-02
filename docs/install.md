@@ -311,8 +311,12 @@ script before you run it.
 bash installTswap.sh
 ```
 
-**Windows.** Write and run the script in the same shell: the two shells write and read the file in different
-encodings.
+**Windows.** Write and run the script in the same shell, as below (the script is ASCII, so either shell can read
+the file the other wrote; the advice keeps each shell's two commands together). The script is plain ASCII and holds no
+path: it installs the `tswap.exe` in its own folder, or else the first `tswap.exe` on your `PATH` (it prints which), so
+write it in the unpacked folder as below. Run from the installed copy, it does only the per-user steps. On `PATH` it
+takes the first `tswap.exe` it finds, which may be a package manager's shim (scoop, Chocolatey): run it from the
+unpacked folder instead.
 
 In Windows PowerShell (5.1, on every Windows):
 

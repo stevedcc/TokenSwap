@@ -460,6 +460,10 @@ sudo tswap vault merge /mnt/usb/tswap-vault
 - **A burn marks the value it was issued against.** While that value is current the secret is
   burned. A newer value (a rotation) supersedes it, and the burn becomes history.
 - Two burns of the same value keep the earliest.
+- **A concurrent value is kept, not dropped** (since 0.3.3). When two machines change one secret before their copies
+  meet, the later write still wins, and the other value is set aside in the record, with a warning, until a person
+  uses, restores, acknowledges or drops it with `tswap conflicts`
+  ([values a merge set aside](commands.md#values-a-merge-set-aside)).
 - **Fields merge per field**, not per secret ([what fields are](commands.md#fields-plain-data-next-to-a-secret)).
   For each field the newest change wins, a removal over an older value and a value over an older removal (a later
   edit brings a removed field back; an older copy can't). Two machines changing different fields of one secret
@@ -487,6 +491,59 @@ sudo tswap vault merge /mnt/usb/tswap-vault
   has no lineage stamp, so a later merge with an old copy keeps the old life's fields). A delete and re-creation
   done wholly on a 0.3.x machine carries them straight over, since a 0.3.x tombstone keeps them. Nothing breaks
   and no value is affected; unset such fields again.
+- **Mixed versions: values a merge set aside** (0.3.3). A 0.3.x merge can still drop a concurrent value, and the
+  burn of a version it drops, with no warning anywhere, as it always did. A merge here can miss a value on a record
+  whose list of knowingly replaced versions an older build wrote (it then falls back to the old rule, which misses a
+  concurrent value stamped before the winner's previous value). A value rotated away on 0.3.x can be reported once
+  after all: a tombstone 0.3.x wrote after several rotations there, merged with a copy that is stale but newer than
+  its own previous value, reports that stale value, and a 0.3.x re-creation of a deleted name can bring an earlier
+  life's value up as an entry once. Both are false warnings on the safe side: the value is kept, and
+  `sudo tswap conflicts --clear` drops it. A tombstone without an exact list (one 0.3.x wrote, or this release in a
+  folder that writes format 2) reports any copy that still holds the deleted value, a `vault merge` of a backup from
+  before the delete included: after the upgrade, the first such merge reports every secret deleted since the backup
+  was taken.
+  `:discarded` markers and tokens need this release: an older `check` reads `# tswap: x:discarded` as the plain name
+  `x`, and an older `apply` or `run` refuses it.
+  **Format 3 takes the whole folder.** A folder writes format 2 only while it holds no format 3 file at all: the
+  first record this release must write in format 3 (a kept conflict, a drop, a new life, a field) makes the folder
+  write format 3 for every record from then on, and a 0.1 machine can't read any record written after that, so
+  **every machine must be upgraded**. Two folders that each converted the same format 2 value can keep different
+  ciphertexts of one set-aside value after `vault merge` each way; one more merge each way settles on the same one.
+  Folders made by `init` (format 3 from the start) don't have this.
+  **A false conflict with a format 2 file.** A format 2 file (written by tswap 0.3.2 or older, or in a folder that
+  holds no format 3 file) holding, as its value, a version this folder keeps as a value a merge set aside can't be
+  compared with it, since a merge never decrypts a set-aside value (also when a third copy holds that version as its
+  value too). It has two forms, and in both nothing is damaged, and the texts say so:
+  - **Through `vault merge`** (a backup, or a hand sync by scp, rsync or a USB stick): that record is skipped with a
+    warning that says so; it keeps this folder's state, nothing is lost, the other records are merged, and every
+    later merge skips it again until the format 2 side no longer holds that version (two rotations there) or, after
+    every machine using either folder is upgraded, **both** folders run `sudo tswap vault reindex` with this release
+    (one side's reindex isn't enough when the other side's set-aside value has no fingerprints; after it a folder
+    writes only format 3).
+  - **As a sync-conflict copy in a shared folder** it makes the record unreadable: every command that needs that
+    secret stops, and `export` and `vault reindex` refuse, until every machine sharing the folder is upgraded and that
+    copy is moved out of the records folder. Keep the moved file until you know it holds nothing you need: to read a
+    value only that file holds, swap it back in for the record's other file for a while and change nothing until you
+    swap back (tswap reads a record whose only file is a conflicted copy).
+
+  The general "can't be read" refusal printed after the warning still lists damage among its possible causes; the
+  warning before it names the real one. Mixed versions keep this until legacy support is worth more.
+  **Clearing:** `sudo tswap conflicts --clear` drops the value on every machine, and a machine still holding that
+  value as its current value (it hasn't merged yet) loses it too, with no warning there; if it rotates first, it
+  keeps the value as its previous value until its next rotation after that. Check `tswap conflicts --json` on each
+  machine before clearing.
+  **The caps' arithmetic.** A record remembers 64 knowingly replaced and 64 dropped versions over its whole life, so a
+  secret rotated daily passes 64 rotations after about two months; after that a copy more than 64 rotations stale may
+  be kept or dropped depending on the order its copies merge in.
+
+**Upgrading a shared folder to 0.3.3:**
+1. Upgrade every machine that shares the folder (required: once the folder holds a format 3 file, 0.1 machines can't
+   read records written after it).
+2. Then run `tswap conflicts` and deal with what it lists. A merge of a sync-conflict copy is in memory only until a
+   write of that secret puts it in the record (any rotation, `sudo tswap vault reindex`, or `tswap conflicts --ack x`
+   when it has an open value to acknowledge): until then the set-aside value is in the main file or in a conflicted
+   copy, whichever lost, so keep the main file and every conflicted copy until the next write, and don't let a sync tool
+   clean up the copies before it.
 
 ## Sync transports
 
@@ -593,7 +650,10 @@ sudo tswap vault reindex     # rewrites every record in format 3 with fingerprin
   + 1) and a size bucket per section, where format 2 showed one bucket per record. Since a value
   section stays identical across writes, it can tell a metadata-only write (a burn, a merge) from a
   value change. The fingerprints themselves exist only inside the encrypted metadata sections and
-  in tswap's memory ([security-model.md](security-model.md#what-tswap-does-not-protect-against)).
+  in tswap's memory ([security-model.md](security-model.md#what-tswap-does-not-protect-against)). Since 0.3.3 the first value write of each record adds a list of the versions it knowingly
+  replaced to the encrypted metadata (about 88 bytes, plus 28 per replaced version, up to 64), which can move the
+  metadata section up one 256-byte bucket with no conflict at all; after that, a metadata-only write that grew by a
+  bucket or more can mean a conflict was kept (a value a merge set aside is sealed inside the metadata).
 
 The format itself, its keys and the merge of sections are in the design record:
 [Record format 3](design/multi-machine-keying.md#record-format-3-metadata-and-value-sections-brief-t16-s1-v020).

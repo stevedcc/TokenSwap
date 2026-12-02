@@ -48,7 +48,8 @@ A TPM vault on Linux needs `tpm2-tools`, installed with your distro's package ma
 `apt install tpm2-tools` on Debian/Ubuntu, `dnf install tpm2-tools` on Fedora). Your user also
 needs access to the TPM: the broker guide gives a user that access with group `tss`
 (`sudo usermod -aG tss <user>`, see [BROKER.md](BROKER.md#1-the-vault-user)). Both steps use an
-administrator's commands. Without access, tswap says "no TPM found or no access to it".
+administrator's commands. Without access, guided init says the TPM was found but can't be opened, and
+gives that command; `tswap -v init` also shows tpm2-tools' own line.
 
 ### Signed and unsigned binaries
 

@@ -192,7 +192,8 @@ public sealed class ToCommentLineBreakTests
 
         var report = Report(content, Db(("s1", "one-x\ntwo-x"), ("s2", "two-x\nthree-x")));
 
-        AssertUnchanged(report, content, (2, 3, "s2", SkippedReason.NotWholeValue));
+        // Owner ruling 2026-12-01 (T60 Task 4 r7): s1, dropped by the selection, is reported by the safety net.
+        AssertUnchanged(report, content, (1, 2, "s1", SkippedReason.UnconvertedValue), (2, 3, "s2", SkippedReason.NotWholeValue));
     }
 
     /// <summary>Code review (MiMo M-4): a multi-line value shorter than 8 characters, as a whole value and inside a word.</summary>

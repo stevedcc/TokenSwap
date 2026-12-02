@@ -27,7 +27,7 @@ public class WindowsTpmPasswordTests
     private static Config ConfigWith(byte[] hwBlob) =>
         new([], "", TestTime.Fixed, Backend: HardwareBackend.Tpm, TpmSealedKey: Convert.ToBase64String(hwBlob));
 
-    [Fact]
+    [TpmWindowsFact]
     public void WrapUnwrap_WithPassword_RoundTrips()
     {
         IHardwareEnrolmentService enrolment = new WindowsTpmHardwareService();
@@ -40,7 +40,7 @@ public class WindowsTpmPasswordTests
         Assert.Equal(kekSlot, recovered);
     }
 
-    [Fact]
+    [TpmWindowsFact]
     public void WrongPassword_RightMessage()
     {
         IHardwareEnrolmentService enrolment = new WindowsTpmHardwareService();
@@ -54,7 +54,7 @@ public class WindowsTpmPasswordTests
         Assert.Equal(VaultPasswordMessages.WrongPasswordTpm, ex.Message);
     }
 
-    [Fact]
+    [TpmWindowsFact]
     public void StrippedHeader_StillNeedsThePassword()
     {
         // Ruling 3: removing the TSTP header doesn't remove the usage auth; the silent open then fails

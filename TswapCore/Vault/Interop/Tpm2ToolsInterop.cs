@@ -118,18 +118,22 @@ internal static partial class Tpm2ToolsInterop
 
     /// <summary>
     /// <see cref="IsAvailable"/> with the reason when the TPM can't be used (guided init lists it): the same
-    /// <c>tpm2_getcap properties-fixed</c> call, side-effect free.
+    /// <c>tpm2_getcap properties-fixed</c> call, side-effect free. Brief T67 (#461): <c>Detail</c> is tpm2-tools' own
+    /// line that decided the reason (<see cref="LinuxTpmProbeOutcome.Detail"/>), for <c>-v</c>; null when tpm2-tools is
+    /// missing.
     /// </summary>
-    public static (bool Available, string? Reason) Probe()
+    public static (bool Available, string? Reason, string? Detail) Probe()
     {
         try
         {
             var (exitCode, _, stderr) = Run("tpm2_getcap", "properties-fixed");
-            return LinuxTpmProbeOutcome.From(exitCode, stderr);
+            var (available, reason) = LinuxTpmProbeOutcome.From(exitCode, stderr);
+            return (available, reason, LinuxTpmProbeOutcome.Detail(exitCode, stderr));
         }
         catch (TswapException ex)
         {
-            return LinuxTpmProbeOutcome.From(ex);
+            var (available, reason) = LinuxTpmProbeOutcome.From(ex);
+            return (available, reason, null);
         }
     }
 
@@ -519,18 +523,73 @@ internal sealed class TpmOperationException(string message) : Exception(message)
 /// What <see cref="Tpm2ToolsInterop.Probe"/>'s <c>tpm2_getcap</c> run says, as a pure mapping (no tool, no
 /// platform), so it is tested on every OS.
 /// </summary>
-internal static class LinuxTpmProbeOutcome
+/// <remarks>
+/// Brief T67 (#461): tpm2-tools' default TCTI loader opens <c>/dev/tpmrm0</c>, then <c>/dev/tpm0</c>, and tpm2-tss logs
+/// <c>Failed to open specified TCTI device file &lt;device&gt;: &lt;strerror&gt;</c> (older builds: <c>Failed to open
+/// device file</c> or <c>Failed to open TCTI device file</c>; with <c>TPM2TOOLS_TCTI=device</c> and no path, <c>Failed
+/// to open default TCTI device file</c>). Every stderr line, trimmed, is matched against <see cref="DeviceFailure"/>: a
+/// denial on <c>/dev/tpmrm&lt;N&gt;</c> (which group <c>tss</c> opens) is "found, but you can't open it"; matches that all
+/// say "No such file or directory" are "no TPM found"; anything else (a translated strerror, another errno, a denial on
+/// <c>/dev/tpm0</c> only) keeps the first line, as before.
+/// </remarks>
+internal static partial class LinuxTpmProbeOutcome
 {
-    /// <summary>Usable on exit 0, else why not (its first stderr line).</summary>
+    internal const string MissingText = "no TPM found (no TPM device under /dev)";
+
+    internal static string DeniedText(string device) =>
+        $"TPM found, but you can't open {device} (permission denied): add yourself to its group (tss on most distributions) with 'sudo usermod -aG tss $USER', then log out and in again";
+
+    [GeneratedRegex(@"Failed to open (?:specified |default )?(?:TCTI )?device file (/dev/tpm(?:rm)?[0-9]+): (Permission denied|No such file or directory)$",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex DeviceFailure();
+
+    private enum Verdict { AsBefore, Denied, Missing }
+
+    // The verdict, the device named for a denial, and the trimmed line that decided (null for AsBefore).
+    private static (Verdict Verdict, string? Device, string? Line) Classify(string stderr)
+    {
+        string? firstMatch = null;
+        var allMissing = true;
+        foreach (var line in stderr.Split('\n').Select(l => l.Trim()))
+        {
+            var match = DeviceFailure().Match(line);
+            if (!match.Success)
+                continue;
+            var device = match.Groups[1].Value;
+            var reason = match.Groups[2].Value;
+            if (reason == "Permission denied" && device.StartsWith("/dev/tpmrm", StringComparison.Ordinal))
+                return (Verdict.Denied, device, line);
+            firstMatch ??= line;
+            if (reason != "No such file or directory")
+                allMissing = false;
+        }
+        return firstMatch is not null && allMissing ? (Verdict.Missing, null, firstMatch) : (Verdict.AsBefore, null, null);
+    }
+
+    /// <summary>Usable on exit 0, else why not: a denied or missing device (#461), or else its first stderr line.</summary>
     public static (bool Available, string? Reason) From(int exitCode, string stderr)
     {
         if (exitCode == 0)
             return (true, null);
+        switch (Classify(stderr))
+        {
+            case (Verdict.Denied, { } device, _):
+                return (false, DeniedText(device));
+            case (Verdict.Missing, _, _):
+                return (false, MissingText);
+        }
         var firstLine = stderr.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0);
         return (false, firstLine is null
             ? $"no TPM found or no access to it (tpm2_getcap failed with exit code {exitCode})"
             : $"no TPM found or no access to it (tpm2_getcap failed: {firstLine})");
     }
+
+    /// <summary>
+    /// Brief T67 (#461): the stderr line, trimmed, that decided <see cref="From(int, string)"/>'s reason (the first
+    /// denial on <c>/dev/tpmrm&lt;N&gt;</c>, or the first missing device), shown with <c>-v</c>; null for exit 0 and when
+    /// the reason is the first line itself.
+    /// </summary>
+    internal static string? Detail(int exitCode, string stderr) => exitCode == 0 ? null : Classify(stderr).Line;
 
     /// <summary>The tool runner's own message when tpm2-tools can't be started (it says how to install them).</summary>
     public static (bool Available, string? Reason) From(TswapException toolsMissing) => (false, toolsMissing.Message);

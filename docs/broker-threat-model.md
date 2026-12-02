@@ -50,6 +50,12 @@ lines with offsets and an ASCII column between (`xxd`, `hexdump -C`, `od` with i
 a line). Anything else that re-encodes the value (compression, encryption, reversal) is out of reach
 too; that is what "best-effort" means.
 
+**Only the served secret.** The redactor holds the forms of the value the broker serves on that request (the secret's
+current value) and nothing else: unlike `tswap run`, which masks every fingerprinted value in the vault, it masks no
+other secret, no previous value and no value a merge set aside (0.3.3; the broker never serves one: it serves names,
+not `{{name:previous}}` or `{{name:discarded}}` tokens). An upstream or a template's tool that prints such a value
+prints it as it is.
+
 The redactor holds back a sliding window of (longest form − 1) bytes between chunks and flushes
 it at the end; it never buffers a body. That window is roughly 100 to 200 bytes (the spaced-hex
 form of a long value is the longest; each form's spelling with every line break as `\r\n` is listed
@@ -528,4 +534,6 @@ socket's templates, or make the template run in or read a folder it can write.
   `git -c core.sshCommand=...`, `tar --checkpoint-action=exec=...`, `rsync -e ...`. The inline-code
   check (#105) looks at the shape of `argv`, not at every tool's options. It is `run`'s check, so it
   also refuses `wsl` without `-e` and `wslg` without `--shell-type none` (both run that command line
-  through the Linux shell): write `wsl -e ./deploy.sh {arg}`.
+  through the Linux shell): write `wsl -e ./deploy.sh {arg}`. It refuses a `bash.exe` at a
+  program position too (argv[0], a wrapper's command, `wsl -e`'s command): under WSL2 that is WSL's
+  launcher, reached through interop, which runs its command line through `/bin/bash -c` (#445).

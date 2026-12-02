@@ -25,12 +25,14 @@ internal static class RecordWrites
     /// otherwise null (nothing to write). Stamps are taken only for what is written. Issue #311:
     /// <paramref name="edits"/> are written with the new version, or, when the value is the same, as a
     /// metadata-only field write (<see cref="SetFields"/>; the version stays).
+    /// <paramref name="classify"/>: the new value's kind (brief T58), asked only when a new version is written
+    /// (issue #443: a same-value write makes no plaintext copy for it).
     /// </summary>
     public static (RecordMetadata Metadata, IReadOnlyDictionary<Stamp, byte[]> Sections)? Next(
         RecordMetadata? state, IReadOnlyDictionary<Stamp, byte[]> heldSections, byte[] recordId, string name, Func<bool> sameValue,
         bool rotated, bool restored, DateTime created, DateTime? burnedAt, string? burnReason, byte[] origin, Func<Stamp> nextStamp,
         Func<Stamp, (byte[] Section, FingerprintSet Fingerprints)> seal, IReadOnlyList<FieldEdit>? edits = null, FieldWho? who = null,
-        bool checkFieldCaps = true, ValueKind newKind = ValueKind.None)
+        bool checkFieldCaps = true, Func<ValueKind>? classify = null, Stamp? restoredDiscarded = null)
     {
         // NextRecord's order: a new version when there is no live record, when rotated, or when the
         // value differs (asked last, so add's comparison runs only when it decides something).
@@ -39,7 +41,7 @@ internal static class RecordWrites
             var version = nextStamp();
             var (section, fingerprints) = seal(version);
             return NewVersion(state, heldSections, recordId, name, version, section, fingerprints, restored, created, burnedAt, burnReason, origin,
-                edits, who, nextStamp, checkFieldCaps, newKind);
+                edits, who, nextStamp, checkFieldCaps, classify?.Invoke() ?? ValueKind.None, restoredDiscarded);
         }
         // The same value: a burn of the current version, stamped now, when it has none; then the
         // field edits (issue #311), as a metadata-only write; null when neither changes anything.
@@ -75,11 +77,15 @@ internal static class RecordWrites
     /// Brief T58: the new value's kind (<see cref="ValueKinds.Classify"/>), its <c>ValueKinds</c> entry; the replaced
     /// current version keeps its entry if it has one, every other entry is dropped.
     /// </param>
+    /// <param name="restoredDiscarded">
+    /// Brief T60 (#312): <c>restore --discarded</c> of this entry: its own burn (if any) is issued again on the new
+    /// version (not the previous value's), and the lineage retires it (<see cref="ValueLineageWrites.ForNewVersion"/>).
+    /// </param>
     public static (RecordMetadata Metadata, IReadOnlyDictionary<Stamp, byte[]> Sections) NewVersion(
         RecordMetadata? state, IReadOnlyDictionary<Stamp, byte[]> heldSections, byte[] recordId, string name, Stamp version,
         byte[] newSection, FingerprintSet newFingerprints, bool restored, DateTime created, DateTime? importedBurnAt,
         string? importedBurnReason, byte[] origin, IReadOnlyList<FieldEdit>? edits = null, FieldWho? who = null, Func<Stamp>? nextStamp = null,
-        bool checkFieldCaps = true, ValueKind newKind = ValueKind.None)
+        bool checkFieldCaps = true, ValueKind newKind = ValueKind.None, Stamp? restoredDiscarded = null)
     {
         var live = state is { Type: not RecordType.Tombstone };
         List<BurnEntry> burns = [.. state?.Burns ?? []];
@@ -92,12 +98,19 @@ internal static class RecordWrites
             if (restored && state.PreviousVersion is { } restoredFrom)
                 burns.AddRange([.. state.Burns.Where(b => b.Version.Equals(restoredFrom)).Select(b => new BurnEntry(version, b.Burn, b.Reason))]);
         }
+        var oldLineage = state is null ? null : ValueLineageCodec.Read(state.Extensions).Lineage;
+        if (restoredDiscarded is { } restoredEntry
+            && oldLineage?.Discarded.FirstOrDefault(e => e.Version.Equals(restoredEntry))?.Burn is { } entryBurn)
+            burns.Add(new BurnEntry(version, entryBurn.Stamp, entryBurn.Reason));
         if (importedBurnAt is { } at)
             burns.Add(new BurnEntry(version, new Stamp(new Hlc(new DateTimeOffset(UtcOf(at)).ToUnixTimeMilliseconds(), 0), origin), importedBurnReason));
         var createdMs = live ? state!.CreatedMs : new DateTimeOffset(DateTime.SpecifyKind(created, DateTimeKind.Utc)).ToUnixTimeMilliseconds();
         var extensions = ValueKinds.ForNewVersion(
             FieldEdits.ForWrite(state?.Extensions ?? [], live ? null : version, edits, who, nextStamp, name, checkFieldCaps),
             version, newKind, live ? state!.Version : null);
+        // Brief T60 (#312), Task 3: the lineage per the write table (entries are never routed through ValueKinds).
+        extensions = ValueLineageCodec.With(extensions, ValueLineageWrites.ForNewVersion(oldLineage, state?.Version,
+            live ? state!.PreviousVersion : null, state is { Type: RecordType.Tombstone }, version, restoredDiscarded));
         var metadata = new RecordMetadata(recordId, Stamp.Zero, RecordType.Value, version, name, createdMs, burns, newFingerprints,
             live ? state!.Version : null, live ? state!.Fingerprints : null, extensions);
         return (RecordMerge.Normalize(metadata), sections);
@@ -117,12 +130,25 @@ internal static class RecordWrites
     /// <summary>
     /// The tombstone a delete writes: no value versions, sections or sets; the burns kept as history;
     /// no <c>Fields</c> extension (issue #311) and no <c>ValueKinds</c> one (brief T58), every other extension kept.
+    /// Brief T60 (#312): the lineage per <see cref="ValueLineageWrites.ForTombstone"/> (every entry retired).
     /// </summary>
     public static RecordMetadata Tombstone(RecordMetadata state, Stamp version) => RecordMerge.Normalize(state with
     {
         Type = RecordType.Tombstone, Version = version, Fingerprints = null, PreviousVersion = null, PreviousFingerprints = null,
-        Extensions = FieldEdits.ForTombstone(state.Extensions),
+        Extensions = ValueLineageCodec.With(FieldEdits.ForTombstone(state.Extensions),
+            ValueLineageWrites.ForTombstone(ValueLineageCodec.Read(state.Extensions).Lineage, state.Version, state.PreviousVersion, version)),
     });
+
+    /// <summary>
+    /// Brief T60 (#312), Task 3: <paramref name="state"/> (live or a tombstone) with its value lineage replaced by
+    /// <paramref name="edit"/>'s (<c>conflicts --ack</c>, <c>--clear</c>), everything else kept; null when the encoded
+    /// list doesn't change. The write stamp is the commit's.
+    /// </summary>
+    public static RecordMetadata? EditLineage(RecordMetadata state, Func<ValueLineage, ValueLineage> edit)
+    {
+        var extensions = ValueLineageCodec.With(state.Extensions, edit(ValueLineageCodec.Read(state.Extensions).Lineage ?? ValueLineage.None));
+        return extensions.SequenceEqual(state.Extensions) ? null : state with { Extensions = extensions };
+    }
 
     /// <summary>
     /// Issue #311: the metadata-only field write (<c>field set</c>/<c>unset</c>) on the live record

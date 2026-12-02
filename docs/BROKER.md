@@ -721,6 +721,8 @@ any route. `sudo TSWAP_CONFIG_DIR=/home/vault/.config/tswap tswap broker socket 
   image.
 - `{arg}` placeholders are allowed in `argv[1..]` only.
 - Inline interpreter code (`sh -c`, `python -c`, `env`, `xargs`, ...) is refused (#105).
+- `bash.exe` at a program position (argv[0] or a wrapper's command) is refused: under WSL2 it is WSL's launcher, which
+  parses its command line again (#445).
 
 #### Refused and restricted environment names
 
@@ -836,7 +838,8 @@ dictionary-attack counter](broker-threat-model.md#the-tpms-dictionary-attack-cou
   neither half matches a known form and both pass. Ordering them for certain would mean holding
   back all output, which the broker doesn't. Within one stream, a secret split across reads is
   always caught. The forms redacted are the routes' (see [Redaction is best-effort](broker-threat-model.md#redaction-is-best-effort), including
-  what it doesn't cover) for every secret the template uses.
+  what it doesn't cover) for every secret the template uses: its current value only, never a previous value or a value
+  a merge set aside.
 - The output is counted, never buffered whole: beyond `max_output_bytes` the rest is read and
   discarded while the child runs on to its end or timeout. A cut never ends inside the held-back
   window: the window is dropped at the cut, so no fragment of a secret the cut separated from its

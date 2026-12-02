@@ -154,7 +154,12 @@ internal static class GuidedInit
             c.Out.WriteLine($"  FIDO2 slots: not offered ({Fido2Texts.NoTerminal})");
         var chipReason = chip.UnavailableReason ?? "reason unknown";
         if (chip.Backend is null)
+        {
             c.Out.WriteLine($"  {chipName} (not available: {chipReason})");
+            // Brief T67 (#461): the tool's own line behind the reason, with -v only.
+            if (ctx.Verbose && chip.Detail is { } detail)
+                c.Out.WriteLine($"    tpm2_getcap: {detail}");
+        }
         if (fido2Problem is null && devices.Any(d => d.Kind == DeviceKind.Fido2))
         {
             c.Out.WriteLine();

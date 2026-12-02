@@ -122,13 +122,17 @@ public sealed class ToCommentBlockScalarTests
     [InlineData("      ")]
     public void Keep_TwoTrailingBlankLines_KeptInTheValue(string blank)
     {
-        // '|+' keeps every trailing LF; a blank line's spaces are dropped, so both files give one result.
+        // '|+' keeps every trailing LF; a blank line's spaces beyond the indentation are content, as YAML reads them
+        // (owner ruling 2026-12-01, T60 Task 4 r5).
         var content = "key: |+\n" + Block() + blank + "\n" + blank + "\nnext: 1\n";
+        var held = blank.Length == 0 ? Pem + "\n\n\n" : Pem + "\n  \n  \n";
 
-        var (result, changes) = ToComment(content, Db(("pem", Pem + "\n\n\n")));
+        var (result, changes) = ToComment(content, Db(("pem", held)));
 
         Assert.Equal("key: \"\"  # tswap: pem\nnext: 1\n", result);
         Assert.Equal(1 + PemLines.Length + 2, changes.Count);
+        if (blank.Length > 0)
+            AssertUnchanged(content, Db(("pem", Pem + "\n\n\n"))); // the value without those spaces is not what the block holds
         AssertUnchanged(content, Db(("pem", Pem + "\n"))); // fewer LFs than the block holds: no match
     }
 
