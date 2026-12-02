@@ -305,6 +305,9 @@ public static class BrokerTemplateValidator
         }
         foreach (var argName in args.Keys.Where(a => !used.Contains(a)))
             throw Ex($"argument '{argName}' is declared but not used in argv.");
+        // Brief T68a: no placeholder where a caller's value could choose the program or the code that runs.
+        if (ProgramPlaceholderRefusal(t.Argv, parts, args) is { } why)
+            throw Ex(why);
 
         // Fix round 1 (MiMo M6): the worst-case command line must fit execve's limits, so a
         // template can't pass validation and then fail at every call (after the unlock).
@@ -529,6 +532,385 @@ public static class BrokerTemplateValidator
                 throw new BrokerConfigException(
                     $"bwrap_path {BrokerPolicy.Printable(bwrapPath)} is inside template {name}'s bind {BrokerPolicy.Printable(bind.Configured)}" + Narrower(bind));
     }
+
+    // ------------------------------------------------------------------ brief T68a: placeholders that choose the program
+
+    // Brief T68a, "Name families": a word is in the family of a base name when its program name (Validation.ProgramNameOf)
+    // is the base name, then an optional version (an optional '-' or '_', a digit, more digits, dots or underscores, an
+    // optional ABI letter d, m, t or u, then an optional distribution suffix after a dash), then an optional .exe. One
+    // regex per list, declared after the list it is built from (static initialisers run in textual order).
+    private const string FamilyVersion = @"([-_]?[0-9][0-9._]*[dmtu]?(-[a-z0-9._]+)?)?(\.exe)?$";
+
+    private static Regex Family(IEnumerable<string> names) =>
+        new("^(?:" + string.Join("|", names.Select(Regex.Escape)) + ")" + FamilyVersion,
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, ArgMatchTimeout);
+
+    // Interpreters (rules C and D), matched by family; Validation.IsInterpreterWord counts too.
+    private static readonly string[] InterpreterNames =
+        ["sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "tcsh", "csh", "fish", "perl", "ruby", "node", "nodejs", "bun", "php",
+         "lua", "luajit", "julia", "rscript", "r", "irb", "osascript", "expect", "tclsh", "wish", "jshell", "python", "pypy",
+         "awk", "gawk", "mawk", "nawk", "pwsh", "powershell", "deno", "cmd", "raku", "groovy", "coffee", "ts-node", "tsx"];
+
+    private static readonly Regex InterpreterFamily = Family(InterpreterNames);
+
+    // Rule D's first clause: every placeholder after them is refused (they read more code after their first program file,
+    // or run has no InterpreterSyntax table for them).
+    private static readonly string[] AllAfterInterpreters =
+        ["awk", "gawk", "mawk", "nawk", "expect", "jshell", "bun", "pwsh", "powershell", "deno", "cmd"];
+
+    private static readonly Regex AllAfterFamily = Family(AllAfterInterpreters);
+
+    // Rule E: a package's install scripts are code, so every placeholder after them is refused.
+    private static readonly string[] PackageManagers =
+        ["npm", "pnpm", "yarn", "uv", "poetry", "pipenv", "pdm", "hatch", "conda", "pixi", "bundle"];
+
+    private static readonly Regex PackageManagerFamily = Family(PackageManagers);
+
+    // Rule G: launchers run doesn't model; every placeholder after them is refused.
+    private static readonly string[] ProgramRunners =
+        ["prlimit", "setpriv", "capsh", "setarch", "arch", "linux32", "linux64", "chpst", "envdir", "envuidgid", "softlimit",
+         "setuidgid", "setlock", "fakeroot", "fakechroot", "eatmydata", "faketime", "nocache", "tsocks", "torsocks", "proxychains",
+         "proxychains4", "gdb", "lldb", "apptainer", "command", "gem", "composer", "mamba", "micromamba", "docker-compose",
+         "podman-compose", "ansible-playbook", "nix-build", "raku", "groovy", "coffee", "ts-node", "tsx", "luajit", "singularity",
+         "systemd-nspawn", "cgexec", "numactl", "runcon", "sg", "newgrp", "pkexec", "pip", "pip3", "run0", "please", "run-parts",
+         "catchsegv", "toybox", "tmux", "screen", "at", "batch", "wine", "proot", "box64", "box86", "flatpak-spawn", "nix",
+         "nix-shell", "guix", "pipx", "rye", "nu", "scp", "sftp", "sshpass", "rlwrap", "chronic", "entr", "watchexec", "mpiexec",
+         "mpirun", "ccache", "java", "dotnet", "mono", "go", "cargo"];
+
+    private static readonly Regex ProgramRunnerFamily = Family(ProgramRunners);
+
+    // Rule G's three patterns: QEMU's user-mode and system emulators, the dynamic loader, musl's libc (its loader).
+    private static readonly Regex QemuProgram =
+        new(@"^qemu-[a-z0-9_-]+$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, ArgMatchTimeout);
+    private static readonly Regex DynamicLoader =
+        new(@"^ld(64|[-.][a-z0-9_]+)*\.so(\.[0-9]+)*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, ArgMatchTimeout);
+    private static readonly Regex MuslLoader =
+        new(@"^libc(\.musl-[a-z0-9_]+)?\.so(\.[0-9]+)*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, ArgMatchTimeout);
+
+    // The program names rules B, F and H compare, by family.
+    private static readonly Regex WslFamily = Family(["wsl", "wslg"]);
+    private static readonly Regex SudoFamily = Family(["sudo"]);
+    private static readonly Regex ChrootFamily = Family(["chroot"]);
+    private static readonly Regex DoasFamily = Family(["doas"]);
+    private static readonly Regex RsyncFamily = Family(["rsync"]);
+    private static readonly Regex SshFamily = Family(["ssh"]);
+
+    // Rule V: the family of every program name run's walks know.
+    private static readonly Regex KnownProgramFamily = Family(Validation.KnownProgramNames);
+
+    // Rule F: sudo's options whose value is a folder the command runs from or in (next word or attached).
+    private static readonly string[] SudoFolderOptions = ["-D", "--chdir", "-R", "--chroot"];
+
+    // Rule F: rsync's short letters whose value is a command or a file or folder rsync reads or writes (-e --rsh,
+    // -M --remote-option, -T --temp-dir, -f --filter).
+    private const string RsyncValuedLetters = "eMTf";
+
+    // Rule F: rsync's long options whose value is a command, a configuration, a file or a folder rsync reads or writes.
+    // Checked against rsync 3.5.2 (rsync --help: every option taking FILE, DIR or a command) and rsync's options.c
+    // long-option table on the master branch as of 2026-12-02 (commit 4da56401d840; :789, :790, :823 for the three options
+    // newer than 3.5.2, and :821, --rrsync-log-file, hidden from --help). Code review r1: the whole table, DOC_HIDDEN entries
+    // included, was rescanned for options that take a value; every one naming a command, a file or a folder is here. The
+    // rest take a number, a size, a mode, a name list, a format, a charset, an algorithm, a time or socket options
+    // (--chmod-dest, --skip-dir-with: a mode and a marker file name); --copy-as, --chown, --usermap and --groupmap pick a
+    // user or group (warned in BROKER.md). An rsync option added later is unknown and is a residual: recheck the list when
+    // upgrading.
+    private static readonly string[] RsyncRefusedLong =
+        ["--rsh", "--rsync-path", "--remote-option", "--config", "--dparam",
+         "--password-file", "--files-from", "--exclude-from", "--include-from", "--filter", "--early-input", "--read-batch",
+         "--compare-dest", "--copy-dest", "--link-dest", "--backup-dir", "--temp-dir", "--partial-dir", "--log-file",
+         "--write-batch", "--only-write-batch", "--confine-root",
+         "--compare-dest-per-dir", "--copy-dest-per-dir", "--placement-log",
+         // Code review r1 (MiMo 2): hidden from --help (POPT_ARGFLAG_DOC_HIDDEN, options.c:821), a log file rsync writes.
+         "--rrsync-log-file"];
+
+    // Rule F: real rsync options that are prefixes of a refused one, which popt takes as themselves (the complete set).
+    private static readonly string[] RsyncExactOptions = ["--exclude", "--include", "--partial", "--backup"];
+
+    // Rule H: the ssh options whose separate value word may hold a placeholder.
+    private static readonly string[] SshAllowedValueOptions = ["-l", "-p", "-i", "-L", "-R", "-D", "-W"];
+
+    private const string ProgramPlaceholderReason =
+        "holds a placeholder where a caller's value could choose the program or the code that runs (a program position, an " +
+        "interpreter's script, a word that decides where a command starts or what it loads, or a word after a program the " +
+        "check can't follow). Write it as a literal, or call a script of your own that takes the value.";
+
+    /// <summary>Brief T68a: one probe of a pattern or a family; a match timeout counts as a match (fail closed).</summary>
+    private static bool Probe(Regex pattern, string value)
+    {
+        try
+        {
+            return pattern.IsMatch(value);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return true;
+        }
+    }
+
+    private static bool InFamily(Regex family, string word) => Probe(family, Validation.ProgramNameOf(word));
+
+    /// <summary>
+    /// Brief T68a: the refusal text for the first placeholder word (ascending) where a caller's value could choose the
+    /// program or the code that runs, by rules A, B, T, C, D, E, F, G, H and V, or null. <paramref name="parts"/> are
+    /// each word's segments (literal text, or an argument's name), as <see cref="Validate"/> builds them.
+    /// </summary>
+    private static string? ProgramPlaceholderRefusal(IReadOnlyList<string> argv,
+        IReadOnlyList<IReadOnlyList<(string Text, bool IsArg)>> parts, IReadOnlyDictionary<string, BrokerTemplateArg> args)
+    {
+        List<int> placeholderWords = [.. Enumerable.Range(1, argv.Count - 1).Where(i => parts[i].Any(p => p.IsArg))];
+        if (placeholderWords.Count == 0)
+            return null;
+        HashSet<int> placeholders = [.. placeholderWords];
+        List<int> positions = [.. Validation.ProgramPositions(argv)];
+        Dictionary<int, int?> scripts = [];
+
+        foreach (var k in placeholderWords)
+            if (RuleA(k) || RuleB(k) || RuleT(k) || RuleC(k) || RuleD(k) || RuleE(k) || RuleF(k) || RuleG(k) || RuleH(k) || RuleV(k))
+                return $"argv[{k}] ('{BrokerPolicy.Printable(argv[k])}') {ProgramPlaceholderReason}";
+        return null;
+
+        // Check(a): run's check and the bash-launcher check, as at load.
+        bool Check(IReadOnlyList<string> a) =>
+            Validation.GetBlockedInvocation(a) is not null || Validation.BashLauncherRefusal(a, windows: false, probe: null) is not null;
+
+        // argv with word k replaced whole by w and every other placeholder word by "arg".
+        List<string> With(int k, string w) => [.. argv.Select((word, i) => i == k ? w : placeholders.Contains(i) ? "arg" : word)];
+
+        int P(int k) => positions.Where(p => p < k).Max();
+
+        // The greatest find position before k whose own expression holds word k (outside every -exec-type group).
+        int? FindExpression(int k)
+        {
+            var f = positions.Where(p => p < k && IsFind(argv[p])).DefaultIfEmpty(-1).Max();
+            return f >= 0 && !FindGroups(f).Any(g => g.Start <= k && k < g.End) ? f : null;
+        }
+
+        int R(int k) => FindExpression(k) ?? P(k);
+
+        bool IsFind(string word) => Validation.ProgramNameOf(word).Equals("find", StringComparison.OrdinalIgnoreCase);
+
+        // find's -exec, -execdir, -ok, -okdir groups after the find at f: the word after the option up to the first ; or +.
+        IEnumerable<(int Start, int End)> FindGroups(int f)
+        {
+            for (var j = f + 1; j < argv.Count; j++)
+            {
+                if (!Validation.IsFindExecOption(argv[j]))
+                    continue;
+                var end = j + 1;
+                while (end < argv.Count && argv[end] is not (";" or "+"))
+                    end++;
+                yield return (j + 1, end);
+                j = end;
+            }
+        }
+
+        bool InFindGroup(int k) =>
+            positions.Any(f => f < k && IsFind(argv[f]) && FindGroups(f).Any(g => g.Start <= k && k < g.End));
+
+        // A word's literal text: its literal segments joined (a pure placeholder's is empty). Code review r1 (MiMo 1): every
+        // "starts with" option test in rules E, F and H reads it, so an argument segment before an option ({a}--rsh={x},
+        // a matching "") can't hide the option; a word whose literal text starts with '-' after an argument segment
+        // counts as an option word (fail closed).
+        string Lit(int i) => string.Concat(parts[i].Where(s => !s.IsArg).Select(s => s.Text));
+
+        IEnumerable<BrokerTemplateArg> ArgsOf(int k) => parts[k].Where(p => p.IsArg).Select(p => args[p.Text]);
+
+        // dashWords: whether a caller's value can choose the option name of word i.
+        bool IsDashWord(int i)
+        {
+            foreach (var (text, isArg) in parts[i])
+            {
+                if (!isArg)
+                    return text.StartsWith('-') && !text.Contains('=');
+                var arg = args[text];
+                if (arg.AllowLeadingDash)
+                    return true;
+                if (!Probe(arg.Pattern, ""))
+                    return false;
+            }
+            return false;
+        }
+
+        bool IsInterpreterLike(string word) => Validation.IsInterpreterWord(word) || InFamily(InterpreterFamily, word);
+
+        // Rule A: a word at a program position, or one that would stand there if the caller filled it whole.
+        bool RuleA(int k) => Check(With(k, "bash.exe"));
+
+        // Rule B: wsl's own options and operands, also behind an untrusted wrapper.
+        bool RuleB(int k)
+        {
+            for (var q = 0; q < k; q++)
+            {
+                if (!Validation.NamesWslOrWslg(argv[q]) && !InFamily(WslFamily, argv[q]))
+                    continue;
+                if (!positions.Contains(q) && !positions.Any(p => p < q && Validation.RunsALaterWord(argv[p])
+                        && !Validation.IsTrustedWrapper(argv[p]) && !Validation.IsSubcommandTool(argv[p])))
+                    continue;
+                if (Validation.WslCommandStart(argv, q) is not { } start || k < start)
+                    return true;
+            }
+            return false;
+        }
+
+        // Rule T: a trusted wrapper with an option run's table doesn't model.
+        bool RuleT(int k) =>
+            positions.Any(q => q < k && Validation.IsTrustedWrapper(argv[q]) && !Validation.WrapperOptionsExplained(argv, q));
+
+        // Rule C: a caller-chosen option after a wrapper, find or an interpreter; a find operator.
+        bool RuleC(int k)
+        {
+            var r = R(k);
+            if (IsDashWord(k) && (Validation.RunsALaterWord(argv[r]) || IsInterpreterLike(argv[r])))
+                return true;
+            if (InFindGroup(k) && ArgsOf(k).Any(a => Probe(a.Pattern, ";") || Probe(a.Pattern, "+")))
+                return true;
+            return FindExpression(k) is not null
+                && ArgsOf(k).Any(a => new[] { "!", "(", ")", ",", ";", "+" }.Any(c => Probe(a.Pattern, c)));
+        }
+
+        // Rule D: an interpreter's script, module or code.
+        bool RuleD(int k)
+        {
+            var p = R(k);
+            if (!IsInterpreterLike(argv[p]))
+                return false;
+            if (InFamily(AllAfterFamily, argv[p]))
+                return true;
+            var s = Script(p);
+            if (s is { } script && !Validation.OptionRegionExplained(argv, p, script))
+                return true;
+            return s is null || k <= s;
+        }
+
+        // The script index s of the interpreter at p: the first word after it, not an option by its literal text, that
+        // run refuses as stdin when it is /dev/stdin.
+        int? Script(int p)
+        {
+            if (scripts.TryGetValue(p, out var known))
+                return known;
+            int? found = null;
+            for (var j = p + 1; j < argv.Count && found is null; j++)
+            {
+                var literal = Lit(j);
+                if (!literal.StartsWith('-') && !literal.StartsWith('+') && Check(With(j, "/dev/stdin")))
+                    found = j;
+            }
+            return scripts[p] = found;
+        }
+
+        // Rule E: after a tool with subcommands.
+        bool RuleE(int k)
+        {
+            var p = P(k);
+            if (!Validation.IsSubcommandTool(argv[p]))
+                return false;
+            if (InFamily(PackageManagerFamily, argv[p]))
+                return true;
+            if (k == p + 1 || k == p + 2)
+                return true;
+            for (var j = p + 1; j < argv.Count; j++)
+                if (!placeholders.Contains(j) && Validation.IsExecSubcommand(argv[j]))
+                    return true;
+            return Lit(k).StartsWith('-') || Lit(k - 1).StartsWith('-');
+        }
+
+        // Rule F: an option value that picks a folder, a configuration or a command.
+        bool RuleF(int k)
+        {
+            var program = argv[P(k)];
+            var (word, before) = (Lit(k), Lit(k - 1));
+            if (InFamily(SudoFamily, program) && (SudoFolderOptions.Contains(before) || word.StartsWith("-D", StringComparison.Ordinal)
+                    || word.StartsWith("-R", StringComparison.Ordinal) || word.StartsWith("--chdir=", StringComparison.Ordinal)
+                    || word.StartsWith("--chroot=", StringComparison.Ordinal)))
+                return true;
+            if (InFamily(ChrootFamily, program) && ChrootFolder(P(k)) == k)
+                return true;
+            if (InFamily(DoasFamily, program) && (before == "-C" || word.StartsWith("-C", StringComparison.Ordinal)))
+                return true;
+            if (!InFamily(RsyncFamily, program))
+                return false;
+            if (RsyncValuedCluster(before))
+                return true;
+            if (before.StartsWith("--", StringComparison.Ordinal) && RsyncRefusedOption(before))
+                return true;
+            if (word.StartsWith("--", StringComparison.Ordinal) && word.IndexOf('=') is var eq and > 0 && RsyncRefusedOption(word[..eq]))
+                return true;
+            if (RsyncValuedCluster(word))
+                return true;
+            return IsDashWord(k);
+        }
+
+        // chroot's leading positional (its folder): the first word after it that isn't an option or an option's value.
+        int? ChrootFolder(int p)
+        {
+            for (var j = p + 1; j < argv.Count; j++)
+            {
+                if (argv[j] == "--")
+                    continue;
+                if (!argv[j].StartsWith('-'))
+                    return j;
+                if (Validation.WrapperTakesValue("chroot", argv[j]))
+                    j++;
+            }
+            return null;
+        }
+
+        // Rule G: a launcher run doesn't model.
+        bool RuleG(int k) => positions.Any(q => q < k && (InFamily(ProgramRunnerFamily, argv[q])
+            || Probe(QemuProgram, Validation.ProgramNameOf(argv[q])) || Probe(DynamicLoader, Validation.ProgramNameOf(argv[q]))
+            || Probe(MuslLoader, Validation.ProgramNameOf(argv[q]))));
+
+        // Rule H: after ssh, only the destination and a separate value of -l, -p, -i, -L, -R, -D or -W.
+        bool RuleH(int k)
+        {
+            var p = P(k);
+            if (!InFamily(SshFamily, argv[p]))
+                return false;
+            var ended = false;
+            for (var j = p + 1; j < argv.Count; j++)
+            {
+                var word = Lit(j);
+                if (!ended && argv[j] == "--")
+                {
+                    ended = true;
+                    continue;
+                }
+                if (!ended && word.StartsWith('-') && word.Length > 1)
+                {
+                    if (j == k)
+                        return true; // an option word holding a placeholder
+                    for (var c = 1; c < word.Length; c++)
+                    {
+                        if (!Validation.SshTakesValue(word[c]))
+                            continue;
+                        if (c == word.Length - 1 && ++j == k)
+                            return !SshAllowedValueOptions.Contains(word);
+                        break;
+                    }
+                    continue;
+                }
+                // The destination; every word after it is the remote command line.
+                return j == k ? IsDashWord(k) : k > j;
+            }
+            return true;
+        }
+
+        // Rule V: a family member of a name run knows, which run's walks don't follow.
+        bool RuleV(int k) => positions.Any(q => q < k && InFamily(KnownProgramFamily, argv[q])
+            && !Validation.KnownProgramNames.Contains(Validation.ProgramNameOf(argv[q])) && !Validation.IsInterpreterWord(argv[q]));
+    }
+
+    /// <summary>Brief T68a (rule F): an rsync short cluster (<c>^-[^-]</c>) holding a valued letter, <c>e</c>, <c>M</c>,
+    /// <c>T</c> or <c>f</c>, whose value is the rest of the cluster or the next word.</summary>
+    private static bool RsyncValuedCluster(string text) =>
+        text.Length >= 2 && text[0] == '-' && text[1] != '-' && text.IndexOfAny(RsyncValuedLetters.ToCharArray()) >= 0;
+
+    /// <summary>Brief T68a (rule F): an rsync long option that is one of <see cref="RsyncRefusedLong"/> or a prefix of one
+    /// at least four characters long (counting the <c>--</c>), except the four exact options of
+    /// <see cref="RsyncExactOptions"/>.</summary>
+    private static bool RsyncRefusedOption(string option) =>
+        !RsyncExactOptions.Contains(option)
+        && (RsyncRefusedLong.Contains(option) || (option.Length >= 4 && RsyncRefusedLong.Any(o => o.StartsWith(option, StringComparison.Ordinal))));
 
     /// <summary>
     /// Compiles an argument's pattern: valid on its own, no inline option group, wrapped as
