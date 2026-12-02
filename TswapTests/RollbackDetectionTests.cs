@@ -1,0 +1,1243 @@
+using System.Globalization;
+using System.Text.Json;
+using TswapCore;
+using TswapCore.Keyring;
+using Xunit;
+using static TswapTests.DiscardedFleet;
+using static TswapTests.RollbackTexts;
+
+namespace TswapTests;
+
+/// <summary>
+/// Brief T61 (#197), Task 2: the record checks through the store and the CLI. Machines share one vault folder
+/// (<see cref="DiscardedFleet"/>), each with its own config folder (so its own seen files); a "put back" writes an older
+/// file's bytes over the record; every clock is fixed and set per step; values are inert markers.
+/// </summary>
+public sealed class RollbackDetectionTests : IDisposable
+{
+    private const string Name = "rb-x";
+    private const string Other = "rb-y";
+    private readonly DiscardedFleet _f = new();
+
+    public void Dispose() => _f.Dispose();
+
+    private FleetMachine A => _f.A;
+    private FleetMachine B => _f.B;
+
+    private static string T(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+
+    private static string Short(string file) => $"{file[..4]}…{file[^2..]}";
+
+    private string Machine(FleetMachine m) => DiscardedFleet.Short(m);
+
+    /// <summary>A writes <paramref name="name"/> at <paramref name="at"/> (a value: marker-&lt;n&gt;).</summary>
+    private void Write(FleetMachine m, string name, string value, DateTimeOffset at, bool rotate = false)
+    {
+        _f.SetNow(m, at);
+        if (rotate)
+            m.Ok(value, "ingest", "--rotate", name);
+        else
+            m.Ok(value, "ingest", name);
+    }
+
+    private byte[] Bytes(string name) => File.ReadAllBytes(_f.Path(name));
+
+    private void PutBack(string name, byte[] bytes) => File.WriteAllBytes(_f.Path(name), bytes);
+
+    private string SeenRecordsPath(FleetMachine m) =>
+        Path.Combine(m.Dir, $"seen-records-{Convert.ToHexStringLower(Convert.FromBase64String(m.Config.VaultId!))[..16]}.json");
+
+    private (byte[] Saved, DateTimeOffset V1, DateTimeOffset V2) RolledBackValue(FleetMachine m, string name = Name)
+    {
+        var v1 = T0.AddMinutes(1);
+        var v2 = T0.AddMinutes(2);
+        Write(m, name, "marker-v1", v1);
+        var saved = Bytes(name);
+        Write(m, name, "marker-v2", v2, rotate: true);
+        PutBack(name, saved);
+        _f.SetAll(T0.AddMinutes(3));
+        return (saved, v1, v2);
+    }
+
+    // ── R1 ─────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void OlderValuePutBack_Names_PrintsR1_AndKeepsTheFloor()
+    {
+        var (_, v1, v2) = RolledBackValue(A);
+        var floorBefore = File.ReadAllBytes(SeenRecordsPath(A));
+
+        var (exit, _, err) = A.Run("", "names");
+
+        Assert.Equal(0, exit);
+        var file = _f.FileOf(Name);
+        Assert.Contains(
+            $"⚠ Record {Short(file)} (secret '{Name}') is older than the copy this machine saw on {T(v2)}: then its value was from machine " +
+            $"{Machine(A)} at {T(v2)}; now it holds an older value from machine {Machine(A)} at {T(v1)}" + OlderTail(Name), err);
+        Assert.Equal(floorBefore, File.ReadAllBytes(SeenRecordsPath(A)));
+    }
+
+    [Fact]
+    public void R1_RotateRefused_FileUnchanged()
+    {
+        RolledBackValue(A);
+        var before = Bytes(Name);
+
+        var (exit, _, err) = A.Run("marker-v3", "ingest", "--rotate", Name);
+
+        Assert.Equal(1, exit);
+        Assert.Contains(OlderRefusal(Name) + " Nothing was written.", err);
+        Assert.Equal(before, Bytes(Name));
+    }
+
+    [Fact]
+    public void R1_BurnWrites_AndR1Stays()
+    {
+        RolledBackValue(A);
+        var before = Bytes(Name);
+
+        Assert.Equal(0, A.Run("", "burn", Name, "seen").Exit);
+
+        Assert.NotEqual(before, Bytes(Name));
+        Assert.Contains("is older than the copy this machine saw", A.Run("", "names").Err);
+    }
+
+    [Fact]
+    public void R1_VaultMergeOfANewerCopy_Repairs()
+    {
+        var v1 = T0.AddMinutes(1);
+        Write(A, Name, "marker-v1", v1);
+        var saved = Bytes(Name);
+        Write(A, Name, "marker-v2", T0.AddMinutes(2), rotate: true);
+        var newer = Path.Combine(A.Dir, "newer-copy");
+        RecordVaultTestSupport.CopyFolder(A.VaultDir!, newer);
+        PutBack(Name, saved);
+        _f.SetAll(T0.AddMinutes(3));
+
+        var merge = A.Run("", "vault", "merge", newer, "--yes");
+
+        Assert.True(merge.Exit == 0, merge.Err);
+        var names = A.Run("", "names");
+        Assert.DoesNotContain("is older than", names.Err);
+        Assert.Equal(0, A.Run("marker-v3", "ingest", "--rotate", Name).Exit);
+    }
+
+    [Fact]
+    public void DeletePutBack_SaysItWasDeleted_AndNamesListsIt()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        var saved = Bytes(Name);
+        _f.SetNow(A, T0.AddMinutes(2));
+        A.Ok("", "delete", Name);
+        PutBack(Name, saved);
+        _f.SetAll(T0.AddMinutes(3));
+
+        var (_, output, err) = A.Run("", "names");
+
+        Assert.Contains("and it was deleted; now it holds a value from machine", err);
+        Assert.Contains(Name, output);
+    }
+
+    [Fact]
+    public void BurnPutBack_SaysTheBurnIsGone()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        var saved = Bytes(Name);
+        _f.SetNow(A, T0.AddMinutes(2));
+        A.Ok("", "burn", Name, "seen");
+        PutBack(Name, saved);
+        _f.SetAll(T0.AddMinutes(3));
+
+        Assert.Contains($"it was burned on {T(T0.AddMinutes(2))}; now the burn is gone", A.Run("", "names").Err);
+    }
+
+    [Fact]
+    public void FieldSetPutBack_SaysAChangeIsMissing()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        var saved = Bytes(Name);
+        _f.SetNow(A, T0.AddMinutes(2));
+        A.Ok("", "field", "set", Name, "note=n");
+        PutBack(Name, saved);
+        _f.SetAll(T0.AddMinutes(3));
+
+        Assert.Contains($"a change made at {T(T0.AddMinutes(2))} by machine {Machine(A)} is missing", A.Run("", "names").Err);
+    }
+
+    [Fact]
+    public void OlderDeletePutBack_SaysAnOlderDelete()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        _f.SetNow(A, T0.AddMinutes(2));
+        A.Ok("", "delete", Name);
+        var deleted = Bytes(Name);
+        Write(A, Name, "marker-v2", T0.AddMinutes(3));
+        PutBack(Name, deleted);
+        _f.SetAll(T0.AddMinutes(4));
+
+        Assert.Contains("now it holds an older delete from machine", A.Run("", "names").Err);
+    }
+
+    [Fact]
+    public void TwoRolledBack_Names_OneSummaryLine()
+    {
+        RolledBackValue(A, Name);
+        Write(A, Other, "marker-o1", T0.AddMinutes(4));
+        var saved = Bytes(Other);
+        Write(A, Other, "marker-o2", T0.AddMinutes(5), rotate: true);
+        PutBack(Other, saved);
+
+        var err = A.Run("", "names").Err;
+
+        Assert.Contains($"⚠ 2 records are older than this machine saw: ", err);
+        Assert.Contains($"'{Name}'", err);
+        Assert.Contains($"'{Other}'", err);
+        Assert.DoesNotContain("is older than the copy this machine saw", err);
+    }
+
+    [Fact]
+    public void AfterTheSummary_ARunOfTheRecord_PrintsItsFullTextOnce()
+    {
+        RolledBackValue(A, Name);
+        Write(A, Other, "marker-o1", T0.AddMinutes(4));
+        var saved = Bytes(Other);
+        Write(A, Other, "marker-o2", T0.AddMinutes(5), rotate: true);
+        PutBack(Other, saved);
+        A.Run("", "names");
+
+        var (_, _, err) = _f.Run(A, "probe", $"{{{{{Name}}}}}");
+
+        Assert.Equal(1, err.Split("is older than the copy this machine saw").Length - 1);
+    }
+
+    // ── R2 ─────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void FileDeleted_Names_FullR2_ThenCreateRefused()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        var file = _f.FileOf(Name);
+        File.Delete(_f.Path(Name));
+
+        var err = A.Run("", "names").Err;
+        Assert.Contains(Missing(file, T(T0.AddMinutes(1))), err);
+
+        var create = A.Run("marker-new", "ingest", Name);
+        Assert.Equal(1, create.Exit);
+        Assert.Contains(MissingRefusal(Name) + " Nothing was written.", create.Err);
+        Assert.False(File.Exists(_f.Path(Name)));
+    }
+
+    [Fact]
+    public void RecordsFolderRemoved_Names_R2_CreateRefused()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        Directory.Delete(A.RecordsDir, recursive: true);
+
+        Assert.Contains(Missing(_f.FileOf(Name), T(T0.AddMinutes(1))), A.Run("", "names").Err);
+        var create = A.Run("marker-new", "ingest", Name);
+        Assert.Equal(1, create.Exit);
+        Assert.Contains(MissingRefusal(Name), create.Err);
+    }
+
+    [Fact]
+    public void Delete_OfAnR2Name_RefusedWithTheGoneLine()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        File.Delete(_f.Path(Name));
+
+        var (exit, _, err) = A.Run("", "delete", Name);
+
+        Assert.Equal(1, exit);
+        Assert.Contains(MissingRefusal(Name) + GoneLine(Name) + " Nothing was written.", err);
+        Assert.DoesNotContain("not found", err);
+    }
+
+    [Fact]
+    public void Delete_OfANameNeverSeen_NotFound()
+    {
+        var (exit, _, err) = A.Run("", "delete", Other);
+        Assert.Equal(1, exit);
+        Assert.Contains($"Secret '{Other}' not found", err);
+    }
+
+    [Fact]
+    public void Delete_OfAnR1Record_RefusedWithTheDeleteLine()
+    {
+        RolledBackValue(A);
+        var (exit, _, err) = A.Run("", "delete", Name);
+        Assert.Equal(1, exit);
+        Assert.Contains(OlderRefusal(Name) + DeleteLine(Name) + " Nothing was written.", err);
+    }
+
+    [Fact]
+    public void Restore_OfAnR2Name_MissingRefusal_NothingDecrypted()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        File.Delete(_f.Path(Name));
+        var (exit, _, err) = _f.Cli(A, "", "restore", Name);
+        Assert.Equal(1, exit);
+        Assert.Contains(MissingRefusal(Name), err);
+        Assert.Empty(_f.Values);
+    }
+
+    [Fact]
+    public void Restore_OfAnR1RecordWithNoPrevious_OlderRefusal()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        var saved = Bytes(Name);
+        _f.SetNow(A, T0.AddMinutes(2));
+        A.Ok("", "field", "set", Name, "note=n");
+        PutBack(Name, saved);
+        var (exit, _, err) = _f.Cli(A, "", "restore", Name);
+        Assert.Equal(1, exit);
+        Assert.Contains(OlderRefusal(Name), err);
+        Assert.Empty(_f.Values);
+    }
+
+    // ── normal sync and conflicts: silent ────────────────────────────────────────────
+
+    [Fact]
+    public void NormalSync_NoWarning_FloorRaised()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        A.Ok("", "names");
+        var before = File.ReadAllBytes(SeenRecordsPath(A));
+        Write(B, Name, "marker-v2", T0.AddMinutes(2), rotate: true);
+
+        var err = A.Run("", "names").Err;
+
+        Assert.DoesNotContain("⚠", err);
+        Assert.NotEqual(before, File.ReadAllBytes(SeenRecordsPath(A)));
+    }
+
+    [Theory]
+    [InlineData(".sync-conflict-20261114-162020-ABCDEF")]
+    [InlineData(" (conflicted copy 2026-11-14)")]
+    [InlineData(" (1)")]
+    [InlineData("-DESKTOP-ABC123")]
+    public void Conflict_OlderMain_NewerCopy_NoWarning(string suffix)
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        var older = Bytes(Name);
+        Write(A, Name, "marker-v2", T0.AddMinutes(2), rotate: true);
+        var newer = Bytes(Name);
+        PutBack(Name, older);
+        File.WriteAllBytes(_f.Path(Name) + suffix, newer);
+
+        Assert.DoesNotContain("⚠", A.Run("", "names").Err);
+    }
+
+    [Fact]
+    public void TheIssuesConflict_OnBothMachines_NoRollbackWarning()
+    {
+        _f.Conflict(Name);
+        Assert.DoesNotContain("is older than", A.Run("", "names").Err);
+        Assert.DoesNotContain("is older than", B.Run("", "names").Err);
+    }
+
+    [Fact]
+    public void ConcurrentBurnAndRotate_NoWarning_RotateWorks()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        _f.SetNow(A, T0.AddMinutes(2));
+        A.Ok("", "burn", Name, "seen");
+        Write(B, Name, "marker-v2", T0.AddMinutes(3), rotate: true);
+        _f.SetAll(T0.AddMinutes(4));
+        Assert.DoesNotContain("⚠", A.Run("", "names").Err);
+        Assert.Equal(0, A.Run("marker-v3", "ingest", "--rotate", Name).Exit);
+    }
+
+    [Fact]
+    public void ClockBehind_WritesAfterSeeing_NoR1()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(5));
+        A.Ok("", "names");
+        Write(B, Name, "marker-v2", T0.AddMinutes(1), rotate: true); // B's clock is behind; its HLC isn't
+        Assert.DoesNotContain("⚠", A.Run("", "names").Err);
+    }
+
+    // ── a sync tool deletes a copy; waiting; repairs ─────────────────────────────────
+
+    [Fact]
+    public void CopyRemovalBeforeTheNewMain_R1WithWait_ThenSilent()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        var older = Bytes(Name);
+        Write(B, Name, "marker-v2", T0.AddMinutes(2), rotate: true);
+        var newer = Bytes(Name);
+        PutBack(Name, older);
+        File.WriteAllBytes(_f.Path(Name) + Copy, newer);
+        A.Ok("", "names"); // A floors the newer copy
+        File.Delete(_f.Path(Name) + Copy);
+
+        Assert.Contains("If a sync is in progress, wait for it to finish and run again.", A.Run("", "names").Err);
+        PutBack(Name, newer);
+        Assert.DoesNotContain("⚠", A.Run("", "names").Err);
+    }
+
+    // ── write sessions: the save-time check ──────────────────────────────────────────
+
+    /// <summary>A command on <paramref name="m"/> whose store gets <paramref name="arm"/> before it runs.</summary>
+    private (int Exit, string Out, string Err) WithStore(FleetMachine m, Action<RecordVaultStore> arm, string stdin, params string[] args)
+    {
+        m.StoreOpened = arm;
+        try
+        {
+            return m.Run(stdin, args);
+        }
+        finally
+        {
+            m.StoreOpened = null;
+        }
+    }
+
+    [Fact]
+    public void SaveTimeCheck_FloorRaisedAndOlderPutBack_PrintsR1ThenRefuses()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        var opened = Bytes(Name);
+        _f.SetAll(T0.AddMinutes(2));
+
+        var (exit, _, err) = WithStore(A, store => store.BeforeSaveCheck = () =>
+        {
+            // P2: another machine's newer file folded on this machine, then the older file P1 opened put back.
+            Write(B, Name, "marker-v2", T0.AddMinutes(2), rotate: true);
+            A.Ok("", "names");
+            PutBack(Name, opened);
+        }, "marker-v3", "ingest", "--rotate", Name);
+
+        Assert.Equal(1, exit);
+        var warning = err.IndexOf("is older than the copy this machine saw", StringComparison.Ordinal);
+        var refusal = err.IndexOf(OlderRefusal(Name), StringComparison.Ordinal);
+        Assert.True(warning >= 0 && refusal > warning, err);
+        Assert.Equal(1, err.Split("⚠ Record").Length - 1);
+        Assert.Equal(opened, Bytes(Name));
+    }
+
+    [Fact]
+    public void SaveTimeCheck_Delete_RefusalCarriesTheDeleteLine()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        var opened = Bytes(Name);
+        _f.SetAll(T0.AddMinutes(2));
+
+        var (exit, _, err) = WithStore(A, store => store.BeforeSaveCheck = () =>
+        {
+            Write(B, Name, "marker-v2", T0.AddMinutes(2), rotate: true);
+            A.Ok("", "names");
+            PutBack(Name, opened);
+        }, "", "delete", Name);
+
+        Assert.Equal(1, exit);
+        Assert.Contains(OlderRefusal(Name) + DeleteLine(Name) + " Nothing was written.", err);
+    }
+
+    [Fact]
+    public void SaveTimeCheck_NewerCopyArrivesAndIsFloored_WriteGoesOn()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        var opened = Bytes(Name);
+        _f.SetAll(T0.AddMinutes(2));
+
+        var (exit, _, err) = WithStore(A, store => store.BeforeSaveCheck = () =>
+        {
+            Write(B, Name, "marker-v2", T0.AddMinutes(2), rotate: true);
+            var newer = Bytes(Name);
+            PutBack(Name, opened);
+            File.WriteAllBytes(_f.Path(Name) + Copy, newer);
+            A.Ok("", "names");
+        }, "marker-v3", "ingest", "--rotate", Name);
+
+        Assert.True(exit == 0, err);
+        Assert.True(File.Exists(_f.Path(Name) + Copy));
+    }
+
+    [Fact]
+    public void SaveTimeCheck_MainReplacedByANewerWrite_StaleWriteRefusal()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        _f.SetAll(T0.AddMinutes(2));
+
+        var (exit, _, err) = WithStore(A, store => store.BeforeSaveCheck = () => Write(B, Name, "marker-v2", T0.AddMinutes(2), rotate: true),
+            "marker-v3", "ingest", "--rotate", Name);
+
+        Assert.Equal(1, exit);
+        Assert.DoesNotContain("older than the copy", err);
+        Assert.DoesNotContain("Refused: the record of", err);
+    }
+
+    // ── entries (T60's value lineage) ───────────────────────────────────────────────
+
+    private byte[] RecordId(string name) => FilenameHasher.ComputeRecordId(RecordKeyDerivation.DeriveNamesKey(_f.Key), name);
+
+    private DiscardedValue Entry(string name, Stamp version, string value, DiscardedBurn? burn = null) =>
+        new(version, burn, [], RecordVaultTestSupport.Fingerprints(_f.Key, System.Text.Encoding.UTF8.GetBytes(value)),
+            SecretRecordCodec.SealValue(RecordId(name), version, System.Text.Encoding.UTF8.GetBytes(value), _f.Key));
+
+    /// <summary>The record as it is now, with <paramref name="entries"/> as its lineage's entries (and no retirements).</summary>
+    private SecretRecord WithEntries(string name, IReadOnlyList<DiscardedValue> entries, IReadOnlyList<Stamp>? retired = null)
+    {
+        var record = _f.Record(name);
+        var lineage = (ValueLineageCodec.Read(record.Extensions).Lineage ?? ValueLineage.None with { AsOf = record.Version, ExactFrom = record.Version })
+            with { Discarded = entries, Retired = retired ?? [] };
+        return record with { Extensions = ValueLineageCodec.With(record.Extensions, lineage) };
+    }
+
+    private static Stamp At(DateTimeOffset at, byte origin = 0xC3) => new(new Hlc(at.ToUnixTimeMilliseconds(), 0), Enumerable.Repeat(origin, 16).ToArray());
+
+    [Fact]
+    public void SaveTimeCheck_PlantedCopyCarryingAnEntry_IsFloored_R4WhenItGoes()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        var entry = At(T0.AddSeconds(30));
+        var copy = WithEntries(Name, [Entry(Name, entry, "marker-e")]);
+        _f.SetAll(T0.AddMinutes(2));
+
+        var (exit, _, err) = WithStore(A, store => store.BeforeSaveCheck = () => Older032.Plant(A, _f.Key, copy, Copy),
+            "marker-v2", "ingest", "--rotate", Name);
+        Assert.True(exit == 0, err);
+        Assert.True(File.Exists(_f.Path(Name) + Copy));
+        File.Delete(_f.Path(Name) + Copy);
+
+        Assert.Contains($"⚠ {Name}: a value a merge had set aside (machine {SeenFloor.Machine(entry)}, {T(T0.AddSeconds(30))}) is gone from its record",
+            A.Run("", "names").Err);
+    }
+
+    [Fact]
+    public void SaveTimeMerge_IsSilent_NoHook_NothingFoldedInMemory()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        _f.SetAll(T0.AddMinutes(2));
+        // B's rotation of x from the base A opens: concurrent with the main file's version, so a merge sets one aside.
+        var opened = Bytes(Name);
+        Write(B, Name, "marker-b", T0.AddMinutes(2), rotate: true);
+        var bCopy = Bytes(Name);
+        PutBack(Name, opened);
+        Write(A, Name, "marker-a2", T0.AddMinutes(2).AddSeconds(5), rotate: true); // A's own rotation, concurrent with B's
+        _f.SetAll(T0.AddMinutes(3));
+        var warnings = new StringWriter();
+        var store = new RecordVaultStore(A.Dir, time: new FuncTimeProvider(() => T0.AddMinutes(3)), warnings: warnings);
+        store.LoadConfig();
+        var created = 0;
+        store.ConflictCreated = _ => created++;
+        bool? inMemory = null;
+        var e = SecretRecordCodec.DecodeMetadataAndSections(bCopy, _f.Key)!.Value.Metadata.Version;
+        using (var writer = new VaultWriter(store, _f.Key, warnings))
+        {
+            writer.SetValue("rb-a", "marker-a", DateTime.UnixEpoch);
+            writer.SetValue(Name, "marker-v3", DateTime.UnixEpoch, always: true);
+            store.BeforeSaveCheck = () => File.WriteAllBytes(_f.Path(Name) + Copy, bCopy);
+            store.AfterRecordWritten = () => inMemory ??= store.MergedInMemoryOnly(_f.Record(Name) is { } r ? RecordVaultStore.MetadataOf(r) : null!, e);
+            writer.Commit();
+        }
+        Assert.True(File.Exists(_f.Path("rb-a")));
+        Assert.Equal(0, created);
+        Assert.False(inMemory);
+        Assert.DoesNotContain("conflicted copy", warnings.ToString());
+        Assert.DoesNotContain("two machines changed its value", warnings.ToString());
+    }
+
+    [Fact]
+    public void AnInMemoryFold_FloorsNoEntry_NoR4WhenTheCopyGoes()
+    {
+        _f.Conflict(Name);
+        Assert.Equal(0, A.Run("", "names").Exit); // the fold sets A's value aside in memory only
+        File.Delete(_f.Path(Name) + Copy);
+        Assert.DoesNotContain("a value a merge had set aside", A.Run("", "names").Err);
+    }
+
+    [Fact]
+    public void AnEntryDroppedByA032Merge_R4IsGone_WritesWork()
+    {
+        _f.Conflict(Name);
+        _f.FoldOnB(Name);
+        A.Ok("", "names"); // A floors the entry, held in the main file
+        var entry = _f.LineageOf(Name).Discarded.Single().Version;
+        var stale = _f.Record(Name) with { Extensions = ValueLineageCodec.With(_f.Record(Name).Extensions, null) };
+        var merged = Older032.MergeAll([_f.Record(Name), Older032.Burn(stale, At(T0.AddMinutes(5), 0xD4), "o")]) with { Write = At(T0.AddMinutes(6), 0xD4) };
+        Older032.Plant(A, _f.Key, merged);
+        _f.SetAll(T0.AddMinutes(7));
+
+        var err = A.Run("", "names").Err;
+        Assert.Contains($"⚠ {Name}: a value a merge had set aside (machine {SeenFloor.Machine(entry)}, ", err);
+        Assert.DoesNotContain("is older than", err);
+        Assert.Equal(0, A.Run("marker-v9", "ingest", "--rotate", Name).Exit);
+    }
+
+    [Fact]
+    public void ARetiredStampBack_R4RetiredBack()
+    {
+        _f.Conflict(Name);
+        _f.FoldOnB(Name);
+        var withEntry = _f.Record(Name);
+        Assert.Equal(0, A.Run("", "conflicts", "--clear", Name).Exit);
+        // A 0.3.2-shaped merge keeps an older copy's list: the entry back, no T.
+        var back = withEntry with { Write = At(T0.AddMinutes(5), 0xD4) };
+        Older032.Plant(A, _f.Key, Older032.MergeAll([_f.Record(Name), back]) with { Write = At(T0.AddMinutes(6), 0xD4) });
+        _f.SetAll(T0.AddMinutes(7));
+
+        Assert.Contains($"was dropped on purpose (here or on another machine), but an older tswap's merge, a rolled-back file, or 64 later drops on " +
+            $"this secret brought it back. Drop it again with {Sudo($"conflicts --clear {Name}")}.", A.Run("", "names").Err);
+    }
+
+    [Fact]
+    public void AnEntrysBurnRolledBack_R4BurnText_AndDiscardedStillWarnsBurned()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        var entry = At(T0.AddSeconds(90));
+        var unburned = WithEntries(Name, [Entry(Name, entry, "marker-e")]);
+        Older032.Plant(A, _f.Key, WithEntries(Name, [Entry(Name, entry, "marker-e", new DiscardedBurn(At(T0.AddSeconds(100)), "r"))]));
+        A.Ok("", "names");
+        Older032.Plant(A, _f.Key, unburned);
+
+        Assert.Contains($"was burned when this machine last saw it; its burn is gone. It is still compromised.", A.Run("", "names").Err);
+        var run = _f.Run(A, "probe", $"{{{{{Name}:discarded}}}}");
+        Assert.True(run.Err.Contains("is a burned value"), run.Err);
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("damaged")]
+    [InlineData("newer")]
+    [InlineData("unreadable")]
+    public void AnEntrysBurnRolledBack_SeenRecordsNotPresent_DiscardedNotBurned(string state)
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        var entry = At(T0.AddSeconds(90));
+        var unburned = WithEntries(Name, [Entry(Name, entry, "marker-e")]);
+        Older032.Plant(A, _f.Key, WithEntries(Name, [Entry(Name, entry, "marker-e", new DiscardedBurn(At(T0.AddSeconds(100)), "r"))]));
+        A.Ok("", "names");
+        Older032.Plant(A, _f.Key, unburned);
+        var path = SeenRecordsPath(A);
+        switch (state)
+        {
+            case "missing": File.Delete(path); break;
+            case "damaged": File.WriteAllText(path, "not json"); break;
+            case "newer": File.WriteAllText(path, "{\"Format\":2}"); break;
+        }
+        if (state == "unreadable")
+        {
+            if (OperatingSystem.IsWindows())
+                return; // the unreadable case uses a mode-000 file (Unix); the Read seam row covers Unreadable elsewhere
+            File.SetUnixFileMode(path, UnixFileMode.None);
+        }
+        try
+        {
+            var (_, _, err) = _f.Run(A, "probe", $"{{{{{Name}:discarded}}}}");
+            Assert.DoesNotContain("is a burned value", err);
+        }
+        finally
+        {
+            if (state == "unreadable")
+                File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+    }
+
+    [Fact]
+    public void ANewerFormatLineage_NoR4_OneWarning_ListsKept()
+    {
+        _f.Conflict(Name);
+        _f.FoldOnB(Name);
+        A.Ok("", "names");
+        var before = Floors(SeenRecordsPath(A))[_f.FileOf(Name)];
+        var record = _f.Record(Name);
+        var data = record.Extensions.Single(e => e.Type == ValueLineageCodec.Type).Data.ToArray();
+        data[0] = 2;
+        var newer = record with { Extensions = [.. record.Extensions.Where(e => e.Type != ValueLineageCodec.Type), new RecordExtension(ValueLineageCodec.Type, data)] };
+        Older032.Plant(A, _f.Key, newer with { Write = At(T0.AddMinutes(5)) }, Copy);
+        File.Delete(_f.Path(Name));
+        _f.SetAll(T0.AddMinutes(6));
+
+        var err = A.Run("", "names").Err;
+        Assert.DoesNotContain($"⚠ {Name}:", err);
+        Assert.Equal(1, err.Split("this one can't tell whether a value a merge set aside is missing from it.").Length - 1);
+        var after = Floors(SeenRecordsPath(A))[_f.FileOf(Name)];
+        Assert.Equal(before.Discarded, after.Discarded);
+        Assert.Equal(before.Retired, after.Retired);
+    }
+
+    // ── conflicts --ack / --clear / restore --discarded (round 13, ruling d) ─────────
+
+    [Theory]
+    [InlineData("--ack")]
+    [InlineData("--clear")]
+    public void ConflictsOnAnR2Name_MissingRefusal_NotNotFound(string flag)
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        File.Delete(_f.Path(Name));
+        var before = _f.Snapshot();
+        var (exit, _, err) = A.Run("", "conflicts", flag, Name);
+        Assert.Equal(1, exit);
+        Assert.Contains(MissingRefusal(Name), err);
+        Assert.DoesNotContain("not found", err);
+        Assert.DoesNotContain("No value conflicts", err);
+        AssertUnchanged(before, _f.Snapshot());
+    }
+
+    [Theory]
+    [InlineData("conflicts", "--ack")]
+    [InlineData("conflicts", "--clear")]
+    [InlineData("restore", "--discarded")]
+    public void EntryCommandsOnAnR1Record_OlderRefusal(string command, string flag)
+    {
+        _f.Conflict(Name);
+        _f.FoldOnB(Name);
+        A.Ok("", "names");
+        var record = _f.Record(Name);
+        Older032.Plant(A, _f.Key, record with { Write = At(T0.AddSeconds(1)) }); // the write stamp put back
+        var before = Bytes(Name);
+        var (exit, _, err) = command == "restore" ? A.Run("", command, Name, flag) : A.Run("", command, flag, Name);
+        Assert.Equal(1, exit);
+        Assert.Contains(OlderRefusal(Name), err);
+        Assert.DoesNotContain("✓", err);
+        Assert.Equal(before, Bytes(Name));
+    }
+
+    // ── the cap (round 13) ──────────────────────────────────────────────────────────
+
+    /// <summary><paramref name="name"/> holding 64 entries (A's), its floor taken by A, then its write stamp rolled back.</summary>
+    private (string Other, SecretRecord Full) AtTheCap(bool rolledBack)
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        var entries = Enumerable.Range(1, 64).Select(i => Entry(Name, At(T0.AddSeconds(i)), $"marker-e{i}")).ToList();
+        Older032.Plant(A, _f.Key, WithEntries(Name, entries) with { Write = At(T0.AddMinutes(2), 0xA0) });
+        A.Ok("", "names");
+        var full = _f.Record(Name);
+        // The other folder: one more entry, so the merge would hold 65.
+        var other = Path.Combine(A.Dir, "other-folder");
+        RecordVaultTestSupport.CopyFolder(A.VaultDir!, other);
+        var plus = WithEntries(Name, [.. entries, Entry(Name, At(T0.AddSeconds(65)), "marker-e65")]) with { Write = At(T0.AddMinutes(2), 0xA0) };
+        File.WriteAllBytes(Path.Combine(other, "records", _f.FileOf(Name)), SecretRecordCodec.Encode(plus, _f.Key, 3));
+        if (rolledBack)
+            Older032.Plant(A, _f.Key, full with { Write = At(T0.AddMinutes(1).AddSeconds(30), 0xA0) });
+        _f.SetAll(T0.AddMinutes(3));
+        return (other, full);
+    }
+
+    [Fact]
+    public void RolledBackAt64_VaultMerge_TheRollbackVariant_ClearTheOlderRefusalWithTheOrderSentence()
+    {
+        var (other, _) = AtTheCap(rolledBack: true);
+        var before = _f.Snapshot();
+        var merge = A.Run("", "vault", "merge", other, "--yes");
+        Assert.Equal(1, merge.Exit);
+        Assert.Contains(MergeCap(Name, rolledBack: true), merge.Err);
+        AssertUnchanged(before, _f.Snapshot());
+        var clear = A.Run("", "conflicts", "--clear", Name);
+        Assert.Equal(1, clear.Exit);
+        Assert.Contains(OlderRefusal(Name) + " " + OrderSentence(Name) + " Nothing was written.", clear.Err);
+    }
+
+    [Fact]
+    public void NotRolledBackAt64_VaultMerge_ThePlainText()
+    {
+        var (other, _) = AtTheCap(rolledBack: false);
+        var merge = A.Run("", "vault", "merge", other, "--yes");
+        Assert.Equal(1, merge.Exit);
+        Assert.Contains(MergeCap(Name, rolledBack: false), merge.Err);
+    }
+
+    [Fact]
+    public void CapRefusal_TheRollbackVariant_AndThePlainOne()
+    {
+        Assert.Equal(Cap("x", rolledBack: true), RecordVaultStore.CapRefusal("x", rolledBack: true));
+        Assert.Equal(Cap("x", rolledBack: false), RecordVaultStore.CapRefusal("x"));
+        Assert.Equal(MergeCap("x", rolledBack: true), RecordVaultStore.MergeCapRefusal("x", rolledBack: true));
+    }
+
+    [Fact]
+    public void CapLookupTswapException_CommandFails_NothingWritten()
+    {
+        var (other, _) = AtTheCap(rolledBack: true);
+        var before = _f.Snapshot();
+        var config = File.ReadAllBytes(A.ConfigPath);
+        var path = SeenRecordsPath(A);
+        var (exit, _, err) = WithStore(A, store => store.BeforeCapLookup = () =>
+        {
+            var thrown = false;
+            store.Seen!.Read = p =>
+            {
+                if (p == path && !thrown)
+                {
+                    thrown = true;
+                    throw new TswapException("owner can't read it");
+                }
+                return File.ReadAllBytes(p);
+            };
+        }, "", "vault", "merge", other, "--yes");
+        Assert.Equal(1, exit);
+        Assert.Contains("owner can't read it", err);
+        Assert.DoesNotContain("Refused: after this merge", err);
+        AssertUnchanged(before, _f.Snapshot());
+        Assert.Equal(config, File.ReadAllBytes(A.ConfigPath));
+    }
+
+    [Fact]
+    public void SaveTimeCheck_UndecodableOrUnmergeableCopy_WrittenAnyway()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        _f.SetAll(T0.AddMinutes(2));
+        var (exit, _, err) = WithStore(A, store => store.BeforeSaveCheck = () => File.WriteAllBytes(_f.Path(Name) + Copy, [3, 1, 2, 3]),
+            "marker-v2", "ingest", "--rotate", Name);
+        Assert.True(exit == 0, err);
+        Assert.True(File.Exists(_f.Path(Name) + Copy));
+        Assert.Contains("can't be", A.Run("", "names").Err);
+    }
+
+    [Fact]
+    public void SaveTimeCheck_DecryptsOnlyTheNewCopy()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        Write(B, Name, "marker-v2", T0.AddMinutes(2), rotate: true);
+        var newer = Bytes(Name);
+        Write(A, Name, "marker-v3", T0.AddMinutes(3), rotate: true);
+        _f.SetAll(T0.AddMinutes(4));
+        List<string> decrypted = [];
+
+        var (exit, _, err) = WithStore(A, store =>
+        {
+            store.RecordDecrypted = decrypted.Add;
+            store.BeforeSaveCheck = () => File.WriteAllBytes(_f.Path(Name) + Copy, newer);
+        }, "marker-v4", "ingest", "--rotate", Name);
+
+        Assert.True(exit == 0, err);
+        Assert.Equal([_f.FileOf(Name), _f.FileOf(Name) + Copy], decrypted);
+    }
+
+    [Fact]
+    public void FloorEverywhere_AddAndFormatTwoRotate_DecryptAsWithoutT61()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        A.Ok("", "names");
+        List<string> decrypted = [];
+        var (exit, _, err) = WithStore(A, store => store.RecordDecrypted = decrypted.Add, "marker-new", "ingest", Other);
+        Assert.True(exit == 0, err);
+        Assert.Empty(decrypted);
+        decrypted.Clear();
+        (exit, _, err) = WithStore(A, store => store.RecordDecrypted = decrypted.Add, "marker-v2", "ingest", "--rotate", Name);
+        Assert.True(exit == 0, err);
+        Assert.Equal([_f.FileOf(Name)], decrypted);
+    }
+
+    // ── concurrent saves through the seams ───────────────────────────────────────────
+
+    [Fact]
+    public void ConcurrentSave_LargerWrite_PairFromTheLargerVersion()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        A.Ok("", "names");
+        var file = _f.FileOf(Name);
+        var path = SeenRecordsPath(A);
+        var big = new Stamp(new Hlc(T0.AddMinutes(9).ToUnixTimeMilliseconds(), 0), new byte[16]);
+
+        WithStore(A, store => store.BeforeSeenSave = () =>
+        {
+            var floors = Floors(path);
+            var f = floors[file];
+            floors[file] = f with { Write = big };
+            WriteFloors(path, floors);
+        }, "", "names");
+
+        var after = Floors(path)[file];
+        Assert.Equal(big, after.Write);
+    }
+
+    private static Dictionary<string, RecordFloor> Floors(string path)
+    {
+        var vault = Path.GetFileName(path)["seen-records-".Length..][..16];
+        var (_, floors, _) = SeenState.Parse(File.ReadAllBytes(path), vault);
+        return new Dictionary<string, RecordFloor>(floors!, StringComparer.Ordinal);
+    }
+
+    private static void WriteFloors(string path, IReadOnlyDictionary<string, RecordFloor> floors)
+    {
+        var vault = Path.GetFileName(path)["seen-records-".Length..][..16];
+        File.WriteAllBytes(path, SeenState.Serialize(vault, floors));
+    }
+
+    [Fact]
+    public void ConcurrentSave_FloorsAreNotWrittenBackFromTheStart()
+    {
+        RolledBackValue(A);
+        var file = _f.FileOf(Name);
+        var path = SeenRecordsPath(A);
+        // P1 loads the flagged record; another process removes its floor (as an accept would); P1 saves.
+        WithStore(A, store => store.BeforeSeenSave = () =>
+        {
+            var floors = Floors(path);
+            floors.Remove(file);
+            WriteFloors(path, floors);
+        }, "", "names");
+        var floor = Floors(path).GetValueOrDefault(file);
+        // P1 flagged it, so it raised nothing: the removal (accept) stays, then the next load baselines.
+        Assert.Null(floor);
+        Assert.DoesNotContain("is older than", A.Run("", "names").Err);
+    }
+
+    // ── what doesn't change ─────────────────────────────────────────────────────────
+
+    [Fact]
+    public void ACommandOnAnUnchangedVault_LeavesSeenRecordsAlone()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        A.Ok("", "names");
+        var path = SeenRecordsPath(A);
+        var bytes = File.ReadAllBytes(path);
+        var mtime = File.GetLastWriteTimeUtc(path);
+        A.Ok("", "names");
+        Assert.Equal(bytes, File.ReadAllBytes(path));
+        Assert.Equal(mtime, File.GetLastWriteTimeUtc(path));
+    }
+
+    [Fact]
+    public void EveryWriteCommand_KeepsTheMainFile()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        _f.SetNow(A, T0.AddMinutes(2));
+        A.Ok("", "delete", Name);
+        Assert.True(File.Exists(_f.Path(Name)));
+    }
+
+    [Fact]
+    public void DetachedFolders_GetNoSeenFile_AndThisMachinesFilesStayInItsConfigFolder()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        var other = Path.Combine(A.Dir, "other-copy");
+        RecordVaultTestSupport.CopyFolder(A.VaultDir!, other);
+        Assert.Equal(0, A.Run("", "vault", "merge", other, "--yes").Exit);
+        var target = Path.Combine(Path.GetTempPath(), "tswap-t61-move-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            A.Sudo = false;
+            var move = A.Run("", "vault", "move", target, "--yes");
+            Assert.True(move.Exit == 0, move.Err);
+            Assert.Empty(Directory.GetFiles(other, "seen-*", SearchOption.AllDirectories));
+            Assert.Empty(Directory.GetFiles(target, "seen-*", SearchOption.AllDirectories));
+            Assert.NotEmpty(Directory.GetFiles(A.Dir, "seen-records-*"));
+            Assert.NotNull(A.Config.VaultId);
+        }
+        finally
+        {
+            if (Directory.Exists(target))
+                Directory.Delete(target, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void BareRecordVault_NoKeyring_NothingOfT61()
+    {
+        using var vault = BareRecordVault.Create("t61-bare", marked: true, startMs: T0.ToUnixTimeMilliseconds());
+        File.WriteAllText(vault.ConfigPath, JsonSerializer.Serialize(JsonSerializer.Deserialize(File.ReadAllText(vault.ConfigPath),
+            TswapJsonContext.Default.Config)! with { LastHlc = "1.0" }, TswapJsonContext.Default.Config));
+        var warnings = new StringWriter();
+        var store = new RecordVaultStore(vault.Dir, warnings: warnings);
+        store.LoadSecrets(BareRecordVault.Key);
+        using (var writer = new VaultWriter(store, BareRecordVault.Key, warnings))
+        {
+            writer.SetValue("bare", "marker-v1", DateTime.UnixEpoch);
+            writer.Commit();
+        }
+        store.SaveSecrets(store.LoadSecrets(BareRecordVault.Key), BareRecordVault.Key);
+        Assert.Empty(Directory.GetFiles(vault.Dir, "seen-*"));
+        Assert.DoesNotContain("Notice: this machine", warnings.ToString());
+        Assert.DoesNotContain("⚠", warnings.ToString());
+        Assert.DoesNotContain("seen-", warnings.ToString());
+        Assert.DoesNotContain("VaultId", File.ReadAllText(vault.ConfigPath));
+    }
+
+    // ── the notice ──────────────────────────────────────────────────────────────────
+
+    private void OldConfig(FleetMachine m)
+    {
+        File.WriteAllText(m.ConfigPath, JsonSerializer.Serialize(m.Config with { VaultId = null, LastHlc = "1.0" }, TswapJsonContext.Default.Config));
+        foreach (var seen in Directory.GetFiles(m.Dir, "seen-*"))
+            File.Delete(seen);
+    }
+
+    [Fact]
+    public void Notice_OnceOnAnOlderConfig_ThenVaultIdWritten()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        OldConfig(A);
+        Assert.Contains(SeenFloor.Notice, A.Run("", "names").Err);
+        Assert.NotNull(A.Config.VaultId);
+        Assert.DoesNotContain("Notice:", A.Run("", "names").Err);
+    }
+
+    [Fact]
+    public void Notice_OnAnEmptyVault_OnceToo()
+    {
+        A.Ok("", "names");
+        OldConfig(A);
+        Assert.Contains(SeenFloor.Notice, A.Run("", "names").Err);
+        Assert.NotNull(A.Config.VaultId);
+        Assert.DoesNotContain("Notice:", A.Run("", "names").Err);
+    }
+
+    [Fact]
+    public void Notice_NotWithAVaultId() => Assert.DoesNotContain("Notice:", A.Run("", "names").Err);
+
+    [Fact]
+    public void AnotherVaultsVaultId_CorrectedByAnAuthenticatedLoad()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        var right = A.Config.VaultId;
+        var wrong = A.Config with { VaultId = Convert.ToBase64String(new byte[16]) };
+        File.WriteAllText(A.ConfigPath, JsonSerializer.Serialize(wrong, TswapJsonContext.Default.Config));
+        A.Ok("", "names");
+        Assert.Equal(right, A.Config.VaultId);
+        Assert.Equal(wrong with { VaultId = right }, A.Config with { YubiKeySerials = wrong.YubiKeySerials, ApprovedSlots = wrong.ApprovedSlots, AcknowledgedTouch = wrong.AcknowledgedTouch });
+    }
+
+    // ── seen-records states ─────────────────────────────────────────────────────────
+
+    [Fact]
+    public void SeenRecordsDamaged_Missing_Baseline_NothingRefused()
+    {
+        RolledBackValue(A);
+        File.WriteAllText(SeenRecordsPath(A), "not json");
+        var err = A.Run("", "names").Err;
+        Assert.Contains("can't be read (it is not valid JSON); this machine starts tracking record versions again from now.", err);
+        Assert.Equal(0, A.Run("marker-v3", "ingest", "--rotate", Name).Exit);
+    }
+
+    [Fact]
+    public void SeenRecordsUnreadableAtSave_WriteGoesOn_FileUnchanged()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        A.Ok("", "names");
+        var path = SeenRecordsPath(A);
+        var bytes = File.ReadAllBytes(path);
+        var reads = 0;
+        var (exit, _, err) = WithStore(A, store => store.Seen!.Read = p =>
+            p == path && ++reads > 1 ? throw new IOException("EIO") : File.ReadAllBytes(p), "marker-v2", "ingest", "--rotate", Name);
+        Assert.True(exit == 0, err);
+        Assert.Contains("can't be read now (EIO); rollback detection skips this command.", err);
+        Assert.Equal(bytes, File.ReadAllBytes(path));
+    }
+
+    [Fact]
+    public void SeenRecordsTswapExceptionAtStart_CommandFails()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        A.Ok("", "names");
+        var path = SeenRecordsPath(A);
+        var bytes = File.ReadAllBytes(path);
+        var (exit, _, err) = WithStore(A, store => store.Seen!.Read = p =>
+            p == path ? throw new TswapException($"{p} can't be read by its folder's owner (uid 1000)") : File.ReadAllBytes(p), "", "names");
+        Assert.Equal(1, exit);
+        Assert.Contains("can't be read by its folder's owner", err);
+        Assert.DoesNotContain("can't be read now", err);
+        Assert.Equal(bytes, File.ReadAllBytes(path));
+    }
+
+    [Fact]
+    public void SeenRecordsTswapExceptionAtTheEndSave_Warning_WriteIntact()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        A.Ok("", "names");
+        var path = SeenRecordsPath(A);
+        var bytes = File.ReadAllBytes(path);
+        var (exit, _, err) = WithStore(A, store =>
+        {
+            store.BeforeSeenSave = () => store.Seen!.Read = p =>
+                p == path ? throw new TswapException("owner can't read it") : File.ReadAllBytes(p);
+        }, "marker-v2", "ingest", "--rotate", Name);
+        Assert.True(exit == 0, err);
+        Assert.Contains($"Warning: {path} can't be written (owner can't read it); rollback detection goes on from what was saved before.", err);
+        Assert.Equal(bytes, File.ReadAllBytes(path));
+        Assert.Equal("marker-v2", A.Get(Name));
+    }
+
+    [Fact]
+    public void SeenRecordsTswapExceptionAtTheSaveTimeCheck_CommandFails_NothingWritten()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        A.Ok("", "names");
+        var path = SeenRecordsPath(A);
+        var seen = File.ReadAllBytes(path);
+        var record = Bytes(Name);
+        var config = File.ReadAllBytes(A.ConfigPath);
+        var (exit, _, err) = WithStore(A, store => store.BeforeSaveCheck = () =>
+        {
+            var thrown = false;
+            store.Seen!.Read = p =>
+            {
+                if (p == path && !thrown)
+                {
+                    thrown = true;
+                    throw new TswapException("owner can't read it");
+                }
+                return File.ReadAllBytes(p);
+            };
+        }, "marker-v2", "ingest", "--rotate", Name);
+        Assert.Equal(1, exit);
+        Assert.Contains("owner can't read it", err);
+        Assert.DoesNotContain("can't be written", err);
+        Assert.Equal(record, Bytes(Name));
+        Assert.Equal(config, File.ReadAllBytes(A.ConfigPath));
+        Assert.Equal(seen, File.ReadAllBytes(path));
+    }
+
+    [Fact]
+    public void WriteThrewAndTheSaveFails_TheOriginalErrorStands()
+    {
+        RolledBackValue(A);
+        var path = SeenRecordsPath(A);
+        var (exit, _, err) = WithStore(A, store => store.BeforeSeenSave = () => store.Seen!.Write = (_, _) =>
+            throw new OwnerSwitchException("switch failed", 7), "marker-v3", "ingest", "--rotate", Name);
+        Assert.Equal(1, exit);
+        Assert.Contains(OlderRefusal(Name), err);
+        _ = path;
+    }
+
+    [Fact]
+    public void OwnerSwitchExceptionFromASeenWrite_NoneInFlight_HardStop()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        foreach (var seen in Directory.GetFiles(A.Dir, "seen-records-*"))
+            File.Delete(seen);
+        var (exit, _, err) = WithStore(A, store => store.Seen!.Write = (_, _) => throw new OwnerSwitchException("switch failed", 7), "", "names");
+        Assert.Equal(7, exit);
+        Assert.Contains("switch failed", err);
+        Assert.DoesNotContain("can't be written", err);
+    }
+
+    [UnixFact("a read-only folder")]
+    public void ReadOnlyConfigFolder_Names_OneWarning_Exit0()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        foreach (var seen in Directory.GetFiles(A.Dir, "seen-*"))
+            File.Delete(seen);
+        var mode = File.GetUnixFileMode(A.Dir);
+        File.SetUnixFileMode(A.Dir, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        try
+        {
+            var (exit, _, err) = A.Run("", "names");
+            Assert.Equal(0, exit);
+            Assert.Equal(1, err.Split("can't be written").Length - 1);
+        }
+        finally
+        {
+            File.SetUnixFileMode(A.Dir, mode);
+        }
+    }
+
+    // ── reindex and merge ───────────────────────────────────────────────────────────
+
+    [Fact]
+    public void Reindex_WithAnR1Record_Refused_NothingWritten()
+    {
+        RolledBackValue(A);
+        var before = _f.Snapshot();
+        var (exit, _, err) = A.Run("", "vault", "reindex");
+        Assert.Equal(1, exit);
+        Assert.Contains($"Refusing to reindex: 1 record(s) are older than this machine saw ({_f.FileOf(Name)}). Repair each first: ", err);
+        AssertUnchanged(before, _f.Snapshot());
+    }
+
+    [Fact]
+    public void VaultMerge_OfAnOlderCopy_StillFlagged()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        var older = Path.Combine(A.Dir, "older-copy");
+        RecordVaultTestSupport.CopyFolder(A.VaultDir!, older);
+        var saved = Bytes(Name);
+        Write(A, Name, "marker-v2", T0.AddMinutes(2), rotate: true);
+        PutBack(Name, saved);
+        _f.SetAll(T0.AddMinutes(3));
+        A.Run("", "vault", "merge", older, "--yes");
+        Assert.Contains("is older than", A.Run("", "names").Err);
+    }
+
+    // ── unreadable records (R3) and a far-future floor ───────────────────────────────
+
+    [Fact]
+    public void R3_RaisesNothing_AfterTheDamagedCopyGoes_NoR1()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        A.Ok("", "names");
+        var floor = Floors(SeenRecordsPath(A))[_f.FileOf(Name)];
+        // A copy with the same version but other content: the merge refuses (R3).
+        var record = _f.Record(Name);
+        Older032.Plant(A, _f.Key, record with { Write = new Stamp(new Hlc(T0.AddMinutes(5).ToUnixTimeMilliseconds(), 0), record.Write.Origin), CreatedMs = 1 }, Copy);
+        A.Run("", "names");
+        Assert.Equal(floor.Write, Floors(SeenRecordsPath(A))[_f.FileOf(Name)].Write);
+        File.Delete(_f.Path(Name) + Copy);
+        Assert.DoesNotContain("is older than", A.Run("", "names").Err);
+    }
+
+    [Fact]
+    public void R2WithOnlyACopy_ThroughAnOpen_IsR3()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        A.Ok("", "names");
+        File.Move(_f.Path(Name), _f.Path(Name) + Copy);
+        File.WriteAllBytes(_f.Path(Name) + Copy, [3, 1, 2]);
+        var (_, _, err) = _f.Run(A, "probe", $"{{{{{Name}}}}}");
+        Assert.Contains("can't be read", err);
+        Assert.DoesNotContain("is missing from the vault folder", err);
+    }
+
+    [Fact]
+    public void R2WithOnlyAnUnusableCopy_ThroughNames_R2AndTheCopyWarning()
+    {
+        Write(A, Name, "marker-v1", T0.AddMinutes(1));
+        A.Ok("", "names");
+        File.Move(_f.Path(Name), _f.Path(Name) + Copy);
+        File.WriteAllBytes(_f.Path(Name) + Copy, [3, 1, 2]);
+        var (_, output, err) = A.Run("", "names");
+        Assert.Contains($"⚠ Record {_f.FileOf(Name)}, which this machine saw on", err);
+        Assert.DoesNotContain(Name, output);
+    }
+
+    [Fact]
+    public void FloorInTheFarFuture_SaysFarFuture()
+    {
+        RolledBackValue(A);
+        var path = SeenRecordsPath(A);
+        var floors = Floors(path);
+        var file = _f.FileOf(Name);
+        floors[file] = floors[file] with { Write = new Stamp(new Hlc(Hlc.MaxDisplayableMs + 5, 0), new byte[16]) };
+        WriteFloors(path, floors);
+        Assert.Contains("is older than the copy this machine saw on far future:", A.Run("", "names").Err);
+    }
+
+    // ── the cap (round 13) ──────────────────────────────────────────────────────────
+
+    [Fact]
+    public void RunOfAnotherSecret_NoWarningAboutX()
+    {
+        RolledBackValue(A);
+        Write(A, Other, "marker-o", T0.AddMinutes(4));
+        var (exit, _, err) = _f.Run(A, "probe", $"{{{{{Other}}}}}");
+        Assert.DoesNotContain(Name, err);
+        Assert.Equal(0, exit); // as y's command exits (the played child exits 0)
+    }
+
+    [Fact]
+    public void NewTexts_HoldNoMarker()
+    {
+        RolledBackValue(A);
+        var all = A.Run("", "names").Err + A.Run("marker-v3", "ingest", "--rotate", Name).Err + A.Run("", "delete", Name).Err;
+        foreach (var marker in new[] { "marker-v1", "marker-v2", "marker-v3" })
+            foreach (var form in Redaction.Variants(marker))
+                Assert.DoesNotContain(form, all);
+    }
+
+    [Fact]
+    public void WindowsTexts_ElevatedForms()
+    {
+        var floor = new RecordFloor(new Stamp(new Hlc(1, 0), new byte[16]), new Stamp(new Hlc(1, 0), new byte[16]), false, null, [], []);
+        var merged = new SeenRecord("x", floor.Write, floor.Version, false, null, [], new HashSet<Stamp>());
+        var texts = string.Join("\n", SeenFloor.OlderWarning(new string('a', 64), floor, merged, true),
+            SeenFloor.MissingWarning(new string('a', 64), floor, true), SeenFloor.Summary([("a", "x"), ("b", null)], true),
+            SeenFloor.Refusal("x", Rollback.Older, true, true, true), SeenFloor.Refusal("x", Rollback.Missing, true, false, true),
+            SeenFloor.ReindexRefusal(["f"], true));
+        Assert.DoesNotContain("sudo", texts);
+        Assert.DoesNotContain("&&", texts);
+        Assert.Contains("'tswap vault merge <a newer copy>' (from an elevated command prompt)", texts);
+        Assert.Contains(DeleteLine("x", windows: true), texts);
+    }
+}

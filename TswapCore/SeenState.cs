@@ -111,10 +111,25 @@ internal sealed partial class SeenState(string configDir, DirectoryOwnerMatcher 
     /// (<see cref="IOException"/>, <see cref="UnauthorizedAccessException"/>) is the write-failure warning; anything else
     /// propagates.
     /// </summary>
-    public void SaveRecords(byte[] vaultId, Func<IReadOnlyDictionary<string, RecordFloor>, IReadOnlyDictionary<string, RecordFloor>> apply)
+    /// <param name="atSave">
+    /// The end-of-operation save (GLM r11 M-3): a <see cref="TswapException"/> from the re-read is the write-failure
+    /// warning, nothing written, never thrown.
+    /// </param>
+    public void SaveRecords(byte[] vaultId, Func<IReadOnlyDictionary<string, RecordFloor>, IReadOnlyDictionary<string, RecordFloor>> apply,
+        bool atSave = false)
     {
         var path = RecordsPath(vaultId);
-        var (file, current) = ReadRecordsAndBytes(vaultId);
+        SeenRecordsFile file;
+        byte[]? current;
+        try
+        {
+            (file, current) = ReadRecordsAndBytes(vaultId);
+        }
+        catch (TswapException ex) when (atSave)
+        {
+            WriteFailed(path, ex.Message);
+            return;
+        }
         if (file.State is SeenFileState.Unreadable or SeenFileState.Newer)
             return;
         var result = apply(file.Floors);
@@ -367,10 +382,21 @@ internal sealed partial class SeenState(string configDir, DirectoryOwnerMatcher 
     /// the folder keyring's header when there is no usable file. Writes nothing when the re-read is unreadable or newer,
     /// when the file's format version or k differs from <paramref name="folder"/>'s, or when the bytes don't change.
     /// </summary>
-    public void SaveKeyring(Keyring.Keyring folder, IReadOnlyList<Slot> add)
+    public void SaveKeyring(Keyring.Keyring folder, IReadOnlyList<Slot> add, bool atSave = false)
     {
         var path = KeyringPath(folder.VaultId);
-        var (state, seen, current) = ReadKeyringAndBytes(folder.VaultId);
+        SeenFileState state;
+        Keyring.Keyring? seen;
+        byte[]? current;
+        try
+        {
+            (state, seen, current) = ReadKeyringAndBytes(folder.VaultId);
+        }
+        catch (TswapException ex) when (atSave)
+        {
+            WriteFailed(path, ex.Message);
+            return;
+        }
         if (state is SeenFileState.Unreadable or SeenFileState.Newer)
             return;
         if (seen is not null && !SameHeader(seen, folder))

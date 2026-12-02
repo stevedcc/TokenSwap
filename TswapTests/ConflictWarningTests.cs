@@ -514,6 +514,10 @@ public sealed class ConflictWarningTests : IDisposable
 
         // The same two rotations on M itself.
         File.Delete(Path(X) + Copy);
+        // Brief T61: A saw C's later versions (the merge above), so writing m back is a rollback on A. No second machine can
+        // play "M itself", so A forgets what it saw (its seen-records) before the reset; no assertion changed.
+        foreach (var seen in Directory.GetFiles(_a.Dir, "seen-records-*"))
+            File.Delete(seen);
         File.WriteAllBytes(Path(X), m);
         _nowA = T0.AddMinutes(2);
         _a.Ok("m1-marker", "ingest", "--rotate", X);

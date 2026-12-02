@@ -198,6 +198,22 @@ made by this build's `init` and `add` (the fixture `OtpVault()`, `:62-69`; `Snap
 
 If T60 as merged names any of these differently, use T60's names; if one is missing, stop and report.
 
+## Implementation rulings (Task 2; controller, after the implementer's two stops)
+
+- **Stop 1, nine existing tests write older bytes back on a machine that saw newer ones.** T61 rightly calls that a
+  rollback. The test inputs change, never the assertions: the put-back comes from a second machine, as a real sync
+  conflict does. `Vault.Concurrent` (`TswapTests/ValueLineageStoreWriteTests.cs:115-127`) gains a second machine `N`
+  on the same folder that makes the concurrent rotation. Where no second machine can play the step, the machine's
+  `seen-records-*` is deleted before the put-back, with a comment saying why:
+  `ConflictWarningTests.ASameValueEntry_UnderACopysCurrentVersion_…` (the reset to `m` "on M itself", after the merge
+  at :501) and `ConflictsCommandTests.ThreeMachines_CAcknowledges_BClears_…` (each pass of the loop at :779 replays one
+  starting state on all three machines). The tests are named in Task 2's commit; every expected value stays.
+- **Stop 2, `run` and R-4:** `run`'s metadata-only load checks and raises silently; only an open of the secret reports
+  R1/R2 (R-4 amended), so the two `run` rows stand. A row: `run '{{y}}'` with `x` flagged prints nothing about `x`.
+- Minor rulings taken by the implementer (kept): the r15 Minors as listed in the T61 report; the write-failure warning is
+  once per store; the summary joins items with `, ` and adds ` and <k> more` after five; a null `Records` value's
+  reason is `record <file>'s floor is null`.
+
 ## Amendments (brief round 15: GLM r14; controller rulings)
 
 - **GLM I-1:**
@@ -466,7 +482,9 @@ below; this list says where.
 - **R-4, one record or a summary.** A command that reads all metadata (`LoadMetadata`, and the full load
   `LoadRecords`) prints the full R1/R2 text when exactly one record is flagged, and one summary line for two or more
   (design §2.5; the design's first test row expects the full text from `names`). A later open of a named secret in the
-  same command still prints that record's full text once.
+  same command still prints that record's full text once. **Except `run`** (Implementation rulings, Task 2, Stop 2):
+  `run`'s metadata-only load (`LoadAll` → `LoadMetadata`, for its lookups and masking) checks and raises silently and
+  prints no R1/R2 text; only an open of a named secret (`{{x}}`) reports it. The refusal still applies to any write.
 - **R-5, R2 needs no file at all.** "No usable copy" (§2.4) with a file present stays today's unreadable record (R3):
   `OpenFromMetadata` throws `UnreadableRecordException(…, "no readable copy")` (`:783`), which already refuses
   writes. R2 is a floor whose file name has no main file and no conflicted copy in the scan. One exception, on the
@@ -1395,6 +1413,7 @@ Tests (`RollbackDetectionTests`: `FleetMachine` A, B, C sharing or copying one v
 | every Core-built text with `windows: true` | `'tswap …' (from an elevated command prompt)` in place of each `'sudo tswap …'`; the R1 delete line exactly its Windows form (two quoted commands joined by `, then `, no `&&` anywhere) |
 | the same for a delete, then a stale machine writes a newer value | no R1 (the limit) |
 | `run` of another secret | no warning about `x` |
+| `run '{{y}}'` with `x` flagged (Implementation rulings, Task 2, Stop 2) | nothing about `x` on stderr; the exit code is `y`'s command's |
 | a `run` with `{{x}}` on an R1 record after `names` printed the summary | the full R1 text once |
 | every new text on a vault of inert markers | no marker, seed or URI on either stream, in any form `Redaction.Variants` (`TswapCore/Redaction.cs:22`, production code) lists |
 

@@ -34,7 +34,7 @@ namespace TswapCore;
 /// sections only, for commands that need names, burns or fingerprints but no value.
 /// </para>
 /// </summary>
-public sealed class RecordVaultStore : IFileVaultStore
+public sealed partial class RecordVaultStore : IFileVaultStore
 {
     /// <summary>The <see cref="Config.Store"/> value that selects this store.</summary>
     public const string StoreName = "records";
@@ -329,6 +329,8 @@ public sealed class RecordVaultStore : IFileVaultStore
                 $"The vault folder {VaultDir} has no keyring file. If it is synced, wait for the sync to finish; " +
                 "otherwise restore the folder from a backup.");
         var keyring = DecodeKeyringBytes(_owner.ReadAllBytes(path), path);
+        if (!_detached)
+            _vaultId = keyring.VaultId; // brief T61: the seen files' key, kept for the store's life
         List<(string, byte[])> folded = [];
         var vaultDir = VaultDir;
         var copies = _owner.AsOwner(vaultDir, () => RecordDirectoryScanner.FindConflictCopies(new DirectoryInfo(vaultDir), KeyringFileName));
@@ -618,7 +620,12 @@ public sealed class RecordVaultStore : IFileVaultStore
     {
         warnings ??= _warnings;
         _warnings = warnings;
-        var loaded = LoadRecords(key, warnings);
+        var loaded = WithSeen(warnings, seen =>
+        {
+            var records = LoadRecords(key, warnings, seen);
+            ReportAll(seen, warnings);
+            return records;
+        });
         Dictionary<string, Secret> secrets = [];
         var unreadable = loaded.Values.Where(r => r.UnreadableReason is not null).Select(r => r.FileName).ToHashSet(StringComparer.Ordinal);
         foreach (var record in loaded.Values)
@@ -701,7 +708,8 @@ public sealed class RecordVaultStore : IFileVaultStore
     /// (<see cref="ScanRecords"/>; null: the folder doesn't exist), so a caller opening many secrets
     /// lists the folder once.
     /// </summary>
-    internal SecretEntry? OpenSecret(string name, byte[] vaultKey, DirectoryScanResult? scan) => OpenSecret(name, vaultKey, scan, forWrite: false);
+    internal SecretEntry? OpenSecret(string name, byte[] vaultKey, DirectoryScanResult? scan) =>
+        WithSeen(_warnings, seen => OpenSecret(name, vaultKey, scan, forWrite: false, seen));
 
     /// <param name="forWrite">
     /// Brief T16-S2b (<see cref="OpenForWrite"/>): also observe every authenticated stamp of the
@@ -710,7 +718,7 @@ public sealed class RecordVaultStore : IFileVaultStore
     /// record (copy notes, a stamp a year ahead), and decode the record whole when only plaintext
     /// can merge its copies.
     /// </param>
-    private SecretEntry? OpenSecret(string name, byte[] vaultKey, DirectoryScanResult? scan, bool forWrite)
+    private SecretEntry? OpenSecret(string name, byte[] vaultKey, DirectoryScanResult? scan, bool forWrite, SeenSession? seen)
     {
         ArgumentNullException.ThrowIfNull(vaultKey);
         var namesKey = RecordKeyDerivation.DeriveNamesKey(vaultKey);
@@ -724,7 +732,12 @@ public sealed class RecordVaultStore : IFileVaultStore
             CryptographicOperations.ZeroMemory(namesKey);
         }
         if (scan is null)
+        {
+            // Brief T61 (I-5): a missing records folder is an empty scan: every floored record is R2.
+            if (ObserveMissing(seen, fileName))
+                ReportRecord(seen, fileName, _warnings);
             return null;
+        }
         var recordsDir = RecordsDir;
         var mainPath = Path.Combine(recordsDir, fileName);
         var copies = scan.Conflicts
@@ -733,7 +746,11 @@ public sealed class RecordVaultStore : IFileVaultStore
             .ToList();
         var mainExists = _owner.FileExists(mainPath);
         if (!mainExists && copies.Count == 0)
+        {
+            if (ObserveMissing(seen, fileName))
+                ReportRecord(seen, fileName, _warnings);
             return null;
+        }
 
         // Code review (MiMo A I-1): only a format 2 file (its cleartext format byte) sends the record
         // down the whole-record path. A file that can't be read, or isn't a record of a format this
@@ -765,17 +782,17 @@ public sealed class RecordVaultStore : IFileVaultStore
         }
         // The whole-record path reads the copies itself and reports the ones it can't read.
         if (files.Any(f => SecretRecordCodec.FormatVersionOf(f.Bytes) == KeyringFormat.RecordFormatVersionV2))
-            return OpenFull(name, fileName, copies, mainExists, vaultKey, forWrite, formatTwo: true);
+            return OpenFull(name, fileName, copies, mainExists, vaultKey, forWrite, formatTwo: true, seen);
         if (!forWrite)
         {
             foreach (var note in notes)
                 _warnings?.WriteLine(note);
             notes.Clear();
         }
-        var entry = OpenFromMetadata(name, fileName, files, vaultKey, forWrite, notes, out var createdEntries);
+        var entry = OpenFromMetadata(name, fileName, files, vaultKey, forWrite, notes, out var createdEntries, seen);
         var created = createdEntries.Count > 0;
         if (entry is null) // writes only: the copies need their plaintext to merge
-            return OpenFull(name, fileName, copies, mainExists, vaultKey, forWrite, formatTwo: false);
+            return OpenFull(name, fileName, copies, mainExists, vaultKey, forWrite, formatTwo: false, seen);
         foreach (var note in notes)
             _warnings?.WriteLine(note);
         // Brief T60 (#312), Task 4: per record, the notes (and the R8 warning among them), then the hook.
@@ -786,6 +803,7 @@ public sealed class RecordVaultStore : IFileVaultStore
             FoldedInMemory(fileName, createdEntries);
             ConflictCreated?.Invoke(entry.Metadata);
         }
+        ReportRecord(seen, fileName, _warnings);
         return entry;
     }
 
@@ -801,6 +819,9 @@ public sealed class RecordVaultStore : IFileVaultStore
         internal byte[] VaultKey { get; } = vaultKey;
 
         internal DirectoryScanResult? Scan { get; } = scan;
+
+        /// <summary>Brief T61: the session's seen-records view (null: nothing of T61 applies).</summary>
+        internal SeenSession? Seen { get; init; }
     }
 
     /// <summary>Brief T16-S2b: starts a write session (see <see cref="WriteSession"/>).</summary>
@@ -813,7 +834,8 @@ public sealed class RecordVaultStore : IFileVaultStore
         _highestSeen = Hlc.TryParse(MachineConfig.LastHlc) ?? Hlc.Zero;
         _sawV3 = false;
         ReadMarker(warnings);
-        return new WriteSession(vaultKey, ScanRecords());
+        var seen = BeginSeen(warnings);
+        return new WriteSession(vaultKey, ScanRecords()) { Seen = seen };
     }
 
     /// <summary>
@@ -824,7 +846,7 @@ public sealed class RecordVaultStore : IFileVaultStore
     /// copies that only plaintext can merge are merged by decoding this record whole, as the full
     /// load did. Null: no file. A record that can't be read throws <see cref="UnreadableRecordException"/>.
     /// </summary>
-    internal SecretEntry? OpenForWrite(WriteSession session, string name) => OpenSecret(name, session.VaultKey, session.Scan, forWrite: true);
+    internal SecretEntry? OpenForWrite(WriteSession session, string name) => OpenSecret(name, session.VaultKey, session.Scan, forWrite: true, session.Seen);
 
     /// <summary>The records folder's scan, or null when the folder doesn't exist.</summary>
     internal DirectoryScanResult? ScanRecords()
@@ -836,7 +858,7 @@ public sealed class RecordVaultStore : IFileVaultStore
     }
 
     private SecretEntry OpenFull(string name, string fileName, List<ConflictWarning> copies, bool mainExists, byte[] vaultKey,
-        bool forWrite = false, bool formatTwo = true)
+        bool forWrite, bool formatTwo, SeenSession? seen)
     {
         LoadedRecord? main = mainExists ? ReadRecord(fileName, vaultKey) : null;
         using (var fingerprintKeys = FingerprintKeys.Derive(vaultKey))
@@ -853,6 +875,8 @@ public sealed class RecordVaultStore : IFileVaultStore
             throw new UnreadableRecordException(name, fileName, "no readable copy");
         if (forWrite && MaxPhysical(state) > YearAhead())
             _warnings?.WriteLine(YearAheadText(fileName));
+        ObserveLoaded(seen, main);
+        ReportRecord(seen, fileName, _warnings);
         return new SecretEntry(this, name, fileName, vaultKey, state, inputs, formatTwo)
         {
             MainBytes = main.MainBytes,
@@ -868,10 +892,11 @@ public sealed class RecordVaultStore : IFileVaultStore
     /// is the one taken (the whole-record path prints its own).
     /// </summary>
     private SecretEntry? OpenFromMetadata(string name, string fileName, List<(string File, SyncConflictTool? Tool, byte[] Bytes)> files,
-        byte[] vaultKey, bool forWrite, List<string> notes, out IReadOnlySet<Stamp> created)
+        byte[] vaultKey, bool forWrite, List<string> notes, out IReadOnlySet<Stamp> created, SeenSession? seen)
     {
         created = new HashSet<Stamp>();
         List<(RecordMetadata, IReadOnlyDictionary<Stamp, byte[]>)> inputs = [];
+        Dictionary<string, (RecordMetadata, IReadOnlyDictionary<Stamp, byte[]>)> decodedByFile = new(StringComparer.Ordinal);
         List<(string Path, byte[] Bytes)> folded = [];
         byte[]? mainBytes = null;
         RecordMetadata? mainMetadata = null;
@@ -889,6 +914,7 @@ public sealed class RecordVaultStore : IFileVaultStore
                 if (FilenameHasher.ToFilename(decoded.Metadata.RecordId) != fileName)
                     throw new TswapException(isMain ? "its record id does not match its file name" : "its record id belongs to another record");
                 inputs.Add(decoded);
+                decodedByFile[file] = decoded;
                 if (forWrite)
                 {
                     // Ruling 3 and the HLC rules, on authenticated metadata only (fix round 1, A1).
@@ -949,6 +975,9 @@ public sealed class RecordVaultStore : IFileVaultStore
             if (MaxPhysical(merged.Metadata) > YearAhead())
                 notes.Add(YearAheadText(fileName));
         }
+        // Brief T61: what this open authenticated, with the files as read for the save-time check.
+        ObserveRecord(seen, fileName, SeenFloor.Observe(merged.Metadata), PersistedLineage.Of(inputs.Select(i => i.Item1)),
+            new RecordSnapshot(files.ToDictionary(f => f.File, f => f.Bytes, StringComparer.Ordinal), decodedByFile, null));
         return new SecretEntry(this, name, fileName, vaultKey, merged.Metadata, merged.Sealed)
         {
             MainBytes = mainBytes,
@@ -1029,7 +1058,7 @@ public sealed class RecordVaultStore : IFileVaultStore
                     if (entry is not null && !CarriesNewerLineages(next.Extensions, entry.NewerLineages))
                         throw new TswapException(NewerLineageRefusal(fileName, write.Name));
                     records.Add(new RecordWrite(fileName, next, MainBytes: entry?.MainBytes, Copies: entry?.FoldedCopies, ForceV3: forceV3,
-                        Cap: cap, Sets: write is ValueWrite ? EntrySets.FillMissing : EntrySets.Keep));
+                        Cap: cap, Sets: write is ValueWrite ? EntrySets.FillMissing : EntrySets.Keep) { Refused = RefusedOf(write) });
                     continue;
                 }
 
@@ -1070,7 +1099,7 @@ public sealed class RecordVaultStore : IFileVaultStore
                     throw new TswapException(NewerLineageRefusal(fileName, write.Name));
                 fingerprintKeys ??= FingerprintKeys.Derive(key);
                 metadata = WithMissingSets(write.Name, fileName, metadata, sections, key, fingerprintKeys, fillEntries: write is ValueWrite);
-                records.Add(new RecordWrite(fileName, null, metadata, sections, entry.MainBytes, entry.FoldedCopies, forceV3, cap));
+                records.Add(new RecordWrite(fileName, null, metadata, sections, entry.MainBytes, entry.FoldedCopies, forceV3, cap) { Refused = RefusedOf(write) });
             }
         }
         finally
@@ -1079,12 +1108,39 @@ public sealed class RecordVaultStore : IFileVaultStore
             CryptographicOperations.ZeroMemory(namesKey);
         }
 
-        if (records.Count == 0)
-            return [];
-        if (!WritesV3)
-            ProbeFormatThree(session);
-        return WriteAll(records, key, reindex: false, written: null);
+        var ok = false;
+        try
+        {
+            if (records.Count == 0)
+            {
+                ok = true;
+                return [];
+            }
+            if (!WritesV3)
+                ProbeFormatThree(session);
+            var result = WriteAll(records, key, reindex: false, written: null, session.Seen, checkAtSave: true,
+                (write, rollback) => SeenFloor.Refusal(write.State?.Name ?? write.Metadata!.Name, rollback,
+                    delete: write.Refused == RefusedWrite.Delete, atCap: AtCap(write.State?.Extensions ?? write.Metadata!.Extensions),
+                    OperatingSystem.IsWindows()));
+            ok = true;
+            return result;
+        }
+        finally
+        {
+            EndSeen(session.Seen, inFlight: !ok);
+        }
     }
+
+    /// <summary>Brief T61: the kind of a staged write for the save-time refusal's lines (null: a burn, which is exempt).</summary>
+    private static RefusedWrite? RefusedOf(PendingWrite write) => write switch
+    {
+        ValueWrite { Restored: true } or ValueWrite { RestoredDiscarded: not null } => RefusedWrite.Restore,
+        ValueWrite => RefusedWrite.Value,
+        FieldsWrite => RefusedWrite.Fields,
+        DeleteWrite => RefusedWrite.Delete,
+        LineageWrite => RefusedWrite.Lineage,
+        _ => null,
+    };
 
     /// <summary>
     /// Issue #311: a write that carries field edits is written in format 3 whatever the folder's format
@@ -1324,7 +1380,7 @@ public sealed class RecordVaultStore : IFileVaultStore
         };
     }
 
-    private Dictionary<string, LoadedRecord> LoadRecords(byte[] key, TextWriter? warnings)
+    private Dictionary<string, LoadedRecord> LoadRecords(byte[] key, TextWriter? warnings, SeenSession? seen = null)
     {
         _highestSeen = Hlc.TryParse(MachineConfig.LastHlc) ?? Hlc.Zero;
         _sawV3 = false;
@@ -1333,6 +1389,9 @@ public sealed class RecordVaultStore : IFileVaultStore
         var recordsDir = RecordsDir;
         if (!_owner.AsOwner(recordsDir, () => Directory.Exists(recordsDir)))
         {
+            // Brief T61 (I-5): an empty scan: every floored record is R2.
+            foreach (var floored in seen?.Floors.Keys ?? [])
+                ObserveMissing(seen, floored);
             _loaded = loaded;
             return loaded;
         }
@@ -1368,6 +1427,22 @@ public sealed class RecordVaultStore : IFileVaultStore
         foreach (var record in loaded.Values.Where(r => r.State is not null && MaxPhysical(r.State) > yearAhead))
             warnings?.WriteLine(YearAheadText(record.FileName));
 
+        // Brief T61: every merged record checked; an unreadable one (R3) raises nothing; a floored name with no file, or
+        // with no main file and only unusable copies (R-5's exception), is R2.
+        if (seen is not null)
+        {
+            foreach (var record in loaded.Values)
+            {
+                if (record.UnreadableReason is not null)
+                    continue;
+                if (record.State is not null)
+                    ObserveLoaded(seen, record);
+                else
+                    ObserveMissing(seen, record.FileName);
+            }
+            foreach (var floored in seen.Floors.Keys.Where(f => !loaded.ContainsKey(f)))
+                ObserveMissing(seen, floored);
+        }
         _loaded = loaded;
         return loaded;
     }
@@ -1712,9 +1787,12 @@ public sealed class RecordVaultStore : IFileVaultStore
     /// last, so "marker present" means a reindex finished once; a run interrupted midway is finished by
     /// running it again (the records already rewritten are current by then).
     /// </summary>
-    public ReindexResult Reindex(byte[] vaultKey)
+    public ReindexResult Reindex(byte[] vaultKey) => WithSeen(_warnings, seen => Reindex(vaultKey, seen));
+
+    private ReindexResult Reindex(byte[] vaultKey, SeenSession? seen)
     {
-        var loaded = LoadRecords(vaultKey, _warnings);
+        var loaded = LoadRecords(vaultKey, _warnings, seen);
+        ReportAll(seen, _warnings);
         if (_markerFormat > KeyringFormat.RecordFormatVersion)
             throw NewerFormatMarker();
         var unreadable = loaded.Values.Where(r => r.UnreadableReason is not null).Select(r => r.FileName).Order(StringComparer.Ordinal).ToList();
@@ -1722,6 +1800,10 @@ public sealed class RecordVaultStore : IFileVaultStore
             throw new TswapException(
                 $"Refusing to reindex: {unreadable.Count} record(s) can't be read ({string.Join(", ", unreadable)}). Restore each from a " +
                 "backup or another copy, wait for the sync to finish, or delete it, then run the reindex again. Nothing was written.");
+        // Brief T61: R1 records refuse the reindex (an R2 one gets no file written).
+        var older = seen?.Records.Values.Where(o => o.Check.Rollback == Rollback.Older).Select(o => o.FileName).Order(StringComparer.Ordinal).ToList() ?? [];
+        if (older.Count > 0)
+            throw new TswapException(SeenFloor.ReindexRefusal(older, OperatingSystem.IsWindows()));
 
         List<(string FileName, SecretRecord State)> writes = [];
         int alreadyCurrent = 0, tombstones = 0;
@@ -1739,7 +1821,8 @@ public sealed class RecordVaultStore : IFileVaultStore
             CheckNewerLineages(record.FileName, state, record.NewerLineages);
             writes.Add((record.FileName, state));
         }
-        WriteRecords(writes, vaultKey, loaded, reindex: true);
+        WriteRecords(writes, vaultKey, loaded, reindex: true, seen: seen, checkAtSave: true,
+            refusal: (write, _) => SeenFloor.ReindexRefusal([write.FileName], OperatingSystem.IsWindows()));
         if (_markerFormat != KeyringFormat.RecordFormatVersion)
             WriteFormatMarker();
         return new ReindexResult(writes.Count, alreadyCurrent, tombstones);
@@ -2059,9 +2142,26 @@ public sealed class RecordVaultStore : IFileVaultStore
     /// with the sync tool's name, stamps more than a year ahead), in its order.
     /// </para>
     /// </summary>
-    public VaultMetadata LoadMetadata(byte[] vaultKey, TextWriter? warnings = null, FormatTwoRecords formatTwo = FormatTwoRecords.Skip)
+    /// <param name="reportRollbacks">
+    /// Brief T61 (Task 2 implementation ruling, Stop 2): false for <c>run</c>'s lookup load, which checks and raises
+    /// silently; only an open of a named secret reports its R1/R2 text.
+    /// </param>
+    public VaultMetadata LoadMetadata(byte[] vaultKey, TextWriter? warnings = null, FormatTwoRecords formatTwo = FormatTwoRecords.Skip,
+        bool reportRollbacks = true)
     {
         warnings ??= _warnings;
+        return WithSeen(warnings, seen =>
+        {
+            var metadata = LoadMetadata(vaultKey, warnings, formatTwo, seen);
+            if (reportRollbacks)
+                ReportAll(seen, warnings);
+            return metadata;
+        });
+    }
+
+    /// <summary><see cref="LoadMetadata(byte[], TextWriter?, FormatTwoRecords)"/> inside an operation's session (Task 2's checks, nothing printed).</summary>
+    private VaultMetadata LoadMetadata(byte[] vaultKey, TextWriter? warnings, FormatTwoRecords formatTwo, SeenSession? seen)
+    {
         List<RecordMetadata> records = [];
         List<(string FileName, string? Text)> unreadable = [];
         Dictionary<string, IReadOnlyDictionary<Stamp, byte[]>> chosenSections = new(StringComparer.Ordinal);
@@ -2073,6 +2173,9 @@ public sealed class RecordVaultStore : IFileVaultStore
         var recordsDir = RecordsDir;
         if (!_owner.AsOwner(recordsDir, () => Directory.Exists(recordsDir)))
         {
+            // Brief T61 (I-5): an empty scan: every floored record is R2.
+            foreach (var floored in seen?.Floors.Keys ?? [])
+                ObserveMissing(seen, floored);
             MetadataSections = chosenSections;
             return new VaultMetadata(records, 0, 0, []);
         }
@@ -2190,7 +2293,11 @@ public sealed class RecordVaultStore : IFileVaultStore
                     continue;
                 }
                 if (inputs.Count == 0)
+                {
+                    // Brief T61 (R-5's exception, GLM r3 M-12): no main file and only unusable copies: R2 when floored.
+                    ObserveMissing(seen, fileName);
                     continue;
+                }
 
                 var recordName = inputs[0].Item1.Name;
                 var newer = NewerLineagesOf(inputs.Select(i => i.Item1.Extensions));
@@ -2225,6 +2332,8 @@ public sealed class RecordVaultStore : IFileVaultStore
                 }
                 records.Add(merged.Metadata);
                 chosenSections[fileName] = merged.Sealed;
+                ObserveRecord(seen, fileName, SeenFloor.Observe(merged.Metadata) with { LineageUnknown = newer.Count > 0 },
+                    PersistedLineage.Of(inputs.Select(i => i.Item1)));
                 var retained = merged.Metadata.RetainedVersions().ToList();
                 // Brief T60 (#312), Task 4: an entry without a fingerprint set can't be found by a scan either, so its
                 // record (tombstones included) is not fingerprinted: redact and tocomment refuse, the others warn.
@@ -2237,6 +2346,13 @@ public sealed class RecordVaultStore : IFileVaultStore
         finally
         {
             fingerprintKeys?.Dispose();
+        }
+        // Brief T61: a floored name with no file in the scan is R2 (format 2 names skipped by R-6 are in the scan).
+        if (seen is not null)
+        {
+            var present = mains.Concat(copiesByRecord.Keys).ToHashSet(StringComparer.Ordinal);
+            foreach (var floored in seen.Floors.Keys.Where(f => !present.Contains(f)))
+                ObserveMissing(seen, floored);
         }
 
         foreach (var (_, text) in unreadable)
@@ -2331,7 +2447,10 @@ public sealed class RecordVaultStore : IFileVaultStore
                     // Code review (GLM B-2): counted only when it was decrypted whole, not when it failed.
                     formatTwoDecoded++;
                     records.Add(MetadataOf(state));
+                    ObserveLoaded(seen, folded);
                 }
+                else
+                    ObserveMissing(seen, fileName);
             }
             finally
             {
@@ -2383,7 +2502,12 @@ public sealed class RecordVaultStore : IFileVaultStore
     /// </summary>
     public (IReadOnlyDictionary<string, SecretRecord> States, IReadOnlyList<string> Unreadable) LoadRecordStates(byte[] key, TextWriter? warnings = null)
     {
-        var loaded = LoadRecords(key, warnings);
+        var loaded = WithSeen(warnings, seen =>
+        {
+            var records = LoadRecords(key, warnings, seen);
+            ReportAll(seen, warnings);
+            return records;
+        });
         return (
             loaded.Values.Where(r => r.State is not null).ToDictionary(r => r.FileName, r => r.State!, StringComparer.Ordinal),
             loaded.Values.Where(r => r.UnreadableReason is not null).Select(r => r.FileName).Order(StringComparer.Ordinal).ToList());
@@ -2408,9 +2532,26 @@ public sealed class RecordVaultStore : IFileVaultStore
     /// extensions aren't dropped (and the next merge doesn't rewrite them again). Decided by the
     /// source format, not by whether a state carries sections (a format 3 tombstone has none).
     /// </param>
-    public int MergeRecords(IReadOnlyDictionary<string, SecretRecord> incoming, byte[] key, bool incomingReadFormat3, Action? beforeWrite = null)
+    public int MergeRecords(IReadOnlyDictionary<string, SecretRecord> incoming, byte[] key, bool incomingReadFormat3, Action? beforeWrite = null) =>
+        WithSeen(_warnings, seen => MergeRecords(incoming, key, incomingReadFormat3, beforeWrite, seen));
+
+    private int MergeRecords(IReadOnlyDictionary<string, SecretRecord> incoming, byte[] key, bool incomingReadFormat3, Action? beforeWrite,
+        SeenSession? seen)
     {
-        var loaded = _loaded ?? LoadRecords(key, _warnings);
+        Dictionary<string, LoadedRecord> loaded;
+        if (_loaded is { } earlier)
+        {
+            loaded = earlier;
+            // Brief T61: the states as loaded, for the cap lookup only (they were checked and raised by that load).
+            if (seen is not null)
+                foreach (var record in loaded.Values.Where(r => r.State is not null && r.UnreadableReason is null))
+                    seen.AsLoaded[record.FileName] = SeenFloor.Observe(record.State!) with { LineageUnknown = record.NewerLineages.Count > 0 };
+        }
+        else
+        {
+            loaded = LoadRecords(key, _warnings, seen);
+            ReportAll(seen, _warnings);
+        }
         if (incomingReadFormat3)
             _sawV3 = true;
         List<(string FileName, SecretRecord State)> writes = [];
@@ -2474,12 +2615,12 @@ public sealed class RecordVaultStore : IFileVaultStore
                 ? (w.FileName, PrepareDiscarded(w.State, key, keys!, EntrySets.Keep))
                 : w)];
         }
-        CheckEntryCaps(writes.Select(w => (w.FileName, w.State.Name, w.State.Extensions, CapExemption.None)), merge: true);
+        CheckEntryCaps(writes.Select(w => (w.FileName, w.State.Name, w.State.Extensions, CapExemption.None)), merge: true, seen);
         // Code review t4r2 (GLM Minor 3): the hook only once the merge is written; a refusal by the keyring save or the
         // write's own guard kept nothing. The metadata is taken before the write.
         var kept = created.Select(MetadataWithSets).ToList();
         beforeWrite?.Invoke();
-        WriteRecords(writes, key, loaded);
+        WriteRecords(writes, key, loaded, seen: seen);
         foreach (var record in kept)
             ConflictCreated?.Invoke(record);
         return writes.Count;
@@ -2507,13 +2648,14 @@ public sealed class RecordVaultStore : IFileVaultStore
     /// </param>
     /// <param name="forceV3">The records written in format 3 whatever the folder's format (<see cref="SaveSecrets"/>' new lives, C-1).</param>
     private void WriteRecords(List<(string FileName, SecretRecord State)> writes, byte[] key, Dictionary<string, LoadedRecord> loaded, bool reindex = false,
-        IReadOnlySet<string>? forceV3 = null) =>
+        IReadOnlySet<string>? forceV3 = null, SeenSession? seen = null, bool checkAtSave = false, Func<RecordWrite, Rollback, string>? refusal = null) =>
         WriteAll(
             [.. writes.Select(w => new RecordWrite(w.FileName, w.State, MainBytes: loaded.GetValueOrDefault(w.FileName)?.MainBytes,
                 Copies: loaded.GetValueOrDefault(w.FileName)?.FoldedCopies, ForceV3: forceV3?.Contains(w.FileName) == true,
-                Sets: reindex ? EntrySets.Recompute : EntrySets.Keep))],
+                Sets: reindex ? EntrySets.Recompute : EntrySets.Keep) { CheckAlways = checkAtSave })],
             key, reindex,
-            (fileName, bytes, written) => loaded[fileName] = new LoadedRecord(fileName, bytes, written, null, MainState: written, Inputs: [written]));
+            (fileName, bytes, written) => loaded[fileName] = new LoadedRecord(fileName, bytes, written, null, MainState: written, Inputs: [written]),
+            seen, checkAtSave, refusal);
 
     /// <summary>
     /// One record a write writes: a merged state with plaintext (<paramref name="State"/>), or
@@ -2524,7 +2666,14 @@ public sealed class RecordVaultStore : IFileVaultStore
     /// <param name="Sets">Brief T60 (#312), Task 3: which entry sets the plaintext branch's sealing fills (<see cref="PrepareDiscarded"/>).</param>
     private sealed record RecordWrite(string FileName, SecretRecord? State, RecordMetadata? Metadata = null,
         IReadOnlyDictionary<Stamp, byte[]>? Sections = null, byte[]? MainBytes = null, IReadOnlyList<(string Path, byte[] Bytes)>? Copies = null,
-        bool ForceV3 = false, CapExemption Cap = CapExemption.None, EntrySets Sets = EntrySets.Keep);
+        bool ForceV3 = false, CapExemption Cap = CapExemption.None, EntrySets Sets = EntrySets.Keep)
+    {
+        /// <summary>Brief T61: the staged write's kind for the save-time refusal (null: a burn, exempt, or not a staged write).</summary>
+        public RefusedWrite? Refused { get; init; }
+
+        /// <summary>Brief T61: checked at save whatever its kind (<see cref="Reindex"/>'s writes).</summary>
+        public bool CheckAlways { get; init; }
+    }
 
     /// <summary>
     /// Brief T60 (#312), Task 3: whether a record is written in format 3: the folder writes it, a reindex, a forced write
@@ -2541,10 +2690,10 @@ public sealed class RecordVaultStore : IFileVaultStore
     /// as they will be written: prepared, so never with an unsealed entry. <paramref name="merge"/> picks
     /// <c>vault merge</c>'s text.
     /// </summary>
-    private static void CheckEntryCaps(IEnumerable<(string FileName, string Name, IReadOnlyList<RecordExtension> Extensions, CapExemption Cap)> records,
-        bool merge)
+    internal void CheckEntryCaps(IEnumerable<(string FileName, string Name, IReadOnlyList<RecordExtension> Extensions, CapExemption Cap)> records,
+        bool merge, SeenSession? seen = null)
     {
-        foreach (var (_, name, extensions, cap) in records)
+        foreach (var (fileName, name, extensions, cap) in records)
         {
             if (cap == CapExemption.All || ValueLineageCodec.Read(extensions).Lineage is not { } lineage)
                 continue;
@@ -2552,27 +2701,37 @@ public sealed class RecordVaultStore : IFileVaultStore
                 throw new InvalidOperationException("The entry cap measured a value a merge set aside that isn't sealed yet.");
             var bytes = lineage.Discarded.Sum(e => (long)ValueLineageCodec.EncodedEntryLength(e));
             if ((cap == CapExemption.None && lineage.Discarded.Count > ValueLineageCodec.MaxEntries) || bytes > ValueLineageCodec.MaxEntryBytes)
-                throw new TswapException(merge ? MergeCapRefusal(name) : CapRefusal(name));
+            {
+                // Brief T61 (round 13, ruling c): the rollback variants, decided here for both callers.
+                var rolledBack = RolledBackAsLoaded(seen, fileName);
+                throw new TswapException(merge ? MergeCapRefusal(name, rolledBack) : CapRefusal(name, rolledBack));
+            }
         }
     }
 
     /// <summary>Task 3's cap text (ruling R11), for every write but <c>vault merge</c>.</summary>
-    internal static string CapRefusal(string name)
+    internal static string CapRefusal(string name, bool rolledBack = false)
     {
         var shown = Validation.Printable(name);
+        var windows = OperatingSystem.IsWindows();
         return $"Refused: '{shown}' holds more values a merge set aside than a record can store (64, or 256 KiB). Drop some first with " +
-            $"{ConflictDisplay.Elevated($"conflicts --clear {shown}", OperatingSystem.IsWindows())}. Nothing was written.";
+            $"{ConflictDisplay.Elevated($"conflicts --clear {shown}", windows)}{(rolledBack ? RolledBackParenthetical : "")}. " +
+            $"{(rolledBack ? SeenFloor.CapOrderSentence(name, windows) + " " : "")}Nothing was written.";
     }
 
+    /// <summary>Brief T61: the rollback variants' parenthetical, straight after the quoted <c>conflicts --clear</c> command.</summary>
+    private const string RolledBackParenthetical = " (on a rolled-back record, accept it first)";
+
     /// <summary><c>vault merge</c>'s cap text (GLM r11 Minor 13): the entries may be only in the other folder, or only appear in the merge.</summary>
-    internal static string MergeCapRefusal(string name)
+    internal static string MergeCapRefusal(string name, bool rolledBack = false)
     {
         var shown = Validation.Printable(name);
+        var windows = OperatingSystem.IsWindows();
         return $"Refused: after this merge '{shown}' would hold more values a merge set aside than a record can store (64, or 256 KiB). " +
-            $"Drop some first with {ConflictDisplay.Elevated($"conflicts --clear {shown}", OperatingSystem.IsWindows())} on the machine whose " +
+            $"Drop some first with {ConflictDisplay.Elevated($"conflicts --clear {shown}", windows)}{(rolledBack ? RolledBackParenthetical : "")} on the machine whose " +
             $"folder holds them (this one, or the one the other folder came from), or remove the stale conflicted copies of '{shown}' that " +
             "hold them (the only way when no machine holds them: a backup, or values only this merge would set aside), then merge again. " +
-            "Nothing was written.";
+            $"{(rolledBack ? SeenFloor.CapOrderSentence(name, windows) + " " : "")}Nothing was written.";
     }
 
     /// <summary>
@@ -2664,7 +2823,8 @@ public sealed class RecordVaultStore : IFileVaultStore
     /// refusal, the guard over every record before the first write, the modes, one write stamp each,
     /// the copy removal, <c>LastHlc</c> saved after the writes. Returns what was written, as metadata.
     /// </summary>
-    private List<RecordMetadata> WriteAll(IReadOnlyList<RecordWrite> writes, byte[] key, bool reindex, Action<string, byte[], SecretRecord>? written)
+    private List<RecordMetadata> WriteAll(IReadOnlyList<RecordWrite> writes, byte[] key, bool reindex, Action<string, byte[], SecretRecord>? written,
+        SeenSession? seen = null, bool checkAtSave = false, Func<RecordWrite, Rollback, string>? refusal = null)
     {
         if (writes.Count == 0)
             return [];
@@ -2672,7 +2832,16 @@ public sealed class RecordVaultStore : IFileVaultStore
         if (_markerFormat > KeyringFormat.RecordFormatVersion)
             throw NewerFormatMarker();
         var recordsDir = RecordsDir;
+        // Brief T61: the one-shot seam before step 1 of the save-time check.
+        if (seen is not null && checkAtSave && _beforeSaveCheck is { } beforeSaveCheck)
+        {
+            _beforeSaveCheck = null;
+            beforeSaveCheck();
+        }
         CheckUnchanged(writes.Select(w => (w.FileName, w.MainBytes)));
+        // Brief T61, steps 2-3: R1 again at save, before T60's sealing and cap (round 13).
+        if (seen is not null && checkAtSave && refusal is not null)
+            CheckAtSave(seen, writes, key, refusal);
 
         // Brief T60 (#312), Task 3, before any mode or folder changes: the keys, then the plaintext branch's entries
         // sealed (and their sets filled) for every format 3 write, then the entry cap on those prepared records.
@@ -2683,7 +2852,7 @@ public sealed class RecordVaultStore : IFileVaultStore
             ? w with { State = PrepareDiscarded(state, key, fingerprintKeys!, w.Sets) }
             : w)];
         CheckEntryCaps(writes.Select(w => (w.FileName, w.State?.Name ?? w.Metadata!.Name, w.State?.Extensions ?? w.Metadata!.Extensions, w.Cap)),
-            merge: false);
+            merge: false, seen);
 
         TightenModes();
         _owner.CreateDirectory(VaultDir);
@@ -2739,7 +2908,13 @@ public sealed class RecordVaultStore : IFileVaultStore
             AfterRecordWritten?.Invoke();
         }
 
+        // Brief T61: what was written is authenticated (its lineage persisted); and the vault id with LastHlc (R-8).
+        if (seen is not null)
+            foreach (var metadata in result)
+                seen.Raises.Add((FilenameHasher.ToFilename(metadata.RecordId), SeenFloor.Observe(metadata), PersistedLineage.Of([metadata])));
         var machine = MachineConfig with { LastHlc = _highestSeen.ToString() };
+        if (seen is not null)
+            machine = WithVaultId(machine, seen.VaultId);
         _machineConfig = machine;
         WriteMachineConfig(machine);
         return result;

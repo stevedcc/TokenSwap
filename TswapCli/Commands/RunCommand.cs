@@ -136,7 +136,8 @@ public sealed partial class RunCommand : ICliCommand
         var config = ctx.Storage.LoadConfig();
         var key = ctx.Unlock(config);
         using var view = ctx.OpenVault(key);
-        var metadata = view.LoadAll(FormatTwoRecords.Skip);
+        // Brief T61 (Stop 2 ruling): run's lookup load reports no rollback; an open of {{x}} does.
+        var metadata = view.LoadAll(FormatTwoRecords.Skip, quietRollbacks: true);
         // Brief T58 (#374): what the child is given (codes for otpauth records), one clock reading for the command.
         var values = new CommandValues(view, ctx.Time.GetUtcNow(), ctx.Prefix, windows)
         {
