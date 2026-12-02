@@ -173,7 +173,38 @@ public record Config(List<int> YubiKeySerials,
     // read (and, for a TPM or Secure Enclave request, sealed against). 'slot accept' requires the approve
     // file's copy and the target folder's file (if any) to be byte-identical to it, then clears it with
     // the other pending fields. Omitted when null (every request without --password).
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PendingVaultPassword = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PendingVaultPassword = null,
+    // Brief T61 (#197), a machine field: base64 of the vault keyring's 16-byte vault id, so this machine knows which
+    // vault its seen files (seen-records-<16 hex>.json, seen-keyring-<16 hex>) belong to, and a config written before
+    // this release (LastHlc and no VaultId) gets the upgrade notice once. A value that isn't base64 of 16 bytes is
+    // treated as absent everywhere. Omitted when null.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? VaultId = null)
+{
+    /// <summary>Brief T61: <see cref="VaultId"/> decoded, or null when it is absent or not base64 of 16 bytes.</summary>
+    [JsonIgnore]
+    public byte[]? VaultIdBytes
+    {
+        get
+        {
+            if (VaultId is null)
+                return null;
+            Span<byte> buffer = stackalloc byte[24];
+            return Convert.TryFromBase64String(VaultId, buffer, out var written) && written == TswapCore.Keyring.KeyringFormat.VaultIdSize
+                ? buffer[..written].ToArray()
+                : null;
+        }
+    }
+
+    /// <summary>
+    /// Brief T61 (R-11): the vault folder and this machine's seen copy of its keyring, filled by a record store's
+    /// <c>LoadConfig</c> (never serialised); null for a classic vault or a detached store.
+    /// </summary>
+    [JsonIgnore]
+    public KeyringFolderFacts? KeyringFolder { get; init; }
+}
+
+/// <summary>Brief T61 (R-11): what the unlock needs to name a lost or differing own slot.</summary>
+public sealed record KeyringFolderFacts(string VaultDir, string SeenKeyringFile, Keyring.Keyring? Seen);
 
 /// <summary>
 /// A slot this machine approved with <c>slot approve</c> (brief T5 decision 1): the requester's

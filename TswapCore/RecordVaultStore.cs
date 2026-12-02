@@ -238,10 +238,41 @@ public sealed class RecordVaultStore : IFileVaultStore
         var lastHlc = Hlc.Max(Hlc.Max(Hlc.TryParse(config.LastHlc) ?? Hlc.Zero, Hlc.TryParse(_machineConfig?.LastHlc) ?? Hlc.Zero),
             Hlc.TryParse(onDisk?.LastHlc) ?? Hlc.Zero);
         var machine = config with { Keyring = null, LastHlc = lastHlc == Hlc.Zero ? config.LastHlc : lastHlc.ToString() };
+        var saved = config.Keyring is not null ? DecodeKeyring(config.Keyring, "the config to save") : null;
+        if (!_detached)
+            machine = WithVaultId(machine, saved?.VaultId ?? (machine.VaultIdBytes is null ? FolderVaultId(machine.VaultDir) : null));
         _machineConfig = machine;
-        if (config.Keyring is not null)
-            WriteKeyring(DecodeKeyring(config.Keyring, "the config to save"));
+        if (saved is not null)
+            WriteKeyring(saved);
         WriteMachineConfig(machine);
+    }
+
+    /// <summary>
+    /// Brief T61 (R-8): <paramref name="config"/> with <see cref="Config.VaultId"/> set to <paramref name="vaultId"/>
+    /// (null: unchanged).
+    /// </summary>
+    private static Config WithVaultId(Config config, byte[]? vaultId) =>
+        vaultId is null || (config.VaultIdBytes is { } current && current.AsSpan().SequenceEqual(vaultId))
+            ? config
+            : config with { VaultId = Convert.ToBase64String(vaultId) };
+
+    /// <summary>
+    /// Brief T61 (R-8, R-12): the vault folder keyring's vault id read plainly (never through <see cref="ReadKeyring"/>,
+    /// which would take the seen-keyring baseline); null when there is no keyring or it can't be read or decoded.
+    /// </summary>
+    private byte[]? FolderVaultId(string? vaultDir)
+    {
+        if (vaultDir is null)
+            return null;
+        try
+        {
+            var path = Path.Combine(Path.GetFullPath(vaultDir), KeyringFileName);
+            return _owner.FileExists(path) ? KeyringCodec.Decode(_owner.ReadAllBytes(path)).VaultId : null;
+        }
+        catch (Exception ex) when (ex is TswapException or IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     private Config ReadMachineConfig()
