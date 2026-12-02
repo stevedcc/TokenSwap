@@ -66,6 +66,60 @@ public sealed class GenericErrorOutputTests : IDisposable
     public void TerminalSafe_EscapesControlAndBidiCharactersOnly(string text, string expected) =>
         Assert.Equal(expected, Validation.TerminalSafe(text));
 
+    // Review r2 Mi-2: CliRunner's and CliHost's catches print through one helper.
+    [Fact]
+    public void PrintError_PrintsTheMessageTerminalSafe()
+    {
+        var console = new FakeConsole("");
+
+        CliRunner.PrintError(console, "n\u00F6\u001b[2J\u202Ex");
+
+        Assert.Equal("\n\u274C Error: n\u00F6?[2J?x" + Environment.NewLine, console.ErrorText);
+    }
+
+    /// <summary>A malformed TSWAP_TEST_KEY fails in CliHost's composition, before CliRunner: its two catches print.</summary>
+    [Theory]
+    [InlineData("00", "TSWAP_TEST_KEY must be exactly 32 bytes (64 hex chars)")] // a TswapException
+    [InlineData("zz", null)] // FormatException from the hex parse: the generic catch
+    public void CliHost_ACompositionFailure_IsPrintedThroughPrintError(string testKey, string? message)
+    {
+        Dictionary<string, string?> env = new() { ["TSWAP_TEST_KEY"] = testKey };
+        var console = new FakeConsole("");
+
+        var exit = CliHost.Run(["names"], console, name => env.GetValueOrDefault(name), isPrivileged: false, processPath: "/usr/local/bin/tswap");
+
+        Assert.Equal(1, exit);
+        Assert.StartsWith("\n\u274C Error: ", console.ErrorText, StringComparison.Ordinal);
+        if (message is not null)
+            Assert.Contains(message, console.ErrorText, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Review r2 Mi-2: no "Error:" line is printed except through <see cref="CliRunner.PrintError"/>, so a catch that
+    /// prints its message itself (raw) fails here. The behaviour tests above can't tell: their messages are plain ASCII.
+    /// </summary>
+    [Fact]
+    public void TheErrorLine_IsPrintedOnlyByPrintError()
+    {
+        var root = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(root, "TokenSwap.slnx")))
+            root = Path.GetDirectoryName(root)!;
+        const string Line = "\u274C Error: {";
+
+        var printers = new[] { "TswapCli", "TswapCore" }
+            .SelectMany(d => Directory.EnumerateFiles(Path.Combine(root, d), "*.cs", SearchOption.AllDirectories))
+            .Where(f => !f.Replace('\\', '/').Split('/').Any(part => part is "bin" or "obj"))
+            .SelectMany(f => File.ReadLines(f).Select((text, i) => (File: Path.GetFileName(f), Line: i + 1, Text: text)))
+            .Where(l => l.Text.Contains(Line, StringComparison.Ordinal))
+            .Select(l => $"{l.File}:{l.Line}")
+            .ToList();
+
+        Assert.Single(printers);
+        Assert.StartsWith("CliRunner.cs:", printers[0], StringComparison.Ordinal);
+        var cliHost = File.ReadAllText(Path.Combine(root, "TswapCli", "CliHost.cs"));
+        Assert.Equal(2, cliHost.Split("CliRunner.PrintError(console, ex.Message);").Length - 1);
+    }
+
     [Fact]
     public void CliRunner_ATswapExceptionMessage_IsPrintedTerminalSafe()
     {

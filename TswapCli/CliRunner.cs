@@ -22,13 +22,13 @@ public static class CliRunner
         }
         catch (TswapException ex)
         {
-            ctx.Console.Error.WriteLine($"\n❌ Error: {Validation.TerminalSafe(ex.Message)}"); // #474
+            PrintError(ctx.Console, ex.Message);
             WriteIfFolderGone(ctx);
             return ex.ExitCode;
         }
         catch (Exception ex)
         {
-            ctx.Console.Error.WriteLine($"\n❌ Error: {Validation.TerminalSafe(ex.Message)}"); // #474
+            PrintError(ctx.Console, ex.Message);
             WriteIfFolderGone(ctx);
             return 1;
         }
@@ -38,6 +38,13 @@ public static class CliRunner
             ctx.ZeroAgentKeys();
         }
     }
+
+    /// <summary>
+    /// #474: the one error line both <see cref="Run"/> and <see cref="CliHost"/>'s composition catches print. An
+    /// exception's message can name a caller-supplied path, so it goes through <see cref="Validation.TerminalSafe"/>.
+    /// </summary>
+    internal static void PrintError(IConsole console, string message) =>
+        console.Error.WriteLine($"\n❌ Error: {Validation.TerminalSafe(message)}");
 
     /// <summary>Brief T56 (#382): after an error, says when the current folder no longer exists (the error rarely does).</summary>
     private static void WriteIfFolderGone(CommandContext ctx)

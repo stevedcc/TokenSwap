@@ -1047,6 +1047,19 @@ public sealed class RunFileTokenTests : IDisposable
         Assert.Empty(RunFolders()); // the folder is removed after the failed write
     }
 
+    // Review r2 Mi-3: the refusal keeps the IO failure as its cause.
+    [Fact]
+    public void FilledFiles_CopyWriteFails_KeepsTheCause()
+    {
+        var failure = new IOException("disk full");
+        using var files = new FilledFiles(_env with { OpenCopy = (_, _) => throw failure });
+
+        var ex = Assert.Throws<TswapException>(() => files.Add(Path.Combine(_work, "values.yaml"), ValuesYaml));
+
+        Assert.StartsWith("Couldn't write the filled copy ", ex.Message, StringComparison.Ordinal);
+        Assert.Same(failure, ex.InnerException);
+    }
+
     [Fact]
     public void RunFileToken_UnknownMarker_ShownEscaped()
     {
@@ -1159,7 +1172,8 @@ public sealed class RunFileTokenTests : IDisposable
 
         Assert.NotEqual(0, exit);
         Assert.Contains($"file token '{token}", err);
-        Assert.Contains(err.Split('\n'), line => line.Contains($"file token '{token}'", StringComparison.Ordinal)
+        var lines = err.ReplaceLineEndings("\n").Split('\n'); // review r2 I-1: Windows ends lines in CRLF
+        Assert.Contains(lines, line => line.Contains($"file token '{token}'", StringComparison.Ordinal)
             && line.EndsWith("the path without braces.", StringComparison.Ordinal)); // one line, nothing forged
         Assert.DoesNotContain("\u001b", err, StringComparison.Ordinal);
         Assert.DoesNotContain("No {{tokens}}", err);
@@ -1175,7 +1189,8 @@ public sealed class RunFileTokenTests : IDisposable
         var (exit, _, err) = Run("run", "true", "{{x:bo\u001b[2J\nforged}}");
 
         Assert.NotEqual(0, exit);
-        Assert.Contains(err.Split('\n'), line => line.Contains("Unknown token '{{x:bo?[2J?forged}}': the suffixes are", StringComparison.Ordinal));
+        var lines = err.ReplaceLineEndings("\n").Split('\n'); // review r2 I-1: Windows ends lines in CRLF
+        Assert.Contains(lines, line => line.Contains("Unknown token '{{x:bo?[2J?forged}}': the suffixes are", StringComparison.Ordinal));
         Assert.DoesNotContain("\u001b", err, StringComparison.Ordinal);
         Assert.Equal(0, _pty.Starts);
     }

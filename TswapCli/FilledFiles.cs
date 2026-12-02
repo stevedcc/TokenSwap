@@ -173,7 +173,7 @@ internal sealed class FilledFiles : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // #474 review M-7: a refusal, not a raw IO exception; the copy's name is the source's, so it is shown escaped.
-            throw new TswapException($"Couldn't write the filled copy {Validation.Printable(copy)}: {Validation.Printable(ex.Message)}");
+            throw new TswapException($"Couldn't write the filled copy {Validation.Printable(copy)}: {Validation.Printable(ex.Message)}", inner: ex);
         }
         finally
         {
