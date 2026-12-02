@@ -299,6 +299,200 @@ public static class Validation
         }
     }
 
+    /// <summary>Brief T68: whether <paramref name="word"/>, at a program position, runs a later word or reads options that
+    /// decide where its command starts: <c>find</c>, or a <see cref="Wrappers"/> name.</summary>
+    internal static bool RunsALaterWord(string word) =>
+        ProgramName(word) is var p && (p.Equals("find", StringComparison.OrdinalIgnoreCase) || Wrappers.Contains(p));
+
+    /// <summary>Brief T68: an interpreter <c>run</c> checks for inline code (<see cref="IsInterpreter"/>).</summary>
+    internal static bool IsInterpreterWord(string word) => IsInterpreter(ProgramName(word));
+
+    /// <summary>Brief T68: a tool with subcommands (<see cref="SubcommandTools"/>).</summary>
+    internal static bool IsSubcommandTool(string word) => SubcommandTools.Contains(ProgramName(word));
+
+    /// <summary>Brief T68: a command-running subcommand (<see cref="ExecSubcommands"/>), the word normalised as a
+    /// program name is (<c>run.</c> and <c>/x/run</c> are <c>run</c>).</summary>
+    internal static bool IsExecSubcommand(string word) => ExecSubcommands.Contains(ProgramName(word));
+
+    /// <summary>Brief T68: <see cref="ProgramName"/>, for the broker's own lists.</summary>
+    internal static string ProgramNameOf(string word) => ProgramName(word);
+
+    /// <summary>Brief T68: whether ssh's option letter <paramref name="letter"/> takes a value (<see cref="SshValued"/>).</summary>
+    internal static bool SshTakesValue(char letter) => SshValued.Contains(letter);
+
+    /// <summary>Brief T68 (round 14): a find option that starts a command group (<see cref="FindExecOptions"/>), so the
+    /// broker's <c>R(k)</c> and rule C read <c>run</c>'s list instead of a copy that could drift fail-open.</summary>
+    internal static bool IsFindExecOption(string word) => FindExecOptions.Contains(word);
+
+    /// <summary>Brief T68 (round 11): whether <paramref name="option"/> takes a separate value after the wrapper
+    /// <paramref name="wrapper"/> (<see cref="WrapperValued"/>; chroot's <c>--userspec</c>, <c>--groups</c>), so rule F
+    /// reads <c>run</c>'s list instead of a copy that could drift fail-open.</summary>
+    internal static bool WrapperTakesValue(string wrapper, string option) =>
+        WrapperValued.TryGetValue(ProgramName(wrapper), out var values) && values.Contains(option);
+
+    /// <summary>Brief T68: every program name <c>run</c>'s walks know, for the broker's family match: <see cref="Wrappers"/>
+    /// (<see cref="SubcommandTools"/> is a subset, named again only for clarity), the <see cref="Interpreters"/> keys, <see cref="AwkNames"/>, <see cref="CodeRunners"/>,
+    /// <see cref="BlockedCommands"/>, <see cref="ShellAsUser"/>, <c>python</c>, <c>pypy</c>, <c>pwsh</c>, <c>powershell</c>,
+    /// <c>cmd</c>, <c>deno</c>, <c>find</c>, <c>ssh</c>, <c>rsync</c>. Built on first use: the sets it reads are declared
+    /// later in this file, and a static initialiser here would read them while still null.</summary>
+    internal static IReadOnlySet<string> KnownProgramNames =>
+        field ??= new HashSet<string>(
+            [.. Wrappers, .. SubcommandTools, .. Interpreters.Keys, .. AwkNames, .. CodeRunners, .. BlockedCommands, .. ShellAsUser,
+             "python", "pypy", "pwsh", "powershell", "cmd", "deno", "find", "ssh", "rsync"],
+            StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Brief T68: whether every option word <c>run</c>'s walk passes over between the interpreter at
+    /// <paramref name="interpreterPos"/> and its script at <paramref name="scriptPos"/> is fully explained by that
+    /// interpreter's <c>InterpreterSyntax</c> (<see cref="PythonSyntax"/> for python and pypy): a short cluster's letters are
+    /// in <c>Inline</c>, <c>Valued</c>, <c>AttachedOnly</c>, <c>ScriptOption</c> or <c>EndsOptions</c> (read as
+    /// <see cref="CheckInterpreter"/> reads them, a valued letter taking the rest of the cluster or the next word, which is
+    /// then passed over), a long option (cut at <c>=</c>) is in <c>InlineLong</c> or <c>ValuedLong</c>, and a word that is
+    /// exactly <c>--</c> is explained; a <c>+</c> word of a <c>Plus</c> shell is read as a cluster, as
+    /// <see cref="CheckInterpreter"/> reads it, except that <c>Inline</c> letters count only in a word starting with
+    /// <c>-</c>. True when the region holds no word; false at the first word that isn't explained. Rule D calls it only
+    /// for an interpreter that isn't in the all-after list (pwsh, powershell, deno and cmd, which have no table, are in that
+    /// list, as is awk, which has no table either; expect, jshell and bun have tables but are in it too). For an
+    /// interpreter with no table it returns false.</summary>
+    internal static bool OptionRegionExplained(IReadOnlyList<string> argv, int interpreterPos, int scriptPos)
+    {
+        var name = ProgramName(argv[interpreterPos]);
+        var syntax = PythonName.IsMatch(name) ? PythonSyntax : Interpreters.GetValueOrDefault(name);
+        if (syntax is null)
+            return false;
+        for (var i = interpreterPos + 1; i < scriptPos; i++)
+        {
+            var arg = argv[i];
+            if (arg == "--")
+                continue;
+            if (arg.StartsWith("--", StringComparison.Ordinal))
+            {
+                var option = arg.Split('=', 2)[0];
+                if (syntax.InlineLong.Contains(option, StringComparer.Ordinal))
+                    continue;
+                if (!syntax.ValuedLong.Contains(option, StringComparer.Ordinal))
+                    return false;
+                if (!arg.Contains('='))
+                    i++;
+                continue;
+            }
+            if (arg.Length < 2 || !(arg.StartsWith('-') || (syntax.Plus && arg.StartsWith('+'))))
+                return false;
+            for (var j = 1; j < arg.Length; j++)
+            {
+                var letter = arg[j];
+                var last = j == arg.Length - 1;
+                if (syntax.EndsOptions is not null && syntax.EndsOptions.Contains(letter))
+                    break;
+                if (syntax.ScriptOption.Contains(letter) || syntax.Valued.Contains(letter))
+                {
+                    if (last)
+                        i++;
+                    break;
+                }
+                if (syntax.AttachedOnly.Contains(letter))
+                    break;
+                if (syntax.Inline.Contains(letter) && arg[0] == '-')
+                    continue;
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>Brief T68: for a trusted wrapper at <paramref name="wrapperPos"/>, walk its words exactly as
+    /// <see cref="WrappedCommand"/> does (passing over <c>--</c>, a <see cref="WrapperValued"/> option and its value, sudo's
+    /// <c>VAR=value</c> operands and the <see cref="WrapperLeadingPositional"/> word) up to its command, and require every
+    /// option word met (a word starting with <c>-</c>) to be exactly <c>--</c>, exactly a <see cref="WrapperValued"/> entry,
+    /// exactly a <see cref="WrapperZeroArgFlags"/> entry, or a short cluster every letter of which is one of
+    /// <see cref="WrapperZeroArgFlags"/>' letters for that wrapper (never a <see cref="WrapperValued"/> letter); for
+    /// taskset, the clean option words <see cref="TasksetOptionsUnclean"/> accepts (letters <c>apchV</c>, its five long
+    /// options) and its mask. A word starting with <c>-</c> is never a <c>VAR=value</c> operand, and a word holding a
+    /// placeholder (the broker's <c>{name}</c>, any <c>{</c>) is never an explained option word. False at the first option
+    /// word that isn't explained, and false when <see cref="WrappedCommand"/> finds no command (sudo with no command starts
+    /// the target user's shell, reading the caller's input: fail closed). True otherwise, and true for a position that
+    /// isn't a trusted wrapper.</summary>
+    internal static bool WrapperOptionsExplained(IReadOnlyList<string> argv, int wrapperPos)
+    {
+        var program = ProgramName(argv[wrapperPos]);
+        if (!TrustedWrappers.Contains(program))
+            return true;
+        WrapperValued.TryGetValue(program, out var valued);
+        WrapperZeroArgFlags.TryGetValue(program, out var flags);
+        var letters = (flags ?? []).Where(f => f.Length == 2 && f[0] == '-' && f[1] != '-').Select(f => f[1]).ToHashSet();
+        var skipLeading = WrapperLeadingPositional.Contains(program);
+        for (var j = wrapperPos + 1; j < argv.Count; j++)
+        {
+            var arg = argv[j];
+            if (arg == "--")
+                continue;
+            if (arg.StartsWith('-'))
+            {
+                if (arg.Contains('{'))
+                    return false;
+                if (valued is not null && valued.Contains(arg, StringComparer.Ordinal))
+                {
+                    j++;
+                    continue;
+                }
+                if (flags is not null && flags.Contains(arg, StringComparer.Ordinal))
+                    continue;
+                if (program.Equals("taskset", StringComparison.OrdinalIgnoreCase) && !TasksetOptionsUnclean(program, [arg]))
+                    continue;
+                if (arg.Length > 1 && arg[1] != '-' && letters.Count > 0 && arg.Skip(1).All(letters.Contains))
+                    continue;
+                return false;
+            }
+            if (arg.Contains('=') && !arg.StartsWith('/') && program.Equals("sudo", StringComparison.OrdinalIgnoreCase))
+                continue; // sudo VAR=value
+            if (skipLeading)
+            {
+                skipLeading = false;
+                continue;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    // Brief T68 (round 7): zero-argument flags per trusted wrapper, each verified in that tool's own option parser.
+    // Consulted only by WrapperOptionsExplained, after WrapperValued, never by WrappedCommand or CheckWrapper (a word
+    // listed in WrapperValued has its next word skipped as a value; a flag must not). sudo: src/parse_args.c,
+    // sudo_short_opts = "+Aa:BbC:c:D:Eeg:Hh::iKklNnPp:R:r:SsT:t:U:u:Vv", and the matching long options. -e, -i, -s, -l,
+    // -v are left out on purpose (they change what the command words mean, or run nothing). Only the bare spellings are
+    // zero-argument: -E and --preserve-env take a list when attached (--preserve-env=PATH, optional_argument), which is
+    // not listed and stays unknown; -h is h:: (attached, or the next word by parse_args.c's own special case), which is why
+    // it is in WrapperValued; glibc getopt_long accepts abbreviations, which are not listed and stay unknown.
+    private static readonly Dictionary<string, string[]> WrapperZeroArgFlags = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["sudo"] = ["-n", "-E", "-H", "-k", "-K", "--non-interactive", "--preserve-env", "--set-home", "--reset-timestamp",
+            "--remove-timestamp"],
+    };
+
+    /// <summary>Brief T68: the position where the <c>wsl</c>/<c>wslg</c> word at <paramref name="wslPos"/> starts its
+    /// command, as <see cref="WalkWsl"/> finds it (after <c>-e</c>/<c>--exec</c>/<c>--</c>/<c>--shell-type none</c>, or the
+    /// first bare word in shell mode; the word at <paramref name="wslPos"/> is wsl or wslg when
+    /// <c>NameBashWord(word, windows: false).Kind == BashWord.Wsl</c>, as <c>BashScan</c> does, so <c>wslg.</c> and
+    /// <c>wsl.exe:x</c> work, and <c>.Known</c> then carries which of the two), as an argv index
+    /// (<c>wslPos + 1 + Command</c>); <c>argv.Count</c> when the walk neither ends nor finds a command; null whenever the
+    /// walk ends (<c>Ended</c>), whatever its verdict, and null for a word whose kind isn't <c>BashWord.Wsl</c> (a
+    /// family-only member such as <c>wsl2</c>, which rule B matches by family): rule B then refuses every placeholder after
+    /// it, fail closed, with no wsl grammar invented for it.</summary>
+    internal static int? WslCommandStart(IReadOnlyList<string> argv, int wslPos)
+    {
+        var (kind, _, known) = NameBashWord(argv[wslPos], windows: false);
+        if (kind != BashWord.Wsl)
+            return null;
+        var walk = WalkWsl(known!, argv.Skip(wslPos + 1).ToList());
+        return walk.Ended ? null : wslPos + 1 + walk.Command;
+    }
+
+    /// <summary>Brief T68: <paramref name="word"/> names one of <c>run</c>'s trusted wrappers
+    /// (<see cref="TrustedWrappers"/>). The broker keeps no copy of that list: a copy could drift fail-open.</summary>
+    internal static bool IsTrustedWrapper(string word) => TrustedWrappers.Contains(ProgramName(word));
+
+    /// <summary>Brief T68: <paramref name="word"/> names wsl or wslg, read as the bash-launcher walk reads a word.</summary>
+    internal static bool NamesWslOrWslg(string word) => NameBashWord(word, windows: false).Kind == BashWord.Wsl;
+
     /// <summary>
     /// The position of the command the simple wrapper <paramref name="program"/> at <paramref name="i"/> runs, looking no
     /// further than <paramref name="end"/>: its options and the values in <see cref="WrapperValued"/> skipped, and a
