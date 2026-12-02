@@ -543,6 +543,83 @@ public class BrokerTemplateConfigTests : IDisposable
         Assert.Equal(ArgvOf(argv)[0], policy.Templates["deploy"].Program);
     }
 
+    /// <summary>Brief T70 T3: every container fact true (the same value as <c>BrokerCheckTests</c>'), so <c>Check</c>'s start checks pass.</summary>
+    private static readonly BrokerContainerHost AllFacts = new()
+    {
+        IsLinux = () => true,
+        PeerPidfdAvailable = () => true,
+        ReadOwnCgroup = () => "0::/a.service\n"u8.ToArray(),
+        SelinuxEnabled = () => true,
+    };
+
+    /// <summary>Brief T70 T3: the rows of one T68a theory, read by reflection (a missing optional argument is "").</summary>
+    private static List<(string Row, string Argv, string Spec)> RowsOf(string method, int specIndex)
+    {
+        var info = typeof(BrokerTemplateConfigTests).GetMethod(method)!;
+        return [.. info.GetCustomAttributes(typeof(InlineDataAttribute), false).Cast<InlineDataAttribute>()
+            .SelectMany(a => a.GetData(info))
+            .Select(d => ((string)d[0], (string)d[1], specIndex >= 0 && d.Length > specIndex ? (string)d[specIndex] : ""))];
+    }
+
+    /// <summary>Writes <paramref name="json"/> as broker.json (0600) into a fresh 0700 folder and returns the folder.</summary>
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    private string FreshBrokerFolder(string json)
+    {
+        var dir = Path.Combine(_root, "cfg-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(dir);
+        File.SetUnixFileMode(dir, (UnixFileMode)0b111_000_000);
+        var path = BrokerConfigFile.PathIn(dir);
+        File.WriteAllText(path, json);
+        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        return dir;
+    }
+
+    // Brief T70 T3: broker check agrees with serve's load on every T68a row, and names each refused template of one file.
+    [LinuxFact("templates are Linux only (bwrap)")]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public void EveryT68aRow_CheckAgreesWithLoad()
+    {
+        var refused = RowsOf(nameof(APlaceholderThatCouldChooseTheProgram_IsRefused), 3)
+            .Concat(RowsOf(nameof(APlaceholderTheExistingCheckRefuses_KeepsItsMessage), -1)).ToList();
+        var loading = RowsOf(nameof(APlaceholderThatCantChooseTheProgram_Loads), 2);
+        // Floors (the counts at 9889c6d): coverage can't drop silently.
+        Assert.True(refused.Count >= 160, $"{refused.Count} refused rows, fewer than 160");
+        Assert.True(loading.Count >= 34, $"{loading.Count} loading rows, fewer than 34");
+
+        foreach (var (row, argv, spec, expectRefused) in refused.Select(r => (r.Row, r.Argv, r.Spec, true))
+                     .Concat(loading.Select(r => (r.Row, r.Argv, r.Spec, false))))
+        {
+            var dir = FreshBrokerFolder(WithTemplate(Template(argv: argv, args: ArgsFor(argv, spec))));
+            string? loadMessage = null;
+            try
+            {
+                BrokerConfigFile.Load(DirectoryOwnerMatcher.Default, dir, host: Host());
+            }
+            catch (BrokerConfigException ex)
+            {
+                loadMessage = ex.Message;
+            }
+
+            var check = BrokerConfigFile.Check(DirectoryOwnerMatcher.Default, dir, Host(), AllFacts);
+
+            Assert.True(expectRefused == (loadMessage is not null), $"row {row}: Load {(loadMessage is null ? "loaded" : "refused: " + loadMessage)}");
+            Assert.True(check.Loads == (loadMessage is null), $"row {row}: Check says Loads={check.Loads}, Load says {loadMessage ?? "loads"}");
+            if (loadMessage is not null)
+                Assert.True(check.Problems.Contains(loadMessage), $"row {row}: Load's message is not among Check's problems: {string.Join(" | ", check.Problems)}");
+        }
+
+        // One file holding every refused row as template r<i>, called by no socket: each named, in file order.
+        var templates = refused.Select((r, i) => Template(argv: r.Argv, args: ArgsFor(r.Argv, r.Spec))
+            .Replace("\"name\": \"deploy\"", $"\"name\": \"r{i}\"", StringComparison.Ordinal)).ToList();
+        var expected = templates.Select(t => Assert.Throws<BrokerConfigException>(() => Parse(WithTemplate(t, socketTemplates: ""))).Message).ToList();
+        var combined = FreshBrokerFolder(WithTemplate(string.Join(", ", templates), socketTemplates: ""));
+
+        var all = BrokerConfigFile.Check(DirectoryOwnerMatcher.Default, combined, Host(), AllFacts);
+
+        Assert.False(all.Loads);
+        Assert.Equal(expected, all.Problems);
+    }
+
     [LinuxTheory("templates are Linux only (bwrap)")]
     [InlineData("(?i)brief/.*")]
     [InlineData("brief/(?s:.*)")]

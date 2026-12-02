@@ -201,7 +201,7 @@ public class CommandReferenceTests
     {
         Assert.Equal(["request", "approve", "accept", "merge", "enrol", "stage", "add"],
             CommandReference.Subcommands(CommandRegistry.All.Single(c => c.Name == "slot")));
-        Assert.Equal(["serve", "unlock", "lock", "status", "forward", "call", "route", "socket", "template"],
+        Assert.Equal(["serve", "check", "unlock", "lock", "status", "forward", "call", "route", "socket", "template"],
             CommandReference.Subcommands(CommandRegistry.All.Single(c => c.Name == "broker")));
         // An option alternative ('|' inside or outside brackets) never counts as a subcommand.
         Assert.Equal(["a", "b"], CommandReference.Subcommands("x", "x a [--p|--q] <f> | x b --r|--s (a and b take --t)"));
@@ -423,6 +423,16 @@ internal static class SudoTableDrive
                      "route add", "route remove", "socket add", "socket bind", "socket remove", "template add", "template remove",
                  })
             results["broker " + change] = R(c.Run("", ["broker", .. change.Split(' ')]));
+
+        // ---- broker check (brief T70): the vault user's own read of broker.json, driven to its job (it loads).
+        if (!OperatingSystem.IsWindows()) // the sudo table's test runs on Unix only (the broker is Unix only)
+        {
+            var brokerJson = TswapCore.Broker.BrokerConfigFile.PathIn(c.Dir);
+            File.WriteAllText(brokerJson, BrokerCheckTests.V1NoTemplate().ToJsonString());
+            File.SetUnixFileMode(brokerJson, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            var check = c.Run("", "broker", "check");
+            results["broker check"] = R(check, check.Exit == 0 && check.Out.StartsWith("broker.json loads: ", StringComparison.Ordinal));
+        }
 
         // ---- broker call: a real call to a running broker, which answers (the template isn't allowed: 404, exit 125).
         await using (var h = new BrokerHarness())
