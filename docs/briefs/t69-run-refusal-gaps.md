@@ -16,7 +16,7 @@ moved lines, and apply "Interaction with T68a" below.
 Read AGENTS.md and CLAUDE.md first, then `TswapCore/Validation.cs`:
 - `ProgramPositions` `:271-297`, `WrappedCommand` `:307-329`;
 - `Wrappers` `:545-556`, `SshValued` `:563`;
-- `BashLauncherWalk` `:997-1054`, `TasksetOptionsUnclean` `:1072-1077`, `WrapperValued` `:1081-1103`,
+- `BashLauncherWalk` `:997-1054`, `TasksetOptionsUnclean` `:1072-1077`, `WrapperValued` `:1081-1106`,
   `WrapperLeadingPositional` `:1107-1111`, `CheckWrapper` `:1128-1220`;
 - `ShellWhenNoCommand` `:1434-1435`, `TrustedWrappers` `:1437-1441`, `FlockRunsShell` `:1445-1464`, `ShortCluster`
   `:1468-1481`, `OwnOptions` `:1484-1497`, `CheckSsh` `:1706-1732`.
@@ -111,7 +111,10 @@ Rows (`InlineCodeBlockTests`; refused rows join `InlineCodeOrBlockedProgram_IsRe
 | S6 | `["ssh", "-i", "{{x}}", "--", "host"]` | allowed (the existing `:244` shape with `--`) |
 | S7 | `["ssh", "-i", "--", "host"]` | allowed (`-i` takes `--` as its value, as getopt does; `host` is the destination) |
 
-S1 and S2 also assert `Contains("runs the command in a remote shell")` (GLM r3 M-8). Rows that assert a reason
+S1 and S2 also assert `Contains("runs the command in a remote shell")` (GLM r3 M-8). S8-S24 assert their fragment
+too: S8-S11, S14-S16 and S18-S24 assert "runs a command", and S12 and S17 assert "reads its configuration from stdin"
+(MiMo r9 M-4). A row that asserts a fragment lives only in `RefusedWithReason`, and appears in no other theory (GLM
+r9 M4). Rows that assert a reason
 fragment go into a new theory in `InlineCodeBlockTests`, `RefusedWithReason(string fragment, params string[] argv)`.
 It asserts `NotNull` and `Contains(fragment)`. The existing theories keep their signatures (GLM r7 M-4).
 
@@ -251,8 +254,10 @@ does for the broker. A trusted wrapper's option word that this check can't expla
    var operand, as `is_envar` decides, when its first character is neither `/` nor `=` and it holds `=`. `OwnOptions`
    passes over such words for sudo and goes on reading options; it still stops at `--` and at the first other word.
    The closing rule (step 5) uses the same walk as `OwnOptions`, one helper, so the two can't drift. The loops'
-   existing env-var test (`:322`, `:1196`, `Contains('=') && !StartsWith('/')`) also excludes a word starting with
-   `=` (sudo's command, not an env var).
+   existing env-var test (`:322`, `:1196`) reads `arg.Contains('=') && !arg.StartsWith('/')` today, and it must gain the
+   `=` case. It becomes `is_envar`'s predicate exactly: the first character is neither `/` nor `=`, and the word
+   holds `=` (MiMo r9 M-3). Env-var operands are read only before `--`, as `is_envar` is only consulted while sudo is
+   still reading options (`parse_args.c:282-300`).
 4. **Operands.**
    - **chrt.** The priority is skipped only when it is one or more ASCII digits and another word follows. Otherwise
      there is no priority and that word is the command. That is util-linux master's rule (`chrt.c:611-621`): with
@@ -299,7 +304,25 @@ does for the broker. A trusted wrapper's option word that this check can't expla
    `WrappedCommand` it also reaches `ProgramPositions`, `ProgramWords` and `BashLauncherWalk`. `CheckSsh` has its own
    `--` rule (Task 1). `CheckInterpreter` is not changed: it keeps reading options after `--` (`:1744`), which
    over-refuses for most interpreters and is exactly right for csh (below). The closing rule stops at `--`, as
-   `OwnOptions` does. From `--` on, every word is an
+   `OwnOptions` does.
+   **Decided after getopt, so unaffected by `--`** (round 10, GLM r9 C1). `--` only ends a wrapper's *options*.
+   Operand rules that a wrapper applies after getopt still apply to the words after `--`. Per walk, from each
+   wrapper's source:
+   - **flock:** its `FILE -c CMD` form is decided after getopt (`flock.c:358-381`: `IS_COMMAND_OPT(argv[optind + 1])`,
+     and `-c` is not in the getopt string). So `flock -- FILE -c CMD` runs `$SHELL -c CMD`, and `FlockRunsShell`
+     keeps its "lock file, then `-c` right after it" shortcut after `--`. `--fd`'s no-lock-file rule is an option,
+     so it applies only before `--`. Row W27.
+   - **chrt:** the priority-or-command rule (`chrt.c:611-621`) is after getopt, so it applies after `--` too
+     (`chrt -- 10 bash` reads `10` as the priority).
+   - **timeout, chroot, taskset:** their leading operand (duration, new root, mask) is read after getopt. It is still
+     the first word after `--`.
+   - **sudo:** `VAR=value` operands are read inside the option loop only (`is_envar`, before `got_end_of_args`), so
+     after `--` the first word is the command, `A=B` included. The shell options (`-s`, `-i`) are getopt options,
+     so after `--` they belong to the command.
+   - **nice:** its legacy `-N` test runs before getopt on each word (`nice.c:119-140`), but `--` reaches getopt,
+     which ends the options. After `--`, `-5` is the command, as the walk reads it.
+   - **nohup, setsid, stdbuf, ionice, time, doas:** getopt only, with no operand rule. After `--` the first word
+     is the command. From `--` on, every word is an
    operand, as getopt reads it. `WrappedCommand` and `CheckWrapper`'s loop stop treating `-` words as options after
    it: today they skip `--` and go on skipping, so `chroot -- -d bash -c …` lands on the wrong word. Row W25
    `["chroot", "--", "-d", "bash", "-c", "echo {{x}}"]` is refused (`Program` `bash`); it is allowed today.
@@ -378,6 +401,9 @@ Refused (each was allowed before this brief, traced, except W19, which is refuse
 | W22 | `["sudo", "-h", "host"]` | `sudo` | `-h host` is a host, not help: no command, a shell |
 | W23 | `["sudo", "A=B"]` | `sudo` | an env var and no command: a shell |
 | W24 | `["sudo"]` | `sudo` | bare sudo: a shell |
+| W25 | `["chroot", "--", "-d", "bash", "-c", "echo {{x}}"]` | `bash` | after `--`, `-d` is the new root and `bash -c` the command; allowed today (`InlineCodeOrBlockedProgram_IsRefused`, reason "runs inline code") |
+| W26 | `["chroot", "--", "-d", "install", "{{@cfg}}"]` (in `RunFileTokenTests`) | `install` | `GetFileTokenRefusal` refuses `install` as a program word through `ProgramWords` (`Validation.cs:225`, `:241-244`), which now lands on it after `--` |
+| W27 | `["flock", "--", "/tmp/lock", "-c", "echo {{x}}"]` | `flock` | `FILE -c CMD` is decided after getopt (GLM r9 C1); refused today, kept refused |
 
 W13, W14, W15 and W20 also assert the reason: `Contains("an option tswap doesn't know")`, and for W15 the prefix
 `'sudo' runs 'nice'` (GLM r2 M-11).
@@ -425,7 +451,8 @@ Break it once:
   substitution).
 - Drop the closing rule's lone-`-` case: W20 must fail.
 - `FlockRunsShell` keeping its lock-file shortcut under `--fd`: W19 must fail on `Program` (`flock`, not `sh`).
-- Keep skipping `-` words after `--`: W25 must fail.
+- Keep skipping `-` words after `--`: W25 and W26 must fail.
+- `FlockRunsShell` stopping at `--`: W27 must fail.
 - `sudo` out of `ShellWhenNoCommand`: W21 to W24 must fail.
 - Drop step 6's mode-option exception: WL12 must fail.
 - Treat every exact `-h` as help: W22 must fail.
@@ -500,7 +527,8 @@ Task 3 introduces these:
   today's stdin reason.
 - **`StdinOptionNames`**: when true, an `-o`/`+o` value (separate, or attached as in `-ostdin` where the shell reads
   an attached value) that normalises to `stdin` or `shinstdin` is refused with the stdin reason. Normalising means
-  ASCII lower-case with `_` and `-` removed, as zsh's `optlookup` does.
+  ASCII lower-case with `_` and `-` removed. zsh's `parseopts` turns `-` into `_` (`init.c:474-477`), and `optlookup`
+  lower-cases and drops `_` (`options.c:686-716`).
 - **`NextWordLetters`** (round 4; it applies after `+` as after `-`, so the existing refused row `bash +o posix -c …`
   (`InlineCodeBlockTests.cs:45`) stays refused; GLM r6 Minor 4): letters that take the next word as their value while the rest of the cluster is
   still read as letters. bash does this for `-o`/`-O`, and dash for `-o`.
@@ -558,7 +586,8 @@ of them, and that is fail-closed for each:
   over-refuses (`bash -- -c` names a script `-c`).
 - **csh (OpenBSD):** no `--` case; `--` is a cluster of ignored letters, so the next `-c` is still read (`csh.c:335-406`).
   Reading on is required. Pin: `["csh", "--", "-c", "echo {{x}}"]` refused.
-- **tcsh:** `--` is an unknown letter, an error (`sh.c:1035-1037`). Pin: `["tcsh", "--", "-c", "echo {{x}}"]`
+- **tcsh:** `--` is an unknown letter, which `stderror` reports (`sh.c:1035-1037`). Whether it is fatal is not
+  verified; the pin is refused either way. Pin: `["tcsh", "--", "-c", "echo {{x}}"]`
   refused.
 - **fish, python, node, perl, ruby, julia, lua, expect:** `--` ends the options and the next word is the script.
   Reading on over-refuses.
@@ -701,12 +730,20 @@ Break it once:
 - **Valued options read as flags**, so the value is taken for the script and the scan stops before `-e`/`-c`/`-r`:
   - python's `--check-hash-based-pycs` (`getopt.c:45`);
   - node's `--experimental-loader` and `--env-file`, and every other valued option `run`'s node table lacks;
-  - php's `-S`, `-F`, `-f` and all its long options (php/php-src e2c31dd68796, `sapi/cli/php_cli.c`, the OPTIONS table `:105-155`). `--run`, `--process-code`,
+  - php's `-S`, `-F`, `-f` and all its long options (php/php-src, `sapi/cli/php_cli.c`; the released line php-8.4.0, OPTIONS table `:126-152`, compared with master
+  e2c31dd68796, `:115-155`. The two tables are identical except that master drops `{'z', 1, "zend-extension"}`
+  (8.4.0 `:151`, handled at `:790`)). `--run`, `--process-code`,
     `--process-begin` and `--process-end` take code;
   - julia's `-H`, `-m`, `-P`, and `-O`/`-g`, which take the next word (`jloptions.c:456`, `:883-894`), and its
     required-argument long options.
 
 ### Design
+
+**Placeholders in Task 4** (round 10, GLM r9 I1), stated once. Every Task 4 check that must match a whole word is
+skipped before substitution for a word holding `{`: perl's `-M`/`-m` name, python's `-m` name, `ClosedLong`'s name,
+`StdinOptionNames`, and the php `-d` key. `run` checks the substituted argv again, and the broker's rule D refuses
+such a template, as in Tasks 2 and 3. Checks that read a literal prefix judge that literal part with or without a
+placeholder after it. These are the `data:` prefix, the `file://` strip and `IsInputPath`.
 
 **The broker's script probe** (GLM r6 C1). T68a's `Script()` (`BrokerTemplatePolicy.cs:787-799`) takes as the
 script the first word after the interpreter that doesn't start with `-` and whose replacement by `/dev/stdin` makes
@@ -726,8 +763,8 @@ next word) is refused with the stdin reason when `IsInputPath` holds after a lea
 - **node:** `-r`/`--require`, `--import`, `--loader`, `--experimental-loader`, and `--env-file` and
   `--env-file-if-exists` (an env file can carry `NODE_OPTIONS`). `--entry-url` is a flag, with its own script-URL
   rule (Y43, Y51; GLM r8 M-4).
-- **php:** `-f`/`--file`, `-F`/`--process-file`, `-c`/`--php-ini` (an ini file can set `auto_prepend_file`), and
-  `-z` (a Zend extension). php's `-d`/`--define` value is refused when its key, before `=` and compared ignoring
+- **php:** `-f`/`--file`, `-F`/`--process-file`, and `-c`/`--php-ini` (an ini file can set `auto_prepend_file`).
+  `-z` is refused outright (below). php's `-d`/`--define` value is refused when its key, before `=` and compared ignoring
   case, is `auto_prepend_file` or `auto_append_file`.
 - **julia:** `-L`/`--load`, and `-J`/`--sysimage`.
 - **ruby:** `-r`.
@@ -744,7 +781,7 @@ next word) is refused with the stdin reason when `IsInputPath` holds after a lea
   - `Valued: "WX"` (`Q` was Python 2's and python 3 rejects it, so dropping it is tighter). **`x` stays a flag**
     (round 9, GLM r8 I-2 checked and not taken). In `SHORT_OPTS` (`getopt.c:35`, `"…W:xX:?"`) the character after
     `x` is `X`, not `:`, and `getopt.c:168` tests `*(ptr + 1) == L':'`. So `-x` takes no value. `initconfig.c:3135-3137`
-    sets `skip_source_first_line` and reads no argument. The same string holds at v3.8.0, v3.10.0, v3.12.0 and
+    sets `skip_source_first_line` and reads no argument. The part that matters, `W:xX:?`, holds at v3.8.0, v3.10.0, v3.12.0 and
     v3.14.0 (`"…W:xX:?"`), so there is no version conflict. Listing `x` as valued would open a hole: in
     `python3 -x -c 'code'` the check would take `-c` as `x`'s value. Rows Y57 (refused) and YL10 (allowed) pin it.
   - `ValuedLong: ["--check-hash-based-pycs"]`, `KnownLong: ["--help", "--version", "--help-env", "--help-xoptions",
@@ -892,13 +929,19 @@ next word) is refused with the stdin reason when `IsInputPath` holds after a lea
     and so is Y53 `["node", "--trace-events-enabled", "-e", "console.log('{{x}}')"]` (the flag doesn't swallow `-e`).
 - **perl.** `Inline: "eEd"` (`-d` in every form). A `-M`/`-m` value, attached or the next word, must match
   `^-?[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z0-9_]+)*(=.*)?\z`. That is a module name, then nothing or `=args`, which perl
-  quotes with NUL delimiters (`perl.c:2228-2231`). Anything else is refused as inline code. The documented form
+  quotes with NUL delimiters (`perl.c:2228-2231`). Anything else is refused as inline code. A value holding `{` is
+  not judged before substitution (GLM r9 I1; I9 depends on it). The documented form
   `-M'Module qw(args)'` (`perl.c:2202`) is refused: an accepted over-refusal (write `-MModule=args`; GLM r5 M-3).
 - **php.**
-  - `Inline: "rBREa"`, `Valued: "cdztSFf"`, and `InputValued: "fFcz"` (see "Values that name code or a file of
+  - `Inline: "rBREaz"`, `Valued: "cdtSFf"`, and `InputValued: "fFc"`. See "Values that name code or a file of
     code"; GLM r5 C-1: with `f` valued and unchecked, `php -f /dev/stdin {{x}}` would be allowed, while today it is
-    refused);
-  - `InlineLong: ["--run", "--process-code", "--process-begin", "--process-end", "--interactive"]`;
+    refused.
+  - **`-z`/`--zend-extension`** (round 10, MiMo r9 I-1) is refused outright, with the inline-code reason, in every
+    spelling (`-z f`, `-zf`, in a cluster, `--zend-extension[=f]`). At 8.4.0 it loads a Zend extension, which is
+    native code. At master it is an unknown option that php skips, so modelling it as valued would hide the next
+    word there (`php -z -r 'code'`). Refusing the word is right for both, and no documented `run` use needs it.
+    Row Y59.
+  - `InlineLong: ["--run", "--process-code", "--process-begin", "--process-end", "--interactive", "--zend-extension"]`;
   - `ValuedLong: ["--php-ini", "--define", "--process-file", "--file", "--server", "--docroot"]`, with
     `InputValuedLong: ["--file", "--process-file", "--php-ini"]`, and the `-d`/`--define` key check;
   - `KnownLong`: php's no-argument names (`--no-chdir`, `--profile-info`, `--help`, `--info`, `--syntax-check`,
@@ -976,19 +1019,25 @@ checked against its own source. Five fail-opens today are closed here.
   - **Options:**
     - `Inline: "ep"` (`-i` is auto-install, `:284`, not a REPL) and
       `InlineLong: ["--eval", "--print", "--interactive"]`.
-    - `Valued: "rdluF"`, and `ValuedLong` and `KnownLong` generated from `RUN_PARAMS` and `AUTO_PARAMS` (the groups at
+    - `Inline` gains `d`, and `InlineLong` gains `--define` (round 10, MiMo r9 M-1): `-d`/`--define` is refused as
+      inline code, as stated below. So `d` is not in `Valued` (`Valued: "rluF"`), and `--define` is in no valued list.
+      Row Y60.
+    - `Valued: "rluF"`, and `ValuedLong` and `KnownLong` generated from `RUN_PARAMS` and `AUTO_PARAMS` (the groups at
       `:136-430` and `:626-640`). The lists are generated mechanically (round 8). Every `parse_param!` spec in those
       groups is read: `<…>` is valued (the next word or after `=`), `<…>?` is an optional value and treated as a flag
       (attached only), and a spec without `<…>` is a flag. bun has no aliases outside the specs' `-x, --name`
       pairs. The generated lists (GLM r6 I6):
-      - **valued (57):** `--aot-checked --aot-decode-crash-report --aot-graph-fd --breakpoint-resolve --conditions
-        --console-depth --cpu-prof-dir --cpu-prof-interval --cpu-prof-name --cron-period --cron-title --cwd --define
-        --disable-warning --dns-result-order --drop --elide-lines --env-file --eval --extension-order --feature
-        --fetch-preconnect --filter --heap-prof-dir --heap-prof-interval --heap-prof-name --import --install
-        --jsx-factory --jsx-fragment --jsx-import-source --jsx-runtime --loader --main-fields --max-http-header-size
-        --origin --port --preload --print --redirect-warnings --require --shell --stack-trace-limit --title
-        --trace-event-categories --trace-event-file-pattern --tsconfig-override --unhandled-rejections --user-agent
-        --watch-kill-signal -F -d -e -l -p -r -u`;
+      - The counts below are reproduced by the generator over the cited line ranges with commented-out lines skipped
+        (57 valued, 70 flags, 6 optional, before `-d`/`--define` moves to `Inline`). GLM r9 M1 counted 56 and 69; the
+        names in each list were re-matched against the source one by one, with no extra and no missing name.
+      - **valued (55, after `-d`/`--define` moved to `Inline`; 57 as generated):** `--aot-checked --aot-decode-crash-report --aot-graph-fd --breakpoint-resolve --conditions --console-depth
+        --cpu-prof-dir --cpu-prof-interval --cpu-prof-name --cron-period --cron-title --cwd --disable-warning
+        --dns-result-order --drop --elide-lines --env-file --eval --extension-order --feature --fetch-preconnect
+        --filter --heap-prof-dir --heap-prof-interval --heap-prof-name --import --install --jsx-factory
+        --jsx-fragment --jsx-import-source --jsx-runtime --loader --main-fields --max-http-header-size --origin
+        --port --preload --print --redirect-warnings --require --shell --stack-trace-limit --title
+        --trace-event-categories --trace-event-file-pattern --tsconfig-override --unhandled-rejections
+        --user-agent --watch-kill-signal -F -e -l -p -r -u`;
       - **an optional value, a flag here:** `--config --disallow-code-generation-from-strings --inspect --inspect-brk
         --inspect-wait -c`;
       - **flags (70):** `--aot --aot-allow-code-from-disk --aot-build-id --aot-huge-heap --bun --check
@@ -1050,7 +1099,7 @@ checked against its own source. Five fail-opens today are closed here.
 
 With these, Task 4's class has no named residual.
 
-### Rows (`InlineCodeBlockTests`; each refused row was allowed today, by trace)
+### Rows (`InlineCodeBlockTests`; each refused row was allowed today, by trace, except the pins: Y21 `php -a`, Y28's `osascript -i`, Y33's `bun --interactive`, Y39's `jshell --no-startup`, Y53 and Y57 are refused today with the no-script or inline reason and pin that this brief keeps them refused; GLM r9 M3)
 
 Refused:
 
@@ -1096,6 +1145,8 @@ Refused:
 | Y56 | `["php", "--", "./x.php", "{{x}}"]` (`--` with no script option: stdin) | "reads code from stdin" |
 | Y57 | `["python3", "-x", "-c", "print('{{x}}')"]` (`-x` is a flag) | "runs inline code" |
 | Y58 | `["julia", "-g", "2", "-e", "println(\"{{x}}\")"]` and `["julia", "-g", "-e", "println(\"{{x}}\")"]` | "runs inline code" |
+| Y59 | `["php", "-z", "-r", "echo '{{x}}';"]`, `["php", "-z./ext.so", "./x.php", "{{x}}"]` and `["php", "--zend-extension=./ext.so", "./x.php"]` (MiMo r9 I-1) | "runs inline code" |
+| Y60 | `["bun", "-d", "X=1", "./x.ts"]` and `["bun", "--define", "X=1", "./x.ts"]` (MiMo r9 M-1) | "runs inline code" |
 | Y41 | `["php", "-d", "auto_prepend_file=/dev/stdin", "./x.php", "{{x}}"]` and `["php", "-c", "/dev/stdin", "./x.php", "{{x}}"]` | "reads code from stdin" |
 | Y42 | `["node", "--cpu-prof-dir", "./x.js"]` (GLM r5 I-1: `./x.js` is the folder, so there is no script and node reads stdin), plus a `CommandTests` row running it with `--env X={{x}}`. That row asserts a non-zero exit, that stderr contains
 "with no script file", and that the secret's value appears in neither stream. It is refused before substitution, so
@@ -1163,7 +1214,8 @@ Break it once:
 - `--stack-trace-limit` back in the flag list: Y52 must fail. `--trace-events-enabled` back in the valued list: Y53
   must fail.
 - Drop the R/Rscript `--interactive` rule: Y54 must fail.
-- Drop php's `--` rule: Y56 must fail. `x` added to python's `Valued`: Y57 must fail.
+- Drop php's `--` rule: Y56 must fail. Drop php's `-z` refusal: Y59 must fail. bun `d` back in `Valued`: Y60 must
+  fail. `x` added to python's `Valued`: Y57 must fail.
 - julia's `g` consuming any next word: Y58's second row must fail. `--stack-trace-limit=` out of the attached forms:
   YL10's node row must fail.
 - Drop the module check: C3 must fail. Drop the stdin-without-script refusal for node: Y42 and its `CommandTests`
@@ -1663,7 +1715,7 @@ Write it outside the clone (`/tmp/t69-report.md`, or in your final message), nev
 - **Round 8 (GLM r7 + MiMo r7; 2026-12-02).**
   - **node's table regenerated mechanically** (method in the brief): `AddOption` member types and `AddAlias`
     expansions at both commits.
-    - Result: 96 valued, 175 flags, and seven attached-value forms.
+    - Result: 96 valued, 175 flags, and seven attached-value forms (eight from round 9, with `--stack-trace-limit=`).
     - `--trace-events-enabled` is a flag (its alias supplies the value), Y53.
     - `--stack-trace-limit` disagrees between the commits, so it is refused bare and known as `=N`, Y52.
     - `--icu-data-dir`, `--use-openssl-ca`, `--use-bundled-ca`, `--experimental-dtls` and `--experimental-quic` are
@@ -1726,3 +1778,24 @@ Write it outside the clone (`/tmp/t69-report.md`, or in your final message), nev
     - M-12: citation.
   - **Minors, MiMo:** 3 (as GLM M-3), 4 (julia `g` = 0 1 2, Y58), 5 (dash source), 6 (sudo `-e`, the C3 and Y42
     break-it-once lines), 7 (`NextWordLetters` mid-cluster).
+- **Round 10 (GLM r9 + MiMo r9; GLM agrees with the python `-x` rebuttal; 2026-12-02).**
+  - **GLM C1:** flock's `FILE -c CMD` is decided after getopt, so `FlockRunsShell` keeps its shortcut after `--`
+    (W27, with a break-it-once). Every walk the `--` rule touches was re-checked against its source for operand
+    rules decided after getopt: flock (kept), chrt (the priority rule applies after `--`), timeout/chroot/taskset (the
+    leading operand), sudo (env vars only before `--`), nice (the legacy test still ends at `--`), and the rest
+    (getopt only).
+  - **GLM I1:** a placeholder clause for perl's `-M`/`-m`, stated once for every whole-word check in Task 4.
+  - **MiMo I-1:** the php table is pinned to php-8.4.0 and master e2c31dd68796. They differ only in `-z`, which is
+    now refused outright in every spelling (Y59).
+  - **MiMo M-1:** bun `-d`/`--define` moves to `Inline`/`InlineLong` (Y60).
+  - **MiMo M-2:** W25-W27 get table rows.
+  - **MiMo M-3:** the sudo env-var predicate is spelled as `is_envar`.
+  - **MiMo M-4:** S rows assert fragments.
+  - **MiMo M-5:** cosmetics.
+  - **GLM M1:** the bun counts were rechecked, matching name for name: 57 and 70 hold.
+  - **GLM M2:** `-z`, as above.
+  - **GLM M3:** Y pins marked.
+  - **GLM M4:** theory placement.
+  - **GLM M5:** python wording.
+  - **GLM M6:** tcsh noted.
+  - **GLM M7:** citation.
