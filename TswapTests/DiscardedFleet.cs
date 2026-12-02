@@ -113,7 +113,10 @@ internal sealed class DiscardedFleet : IDisposable
     }
 
     /// <summary><c>tswap run</c> on <paramref name="machine"/> in process, its child played by <see cref="Pty"/>.</summary>
-    public (int Exit, string Out, string Err) Run(FleetMachine machine, params string[] args)
+    public (int Exit, string Out, string Err) Run(FleetMachine machine, params string[] args) => Run(machine, null, args);
+
+    /// <summary>Brief T61: <see cref="Run(FleetMachine, string[])"/> with <paramref name="arm"/> run on the command's store too.</summary>
+    public (int Exit, string Out, string Err) Run(FleetMachine machine, Action<RecordVaultStore>? arm, params string[] args)
     {
         Values.Clear();
         RecordsDecrypted.Clear();
@@ -121,6 +124,7 @@ internal sealed class DiscardedFleet : IDisposable
         {
             store.ValueDecrypted = (file, version) => Values.Add((file, version));
             store.RecordDecrypted = RecordsDecrypted.Add;
+            arm?.Invoke(store);
         };
         var console = new FakeConsole("");
         string[] command = ["run", .. args];

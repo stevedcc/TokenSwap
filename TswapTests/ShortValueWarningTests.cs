@@ -272,19 +272,22 @@ public sealed class ShortValueWarningTests : IDisposable
 
     // --- the agent prompt ---
 
-    /// <summary>The new rule is appended as the last key rule (rules 1 to 11 keep their numbers).</summary>
+    /// <summary>Rule 12 of the key rules (rules 1 to 11 keep their numbers; rule 13, brief T61, follows it).</summary>
     [Fact]
-    public void Prompt_LastKeyRule_NeverStoreNonSecretSettings()
+    public void Prompt_KeyRule12_NeverStoreNonSecretSettings()
     {
         var text = TswapCore.Prompt.GetText("tswap");
         var start = text.IndexOf("## Key rules", StringComparison.Ordinal);
         var rules = text[start..text.IndexOf("## Keeping secrets out of config files", start, StringComparison.Ordinal)].ReplaceLineEndings("\n");
         var numbered = System.Text.RegularExpressions.Regex.Matches(rules, @"^(\d+)\. ", System.Text.RegularExpressions.RegexOptions.Multiline);
 
-        Assert.Equal(Enumerable.Range(1, 12).Select(n => n.ToString()), numbered.Select(m => m.Groups[1].Value));
-        var last = rules[numbered[^1].Index..].Trim();
-        Assert.StartsWith("12. NEVER store usernames, ports, hostnames or other non-secret settings as secrets", last);
-        Assert.EndsWith("get burned for no reason", last);
+        // Brief T61 (owner-sanctioned 2026-12-02): rule 13 (stop on a rollback warning) follows; rule 12 is found by its number.
+        Assert.Equal(Enumerable.Range(1, 13).Select(n => n.ToString()), numbered.Select(m => m.Groups[1].Value));
+        var twelve = numbered.Single(m => m.Groups[1].Value == "12");
+        var thirteen = numbered.Single(m => m.Groups[1].Value == "13");
+        var rule12 = rules[twelve.Index..thirteen.Index].Trim();
+        Assert.StartsWith("12. NEVER store usernames, ports, hostnames or other non-secret settings as secrets", rule12);
+        Assert.EndsWith("get burned for no reason", rule12);
     }
 
     /// <summary>Brief T30: rule 12 says what redaction now does with a short value (whole words only).</summary>

@@ -5,6 +5,20 @@ namespace TswapTests;
 
 public class PromptTests
 {
+    /// <summary>Brief T61 (#197), Task 5: the two repairs are under "NEVER", and the stop rule is a key rule (by its text).</summary>
+    [Fact]
+    public void RollbackRepairs_AreNeverUse_AndTheStopRuleIsAKeyRule()
+    {
+        var text = Prompt.GetText("tswap");
+        var never = text[text.IndexOf("## Commands you must NEVER use", StringComparison.Ordinal)..text.IndexOf("## Key rules:", StringComparison.Ordinal)];
+        Assert.Contains("- `sudo tswap vault accept-rollback <name>` - Keeps a rolled-back record as it is (human use only; ask the user)", never);
+        Assert.Contains("- `sudo tswap vault restore-slots` - Puts lost slots back into the keyring (human use only)", never);
+        var rules = text[text.IndexOf("## Key rules:", StringComparison.Ordinal)..];
+        Assert.Contains("If a command warns that a record or the keyring is older than this machine saw, or refuses a change for that\n" +
+            "   reason, stop and tell the user what it says. Never run the repairs yourself.", rules.ReplaceLineEndings("\n"));
+        Assert.True(text.All(c => c < 128), "the prompt is ASCII only");
+    }
+
     [Fact]
     public void GetText_SubstitutesPrefix()
     {

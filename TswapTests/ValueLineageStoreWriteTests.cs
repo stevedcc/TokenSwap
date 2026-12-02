@@ -39,7 +39,15 @@ public sealed class ValueLineageStoreWriteTests
         {
             M = new FleetMachine(name, SimulatedYubiKeyService.WithKeys(SerialA)) { Clock = () => _now };
             Key = VaultKey(M, formatTwo ? InitFormatTwoVault(M) : InitRecordVault(M));
+            // Brief T61: the concurrent writer of Concurrent, a second machine on the same folder (its own origin and
+            // seen files), as a real sync conflict has; M writing older bytes back itself would be a rollback.
+            N = new FleetMachine(name + "-n", M.Keys) { Clock = () => _now };
+            File.WriteAllText(N.ConfigPath, System.Text.Json.JsonSerializer.Serialize(
+                M.Config with { OriginId = RecordVaultStore.NewOriginId(), LastHlc = null }, TswapJsonContext.Default.Config));
         }
+
+        /// <summary>Brief T61: the second machine sharing <see cref="M"/>'s vault folder.</summary>
+        public FleetMachine N { get; }
 
         public FleetMachine M { get; }
 
@@ -49,7 +57,11 @@ public sealed class ValueLineageStoreWriteTests
 
         public List<(string File, Stamp Version)> Decrypted { get; } = [];
 
-        public void Dispose() => M.Dispose();
+        public void Dispose()
+        {
+            M.Dispose();
+            N.Dispose();
+        }
 
         public void Tick() => _now = _now.AddSeconds(1);
 
@@ -121,7 +133,7 @@ public sealed class ValueLineageStoreWriteTests
             var aBytes = File.ReadAllBytes(Path(name));
             Tick();
             File.WriteAllBytes(Path(name), v0);
-            M.Ok(b, "ingest", "--rotate", name);
+            N.Ok(b, "ingest", "--rotate", name);
             File.WriteAllBytes(Path(name) + Copy, aBytes);
             Tick();
         }

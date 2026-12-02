@@ -231,7 +231,8 @@ internal static class RecordMigration
 
         // Step 4: config.json names the record store (its keyring now lives in the vault folder).
         var configBackup = fileStore.BackupConfig();
-        newConfig = newConfig with { LastHlc = lastHlc.ToString() };
+        // Brief T61 (R-8): the vault id, so this machine's seen files are keyed and no upgrade notice shows.
+        newConfig = newConfig with { LastHlc = lastHlc.ToString(), VaultId = Convert.ToBase64String(keyring.VaultId) };
         owner.WriteAtomic(fileStore.ConfigFile, Encoding.UTF8.GetBytes(JsonSerializer.Serialize(newConfig, TswapJsonContext.Default.Config)));
         ctx.MigrationSeams?.AfterStep?.Invoke(4);
 

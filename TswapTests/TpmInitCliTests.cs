@@ -408,6 +408,9 @@ public class TpmInitCliTests : IDisposable
         var dir = NewTempDir();
         Assert.Equal(0, Run(dir, KeyA, "", "init", "--tpm").ExitCode);
         var config = LoadConfig(dir);
+        // T61: without this, the strip is a keyring that differs from the copy this machine saw.
+        foreach (var seen in Directory.GetFiles(dir, "seen-keyring-*"))
+            File.Delete(seen);
         var keyring = DecodeKeyring(config);
         var stripped = keyring with { Slots = keyring.Slots.Select(s => s with { HwBlob = null }).ToList() };
         // Brief T16-S1: a record vault's keyring lives in its vault folder.
