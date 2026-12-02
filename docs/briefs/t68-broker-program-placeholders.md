@@ -57,7 +57,7 @@ a follow-up issue, not a defect here.
 
 | File | Also edited by | What this brief changes |
 |---|---|---|
-| `TswapCore/Validation.cs` | T67 Task 2 (`:947`, one call) | thirteen new `internal` members after `ProgramPositions` (`:297`; `KnownProgramNames` initialised lazily, see Design) and one new private list, `WrapperZeroArgFlags` (read only by `WrapperOptionsExplained`); `WrapperValued` and every other existing set untouched |
+| `TswapCore/Validation.cs` | T67 Task 2 (`:947`, one call) | fourteen new `internal` members after `ProgramPositions` (`:297`; `KnownProgramNames` initialised lazily, see Design) and one new private list, `WrapperZeroArgFlags` (read only by `WrapperOptionsExplained`); `WrapperValued` and every other existing set untouched |
 | `TswapCore/Broker/Templates/BrokerTemplatePolicy.cs` | T67 Task 3 (a check after `:265-266`) | in `BrokerTemplateValidator` (`:174`): a new check in `Validate` (`:226`) after the unused-argument check (`:303-304`), a private method `ProgramPlaceholderRefusal`, the private name lists of "Name families" (`InterpreterNames`, `AllAfterInterpreters`, `PackageManagers`, `ProgramRunners`), the family matcher, three private regexes, built once (QEMU, the dynamic loader, musl's `libc`) and the private option lists of rule F's rsync/sudo/doas option spellings and rule H's seven allowed options (chroot's valued options are read through `Validation.WrapperTakesValue`, not copied) |
 | `TswapTests/BrokerTemplateConfigTests.cs` | T67 Task 3 (new rows) | new theories |
 | `docs/BROKER.md` | T67 Task 3 (a bullet after `:723`) | `:722` and new bullets after T67's |
@@ -87,7 +87,7 @@ case-sensitively; program names ignore case and match by family.
 |---|---|---|
 | argv[0] | itself | refused already (`BrokerTemplatePolicy.cs:238`) |
 | trusted wrappers (`TrustedWrappers` `:1436-1438`: sudo, doas, timeout, nice, nohup, setsid, time, stdbuf, ionice, flock, chroot, taskset, chrt) | `WrappedCommand` (`:304-327`): options skipped, the `WrapperValued` options' values skipped (`:1078-1103`), a leading positional for timeout, flock, chroot, taskset, chrt (`:1107-1108`), `sudo VAR=value` skipped (`:319-320`) | at the command, or in a word that would stand at the command if the caller filled it whole (sudo's `VAR=value`): refused (rule A); a word whose option name the caller picks: refused (rule C); `sudo -D/--chdir/-R/--chroot`, `chroot`'s folder, `doas -C`: refused (rule F); a literal option `run`'s table for that wrapper doesn't know (a valued option `WrapperValued` lacks would move the command one word later: `flock --start 0 /run/lock/x {cmd}`, `chrt -f -P 100 99 {cmd}`): every placeholder after the wrapper refused (rule T); other option values (`sudo -u {user}`, `timeout -s {sig}`, `nice -n {n}`, `timeout {secs}`): allowed |
-| other wrappers in `Wrappers` (`:542-553`), except the trusted ones, the subcommand tools and `wsl`/`wslg`: npx, pnpx, bunx, uvx, strace, ltrace, valgrind, xvfb-run, dbus-run-session, systemd-run, firejail, bwrap, unshare, nsenter, caffeinate, unbuffer, exec, command, runuser | options not known completely: `BashLauncherWalk` rule 2 checks every later word for a bash name (`:1043-1046`) | **every** placeholder word after it: refused (rule A: replaced whole by `bash.exe`, every such word is found by that scan, embedded or not: `npx --package={pkg} tool`, `systemd-run --property={p} ./x`) |
+| other wrappers in `Wrappers` (`:542-553`), except the trusted ones, the subcommand tools and `wsl`/`wslg`: npx, pnpx, bunx, uvx, strace, ltrace, valgrind, xvfb-run, dbus-run-session, systemd-run, firejail, bwrap, unshare, nsenter, caffeinate, unbuffer, exec, runuser (`command` has its own row below) | options not known completely: `BashLauncherWalk` rule 2 checks every later word for a bash name (`:1043-1046`) | **every** placeholder word after it: refused (rule A: replaced whole by `bash.exe`, every such word is found by that scan, embedded or not: `npx --package={pkg} tool`, `systemd-run --property={p} ./x`) |
 | subcommand tools (`SubcommandTools` `:1111-1114`) | an option before the subcommand: every later word (rule 3, `:1031-1033`); an `ExecSubcommands` word (`:1116-1117`: run, exec, x, dlx, shell, enter, debug, attach, start, create, compose) right after the tool: every word after it; another subcommand: no program; the walk reads only the word right after the tool (`:1031-1035`) | package managers (npm, pnpm, yarn, uv, poetry, pipenv, pdm, hatch, conda, pixi, bundle): every placeholder after the tool, refused (a package's install scripts are code). The others (docker, podman, nerdctl, kubectl, oc, lxc, incus, flatpak, snap, machinectl, toolbox, distrobox): refused in the first two words after the tool, in any word after a literal exec subcommand anywhere after the tool, in an option word (`--kubeconfig={cfg}`) and in the word after a literal option word (`-f {f}`, `--kubeconfig {cfg}`) (rule E); a dash-capable word after any of them (they are in `Wrappers`): rule C too |
 | `find -exec`/`-execdir`/`-ok`/`-okdir` (`:537-538`) | the word after the option, up to `;` or `+` | refused (rule A); a dash-capable word anywhere in find's own expression, before, between or after `-exec` groups: refused (rule C, by the word's walk region, not the nearest program position); inside a group, a placeholder whose pattern can match `;` or `+` (it could end the group early and turn later literal words into find's expression): refused (rule C) |
 | taskset with an option it wouldn't accept as written (`TasksetOptionsUnclean`) | every later word | refused (rule A) |
@@ -101,7 +101,7 @@ case-sensitively; program names ignore case and match by family.
 
 ## Design
 
-Thirteen new `internal` members in `Validation.cs`, after `ProgramPositions` (`:297`), reading existing sets and walks, plus one new private list. `KnownProgramNames` is built on first use (`field ??=`), not by a static initialiser: C# runs static initialisers in textual order, and the sets it reads (`Wrappers` `:542`, `Interpreters` `:503`, `CodeRunners` `:531`, `AwkNames` `:534`, `ShellAsUser` `:556`, `SubcommandTools` `:1111`, `TrustedWrappers` `:1436`) are declared after `:297`, so an initialiser there would read them while still null (GLM r9 M-8):
+Fourteen new `internal` members in `Validation.cs`, after `ProgramPositions` (`:297`), reading existing sets and walks, plus one new private list. `KnownProgramNames` is built on first use (`field ??=`), not by a static initialiser: C# runs static initialisers in textual order, and the sets it reads (`Wrappers` `:542`, `Interpreters` `:503`, `CodeRunners` `:531`, `AwkNames` `:534`, `ShellAsUser` `:556`, `SubcommandTools` `:1111`, `TrustedWrappers` `:1436`) are declared after `:297`, so an initialiser there would read them while still null (GLM r9 M-8):
 
 ```csharp
 /// <summary>Brief T68: whether <paramref name="word"/>, at a program position, runs a later word or reads options that
@@ -124,6 +124,10 @@ internal static string ProgramNameOf(string word) => ProgramName(word);
 
 /// <summary>Brief T68: whether ssh's option letter <paramref name="letter"/> takes a value (<see cref="SshValued"/>).</summary>
 internal static bool SshTakesValue(char letter) => SshValued.Contains(letter);
+
+/// <summary>Brief T68 (round 14): a find option that starts a command group (<see cref="FindExecOptions"/>), so the
+/// broker's <c>R(k)</c> and rule C read <c>run</c>'s list instead of a copy that could drift fail-open.</summary>
+internal static bool IsFindExecOption(string word) => FindExecOptions.Contains(word);
 
 /// <summary>Brief T68 (round 11): whether <paramref name="option"/> takes a separate value after the wrapper
 /// <paramref name="wrapper"/> (<see cref="WrapperValued"/>; chroot's <c>--userspec</c>, <c>--groups</c>), so rule F
@@ -220,7 +224,7 @@ IReadOnlyDictionary<string, BrokerTemplateArg> args)` returning the refusal text
   argument segments, before the first literal text (an empty-able placeholder next to an option letter counts as part of that option: `{a}e` with `a`
   dash-allowed and matching `""` can become the cluster `-e`; a lone `{a}` with such a pattern is a dash word too). An
   argument segment that doesn't allow a leading dash and whose pattern matches `""` (`args[name].Pattern.IsMatch("")`;
-  no timeout concern at length 0) is skipped. Anything else ends the scan: the word is a dash word when the scan
+  see "Probes") is skipped. Anything else ends the scan: the word is a dash word when the scan
   reached literal text that starts with `-` and holds no `=` before the next argument segment (or the word's end),
   and not otherwise. So `-{flag}`, `--{name}`,
   `-v{x}`, `-o{opt}`, `{a}{b}` (`a` matching `""`, `b` dash-allowed) and `{a}-{b}` (`a` matching `""`: the caller
@@ -231,9 +235,10 @@ IReadOnlyDictionary<string, BrokerTemplateArg> args)` returning the refusal text
   (T67 Task 3 guarantees `Check(argv)` is null here).
 - `W(k, w)`: argv with **word** `k` replaced whole by `w` and every other placeholder word replaced whole by `arg`.
 - `positions`: `Validation.ProgramPositions(argv)`, materialised once (a list); `P(k)`: the greatest position in it strictly below `k`.
-- `R(k)`, the program of the walk region word `k` is in: `P(k)`, except when some position `f < k` names `find`
+- `R(k)`, the program of the walk region word `k` is in: `P(k)`, except when some position `f < k` (the greatest such)
+  names `find`
   (exactly, or by family) and word `k` lies in `find`'s own expression, that is after `f` and outside every `-exec`,
-  `-execdir`, `-ok` or `-okdir` group (a group runs from the word after the literal option to the first literal `;` or
+  `-execdir`, `-ok` or `-okdir` group (`Validation.IsFindExecOption`; a group runs from the word after the literal option to the first literal `;` or
   `+` after it); then `R(k)` is `f`. Rules C and D read `R(k)`, so a word after a completed group is find's again
   (MiMo r3 I1).
 - **Name families (controller ruling 2026-12-01: one pattern for every name list).** A word is in the family of a base
@@ -263,8 +268,8 @@ IReadOnlyDictionary<string, BrokerTemplateArg> args)` returning the refusal text
   - `PackageManagers` (rule E): `npm`, `pnpm`, `yarn`, `uv`, `poetry`, `pipenv`, `pdm`, `hatch`, `conda`, `pixi`,
     `bundle`.
   - `ProgramRunners` (rule G), listed there.
-  - One small option list the broker keeps itself (not read from `run`'s private sets): find's group options `-exec`,
-    `-execdir`, `-ok`, `-okdir` (for `R(k)` and rule C's groups). chroot's valued options (`--userspec`, `--groups`, for
+  - find's group options (`-exec`, `-execdir`, `-ok`, `-okdir`, for `R(k)` and rule C's groups) are read through
+    `Validation.IsFindExecOption` (`FindExecOptions`, `:537-538`), not copied (MiMo r13 minor 3). chroot's valued options (`--userspec`, `--groups`, for
     rule F's leading positional) come from `Validation.WrapperTakesValue("chroot", …)` (GLM r10 minor 5).
     For the subcommand tools that aren't package managers rule E knows only `run`'s `ExecSubcommands` (`run exec x
     dlx shell enter debug attach start create compose`), the two slots and the option clauses; their other subcommands
@@ -307,9 +312,15 @@ The first `k` (ascending) for which any rule holds is refused:
   `RunsALaterWord` or `IsInterpreterLike`; or word `k` lies inside a `find` `-exec`-type group and one of its argument
   segments has a pattern that matches `;` or `+` (it could end the group early); or `argv[R(k)]` is `find` (word `k`
   is in find's own expression, start paths included, outside every group) and one of its argument segments has a
-  pattern that matches `!`, `(`, `)`, `;` or `+` (it could negate, group or end part of the expression the literal
-  `-exec` runs under; controller ruling 2026-12-02, MiMo r12 I-1). "Matches" is tested as for `;`/`+` above (`IsMatch`
-  of that one-character string under `ArgMatchTimeout`, a timeout counting as a match). A start-path operand whose
+  pattern that matches `!`, `(`, `)`, `,`, `;` or `+` (it could negate, group, list or end part of the expression
+  the literal `-exec` runs under; controller ruling 2026-12-02, MiMo r12 I-1, MiMo r13 I-1). "Matches" is tested as
+  for `;`/`+` above (`IsMatch` of that one-character string; see "Probes" below). This is the whole of GNU find's
+  operator set as its man page lists it (find(1), GNU findutils 4.10, OPERATORS: `( expr )`, `! expr`, `-not expr`,
+  `expr1 expr2`, `-a`/`-and`, `-o`/`-or`, `expr1 , expr2`): the bare-character operators are the six tested here, and
+  `-not`, `-a`, `-and`, `-o`, `-or` begin with `-`, so a caller can only reach them through a dash word, which the
+  first clause of this rule already refuses. In a start-path position (find takes leading words as paths up to the
+  first word that begins with `-`, or is `(` or `!`, find(1) OPTIONS) a `,` is only a path, so refusing it there is
+  an accepted over-refusal, like `;`/`+`. A start-path operand whose
   pattern matches none of them (`find /srv {root} -exec …`) is not refused: it widens the files searched and runs no
   caller code, and the docs warn about it.
 - **D, an interpreter's script, module or code:** `argv[R(k)]` has `IsInterpreterLike` (below, `P` stands for
@@ -347,8 +358,8 @@ The first `k` (ascending) for which any rule holds is refused:
   word `k - 1` is a literal long option that is one of `RsyncRefusedLong` or a prefix of one of them at least four
   characters long counting the `--` (`--rs`, `--rsy`, `--conf`, `--dp`, `--re`, `--co`, `--pass`: popt matches long
   options exactly, `longOptionStrcmp` in rsync's bundled `popt/popt.c`, and rsync rejects these, so this is an
-  accepted over-refusal kept for older or patched popt), except a word that is exactly another rsync option (`--exclude`,
-  `--include`, `--partial`, `--backup`, which popt takes as themselves; L29); or word `k`'s literal text starts with
+  accepted over-refusal kept for older or patched popt), except a word whose option name (before any `=`) is exactly
+  another rsync option (`--exclude`, `--include`, `--partial`, `--backup`, which popt takes as themselves; L29); or word `k`'s literal text starts with
   such a long option and `=` (`--rsh={x}`, `--rsy={x}`, `--config={x}`, `--password-file={f}`), with the same
   exceptions (`--exclude={pat}` loads); or word `k`'s literal text starts with a short cluster holding `e`, `M`, `T` or
   `f` (`-e={x}`, `-M--rsh={x}`, `-T/tmp/{d}`); or word `k` is in `dashWords` (`-e{x}`, `-ae{x}`). `RsyncRefusedLong`,
@@ -380,8 +391,9 @@ The first `k` (ascending) for which any rule holds is refused:
   `^libc(\.musl-[a-z0-9_]+)?\.so(\.[0-9]+)*$`, musl's `libc.so` and Alpine's `libc.musl-x86_64.so.1`, its loader). Every
   pattern here and every family matcher uses `RegexOptions.IgnoreCase | CultureInvariant` and the broker's match timeout
   (`ArgMatchTimeout`, `BrokerTemplatePolicy.cs:192`, 100 ms, the one `CompileArgPattern` uses at `:540-541`); a timeout is
-  a refusal (fail closed), and a `RegexMatchTimeoutException` from `Pattern.IsMatch("")`, `IsMatch(";")` or
-  `IsMatch("+")` counts as a match. (`positions` holds such a word because `ProgramPositions` yields every
+  a refusal (fail closed). **Probes:** every one-string probe of an argument pattern (`IsMatch("")` for `dashWords`,
+  and `IsMatch` of `;`, `+`, `!`, `(`, `)` and `,` for rule C) is wrapped, and a `RegexMatchTimeoutException` counts
+  as a match; none of them is left unguarded. (`positions` holds such a word because `ProgramPositions` yields every
   program it reaches before stopping at a non-wrapper.) The other launchers the controller named are covered by
   `run`'s sets: `xargs`, `parallel` refused outright (`CodeRunners`, through `GetBlockedInvocation` at `:265`);
   `flock`, `nohup`, `setsid` trusted wrappers (A, C); `systemd-run`, `unshare`, `nsenter`, `firejail`, `bwrap` rule A;
@@ -582,6 +594,9 @@ Refused (the message contains `argv[k] ('<the word>') holds a placeholder`):
 | R160 | `["/usr/bin/find", "/srv", "{op}", "-name", "x", "-print"]`, `op` pattern `[!a-z]+` | 2 | C (find's own expression; the pattern matches `!`) |
 | R161 | `["/usr/bin/rsync", "-a", "--password-file={f}", "./src/", "host::mod/"]` | 2 | F (`--password-file`, attached) |
 | R162 | `["/usr/bin/rsync", "-aT", "{dir}", "./src/", "host:/dst/"]` | 2 | F (a cluster holding `T`) |
+| R163 | `["/usr/bin/find", "/srv", "-name", "x", "{op}", "-exec", "./rotate", "{}", ";"]`, `op` pattern `[a-z,]+` | 4 | C (find's own expression; the pattern matches `,`, GNU find's list operator, which would run `./rotate` for every file) |
+| R164 | `["/usr/bin/rsync", "-af", "{rule}", "./src/", "host:/dst/"]` | 2 | F (a cluster holding `f`, `--filter`) |
+| R165 | `["/usr/bin/rsync", "--files-from={f}", "./src/", "host:/dst/"]` | 1 | F (`--files-from`, attached) |
 
 R82, R92, R93, R95, R132, R133, R135, R136, R139, R140, R142-R145 and R148-R158 (refused only by round 8-9's per-tool
 list) moved to brief T68b, whose allow-list must still refuse them; their numbers are not reused here. R127 was never
@@ -661,6 +676,8 @@ Break it once (each in the commit message). Every prediction below was traced th
 - Rule C's find clause back to `-exec` groups only (`;`/`+` inside a group). R160 must fail; L17 and L21 still load
   (traced: L17's `[a-z0-9./ -]+` and L21's `x*` match none of `!`, `(`, `)`, `;`, `+`; L17's `{pat}` is in find's
   own expression and its `{a}` inside the group, and neither pattern matches `;` or `+`).
+- Rule C's find-expression clause without `,`. R163 must fail; L17 and L21 still load (traced: neither
+  `[a-z0-9./ -]+` nor `x*` matches `,`).
 - Drop rule D's all-after clause. R43 and R72-R75 must fail (expect, bun and jshell have tables, so their script is
   located and a placeholder after it loads; awk and pwsh have none, so `OptionRegionExplained` is false and R41, R42,
   R46, I7, I8 and I13 stay refused). Drop `jshell` from it: R75 must fail. Drop `bun`: R72-R74 must fail.
@@ -678,11 +695,12 @@ Break it once (each in the commit message). Every prediction below was traced th
 - Drop rule E's exec-word clause (`run`'s `ExecSubcommands`). R17 must fail.
 - Drop rule E's two option clauses. R54, R55, R56 and R91 must fail.
 - `IsExecSubcommand` without `ProgramName`. R60, R94, R96, R134, R137, R138 and R141 must fail.
-- Drop rule F. R19, R21, R32, R33, R57, R61-R64, R77-R79, R103, R112, R113, R116 and R124 must fail.
+- Drop rule F. R19, R21, R32, R33, R57, R61-R64, R77-R79, R103, R112, R113, R116, R124, R161, R162, R164 and R165
+  must fail (traced: rule A is inert for them, since `rsync` is in no `run` set).
 - Drop rule F's rsync cluster clause: R61 and R62 must fail. Its abbreviation clause: R63 and R124. `--config`: R77.
   The attached long-option clause: R78 and R79. The "literal text starts with a short cluster" clause: R112 and R113.
-  `--dparam`: R116 and R124. The file-read spellings (`--password-file` and its siblings): R161. `T` and `f` in the
-  cluster letters: R162. The exact-option exception (`--exclude`, `--include`, `--partial`, `--backup`): with it
+  `--dparam`: R116 and R124. `--password-file`: R161. `--files-from`: R165. `T` in the cluster letters: R162; `f`:
+  R164. The exact-option exception (`--exclude`, `--include`, `--partial`, `--backup`): with it
   dropped L29 must fail (refused as a prefix of `--exclude-from`).
 - Drop rule G. R22-R25, R34-R36, R40, R58, R69, R71, R76, R83, R102 and R111 must fail.
 - Rule G's QEMU pattern back to `^qemu-[a-z0-9_]+(-static)?$`. R111 must fail.
@@ -750,7 +768,9 @@ If an existing broker test's template is now refused, stop and list it.
     -u {user}` (and `-g`, `-r`, `-t`, `-U`), `sudo -h`/`--host {host}` (the host sudo's policy is matched against, which
     the command and its environment follow), `time -o {file}` (a caller-chosen write path), `doas -u {user}` and `chroot --userspec`/`--groups`
     let the caller pick the user, group, role or type the command runs as; and a `find` start path (`find /srv {root}
-    -exec …`) lets the caller widen the files searched, though it runs no caller code. Allow these
+    -exec …`) or GNU find's `--files0-from={f}` (a caller-named file of start paths) lets the caller widen the files
+    searched, though it runs no caller code; rsync's `--copy-as={user}`, `--chown`, `--usermap` and `--groupmap` let
+    the caller pick the user or group the files land as. Allow these
     only if that is intended. (`doas -C` only checks a configuration file and exits; it is refused all the same.)"
   - "A value that can start with `-` (`allow_leading_dash`, or a word such as `-{flag}`) is refused when the nearest
     program before it is a wrapper, `find` (anywhere in find's own expression, also after an `-exec … ;` group) or an
@@ -1048,3 +1068,13 @@ read every tracked file.
   rule B's family match is the generic matcher (3), citations `:729-775` and `:840-841` (4), R127 explained as never
   assigned (5), `KnownProgramNames`' summary says `SubcommandTools` is a subset, and more interpreters are named in
   the proposed issue (6).
+- **Brief round 14 (MiMo r13; folded 2026-12-02).** MiMo I-1: GNU find's list operator `,` joins rule C's
+  find-expression characters (R163, a break-it-once; L17 and L21 traced, still load). Checked against find(1)'s
+  OPERATORS (GNU findutils 4.10): the bare-character operators are `(`, `)`, `!`, `,` (with `;`/`+` ending a group),
+  and `-not`, `-a`, `-and`, `-o`, `-or` start with `-`, so the dash-word clause already covers them; the brief says
+  so. Minors: R164 (`-af`) and R165 (`--files-from=`) isolate the `f` letter and a file-read sibling (1); every
+  pattern probe is wrapped and a timeout counts as a match, stated once under "Probes" (2); a fourteenth member
+  `IsFindExecOption` replaces the broker's copy of find's group options (3); the docs warning names find's
+  `--files0-from` and rsync's `--copy-as`/`--chown`/`--usermap`/`--groupmap` (4); the rsync exception reads "whose
+  option name (before any `=`)" (5); "Drop rule F" names R161, R162, R164, R165 (6); `command` appears in one walk
+  table row only (7); `R(k)` takes the greatest `find` position.
