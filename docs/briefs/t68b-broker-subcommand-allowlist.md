@@ -1,8 +1,12 @@
 # Brief T68b: placeholders after a tool with subcommands load only in allow-listed shapes
 
-**Draft: owner may still choose the blocklist instead.** A design brief, to review after brief T68a
-(`docs/briefs/t68-broker-program-placeholders.md`) is implemented and merged. It is not ready to build: the shape
-grammar, the seed list and the owner questions below are for review first.
+**Draft.** A design brief, to review after brief T68a (`docs/briefs/t68-broker-program-placeholders.md`) is
+implemented and merged. It is not ready to build: the shape grammar, the operator shapes, the seed list and the two
+open owner questions below are for review first.
+
+**Owner decisions (2026-12-02).** 1. An allow-list, not T68's per-tool blocklist (owner: "allow list"). 2. Operators
+can add shapes in `broker.json` (owner: "Users should be able to modify for what they want … I have done enough
+maintaining fixed lists in customer projects"): see "Operator shapes". So the built-in seed list stays small.
 
 This body is authoritative; the amendment history at the end is a record only.
 
@@ -23,9 +27,10 @@ allowed shape is safe", which a reviewer can check shape by shape, and a verb no
 
 T68b claims precise coverage of one class: a placeholder after a program that `Validation.IsSubcommandTool` accepts
 and that is not in a `PackageManagers` family (T68a's "Name families"). Every such placeholder refuses unless the
-template's words after the tool match an allowed shape exactly. Each shape in the list carries a reason why no value
+template's words after the tool match an allowed shape exactly: a built-in shape or one the operator added in
+`broker.json` ("Operator shapes"). Each built-in shape carries a reason why no value
 of its placeholder can choose the program, the code, or a configuration that names either. A shape whose reason is
-wrong is a defect of this brief. A subcommand path with no shape is refused, not a residual. Package managers keep
+wrong is a defect of this brief; an operator shape is the operator's to judge (the docs say how). A subcommand path with no shape is refused, not a residual. Package managers keep
 T68a's rule (every placeholder after them refuses) unless the owner chooses otherwise (question 3).
 
 ## File ownership
@@ -33,8 +38,12 @@ T68a's rule (every placeholder after them refuses) unless the owner chooses othe
 | File | What this brief changes |
 |---|---|
 | `TswapCore/Broker/Templates/BrokerTemplatePolicy.cs` | T68a's rule E for non-package-manager tools is replaced by a private `SubcommandShapes` list and a matcher; the package-manager clause stays |
+| `TswapCore/Broker/BrokerConfig.cs` | a new `AllowShapes` property (`allow_shapes` under the file's snake-case naming, `:224`) on the `broker.json` record |
+| `TswapCore/Broker/BrokerPolicy.cs` | `Validate` parses and checks `allow_shapes` before the templates (`:155`) and hands the built-in plus operator shapes to the template validator |
+| `TswapCli/Commands/BrokerCommand.cs` | `broker shape add` and `broker shape remove` (dispatch beside `template add`/`remove`, `:64-65`); `Usage` |
 | `TswapTests/BrokerTemplateConfigTests.cs` | new theories (below) |
-| `docs/BROKER.md` | T68a's bullet 3 lists the allowed shapes; the "Changed in v0.3.3 (breaking)" section (or the next release's) names the newly refused ones |
+| `TswapTests/BrokerCommandTests.cs` | the two commands |
+| `docs/BROKER.md` | T68a's bullet 3 lists the built-in shapes; a new "Operator shapes" subsection; the "Changed in v0.3.3 (breaking)" section (or the next release's) names the newly refused templates |
 
 `Validation.cs` is not changed: the matcher uses T68a's `IsSubcommandTool` and `ProgramNameOf`.
 
@@ -60,9 +69,53 @@ for every placeholder in a shape (the shape says nothing about a leading `-`), a
 dash-allowed doesn't match.
 
 Refusal message, for a placeholder after a subcommand tool that matches no shape: `argv[k] ('<word>') holds a
-placeholder after '<tool>' in a shape the broker doesn't allow (BROKER.md lists the allowed shapes); write the word as
-a literal, or call a script of your own that takes the value and runs '<tool>'.` Only `BrokerPolicy.Printable` text,
-as in T68a.
+placeholder after '<tool>' in a shape the broker doesn't allow (BROKER.md lists the built-in shapes); write the word
+as a literal, call a script of your own that takes the value and runs '<tool>', or, if you are sure the shape is safe,
+add it: sudo tswap broker shape add <tool> <word>...` Only `BrokerPolicy.Printable` text, as in T68a.
+
+### Operator shapes (owner decision 2)
+
+- **Field.** `broker.json` gains `allow_shapes`, a list of objects `{"tool": "docker", "words": ["start", "{}"]}`, in
+  the same grammar as the built-in list. `tool` is a bare program name; `words` are the shape words after it. The
+  template matcher uses the built-in shapes plus the operator's; an operator shape adds, it never removes or narrows a
+  built-in one.
+- **Where it is read.** Only when `broker.json` loads: at `broker serve` start and on SIGHUP. `broker.json` is the
+  vault user's file and changing it needs sudo (as `broker route`/`socket`/`template` do), so an agent calling the
+  broker can't widen the list. Nothing in a call or a template can add a shape.
+- **Validated on load, fail closed.** A malformed shape is a `BrokerConfigException` that refuses the whole file, like
+  every other `broker.json` error: `broker serve` won't start, and a SIGHUP reload keeps the current configuration (the
+  existing reload behaviour). The message names the entry: `broker.json: allow_shapes[<i>] ('<tool> <words>'): <reason>`,
+  with `BrokerPolicy.Printable` text. Malformed means any of these:
+  - `tool` isn't exactly a name `Validation.IsSubcommandTool` accepts. A family member (`kubectl1.29`), a path, a
+    wrapper (`sudo`) or a plain program (`curl`) is refused. A package manager is refused too, while question 3 is open.
+  - `words` is empty, or has no placeholder word.
+  - A word fits none of the four forms. That covers `{}` with text after it (`{}x`), two placeholders in one word
+    (`{}={}`), a placeholder in a prefix, a prefix that doesn't end in `=` or `/`, a word starting `<` that isn't
+    exactly `<lit>`, and a `{` or `}` anywhere else.
+  - A word isn't printable (`BrokerPolicy.Printable` changes it).
+  - It repeats another operator shape (refused, like a duplicate route).
+  - A shape equal to a built-in one loads with a warning (the policy's `warnings` list), not a refusal.
+- **What an operator shape can't do.** It replaces only rule E's decision for that tool. T68a's other rules still run
+  first, so a shape can't make a wrapper's command, an interpreter's script or an `ssh` option value a placeholder.
+  And a placeholder whose argument is dash-allowed never matches any shape, built-in or operator.
+- **Commands.** `sudo tswap broker shape add <tool> <word>...` and `sudo tswap broker shape remove <tool> <word>...`
+  fit the existing `broker route|socket|template add|remove` commands. Each does `ctx.RequireSudo`, takes
+  `BrokerConfigFile.LockForEdit`, reads the file and saves it (as `RouteAdd`, `BrokerCommand.cs:600-616`, does).
+  `add` runs the load-time check on the new shape and refuses to save a malformed one, with the same message. Both
+  print the SIGHUP reload hint. There is no `list`: none of the sibling commands has one, so the operator reads
+  `broker.json`.
+- **Docs (BROKER.md "Operator shapes").**
+  - The operator owns the safety of every shape they add. tswap checks only the grammar, not what the tool does with
+    the value.
+  - A shape is unsafe when its placeholder sits where the tool:
+    - runs the value as a program or command (`flatpak spawn --host {}`, `docker run --rm <lit> {}`);
+    - reads it as a file or reference of code or configuration (`kubectl apply -f {}`, `docker build -f {}`,
+      `--kubeconfig={}`, an image to run or pull);
+    - takes it as a subcommand word (`docker {}`, `lxc storage volume {}`);
+    - takes it as a destination that receives the template's data or credentials (`docker image push {}`,
+      `oc login {}`).
+  - One safe and one unsafe example: `kubectl get pods {}` is safe, `kubectl apply -f {}` is not.
+  - Prefer a script of your own that checks the value.
 
 ### Seed shapes (from T68a's L rows and its accepted over-refusals; BROKER.md has no subcommand-tool template)
 
@@ -141,6 +194,17 @@ Refused, new (the round-9 holes and the grammar's edges):
 | B15 | `["/usr/bin/kubectl", "create", "secret", "generic", "s", "--from-literal={k}={v}"]` | 5 | a placeholder in the prefix |
 | B16 | `["/usr/bin/kubectl", "get", "pods", "{name}"]`, `name` dash-allowed | 3 | a dash-allowed placeholder in a shape |
 
+Operator shapes (`BrokerTemplateConfigTests` for loading, `BrokerCommandTests` for the commands):
+
+| Row | broker.json | Expected |
+|---|---|---|
+| O1 | `allow_shapes: [{"tool": "docker", "words": ["start", "{}"]}]`, template `["/usr/bin/docker", "start", "{c}"]` | loads (`Program` is `/usr/bin/docker`) |
+| O2 | the O1 template with no `allow_shapes` | refused with the shape message (k=2; T68a's slot clause decides first if it still runs, so assert the message T68b gives) |
+| O3 | the O1 shape, its template's `c` dash-allowed | refused (a dash-allowed placeholder never matches) |
+| O4 | `allow_shapes` entries, one file each: `{"tool": "kubectl1.29", …}`, `{"tool": "sudo", …}`, `{"tool": "curl", …}`, `{"tool": "npm", …}`, `"words": []`, `"words": ["start"]`, `["start", "{}x"]`, `["get", "{}={}"]`, `["get", "<x>"]`, `["get", "a{}"]`, a duplicate of another operator shape | the whole file refused with `allow_shapes[<i>]` in the message; no template loads |
+| O5 | an operator shape equal to the built-in `image inspect {}` for docker | loads, with one warning |
+| O6 | `sudo tswap broker shape add docker start {}`, then `shape remove docker start {}` | the saved `broker.json` holds the shape, then doesn't; without sudo both refuse; `shape add docker start {}x` refuses and leaves the file unchanged |
+
 T68a's refused rows after subcommand tools (R17, R54-R56, R59, R60, R91, R94, R96, R134, R137, R138, R141, R159)
 must still refuse, with the messages T68a gives where its other rules decide first.
 
@@ -149,27 +213,32 @@ Break it once:
 - Fall back to T68a's rule E when no shape matches, instead of refusing. B1-B10 and every moved row must fail.
 - Match a shape as a prefix of the words, not all of them. B11, B12 and B13 must fail.
 - Let `<lit>` and the prefix of `prefix{}` hold a placeholder. B14 and B15 must fail.
-- Ignore `allow_leading_dash`. B16 must fail.
+- Ignore `allow_leading_dash`. B16 and O3 must fail.
+- Ignore `allow_shapes`. O1 must fail.
+- Accept every operator shape without the load-time check. O4 must fail, each entry on its own.
 
 ## Questions for the owner
 
-1. Allow-list (this brief) or T68's round-9 blocklist with more review rounds? The blocklist refuses fewer existing
-   templates. The allow-list is the only one of the two that can be shown complete.
-2. Should an operator be able to add shapes in `broker.json` (for example `"subcommand_shapes"`), or must every shape
-   be in code and reviewed? Draft: code only.
+Questions 1 (allow-list or blocklist) and 2 (operator shapes) were decided on 2026-12-02 (top of this brief). Still
+open:
+
 3. Should package managers get shapes too (`npm view {}`), or keep T68a's rule that refuses every placeholder after
-   them? Draft: keep it.
-4. Which of the candidate shapes above should be seeded?
+   them? Draft: keep it. If they get shapes, `allow_shapes` accepts their names too.
+4. Which of the candidate shapes above should be seeded? Operators can add any of them themselves, so the draft
+   keeps the seed list small.
 
 ## Out of scope
 
 - Programs outside `run`'s `SubcommandTools` (T68a's residual list, `importctl`, `distrobox-export`,
   `distrobox-host-exec`, `buildah`, `crictl`, …): a later brief could extend the allow-list to them.
 - The per-tool blocklist's open review items (GLM r9 M-3 to M-6, M-10's word list; MiMo r9 M-1 to M-3: dead or
-  missing row words, citations, the criterion's wording). They don't apply to an allow-list. They come back only if
-  the owner chooses the blocklist (question 1).
+  missing row words, citations, the criterion's wording). They don't apply to an allow-list, which the owner chose.
 
 ## Amendment history
 
 - **Draft (2026-12-02).** Written from T68 round 9's split. The rows that only the round 8-9 per-tool list refused
   moved here from T68a. The round-9 holes (GLM I-1, M-7, M-9, M-10; MiMo I-1, M-2) were added as rows B1-B10.
+- **Owner decisions (2026-12-02).** Question 1: an allow-list. Question 2: operators can add shapes in `broker.json`.
+  Added the "Operator shapes" design: the `allow_shapes` field, load-time validation that fails closed,
+  `broker shape add|remove` (no `list`, matching the sibling commands), the docs' safety text, rows O1-O6 and three
+  more break-it-once mutations. Questions 3 and 4 stay open.
