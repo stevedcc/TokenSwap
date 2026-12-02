@@ -110,7 +110,9 @@ Rows (`InlineCodeBlockTests`; refused rows join `InlineCodeOrBlockedProgram_IsRe
 | S6 | `["ssh", "-i", "{{x}}", "--", "host"]` | allowed (the existing `:244` shape with `--`) |
 | S7 | `["ssh", "-i", "--", "host"]` | allowed (`-i` takes `--` as its value, as getopt does; `host` is the destination) |
 
-S1 and S2 also assert `Contains("runs the command in a remote shell")` (GLM r3 M-8).
+S1 and S2 also assert `Contains("runs the command in a remote shell")` (GLM r3 M-8). Rows that assert a reason
+fragment go into a new theory in `InlineCodeBlockTests`, `RefusedWithReason(string fragment, params string[] argv)`.
+It asserts `NotNull` and `Contains(fragment)`. The existing theories keep their signatures (GLM r7 M-4).
 
 **ssh options that run a command** (GLM r6 I4, controller ruling: `run` refuses them as the broker does). Some
 ssh_config keywords make ssh run a command, or load a configuration that can:
@@ -121,9 +123,24 @@ ssh_config keywords make ssh run a command, or load a configuration that can:
 
 ssh_config(5) and `readconf.c` at openssh-portable 7eb0ba1cbe23 list them. `ProxyUseFdpass` only changes how
 `ProxyCommand`'s output is used, so it needs no rule of its own.
-- `CheckSsh` refuses an `-o` whose key is one of these six, in every spelling: `-oKey=v`, `-o Key=v`, `-o "Key v"`,
-  `-o "Key = v"`, compared ignoring case as ssh does.
-- It also refuses `-F` when its value names stdin.
+- **Where the value is found** (round 8, every spelling; GLM r7 I-3). `o` and `F` are ordinary valued letters of
+  ssh's getopt (`ssh.c:742-743`, the `SshValued` string). `CheckSsh`'s cluster walk reads them wherever they stand:
+  - alone (`-o v`, `-F f`);
+  - attached (`-oKey=v`, `-F/dev/stdin`);
+  - at the end of a cluster with the value as the next word (`-vo Key=v`, `-vF /dev/stdin`);
+  - inside a cluster with the rest of the word as the value (`-voKey=v`, `-vF/dev/stdin`).
+- **How the key is read**, as `readconf.c`'s `process_config_line` reads a line:
+  - leading whitespace is skipped;
+  - the keyword ends at the first `=` or whitespace;
+  - it is compared ignoring case.
+
+  So `Key=v`, `Key v`, `Key = v`, ` Key=v` and `kEY=v` all name `Key`.
+- `CheckSsh` refuses an `-o` whose key is one of the six, and an `-F` whose value names stdin (`IsInputPath`). The
+  `-F` reason: `'ssh -F <value>' reads its configuration from stdin or the terminal, which can name a command that
+  runs` plus `WayOut`.
+- In both reasons the key and value are printed through `Validation.Printable` (MiMo r7 M-6).
+- `ProxyJump` is not among the six: ssh runs `ssh -W` toward the jump host with arguments ssh derives itself, not a
+  caller's command (MiMo r7 M-11).
 - A key holding a placeholder is not judged before substitution (as in Task 2). A literal key with a placeholder
   value is judged: `ssh -oProxyCommand={{x}} host` is refused.
 - Reason: `'ssh -o <Key>' runs a command, which can transform and print secrets past redaction.` plus `WayOut`.
@@ -132,9 +149,17 @@ ssh_config(5) and `readconf.c` at openssh-portable 7eb0ba1cbe23 list them. `Prox
   - S9 `["ssh", "-o", "localcommand=echo {{x}}", "-o", "PermitLocalCommand=yes", "host"]`;
   - S10 `["ssh", "-o", "KnownHostsCommand sh -c 'echo {{x}}'", "host"]`;
   - S11 `["ssh", "-o", "Include=/tmp/cfg", "host"]`;
-  - S12 `["ssh", "-F", "/dev/stdin", "host"]`.
+  - S12 `["ssh", "-F", "/dev/stdin", "host"]`;
+  - S14 `["ssh", "-voProxyCommand=sh -c 'echo {{x}}'", "host"]` (inside a cluster);
+  - S15 `["ssh", "-vo", "ProxyCommand=sh -c 'echo {{x}}'", "host"]` (a cluster ending in `o`);
+  - S16 `["ssh", "-o", " proxycommand = sh -c 'echo {{x}}'", "host"]` (leading space, case, ` = `);
+  - S17 `["ssh", "-F/dev/stdin", "host"]`, `["ssh", "-vF/dev/stdin", "host"]` and `["ssh", "-vF", "/dev/stdin", "host"]`.
 - Rows (allowed): S13 `["ssh", "-o", "BatchMode=yes", "host"]` and `["ssh", "-o", "Port={{x}}", "host"]`.
-- Break it once: drop the key rule, and S8 to S11 must fail.
+- Break it once:
+  - Drop the key rule: S8 to S11 must fail.
+  - Read `o` only as a whole word (`-o`, `-o…`): S14 and S15 must fail.
+  - Compare the key without trimming: S16 must fail.
+  - Read `F` only as a whole word: S17 must fail.
 
 Break it once: skip `--` again (today's code). S1 and S2 must fail.
 
@@ -232,13 +257,22 @@ does for the broker. A trusted wrapper's option word that this check can't expla
    substitution (MiMo r2 M-C, GLM r2 M-7). After substitution `run` prints its generic message, which doesn't repeat
    the word (`RunCommand.cs:274-286`). A secret value that lands in a trusted wrapper's option region (`timeout {{x}} …`
    with a value starting with `-`) is then refused after substitution: an accepted over-refusal.
+   **After `--`** (GLM r7 M-5). The closing rule stops at `--`, as `OwnOptions` does. From `--` on, every word is an
+   operand, as getopt reads it. `WrappedCommand` and `CheckWrapper`'s loop stop treating `-` words as options after
+   it: today they skip `--` and go on skipping, so `chroot -- -d bash -c …` lands on the wrong word. Row W25
+   `["chroot", "--", "-d", "bash", "-c", "echo {{x}}"]` is refused (`Program` `bash`); it is allowed today.
+   **Every caller runs `GetBlockedInvocation` first** (`RunCommand.cs:89` before `:93`/`:97`;
+   `BrokerTemplatePolicy.cs:265` first). So `WrappedCommand`'s walk past an unexplained option of a trusted wrapper,
+   in `ProgramPositions` and `BashLauncherWalk`, never decides an outcome: the closing rule has already refused it
+   (MiMo r7 M-8).
    **Placeholder test** (GLM r3 M-3): "holds a placeholder" is `word.Contains('{')`, as T68a's
    `WrapperOptionsExplained` already tests it. No copy of the broker's private placeholder regex is made. A literal `{`
    never spells a real option, and in an attached `=value` it can't move the command.
    **Stale comments to update** (GLM r3 M-7): `WrapperOptionsExplained`'s "walks as `WrappedCommand` does" (it now
    differs: no clusters and no chrt/flock operand rules there); its "a cluster's letters are never a
    `WrapperValued` letter" (the closing rule explains `-nu`-style clusters, GLM r5 M-8); and `RunCommand`'s "every
-   reason ends with the way out", which the new reasons don't.
+   reason ends with the way out", which the new reasons don't, and the same claim in `RunWindowsWordingTests`'
+   `WayOutReasons` doc comment (a fixed 21-row list, so no test changes; MiMo r7 M-12).
 6. **sudo with no command** (controller ruling 2026-12-02, GLM r3 I-2; a tightening, fail closed). sudo with no
    command and no mode option starts the target user's shell reading stdin (sudo 62dc2ea160e9 `parse_args.c:532-543`,
    mode defaults to `MODE_RUN`; `:590-593`, `argc == 0 && mode == MODE_RUN` sets `MODE_IMPLIED_SHELL`). `sudo` joins
@@ -256,7 +290,8 @@ does for the broker. A trusted wrapper's option word that this check can't expla
    (`-nh`), and when the word is exactly `-h` and no host word follows it. A host word is a next word that exists,
    doesn't start with `-`, and isn't an env var (`is_envar`, `:275-277`). So `sudo -h host` (no command) is a shell,
    and is refused. `-hhost` is a host too (`h::`, an attached value). The "next word" is read from `CheckWrapper`'s
-   `args`, at the position after `-h`; `OwnOptions` gives the words, the scan gives their positions (GLM r5 M-2). A
+   `args`, at the position after `-h`. A new private walk, `OwnOptionWords(program, args)`, yields `(word, index)`
+   pairs; `OwnOptions` and the closing rule both use it (GLM r5 M-2, GLM r7 M-9). A
    mode letter counts inside a cluster of sudo's no-value letters as well (`-nk`, `-nv`, `-ne`), as sudo's getopt
    reads it.
 
@@ -311,6 +346,9 @@ never printed):
 | C1 | `-chro` | `["sudo", "-{{a}}", "/", "python3", "-c", "{{b}}"]` | `-{{a}}` is passed over before substitution (it holds a token); after it, `--chro` is unexplained (controller ruling) |
 | C2 | `--sig` | `["timeout", "{{a}}", "5", "python3", "-c", "{{b}}"]` | before substitution `{{a}}` is the duration; after it, `--sig` is unexplained (GLM r2 M-6) |
 
+Both C rows also assert that the refused word's value (`-chro`, `--sig`) is printed in neither stream (MiMo r7
+M-7).
+
 Allowed:
 
 | Row | argv |
@@ -342,6 +380,7 @@ Break it once:
   substitution).
 - Drop the closing rule's lone-`-` case: W20 must fail.
 - `FlockRunsShell` keeping its lock-file shortcut under `--fd`: W19 must fail on `Program` (`flock`, not `sh`).
+- Keep skipping `-` words after `--`: W25 must fail.
 - `sudo` out of `ShellWhenNoCommand`: W21 to W24 must fail.
 - Drop step 6's mode-option exception: WL12 must fail.
 - Treat every exact `-h` as help: W22 must fail.
@@ -389,7 +428,7 @@ code read from stdin):
 | `mksh` | MirBSD/mksh 341752823184, `sh_flags.opt:32-36` (`o:`, `T:`), `:151-152` (`-s`, long name `stdin`) | `c`; `s`, `-o stdin` | `o T` | none |
 | `tcsh` | tcsh-org/tcsh deb2ee64d601, `sh.c:890-897` (`--version`, `--help` only as the first word), `:909-1045` (letters; `-b`: the next word is the script; `-c`; `-i`, `-s`, `-t` set `nofile`), `:1048-1052` (a script only when `nofile == 0`) | `c`; `s t i` | none | `--version --help` |
 | `csh` | openbsd/src 03d53ff4bb1b, `bin/csh/csh.c:335-410` (as tcsh: `-i`, `-s`, `-t` set `nofile`), `:418` | `c`; `s t i` | none | none |
-| `fish` | fish-shell/fish-shell fedc4bb3ec9f, `src/bin/fish.rs:221-244` (`"+hPilNnvc:C:p:d:f:D:o:"` and the long table); `crates/wgetopt/src/lib.rs:431-463`, `:520-521` (unique abbreviations of long options are accepted) | `c C`; none (`s` stays refused: fish rejects it) | `o p d f D` (`O` stays valued: fish rejects it); `--features --debug --debug-output --debug-stack-frames --profile --profile-startup` | `--command --init-command` (inline), `--interactive --login --no-config --no-execute --print-rusage-self --print-debug-categories --private --help --version` |
+| `fish` | fish-shell/fish-shell fedc4bb3ec9f, `src/bin/fish.rs:221-244` (`"+hPilNnvc:C:p:d:f:D:o:"` and the long table); `crates/wgetopt/src/lib.rs:431-463`, `:520-521` (unique abbreviations of long options are accepted) | `c C` inline; stdin: none (`s` stays in `Inline`: fish rejects it) | short: `o p d f D` (fish has no `O`: left out); long: `--features --debug --debug-output --debug-stack-frames --profile --profile-startup` | `--command --init-command` (inline), `--interactive --login --no-config --no-execute --print-rusage-self --print-debug-categories --private --help --version` |
 
 **Already closed, no change.** `cmd` (`:801-804`) is always refused: `/c` or `/k` runs inline code, and without them it
 reads stdin. `pwsh` and `powershell` (`:806-818`) are refused for every prefix of `-Command`, `-EncodedCommand` and
@@ -400,7 +439,14 @@ code must come from a file), and a stdin path there is already refused.
 
 ### Design
 
-`InterpreterSyntax` gains four fields:
+`InterpreterSyntax`'s fields after T69 (MiMo r7 M-2), stated once:
+- existing: `Inline`, `InlineLong`, `Valued`, `ValuedLong`, `EndsOptions`, `Plus`, `AttachedOnly`, `ScriptOption`;
+- new (eight):
+  - `KnownLong`, `ClosedLong`, `InputValuedLong`, `StdinOptionNames`, `NextWordLetters` (Task 3);
+  - `InputValued`, `KnownLongPrefixes` (ruby), and `ConditionalValued` (julia's `O` and `g`, each with its set of
+    accepted values) (Task 4).
+
+Task 3 introduces these:
 - **`KnownLong`**: the long options that take no value.
 - **`ClosedLong`**: when true, a `--name` or `--name=…` word whose name is in none of `InlineLong`, `ValuedLong` and
   `KnownLong` is refused: `'<shell> <word>': an option tswap doesn't know, or an abbreviation, which may take the next
@@ -461,6 +507,10 @@ The shell entries become, with `Plus: true` kept everywhere as today:
 | `csh` | `csti` | (none) | | | (none: `--version` is a letter cluster to OpenBSD csh, GLM r3 M-6) | yes | no | `b` is a plain letter |
 | `fish` | `csC` | `opdfD` | fish's six | | fish's nine | yes | no | `InlineLong: ["--command", "--init-command"]` |
 
+**T68a's `OptionRegionExplained`** (GLM r7 M-3) reads `NextWordLetters` as it reads `Valued`: such a letter as the
+last of its cluster takes the next word, which is then passed over. It is not taught `KnownLong`, so R100 stays
+refused by rule D.
+
 `b` is not `EndsOptions` (GLM r3 C-1). tcsh and csh read `-b` inside the cluster and stop option parsing only after
 that word (`sh.c:921-923`, `csh.c:342-345`), so `tcsh -bc '…'` still runs `-c`'s command. `EndsOptions` returns at the
 letter and would allow it.
@@ -470,6 +520,9 @@ letter would loosen the check (its value would be read as the script). Listing a
 Listing a letter the shell rejects only hides the next word from the check, so such letters are left out. `ash` uses
 dash's table: busybox ash's `ash.c` was not checked, so the table may over-refuse there (GLM r3 M-5). The `Inline`
 letters `s`, `t` and `i` give today's inline reason, which already says "inline code" for `-s`.
+With a script, `-i` makes bash, zsh, dash, ksh, mksh and fish run that script interactively and exit at its end.
+They read no stdin afterwards (traced by GLM r7: bash `shell.c`, zsh, fish, mksh), so `i` stays out of their
+`Inline`. Only tcsh and csh read stdin under `-i` (MiMo r7 M-10).
 
 ### Rows
 
@@ -514,7 +567,9 @@ Refused:
 | X32 | `["csh", "-o", "-c", "echo {{x}}"]` |
 | X33 | `["csh", "-os", "./x.csh", "{{x}}"]` |
 
-X26 to X29 and X30 are refused today and pin that this brief doesn't open them; every other X row was allowed today.
+X26, X27, X29 and X30 are refused today and pin that this brief doesn't open them. Every other X row, X28 included,
+is allowed today: `tcsh -bi ./x.csh` reads `./x.csh` as the script today, but `-i` sets `nofile` and tcsh reads stdin
+(`sh.c:974-977`).
 Each refused X row also asserts its reason fragment (GLM r3 M-8):
 - "runs inline code": X1-X3, X6, X7, X15, X16, X17, X18, X19, X21-X33 except the next line's (the `Inline` letters
   `s`, `t`, `i` give today's inline reason, GLM r5 M-1);
@@ -544,7 +599,7 @@ Break it once:
 - `InputValuedLong` empty: X9 and X10 must fail.
 - `StdinOptionNames` false: X11, X12 and X13 must fail. zsh's `--name` check dropped: X14 must fail.
 - zsh's `ValuedLong` without `--emulate`: X15 must fail.
-- tcsh and csh `Inline` back to `cs`: X16 and X17 must fail.
+- tcsh and csh `Inline` back to `cs`: X16, X17 and X28 must fail.
 - mksh without `T`: X18 must fail. ksh without `A`: X19 must fail.
 - `EndsOptions: "b"` back on tcsh and csh: X26 to X29 must fail.
 - `o` back in csh's `Valued`: X31, X32 and X33 must fail.
@@ -573,7 +628,7 @@ Break it once:
   - osascript's `-i` and expect's `-i` (their man pages: interactive mode, commands from stdin).
 - **Code inside a module option.**
   - perl's `-M`/`-m` value is compiled as `use <value>;`. Anything after the module name that isn't `=args` is code
-    (`perl.c:2199-2235`, `use_args`; perlrun: "You can use quotes to add extra code after the module name", `perlrun.pod:720`).
+    (Perl/perl5 f3409f8e6576, `perl.c:2199-2235`, `use_args`; perlrun: "You can use quotes to add extra code after the module name", `perlrun.pod:720`).
     Since 5.39.8 the value may also be the next word (`:728-731`). perl's `-d` runs the debugger, which reads stdin,
     and `-d:Mod…` is compiled into `use Devel::…` with the rest of the word (`perl.c:3830-3856`).
   - node's `--import` accepts a `data:` URL, whose text is the module's code (`esm.md:231`, "data: imports";
@@ -581,7 +636,7 @@ Break it once:
 - **Valued options read as flags**, so the value is taken for the script and the scan stops before `-e`/`-c`/`-r`:
   - python's `--check-hash-based-pycs` (`getopt.c:45`);
   - node's `--experimental-loader` and `--env-file`, and every other valued option `run`'s node table lacks;
-  - php's `-S`, `-F`, `-f` and all its long options (`php_cli.c:105-140`). `--run`, `--process-code`,
+  - php's `-S`, `-F`, `-f` and all its long options (php/php-src e2c31dd68796, `sapi/cli/php_cli.c`, the OPTIONS table `:105-155`). `--run`, `--process-code`,
     `--process-begin` and `--process-end` take code;
   - julia's `-H`, `-m`, `-P`, and `-O`/`-g`, which take the next word (`jloptions.c:456`, `:883-894`), and its
     required-argument long options.
@@ -600,7 +655,7 @@ load.
 
 **Values that name code or a file of code** (GLM r5 C-1 and I-3, fail closed). An option whose value is a file the
 interpreter runs, preloads or reads settings from is not skipped unchecked. Its value (attached, after `=`, or the
-next word) is refused with the stdin reason when `IsInputPath` holds after a leading `file://` is stripped. Today
+next word) is refused with the stdin reason when `IsInputPath` holds after a leading `file://`, compared ignoring case, is stripped. Today
 `IsInputPath("file:///dev/stdin")` is false. Two fields carry these options, `InputValued` (short letters) and
 `InputValuedLong`, extending Task 3's field of that name. The survey of every value-taking option in the tables:
 - **node:** `-r`/`--require`, `--import`, `--loader`, `--experimental-loader`, `--entry-url`, and `--env-file` and
@@ -621,7 +676,7 @@ next word) is refused with the stdin reason when `IsInputPath` holds after a lea
   - `Valued: "WX"` (`Q` was Python 2's and python 3 rejects it, so dropping it is tighter);
   - `ValuedLong: ["--check-hash-based-pycs"]`, `KnownLong: ["--help", "--version", "--help-env", "--help-xoptions",
     "--help-all"]`, `ClosedLong: true` (CPython matches long options exactly, `getopt.c:133`);
-  - and `-m` handled instead of `EndsOptions`.
+  - and `EndsOptions: "m"` kept, with the module check run in that branch (below).
 
   The module is the rest of the cluster or the next word. Let `top` be its name up to the first `.`. If `top` is in
   `PythonStdlibModules` and the whole name is not in `PythonModuleAllowList`, the word is refused: `'<python> -m
@@ -672,70 +727,89 @@ next word) is refused with the stdin reason when `IsInputPath` holds after a lea
     (`--inspect=` and so on); a separate word is never consumed. They are flags here.
   - Node accepts `--no-<name>` for a boolean option: such a word is known when `--<name>` is a flag.
   - V8 flags node doesn't register are refused by `ClosedLong`: an over-refusal.
-  - **The generated lists** (round 7; GLM r6 I6), from both commits by the method above. An option valued in one
-    commit and a flag in the other would be refused; none is left after the `=`-form rule above.
-    - **Valued (95):** `--allow-env --allow-fs-read --allow-fs-write --bench-gc --bench-isolation
-      --bench-name-pattern --bench-reporter --bench-reporter-destination --bench-samples --bench-warmup --build-sea
-      --build-snapshot-config --conditions --config-file --cpu-prof-dir --cpu-prof-interval --cpu-prof-name
-      --debug-port --diagnostic-dir --disable-proto --disable-warning --dns-result-order --env-file
-      --env-file-if-exists --eval --experimental-config-file --experimental-default-config-file
-      --experimental-default-type --experimental-loader --experimental-package-map --experimental-policy
-      --experimental-sea-config --experimental-test-isolation --experimental-test-tag-filter --heap-prof-dir
-      --heap-prof-interval --heap-prof-name --heapsnapshot-near-heap-limit --heapsnapshot-signal --import
-      --input-type --inspect-port --inspect-publish-uid --loader --localstorage-file --max-http-header-size
-      --max-old-space-size-percentage --network-family-autoselection-attempt-timeout --openssl-config
-      --policy-integrity --process-timeout --redirect-warnings --report-dir --report-directory --report-filename
-      --report-signal --require --run --secure-heap --secure-heap-min --security-revert --security-reverts
-      --snapshot-blob --test-concurrency --test-coverage-branches --test-coverage-exclude --test-coverage-functions
-      --test-coverage-include --test-coverage-lines --test-global-setup --test-isolation --test-name-pattern
-      --test-random-seed --test-reporter --test-reporter-destination --test-rerun-failures --test-shard
-      --test-skip-pattern --test-timeout --title --tls-cipher-list --tls-keylog --trace-event-categories
-      --trace-event-file-pattern --trace-events-enabled --trace-require-module --unhandled-rejections
-      --use-largepages --v8-pool-size --vfs-load --watch-kill-signal --watch-path -C -e -r`.
-    - **Flags (172):** the eight `=`-form options above, plus these 164:
-      `--abort-on-uncaught-exception --addons --allow-addons --allow-child-process --allow-ffi --allow-fs-vfs
-      --allow-inspector --allow-net --allow-openssl-store --allow-wasi --allow-worker --bench --build-snapshot
-      --check --completion-bash --cpu-prof --debug-arraybuffer-allocations --deprecation --disable-sigusr1
-      --disable-wasm-trap-handler --disallow-code-generation-from-strings --enable-etw-stack-walking --enable-fips
-      --enable-fips-indicator-events --enable-network-family-autoselection --enable-source-maps --entry-url
-      --es-module-specifier-resolution --experimental-abortcontroller --experimental-addon-modules
-      --experimental-bench --experimental-detect-module --experimental-eventsource --experimental-fetch
-      --experimental-ffi --experimental-global-customevent --experimental-global-navigator
-      --experimental-global-webcrypto --experimental-import-meta-resolve --experimental-import-text
-      --experimental-inspector-network-resource --experimental-json-modules --experimental-modules
-      --experimental-network-imports --experimental-network-inspection --experimental-permission
-      --experimental-print-required-tla --experimental-repl-await --experimental-report
-      --experimental-require-module --experimental-shadow-realm --experimental-specifier-resolution
-      --experimental-sqlite --experimental-storage-inspection --experimental-stream-iter
-      --experimental-strip-private-modules --experimental-strip-types --experimental-test-coverage
-      --experimental-test-module-mocks --experimental-test-snapshots --experimental-top-level-await
-      --experimental-vfs --experimental-vm-modules --experimental-wasi-unstable-preview1
-      --experimental-wasm-modules --experimental-web-worker --experimental-websocket --experimental-webstorage
-      --experimental-worker --experimental-worker-inspection --expose-gc --expose-internals
-      --extra-info-on-fatal-exception --force-async-hooks-checks --force-context-aware
-      --force-node-api-uncaught-exceptions-policy --frozen-intrinsics --global-search-paths --harmony-shadow-realm
-      --heap-prof --help --hide-internal-stack-frames --http-parser --huge-max-old-generation-size
-      --insecure-http-parser --interactive --interpreted-frames-native-stack --jitless --max-heap-size
-      --max-old-space-size --max-semi-space-size --napi-modules --network-family-autoselection --node-memory-debug
-      --node-snapshot --openssl-legacy-provider --openssl-shared-config --pending-deprecation --perf-basic-prof
-      --perf-basic-prof-only-functions --perf-prof --perf-prof-unwinding-info --permission --permission-audit
-      --preserve-symlinks --preserve-symlinks-main --print --process-timeout-worker-stacks --prof --prof-process
-      --report-compact --report-exclude-env --report-exclude-network --report-on-fatalerror
-      --report-on-process-timeout --report-on-signal --report-uncaught-exception --require-module --strip-types
-      --test --test-coverage-include-all --test-forbid-only --test-force-exit --test-only --test-randomize
-      --test-udp-no-try-send --test-update-snapshots --throw-deprecation --tls-max-v1.2 --tls-max-v1.3
-      --tls-min-v1.0 --tls-min-v1.1 --tls-min-v1.2 --tls-min-v1.3 --trace-atomics-wait --trace-deprecation
-      --trace-env --trace-env-js-stack --trace-env-native-stack --trace-exit --trace-promises --trace-sigint
-      --trace-sync-io --trace-tls --trace-uncaught --trace-warnings --track-heap-objects --use-env-proxy
-      --use-system-ca --v8-options --verify-base-objects --version --warnings --watch --watch-preserve-output
-      --webstorage --worker-snapshot --zero-fill-buffers -c -h -i -p -pe -v`.
-    - The V8 options node registers (`V8Option{}`) are flags here: node hands the word to V8 and never takes the next
-      word.
-  - **A loop test per program** (GLM r6 I6) checks every valued option:
-    - `["node", "<opt>", "x", "./x.js", "-e", "code"]` is refused;
-    - for each `InputValuedLong` option, `["node", "<opt>", "/dev/stdin", "./x.js", "{{x}}"]` is refused.
+  - **The generated lists** (round 8, regenerated mechanically; GLM r7 I-1, MiMo r7 I-1 and I-2).
+    - **Method:**
+      - Every `AddOption` and `AddAlias` call in `src/node_options.cc` is read with balanced parentheses, at both
+        commits.
+      - An `AddOption`'s arity is the type of the member it binds, looked up in `src/node_options.h`. `bool` (and
+        `BOOL_FIELD`, `NoOp`) is a flag. A `V8Option{}` is a flag, since node hands the word to V8 and takes no next
+        word. Any other type takes a value, separate or after `=` (`node_options-inl.h:469-507`).
+      - An `AddAlias` takes the arity of the last token it expands to. If that token is a literal value rather than
+        an option, the alias is a flag (`--trace-events-enabled` expands to `--trace-event-categories
+        v8,node,node.async_hooks`).
+      - Names ending in `=` are node's attached-value registrations (`--inspect=` and so on): a word
+        `--name=value` is known, and `--name` alone is a flag.
+    - **Where the commits disagree:** an option is listed only when both commits agree. One option disagrees:
+      `--stack-trace-limit` (valued at 8612d93aed94, `node_options.cc:1594-1597`; a V8 flag at v20.18.0). A separate
+      value could be the script under v20, so bare `--stack-trace-limit` is refused. Its `--stack-trace-limit=N`
+      form is known, since an attached value never moves the script. Round 7's "no arity conflict" claim was false.
+    - **Valued (96):**
+        `--allow-env --allow-fs-read --allow-fs-write --bench-gc --bench-isolation --bench-name-pattern
+        --bench-reporter --bench-reporter-destination --bench-samples --bench-warmup --build-sea
+        --build-snapshot-config --conditions --config-file --cpu-prof-dir --cpu-prof-interval --cpu-prof-name
+        --debug-port --diagnostic-dir --disable-proto --disable-warning --dns-result-order --env-file
+        --env-file-if-exists --eval --experimental-config-file --experimental-default-config-file
+        --experimental-default-type --experimental-loader --experimental-package-map --experimental-policy
+        --experimental-sea-config --experimental-test-isolation --experimental-test-tag-filter --heap-prof-dir
+        --heap-prof-interval --heap-prof-name --heapsnapshot-near-heap-limit --heapsnapshot-signal --icu-data-dir
+        --import --input-type --inspect-port --inspect-publish-uid --loader --localstorage-file --max-http-header-size
+        --max-old-space-size-percentage --network-family-autoselection-attempt-timeout --openssl-config
+        --policy-integrity --process-timeout --redirect-warnings --report-dir --report-directory --report-filename
+        --report-signal --require --run --secure-heap --secure-heap-min --security-revert --security-reverts
+        --snapshot-blob --test-concurrency --test-coverage-branches --test-coverage-exclude --test-coverage-functions
+        --test-coverage-include --test-coverage-lines --test-global-setup --test-isolation --test-name-pattern
+        --test-random-seed --test-reporter --test-reporter-destination --test-rerun-failures --test-shard
+        --test-skip-pattern --test-timeout --title --tls-cipher-list --tls-keylog --trace-event-categories
+        --trace-event-file-pattern --trace-require-module --unhandled-rejections --use-largepages --v8-pool-size
+        --vfs-load --watch-kill-signal --watch-path -C -e -pe -r`
+    - **Flags (175):**
+        `--abort-on-uncaught-exception --addons --allow-addons --allow-child-process --allow-ffi --allow-fs-vfs
+        --allow-inspector --allow-net --allow-openssl-store --allow-wasi --allow-worker --bench --build-snapshot
+        --check --completion-bash --cpu-prof --debug --debug-arraybuffer-allocations --debug-brk --deprecation
+        --disable-sigusr1 --disable-wasm-trap-handler --disallow-code-generation-from-strings
+        --enable-etw-stack-walking --enable-fips --enable-fips-indicator-events --enable-network-family-autoselection
+        --enable-source-maps --entry-url --es-module-specifier-resolution --experimental-abortcontroller
+        --experimental-addon-modules --experimental-bench --experimental-detect-module --experimental-dtls
+        --experimental-eventsource --experimental-fetch --experimental-ffi --experimental-global-customevent
+        --experimental-global-navigator --experimental-global-webcrypto --experimental-import-meta-resolve
+        --experimental-import-text --experimental-inspector-network-resource --experimental-json-modules
+        --experimental-modules --experimental-network-imports --experimental-network-inspection
+        --experimental-permission --experimental-print-required-tla --experimental-quic --experimental-repl-await
+        --experimental-report --experimental-require-module --experimental-shadow-realm
+        --experimental-specifier-resolution --experimental-sqlite --experimental-storage-inspection
+        --experimental-stream-iter --experimental-strip-private-modules --experimental-strip-types
+        --experimental-test-coverage --experimental-test-module-mocks --experimental-test-snapshots
+        --experimental-top-level-await --experimental-vfs --experimental-vm-modules
+        --experimental-wasi-unstable-preview1 --experimental-wasm-modules --experimental-web-worker
+        --experimental-websocket --experimental-webstorage --experimental-worker --experimental-worker-inspection
+        --expose-gc --expose-internals --extra-info-on-fatal-exception --force-async-hooks-checks
+        --force-context-aware --force-fips --force-node-api-uncaught-exceptions-policy --frozen-intrinsics
+        --global-search-paths --harmony-shadow-realm --heap-prof --help --hide-internal-stack-frames --http-parser
+        --huge-max-old-generation-size --insecure-http-parser --inspect --inspect-brk --inspect-brk-node
+        --inspect-wait --interactive --interpreted-frames-native-stack --jitless --max-heap-size --max-old-space-size
+        --max-semi-space-size --napi-modules --network-family-autoselection --node-memory-debug --node-snapshot
+        --openssl-legacy-provider --openssl-shared-config --pending-deprecation --perf-basic-prof
+        --perf-basic-prof-only-functions --perf-prof --perf-prof-unwinding-info --permission --permission-audit
+        --preserve-symlinks --preserve-symlinks-main --print --process-timeout-worker-stacks --prof --prof-process
+        --report-compact --report-exclude-env --report-exclude-network --report-on-fatalerror
+        --report-on-process-timeout --report-on-signal --report-uncaught-exception --require-module --strip-types
+        --test --test-coverage-include-all --test-forbid-only --test-force-exit --test-only --test-randomize
+        --test-udp-no-try-send --test-update-snapshots --throw-deprecation --tls-max-v1.2 --tls-max-v1.3
+        --tls-min-v1.0 --tls-min-v1.1 --tls-min-v1.2 --tls-min-v1.3 --trace-atomics-wait --trace-deprecation
+        --trace-env --trace-env-js-stack --trace-env-native-stack --trace-events-enabled --trace-exit --trace-promises
+        --trace-sigint --trace-sync-io --trace-tls --trace-uncaught --trace-warnings --track-heap-objects
+        --use-bundled-ca --use-env-proxy --use-openssl-ca --use-system-ca --v8-options --verify-base-objects --version
+        --warnings --watch --watch-preserve-output --webstorage --worker-snapshot --zero-fill-buffers -c -h -i -p -v`
+    - **Attached-value forms:** `--debug-brk= --debug= --force-fips= --inspect-brk-node= --inspect-brk= --inspect-wait= --inspect=`.
+    - Some real node options are left out (V8 flags node doesn't register): `ClosedLong` refuses them, which is an
+      over-refusal (MiMo r7 M-5).
+  - **The loop test** (rewritten so it can pass; GLM r7 I-4). One theory row per valued option, generated by
+    `MemberData` from the same table the code uses (`Validation`'s node table, read through a test-only accessor):
+    - `["node", "<opt>", "x", "-e", "code"]` is refused: the option consumes `x`, so `-e` is read.
+    - For each `InputValuedLong` option, `["node", "<opt>", "/dev/stdin", "./x.js", "{{x}}"]` is refused.
 
-    bun gets the same loop.
+    bun gets the same pair. Row Y52 `["node", "--stack-trace-limit", "100", "-e", "console.log('{{x}}')"]` is refused,
+    and so is Y53 `["node", "--trace-events-enabled", "-e", "console.log('{{x}}')"]` (the flag doesn't swallow `-e`).
 - **perl.** `Inline: "eEd"` (`-d` in every form). A `-M`/`-m` value, attached or the next word, must match
   `^-?[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z0-9_]+)*(=.*)?\z`. That is a module name, then nothing or `=args`, which perl
   quotes with NUL delimiters (`perl.c:2228-2231`). Anything else is refused as inline code. The documented form
@@ -760,6 +834,9 @@ next word) is refused with the stdin reason when `IsInputPath` holds after a lea
     - `:482` maps `--project` to `-P`, an optional long option whose short form requires its value (`P:`,
       `:783-785`), so `P` is valued;
     - `-m` is `--module`, a package's entry point, which is code from files.
+  - `ConditionalValued: {O: 0 1 2 3; g: the values of `g`'s case}` (MiMo r7 M-4). `--bug-report` is refused as
+    inline code: it shares the `cmds` block with `-e`/`-m` (`jloptions.c:472`) and can end in an interactive prompt
+    on stdin.
   - `O` and `g`: getopt (`O:`, `g:`) consumes the next word unconditionally, and julia then rejects any value
     outside its case and exits, running nothing (`O`: `0`-`3`, `:883-894`; `g`: the values of its case,
     `:600-612`). The check consumes the next word only when it is one of those values.
@@ -820,7 +897,10 @@ checked against its own source. Five fail-opens today are closed here.
     - `Inline: "ep"` (`-i` is auto-install, `:284`, not a REPL) and
       `InlineLong: ["--eval", "--print", "--interactive"]`.
     - `Valued: "rdluF"`, and `ValuedLong` and `KnownLong` generated from `RUN_PARAMS` and `AUTO_PARAMS` (the groups at
-      `:136-430` and `:626-640`). The generated lists (GLM r6 I6):
+      `:136-430` and `:626-640`). The lists are generated mechanically (round 8). Every `parse_param!` spec in those
+      groups is read: `<…>` is valued (the next word or after `=`), `<…>?` is an optional value and treated as a flag
+      (attached only), and a spec without `<…>` is a flag. bun has no aliases outside the specs' `-x, --name`
+      pairs. The generated lists (GLM r6 I6):
       - **valued (57):** `--aot-checked --aot-decode-crash-report --aot-graph-fd --breakpoint-resolve --conditions
         --console-depth --cpu-prof-dir --cpu-prof-interval --cpu-prof-name --cron-period --cron-title --cwd --define
         --disable-warning --dns-result-order --drop --elide-lines --env-file --eval --extension-order --feature
@@ -854,7 +934,9 @@ checked against its own source. Five fail-opens today are closed here.
     `--verbose` and `--default-packages=LIST`.
   - R's `--file=FILE` names R's input (`Rscript.c:346` adds its own after the user's), so a caller's `--file=` could
     name stdin.
-  - **Design:** a `--file` or `--file=…` word is refused. `-e` stays inline. `-` stays an input path. Whether R
+  - **Design:** a `--file` or `--file=…` word is refused, and so is `--interactive` before the file (round 8; GLM r7
+    I-2). `Rscript.c:318-334` copies it to R before Rscript's own `--file=`, and R's `system.c:451-453` then sets
+    `force_interactive` and stops reading its options, so R runs its console on stdin. `-e` stays inline. `-` stays an input path. Whether R
     honours the caller's `--file=` or Rscript's own later one doesn't matter: the refusal holds either way (GLM r6
     Minor 10).
 - **R** (GLM r6 I5). Same source tree, `src/unix/system.c` (R's command line).
@@ -863,6 +945,9 @@ checked against its own source. Five fail-opens today are closed here.
   - R takes its script only from `-f`/`--file`. A plain word is not a script (R prints "ARGUMENT … __ignored__" and
     reads stdin). So an `R` with no `-f`, no `--file` and no `-e` is refused with the stdin reason.
   - The script option's value is refused when `IsInputPath` holds.
+  - `--interactive` before `-f`/`--file` is refused with the stdin reason (`system.c:451-453`: it stops R's option
+    loop, so a later `-f` is never read). After `-f` it is harmless (`:414`), but the check refuses it anywhere
+    before `--args`, fail closed.
 - **tclsh, wish.** Source: tcltk/tcl ca997eb7dcf3, `generic/tclMain.c:323-345`, and tcltk/tk 3815bc3192ef,
   `generic/tkMain.c:249-266`.
   - The script is `argv[1]` only when it doesn't start with `-`, or `argv[3]` after `-encoding NAME`. Any other
@@ -925,8 +1010,12 @@ Refused:
 | Y49 | `["expect", "-D", "1", "./x.exp", "{{x}}"]` (GLM r6 I3) | "runs inline code" |
 | Y50 | `["R", "-e", "cat('{{x}}')"]`, `["R", "-f", "/dev/stdin"]`, `["R", "--file=/dev/stdin", "./x.R"]`, `["R", "./x.R", "{{x}}"]` (GLM r6 I5) | "runs inline code" / "reads code from stdin" |
 | Y51 | `["node", "--entry-url", "file:///dev/stdin"]` | "reads code from stdin" |
+| Y54 | `["Rscript", "--interactive", "./x.R", "{{x}}"]` and `["R", "--interactive", "-f", "./x.R"]` (GLM r7 I-2) | "reads code from stdin" |
+| Y55 | `["julia", "--bug-report", "rr", "./x.jl"]` | "runs inline code" |
 | Y41 | `["php", "-d", "auto_prepend_file=/dev/stdin", "./x.php", "{{x}}"]` and `["php", "-c", "/dev/stdin", "./x.php", "{{x}}"]` | "reads code from stdin" |
-| Y42 | `["node", "--cpu-prof-dir", "./x.js"]` (GLM r5 I-1: `./x.js` is the folder, so there is no script and node reads stdin), plus a `CommandTests` row running it with `--env X={{x}}` | "reads code from stdin" (`'node' with no script file`) |
+| Y42 | `["node", "--cpu-prof-dir", "./x.js"]` (GLM r5 I-1: `./x.js` is the folder, so there is no script and node reads stdin), plus a `CommandTests` row running it with `--env X={{x}}`. That row asserts a non-zero exit, that stderr contains
+"with no script file", and that the secret's value appears in neither stream. It is refused before substitution, so
+`RunWithFlagAndCodeTokens` doesn't apply (MiMo r7 M-7). | "reads code from stdin" (`'node' with no script file`) |
 | Y43 | `["node", "--entry-url", "data:text/javascript,console.log('{{x}}')"]` (GLM r5 I-2) | "runs inline code" |
 | Y44 | `["node", "--import", "/dev/stdin", "./x.js", "{{x}}"]`, `["node", "--require", "file:///dev/stdin", "./x.js", "{{x}}"]`, `["node", "--env-file", "/dev/stdin", "./x.js", "{{x}}"]` | "reads code from stdin" |
 | Y45 | `["julia", "-L", "/dev/stdin", "./x.jl", "{{x}}"]` and `["julia", "--sysimage", "/proc/self/fd/0", "./x.jl"]` | "reads code from stdin" |
@@ -986,6 +1075,9 @@ Break it once:
   fail. Drop the third-word condition: Y47 must fail.
 - bun `run` not scanned on: Y48 must fail. expect without `D`: Y49 must fail. No `r` entry: Y50 must fail.
 - `--entry-url`'s script-URL check dropped: Y51 must fail.
+- `--stack-trace-limit` back in the flag list: Y52 must fail. `--trace-events-enabled` back in the valued list: Y53
+  must fail.
+- Drop the R/Rscript `--interactive` rule: Y54 must fail.
 - Drop jshell's refusal: Y39 must fail.
 
 T68a rows: see the full re-trace in "Interaction with T68a".
@@ -1478,3 +1570,39 @@ Write it outside the clone (`/tmp/t69-report.md`, or in your final message), nev
     - The release note gains the upgrade path and BusyBox.
     - The R `--file` order is noted.
     - The unknown interpreters are named in the follow-up issue.
+- **Round 8 (GLM r7 + MiMo r7; 2026-12-02).**
+  - **node's table regenerated mechanically** (method in the brief): `AddOption` member types and `AddAlias`
+    expansions at both commits.
+    - Result: 96 valued, 175 flags, and seven attached-value forms.
+    - `--trace-events-enabled` is a flag (its alias supplies the value), Y53.
+    - `--stack-trace-limit` disagrees between the commits, so it is refused bare and known as `=N`, Y52.
+    - `--icu-data-dir`, `--use-openssl-ca`, `--use-bundled-ca`, `--experimental-dtls` and `--experimental-quic` are
+      now listed.
+    - The false "no conflict" claim is corrected.
+  - **bun:** its method is stated. The lists are unchanged.
+  - **R and Rscript:** `--interactive` is refused, Y54.
+  - **ssh:** the `-o` key rule and the `-F` stdin rule apply wherever the cluster walk finds `o`/`F` (alone,
+    attached, ending a cluster, inside one). Keys are read as `readconf.c` reads them (leading whitespace skipped,
+    cut at `=` or whitespace, case ignored). Rows S14-S17.
+  - **Loop test:** rewritten so it can pass (`<opt> x -e code`), one row per valued option from the code's own table.
+  - **Minors, GLM:**
+    - M-2: X28 is allowed today.
+    - M-3: `OptionRegionExplained` reads `NextWordLetters`, and not `KnownLong`.
+    - M-4: a `RefusedWithReason` theory.
+    - M-5: the closing rule and the walks stop at `--`. W25 is a real fail-open today.
+    - M-6: php pinned.
+    - M-7: the fish text.
+    - M-8: `file://` compared ignoring case.
+    - M-9: `OwnOptionWords`.
+    - M-10: the python wording.
+  - **Minors, MiMo:**
+    - M-2: the field set, stated once.
+    - M-4: julia `ConditionalValued`; `--bug-report` refused, Y55.
+    - M-5: the over-refusal note.
+    - M-6: `Printable` in the ssh reasons.
+    - M-7: the `CommandTests` assertions.
+    - M-8: every caller runs `GetBlockedInvocation` first.
+    - M-9: perl pinned.
+    - M-10: `-i` with a script.
+    - M-11: `ProxyJump`.
+    - M-12: the test comment.
