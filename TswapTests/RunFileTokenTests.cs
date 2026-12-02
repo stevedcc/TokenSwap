@@ -965,9 +965,9 @@ public sealed class RunFileTokenTests : IDisposable
         Assert.Empty(RunFolders());
     }
 
-    // #474 sweep: every {{@file}} message that names the token, the path, the OS's message or a marker read from
-    // the file shows it escaped (printable ASCII, as every other printed name is): a raw ESC never reaches the
-    // terminal. A file name can hold an ESC on Unix only (Windows refuses control characters in names).
+    // #474 sweep: run's {{@file}} messages that name the token, the path, the OS's message or a marker read from the
+    // file show it escaped (printable ASCII, as every other printed name is); the malformed and unknown-suffix token
+    // refusals are in RunFileToken_EmptyOrNestedTokenRefused and RunToken_UnknownSuffix_ShownEscaped. A file name can hold an ESC on Unix only (Windows refuses control characters in names).
     [UnixFact("an ESC in a file name")]
     public void RunFileToken_MissingFile_NamedEscaped()
     {
@@ -993,15 +993,10 @@ public sealed class RunFileTokenTests : IDisposable
         Assert.Equal(0, _pty.Starts);
     }
 
-    [UnixFact("an ESC in a file name; Unix permissions")]
+    [UnixNonRootFact("an ESC in a file name; a mode-0 file binds only a non-root user")]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public void RunFileToken_UnreadableSource_NamedEscaped_TheOsMessageToo()
     {
-        if (new UnixOwnership().EffectiveUid == 0)
-        {
-            _output.WriteLine("SKIPPED: needs Unix permissions that bind (not root).");
-            return;
-        }
         var path = WriteFile("un\u001b[2Jread.yaml", ValuesYaml);
         File.SetUnixFileMode(path, UnixFileMode.None);
 
@@ -1129,16 +1124,34 @@ public sealed class RunFileTokenTests : IDisposable
     [InlineData(new[] { "true", "{{@va{lues}}" }, "{{@va{lues}}")]
     [InlineData(new[] { "true", "{{@values.yaml" }, "{{@values.yaml")]
     [InlineData(new[] { "helm", "upgrade", "app", "./chart", "-f", "{{@va{lues}}", "{{name}}" }, "{{@va{lues}}")]
+    // #474 review I-2: the token is shown escaped (printable ASCII): no raw ESC, and no LF to forge a line.
+    [InlineData(new[] { "true", "{{@va{l\u001b[2Jues}}" }, "{{@va{l?[2Jues}}")]
+    [InlineData(new[] { "true", "{{@val\u001b[2Jues\nforged" }, "{{@val?[2Jues?forged")]
     public void RunFileToken_EmptyOrNestedTokenRefused(string[] command, string token)
     {
         var (exit, _, err) = Run(["run", .. command]);
 
         Assert.NotEqual(0, exit);
         Assert.Contains($"file token '{token}", err);
+        Assert.Contains(err.Split('\n'), line => line.Contains($"file token '{token}'", StringComparison.Ordinal)
+            && line.EndsWith("the path without braces.", StringComparison.Ordinal)); // one line, nothing forged
+        Assert.DoesNotContain("\u001b", err, StringComparison.Ordinal);
         Assert.DoesNotContain("No {{tokens}}", err);
         Assert.DoesNotContain("not found", err);
         Assert.Equal(0, _pty.Starts);
         Assert.Empty(RunFolders());
+    }
+
+    // #474 review I-2: the unknown-suffix refusal shows the token escaped: no raw ESC, no LF to forge a line.
+    [Fact]
+    public void RunToken_UnknownSuffix_ShownEscaped()
+    {
+        var (exit, _, err) = Run("run", "true", "{{x:bo\u001b[2J\nforged}}");
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains(err.Split('\n'), line => line.Contains("Unknown token '{{x:bo?[2J?forged}}': the suffixes are", StringComparison.Ordinal));
+        Assert.DoesNotContain("\u001b", err, StringComparison.Ordinal);
+        Assert.Equal(0, _pty.Starts);
     }
 
     // ------------------------------------------------------------------ signals

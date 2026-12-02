@@ -7,8 +7,9 @@ namespace TswapTests;
 
 /// <summary>
 /// #474: the generic error printers (<see cref="CliRunner"/> and <see cref="CliHost"/>'s composition catches) print an
-/// exception's message, which can name a caller-supplied path. No raw control or bidi/format character reaches stderr;
-/// the rest of Unicode stays readable.
+/// exception's message, which can name a caller-supplied path. No raw control or format character (Cc, Cf, astral
+/// tag characters included), U+180E, LS or PS reaches stderr; TAB, LF, a CRLF line ending and the rest of Unicode stay
+/// readable.
 /// </summary>
 public sealed class GenericErrorOutputTests : IDisposable
 {
@@ -23,12 +24,10 @@ public sealed class GenericErrorOutputTests : IDisposable
         Directory.Delete(_root, recursive: true);
     }
 
-    [UnixFact("an ESC in a file name; Unix permissions")]
+    [UnixNonRootFact("an ESC in a file name; a mode-0 file binds only a non-root user")]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public void AnIoExceptionNamingAHostilePath_IsPrintedWithoutRawControlCharacters_UnicodeKept()
     {
-        if (new UnixOwnership().EffectiveUid == 0)
-            return; // root reads a mode-0 file: there is no IO error to print
         _m.Tpm = new byte[32];
         _m.Ok("", "init", "--tpm", "--no-password", "--no-recovery");
         // apply reads the file outside any catch, so the OS's "Access to the path '...' is denied." reaches CliRunner's
@@ -58,7 +57,12 @@ public sealed class GenericErrorOutputTests : IDisposable
     [InlineData("line one\r\nline two", "line one\r\nline two")] // a Windows line ending (Environment.NewLine) stays
     [InlineData("line one\nline\ttwo", "line one\nline\ttwo")]
     [InlineData("j\u00FCrgen caf\u00E9 \u65E5\u672C \U0001F600", "j\u00FCrgen caf\u00E9 \u65E5\u672C \U0001F600")]
-    [InlineData("a\u2028b\u00A0c\u2060d", "a\u2028b\u00A0c\u2060d")] // LS, NBSP, WORD JOINER: outside the listed ranges, kept
+    [InlineData("a\u2028b\u00A0c\u2060d", "a?b\u00A0c?d")] // LS and WORD JOINER escaped, NBSP kept
+    [InlineData("a\u061Cb", "a?b")] // ARABIC LETTER MARK (Bidi_Control)
+    [InlineData("a\u180Eb", "a?b")] // MONGOLIAN VOWEL SEPARATOR
+    [InlineData("a\u2029b", "a?b")] // PARAGRAPH SEPARATOR
+    [InlineData("a\U000E0001\U000E0041b", "a??b")] // tag characters (astral Cf): one ? each
+    [InlineData("a\u0600b\uFFF9c", "a?b?c")] // other Cf characters
     public void TerminalSafe_EscapesControlAndBidiCharactersOnly(string text, string expected) =>
         Assert.Equal(expected, Validation.TerminalSafe(text));
 

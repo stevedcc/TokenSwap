@@ -18,9 +18,12 @@ namespace TswapTests;
 /// <para><b>What it can't see</b> (a tripwire, not a proof): a needle held in a local variable, a parameter, a
 /// field of another file or a computed value (only string literals and <c>const</c> / <c>static readonly</c>
 /// strings declared in the same file are resolved); text inside interpolation holes; calls through a helper
-/// whose name isn't one of <see cref="Methods"/>.</para>
+/// whose name isn't one of <see cref="Methods"/> (<c>CompareTo</c>, <c>string.Compare</c> and
+/// <c>string.Equals(a, b, StringComparison.CurrentCulture)</c> aren't); a second declarator
+/// (<c>const string A = "", B = "\x1b";</c>); a same-file constant reached through its class name
+/// (<c>Foo.Esc</c>).</para>
 /// </summary>
-public class OrdinalControlCharacterScanTests
+public sealed class OrdinalControlCharacterScanTests
 {
     /// <summary>The method names whose string overloads compare with the current culture (or, for
     /// <c>string.Contains</c>, are ordinal only implicitly).</summary>
@@ -100,6 +103,8 @@ public class OrdinalControlCharacterScanTests
     [InlineData("Assert.DoesNotContain(\"plain\", Run(\"\\x1b\"));", false)] // the ESC is the inner call's argument
     [InlineData("Assert.All(lines, l => Assert.DoesNotContain(\"\\x1b\", l));", true)]
     [InlineData("Assert.Contains(lines, l => l.Contains(\"\\x1b\", StringComparison.Ordinal));", false)]
+    [InlineData("Assert.DoesNotContain(\"(\", \"\\x1b\" + output);", true)] // review M-3: a "(" literal isn't a bracket
+    [InlineData("Assert.DoesNotContain(Run(\")\"), \"\\x1b\" + output);", true)] // nor is a ")" literal
     public void TheScanner_FlagsCultureSensitiveCallsOnControlCharacters(string source, bool flagged) =>
         Assert.Equal(flagged, CultureSensitiveCalls(source).Any());
 
@@ -132,8 +137,9 @@ public class OrdinalControlCharacterScanTests
             for (var j = i + 2; j < tokens.Count; j++)
             {
                 var t = tokens[j];
-                if (t.Text is "(" or "[" or "{") { depth++; continue; }
-                if (t.Text is ")" or "]" or "}")
+                // Review M-3: brackets are punctuation tokens only, never a string literal holding one.
+                if (t.Kind == Kind.Other && t.Text is "(" or "[" or "{") { depth++; continue; }
+                if (t.Kind == Kind.Other && t.Text is ")" or "]" or "}")
                 {
                     if (depth-- == 0) break;
                     continue;

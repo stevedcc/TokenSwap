@@ -26,7 +26,7 @@ public static class Validation
                 || !(inner.EndsWith(SecretsDb.PreviousSuffix, StringComparison.Ordinal) || inner.EndsWith(SecretsDb.TotpSuffix, StringComparison.Ordinal)
                     || inner.EndsWith(SecretsDb.DiscardedSuffix, StringComparison.Ordinal)))
                 throw new TswapException(
-                    $"Unknown token '{{{{{inner}}}}}': the suffixes are ':previous' (the value the last rotation replaced), ':totp' (the current code of a TOTP seed) " +
+                    $"Unknown token '{{{{{Printable(inner)}}}}}': the suffixes are ':previous' (the value the last rotation replaced), ':totp' (the current code of a TOTP seed) " +
                     "and ':discarded' (a value a merge set aside).");
         }
     }
@@ -63,34 +63,53 @@ public static class Validation
     public static string Printable(string text) => Regex.Replace(text, @"[^\x20-\x7E]", "?");
 
     /// <summary>
-    /// Text printed to the terminal as it is otherwise (an exception's message): unlike <see cref="Printable"/>, only the
-    /// control and bidi/format characters become '?' (C0 but TAB and LF, a CR not before LF, DEL, C1, U+200B-U+200F,
-    /// U+202A-U+202E, U+2066-U+2069, U+FEFF); the rest of Unicode stays readable.
+    /// The characters <see cref="TerminalSafe"/> turns into '?' in the BMP (built once; the astral ones, such as the tag
+    /// characters, are checked per rune): see <see cref="IsTerminalUnsafe"/>.
+    /// </summary>
+    private static readonly System.Buffers.SearchValues<char> TerminalUnsafeBmp = System.Buffers.SearchValues.Create(
+        Enumerable.Range(0, 0x10000).Where(c => c is < 0xD800 or > 0xDFFF && IsTerminalUnsafe(new System.Text.Rune(c)))
+            .Select(c => (char)c).ToArray());
+
+    /// <summary>
+    /// Text printed to the terminal as it is otherwise (an exception's message): unlike <see cref="Printable"/> (printable
+    /// ASCII only), only control and format characters become '?', one per character (<see cref="IsTerminalUnsafe"/>:
+    /// Cc and Cf, astral tag characters included, U+180E, LS and PS; not TAB, LF or a CR right before LF). The rest of
+    /// Unicode stays readable.
     /// </summary>
     public static string TerminalSafe(string text)
     {
-        if (!text.AsSpan().ContainsAny(TerminalUnsafe))
+        var span = text.AsSpan();
+        if (!span.ContainsAny(TerminalUnsafeBmp) && !span.ContainsAnyInRange((char)0xD800, (char)0xDBFF))
             return text;
-        return string.Create(text.Length, text, static (span, source) =>
+        var shown = new System.Text.StringBuilder(text.Length);
+        for (var i = 0; i < text.Length;)
         {
-            for (var i = 0; i < source.Length; i++)
+            if (System.Text.Rune.DecodeFromUtf16(span[i..], out var rune, out var used) != System.Buffers.OperationStatus.Done)
             {
-                var c = source[i];
-                var lineEnding = c == '\r' && i + 1 < source.Length && source[i + 1] == '\n'; // Environment.NewLine on Windows
-                span[i] = TerminalUnsafe.Contains(c) && !lineEnding ? '?' : c;
+                shown.Append(text[i]); // a lone surrogate: not a control or format character
+                i++;
+                continue;
             }
-        });
+            var lineEnding = rune.Value == '\r' && i + 1 < text.Length && text[i + 1] == '\n'; // Environment.NewLine on Windows
+            if (IsTerminalUnsafe(rune) && !lineEnding)
+                shown.Append('?');
+            else
+                shown.Append(span.Slice(i, used));
+            i += used;
+        }
+        return shown.ToString();
     }
 
-    private static readonly System.Buffers.SearchValues<char> TerminalUnsafe = System.Buffers.SearchValues.Create(
-    [
-        .. Enumerable.Range(0x00, 0x20).Where(c => c is not (0x09 or 0x0A)).Select(c => (char)c),
-        .. Enumerable.Range(0x7F, 0x21).Select(c => (char)c), // DEL and C1
-        .. Enumerable.Range(0x200B, 5).Select(c => (char)c),
-        .. Enumerable.Range(0x202A, 5).Select(c => (char)c),
-        .. Enumerable.Range(0x2066, 4).Select(c => (char)c),
-        (char)0xFEFF,
-    ]);
+    /// <summary>
+    /// A character <see cref="TerminalSafe"/> doesn't print: Unicode categories Cc and Cf (C0, DEL, C1, the bidi controls
+    /// U+061C, U+200E-F, U+202A-E and U+2066-9, zero-width characters, the BOM, the tag characters...), plus U+180E (Cn in
+    /// some Unicode versions) and the line and paragraph separators (Zl, Zp), except TAB and LF.
+    /// </summary>
+    private static bool IsTerminalUnsafe(System.Text.Rune rune) =>
+        rune.Value is not ('\t' or '\n')
+        && (rune.Value is 0x180E or 0x2028 or 0x2029
+            || System.Text.Rune.GetUnicodeCategory(rune) is System.Globalization.UnicodeCategory.Control
+                or System.Globalization.UnicodeCategory.Format);
 
     /// <summary>True when <paramref name="text"/> is a valid field name.</summary>
     public static bool IsFieldName(string text) => TswapCore.Fields.FieldRules.ValidateName(text) is null;
@@ -237,7 +256,7 @@ public static class Validation
     }
 
     private static TswapException MalformedFileToken(string token, string reason) =>
-        new($"Malformed file token '{token}': {reason}. A file token is {{{{@path}}}}, the path without braces.");
+        new($"Malformed file token '{Printable(token)}': {reason}. A file token is {{{{@path}}}}, the path without braces.");
 
     // Issue #251: with a {{@file}} token, any word of the command that prints, encodes or copies a
     // file refuses (the filled copy is data for a tool, never something to show). A shallow guard
