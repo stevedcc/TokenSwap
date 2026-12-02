@@ -139,6 +139,69 @@ public sealed partial class RecordVaultStore
         };
     }
 
+    // ---------------------------------------------------------------- accept-rollback (Task 4)
+
+    /// <summary>Brief T61, Task 4: one target of <see cref="AcceptRollback"/> and what was accepted for it.</summary>
+    /// <param name="Unreadable">The record can't be read (R3): nothing accepted.</param>
+    public sealed record AcceptedRollback(string FileName, string? Name, FloorCheck Check, RecordFloor? Floor, SeenRecord? Current,
+        bool Unreadable = false);
+
+    /// <summary>
+    /// Task 4: loads every record's metadata (format 2 records decoded whole) without printing the rollback warnings and,
+    /// in one save re-read at save, sets each targeted flagged record's floor to <see cref="SeenFloor.Accept"/> and removes
+    /// each targeted R2 floor; unflagged records it authenticated are raised as by any load. Targets: <paramref name="names"/>
+    /// (hashed) and <paramref name="files"/>, deduplicated by file name, or with <paramref name="all"/> every flagged record.
+    /// </summary>
+    public IReadOnlyList<AcceptedRollback> AcceptRollback(byte[] vaultKey, IReadOnlyCollection<string> names, IReadOnlyCollection<string> files, bool all)
+    {
+        ArgumentNullException.ThrowIfNull(vaultKey);
+        return WithSeen(_warnings, session =>
+        {
+            var metadata = LoadMetadata(vaultKey, _warnings, FormatTwoRecords.Decode, session);
+            if (session is null)
+                return (IReadOnlyList<AcceptedRollback>)[];
+            Dictionary<string, string?> targets = new(StringComparer.Ordinal);
+            var namesKey = RecordKeyDerivation.DeriveNamesKey(vaultKey);
+            try
+            {
+                foreach (var name in names)
+                    targets[FilenameHasher.ComputeFilename(namesKey, name)] = name;
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(namesKey);
+            }
+            foreach (var file in files)
+                targets.TryAdd(file, null);
+            if (all)
+            {
+                foreach (var observed in session.Records.Values.Where(o => o.Check.Flagged))
+                    targets.TryAdd(observed.FileName, null);
+                foreach (var file in session.Missing)
+                    targets.TryAdd(file, null);
+            }
+            var unreadable = metadata.Unreadable.ToHashSet(StringComparer.Ordinal);
+            List<AcceptedRollback> result = [];
+            foreach (var (file, given) in targets.OrderBy(t => t.Key, StringComparer.Ordinal))
+            {
+                if (session.Missing.Contains(file))
+                {
+                    session.Edits[file] = _ => null;
+                    result.Add(new AcceptedRollback(file, given, new FloorCheck(Rollback.Missing, [], [], []), session.Floors[file], null));
+                }
+                else if (session.Records.GetValueOrDefault(file) is { } observed)
+                {
+                    if (observed.Check.Flagged)
+                        session.Edits[file] = floor => SeenFloor.Accept(floor, observed.Merged, observed.Persisted);
+                    result.Add(new AcceptedRollback(file, given ?? observed.Merged.Name, observed.Check, session.Floors.GetValueOrDefault(file), observed.Merged));
+                }
+                else
+                    result.Add(new AcceptedRollback(file, given, new FloorCheck(Rollback.None, [], [], []), null, null, unreadable.Contains(file)));
+            }
+            return result;
+        });
+    }
+
     // ---------------------------------------------------------------- restore-slots (Task 3)
 
     /// <summary>config.json only (no keyring read): <c>vault restore-slots</c> needs no unlock.</summary>

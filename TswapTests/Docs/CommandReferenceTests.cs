@@ -395,6 +395,7 @@ internal static class SudoTableDrive
         // ---- vault (brief T25): merge and reindex refuse on a record vault without sudo; move really moves it.
         results["vault merge"] = R(a.Run("", "vault", "merge", b.Dir));
         results["vault reindex"] = R(a.Run("", "vault", "reindex"));
+        results["vault accept-rollback"] = R(a.Run("", "vault", "accept-rollback", "x"));
         results["vault restore-slots"] = R(a.Run("", "vault", "restore-slots"));
         using (var e = new FleetMachine("sudo-e", SimulatedYubiKeyService.WithKeys(33333333)))
         {

@@ -46,6 +46,7 @@ This table lists each of their subcommands. "sudo" means it refuses to run witho
 | `broker template remove` | sudo | Changes `broker.json`, as above |
 | `vault merge` | sudo | Decrypts every record of both copies, and may add the other copy's slots: each one a new way to open the vault |
 | `vault reindex` | sudo | Decrypts every value once to rewrite each record with fingerprints |
+| `vault accept-rollback` | sudo | Can bring back a deleted secret or drop a burn on this machine's view |
 | `vault restore-slots` | sudo | Adds slots back to the keyring: each one a way to open the vault |
 | `vault move` | no | Moves this machine's encrypted files and edits only its own config; it refuses sudo on Unix (an elevated Windows prompt is fine) |
 | `field set` | no | Fields are plain, visible data, never secret; every value is checked against the stored secrets' fingerprints first |
@@ -734,10 +735,10 @@ Import secrets from an encrypted backup (burned secrets skipped by default)
 ### vault
 
 ```
-sudo tswap vault merge <other-vault-dir> [--yes] (takes --recovery-key-stdin) | vault reindex | vault move <new-folder> [--yes] | vault restore-slots [--yes]
+sudo tswap vault merge <other-vault-dir> [--yes] (takes --recovery-key-stdin) | vault reindex | vault move <new-folder> [--yes] | vault accept-rollback <name>… [--file <64 hex>]… | vault accept-rollback --all | vault restore-slots [--yes]
 ```
 
-Merge another copy of this record-store vault folder (scp/rsync/USB) into this one: keyring union, records by the merge rules; reindex: rewrite every record in record format 3 with fingerprints; move (no sudo): move this machine's vault folder (copied, checked, the old one kept renamed), e.g. out of the config folder before sharing it; restore-slots: put back keyring slots this machine saw that the vault folder's keyring lost
+Merge another copy of this record-store vault folder (scp/rsync/USB) into this one: keyring union, records by the merge rules; reindex: rewrite every record in record format 3 with fingerprints; move (no sudo): move this machine's vault folder (copied, checked, the old one kept renamed), e.g. out of the config folder before sharing it; accept-rollback: keep a rolled-back record as it now is, on this machine; restore-slots: put back keyring slots this machine saw that the vault folder's keyring lost
 
 ### recover
 
