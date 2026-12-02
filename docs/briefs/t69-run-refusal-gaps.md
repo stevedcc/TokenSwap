@@ -80,7 +80,7 @@ the check may rely on.
 
 **Design.** In `CheckSsh`, while no destination has been found, a word that is exactly `--` ends the options: the word
 after it is the destination, whatever it starts with, and any word after the destination is refused with today's
-remote-command reason (`:1728`). Before `--` nothing changes: clusters and valued letters are read as today. Because
+remote-command reason (`:1732`). Before `--` nothing changes: clusters and valued letters are read as today. Because
 `CheckSsh` refuses every word after the destination, it is already stricter than ssh's second option pass; that stays.
 A `--` after the destination is already refused as a word after it.
 
@@ -116,10 +116,10 @@ does for the broker. A trusted wrapper's option word that this check can't expla
 
 | Wrapper | Source | Takes the next word (short; long) | No value (short; long) | Missing from `WrapperValued` today |
 |---|---|---|---|---|
-| `sudo` | sudo-project/sudo 62dc2ea160e9, `src/parse_args.c:110` (`"+Aa:BbC:c:D:Eeg:Hh::iKklNnPp:R:r:SsT:t:U:u:Vv"`), long options `:113-146` | `a C c D g h p R r T t U u`; `--auth-type --close-from --login-class --chdir --group --host --prompt --chroot --role --command-timeout --type --user --other-user` | `A B b E e H i K k l N n P S s V v`; `--background --preserve-env --edit --set-home --login --remove-timestamp --list --preserve-groups --shell --validate --askpass --bell --help --reset-timestamp --no-update --non-interactive --stdin --version` | `-c`, `--login-class` |
+| `sudo` | sudo-project/sudo 62dc2ea160e9, `src/parse_args.c:110` (`"+Aa:BbC:c:D:Eeg:Hh::iKklNnPp:R:r:SsT:t:U:u:Vv"`), long options `:113-146`; `-h` is `h::`, and sudo itself takes the word after a bare `-h` as the host when it doesn't start with `-` and isn't `VAR=value` (`:268-277`, `:370-383`), else `-h` is help and nothing runs, so listing `-h` as value-taking only over-reads where sudo runs nothing; its `WrapperValued` comment cites these lines so no later change "fixes" it to attached-only | `a C c D g h p R r T t U u`; `--auth-type --close-from --login-class --chdir --group --host --prompt --chroot --role --command-timeout --type --user --other-user` | `A B b E e H i K k l N n P S s V v`; `--background --preserve-env --edit --set-home --login --remove-timestamp --list --preserve-groups --shell --validate --askpass --bell --help --reset-timestamp --no-update --non-interactive --stdin --version` | `-c`, `--login-class` |
 | `doas` | openbsd/src 03d53ff4bb1b, `usr.bin/doas/doas.c:338` (`getopt(argc, argv, "a:C:Lnsu:")`, no long options) | `a C u` | `L n s` | none |
 | `timeout` | coreutils 4a2b8aa5d3e3, `src/timeout.c:102-107`, `:599` (`"+fk:pqs:v"`) | `k s`; `--kill-after --signal` | `f p q v`; `--foreground --preserve-status --quiet --verbose --help --version` | none |
-| `nice` | coreutils 4a2b8aa5d3e3, `src/nice.c:59`, `:119-140` (`"+n:"`; a word `-N`, `--N` or `-+N` whose next character after the sign is a digit is the legacy adjustment, `:121`) | `n`; `--adjustment` | `--help --version` | none |
+| `nice` | coreutils 4a2b8aa5d3e3, `src/nice.c:57-63` (long options), `:140` (`"+n:"`); a word `-N`, `--N` or `-+N` whose next character after the sign is a digit is the legacy adjustment, `:121`) | `n`; `--adjustment` | `--help --version` | none |
 | `nohup` | coreutils 4a2b8aa5d3e3, `src/nohup.c:100` (`parse_gnu_standard_options_only`) | none | `--help --version` | none |
 | `setsid` | util-linux 902c296f8095, `sys-utils/setsid.c:60-64`, `:73` (`"+Vhcfw"`) | none | `c f w V h`; `--ctty --fork --wait --version --help` | none |
 | `time` | GNU time 1.9 (Fedora `time-1.9-28`, the binary's option string `+af:o:pqvV` and its `--help`) | `f o`; `--format --output-file` | `a p q v V`; `--append --portability --quiet --verbose --help --version` | `--output-file` (`--output`, already listed, is getopt_long's abbreviation of it; keep it) |
@@ -150,7 +150,7 @@ does for the broker. A trusted wrapper's option word that this check can't expla
      (`flock.c:358-381`: `use_fd` makes `argv[optind]` the command). The first positional is then the command.
    - Both rules apply in `WrappedCommand`, in `CheckWrapper`'s loop and in `FlockRunsShell`.
 5. **The closing rule** (in `CheckWrapper`, for a `TrustedWrappers` program other than taskset, after the shell-option
-   refusal at `:1162-1166` so that its messages stay, before the loop). Scan the wrapper's option words as the loop
+   refusal at `:1144-1150` so that its messages stay, before the loop). Scan the wrapper's option words as the loop
    scans them: every word starting with `-` before the command, with values skipped through `TakesNextWord` and
    sudo's `VAR=value` operands passed over. The first option word that none of the following explains is refused:
    - exactly `--`;
@@ -159,7 +159,8 @@ does for the broker. A trusted wrapper's option word that this check can't expla
    - `--name=value` where `--name` is a value-taking long option of the wrapper, or sudo's `--preserve-env=…` (which
      the parser declares `optional_argument`);
    - a short cluster whose letters are all no-value letters, or no-value letters followed by one value-taking letter
-     with the value attached after it (`-s9`, `-sKILL`, `-n5`, `-hhost`, `-oL`, `-c2n0` is not: `c` takes `2n0`);
+     with its value attached after it (`-s9`, `-sKILL`, `-n5`, `-hhost`, `-oL`, and ionice's `-c2n0`, where `c` takes
+     the value `2n0`, so the rest is not read as letters);
    - for nice, a legacy adjustment (`-10`, `--5`, `-+5`): a word matching `^-[-+]?[0-9]`, which is the source's test
      at `nice.c:123`, `s[0] == '-' && c_isdigit (s[1 + (s[1] == '-' || s[1] == '+')])`. It doesn't match `+5` or `5`.
 
@@ -180,28 +181,28 @@ modelled by the tables above: `sudo -E`, `-v`, `-l`, `-a`, `-s`, `-si`, `-Es`; `
 it, so don't add `-s` back to chrt's flags); `flock -c`, `-xc`; `doas -a`, `-s`; `chroot --userspec`; `taskset`. The taskset path
 stays as it is (unclean options make every later word a program position), because `TasksetWalkTests` pins it.
 
-### Rows (`RunWrapperOptionsTests`; `GetBlockedInvocation` not null for refused, null for allowed; refused rows also assert the `Program` named)
+### Rows (`RunWrapperOptionsTests`; `GetBlockedInvocation` not null for refused, null for allowed; refused rows also assert the `Program` in their column: the innermost refusing program, as `CheckWrapper`'s `Wrapped` keeps it)
 
 Refused (each was allowed before this brief, traced; W13 to W15 pin the closing rule):
 
-| Row | argv | Why |
-|---|---|---|
-| W1 | `["flock", "--start", "0", "/run/lock/x", "bash", "-c", "echo {{x}}"]` | `--start` takes `0`; bash is the command |
-| W2 | `["flock", "--length", "10", "/run/lock/x", "bash", "-c", "echo {{x}}"]` | as W1 |
-| W3 | `["flock", "--fd=3", "sh", "-ec", "echo {{x}}"]` | with `--fd` there is no lock file; sh is the command (`-ec`, not `-c`, so `FlockRunsShell` doesn't catch it today) |
-| W4 | `["chrt", "-d", "-P", "1000000", "0", "bash", "-c", "echo {{x}}"]` | `-P` takes a value |
-| W5 | `["chrt", "-r", "-X", "512", "10", "bash", "-c", "echo {{x}}"]` | `-X` takes a value |
-| W6 | `["chrt", "-o", "bash", "-c", "echo {{x}}"]` | no priority: bash is the command |
-| W7 | `["sudo", "-c", "staff", "bash", "-c", "echo {{x}}"]` | `-c` (BSD login class) takes a value |
-| W8 | `["sudo", "-c", "staff", "-s", "echo {{x}}"]` | the shell option after a valued `-c` (`OwnOptions` now sees `-s`) |
-| W9 | `["sudo", "--login-class", "staff", "bash", "-c", "echo {{x}}"]` | as W7 |
-| W10 | `["time", "--output-file", "/tmp/t", "bash", "-c", "echo {{x}}"]` | `--output-file` takes a value |
-| W11 | `["timeout", "-fk", "5", "10", "bash", "-c", "echo {{x}}"]` | a cluster ending in a valued letter |
-| W12 | `["sudo", "-nu", "root", "bash", "-c", "echo {{x}}"]` | as W11 |
-| W13 | `["timeout", "--sig", "KILL", "5", "./tool", "{{x}}"]` | an abbreviation: the closing rule |
-| W14 | `["nice", "--niceness", "5", "./tool", "{{x}}"]` | an option nice doesn't have: the closing rule |
-| W15 | `["sudo", "nice", "--sig", "./tool", "{{x}}"]` | the closing rule behind another wrapper (`Program` is `nice`; the reason starts `'sudo' runs 'nice'`) |
-| W16 | `["sudo", "-nc", "staff", "-s", "echo {{x}}"]` | a cluster ending in valued `c`: `OwnOptions` must skip `staff` to see `-s` |
+| Row | argv | `Program` | Why |
+|---|---|---|---|
+| W1 | `["flock", "--start", "0", "/run/lock/x", "bash", "-c", "echo {{x}}"]` | `bash` | `--start` takes `0`; bash is the command |
+| W2 | `["flock", "--length", "10", "/run/lock/x", "bash", "-c", "echo {{x}}"]` | `bash` | as W1 |
+| W3 | `["flock", "--fd=3", "sh", "-ec", "echo {{x}}"]` | `sh` | with `--fd` there is no lock file; sh is the command (`-ec`, not `-c`, so `FlockRunsShell` doesn't catch it today) |
+| W4 | `["chrt", "-d", "-P", "1000000", "0", "bash", "-c", "echo {{x}}"]` | `bash` | `-P` takes a value |
+| W5 | `["chrt", "-r", "-X", "512", "10", "bash", "-c", "echo {{x}}"]` | `bash` | `-X` takes a value |
+| W6 | `["chrt", "-o", "bash", "-c", "echo {{x}}"]` | `bash` | no priority: bash is the command |
+| W7 | `["sudo", "-c", "staff", "bash", "-c", "echo {{x}}"]` | `bash` | `-c` (BSD login class) takes a value |
+| W8 | `["sudo", "-c", "staff", "-s", "echo {{x}}"]` | `sudo` | the shell option after a valued `-c` (`OwnOptions` now sees `-s`) |
+| W9 | `["sudo", "--login-class", "staff", "bash", "-c", "echo {{x}}"]` | `bash` | as W7 |
+| W10 | `["time", "--output-file", "/tmp/t", "bash", "-c", "echo {{x}}"]` | `bash` | `--output-file` takes a value |
+| W11 | `["timeout", "-fk", "5", "10", "bash", "-c", "echo {{x}}"]` | `bash` | a cluster ending in a valued letter |
+| W12 | `["sudo", "-nu", "root", "bash", "-c", "echo {{x}}"]` | `bash` | as W11 |
+| W13 | `["timeout", "--sig", "KILL", "5", "./tool", "{{x}}"]` | `timeout` | an abbreviation: the closing rule |
+| W14 | `["nice", "--niceness", "5", "./tool", "{{x}}"]` | `nice` | an option nice doesn't have: the closing rule |
+| W15 | `["sudo", "nice", "--sig", "./tool", "{{x}}"]` | `nice` | the closing rule behind another wrapper (`Program` is `nice`; the reason starts `'sudo' runs 'nice'`) |
+| W16 | `["sudo", "-nc", "staff", "-s", "echo {{x}}"]` | `sudo` | a cluster ending in valued `c`: `OwnOptions` must skip `staff` to see `-s` |
 
 Allowed:
 
@@ -320,3 +321,6 @@ Write it to `~/RiderProjects/tswap-wt/t69-report.md`, never into the repository.
   nice's legacy test is spelt as the source's (`nice.c:123`), and the brief says which words it matches. M-2: chrt's
   `-d -s` row is refused by the closing rule, and `-s` is not to be added back. M-3: until publication, commit
   messages name only the task, the member and the row IDs, and the break-it-once evidence goes in the report.
+- **Round 2 Minors (MiMo r1 M-4 to M-7, 2026-12-02).** Citations: the shell-option refusal `:1144-1150`, nice
+  `:57-63` and `:140`, `CheckSsh`'s reason `:1732`. Each refused W row now names the `Program` it asserts. The
+  `-c2n0` example is reworded. sudo's `-h` cites `parse_args.c:268-277` and `:370-383`.
