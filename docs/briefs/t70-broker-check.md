@@ -39,6 +39,13 @@ but there is no read-only way to do it: `sudo tswap broker template add` validat
 binding rule suspended (`requireBinding: false`, `:122`), runs as root (bind paths resolved with root's access), and
 names only the first problem. The operator must run the **new** binary's check before installing it.
 
+## Owner decisions (2026-12-02)
+
+1. The change to `CommandReferenceTests.Subcommands_TokenisesBothUsageShapes` (`"check"` added to the broker list, see
+   "Existing tests") is sanctioned.
+2. Exit codes keep the repository's convention: bad arguments exit 1, the same as a file that doesn't load; no new
+   exit code (D5).
+
 ## Design decisions
 
 **D1. Read-only.** `broker check` reads `broker.json` exactly as `serve` does (`ReadRaw`: `FileExists`, the mode and
@@ -83,7 +90,7 @@ nothing further to read.
 **D5. Output and exit codes.** On stdout, one header line, then one line per problem, then a count. Exit 0 when the
 file loads (D3), 1 when it doesn't. Bad arguments (`broker check <anything>`) throw `TswapException(Usage)` like every
 other broker subcommand (`BrokerCommand.cs:66`); the repository's usage-error code is 1 (`TswapException.cs:9`,
-`UsageException` `:17`), so a script reads any non-zero exit as "don't install". Root and a Windows host are errors
+`UsageException` `:17`), so a script reads any non-zero exit as "don't install" (owner decision 2: no new code). Root and a Windows host are errors
 (exit 1) through `CliRunner`.
 
 **D6. Escaping.** Every line the command prints (the path, each problem, each warning) goes through
@@ -329,7 +336,8 @@ check.Out.StartsWith("broker.json loads: ", StringComparison.Ordinal))`.
 
 ## Existing tests
 
-One existing assertion changes, sanctioned by this brief because the brief adds a subcommand to `HelpUsage`:
+One existing assertion changes, sanctioned by the owner (Owner decisions, 1) because the brief adds a subcommand to
+`HelpUsage`:
 `CommandReferenceTests.Subcommands_TokenisesBothUsageShapes` (`TswapTests/Docs/CommandReferenceTests.cs:204`), whose
 expected broker list becomes `["serve", "check", "unlock", "lock", "status", "forward", "call", "route", "socket",
 "template"]`. `SudoTableCoversSubcommands` (`>= 9`, `:180`) and `CommandArgumentErrorTests.cs:143` (usage starts with
@@ -355,3 +363,5 @@ T3 counts found (refused and loading rows); the `./runtests.sh --unit` summary l
 ## Amendment history
 
 - Round 1 (2026-12-02): first draft.
+- Owner decisions (2026-12-02): the `Subcommands_TokenisesBothUsageShapes` change is sanctioned; exit codes keep the
+  repository convention (bad arguments exit 1).
