@@ -42,6 +42,9 @@ public sealed class RollbackDetectionTests : IDisposable
 
     private byte[] Bytes(string name) => File.ReadAllBytes(_f.Path(name));
 
+    /// <summary>The current value of <paramref name="name"/>'s main file, decoded directly (no command, no merge).</summary>
+    private string ValueSecret(string name) => System.Text.Encoding.UTF8.GetString(_f.Record(name).Value);
+
     private void PutBack(string name, byte[] bytes) => File.WriteAllBytes(_f.Path(name), bytes);
 
     private string SeenRecordsPath(FleetMachine m) =>
@@ -788,6 +791,7 @@ public sealed class RollbackDetectionTests : IDisposable
             "marker-v2", "ingest", "--rotate", Name);
         Assert.True(exit == 0, err);
         Assert.True(File.Exists(_f.Path(Name) + Copy));
+        Assert.Equal("marker-v2", ValueSecret(Name)); // written (code review re-check M-5)
     }
 
     [Fact]
@@ -799,7 +803,8 @@ public sealed class RollbackDetectionTests : IDisposable
             "marker-v2", "ingest", "--rotate", Name);
         Assert.True(exit == 0, err);
         Assert.True(File.Exists(_f.Path(Name) + Copy));
-        Assert.Contains("can't be", A.Run("", "names").Err);
+        Assert.Equal("marker-v2", A.Get(Name)); // written (code review re-check M-5)
+        Assert.Contains($"conflicted copy of record {_f.FileOf(Name)}) can't be used (", A.Run("", "names").Err);
     }
 
     [Fact]
@@ -826,7 +831,7 @@ public sealed class RollbackDetectionTests : IDisposable
     public void FloorEverywhere_AddAndFormatTwoRotate_DecryptAsWithoutT61()
     {
         // Code review r1 M-7: `add a` of a new value over a floored format 3 record (WriteCommandDecryptionTests'
-        // Add_ChangedValue: a's file once, no value), and `rotate b` of a floored format 2 record (b's file once in each).
+        // Add_ChangedValue_DecryptsNoValue: a's file once, no value), and `rotate b` of a floored format 2 record (b's file once in each).
         Write(A, Name, "marker-v1", T0.AddMinutes(1));
         A.Ok("", "names");
         List<string> records = [];
@@ -910,8 +915,10 @@ public sealed class RollbackDetectionTests : IDisposable
         File.Move(_f.Path(Name), _f.Path(Name) + Copy);
         File.WriteAllBytes(_f.Path(Name) + Copy, [3, 1, 2]);
         var err = A.Run("", "names").Err;
-        Assert.Contains("can't be", err);
-        Assert.DoesNotContain("is missing from the vault folder", err);
+        // Code review re-check M-1: only the copy's own warning.
+        Assert.Contains($"Warning: {_f.FileOf(Name)}{Copy} (Syncthing conflicted copy of record {_f.FileOf(Name)}) can't be used (", err);
+        Assert.Equal(1, err.Split("Warning: ").Length - 1);
+        Assert.DoesNotContain("⚠", err);
     }
 
     [Fact]
@@ -954,6 +961,14 @@ public sealed class RollbackDetectionTests : IDisposable
     [InlineData(true, "seen-damaged")]
     [InlineData(false, "seen-newer")]
     [InlineData(true, "seen-unreadable")]
+    [InlineData(true, "no-floor")]
+    [InlineData(false, "none")]
+    [InlineData(true, "missing-state")]
+    [InlineData(false, "no-vault-id")]
+    [InlineData(true, "seen-missing")]
+    [InlineData(false, "seen-damaged")]
+    [InlineData(true, "seen-newer")]
+    [InlineData(false, "seen-unreadable")]
     public void CheckEntryCaps_TheLookup(bool merge, string state)
     {
         Write(A, Name, "marker-v1", T0.AddMinutes(1));
@@ -1081,6 +1096,7 @@ public sealed class RollbackDetectionTests : IDisposable
         _f.SetNow(A, T0.AddMinutes(3));
         A.Ok("", "field", "set", Name, "note=n");
         var before = Directory.GetFiles(A.RecordsDir);
+        Assert.NotEmpty(before); // code review re-check M-3: the fixture's writes landed
         _f.SetNow(A, T0.AddMinutes(4));
         var (exit, _, err) = command switch
         {
@@ -1098,15 +1114,6 @@ public sealed class RollbackDetectionTests : IDisposable
         Assert.True(exit == 0, err);
         foreach (var file in before)
             Assert.True(File.Exists(file), $"{command} removed {file}");
-    }
-
-    [Fact]
-    public void EveryWriteCommand_KeepsTheMainFile()
-    {
-        Write(A, Name, "marker-v1", T0.AddMinutes(1));
-        _f.SetNow(A, T0.AddMinutes(2));
-        A.Ok("", "delete", Name);
-        Assert.True(File.Exists(_f.Path(Name)));
     }
 
     [Fact]
@@ -1369,6 +1376,9 @@ public sealed class RollbackDetectionTests : IDisposable
             Assert.NotEqual(0, exit);
             Assert.NotEqual(7, exit);
             Assert.Contains("can't be written (switch failed)", err);
+            // Code review re-check M-4: the vault write's own failure is the error that stands.
+            Assert.Contains($"Error: Access to the path '{A.RecordsDir}{Path.DirectorySeparatorChar}{_f.FileOf(Name)}.", err);
+            Assert.Contains("is denied.", err);
         }
         finally
         {

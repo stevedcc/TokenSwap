@@ -241,6 +241,17 @@ If T60 as merged names any of these differently, use T60's names; if one is miss
   for `vault merge`, so the row "`restore-slots` on a classic vault, without sudo" gets the store's classic-vault
   refusal, not the command's record-store text (which is unreachable there). The row asserts that text, exit 1, and no
   "requires" text; the command keeps its record-store check for completeness.
+- **A T61 test reworked in review (code review re-check M-2, recorded):** `RollbackDetectionTests.FloorEverywhere_AddAndFormatTwoRotate_DecryptAsWithoutT61`
+  (a T61 test, not a pre-T61 one) had its scenario and assertions replaced in 4b3f644 to implement its brief row as
+  written (`add a` of a new value over a floored format 3 record, `rotate b` of a floored format 2 record, both decrypt
+  seams watched); the earlier body tested an `ingest` of a new name and a format 3 rotate.
+- **Task 4's Windows row, the record-store clause (code review re-check I-2):** "the record-store refusal unchanged,
+  literal sudo" is not observable through the CLI (the classic-vault ruling above: `CommandContext.Storage` refuses
+  first); the text is built in `VaultCommand` from `ctx.Prefix` with a literal `sudo` and no `ctx.Os`, as `vault
+  merge`'s is. The test is `OnWindows_RestoreSlotsInstructionElevated_UsageLinesLiteralSudo`.
+- **`seen-keyring` names and case (CI on macOS/Windows):** `SeenState.KeyringFiles()` (restore-slots' offered copies)
+  lists exactly the files `ReadKeyring` reads: a name on disk differing from tswap's only in case is listed by tswap's
+  name where the file system resolves it (case-insensitive), and not where it is another file.
 - Minor rulings taken by the implementer (kept): the r15 Minors as listed in the T61 report; the write-failure warning is
   once per store; the summary joins items with `, ` and adds ` and <k> more` after five; a null `Records` value's
   reason is `record <file>'s floor is null`.

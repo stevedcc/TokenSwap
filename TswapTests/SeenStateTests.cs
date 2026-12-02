@@ -393,13 +393,48 @@ public sealed class SeenStateTests : IDisposable
         Assert.Empty(Directory.GetFiles(_dir));
     }
 
+    /// <summary>True when this folder's file system treats names that differ only in case as one file (probed, not by OS).</summary>
+    private bool CaseInsensitive()
+    {
+        var probe = Path.Combine(_dir, "case-probe-a");
+        File.WriteAllBytes(probe, [1]);
+        try
+        {
+            return File.Exists(Path.Combine(_dir, "CASE-PROBE-A"));
+        }
+        finally
+        {
+            File.Delete(probe);
+        }
+    }
+
     [Fact]
     public void KeyringFiles_ExactNamesOnly()
     {
         File.WriteAllBytes(Path.Combine(_dir, $"seen-keyring-{Prefix}.0123456789ab.tmp"), [1]);
-        File.WriteAllBytes(Path.Combine(_dir, $"seen-keyring-{Prefix.ToUpperInvariant()}"), [1]);
+        // On a case-insensitive file system the upper-case name is the same file as tswap's; only where the two are
+        // separate files does the upper-case one test that a name tswap never writes is left out.
+        if (!CaseInsensitive())
+            File.WriteAllBytes(Path.Combine(_dir, $"seen-keyring-{Prefix.ToUpperInvariant()}"), [1]);
         File.WriteAllBytes(Path.Combine(_dir, $"seen-keyring-{Prefix}"), [1]);
         Assert.Equal([$"seen-keyring-{Prefix}"], _seen.KeyringFiles());
+    }
+
+    /// <summary>
+    /// CI on macOS and Windows (01c9daa): KeyringFiles (restore-slots' offered copies) lists exactly the seen-keyring
+    /// files the reads use. A file whose on-disk name differs from tswap's only in case is the file ReadKeyring reads on
+    /// a case-insensitive file system, so it must be listed (by tswap's name); on a case-sensitive one it is another file,
+    /// which neither reads nor lists. Runs on every OS; the two sides agree either way.
+    /// </summary>
+    [Fact]
+    public void KeyringFiles_ListsExactlyWhatReadKeyringReads_WhateverTheCaseOnDisk()
+    {
+        var keyring = KeyringCodec.Encode(new Keyring(3, VaultId, 1, [Slot(1)]));
+        File.WriteAllBytes(Path.Combine(_dir, $"seen-keyring-{Prefix.ToUpperInvariant()}"), keyring);
+        var read = _seen.ReadKeyring(VaultId).State != SeenFileState.Missing;
+        var listed = _seen.KeyringFiles().Contains($"seen-keyring-{Prefix}");
+        Assert.Equal(read, listed);
+        Assert.Equal(CaseInsensitive(), read);
     }
 
     private static Slot Slot(byte id) => new(Enumerable.Repeat(id, 16).ToArray(), new byte[32], [id, 1, 2], SlotKind.Machine, null);

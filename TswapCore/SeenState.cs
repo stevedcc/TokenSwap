@@ -70,14 +70,26 @@ internal sealed partial class SeenState(string configDir, DirectoryOwnerMatcher 
     [GeneratedRegex(@"^[0-9a-f]{16}\z")]
     private static partial Regex VaultIdText();
 
-    /// <summary>The names in the config folder matching <c>^seen-keyring-[0-9a-f]{16}$</c>, ordinal.</summary>
+    /// <summary>
+    /// The seen-keyring files in the config folder, by tswap's own (lower-case) names <c>seen-keyring-&lt;16 hex&gt;</c>,
+    /// ordinal: exactly the files <see cref="ReadKeyring"/> reads. A name on disk that differs from tswap's only in case
+    /// is listed (by tswap's name) when the file system resolves tswap's name to it (case-insensitive: macOS, Windows),
+    /// and left out where it is another file (case-sensitive). Temp files and other names never match.
+    /// </summary>
     public IReadOnlyList<string> KeyringFiles()
     {
         if (!Directory.Exists(configDir))
             return [];
         return [.. Directory.EnumerateFiles(configDir).Select(Path.GetFileName).OfType<string>()
-            .Where(n => KeyringFileName().IsMatch(n)).Order(StringComparer.Ordinal)];
+            .Where(n => KeyringFileNameAnyCase().IsMatch(n))
+            .Select(n => n.ToLowerInvariant())
+            .Distinct(StringComparer.Ordinal)
+            .Where(n => KeyringFileName().IsMatch(n) && File.Exists(Path.Combine(configDir, n)))
+            .Order(StringComparer.Ordinal)];
     }
+
+    [GeneratedRegex("^seen-keyring-[0-9a-fA-F]{16}$")]
+    private static partial Regex KeyringFileNameAnyCase();
 
     // ---------------------------------------------------------------- seen-records
 

@@ -287,6 +287,8 @@ public sealed class KeyringRollbackTests : IDisposable
     [Fact]
     public void RestoreSlots_WithoutSudo_Requires()
     {
+        if (Environment.IsPrivilegedProcess)
+            return; // only meaningful when this process is unprivileged (Windows CI runs elevated; see SlotCommandTests)
         _router.Sudo = false;
         var (exit, _, err) = _router.Run("", "vault", "restore-slots", "--yes");
         Assert.Equal(1, exit);
@@ -543,8 +545,11 @@ public sealed class KeyringRollbackTests : IDisposable
     }
 
     [Fact]
-    public void OnWindows_RestoreSlotsInstructionElevated_UsageAndRecordStoreTextLiteralSudo()
+    public void OnWindows_RestoreSlotsInstructionElevated_UsageLinesLiteralSudo()
     {
+        // The row's third clause (the record-store refusal stays literal sudo) is not observable through the CLI: on a
+        // classic vault CommandContext.Storage refuses first (implementation ruling M1), so that text never prints. It
+        // is built in VaultCommand from ctx.Prefix with a literal "sudo" and no ctx.Os, as vault merge's is.
         Join();
         _keys.PluggedIn = [SerialA];
         _desktop.Ok("", "names");
