@@ -105,17 +105,21 @@ re-implement validation: its verdict is the same calls `serve` makes, with the s
 OK only when every "yes" row passes; anything else is "does not load". The collection of further problems (D4) never
 decides the verdict, and `serve`'s own message is always in the list.
 
-**After a clean check, `serve` can still refuse to start** for exactly these reasons, none of which is the file's
-contents or changes with an upgrade, and each of which `serve` names when it starts; BROKER.md's Upgrading section
+**After a clean check, `serve` can still refuse to start** for exactly these reasons, none of which is in `broker.json`
+(some, such as the ssh key rules, are code and can change with an upgrade), and each of which `serve` names when it starts; BROKER.md's Upgrading section
 lists them all:
 - no record-store vault in the folder (`check` says so in a `warning:` line, exit still 0);
+- a `config.json` that `records.LoadConfig()` refuses (`BrokerCommand.cs:90`): not a record store's, or carrying its own
+  keyring (`RecordVaultStore.cs:287-293`);
 - this machine's slot: one that needs a newer tswap, is corrupt, or is a FIDO2 slot (`:90-91`, `:220-228`);
 - the process: run as root (`check` refuses it too), or the hardening calls failing (`:95`,
   `BrokerPasswordState.HardenAtStart`);
 - `broker.log` can't be opened or created (`:101`): for example a root-owned one left by an earlier run under sudo;
-- an ssh key's secret can't be read or unlocked (`SshKeys.cs:123`);
-- the socket folder: missing, not the vault user's, writable by others, a folder above it unsafe, another `serve`
-  holding its lock, or an entry in the way of a socket (`BrokerServer.cs:143-153`, `:272-376`);
+- an ssh key can't be loaded (`SshKeys.cs:152-183`): its secret can't be read or unlocked, it isn't a usable private key
+  (unparsable, encrypted, unsupported or too small), or two keys hold the same one;
+- the socket folder: missing, a symlink (`BrokerServer.cs:284`), not the vault user's, writable by others, a folder
+  above it unsafe, its lock file that can't be created or is held by another `serve`, or an entry in the way of a
+  socket (`BrokerServer.cs:143-153`, `:272-376`);
 - listening on the sockets fails (`:185-201`), for example a socket path longer than the Unix limit;
 - a password broker's control socket can't be set up (`BrokerCommand.cs:145-162`);
 - `StartRefusal` reads the cgroup of the process that runs it: `check` sees the operator's `sudo -iu vault` session,
@@ -133,7 +137,8 @@ each part's message, so each line is the text `Validate` gives for that element 
 would print, or log on a reload). It gives the **first** problem of each route, template, ssh key and socket, and the file-level ones; a
 second problem in the same element shows on the next run. Elements that fail alone are dropped from the later parts,
 and a socket's references to them are dropped too, so a refused template doesn't add a false "allows template …, which
-is not defined" line. A file `Deserialize` can't read (JSON syntax, unknown member, duplicate key) or `ReadRaw` refuses
+is not defined" line. A file `Deserialize` can't read (JSON syntax, an empty file, unknown member, duplicate key), or whose content is the
+JSON `null` (`broker.json is empty (null).`, `BrokerPolicy.cs:111-112`), or that `ReadRaw` refuses
 (missing, mode, owner, symlink, unreadable) is one problem: there is nothing further to read.
 
 **The order** is `Validate`'s (`BrokerPolicy.cs:134-208`): the version and lists, routes, `bwrap_path`, templates, ssh
@@ -302,10 +307,11 @@ check.
 `BrokerCommand.ContainerHost.StartRefusal(policy)`.
 
 **T1, the verdict theory**, two methods by the platform rule above: `ACheck_SaysWhatServeWouldSay_FileUnreadable`
-(`[UnixTheory]`: V6, V7, V8, V17, whose files are refused before any template is read) and
+(`[UnixTheory]`: V6, V7, V7b, V8, V17, whose files are refused before any template is read) and
 `ACheck_SaysWhatServeWouldSay` (`[LinuxTheory]`: the other rows). `ContainerHost = allFacts` unless the row says
 otherwise.
-for each row, `broker check`'s exit is 0 exactly when `serveVerdict` passes; when refused, its first message is one of
+for each row, `broker check`'s exit equals the row's Exit column **and** is 0 exactly when `serveVerdict` passes (so the
+table, not only the agreement, is asserted); when refused, its first message is one of
 the output's problem lines, after `Line()`; and the output contains the fragment.
 
 | Row | `broker.json` | Exit | Output contains |
@@ -316,7 +322,8 @@ the output's problem lines, after `Line()`; and the output contains the fragment
 | V4 | V1, `deploy`'s argv T68a I1 `["/bin/bash", "{script}"]` | 1 | `argv[1] ('{script}') holds a placeholder` |
 | V5 | V1, `deploy`'s argv T68a I3 `["/usr/bin/python3", "-m", "{mod}"]` | 1 | `argv[2] ('{mod}') holds a placeholder` |
 | V6 | `{ "version": 1, ` (truncated) | 1 | `broker.json can't be read:` |
-| V7 | empty file | 1 | `broker.json can't be read:` |
+| V7 | empty file (0 bytes) | 1 | `broker.json can't be read:` (System.Text.Json throws on input with no JSON token; checked with `dotnet fsi` on SDK 11, 2026-12-02) |
+| V7b | the four bytes `null` | 1 | `broker.json is empty (null).` |
 | V8 | no `broker.json` | 1 | `does not exist` |
 | V9 | V1, mode 0000 (return early when `Environment.IsPrivilegedProcess`: root reads it) | 1 | `can't be read:` |
 | V10 | V1, mode 0620 | 1 | `is writable by group or others` |
@@ -325,7 +332,7 @@ the output's problem lines, after `Line()`; and the output contains the fragment
 | V13 | V1, `lane1` with neither `container` nor `uid_only` (the v0.1 shape `template add` would still write) | 1 | `names no container` |
 | V14 | V1 with `"bwrap_path": "bwrap"` | 1 | `bwrap_path must be an absolute path` |
 | V15 | V1 without `socket_dir` | 1 | `has sockets but no socket_dir` |
-| V16 | V1 with `deploy` listed twice | 1 | `Template 'deploy' is defined twice.` |
+| V16 | V1 with two `deploy` entries in the `templates` array (not a duplicate JSON key, which is `can't be read`) | 1 | `Template 'deploy' is defined twice.` |
 | V17 | V1 with an unknown top-level member `"extra": 1` | 1 | `broker.json can't be read:` |
 | V18 | V1 with no sockets | 1 | `broker.json defines no sockets` |
 | V19 | V1, `lane1` with `"container": { "cgroup": "/system.slice/lane1.service" }` instead of `uid_only`, `ContainerHost = allFacts with { IsLinux = () => false }` (its control: the same file with `allFacts` exits 0) | 1 | `"container" needs Linux` |
@@ -416,7 +423,8 @@ with the unknown member named `"e\u001b[2Jx‮"` (written as JSON escapes): the 
 template (and `lane1` without `templates`) into `c`'s folder (0600) and record `results["broker check"] = R(check,
 check.Exit == 0 && check.Out.StartsWith("broker.json loads: ", StringComparison.Ordinal))`.
 
-**T10, no record-store vault** (`[UnixFact]`): T1's V1 run (a machine with no vault) prints `warning: <folder> holds no record-store
+**T10, no record-store vault** (`[UnixFact]`): on a machine with no vault, V1 without its template (and `lane1`
+without `templates`, so the file loads on macOS too, where templates are refused) prints `warning: <folder> holds no record-store
 vault; 'tswap broker serve' refuses to start without one (broker check reads only broker.json).` and exits 0; T4's
 (a record vault) doesn't print it.
 
@@ -453,7 +461,7 @@ vault; 'tswap broker serve' refuses to start without one (broker check reads onl
     `serve` refuses the whole file at start, so a broker restarted after the upgrade doesn't start (a SIGHUP keeps the
     running config). Before installing a new tswap, run the **new** binary's `broker check` on the broker host itself
     (not inside a container), as the vault user. Copy the binary, as yourself (not root), into a fresh folder the vault
-    user can read and that isn't mounted `noexec`:"
+    user can read and that isn't mounted `noexec` (if `/var/tmp` is, use another folder the vault user can read):"
   - ```bash
     dir=$(mktemp -d -p /var/tmp) && chmod 0755 "$dir"
     install -m 0755 ./tswap "$dir/tswap"            # the new release's binary
@@ -473,11 +481,13 @@ vault; 'tswap broker serve' refuses to start without one (broker check reads onl
   - "It checks the file: its routes, templates (their binds against this host), ssh key list and sockets, and the
     sockets' `container` bindings against this host's kernel and SELinux and its own cgroup view (the session you run
     it from, not the broker's unit). After a clean check, `serve` can still refuse to start, each time naming why, for
-    what isn't in the file: no record-store vault; this machine's slot (one that needs a newer tswap, is corrupt, or is
-    a FIDO2 slot); `broker.log` that can't be opened (for example a root-owned one left by an earlier run under sudo);
-    the process hardening failing; an ssh key's secret that can't be read; the socket folder (missing, not the vault
-    user's, writable by others, another `serve` running, an entry in the way); listening on a socket (for example a
-    path longer than the Unix limit); and a password broker's control socket. A sandbox bwrap can't run doesn't stop
+    what isn't in the file: no record-store vault, or a `config.json` that isn't a record store's; this machine's slot
+    (one that needs a newer tswap, is corrupt, or is a FIDO2 slot); `broker.log` that can't be opened (for example a
+    root-owned one left by an earlier run under sudo); the process hardening failing; an ssh key that can't be loaded
+    (its secret can't be read, it isn't a usable private key, or two keys hold the same one); the socket folder
+    (missing, a symlink, not the vault user's, writable by others, its lock file can't be created or another `serve`
+    holds it, an entry in the way); listening on a socket (for example a path longer than the Unix limit); a password
+    broker's control socket; and the cgroup view (`check` sees your session's cgroup, `serve` its unit's). A sandbox bwrap can't run doesn't stop
     `serve`: it refuses template calls and logs why. Fix what `check` names with the tswap you have (`sudo tswap broker
     template remove` and `add`), check again, then install (`tswap installscript`) and restart the broker."
 - `docs/BROKER.md:154-158` ("After every tswap upgrade"): start with "Before it, run the new binary's `broker check`
@@ -546,3 +556,12 @@ T3 counts found (refused and loading rows); the `./runtests.sh --unit` summary l
   test seam, used by V25), M10 (test attributes); MiMo M1 (sudo-table backticks), M2 (T2's `k` message and `lane1`'s
   binding), M3 (duplicates appear in the sockets' part), M4 (V24 undefined reference, V25 another owner), M5 (the
   collection citation), V1's route secret written `{{api-key}}`; break-it-once rows for T6 and T9.
+- Round 4 (GLM r3 + MiMo r3; final: the implementer starts from this text, and the code review checks this fold
+  against the code). GLM I1 (V7): pushed back with evidence: an empty file makes System.Text.Json throw (`dotnet fsi`
+  on SDK 11: `JsonSerializer.Deserialize<obj>("")` throws `JsonException`), so V7 keeps `can't be read:`; the `null`
+  case GLM describes is real for the four bytes `null`, added as V7b, and D4 names both. The implementer pins what the
+  code gives; if V7 shows `is empty (null).` instead, that is this ruling being wrong: stop and report. MiMo I1: T10
+  writes V1 without its template, so it passes on macOS. GLM M1 (D3 and the docs: a symlinked `socket_dir`, the lock
+  file, a `config.json` that isn't a record store's, every ssh key load failure; "none of which is in `broker.json`"),
+  M2 (T1 asserts the Exit column), M3 (V16's wording), M4 (`noexec` `/var/tmp`); MiMo M1 (the cgroup view in the
+  docs' list).
