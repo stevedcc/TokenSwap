@@ -219,14 +219,17 @@ IReadOnlyDictionary<string, BrokerTemplateArg> args)` returning the refusal text
 `:282-301`, so each word's segments are known). Every program-name comparison in the rules below ignores case
 (`StringComparison.OrdinalIgnoreCase`, as `run`'s sets do). Definitions:
 - `placeholderWords`: the indices `i >= 1` whose `parts[i]` holds an argument segment.
-- `dashWords`, those of them whose **option name** a caller's value can choose. Read the word's segments from its
-  start. An argument segment that allows a leading dash makes it a dash word, wherever it stands among the leading
-  argument segments, before the first literal text (an empty-able placeholder next to an option letter counts as part of that option: `{a}e` with `a`
-  dash-allowed and matching `""` can become the cluster `-e`; a lone `{a}` with such a pattern is a dash word too). An
-  argument segment that doesn't allow a leading dash and whose pattern matches `""` (`args[name].Pattern.IsMatch("")`;
-  see "Probes") is skipped. Anything else ends the scan: the word is a dash word when the scan
-  reached literal text that starts with `-` and holds no `=` before the next argument segment (or the word's end),
-  and not otherwise. So `-{flag}`, `--{name}`,
+- `dashWords`, those of them whose **option name** a caller's value can choose, decided by this procedure over the
+  word's segments, from its start:
+  1. While the next segment is an argument segment: if its argument allows a leading dash, the word is a dash word
+     (stop); otherwise, if its pattern matches `""` (`args[name].Pattern.IsMatch("")`; see "Probes"), skip it and
+     go on; otherwise the word is not a dash word (stop).
+  2. At the first literal segment: the word is a dash word when that literal text starts with `-` and holds no `=`
+     before the next argument segment (or the word's end); otherwise it is not. A word that ends during step 1 is not
+     a dash word.
+  An empty-able placeholder next to an option letter thus counts as part of that option (`{a}e` with `a`
+  dash-allowed and matching `""` can become the cluster `-e`; a lone `{a}` with such a pattern is a dash word too).
+  So `-{flag}`, `--{name}`,
   `-v{x}`, `-o{opt}`, `{a}{b}` (`a` matching `""`, `b` dash-allowed) and `{a}-{b}` (`a` matching `""`: the caller
   empties `a` and the word becomes `-<b>`) are dash words. A word such as `--name={who}` is not: its option is the
   template's literal. That alone never makes such a word safe: rules A, E, F, H and the all-after clause of D refuse
@@ -237,7 +240,8 @@ IReadOnlyDictionary<string, BrokerTemplateArg> args)` returning the refusal text
 - `positions`: `Validation.ProgramPositions(argv)`, materialised once (a list); `P(k)`: the greatest position in it strictly below `k`.
 - `R(k)`, the program of the walk region word `k` is in: `P(k)`, except when some position `f < k` (the greatest such)
   names `find`
-  (exactly, or by family) and word `k` lies in `find`'s own expression, that is after `f` and outside every `-exec`,
+  (exactly, as `RunsALaterWord`'s `find` test reads it; a family member such as `find3.1` is not one, and rule V
+  refuses every placeholder after it) and word `k` lies in `find`'s own expression, that is after `f` and outside every `-exec`,
   `-execdir`, `-ok` or `-okdir` group (`Validation.IsFindExecOption`; a group runs from the word after the literal option to the first literal `;` or
   `+` after it); then `R(k)` is `f`. Rules C and D read `R(k)`, so a word after a completed group is find's again
   (MiMo r3 I1).
@@ -334,7 +338,8 @@ The first `k` (ascending) for which any rule holds is refused:
   separate values of known valued options included, not only the words before the first non-option; `s` is computed
   once per interpreter position. Or, with `T(j)` = argv with every placeholder word as `arg` and word `j` as
   `/dev/stdin`: the script index `s` (the smallest `j` from `P + 1` to the end of argv, literal and placeholder
-  words alike, whose literal text doesn't start with `-` or `+` and for which `Check(T(j))` is not null) doesn't exist,
+  words alike, whose literal text doesn't start with `-` or `+`, a placeholder word's literal text being its literal
+  segments concatenated (a pure placeholder's is empty), and for which `Check(T(j))` is not null) doesn't exist,
   or `k <= s`. (Round 5's "reads past its script" probe is gone: only the table-less interpreters read past their
   script, and the all-after list now refuses everything after them.) An interpreter `run` doesn't know
   (a family member such as `ruby3.3`, or `r`, `irb`, `raku`) gives no `s`, so every placeholder after it is refused
@@ -358,13 +363,16 @@ The first `k` (ascending) for which any rule holds is refused:
   word `k - 1` is a literal long option that is one of `RsyncRefusedLong` or a prefix of one of them at least four
   characters long counting the `--` (`--rs`, `--rsy`, `--conf`, `--dp`, `--re`, `--co`, `--pass`: popt matches long
   options exactly, `longOptionStrcmp` in rsync's bundled `popt/popt.c`, and rsync rejects these, so this is an
-  accepted over-refusal kept for older or patched popt), except a word whose option name (before any `=`) is exactly
-  another rsync option (`--exclude`, `--include`, `--partial`, `--backup`, which popt takes as themselves; L29); or word `k`'s literal text starts with
+  accepted over-refusal kept for older or patched popt), except a word whose option name (before any `=`) is one of
+  exactly these four spellings, `--exclude`, `--include`, `--partial`, `--backup` (real options that are prefixes of
+  refused ones, which popt takes as themselves; the complete set, and no other word is excepted; L29); or word `k`'s literal text starts with
   such a long option and `=` (`--rsh={x}`, `--rsy={x}`, `--config={x}`, `--password-file={f}`), with the same
   exceptions (`--exclude={pat}` loads); or word `k`'s literal text starts with a short cluster holding `e`, `M`, `T` or
   `f` (`-e={x}`, `-M--rsh={x}`, `-T/tmp/{d}`); or word `k` is in `dashWords` (`-e{x}`, `-ae{x}`). `RsyncRefusedLong`,
-  checked against `rsync --help` of rsync 3.5.2 (every option taking `FILE`, `DIR` or a command) and rsync's
-  `options.c` long-option table:
+  checked against rsync 3.5.2 (`rsync --help`: every option taking `FILE`, `DIR` or a command) and rsync's
+  `options.c` long-option table on the `master` branch as of 2026-12-02 (`:789`, `:790`, `:823` for the three options
+  newer than 3.5.2). An rsync option added later is unknown and is a residual: recheck the list when upgrading. The
+  constant's comment carries the same sentence. The list:
   - a command or a configuration that names one: `--rsh` (`-e`), `--rsync-path`, `--remote-option` (`-M`), `--config`
     (an rsyncd.conf whose `pre-xfer exec`/`post-xfer exec` run commands), `--dparam` (the daemon's parameter
     override, the daemon-side sibling of `--config`);
@@ -373,7 +381,9 @@ The first `k` (ascending) for which any rule holds is refused:
     read a named file), `--early-input` (a file sent to the daemon's early exec), `--read-batch`;
   - a folder rsync reads from or writes to, or a file it writes (fail closed): `--compare-dest`, `--copy-dest`,
     `--link-dest`, `--backup-dir`, `--temp-dir` (`-T`), `--partial-dir`, `--log-file`, `--write-batch`,
-    `--only-write-batch`, `--confine-root`. Sudo and doas clusters
+    `--only-write-batch`, `--confine-root`, and from rsync's `master` (MiMo r14 I-1; harmless over-refusals on
+    3.5.2, which rejects them): `--compare-dest-per-dir`, `--copy-dest-per-dir` (per-folder forms of `--compare-dest`
+    and `--copy-dest`, a folder rsync reads and copies from), `--placement-log` (a file it writes). Sudo and doas clusters
   (`sudo -nD {d}`) need no parser here: the walk doesn't know the cluster holds a value, so the word lands on the
   command and rule A refuses it.
 - **G, a launcher `run` doesn't model (known-launcher list, matched by family; controller rulings 2026-12-01):** some
@@ -597,6 +607,7 @@ Refused (the message contains `argv[k] ('<the word>') holds a placeholder`):
 | R163 | `["/usr/bin/find", "/srv", "-name", "x", "{op}", "-exec", "./rotate", "{}", ";"]`, `op` pattern `[a-z,]+` | 4 | C (find's own expression; the pattern matches `,`, GNU find's list operator, which would run `./rotate` for every file) |
 | R164 | `["/usr/bin/rsync", "-af", "{rule}", "./src/", "host:/dst/"]` | 2 | F (a cluster holding `f`, `--filter`) |
 | R165 | `["/usr/bin/rsync", "--files-from={f}", "./src/", "host:/dst/"]` | 1 | F (`--files-from`, attached) |
+| R166 | `["/usr/bin/rsync", "--copy-dest-per-dir", "{d}", "./src/", "host:/dst/"]` | 2 | F (`--copy-dest-per-dir`, a separate value; not a prefix of any older listed option) |
 
 R82, R92, R93, R95, R132, R133, R135, R136, R139, R140, R142-R145 and R148-R158 (refused only by round 8-9's per-tool
 list) moved to brief T68b, whose allow-list must still refuse them; their numbers are not reused here. R127 was never
@@ -695,11 +706,12 @@ Break it once (each in the commit message). Every prediction below was traced th
 - Drop rule E's exec-word clause (`run`'s `ExecSubcommands`). R17 must fail.
 - Drop rule E's two option clauses. R54, R55, R56 and R91 must fail.
 - `IsExecSubcommand` without `ProgramName`. R60, R94, R96, R134, R137, R138 and R141 must fail.
-- Drop rule F. R19, R21, R32, R33, R57, R61-R64, R77-R79, R103, R112, R113, R116, R124, R161, R162, R164 and R165
+- Drop rule F. R19, R21, R32, R33, R57, R61-R64, R77-R79, R103, R112, R113, R116, R124, R161, R162 and R164-R166
   must fail (traced: rule A is inert for them, since `rsync` is in no `run` set).
 - Drop rule F's rsync cluster clause: R61 and R62 must fail. Its abbreviation clause: R63 and R124. `--config`: R77.
   The attached long-option clause: R78 and R79. The "literal text starts with a short cluster" clause: R112 and R113.
-  `--dparam`: R116 and R124. `--password-file`: R161. `--files-from`: R165. `T` in the cluster letters: R162; `f`:
+  `--dparam`: R116 and R124. `--password-file`: R161. `--files-from`: R165. The three options from rsync's `master` (`--compare-dest-per-dir`,
+  `--copy-dest-per-dir`, `--placement-log`): R166 (`--copy-dest-per-dir`). `T` in the cluster letters: R162; `f`:
   R164. The exact-option exception (`--exclude`, `--include`, `--partial`, `--backup`): with it
   dropped L29 must fail (refused as a prefix of `--exclude-from`).
 - Drop rule G. R22-R25, R34-R36, R40, R58, R69, R71, R76, R83, R102 and R111 must fail.
@@ -759,7 +771,7 @@ If an existing broker test's template is now refused, stop and list it.
     --user=deploy`, `doas -n`. Only `sudo -n`, `-E`, `-H`, `-k`, `-K` (and their long names) are known flags; write an
     option's value as its own word (`sudo -u deploy`)."
   - "Values that pick a folder code runs from, a configuration that names a command, or a command: `sudo -D`/`--chdir`/`-R`/`--chroot`, `chroot`'s folder,
-    `doas -C`, `rsync -e`/`--rsh`/`--rsync-path`/`-M`/`--remote-option`/`--config`/`--dparam`, rsync options that name a file or folder it reads or writes (`--password-file`, `--files-from`, `--exclude-from`, `--include-from`, `--filter`, `--early-input`, `--read-batch`, `--temp-dir`, `--log-file`, …), and every placeholder in `wsl`'s options and management operands. After `ssh`, only the destination and a
+    `doas -C`, `rsync -e`/`--rsh`/`--rsync-path`/`-M`/`--remote-option`/`--config`/`--dparam`, rsync options that name a file or folder it reads or writes (`--password-file`, `--files-from`, `--exclude-from`, `--include-from`, `--filter`, `--early-input`, `--read-batch`, `--temp-dir`, `--log-file`, …; checked against rsync 3.5.2 and rsync's `master` source of 2026-12-02. An rsync option added later is unknown and is a residual: recheck the list when upgrading), and every placeholder in `wsl`'s options and management operands. After `ssh`, only the destination and a
     separate value after `-l`, `-p`, `-i`, `-L`, `-R`, `-D` or `-W` may be a placeholder (write `-p {port}`, not
     `-p{port}`); those still let the caller pick the remote account (`-l`) and open forwards or a stdio tunnel through
     the remote side (`-L`, `-R`, `-D`, `-W`), pick the identity file (`-i`) and the port (`-p`); after `--` only the
@@ -825,6 +837,8 @@ a folder) could move the command. Write those words as literals. A template like
   `micropython`, `qjs`, `guile`, `gjs`, `erl`, `sbcl`, `bb`, `jbang`, `elvish`, `xonsh`, `yash`, `zig`, `dnf`/`apk`/`pacman`/`brew`, `direnv exec`, `op run --cmd`, `aws-vault exec`, `kubectl delete -n
   prod {file}`, `php-cgi {f}`, `php-fpm -y {cfg}`, `podman-remote`, `nix-env`, `nix-develop`, `corepack`, `volta`, `fnm`,
   `asdf`, `mise`, `ssh-agent {prog}`, `ssh-add -s {lib}`, `ssh-keygen -D {lib}`, the `RSYNC_RSH` environment name,
+  an rsync option added after rsync's `master` of 2026-12-02 (`RsyncRefusedLong` is pinned to it; recheck when
+  upgrading),
   `run`'s own `fish -C 'code'` gap, and wsl's exec-command arguments should wsl.exe re-split them beyond option values
   (`wsl -e ./x {a}` loads, pinned by `AWslArgvWithExec_Loads`), and `importctl` (the image verbs machinectl moved
   there in systemd 256), `distrobox-export` and `distrobox-host-exec` (separate programs, in no list).
@@ -842,7 +856,9 @@ a folder) could move the command. Write those words as literals. A template like
 The commit sha; each test's first failure (quoted); each break-it-once mutation and the test that failed under it; the
 `./runtests.sh --unit` summary line after the task and the full `./runtests.sh` summary at the end; every existing
 template in the repository's tests and docs the check refuses (expected: none; the templates with placeholders are
-`BrokerTemplateConfigTests`' default `git push origin {branch}` (L7) and `AWslArgvWithExec_Loads`,
+`BrokerTemplateConfigTests`' default `git push origin {branch}` (L7) and `AWslArgvWithExec_Loads`, its `:208`
+(`git push {remote} {branch}`, the undeclared argument), `:306` (a control character) and `:670` (`{{api-key}}`, the
+`{{secret}}` refusal), all three refused earlier with their existing messages and unaffected,
 `BrokerTemplateCallTests.cs:230`, `:281-282` (`/bin/bash <script> {who}`/`{branch}`, the IL1 shape) and `:417` (L14),
 `BrokerSandboxTests.cs:570` (L13), `BrokerTemplateFixRound1Tests.cs:281-287` (`oneEntry`, still refused by the size
 check with its own message, and `separate`, which must still load), T67's `ALinuxBashArgv_Loads`, and `docs/BROKER.md`'s
@@ -1078,3 +1094,12 @@ read every tracked file.
   `--files0-from` and rsync's `--copy-as`/`--chown`/`--usermap`/`--groupmap` (4); the rsync exception reads "whose
   option name (before any `=`)" (5); "Drop rule F" names R161, R162, R164, R165 (6); `command` appears in one walk
   table row only (7); `R(k)` takes the greatest `find` position.
+- **Brief round 15, final (MiMo r14 ready once I-1 is folded; GLM r14 ready; folded 2026-12-02).** MiMo I-1: rsync's
+  `master` adds `--compare-dest-per-dir`, `--copy-dest-per-dir` (`options.c:789-790`) and `--placement-log` (`:823`),
+  now in `RsyncRefusedLong` (R166; the rsync break-it-once line extended; "Drop rule F" names R166). The list is pinned:
+  "checked against rsync 3.5.2 and rsync's `master` source of 2026-12-02. An rsync option added later is unknown and
+  is a residual: recheck the list when upgrading", in the constant's comment, in BROKER.md and in the residual list.
+  Minors: the rsync exception names its four spellings as the complete set (M-1); `R(k)` tests `find` as
+  `RunsALaterWord` does, with family members left to rule V (M-2); `dashWords` is an ordered procedure (M-3); a
+  placeholder word's literal text is defined for rule D's probe (M-4); the report's inventory adds
+  `BrokerTemplateConfigTests` `:208`, `:306` and `:670` (M-5). The code review checks this fold; no further brief round.
