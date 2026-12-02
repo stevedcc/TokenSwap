@@ -1013,7 +1013,7 @@ public sealed class RecordVaultStore : IFileVaultStore
                         if (RecordWrites.Next(current, held, recordId, write.Name, () => SameValue(write.Name, entry, v.Value, keys), v.Always,
                                 v.Restored, v.Created, v.ImportedBurnAt, v.ImportedBurnReason, origin, NextStamp,
                                 version => (SecretRecordCodec.SealValue(recordId, version, v.Value, key), Fingerprinter.Compute(v.Value, keys)),
-                                v.Fields, v.Who, v.CheckFieldCaps, TswapCore.Totp.ValueKinds.Classify(v.Value), v.RestoredDiscarded)
+                                v.Fields, v.Who, v.CheckFieldCaps, classify: () => TswapCore.Totp.ValueKinds.Classify(v.Value), restoredDiscarded: v.RestoredDiscarded)
                             is { } next)
                             (metadata, sections) = next;
                         break;
