@@ -27,9 +27,10 @@ Tests: `TswapTests/InlineCodeBlockTests.cs` (`InlineCodeOrBlockedProgram_IsRefus
 `:300-307`), `TasksetWalkTests.cs`, `BashLauncherRefusalTests.cs`, `WslgWalkTests.cs`.
 
 **How to work.**
-- One commit per task, test first, with a break-it-once check per key test. The commit message says which line you
-  changed and which test failed. Commit messages stay generic until publication: "run: refuse two argument shapes
-  (T69 task N)", no detail.
+- One commit per task, test first, with a break-it-once check per key test. Until publication a commit message names
+  only the task number, the member changed (`CheckSsh`, `WrapperValued`, …) and the row IDs (`S1`, `W13`), as in "run:
+  refuse two argument shapes (T69 task N; CheckSsh; S1, S2)": never a test name, an argument shape or a line number.
+  Put the break-it-once evidence (which line you changed, which test failed) in the report instead.
 - Run `./runtests.sh --unit` after each task, and the full `./runtests.sh` at the end.
 - No hardware suites, `ykman`, `sudo`, real YubiKeys or `~/.config/tswap`. Commits end with
   `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Use explicit-path commits. No push, no rebase.
@@ -60,7 +61,7 @@ a wrapper in `run`: it is in `BlockedCommands` (`:79`), so `run` refuses it outr
 | `TswapCore/Validation.cs` | `CheckSsh`; `WrapperValued` (new entries, one removed); a new private `WrapperFlags`; a new private helper `TakesNextWord`; `WrappedCommand`, `CheckWrapper`, `OwnOptions` and `FlockRunsShell` read it; chrt's and flock's leading-positional rules; a new refusal in `CheckWrapper` |
 | `TswapTests/RunWrapperOptionsTests.cs` (new) | Task 2's rows |
 | `TswapTests/InlineCodeBlockTests.cs` | Task 1's rows, added to the existing theories (no existing row changes) |
-| `docs/release-notes/` (the release brief's file) | one line, given in the report |
+| `docs/release-notes/` | nothing: T69 commits no release-note text. The line is given in the report and added in the release PR (Docs) |
 
 ## Task 1: ssh after `--`
 
@@ -159,7 +160,8 @@ does for the broker. A trusted wrapper's option word that this check can't expla
      the parser declares `optional_argument`);
    - a short cluster whose letters are all no-value letters, or no-value letters followed by one value-taking letter
      with the value attached after it (`-s9`, `-sKILL`, `-n5`, `-hhost`, `-oL`, `-c2n0` is not: `c` takes `2n0`);
-   - for nice, a legacy adjustment (`-10`, `--5`, `-+5`: `^-[-+]?[0-9]`, as `nice.c:121` tests it).
+   - for nice, a legacy adjustment (`-10`, `--5`, `-+5`): a word matching `^-[-+]?[0-9]`, which is the source's test
+     at `nice.c:123`, `s[0] == '-' && c_isdigit (s[1 + (s[1] == '-' || s[1] == '+')])`. It doesn't match `+5` or `5`.
 
    Anything else is unexplained: an abbreviated long option (getopt_long would accept `--sig`; this check doesn't
    resolve prefixes, fail closed), an option the parser doesn't have, or doas with any `--x` word. Reason:
@@ -174,7 +176,8 @@ does for the broker. A trusted wrapper's option word that this check can't expla
 closing rule is the broker's rule T applied to `run`. It doesn't break a documented use: no doc runs a trusted wrapper
 with an option (`grep -rn "tswap run (sudo|doas|timeout|…) -" docs` finds none). Every existing test row's options are
 modelled by the tables above: `sudo -E`, `-v`, `-l`, `-a`, `-s`, `-si`, `-Es`; `nice -n`; `stdbuf -o`; `time -f`;
-`ionice -t`; `chrt -f`, `-d -s …`; `flock -c`, `-xc`; `doas -a`, `-s`; `chroot --userspec`; `taskset`. The taskset path
+`ionice -t`; `chrt -f`, and `-d -s …` (that row is refused; once `-s` is removed in step 1, the closing rule refuses
+it, so don't add `-s` back to chrt's flags); `flock -c`, `-xc`; `doas -a`, `-s`; `chroot --userspec`; `taskset`. The taskset path
 stays as it is (unclean options make every later word a program position), because `TasksetWalkTests` pins it.
 
 ### Rows (`RunWrapperOptionsTests`; `GetBlockedInvocation` not null for refused, null for allowed; refused rows also assert the `Program` named)
@@ -255,9 +258,14 @@ brief's Task 2 commit, citing the sanction, and add broker-side rows: W1's and W
 
 ## Docs
 
-- **In the fix commits (before publication):** no doc text that describes either shape. Release-note line (give it in
-  the report; the release brief writes the notes): "run: two argument shapes that could run a command tswap didn't
-  check are now refused (advisory GHSA-3qjj-r586-r785)."
+- **In the fix commits:** no doc text that describes either shape, and no release-note text.
+- **Release order** (controller ruling, 2026-12-02):
+  1. The fix PR is opened.
+  2. CI runs.
+  3. It merges, and the release is tagged the same day.
+  4. The advisory is published right after the release exists, never before.
+- **The release-note line** is added in the release PR, not by T69. Give it in the report: "run: two argument shapes
+  that could run a command tswap didn't check are now refused (advisory GHSA-3qjj-r586-r785)."
 - **After publication** (a follow-up commit the owner asks for; draft it in the report, don't commit it):
   - `docs/security-model.md`, the "Casual exfiltration via `run`" row: "A wrapper tswap trusts (`sudo`, `timeout`,
     `flock`, `chrt`, …) with an option tswap doesn't know, or spelt in a form it doesn't parse (an abbreviation), is
@@ -307,3 +315,8 @@ Write it to `~/RiderProjects/tswap-wt/t69-report.md`, never into the repository.
   Also found:
   - an unknown sudo `-c` hides a later `-s` from `OwnOptions`, W8;
   - chrt's `-s` entry is not a chrt option.
+- **Round 2 (MiMo r1, 2026-12-02).** I-1: T69 commits no release-note text. The file-ownership row and the Docs
+  section now agree. The release order is stated in Docs, and the release-note line is added in the release PR. M-1:
+  nice's legacy test is spelt as the source's (`nice.c:123`), and the brief says which words it matches. M-2: chrt's
+  `-d -s` row is refused by the closing rule, and `-s` is not to be added back. M-3: until publication, commit
+  messages name only the task, the member and the row IDs, and the break-it-once evidence goes in the report.
