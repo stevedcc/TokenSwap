@@ -420,6 +420,33 @@ public sealed class SeenStateTests : IDisposable
         Assert.Equal([$"seen-keyring-{Prefix}"], _seen.KeyringFiles());
     }
 
+    /// <summary>Re-check round 2 (I-2): the literal part of tswap's name in another case is the same file where case doesn't count.</summary>
+    [Fact]
+    public void KeyringFiles_TheWholeNameInAnotherCase_ListedExactlyWhenRead()
+    {
+        var keyring = KeyringCodec.Encode(new Keyring(3, VaultId, 1, [Slot(1)]));
+        File.WriteAllBytes(Path.Combine(_dir, $"SEEN-KEYRING-{Prefix}"), keyring);
+        var read = _seen.ReadKeyring(VaultId).State != SeenFileState.Missing;
+        Assert.Equal(read, _seen.KeyringFiles().Contains($"seen-keyring-{Prefix}"));
+        Assert.Equal(CaseInsensitive(), read);
+    }
+
+    /// <summary>Re-check round 2 (I-2): a name with a trailing line feed is not tswap's name; it is never read, so never listed.</summary>
+    [Fact]
+    public void KeyringFiles_ANameWithATrailingLineFeed_NotListed()
+    {
+        try
+        {
+            File.WriteAllBytes(Path.Combine(_dir, $"seen-keyring-{Prefix}\n"), KeyringCodec.Encode(new Keyring(3, VaultId, 1, [Slot(1)])));
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException)
+        {
+            return; // a file system that refuses the name (Windows) can't hold such a file
+        }
+        Assert.Equal(SeenFileState.Missing, _seen.ReadKeyring(VaultId).State);
+        Assert.Empty(_seen.KeyringFiles());
+    }
+
     /// <summary>
     /// CI on macOS and Windows (01c9daa): KeyringFiles (restore-slots' offered copies) lists exactly the seen-keyring
     /// files the reads use. A file whose on-disk name differs from tswap's only in case is the file ReadKeyring reads on

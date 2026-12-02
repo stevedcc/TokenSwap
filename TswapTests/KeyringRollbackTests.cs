@@ -547,9 +547,9 @@ public sealed class KeyringRollbackTests : IDisposable
     [Fact]
     public void OnWindows_RestoreSlotsInstructionElevated_UsageLinesLiteralSudo()
     {
-        // The row's third clause (the record-store refusal stays literal sudo) is not observable through the CLI: on a
-        // classic vault CommandContext.Storage refuses first (implementation ruling M1), so that text never prints. It
-        // is built in VaultCommand from ctx.Prefix with a literal "sudo" and no ctx.Os, as vault merge's is.
+        // The row's third clause (the record-store refusal stays literal sudo) is asserted in
+        // OnAFolderWithNoVault_TheRecordStoreRefusal_LiteralSudo_OnEveryOs: it can't print on a classic vault or a record
+        // store, but it does on a config folder that holds neither.
         Join();
         _keys.PluggedIn = [SerialA];
         _desktop.Ok("", "names");
@@ -581,5 +581,27 @@ public sealed class KeyringRollbackTests : IDisposable
         Assert.DoesNotContain("differs", err);
         Assert.Equal(bytes, File.ReadAllBytes(path));
         Assert.Null(RecordVaultTestSupport.Store(_router).LoadConfig().KeyringFolder!.Seen);
+    }
+
+    /// <summary>
+    /// Re-check round 2 (I-1): the record-store refusal is observable where the config folder holds no record store and
+    /// no classic vault (no config.json at all): it reads literally "sudo" on every OS, Windows included.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OnAFolderWithNoVault_TheRecordStoreRefusal_LiteralSudo_OnEveryOs(bool windows)
+    {
+        using var empty = new FleetMachine("kr-empty", _keys);
+        if (windows)
+            empty.Os = System.Runtime.InteropServices.OSPlatform.Windows;
+        var restore = empty.Run("", "vault", "restore-slots");
+        Assert.Equal(1, restore.Exit);
+        Assert.Contains("'vault restore-slots' works on record-store vaults only. Convert this vault first: sudo tswap migrate --to-records", restore.Err);
+        Assert.DoesNotContain("(from an elevated command prompt)", restore.Err);
+        var accept = empty.Run("", "vault", "accept-rollback", "x");
+        Assert.Equal(1, accept.Exit);
+        Assert.Contains("'vault accept-rollback' works on record-store vaults only. Convert this vault first: sudo tswap migrate --to-records", accept.Err);
+        Assert.DoesNotContain("(from an elevated command prompt)", accept.Err);
     }
 }

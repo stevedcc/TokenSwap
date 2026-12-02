@@ -56,10 +56,7 @@ internal sealed partial class SeenState(string configDir, DirectoryOwnerMatcher 
 
     public string RecordsPath(byte[] vaultId) => Path.Combine(configDir, $"seen-records-{Prefix(vaultId)}.json");
 
-    public string KeyringPath(byte[] vaultId) => Path.Combine(configDir, $"seen-keyring-{Prefix(vaultId)}");
-
-    [GeneratedRegex("^seen-keyring-[0-9a-f]{16}$")]
-    private static partial Regex KeyringFileName();
+    public string KeyringPath(byte[] vaultId) => Path.Combine(configDir, KeyringName(Prefix(vaultId)));
 
     [GeneratedRegex(@"^-?[0-9]{1,19}\.[0-9]{1,10}@[0-9a-f]{32}\z")]
     private static partial Regex StampPattern();
@@ -72,23 +69,29 @@ internal sealed partial class SeenState(string configDir, DirectoryOwnerMatcher 
 
     /// <summary>
     /// The seen-keyring files in the config folder, by tswap's own (lower-case) names <c>seen-keyring-&lt;16 hex&gt;</c>,
-    /// ordinal: exactly the files <see cref="ReadKeyring"/> reads. A name on disk that differs from tswap's only in case
-    /// is listed (by tswap's name) when the file system resolves tswap's name to it (case-insensitive: macOS, Windows),
-    /// and left out where it is another file (case-sensitive). Temp files and other names never match.
+    /// ordinal: exactly the files <see cref="ReadKeyring"/> reads, by construction. Each name on disk that matches tswap's
+    /// shape in any case (the whole name, anchored with <c>\z</c>) gives a vault prefix; the prefix's path is built as
+    /// <see cref="KeyringPath"/> builds it, and listed when that path exists. So a case variant is listed where the file
+    /// system resolves tswap's path to it (case-insensitive) and left out where it is another file; a name with a trailing
+    /// line feed, a temp file or any other name gives no prefix.
     /// </summary>
     public IReadOnlyList<string> KeyringFiles()
     {
         if (!Directory.Exists(configDir))
             return [];
         return [.. Directory.EnumerateFiles(configDir).Select(Path.GetFileName).OfType<string>()
-            .Where(n => KeyringFileNameAnyCase().IsMatch(n))
-            .Select(n => n.ToLowerInvariant())
+            .Select(n => KeyringFileNameAnyCase().Match(n))
+            .Where(m => m.Success)
+            .Select(m => KeyringName(m.Groups[1].Value.ToLowerInvariant()))
             .Distinct(StringComparer.Ordinal)
-            .Where(n => KeyringFileName().IsMatch(n) && File.Exists(Path.Combine(configDir, n)))
+            .Where(n => File.Exists(Path.Combine(configDir, n)))
             .Order(StringComparer.Ordinal)];
     }
 
-    [GeneratedRegex("^seen-keyring-[0-9a-fA-F]{16}$")]
+    /// <summary>tswap's seen-keyring file name for a 16-hex vault prefix (what <see cref="KeyringPath"/> joins to the folder).</summary>
+    private static string KeyringName(string prefix) => $"seen-keyring-{prefix}";
+
+    [GeneratedRegex(@"^seen-keyring-([0-9a-f]{16})\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex KeyringFileNameAnyCase();
 
     // ---------------------------------------------------------------- seen-records
