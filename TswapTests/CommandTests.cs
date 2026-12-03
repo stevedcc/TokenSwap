@@ -933,11 +933,13 @@ public class CommandTests : IDisposable
         Assert.DoesNotContain(option, stderr);
     }
 
-    // Brief T69 Task 4 (C3): a python module named by a token is judged after substitution.
+    // Brief T69 Task 4 (C3): a python module named by a token is judged after substitution. Fix round 1: timeit runs the
+    // code in {{b}} once and exits, so a regression touches the marker and fails at once (code, the brief's module,
+    // opens a REPL on the PTY and waits).
     [Fact]
     public void Run_PythonModuleFromATokenWithCodeInAnother_IsRefusedAfterSubstitution()
     {
-        var (_, _, _, marker) = RunWithFlagAndCodeTokens("code", "python3", "-m", "{{a}}");
+        var (_, _, _, marker) = RunWithFlagAndCodeTokens("timeit", "python3", "-m", "{{a}}", "-n", "1", "-r", "1", "{{b}}");
 
         Assert.False(File.Exists(marker), "a refused command must not run");
     }

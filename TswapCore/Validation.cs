@@ -738,6 +738,14 @@ public static class Validation
     //               word naming one of them.
     //   NextWordLetters: letters that take the next word as their value while the rest of the cluster is still read
     //               as letters (bash -o/-O, dash -o: bash -oc errexit '...' runs the -c).
+    // Brief T69 Task 4:
+    //   InputValued: short letters whose value names a file of code or settings: checked by the code-file allow-list,
+    //               then for stdin (CodeFileRefusal). A letter here that is neither Valued nor AttachedOnly (bun's c)
+    //               has a value only after '='.
+    //   KnownLongPrefixes: a long option word starting with one of these is known (ruby's --enable-x; node's
+    //               attached-value forms such as --inspect=).
+    //   ConditionalValued: letters whose separate value is taken only when it is one of the listed values (julia's
+    //               -O and -g); an attached value is always theirs.
     private sealed record InterpreterSyntax(string Inline, string[] InlineLong, string Valued,
         string[] ValuedLong, string? EndsOptions = null, bool Plus = false, string AttachedOnly = "",
         string ScriptOption = "")
@@ -747,14 +755,6 @@ public static class Validation
         public string[] InputValuedLong { get; init; } = [];
         public bool StdinOptionNames { get; init; }
         public string NextWordLetters { get; init; } = "";
-        // Brief T69 Task 4:
-        //   InputValued: short letters whose value names a file of code or settings: checked by the code-file allow-list,
-        //               then for stdin (CodeFileRefusal). A letter here that is neither Valued nor AttachedOnly (bun's c)
-        //               has a value only after '='.
-        //   KnownLongPrefixes: a long option word starting with one of these is known (ruby's --enable-x; node's
-        //               attached-value forms such as --inspect=).
-        //   ConditionalValued: letters whose separate value is taken only when it is one of the listed values (julia's
-        //               -O and -g); an attached value is always theirs.
         public string InputValued { get; init; } = "";
         public string[] KnownLongPrefixes { get; init; } = [];
         public IReadOnlyDictionary<char, string[]> ConditionalValued { get; init; } = new Dictionary<char, string[]>();
@@ -928,9 +928,9 @@ public static class Validation
     ];
 
     // Brief T69 Task 4: node's options that load a module, a script, or a code, config, env or settings file (the
-    // code-or-settings set, 21 spellings of 19 options; -r is --require, --loader is --experimental-loader), whose value
-    // goes through the code-file allow-list and the stdin check. A name here that isn't in NodeValued never takes the next
-    // word: only its '=' value is checked.
+    // code-or-settings set, 20 spellings of 19 options; --loader is --experimental-loader, and -r, --require's letter, is
+    // NodeSyntax's InputValued), whose value goes through the code-file allow-list and the stdin check. A name here that
+    // isn't in NodeValued never takes the next word: only its '=' value is checked.
     private static readonly string[] NodeCodeOrSettings =
     [
         "--require", "--import", "--experimental-loader", "--loader", "--env-file", "--env-file-if-exists", "--config-file",
