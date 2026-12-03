@@ -373,6 +373,8 @@ public class InlineCodeBlockTests
     [InlineData("php", "-F", "./p.php")]
     [InlineData("php", "-S", "127.0.0.1:8000")]
     [InlineData("node", "--run", "build")]
+    // Task 4, fix round 1: YL19 (--config-file takes no next word).
+    [InlineData("node", "--config-file", "./x.js")]
     public void ScriptFileOrOrdinaryProgram_IsAllowed(params string[] argv)
     {
         Assert.Null(Validation.GetBlockedInvocation(argv));
@@ -591,6 +593,9 @@ public class InlineCodeBlockTests
     [InlineData("with no script file", "php", "-f")]
     [InlineData("with no script file", "php", "--file")]
     [InlineData("reads code from stdin", "php", "-f", "/dev/stdin")]
+    // Task 4, fix round 1: Y84 and Y85 (the short -r of node and bun).
+    [InlineData("reads code from stdin", "node", "-r", "/dev/stdin", "./x.js", "{{x}}")]
+    [InlineData("names code the check can't read", "bun", "-r", "data:text/javascript,console.log('{{x}}')", "./x.ts")]
     public void RefusedWithReason(string fragment, params string[] argv)
     {
         var blocked = Validation.GetBlockedInvocation(argv);
