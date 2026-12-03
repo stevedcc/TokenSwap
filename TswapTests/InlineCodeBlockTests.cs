@@ -207,6 +207,8 @@ public class InlineCodeBlockTests
     // Review fix I1: a stdin path in any spelling the system resolves.
     [InlineData("python3", "//dev//stdin", "{{x}}")]
     [InlineData("awk", "-f", "/dev/./stdin")]
+    // Brief T69 Task 1: S3.
+    [InlineData("ssh", "--", "host", "echo {{x}}")]
     public void InlineCodeOrBlockedProgram_IsRefused(params string[] argv)
     {
         Assert.NotNull(Validation.GetBlockedInvocation(argv));
@@ -301,9 +303,49 @@ public class InlineCodeBlockTests
     [InlineData("wsl", "--list")]
     [InlineData("wsl", "--status")]
     [InlineData("wsl", "--version")]
+    // Brief T69 Task 1: S4 to S7, S13, S25.
+    [InlineData("ssh", "--", "deploy@host")]
+    [InlineData("ssh", "-p", "2222", "--", "host")]
+    [InlineData("ssh", "-i", "{{x}}", "--", "host")]
+    [InlineData("ssh", "-i", "--", "host")]
+    [InlineData("ssh", "-o", "BatchMode=yes", "host")]
+    [InlineData("ssh", "-o", "Port={{x}}", "host")]
+    [InlineData("ssh", "-o", "\"ProxyCommand=sh", "host")]
     public void ScriptFileOrOrdinaryProgram_IsAllowed(params string[] argv)
     {
         Assert.Null(Validation.GetBlockedInvocation(argv));
+    }
+
+    // Brief T69: refused rows that also name their reason (S, X and Y rows).
+    [Theory]
+    // Task 1: S1, S2.
+    [InlineData("runs the command in a remote shell", "ssh", "--", "-p", "{{x}}", "host")]
+    [InlineData("runs the command in a remote shell", "ssh", "-i", "key", "--", "-oProxyCommand=x", "echo {{x}}")]
+    // Task 1: S8 to S24.
+    [InlineData("runs a command", "ssh", "-oProxyCommand=sh -c 'echo {{x}}'", "host")]
+    [InlineData("runs a command", "ssh", "-o", "localcommand=echo {{x}}", "-o", "PermitLocalCommand=yes", "host")]
+    [InlineData("runs a command", "ssh", "-o", "KnownHostsCommand sh -c 'echo {{x}}'", "host")]
+    [InlineData("runs a command", "ssh", "-o", "Include=/tmp/cfg", "host")]
+    [InlineData("reads its configuration from stdin", "ssh", "-F", "/dev/stdin", "host")]
+    [InlineData("runs a command", "ssh", "-voProxyCommand=sh -c 'echo {{x}}'", "host")]
+    [InlineData("runs a command", "ssh", "-vo", "ProxyCommand=sh -c 'echo {{x}}'", "host")]
+    [InlineData("runs a command", "ssh", "-o", " proxycommand = sh -c 'echo {{x}}'", "host")]
+    [InlineData("reads its configuration from stdin", "ssh", "-F/dev/stdin", "host")]
+    [InlineData("reads its configuration from stdin", "ssh", "-vF/dev/stdin", "host")]
+    [InlineData("reads its configuration from stdin", "ssh", "-vF", "/dev/stdin", "host")]
+    [InlineData("runs a command", "ssh", "-o", "\"ProxyCommand\"=sh -c 'echo {{x}}'", "host")]
+    [InlineData("runs a command", "ssh", "-o", "=ProxyCommand=sh -c 'echo {{x}}'", "host")]
+    [InlineData("runs a command", "ssh", "-o", "proxycommand\t= sh -c 'echo {{x}}'", "host")]
+    [InlineData("runs a command", "ssh", "-o", " \"ProxyCommand\" sh -c 'echo {{x}}'", "host")]
+    [InlineData("runs a command", "ssh", "-o", "ProxyCommand\n=sh -c 'echo {{x}}'", "host")]
+    [InlineData("runs a command", "ssh", "-o", "\"\"ProxyCommand=sh -c 'echo {{x}}'", "host")]
+    [InlineData("runs a command", "ssh", "-o", "Pr\"oxyCommand\"=sh -c 'echo {{x}}'", "host")]
+    public void RefusedWithReason(string fragment, params string[] argv)
+    {
+        var blocked = Validation.GetBlockedInvocation(argv);
+
+        Assert.NotNull(blocked);
+        Assert.Contains(fragment, blocked.Reason);
     }
 
     [Fact]

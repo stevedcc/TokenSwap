@@ -365,8 +365,6 @@ public class BrokerTemplateConfigTests : IDisposable
     [InlineData("R41", """["/usr/bin/awk", "-f", "prog.awk", "--file={x}", "data.txt"]""", 3)]
     [InlineData("R42", """["/usr/bin/awk", "-f", "prog.awk", "-i", "{x}"]""", 4)]
     [InlineData("R43", """["/usr/bin/expect", "-f", "s.exp", "-f", "{x}"]""", 4)]
-    [InlineData("R44", """["/usr/bin/ssh", "-oProxyCommand={x}", "host"]""", 1)]
-    [InlineData("R45", """["/usr/bin/ssh", "-o", "ProxyCommand={x}", "host"]""", 2)]
     [InlineData("R46", """["/usr/bin/awk", "-f", "prog.awk", "{file}"]""", 3)]
     [InlineData("R47", """["/usr/bin/npx", "--package={pkg}", "tool"]""", 1)]
     [InlineData("R48", """["/usr/bin/systemd-run", "--property={p}", "./deploy.sh"]""", 1)]
@@ -386,7 +384,6 @@ public class BrokerTemplateConfigTests : IDisposable
     [InlineData("R62", """["/usr/bin/rsync", "./src/", "host:/dst/", "-avze", "{rsh}"]""", 4)]
     [InlineData("R63", """["/usr/bin/rsync", "--rsy", "{x}", "./src/", "host:/dst/"]""", 2)]
     [InlineData("R64", """["/usr/bin/rsync", "-avze{x}", "./src/", "host:/dst/"]""", 1)]
-    [InlineData("R65", """["/usr/bin/ssh", "--", "-p", "{port}", "host"]""", 3)]
     [InlineData("R66", """["/usr/bin/php8.2", "{script}"]""", 1)]
     [InlineData("R67", """["/usr/bin/ruby3.1", "./x.rb", "{a}"]""", 2)]
     [InlineData("R68", """["/usr/bin/NODE22", "{f}"]""", 1)]
@@ -491,6 +488,10 @@ public class BrokerTemplateConfigTests : IDisposable
     [LinuxTheory("templates are Linux only (bwrap)")]
     [InlineData("R101", """["/usr/bin/ssh", "host", "{cmd}"]""", "runs the command in a remote shell")]
     [InlineData("R131", """["/usr/bin/wsl", "-x", "{a}", "-e", "./x"]""", "an option this check doesn't know")]
+    // Brief T69 Task 1: moved from the refused theory; run's check now refuses them first.
+    [InlineData("R44", """["/usr/bin/ssh", "-oProxyCommand={x}", "host"]""", "runs a command")]
+    [InlineData("R45", """["/usr/bin/ssh", "-o", "ProxyCommand={x}", "host"]""", "runs a command")]
+    [InlineData("R65", """["/usr/bin/ssh", "--", "-p", "{port}", "host"]""", "runs the command in a remote shell")]
     public void APlaceholderTheExistingCheckRefuses_KeepsItsMessage(string row, string argv, string expected)
     {
         Assert.Matches("^R[0-9]+$", row); // an R row

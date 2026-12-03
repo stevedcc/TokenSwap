@@ -1946,26 +1946,43 @@ public static class Validation
         return stop.StartsWith('-') ? new(program, DenoOptionsReason) : null;
     }
 
-    // ssh host [command]: a remote command is remote shell code.
+    // ssh host [command]: a remote command is remote shell code. Brief T69 Task 1: as OpenSSH reads its argv
+    // (openssh-portable 7eb0ba1cbe23, ssh.c): getopt stops at '--' (:742-743) and ssh records it (:1115-1116), the next
+    // word is the destination whatever it looks like (:1121-1155), and after a '--' every later word is the remote
+    // command (:1156-1159). Every word after the destination is refused (stricter than ssh's second option pass). An
+    // -o value naming a keyword that runs a command or loads configuration, and an -F value naming stdin, are refused
+    // wherever the cluster walk meets 'o' or 'F' (both are ordinary valued letters of ssh's getopt, :743-744).
     private static BlockedInvocation? CheckSsh(List<string> args)
     {
         string? host = null;
+        var terminated = false;
         for (var i = 0; i < args.Count; i++)
         {
             var arg = args[i];
             if (host is null)
             {
-                if (arg == "--")
+                if (!terminated && arg == "--")
+                {
+                    terminated = true;
                     continue;
-                if (arg.StartsWith('-') && arg.Length > 1)
+                }
+                if (!terminated && arg.StartsWith('-') && arg.Length > 1)
                 {
                     // Flags in a cluster, until a valued letter (whose value is attached or next).
                     for (var j = 1; j < arg.Length; j++)
                     {
-                        if (!SshValued.Contains(arg[j]))
+                        var letter = arg[j];
+                        if (!SshValued.Contains(letter))
                             continue;
+                        string? value;
                         if (j == arg.Length - 1)
-                            i++;
+                            value = ++i < args.Count ? args[i] : null;
+                        else
+                            value = arg[(j + 1)..];
+                        if (value is not null && letter == 'o' && SshCommandKeyword(value) is { } key)
+                            return new("ssh", $"'ssh -o {Printable(key)}' runs a command, which can transform and print secrets past redaction. {WayOut}");
+                        if (value is not null && letter == 'F' && IsInputPath(value))
+                            return new("ssh", $"'ssh -F {Printable(value)}' reads its configuration from stdin or the terminal, which can name a command that runs. {WayOut}");
                         break;
                     }
                     continue;
@@ -1976,6 +1993,90 @@ public static class Validation
             return new("ssh", $"'ssh {host} <command>' runs the command in a remote shell, which can transform and print secrets past redaction. Put the commands in a script on the remote host and run that, or pass the secret another way.");
         }
         return null;
+    }
+
+    // Brief T69 Task 1: ssh_config keywords that run a command (ProxyCommand, LocalCommand, KnownHostsCommand, the
+    // remote shell's RemoteCommand), Match (its exec criterion) and Include (further configuration), lower-cased as
+    // readconf.c compares them (openssh-portable 7eb0ba1cbe23). ssh itself refuses Match and Include on the command line
+    // (readconf.c:1923-1927, :2122-2126): refusing them here is an over-refusal, kept.
+    private static readonly HashSet<string> SshCommandKeywords = new(StringComparer.Ordinal)
+        { "proxycommand", "localcommand", "knownhostscommand", "remotecommand", "match", "include" };
+
+    private const string SshWhitespace = " \t\r\n";
+
+    /// <summary>
+    /// Brief T69 Task 1: the keyword of an ssh <c>-o</c> value when it is one of <see cref="SshCommandKeywords"/>, as typed
+    /// (before lower-casing); null otherwise, for a line ssh ignores, and for a keyword holding a placeholder (<c>{</c>,
+    /// judged after substitution). A port of process_config_line_depth's keyword lines (openssh-portable 7eb0ba1cbe23,
+    /// readconf.c:1226-1245): trailing <c>" \t\r\n\f"</c> stripped (never the first character), the first token
+    /// (<see cref="SshStrDelim"/>), the second when the first is empty, a NULL, empty, <c>\n</c> or <c>#</c> keyword
+    /// ignored, then ASCII lower-cased.
+    /// </summary>
+    private static string? SshCommandKeyword(string value)
+    {
+        var end = value.Length;
+        if (end == 0)
+            return null;
+        while (end - 1 > 0 && (SshWhitespace + "\f").Contains(value[end - 1]))
+            end--;
+        var line = value[..end];
+        int? pos = 0;
+        var keyword = SshStrDelim(line, ref pos);
+        if (keyword is null)
+            return null;
+        if (keyword.Length == 0)
+            keyword = SshStrDelim(line, ref pos);
+        if (keyword is null || keyword.Length == 0 || keyword[0] is '\n' or '#' || keyword.Contains('{'))
+            return null;
+        var lower = string.Concat(keyword.Select(c => c is >= 'A' and <= 'Z' ? (char)(c + 32) : c));
+        return SshCommandKeywords.Contains(lower) ? keyword : null;
+    }
+
+    /// <summary>
+    /// Brief T69 Task 1: one token of <paramref name="line"/> from <paramref name="pos"/>, as OpenSSH's strdelim_internal
+    /// reads it with split_equals set (openssh-portable 7eb0ba1cbe23, misc.c:497-535). The first of <c>" \t\r\n"</c>,
+    /// <c>"</c> or <c>=</c> ends it; none: the rest, and <paramref name="pos"/> becomes null (C's <c>*s = NULL</c>). A
+    /// <c>"</c> is deleted and the token runs to the next <c>"</c> (none: null, "no token"), the text before the first
+    /// quote joining it; then whitespace is skipped. Otherwise whitespace after the delimiter is skipped, and when the
+    /// delimiter was not <c>=</c>, one <c>=</c> and the whitespace after it.
+    /// </summary>
+    private static string? SshStrDelim(string line, ref int? pos)
+    {
+        if (pos is not { } start)
+            return null;
+        var k = line.IndexOfAny([' ', '\t', '\r', '\n', '"', '='], start);
+        if (k < 0)
+        {
+            pos = null;
+            return line[start..];
+        }
+        int p;
+        if (line[k] == '"')
+        {
+            var close = line.IndexOf('"', k + 1);
+            if (close < 0)
+            {
+                pos = null;
+                return null;
+            }
+            p = close + 1;
+            while (p < line.Length && SshWhitespace.Contains(line[p]))
+                p++;
+            pos = p;
+            return line[start..k] + line[(k + 1)..close];
+        }
+        var equals = line[k] == '=';
+        p = k + 1;
+        while (p < line.Length && SshWhitespace.Contains(line[p]))
+            p++;
+        if (p < line.Length && line[p] == '=' && !equals)
+        {
+            p++;
+            while (p < line.Length && SshWhitespace.Contains(line[p]))
+                p++;
+        }
+        pos = p;
+        return line[start..k];
     }
 
     // Options before the script name decide; everything after the script belongs to the script.
