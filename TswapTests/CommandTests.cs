@@ -920,6 +920,19 @@ public class CommandTests : IDisposable
     public void Run_WslExecProgramFromATokenWithCodeInAnother_IsRefusedAfterSubstitution() =>
         RunWithFlagAndCodeTokens("bash", "wsl", "-e", "{{a}}", "-c", "{{b}}");
 
+    // Brief T69 Task 2 (C1, C2): a wrapper option built from a token is judged after substitution.
+    [Theory]
+    [InlineData("-chro", "sudo", "-{{a}}", "/", "python3", "-c", "{{b}}")]
+    [InlineData("--sig", "timeout", "{{a}}", "5", "python3", "-c", "{{b}}")]
+    public void Run_WrapperOptionFromATokenWithCodeInAnother_IsRefusedAfterSubstitution(string option, params string[] command)
+    {
+        var (stdout, stderr, _, marker) = RunWithFlagAndCodeTokens(option, command);
+
+        Assert.False(File.Exists(marker), "a refused command must not run");
+        Assert.DoesNotContain(option, stdout);
+        Assert.DoesNotContain(option, stderr);
+    }
+
     // A word the post-substitution check refuses came from a secret's value, so
     // the refusal names the token, never the word.
     [Fact]

@@ -388,7 +388,6 @@ public class BrokerTemplateConfigTests : IDisposable
     [InlineData("R67", """["/usr/bin/ruby3.1", "./x.rb", "{a}"]""", 2)]
     [InlineData("R68", """["/usr/bin/NODE22", "{f}"]""", 1)]
     [InlineData("R69", """["/usr/bin/command", "{a}", "-v"]""", 1)]
-    [InlineData("R70", """["/usr/bin/sudo", "--chro", "{d}", "./deploy.sh"]""", 2)]
     [InlineData("R71", """["/usr/lib64/ld64.so.2", "{prog}"]""", 1)]
     [InlineData("R72", """["/usr/bin/bun", "add", "{pkg}"]""", 2)]
     [InlineData("R73", """["/usr/bin/bun", "run", "{x}"]""", 2)]
@@ -432,14 +431,12 @@ public class BrokerTemplateConfigTests : IDisposable
     [InlineData("R116", """["/usr/bin/rsync", "--dparam", "{p}", "--daemon"]""", 2)]
     [InlineData("R117", """["/usr/bin/flock", "--start", "0", "/run/lock/deploy", "{cmd}"]""", 4)]
     [InlineData("R118", """["/usr/bin/chrt", "-f", "-P", "100", "99", "{cmd}"]""", 5)]
-    [InlineData("R119", """["/usr/bin/sudo", "-c", "default", "./deploy.sh", "{a}"]""", 4)]
     [InlineData("R121", """["/usr/bin/wsl", "--unregister", "{name}"]""", 2)]
     [InlineData("R122", """["/usr/bin/wsl", "--export", "{name}", "./x.tar"]""", 2)]
     [InlineData("R123", """["/usr/bin/wsl", "--set-version", "{name}", "2"]""", 2)]
     [InlineData("R124", """["/usr/bin/rsync", "--dp", "{p}", "--daemon"]""", 2)]
     [InlineData("R125", """["/usr/bin/sudo", "-nu", "deploy", "./deploy.sh", "{a}"]""", 4)]
     [InlineData("R126", """["/usr/bin/sudo", "-B", "./deploy.sh", "{a}"]""", 3)]
-    [InlineData("R128", """["/usr/bin/sudo", "-u", "{user}"]""", 2)]
     [InlineData("R129", """["/usr/bin/strace", "-b", "execve", "wsl", "-d", "{distro}", "-e", "./x"]""", 5)]
     [InlineData("R130", """["/usr/bin/xvfb-run", "-w", "3", "wsl", "--export", "{name}", "./x.tar"]""", 5)]
     [InlineData("R134", """["/usr/bin/podman", "unshare", "./x", "{a}"]""", 3)]
@@ -492,6 +489,10 @@ public class BrokerTemplateConfigTests : IDisposable
     [InlineData("R44", """["/usr/bin/ssh", "-oProxyCommand={x}", "host"]""", "runs a command")]
     [InlineData("R45", """["/usr/bin/ssh", "-o", "ProxyCommand={x}", "host"]""", "runs a command")]
     [InlineData("R65", """["/usr/bin/ssh", "--", "-p", "{port}", "host"]""", "runs the command in a remote shell")]
+    // Brief T69 Task 2: R70 and R128 moved from the refused theory; R172 new.
+    [InlineData("R70", """["/usr/bin/sudo", "--chro", "{d}", "./deploy.sh"]""", "has an option tswap doesn't know")]
+    [InlineData("R128", """["/usr/bin/sudo", "-u", "{user}"]""", "with no command starts a shell")]
+    [InlineData("R172", """["/usr/bin/flock", "--start", "0", "/run/lock/x", "/bin/bash", "-c", "{code}"]""", "runs inline code")]
     public void APlaceholderTheExistingCheckRefuses_KeepsItsMessage(string row, string argv, string expected)
     {
         Assert.Matches("^R[0-9]+$", row); // an R row
@@ -532,6 +533,7 @@ public class BrokerTemplateConfigTests : IDisposable
     [InlineData("L28", """["/usr/bin/sudo", "-h", "{host}", "./deploy.sh"]""")]
     [InlineData("L29", """["/usr/bin/rsync", "-a", "--exclude", "{pat}", "./src/", "host:/dst/"]""")]
     [InlineData("L30", """["/usr/bin/ssh", "-i", "/keys/id_{n}", "host"]""")]
+    [InlineData("L31", """["/usr/bin/sudo", "-c", "default", "./deploy.sh", "{a}"]""")] // was R119 (T69: sudo's -c takes a value)
     [InlineData("IL1", """["/bin/bash", "./deploy.sh", "{a}"]""")]
     [InlineData("IL2", """["/usr/bin/python3", "-W", "ignore", "./x.py", "{a}"]""")]
     [InlineData("IL4", """["/usr/bin/sudo", "/usr/bin/node", "./x.js", "{a}"]""")]

@@ -449,18 +449,22 @@ public static class Validation
         return true;
     }
 
-    /// <summary>Brief T68: for a trusted wrapper at <paramref name="wrapperPos"/>, walk its words exactly as
-    /// <see cref="WrappedCommand"/> does (passing over <c>--</c>, a <see cref="WrapperValued"/> option and its value, sudo's
-    /// <c>VAR=value</c> operands and the <see cref="WrapperLeadingPositional"/> word) up to its command, and require every
+    /// <summary>Brief T68: for a trusted wrapper at <paramref name="wrapperPos"/>, walk its words (passing over <c>--</c>, a
+    /// <see cref="WrapperValued"/> option and its value, sudo's <c>VAR=value</c> operands and the
+    /// <see cref="WrapperLeadingPositional"/> word) up to its command, and require every
     /// option word met (a word starting with <c>-</c>) to be exactly <c>--</c>, exactly a <see cref="WrapperValued"/> entry,
     /// exactly a <see cref="WrapperZeroArgFlags"/> entry, or a short cluster every letter of which is one of
-    /// <see cref="WrapperZeroArgFlags"/>' letters for that wrapper (never a <see cref="WrapperValued"/> letter); for
+    /// <see cref="WrapperZeroArgFlags"/>' letters for that wrapper (never a <see cref="WrapperValued"/> letter, although
+    /// run's closing rule, brief T69, explains a cluster ending in one, such as <c>-nu</c>); for
     /// taskset, the clean option words <see cref="TasksetOptionsUnclean"/> accepts (letters <c>apchV</c>, its five long
     /// options) and its mask. A word starting with <c>-</c> is never a <c>VAR=value</c> operand, and a word holding a
     /// placeholder (the broker's <c>{name}</c>, any <c>{</c>) is never an explained option word. False at the first option
     /// word that isn't explained, and false when <see cref="WrappedCommand"/> finds no command (sudo with no command starts
     /// the target user's shell, reading the caller's input: fail closed). True otherwise, and true for a position that
-    /// isn't a trusted wrapper.</summary>
+    /// isn't a trusted wrapper. Brief T69: this walk no longer matches <see cref="WrappedCommand"/>'s
+    /// (<see cref="CommandIndex"/>): it reads no clusters with <see cref="TakesNextWord"/>, applies neither chrt's priority
+    /// and <c>--</c> rule nor flock's <c>--fd</c> rule, and still reads <c>-</c> words after <c>--</c> as options. That
+    /// only refuses more (rule T), and run's check, which every caller runs first, has the exact walk.</summary>
     internal static bool WrapperOptionsExplained(IReadOnlyList<string> argv, int wrapperPos)
     {
         var program = ProgramName(argv[wrapperPos]);
@@ -545,35 +549,11 @@ public static class Validation
 
     /// <summary>
     /// The position of the command the simple wrapper <paramref name="program"/> at <paramref name="i"/> runs, looking no
-    /// further than <paramref name="end"/>: its options and the values in <see cref="WrapperValued"/> skipped, and a
-    /// leading positional (<see cref="WrapperLeadingPositional"/>); null when it has none.
+    /// further than <paramref name="end"/>: its options and their values skipped, and its operand rules applied
+    /// (<see cref="CommandIndex"/>, brief T69); null when it has none.
     /// </summary>
-    private static int? WrappedCommand(IReadOnlyList<string> argv, int i, int end, string program)
-    {
-        WrapperValued.TryGetValue(program, out var valued);
-        var skipLeading = WrapperLeadingPositional.Contains(program);
-        for (var j = i + 1; j < end; j++)
-        {
-            var arg = argv[j];
-            if (arg == "--")
-                continue;
-            if (arg.StartsWith('-'))
-            {
-                if (valued is not null && valued.Contains(arg, StringComparer.Ordinal))
-                    j++;
-                continue;
-            }
-            if (arg.Contains('=') && !arg.StartsWith('/') && program.Equals("sudo", StringComparison.OrdinalIgnoreCase))
-                continue; // sudo VAR=value
-            if (skipLeading)
-            {
-                skipLeading = false;
-                continue;
-            }
-            return j;
-        }
-        return null;
-    }
+    private static int? WrappedCommand(IReadOnlyList<string> argv, int i, int end, string program) =>
+        CommandIndex(argv, i + 1, end, program);
 
     /// <summary>
     /// Brief T47: a token <c>run</c> substituted into argv: a secret token (<c>name</c>, <c>name:previous</c> or
@@ -1321,24 +1301,42 @@ public static class Validation
                 ? !TasksetLongOptions.Contains(a)
                 : !a.Skip(1).All(TasksetShortOptions.Contains));
 
-    // Wrapper options that take a separate value, so the value isn't taken for the command.
+    // Wrapper options that take a separate value, so the value isn't taken for the command. Brief T69 Task 2: for each
+    // trusted wrapper (TrustedWrappers), every option its own parser gives a value, checked against the source named.
     private static readonly Dictionary<string, string[]> WrapperValued = new(StringComparer.OrdinalIgnoreCase)
     {
+        // sudo-project/sudo 62dc2ea160e9, src/parse_args.c:110 ("+Aa:BbC:c:D:Eeg:Hh::iKklNnPp:R:r:SsT:t:U:u:Vv"), long
+        // options :113-146. -h is h:: (an attached value), and sudo itself takes the word after a bare -h as the host when
+        // it doesn't start with '-' and isn't VAR=value (:268-277, :370-383); otherwise -h is help and nothing runs. So
+        // listing -h here only over-reads where sudo runs nothing: keep it, don't make it attached-only.
         ["sudo"] = ["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-R", "-t", "-U", "-T", "--user", "--group",
             "--chdir", "--chroot", "--close-from", "--host", "--prompt", "--role", "--type",
-            "--command-timeout", "--other-user", "-a", "--auth-type"],
+            "--command-timeout", "--other-user", "-a", "--auth-type", "-c", "--login-class"],
+        // coreutils 4a2b8aa5d3e3, src/stdbuf.c:50-52, :323 ("+i:o:e:").
         ["stdbuf"] = ["-i", "-o", "-e", "--input", "--output", "--error"],
-        ["time"] = ["-f", "-o", "--format", "--output"],
-        ["flock"] = ["-w", "-E", "--timeout", "--wait", "--conflict-exit-code"],
+        // GNU time 1.9 (Fedora time-1.9-28: the binary's option string "+af:o:pqvV" and its --help). --output is
+        // getopt_long's abbreviation of --output-file, kept.
+        ["time"] = ["-f", "-o", "--format", "--output", "--output-file"],
+        // util-linux 902c296f8095, sys-utils/flock.c:237-253, :274 ("+:sexnoFuw:E:hV?"); v2.41 (:212-225, :245) has
+        // neither --start, --length nor --fd.
+        ["flock"] = ["-w", "-E", "--timeout", "--wait", "--conflict-exit-code", "--start", "--length", "--fd"],
+        // openbsd/src 03d53ff4bb1b, usr.bin/doas/doas.c:338 (getopt "a:C:Lnsu:", no long options).
         ["doas"] = ["-u", "-C", "-a"],
+        // coreutils 4a2b8aa5d3e3, src/timeout.c:102-107, :599 ("+fk:pqs:v").
         ["timeout"] = ["-s", "-k", "--signal", "--kill-after"],
+        // coreutils 4a2b8aa5d3e3, src/nice.c:57-63, :140 ("+n:").
         ["nice"] = ["-n", "--adjustment"],
-        ["ionice"] = ["-c", "-n", "-p", "--class", "--classdata", "--pid"],
+        // util-linux 902c296f8095, schedutils/ionice.c:141-148, :157 ("+n:c:p:P:u:tVh").
+        ["ionice"] = ["-c", "-n", "-p", "--class", "--classdata", "--pid", "-P", "-u", "--pgid", "--uid"],
         ["strace"] = ["-o", "-e", "-p", "-s", "-u"],
         ["ltrace"] = ["-o", "-e", "-p", "-s", "-u"],
         ["nsenter"] = ["-t", "--target"],
+        // coreutils 4a2b8aa5d3e3, src/chroot.c:56-58, :246 ("+", long options only).
         ["chroot"] = ["--userspec", "--groups"],
-        ["chrt"] = ["-s", "-T", "-D", "--sched-runtime", "--sched-period", "--sched-deadline"],
+        // util-linux 902c296f8095, schedutils/chrt.c:451-472, :480 ("+abdD:efiphmoOP:T:rRU:X:GvV"); v2.41 :397-413, :421.
+        // -s is no chrt option in either version: not listed (don't add it back).
+        ["chrt"] = ["-T", "-D", "--sched-runtime", "--sched-period", "--sched-deadline", "-P", "-U", "-X", "--clamp-min",
+            "--clamp-max"],
         ["runuser"] = ["-u", "-g", "-G", "--user", "--group", "--supp-group", "-s", "--shell", "-w", "--whitelist-environment"],
         ["npx"] = ["-p", "--package"],
         ["systemd-run"] = ["-p", "--property", "-u", "--unit", "-E", "--setenv", "-M", "--machine"],
@@ -1353,6 +1351,192 @@ public static class Validation
     // flock FILE cmd, chroot DIR cmd, taskset MASK cmd, chrt PRIO cmd).
     private static readonly HashSet<string> WrapperLeadingPositional = new(StringComparer.OrdinalIgnoreCase)
         { "timeout", "flock", "chroot", "taskset", "chrt" };
+
+    // Brief T69 Task 2: each trusted wrapper's options that take no value, from the same sources as WrapperValued (taskset
+    // keeps TasksetOptionsUnclean). Not T68a's narrower WrapperZeroArgFlags (the broker's rule T): don't merge them.
+    private static readonly Dictionary<string, string[]> WrapperFlags = new(StringComparer.OrdinalIgnoreCase)
+    {
+        // sudo-project/sudo 62dc2ea160e9, src/parse_args.c:110, :113-146.
+        ["sudo"] = ["-A", "-B", "-b", "-E", "-e", "-H", "-i", "-K", "-k", "-l", "-N", "-n", "-P", "-S", "-s", "-V", "-v",
+            "--background", "--preserve-env", "--edit", "--set-home", "--login", "--remove-timestamp", "--list",
+            "--preserve-groups", "--shell", "--validate", "--askpass", "--bell", "--help", "--reset-timestamp",
+            "--no-update", "--non-interactive", "--stdin", "--version"],
+        // openbsd/src 03d53ff4bb1b, usr.bin/doas/doas.c:338.
+        ["doas"] = ["-L", "-n", "-s"],
+        // coreutils 4a2b8aa5d3e3, src/timeout.c:102-107, :599.
+        ["timeout"] = ["-f", "-p", "-q", "-v", "--foreground", "--preserve-status", "--quiet", "--verbose", "--help",
+            "--version"],
+        // coreutils 4a2b8aa5d3e3, src/nice.c:57-63, :140; the legacy -N/--N/-+N adjustment (:123) is WrapperOptionExplained's.
+        ["nice"] = ["--help", "--version"],
+        // coreutils 4a2b8aa5d3e3, src/nohup.c:100 (parse_gnu_standard_options_only).
+        ["nohup"] = ["--help", "--version"],
+        // util-linux 902c296f8095, sys-utils/setsid.c:60-64, :73 ("+Vhcfw").
+        ["setsid"] = ["-c", "-f", "-w", "-V", "-h", "--ctty", "--fork", "--wait", "--version", "--help"],
+        // GNU time 1.9 (Fedora time-1.9-28, "+af:o:pqvV").
+        ["time"] = ["-a", "-p", "-q", "-v", "-V", "--append", "--portability", "--quiet", "--verbose", "--help", "--version"],
+        // coreutils 4a2b8aa5d3e3, src/stdbuf.c:50-52, :323.
+        ["stdbuf"] = ["--help", "--version"],
+        // util-linux 902c296f8095, schedutils/ionice.c:141-148, :157.
+        ["ionice"] = ["-t", "-V", "-h", "--ignore", "--help", "--version"],
+        // util-linux 902c296f8095, sys-utils/flock.c:237-253, :274 (-c/--command stay FlockRunsShell's).
+        ["flock"] = ["-s", "-e", "-x", "-n", "-o", "-F", "-u", "-h", "-V", "--shared", "--exclusive", "--unlock",
+            "--nonblocking", "--nb", "--close", "--no-fork", "--verbose", "--fcntl", "--help", "--version"],
+        // coreutils 4a2b8aa5d3e3, src/chroot.c:56-58, :246.
+        ["chroot"] = ["--skip-chdir", "--help", "--version"],
+        // util-linux 902c296f8095, schedutils/chrt.c:451-472, :480; v2.41 :397-413, :421.
+        ["chrt"] = ["-a", "-b", "-d", "-e", "-f", "-i", "-p", "-h", "-m", "-o", "-O", "-r", "-R", "-G", "-v", "-V",
+            "--all-tasks", "--batch", "--deadline", "--deadline-overrun", "--ext", "--fifo", "--idle", "--pid", "--help",
+            "--max", "--other", "--rr", "--reset-on-fork", "--reclaim-grub", "--verbose", "--version"],
+    };
+
+    /// <summary>
+    /// Brief T69 Task 2: whether the option word <paramref name="word"/> of the wrapper <paramref name="program"/> takes
+    /// the next word as its value: exactly a <see cref="WrapperValued"/> entry, or a short cluster (one <c>-</c>, two or
+    /// more letters) whose letters before the last are <see cref="WrapperFlags"/> letters and whose last letter is a
+    /// <see cref="WrapperValued"/> letter (<c>-nu</c>, <c>-fk</c>, <c>-Eu</c>).
+    /// </summary>
+    private static bool TakesNextWord(string program, string word)
+    {
+        if (!WrapperValued.TryGetValue(program, out var valued))
+            return false;
+        if (valued.Contains(word, StringComparer.Ordinal))
+            return true;
+        if (word.Length < 3 || word[0] != '-' || word[1] == '-' || !WrapperFlags.TryGetValue(program, out var flags))
+            return false;
+        for (var j = 1; j < word.Length - 1; j++)
+            if (!flags.Contains($"-{word[j]}", StringComparer.Ordinal))
+                return false;
+        return valued.Contains($"-{word[^1]}", StringComparer.Ordinal);
+    }
+
+    /// <summary>Brief T69 Task 2: sudo's <c>is_envar</c> (parse_args.c:275-277): a word that holds <c>=</c> and whose first
+    /// character is neither <c>/</c> nor <c>=</c>.</summary>
+    private static bool IsEnvVarOperand(string word) => word.Length > 0 && word[0] is not ('/' or '=') && word.Contains('=');
+
+    private static bool IsSudo(string program) => program.Equals("sudo", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Brief T69 Task 2: the option words of the wrapper <paramref name="program"/> in <paramref name="words"/> from
+    /// <paramref name="from"/> to <paramref name="end"/>, with their indexes: every word starting with <c>-</c> before its
+    /// first other word or <c>--</c>, a value word (<see cref="TakesNextWord"/>) skipped, not yielded, and for sudo the
+    /// <c>VAR=value</c> operands (<see cref="IsEnvVarOperand"/>) passed over, since sudo reads options again after them
+    /// (parse_args.c:275-300).
+    /// </summary>
+    private static IEnumerable<(string Word, int Index)> OwnOptionWords(string program, IReadOnlyList<string> words, int from, int end)
+    {
+        for (var i = from; i < end; i++)
+        {
+            var word = words[i];
+            if (word == "--")
+                yield break;
+            if (word.StartsWith('-'))
+            {
+                yield return (word, i);
+                if (TakesNextWord(program, word))
+                    i++;
+                continue;
+            }
+            if (IsSudo(program) && IsEnvVarOperand(word))
+                continue;
+            yield break;
+        }
+    }
+
+    // Brief T69 Task 2: nice's legacy adjustment (-10, --5, -+5), the source's test (coreutils nice.c:123).
+    private static readonly Regex NiceLegacyAdjustment = new("^-[-+]?[0-9]", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Brief T69 Task 2: whether the closing rule explains the option word <paramref name="word"/> of the trusted wrapper
+    /// <paramref name="program"/>: exactly <c>--</c>; <see cref="TakesNextWord"/>; exactly a <see cref="WrapperFlags"/>
+    /// entry; <c>--name=value</c> for a value-taking long option, or sudo's <c>--preserve-env=…</c> (optional_argument);
+    /// a short cluster of no-value letters, optionally ending in one value-taking letter with its value attached (the rest
+    /// of the word is the value: <c>-s9</c>, <c>-hhost</c>, <c>-c2n0</c>); for nice, a legacy adjustment. Anything else is
+    /// unexplained: an abbreviated long option, an option the parser doesn't have, a lone <c>-</c>.
+    /// </summary>
+    private static bool WrapperOptionExplained(string program, string word)
+    {
+        if (word == "--" || TakesNextWord(program, word))
+            return true;
+        WrapperValued.TryGetValue(program, out var valued);
+        WrapperFlags.TryGetValue(program, out var flags);
+        valued ??= [];
+        flags ??= [];
+        if (flags.Contains(word, StringComparer.Ordinal))
+            return true;
+        if (program.Equals("nice", StringComparison.OrdinalIgnoreCase) && NiceLegacyAdjustment.IsMatch(word))
+            return true;
+        if (word.StartsWith("--", StringComparison.Ordinal))
+            return word.IndexOf('=') is var eq and > 0 && word[..eq] is var name
+                && (valued.Contains(name, StringComparer.Ordinal) || (IsSudo(program) && name == "--preserve-env"));
+        if (word.Length < 2)
+            return false;
+        for (var j = 1; j < word.Length; j++)
+        {
+            var letter = $"-{word[j]}";
+            if (flags.Contains(letter, StringComparer.Ordinal))
+                continue;
+            return valued.Contains(letter, StringComparer.Ordinal) && j < word.Length - 1;
+        }
+        return true;
+    }
+
+    // Brief T69 Task 2: whether flock's options hold --fd (separate or --fd=N): then it has no lock file, and its first
+    // positional is the command (util-linux flock.c:358-381, use_fd).
+    private static bool FlockUsesFd(IReadOnlyList<string> words, int from, int end) =>
+        OwnOptionWords("flock", words, from, end).Any(o => o.Word == "--fd" || o.Word.StartsWith("--fd=", StringComparison.Ordinal));
+
+    /// <summary>
+    /// Brief T69 Task 2: the index of the command the wrapper <paramref name="program"/> runs, searching
+    /// <paramref name="words"/> from <paramref name="from"/> to <paramref name="end"/>; null when it has none. Before the
+    /// first <c>--</c>, a word starting with <c>-</c> is an option (its value skipped, <see cref="TakesNextWord"/>) and,
+    /// for sudo, a <c>VAR=value</c> word an operand passed over; from <c>--</c> on, every word is an operand, as getopt
+    /// reads it. Then the operand rules each wrapper applies after getopt: chrt's priority (one or more ASCII digits with
+    /// another word after it), then one <c>--</c> chrt skips at exec, then the command (util-linux chrt.c:611-622,
+    /// :686-690); flock's lock file unless its options hold <c>--fd</c> (flock.c:358-381); and the leading positional of
+    /// the other <see cref="WrapperLeadingPositional"/> wrappers.
+    /// </summary>
+    private static int? CommandIndex(IReadOnlyList<string> words, int from, int end, string program)
+    {
+        var chrt = program.Equals("chrt", StringComparison.OrdinalIgnoreCase);
+        var skipLeading = !chrt && WrapperLeadingPositional.Contains(program)
+            && !(program.Equals("flock", StringComparison.OrdinalIgnoreCase) && FlockUsesFd(words, from, end));
+        var ended = false;
+        for (var j = from; j < end; j++)
+        {
+            var arg = words[j];
+            if (!ended)
+            {
+                if (arg == "--")
+                {
+                    ended = true;
+                    continue;
+                }
+                if (arg.StartsWith('-'))
+                {
+                    if (TakesNextWord(program, arg))
+                        j++;
+                    continue;
+                }
+                if (IsSudo(program) && IsEnvVarOperand(arg))
+                    continue; // sudo VAR=value
+            }
+            if (chrt)
+            {
+                if (arg.Length > 0 && arg.All(char.IsAsciiDigit) && j + 1 < end)
+                    j++;
+                if (j < end && words[j] == "--")
+                    j++;
+                return j < end ? j : null;
+            }
+            if (skipLeading)
+            {
+                skipLeading = false;
+                continue;
+            }
+            return j;
+        }
+        return null;
+    }
 
     // Tools with subcommands: these subcommands run a command, the others don't.
     private static readonly HashSet<string> SubcommandTools = new(StringComparer.OrdinalIgnoreCase)
@@ -1416,8 +1600,17 @@ public static class Validation
             return null;
         }
 
-        WrapperValued.TryGetValue(program, out var valued);
-        var skipLeading = WrapperLeadingPositional.Contains(program);
+        // Brief T69 Task 2: the closing rule. Every option word of a trusted wrapper (taskset keeps its own rule, below)
+        // must be one its parser's table explains; any other could take the next word as its value and move where the
+        // command starts. A word holding a placeholder is judged after substitution (run checks the substituted argv
+        // again; the broker's rule T refuses it).
+        if (TrustedWrappers.Contains(program) && !program.Equals("taskset", StringComparison.OrdinalIgnoreCase))
+            foreach (var (option, _) in OwnOptionWords(program, args, 0, args.Count))
+                if (!option.Contains('{') && !WrapperOptionExplained(program, option))
+                    return new(program, $"'{program}' has an option tswap doesn't know ('{Printable(option)}'): it may take " +
+                        "the next word as its value, so where its command starts can't be told. Spell the option as " +
+                        $"'{program} --help' lists it, not abbreviated, or put the command in a script.");
+
         // Brief T64 review round 2 (C-F1): taskset with an option it wouldn't accept: every later checked program.
         if (TasksetOptionsUnclean(program, args))
         {
@@ -1426,26 +1619,10 @@ public static class Validation
                     return found;
             return null;
         }
-        for (var i = 0; i < args.Count; i++)
+        if (CommandIndex(args, 0, args.Count, program) is { } command)
         {
-            var arg = args[i];
-            if (arg == "--")
-                continue;
-            if (arg.StartsWith('-'))
-            {
-                if (valued is not null && valued.Contains(arg, StringComparer.Ordinal))
-                    i++;
-                continue;
-            }
-            if (arg.Contains('=') && !arg.StartsWith('/') && program.Equals("sudo", StringComparison.OrdinalIgnoreCase))
-                continue; // sudo VAR=value
-            if (skipLeading)
-            {
-                skipLeading = false;
-                continue;
-            }
             // The wrapped command, checked in full (a bare interpreter reading stdin is refused).
-            if (IsWrappedCheckedProgram(arg) && Wrapped(i) is { } wrapped)
+            if (IsWrappedCheckedProgram(args[command]) && Wrapped(command) is { } wrapped)
                 return wrapped;
             // Not a checked program, or one that passes. For a wrapper whose options this check knows
             // completely, it is the command (sudo apt install python3 passes). For any other wrapper it
@@ -1455,13 +1632,57 @@ public static class Validation
             // stdin included: failing closed.
             if (TrustedWrappers.Contains(program))
                 return null;
-            for (var k = i + 1; k < args.Count; k++)
+            for (var k = command + 1; k < args.Count; k++)
                 if (IsWrappedCheckedProgram(args[k]) && Wrapped(k) is { } later)
                     return later;
             return null;
         }
-        // No command at all: these wrappers then start a shell that reads stdin.
-        return ShellWhenNoCommand.Contains(program) ? NoCommandShell(program) : null;
+        // No command at all: these wrappers then start a shell that reads stdin. Brief T69 Task 2 (step 6): sudo too,
+        // unless one of its own options sets a mode that runs nothing.
+        return ShellWhenNoCommand.Contains(program) && !(IsSudo(program) && SudoModeRunsNothing(args))
+            ? NoCommandShell(program) : null;
+    }
+
+    /// <summary>
+    /// Brief T69 Task 2 (step 6): whether sudo's own options (<see cref="OwnOptionWords"/>) set a mode that runs nothing
+    /// when no command follows (sudo-project/sudo 62dc2ea160e9, src/parse_args.c): <c>-e</c>/<c>--edit</c> (:351-354),
+    /// <c>-K</c>/<c>--remove-timestamp</c> (:405-408), <c>-k</c>/<c>--reset-timestamp</c> (:536-540), <c>-l</c>/<c>--list</c>
+    /// (:416-423), <c>-V</c>/<c>--version</c> (:508-513), <c>-v</c>/<c>--validate</c> (:502-505), <c>--help</c>, and
+    /// <c>-h</c> when it is help: ending a cluster (<c>-nh</c>), or exactly <c>-h</c> with no host word after it (none, one
+    /// starting with <c>-</c>, or a <c>VAR=value</c> word; :268-277, :377-390). A mode letter counts inside a cluster of
+    /// no-value letters (<c>-nk</c>), as getopt reads it.
+    /// </summary>
+    private static bool SudoModeRunsNothing(List<string> args)
+    {
+        var flags = WrapperFlags["sudo"];
+        foreach (var (word, index) in OwnOptionWords("sudo", args, 0, args.Count))
+        {
+            if (word is "--edit" or "--remove-timestamp" or "--reset-timestamp" or "--list" or "--version" or "--validate"
+                or "--help")
+                return true;
+            if (word.Length < 2 || word[1] == '-')
+                continue;
+            for (var j = 1; j < word.Length; j++)
+            {
+                var letter = word[j];
+                if ("eKklVv".Contains(letter))
+                    return true;
+                if (letter == 'h')
+                {
+                    if (j < word.Length - 1)
+                        break; // -hhost: an attached host
+                    if (word.Length > 2)
+                        return true; // -nh: help
+                    var next = index + 1 < args.Count ? args[index + 1] : null;
+                    if (next is null || next.StartsWith('-') || IsEnvVarOperand(next))
+                        return true;
+                    break; // -h host
+                }
+                if (!flags.Contains($"-{letter}", StringComparer.Ordinal))
+                    break; // a value-taking letter: the rest is its value
+            }
+        }
+        return false;
     }
 
     // wsl.exe (microsoft/WSL at 65719878ad3c, src/windows/common/WslClient.cpp WslMain and ParseLegacyArguments; names in
@@ -1675,8 +1896,10 @@ public static class Validation
         return command;
     }
 
+    // Brief T69 Task 2 (step 6): sudo with no command and no mode option starts the target user's shell reading stdin
+    // (parse_args.c:532-543, :590-593, MODE_IMPLIED_SHELL); CheckWrapper keeps the modes that run nothing.
     private static readonly HashSet<string> ShellWhenNoCommand = new(StringComparer.OrdinalIgnoreCase)
-        { "nsenter", "runuser", "doas", "chroot", "unshare" };
+        { "nsenter", "runuser", "doas", "chroot", "unshare", "sudo" };
 
     // Wrappers whose options WrapperValued covers completely: their first positional argument
     // is the command.
@@ -1685,22 +1908,35 @@ public static class Validation
           "chroot", "taskset", "chrt" };
 
     // flock [options] FILE -c COMMAND: -c is flock's own when it comes before the file or right
-    // after it; a -c further on belongs to the wrapped command (flock FILE git -c x fetch).
+    // after it; a -c further on belongs to the wrapped command (flock FILE git -c x fetch). Brief T69 Task 2: the
+    // options' values by TakesNextWord; after '--' the words are operands, and FILE -c COMMAND is still decided after
+    // getopt (flock.c:358-381), so the shortcut holds there too; with --fd among its options flock has no lock file, so
+    // the first positional is the command and a -c after it is the command's.
     private static bool FlockRunsShell(List<string> args)
     {
-        string[] valued = ["-w", "-E", "--timeout", "--wait", "--conflict-exit-code"];
+        var fd = FlockUsesFd(args, 0, args.Count);
+        var ended = false;
         for (var i = 0; i < args.Count; i++)
         {
             var a = args[i];
-            if (a is "-c" or "--command" || a.StartsWith("--command=", StringComparison.Ordinal) || ShortCluster(a, "c", "wE"))
-                return true;
-            if (valued.Contains(a))
+            if (!ended)
             {
-                i++;
-                continue;
+                if (a == "--")
+                {
+                    ended = true;
+                    continue;
+                }
+                if (a is "-c" or "--command" || a.StartsWith("--command=", StringComparison.Ordinal) || ShortCluster(a, "c", "wE"))
+                    return true;
+                if (a.StartsWith('-'))
+                {
+                    if (TakesNextWord("flock", a))
+                        i++;
+                    continue;
+                }
             }
-            if (a.StartsWith('-'))
-                continue;
+            if (fd)
+                return false;
             // The lock file: only the argument right after it can still be flock's -c.
             return i + 1 < args.Count && args[i + 1] is "-c" or "--command";
         }
@@ -1724,21 +1960,9 @@ public static class Validation
     }
 
     // The wrapper's own options: everything before its command (the first positional argument,
-    // after skipping known option values).
-    private static List<string> OwnOptions(string program, List<string> args)
-    {
-        WrapperValued.TryGetValue(program, out var valued);
-        List<string> own = [];
-        for (var i = 0; i < args.Count; i++)
-        {
-            if (args[i] == "--" || !args[i].StartsWith('-'))
-                break;
-            own.Add(args[i]);
-            if (valued is not null && valued.Contains(args[i], StringComparer.Ordinal))
-                i++;
-        }
-        return own;
-    }
+    // after skipping known option values). Brief T69 Task 2: OwnOptionWords' walk (TakesNextWord, sudo's VAR=value).
+    private static List<string> OwnOptions(string program, List<string> args) =>
+        [.. OwnOptionWords(program, args, 0, args.Count).Select(o => o.Word)];
 
     private static bool IsInterpreter(string name) =>
         PythonName.IsMatch(name) || Interpreters.ContainsKey(name) || AwkNames.Contains(name)

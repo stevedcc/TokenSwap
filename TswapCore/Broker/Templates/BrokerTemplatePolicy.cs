@@ -841,6 +841,8 @@ public static class BrokerTemplateValidator
         }
 
         // chroot's leading positional (its folder): the first word after it that isn't an option or an option's value.
+        // Brief T69: unlike run's walk (Validation.CommandIndex) it still reads '-' words after '--' as options, which only
+        // refuses more.
         int? ChrootFolder(int p)
         {
             for (var j = p + 1; j < argv.Count; j++)

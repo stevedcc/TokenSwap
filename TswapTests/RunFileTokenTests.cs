@@ -881,6 +881,18 @@ public sealed class RunFileTokenTests : IDisposable
         Assert.Empty(RunFolders());
     }
 
+    // Brief T69 Task 2 (W26, W31): the walk lands on the command after a wrapper's '--' (and chrt's own second '--').
+    [Theory]
+    [InlineData("chroot", "--", "-d", "install", "{{@cfg}}")]
+    [InlineData("chrt", "-o", "--", "--", "install", "{{@cfg}}")]
+    public void RunFileToken_InstallAfterTheEndOfAWrappersOptions_Refused(params string[] argv)
+    {
+        var blocked = Validation.GetFileTokenRefusal(argv);
+
+        Assert.NotNull(blocked);
+        Assert.Equal("install", blocked.Program);
+    }
+
     // The word check also sees what {{name}} tokens expand to, so a secret whose value
     // is 'base64' can't stand in for the program. The refusal doesn't repeat the value.
     [Theory]
