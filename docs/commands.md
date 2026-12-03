@@ -32,6 +32,7 @@ This table lists each of their subcommands. "sudo" means it refuses to run witho
 | `slot stage` | no | Moves the enrolment files between the SSH session and the host's staging folder; refused under sudo on Unix |
 | `slot add` | sudo | Adds a plugged-in YubiKey (its OTP challenge-response, or a FIDO2 credential) or another brand's security key (a FIDO2 credential), or this machine's TPM or Secure Enclave, as a new slot: a new way to open the vault |
 | `broker serve` | no | Runs as the vault's own user; it refuses root |
+| `broker check` | no | Runs as the vault user and changes nothing; it refuses sudo and any other user |
 | `broker unlock` | no | Runs as the vault user; it refuses sudo |
 | `broker lock` | no | Runs as the vault user; it refuses sudo |
 | `broker status` | no | Runs as the vault user; it refuses sudo |
@@ -785,10 +786,10 @@ Print a shell completion script
 ### broker
 
 ```
-tswap broker <serve|unlock|lock|status|forward|call|route|socket|template> ...
+tswap broker <serve|check|unlock|lock|status|forward|call|route|socket|template> ...
 ```
 
-Credentials for containers that never hold them: HTTP routes, command templates and an ssh-agent (serve, and unlock|lock|status for a broker whose slot has the vault password, as the vault user; forward/call in the container; sudo for route|socket|template add|remove)
+Credentials for containers that never hold them: HTTP routes, command templates and an ssh-agent (serve and check, and unlock|lock|status for a broker whose slot has the vault password, as the vault user; forward/call in the container; sudo for route|socket|template add|remove)
 
 ### version
 

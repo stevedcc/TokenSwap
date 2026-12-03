@@ -151,7 +151,7 @@ sudo restorecon -v /usr/local/libexec/tswap-broker
 sudo restorecon -Rv /srv/tswap-broker
 ```
 
-**After every tswap upgrade** the copy and the module must follow the binary. The script `tswap installscript`
+Before it, run the new binary's `broker check` ([Upgrading](#upgrading)). **After every tswap upgrade** the copy and the module must follow the binary. The script `tswap installscript`
 generates does both on Linux: where `/usr/local/libexec/tswap-broker` exists it replaces it and runs `restorecon` on
 it, and where the `tswap-broker` module is loaded it reinstalls the module embedded in the binary; then restart the
 broker (`systemctl --user restart tswap-broker` as the vault user; the script names a running broker but restarts
@@ -937,7 +937,7 @@ check fails closed, so it also refuses common shapes no value could misuse: `pyt
 {a}`, `node --no-warnings ./x.js {a}`, `kubectl get pods -n {ns}`, `docker pull {image}`, `docker run img … {a}`,
 `kubectl set image deploy/x app={tag}`, `flock -n …`, `doas -n …`, `php -f x.php {a}`, `stdbuf -oL …`, and the rest
 of the list in those rules (none of which is refused for a subcommand beyond `run`'s exec words). Check your
-`broker.json` before upgrading.
+`broker.json` with the new binary's `broker check` before upgrading ([Upgrading](#upgrading)).
 
 ### Changed in v0.2.0 (breaking)
 
@@ -949,6 +949,46 @@ one rule is not in them: a bind may not be, contain or be inside the broker's ru
 the image; drop the bind if it was there only for the program. A template that sets a newly refused env
 name, even a harmless one such as `JAVA_HOME`, must drop it (or set it in a wrapper script under `/usr`):
 check templates before upgrading.
+
+## Upgrading
+
+A new tswap can refuse a `broker.json` the old one loaded (v0.3.3 does, see [Changed in v0.3.3](#changed-in-v033-breaking)).
+`serve` refuses the whole file at start, so a broker restarted after the upgrade doesn't start (a SIGHUP keeps the
+running config). Before installing a new tswap, run the **new** binary's `broker check` on the broker host itself (not
+inside a container), as the vault user. Copy the binary, as yourself (not root), into a fresh folder the vault user can
+read and that isn't mounted `noexec` (if `/var/tmp` is, use another folder the vault user can read):
+
+```bash
+dir=$(mktemp -d -p /var/tmp) && chmod 0755 "$dir"
+install -m 0755 ./tswap "$dir/tswap"            # the new release's binary
+sudo -iu vault "$dir/tswap" broker check
+rm -r "$dir"
+```
+
+Use `sudo -iu vault` (`-i`): plain `sudo -u vault` can keep your `HOME`, and `check` would read another folder. If the
+broker uses `TSWAP_CONFIG_DIR`, pass it through sudo, which resets the environment: `sudo -iu vault env
+TSWAP_CONFIG_DIR=/path/to/folder "$dir/tswap" broker check`.
+
+It prints `broker.json loads: <path>` (exit 0), or `broker.json does not load: <path>` and its problems, one per line,
+each in the words `serve` would print (exit 1): the first problem of each route, template, ssh key and socket, and the
+file-level ones; a second problem in the same entry shows on the next run. The lines quote your `broker.json` as
+`serve` does. A `warning:` line says when the folder holds no record-store vault (`serve` needs one; the exit code is
+still the file's). It writes nothing, takes no lock, and never unlocks the vault (no YubiKey, TPM, Secure Enclave or
+vault password). It runs only as the vault user (it refuses root and any other user): another user would resolve bind
+paths the vault user can't, and could pass a file `serve` then refuses.
+
+It checks the file: its routes, templates (their binds against this host), ssh key list and sockets, and the sockets'
+`container` bindings against this host's kernel and SELinux and its own cgroup view (the session you run it from, not
+the broker's unit). After a clean check, `serve` can still refuse to start, each time naming why, for what isn't in the
+file: no record-store vault, or a `config.json` that isn't a record store's; this machine's slot (one that needs a
+newer tswap, is corrupt, or is a FIDO2 slot); `broker.log` that can't be opened (for example a root-owned one left by
+an earlier run under sudo); the process hardening failing; an ssh key that can't be loaded (its secret can't be read,
+it isn't a usable private key, or two keys hold the same one); the socket folder (missing, a symlink, not the vault
+user's, writable by others, its lock file can't be created or another `serve` holds it, an entry in the way); listening
+on a socket (for example a path longer than the Unix limit); a password broker's control socket; and the cgroup view
+(`check` sees your session's cgroup, `serve` its unit's). A sandbox bwrap can't run doesn't stop `serve`: it refuses
+template calls and logs why. Fix what `check` names with the tswap you have (`sudo tswap broker template remove` and
+`add`), check again, then install (`tswap installscript`) and restart the broker.
 
 ## Platforms
 
