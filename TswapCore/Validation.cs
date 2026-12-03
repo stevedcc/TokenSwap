@@ -433,6 +433,12 @@ public static class Validation
                 var last = j == arg.Length - 1;
                 if (syntax.EndsOptions is not null && syntax.EndsOptions.Contains(letter))
                     break;
+                // Brief T69 Task 3: a NextWordLetters letter takes one next word, passed over, and the cluster goes on.
+                if (syntax.NextWordLetters.Contains(letter))
+                {
+                    i++;
+                    continue;
+                }
                 if (syntax.ScriptOption.Contains(letter) || syntax.Valued.Contains(letter))
                 {
                     if (last)
@@ -721,18 +727,108 @@ public static class Validation
     //               the rest of the cluster is the value, never the next argument.
     //   ScriptOption: a letter whose value is the script file (expect -f script.exp), checked
     //               like a script name (stdin is refused).
+    // Brief T69 Task 3:
+    //   KnownLong:  long options that take no value.
+    //   ClosedLong: a --name or --name=... word whose name is in none of InlineLong, ValuedLong and KnownLong is
+    //               refused (an option tswap doesn't know, or an abbreviation).
+    //   InputValuedLong: long options whose value (separate when the name is in ValuedLong, or after '=') is refused
+    //               when it names stdin or the terminal (IsInputPath).
+    //   StdinOptionNames: an -o/+o value (separate, or attached where o is Valued) that normalises (ASCII lower case,
+    //               '_' and '-' removed) to stdin or shinstdin is refused; with ClosedLong false (zsh), so is a --name
+    //               word naming one of them.
+    //   NextWordLetters: letters that take the next word as their value while the rest of the cluster is still read
+    //               as letters (bash -o/-O, dash -o: bash -oc errexit '...' runs the -c).
     private sealed record InterpreterSyntax(string Inline, string[] InlineLong, string Valued,
         string[] ValuedLong, string? EndsOptions = null, bool Plus = false, string AttachedOnly = "",
-        string ScriptOption = "");
+        string ScriptOption = "")
+    {
+        public string[] KnownLong { get; init; } = [];
+        public bool ClosedLong { get; init; }
+        public string[] InputValuedLong { get; init; } = [];
+        public bool StdinOptionNames { get; init; }
+        public string NextWordLetters { get; init; } = "";
+    }
 
-    private static readonly InterpreterSyntax ShellSyntax = new("cs", [], "oO", ["--rcfile", "--init-file"], Plus: true);
+    // Brief T69 Task 3: one syntax per shell, from each shell's own parser.
+    // GNU bash 5.3.9 (Fedora bash-5.3.9-3): bash --help ("-ilrsD or -c command or -O shopt_option", "-abefhkmnptuvxBCEHPT
+    // or -o option") and bash(1) OPTIONS; --rcf and --rcfile=x are "invalid option" (no abbreviations, no '=' form).
+    // --rpm-requires is Fedora's. sh may be bash or dash: bash's table (dash rejects the long options: over-refusal only).
+    private static readonly InterpreterSyntax BashSyntax = new("cs", [], "", ["--rcfile", "--init-file"], Plus: true)
+    {
+        InputValuedLong = ["--rcfile", "--init-file"],
+        KnownLong = ["--debug", "--debugger", "--dump-po-strings", "--dump-strings", "--help", "--login", "--noediting",
+            "--noprofile", "--norc", "--posix", "--pretty-print", "--restricted", "--rpm-requires", "--verbose", "--version"],
+        ClosedLong = true,
+        StdinOptionNames = true,
+        NextWordLetters = "oO",
+    };
+
+    // dash 0a896bfccbef (git.kernel.org/pub/scm/utils/dash/dash.git), src/options.c:66-80 (optnames, "stdin" at :73),
+    // :225-242 (-o takes the next word, minus_o at :234, and the cluster goes on). ash uses dash's table (busybox ash.c
+    // was not checked: it may over-refuse there).
+    private static readonly InterpreterSyntax DashSyntax = new("cs", [], "", [], Plus: true)
+    {
+        ClosedLong = true,
+        StdinOptionNames = true,
+        NextWordLetters = "o",
+    };
+
+    // zsh-users/zsh fc0197106219, Src/init.c:428-520 (parseopts: --version, --help, --emulate NAME, any other --name is
+    // the option name with '-' as '_'; -o NAME), Src/options.c:248, :279 (shinstdin, its alias stdin), :686-716
+    // (optlookup: lower-cased, '_' removed). -O is CORRECTALL, a flag (:324): not Valued. Option names aren't listed.
+    private static readonly InterpreterSyntax ZshSyntax = new("cs", [], "o", ["--emulate"], Plus: true)
+    {
+        KnownLong = ["--help", "--version"],
+        StdinOptionNames = true,
+    };
+
+    // ksh93/ksh 33b2131cc466, src/cmd/ksh93/sh/args.c:140-215 (A and o take opt_info.arg, R the KIA file),
+    // data/builtins.c:1581-1650. No long options known: refused.
+    private static readonly InterpreterSyntax KshSyntax = new("cs", [], "oAR", [], Plus: true)
+    {
+        ClosedLong = true,
+        StdinOptionNames = true,
+    };
+
+    // MirBSD/mksh 341752823184, sh_flags.opt:32-36 (o:, T:), :151-152 (-s, long name stdin).
+    private static readonly InterpreterSyntax MkshSyntax = new("cs", [], "oT", [], Plus: true)
+    {
+        ClosedLong = true,
+        StdinOptionNames = true,
+    };
+
+    // tcsh-org/tcsh deb2ee64d601, sh.c:890-897 (--version, --help), :909-1045 (letters: -b ends option parsing only
+    // after its word, so it is a plain letter here; -c; -i, -s, -t set nofile), :1048-1052. No -o/-O.
+    private static readonly InterpreterSyntax TcshSyntax = new("csti", [], "", [], Plus: true)
+    {
+        KnownLong = ["--version", "--help"],
+        ClosedLong = true,
+    };
+
+    // openbsd/src 03d53ff4bb1b, bin/csh/csh.c:335-410 (as tcsh: -i, -s, -t set nofile; an unknown letter is ignored, so
+    // no letter may stop the scan), :418. No long options (--version is a cluster of letters to it).
+    private static readonly InterpreterSyntax CshSyntax = new("csti", [], "", [], Plus: true)
+    {
+        ClosedLong = true,
+    };
+
+    // fish-shell/fish-shell fedc4bb3ec9f, src/bin/fish.rs:221-244 ("+hPilNnvc:C:p:d:f:D:o:" and the long table);
+    // crates/wgetopt/src/lib.rs:431-463, :520-521 (unique abbreviations of long options are accepted: refused here).
+    // s stays inline (fish rejects it); fish has no -O.
+    private static readonly InterpreterSyntax FishSyntax = new("csC", ["--command", "--init-command"], "opdfD",
+        ["--features", "--debug", "--debug-output", "--debug-stack-frames", "--profile", "--profile-startup"], Plus: true)
+    {
+        KnownLong = ["--interactive", "--login", "--no-config", "--no-execute", "--print-rusage-self",
+            "--print-debug-categories", "--private", "--help", "--version"],
+        ClosedLong = true,
+    };
 
     private static readonly Dictionary<string, InterpreterSyntax> Interpreters = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["sh"] = ShellSyntax, ["bash"] = ShellSyntax, ["zsh"] = ShellSyntax, ["dash"] = ShellSyntax,
-        ["ksh"] = ShellSyntax, ["mksh"] = ShellSyntax, ["ash"] = ShellSyntax, ["tcsh"] = ShellSyntax,
-        ["csh"] = ShellSyntax,
-        ["fish"] = ShellSyntax with { InlineLong = ["--command"] },
+        ["sh"] = BashSyntax, ["bash"] = BashSyntax, ["zsh"] = ZshSyntax, ["dash"] = DashSyntax,
+        ["ksh"] = KshSyntax, ["mksh"] = MkshSyntax, ["ash"] = DashSyntax, ["tcsh"] = TcshSyntax,
+        ["csh"] = CshSyntax,
+        ["fish"] = FishSyntax,
         ["perl"] = new("eE", [], "IMm", [], AttachedOnly: "x"),
         ["ruby"] = new("e", [], "IrCE", []),
         ["node"] = new("ep", ["--eval", "--print"], "rC", ["--require", "--import", "--loader", "--conditions"]),
@@ -2318,7 +2414,26 @@ public static class Validation
                 var name = arg.Split('=', 2)[0];
                 if (syntax.InlineLong.Contains(name, StringComparer.Ordinal))
                     return new(program, InlineReason(program, name));
-                if (syntax.ValuedLong.Contains(name, StringComparer.Ordinal) && !arg.Contains('='))
+                var valuedLong = syntax.ValuedLong.Contains(name, StringComparer.Ordinal);
+                // Brief T69 Task 3: a value naming stdin or the terminal; '=' value, or the next word when it is valued.
+                if (syntax.InputValuedLong.Contains(name, StringComparer.Ordinal))
+                {
+                    var value = arg.Contains('=') ? arg[(name.Length + 1)..] : valuedLong && i + 1 < args.Count ? args[i + 1] : null;
+                    if (value is not null && IsInputPath(value))
+                        return new(program, $"'{program} {Printable(name)} {Printable(value)}' reads code from stdin or the terminal, which can transform and print secrets past redaction. {WayOut}");
+                }
+                if (!arg.Contains('{') && !valuedLong && !syntax.KnownLong.Contains(name, StringComparer.Ordinal))
+                {
+                    // zsh (StdinOptionNames, not ClosedLong): any other --name is the option name, '-' read as '_'.
+                    if (syntax.StdinOptionNames && !syntax.ClosedLong)
+                    {
+                        if (IsStdinOptionName(name[2..]))
+                            return StdinOptionRefusal(program, arg);
+                    }
+                    else if (syntax.ClosedLong)
+                        return new(program, $"'{program} {Printable(arg)}': an option tswap doesn't know, or an abbreviation, which may take the next word or run code. Spell it as '{program} --help' lists it.");
+                }
+                if (valuedLong && !arg.Contains('='))
                     i++;
                 continue;
             }
@@ -2326,6 +2441,9 @@ public static class Validation
             {
                 // A short option cluster: inline letters refuse; a valued letter takes the rest of
                 // the cluster (or the next argument) as its value, so no later letter is read.
+                // Brief T69 Task 3: a NextWordLetters letter takes the next word (one more for each such letter) and the
+                // cluster goes on; an o value naming stdin is refused (StdinOptionNames).
+                var taken = 0;
                 for (var j = 1; j < arg.Length; j++)
                 {
                     var letter = arg[j];
@@ -2333,6 +2451,14 @@ public static class Validation
                         return null; // e.g. python -m module: the module is the script
                     if (syntax.Inline.Contains(letter) && arg[0] == '-')
                         return new(program, InlineReason(program, arg));
+                    if (syntax.NextWordLetters.Contains(letter))
+                    {
+                        var next = i + 1 + taken < args.Count ? args[i + 1 + taken] : null;
+                        taken++;
+                        if (letter == 'o' && next is not null && syntax.StdinOptionNames && !next.Contains('{') && IsStdinOptionName(next))
+                            return StdinOptionRefusal(program, $"{arg} {next}");
+                        continue;
+                    }
                     if (syntax.ScriptOption.Contains(letter))
                     {
                         // The value is the script file: attached, or the next argument. Options
@@ -2348,17 +2474,33 @@ public static class Validation
                         break; // any rest of the cluster is its value; never the next argument
                     if (syntax.Valued.Contains(letter))
                     {
-                        if (j == arg.Length - 1)
-                            i++;
+                        var last = j == arg.Length - 1;
+                        var value = last ? (i + 1 + taken < args.Count ? args[i + 1 + taken] : null) : arg[(j + 1)..];
+                        if (letter == 'o' && value is not null && syntax.StdinOptionNames && !value.Contains('{') && IsStdinOptionName(value))
+                            return StdinOptionRefusal(program, last ? $"{arg} {value}" : arg);
+                        if (last)
+                            taken++;
                         break;
                     }
                 }
+                i += taken;
                 continue;
             }
             return null; // the script file
         }
         return new(program, $"'{program}' with no script file reads code from stdin, which can transform and print secrets past redaction. {WayOut}");
     }
+
+    // Brief T69 Task 3: an -o value or zsh --name naming the stdin option (zsh's shinstdin and its alias stdin, mksh's
+    // and dash's stdin): ASCII lower case, '_' and '-' removed.
+    private static bool IsStdinOptionName(string name)
+    {
+        var normal = string.Concat(name.Where(c => c is not ('_' or '-')).Select(c => c is >= 'A' and <= 'Z' ? (char)(c + 32) : c));
+        return normal is "stdin" or "shinstdin";
+    }
+
+    private static BlockedInvocation StdinOptionRefusal(string program, string words) =>
+        new(program, $"'{program} {Printable(words)}' reads code from stdin, which can transform and print secrets past redaction. {WayOut}");
 
     private static string InlineReason(string program, string flag) =>
         $"'{program} {flag}' runs inline code, which can transform and print secrets past redaction. {WayOut}";

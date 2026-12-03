@@ -209,6 +209,9 @@ public class InlineCodeBlockTests
     [InlineData("awk", "-f", "/dev/./stdin")]
     // Brief T69 Task 1: S3.
     [InlineData("ssh", "--", "host", "echo {{x}}")]
+    // Brief T69 Task 3: csh and tcsh read on after '--' (pins).
+    [InlineData("csh", "--", "-c", "echo {{x}}")]
+    [InlineData("tcsh", "--", "-c", "echo {{x}}")]
     public void InlineCodeOrBlockedProgram_IsRefused(params string[] argv)
     {
         Assert.NotNull(Validation.GetBlockedInvocation(argv));
@@ -311,6 +314,18 @@ public class InlineCodeBlockTests
     [InlineData("ssh", "-o", "BatchMode=yes", "host")]
     [InlineData("ssh", "-o", "Port={{x}}", "host")]
     [InlineData("ssh", "-o", "\"ProxyCommand=sh", "host")]
+    // Brief T69 Task 3: XL1 to XL7, and the '--' pin.
+    [InlineData("bash", "--norc", "--rcfile", "./rc", "./x.sh", "{{x}}")]
+    [InlineData("fish", "--no-config", "./x.fish", "{{x}}")]
+    [InlineData("fish", "--debug-output", "/tmp/d", "./x.fish", "{{x}}")]
+    [InlineData("zsh", "-o", "errexit", "./x.zsh", "{{x}}")]
+    [InlineData("zsh", "--no-rcs", "./x.zsh", "{{x}}")]
+    [InlineData("dash", "-o", "errexit", "./x.sh", "{{x}}")]
+    [InlineData("tcsh", "-f", "./x.csh", "{{x}}")]
+    [InlineData("ksh", "-o", "pipefail", "./x.ksh", "{{x}}")]
+    [InlineData("tcsh", "-b", "./x.csh", "{{x}}")]
+    [InlineData("bash", "-eo", "pipefail", "./x.sh", "{{x}}")]
+    [InlineData("bash", "--", "./x.sh", "{{x}}")]
     public void ScriptFileOrOrdinaryProgram_IsAllowed(params string[] argv)
     {
         Assert.Null(Validation.GetBlockedInvocation(argv));
@@ -340,6 +355,40 @@ public class InlineCodeBlockTests
     [InlineData("runs a command", "ssh", "-o", "ProxyCommand\n=sh -c 'echo {{x}}'", "host")]
     [InlineData("runs a command", "ssh", "-o", "\"\"ProxyCommand=sh -c 'echo {{x}}'", "host")]
     [InlineData("runs a command", "ssh", "-o", "Pr\"oxyCommand\"=sh -c 'echo {{x}}'", "host")]
+    // Task 3: X1 to X33.
+    [InlineData("runs inline code", "fish", "-C", "echo {{x}}", "./x.fish")]
+    [InlineData("runs inline code", "fish", "--init-command", "echo {{x}}", "./x.fish")]
+    [InlineData("runs inline code", "fish", "--init-command=echo {{x}}", "./x.fish")]
+    [InlineData("an option tswap doesn't know", "fish", "--init", "echo {{x}}", "./x.fish")]
+    [InlineData("an option tswap doesn't know", "fish", "--comm", "echo {{x}}")]
+    [InlineData("runs inline code", "fish", "-p", "/tmp/p", "-c", "echo {{x}}")]
+    [InlineData("runs inline code", "fish", "--debug-output", "/tmp/d", "-c", "echo {{x}}")]
+    [InlineData("an option tswap doesn't know", "fish", "--profile-s", "/tmp/p", "-c", "echo {{x}}")]
+    [InlineData("reads code from stdin", "bash", "--rcfile", "/dev/stdin", "-i", "./x.sh", "{{x}}")]
+    [InlineData("reads code from stdin", "bash", "--init-file", "/proc/self/fd/0", "-i", "./x.sh", "{{x}}")]
+    [InlineData("reads code from stdin", "dash", "-o", "stdin", "./x.sh", "{{x}}")]
+    [InlineData("reads code from stdin", "mksh", "-ostdin", "./x.sh", "{{x}}")]
+    [InlineData("reads code from stdin", "zsh", "-o", "SHIN_STDIN", "./x.zsh", "{{x}}")]
+    [InlineData("reads code from stdin", "zsh", "--shin-stdin", "./x.zsh", "{{x}}")]
+    [InlineData("runs inline code", "zsh", "--emulate", "sh", "-c", "echo {{x}}")]
+    [InlineData("runs inline code", "tcsh", "-i", "./x.csh", "{{x}}")]
+    [InlineData("runs inline code", "csh", "-t", "./x.csh", "{{x}}")]
+    [InlineData("runs inline code", "mksh", "-T", "tty2", "-c", "echo {{x}}")]
+    [InlineData("runs inline code", "ksh", "-A", "arr", "-c", "echo {{x}}")]
+    [InlineData("an option tswap doesn't know", "bash", "--norcfile", "./x.sh", "{{x}}")]
+    [InlineData("runs inline code", "bash", "-oc", "errexit", "echo {{x}}")]
+    [InlineData("runs inline code", "bash", "-Oc", "extglob", "echo {{x}}")]
+    [InlineData("runs inline code", "dash", "-oc", "errexit", "echo {{x}}")]
+    [InlineData("runs inline code", "zsh", "-O", "-c", "echo {{x}}")]
+    [InlineData("runs inline code", "zsh", "-Oc", "echo {{x}}")]
+    [InlineData("runs inline code", "tcsh", "-bc", "echo {{x}}")]
+    [InlineData("runs inline code", "csh", "-bc", "echo {{x}}")]
+    [InlineData("runs inline code", "tcsh", "-bi", "./x.csh", "{{x}}")]
+    [InlineData("runs inline code", "tcsh", "-bs", "./x.csh", "{{x}}")]
+    [InlineData("runs inline code", "zsh", "-bc", "echo {{x}}")]
+    [InlineData("runs inline code", "csh", "-oc", "echo {{x}}")]
+    [InlineData("runs inline code", "csh", "-o", "-c", "echo {{x}}")]
+    [InlineData("runs inline code", "csh", "-os", "./x.csh", "{{x}}")]
     public void RefusedWithReason(string fragment, params string[] argv)
     {
         var blocked = Validation.GetBlockedInvocation(argv);

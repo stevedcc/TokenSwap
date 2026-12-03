@@ -412,7 +412,6 @@ public class BrokerTemplateConfigTests : IDisposable
     [InlineData("R96", """["/usr/bin/oc", "rsh", "-c", "c", "pod/x", "{cmd}"]""", 5)]
     [InlineData("R97", """["/usr/bin/node", "--env-file", ".env", "{script}"]""", 3)]
     [InlineData("R98", """["/usr/bin/php", "--php-ini", "./php.ini", "{script}"]""", 3)]
-    [InlineData("R99", """["/usr/bin/fish", "-C", "echo", "{script}"]""", 3)]
     [InlineData("R100", """["/usr/bin/node", "--no-warnings", "./x.js", "{a}"]""", 3)]
     [InlineData("R102", """["/lib/libc.musl-x86_64.so.1", "{prog}"]""", 1)]
     [InlineData("R103", """["/usr/bin/rsync", "{a}e", "{rsh}", "./src/", "host:/dst/"]""", 1, "a=[a-z./-]* dash")]
@@ -493,6 +492,8 @@ public class BrokerTemplateConfigTests : IDisposable
     [InlineData("R70", """["/usr/bin/sudo", "--chro", "{d}", "./deploy.sh"]""", "has an option tswap doesn't know")]
     [InlineData("R128", """["/usr/bin/sudo", "-u", "{user}"]""", "with no command starts a shell")]
     [InlineData("R172", """["/usr/bin/flock", "--start", "0", "/run/lock/x", "/bin/bash", "-c", "{code}"]""", "runs inline code")]
+    // Brief T69 Task 3: R99 moved from the refused theory.
+    [InlineData("R99", """["/usr/bin/fish", "-C", "echo", "{script}"]""", "runs inline code")]
     public void APlaceholderTheExistingCheckRefuses_KeepsItsMessage(string row, string argv, string expected)
     {
         Assert.Matches("^R[0-9]+$", row); // an R row
@@ -534,6 +535,8 @@ public class BrokerTemplateConfigTests : IDisposable
     [InlineData("L29", """["/usr/bin/rsync", "-a", "--exclude", "{pat}", "./src/", "host:/dst/"]""")]
     [InlineData("L30", """["/usr/bin/ssh", "-i", "/keys/id_{n}", "host"]""")]
     [InlineData("L31", """["/usr/bin/sudo", "-c", "default", "./deploy.sh", "{a}"]""")] // was R119 (T69: sudo's -c takes a value)
+    [InlineData("L32", """["/bin/bash", "-o", "pipefail", "./x.sh", "{a}"]""")] // brief T69 Task 3
+    [InlineData("L33", """["/bin/sh", "-o", "errexit", "./x.sh", "{a}"]""")] // brief T69 Task 3
     [InlineData("IL1", """["/bin/bash", "./deploy.sh", "{a}"]""")]
     [InlineData("IL2", """["/usr/bin/python3", "-W", "ignore", "./x.py", "{a}"]""")]
     [InlineData("IL4", """["/usr/bin/sudo", "/usr/bin/node", "./x.js", "{a}"]""")]
