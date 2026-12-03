@@ -791,6 +791,10 @@ public static class BrokerTemplateValidator
             int? found = null;
             for (var j = p + 1; j < argv.Count && found is null; j++)
             {
+                // Brief T69 Task 4 (C1): a valued option's separate value is never a script candidate (run now checks such a
+                // value for stdin, which would stop the probe there).
+                if (j > p + 1 && Validation.TakesSeparateValue(argv[p], argv[j - 1]))
+                    continue;
                 var literal = Lit(j);
                 if (!literal.StartsWith('-') && !literal.StartsWith('+') && Check(With(j, "/dev/stdin")))
                     found = j;
@@ -841,6 +845,8 @@ public static class BrokerTemplateValidator
         }
 
         // chroot's leading positional (its folder): the first word after it that isn't an option or an option's value.
+        // Brief T69: unlike run's walk (Validation.CommandIndex) it still reads '-' words after '--' as options, which only
+        // refuses more.
         int? ChrootFolder(int p)
         {
             for (var j = p + 1; j < argv.Count; j++)

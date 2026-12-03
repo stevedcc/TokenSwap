@@ -86,7 +86,8 @@ public sealed class RunWindowsWordingTests : IDisposable
     /// -File, an untrusted spelling, a script from stdin, no script or -NoExit), review fix G2's deno run -, and brief
     /// T51's four (deno with no script, deno with options but no subcommand, wsl in shell mode, a wsl option the check
     /// doesn't know): eighteen direct uses in all (G2's bare cmd reuses the no-command shell reason).
-    /// <c>run</c>'s Windows swap relies on each reason ending with the whole sentence.
+    /// <c>run</c>'s Windows swap relies on each reason ending with the whole sentence. Not every reason carries it: brief
+    /// T69's unknown-option reasons don't, and the swap leaves them unchanged.
     /// </summary>
     public static TheoryData<string[]> WayOutReasons =>
     [
