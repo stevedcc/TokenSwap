@@ -493,6 +493,8 @@ public class BrokerTemplateConfigTests : IDisposable
     [InlineData("R172", """["/usr/bin/flock", "--start", "0", "/run/lock/x", "/bin/bash", "-c", "{code}"]""", "runs inline code")]
     // Brief T69 Task 3: R99 moved from the refused theory.
     [InlineData("R99", """["/usr/bin/fish", "-C", "echo", "{script}"]""", "runs inline code")]
+    // Brief T69 Task 3, fix round 1: R173 new.
+    [InlineData("R173", """["/bin/bash", "+c", "{code}"]""", "runs inline code")]
     // Brief T69 Task 4: R75 moved from the refused theory.
     [InlineData("R75", """["/usr/bin/jshell", "./x.jsh", "{f}"]""", "reads code from stdin")]
     public void APlaceholderTheExistingCheckRefuses_KeepsItsMessage(string row, string argv, string expected)

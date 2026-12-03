@@ -398,8 +398,7 @@ public static class Validation
     /// <see cref="CheckInterpreter"/> reads them, a valued letter taking the rest of the cluster or the next word, which is
     /// then passed over), a long option (cut at <c>=</c>) is in <c>InlineLong</c> or <c>ValuedLong</c>, and a word that is
     /// exactly <c>--</c> is explained; a <c>+</c> word of a <c>Plus</c> shell is read as a cluster, as
-    /// <see cref="CheckInterpreter"/> reads it, except that <c>Inline</c> letters count only in a word starting with
-    /// <c>-</c>. True when the region holds no word; false at the first word that isn't explained. Rule D calls it only
+    /// <see cref="CheckInterpreter"/> reads it (its <c>Inline</c> letters too, T69 fix round 1). True when the region holds no word; false at the first word that isn't explained. Rule D calls it only
     /// for an interpreter that isn't in the all-after list (pwsh, powershell, deno and cmd, which have no table, are in that
     /// list, as is awk, which has no table either; expect, jshell and bun have tables but are in it too). For an
     /// interpreter with no table it returns false.</summary>
@@ -447,7 +446,8 @@ public static class Validation
                 }
                 if (syntax.AttachedOnly.Contains(letter))
                     break;
-                if (syntax.Inline.Contains(letter) && arg[0] == '-')
+                // Fix round 1: a shell reads a '+' cluster's inline and stdin letters as it reads the '-' cluster's.
+                if (syntax.Inline.Contains(letter))
                     continue;
                 return false;
             }
@@ -2812,7 +2812,9 @@ public static class Validation
                         // e.g. python -m module: the module is the script. Brief T69 Task 4: a standard-library module
                         // that runs code from its arguments or stdin is refused.
                         return python ? PythonModuleRefusal(program, "-m ", last ? next : arg[(j + 1)..]) : null;
-                    if (syntax.Inline.Contains(letter) && arg[0] == '-')
+                    // Brief T69 Task 3, fix round 1: a '+' cluster (only shells have Plus) too: bash's parse_shell_options
+                    // and zsh's parseopts read c and s whatever the sign (bash +c 'code' runs the code).
+                    if (syntax.Inline.Contains(letter))
                         return new(program, InlineReason(program, arg));
                     if (syntax.NextWordLetters.Contains(letter))
                     {

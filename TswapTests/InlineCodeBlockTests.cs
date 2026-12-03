@@ -430,6 +430,12 @@ public class InlineCodeBlockTests
     [InlineData("runs inline code", "csh", "-oc", "echo {{x}}")]
     [InlineData("runs inline code", "csh", "-o", "-c", "echo {{x}}")]
     [InlineData("runs inline code", "csh", "-os", "./x.csh", "{{x}}")]
+    // Task 3, fix round 1: X34 to X38 (a shell reads a '+' cluster's letters as the '-' cluster's).
+    [InlineData("runs inline code", "bash", "+c", "echo {{x}}")]
+    [InlineData("runs inline code", "zsh", "+c", "echo {{x}}")]
+    [InlineData("runs inline code", "bash", "+s", "./x.sh", "{{x}}")]
+    [InlineData("runs inline code", "mksh", "+c", "echo {{x}}")]
+    [InlineData("runs inline code", "ksh", "+s", "./x.sh", "{{x}}")]
     // Task 4: Y1 to Y80.
     [InlineData("standard-library module", "python3", "-m", "code")]
     [InlineData("standard-library module", "python3", "-mcode")]
