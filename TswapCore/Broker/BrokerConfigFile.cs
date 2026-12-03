@@ -1,7 +1,18 @@
 using System.Text;
+using TswapCore.Broker.SshAgent;
 using TswapCore.Broker.Templates;
 
 namespace TswapCore.Broker;
+
+/// <summary>Brief T70: what <c>broker check</c> found. <see cref="Loads"/> is true exactly when <see cref="Problems"/> is
+/// empty; <see cref="Warnings"/> are the loaded policy's (a refused file has none).</summary>
+public sealed record BrokerCheckResult(bool Loads, IReadOnlyList<string> Problems, IReadOnlyList<string> Warnings)
+{
+    /// <summary>A refused file: <paramref name="verdict"/> is serve's own message, first unless already in
+    /// <paramref name="collected"/>, so serve's message is always shown (fail closed).</summary>
+    internal static BrokerCheckResult Refused(string verdict, IReadOnlyList<string> collected) =>
+        new(false, collected.Contains(verdict) ? collected : [verdict, .. collected], []);
+}
 
 /// <summary>
 /// Reads and writes <c>broker.json</c> next to the vault's <c>config.json</c> (decision 9) through
@@ -48,9 +59,64 @@ public static class BrokerConfigFile
     /// </summary>
     public static BrokerPolicy Load(DirectoryOwnerMatcher owner, string configDir, IUnixOwnership? ownership = null, BrokerHostContext? host = null)
     {
-        var raw = ReadRaw(owner, configDir, ownership)
-            ?? throw new BrokerConfigException($"{PathIn(configDir)} does not exist. Add routes and sockets with 'sudo tswap broker route add' and 'sudo tswap broker socket add'.");
+        var raw = ReadExisting(owner, configDir, ownership);
         return BrokerPolicy.Validate(raw, HostFor(raw, configDir, host));
+    }
+
+    /// <summary>The raw config <see cref="Load"/> validates; a missing file is a <see cref="BrokerConfigException"/>.</summary>
+    private static BrokerConfig ReadExisting(DirectoryOwnerMatcher owner, string configDir, IUnixOwnership? ownership) =>
+        ReadRaw(owner, configDir, ownership)
+        ?? throw new BrokerConfigException($"{PathIn(configDir)} does not exist. Add routes and sockets with 'sudo tswap broker route add' and 'sudo tswap broker socket add'.");
+
+    /// <summary>The failures a load reports as a refused file (the kinds <see cref="BrokerPolicyHolder.TryReload"/> catches).</summary>
+    private static bool IsRefusal(Exception ex) => ex is TswapException or IOException or UnauthorizedAccessException;
+
+    /// <summary>
+    /// Brief T70: whether <c>broker serve</c> would start with this folder's <c>broker.json</c>, read-only: the file checks of
+    /// serve's start (D3's "yes" rows), in serve's order. Takes no lock and writes nothing.
+    /// </summary>
+    public static BrokerCheckResult Check(DirectoryOwnerMatcher owner, string configDir, BrokerHostContext? host,
+        BrokerContainerHost containerHost, IUnixOwnership? ownership = null)
+    {
+        BrokerConfig raw;
+        try
+        {
+            raw = ReadExisting(owner, configDir, ownership);
+        }
+        catch (Exception ex) when (IsRefusal(ex))
+        {
+            return BrokerCheckResult.Refused(ex.Message, []);
+        }
+
+        var effective = HostFor(raw, configDir, host);
+        BrokerPolicy policy;
+        try
+        {
+            policy = BrokerPolicy.Validate(raw, effective);
+        }
+        catch (Exception ex) when (IsRefusal(ex))
+        {
+            return BrokerCheckResult.Refused(ex.Message, BrokerPolicy.Problems(raw, effective));
+        }
+
+        // Serve's start checks on the loaded policy, each collected (serve stops at the first).
+        List<string> start = [];
+        if (policy.SshKeys.Count > 0)
+        {
+            try
+            {
+                SshAgentKeyLoader.Validate(policy);
+            }
+            catch (TswapException ex)
+            {
+                start.Add(ex.Message);
+            }
+        }
+        if (policy.Sockets.Count == 0)
+            start.Add(BrokerServer.NoSocketsText);
+        if (containerHost.StartRefusal(policy) is { } refusal)
+            start.Add(refusal);
+        return start.Count > 0 ? new(false, start, []) : new(true, [], policy.Warnings);
     }
 
     /// <summary>The host context for a config's templates: the given one, else the vault folder's own (only built when there are templates).</summary>
