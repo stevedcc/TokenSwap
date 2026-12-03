@@ -920,6 +920,47 @@ public class CommandTests : IDisposable
     public void Run_WslExecProgramFromATokenWithCodeInAnother_IsRefusedAfterSubstitution() =>
         RunWithFlagAndCodeTokens("bash", "wsl", "-e", "{{a}}", "-c", "{{b}}");
 
+    // Brief T69 Task 2 (C1, C2): a wrapper option built from a token is judged after substitution.
+    [Theory]
+    [InlineData("-chro", "sudo", "-{{a}}", "/", "python3", "-c", "{{b}}")]
+    [InlineData("--sig", "timeout", "{{a}}", "5", "python3", "-c", "{{b}}")]
+    public void Run_WrapperOptionFromATokenWithCodeInAnother_IsRefusedAfterSubstitution(string option, params string[] command)
+    {
+        var (stdout, stderr, _, marker) = RunWithFlagAndCodeTokens(option, command);
+
+        Assert.False(File.Exists(marker), "a refused command must not run");
+        Assert.DoesNotContain(option, stdout);
+        Assert.DoesNotContain(option, stderr);
+    }
+
+    // Brief T69 Task 4 (C3): a python module named by a token is judged after substitution. Fix round 1: timeit runs the
+    // code in {{b}} once and exits, so a regression touches the marker and fails at once (code, the brief's module,
+    // opens a REPL on the PTY and waits).
+    [Fact]
+    public void Run_PythonModuleFromATokenWithCodeInAnother_IsRefusedAfterSubstitution()
+    {
+        var (_, _, _, marker) = RunWithFlagAndCodeTokens("timeit", "python3", "-m", "{{a}}", "-n", "1", "-r", "1", "{{b}}");
+
+        Assert.False(File.Exists(marker), "a refused command must not run");
+    }
+
+    // Brief T69 Task 4 (Y42): node's --cpu-prof-dir takes the next word, so no script is left: refused before
+    // substitution, and the secret's value is printed in neither stream.
+    [Fact]
+    public void Run_NodeWithAValuedOptionAndNoScript_IsRefused_AndPrintsNoValue()
+    {
+        RunTswap("init", "--yubikey");
+        const string value = "y42-marker-value";
+        RunTswapWithStdin(value, "ingest", "x");
+
+        var (exit, stdout, stderr) = RunTswap("run", "--env", "X={{x}}", "node", "--cpu-prof-dir", "./x.js");
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains("with no script file", stderr);
+        Assert.DoesNotContain(value, stdout);
+        Assert.DoesNotContain(value, stderr);
+    }
+
     // A word the post-substitution check refuses came from a secret's value, so
     // the refusal names the token, never the word.
     [Fact]

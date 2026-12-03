@@ -681,9 +681,10 @@ public sealed partial class RunCommand : ICliCommand
         : "Use 'sudo ... get <name>' to retrieve a secret value.";
 
     /// <summary>
-    /// Brief T35: a refusal's reason for this OS. <see cref="Validation.GetBlockedInvocation"/> builds every reason
+    /// Brief T35: a refusal's reason for this OS. <see cref="Validation.GetBlockedInvocation"/> builds most reasons
     /// with the Unix way out, appended whole (also inside find -exec and wrapper prefixes); on Windows that sentence
-    /// is swapped for the PowerShell one. This relies on the sentence being appended whole, which
+    /// is swapped for the PowerShell one. Some reasons carry no way out (brief T69's unknown-option reasons, the ssh
+    /// remote command's), and are left as they are. This relies on the sentence being appended whole, which
     /// RunWindowsWordingTests.EveryWayOutReason_EndsWithTheWholeSentence pins.
     /// </summary>
     internal static string Reason(Validation.BlockedInvocation blocked, bool windows) =>
