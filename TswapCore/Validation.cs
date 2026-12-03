@@ -747,6 +747,17 @@ public static class Validation
         public string[] InputValuedLong { get; init; } = [];
         public bool StdinOptionNames { get; init; }
         public string NextWordLetters { get; init; } = "";
+        // Brief T69 Task 4:
+        //   InputValued: short letters whose value names a file of code or settings: checked by the code-file allow-list,
+        //               then for stdin (CodeFileRefusal). A letter here that is neither Valued nor AttachedOnly (bun's c)
+        //               has a value only after '='.
+        //   KnownLongPrefixes: a long option word starting with one of these is known (ruby's --enable-x; node's
+        //               attached-value forms such as --inspect=).
+        //   ConditionalValued: letters whose separate value is taken only when it is one of the listed values (julia's
+        //               -O and -g); an attached value is always theirs.
+        public string InputValued { get; init; } = "";
+        public string[] KnownLongPrefixes { get; init; } = [];
+        public IReadOnlyDictionary<char, string[]> ConditionalValued { get; init; } = new Dictionary<char, string[]>();
     }
 
     // Brief T69 Task 3: one syntax per shell, from each shell's own parser.
@@ -823,31 +834,347 @@ public static class Validation
         ClosedLong = true,
     };
 
+    // Brief T69 Task 4: node's options, generated mechanically from nodejs/node src/node_options.cc and node_options.h at
+    // 8612d93aed94 (main), v20.18.0, v22.20.0 and v24.13.0: every AddOption classified by the type of the member it binds
+    // (bool, BOOL_FIELD, NoOp and V8Option{} are flags; any other type takes a value, separate or after '='), every AddAlias
+    // by the last token it expands to (a literal value makes it a flag), the union across the pins. An option whose arity
+    // differs between pins (--stack-trace-limit, --experimental-config-file) is in neither list: refused bare, its '='
+    // form known (NodeAttachedForms). main rewrites the three config-file options' bare forms to '=' forms
+    // (node_config_file.cc:25-28, :45-66, :82-86), so --config-file and --experimental-default-config-file are flags.
+    // Recheck when a new Node major is released.
+    private static readonly string[] NodeValued =
+    [
+            "--allow-env", "--allow-fs-read", "--allow-fs-write", "--bench-gc", "--bench-isolation",
+            "--bench-name-pattern", "--bench-reporter", "--bench-reporter-destination", "--bench-samples",
+            "--bench-warmup", "--build-sea", "--build-snapshot-config", "--conditions", "--cpu-prof-dir",
+            "--cpu-prof-interval", "--cpu-prof-name", "--debug-port", "--diagnostic-dir", "--disable-proto",
+            "--disable-warning", "--dns-result-order", "--env-file", "--env-file-if-exists", "--eval",
+            "--experimental-default-type", "--experimental-loader", "--experimental-package-map",
+            "--experimental-policy", "--experimental-sea-config", "--experimental-test-isolation",
+            "--experimental-test-tag-filter", "--heap-prof-dir", "--heap-prof-interval", "--heap-prof-name",
+            "--heapsnapshot-near-heap-limit", "--heapsnapshot-signal", "--icu-data-dir", "--import", "--input-type",
+            "--inspect-port", "--inspect-publish-uid", "--loader", "--localstorage-file", "--max-http-header-size",
+            "--max-old-space-size-percentage", "--network-family-autoselection-attempt-timeout", "--openssl-config",
+            "--policy-integrity", "--process-timeout", "--redirect-warnings", "--report-dir", "--report-directory",
+            "--report-filename", "--report-signal", "--require", "--run", "--secure-heap", "--secure-heap-min",
+            "--security-revert", "--security-reverts", "--snapshot-blob", "--test-concurrency",
+            "--test-coverage-branches", "--test-coverage-exclude", "--test-coverage-functions",
+            "--test-coverage-include", "--test-coverage-lines", "--test-global-setup", "--test-isolation",
+            "--test-name-pattern", "--test-random-seed", "--test-reporter", "--test-reporter-destination",
+            "--test-rerun-failures", "--test-shard", "--test-skip-pattern", "--test-timeout", "--title",
+            "--tls-cipher-list", "--tls-keylog", "--trace-event-categories", "--trace-event-file-pattern",
+            "--trace-require-module", "--unhandled-rejections", "--use-largepages", "--v8-pool-size", "--vfs-load",
+            "--watch-kill-signal", "--watch-path", "-C", "-e", "-pe", "-r"
+    ];
+
+    private static readonly string[] NodeFlags =
+    [
+            "--test-randomize", // spelt as the program spells it
+            "--abort-on-uncaught-exception", "--addons", "--allow-addons", "--allow-child-process", "--allow-ffi",
+            "--allow-fs-vfs", "--allow-inspector", "--allow-net", "--allow-openssl-store", "--allow-wasi",
+            "--allow-worker", "--async-context-frame", "--bench", "--build-snapshot", "--check", "--completion-bash",
+            "--config-file", "--cpu-prof", "--debug", "--debug-arraybuffer-allocations", "--debug-brk",
+            "--deprecation", "--disable-sigusr1", "--disable-wasm-trap-handler",
+            "--disallow-code-generation-from-strings", "--enable-etw-stack-walking", "--enable-fips",
+            "--enable-fips-indicator-events", "--enable-network-family-autoselection", "--enable-source-maps",
+            "--entry-url", "--es-module-specifier-resolution", "--experimental-abortcontroller",
+            "--experimental-addon-modules", "--experimental-async-context-frame", "--experimental-bench",
+            "--experimental-default-config-file", "--experimental-detect-module", "--experimental-dtls",
+            "--experimental-eventsource", "--experimental-fetch", "--experimental-ffi",
+            "--experimental-global-customevent", "--experimental-global-navigator",
+            "--experimental-global-webcrypto", "--experimental-import-meta-resolve", "--experimental-import-text",
+            "--experimental-inspector-network-resource", "--experimental-json-modules", "--experimental-modules",
+            "--experimental-network-imports", "--experimental-network-inspection", "--experimental-permission",
+            "--experimental-print-required-tla", "--experimental-quic", "--experimental-repl-await",
+            "--experimental-report", "--experimental-require-module", "--experimental-shadow-realm",
+            "--experimental-specifier-resolution", "--experimental-sqlite", "--experimental-storage-inspection",
+            "--experimental-stream-iter", "--experimental-strip-private-modules", "--experimental-strip-types",
+            "--experimental-test-coverage", "--experimental-test-module-mocks", "--experimental-test-snapshots",
+            "--experimental-top-level-await", "--experimental-transform-types", "--experimental-vfs",
+            "--experimental-vm-modules", "--experimental-wasi-unstable-preview1", "--experimental-wasm-modules",
+            "--experimental-web-worker", "--experimental-websocket", "--experimental-webstorage",
+            "--experimental-worker", "--experimental-worker-inspection", "--expose-gc", "--expose-internals",
+            "--extra-info-on-fatal-exception", "--force-async-hooks-checks", "--force-context-aware", "--force-fips",
+            "--force-node-api-uncaught-exceptions-policy", "--frozen-intrinsics", "--global-search-paths",
+            "--harmony-shadow-realm", "--heap-prof", "--help", "--hide-internal-stack-frames", "--http-parser",
+            "--huge-max-old-generation-size", "--insecure-http-parser", "--inspect", "--inspect-brk",
+            "--inspect-brk-node", "--inspect-wait", "--interactive", "--interpreted-frames-native-stack",
+            "--jitless", "--max-heap-size", "--max-old-space-size", "--max-semi-space-size", "--napi-modules",
+            "--network-family-autoselection", "--node-memory-debug", "--node-snapshot", "--openssl-legacy-provider",
+            "--openssl-shared-config", "--pending-deprecation", "--perf-basic-prof",
+            "--perf-basic-prof-only-functions", "--perf-prof", "--perf-prof-unwinding-info", "--permission",
+            "--permission-audit", "--preserve-symlinks", "--preserve-symlinks-main", "--print",
+            "--process-timeout-worker-stacks", "--prof", "--prof-process", "--report-compact",
+            "--report-exclude-env", "--report-exclude-network", "--report-on-fatalerror",
+            "--report-on-process-timeout", "--report-on-signal", "--report-uncaught-exception", "--require-module",
+            "--strip-types", "--test", "--test-coverage-include-all", "--test-forbid-only", "--test-force-exit",
+            "--test-only", "--test-udp-no-try-send", "--test-update-snapshots",
+            "--throw-deprecation", "--tls-max-v1.2", "--tls-max-v1.3", "--tls-min-v1.0", "--tls-min-v1.1",
+            "--tls-min-v1.2", "--tls-min-v1.3", "--trace-atomics-wait", "--trace-deprecation", "--trace-env",
+            "--trace-env-js-stack", "--trace-env-native-stack", "--trace-events-enabled", "--trace-exit",
+            "--trace-promises", "--trace-sigint", "--trace-sync-io", "--trace-tls", "--trace-uncaught",
+            "--trace-warnings", "--track-heap-objects", "--use-bundled-ca", "--use-env-proxy", "--use-openssl-ca",
+            "--use-system-ca", "--v8-options", "--verify-base-objects", "--version", "--warnings", "--watch",
+            "--watch-preserve-output", "--webstorage", "--worker-snapshot", "--zero-fill-buffers", "-c", "-h", "-i",
+            "-p", "-v"
+];
+
+    // Node's attached-value registrations (--inspect= and so on): a word --name=value is known. For the first seven the
+    // bare --name is a flag; the last two are the arity conflicts, refused bare.
+    private static readonly string[] NodeAttachedForms =
+    [
+            "--debug-brk=", "--debug=", "--force-fips=", "--inspect-brk-node=", "--inspect-brk=", "--inspect-wait=",
+            "--inspect=", "--stack-trace-limit=", "--experimental-config-file="
+    ];
+
+    // Brief T69 Task 4: node's options that load a module, a script, or a code, config, env or settings file (the
+    // code-or-settings set, 21 spellings of 19 options; -r is --require, --loader is --experimental-loader), whose value
+    // goes through the code-file allow-list and the stdin check. A name here that isn't in NodeValued never takes the next
+    // word: only its '=' value is checked.
+    private static readonly string[] NodeCodeOrSettings =
+    [
+        "--require", "--import", "--experimental-loader", "--loader", "--env-file", "--env-file-if-exists", "--config-file",
+        "--experimental-config-file", "--experimental-default-config-file", "--experimental-package-map",
+        "--experimental-policy", "--test-reporter", "--bench-reporter", "--test-global-setup", "--snapshot-blob",
+        "--build-snapshot-config", "--experimental-sea-config", "--build-sea", "--openssl-config", "--vfs-load",
+    ];
+
+    // Brief T69 Task 4: bun's options, generated from oven-sh/bun c24943ad0fae, src/runtime/cli/Arguments.rs (the
+    // parse_param! groups at :136-430 and :626-640; commented-out lines skipped): a spec with <...> takes a value (the next
+    // word or after '='), <...>? an optional value (a flag here: attached only), none a flag. -d/--define,
+    // --jsx-factory and --jsx-fragment are inline code (InlineLong), not listed here.
+    private static readonly string[] BunValued =
+    [
+            "--aot-checked", "--aot-decode-crash-report", "--aot-graph-fd", "--breakpoint-resolve", "--conditions",
+            "--console-depth", "--cpu-prof-dir", "--cpu-prof-interval", "--cpu-prof-name", "--cron-period",
+            "--cron-title", "--cwd", "--disable-warning", "--dns-result-order", "--drop", "--elide-lines",
+            "--env-file", "--eval", "--extension-order", "--feature", "--fetch-preconnect", "--filter",
+            "--heap-prof-dir", "--heap-prof-interval", "--heap-prof-name", "--import", "--install",
+            "--jsx-import-source", "--jsx-runtime", "--loader", "--main-fields", "--max-http-header-size",
+            "--origin", "--port", "--preload", "--print", "--redirect-warnings", "--require", "--shell",
+            "--stack-trace-limit", "--title", "--trace-event-categories", "--trace-event-file-pattern",
+            "--tsconfig-override", "--unhandled-rejections", "--user-agent", "--watch-kill-signal", "-F", "-e", "-l",
+            "-p", "-r", "-u"
+    ];
+
+    private static readonly string[] BunFlags =
+    [
+            "--config", "--disallow-code-generation-from-strings", "--inspect", "--inspect-brk", "--inspect-wait",
+            "-c", "--aot", "--aot-allow-code-from-disk", "--aot-build-id", "--aot-huge-heap", "--bun", "--check",
+            "--cpu-prof", "--cpu-prof-md", "--debug-aot", "--experimental-http2-fetch", "--experimental-http3-fetch",
+            "--experimental-stream-iter", "--expose-gc", "--expose-internals", "--heap-prof", "--heap-prof-md",
+            "--help", "--hot", "--if-present", "--ignore-dce-annotations", "--insecure-http-parser", "--interactive",
+            "--jsx-side-effects", "--no-addons", "--no-clear-screen", "--no-deprecation", "--no-env-file",
+            "--no-exit-on-error", "--no-ffi-cc", "--no-install", "--no-macros", "--no-orphans", "--no-warnings",
+            "--parallel", "--pending-deprecation", "--prefer-latest", "--prefer-offline", "--preserve-symlinks",
+            "--preserve-symlinks-main", "--redis-preconnect", "--revision", "--sequential", "--silent", "--smol",
+            "--sql-preconnect", "--throw-deprecation", "--tls-max-v1.2", "--tls-max-v1.3", "--tls-min-v1.0",
+            "--tls-min-v1.1", "--tls-min-v1.2", "--tls-min-v1.3", "--trace-deprecation", "--trace-env",
+            "--trace-env-js-stack", "--trace-env-native-stack", "--trace-events-enabled", "--trace-exit",
+            "--trace-warnings", "--use-bundled-ca", "--use-openssl-ca", "--use-system-ca", "--version", "--watch",
+            "--workspaces", "--zero-fill-buffers", "-b", "-h", "-i", "-v"
+    ];
+
+    // Brief T69 Task 4: bun's options that name code or settings (--import is an alias of --preload, Arguments.rs:241-242);
+    // --config takes its value only after '='.
+    private static readonly string[] BunCodeOrSettings =
+        ["--preload", "--require", "--import", "--env-file", "--tsconfig-override", "--jsx-import-source", "--config"];
+
+    /// <summary>Brief T69 Task 4, for the loop test: node's valued options, as the check reads them.</summary>
+    internal static IReadOnlyList<string> NodeValuedOptions => NodeValued;
+
+    /// <summary>Brief T69 Task 4, for the loop test: node's code-or-settings options, as the check reads them.</summary>
+    internal static IReadOnlyList<string> NodeInputValuedOptions => NodeCodeOrSettings;
+
+    /// <summary>Brief T69 Task 4, for the loop test: bun's valued options, as the check reads them.</summary>
+    internal static IReadOnlyList<string> BunValuedOptions => BunValued;
+
+    /// <summary>Brief T69 Task 4, for the loop test: bun's code-or-settings options, as the check reads them.</summary>
+    internal static IReadOnlyList<string> BunInputValuedOptions => BunCodeOrSettings;
+
+    // Brief T69 Task 4: Perl/perl5 f3409f8e6576. -d runs the debugger (stdin) and -d:Mod... is compiled into use Devel::...
+    // (perl.c:3830-3856); -M/-m's value (attached, or the next word since 5.39.8) is compiled as 'use <value>;'
+    // (perl.c:2199-2235): PerlModuleRefusal.
+    private static readonly InterpreterSyntax PerlSyntax = new("eEd", [], "IMm", [], AttachedOnly: "x");
+
+    // Brief T69 Task 4: ruby/ruby 7d4cb932e33b, ruby.c: proc_options (:1560-1760; -e, and -r, -I, -E, -C, -X with the rest
+    // or the next word), proc_long_options (:1424-1550; matched exactly, '=' or the next word). The attached-only letters
+    // (F, i, x, 0, W, K) stay read as letters (an over-refusal, kept).
+    private static readonly InterpreterSyntax RubySyntax = new("e", [], "IrCEX",
+        ["--enable", "--disable", "--encoding", "--internal-encoding", "--external-encoding", "--parser", "--source-encoding",
+            "--backtrace-limit", "--crash-report"])
+    {
+        InputValued = "r",
+        KnownLong = ["--copyright", "--version", "--verbose", "--jit", "--yydebug", "--help", "--dump", "--debug", "--yjit",
+            "--zjit"],
+        KnownLongPrefixes = ["--enable-", "--disable-", "--debug-", "--yjit-", "--zjit-"],
+        ClosedLong = true,
+    };
+
+    // Brief T69 Task 4: node (-i/--interactive opens the REPL, cli.md:2209-2215). The lists above.
+    private static readonly InterpreterSyntax NodeSyntax = new("epi", ["--eval", "--print", "--interactive"], "rC", NodeValued)
+    {
+        InputValued = "r",
+        InputValuedLong = NodeCodeOrSettings,
+        KnownLong = NodeFlags,
+        KnownLongPrefixes = NodeAttachedForms,
+        ClosedLong = true,
+    };
+
+    // Brief T69 Task 4: bun (the lists above); its first positional word is a subcommand (CheckInterpreter): exec and repl
+    // run inline code (exec_command.rs:6; Arguments.rs:236), x is bunx, run scans on (RUN_PARAMS, run_command.rs:2358-2361).
+    private static readonly InterpreterSyntax BunSyntax = new("epd",
+        ["--eval", "--print", "--interactive", "--define", "--jsx-factory", "--jsx-fragment"], "rluF", BunValued)
+    {
+        InputValued = "rc",
+        InputValuedLong = BunCodeOrSettings,
+        KnownLong = BunFlags,
+        ClosedLong = true,
+    };
+
+    // Brief T69 Task 4: php/php-src sapi/cli/php_cli.c, php-8.4.0's OPTIONS table (:125-167) and master e2c31dd68796
+    // (:115-155), identical but for master dropping -z/--zend-extension (refused here in every spelling). -a reads stdin
+    // (:115, :662-673); -f, -F and -c name code or settings (InputValued); -d is PhpDefineRefusal's.
+    private static readonly InterpreterSyntax PhpSyntax = new("rBREaz",
+        ["--run", "--process-code", "--process-begin", "--process-end", "--interactive", "--zend-extension"], "cdtSFf",
+        ["--php-ini", "--define", "--process-file", "--file", "--server", "--docroot"])
+    {
+        InputValued = "fFc",
+        InputValuedLong = ["--file", "--process-file", "--php-ini"],
+        KnownLong = ["--no-chdir", "--profile-info", "--help", "--info", "--syntax-check", "--modules", "--no-php-ini",
+            "--no-header", "--hide-args", "--syntax-highlight", "--syntax-highlighting", "--strip", "--usage", "--version"],
+        ClosedLong = true,
+    };
+
+    // Brief T69 Task 4: JuliaLang/julia d920365b4fea, src/jloptions.c: shortopts "+vhqH:e:E:L:J:C:it:p:O:g:m:P:" (:456),
+    // longopts :457-531 (required_argument: ValuedLong; no_argument and optional_argument: KnownLong); -O and -g take the
+    // next word unconditionally, and julia runs nothing on a value outside its case (:883-894, :600-612). --bug-report
+    // shares the cmds block with -e/-m (:472) and can end in a prompt on stdin: inline.
+    private static readonly InterpreterSyntax JuliaSyntax = new("eEi", ["--eval", "--print", "--interactive", "--bug-report"],
+        "HJLtpCmP",
+        [
+            "--target-sanitize", // spelt as the program spells it
+            "--color", // spelt as the program spells it
+            "--banner", "--home", "--module", "--load", "--sysimage", "--sysimage-native-code", "--compiled-modules",
+            "--pkgimages", "--cpu-target", "--procs", "--threads", "--gcthreads", "--machine-file",
+            "--history-file", "--startup-file", "--compile", "--code-coverage-mode", "--check-bounds", "--output-bc",
+            "--output-unopt-bc", "--output-o", "--output-asm", "--output-ji", "--output-incremental", "--depwarn",
+            "--warn-overwrite", "--warn-scope", "--inline", "--polly", "--timeout-for-safepoint-straggler",
+            "--trace-compile", "--trace-dispatch", "--task-metrics", "--math-mode", "--handle-signals", "--bind-to",
+            "--permalloc-pkgimg", "--heap-size-hint", "--hard-heap-limit", "--heap-target-increment",
+            "--compress-sysimage"
+])
+    {
+        InputValued = "LJ",
+        InputValuedLong = ["--load", "--sysimage"],
+        KnownLong =
+        [
+            "--optimize", // spelt as the program spells it
+            "--version", "--help", "--help-hidden", "--quiet", "--project", "--code-coverage", "--track-allocation",
+            "--min-optlevel", "--debug-info", "--trace-compile-timing", "--experimental", "--worker",
+            "--lisp", "--image-codegen", "--rr-detach", "--strip-metadata", "--strip-ir", "--gc-sweep-always-full",
+            "--trim", "--trace-eval"
+],
+        ClosedLong = true,
+        ConditionalValued = new Dictionary<char, string[]> { ['O'] = ["0", "1", "2", "3"], ['g'] = ["0", "1", "2"] },
+    };
+
+    // Brief T69 Task 4: wch/r-source 36ee6ce05446, src/unix/Rscript.c:302-335 (Rscript's -e; every other '--' word before
+    // the file goes to R, so --file and --interactive are refused) and src/unix/system.c (R: CheckR).
+    private static readonly InterpreterSyntax RscriptSyntax = new("e", [], "", []);
+    private static readonly InterpreterSyntax RSyntax = new("e", [], "", [], ScriptOption: "f");
+
+    // Brief T69 Task 4: tcltk/tcl ca997eb7dcf3 generic/tclMain.c:323-345 and tcltk/tk 3815bc3192ef generic/tkMain.c:249-266
+    // (CheckTcl); openjdk/jdk 9af29f823dfd jdk.jshell l10n.properties:203-252 (jshell: refused).
+    private static readonly InterpreterSyntax TclSyntax = new("", [], "", []);
+    private static readonly InterpreterSyntax JshellSyntax = new("", [], "", []);
+
     private static readonly Dictionary<string, InterpreterSyntax> Interpreters = new(StringComparer.OrdinalIgnoreCase)
     {
         ["sh"] = BashSyntax, ["bash"] = BashSyntax, ["zsh"] = ZshSyntax, ["dash"] = DashSyntax,
         ["ksh"] = KshSyntax, ["mksh"] = MkshSyntax, ["ash"] = DashSyntax, ["tcsh"] = TcshSyntax,
         ["csh"] = CshSyntax,
         ["fish"] = FishSyntax,
-        ["perl"] = new("eE", [], "IMm", [], AttachedOnly: "x"),
-        ["ruby"] = new("e", [], "IrCE", []),
-        ["node"] = new("ep", ["--eval", "--print"], "rC", ["--require", "--import", "--loader", "--conditions"]),
-        ["nodejs"] = new("ep", ["--eval", "--print"], "rC", ["--require", "--import", "--loader", "--conditions"]),
-        ["bun"] = new("ep", ["--eval", "--print"], "r", ["--preload", "--cwd", "--config"]),
-        ["php"] = new("rBRE", [], "cdzt", []),
-        ["lua"] = new("e", [], "l", []),
-        ["julia"] = new("eE", ["--eval", "--print"], "JLtpC",
-            ["--sysimage", "--load", "--threads", "--procs", "--cpu-target", "--machine-file", "--gcthreads"],
-            AttachedOnly: "Og"),
-        ["rscript"] = new("e", [], "", []),
-        ["osascript"] = new("e", [], "ls", []),
-        ["expect"] = new("c", [], "", [], ScriptOption: "f"),
-        ["tclsh"] = new("", [], "", []),
-        ["wish"] = new("", [], "", []),
-        ["jshell"] = new("", [], "", []),
+        ["perl"] = PerlSyntax,
+        ["ruby"] = RubySyntax,
+        ["node"] = NodeSyntax,
+        ["nodejs"] = NodeSyntax,
+        ["bun"] = BunSyntax,
+        ["php"] = PhpSyntax,
+        // Brief T69 Task 4: lua's -i reads stdin after the script (lua.c:326-327, :764-765).
+        ["lua"] = new("ei", [], "l", []),
+        ["julia"] = JuliaSyntax,
+        ["rscript"] = RscriptSyntax,
+        ["r"] = RSyntax,
+        // Brief T69 Task 4: osascript(1) -i: "Interactive mode: osascript will prompt for one line at a time".
+        ["osascript"] = new("ei", [], "ls", []),
+        // Brief T69 Task 4: expect 5.45.4 (expect5.45.4.tar.gz, sha256 49a7da83...2c34), exp_main_sub.c:703
+        // (getopt "+b:c:dD:f:inN-v"): -b takes the command file as -f does (:745-751) and parsing goes on; -i prompts for
+        // commands, -D starts the debugger (both read stdin).
+        ["expect"] = new("ciD", [], "", [], ScriptOption: "fb"),
+        ["tclsh"] = TclSyntax,
+        ["wish"] = TclSyntax,
+        ["jshell"] = JshellSyntax,
     };
 
-    private static readonly InterpreterSyntax PythonSyntax = new("c", [], "WXQ", [], EndsOptions: "m");
+
+
+    // Brief T69 Task 4: CPython's Python/getopt.c SHORT_OPTS ("...W:xX:?": x takes no value), long options matched exactly
+    // (:133). -i reads stdin after the script (initconfig.c:407, :3092-3093); Q was Python 2's. -m keeps EndsOptions, with
+    // the module check (PythonModuleRefusal) in that branch; -X presite= is checked too.
+    private static readonly InterpreterSyntax PythonSyntax = new("ci", [], "WX", ["--check-hash-based-pycs"], EndsOptions: "m")
+    {
+        KnownLong = ["--help", "--version", "--help-env", "--help-xoptions", "--help-all"],
+        ClosedLong = true,
+    };
+
+    // Brief T69 Task 4: CPython's Python/stdlib_module_names.h at python/cpython f9704bedd09b961dac0d9485df0eaf53b8cdd6ee
+    // (the source of sys.stdlib_module_names), plus test, __hello__ and __phello__, which it leaves out. A module the
+    // standard library adds later is a third-party name here: recheck the list when a new CPython is released.
+    private static readonly HashSet<string> PythonStdlibModules = new(StringComparer.Ordinal)
+    {
+        "tokenize", // spelt as the program spells it
+        "__future__", "_abc", "_aix_support", "_android_support", "_apple_support", "_ast", "_ast_unparse",
+        "_asyncio", "_bisect", "_blake2", "_bz2", "_codecs", "_codecs_cn", "_codecs_hk", "_codecs_iso2022",
+        "_codecs_jp", "_codecs_kr", "_codecs_tw", "_collections", "_collections_abc", "_colorize",
+        "_compat_pickle", "_contextvars", "_csv", "_ctypes", "_curses", "_curses_panel", "_datetime", "_dbm",
+        "_decimal", "_elementtree", "_frozen_importlib", "_frozen_importlib_external", "_functools", "_gdbm",
+        "_hashlib", "_heapq", "_hmac", "_imp", "_interpchannels", "_interpqueues", "_interpreters", "_io",
+        "_ios_support", "_json", "_locale", "_lsprof", "_lzma", "_markupbase", "_math_integer", "_md5",
+        "_multibytecodec", "_multiprocessing", "_opcode", "_opcode_metadata", "_operator", "_osx_support",
+        "_overlapped", "_pickle", "_posixshmem", "_posixsubprocess", "_py_abc", "_py_warnings", "_pybuiltins",
+        "_pydatetime", "_pydecimal", "_pyio", "_pylong", "_pyrepl", "_queue", "_random", "_remote_debugging",
+        "_scproxy", "_sha1", "_sha2", "_sha3", "_signal", "_sitebuiltins", "_socket", "_sqlite3", "_sre", "_ssl",
+        "_stat", "_statistics", "_string", "_strptime", "_struct", "_suggestions", "_symtable", "_sysconfig",
+        "_thread", "_threading_local", "_tkinter", "_tokenize", "_tracemalloc", "_types", "_typing", "_uuid",
+        "_warnings", "_weakref", "_weakrefset", "_winapi", "_wmi", "_zoneinfo", "_zstd", "abc", "annotationlib",
+        "antigravity", "argparse", "array", "ast", "asyncio", "atexit", "base64", "bdb", "binascii", "bisect",
+        "builtins", "bz2", "cProfile", "calendar", "cmath", "cmd", "code", "codecs", "codeop", "collections",
+        "colorsys", "compileall", "compression", "concurrent", "configparser", "contextlib", "contextvars",
+        "copy", "copyreg", "csv", "ctypes", "curses", "dataclasses", "datetime", "dbm", "decimal", "difflib",
+        "dis", "doctest", "email", "encodings", "ensurepip", "enum", "errno", "faulthandler", "fcntl", "filecmp",
+        "fileinput", "fnmatch", "fractions", "ftplib", "functools", "gc", "genericpath", "getopt", "getpass",
+        "gettext", "glob", "graphlib", "grp", "gzip", "hashlib", "heapq", "hmac", "html", "http", "idlelib",
+        "imaplib", "importlib", "inspect", "io", "ipaddress", "itertools", "json", "keyword", "linecache",
+        "locale", "logging", "lzma", "mailbox", "marshal", "math", "mimetypes", "mmap", "modulefinder", "msvcrt",
+        "multiprocessing", "netrc", "nt", "ntpath", "nturl2path", "numbers", "opcode", "operator", "optparse",
+        "os", "pathlib", "pdb", "pickle", "pickletools", "pkgutil", "platform", "plistlib", "poplib", "posix",
+        "posixpath", "pprint", "profile", "profiling", "pstats", "pty", "pwd", "py_compile", "pyclbr", "pydoc",
+        "pydoc_data", "pyexpat", "queue", "quopri", "random", "re", "readline", "reprlib", "resource",
+        "rlcompleter", "runpy", "sched", "secrets", "select", "selectors", "shelve", "shlex", "shutil", "signal",
+        "site", "smtplib", "socket", "socketserver", "sqlite3", "ssl", "stat", "statistics", "string",
+        "stringprep", "struct", "subprocess", "symtable", "sys", "sysconfig", "syslog", "tabnanny", "tarfile",
+        "tempfile", "termios", "textwrap", "this", "threading", "time", "timeit", "tkinter", "token",
+        "tomllib", "trace", "traceback", "tracemalloc", "tty", "turtle", "turtledemo", "types", "typing",
+        "unicodedata", "unittest", "urllib", "uuid", "venv", "warnings", "wave", "weakref", "webbrowser",
+        "winreg", "winsound", "wsgiref", "xml", "xmlrpc", "zipapp", "zipfile", "zipimport", "zlib", "zoneinfo",
+        "test", "__hello__", "__phello__"
+};
+
+    // Brief T69 Task 4: standard-library modules that run no code from their arguments or stdin and run no other module.
+    // Printers, encoders and copiers, REPLs, debuggers, profilers and module runners are kept off it on purpose.
+    private static readonly HashSet<string> PythonModuleAllowList = new(StringComparer.Ordinal)
+        { "venv", "ensurepip", "unittest", "compileall", "py_compile", "site", "sysconfig", "platform", "calendar", "zipapp" };
     private static readonly Regex PythonName = new(@"^(python|pypy)[0-9.]*t?$", RegexOptions.IgnoreCase);
 
     // Their normal argument is code or a command line, or they run it through sh -c internally.
@@ -2402,27 +2729,59 @@ public static class Validation
     // Options before the script name decide; everything after the script belongs to the script.
     private static BlockedInvocation? CheckInterpreter(string program, List<string> args, InterpreterSyntax syntax)
     {
+        // Brief T69 Task 4: programs read by their own rules.
+        if (ReferenceEquals(syntax, JshellSyntax))
+            return new(program, $"'{program}' reads code from stdin after its load files, which can transform and print secrets past redaction. {WayOut}");
+        if (ReferenceEquals(syntax, TclSyntax))
+            return CheckTcl(program, args);
+        if (ReferenceEquals(syntax, RSyntax))
+            return CheckR(program, args);
+        var php = ReferenceEquals(syntax, PhpSyntax);
+        var node = ReferenceEquals(syntax, NodeSyntax);
+        var bun = ReferenceEquals(syntax, BunSyntax);
+        var rscript = ReferenceEquals(syntax, RscriptSyntax);
+        var python = ReferenceEquals(syntax, PythonSyntax);
+        var perl = ReferenceEquals(syntax, PerlSyntax);
+        var scriptOption = false; // php: -f/-F/--file/--process-file came before
+        var entryUrl = false;     // node --entry-url: the script word is a URL
+        var bunRun = false;       // bun run: the scan goes on with bun's own rules
         for (var i = 0; i < args.Count; i++)
         {
             var arg = args[i];
             if (arg == "--")
+            {
+                // Brief T69 Task 4: php's '--' before the first operand with no script option reads the code from stdin
+                // (php-8.4.0 php_cli.c:859-867, :880-891).
+                if (php && !scriptOption)
+                    return new(program, $"'{program} --' with no script option reads code from stdin, which can transform and print secrets past redaction. {WayOut}");
                 continue;
+            }
             if (IsInputPath(arg))
                 return new(program, $"'{program} {arg}' reads code from stdin or the terminal, which can transform and print secrets past redaction. {WayOut}");
             if (arg.StartsWith("--", StringComparison.Ordinal))
             {
                 var name = arg.Split('=', 2)[0];
+                var attached = arg.Contains('=') ? arg[(name.Length + 1)..] : null;
                 if (syntax.InlineLong.Contains(name, StringComparer.Ordinal))
                     return new(program, InlineReason(program, name));
+                // Brief T69 Task 4: Rscript copies --file and --interactive to R ahead of its own --file= (Rscript.c:318-334),
+                // and R's --interactive stops its option loop and runs its console on stdin (system.c:451-453).
+                if (rscript && name is "--file" or "--interactive")
+                    return new(program, $"'{program} {name}' reads code from stdin or the terminal, which can transform and print secrets past redaction. {WayOut}");
                 var valuedLong = syntax.ValuedLong.Contains(name, StringComparer.Ordinal);
-                // Brief T69 Task 3: a value naming stdin or the terminal; '=' value, or the next word when it is valued.
-                if (syntax.InputValuedLong.Contains(name, StringComparer.Ordinal))
-                {
-                    var value = arg.Contains('=') ? arg[(name.Length + 1)..] : valuedLong && i + 1 < args.Count ? args[i + 1] : null;
-                    if (value is not null && IsInputPath(value))
-                        return new(program, $"'{program} {Printable(name)} {Printable(value)}' reads code from stdin or the terminal, which can transform and print secrets past redaction. {WayOut}");
-                }
-                if (!arg.Contains('{') && !valuedLong && !syntax.KnownLong.Contains(name, StringComparer.Ordinal))
+                // Brief T69 Tasks 3 and 4: the '=' value, or the next word when the option is valued (a name that isn't
+                // valued never takes the next word).
+                var value = attached ?? (valuedLong && i + 1 < args.Count ? args[i + 1] : null);
+                if (value is not null && syntax.InputValuedLong.Contains(name, StringComparer.Ordinal)
+                    && CodeFileRefusal(program, name, value) is { } codeFile)
+                    return codeFile;
+                if (php && name == "--define" && value is not null && PhpDefineRefusal(program, value) is { } define)
+                    return define;
+                if (php && name is "--file" or "--process-file")
+                    scriptOption = true;
+                if (node && name == "--entry-url")
+                    entryUrl = true;
+                if (!arg.Contains('{') && !valuedLong && !IsKnownLong(syntax, arg, name))
                 {
                     // zsh (StdinOptionNames, not ClosedLong): any other --name is the option name, '-' read as '_'.
                     if (syntax.StdinOptionNames && !syntax.ClosedLong)
@@ -2433,7 +2792,7 @@ public static class Validation
                     else if (syntax.ClosedLong)
                         return new(program, $"'{program} {Printable(arg)}': an option tswap doesn't know, or an abbreviation, which may take the next word or run code. Spell it as '{program} --help' lists it.");
                 }
-                if (valuedLong && !arg.Contains('='))
+                if (valuedLong && attached is null)
                     i++;
                 continue;
             }
@@ -2447,13 +2806,16 @@ public static class Validation
                 for (var j = 1; j < arg.Length; j++)
                 {
                     var letter = arg[j];
+                    var last = j == arg.Length - 1;
+                    var next = i + 1 + taken < args.Count ? args[i + 1 + taken] : null;
                     if (syntax.EndsOptions is not null && syntax.EndsOptions.Contains(letter))
-                        return null; // e.g. python -m module: the module is the script
+                        // e.g. python -m module: the module is the script. Brief T69 Task 4: a standard-library module
+                        // that runs code from its arguments or stdin is refused.
+                        return python ? PythonModuleRefusal(program, "-m ", last ? next : arg[(j + 1)..]) : null;
                     if (syntax.Inline.Contains(letter) && arg[0] == '-')
                         return new(program, InlineReason(program, arg));
                     if (syntax.NextWordLetters.Contains(letter))
                     {
-                        var next = i + 1 + taken < args.Count ? args[i + 1 + taken] : null;
                         taken++;
                         if (letter == 'o' && next is not null && syntax.StdinOptionNames && !next.Contains('{') && IsStdinOptionName(next))
                             return StdinOptionRefusal(program, $"{arg} {next}");
@@ -2466,29 +2828,282 @@ public static class Validation
                         var script = j < arg.Length - 1 ? arg[(j + 1)..] : (i + 1 < args.Count ? args[i + 1] : "");
                         if (IsInputPath(script) || script.Length == 0)
                             return new(program, $"'{program} {arg} {script}' reads code from stdin or the terminal, which can transform and print secrets past redaction. {WayOut}");
+                        // Brief T69 Task 4: the script option's value through the code-file allow-list too.
+                        if (CodeFileRefusal(program, $"-{letter}", script) is { } scriptFile)
+                            return scriptFile;
                         var later = args.Skip(i + (j < arg.Length - 1 ? 1 : 2))
                             .FirstOrDefault(a => a.StartsWith('-') && !a.StartsWith("--", StringComparison.Ordinal) && a.Skip(1).Any(syntax.Inline.Contains));
                         return later is not null ? new(program, InlineReason(program, later)) : null;
+                    }
+                    // Brief T69 Task 4: julia's -O and -g take the next word only when it is one of their values.
+                    if (syntax.ConditionalValued.TryGetValue(letter, out var accepted))
+                    {
+                        if (last && next is not null && accepted.Contains(next, StringComparer.Ordinal))
+                            taken++;
+                        break;
                     }
                     if (syntax.AttachedOnly.Contains(letter))
                         break; // any rest of the cluster is its value; never the next argument
                     if (syntax.Valued.Contains(letter))
                     {
-                        var last = j == arg.Length - 1;
-                        var value = last ? (i + 1 + taken < args.Count ? args[i + 1 + taken] : null) : arg[(j + 1)..];
+                        var value = last ? next : arg[(j + 1)..];
+                        // Brief T69 Task 4: php's getopt skips one '=' after a short option that takes a value
+                        // (php-8.4.0 main/getopt.c:168-171).
+                        if (php && !last && value!.StartsWith('='))
+                            value = value[1..];
                         if (letter == 'o' && value is not null && syntax.StdinOptionNames && !value.Contains('{') && IsStdinOptionName(value))
                             return StdinOptionRefusal(program, last ? $"{arg} {value}" : arg);
+                        if (value is not null && ValuedLetterRefusal(program, syntax, letter, last ? $"{arg} {value}" : arg, value) is { } refused)
+                            return refused;
+                        if (php && letter is 'f' or 'F')
+                            scriptOption = true;
                         if (last)
                             taken++;
+                        break;
+                    }
+                    // Brief T69 Task 4: an InputValued letter that is neither valued nor attached-only (bun's -c) has a value
+                    // only after '='.
+                    if (syntax.InputValued.Contains(letter) && !last && arg[j + 1] == '=')
+                    {
+                        if (CodeFileRefusal(program, $"-{letter}", arg[(j + 2)..]) is { } config)
+                            return config;
                         break;
                     }
                 }
                 i += taken;
                 continue;
             }
+            // Brief T69 Task 4: bun's first positional word is its subcommand.
+            if (bun && !bunRun)
+            {
+                if (arg is "exec" or "repl")
+                    return new(program, InlineReason(program, arg));
+                if (arg == "x")
+                    return CheckWrapper("bunx", [.. args.Skip(i + 1)]);
+                if (arg == "run")
+                {
+                    bunRun = true;
+                    continue;
+                }
+            }
+            // Brief T69 Task 4: node --entry-url makes the script word a URL (cli.md:1339).
+            if (node && entryUrl)
+                return CodeFileRefusal(program, "--entry-url", arg);
             return null; // the script file
         }
         return new(program, $"'{program}' with no script file reads code from stdin, which can transform and print secrets past redaction. {WayOut}");
+    }
+
+    // Brief T69 Task 4: whether the long option word arg (name, cut at '=') is a known one: in KnownLong, starting with one
+    // of KnownLongPrefixes, or, for node, --no-<name> of a flag.
+    private static bool IsKnownLong(InterpreterSyntax syntax, string arg, string name) =>
+        syntax.KnownLong.Contains(name, StringComparer.Ordinal)
+        || syntax.KnownLongPrefixes.Any(prefix => arg.StartsWith(prefix, StringComparison.Ordinal))
+        || (ReferenceEquals(syntax, NodeSyntax) && name.StartsWith("--no-", StringComparison.Ordinal)
+            && syntax.KnownLong.Contains("--" + name["--no-".Length..], StringComparer.Ordinal));
+
+    // Brief T69 Task 4: the checks on a valued letter's value: the code-file allow-list (InputValued), php's -d, perl's
+    // -M/-m and python's -X presite=.
+    private static BlockedInvocation? ValuedLetterRefusal(string program, InterpreterSyntax syntax, char letter, string shown, string value)
+    {
+        if (syntax.InputValued.Contains(letter) && CodeFileRefusal(program, $"-{letter}", value) is { } codeFile)
+            return codeFile;
+        if (ReferenceEquals(syntax, PhpSyntax) && letter == 'd')
+            return PhpDefineRefusal(program, value);
+        if (ReferenceEquals(syntax, PerlSyntax) && letter is 'M' or 'm')
+            return PerlModuleRefusal(program, shown, value);
+        if (ReferenceEquals(syntax, PythonSyntax) && letter == 'X')
+            return PythonPresiteRefusal(program, value);
+        return null;
+    }
+
+    private static readonly Regex CodeFilePath = new(@"^[A-Za-z0-9._/-]+\z", RegexOptions.CultureInvariant);
+    private static readonly Regex CodeFileDrivePath = new(@"^[A-Za-z]:[\\/][A-Za-z0-9._\\/-]*\z", RegexOptions.CultureInvariant);
+    private static readonly Regex CodeFilePathPrefix = new(@"^[A-Za-z0-9._/-]*\z", RegexOptions.CultureInvariant);
+    private static readonly Regex CodeFileDrivePrefix = new(@"^[A-Za-z](:([\\/][A-Za-z0-9._\\/-]*)?)?\z", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Brief T69 Task 4: a value that names a file of code or settings (an InputValued letter's or InputValuedLong option's,
+    /// a script option's, node --entry-url's script word), in two steps. The allow-list: a relative or absolute POSIX path
+    /// of <c>A-Z a-z 0-9 . _ / -</c> only, or a Windows drive path, and never starting with <c>//</c> (a UNC path on
+    /// Windows); anything else (a URL scheme, <c>file:</c> included, percent-encoding, quotes, white space, <c>@</c>, ...)
+    /// names code the check can't read. Then the stdin check (<see cref="IsInputPath"/>). With a placeholder only the
+    /// literal part before it is judged, and an empty literal part is judged after substitution.
+    /// </summary>
+    private static BlockedInvocation? CodeFileRefusal(string program, string option, string value)
+    {
+        var brace = value.IndexOf('{');
+        if (brace == 0)
+            return null;
+        var literal = brace < 0 ? value : value[..brace];
+        var allowed = !literal.StartsWith("//", StringComparison.Ordinal) && (brace < 0
+            ? CodeFilePath.IsMatch(literal) || CodeFileDrivePath.IsMatch(literal)
+            : CodeFilePathPrefix.IsMatch(literal) || CodeFileDrivePrefix.IsMatch(literal));
+        if (!allowed)
+            return new(program, $"'{program} {Printable(option)} {Printable(value)}' names code the check can't read, which can transform and print secrets past redaction. {WayOut}");
+        return IsInputPath(literal)
+            ? new(program, $"'{program} {Printable(option)} {Printable(value)}' reads code from stdin or the terminal, which can transform and print secrets past redaction. {WayOut}")
+            : null;
+    }
+
+    // Brief T69 Task 4 (php -d, round 13): the keys php may be given from the command line, each checked in php-8.4.0's
+    // php.ini-development (a size, a number, a flag, a time zone or a charset: none runs code, names a file or a callback).
+    private static readonly HashSet<string> PhpDefineKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "memory_limit", "max_execution_time", "error_reporting", "display_errors", "display_startup_errors", "log_errors",
+        "date.timezone", "default_charset", "precision", "serialize_precision", "html_errors", "implicit_flush",
+        "output_buffering",
+    };
+
+    private static readonly Regex PhpDefineValue = new(@"^[A-Za-z0-9._/+-]*\z", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Brief T69 Task 4: php's <c>-d</c>/<c>--define</c> value (key, or key=value: php sets a bare key to 1). The key, the
+    /// text before the first <c>=</c>, trimmed and compared ignoring case, must be in <see cref="PhpDefineKeys"/>, and the
+    /// value, untrimmed, must match <c>^[A-Za-z0-9._/+-]*$</c> (php_ini_builder_define copies it into INI text, where a
+    /// line break starts a new directive). A key holding a placeholder is judged after substitution.
+    /// </summary>
+    private static BlockedInvocation? PhpDefineRefusal(string program, string value)
+    {
+        var eq = value.IndexOf('=');
+        var key = eq < 0 ? value : value[..eq];
+        if (key.Contains('{'))
+            return null;
+        if (PhpDefineKeys.Contains(key.Trim()) && (eq < 0 || PhpDefineValue.IsMatch(value[(eq + 1)..])))
+            return null;
+        return new(program, $"'{program} -d {Printable(key)}' sets a php setting tswap doesn't allow from the command line: put it in a php.ini of your own (php -c) or in a script. {WayOut}");
+    }
+
+    private static readonly Regex PerlModuleValue = new(@"^-?[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z0-9_]+)*(=.*)?\z", RegexOptions.CultureInvariant);
+    private static readonly Regex PerlModulePrefix =
+        new(@"^(-?([A-Za-z_][A-Za-z0-9_]*(::[A-Za-z0-9_]+)*(::?)?)?|-?[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z0-9_]+)*=.*)\z", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Brief T69 Task 4: perl's <c>-M</c>/<c>-m</c> value is a module name, then nothing or <c>=args</c> (perl quotes the
+    /// args, perl.c:2228-2231); anything else is code (perlrun: "You can use quotes to add extra code after the module
+    /// name"). With a placeholder only the literal part before it is judged, as a prefix of that form, and an empty
+    /// literal part is judged after substitution. <c>-M'Module qw(args)'</c> is refused: an accepted over-refusal.
+    /// </summary>
+    private static BlockedInvocation? PerlModuleRefusal(string program, string shown, string value)
+    {
+        var brace = value.IndexOf('{');
+        if (brace == 0)
+            return null;
+        var allowed = brace < 0 ? PerlModuleValue.IsMatch(value) : PerlModulePrefix.IsMatch(value[..brace]);
+        return allowed ? null : new(program, InlineReason(program, Printable(shown)));
+    }
+
+    /// <summary>
+    /// Brief T69 Task 4: python's <c>-m</c> module (<paramref name="module"/>, null when missing): refused when its top-level
+    /// name (up to the first <c>.</c>) is in <see cref="PythonStdlibModules"/> and not in
+    /// <see cref="PythonModuleAllowList"/>. Any other module is third-party, code from files as a script is. A module
+    /// holding a placeholder is judged after substitution.
+    /// </summary>
+    private static BlockedInvocation? PythonModuleRefusal(string program, string option, string? module)
+    {
+        if (module is null || module.Contains('{'))
+            return null;
+        var top = module.Split('.')[0];
+        return PythonStdlibModules.Contains(top) && !PythonModuleAllowList.Contains(top)
+            ? new(program, $"'{program} {option}{Printable(module)}' runs a standard-library module that can run code from its arguments or stdin, which can transform and print secrets past redaction. {WayOut}")
+            : null;
+    }
+
+    /// <summary>
+    /// Brief T69 Task 4: python's <c>-X presite=&lt;value&gt;</c> (CPython f9704bed pylifecycle.c:1292-1350, run at :1471
+    /// before the script): the module is imported, and with <c>module:func</c> the function is called, so a <c>:</c> is
+    /// refused as inline code and the module goes through <see cref="PythonModuleRefusal"/>. The scan goes on after it.
+    /// </summary>
+    private static BlockedInvocation? PythonPresiteRefusal(string program, string value)
+    {
+        const string presite = "presite=";
+        if (!value.StartsWith(presite, StringComparison.Ordinal))
+            return null;
+        var module = value[presite.Length..];
+        if (module.Contains('{'))
+            return null;
+        if (module.Contains(':'))
+            return new(program, InlineReason(program, $"-X {Printable(value)}"));
+        return PythonModuleRefusal(program, "-X presite=", module);
+    }
+
+    /// <summary>
+    /// Brief T69 Task 4: R's command line (wch/r-source 36ee6ce05446, src/unix/system.c). R takes its script only from
+    /// <c>-f FILE</c> or <c>--file=FILE</c> (checked as a script: the code-file allow-list and stdin); a plain word is not a
+    /// script, so with no script R reads stdin. <c>-e</c> is inline code, and <c>--interactive</c> anywhere before
+    /// <c>--args</c> is refused (before the script it stops R's option loop and R reads stdin, :451-453). Nothing after
+    /// <c>--args</c> is R's.
+    /// </summary>
+    private static BlockedInvocation? CheckR(string program, List<string> args)
+    {
+        var script = false;
+        for (var i = 0; i < args.Count; i++)
+        {
+            var arg = args[i];
+            if (arg == "--args")
+                break;
+            if (IsInputPath(arg))
+                return new(program, $"'{program} {arg}' reads code from stdin or the terminal, which can transform and print secrets past redaction. {WayOut}");
+            if (arg == "--interactive")
+                return new(program, $"'{program} --interactive' reads code from stdin, which can transform and print secrets past redaction. {WayOut}");
+            if (arg == "-e")
+                return new(program, InlineReason(program, arg));
+            var value = arg == "-f" ? (++i < args.Count ? args[i] : "")
+                : arg.StartsWith("--file=", StringComparison.Ordinal) ? arg["--file=".Length..] : null;
+            if (value is null)
+                continue;
+            if (IsInputPath(value) || value.Trim().Length == 0)
+                return new(program, $"'{program} {Printable(arg)} {Printable(value)}' reads code from stdin or the terminal, which can transform and print secrets past redaction. {WayOut}");
+            if (CodeFileRefusal(program, arg.StartsWith("--", StringComparison.Ordinal) ? "--file" : "-f", value) is { } refused)
+                return refused;
+            script = true;
+        }
+        return script ? null
+            : new(program, $"'{program}' with no script file reads code from stdin, which can transform and print secrets past redaction. {WayOut}");
+    }
+
+    /// <summary>
+    /// Brief T69 Task 4: tclsh and wish take their script from the first word only when it doesn't start with <c>-</c>, or
+    /// from the third after exactly <c>-encoding NAME</c> when it doesn't start with <c>-</c> (tclMain.c:332-333,
+    /// tkMain.c:256-257); any other first word starting with <c>-</c> (wish's Tk options included) means no script, and the
+    /// interactive loop reads stdin. A first or third word holding a placeholder is judged after substitution.
+    /// </summary>
+    private static BlockedInvocation? CheckTcl(string program, List<string> args)
+    {
+        if (args.Count == 0)
+            return new(program, $"'{program}' with no script file reads code from stdin, which can transform and print secrets past redaction. {WayOut}");
+        var first = args[0];
+        if (first.Contains('{'))
+            return null;
+        var script = first;
+        if (first.StartsWith('-'))
+        {
+            if (first == "-encoding" && args.Count >= 3 && args[2].Contains('{'))
+                return null;
+            if (first != "-encoding" || args.Count < 3 || args[2].StartsWith('-'))
+                return new(program, $"'{program} {Printable(first)}' runs no script and reads code from stdin, which can transform and print secrets past redaction. {WayOut}");
+            script = args[2];
+        }
+        return IsInputPath(script)
+            ? new(program, $"'{program} {script}' reads code from stdin or the terminal, which can transform and print secrets past redaction. {WayOut}")
+            : null;
+    }
+
+    /// <summary>Brief T69 Task 4 (C1): whether the option word <paramref name="word"/> of the interpreter
+    /// <paramref name="interpreter"/> takes the next word as its value: a valued long option without <c>=</c>, or a short
+    /// cluster ending in a <c>Valued</c> or <c>NextWordLetters</c> letter. The broker's script probe never takes such a
+    /// value for the script.</summary>
+    internal static bool TakesSeparateValue(string interpreter, string word)
+    {
+        var name = ProgramName(interpreter);
+        var syntax = PythonName.IsMatch(name) ? PythonSyntax : Interpreters.GetValueOrDefault(name);
+        if (syntax is null)
+            return false;
+        if (word.StartsWith("--", StringComparison.Ordinal))
+            return !word.Contains('=') && syntax.ValuedLong.Contains(word, StringComparer.Ordinal);
+        if (word.Length < 2 || !(word[0] == '-' || (syntax.Plus && word[0] == '+')))
+            return false;
+        return syntax.Valued.Contains(word[^1]) || syntax.NextWordLetters.Contains(word[^1]);
     }
 
     // Brief T69 Task 3: an -o value or zsh --name naming the stdin option (zsh's shinstdin and its alias stdin, mksh's

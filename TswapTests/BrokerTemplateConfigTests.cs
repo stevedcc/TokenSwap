@@ -392,7 +392,6 @@ public class BrokerTemplateConfigTests : IDisposable
     [InlineData("R72", """["/usr/bin/bun", "add", "{pkg}"]""", 2)]
     [InlineData("R73", """["/usr/bin/bun", "run", "{x}"]""", 2)]
     [InlineData("R74", """["/usr/bin/bun", "x", "{pkg}"]""", 2)]
-    [InlineData("R75", """["/usr/bin/jshell", "./x.jsh", "{f}"]""", 2)]
     [InlineData("R76", """["/usr/bin/pip3.11", "install", "{pkg}"]""", 2)]
     [InlineData("R77", """["/usr/bin/rsync", "--config", "{cfg}", "--daemon"]""", 2)]
     [InlineData("R78", """["/usr/bin/rsync", "--rsh={x}", "./src/", "host:/dst/"]""", 1)]
@@ -494,6 +493,8 @@ public class BrokerTemplateConfigTests : IDisposable
     [InlineData("R172", """["/usr/bin/flock", "--start", "0", "/run/lock/x", "/bin/bash", "-c", "{code}"]""", "runs inline code")]
     // Brief T69 Task 3: R99 moved from the refused theory.
     [InlineData("R99", """["/usr/bin/fish", "-C", "echo", "{script}"]""", "runs inline code")]
+    // Brief T69 Task 4: R75 moved from the refused theory.
+    [InlineData("R75", """["/usr/bin/jshell", "./x.jsh", "{f}"]""", "reads code from stdin")]
     public void APlaceholderTheExistingCheckRefuses_KeepsItsMessage(string row, string argv, string expected)
     {
         Assert.Matches("^R[0-9]+$", row); // an R row

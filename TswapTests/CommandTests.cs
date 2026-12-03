@@ -933,6 +933,32 @@ public class CommandTests : IDisposable
         Assert.DoesNotContain(option, stderr);
     }
 
+    // Brief T69 Task 4 (C3): a python module named by a token is judged after substitution.
+    [Fact]
+    public void Run_PythonModuleFromATokenWithCodeInAnother_IsRefusedAfterSubstitution()
+    {
+        var (_, _, _, marker) = RunWithFlagAndCodeTokens("code", "python3", "-m", "{{a}}");
+
+        Assert.False(File.Exists(marker), "a refused command must not run");
+    }
+
+    // Brief T69 Task 4 (Y42): node's --cpu-prof-dir takes the next word, so no script is left: refused before
+    // substitution, and the secret's value is printed in neither stream.
+    [Fact]
+    public void Run_NodeWithAValuedOptionAndNoScript_IsRefused_AndPrintsNoValue()
+    {
+        RunTswap("init", "--yubikey");
+        const string value = "y42-marker-value";
+        RunTswapWithStdin(value, "ingest", "x");
+
+        var (exit, stdout, stderr) = RunTswap("run", "--env", "X={{x}}", "node", "--cpu-prof-dir", "./x.js");
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains("with no script file", stderr);
+        Assert.DoesNotContain(value, stdout);
+        Assert.DoesNotContain(value, stderr);
+    }
+
     // A word the post-substitution check refuses came from a secret's value, so
     // the refusal names the token, never the word.
     [Fact]

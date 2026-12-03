@@ -791,6 +791,10 @@ public static class BrokerTemplateValidator
             int? found = null;
             for (var j = p + 1; j < argv.Count && found is null; j++)
             {
+                // Brief T69 Task 4 (C1): a valued option's separate value is never a script candidate (run now checks such a
+                // value for stdin, which would stop the probe there).
+                if (j > p + 1 && Validation.TakesSeparateValue(argv[p], argv[j - 1]))
+                    continue;
                 var literal = Lit(j);
                 if (!literal.StartsWith('-') && !literal.StartsWith('+') && Check(With(j, "/dev/stdin")))
                     found = j;

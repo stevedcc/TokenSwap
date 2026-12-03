@@ -58,3 +58,10 @@ contrib/packaging/package-pkg.sh	if ! printf '%s\n' "$spctl_out" | grep -q ': ac
 contrib/packaging/package-pkg.sh	die "spctl -a -t install did not say accepted with source=Notarized Developer ID"	Apple's tool output, quoted verbatim
 AGENTS.md	<a id="code-organization-tswapcli"></a>	released anchor
 docs/install.md	"Notarization: trusted by the Apple notary service",	Apple's tool output, quoted verbatim
+
+# Brief T69: option and module names as the programs spell them
+TswapCore/Validation.cs	"--test-randomize", // spelt as the program spells it	external name: node's --test-randomize option
+TswapCore/Validation.cs	"--target-sanitize", // spelt as the program spells it	external name: julia's --target-sanitize option
+TswapCore/Validation.cs	"--color", // spelt as the program spells it	external name: julia's --color option
+TswapCore/Validation.cs	"--optimize", // spelt as the program spells it	external name: julia's --optimize option
+TswapCore/Validation.cs	"tokenize", // spelt as the program spells it	external name: CPython's tokenize module
