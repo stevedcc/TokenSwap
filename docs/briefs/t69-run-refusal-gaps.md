@@ -774,7 +774,9 @@ Break it once:
 - **Valued options read as flags**, so the value is taken for the script and the scan stops before `-e`/`-c`/`-r`:
   - python's `--check-hash-based-pycs` (`getopt.c:45`);
   - node's `--experimental-loader` and `--env-file`, and every other valued option `run`'s node table lacks;
-  - php's `-S`, `-F`, `-f` and all its long options (php/php-src, `sapi/cli/php_cli.c`; the released line php-8.4.0, OPTIONS table `:126-152`, compared with master
+  - php's `-S`, `-F`, `-f` and all its long options (php/php-src, `sapi/cli/php_cli.c`; the released line php-8.4.0, OPTIONS table `:125-167`, whose long-only `--rf`/`--rfunction`, `--rc`/`--rclass`,
+  `--re`/`--rextension`, `--rz`/`--rzendextension`, `--ri`/`--rextinfo`, `--ini` and `--repeat` (`:152-165`) are in
+  no php list, so `ClosedLong` refuses them (an over-refusal; GLM r13 M-3), compared with master
   e2c31dd68796, `:115-155`. The two tables are identical except that master drops `{'z', 1, "zend-extension"}`
   (8.4.0 `:151`, handled at `:790`)). `--run`, `--process-code`,
     `--process-begin` and `--process-end` take code;
@@ -831,8 +833,9 @@ The check reads names, not the file system (MiMo r12 Minor 6).
 part before the placeholder is judged by step 1. An empty literal part (`--import {{a}}`) is not judged before
 substitution, and `run` judges the substituted value.
 
-**A name in `InputValuedLong` that is not in `ValuedLong` never takes the next word** (GLM r12 M2). The three
-config-file options are like this: only their `=value` form carries a value, and that is what is checked.
+**A name in `InputValuedLong` that is not in `ValuedLong` never takes the next word** (GLM r12 M2). At node main
+the three config-file options are like this. Only their `=value` form carries a value, and that is what is checked.
+`--experimental-config-file` is in no list bare (an arity conflict, below).
 
 Two fields carry these options, `InputValued` (short letters) and `InputValuedLong`, extending Task 3's field of that
 name. The values this applies to are:
@@ -875,10 +878,17 @@ The survey of every value-taking option in the tables:
 
   Test-reporter names such as `spec` pass the allow-list. `--entry-url` is a flag, and the script word it makes a URL
   is refused by the allow-list unless it is a plain path (Y43, Y51).
-  - **The three config-file options are flags** (GLM r11 M6): node rewrites the bare form to
-    `--config-file=node.config.json` before parsing (`node_config_file.cc:25-28`, `:45-66`, `:82-86`), so they take
-    no next word. Their `=path` form is checked by the allow-list. They move from the valued list to the flags (93
-    valued, 178 flags).
+  - **The config-file options** (GLM r11 M6, GLM r13 I-1, round 14):
+    - At main, node rewrites each bare form to `--config-file=node.config.json` before parsing
+      (`node_config_file.cc:25-28`, `:45-66`, `:82-86`), so all three take no next word there.
+    - On the released lines that have it (v22.20.0 `node_options.cc:694`, `node_options.h:263`; v24.13.0
+      `:813-815`, `node_config_file.cc:17-22`), `--experimental-config-file` binds a `std::string` and takes the
+      next word.
+    - So it is an **arity conflict**: refused bare, and `--experimental-config-file=path` known and checked by the
+      allow-list.
+    - `--config-file` exists only at main (a flag there), and `--experimental-default-config-file` is a `bool` at
+      v22.20.0 and v24.13.0 and a flag at main: both are flags.
+    - Their `=path` forms are checked by the allow-list.
 - **php:** `-f`/`--file`, `-F`/`--process-file`, and `-c`/`--php-ini` (an ini file can set `auto_prepend_file`).
   `-z` is refused outright (below). **php `-d`** (round 13, controller ruling: an allow-list of keys, replacing the
   round-11/12 key blocklist).
@@ -893,6 +903,9 @@ The survey of every value-taking option in the tables:
       code, names a file, or names a callback.
     - No key was added beyond the controller's list. `output_handler`, `error_log`, `include_path`, `extension`,
       `zend_extension`, `opcache.*` and every other key are refused.
+  - **Trimming** is .NET `string.Trim()` on the key (GLM r13 M-2). A placeholder in a `-d` value fails the value rule
+    and is refused before substitution, an over-refusal kept fail closed: a template `-d memory_limit={m}` is
+    refused, so write the value literally.
   - **The value** (the text after the first `=`, untrimmed) must match `^[A-Za-z0-9._/+-]*$`. So there are no line
     breaks, quotes, `;`, `$`, spaces, `&` or `~`.
     - This closes GLM r12 C1 by construction. php's `php_ini_builder_define` (php-8.4.0 `main/php_ini_builder.c:63-81`,
@@ -1010,15 +1023,23 @@ The survey of every value-taking option in the tables:
         v8,node,node.async_hooks`).
       - Names ending in `=` are node's attached-value registrations (`--inspect=` and so on): a word
         `--name=value` is known, and `--name` alone is a flag.
-    - **The two commits:** the lists are the union of the options at either commit. An option at only one commit
-      takes that commit's arity (about 90 exist only at main, 11 only at v20.18.0). An option at both must have the
-      same arity at both (GLM r8 M-2). One option disagrees:
+    - **The pinned versions** (widened in round 14, GLM r13 I-1): 8612d93aed94 (main), v20.18.0, v22.20.0 and
+      v24.13.0, the released lines a host is likely to run.
+      - The lists are the union of the options at any pin. An option at some pins takes their arity.
+      - **The rule:** an option whose arity differs across any of the pins is an arity conflict. It is refused bare
+        (`ClosedLong`: it is in neither list), and its `--name=value` form is known, with the value checked by the
+        allow-list where the option names code.
+      - main's bare-form rewrite of the three config-file options overrides their member type at main (above).
+      - `--experimental-quic`'s member is inside `#ifdef NODE_OPENSSL_HAS_QUIC` at v24.13.0 (`node_options.cc:560-563`,
+        `.h:131`, a `bool`): a flag.
+
+      Two options conflict, `--stack-trace-limit` and `--experimental-config-file`. One of them:
       `--stack-trace-limit` (valued at 8612d93aed94, `node_options.cc:1594-1597`; a V8 flag at v20.18.0). A separate
       value could be the script under v20, so bare `--stack-trace-limit` is refused. Its `--stack-trace-limit=N`
       form is known, since an attached value never moves the script. Round 7's "no arity conflict" claim was false.
       Mechanism (GLM r8 M-3, MiMo r8 Minor 3): `--stack-trace-limit=` joins the attached-value forms below.
       `--stack-trace-limit` itself is in neither list, so `ClosedLong` refuses it bare (Y52), and YL10 allows
-      `--stack-trace-limit=100`.
+      `--stack-trace-limit=100`. `--experimental-config-file` is handled the same way (Y80, YL13).
     - **Valued (93):**
         `--allow-env --allow-fs-read --allow-fs-write --bench-gc --bench-isolation --bench-name-pattern
         --bench-reporter --bench-reporter-destination --bench-samples --bench-warmup --build-sea
@@ -1039,27 +1060,29 @@ The survey of every value-taking option in the tables:
         --tls-keylog --trace-event-categories --trace-event-file-pattern --trace-require-module
         --unhandled-rejections --use-largepages --v8-pool-size --vfs-load --watch-kill-signal --watch-path -C -e
         -pe -r`
-    - **Flags (178):**
+    - **Flags (180; round 14 adds `--async-context-frame`, `--experimental-async-context-frame` and
+      `--experimental-transform-types` from v22.20.0/v24.13.0 and drops `--experimental-config-file`):**
         `--abort-on-uncaught-exception --addons --allow-addons --allow-child-process --allow-ffi --allow-fs-vfs
-        --allow-inspector --allow-net --allow-openssl-store --allow-wasi --allow-worker --bench --build-snapshot
-        --check --completion-bash --config-file --cpu-prof --debug --debug-arraybuffer-allocations --debug-brk
-        --deprecation --disable-sigusr1 --disable-wasm-trap-handler --disallow-code-generation-from-strings
-        --enable-etw-stack-walking --enable-fips --enable-fips-indicator-events
-        --enable-network-family-autoselection --enable-source-maps --entry-url --es-module-specifier-resolution
-        --experimental-abortcontroller --experimental-addon-modules --experimental-bench
-        --experimental-config-file --experimental-default-config-file --experimental-detect-module
-        --experimental-dtls --experimental-eventsource --experimental-fetch --experimental-ffi
-        --experimental-global-customevent --experimental-global-navigator --experimental-global-webcrypto
-        --experimental-import-meta-resolve --experimental-import-text --experimental-inspector-network-resource
-        --experimental-json-modules --experimental-modules --experimental-network-imports
-        --experimental-network-inspection --experimental-permission --experimental-print-required-tla
-        --experimental-quic --experimental-repl-await --experimental-report --experimental-require-module
-        --experimental-shadow-realm --experimental-specifier-resolution --experimental-sqlite
-        --experimental-storage-inspection --experimental-stream-iter --experimental-strip-private-modules
-        --experimental-strip-types --experimental-test-coverage --experimental-test-module-mocks
-        --experimental-test-snapshots --experimental-top-level-await --experimental-vfs
-        --experimental-vm-modules --experimental-wasi-unstable-preview1 --experimental-wasm-modules
-        --experimental-web-worker --experimental-websocket --experimental-webstorage --experimental-worker
+        --allow-inspector --allow-net --allow-openssl-store --allow-wasi --allow-worker --async-context-frame
+        --bench --build-snapshot --check --completion-bash --config-file --cpu-prof --debug
+        --debug-arraybuffer-allocations --debug-brk --deprecation --disable-sigusr1 --disable-wasm-trap-handler
+        --disallow-code-generation-from-strings --enable-etw-stack-walking --enable-fips
+        --enable-fips-indicator-events --enable-network-family-autoselection --enable-source-maps --entry-url
+        --es-module-specifier-resolution --experimental-abortcontroller --experimental-addon-modules
+        --experimental-async-context-frame --experimental-bench --experimental-default-config-file
+        --experimental-detect-module --experimental-dtls --experimental-eventsource --experimental-fetch
+        --experimental-ffi --experimental-global-customevent --experimental-global-navigator
+        --experimental-global-webcrypto --experimental-import-meta-resolve --experimental-import-text
+        --experimental-inspector-network-resource --experimental-json-modules --experimental-modules
+        --experimental-network-imports --experimental-network-inspection --experimental-permission
+        --experimental-print-required-tla --experimental-quic --experimental-repl-await --experimental-report
+        --experimental-require-module --experimental-shadow-realm --experimental-specifier-resolution
+        --experimental-sqlite --experimental-storage-inspection --experimental-stream-iter
+        --experimental-strip-private-modules --experimental-strip-types --experimental-test-coverage
+        --experimental-test-module-mocks --experimental-test-snapshots --experimental-top-level-await
+        --experimental-transform-types --experimental-vfs --experimental-vm-modules
+        --experimental-wasi-unstable-preview1 --experimental-wasm-modules --experimental-web-worker
+        --experimental-websocket --experimental-webstorage --experimental-worker
         --experimental-worker-inspection --expose-gc --expose-internals --extra-info-on-fatal-exception
         --force-async-hooks-checks --force-context-aware --force-fips
         --force-node-api-uncaught-exceptions-policy --frozen-intrinsics --global-search-paths
@@ -1080,9 +1103,9 @@ The survey of every value-taking option in the tables:
         --trace-sync-io --trace-tls --trace-uncaught --trace-warnings --track-heap-objects --use-bundled-ca
         --use-env-proxy --use-openssl-ca --use-system-ca --v8-options --verify-base-objects --version --warnings
         --watch --watch-preserve-output --webstorage --worker-snapshot --zero-fill-buffers -c -h -i -p -v`
-    - **Attached-value forms (8):** `--debug-brk= --debug= --force-fips= --inspect-brk-node= --inspect-brk= --inspect-wait= --inspect= --stack-trace-limit=`.
-      For the first seven, `--name` alone is a flag. For `--stack-trace-limit=`, bare `--stack-trace-limit` is refused.
-    - Checked: `--experimental-loader` is in the valued list (93 entries since round 12; MiMo r12 Minor 1).
+    - **Attached-value forms (9):** `--debug-brk= --debug= --force-fips= --inspect-brk-node= --inspect-brk= --inspect-wait= --inspect= --stack-trace-limit= --experimental-config-file=`.
+      For the first seven, `--name` alone is a flag. For the last two (the arity conflicts), the bare name is refused.
+    - Checked: `--experimental-loader` is in the valued list (93 entries since round 12, unchanged with four pins; MiMo r12 Minor 1).
     - Some real node options are left out (V8 flags node doesn't register): `ClosedLong` refuses them, which is an
       over-refusal (MiMo r7 M-5).
   - **The loop test** (rewritten so it can pass; GLM r7 I-4). One theory row per valued option, generated by
@@ -1207,14 +1230,14 @@ checked against its own source. Five fail-opens today are closed here.
       - The counts below are reproduced by the generator over the cited line ranges with commented-out lines skipped
         (57 valued, 70 flags, 6 optional, before `-d`/`--define` moves to `Inline`). GLM r9 M1 counted 56 and 69; the
         names in each list were re-matched against the source one by one, with no extra and no missing name.
-      - **valued (53, after `-d`/`--define`, `--jsx-factory` and `--jsx-fragment` moved to `Inline`/`InlineLong`; 57 as generated):** `-d`/`--define` moved to `Inline`; 57 as generated):** `--aot-checked --aot-decode-crash-report --aot-graph-fd --breakpoint-resolve --conditions --console-depth
+      - **valued (53; 57 as generated, less `-d`, `--define`, `--jsx-factory` and `--jsx-fragment`, which moved to `Inline`/`InlineLong`):** `--aot-checked --aot-decode-crash-report --aot-graph-fd --breakpoint-resolve --conditions --console-depth
         --cpu-prof-dir --cpu-prof-interval --cpu-prof-name --cron-period --cron-title --cwd --disable-warning
         --dns-result-order --drop --elide-lines --env-file --eval --extension-order --feature --fetch-preconnect
-        --filter --heap-prof-dir --heap-prof-interval --heap-prof-name --import --install --jsx-factory
-        --jsx-fragment --jsx-import-source --jsx-runtime --loader --main-fields --max-http-header-size --origin
-        --port --preload --print --redirect-warnings --require --shell --stack-trace-limit --title
-        --trace-event-categories --trace-event-file-pattern --tsconfig-override --unhandled-rejections
-        --user-agent --watch-kill-signal -F -e -l -p -r -u`;
+        --filter --heap-prof-dir --heap-prof-interval --heap-prof-name --import --install --jsx-import-source
+        --jsx-runtime --loader --main-fields --max-http-header-size --origin --port --preload --print
+        --redirect-warnings --require --shell --stack-trace-limit --title --trace-event-categories
+        --trace-event-file-pattern --tsconfig-override --unhandled-rejections --user-agent --watch-kill-signal
+        -F -e -l -p -r -u`;
       - **an optional value, a flag here:** `--config --disallow-code-generation-from-strings --inspect --inspect-brk
         --inspect-wait -c`;
       - **flags (70):** `--aot --aot-allow-code-from-disk --aot-build-id --aot-huge-heap --bun --check
@@ -1338,6 +1361,7 @@ Refused:
 | Y70 | percent-encoded: `["node", "--import", "./m%2Ejs", "./x.js"]` | "names code the check can't read" |
 | Y78 | `["python3", "-Xpresite=mytool", "-c", "print('{{x}}')"]` (the scan continues: `-c` decides), `["python3", "-X", "presite=code:interact", "./x.py"]` (a `:` call) | "runs inline code" |
 | Y79 | `["node", "--import", "//evil.example/m.mjs", "./x.js"]`, `["ruby", "-r", "//evil.example/l.rb", "./x.rb"]` (MiMo r12 I-2) | "names code the check can't read" |
+| Y80 | `["node", "--experimental-config-file", "package.json", "-e", "console.log('{{x}}')"]` (GLM r13 I-1) | "an option tswap doesn't know" |
 | Y60 | `["bun", "-d", "X=1", "./x.ts"]` and `["bun", "--define", "X=1", "./x.ts"]` (MiMo r9 M-1) | "runs inline code" |
 | Y41 | `["php", "-d", "auto_prepend_file=/dev/stdin", "./x.php", "{{x}}"]` and `["php", "-c", "/dev/stdin", "./x.php", "{{x}}"]` | `-d`: "a php setting tswap doesn't allow"; `-c`: "reads code from stdin" |
 | Y42 | `["node", "--cpu-prof-dir", "./x.js"]` (GLM r5 I-1: `./x.js` is the folder, so there is no script and node reads stdin), plus a `CommandTests` row running it with `--env X={{x}}`. That row asserts a non-zero exit, that stderr contains
@@ -1367,6 +1391,7 @@ Allowed:
 | YL3 | `["perl", "-Mstrict", "./x.pl", "{{x}}"]`, `["perl", "-MList::Util=sum,max", "./x.pl", "{{x}}"]` |
 | YL4 | `["php", "--php-ini", "x.ini", "./x.php", "{{x}}"]` |
 | YL11 | `["node", "--require", "C:\\x\\m.js", "./x.js", "{{x}}"]`, `["node", "--require", "c:/x/m.js", "./x.js", "{{x}}"]`, `["python3", "-m", "venv.__main__", "./v"]`, `["node", "--config-file", "./x.js", "{{x}}"]` (a flag: `./x.js` is the script), `["node", "--test", "--test-reporter", "spec", "./x.test.js"]` |
+| YL13 | `["node", "--experimental-config-file=./c.json", "./x.js", "{{x}}"]`, `["python3", "-X", "presite=mytool", "./x.py", "{{x}}"]` (GLM r13 M-4) |
 | YL12 | `["php", "-d", "memory_limit=512M", "./x.php", "{{x}}"]`, `["php", "-ddisplay_errors=0", "./x.php", "{{x}}"]` (the existing row's shape), `["php", "--define=date.timezone=Europe/Berlin", "./x.php"]`, `["php", "-d", "error_reporting=E_ALL", "./x.php"]` |
 | YL10 | `["python3", "-x", "./x.py", "{{x}}"]`, `["node", "--stack-trace-limit=100", "./x.js", "{{x}}"]`, `["php", "-f", "./x.php", "--", "{{x}}"]` |
 | YL9 | `["R", "-f", "./x.R", "--args", "{{x}}"]`, `["R", "--file=./x.R", "--args", "{{x}}"]`, `["node", "--inspect", "./x.js", "{{x}}"]`, `["node", "--no-deprecation", "./x.js", "{{x}}"]` |
@@ -1417,8 +1442,9 @@ Break it once:
   not skipped: Y65 must fail.
 - Drop the `//` rule: Y79 must fail.
 - `-X presite` stopping the scan like `-m`: Y78's first row must fail. Drop the `:` rule: its second row must fail.
-- A node code-or-settings option out of `InputValuedLong`: its Y69 row must fail. The config-file options back in
-  the valued list: YL11's `--config-file ./x.js` row must fail.
+- A node code-or-settings option out of `InputValuedLong`: its Y69 row must fail. `--config-file` in the
+  valued list: YL11's `--config-file ./x.js` row must fail. `--experimental-config-file` in the flag list: Y80 must
+  fail. Its `=` form out of the attached forms: YL13 must fail.
 - The `-X presite` module check dropped: Y66 must fail. expect `ScriptOption` back to `f`: Y61 must fail.
 - Drop php's `--` rule: Y56 must fail. Drop php's `-z` refusal: Y59 must fail. bun `d` back in `Valued`: Y60 must
   fail. `x` added to python's `Valued`: Y57 must fail.
@@ -2093,3 +2119,18 @@ Write it outside the clone (`/tmp/t69-report.md`, or in your final message), nev
     - 6: symlink/fifo residual, `node:` built-ins.
     - 7: chrt `-p`.
     - 8: R119's sanction attributed.
+- **Round 14 (GLM r13; MiMo r13 ready; 2026-12-03).**
+  - **GLM I-1:** `--experimental-config-file` takes the next word on v22.20.0 and v24.13.0 (`node_config_file.cc:17-22`
+    at v24.13.0) and is a flag only at main. node's pins are widened to 8612d93aed94, v20.18.0, v22.20.0 and
+    v24.13.0, with the rule stated: an arity conflict across any pin means refused bare and the `=` form checked.
+  - The regeneration across the four pins finds two conflicts, `--stack-trace-limit` and `--experimental-config-file`.
+    `--config-file` and `--experimental-default-config-file` stay flags, and `--experimental-quic` resolves to a
+    flag.
+  - Lists: 93 valued (unchanged), 180 flags (adding `--async-context-frame`, `--experimental-async-context-frame`
+    and `--experimental-transform-types`, dropping `--experimental-config-file`), 9 attached-value forms.
+    Rows Y80 and YL13, and the break-it-once lines.
+  - **Minors:**
+    - M-1: bun's list printed as the 53 names, with a header that reads.
+    - M-2: `string.Trim()`, and a placeholder in a `-d` value documented as an over-refusal.
+    - M-3: php's table range and its long-only options as an over-refusal.
+    - M-4: an allowed `-X presite=mytool` row (YL13).
