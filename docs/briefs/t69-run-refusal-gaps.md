@@ -17,7 +17,7 @@ Read AGENTS.md and CLAUDE.md first, then `TswapCore/Validation.cs`:
 - `ProgramPositions` `:271-297`, `WrappedCommand` `:307-329`;
 - `Wrappers` `:545-556`, `SshValued` `:563`;
 - `BashLauncherWalk` `:997-1056`, `TasksetOptionsUnclean` `:1073-1078`, `WrapperValued` `:1081-1106`,
-  `WrapperLeadingPositional` `:1107-1111`, `CheckWrapper` `:1128-1220`;
+  `WrapperLeadingPositional` `:1108-1111`, `CheckWrapper` `:1128-1220`;
 - `ShellWhenNoCommand` `:1434-1435`, `TrustedWrappers` `:1437-1441`, `FlockRunsShell` `:1445-1464`, `ShortCluster`
   `:1468-1481`, `OwnOptions` `:1484-1497`, `CheckSsh` `:1706-1732`.
 
@@ -71,7 +71,7 @@ a wrapper in `run`: it is in `BlockedCommands` (`:79`), so `run` refuses it outr
 | `TswapTests/InlineCodeBlockTests.cs` | Task 1's and Task 3's rows, added to the existing theories (no existing row changes) |
 | `TswapCore/Broker/Templates/BrokerTemplatePolicy.cs` (Task 4) | T68a's script probe `Script()` (`:787-799`): a valued option's separate value is never a script candidate (C1) |
 | `TswapCore/Validation.cs` (Task 4) | `PythonSyntax` and the entries of `node`, `nodejs`, `perl`, `php`, `lua`, `julia`, `osascript`, `expect`; new private `PythonStdlibModules` and `PythonModuleAllowList`; `CheckInterpreter`'s `-m` handling; two new checks (a node `data:` import, a perl `-M`/`-m` value) |
-| `TswapCore/Validation.cs` (Task 3) | `InterpreterSyntax` (four new fields), the shell entries of `Interpreters` (one syntax per shell instead of the shared `ShellSyntax`), `CheckInterpreter` |
+| `TswapCore/Validation.cs` (Task 3) | `InterpreterSyntax` (five new fields; Task 4 adds three more), the shell entries of `Interpreters` (one syntax per shell instead of the shared `ShellSyntax`), `CheckInterpreter` |
 | `docs/release-notes/` | nothing: T69 commits no release-note text. The line is given in the report and added in the release PR (Docs) |
 
 ## Task 1: ssh after `--`
@@ -327,7 +327,8 @@ does for the broker. A trusted wrapper's option word that this check can't expla
 
      This holds in every wrapper walk (`WrappedCommand`, `CheckWrapper`'s loop and so `ProgramPositions`/
      `ProgramWords`). So `chrt -o -- -- bash -c …` and `chrt -f -- 10 -- bash -c …` and `chrt 10 -- bash -c …` all
-     land on `bash`. Rows W28-W34.
+     land on `bash`. Rows W28-W34. With `-p`/`--pid`, chrt reads a pid and execs nothing (`chrt.c:611`, `:686`). The
+     rule models only the exec path, so `-p` at worst over-refuses (GLM r12 M11, MiMo r12 Minor 7).
    - **No other wrapper skips a `--` at exec** (round 11 sweep):
      - flock `:358-389`;
      - sudo (its command is `argv[optind]` as given);
@@ -509,7 +510,7 @@ Break it once:
 
 **What is wrong.** All the shells except fish share one syntax, `ShellSyntax` (`:504`: inline letters `cs`, valued
 letters `oO`, `--rcfile`/`--init-file` taking the next word, `+` options). fish's entry differs only by `--command`
-(`:511`). `CheckInterpreter` (`:1738-1790`) reads an unknown letter as a flag and an unknown `--` word as a flag with no
+(`:511`). `CheckInterpreter` (`:1738-1792`) reads an unknown letter as a flag and an unknown `--` word as a flag with no
 value, then takes the next other word as the script and stops. So it misses:
 - inline or stdin options a shell has beyond `-c`/`-s`;
 - a valued option it doesn't know, whose value it then takes for the script;
@@ -809,26 +810,34 @@ from is not skipped unchecked. Its value (attached, after `=`, or the next word)
    - That covers quotes, whitespace (leading, inner, tab, CR, LF), `%` (percent-encoding), `:` outside the drive
      form (every URL scheme: `file:`, `file://localhost/…`, `php://`, `data:`, `phar:`, `https:`), `=`, `;`, `~`,
      `$`, `\` outside the drive form, `@`, control characters and non-ASCII.
+   - **A value starting with `//` is refused** (round 13, MiMo r12 I-2). On Windows it is a UNC path to another
+     machine. A `\\` start is already outside the character set.
    - `file:` is no longer stripped: any `file:` value is refused, and the operator writes the plain path. This
      closes MiMo r11 I1's `file://localhost/dev/stdin` and GLM r11 I4's normalisation cases by construction.
 2. **Then the stdin check:** the value is refused with the stdin reason when `IsInputPath` holds (`/dev/stdin`,
    `/dev/fd/0`, `/proc/self/fd/0` and the like pass step 1 and stop here).
 
-Over-refusals, stated in the docs: a code file whose path holds a space or any character outside the allow-list
-(including `@`, so a scoped npm specifier such as `--import @scope/pkg`) must be renamed, or loaded from a script of
-the operator's own.
+Over-refusals, stated in the docs (decided, not an open question; allowing `@` would be a loosening and needs the
+owner; GLM r12 M8, MiMo r12 Minor 4):
+- a code file whose path holds a space or any character outside the allow-list must be renamed, or loaded from a
+  script of the operator's own;
+- that includes `@`, so a scoped npm specifier such as `--import @scope/pkg` is refused;
+- `node:` built-ins (`--import node:fs`) are refused too, which can't be renamed (MiMo r12 Minor 6).
+
+Residual, pre-existing and in the docs: a symlink or fifo under a plain name (`./m` → `/dev/stdin`) passes both steps.
+The check reads names, not the file system (MiMo r12 Minor 6).
+
+**Placeholders and empty literal parts** (GLM r12 M4): when a code-file value holds a placeholder, only its literal
+part before the placeholder is judged by step 1. An empty literal part (`--import {{a}}`) is not judged before
+substitution, and `run` judges the substituted value.
+
+**A name in `InputValuedLong` that is not in `ValuedLong` never takes the next word** (GLM r12 M2). The three
+config-file options are like this: only their `=value` form carries a value, and that is what is checked.
 
 Two fields carry these options, `InputValued` (short letters) and `InputValuedLong`, extending Task 3's field of that
 name. The values this applies to are:
 - php's `-f`, `-F` and `-c` and their long spellings;
-- php's `-d auto_prepend_file=…` and `auto_append_file=…`, in every spelling (`-d k=v`, `-dk=v`, `-d=k=v`, `--define
-  k=v`, `--define=k=v`). The `-d` argument is read as php's INI scanner reads it (GLM r11 I2; `php_ini_builder.c:63-81`,
-  `zend_ini_scanner.l`):
-  - the key is the text before the first `=`, trimmed of whitespace and compared ignoring case;
-  - a key that, trimmed, is not `^[A-Za-z0-9._-]+$` is refused (the check can't read it);
-  - for these two keys, the value (after `=`, trimmed) goes through the allow-list and the stdin check. A quoted
-    value, `${…}` or a space fails step 1. The value must also hold a `/`, so a bare word, which the INI scanner may
-    replace with a PHP constant's value, is refused;
+- php's `-d`/`--define` is not in this list: it has its own allow-list of keys (below, "php `-d`").
 - node's and bun's options that name code or settings, as generated below;
 - ruby's `-r`;
 - julia's `-L`, `--load`, `-J` and `--sysimage`;
@@ -842,7 +851,8 @@ The survey of every value-taking option in the tables:
   - each is classified by reading direction: does node load a module, a script or a code, config, env or settings
     file from it, or only write to it or take a name or setting?
 
-  The code-or-settings set (21):
+  The code-or-settings set (21 spellings, 19 distinct options: `-r` is `--require`, and `--loader` is
+  `--experimental-loader`; GLM r12 M6):
   - `-r`/`--require`, `--import`, `--experimental-loader`/`--loader` (modules);
   - `--env-file`, `--env-file-if-exists` (an env file can carry `NODE_OPTIONS`);
   - `--config-file`, `--experimental-config-file`, `--experimental-default-config-file` (a config's `nodeOptions`
@@ -870,8 +880,32 @@ The survey of every value-taking option in the tables:
     no next word. Their `=path` form is checked by the allow-list. They move from the valued list to the flags (93
     valued, 178 flags).
 - **php:** `-f`/`--file`, `-F`/`--process-file`, and `-c`/`--php-ini` (an ini file can set `auto_prepend_file`).
-  `-z` is refused outright (below). php's `-d`/`--define` value is refused when its key, before `=` and compared ignoring
-  case, is `auto_prepend_file` or `auto_append_file`.
+  `-z` is refused outright (below). **php `-d`** (round 13, controller ruling: an allow-list of keys, replacing the
+  round-11/12 key blocklist).
+  - **Every spelling:** `-d k=v`, `-dk=v`, `-d=k=v` (php's `=` skip), `--define k=v`, `--define=k=v`, and a bare key
+    with no `=` (php sets it to `1`).
+  - **The key** is the text before the first `=`, trimmed of whitespace and compared ignoring case. It must be one
+    of: `memory_limit`, `max_execution_time`, `error_reporting`, `display_errors`, `display_startup_errors`,
+    `log_errors`, `date.timezone`, `default_charset`, `precision`, `serialize_precision`, `html_errors`,
+    `implicit_flush`, `output_buffering`.
+    - Each was checked in php-8.4.0's `php.ini-development` (`:433`, `:407`, `:485`, `:502`, `:511`, `:521`, `:964`,
+      `:716`, `:202`, `:311`, `:555`, `:288`, `:226`): a size, a number, a flag, a time zone or a charset. None runs
+      code, names a file, or names a callback.
+    - No key was added beyond the controller's list. `output_handler`, `error_log`, `include_path`, `extension`,
+      `zend_extension`, `opcache.*` and every other key are refused.
+  - **The value** (the text after the first `=`, untrimmed) must match `^[A-Za-z0-9._/+-]*$`. So there are no line
+    breaks, quotes, `;`, `$`, spaces, `&` or `~`.
+    - This closes GLM r12 C1 by construction. php's `php_ini_builder_define` (php-8.4.0 `main/php_ini_builder.c:63-81`,
+      master e2c31dd68796 `:61-79`) copies the argument into INI text, and the scanner ends a directive at a line
+      break (`zend_ini_scanner.l:358`, `:570`), so `x=1\nauto_prepend_file=…` would be two directives.
+    - An `error_reporting` expression such as `E_ALL&~E_NOTICE` is refused (over-refusal); `E_ALL` or `-1` is
+      allowed.
+  - **Every other `-d`** is refused with: `'php -d <key>' sets a php setting tswap doesn't allow from the command line:
+    put it in a php.ini of your own (php -c) or in a script.` plus `WayOut`, through `Printable`.
+  - This also settles GLM r12 I1 (`opcache.preload`), MiMo r12 I-1 (`extension`, `zend_extension`, consistent with
+    `-z`) and GLM r12 M10.
+  - Over-refusal, in the docs: other php settings must go in a php.ini the operator controls, which `-c` names (a
+    plain path, step 1).
 - **julia:** `-L`/`--load`, and `-J`/`--sysimage`.
 - **ruby:** `-r`.
 - **bun** (classified the same way from its generated valued list).
@@ -879,7 +913,8 @@ The survey of every value-taking option in the tables:
     `--jsx-import-source` (a module specifier bun imports). `-c`/`--config` takes its value only after `=`, and
     that value is checked, since a bunfig can list preloads (GLM r8 M-4).
   - `--jsx-factory` and `--jsx-fragment` put the caller's expression into the transpiled code, so they are refused
-    as inline code, as `-d`/`--define` is (MiMo r11 I2; fail closed).
+    as inline code, as `-d`/`--define` is (MiMo r11 I2; fail closed). They move from the valued list to
+    `InlineLong` (inline is checked first), so bun's valued list is 53 (GLM r12 M3).
   - The rest take names or settings (`--loader`'s `.ext:loader` map, `--main-fields`, `--conditions`, `--cwd`,
     `--shell`, …).
 - **bash:** `--rcfile` and `--init-file` (Task 3).
@@ -926,9 +961,20 @@ The survey of every value-taking option in the tables:
   - A module name holding a placeholder (`{`) is not judged before substitution, as in Tasks 2 and 3.
   - `PythonSyntax` keeps `EndsOptions: "m"`. `CheckInterpreter`'s `EndsOptions` branch runs the module check before
     it returns, so T68a's readers, which stop at `-m`, see the same syntax (I3 and I14 stay refused).
-  - `-X presite=<module>` (3.13+ debug builds) imports a module before `site` (GLM r11 M11). The module check runs on
-    it as on `-m`'s name, and the attached and separate forms both count (`-Xpresite=code`, `-X presite=code`).
-    Row Y66.
+  - `-X presite=<value>` (3.13+ debug builds; GLM r11 M11, MiMo r12 I-3). CPython f9704bed `pylifecycle.c:1292-1350`
+    (`run_presite`, called at `:1471` during start-up, before the script runs):
+    - it imports the module named by the value;
+    - with `module:func` it also calls that function with no arguments;
+    - then start-up goes on, and the script, `-c` or `-m` runs as usual.
+
+    The check models exactly that:
+    - `X` is in `Valued`, so the scan **continues** after `-X`'s value. A later `-c` is still read, unlike `-m`,
+      whose `EndsOptions` stops the scan.
+    - A `presite=` value holding `:` is refused as inline code (`code:interact` is a REPL on stdin).
+    - Otherwise the module check runs on it as on `-m`'s name. The attached and separate forms both count
+      (`-Xpresite=code`, `-X presite=code`).
+
+    Rows Y66 and Y78.
   - Third-party REPLs (`python -m IPython`, `duckdb`, `pgcli`) stay allowed under the "third-party module is a file"
     rule. That is an accepted consequence of issue #105's model (GLM r5 M-6). `pip` is not in the header, so
     `python -m pip` loads.
@@ -1036,7 +1082,7 @@ The survey of every value-taking option in the tables:
         --watch --watch-preserve-output --webstorage --worker-snapshot --zero-fill-buffers -c -h -i -p -v`
     - **Attached-value forms (8):** `--debug-brk= --debug= --force-fips= --inspect-brk-node= --inspect-brk= --inspect-wait= --inspect= --stack-trace-limit=`.
       For the first seven, `--name` alone is a flag. For `--stack-trace-limit=`, bare `--stack-trace-limit` is refused.
-    - Checked: `--experimental-loader` is in the valued list, 96 entries (GLM r8 M-1 counted 95; I recounted 96).
+    - Checked: `--experimental-loader` is in the valued list (93 entries since round 12; MiMo r12 Minor 1).
     - Some real node options are left out (V8 flags node doesn't register): `ClosedLong` refuses them, which is an
       over-refusal (MiMo r7 M-5).
   - **The loop test** (rewritten so it can pass; GLM r7 I-4). One theory row per valued option, generated by
@@ -1161,7 +1207,7 @@ checked against its own source. Five fail-opens today are closed here.
       - The counts below are reproduced by the generator over the cited line ranges with commented-out lines skipped
         (57 valued, 70 flags, 6 optional, before `-d`/`--define` moves to `Inline`). GLM r9 M1 counted 56 and 69; the
         names in each list were re-matched against the source one by one, with no extra and no missing name.
-      - **valued (55, after `-d`/`--define` moved to `Inline`; 57 as generated):** `--aot-checked --aot-decode-crash-report --aot-graph-fd --breakpoint-resolve --conditions --console-depth
+      - **valued (53, after `-d`/`--define`, `--jsx-factory` and `--jsx-fragment` moved to `Inline`/`InlineLong`; 57 as generated):** `-d`/`--define` moved to `Inline`; 57 as generated):** `--aot-checked --aot-decode-crash-report --aot-graph-fd --breakpoint-resolve --conditions --console-depth
         --cpu-prof-dir --cpu-prof-interval --cpu-prof-name --cron-period --cron-title --cwd --disable-warning
         --dns-result-order --drop --elide-lines --env-file --eval --extension-order --feature --fetch-preconnect
         --filter --heap-prof-dir --heap-prof-interval --heap-prof-name --import --install --jsx-factory
@@ -1281,22 +1327,24 @@ Refused:
 | Y58 | `["julia", "-g", "2", "-e", "println(\"{{x}}\")"]` and `["julia", "-g", "-e", "println(\"{{x}}\")"]` | "runs inline code" |
 | Y59 | `["php", "-z", "-r", "echo '{{x}}';"]`, `["php", "-z./ext.so", "./x.php", "{{x}}"]` and `["php", "--zend-extension=./ext.so", "./x.php"]` (MiMo r9 I-1) | "runs inline code" |
 | Y61 | `["expect", "-b", "./x.exp", "-c", "puts {{x}}"]` (MiMo r10 I2) | "runs inline code" |
-| Y62 | php: `["php", "-d", "auto_prepend_file=php://stdin", "./x.php"]`, `["php", "-dauto_prepend_file=php://stdin", "./x.php"]`, `["php", "--define=auto_prepend_file=php://stdin", "./x.php"]`, `["php", "-d", "allow_url_include=1", "-d", "auto_prepend_file=data://text/plain,<?php echo 1;", "./x.php"]`, `["php", "-f", "php://stdin"]`, `["php", "-c", "phar://x.phar/php.ini", "./x.php"]`, `["php", "-d", "auto_prepend_file=/dev/stdin", "./x.php"]` (attached and long forms too), `["php", "-nz./ext.so", "./x.php"]` | "names code the check can't read" (stream wrappers, `data://`) / "reads code from stdin" (`/dev/stdin`) / "runs inline code" (`-z`) |
+| Y62 | php: `["php", "-d", "auto_prepend_file=php://stdin", "./x.php"]`, `["php", "-dauto_prepend_file=php://stdin", "./x.php"]`, `["php", "--define=auto_prepend_file=php://stdin", "./x.php"]`, `["php", "-d", "allow_url_include=1", "-d", "auto_prepend_file=data://text/plain,<?php echo 1;", "./x.php"]`, `["php", "-f", "php://stdin"]`, `["php", "-c", "phar://x.phar/php.ini", "./x.php"]`, `["php", "-d", "auto_prepend_file=/dev/stdin", "./x.php"]` (attached and long forms too), `["php", "-nz./ext.so", "./x.php"]` | every `-d` row: "a php setting tswap doesn't allow"; `-f php://stdin` and `-c phar://…`: "names code the check can't read"; `-nz./ext.so`: "runs inline code" |
 | Y63 | node: `["node", "--import", "https://x.example/m.mjs", "./x.js"]`, `["node", "--require=http://x.example/m.js", "./x.js"]`; bun: `["bun", "--preload", "https://x.example/p.ts", "./x.ts"]`; ruby: `["ruby", "-r", "http://x.example/l.rb", "./x.rb"]`; julia: `["julia", "-L", "https://x.example/l.jl", "./x.jl"]`; bash: `["bash", "--rcfile", "php://stdin", "-i", "./x.sh"]`; R: `["R", "-f", "http://x.example/x.R"]`; expect: `["expect", "-f", "data:,puts 1"]` | "names code the check can't read" |
 | Y64 | `["csh", "--c", "echo {{x}}"]` and `["tcsh", "--c", "echo {{x}}"]` (GLM r10 M2) | "an option tswap doesn't know" |
-| Y65 | php `-x=value` (GLM r11 I3): `["php", "-f=/dev/stdin", "{{x}}"]`, `["php", "-F=/dev/stdin"]`, `["php", "-c=/dev/stdin", "./x.php"]`, `["php", "-d=auto_prepend_file=/dev/stdin", "./x.php"]` | "reads code from stdin" |
+| Y65 | php `-x=value` (GLM r11 I3): `["php", "-f=/dev/stdin", "{{x}}"]`, `["php", "-F=/dev/stdin"]`, `["php", "-c=/dev/stdin", "./x.php"]`: "reads code from stdin"; `["php", "-d=auto_prepend_file=/dev/stdin", "./x.php"]`: "a php setting tswap doesn't allow" | as listed |
 | Y66 | `["python3", "-X", "presite=code", "./x.py"]` and `["python3", "-Xpresite=code", "./x.py"]` | "standard-library module" |
-| Y67 | php INI forms (GLM r11 I2): `["php", "-d", "auto_prepend_file = php://stdin", "./x.php"]`, `["php", "-d", "auto_prepend_file=\"/dev/stdin\"", "./x.php"]`, `["php", "-d", "auto_prepend_file='data://text/plain,x'", "./x.php"]`, `["php", "-d", " AUTO_PREPEND_FILE =/dev/stdin", "./x.php"]`, `["php", "-d", "auto_prepend_file=STDIN", "./x.php"]` | "names code the check can't read" / "reads code from stdin" |
+| Y67 | php `-d` (GLM r11 I2, GLM r12 C1/I1, MiMo r12 I-1), each "a php setting tswap doesn't allow": `["php", "-d", "auto_prepend_file = php://stdin", "./x.php"]`, `["php", "-d", "auto_prepend_file=\"/dev/stdin\"", "./x.php"]`, `["php", "-d", " AUTO_PREPEND_FILE =/dev/stdin", "./x.php"]`, `["php", "-d", "auto_prepend_file=./pre.php", "./x.php"]`, `["php", "-d", "x=1\nauto_prepend_file=/dev/stdin", "./x.php"]` (Y71), `["php", "-d", "x=1\rauto_prepend_file=/dev/stdin", "./x.php"]` (Y72), `["php", "--define=x=1\nauto_append_file=/dev/stdin", "./x.php"]` (Y73), `["php", "-d", "opcache.enable_cli=1", "-d", "opcache.preload=/dev/stdin", "./x.php"]` (Y74), `["php", "-d", "zend_extension=./ext.so", "./x.php"]` and `["php", "--define=extension=./ext.so", "./x.php"]` (Y75), `["php", "-d", "a b=1", "./x.php"]` (Y76), `["php", "-d", "memory_limit=1G;x", "./x.php"]` (Y77) | as listed |
 | Y68 | node (GLM r11 I4, MiMo r11 I1/I2): `["node", "--import", " data:text/javascript,1", "./x.js"]`, `["node", "--import", "data:\ntext/javascript,1", "./x.js"]`, `["node", "--import", "file://localhost/dev/stdin", "./x.js"]`, `["node", "--import", "file:///dev/%73tdin", "./x.js"]`, `["node", "--require", "file:///opt/m.js", "./x.js"]`, `["node", "--require", "file://file:///dev/stdin", "./x.js"]`, `["bun", "--preload", "file://localhost/dev/stdin", "./x.ts"]` | "names code the check can't read" |
-| Y69 | node settings (GLM r11 I5, MiMo r11 I2): `["node", "--config-file=/dev/stdin", "./x.js"]`, `["node", "--test", "--test-global-setup", "/dev/stdin", "./x.test.js"]`, `["node", "--test", "--test-reporter", "data:text/javascript,1", "./x.test.js"]`, `["node", "--openssl-config", "/dev/stdin", "./x.js"]`, `["node", "--snapshot-blob", "/dev/stdin", "./x.js"]`, `["bun", "--jsx-factory", "console.log", "./x.tsx"]` | "reads code from stdin" / "names code the check can't read" / "runs inline code" |
+| Y69 | node settings (GLM r11 I5, MiMo r11 I2): `["node", "--config-file=/dev/stdin", "./x.js"]`, `["node", "--test", "--test-global-setup", "/dev/stdin", "./x.test.js"]`, `["node", "--openssl-config", "/dev/stdin", "./x.js"]`, `["node", "--snapshot-blob", "/dev/stdin", "./x.js"]`: "reads code from stdin"; `["node", "--test", "--test-reporter", "data:text/javascript,1", "./x.test.js"]`: "names code the check can't read"; `["bun", "--jsx-factory", "console.log", "./x.tsx"]`: "runs inline code" | as listed |
 | Y70 | percent-encoded: `["node", "--import", "./m%2Ejs", "./x.js"]` | "names code the check can't read" |
+| Y78 | `["python3", "-Xpresite=mytool", "-c", "print('{{x}}')"]` (the scan continues: `-c` decides), `["python3", "-X", "presite=code:interact", "./x.py"]` (a `:` call) | "runs inline code" |
+| Y79 | `["node", "--import", "//evil.example/m.mjs", "./x.js"]`, `["ruby", "-r", "//evil.example/l.rb", "./x.rb"]` (MiMo r12 I-2) | "names code the check can't read" |
 | Y60 | `["bun", "-d", "X=1", "./x.ts"]` and `["bun", "--define", "X=1", "./x.ts"]` (MiMo r9 M-1) | "runs inline code" |
-| Y41 | `["php", "-d", "auto_prepend_file=/dev/stdin", "./x.php", "{{x}}"]` and `["php", "-c", "/dev/stdin", "./x.php", "{{x}}"]` | "reads code from stdin" |
+| Y41 | `["php", "-d", "auto_prepend_file=/dev/stdin", "./x.php", "{{x}}"]` and `["php", "-c", "/dev/stdin", "./x.php", "{{x}}"]` | `-d`: "a php setting tswap doesn't allow"; `-c`: "reads code from stdin" |
 | Y42 | `["node", "--cpu-prof-dir", "./x.js"]` (GLM r5 I-1: `./x.js` is the folder, so there is no script and node reads stdin), plus a `CommandTests` row running it with `--env X={{x}}`. That row asserts a non-zero exit, that stderr contains
 "with no script file", and that the secret's value appears in neither stream. It is refused before substitution, so
 `RunWithFlagAndCodeTokens` doesn't apply (MiMo r7 M-7). | "reads code from stdin" (`'node' with no script file`) |
 | Y43 | `["node", "--entry-url", "data:text/javascript,console.log('{{x}}')"]` (GLM r5 I-2) | "names code the check can't read" |
-| Y44 | `["node", "--import", "/dev/stdin", "./x.js", "{{x}}"]`, `["node", "--require", "file:///dev/stdin", "./x.js", "{{x}}"]`, `["node", "--env-file", "/dev/stdin", "./x.js", "{{x}}"]` | "reads code from stdin" |
+| Y44 | `["node", "--import", "/dev/stdin", "./x.js", "{{x}}"]` and `["node", "--env-file", "/dev/stdin", "./x.js", "{{x}}"]`: "reads code from stdin"; `["node", "--require", "file:///dev/stdin", "./x.js", "{{x}}"]`: "names code the check can't read" (GLM r12 M1) | as listed |
 | Y45 | `["julia", "-L", "/dev/stdin", "./x.jl", "{{x}}"]` and `["julia", "--sysimage", "/proc/self/fd/0", "./x.jl"]` | "reads code from stdin" |
 | Y46 | `["ruby", "-r", "/dev/stdin", "./x.rb", "{{x}}"]` and `["bun", "--preload", "/dev/fd/0", "./x.ts", "{{x}}"]` | "reads code from stdin" |
 | Y30 | `["ruby", "-X", "/tmp", "-e", "puts '{{x}}'"]` | "runs inline code" |
@@ -1318,7 +1366,8 @@ Allowed:
 | YL2 | `["node", "--import", "./setup.mjs", "./x.js", "{{x}}"]`, `["node", "--no-warnings", "./x.js", "{{x}}"]`, `["node", "--env-file=.env", "./x.js", "{{x}}"]`, `["node", "--experimental-loader", "./l.mjs", "./x.js", "{{x}}"]` |
 | YL3 | `["perl", "-Mstrict", "./x.pl", "{{x}}"]`, `["perl", "-MList::Util=sum,max", "./x.pl", "{{x}}"]` |
 | YL4 | `["php", "--php-ini", "x.ini", "./x.php", "{{x}}"]` |
-| YL11 | `["node", "--require", "C:\\x\\m.js", "./x.js", "{{x}}"]`, `["node", "--require", "c:/x/m.js", "./x.js", "{{x}}"]`, `["python3", "-m", "venv.__main__", "./v"]`, `["node", "--config-file", "./x.js", "{{x}}"]` (a flag: `./x.js` is the script), `["node", "--test", "--test-reporter", "spec", "./x.test.js"]`, `["php", "-d", "auto_prepend_file=./pre.php", "./x.php"]` |
+| YL11 | `["node", "--require", "C:\\x\\m.js", "./x.js", "{{x}}"]`, `["node", "--require", "c:/x/m.js", "./x.js", "{{x}}"]`, `["python3", "-m", "venv.__main__", "./v"]`, `["node", "--config-file", "./x.js", "{{x}}"]` (a flag: `./x.js` is the script), `["node", "--test", "--test-reporter", "spec", "./x.test.js"]` |
+| YL12 | `["php", "-d", "memory_limit=512M", "./x.php", "{{x}}"]`, `["php", "-ddisplay_errors=0", "./x.php", "{{x}}"]` (the existing row's shape), `["php", "--define=date.timezone=Europe/Berlin", "./x.php"]`, `["php", "-d", "error_reporting=E_ALL", "./x.php"]` |
 | YL10 | `["python3", "-x", "./x.py", "{{x}}"]`, `["node", "--stack-trace-limit=100", "./x.js", "{{x}}"]`, `["php", "-f", "./x.php", "--", "{{x}}"]` |
 | YL9 | `["R", "-f", "./x.R", "--args", "{{x}}"]`, `["R", "--file=./x.R", "--args", "{{x}}"]`, `["node", "--inspect", "./x.js", "{{x}}"]`, `["node", "--no-deprecation", "./x.js", "{{x}}"]` |
 | YL6 | `["ruby", "--encoding=utf-8", "./x.rb", "{{x}}"]`, `["ruby", "--enable-frozen-string-literal", "./x.rb", "{{x}}"]`, `["ruby", "-rjson", "./x.rb", "{{x}}"]` |
@@ -1340,8 +1389,8 @@ Break it once:
 - lua without `i`: Y25 must fail. julia without `i`: Y26 must fail. julia `O` back to `AttachedOnly`: Y27 must fail.
   julia's `ValuedLong` without `--home`: YL5's `--home` row must fail.
 - osascript and expect without `i`: Y28 must fail.
-- Drop the `InputValued`/`InputValuedLong` check: Y40, Y44, Y45 and Y46 must fail. Drop php's `-d` key check: Y41's
-  `-d` row must fail. Y44's `--require file:///dev/stdin` row is refused by the allow-list (`:`).
+- Drop the `InputValued`/`InputValuedLong` check: Y40, Y44, Y45 and Y46 must fail. Drop php's `-d` key allow-list:
+  Y41's `-d` row must fail. Y44's `--require file:///dev/stdin` row is refused by the allow-list (`:`).
 - node's lists from the headings instead of `node_options.cc` (`--cpu-prof-dir` a flag): Y42 must fail.
 - `--entry-url`'s script word out of the allow-list: Y43 and Y51 must fail.
 - julia's `O` consuming any next word: `InlineCodeBlockTests.cs:94` must fail (allowed).
@@ -1362,8 +1411,12 @@ Break it once:
 - Drop the allow-list (stdin check only): Y62's stream-wrapper rows, Y63, Y68, Y70 and Y67's quoted rows must fail.
   Drop its drive-letter form: YL11's first two rows must fail. Strip `file://` again: Y68's `file:///opt/m.js` row
   must fail.
-- php's `-d` key read raw (no trim, case kept): Y67's spaced and upper-case rows must fail. Drop the "holds a `/`"
-  rule: Y67's `STDIN` row must fail. php's `=` after a short option not skipped: Y65 must fail.
+- php's `-d` key allow-list replaced by the old two-key blocklist: Y71-Y77 and Y67's `./pre.php` row must fail.
+  Drop the value rule (key allow-list kept): Y77 must fail. Key compared without trimming or case-folding: YL12's
+  rows still pass, and Y67's spaced and upper-case rows stay refused (fail closed). php's `=` after a short option
+  not skipped: Y65 must fail.
+- Drop the `//` rule: Y79 must fail.
+- `-X presite` stopping the scan like `-m`: Y78's first row must fail. Drop the `:` rule: its second row must fail.
 - A node code-or-settings option out of `InputValuedLong`: its Y69 row must fail. The config-file options back in
   the valued list: YL11's `--config-file ./x.js` row must fail.
 - The `-X presite` module check dropped: Y66 must fail. expect `ScriptOption` back to `f`: Y61 must fail.
@@ -1401,7 +1454,7 @@ stale). Eight rows change, each explained and sanctioned:
 | R70 | `sudo --chro {d} ./deploy.sh` | Task 2's closing rule refuses `--chro` first (an abbreviation) | **Sanctioned (owner, 2026-12-02):** the same move, expected `"has an option tswap doesn't know"` |
 | R75 | `jshell ./x.jsh {f}` | Task 4's jshell rule refuses it first | **Standing sanction:** the same move, expected `"reads code from stdin"` |
 | R99 | `fish -C echo {script}` | Task 3's fish entry refuses `-C` first: "'fish -C' runs inline code" | **Sanctioned (owner, 2026-12-02):** the same move, expected `"runs inline code"` |
-| R119 | `sudo -c default ./deploy.sh {a}` | `-c` is in `WrapperValued`, so T68a's `WrapperOptionsExplained` explains it, the command is `./deploy.sh`: it **loads** | **Sanctioned (owner, earlier):** remove it from the refused theory and add it to `APlaceholderThatCantChooseTheProgram_Loads` as L31 (guard `^I?L[0-9]+$`, `:540`), with the comment "was R119 (T69: sudo's -c takes a value)" |
+| R119 | `sudo -c default ./deploy.sh {a}` | `-c` is in `WrapperValued`, so T68a's `WrapperOptionsExplained` explains it, the command is `./deploy.sh`: it **loads** | **Sanctioned (owner, 2026-12-02, recorded in round 3; a loosening, so sanctioned by name, not by the standing rule):** remove it from the refused theory and add it to `APlaceholderThatCantChooseTheProgram_Loads` as L31 (guard `^I?L[0-9]+$`, `:540`), with the comment "was R119 (T69: sudo's -c takes a value)" |
 | R128 | `sudo -u {user}` | Task 2 step 6 refuses it first: "'sudo' with no command starts a shell reading stdin" (it was T68a's rule T) | **Standing sanction:** the same move, expected `"with no command starts a shell"` |
 
 The full table follows. "Before" is the row's outcome on `main`, and "After" is its outcome with all four tasks. "Same"
@@ -1643,7 +1696,10 @@ New broker rows:
   unittest, compileall, py_compile, site, sysconfig, platform, calendar and zipapp; `node -i`, `node --import data:…`;
   `php -a`; `jshell`; and others. Check templates and scripts before upgrading: one refused template stops the whole
   broker configuration loading, so load the `broker.json` with the new version (start it once, or run the broker
-  tests) before upgrading the running broker. A code file named by an option (`--import`, `-r`,
+  tests) before upgrading the running broker. php's `-d` accepts only memory_limit,
+  max_execution_time, error_reporting, display_errors, display_startup_errors, log_errors, date.timezone,
+  default_charset, precision, serialize_precision, html_errors, implicit_flush and output_buffering, with plain values;
+  put other php settings in a php.ini of your own. A code file named by an option (`--import`, `-r`,
   `-f`, …) must be a plain path of letters, digits, `.`, `_`, `/` and `-`: rename it or load it from a script of
   your own. BusyBox spellings of these tools' options are refused, since the tables
   are GNU's and util-linux's (advisory GHSA-3qjj-r586-r785)."
@@ -1676,7 +1732,8 @@ New broker rows:
 
 ## Questions for the owner
 
-None open. Standing sanction (owner, 2026-12-02): a broker test row that stays refused and only changes its expected
+None open. The `@`/`node:` over-refusal of the code-file allow-list is decided and documented; allowing either would
+be a loosening for the owner. Standing sanction (owner, 2026-12-02): a broker test row that stays refused and only changes its expected
 reason to an earlier, stricter check's message is sanctioned without asking. A loosening, or any other assertion
 change, still needs the owner and goes here as a question.
 
@@ -2003,3 +2060,36 @@ Write it outside the clone (`/tmp/t69-report.md`, or in your final message), nev
     - GLM M10: php citations.
     - GLM M11: `-X presite`, Y66.
     - GLM M12: noted, the allow-list makes `rc:file` refused too.
+- **Round 13 (GLM r12 + MiMo r12; 2026-12-03).**
+  - **php `-d`, an allow-list of keys (controller ruling):** a `-d`/`--define` word in any spelling passes only with
+    one of thirteen keys, checked in php-8.4.0's `php.ini-development`, and a value of `^[A-Za-z0-9._/+-]*$`. Every
+    other `-d` is refused with a "use a php.ini of your own" reason. That closes these by construction:
+    - GLM C1 (a line break starts a new directive, `php_ini_builder.c`, `zend_ini_scanner.l:358`/`:570`);
+    - GLM I1 (`opcache.preload`);
+    - MiMo I-1 (`extension`, `zend_extension`).
+
+    Rows Y67/Y71-Y77 refused and YL12 allowed. The over-refusal is in the docs and the release note.
+  - **MiMo I-2:** a code-file value starting with `//` (UNC) is refused, Y79.
+  - **MiMo I-3:** `-X presite=` is modelled from `run_presite` (`pylifecycle.c:1292-1350`, `:1471`). The value is
+    imported, a `mod:func` call is refused, and the scan continues, Y78.
+  - **Minors, GLM:**
+    - M1: the Y44 fragment.
+    - M2: an `InputValuedLong` name without `ValuedLong` never takes the next word.
+    - M3: bun's `--jsx-factory`/`--jsx-fragment` move to `InlineLong` (53 valued).
+    - M4: an empty literal part is not judged.
+    - M5: superseded by the key allow-list (Y76).
+    - M6: 19 distinct options.
+    - M7: `php_ini_builder.c` commits named.
+    - M8: `@` decided.
+    - M9: the release note.
+    - M10: settled.
+    - M11: chrt `-p`.
+  - **Minors, MiMo:**
+    - 1: counts.
+    - 2: five fields.
+    - 3: fragments per sub-row.
+    - 4: `@` decided.
+    - 5: `CheckInterpreter` and `WrapperLeadingPositional` citations.
+    - 6: symlink/fifo residual, `node:` built-ins.
+    - 7: chrt `-p`.
+    - 8: R119's sanction attributed.
