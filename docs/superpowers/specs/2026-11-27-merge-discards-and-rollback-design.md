@@ -4,8 +4,9 @@ Issues: https://github.com/stevedcc/TokenSwap/issues/312 and https://github.com/
 Date: 2026-11-27. Base: origin/main e86f028. Branch: `design/records-033`.
 Status: **decided 2026-11-27** (owner decisions at the end); **built in 0.3.3** by briefs T60 (#475) and T61 (#477),
 whose departures are folded in below (round 13). Marked **(my call)** where the designer
-decided and **(owner)** where an owner rule or decision settles it. Every claim about the code cites `file:line` at e86f028. Brief T58 (TOTP, #374, branch `brief/t58` at
-7cae0bd, `docs/briefs/t58-totp-codes.md`) is not merged yet; where this design depends on it, it says so.
+decided and **(owner)** where an owner rule or decision settles it. Every claim about the code cites `file:line` at e86f028. Brief T58 (TOTP, #374,
+`docs/briefs/t58-totp-codes.md`) was not merged when this was written (it merged before T60, #433); where this design
+depends on it, it says so.
 
 ## Amendments (round 1)
 
@@ -428,13 +429,32 @@ after round 10): the `S`-cap rows corrected (65 rotations give no entry, A's `S`
 order); a row that the 64 KiB cap still binds `burn`; §1.4 rule 3 states the tied-winner `asOf` when none is exact
 (T60 R15); Appendix A's `delete` line for an R2 record, which can't lead to `delete` (the record is gone).
 
+## Amendments (round 12)
+
+Three edits from the adversarial Claude review of the T60 brief (`~/RiderProjects/tswap-wt/tools/t60-brief-r2-claude.md`).
+1. **C-1:** a value write over a tombstone (a new life) is always written in format 3, whatever the folder writes
+   (§1.4 rule 4, §1.5). In a folder still writing format 2, the new life's `Fields` (with `Since`) and its lineage
+   would otherwise be dropped, and a stale copy's deleted-life value would become a current-life entry that
+   `{{x:discarded}}` hands out without sudo. Row and step table in Tests.
+2. **I-9:** the `--clear` output and the docs add that a machine still holding the cleared value as its current
+   value keeps it as its own previous value after its next rotation, until the one after: the unchanged winner rule,
+   so text only (§1.9).
+3. **I-10:** §1.6 corrected: once the folder holds one format 3 file, this build writes format 3 for every record
+   (`WritesV3`, `ProbeFormatThree`), so a 0.1 machine can't read records written after that; upgrading every machine
+   is required.
+
+Noted: the earlier-life test (an entry below `Fields.Since`) can't tell a real delete from two machines creating the
+same name concurrently. `{{x:discarded}}` refuses both without sudo (fail closed), and the warning, the refusal and the
+`conflicts` status say "may be from before 'x' was deleted or created again elsewhere".
+
 ## Amendments (round 13: as built in 0.3.3)
 
 Written back at the 0.3.3 release notes from the briefs that built this design, T60
 (`docs/briefs/t60-merge-discards.md`, "Rulings where the design was silent or the code disagreed", R1-R35) and T61
 (`docs/briefs/t61-rollback-detection.md`, "Rulings" R-1 to R-18 and "Where this brief departs from the design at
 e874448"). Those briefs hold the full reasoning; where they rule on something this body leaves open, the brief and the
-merged code are the record. The departures from this body:
+merged code are the record. The review files this design cites under `~/RiderProjects/…` are the designer's working
+notes, not in the repository. The departures from this body:
 
 1. **Entry byte cap 256 KiB**, not 64 KiB (T60 `MaxEntryBytes`, GLM r15 I-2): 64 KiB is smaller than one value of the
    longest length a person can ingest. §1.4 "Bounds" and the Tests rows now say 256 KiB.
@@ -459,7 +479,8 @@ merged code are the record. The departures from this body:
    (`SaveSecrets` writes a new life in format 3 too, owner 2026-12-01), R35 (`run` keeps its second scanner for
    entries).
 8. **The Tests row** "B clears `a`; A rotates `a`→`a2`" is corrected: `b` is an entry (§1.1), as T60 Task 5's row says.
-   The "Briefs" list of sanctioned assertion changes is completed by T60's "Sanctioned during implementation" list.
+   The "Briefs" list of sanctioned assertion changes below is incomplete: the full list is in the T60 brief, "Sanctioned
+   during implementation" (not copied here).
 9. **T61's seen files:** a `Format` above 1 in `seen-records-<id>.json`, and a `seen-keyring` whose first byte is above
    `KeyringFormat.KeyringFormatVersion`, are **Newer** (kept, never written), not Damaged as §2.3 said: the safer way
    round, since a damaged file is overwritten. §2.3 and its Tests row are corrected.
@@ -474,24 +495,6 @@ merged code are the record. The departures from this body:
     text on the machine that saw the clear.
 11. **For a later round, not changed here:** `MergeCapRefusal`'s order sentence (T61 GLM r13 M-6) and Appendix A's
     `delete` line for an R2 name, which leads to "not found" (T61 M-9).
-
-## Amendments (round 12)
-
-Three edits from the adversarial Claude review of the T60 brief (`~/RiderProjects/tswap-wt/tools/t60-brief-r2-claude.md`).
-1. **C-1:** a value write over a tombstone (a new life) is always written in format 3, whatever the folder writes
-   (§1.4 rule 4, §1.5). In a folder still writing format 2, the new life's `Fields` (with `Since`) and its lineage
-   would otherwise be dropped, and a stale copy's deleted-life value would become a current-life entry that
-   `{{x:discarded}}` hands out without sudo. Row and step table in Tests.
-2. **I-9:** the `--clear` output and the docs add that a machine still holding the cleared value as its current
-   value keeps it as its own previous value after its next rotation, until the one after: the unchanged winner rule,
-   so text only (§1.9).
-3. **I-10:** §1.6 corrected: once the folder holds one format 3 file, this build writes format 3 for every record
-   (`WritesV3`, `ProbeFormatThree`), so a 0.1 machine can't read records written after that; upgrading every machine
-   is required.
-
-Noted: the earlier-life test (an entry below `Fields.Since`) can't tell a real delete from two machines creating the
-same name concurrently. `{{x:discarded}}` refuses both without sudo (fail closed), and the warning, the refusal and the
-`conflicts` status say "may be from before 'x' was deleted or created again elsewhere".
 
 ## Intent and why
 
@@ -770,8 +773,9 @@ discardedCount    1   0..255 decoded; 64 is a write cap (T60 R6), then per entry
   can't keep or show values a merge sets aside for that secret. Upgrade tswap.` A write that would have to update the
   lineage (a value write, `delete`, `--ack`, `--clear`, `restore --discarded`) is refused, the fail-closed choice:
   `Refused: record <file> of '<name>' carries value lineage written by a newer tswap, and this change would have to
-  update it. Upgrade tswap on this machine. Nothing was written.` `burn` and field writes, which don't touch it, keep
-  it byte for byte. An all-zero lineage is not written (T60 R7).
+  update it. Upgrade tswap on this machine. Nothing was written.` `burn` and field writes keep it byte for byte
+  only when the list they write carries every input's newer-format bytes, and are refused with the same text otherwise
+  (round 13, T60 R8). An all-zero lineage is not written (T60 R7).
 - **Burns of a discarded version** are copied into its entry because the record's burn list is bounded to 16 and
   keeps the outstanding burn plus the most recent others (`RecordMerge.cs:32-48`): a discarded version's burn could
   otherwise fall out of the list, and 0.3.2 trims by the same rule.
@@ -835,7 +839,8 @@ discardedCount    1   0..255 decoded; 64 is a write cap (T60 R6), then per entry
 7. **A newer-format input** (round 9, M-7): if **any** input carries a `ValueLineage` of a newer format, the whole
    merge treats `0x0103` as an unknown type: the whole-list rule (the chosen list's `0x0103` bytes, whatever their
    format), nothing set aside, the warning of §1.3. It doesn't matter which input has the larger write stamp: a
-   format 1 chosen list may then drop the newer copy's retirements, and R4 backstops the floored entries.
+   format 1 chosen list may then drop the newer copy's retirements, and R4 backstops the floored entries. As built (round
+   13, T60 R8), a write whose list would drop the newer bytes is refused instead, `vault merge` included.
 
 Properties (tested; round 8, Claude I-1): **the all-at-once merge is permutation-invariant** (the same copies in any
 order give the same bytes); **it is idempotent** (merging a result again with any of its inputs changes nothing);
@@ -851,8 +856,8 @@ extension's cap of round 5 amendment 8, is smaller than one value of the longest
 a write that would store more is refused: `Refused: 'x' holds more values a merge set aside than a record can store
 (64, or 256 KiB).`. `burn` is exempt (round 8, MiMo M-8): it never grows the list, so it stores what a fold grew,
 up to the codec's 255 entries and the 256 KiB; past those it is refused too, an accepted consequence. An entry takes at least about 400 bytes (stamps, flags, a fingerprint set of four entries and a
-section of one 256-byte bucket) and grows with its value's padded size, so 64 small entries are about 26 KB (round 6, M-6: the one figure) and a
-handful of 4 KB values reach the byte cap first; every `names` decrypts them with the metadata, so the metadata decrypt cost scales with the discarded values' sizes,
+section of one 256-byte bucket) and grows with its value's padded size, so 64 small entries are about 26 KB (round 6, M-6: the one figure) and about
+60 values of 4 KB reach the 256 KiB byte cap (round 13; at 64 KiB a handful did); every `names` decrypts them with the metadata, so the metadata decrypt cost scales with the discarded values' sizes,
 not their count (round 10, DeepSeek M-5: a line for the performance review). The cap text goes on: `Drop some first
 with 'sudo tswap conflicts --clear x'. Nothing was written.` T60 writes it so; on a record whose rollback check is R1
 (`Older`) T61 inserts ` (on a rolled-back record, accept it first)` after the `--clear` command and appends the
@@ -1660,7 +1665,7 @@ with a parity test over random states like `RecordWrites_MatchNextRecord_OnRando
 | an entry from before a delete and re-creation (earlier life) | `{{x:discarded}}` refused with the earlier-life text; `sudo restore --discarded` works; the warning names the earlier life (Claude I-5) |
 | `sudo field adopt n f --from s` where `s` holds an entry | refused with the adopt text, nothing written (Claude I-6) |
 | clear on B; C (never saw the clear) writes later; a 0.3.2-shaped fold keeps C's extension list; open and acknowledged variants (MiMo r7 I-3 (a)) | entry `a` back; on B R4's "retired value back" in both variants |
-| a newer-format lineage on one copy, through both merge paths and through a rotate, a burn and a field set (MiMo r7 I-3 (b)) | merge: whole-list, nothing set aside, the warning once; rotate refused with the newer-lineage text; burn and field set keep it byte for byte |
+| a newer-format lineage on one copy, through both merge paths and through a rotate, a burn and a field set (MiMo r7 I-3 (b)) | merge: whole-list, nothing set aside, the warning once; rotate refused with the newer-lineage text; burn and field set keep it byte for byte when their list carries the newer bytes, refused otherwise (round 13, T60 R8) |
 | the 65th `--clear` on one record (a write capping `T`) | `forgotten` raised by the write (MiMo r7 I-3 (c)) |
 | `burn` on a record holding 65 entries in memory | written (exempt from the entry cap, MiMo M-8) |
 | `burn` on a record whose entries pass 256 KiB | refused with the cap text: the byte cap still binds `burn` (round 11) |
