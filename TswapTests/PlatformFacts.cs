@@ -75,6 +75,17 @@ public sealed class UnixFactAttribute : FactAttribute
     public UnixFactAttribute(string? why = null) => Skip = PlatformFacts.SkipHere(PlatformRequirement.Unix, why);
 }
 
+/// <summary>
+/// #474 review M-1: a fact that runs on Linux and macOS as a non-root user. Skipped, with a reason, on Windows and under
+/// root (whose file permissions don't bind), instead of returning early and reporting Passed (#181).
+/// </summary>
+public sealed class UnixNonRootFactAttribute : FactAttribute
+{
+    public UnixNonRootFactAttribute(string? why = null) =>
+        Skip = PlatformFacts.SkipHere(PlatformRequirement.Unix, why)
+               ?? (Environment.IsPrivilegedProcess ? $"Runs as a non-root user only: {why ?? "file permissions don't bind root"}" : null);
+}
+
 /// <summary>A theory that runs on Linux and macOS and is skipped on Windows.</summary>
 public sealed class UnixTheoryAttribute : TheoryAttribute
 {

@@ -209,6 +209,130 @@ public sealed class BrokerPolicy
     }
 
     /// <summary>
+    /// Brief T70: the first problem <see cref="Validate"/> finds in each part of <paramref name="config"/> (each route,
+    /// template, ssh key and socket, and the file-level fields), each the text Validate itself throws, in Validate's order.
+    /// Only Validate decides: this calls it on parts of the file and never on its own judgement. A second problem in the same
+    /// element, or one Validate would reach only after a duplicate name, is not shown. It is not a verdict
+    /// (<see cref="BrokerConfigFile.Check"/> decides with Validate on the whole file). <paramref name="host"/> is the host
+    /// context already resolved for the whole file.
+    /// </summary>
+    public static IReadOnlyList<string> Problems(BrokerConfig config, BrokerHostContext? host)
+    {
+        List<string> problems = [];
+        void Add(string? message)
+        {
+            if (message is not null && !problems.Contains(message, StringComparer.Ordinal))
+                problems.Add(message);
+        }
+        string? Try(BrokerConfig part)
+        {
+            try
+            {
+                Validate(part, host);
+                return null;
+            }
+            catch (Exception ex) when (ex is TswapException or IOException or UnauthorizedAccessException)
+            {
+                return ex.Message;
+            }
+        }
+
+        // 1. Nothing else can be read in this file's terms.
+        if (config.Version != BrokerConfig.CurrentVersion || config.Sockets is null || config.Routes is null)
+        {
+            Add(Try(config));
+            return problems;
+        }
+
+        // 2. The file-level fields, each alone.
+        var bare = config with { Sockets = [], Routes = [], Templates = null, SshKeys = null };
+        var bwrapProblem = Try(bare with { SocketDir = null });
+        var dirProblem = Try(bare with { BwrapPath = null });
+        var clean = bare with
+        {
+            BwrapPath = bwrapProblem is null ? config.BwrapPath : null,
+            SocketDir = dirProblem is null ? config.SocketDir : null,
+        };
+
+        // 3. Each route alone.
+        List<BrokerRouteConfig> keptRoutes = [];
+        HashSet<string> refusedRoutes = [with(StringComparer.Ordinal)];
+        foreach (var route in config.Routes)
+        {
+            if (Try(clean with { Routes = [route] }) is { } message)
+            {
+                Add(message);
+                if (route?.Name is { } name)
+                    refusedRoutes.Add(name);
+            }
+            else
+            {
+                keptRoutes.Add(route);
+            }
+        }
+
+        // 4. bwrap_path, then each template alone (against the default bwrap when bwrap_path is invalid).
+        Add(bwrapProblem);
+        List<BrokerTemplateConfig> keptTemplates = [];
+        HashSet<string> refusedTemplates = [with(StringComparer.Ordinal)];
+        foreach (var template in config.Templates ?? [])
+        {
+            if (Try(clean with { Templates = [template] }) is { } message)
+            {
+                Add(message);
+                if (template?.Name is { } name)
+                    refusedTemplates.Add(name);
+            }
+            else
+            {
+                keptTemplates.Add(template);
+            }
+        }
+
+        // 5. Each ssh key alone.
+        List<BrokerSshKeyConfig> keptKeys = [];
+        HashSet<string> refusedKeys = [with(StringComparer.Ordinal)];
+        foreach (var key in config.SshKeys ?? [])
+        {
+            if (Try(clean with { SshKeys = [key] }) is { } message)
+            {
+                Add(message);
+                if (key?.Name is { } name)
+                    refusedKeys.Add(name);
+            }
+            else
+            {
+                keptKeys.Add(key);
+            }
+        }
+
+        // 6. Each socket against what was kept, its references to refused elements dropped; then the whole set
+        // (duplicate names, a socket defined twice, a missing socket_dir).
+        static List<string>? Without(List<string>? names, HashSet<string> refused) =>
+            names is null ? null : [.. names.Where(n => n is null || !refused.Contains(n))];
+        List<BrokerSocketConfig> sockets = [.. config.Sockets.Select(s => s is null ? s! : s with
+        {
+            Routes = Without(s.Routes, refusedRoutes)!,
+            Templates = Without(s.Templates, refusedTemplates),
+            SshKeys = Without(s.SshKeys, refusedKeys),
+        })];
+        var kept = clean with
+        {
+            SocketDir = config.SocketDir,
+            Routes = keptRoutes,
+            Templates = keptTemplates.Count > 0 ? keptTemplates : null,
+            SshKeys = keptKeys.Count > 0 ? keptKeys : null,
+        };
+        foreach (var socket in sockets)
+            Add(Try(kept with { Sockets = [socket] }));
+        Add(Try(kept with { Sockets = sockets }));
+
+        // 7. socket_dir.
+        Add(dirProblem);
+        return problems;
+    }
+
+    /// <summary>
     /// Tests only (brief I224 D7 H2): <paramref name="policy"/> with no host context although it may
     /// have templates, a state <see cref="Validate"/> never produces, to show template calls fail closed.
     /// </summary>

@@ -24,6 +24,12 @@ public sealed class DeleteCommand : ICliCommand
         using var writer = ctx.OpenVaultForWrite(key);
         try
         {
+            // Brief T61 (round 3 I-1): an R2 name has no record, so it is refused as a rolled-back record, not "not found".
+            if (writer.RolledBack(name) == Rollback.Missing)
+            {
+                writer.Delete(name);
+                writer.Commit();
+            }
             if (writer.Find(name) is null)
             {
                 writer.ThrowIfUnreadable(name);

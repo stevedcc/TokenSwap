@@ -43,12 +43,13 @@ public sealed class VaultView(RecordVaultStore store, byte[] vaultKey, TextWrite
     /// with <see cref="FormatTwoRecords.Skip"/> no value is decrypted; with
     /// <see cref="FormatTwoRecords.Decode"/> only the records that have a format 2 file are decoded whole.
     /// </summary>
-    public VaultMetadata LoadAll(FormatTwoRecords formatTwo)
+    /// <param name="quietRollbacks">Brief T61 (Stop 2 ruling): <c>run</c>'s lookup load checks and raises silently.</param>
+    public VaultMetadata LoadAll(FormatTwoRecords formatTwo, bool quietRollbacks = false)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_metadata is not null && _loadedWith == formatTwo)
             return _metadata;
-        var metadata = store.LoadMetadata(vaultKey, warnings, formatTwo);
+        var metadata = store.LoadMetadata(vaultKey, warnings, formatTwo, reportRollbacks: !quietRollbacks);
         _metadata = metadata;
         _loadedWith = formatTwo;
         // Names are unique: every format binds a record's name to its record id, and the id to its file.
@@ -224,8 +225,10 @@ public sealed class VaultView(RecordVaultStore store, byte[] vaultKey, TextWrite
         var (name, kind) = Split(token);
         if (kind == Suffix.Discarded)
             // Whole-feature review r1 (GLM Minor): the entry's own burn, or one of a version holding the same value.
+            // Brief T61 (R-9): also when this machine's floor saw that entry burned (its burn rolled back).
             return !LineageNewerFormat(name) && Record(name) is { } record
-                && ConflictDisplay.Of(record, []) is [var only] && ConflictDisplay.EffectiveBurn(record, only) is not null;
+                && ConflictDisplay.Of(record, []) is [var only]
+                && (ConflictDisplay.EffectiveBurn(record, only) is not null || store.FloorSawBurned(FileOf(name), only.Entry.Version));
         return Find(name) is { } info && (kind == Suffix.Previous ? info.PreviousBurned : info.BurnedAt.HasValue);
     }
 

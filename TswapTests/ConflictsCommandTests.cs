@@ -776,6 +776,12 @@ public sealed class ConflictsCommandTests : IDisposable
 
         foreach (var order in new[] { new[] { A, B, c }, [A, c, B], [B, A, c], [B, c, A], [c, A, B], [c, B, A] })
         {
+            // Brief T61: every machine saw the previous order's field sets, so writing the cleared record back is a
+            // rollback on all three; each pass replays the same starting state on every machine, which no second machine
+            // can play, so the machines forget what they saw (their seen-records) first. No assertion changed.
+            foreach (var machine in new[] { A, B, c })
+                foreach (var seen in Directory.GetFiles(machine.Dir, "seen-records-*"))
+                    File.Delete(seen);
             File.WriteAllBytes(_f.Path(X), cleared);
             File.WriteAllBytes(_f.Path(X) + Copy, aCopy);
             foreach (var machine in order)

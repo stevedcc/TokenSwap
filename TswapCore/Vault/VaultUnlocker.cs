@@ -122,7 +122,17 @@ public sealed class VaultUnlocker
     public byte[] Unlock(Config config, YubiKeySelection selection, UnlockSources sources)
     {
         var trace = new SlotTrace(sources.Remembered);
-        var key = Unlock(config, selection, sources, trace);
+        byte[] key;
+        try
+        {
+            key = Unlock(config, selection, sources, trace);
+        }
+        catch (TswapException ex) when (ex is not OwnerSwitchException and not VaultPasswordRefusedException and not VaultPasswordUnavailableException
+            && OwnOneKeySlotDiffers(config) is { } differs && ex.Message != differs)
+        {
+            // Brief T61 (R-11): no slot opened and the own one-key slot differs from the one this machine saw.
+            throw new TswapException(differs, ex.ExitCode);
+        }
         if (trace.Opened is { } opened)
         {
             if (sources.RememberLater is { } later)
@@ -902,9 +912,17 @@ public sealed class VaultUnlocker
     /// </summary>
     private byte[] OwnBackend(Config config, YubiKeySelection selection, VaultPasswordProvider? password)
     {
+        // Brief T61 (R-11, GLM r3 I-3): a lost own slot is named before any hardware is touched, for every backend.
+        if (config.KeyringFolder is not null && LostOwnSlotText(config, DecodeKeyring(config)) is { } lost)
+            throw new TswapException(lost);
         try
         {
             return UnlockKeyring(config, UnlockHardware(config, selection, password));
+        }
+        catch (TswapException ex) when (ex is not OwnerSwitchException && ex is not VaultPasswordRefusedException
+            and not VaultPasswordUnavailableException && OwnSlotDiffersText(config) is { } differs)
+        {
+            throw new TswapException(differs, ex.ExitCode);
         }
         catch (TswapException ex) when ((config.Backend is HardwareBackend.Tpm or HardwareBackend.SecureEnclave)
             && ex is not OwnerSwitchException // T12 fix round 1: a failed owner switch passes unchanged
@@ -915,6 +933,69 @@ public sealed class VaultUnlocker
             // writer could plant a Secure Enclave slot, and each try costs TPM dictionary-attack
             // exposure, time or a Touch ID prompt). Say what to do instead.
             throw new TswapException(ex.Message + " " + ForeignHardwareSlotHint, ex.ExitCode);
+        }
+    }
+
+    /// <summary>
+    /// Brief T61 (R-11): the text for this machine's own slot missing from the folder keyring (null: present, or no
+    /// <see cref="Config.KeyringFolder"/>). With <see cref="Config.KeyringSlotId"/> null only "no machine slot at all"
+    /// counts (MiMo r3 M-1).
+    /// </summary>
+    internal static string? LostOwnSlotText(Config config, Keyring.Keyring keyring)
+    {
+        if (config.KeyringFolder is not { } folder)
+            return null;
+        if (config.KeyringSlotId is null)
+            return keyring.Slots.Any(s => s.Kind == SlotKind.Machine)
+                ? null
+                : $"This machine's machine slot is missing from the keyring in {folder.VaultDir}. The keyring file may have been replaced by an " +
+                  "older copy; config.json is fine. Copy the current keyring from another machine or a backup into the vault folder.";
+        if (OwnId(config) is not { } id || keyring.Slots.Any(s => s.Kind == SlotKind.Machine && s.SlotId.AsSpan().SequenceEqual(id)))
+            return null;
+        var id8 = Convert.ToHexStringLower(id)[..8];
+        return folder.Seen?.Slots.Any(s => s.SlotId.AsSpan().SequenceEqual(id)) == true
+            ? $"This machine's slot {id8} is missing from the keyring in {folder.VaultDir}, though this machine saw it there before: the keyring " +
+              $"file was replaced by an older copy. config.json is fine. Put the slot back with {SeenFloor.Sudo("vault restore-slots", OperatingSystem.IsWindows())}."
+            : $"This machine's slot {id8} is missing from the keyring in {folder.VaultDir}. The keyring file may have been replaced by an older " +
+              "copy; config.json is fine. Copy the current keyring from another machine or a backup into the vault folder.";
+    }
+
+    /// <summary>Brief T61 (R-11): the own slot is present and the seen copy holds that id with other bytes.</summary>
+    internal static string? OwnSlotDiffersText(Config config)
+    {
+        if (config.KeyringFolder is not { Seen: { } seen } folder || OwnId(config) is not { } id || config.Keyring is null)
+            return null;
+        var present = DecodeKeyring(config).Slots.FirstOrDefault(s => s.Kind == SlotKind.Machine && s.SlotId.AsSpan().SequenceEqual(id));
+        var known = seen.Slots.FirstOrDefault(s => s.SlotId.AsSpan().SequenceEqual(id));
+        if (present is null || known is null || KeyringUnion.SameSlot(present, known))
+            return null;
+        return DiffersText(Convert.ToHexStringLower(id)[..8], folder.VaultDir, folder.SeenKeyringFile);
+    }
+
+    /// <summary>The own-slot "differs" text (also what <c>restore-slots</c> prints for this machine's own slot).</summary>
+    public static string DiffersText(string id8, string vaultDir, string seenKeyringFile) =>
+        $"This machine's slot {id8} in the keyring in {vaultDir} differs from the one this machine saw: the keyring was damaged or tampered " +
+        $"with. config.json is fine. Move {Path.Combine(vaultDir, "keyring")} aside, copy {seenKeyringFile} in its place, and compare the two. " +
+        $"Then run {SeenFloor.Sudo("vault restore-slots", OperatingSystem.IsWindows())} on each other machine, so slots added since this machine " +
+        "last read the keyring come back too.";
+
+    private static string? OwnOneKeySlotDiffers(Config config)
+    {
+        if (config.KeyringFolder is null || config.Keyring is null || OwnId(config) is not { } id)
+            return null;
+        var own = DecodeKeyring(config).Slots.FirstOrDefault(s => s.Kind == SlotKind.Machine && s.SlotId.AsSpan().SequenceEqual(id));
+        return own is not null && YubiKeySlotKinds.IsYubiKey(own.HwBlob) ? OwnSlotDiffersText(config) : null;
+    }
+
+    private static byte[]? OwnId(Config config)
+    {
+        try
+        {
+            return config.KeyringSlotId is { } text ? Convert.FromBase64String(text) : null;
+        }
+        catch (FormatException)
+        {
+            return null;
         }
     }
 
@@ -1194,7 +1275,7 @@ public sealed class VaultUnlocker
     public bool HardwareSlotOpens(Config config, VaultPasswordProvider? password)
     {
         var keyring = DecodeKeyring(config);
-        var own = FindOwnMachineSlot(config, keyring) ?? throw new TswapException(
+        var own = FindOwnMachineSlot(config, keyring) ?? throw new TswapException(LostOwnSlotText(config, keyring) ??
             "Config is corrupted: keyring has no machine slot matching this machine. Restore config.json from backup or re-run 'tswap init'.");
         var kekSlot = UnlockHardware(config, YubiKeySelection.FromChooser(serials => serials[0]), password);
         try
@@ -1339,7 +1420,7 @@ public sealed class VaultUnlocker
         }
 
         if (slot is null)
-            throw new TswapException(
+            throw new TswapException(LostOwnSlotText(config, keyring) ??
                 "Config is corrupted: keyring has no machine slot matching this machine. Restore config.json from backup or re-run 'tswap init'.");
 
         var payload = SlotPayloadWrap.Unwrap(slot.Wrapped, kekSlot, keyring.FormatVersion, keyring.VaultId, keyring.K, slot.SlotId);

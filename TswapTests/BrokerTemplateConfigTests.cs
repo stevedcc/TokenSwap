@@ -290,6 +290,336 @@ public class BrokerTemplateConfigTests : IDisposable
         Assert.Equal("/usr/bin/bash", policy.Templates["deploy"].Program);
     }
 
+    // ------------------------------------------------------------------ brief T68a: placeholders that choose the program
+
+    // Brief T68a: every argument's pattern is [a-z0-9./ -]+ and allow_leading_dash false unless the row's spec says
+    // otherwise. The spec is a '|'-separated list of "name", "name=pattern", either followed by " dash" (allow_leading_dash).
+    private const string DefaultArgPattern = "[a-z0-9./ -]+";
+
+    private static readonly System.Text.RegularExpressions.Regex ArgvPlaceholder =
+        new(@"(?<!\{)\{([a-z0-9_-]{1,32})\}(?!\})", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static string[] ArgvOf(string argvJson) => JsonSerializer.Deserialize<string[]>(argvJson)!;
+
+    private static string ArgsFor(string argvJson, string spec)
+    {
+        Dictionary<string, (string Pattern, bool Dash)> overrides = [];
+        foreach (var item in spec.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var dash = item.EndsWith(" dash", StringComparison.Ordinal);
+            var body = dash ? item[..^" dash".Length] : item;
+            var eq = body.IndexOf('=');
+            overrides[eq < 0 ? body : body[..eq]] = (eq < 0 ? DefaultArgPattern : body[(eq + 1)..], dash);
+        }
+        var names = ArgvOf(argvJson).Skip(1).SelectMany(a => ArgvPlaceholder.Matches(a).Select(m => m.Groups[1].Value)).Distinct();
+        var entries = names.Select(n =>
+        {
+            var (pattern, dash) = overrides.TryGetValue(n, out var o) ? o : (DefaultArgPattern, false);
+            return $$"""{{J(n)}}: { "pattern": {{J(pattern)}}, "allow_leading_dash": {{(dash ? "true" : "false")}} }""";
+        });
+        return "{ " + string.Join(", ", entries) + " }";
+    }
+
+    // Brief T68a, the R and I rows: a placeholder where a caller's value could choose the program or the code that runs.
+    [LinuxTheory("templates are Linux only (bwrap)")]
+    [InlineData("R1", """["/usr/bin/timeout", "5", "{prog}", "./x"]""", 2)]
+    [InlineData("R2", """["/usr/bin/sudo", "-u", "deploy", "{prog}"]""", 3)]
+    [InlineData("R3", """["/usr/bin/sudo", "./bin/{tool}", "x"]""", 1)]
+    [InlineData("R4", """["/usr/bin/nice", "-n", "5", "/usr/bin/timeout", "5", "{prog}"]""", 5)]
+    [InlineData("R5", """["/usr/bin/find", ".", "-name", "x", "-exec", "{prog}", ";"]""", 5)]
+    [InlineData("R6", """["/usr/bin/npx", "tool", "{a}"]""", 2)]
+    [InlineData("R7", """["/usr/bin/docker", "run", "img", "deploy", "{a}"]""", 4)]
+    [InlineData("R8", """["/usr/bin/uv", "--directory", "/x", "run", "{a}"]""", 4)]
+    [InlineData("R9", """["/usr/bin/npm", "{sub}", "{a}"]""", 1)]
+    [InlineData("R10", """["/usr/bin/taskset", "-c0-3", "./x", "{a}"]""", 3)]
+    [InlineData("R11", """["/usr/bin/wsl", "-d", "{distro}", "-e", "./deploy.sh"]""", 2)]
+    [InlineData("R12", """["/usr/bin/wsl", "-e", "{prog}"]""", 2)]
+    [InlineData("R13", """["/usr/bin/timeout", "{opt}", "5", "./deploy.sh"]""", 1, "opt dash")]
+    [InlineData("R14", """["/usr/bin/find", ".", "-name", "{pat}"]""", 3, "pat dash")]
+    [InlineData("R15", """["/usr/bin/sudo", "-{flag}", "./deploy.sh", "{a}"]""", 1)]
+    [InlineData("R16", """["/usr/bin/uv", "tool", "run", "{x}"]""", 3)]
+    [InlineData("R17", """["/usr/bin/docker", "container", "run", "img", "{cmd}"]""", 4)]
+    [InlineData("R18", """["/usr/bin/npm", "install", "{pkg}"]""", 2)]
+    [InlineData("R19", """["/usr/bin/sudo", "--chdir", "{d}", "./deploy.sh"]""", 2)]
+    [InlineData("R20", """["/usr/bin/sudo", "-D{d}", "./deploy.sh"]""", 1)]
+    [InlineData("R21", """["/usr/sbin/chroot", "{d}", "./deploy.sh"]""", 1)]
+    [InlineData("R22", """["/usr/bin/prlimit", "--nproc=10", "{prog}"]""", 2)]
+    [InlineData("R23", """["/usr/bin/setpriv", "--reuid=1000", "./deploy.sh", "{a}"]""", 3)]
+    [InlineData("R24", """["/lib64/ld-linux-x86-64.so.2", "{prog}"]""", 1)]
+    [InlineData("R25", """["/usr/bin/java", "-jar", "{j}"]""", 2)]
+    [InlineData("R26", """["/usr/bin/ssh", "-o", "{opt}", "host"]""", 2)]
+    [InlineData("R27", """["/usr/bin/ssh", "-o{opt}", "host"]""", 1)]
+    [InlineData("R28", """["/usr/bin/ssh", "-F", "{cfg}", "host"]""", 2)]
+    [InlineData("R29", """["/usr/bin/ssh", "-J", "{jump}", "host"]""", 2)]
+    [InlineData("R30", """["/usr/bin/ssh", "-vI", "{lib}", "host"]""", 2)]
+    [InlineData("R31", """["/usr/bin/ssh", "{x}"]""", 1, "x dash")]
+    [InlineData("R32", """["/usr/bin/rsync", "-e", "{rsh}", "./src/", "host:/dst/"]""", 2)]
+    [InlineData("R33", """["/usr/bin/rsync", "-a", "./src/", "{x}"]""", 3, "x dash")]
+    [InlineData("R34", """["/usr/bin/qemu-x86_64", "{prog}"]""", 1)]
+    [InlineData("R35", """["/lib/i386-linux-gnu/ld-2.31.so", "{prog}"]""", 1)]
+    [InlineData("R36", """["/usr/bin/tmux", "new-session", "{cmd}"]""", 2)]
+    [InlineData("R37", """["/usr/bin/sudo", "{v}={x}", "./deploy.sh"]""", 1)]
+    [InlineData("R38", """["/usr/bin/sudo", "BRANCH={b}", "./deploy.sh"]""", 1)]
+    [InlineData("R39", """["/bin/bash", "./x.sh", "{a}{b}"]""", 2, "a=x*|b dash")]
+    [InlineData("R40", """["/usr/bin/pip", "install", "{pkg}"]""", 2)]
+    [InlineData("R41", """["/usr/bin/awk", "-f", "prog.awk", "--file={x}", "data.txt"]""", 3)]
+    [InlineData("R42", """["/usr/bin/awk", "-f", "prog.awk", "-i", "{x}"]""", 4)]
+    [InlineData("R43", """["/usr/bin/expect", "-f", "s.exp", "-f", "{x}"]""", 4)]
+    [InlineData("R44", """["/usr/bin/ssh", "-oProxyCommand={x}", "host"]""", 1)]
+    [InlineData("R45", """["/usr/bin/ssh", "-o", "ProxyCommand={x}", "host"]""", 2)]
+    [InlineData("R46", """["/usr/bin/awk", "-f", "prog.awk", "{file}"]""", 3)]
+    [InlineData("R47", """["/usr/bin/npx", "--package={pkg}", "tool"]""", 1)]
+    [InlineData("R48", """["/usr/bin/systemd-run", "--property={p}", "./deploy.sh"]""", 1)]
+    [InlineData("R49", """["/usr/bin/sudo", "run-{tool}", "x"]""", 1)]
+    [InlineData("R50", """["/usr/bin/npm", "install", "--save-dev", "{pkg}"]""", 3)]
+    [InlineData("R51", """["/usr/bin/npm", "view", "left-pad", "{pkg}"]""", 3)]
+    [InlineData("R52", """["/usr/bin/uv", "tool", "list", "{x}"]""", 3)]
+    [InlineData("R53", """["/usr/bin/poetry", "add", "requests", "{dep}"]""", 3)]
+    [InlineData("R54", """["/usr/bin/kubectl", "get", "pods", "--kubeconfig={cfg}"]""", 3)]
+    [InlineData("R55", """["/usr/bin/kubectl", "get", "pods", "--kubeconfig", "{cfg}"]""", 4)]
+    [InlineData("R56", """["/usr/bin/kubectl", "scale", "--replicas", "{n}", "deploy/web"]""", 3)]
+    [InlineData("R57", """["/usr/bin/doas", "-C", "{conf}", "./deploy.sh"]""", 2)]
+    [InlineData("R58", """["/usr/bin/sshpass", "-e", "{prog}"]""", 2)]
+    [InlineData("R59", """["/usr/bin/docker", "{sub}", "img"]""", 1)]
+    [InlineData("R60", """["/usr/bin/docker", "container", "/x/run", "img", "{cmd}"]""", 4)]
+    [InlineData("R61", """["/usr/bin/rsync", "-ae", "{rsh}", "./src/", "host:/dst/"]""", 2)]
+    [InlineData("R62", """["/usr/bin/rsync", "./src/", "host:/dst/", "-avze", "{rsh}"]""", 4)]
+    [InlineData("R63", """["/usr/bin/rsync", "--rsy", "{x}", "./src/", "host:/dst/"]""", 2)]
+    [InlineData("R64", """["/usr/bin/rsync", "-avze{x}", "./src/", "host:/dst/"]""", 1)]
+    [InlineData("R65", """["/usr/bin/ssh", "--", "-p", "{port}", "host"]""", 3)]
+    [InlineData("R66", """["/usr/bin/php8.2", "{script}"]""", 1)]
+    [InlineData("R67", """["/usr/bin/ruby3.1", "./x.rb", "{a}"]""", 2)]
+    [InlineData("R68", """["/usr/bin/NODE22", "{f}"]""", 1)]
+    [InlineData("R69", """["/usr/bin/command", "{a}", "-v"]""", 1)]
+    [InlineData("R70", """["/usr/bin/sudo", "--chro", "{d}", "./deploy.sh"]""", 2)]
+    [InlineData("R71", """["/usr/lib64/ld64.so.2", "{prog}"]""", 1)]
+    [InlineData("R72", """["/usr/bin/bun", "add", "{pkg}"]""", 2)]
+    [InlineData("R73", """["/usr/bin/bun", "run", "{x}"]""", 2)]
+    [InlineData("R74", """["/usr/bin/bun", "x", "{pkg}"]""", 2)]
+    [InlineData("R75", """["/usr/bin/jshell", "./x.jsh", "{f}"]""", 2)]
+    [InlineData("R76", """["/usr/bin/pip3.11", "install", "{pkg}"]""", 2)]
+    [InlineData("R77", """["/usr/bin/rsync", "--config", "{cfg}", "--daemon"]""", 2)]
+    [InlineData("R78", """["/usr/bin/rsync", "--rsh={x}", "./src/", "host:/dst/"]""", 1)]
+    [InlineData("R79", """["/usr/bin/rsync", "--remote-option={x}", "./src/", "host:/dst/"]""", 1)]
+    [InlineData("R80", """["/usr/bin/R", "-f", "{f}"]""", 2)]
+    [InlineData("R81", """["/usr/bin/php", "-S", "127.0.0.1:8000", "{router}"]""", 3)]
+    [InlineData("R83", """["/lib/libc.so", "{prog}"]""", 1)]
+    [InlineData("R84", """["/usr/bin/kubectl1.29", "get", "pods", "{name}"]""", 3)]
+    [InlineData("R85", """["/usr/bin/python3.13t", "{script}"]""", 1)]
+    [InlineData("R86", """["/usr/bin/python3.12-dbg", "./x.py", "{a}"]""", 2)]
+    [InlineData("R87", """["/usr/bin/find", ".", "-exec", "./rotate", "{a}", ";", "{op}", "{tool}", "+"]""", 6, "op dash")]
+    [InlineData("R88", """["/usr/bin/find", ".", "-exec", "./x", "{a}", "-delete", ";"]""", 4, "a=[;a-z]+")]
+    [InlineData("R89", """["/usr/bin/find", "/srv", "{a}-{b}"]""", 2, "a=x*|b=[a-z]+")]
+    [InlineData("R90", """["/usr/bin/sudo", "{a}-{b}", "./deploy.sh"]""", 1, "a=x*|b=[a-z]+")]
+    [InlineData("R91", """["/usr/bin/docker", "build", "-f", "{f}", "."]""", 3)]
+    [InlineData("R94", """["/usr/bin/kubectl", "set", "image", "deploy/x", "app={tag}"]""", 4)]
+    [InlineData("R96", """["/usr/bin/oc", "rsh", "-c", "c", "pod/x", "{cmd}"]""", 5)]
+    [InlineData("R97", """["/usr/bin/node", "--env-file", ".env", "{script}"]""", 3)]
+    [InlineData("R98", """["/usr/bin/php", "--php-ini", "./php.ini", "{script}"]""", 3)]
+    [InlineData("R99", """["/usr/bin/fish", "-C", "echo", "{script}"]""", 3)]
+    [InlineData("R100", """["/usr/bin/node", "--no-warnings", "./x.js", "{a}"]""", 3)]
+    [InlineData("R102", """["/lib/libc.musl-x86_64.so.1", "{prog}"]""", 1)]
+    [InlineData("R103", """["/usr/bin/rsync", "{a}e", "{rsh}", "./src/", "host:/dst/"]""", 1, "a=[a-z./-]* dash")]
+    [InlineData("R104", """["/usr/bin/find", ".", "{a}", "-exec", "./x", ";"]""", 2, "a=[a-z-]* dash")]
+    [InlineData("R105", """["/usr/bin/tclsh", "-encoding", "utf-8", "{script}"]""", 3)]
+    [InlineData("R106", """["/usr/bin/fish", "-f", "somefeature", "{script}"]""", 3)]
+    [InlineData("R107", """["/usr/bin/node", "--require", "./m.js", "--env-file", ".env", "{script}"]""", 5)]
+    [InlineData("R108", """["/usr/bin/python3", "-W", "ignore", "--check-hash-based-pycs", "always", "{script}"]""", 5)]
+    [InlineData("R109", """["/usr/bin/php", "-c", "ini", "--php-ini", "x", "{script}"]""", 5)]
+    [InlineData("R110", """["/usr/bin/python3", "-u", "./x.py", "{a}"]""", 3)]
+    [InlineData("R111", """["/usr/bin/qemu-system-x86_64", "-hda", "{img}"]""", 2)]
+    [InlineData("R112", """["/usr/bin/rsync", "-e={x}", "./src/", "host:/dst/"]""", 1)]
+    [InlineData("R113", """["/usr/bin/rsync", "-M--rsh={x}", "./src/", "host:/dst/"]""", 1)]
+    [InlineData("R114", """["/usr/bin/sudo", "--chdir={d}", "./deploy.sh"]""", 1)]
+    [InlineData("R115", """["/usr/bin/doas", "-C{c}", "./deploy.sh"]""", 1)]
+    [InlineData("R116", """["/usr/bin/rsync", "--dparam", "{p}", "--daemon"]""", 2)]
+    [InlineData("R117", """["/usr/bin/flock", "--start", "0", "/run/lock/deploy", "{cmd}"]""", 4)]
+    [InlineData("R118", """["/usr/bin/chrt", "-f", "-P", "100", "99", "{cmd}"]""", 5)]
+    [InlineData("R119", """["/usr/bin/sudo", "-c", "default", "./deploy.sh", "{a}"]""", 4)]
+    [InlineData("R121", """["/usr/bin/wsl", "--unregister", "{name}"]""", 2)]
+    [InlineData("R122", """["/usr/bin/wsl", "--export", "{name}", "./x.tar"]""", 2)]
+    [InlineData("R123", """["/usr/bin/wsl", "--set-version", "{name}", "2"]""", 2)]
+    [InlineData("R124", """["/usr/bin/rsync", "--dp", "{p}", "--daemon"]""", 2)]
+    [InlineData("R125", """["/usr/bin/sudo", "-nu", "deploy", "./deploy.sh", "{a}"]""", 4)]
+    [InlineData("R126", """["/usr/bin/sudo", "-B", "./deploy.sh", "{a}"]""", 3)]
+    [InlineData("R128", """["/usr/bin/sudo", "-u", "{user}"]""", 2)]
+    [InlineData("R129", """["/usr/bin/strace", "-b", "execve", "wsl", "-d", "{distro}", "-e", "./x"]""", 5)]
+    [InlineData("R130", """["/usr/bin/xvfb-run", "-w", "3", "wsl", "--export", "{name}", "./x.tar"]""", 5)]
+    [InlineData("R134", """["/usr/bin/podman", "unshare", "./x", "{a}"]""", 3)]
+    [InlineData("R137", """["/usr/bin/kubectl", "edit", "deploy/x", "{field}"]""", 3)]
+    [InlineData("R138", """["/usr/bin/oc", "new-app", "https://git.example/x", "{name}"]""", 3)]
+    [InlineData("R141", """["/usr/bin/lxc", "file", "push", "./x", "{target}"]""", 4)]
+    [InlineData("R146", """["/usr/bin/sudo", "-e", "./x", "{a}"]""", 3)]
+    [InlineData("R147", """["/usr/bin/sudo", "-l", "x", "{a}"]""", 3)]
+    [InlineData("R159", """["/usr/bin/oc", "login", "{server}"]""", 2)]
+    [InlineData("R160", """["/usr/bin/find", "/srv", "{op}", "-name", "x", "-print"]""", 2, "op=[!a-z]+")]
+    [InlineData("R161", """["/usr/bin/rsync", "-a", "--password-file={f}", "./src/", "host::mod/"]""", 2)]
+    [InlineData("R162", """["/usr/bin/rsync", "-aT", "{dir}", "./src/", "host:/dst/"]""", 2)]
+    [InlineData("R163", """["/usr/bin/find", "/srv", "-name", "x", "{op}", "-exec", "./rotate", "{}", ";"]""", 4, "op=[a-z,]+")]
+    [InlineData("R164", """["/usr/bin/rsync", "-af", "{rule}", "./src/", "host:/dst/"]""", 2)]
+    [InlineData("R165", """["/usr/bin/rsync", "--files-from={f}", "./src/", "host:/dst/"]""", 1)]
+    [InlineData("R166", """["/usr/bin/rsync", "--copy-dest-per-dir", "{d}", "./src/", "host:/dst/"]""", 2)]
+    [InlineData("R167", """["/usr/bin/rsync", "--rrsync-log-file", "{f}", "./src/", "host:/dst/"]""", 2)]
+    [InlineData("R168", """["/usr/bin/rsync", "{a}--rsh={x}", "./src/", "host:/dst/"]""", 1, "a=x*")]
+    [InlineData("R169", """["/usr/bin/rsync", "{a}-e={x}", "./src/", "host:/dst/"]""", 1, "a=x*")]
+    [InlineData("R170", """["/usr/bin/kubectl", "get", "pods", "{a}--kubeconfig={cfg}"]""", 3, "a=x*")]
+    [InlineData("R171", """["/usr/bin/ssh", "{a}-oProxyCommand={x}"]""", 1, "a=x*")]
+    [InlineData("I1", """["/bin/bash", "{script}"]""", 1)]
+    [InlineData("I2", """["/usr/bin/python3", "{m}"]""", 1)]
+    [InlineData("I3", """["/usr/bin/python3", "-m", "{mod}"]""", 2)]
+    [InlineData("I4", """["/usr/bin/node", "{f}"]""", 1)]
+    [InlineData("I5", """["/usr/bin/perl", "{f}"]""", 1)]
+    [InlineData("I6", """["/usr/bin/ruby", "{f}"]""", 1)]
+    [InlineData("I7", """["/usr/bin/pwsh", "-File", "{f}"]""", 2)]
+    [InlineData("I8", """["/usr/bin/awk", "-f", "{f}", "data.txt"]""", 2)]
+    [InlineData("I9", """["/usr/bin/perl", "-M", "{mod}", "./x.pl"]""", 2)]
+    [InlineData("I10", """["/usr/bin/sudo", "-u", "deploy", "/usr/bin/python3", "{s}"]""", 4)]
+    [InlineData("I11", """["/usr/bin/timeout", "5", "/bin/bash", "{s}"]""", 3)]
+    [InlineData("I12", """["/usr/bin/find", ".", "-exec", "/bin/bash", "{s}", ";"]""", 4)]
+    [InlineData("I13", """["/usr/bin/pwsh", "-File", "./x.ps1", "{a}"]""", 3)]
+    [InlineData("I14", """["/usr/bin/python3", "-m", "tool", "{a}"]""", 3)]
+    [InlineData("I15", """["/usr/bin/awk", "-f", "prog.awk", "{opt}"]""", 3, "opt dash")]
+    [InlineData("I16", """["/usr/bin/expect", "-f", "s.exp", "{opt}"]""", 3, "opt dash")]
+    public void APlaceholderThatCouldChooseTheProgram_IsRefused(string row, string argv, int k, string args = "")
+    {
+        Assert.Matches("^[RI][0-9]+$", row); // a refused row (R or I), not a load row filed here by mistake
+        var word = ArgvOf(argv)[k];
+        Refused(WithTemplate(Template(argv: argv, args: ArgsFor(argv, args))), $"argv[{k}] ('{word}') holds a placeholder");
+    }
+
+    // Brief T68a, R101 and R131: the existing check (#105) decides first, with its own message.
+    [LinuxTheory("templates are Linux only (bwrap)")]
+    [InlineData("R101", """["/usr/bin/ssh", "host", "{cmd}"]""", "runs the command in a remote shell")]
+    [InlineData("R131", """["/usr/bin/wsl", "-x", "{a}", "-e", "./x"]""", "an option this check doesn't know")]
+    public void APlaceholderTheExistingCheckRefuses_KeepsItsMessage(string row, string argv, string expected)
+    {
+        Assert.Matches("^R[0-9]+$", row); // an R row
+        var ex = Assert.Throws<BrokerConfigException>(() => Parse(WithTemplate(Template(argv: argv, args: ArgsFor(argv, "")))));
+        Assert.Contains(expected, ex.Message);
+        Assert.DoesNotContain("holds a placeholder", ex.Message);
+    }
+
+    // Brief T68a, the L and IL rows: placeholders that can't choose the program or the code load.
+    [LinuxTheory("templates are Linux only (bwrap)")]
+    [InlineData("L1", """["/usr/bin/sudo", "-u", "deploy", "./deploy.sh", "{a}"]""")]
+    [InlineData("L2", """["/usr/bin/timeout", "5", "./deploy.sh", "{a}"]""")]
+    [InlineData("L3", """["/usr/bin/timeout", "{secs}", "./deploy.sh"]""")]
+    [InlineData("L4", """["/usr/bin/sudo", "./deploy.sh", "{opt}"]""", "opt dash")]
+    [InlineData("L5", """["/usr/bin/find", ".", "-exec", "./x", "{a}", ";"]""")]
+    [InlineData("L6", """["/usr/bin/kubectl", "rollout", "restart", "deployment/{name}"]""")]
+    [InlineData("L7", """["/usr/bin/git", "push", "origin", "{branch}"]""")]
+    [InlineData("L8", """["/usr/bin/sudo", "-u", "{user}", "./deploy.sh"]""")]
+    [InlineData("L9", """["/usr/bin/ssh", "-p", "{port}", "-l", "{user}", "-i", "/keys/id", "host"]""")]
+    [InlineData("L10", """["/usr/bin/ssh", "{host}"]""")]
+    [InlineData("L11", """["/usr/bin/rsync", "-a", "./src/", "host:/dst/{dir}"]""")]
+    [InlineData("L12", """["/usr/bin/curl", "-sS", "https://example.org/{path}"]""")]
+    [InlineData("L13", """["/bin/bash", "./x.sh", "--name={who}", "{who}"]""")]
+    [InlineData("L14", """["/bin/bash", "./x.sh", "--to={branch}"]""")]
+    [InlineData("L15", """["/usr/bin/ssh", "--", "{host}"]""")]
+    [InlineData("L16", """["/usr/bin/python3.12", "./x.py", "{a}"]""")]
+    [InlineData("L17", """["/usr/bin/find", ".", "-name", "{pat}", "-exec", "./x", "{a}", ";"]""")]
+    [InlineData("L18", """["/usr/bin/kubectl", "get", "pods", "-l", "app=x", "{name}"]""")]
+    [InlineData("L19", """["/usr/bin/python3.13t", "./x.py", "{a}"]""")]
+    [InlineData("L20", """["/bin/bash", "--", "./x.sh", "{a}"]""")]
+    [InlineData("L21", """["/usr/bin/find", ".", "-name", "{pat}"]""", "pat=x*")]
+    [InlineData("L22", """["/usr/bin/flock", "-w", "5", "/run/lock/x", "./deploy.sh", "{a}"]""")]
+    [InlineData("L23", """["/usr/bin/sudo", "-n", "./deploy.sh", "{a}"]""")]
+    [InlineData("L24", """["/usr/bin/sudo", "-nE", "-u", "deploy", "./deploy.sh", "{a}"]""")]
+    [InlineData("L25", """["/usr/bin/curl", "wsl", "{a}"]""")]
+    [InlineData("L26", """["/usr/bin/docker", "image", "inspect", "{img}"]""")]
+    [InlineData("L27", """["/usr/bin/kubectl", "config", "use-context", "{ctx}"]""")]
+    [InlineData("L28", """["/usr/bin/sudo", "-h", "{host}", "./deploy.sh"]""")]
+    [InlineData("L29", """["/usr/bin/rsync", "-a", "--exclude", "{pat}", "./src/", "host:/dst/"]""")]
+    [InlineData("L30", """["/usr/bin/ssh", "-i", "/keys/id_{n}", "host"]""")]
+    [InlineData("IL1", """["/bin/bash", "./deploy.sh", "{a}"]""")]
+    [InlineData("IL2", """["/usr/bin/python3", "-W", "ignore", "./x.py", "{a}"]""")]
+    [InlineData("IL4", """["/usr/bin/sudo", "/usr/bin/node", "./x.js", "{a}"]""")]
+    [InlineData("IL5", """["/usr/bin/find", ".", "-exec", "/bin/bash", "./x.sh", "{a}", ";"]""")]
+    public void APlaceholderThatCantChooseTheProgram_Loads(string row, string argv, string args = "")
+    {
+        Assert.Matches("^I?L[0-9]+$", row); // a load row (L or IL), not a refused row filed here by mistake
+        var policy = Parse(WithTemplate(Template(argv: argv, args: ArgsFor(argv, args))));
+
+        Assert.Equal(ArgvOf(argv)[0], policy.Templates["deploy"].Program);
+    }
+
+    /// <summary>Brief T70 T3: every container fact true (the same value as <c>BrokerCheckTests</c>'), so <c>Check</c>'s start checks pass.</summary>
+    private static readonly BrokerContainerHost AllFacts = new()
+    {
+        IsLinux = () => true,
+        PeerPidfdAvailable = () => true,
+        ReadOwnCgroup = () => "0::/a.service\n"u8.ToArray(),
+        SelinuxEnabled = () => true,
+    };
+
+    /// <summary>Brief T70 T3: the rows of one T68a theory, read by reflection (a missing optional argument is "").</summary>
+    private static List<(string Row, string Argv, string Spec)> RowsOf(string method, int specIndex)
+    {
+        var info = typeof(BrokerTemplateConfigTests).GetMethod(method)!;
+        return [.. info.GetCustomAttributes(typeof(InlineDataAttribute), false).Cast<InlineDataAttribute>()
+            .SelectMany(a => a.GetData(info))
+            .Select(d => ((string)d[0], (string)d[1], specIndex >= 0 && d.Length > specIndex ? (string)d[specIndex] : ""))];
+    }
+
+    /// <summary>Writes <paramref name="json"/> as broker.json (0600) into a fresh 0700 folder and returns the folder.</summary>
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    private string FreshBrokerFolder(string json)
+    {
+        var dir = Path.Combine(_root, "cfg-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(dir);
+        File.SetUnixFileMode(dir, (UnixFileMode)0b111_000_000);
+        var path = BrokerConfigFile.PathIn(dir);
+        File.WriteAllText(path, json);
+        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        return dir;
+    }
+
+    // Brief T70 T3: broker check agrees with serve's load on every T68a row, and names each refused template of one file.
+    [LinuxFact("templates are Linux only (bwrap)")]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public void EveryT68aRow_CheckAgreesWithLoad()
+    {
+        var refused = RowsOf(nameof(APlaceholderThatCouldChooseTheProgram_IsRefused), 3)
+            .Concat(RowsOf(nameof(APlaceholderTheExistingCheckRefuses_KeepsItsMessage), -1)).ToList();
+        var loading = RowsOf(nameof(APlaceholderThatCantChooseTheProgram_Loads), 2);
+        // Floors (the counts at 9889c6d): coverage can't drop silently.
+        Assert.True(refused.Count >= 160, $"{refused.Count} refused rows, fewer than 160");
+        Assert.True(loading.Count >= 34, $"{loading.Count} loading rows, fewer than 34");
+
+        foreach (var (row, argv, spec, expectRefused) in refused.Select(r => (r.Row, r.Argv, r.Spec, true))
+                     .Concat(loading.Select(r => (r.Row, r.Argv, r.Spec, false))))
+        {
+            var dir = FreshBrokerFolder(WithTemplate(Template(argv: argv, args: ArgsFor(argv, spec))));
+            string? loadMessage = null;
+            try
+            {
+                BrokerConfigFile.Load(DirectoryOwnerMatcher.Default, dir, host: Host());
+            }
+            catch (BrokerConfigException ex)
+            {
+                loadMessage = ex.Message;
+            }
+
+            var check = BrokerConfigFile.Check(DirectoryOwnerMatcher.Default, dir, Host(), AllFacts);
+
+            Assert.True(expectRefused == (loadMessage is not null), $"row {row}: Load {(loadMessage is null ? "loaded" : "refused: " + loadMessage)}");
+            Assert.True(check.Loads == (loadMessage is null), $"row {row}: Check says Loads={check.Loads}, Load says {loadMessage ?? "loads"}");
+            if (loadMessage is not null)
+                Assert.True(check.Problems.Contains(loadMessage), $"row {row}: Load's message is not among Check's problems: {string.Join(" | ", check.Problems)}");
+        }
+
+        // One file holding every refused row as template r<i>, called by no socket: each named, in file order.
+        var templates = refused.Select((r, i) => Template(argv: r.Argv, args: ArgsFor(r.Argv, r.Spec))
+            .Replace("\"name\": \"deploy\"", $"\"name\": \"r{i}\"", StringComparison.Ordinal)).ToList();
+        var expected = templates.Select(t => Assert.Throws<BrokerConfigException>(() => Parse(WithTemplate(t, socketTemplates: ""))).Message).ToList();
+        var combined = FreshBrokerFolder(WithTemplate(string.Join(", ", templates), socketTemplates: ""));
+
+        var all = BrokerConfigFile.Check(DirectoryOwnerMatcher.Default, combined, Host(), AllFacts);
+
+        Assert.False(all.Loads);
+        Assert.Equal(expected, all.Problems);
+    }
+
     [LinuxTheory("templates are Linux only (bwrap)")]
     [InlineData("(?i)brief/.*")]
     [InlineData("brief/(?s:.*)")]

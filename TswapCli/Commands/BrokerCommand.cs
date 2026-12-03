@@ -19,9 +19,9 @@ namespace TswapCli.Commands;
 public sealed class BrokerCommand : ICliCommand
 {
     public string Name => "broker";
-    public string HelpUsage => "broker <serve|unlock|lock|status|forward|call|route|socket|template> ...";
+    public string HelpUsage => "broker <serve|check|unlock|lock|status|forward|call|route|socket|template> ...";
     public string Description =>
-        "Credentials for containers that never hold them: HTTP routes, command templates and an ssh-agent (serve, and unlock|lock|status for a broker whose slot has the vault password, as the vault user; forward/call in the container; sudo for route|socket|template add|remove)";
+        "Credentials for containers that never hold them: HTTP routes, command templates and an ssh-agent (serve and check, and unlock|lock|status for a broker whose slot has the vault password, as the vault user; forward/call in the container; sudo for route|socket|template add|remove)";
 
     // serve, forward and call never need sudo (serve refuses root); only config changes do, checked inside.
     public bool RequiresSudo => false;
@@ -29,6 +29,7 @@ public sealed class BrokerCommand : ICliCommand
     private const string Usage =
         "Usage:\n" +
         "  tswap broker serve\n" +
+        "  tswap broker check   (as the vault user: whether this tswap would load broker.json; changes nothing)\n" +
         "  tswap broker unlock [--timeout <90m|8h|1d12h|seconds>]   (a broker whose slot has the vault password starts locked)\n" +
         "  tswap broker lock\n" +
         "  tswap broker status\n" +
@@ -51,6 +52,7 @@ public sealed class BrokerCommand : ICliCommand
         return args switch
         {
             ["serve"] => Serve(ctx),
+            ["check", ..] => Check(ctx, args[1..]),
             ["unlock", ..] => Unlock(ctx, args[1..]),
             ["lock"] => Lock(ctx),
             ["status"] => Status(ctx),
@@ -282,9 +284,13 @@ public sealed class BrokerCommand : ICliCommand
     /// <summary>Test seam (brief I224 D6): whether this is Linux (binding a socket to a container needs it).</summary>
     internal static Func<bool> IsLinux = OperatingSystem.IsLinux;
 
+    /// <summary>Test seam (brief T70): the host facts <c>broker check</c> judges container bindings by. Serve keeps its own.</summary>
+    internal static BrokerContainerHost ContainerHost = BrokerContainerHost.Real;
+
     internal static void ResetSeamsForTests()
     {
         Ownership = new UnixOwnership();
+        ContainerHost = BrokerContainerHost.Real;
         ControlPathOverride = null;
         ReadProcFile = DefaultReadProcFile;
         IsLinux = OperatingSystem.IsLinux;
@@ -328,11 +334,7 @@ public sealed class BrokerCommand : ICliCommand
     private static (Config Config, byte[] VaultId, uint Uid, string Path) ControlTarget(CommandContext ctx, string op)
     {
         if (Ownership.IsPrivileged)
-        {
-            var configOwner = Ownership.GetOwner(ctx.Env.ConfigDir)?.Uid;
-            var name = configOwner is { } u ? BrokerNative.NameOf(u) ?? $"uid {u}" : "the vault's owner";
-            throw new TswapException($"Run 'tswap broker {op}' as the vault user ({name}), without sudo.");
-        }
+            throw new TswapException(VaultUserOnly(ctx, op));
         if (ctx.Storage is not RecordVaultStore records)
             throw new TswapException($"'tswap broker {op}' needs a record-store vault.");
         var config = records.LoadConfig();
@@ -533,6 +535,64 @@ public sealed class BrokerCommand : ICliCommand
     }
 
     // ------------------------------------------------------------------ config edits (sudo)
+
+    /// <summary>The refusal of a <c>broker</c> subcommand that runs only as the vault user (the config folder's owner).</summary>
+    private static string VaultUserOnly(CommandContext ctx, string op)
+    {
+        var configOwner = Ownership.GetOwner(ctx.Env.ConfigDir)?.Uid;
+        var name = configOwner is { } u ? BrokerNative.NameOf(u) ?? $"uid {u}" : "the vault's owner";
+        return $"Run 'tswap broker {op}' as the vault user ({name}), without sudo.";
+    }
+
+    // ------------------------------------------------------------------ check (brief T70)
+
+    /// <summary>
+    /// Brief T70: whether <c>broker serve</c> would start with this folder's <c>broker.json</c>, read-only. Runs only as
+    /// the config folder's owner (bind paths resolve with the running process's access); writes nothing, takes no lock,
+    /// never unlocks the vault.
+    /// </summary>
+    private static int Check(CommandContext ctx, string[] args)
+    {
+        if (args.Length > 0)
+            throw new TswapException(Usage);
+        if (Ownership.IsPrivileged)
+            throw new TswapException(VaultUserOnly(ctx, "check"));
+        if (Ownership.GetOwner(ctx.Env.ConfigDir)?.Uid is { } folderUid && folderUid != Ownership.EffectiveUid)
+            throw new TswapException(VaultUserOnly(ctx, "check"));
+
+        var result = BrokerConfigFile.Check(Owner(ctx), ctx.Env.ConfigDir, Host(ctx), ContainerHost);
+        List<string> extraWarnings = [];
+        if (ctx.Storage is not RecordVaultStore)
+            extraWarnings.Add($"{ctx.Env.ConfigDir} holds no record-store vault; 'tswap broker serve' refuses to start without one (broker check reads only broker.json).");
+        ctx.Console.Out.Write(CheckReport(BrokerConfigFile.PathIn(ctx.Env.ConfigDir), result, extraWarnings));
+        return result.Loads ? 0 : 1;
+    }
+
+    /// <summary>
+    /// Brief T70 D5/D6: <c>broker check</c>'s report. Every piece goes through <see cref="Validation.TerminalSafe"/> and a
+    /// line break left in it becomes a space, so one problem is one line.
+    /// </summary>
+    internal static string CheckReport(string path, BrokerCheckResult result, IReadOnlyList<string> extraWarnings)
+    {
+        static string Line(string s) => Validation.TerminalSafe(s).Replace("\r\n", " ").Replace('\n', ' ');
+        var report = new System.Text.StringBuilder();
+        if (result.Loads)
+        {
+            report.Append($"broker.json loads: {Line(path)}\n");
+            foreach (var warning in result.Warnings.Concat(extraWarnings))
+                report.Append($"warning: {Line(warning)}\n");
+            return report.ToString();
+        }
+        report.Append($"broker.json does not load: {Line(path)}\n");
+        foreach (var problem in result.Problems)
+            report.Append($"  {Line(problem)}\n");
+        foreach (var warning in extraWarnings)
+            report.Append($"warning: {Line(warning)}\n");
+        var count = result.Problems.Count;
+        report.Append(count == 1 ? "1 problem" : $"{count} problems")
+            .Append(": 'tswap broker serve' would not start with this file.\n");
+        return report.ToString();
+    }
 
     private static DirectoryOwnerMatcher Owner(CommandContext ctx) =>
         (ctx.Storage as IFileVaultStore)?.Owner ?? DirectoryOwnerMatcher.Default;

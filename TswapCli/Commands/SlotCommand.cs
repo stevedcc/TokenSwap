@@ -1054,7 +1054,11 @@ public sealed partial class SlotCommand : ICliCommand
         if (ctx.Storage is not RecordVaultStore store)
             return request;
         var current = store.LoadConfig();
-        return request with { Store = current.Store, VaultDir = current.VaultDir, OriginId = current.OriginId, LastHlc = current.LastHlc };
+        return request with
+        {
+            Store = current.Store, VaultDir = current.VaultDir, OriginId = current.OriginId, LastHlc = current.LastHlc,
+            VaultId = current.VaultId, // brief T61 (R-8)
+        };
     }
 
     /// <summary>A pending-request field of config.json, or an actionable "Config is corrupted" error.</summary>

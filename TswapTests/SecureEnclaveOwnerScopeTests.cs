@@ -431,6 +431,9 @@ public sealed class SecureEnclaveOwnerScopeTests : IDisposable
         {
             var copy = Folder(name);
             CopyVault(router, copy);
+            // Brief T61 P-1 (sanctioned): the router's seen-keyring too, so the copy's keyring read writes no baseline.
+            foreach (var seen in Directory.GetFiles(router, "seen-keyring-*"))
+                File.Copy(seen, Path.Combine(copy, Path.GetFileName(seen)));
             return copy;
         }
         var (attempt, _) = ScopePoint([Copy("probe1"), Copy("probe2")], recoveryKey + "\n", "recover", "--secure-enclave", "--with-touch");

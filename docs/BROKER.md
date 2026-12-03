@@ -151,7 +151,7 @@ sudo restorecon -v /usr/local/libexec/tswap-broker
 sudo restorecon -Rv /srv/tswap-broker
 ```
 
-**After every tswap upgrade** the copy and the module must follow the binary. The script `tswap installscript`
+Before it, run the new binary's `broker check` ([Upgrading](#upgrading)). **After every tswap upgrade** the copy and the module must follow the binary. The script `tswap installscript`
 generates does both on Linux: where `/usr/local/libexec/tswap-broker` exists it replaces it and runs `restorecon` on
 it, and where the `tswap-broker` module is loaded it reinstalls the module embedded in the binary; then restart the
 broker (`systemctl --user restart tswap-broker` as the vault user; the script names a running broker but restarts
@@ -719,10 +719,70 @@ any route. `sudo TSWAP_CONFIG_DIR=/home/vault/.config/tswap tswap broker socket 
   write a bound folder (through another mount) could replace the program.
 - Since v0.2 a program may no longer live in a bind: install it under `/usr` or ship it in the
   image.
-- `{arg}` placeholders are allowed in `argv[1..]` only.
+- `{arg}` placeholders are allowed in `argv[1..]` only, and only where they can't choose the program or the code (below).
 - Inline interpreter code (`sh -c`, `python -c`, `env`, `xargs`, ...) is refused (#105).
 - `bash.exe` at a program position (argv[0] or a wrapper's command) is refused: under WSL2 it is WSL's launcher, which
   parses its command line again (#445).
+- A placeholder may not stand where a caller's value could choose the program or the code that runs: a wrapper's
+  command (`timeout 5 {prog}`, `sudo {prog}`, `find -exec {prog}`, `wsl -e {prog}`), including a word that would be
+  the command if the caller filled it (`sudo {v}={x} ./x`, `sudo run-{tool} x`); an interpreter's script, module or
+  anything before its script (`bash {script}`, `python3 -m {mod}`, `perl -M {mod} x.pl`); and anything after `pwsh`,
+  `powershell`, `deno` or `cmd`.
+- Nor after a wrapper whose options the check doesn't follow (`npx`, `strace`, `valgrind`, `xvfb-run`, `runuser`,
+  `bwrap`, `systemd-run`, `unshare`, `nsenter`, `firejail`, …), after `bun`, `jshell`, `awk` or `expect` (which read
+  more code after their first program file), or a launcher it knows (`prlimit`, `setpriv`, `fakeroot`, `gdb`, `qemu-*`,
+  the dynamic loader, `java`, `dotnet`, `go`, `cargo`, `pip`, `scp`, `sftp`, `sshpass`, `tmux`, …), nor after a package
+  manager (`npm`, `pnpm`, `yarn`, `uv`, `poetry`, `pipenv`, `pdm`, `hatch`, `conda`, `pixi`, `bundle`). Every program
+  name here matches with a version suffix too (`pip3.11`, `python3.12`, `kubectl1.29`).
+- After another tool with subcommands (`docker`, `podman`, `kubectl`, …): not in the first two words after it, not
+  in an option word or the word after one (`--kubeconfig={cfg}`, `-f {f}`, `docker run --rm -e K={v} img`), not
+  where a value can start with `-`, and not anywhere after `run`, `exec`, `x`, `dlx`, `shell`, `enter`, `debug`,
+  `attach`, `start`, `create` or `compose` (or a word whose file name is one of those, such as `./x` or `deploy/x`).
+  The check knows no other subcommand of these tools: review a template that calls one that runs, installs or
+  publishes something (`flatpak spawn`, `kubectl apply`, `docker image push`, `oc observe`, `docker build --file
+  Dockerfile {ctx}`, `oc rsh pod {cmd}`, …); these load.
+  `kubectl config use-context {ctx}` loads and picks the server the client talks to (`oc login {server}` is refused,
+  a placeholder in the first two words): allow it only if that is intended.
+- After a trusted wrapper (`sudo`, `doas`, `timeout`, `nice`, `flock`, `chrt`, …), an option the check doesn't model
+  refuses every placeholder after the wrapper: `flock -n`, `time -v`, `setsid -w`, `chrt -f`, `sudo -B`, `sudo
+  --user=deploy`, `doas -n`. Only `sudo -n`, `-E`, `-H`, `-k`, `-K` (and their long names) are known flags; write an
+  option's value as its own word (`sudo -u deploy`).
+- Values that pick a folder code runs from, a configuration that names a command, or a command: `sudo
+  -D`/`--chdir`/`-R`/`--chroot`, `chroot`'s folder, `doas -C`,
+  `rsync -e`/`--rsh`/`--rsync-path`/`-M`/`--remote-option`/`--config`/`--dparam`, rsync options that name a file or
+  folder it reads or writes (`--password-file`, `--files-from`, `--exclude-from`, `--include-from`, `--filter`,
+  `--early-input`, `--read-batch`, `--temp-dir`, `--log-file`, …; checked against rsync 3.5.2 and rsync's `master`
+  source of 2026-12-02. An rsync option added later is unknown and is a residual: recheck the list when upgrading),
+  and every placeholder in `wsl`'s options and management operands. After `ssh`, only the destination and a
+  separate value after `-l`, `-p`, `-i`, `-L`, `-R`, `-D` or `-W` may be a placeholder (write `-p {port}`, not
+  `-p{port}`); those still let the caller pick the remote account (`-l`) and open forwards or a stdio tunnel through
+  the remote side (`-L`, `-R`, `-D`, `-W`), pick the identity file (`-i`) and the port (`-p`); after `--` only the
+  destination may be one; and a caller-chosen destination picks the host the template's identity and secrets are
+  offered to; a caller-chosen rsync destination ships the template's files wherever the caller names. Likewise `sudo
+  -u {user}` (and `-g`, `-r`, `-t`, `-U`), `sudo -h`/`--host {host}` (the host sudo's policy is matched against, which
+  the command and its environment follow), `time -o {file}` (a caller-chosen write path), `doas -u {user}` and
+  `chroot --userspec`/`--groups` let the caller pick the user, group, role or type the command runs as; and a `find`
+  start path (`find /srv {root} -exec …`) or GNU find's `--files0-from={f}` (a caller-named file of start paths) lets
+  the caller widen the files searched, though it runs no caller code; rsync's `--copy-as={user}`, `--chown`,
+  `--usermap` and `--groupmap` let the caller pick the user or group the files land as. Allow these only if that is
+  intended. (`doas -C` only checks a configuration file and exits; it is refused all the same.)
+- A value that can start with `-` (`allow_leading_dash`, or a word such as `-{flag}`) is refused when the nearest
+  program before it is a wrapper, `find` (anywhere in find's own expression, also after an `-exec … ;` group) or an
+  interpreter, and after `ssh` (at the destination and in every option word; a separate value after one of ssh's
+  seven allowed options is taken whole by ssh, so a leading dash there doesn't make it an option) or `rsync`; after a
+  plain program the check doesn't refuse it (`sudo ./deploy.sh {opt}` loads), but for a program in no list a
+  caller-chosen option name can still be flag injection (`tar -{a}`): the declared residual. The check fails closed,
+  so it also refuses some templates no value of the argument's pattern could misuse (`npx tool {a}`, `docker run img
+  deploy {a}`, `docker run --rm -e K={v} img`, `docker cp app:/out/{f} /x`, `docker pull {image}`, `kubectl set
+  image deploy/x app={tag}`, `flatpak update {app}`, `snap refresh {snap}`, `npm install {pkg}`, `kubectl get pods
+  -n {ns}`, `docker tag {a} {b}`, `awk -f prog.awk {file}`, `pwsh -File ./x.ps1 {a}`, `python3 -m tool {a}`, `deno
+  run x.ts {a}`, `java -jar app.jar {arg}`, `uv run ./deploy.py {a}`, `npm test -- {a}`, `ruby3.1 ./x.rb {a}`, `sudo
+  -u{user} ./x` (write `-u {user}`), `sudo BRANCH={b} ./x`: use the template's `env` there): write such a word as a
+  literal, or call a script of your own that takes the value.
+- tswap refuses placeholders where a program it knows would run a caller-chosen program or code; it can't know
+  every program that runs another program, or every option whose value is code (`make -f {f}`, `psql -f {f}`, `git
+  -c {cfg}`), or every subcommand of a tool with subcommands that runs code beyond the words above: review your
+  templates. A program the check doesn't know is taken as a plain program, whose later words are its arguments.
 
 #### Refused and restricted environment names
 
@@ -869,6 +929,16 @@ A failure inside the broker during a call (a bug, a failed write) never reaches 
 the connection is closed without the last frame. Its one log line has
 `reason=internal-error type=<exception type>`, never the exception's message.
 
+### Changed in v0.3.3 (breaking)
+
+v0.3.3 refuses a template whose placeholder could choose the program or the code that runs (see
+[The `argv` rules](#the-argv-rules)): such a template now makes the broker refuse its whole configuration at load. The
+check fails closed, so it also refuses common shapes no value could misuse: `python3 -u ./x.py {a}`, `bash -e ./x.sh
+{a}`, `node --no-warnings ./x.js {a}`, `kubectl get pods -n {ns}`, `docker pull {image}`, `docker run img … {a}`,
+`kubectl set image deploy/x app={tag}`, `flock -n …`, `doas -n …`, `php -f x.php {a}`, `stdbuf -oL …`, and the rest
+of the list in those rules (none of which is refused for a subcommand beyond `run`'s exec words). Check your
+`broker.json` with the new binary's `broker check` before upgrading ([Upgrading](#upgrading)).
+
 ### Changed in v0.2.0 (breaking)
 
 v0.2.0 tightened the template rules; a `broker.json` that breaks one no longer loads. The list is in
@@ -879,6 +949,46 @@ one rule is not in them: a bind may not be, contain or be inside the broker's ru
 the image; drop the bind if it was there only for the program. A template that sets a newly refused env
 name, even a harmless one such as `JAVA_HOME`, must drop it (or set it in a wrapper script under `/usr`):
 check templates before upgrading.
+
+## Upgrading
+
+A new tswap can refuse a `broker.json` the old one loaded (v0.3.3 does, see [Changed in v0.3.3](#changed-in-v033-breaking)).
+`serve` refuses the whole file at start, so a broker restarted after the upgrade doesn't start (a SIGHUP keeps the
+running config). Before installing a new tswap, run the **new** binary's `broker check` on the broker host itself (not
+inside a container), as the vault user. Copy the binary, as yourself (not root), into a fresh folder the vault user can
+read and that isn't mounted `noexec` (if `/var/tmp` is, use another folder the vault user can read):
+
+```bash
+dir=$(mktemp -d -p /var/tmp) && chmod 0755 "$dir"
+install -m 0755 ./tswap "$dir/tswap"            # the new release's binary
+sudo -iu vault "$dir/tswap" broker check
+rm -r "$dir"
+```
+
+Use `sudo -iu vault` (`-i`): plain `sudo -u vault` can keep your `HOME`, and `check` would read another folder. If the
+broker uses `TSWAP_CONFIG_DIR`, pass it through sudo, which resets the environment: `sudo -iu vault env
+TSWAP_CONFIG_DIR=/path/to/folder "$dir/tswap" broker check`.
+
+It prints `broker.json loads: <path>` (exit 0), or `broker.json does not load: <path>` and its problems, one per line,
+each in the words `serve` would print (exit 1): the first problem of each route, template, ssh key and socket, and the
+file-level ones; a second problem in the same entry shows on the next run. The lines quote your `broker.json` as
+`serve` does. A `warning:` line says when the folder holds no record-store vault (`serve` needs one; the exit code is
+still the file's). It writes nothing, takes no lock, and never unlocks the vault (no YubiKey, TPM, Secure Enclave or
+vault password). It runs only as the vault user (it refuses root and any other user): another user would resolve bind
+paths the vault user can't, and could pass a file `serve` then refuses.
+
+It checks the file: its routes, templates (their binds against this host), ssh key list and sockets, and the sockets'
+`container` bindings against this host's kernel and SELinux and its own cgroup view (the session you run it from, not
+the broker's unit). After a clean check, `serve` can still refuse to start, each time naming why, for what isn't in the
+file: no record-store vault, or a `config.json` that isn't a record store's; this machine's slot (one that needs a
+newer tswap, is corrupt, or is a FIDO2 slot); `broker.log` that can't be opened (for example a root-owned one left by
+an earlier run under sudo); the process hardening failing; an ssh key that can't be loaded (its secret can't be read,
+it isn't a usable private key, or two keys hold the same one); the socket folder (missing, a symlink, not the vault
+user's, writable by others, its lock file can't be created or another `serve` holds it, an entry in the way); listening
+on a socket (for example a path longer than the Unix limit); a password broker's control socket; and the cgroup view
+(`check` sees your session's cgroup, `serve` its unit's). A sandbox bwrap can't run doesn't stop `serve`: it refuses
+template calls and logs why. Fix what `check` names with the tswap you have (`sudo tswap broker template remove` and
+`add`), check again, then install (`tswap installscript`) and restart the broker.
 
 ## Platforms
 

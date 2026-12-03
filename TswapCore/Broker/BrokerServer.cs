@@ -126,6 +126,9 @@ public sealed class BrokerServer : IAsyncDisposable
     public KestrelServerOptions KestrelOptions =>
         _app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<KestrelServerOptions>>().Value;
 
+    /// <summary>Brief T70: serve's refusal of a file with no sockets (also a <c>broker check</c> problem).</summary>
+    public const string NoSocketsText = "broker.json defines no sockets; add one with 'sudo tswap broker socket add'.";
+
     /// <summary>Validates, locks, cleans up and starts listening; throws <see cref="TswapException"/> when it may not start.</summary>
     public static async Task<BrokerServer> StartAsync(BrokerServerOptions options, CancellationToken cancellationToken = default)
     {
@@ -136,7 +139,7 @@ public sealed class BrokerServer : IAsyncDisposable
 
         var policy = options.Policy.Current;
         if (policy.Sockets.Count == 0)
-            throw new TswapException("broker.json defines no sockets; add one with 'sudo tswap broker socket add'.");
+            throw new TswapException(NoSocketsText);
         // Brief I224 D2: a container binding this host can't check refuses the start (nothing is created).
         if (options.ContainerHost.StartRefusal(policy) is { } containerRefusal)
             throw new TswapException(containerRefusal);

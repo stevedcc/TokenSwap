@@ -710,8 +710,8 @@ public class FingerprintScannerTests
         {
             var state = new FingerprintScanner.ScanState();
             List<FingerprintHit> first = [];
-            scanner.Scan(text[..c], first, state);
-            var pending = scanner.PendingFrom(text[..c], state);
+            scanner.Scan(text.AsSpan(..c), first, state);
+            var pending = scanner.PendingFrom(text.AsSpan(..c), state);
             var next = text[..c][pending..] + text[c..];
             List<FingerprintHit> carried = [];
             scanner.Scan(next, carried, state);

@@ -493,7 +493,8 @@ public sealed class InitCommand : ICliCommand
                 return 0;
             c.Out.WriteLine($"Previous config backed up to: {fileStore.BackupConfig()}");
         }
-        var config = probe with { RngMode = RngMode.System };
+        // Brief T61 (R-8): the vault id of the keyring just read.
+        var config = probe with { RngMode = RngMode.System, VaultId = Convert.ToBase64String(keyring.VaultId) };
         fileStore.Owner.CreateDirectory(fileStore.ConfigDir);
         fileStore.Owner.WriteAtomic(fileStore.ConfigFile, System.Text.Encoding.UTF8.GetBytes(
             System.Text.Json.JsonSerializer.Serialize(config, TswapJsonContext.Default.Config)));

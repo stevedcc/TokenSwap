@@ -34,7 +34,7 @@ public sealed class ToCommentUnicodeFormTests
     public void Base64OfTheOtherSpelling_OnAnEnvLine_LeftAndReported()
     {
         const string base64 = "Y2FmZcyBLWRiLXBhc3MtMQ==";
-        Assert.Equal(Convert.ToBase64String(Encoding.UTF8.GetBytes(Nfd)), base64);
+        Assert.Equal(base64, Convert.ToBase64String(Encoding.UTF8.GetBytes(Nfd)));
         const string file = "DB_PASS=" + base64 + "\n";
 
         var report = ToCommentWholeValueTests.Report(file, Vault);

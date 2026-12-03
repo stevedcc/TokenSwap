@@ -24,6 +24,9 @@ namespace TswapCore;
 /// entries (held sections, a decoded record's values) and the values staged.
 /// </para>
 /// </summary>
+/// <summary>Brief T61 (#197): which lines a refusal of a change to a rolled-back record adds.</summary>
+internal enum RefusedWrite { Value, Fields, Delete, Lineage, Restore }
+
 public sealed class VaultWriter : IDisposable
 {
     /// <summary>One opened record: its entry (null: no file), or the hashed file of a record that can't be read.</summary>
@@ -34,6 +37,7 @@ public sealed class VaultWriter : IDisposable
     private readonly Dictionary<string, Opened> _opened = new(StringComparer.Ordinal);
     private readonly Dictionary<string, PendingWrite> _staged = new(StringComparer.Ordinal);
     private readonly SortedDictionary<string, string> _unreadableStaged = new(StringComparer.Ordinal);
+    private readonly SortedDictionary<string, (Rollback Rollback, RefusedWrite Write)> _rolledBackStaged = new(StringComparer.Ordinal);
     private readonly List<byte[]> _values = [];
     private bool _committed;
     private bool _disposed;
@@ -104,7 +108,7 @@ public sealed class VaultWriter : IDisposable
         ArgumentNullException.ThrowIfNull(value);
         if (fields is { Count: > 0 })
             ArgumentNullException.ThrowIfNull(who);
-        if (Stageable(name) is not { } opened)
+        if (Stageable(name, RefusedWrite.Value) is not { } opened)
             return;
         var bytes = Encoding.UTF8.GetBytes(value);
         _values.Add(bytes);
@@ -124,7 +128,7 @@ public sealed class VaultWriter : IDisposable
     {
         ArgumentNullException.ThrowIfNull(edits);
         ArgumentNullException.ThrowIfNull(who);
-        if (Stageable(name) is not { } opened)
+        if (Stageable(name, RefusedWrite.Fields) is not { } opened)
             return;
         if (opened.Entry is not { Info: not null } entry)
             throw new TswapException($"No secret '{name}'.");
@@ -148,14 +152,15 @@ public sealed class VaultWriter : IDisposable
     /// <summary>Stages a burn of <paramref name="name"/>'s current value (nothing is written when it is burned already).</summary>
     public void Burn(string name, string? reason)
     {
-        if (Stageable(name) is { Entry: { } entry })
+        // Brief T61: a flagged burn writes (the design's one carve-out): nothing is recorded.
+        if (Stageable(name, refused: null) is { Entry: { } entry })
             Stage(new BurnWrite(name, entry, reason));
     }
 
     /// <summary>Stages a delete of <paramref name="name"/>: one tombstone for one name.</summary>
     public void Delete(string name)
     {
-        if (Stageable(name) is { Entry: { } entry })
+        if (Stageable(name, RefusedWrite.Delete) is { Entry: { } entry })
             Stage(new DeleteWrite(name, entry));
     }
 
@@ -169,6 +174,10 @@ public sealed class VaultWriter : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var opened = Open(name);
+        // Brief T61 (GLM r3 M-7): the unreadable refusal, then the rollback refusal, then "not found" / "no previous".
+        if (opened.UnreadableFile is { } unreadable)
+            throw new TswapException(SecretsDb.UnreadableRecordText(name, unreadable));
+        ThrowIfRolledBack(name, opened);
         if (opened.Entry?.Info is not { } info)
         {
             ThrowIfUnreadable(name);
@@ -211,6 +220,7 @@ public sealed class VaultWriter : IDisposable
     /// </summary>
     public Stamp RestoreDiscarded(string name, string? stamp, DateTime created)
     {
+        RefuseIfRolledBack(name);
         var (entry, lineage) = OpenEntries(name);
         var shown = Validation.Printable(name);
         if (lineage.Discarded.Count == 0)
@@ -244,11 +254,16 @@ public sealed class VaultWriter : IDisposable
     public (int Acknowledged, IReadOnlyList<DiscardedValue> Forgotten) Acknowledge(string name, string? stamp, string? by, byte[] thisOrigin)
     {
         ArgumentNullException.ThrowIfNull(thisOrigin);
+        // Brief T61 (round 15, GLM r14 M-3): the writer's own guards before the session's open.
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_committed)
+            throw new InvalidOperationException("This vault writer has committed already.");
         // Ruling R5: --by "" is no label; more than 255 UTF-8 bytes is refused (the codec's bound, as a TswapException).
         if (by == "")
             by = null;
         if (by is not null && Encoding.UTF8.GetByteCount(by) > 255)
             throw new TswapException("--by: a label is at most 255 bytes in UTF-8.");
+        RefuseIfRolledBack(name);
         var (entry, lineage) = OpenEntries(name);
         var named = stamp is null
             ? ConflictDisplay.Of(Record(name)!, thisOrigin).Where(ConflictDisplay.Warns).Select(v => v.Entry).ToList()
@@ -266,6 +281,7 @@ public sealed class VaultWriter : IDisposable
     /// </summary>
     public int ClearDiscarded(string name, string? stamp)
     {
+        RefuseIfRolledBack(name);
         var (entry, lineage) = OpenEntries(name);
         var named = DiscardedStamps.Select(lineage, name, stamp);
         if (named.Count > 0)
@@ -313,6 +329,13 @@ public sealed class VaultWriter : IDisposable
             var (name, file) = _unreadableStaged.First();
             throw new TswapException(SecretsDb.UnreadableRecordText(name, file));
         }
+        // Brief T61: a change to a rolled-back record (R1 or R2) is refused before anything is written.
+        if (_rolledBackStaged.Count > 0)
+        {
+            var (name, (rollback, write)) = _rolledBackStaged.First();
+            throw new TswapException(SeenFloor.Refusal(name, rollback, delete: write == RefusedWrite.Delete,
+                atCap: RecordVaultStore.EntryAtCap(_opened.GetValueOrDefault(name)?.Entry), OperatingSystem.IsWindows()));
+        }
         var written = _store.CommitWrites(_session, [.. _staged.Values]);
         ZeroValues();
         return written.ToDictionary(m => m.Name, SecretInfo.From, StringComparer.Ordinal);
@@ -331,6 +354,8 @@ public sealed class VaultWriter : IDisposable
         if (_disposed)
             return;
         _disposed = true;
+        // Brief T61: the session's one save when CommitWrites never ran (a no-op once it did).
+        _store.EndWrite(_session);
         foreach (var opened in _opened.Values)
             opened.Entry?.Dispose();
         ZeroValues();
@@ -343,18 +368,51 @@ public sealed class VaultWriter : IDisposable
     }
 
     /// <summary>The opened record of a name that may be staged, or null when it can't be read (the error is kept for <see cref="Commit"/>).</summary>
-    private Opened? Stageable(string name)
+    /// <param name="refused">
+    /// Brief T61: the write's kind; with it non-null and the name rolled back (R1 or R2), the refusal is recorded for
+    /// <see cref="Commit"/> and nothing is staged. Null (a burn): staged as always.
+    /// </param>
+    private Opened? Stageable(string name, RefusedWrite? refused)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_committed)
             throw new InvalidOperationException("This vault writer has committed already.");
         var opened = Open(name);
+        if (refused is { } kind && _store.RollbackOf(_session, name) is var rollback and not Rollback.None)
+        {
+            _rolledBackStaged.TryAdd(name, (rollback, kind));
+            return null;
+        }
         if (opened.UnreadableFile is { } file)
         {
             _unreadableStaged.TryAdd(name, file);
             return null;
         }
         return opened;
+    }
+
+    /// <summary>Brief T61: R1 or R2 of <paramref name="name"/> as this writer's open found it (None otherwise).</summary>
+    public Rollback RolledBack(string name)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _ = Open(name);
+        return _store.RollbackOf(_session, name);
+    }
+
+    /// <summary>Brief T61 (round 13, ruling d): the T60 methods' at-once refusal, before <see cref="OpenEntries"/>'s refusals.</summary>
+    private void RefuseIfRolledBack(string name)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_committed)
+            throw new InvalidOperationException("This vault writer has committed already.");
+        ThrowIfRolledBack(name, Open(name));
+    }
+
+    private void ThrowIfRolledBack(string name, Opened opened)
+    {
+        if (_store.RollbackOf(_session, name) is var rollback and not Rollback.None)
+            throw new TswapException(SeenFloor.Refusal(name, rollback, delete: false, atCap: RecordVaultStore.EntryAtCap(opened.Entry),
+                OperatingSystem.IsWindows()));
     }
 
     private void Stage(PendingWrite write)

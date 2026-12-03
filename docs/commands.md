@@ -32,6 +32,7 @@ This table lists each of their subcommands. "sudo" means it refuses to run witho
 | `slot stage` | no | Moves the enrolment files between the SSH session and the host's staging folder; refused under sudo on Unix |
 | `slot add` | sudo | Adds a plugged-in YubiKey (its OTP challenge-response, or a FIDO2 credential) or another brand's security key (a FIDO2 credential), or this machine's TPM or Secure Enclave, as a new slot: a new way to open the vault |
 | `broker serve` | no | Runs as the vault's own user; it refuses root |
+| `broker check` | no | Runs as the vault user and changes nothing; it refuses sudo and any other user |
 | `broker unlock` | no | Runs as the vault user; it refuses sudo |
 | `broker lock` | no | Runs as the vault user; it refuses sudo |
 | `broker status` | no | Runs as the vault user; it refuses sudo |
@@ -46,6 +47,8 @@ This table lists each of their subcommands. "sudo" means it refuses to run witho
 | `broker template remove` | sudo | Changes `broker.json`, as above |
 | `vault merge` | sudo | Decrypts every record of both copies, and may add the other copy's slots: each one a new way to open the vault |
 | `vault reindex` | sudo | Decrypts every value once to rewrite each record with fingerprints |
+| `vault accept-rollback` | sudo | Can bring back a deleted secret or drop a burn on this machine's view |
+| `vault restore-slots` | sudo | Adds slots back to the keyring: each one a way to open the vault |
 | `vault move` | no | Moves this machine's encrypted files and edits only its own config; it refuses sudo on Unix (an elevated Windows prompt is fine) |
 | `field set` | no | Fields are plain, visible data, never secret; every value is checked against the stored secrets' fingerprints first |
 | `field unset` | no | Removes plain fields; no secret value is read or changed |
@@ -449,6 +452,32 @@ or older leaves them out too, with no warning (it has no such code).
 Older machines: a 0.3.x tswap still drops such values in its own merges, and an older `check` reads a `:discarded`
 marker as the plain name: [mixed versions](multi-machine.md#the-merge-rules).
 
+## Rolled-back records and slots
+
+Each machine remembers, in its own config folder, the newest state of every record and every keyring slot it has
+read (`seen-records-<16 hex>.json`, `seen-keyring-<16 hex>`). When a record file goes back to an older copy (a sync
+tool's "restore previous version", a backup put back, a stale copy, or someone with access to the vault folder), the
+next command that reads it warns: `⚠ Record 3f2a…c9 (secret 'x') is older than the copy this machine saw on …`, or, for
+a record file that is gone, `⚠ Record <64 hex>, which this machine saw on …, is missing from the vault folder`. Two or
+more such records in one listing give one summary line. A value a merge set aside that went missing, lost its burn, or
+came back after it was dropped is a `⚠ x: …` line of its own. If a sync is in progress, wait for it to finish and run
+the command again.
+
+Changes to a rolled-back record are refused (`Refused: the record of 'x' is older than the copy this machine saw …`)
+until it is repaired, except `burn` (a compromised value is always marked) and `vault merge` (it is the repair). The
+three repairs:
+
+- `sudo tswap vault merge <a newer copy>`: fold in a copy of the vault folder that still has the newer file;
+- `sudo tswap vault accept-rollback x` (or `--file <64 hex>` for a missing record, `--all` for every one): keep the
+  record as it now is, on this machine only;
+- `sudo tswap vault restore-slots`: put back keyring slots this machine saw that the vault folder's keyring lost (it
+  shows each slot's fingerprint first and needs no unlock).
+
+A rolled-back record that also holds as many values a merge set aside as a record can store is repaired in this order:
+`sudo tswap vault accept-rollback x`, then `sudo tswap conflicts --clear x`, then `sudo tswap vault merge <a newer
+copy>` if one exists. See [When a file goes back](multi-machine.md#when-a-file-goes-back) for what is detected and what
+isn't.
+
 ## Commands
 
 `sudo tswap add <name>` stores the value exactly as it was typed or piped. When the value ends in
@@ -733,10 +762,10 @@ Import secrets from an encrypted backup (burned secrets skipped by default)
 ### vault
 
 ```
-sudo tswap vault merge <other-vault-dir> [--yes] (takes --recovery-key-stdin) | vault reindex | vault move <new-folder> [--yes]
+sudo tswap vault merge <other-vault-dir> [--yes] (takes --recovery-key-stdin) | vault reindex | vault move <new-folder> [--yes] | vault accept-rollback <name>… [--file <64 hex>]… | vault accept-rollback --all | vault restore-slots [--yes]
 ```
 
-Merge another copy of this record-store vault folder (scp/rsync/USB) into this one: keyring union, records by the merge rules; reindex: rewrite every record in record format 3 with fingerprints; move (no sudo): move this machine's vault folder (copied, checked, the old one kept renamed), e.g. out of the config folder before sharing it
+Merge another copy of this record-store vault folder (scp/rsync/USB) into this one: keyring union, records by the merge rules; reindex: rewrite every record in record format 3 with fingerprints; move (no sudo): move this machine's vault folder (copied, checked, the old one kept renamed), e.g. out of the config folder before sharing it; accept-rollback: keep a rolled-back record as it now is, on this machine; restore-slots: put back keyring slots this machine saw that the vault folder's keyring lost
 
 ### recover
 
@@ -757,10 +786,10 @@ Print a shell completion script
 ### broker
 
 ```
-tswap broker <serve|unlock|lock|status|forward|call|route|socket|template> ...
+tswap broker <serve|check|unlock|lock|status|forward|call|route|socket|template> ...
 ```
 
-Credentials for containers that never hold them: HTTP routes, command templates and an ssh-agent (serve, and unlock|lock|status for a broker whose slot has the vault password, as the vault user; forward/call in the container; sudo for route|socket|template add|remove)
+Credentials for containers that never hold them: HTTP routes, command templates and an ssh-agent (serve and check, and unlock|lock|status for a broker whose slot has the vault password, as the vault user; forward/call in the container; sudo for route|socket|template add|remove)
 
 ### version
 

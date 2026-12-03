@@ -536,4 +536,8 @@ socket's templates, or make the template run in or read a folder it can write.
   also refuses `wsl` without `-e` and `wslg` without `--shell-type none` (both run that command line
   through the Linux shell): write `wsl -e ./deploy.sh {arg}`. It refuses a `bash.exe` at a
   program position too (argv[0], a wrapper's command, `wsl -e`'s command): under WSL2 that is WSL's
-  launcher, reached through interop, which runs its command line through `/bin/bash -c` (#445).
+  launcher, reached through interop, which runs its command line through `/bin/bash -c` (#445). A placeholder where a
+  caller's value could choose the program or the code (a wrapper's command, an interpreter's script, an option that
+  runs code, a word whose value could move them) is refused at load too, as far as the check knows the program
+  ([BROKER.md](BROKER.md#the-argv-rules)). tswap refuses placeholders where a program it knows would run a
+  caller-chosen program or code; it can't know every program that runs another program: review your templates.
