@@ -367,6 +367,12 @@ public class InlineCodeBlockTests
     [InlineData("php", "-d", "error_reporting=E_ALL", "./x.php")]
     [InlineData("node", "--experimental-config-file=./c.json", "./x.js", "{{x}}")]
     [InlineData("python3", "-X", "presite=mytool", "./x.py", "{{x}}")]
+    // Task 4, fix round 1: YL14 to YL18 (a named-script option, php's server and node --run need no script word).
+    [InlineData("php", "-f", "./x.php")]
+    [InlineData("php", "--file=./x.php")]
+    [InlineData("php", "-F", "./p.php")]
+    [InlineData("php", "-S", "127.0.0.1:8000")]
+    [InlineData("node", "--run", "build")]
     public void ScriptFileOrOrdinaryProgram_IsAllowed(params string[] argv)
     {
         Assert.Null(Validation.GetBlockedInvocation(argv));
@@ -581,6 +587,10 @@ public class InlineCodeBlockTests
     [InlineData("reads code from stdin", "wish", "-geometry", "1x1", "./s.tcl")]
     [InlineData("reads code from stdin", "jshell", "./x.jsh", "{{x}}")]
     [InlineData("reads code from stdin", "jshell", "--no-startup")]
+    // Task 4, fix round 1: Y81 to Y83.
+    [InlineData("with no script file", "php", "-f")]
+    [InlineData("with no script file", "php", "--file")]
+    [InlineData("reads code from stdin", "php", "-f", "/dev/stdin")]
     public void RefusedWithReason(string fragment, params string[] argv)
     {
         var blocked = Validation.GetBlockedInvocation(argv);

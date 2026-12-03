@@ -2742,7 +2742,10 @@ public static class Validation
         var rscript = ReferenceEquals(syntax, RscriptSyntax);
         var python = ReferenceEquals(syntax, PythonSyntax);
         var perl = ReferenceEquals(syntax, PerlSyntax);
-        var scriptOption = false; // php: -f/-F/--file/--process-file came before
+        // php: -f/-F/--file/--process-file named the script (its value was there and passed the code-file check).
+        var scriptOption = false;
+        // Fix round 1: php -S ADDR (the built-in server) and node --run NAME (a package.json script) need no script word.
+        var noScriptNeeded = false;
         var entryUrl = false;     // node --entry-url: the script word is a URL
         var bunRun = false;       // bun run: the scan goes on with bun's own rules
         for (var i = 0; i < args.Count; i++)
@@ -2777,8 +2780,10 @@ public static class Validation
                     return codeFile;
                 if (php && name == "--define" && value is not null && PhpDefineRefusal(program, value) is { } define)
                     return define;
-                if (php && name is "--file" or "--process-file")
+                if (php && name is "--file" or "--process-file" && value is not null)
                     scriptOption = true;
+                if ((php && name == "--server" || node && name == "--run") && value is not null)
+                    noScriptNeeded = true;
                 if (node && name == "--entry-url")
                     entryUrl = true;
                 if (!arg.Contains('{') && !valuedLong && !IsKnownLong(syntax, arg, name))
@@ -2857,8 +2862,10 @@ public static class Validation
                             return StdinOptionRefusal(program, last ? $"{arg} {value}" : arg);
                         if (value is not null && ValuedLetterRefusal(program, syntax, letter, last ? $"{arg} {value}" : arg, value) is { } refused)
                             return refused;
-                        if (php && letter is 'f' or 'F')
+                        if (php && letter is 'f' or 'F' && value is not null)
                             scriptOption = true;
+                        if (php && letter == 'S' && value is not null)
+                            noScriptNeeded = true;
                         if (last)
                             taken++;
                         break;
@@ -2893,6 +2900,9 @@ public static class Validation
                 return CodeFileRefusal(program, "--entry-url", arg);
             return null; // the script file
         }
+        // Fix round 1: a script named by an option, php's server or node --run is not stdin.
+        if (scriptOption || noScriptNeeded)
+            return null;
         return new(program, $"'{program}' with no script file reads code from stdin, which can transform and print secrets past redaction. {WayOut}");
     }
 

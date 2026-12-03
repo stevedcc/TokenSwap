@@ -540,6 +540,7 @@ public class BrokerTemplateConfigTests : IDisposable
     [InlineData("L31", """["/usr/bin/sudo", "-c", "default", "./deploy.sh", "{a}"]""")] // was R119 (T69: sudo's -c takes a value)
     [InlineData("L32", """["/bin/bash", "-o", "pipefail", "./x.sh", "{a}"]""")] // brief T69 Task 3
     [InlineData("L33", """["/bin/sh", "-o", "errexit", "./x.sh", "{a}"]""")] // brief T69 Task 3
+    [InlineData("L34", """["/usr/bin/php", "-f", "/srv/deploy.php"]""")] // brief T69 Task 4, fix round 1
     [InlineData("IL1", """["/bin/bash", "./deploy.sh", "{a}"]""")]
     [InlineData("IL2", """["/usr/bin/python3", "-W", "ignore", "./x.py", "{a}"]""")]
     [InlineData("IL4", """["/usr/bin/sudo", "/usr/bin/node", "./x.js", "{a}"]""")]
