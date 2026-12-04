@@ -102,8 +102,9 @@ What reads these files, and what that means here:
   element but not before the declaration, which the rule accepts anyway) with a processing instruction (`<?xml` or
   another `<?name`), a comment `<!--`, a markup declaration (`<!` + a letter: `<!DOCTYPE`, and in a standalone DTD
   `<!ELEMENT`, `<!ATTLIST`, `<!ENTITY`, `<!NOTATION`), a CDATA section `<![`, or the root element `<` + a name start
-  character. The `<` branch below states the exact test. XML's `NameStartChar` also allows letters outside the Basic
-  Multilingual Plane, which a single `char` can't test: an element whose name starts with one is a known gap. HTML
+  character. The `<` branch below states the exact test: XML's `NameStartChar` is ASCII letters, `_`, `:` and wide
+  ranges above U+007F (letters, letter numbers such as U+2160, U+200C/U+200D, and the supplementary planes), so the
+  test takes every character above U+007F as a name start (fail closed; every non-XML `<` form below is ASCII). HTML
   documents start the same way (`<!DOCTYPE html>`, `<html>`) and have no `#` comments either: they are refused as XML
   (the message says XML).
 - A UTF-8 BOM may precede any of them (`File.ReadAllText` drops it; the skip below passes a U+FEFF anywhere in the
@@ -122,7 +123,9 @@ What reads these files, and what that means here:
   `{#`; Template Toolkit with `[%`; no JSON, JSONC or JSON5 text starts with any of those (a key must follow `{`, a
   value must follow `[`). The template forms that start with `<` are `<%` (ERB, JSP, ASP) and `<?php` / `<?=` (PHP).
   `<%` and `<?=` are no XML start (`%` and `=` are not name characters); `<?php` is shaped like a processing
-  instruction and is excepted by its name, as PHP's own lexer reads it (`<?php` followed by whitespace or the end).
+  instruction and is excepted exactly as PHP's own lexer opens a PHP block: `<?php` (any case) followed by an ASCII
+  space, tab, CR or LF, or the end of the file. `<?php?>` is no PHP open tag (PHP prints it as text) but a well-formed
+  XML processing instruction.
   A YAML merge key `<<: *base` at the top of a file is no XML start either (`<` is not a name start).
 
 New `TswapCore/CommentlessFiles.cs`:
@@ -158,9 +161,9 @@ are refused; `config.json.yaml`, `jsonfile`, `config` (no dot), `webpack.config.
 last is refused by content if it starts with `<`). The part goes into the message as written: `CliRunner.PrintError`
 makes the whole message terminal-safe.
 
-**`ByContent(string path, string content)`.** Skip, from the start of `content`, any run of: whitespace (U+FEFF,
-tab, VT U+000B, FF U+000C, CR, LF, U+2028, U+2029, and every character whose `char.GetUnicodeCategory` is
-`SpaceSeparator`, which takes space and NBSP), a `//` comment (it ends at the next CR, LF, U+2028 or U+2029, which
+**`ByContent(string path, string content)`.** Skip, from the start of `content`, any run of: whitespace (exactly
+U+FEFF, tab, VT U+000B, FF U+000C, CR, LF, U+2028, U+2029, and every character whose `char.GetUnicodeCategory` is
+`SpaceSeparator`, which takes space and NBSP; not `char.IsWhiteSpace`, which also takes U+0085), a `//` comment (it ends at the next CR, LF, U+2028 or U+2029, which
 the run then takes as whitespace, or at the end), a `/* … */` comment (an unterminated one runs to the end). At the
 first other character `c`, at index `i` (none left: `null`), with one rule for both JSON branches: **when the file
 name's last part is `yaml` or `yml`, the `{` and `[` branches return `null`** (JSON-shaped text in a YAML file is YAML).
@@ -170,23 +173,41 @@ name's last part is `yaml` or `yml`, the `{` and `[` branches return `null`** (J
   mapping in a file not named `.yaml`/`.yml` are all refused (fail closed; the message tells a YAML file's owner what
   to do).
 - `c` is `[`: `null` when the character after it is `%` (a Template Toolkit tag). Otherwise JSON, unless **both** (a)
-  the line from `c` to the next CR or LF (or the end) matches the table-header pattern
-  `^\[\[?[^\[\]{}\r\n]+\]\]?[ \t]*(?:[#;].*)?$` (`[db]`, `[a.b."c d"]`, `[[servers]]`, `[db] # note`, `[db] ; note`),
-  and (b) `content[i..]` (the text from `c` to the end) does **not** parse with
-  `JsonDocument.Parse(text, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas =
-  true })` (a `JsonException` is "does not parse"; any other exception propagates; the `JsonDocument` is disposed).
-  Reason: `its content starts with '['`. A JSON array whose first line holds more than one bracket pair or a `{` (`[`
-  alone, `[{`, `[1,`, `[[1, 2],`) fails (a) and is refused without parsing; when (a) holds, the first line closes the
-  top-level array, so a parseable text ends there (depth at most 2) and the parser's depth limit (64) never decides a
-  refusal; a header-shaped first line that is JSON (`[1, 2]`, `["a"]`, `[ ]`) parses and is refused. The parse runs
-  only for a header-shaped first line (TOML, INI), and fails at the first key there; config files are small, so its
-  cost (the text transcoded to UTF-8 once) is accepted.
+  the line from `c` to the next CR or LF (or the end) is a **balanced** table header, matching (with .NET's
+  conditional group)
+
+  ```
+  ^\[(\[)?(?:[^\[\]{}\\/"'\r\n]|"[^\[\]{}\\"\r\n]*"|'[^\[\]{}\\'\r\n]*')+\](?(1)\])[ \t]*(?:[#;].*)?$
+  ```
+
+  that is: `[` or `[[`; then a key `X` of plain characters and quoted strings, where a plain character is anything
+  but `[ ] { } \ / " '` and a line break, and a string is `"…"` or `'…'` holding none of `[ ] { } \`, the same quote
+  or a line break; then as many closing brackets as opening ones (`]` or `]]`); then spaces or tabs, optionally a `#`
+  or `;` and anything (`[db]`, `[a.b."c d"]`, `[url "https://x/"]`, `[[servers]]`, `[db] # note`, `[db] ; note`); and
+  (b) `content[i..]` (the text from `c` to the end) does **not** parse with `JsonDocument.Parse(text, new
+  JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true })` (a `JsonException`
+  is "does not parse"; any other exception propagates; the `JsonDocument` is disposed). Reason:
+  `its content starts with '['`.
+
+  Why (a) is safe (parser-first, for JSON, JSONC and JSON5 alike): read as any of them, a line that matches (a)
+  **closes the top-level array on that line**. `X` holds no bracket or brace, so nothing nests; no `/`, so no comment
+  starts outside a string; no `\`, so no string escapes its closing quote; every string closes inside `X`; and the
+  closing brackets match the opening ones. So the root value ends on line 1, at depth at most 2, and what may follow
+  is whitespace and comments only, or the text is not JSON-family at all. Then (b) decides only whether line 1 is
+  JSON (`[1, 2]`, `["a"]`, `[ ]` parse: refused) or a header (TOML, INI: the parse fails at the first key), and no
+  value of a JSON-family document can stand on a later line for `tocomment` to convert. Round 3's pattern
+  (`\[\[?…\]\]?`) broke this: `[[1]` matched while the outer array stayed open (the counterexamples in the
+  `[[1]` rows of Task 1). Any first line that fails (a) (`[` alone, `[{`, `[1,`, `[[1]`, `[1]]`, `["a] ;", {`,
+  `[1, /* ] ;`) is refused without parsing. The parse runs only for a header-shaped first line and fails at the first
+  key there; config files are small, so its cost (the text transcoded to UTF-8 once) is accepted. A U+2028 or U+2029
+  on line 1 stays part of the line (the line ends at CR or LF only); `X` may hold it, and it opens nothing.
 - `c` is `<`, **under any name, `.yaml`/`.yml` included**: XML when the text after `<` starts with
-  - `?` + a name start character (`char.IsLetter(d) || d is '_' or ':'`), except when the processing instruction's
-    name (the characters after `<?` up to the first whitespace, `?` or the end) is `php`: `<?php` and `<?PHP` are
-    PHP, `<?phpx?>` and `<?php-stylesheet?>` are XML;
+  - `?` + a name start character `d` (`char.IsAsciiLetter(d) || d is '_' or ':' || d > '\u007F'`), except when
+    the text after `<` starts with `?php` (any case) followed by an ASCII space, tab, CR or LF, or the end: `<?php`
+    + a line break and `<?PHP echo` are PHP; `<?phpx?>`, `<?php-stylesheet?>` and `<?php?>` are XML;
   - `!` + a letter (`<!DOCTYPE`, `<!ELEMENT`, `<!ATTLIST`, `<!ENTITY`, `<!NOTATION`), `!--` or `![` (`<![CDATA[`);
-  - a name start character (an element).
+  - a name start character, as above (an element; `<Ⅰ/>` and an element named from a supplementary plane
+    included).
 
   Reason: `its content starts with '<'`. Otherwise (`<%`, `<?php`, `<?=`, `<=`, `< a`, `<<EOF`, `<<: *base`, `<` at
   the end) `null`.
@@ -200,16 +221,18 @@ of the file is TOML/INI as today. A file that *is* refused can never be processe
 Known gaps, processed as today (say so in the docs, Task 4): JSON- or XML-family text whose first significant
 character is none of `{`, `[`, `<` + an XML start: a JSON template starting with `{%- set … %}`, `{{` or `[%`, an XML
 or HTML template starting with `{% extends "base.html" %}`, `{{ … }}` or `<%`, HTML with text before its first tag,
-in a file whose name has no listed part; an element name starting outside the Basic Multilingual Plane; and
-JSON-shaped text under a `.yaml`/`.yml` name (which is YAML, and converts correctly).
+in a file whose name has no listed part; and JSON-shaped text under a `.yaml`/`.yml` name (which is YAML, and converts correctly).
 
-Known false refusals (fail closed, no override; say so in the docs, all of this list):
+Known false refusals (fail closed, no override; the docs give this list as examples, not as complete):
 - `{`-rooted formats that are neither JSON nor YAML: Nix, HOCON with root braces and GYP (which take `#` comments),
-  Xcode `.pbxproj` (`/* */` comments) and EDN (`;` comments); refused as JSON.
-- `<`-rooted formats that aren't XML: Apache `<IfModule …>` files, Vue single-file components, Markdown whose first
-  line is raw HTML; refused as XML. Under a `.yaml`/`.yml` name, a document whose root is a plain scalar starting with
+  Xcode `.pbxproj` (`/* */` comments), EDN (`;` comments), and templates whose tag isn't `{{`, `{%` or `{#` (Smarty
+  or Mako-style `{include …}`); refused as JSON.
+- `<`-rooted formats that aren't XML: Apache `<IfModule …>` files, Vue, Svelte and Astro components, JSX/TSX starting
+  with an element, Markdown whose first line is raw HTML; refused as XML. Under a `.yaml`/`.yml` name, a document whose root is a plain scalar starting with
   `<` + a letter (`<b>x</b>`) is refused as XML too.
-- TOML or INI whose first table key holds a bracket (`[a."[b]"]`, `[a [b]]`): it fails (a); refused as JSON.
+- TOML or INI whose first table header fails (a): a bracket or brace in the key (`[a."[b]"]`, `[a [b]]`), a
+  backslash (`[a."b\"c"]`), a `/` outside quotes (`[a/b]`), a lone quote (`[Bob's]`), or unbalanced brackets
+  (`[[x]`); refused as JSON.
 - Non-XML files named `*.config` (`.mvn/maven.config`) or `*.props`: refused by name.
 
 None is a usual place for a secret; an override flag is out of scope.
@@ -282,6 +305,16 @@ means `null`).
 | | `// c` U+2028 `[1, 2]⏎` | `[` |
 | | `// c` U+2029 `[1, 2]⏎` | `[` |
 | | `[1,⏎  {⏎    pw: 'x'⏎  }⏎]⏎` (JSON5) | `[` |
+| | `[[1]⏎, {⏎    pw: 'x'⏎  }]⏎` (JSON5; round 3 processed it) | `[` |
+| | `[[1]⏎,` + 76 × `[` + `{⏎    "pw": "x"⏎  }` + 76 × `]` + `]⏎` (strict JSON, depth 78; built in test code; round 3 processed it) | `[` |
+| | `[[1]⏎// note` U+2028 `⏎, {⏎    pw: 'x'⏎  }]⏎` (JSON5; round 3 processed it) | `[` |
+| | `[1]]⏎` | `[` |
+| | `[[x]⏎` | `[` |
+| | `["a] ;", {⏎  pw: 'x'⏎}]⏎` | `[` |
+| | `["'"'] ;', {⏎  pw: 'x'⏎}]⏎` | `[` |
+| | `["a\"] ;", {⏎  pw: 'x'⏎}]⏎` | `[` |
+| | `[1, /* ] ;⏎*/ {⏎  pw: 'x'⏎}]⏎` | `[` |
+| | `[1, // ]⏎{⏎  pw: 'x'⏎}]⏎` | `[` |
 | | `["a"]⏎` | `[` |
 | | `[ ]` | `[` |
 | | 5,000 `[` then 5,000 `]` | `[` |
@@ -290,6 +323,10 @@ means `null`).
 | | `["quoted key"]⏎a = 1⏎` | — |
 | | `[db] # note⏎pw = "x"⏎` | — |
 | | `[db] ; note⏎pw = x⏎` | — |
+| | `[url "https://x/"]⏎pw = x⏎` | — |
+| | `["it's"]⏎pw = x⏎` | — |
+| | `[a/b]⏎pw = x⏎` | `[` (known false refusal) |
+| | `[Bob's]⏎pw = x⏎` | `[` (known false refusal) |
 | | `[a."[b]"]⏎pw = "x"⏎` | `[` (known false refusal) |
 | | `[db]` CRLF `pw=x` CRLF | — |
 | | `[db]` CR `pw=x` CR (lone CR) | — |
@@ -318,6 +355,10 @@ means `null`).
 | | `<?php⏎$pw = 1;⏎` | — |
 | | `<?phpx?>⏎<a/>⏎` | `<` |
 | | `<?php-stylesheet?>⏎<a/>⏎` | `<` |
+| | `<?php?>⏎<a/>⏎` | `<` |
+| | `<?php` (the whole file) | — |
+| | `<Ⅰ/>⏎` (U+2160, a letter number) | `<` |
+| | `<𐐀/>⏎` (U+10400, a supplementary-plane letter) | `<` |
 | | `<<: *base⏎pw: x⏎` | — |
 | | `<?= $x ?>⏎` | — |
 | | `< a>` | — |
@@ -338,15 +379,17 @@ means `null`).
 | `values.yaml` | `<b>x</b>⏎` | `<` (known false refusal) |
 | `values.yaml.example` | `{⏎  "pw": "x"⏎}⏎` | `{` |
 
-**Invariant 1 (one generated test, `ByContent_EveryJsonTextWithAnObjectOrArrayRoot_IsRefused`):** a deterministic
-generator over: root {object `{"pw": "x"}`, array `[{"pw": "x"}]`, array `[1, 2]`, empty object, empty array} ×
-layout {pretty (the opening bracket alone on its line, members indented), compact (one line)} × prefix {none, U+FEFF,
+**Invariant 1 (one generated test, `ByContent_GeneratedJsonTexts_AreRefused`; the hand-written rows above cover the
+shapes it doesn't generate, JSON5 and deep nesting):** a deterministic generator over: root {object `{"pw": "x"}`,
+array `[{"pw": "x"}]`, array `[1, 2]`, empty object, empty array, array `[[1], {"pw": "x"}]` (pretty: `[[1]` on the
+first line, `, {` + EOL + `"pw": "x"` + EOL + `}]` after)} × layout {pretty (for the others: the opening bracket
+alone on its line, members indented), compact (one line)} × prefix {none, U+FEFF,
 `"  \t"`, `"// c" + EOL`, `"/* c */ "`} × line ending EOL {LF, CRLF, CR} × suffix {none, EOL, `" // c"`}. For each
 generated text, first assert that `JsonDocument.Parse` with the options above accepts the text **without its leading
 U+FEFF** (the generator is wrong otherwise; the parse refuses a U+FEFF, see "The rule"), then that
 `ByContent("cfg", text)` (with it) is `("JSON", …)`. Count each value of each dimension and assert the exact counts, so
-a shape can't silently drop out: each root 90, each layout 225, each prefix 90, each EOL 150, each suffix 150, total
-450.
+a shape can't silently drop out: each root 90, each layout 270, each prefix 108, each EOL 180, each suffix 180, total
+540.
 
 **Invariant 2 (`ByContent_EveryXmlDocument_IsRefused`):** root {`<?xml version="1.0"?>` + EOL + `<a x="1"/>`,
 `<a x="1"/>`, `<!-- c -->` + EOL + `<a/>`, `<!DOCTYPE a>` + EOL + `<a/>`, `<_b>t</_b>`} × prefix {none, U+FEFF} ×
@@ -368,8 +411,13 @@ and invariant 2 fail. (10) Drop U+FEFF from the skip: the U+FEFF `{"a":1}` row f
 fails. (13) Compare `php` with `StringComparison.Ordinal`: the `<?PHP` row fails. (14) Compare name parts ordinally:
 the `settings.JSONC` row fails. (15) Drop the `[%` exception: the `[% IF x %]text` row fails (the `[% INCLUDE header %]`
 row is header-shaped and doesn't parse, so it passes either way). (16) Take only JSON's four
-whitespace characters plus U+FEFF in the skip: the VT, FF, NBSP, U+3000 and U+2028 `{` rows fail. (17) Test `php` as
-a prefix instead of the whole name: the `<?phpx?>` and `<?php-stylesheet?>` rows fail.
+whitespace characters plus U+FEFF in the skip: the VT, FF, NBSP, U+3000 and U+2028 `{` rows fail. (17) Except any `<?php`
+prefix (drop the whitespace-or-end condition): the `<?phpx?>`, `<?php-stylesheet?>` and `<?php?>` rows fail. (18) Put
+round 3's header pattern back (`^\[\[?[^\[\]{}\r\n]+\]\]?[ \t]*(?:[#;].*)?$`): the three `[[1]` rows, `[1]]`, `[[x]`
+and invariant 1's sixth root fail. (19) Let `/` be a plain character: the `[1, /* ] ;` and `[1, // ]` rows fail. (20)
+Drop the string alternatives and let quotes be plain characters: the `["a] ;", {` and `["'"'] ;'` rows fail. (21)
+Allow `\` inside strings: the `["a\"] ;"` row fails. (22) Take only `char.IsLetter`, `_` and `:` as a name start: the
+`<Ⅰ/>` row fails.
 
 ## Task 2: `tocomment` refuses extra and unknown arguments
 
@@ -556,3 +604,18 @@ the `two.yaml` row fails.
   element names (GLM M-4, MiMo); GLM M-4's JSON5 header-shaped-array gap rejected: when (a) holds, the first line
   closes the top-level array, so no later line can hold a value of it (row `[1,`⏎… → `[` added as evidence); "tracked
   in #171", not "planned" (GLM M-5); `Mode` cited by its class, `ToCommentBlockScalarCommandTests` (MiMo).
+- Round 3 → 4 (MiMo r3): **the round-3 rejection of GLM M-4 is reversed.** It claimed that a first line matching (a)
+  closes the top-level array; round 3's pattern (`\[\[?…\]\]?`) also matched `[[1]` and `[1]]`, so the outer array
+  stayed open and a later line could hold a value. MiMo's counterexamples, each processed by round 3's rule and given
+  a marker: `[[1]`⏎`, {`⏎`    pw: '…'`⏎`  }]` (JSON5), the same in strict JSON nested 78 deep (the parse fails on
+  its depth limit), and a JSON5 `//` comment ending at U+2028 after `[[1]`. Round 3's evidence row (`[1,`⏎…) never
+  reached the disputed path. Fix: (a) is a balanced header with a small grammar (no brackets, braces, `\` or `/` in
+  the key; quotes only as closed strings), so a matching line really closes the root; while checking, three more shapes
+  that round 3's pattern also let through were found and are refused now (`["a] ;", {`, `["a\"] ;", {`,
+  `[1, /* ] ;`⏎`*/ {`). All as rows, invariant 1 gains a `[[1]`-first-line root (540 texts), break-it-once (18)-(21).
+  F2: `<?php` is excepted only when followed by ASCII whitespace or the end, as PHP opens a block (`<?php?>` is XML).
+  F3: every character above U+007F is a name start after `<` (XML allows letter numbers, U+200C/U+200D and the
+  supplementary planes); the supplementary-plane gap is gone; break-it-once (22). F4: the false-refusal list is
+  examples, not complete, and gains Smarty/Mako-style `{include}`, Svelte, Astro and JSX/TSX, and the TOML/INI headers
+  that (a) now refuses. Nits: the whitespace list is exact (not `char.IsWhiteSpace`); a U+2028 on line 1 stays in the
+  line (harmless, it opens nothing).
