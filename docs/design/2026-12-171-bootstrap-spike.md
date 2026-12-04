@@ -31,7 +31,7 @@ NativeAOT: `dotnet publish -c Release -r linux-x64 -p:PublishAot=true -p:Trimmer
 `TrimmerSingleWarn` setting, `TswapCli/TswapCli.csproj:22`). The published binary ran every probe and its output was
 byte-identical to the JIT run's (`cmp`), for YAML, VYaml, JSON and XML.
 
-Offsets below are `[start, end)`. `⏎` is a line feed, `␍` a carriage return, `⇥` a tab, and a backslash is a literal
+Offsets below are `[start, end)`. Inputs are shown as the file holds them: `\u00e9` is six characters in the file, not é. `⏎` is a line feed, `␍` a carriage return, `⇥` a tab, and a backslash is a literal
 backslash in the file.
 
 ## 1. YAML
@@ -70,7 +70,7 @@ on its `End`, which always equals the event's). Where only one span is given, th
 | `pw: s3cr3t-plain  # note⏎` | [4,16) | `s3cr3t-plain` | `s3cr3t-plain` |
 | `pw: a#b c # d⏎` | [4,9) | `a#b c` | `a#b c` |
 | `pw: 'it''s s3cr3t'⏎` | [4,18) | `'it''s s3cr3t'` | `it's s3cr3t` |
-| `pw: "a\"b\\cé\n"⏎` | [4,21) | `"a\"b\\cé\n"` | `a"b\cé⏎` |
+| `pw: "a\"b\\c\u00e9\n"⏎` | [4,21) | `"a\"b\\c\u00e9\n"` | `a"b\cé⏎` |
 | `pw: "a⏎  b"⏎n: x⏎` (quoted, 2 lines) | [4,11) | `"a⏎  b"` | `a b` |
 | `pw: first⏎  second line⏎next: x⏎` (plain, 2 lines) | [4,23) | `first⏎  second line` | `first second line` |
 | `key: \|⏎  line1⏎  line2⏎next: x⏎` | [5,23) | `\|⏎  line1⏎  line2⏎` | `line1⏎line2⏎` |
@@ -110,7 +110,7 @@ What this shows:
   markers got the same name and one value).
 - **Robustness**: the parser does not expand aliases (a 9 x 9 alias bomb is 118 events, 0 ms), and 100,000 `key: value`
   lines (2 MB) parse in 181 ms in the AOT binary. But 100,000 nested `[` took **52 s** unbounded (JIT, Release). Counting
-  `ParsingEvent.NestingIncrease` and stopping past depth 64 stops either input after 65 events in under 10 ms in
+  `ParsingEvent.NestingIncrease` and stopping past depth 64 stops the nested-`[` input (both sizes) after 65 events in under 10 ms in
   the AOT binary. Extract needs that depth cap, and a file-size cap like `ingest`'s.
 
 ### Is the slice enough for a surgical rewrite?
@@ -166,9 +166,9 @@ offsets are UTF-8 bytes, so the rewrite works on the file's bytes.
 | Input | Byte span | Raw slice | Value |
 |---|---|---|---|
 | `{"pw": "s3cr3t", "n": 1}` | [7,15) | `"s3cr3t"` | `s3cr3t` |
-| `{"pw": "a\"b\\cé\n\/😀"}` | [7,38), escaped | the whole quoted token | `a"b\cé⏎/😀` |
+| `{"pw": "a\"b\\c\u00e9\n\/\ud83d\ude00"}` | [7,38), escaped | the whole quoted token | `a"b\cé⏎/😀` |
 | `{"pw": "é😀x"}` | [7,16) (é 2 bytes, 😀 4) | `"é😀x"` | `é😀x` |
-| `db.auth.password`, `keys[0]`, `keys[1].token` in one object | [29,34), [47,51), [63,67) | `"P-1"`, `"k0"`, `"t1"` | as written |
+| `{"db": {"auth": {"password": "P-1"}}, "keys": ["k0", {"token": "t1"}]}` | [29,34), [47,51), [63,67) | `"P-1"`, `"k0"`, `"t1"` | as written |
 | CRLF, pretty-printed | [11,19) | `"s3cr3t"` | `s3cr3t` |
 | UTF-8 BOM then `{"pw": "s3cr3t"}` | reader throws (`'0xEF' is an invalid start of a value`); after skipping 3 bytes: [10,18) | `"s3cr3t"` | `s3cr3t` |
 | `{"pw": "abc # tswap: other"}` | [7,27) | the quoted token | `abc # tswap: other` |
@@ -192,7 +192,7 @@ the marker.
   learn that this form is filled as a whole string.
 - `apply` and `run {{@file}}` need a JSON-aware fill: read with `Utf8JsonReader`, replace each string token whose
   value is exactly `# tswap: NAME[:suffix]` with the value JSON-encoded. The probe did that with `JsonEncodedText`
-  and `JavaScriptEncoder.UnsafeRelaxedJsonEscaping`, which keeps é as is but writes 😀 as `😀`; equal as
+  and `JavaScriptEncoder.UnsafeRelaxedJsonEscaping`, which keeps é as is but writes 😀 as `\uD83D\uDE00`; equal as
   JSON. The default encoder escapes all non-ASCII.
 - Only string values are converted; a number or boolean secret is reported, not turned into a string.
 - Rejected: `""  /* tswap: NAME */` makes a strict JSON file JSONC; a `# tswap:` comment is not JSON at all.
@@ -211,7 +211,7 @@ as XML says they should:
 
 | Input | Raw slice | Value |
 |---|---|---|
-| `<add name="Db" connectionString="Server=x;User Id=app;Password=P@ss;" />` | `Server=x;User Id=app;Password=P@ss;` [75,110) | the same |
+| `<add name="Db" connectionString="Server=x;User Id=app;Password=P@ss;" />` (third line of an `app.config`; offsets are file-wide) | `Server=x;User Id=app;Password=P@ss;` [75,110) | the same |
 | `<a k='x &amp; y &#x1F600; &quot;z' />` | `x &amp; y &#x1F600; &quot;z` | `x & y 😀 "z` |
 | Maven `<password>s3cr3t&lt;1</password>` | `s3cr3t&lt;1` | `s3cr3t<1` |
 | `<password><![CDATA[p<w]]></password>` | `p<w` | `p<w` |
@@ -287,7 +287,7 @@ Nothing about a value is ever printed; reports carry the file, line, key path, r
 5. **Report, never convert** (listed by location): K or V in a refused position (flow, sequence, next line, anchor or
    tag, duplicate key); K with a value shorter than `ShortValueLength`; K or V on a non-string value; and **suspicious
    values with no rule**: an entropy score above a threshold (proposal: Shannon entropy at least 3.5 bits per
-   character over at least 20 characters, or a base64 or hex run of 32 or more), which is #9's measure reused. Also
+   character over at least 20 characters, or a base64 or hex run of 32 or more), the spike's own proposal (#9 names Shannon entropy without numbers). Also
    every file or region not read (XML, templates, a document the parser refused, past the depth cap).
 6. **The summary never says clean** while anything was reported (as T60 does for `tocomment`): converted N, reported
    M by reason, files not read K, and the git-history warning pointing at `burn`.
@@ -323,3 +323,10 @@ names the entry). The grammar is literal words and prefixes, not regular express
    `tocomment` refuse JSON files until the JSON marker exists (a separate issue)?
 9. **Reuse in tocomment:** switch `tocomment`'s YAML block reading to the same parser (closing #470) in the same
    release, or keep extract separate first?
+
+## Amendment history
+
+- 2026-12-04, review round 1 (GLM, MiMo): the escape rows now show the `\u` escapes the files held (the slices had been
+  printed decoded, so the offsets didn't add up); the JSON nesting row shows its input; the XML row says its offsets
+  are file-wide; the depth-cap sentence names the input it stopped; the entropy thresholds are the spike's proposal,
+  not #9's. The design document supersedes this record wherever they differ.
