@@ -1,7 +1,7 @@
 # #171 bootstrap design: `tswap extract`
 
 Design for [#171](https://github.com/stevedcc/TokenSwap/issues/171). The owner approved it on 2026-12-04, and it was
-revised after review rounds 1, 2 and 3 the same day. **This body is authoritative**; the amendment history at the end is
+revised after review rounds 1 to 4 the same day. **This body is authoritative**; the amendment history at the end is
 a record only.
 
 It builds on the spike record ([2026-12-171-bootstrap-spike.md](2026-12-171-bootstrap-spike.md)) and overrides it
@@ -14,7 +14,7 @@ How decisions are marked:
 - **approval N:** the owner's three answers when approving the design (14:31).
 - **brief decision N:** the owner's answers on briefs T72 and T73 (14:56).
 - **T72b DN:** a numbered decision in brief T72b (`docs/briefs/t72b-extract-detect-report.md`), which refines this design.
-- **ruling RN:** the controller's rulings (R1-R3 on review round 1, R4 after round 2, R5 on round 3), each a fail-closed
+- **ruling RN:** the controller's rulings (R1-R3 on review round 1, R4 after round 2, R5 on round 3, revised in round 4), each a fail-closed
   tightening.
 - **(my call):** my own decisions; each is fail-closed or a detail the owner left open.
 - **open:** a question still waiting for the owner.
@@ -78,28 +78,111 @@ privileged (`Environment.IsPrivilegedProcess`: root, sudo, or an elevated Window
 containers and CI jobs that run as root. This is intended: such a run would write files as root and use root's vault.
 `extract rule add|remove` are the exception (see "Rule files").
 
-**The initial user namespace (ruling R5).** File ownership as `stat` reports it, and `geteuid`, are relative to the
-caller's user namespace. An agent with a `subuid` range (the rootless-Podman setup) can unshare a user and a mount
-namespace, mount a tmpfs over `/etc/tswap` and present a "root-owned" rules file, or hide the real one (GLM r3 C1). So
-`tswap extract` and every `tswap extract rule …` subcommand refuse to run, with exit 1 and nothing read or written,
-unless the process is in the system's initial user namespace:
+**The initial user namespace (ruling R5, revised in round 4).** File ownership as `stat` reports it, and `geteuid`,
+are relative to the caller's user namespace. An agent that can create a user namespace gets a mount namespace it
+owns. From there it can mount a tmpfs over `/etc/tswap` and present a "root-owned" rules file, or hide the real one
+(GLM r3 C1).
 
-- **Linux:** read `/proc/self/uid_map` and `/proc/self/gid_map`. Each must hold exactly one line whose
-  white-space-separated fields are `0`, `0` and `4294967295`. The kernel pads the fields, so they are compared after
-  splitting on spaces and tabs. Anything else refuses: another line, other numbers, an empty file, `/proc` not mounted,
-  or either file unreadable. The message is:
+So `tswap extract` and every `tswap extract rule …` subcommand refuse to run, with exit 1 and nothing read or
+written, unless **the kernel** says the process is in the system's initial user namespace. The check runs first,
+before the privilege check, so a namespace refusal always shows its own message.
 
-  `extract runs only in the system's own user namespace, not inside a container's or 'unshare's: there, file
+**Why no path can be the evidence** (MiMo r4 C1, controller).
+
+- Round 3 read `/proc/self/uid_map` by path. In a mount namespace the agent owns, it can mount a tmpfs over `/proc`
+  or bind a file over the map, and write `0 0 4294967295`.
+- Checking that the opened file is on procfs (`fstatfs`, `PROC_SUPER_MAGIC`) doesn't help either.
+  - Binding another process's genuine `uid_map` over it happens to fail. `uid_m_show` (`kernel/user_namespace.c`)
+    prints the second field in the reader's namespace, so a nested reader sees `0 4294967295 4294967295`, not the
+    identity (GLM r4).
+  - But procfs holds files whose content the agent writes itself. `/proc/<pid>/cmdline` of one of its own processes
+    is genuine procfs and carries whatever argv the agent chose, `0 0 4294967295` and a line feed included. Bound
+    over `/proc/self/uid_map`, it passes both the magic check and the content check.
+- `/proc/self/ns/user` can be masked the same way. The agent binds the namespace file of one of its own
+  initial-namespace processes (`/proc/<pid>/ns/user`, which it may open because it can ptrace its own processes) over
+  `/proc/self/ns/user`, or over a fake `/proc`. Its inode is then the initial one, and `NS_GET_PARENT` on it fails
+  just as it does for the initial namespace.
+- So whatever a path names is decided by the caller's mount namespace. The answer has to come from a system call
+  about the calling process itself.
+
+**The mechanism (Linux 6.11 or later):**
+
+1. `pidfd_open(getpid(), 0)`. This is a system call, Linux 5.3 or later. It names the calling process by its PID in
+   its own PID namespace, never by a path.
+2. `ioctl(pidfd, PIDFD_GET_USER_NAMESPACE)` (`_IO(0xFF, 9)`, `include/uapi/linux/pidfd.h`). In Linux v6.11,
+   `fs/pidfs.c` `pidfd_ioctl` returns a new namespace file descriptor for
+   `task_cred_xxx(task, user_ns)`: the user namespace of the calling process's credentials, taken from the kernel's
+   task structure, not from any mount. The `ptrace_may_access` check passes for the process itself.
+3. On that descriptor:
+   - `fstatfs` must report `NSFS_MAGIC` (`0x6e736673`, `include/uapi/linux/magic.h`);
+   - `fstat` must give `st_ino == 0xEFFFFFFD`, the initial user namespace's fixed inode number.
+
+**Why the inode is decisive:**
+
+- `init_user_ns` has carried that inode for a long time: `PROC_USER_INIT_INO = 0xEFFFFFFDU` in
+  `include/linux/proc_ns.h`, present at v6.11.
+- Since Linux 6.17 the same value is user-space ABI: `USER_NS_INIT_INO` in `include/uapi/linux/nsfs.h`, which on
+  this machine's 7.3 headers sits beside `USER_NS_INIT_ID = 3`.
+- Every other namespace gets its inode from `proc_alloc_inum`, which hands out only numbers from
+  `PROC_DYNAMIC_FIRST = 0xF0000000` up (`fs/proc/generic.c` at v6.11 and v6.18; `kernel/nscommon.c` at v6.18 for the
+  dynamic case). So no other namespace can carry `0xEFFFFFFD`.
+
+**Every other outcome refuses, fail closed:**
+
+- an inode other than `0xEFFFFFFD`: another user namespace;
+- `ENOTTY` from the ioctl: a kernel before 6.11, where pidfd files have no ioctl (`fs/pidfs.c` at v6.10 defines
+  none). There is no unspoofable check there;
+- `ENOSYS` from `pidfd_open`: before 5.3;
+- `EOPNOTSUPP`: the kernel was built without `CONFIG_USER_NS` (`fs/pidfs.c` v6.11). No namespace could exist there,
+  but a refusal is simpler and the configuration is rare (my call);
+- anything else (`EACCES`, `EINVAL`, a descriptor that isn't on nsfs).
+
+The messages:
+
+- `extract runs only in the system's own user namespace, not inside a container's or 'unshare''s: there, file
   ownership can be faked. Nothing was read or written.`
-- **The mount namespace is not compared (my call).** An unprivileged process can only create a mount namespace from
-  inside a new user namespace, which the check above refuses. A mount namespace made by the real root (a rootful
-  container, a systemd unit with `ProtectSystem=`) is root's own configuration, trusted like the rest of what root sets
-  up. Comparing with `/proc/1/ns/mnt` would also fail under `hidepid` and inside such units without adding a defence.
-- **macOS** has no user namespaces, so it has no check. **Windows** has no user namespaces and reads no operator rules
-  file, so it has no check either.
-- **The trust anchor** is the host's real root. Root, and anything root sets up, is outside this model.
-- The consequence, stated: extract can't run inside a rootless container (its `uid_map` maps 0 to the user). That is
-  intended. Run it on the host, where the files and the vault are.
+- On an old kernel: `extract needs Linux 6.11 or later to check that it runs in the system's own user namespace
+  (this kernel can't say). Nothing was read or written.`
+
+The descriptors are closed at once. The rules file is read after the check, in the same process, which never calls
+`unshare` or `setns`. A process can only change its own user namespace by its own call, and joining the initial one
+needs `CAP_SYS_ADMIN` in it (`setns(2)`, `user_namespaces(7)`), so nothing can move it in between.
+
+**The mount namespace** (MiMo r4 I1). An unprivileged process in the initial user namespace can't create a mount
+namespace: that needs `CAP_SYS_ADMIN` there. So any other mount namespace was made by root: a rootful container, or a
+systemd unit with private mounts. The rules file such a namespace shows is whatever root put there, and in a
+container that is the image, which an agent may have written.
+
+- **On Linux 6.17 or later** extract also asks `ioctl(pidfd, PIDFD_GET_MNT_NAMESPACE)` and compares the inode with
+  `MNT_NS_INIT_INO = 0xEFFFFFF8` (`include/uapi/linux/nsfs.h`; `init_mnt_ns` carries it from v6.17,
+  `fs/namespace.c`). In any other mount namespace the operator rules file is **ignored** with the usual warning
+  (reason `not the system's own mount namespace (a container?)`), `operatorRules: "ignored"`, exit at least 2.
+  extract still runs.
+- **On 6.11 to 6.16** the initial mount namespace has no fixed inode, so extract can't tell. The rules file is then
+  trusted as root's, and the guarantee is stated as it is: operator rules are root's choice only where root wrote
+  `/etc/tswap`. In a container whose image an agent can influence, root has delegated that choice to the agent,
+  which is outside this model. Run extract on the host.
+
+**Platforms:**
+
+- **macOS** has no user or mount namespaces, so there is no check.
+- **Windows** has no user namespaces and reads no operator rules file, so there is no check either.
+
+**The trust anchor** is the host's real root, and what root sets up. Also outside the model, as the README's security
+model already says of a determined local actor, is a launcher that instruments tswap's own system calls:
+
+- a tracer attached from the start;
+- a seccomp user-notification filter that can fake an `ioctl`'s result;
+- `LD_PRELOAD`.
+
+The same user can always do that to its own child. NativeAOT ignores `DOTNET_STARTUP_HOOKS`. extract calls
+`prctl(PR_SET_DUMPABLE, 0)` first, which stops a same-user tracer from attaching later (MiMo r4 N9).
+
+**Stated consequences:**
+
+- extract can't run inside a rootless container or a user-namespace sandbox (bubblewrap-style agent sandboxes
+  included), nor on a Linux kernel before 6.11 (Debian 12, RHEL 9, Ubuntu 24.04's original 6.8 kernel). That is
+  intended. Run it on the host, on a current kernel.
 
 **Inputs.**
 
@@ -120,7 +203,10 @@ unless the process is in the system's initial user namespace:
   - a Helm template: a file under a `templates/` folder whose parent folder holds `Chart.yaml`, and every `*.tpl`;
   - an XML file, and any other **config-like** file found in a walk or named on the command line (my call; GLM r2
     I4): `.xml`, `.config`, `.toml`, `.ini`, `.cfg`, `.conf`, `.properties`, `.env` and `.env.*`, `.tfvars`, `.hcl`,
-    `.pem`, `.key`, `.p12`, `.pfx`.
+    `.pem`, `.key`, `.p12`, `.pfx`;
+  - any other file **named on the command line** that isn't YAML or JSON (`unsupported-type`; GLM r4 I1);
+  - a temporary file `WriteAtomic` left by a crash next to an input (`<name>.<12 hex>.tmp`). It is listed as such,
+    with advice to delete it. extract never deletes files in the user's tree (MiMo r4 N11).
 - Other extensions found in a walk (source, scripts, text) are not read and not listed one by one. The summary counts
   them ("N other files not read"), so exit 0 is never read as "the folder is clean".
 
@@ -183,17 +269,21 @@ by default (`TswapException.cs:9`, mapped at `CliRunner.cs:27`), and `check` use
 
 | Code | Meaning | Precedence |
 |---|---|---|
-| 1 | error, and **no file written**: usage; privilege; not the initial user namespace (R5); a rule file that fails validation; the vault; a vault write that fails (records already written stay, and a rerun reuses them); a verification failure of the rewrite, an internal error (see "The rewrite") | first |
+| 1 | error, and **no file written** (so 1 applies only while no file has been written): usage; privilege; not the initial user namespace or too old a kernel (R5); a rule file that fails validation; the vault; a vault write that fails (records already written stay, and a rerun reuses them); a verification failure of the rewrite, an internal error (see "The rewrite") | first |
 | 3 | at least one plaintext secret left in place, stored or not; a file that changed during the run or whose write failed; **any failure after the first file was written** (caught, reported, never exit 1) | over 2 |
-| 2 | finished, but **plaintext may remain**: suspicious values, files not read, config-like files not parsed, an ignored operator rules file | over 0 |
-| 0 | every detected value converted and nothing reported; every YAML and JSON file read; no config-like file found; the operator rules file applied or absent. It certifies only YAML and JSON: other extensions are counted, not read | |
+| 2 | finished, but **plaintext may remain**: suspicious values, files not read, config-like files not parsed, an ignored operator rules file (including outside the initial mount namespace) | over 0 |
+| 0 | every detected value converted and nothing reported; every YAML and JSON file read; no config-like file found; the operator rules file applied, absent or (Windows) unsupported. It certifies only the YAML and JSON files extract read: other extensions are counted, not read | |
 
 **The agent rule** (the skill text from `tswap prompt`, added by B3). The skill's default is that agents read config
 files freely (`Prompt.cs:163`), so the rule is keyed on the run, not only on a code (GLM r3 I1, MiMo r3):
 
-- Don't read a file given to `extract` until a **real** run (not `--dry-run`) exited **0**.
+- After a **real** run (not `--dry-run`) that exited **0**, the agent may read the `.yaml`, `.yml`, `.json` and
+  `.jsonc` files extract read under the paths it gave. That is per file, not per folder (GLM r4 I1, MiMo r4 I3).
+- Files extract did not read (other extensions, counted or listed) are **not** certified by it. They stay under the
+  skill's rules for any file, and extract's exit 0 says nothing about them.
 - After any other outcome (exit 1, 2 or 3, or a dry run), keep away from **every** file given, not only those listed,
-  until the human has checked them and `tswap check --plaintext` passes.
+  until the human has checked them. `tswap check --plaintext` passing is necessary, not sufficient: it finds only
+  values the vault holds, not suspicious, unparsed or undetected ones (GLM r4 M8).
 
 Exit 1 is included because nothing was converted, and an agent can cause it (a malformed `.tswap/detection.json`).
 
@@ -227,17 +317,26 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
    - Values that start `${` and end `}`, contain `{{`, start `vault:` or `ref+`, or already are a marker.
    - The operator rules file's `exclude_keys`.
 
-   A K-only hit removed by an exclusion is silent. A **V hit** removed by an exclusion is a known secret, so it is a
-   **leftover** (MiMo r3): stored when its exact value is known, left in place with reason `excluded-shape`, `⚠`,
-   exit 3, and its own message (`it has a secret's shape but sits where tswap doesn't convert values`). It is never
-   reported as merely suspicious.
-   - **Kubernetes:** every value under `data:` or `stringData:` in a `kind: Secret` document is detected, whatever its
-     key (my call; GLM r3 M25). `stringData` values convert like any other; `data` values are `k8s-data` (refusal
-     table).
+   - **Kubernetes:** every value of the document-level `data:` or `stringData:` mapping of a YAML document whose
+     top-level `kind` is `Secret` is detected, whatever its key (my call; GLM r3 M25; MiMo r4 N3: nested `data:` keys
+     elsewhere are ordinary keys). `stringData` values convert like any other; `data` values are `k8s-data`
+     (refusal table), which comes before `block`.
    - **F, fingerprints (B3):** a value scalar whose whole decoded value equals a stored value or a planned value of
      this run is detected too, whatever its key (my call; GLM r3 M16), so a repeated secret under a harmless key is
      converted rather than left behind.
-4. **Detected** = (K or V), not excluded, at any length. A non-string value (a number) counts too (#171 decision 4).
+
+   **Precedence** (GLM r4 I2, MiMo r4 N1). The first matching row decides:
+
+   | Exclusion | K hit | V hit | F or Kubernetes hit |
+   |---|---|---|---|
+   | value exclusions (empty, null/bool, `${…}`, `{{`, `vault:`, `ref+`, already a marker) | silent | silent | silent |
+   | the operator's `exclude_keys` (root's decision) | silent | suspicious, not stored, exit 2: the operator's remedy for a value-shape false positive is reported, never silent | silent |
+   | built-in key exclusions (`existing` as any word; last word `name`, `ref`, `file`, `path`) | silent | left in place, `excluded-shape`, stored, exit 3 | left in place, `excluded-shape`, stored, exit 3 |
+
+   A built-in exclusion can't be edited, so a known shape or a known value under it is a leftover with its own
+   message (`it has a secret's shape or value but sits where tswap doesn't convert values`). An operator exclusion is
+   root's choice; a V hit under it stays visible as suspicious (my call).
+4. **Detected** = (K, V, Kubernetes or F), not excluded as above, at any length. A non-string value (a number) counts too (#171 decision 4).
    - extract prints no short-value warning (`ValueWarnings.cs:14-18`): it states a length bound.
 5. **Suspicious, never stored.** Reported as `?`, exit 2: an entropy hit with no K or V match.
    - The rule: Shannon entropy of at least 3.5 bits per code point over at least 20 code points, no white space,
@@ -246,8 +345,8 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
      `digest`, `checksum`, `commit`, `revision`, `etag`). Elsewhere it goes through the rule like any value (my call;
      GLM r2 minor 14: a 32-hex API key must not be silenced everywhere).
    - These are the spike's numbers; #9 names Shannon entropy but gives none.
-   - Comments are judged by V only; a hit there is suspicious, at the comment's line. A comment holding marker-shaped
-     text is not judged (GLM r3 M26).
+   - Comments are judged by V only; a hit there is suspicious, at the comment's line. Only the marker's own span
+     (`# tswap: NAME[:words]`) in a comment is skipped, and the rest of the comment is judged (GLM r4 M1).
    - (my call) Only K and V hits are stored, so a false positive from entropy can't fill the vault.
 6. **Open: setting-like key names.** Some keys end in a setting word: `url`, `ttl`, `policy`, `count`, `length`,
    `timeout`, `expiry` and the like (`token_url`, `password_policy`, `tokenCount`). The controller recommends making a
@@ -296,10 +395,7 @@ can write may hold one.
 - **Checked on the resolved path, through one open descriptor.** extract resolves the real path first (on macOS
   `/etc` is a link to `/private/etc`), opens it without following links, and checks with `fstat` on that descriptor
   before reading from it:
-  - the file is a regular file with **exactly one hard link** (MiMo r3: otherwise an agent's hard link elsewhere
-    would write through to it where unprivileged `link()` is allowed, as on macOS or with
-    `fs.protected_hardlinks=0`);
-  - it is owned by root and is not group- or world-writable;
+  - the file is a regular file, owned by root and not group- or world-writable;
   - every resolved parent folder up to `/` is owned by root and not group- or world-writable.
 - **A file that fails any check, or can't be opened or read, is ignored with a warning** on stderr, and the run goes on.
   The warning names both paths:
@@ -307,9 +403,16 @@ can write may hold one.
   `Warning: /etc/tswap/detection-rules.json (<resolved path>) is ignored: <reason>; extract applies the built-in
   rules only, so the operator's extra rules and exclusions don't apply, and excluded files are read.`
 
-  This is the owner's "refuse to read". It can only make extract find more than the built-in rules do, never less.
-  The run reports it, `--json` has `operatorRules: "ignored"` with the reason, and the run exits at least 2
-  (MiMo r3, GLM r3 I2).
+  This is the owner's "refuse to read". extract then finds exactly what the built-in rules find: never below them,
+  but less than the operator intended (GLM r4 M4). The run reports it, `--json` has `operatorRules: "ignored"` with
+  the reason, and the run exits at least 2 (MiMo r3, GLM r3 I2).
+- **No hard-link condition** (round 3's is dropped; GLM r4 M3).
+  - Writing through a hard link needs write permission on the inode, which the mode check already denies, so a link
+    buys the agent nothing. MiMo r3's write-through case was wrong.
+  - Where unprivileged `link()` is allowed, the agent could create a second link and make the file "ignored". That
+    drops the operator's prefixes, an agent-triggered narrowing, and it is the reason to drop the condition.
+  - Legitimately linked root files (a Nix store, `cp -al`) are also no longer refused.
+  - Input files keep their own one-link rule, because their rewrite would break the link.
 - **A missing file** means no operator rules, silently (`operatorRules: "none"`). In the initial user namespace only
   root can remove it. A file that passes the checks but fails validation is exit 1.
 - **macOS extended ACLs** can grant write access without changing the mode bits, which are all .NET exposes. Only
@@ -325,21 +428,22 @@ can write may hold one.
   - **The lock:** `/etc/tswap/detection-rules.json.lock`, taken as `UnixLockFile` takes its locks (`flock`, released
     when the process ends, the file left in place). A pre-existing lock file that isn't root's 0600 regular file
     refuses the command.
-  - **Validate first.** The current file is read and validated before any change; a file that fails validation is
-    refused with the reason, for root to fix by hand.
+  - **Check and validate first.** The current file must pass extract's trust checks and validation before any change;
+    a file that fails either is refused with the reason, for root to fix by hand (MiMo r4 N10).
   - **Idempotent.** `add` of an entry already there, or `remove` of one that isn't, changes nothing and prints a note
-    (exit 0).
+    (exit 0). Every run, including a no-op, removes orphan temporary files first (GLM r4 M11).
   - **The write:** a temporary file `.detection-rules.json.<8 hex>.tmp` in `/etc/tswap`, created exclusive with mode
     0600 at creation (`UnixCreateMode`, as `FileOwnership.cs:455-461` does), written and fsynced, then chmodded 0644,
     renamed over the target, and the folder fsynced. A crash leaves at most such a temporary file. extract never
     reads one, and the next `rule add|remove` removes it.
+  - **Length:** a `value_prefixes` entry is 3 to 32 characters (real vendor prefixes are at most 13; GLM r4 M9).
   - **The help text** says a rule is a word or a short prefix, never a whole value: it sits in argv, the shell history
     and a world-readable file.
 
   The commands need no vault and no unlock. The vault user reads the 0644 file, and so does the agent: the rules are
   not secret, only their integrity matters.
-- **Test seams:** `DetectionRulesFile.Location` holds the path, the ownership reader and the `uid_map`/`gid_map`
-  reader; tests replace them. No environment variable can move the path.
+- **Test seams:** `DetectionRulesFile.Location` holds the path and the ownership reader, and `NamespaceProbe` the
+  pidfd and namespace system calls; tests replace them. No environment variable can move the path or skip the check.
 - **`exclude_paths`:** an entry is a relative path with `/` between folders, optionally ending `/**`. It is matched
   against the input's path relative to its work tree, or to the current folder outside one; an input outside both
   never matches. `foo/**` matches everything below `foo`, at any depth. The comparison is ordinal and case-sensitive on
@@ -347,7 +451,8 @@ can write may hold one.
   matched file is not read (`excluded`, exit 2).
 - **Windows:** no operator rules file is read or written. Judging whether only administrators can change a file
   means reading its ACL and every inherited entry, which tswap has no code for. `extract rule add|remove` refuse there
-  with that reason, and `--json` reports `operatorRules: "unsupported"` (not an exit-2 condition). Windows uses the
+  with that reason, and `--json` reports `operatorRules: "unsupported"` (not an exit-2 condition; exit 0 is
+  possible). Windows uses the
   built-in rules and the repository's `key_words`; it takes the compromise.
 
 **For both files:**
@@ -358,7 +463,7 @@ can write may hold one.
 - **Validation fails closed** (exit 1, naming the file, the list and the index):
   - a malformed file or an unknown key;
   - an empty or non-printable entry;
-  - a prefix shorter than 3 characters;
+  - a prefix shorter than 3 or longer than 32 characters;
   - a malformed path (empty segment, `.`, `..`, a leading `/`, `\`, or a wildcard other than a final `/**`).
 
   A duplicate within a file, or a word equal to a built-in one, loads with a warning and counts once (as T68b does for
@@ -480,7 +585,9 @@ matches the name and reports it OK, which is harmless because it can't fill anyt
   unchanged.
   - So a wordless JSON marker is refused, never filled as "already populated". `apply` and `run {{@file}}` refuse with
     `'# tswap: NAME' in a JSON file needs the json word: "# tswap: NAME:json" (line N).`, exit 1; `check` reports it as
-    `bad-marker`.
+    `bad-marker`. A `.json`/`.jsonc` file that isn't JSON at all gets a message naming that cause and the way out
+    instead: `<file> isn't valid JSON (line L), so its markers can't be filled. Make it JSON, or give it an extension
+    tswap fills line by line.` (GLM r4 M7).
   - **What this changes:** a `.json`/`.jsonc` file with marker-shaped text that today's line engine fills but that
     isn't JSON (comments and trailing commas allowed) is now refused. That covers `tocomment`'s `""  # tswap:` output
     and JSON5. #496 stops `tocomment` writing that form; it should land no later than T73, and the release notes name
@@ -600,7 +707,8 @@ has exactly one of these reasons (T72b D5 fixes the order they are tried in).
 **`k8s-data` (MiMo r3, GLM r2 minor 11).** A `data:` value is base64 of the secret, and Kubernetes decodes it.
 Moving the base64 text to `stringData:` would deploy the base64 as the secret. So B3 decodes it strictly:
 
-- **Decodes to text** (valid UTF-8, no control character but line feeds): the **decoded** value is stored. The advice
+- **Decodes to text** (valid UTF-8 that the vault would accept as a value, the rule `ingest` applies, so CRLF and
+  tab are fine; GLM r4 M5): the **decoded** value is stored. The advice
   is: `Move this key to stringData: and write a marker there by hand (key: ""  # tswap: NAME); tswap stored the
   decoded value.`
 - **Otherwise** (binary, or not strict base64): the text is stored as written, and the advice is: `Its stored value is
@@ -697,9 +805,11 @@ extract never changes an existing value, so it needs no sudo, like `ingest`.
      original exactly. YAML is compared by characters, JSON by bytes;
    - (b) the rewritten text parses with the same event structure, and every untouched scalar is unchanged: value,
      style, tag and anchor;
-   - (c) the new fill engine, run over the whole rewritten file, fills **only the markers this run inserted**, against
-     the planned values and their `plain-type`, and gives a document whose scalars equal the original's. Markers
-     already in the file stay as they are, which (b) already checks (GLM r3 I4).
+   - (c) the new fill engine, run over the whole rewritten file, parses and fills **only the markers this run
+     inserted**, against the planned values and their `plain-type`, and gives a document whose scalars equal the
+     original's. Markers already in the file are neither parsed nor validated here; they stay as they are, which (b)
+     checks (GLM r3 I4). A malformed pre-existing marker is `check`'s and the fill's business, never an internal
+     error of extract (MiMo r4 N4).
 
    **Any failure is an internal error:** the run stops with exit 1 before the vault write, and nothing is written.
    The message names the file and says it is a tswap bug, with no parser text. It asks for a report **without** the
@@ -709,13 +819,15 @@ extract never changes an existing value, so it needs no sudo, like `ingest`.
    is written in turn, as `import` writes (`ImportCommand.cs:127-131`).
    - A failure stops the run with exit 1, and no file is written. A rerun finds the records already written by
      fingerprint and reuses them.
-   - Two concurrent runs meet in the record store's stale-write guard (`VaultWriter.cs:316-339`); the loser exits 1
+   - Two concurrent runs meet in the record store's stale-write guard (`RecordVaultStore.CommitWrites`, `RecordVaultStore.cs:1026`); the loser exits 1
      before writing any file.
 5. **Each file is written atomically** with `DirectoryOwnerMatcher.WriteAtomic(path, bytes, keepMode: true)`
    (`FileOwnership.cs:159`): a temporary file in the same folder, renamed over the original. That keeps the mode on
    Unix, and the ACL and attributes on Windows (`File.Replace`, `FileOwnership.cs:172-177`). On Unix the group is
-   kept too: the temporary file gets the original's group before the rename, and a failure is `write-failed` (GLM r3
-   M21).
+   kept too: the temporary file gets the original's group before the rename (new work; `WriteAtomic` copies only the
+   mode). This needs the user to be a member of that group. Otherwise the file is `write-failed` with the message
+   `couldn't keep the group <group>; tswap can't rewrite this file while you aren't a member of it` (GLM r3 M21,
+   r4 M6; MiMo r4 N6).
    - Before writing, the original's size and SHA-256 must still match what was read. Otherwise the file stays
      (`changed`, its items left in place, exit 3).
    - A failed write is reported the same way (`write-failed`, exit 3).
@@ -739,6 +851,11 @@ The owner, to the controller, 2026-12-04: "leaving secrets in place will burn th
   the same matcher with `ShortValueMatching.WholeToken`, and scans every file it checks for stored values in any variant,
   files without markers included. For YAML and JSON files it also scans each decoded scalar and comment, as the
   `elsewhere` scan does, so escaped spellings are found; other files are scanned as raw text only (stated limit).
+  The matcher's variants include the standard base64 of each value's UTF-8 (`SecretVariants.cs:105-107`,
+  `Convert.ToBase64String`), the encoding Kubernetes `data:` uses. So a decoded `k8s-data` value left under `data:`
+  is found (MiMo r4 I2, answered by the code).
+  - `--plaintext` walks every folder but `.git`, as extract does. It doesn't take plain `check`'s skips of `bin`,
+    `obj` and `node_modules` (`Check.cs:105-106`; GLM r4 M8).
   - A hit is status `plaintext` with the secret's name (`  ✗ NAME (line N): plaintext value of a stored secret`),
     counted like a missing secret: exit 1 (my call).
   - A file it can't read is status `unreadable`, exit 2, because `Check.ScanFile` skips such files silently today
@@ -752,7 +869,9 @@ The owner, to the controller, 2026-12-04: "leaving secrets in place will burn th
 - **Values stay in tswap's process:** in parser strings, which can't be zeroed (as in `tocomment` today), in the
   planned map, and in the vault writer's buffers. Byte arrays tswap owns are zeroed after
   use (`CryptographicOperations.ZeroMemory`, as `Redact.cs:98` and `:111` do).
-- **No value leaves the process**, nor any form derived from it beyond the disclosures below. That covers stdout,
+- **No value leaves the process**, nor any form derived from it beyond the disclosures below. This assumes a launcher
+  that doesn't instrument tswap's system calls (see "The initial user namespace"); `PR_SET_DUMPABLE` is cleared at
+  start. That covers stdout,
   stderr, `--json`, exceptions, the temporary file (it holds only the final text) and a dry run. Parser and decoder
   exceptions are caught at each call.
 - **Disclosures by design.** Each is a fixed property of the value. The agent can steer them only **by key name**
@@ -769,8 +888,10 @@ The owner, to the controller, 2026-12-04: "leaving secrets in place will burn th
     allows.
 - **Detection can't be steered into a value oracle** (rulings R4, R5). Every operator rule (value prefixes, extra
   key words, exclusions) lives in the root-owned operator rules file. In the system's initial user namespace, which
-  extract requires, **the agent can't modify, delete, replay or hide operator rules**: the file has one hard link and
-  root-owned parents, and a user namespace that could fake ownership or remount `/etc/tswap` is refused. The
+  extract requires and asks the kernel about (not a path), **the agent can't modify, delete, replay or hide operator
+  rules**: the file and its parents are root's, and a user namespace that could fake ownership or remount
+  `/etc/tswap` is refused. A root-made mount namespace (a container) has its rules ignored on Linux 6.17 or later;
+  before that it is a stated limit. The
   agent-writable repository file adds key words only, which judge key names the agent can read anyway. The output
   never names the rule that matched. If the root file ever fails its checks, extract falls back to the built-in rules,
   says so, and exits at least 2.
@@ -787,10 +908,25 @@ The owner, to the controller, 2026-12-04: "leaving secrets in place will burn th
 
 ## Briefs (split on dependency seams)
 
+**T72b at `brief/t72` (42d3a6de) is behind this design and must be re-issued before dispatch** (GLM r4 I3). These
+decisions there are superseded:
+
+- D6/D6a:
+  - "bind mounts and user namespaces are trusted as root's" (replaced by R5's kernel check);
+  - the hard-link remarks;
+  - "an ignored file changes no exit code" (now at least 2);
+  - `detection-exclusions.json` and the MACed config-folder file (now the one `detection-rules.json`, R4);
+  - `add` refusing an existing entry, and duplicates refused (now idempotent, and a warning);
+  - `exclude_paths` ignoring case (now case-sensitive everywhere).
+- D2:
+  - deduplication by `Path.GetFullPath` (now by real path);
+  - other extensions "ignored, not listed" (now counted, and listed when named).
+- D3/D5: add `excluded-shape`, `k8s-data`, the precedence table, and the Kubernetes and marker-comment rules.
+
 | Brief | Provides | Consumes | When |
 |---|---|---|---|
 | T72 (B1a) parse layer | YamlDotNet, its lock files and Renovate rule (brief decision 3); the span scanner; YAML and JSON readers; depth cap; BOM; parser exceptions caught | | first |
-| T72b (B1b) detect + report | the R5 user-namespace check; not-read rules; detection (K, V, X, Kubernetes, entropy, comments); key scalars and redaction; the operator rules file and all `extract rule` commands; the repository file; names within the run; the report and `--json` (`operatorRules`); exit codes; `extract --dry-run` without the vault | T72 | after T72 |
+| T72b (B1b) detect + report | the R5 kernel check (pidfd, user and mount namespaces); not-read rules; detection (K, V, X, Kubernetes, entropy, comments); key scalars and redaction; the operator rules file and all `extract rule` commands; the repository file; names within the run; the report and `--json` (`operatorRules`); exit codes; `extract --dry-run` without the vault | T72 | after T72 |
 | T73 (B2) fill vocabulary v1 | the marker grammar and word allow-list (`json`, `plain`, `single`); engine choice; the new fill engine with verify-or-refuse; `plain-type`, its resolvers and every write path's rule; `check` `bad-marker`; `run {{@file}}` forms | | parallel with T72 |
 | B6 `check --plaintext` | statuses `plaintext` and `unreadable` | (none; `SecretMatcher` exists) | any time, before B3 |
 | B3 extract YAML | vault dedupe; fingerprint detection (F) and key redaction; `k8s-data` decoding; ingest; names and fields; trial fill, `elsewhere`, verify, vault write, file write; leftovers and exit 3; the dry run with the vault; the agent rule. Converts the B3 rows | T72b, T73, B6 | after those |
@@ -825,7 +961,13 @@ deterministic generator crosses these shapes:
   - the refused ones (`0123`, `yes`, `~`, `<<`, `=`);
   - short values that occur elsewhere in the file;
   - values repeated in an escaped spelling elsewhere (`\u0040`, `\/`, `''`);
-  - a file holding a marker from an earlier run.
+  - a file holding a marker from an earlier run, and one holding a malformed marker (not an internal error);
+  - every row of the precedence table (built-in and operator exclusions crossed with K, V, F and Kubernetes);
+  - a Kubernetes Secret with `stringData`, `data` (text and binary), a block scalar under `data:`, and a nested
+    `data:` key elsewhere;
+  - F under a harmless key;
+  - a comment holding a marker and a vendor token;
+  - a file whose group the user isn't in (`write-failed` with the group message).
 
 Invariants, for every generated file and every detected value:
 
@@ -874,14 +1016,25 @@ least once. A counter at zero fails.
     `operatorRules: "ignored"`. It is also read as a non-root uid;
   - `rule add|remove`: idempotent, validate first, never touch the config folder (run as root with `SUDO_USER` set;
     nothing under that user's folder changes), refuse an untrusted `/etc/tswap` or lock file;
-  - **R5, through the parsed-map seam:**
-    - the identity map `0 0 4294967295` (with the kernel's padding) runs;
-    - a rootless-Podman-style map (`0 1000 1` and `1 100000 65536`) refuses;
-    - an `unshare -U`-style single line (`0 1000 1`) refuses;
-    - an empty, unreadable or missing map refuses (`/proc` not mounted);
-    - a `gid_map` that isn't the identity refuses.
+  - **R5, through the `NamespaceProbe` seam:**
+    - a user-namespace inode of `0xEFFFFFFD` runs;
+    - any other inode (`0xF0000001`) refuses;
+    - `ENOTTY` gives the old-kernel message;
+    - `ENOSYS`, `EOPNOTSUPP` and `EACCES` refuse;
+    - a descriptor whose `fstatfs` isn't `NSFS_MAGIC` refuses;
+    - on 6.17 or later, a mount-namespace inode other than `0xEFFFFFF8` ignores the rules file (exit 2), and
+      `ENOTTY` for the mount query on 6.11-6.16 trusts it.
+  - **Adversarial, opt-in, on Linux CI** (MiMo r4 N8, GLM r4 M2). Each run has a non-zero euid inside the namespace
+    and asserts R5's message, which comes before the privilege check:
+    - `unshare -U` with no map;
+    - `unshare -Ur`, then a child at a non-zero mapped uid;
+    - a tmpfs over `/proc` holding a fake `self/uid_map` of `0 0 4294967295`;
+    - a bind of a regular file over `/proc/<pid>/uid_map`;
+    - a bind of another of the user's own initial-namespace processes' `/proc/<pid>/ns/user` and `uid_map` over the
+      process's own.
 
-    An opt-in test on Linux CI runs the real binary under `unshare -Ur` and asserts the refusal.
+    Each must still refuse, proving that nothing is read by path.
+  - **Rules file:** a second hard link no longer makes it "ignored".
 - **An oracle test (T72b):** two runs that differ only in an operator prefix give the same output wherever K
   already matched, and no output names the rule.
 - **Failure paths:**
@@ -908,6 +1061,42 @@ least once. A counter at zero fails.
 
 ## Amendment history
 
+- **2026-12-04, review round 4** (MiMo: 1 Critical, 3 Important, 11 Minor; GLM: 1 Critical, 3 Important, 9 Minor).
+  - **R5 rebuilt.** The check no longer reads any path.
+    - `pidfd_open(getpid())`, then `PIDFD_GET_USER_NAMESPACE` (Linux 6.11), then `NSFS_MAGIC` and the inode
+      `0xEFFFFFFD`. Older kernels refuse.
+    - On 6.17 or later, `PIDFD_GET_MNT_NAMESPACE` against `0xEFFFFFF8` ignores the rules file outside the initial
+      mount namespace (MiMo r4 I1). 6.11-6.16 are a stated limit.
+    - MiMo's `fstatfs`-on-the-map proposal is rejected. A genuine procfs file whose content the agent writes (its own
+      `/proc/<pid>/cmdline`) bound over the map passes both checks, and a bind of an initial-namespace `ns/user` file
+      defeats the inode check by path (controller concern). Bind mounts over procfs files are ordinary; container
+      runtimes mask `/proc` entries that way.
+    - `PR_SET_DUMPABLE` is cleared at start, and launcher instrumentation is named out of scope.
+  - **The agent rule is per file:** exit 0 certifies only the YAML and JSON files extract read. Named
+    other-extension files are listed as not read.
+  - **Precedence** of exclusions over K, V, F and Kubernetes is pinned in a table. Operator exclusions give V
+    false positives a reported remedy.
+  - **The rules file:**
+    - the hard-link condition is dropped (writing needs inode write permission; the condition let an agent force
+      "ignored");
+    - `rule add|remove` trust-check the existing file and remove orphans on a no-op;
+    - prefixes are capped at 32 characters.
+  - **Also:**
+    - Kubernetes `data:` is document-level only, decodes to what the vault accepts, and comes before `block`;
+    - the marker span only is skipped in comments;
+    - verification (c) ignores pre-existing markers;
+    - the group message and its test;
+    - crash temporaries are listed, not deleted;
+    - `check --plaintext` walks `bin`/`obj`/`node_modules` too;
+    - the message for a non-JSON `.json` file;
+    - the wording of exit 1, of `operatorRules` on Windows and of "finds exactly the built-ins";
+    - the commit-guard citation;
+    - the stale T72b decisions are listed for re-issue.
+  - **Rejected:**
+    - MiMo r4 I2: `check --plaintext` already matches the standard base64 of every stored value
+      (`SecretVariants.cs:105-107`), which is what `data:` holds for a decoded value.
+    - MiMo r4 N7 (a trailing newline in `uid_map`, kernels without user namespaces) no longer applies: no map is read.
+      `EOPNOTSUPP` refuses.
 - **2026-12-04, review round 3 and ruling R5** (GLM: 1 Critical, 4 Important, 26 Minor; MiMo: 7 Important, 13 Minor).
   - **R5:** extract and `extract rule` require the initial user namespace (identity `uid_map` and `gid_map`), so a
     namespace can't fake root ownership or hide `/etc/tswap`. The mount namespace isn't compared, and the reason is
