@@ -13,7 +13,7 @@ How decisions are marked:
 - **#171 decision N:** the owner's nine answers on #171 (2026-12-04 14:00 UTC).
 - **approval N:** the owner's three answers when approving the design (14:31).
 - **brief decision N:** the owner's answers on briefs T72 and T73 (14:56).
-- **ruling RN:** the controller's rulings on review round 1, each a fail-closed tightening.
+- **ruling RN:** the controller's rulings (R1-R3 on review round 1, R4 after round 2), each a fail-closed tightening.
 - **(my call):** my own decisions; each is fail-closed or a detail the owner left open.
 - **open:** a question still waiting for the owner.
 
@@ -56,16 +56,14 @@ locations, never a value.
 - overwrite an existing secret's value;
 - round-trip the file through a YAML or JSON writer;
 - fall back to another quoting style or type when a fill can't be exact;
-- read an exclusion from a file the agent can write;
-- trust a value prefix the operator didn't sign.
+- read a value prefix or an exclusion from a file the agent can write.
 
 ## The command
 
 ```
 tswap extract <file|folder>... [--dry-run] [--json] [--prefix <prefix>]
 tswap extract rule list
-sudo tswap extract rule add|remove exclude-key|exclude-path <text>    (writes the root-owned exclusions file; B1)
-sudo tswap extract rule add|remove key-word|value-prefix <text>       (writes the signed config-folder file; B3)
+sudo tswap extract rule add|remove key-word|value-prefix|exclude-key|exclude-path <text>   (the root-owned rules file)
 ```
 
 The name is #171's working name. It sits beside tswap's other verbs (`ingest`, `create`, `redact`); `import` and
@@ -89,7 +87,7 @@ containers and CI jobs that run as root. This is intended: such a run would writ
   - over 4 MiB (my call);
   - not valid UTF-8 (strict decoding);
   - the **original** fails to parse (`parse-error`, its line and column only), or is nested too deeply;
-  - matched by the exclusions file's `exclude_paths` (brief decision 2);
+  - matched by the operator rules file's `exclude_paths` (brief decision 2);
   - a Helm template: a file under a `templates/` folder whose parent folder holds `Chart.yaml`, and every `*.tpl`;
   - an XML file, and any other **config-like** file found in a walk or named on the command line (my call; GLM r2
     I4): `.xml`, `.config`, `.toml`, `.ini`, `.cfg`, `.conf`, `.properties`, `.env` and `.env.*`, `.tfvars`, `.hcl`,
@@ -126,14 +124,13 @@ them as exposed, rotate them, and mark each one with 'tswap burn <name> <reason>
 
 **`--dry-run`** prints the same report with "would" ("would convert", "would be left in place"), writes nothing and
 returns the exit code a real run would. From B3 on it opens the vault's metadata, as `tocomment --dry-run` does, to
-show reuse and collisions and to read the operator's signed widening rules. B1's dry run has no vault: it shows every
-name as new and says the widening rules were not read. That note doesn't change the exit code; the run finds no less
-than the built-in rules do.
+show reuse and collisions. B1's dry run has no vault and shows every name as new. Every run, dry or not, reads the same
+rules: the built-in ones, the operator rules file and the repository file.
 
 **`--json`** prints one object and nothing else on stdout, with camelCase names like every tswap `--json`
 (`CliJsonContext`). T72b D7 has the full shape:
 
-- `dryRun`, `gitWorkTree`, `widenRulesRead`;
+- `dryRun`, `gitWorkTree`;
 - `files`: `path`, `status` (`converted` | `unchanged` | `not-read`), and `reason`, `line` and `column` when known;
 - `items`: `path`, `line`, `column`, `keyPath` (redacted), `action` (`converted` | `left-in-place` | `suspicious`),
   `name` when stored, `reused` (`new` | `run` | `vault` | `previous`), and `reason` on left-in-place items (a code
@@ -151,7 +148,7 @@ by default (`TswapException.cs:9`, mapped at `CliRunner.cs:27`), and `check` use
 
 | Code | Meaning | Precedence |
 |---|---|---|
-| 1 | error, and **no file written**. Covers: usage; privilege; a rule file that fails validation; a signed file whose MAC fails; the vault; a vault write that fails (records already written stay, and a rerun reuses them); and a verification failure of the rewrite, an internal error (see "The rewrite") | first |
+| 1 | error, and **no file written**. Covers: usage; privilege; a rule file that fails validation; the vault; a vault write that fails (records already written stay, and a rerun reuses them); and a verification failure of the rewrite, an internal error (see "The rewrite") | first |
 | 3 | at least one plaintext secret left in place, stored or not. Includes a file that changed during the run and a file whose write failed after the vault write | over 2 |
 | 2 | finished, but **plaintext may remain**: suspicious values, files not read, config-like files not parsed | over 0 |
 | 0 | every detected value converted, nothing reported, every YAML, JSON and config-like file read | |
@@ -170,12 +167,12 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
    - built-in words: `password`, `passwd`, `pwd`, `pass`, `passphrase`, `passcode`, `pin`, `secret`, `token`,
      `apikey`, `credential`, `credentials`, `dsn`, `auth` (alone);
    - built-in pairs: `api key`, `access key`, `secret key`, `private key`, `client secret`, `connection string`;
-   - plus the signed `key_words` and the repository's `key_words`.
+   - plus the operator rules file's `key_words` and the repository's `key_words`.
 2. **V, value shapes, whatever the key:**
    - a PEM private key;
    - a JWT;
    - a built-in vendor prefix (`ghp_`, `gho_`, `github_pat_`, `glpat-`, `sk-`, `sk_live_`, `xoxb-`, `xoxp-`, `AKIA`
-     plus 16 of `[0-9A-Z]`, `AIza`), or a signed operator prefix;
+     plus 16 of `[0-9A-Z]`, `AIza`), or an operator prefix from the operator rules file;
    - a URL with a password in its user info;
    - an assignment inside a value whose key is a **built-in** K word (`Password=`, `DB_PASSWORD=`, `?access_token=`;
      T72b);
@@ -188,7 +185,7 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
      tag, and JSON `true`, `false` and `null`.
    - Keys with `existing` as any word, or whose last word is `name`, `ref`, `file` or `path`.
    - Values that start `${` and end `}`, contain `{{`, start `vault:` or `ref+`, or already are a marker.
-   - The exclusions file's `exclude_keys`.
+   - The operator rules file's `exclude_keys`.
 
    A K-only hit removed by an exclusion is silent. A **V hit** removed by an exclusion is reported as suspicious:
    built-in shapes can't be steered, and a token under `existingSecret` must not pass silently (T72b).
@@ -230,93 +227,52 @@ A mapping key is never converted, because a marker fills values.
 - **Path components outside the YAML.** File and folder names aren't redacted. The agent can list the folder anyway,
   so a value inside a file name isn't hidden from it by any rule here (stated limit).
 
-### Rule files (#171 decision 3, brief decision 1, ruling R1)
+### Rule files (#171 decision 3, brief decision 1, ruling R4)
 
-The grammar is literal words, word pairs, prefixes and relative paths; there are no regular expressions. All three
-files are snake_case JSON, as `broker.json` uses.
+The grammar is literal words, word pairs, prefixes and relative paths; there are no regular expressions. Both files are
+snake_case JSON, as `broker.json` uses. There are exactly two:
 
 | File | May hold | Trust |
 |---|---|---|
-| **exclusions file** `/etc/tswap/detection-exclusions.json` (Linux, macOS) | `exclude_keys`, `exclude_paths` | root-owned; the agent can't write it (brief decision 1) |
-| **signed rules file** `<config dir>/detection.json` | `key_words`, `value_prefixes` | the vault user's file, carrying a MAC that only `sudo tswap extract rule add|remove` writes |
-| **repository file** `.tswap/detection.json` at the root of the input's git work tree (none outside one) | `key_words` only | widen-only, agent-writable; any other key is exit 1 (T72b D6) |
+| **operator rules file** `/etc/tswap/detection-rules.json` (Linux, macOS) | `key_words`, `value_prefixes`, `exclude_keys`, `exclude_paths` | root-owned, written only by `sudo tswap extract rule add|remove`; the agent can't write, delete or replay it (brief decision 1, ruling R4) |
+| **repository file** `.tswap/detection.json` at the root of the input's git work tree (none outside one) | `key_words` only | widen-only, agent-writable; any other key is exit 1: `.tswap/detection.json: '<key>' isn't allowed here; value prefixes and exclusions go in tswap's own rules (sudo tswap extract rule add …).` |
 
-The name `detection-exclusions.json` keeps the root file distinct from the two `detection.json` files.
+The name `detection-rules.json` keeps the root file distinct from the repository's `detection.json` and says what it
+now holds: every operator rule, widening and narrowing alike (ruling R4 replaced the earlier
+`detection-exclusions.json` and the vault user's signed file).
 
-**The exclusions file** (B1; T72b D6 and D6a have the exact checks and messages):
+**The operator rules file** (T72b; T72b D6 and D6a have the exact checks and messages):
 
 - **Checked on the resolved path.** extract resolves the real path first (on macOS `/etc` is a link to
   `/private/etc`). The resolved file and each resolved parent folder must be owned by root and not group- or
   world-writable, and the file must be a regular file.
 - **A file that fails any check is ignored, with a warning** on stderr (`Warning: <path> is ignored: <reason>;
-  extract applies the built-in exclusions only.`), and the run goes on. That is the owner's "refuse to read". Ignoring
-  an exclusion can only make extract find more. A missing file means no exclusions, silently. A file that passes the
-  checks but fails validation is exit 1.
-- **Written** by `sudo tswap extract rule add|remove exclude-key|exclude-path`, as root:
+  extract applies the built-in rules only.`), and the run goes on. That is the owner's "refuse to read". Ignoring
+  the file drops the operator's widening rules as well as their exclusions, so detection falls back to the built-in
+  rules, never below them. Only root can change the file, so only root can make it fail a check.
+- **A missing file** means no operator rules, silently. A file that passes the checks but fails validation is exit 1.
+- **Written** by `sudo tswap extract rule add|remove <key-word|value-prefix|exclude-key|exclude-path> <text>`, as
+  root:
   - `/etc/tswap` is created when missing and explicitly chmodded 0755 (`mkdir` applies the umask);
-  - an exclusive lock file, `/etc/tswap/detection-exclusions.json.lock`, 0600;
+  - an exclusive lock file, `/etc/tswap/detection-rules.json.lock`, 0600;
   - a temporary file in `/etc/tswap`, created exclusive, written, set to 0644 root:root, then renamed over the
     target. It is never written through tswap's 0600 file layer (`FileOwnership.cs:455-461`).
 
-  The vault user reads the 0644 file.
+  The commands need no vault and no unlock. The vault user reads the 0644 file, and so does the agent: the rules are
+  not secret, only their integrity matters.
 - **`exclude_paths`:** an entry is a relative path with `/` between folders, optionally ending `/**`. It is matched
   against the input's path relative to its work tree, or to the current folder outside one. A matched file is not
   read (`excluded`, exit 2).
-- **Windows:** no exclusions file is read or written. Judging whether only administrators can change a file means
-  reading its ACL and every inherited entry, which tswap has no code for. Windows takes the compromise; the built-in
-  exclusions still apply.
+- **Windows:** no operator rules file is read or written. Judging whether only administrators can change a file
+  means reading its ACL and every inherited entry, which tswap has no code for. `extract rule add|remove` refuse
+  there with that reason (as T72b does for exclusions). Windows uses the built-in rules and the repository's
+  `key_words`; it takes the compromise.
 
-**The signed rules file** (B3):
+**For both files:**
 
-- **Format: one file, one atomic write**, so there is no state in which the rules and their MAC disagree:
-
-  ```json
-  { "version": 1, "key_words": ["vault token"], "value_prefixes": ["acme_live_"], "mac": "<64 lowercase hex>" }
-  ```
-
-- **The MAC.** HMAC-SHA256 over a canonical encoding of the lists, not the file's bytes, so formatting doesn't matter.
-  The encoding is: the version; then each list in the order `key_words`, `value_prefixes`, as a 4-byte big-endian
-  count followed by each entry as a 4-byte big-endian length and its UTF-8.
-  - The key is HKDF-SHA256 of the vault key `K_v`, with no salt, 32 bytes and info `tswap-detection-rules-v1` (the
-    label form of `RecordKeyDerivation.cs:115`).
-  - It is compared with `CryptographicOperations.FixedTimeEquals`: the agent chooses both the lists and the stored
-    MAC.
-  - The subkey is zeroed after use.
-- **Written** by `sudo tswap extract rule add|remove key-word|value-prefix`:
-  1. Resolve the invoking user's config folder, as every sudo command does (`CliEnvironment.ResolveConfigDir`), and
-     unlock that user's vault, as `sudo tswap add` does.
-  2. Take the edit lock `<config dir>/detection.json.lock` (as `BrokerConfigFile.LockForEdit` does,
-     `BrokerConfigFile.cs:135`).
-  3. **Verify the existing file's MAC before reading its lists.** No file is an empty rule set. A file without a valid
-     MAC refuses:
-
-     `detection.json isn't signed by this vault: it was changed outside 'sudo tswap extract rule', or comes from
-     another vault. Nothing was changed. Remove it and add the rules again with 'sudo tswap extract rule add'.`
-
-     The command never re-signs content it didn't verify, so an agent's hand edit can't be signed by a later
-     operator command.
-  4. Write the new file atomically **as the folder's owner**, 0600, as `broker.json` is written (`DirectoryOwnerMatcher`).
-- **Read** by extract (from B3) after unlocking:
-  - a valid MAC gives the rules;
-  - no file gives none;
-  - a file whose MAC fails is exit 1 with the same message, nothing read or written.
-- **Without the key.** `extract rule list` (no sudo) and B1's dry run don't unlock. They show these rules marked
-  `(not verified)` and don't use them.
-- **Stated limits** (GLM r2 minor 1, MiMo r2 F2):
-  - **Deletion:** an agent can delete the file, which drops the widening rules. Detection then falls back to the
-    built-in rules, never below them. The report always shows the number of signed rules in force (`--json`
-    `widenRulesRead` and the counts).
-  - **Replay:** an agent can restore an older signed copy. That brings back rules the operator removed, but it can't
-    create one, so it is a bounded set the operator once chose, not an incremental oracle.
-  - Closing both needs state the agent can't write. Moving `value_prefixes` into the root-owned file would do it, at
-    the cost of ruling R1's placement; that is the controller's call and is not done here.
-- **Platforms:** on Windows, `LockForEdit` refuses (`BrokerConfigFile.cs:137`), so these commands refuse there too.
-  Windows uses the built-in lists and the repository's `key_words`.
-
-**For all three files:**
-
-- **Precedence.** Words and prefixes are the union of the built-in lists and the files. Exclusions are X plus the
-  exclusions file's, and an exclusion beats every match. No file removes a built-in rule (as in T68b).
+- **Precedence.** Words and prefixes are the union of the built-in lists, the operator file's and the repository
+  file's. Exclusions are X plus the operator file's, and an exclusion beats every match. No file removes a built-in
+  rule (as in T68b).
 - **Validation fails closed** (exit 1, naming the file, the list and the index):
   - a malformed file or an unknown key;
   - an empty or non-printable entry;
@@ -325,7 +281,8 @@ The name `detection-exclusions.json` keeps the root file distinct from the two `
   - a duplicate within a file.
 
   A word equal to a built-in one loads with a warning, as T68b does for shapes.
-- `extract rule list` needs no sudo. It prints the built-in lists and each file's state and lists.
+- `extract rule list` needs no sudo and no vault. It prints the built-in lists and each file's state (path, `(none)`,
+  `(ignored: <reason>)` or `(not supported on Windows)`) and lists.
 
 ## Parsing
 
@@ -664,7 +621,7 @@ The owner, to the controller, 2026-12-04: "leaving secrets in place will burn th
 ## Threat model
 
 - **Values stay in tswap's process:** in parser strings, which can't be zeroed (as in `tocomment` today), in the
-  planned map, and in the vault writer's buffers. Byte arrays tswap owns, the HKDF subkey included, are zeroed after
+  planned map, and in the vault writer's buffers. Byte arrays tswap owns are zeroed after
   use (`CryptographicOperations.ZeroMemory`, as `Redact.cs:98` and `:111` do).
 - **No value leaves the process**, nor any form derived from it beyond the disclosures below. That covers stdout,
   stderr, `--json`, exceptions, the temporary file (it holds only the final text) and a dry run. Parser and decoder
@@ -678,13 +635,11 @@ The owner, to the controller, 2026-12-04: "leaving secrets in place will burn th
     can also probe it with `field set` and a `:plain` fill, which reveals the type and never the value;
   - **refused marker forms:** that a value can't be written in a given style. One structural bit, as `run` already
     allows.
-- **Detection can't be steered into an oracle:**
-  - value prefixes come only from the signed file, and its write path verifies before it signs;
-  - exclusions come only from the root-owned file;
-  - the agent-writable repository file adds key words, which judge key names the agent can read anyway;
-  - the output never names the rule that matched.
-
-  What remains, and is stated: an agent can delete or replay the signed file (see "Rule files").
+- **Detection can't be steered into an oracle** (ruling R4). Every operator rule (value prefixes, extra key words,
+  exclusions) lives in the root-owned operator rules file, so **the agent can't modify, delete or replay operator
+  rules**. The agent-writable repository file adds key words only, and those judge key names the agent can read
+  anyway. The output never names the rule that matched. An agent that could make the root file fail its checks would
+  only drop extract to the built-in rules, and it can't: only root can change the file or its folders.
 - **Names and paths aren't secrets, but they come from the file.** They are printed through `Validation.TerminalSafe`.
   Names are `[a-z0-9_-]` by construction, `--prefix` included. A key that is itself a secret, contains one, or looks
   random is redacted in output, names and `consumers` (ruling R2).
@@ -693,17 +648,17 @@ The owner, to the controller, 2026-12-04: "leaving secrets in place will burn th
   has seen them; an agent that reads the file afterwards burns them as usual. Values in git history are reported as
   exposed: rotate them, then burn them.
 - **Refusing privilege** keeps a root run from writing a user's files or reading another user's vault. The two
-  `extract rule` commands are the exception: each writes only its own rules file.
+  `extract rule add|remove` are the exception: they write only the root-owned operator rules file.
 
 ## Briefs (split on dependency seams)
 
 | Brief | Provides | Consumes | When |
 |---|---|---|---|
 | T72 (B1a) parse layer | YamlDotNet, its lock files and Renovate rule (brief decision 3); the span scanner; YAML and JSON readers; depth cap; BOM; parser exceptions caught | | first |
-| T72b (B1b) detect + report | not-read rules; detection (K, V, X, entropy, comments); key scalars and redaction; the exclusions file and `extract rule … exclude-*`; the repository file; names; the report and `--json`; exit codes; `extract --dry-run` without the vault | T72 | after T72 |
+| T72b (B1b) detect + report | not-read rules; detection (K, V, X, entropy, comments); key scalars and redaction; the operator rules file and all `extract rule` commands; the repository file; names; the report and `--json`; exit codes; `extract --dry-run` without the vault | T72 | after T72 |
 | T73 (B2) fill vocabulary v1 | the marker grammar and word allow-list (`json`, `plain`, `single`); engine choice; the new fill engine with verify-or-refuse; `plain-type`, its resolvers and every write path's rule; `check` `bad-marker`; `run {{@file}}` forms | | parallel with T72 |
 | B6 `check --plaintext` | statuses `plaintext` and `unreadable` | (none; `SecretMatcher` exists) | any time, before B3 |
-| B3 extract YAML | vault dedupe; key redaction by fingerprint; the signed rules file and `extract rule … key-word|value-prefix`; ingest; names and fields; trial fill, `elsewhere`, verify, vault write, file write; leftovers and exit 3; the dry run with the vault; the agent rule. Converts the B3 rows | T72b, T73, B6 | after those |
+| B3 extract YAML | vault dedupe; key redaction by fingerprint; ingest; names and fields; trial fill, `elsewhere`, verify, vault write, file write; leftovers and exit 3; the dry run with the vault; the agent rule. Converts the B3 rows | T72b, T73, B6 | after those |
 | B4 extract JSON | JSON planning and rewrite | B3 | after B3 |
 | B5a block scalars | `literal`, `folded`, `strip`, `keep` and `indentN` in fill and extract | T73, B3 | v1 if ready |
 | B5b node positions | `node`, `nodeK` (sequence entries, properties, own line, document root, flow) | B5a | 0.4 (#171 decision 2) |
@@ -774,14 +729,9 @@ least once. A counter at zero fails.
   - key names (take T45's `RedactTests` rows), shapes and exclusions, `existingSecret` included;
   - entropy on fixed strings, with digests under digest keys quiet and a 32-hex value under a plain key not quiet;
   - each rule file's validation, a case per malformed entry;
-  - the exclusions file's checks on the resolved path (a `/private/etc`-style link passes; a writable parent is
+  - the operator rules file's checks on the resolved path (a `/private/etc`-style link passes; a writable parent is
     ignored with the warning), and reading it as a non-root uid.
-- **The signed rules file (B3):**
-  - a hand edit makes the next run exit 1;
-  - `rule add` after a hand edit refuses and signs nothing;
-  - deletion falls back to the built-in rules and shows zero signed rules;
-  - the MAC compare is constant-time (`FixedTimeEquals`).
-- **An oracle test (T72b, B3):** two runs that differ only in an operator prefix give the same output wherever K
+- **An oracle test (T72b):** two runs that differ only in an operator prefix give the same output wherever K
   already matched, and no output names the rule.
 - **Failure paths:**
   - malformed YAML and JSON with an evil value at the error position: no value in the output, and the file is not
@@ -805,6 +755,15 @@ least once. A counter at zero fails.
 
 ## Amendment history
 
+- **2026-12-04, ruling R4** (owner informed): every operator rule (`key_words`, `value_prefixes`, `exclude_keys`,
+  `exclude_paths`) moves into one root-owned file, `/etc/tswap/detection-rules.json`, written only by
+  `sudo tswap extract rule add|remove`.
+  - The vault user's signed `detection.json` is dropped, with its MAC, key derivation, verify-before-sign and recovery
+    messages. So are the B3 dependency on the vault for rules and `--json`'s `widenRulesRead`.
+  - The agent can no longer modify, delete or replay operator rules, which closes round 2's stated limit.
+  - On Windows, `rule add|remove` refuse and only built-in rules and the repository's `key_words` apply.
+  - The repository file keeps `key_words` only.
+  - The round 2 entries below on the signed file and the exclusions file's name are superseded.
 - **2026-12-04, review round 2** (GLM: 5 Important, 15 Minor; MiMo: F1-F7, M1-M12; no Critical per the controller).
   - **Aligned to T72/T72b (e8dd8b1):**
     - the exclusions file is `/etc/tswap/detection-exclusions.json`;
