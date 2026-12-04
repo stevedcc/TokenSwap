@@ -63,10 +63,9 @@ run. B1 writes no file, opens no vault record and stores nothing.
 
 **Interfaces with the parallel and later briefs** (the controller holds these together):
 
-- **T73 (B2, fill vocabulary)** parses filled files "with the same scanner" (design, "The fill"). B1 defines it in
-  `TswapCore/Yaml/` (Task 2, exact signatures there). If T73 merges first with its own scanner, the second to merge
-  takes the first one's type and deletes its own (one scanner in the code base); the controller rules at merge. B1
-  does not touch the marker grammar, `Apply.cs`, `Check.cs` or `run`. B1 needs one predicate from the grammar: "this
+- **T73 (B2, fill vocabulary)** parses filled files "with the same scanner" (design, "The fill"). Controller ruling
+  (2026-12-04): **T72 owns the shared YAML layer** in `TswapCore/Yaml/` and T73 consumes it, including the additions T73
+  needs (comments, comment tokens, `MaxDepth`; Task 2, exact signatures there). B1 does not touch the marker grammar, `Apply.cs`, `Check.cs` or `run`. B1 needs one predicate from the grammar: "this
   JSON string is already a marker" (exclusion X). Until B2's grammar exists B1 uses its own strict predicate
   (`ExtractMarkers.IsJsonSentinel`, Task 3); B3 replaces it with B2's parser.
 - **Both B1 and T73 may add YamlDotNet.** The `PackageReference` line is fixed here (Task 1) so both write it
@@ -415,7 +414,7 @@ Break-it-once: add `_ = new YamlDotNet.Serialization.DeserializerBuilder();` to 
 Shared types (the interface T73 and B7 consume), `TswapCore/Yaml/`, namespace `TswapCore.Yaml`, internal:
 
 ```csharp
-internal enum YamlTokenKind { Scalar, Key, Value, BlockEntry, FlowEntry, Anchor, Tag, Alias, Other }
+internal enum YamlTokenKind { Scalar, Key, Value, BlockEntry, FlowEntry, Anchor, Tag, Alias, Other, Comment }
 
 /// One scanner token: Start/End in UTF-16 code units of the text the Scanner read; Line/Column of Start, 1-based.
 internal readonly record struct YamlTokenSpan(YamlTokenKind Kind, int Start, int End, int Line, int Column);
@@ -433,10 +432,46 @@ internal static class YamlSource
 {
     /// Strips one leading U+FEFF; Offset (0 or 1) is added to every index reported against the original text.
     public static (string Text, int Offset) WithoutBom(string decoded);
-    /// new Parser(scanner) over SpanRecordingScanner(new Scanner(new StringReader(text), skipComments: true)).
-    public static Parser Open(string textWithoutBom, out SpanRecordingScanner scanner);
+    /// The deepest nesting of mappings and sequences read (D3, D5); B1's depth check uses this constant.
+    public const int MaxDepth = 64;
+    /// new Parser(scanner) over SpanRecordingScanner(new Scanner(new StringReader(text), skipComments: !withComments)).
+    /// withComments false (B1's only use) is exactly the behaviour above; true makes the Parser also emit Comment events
+    /// (with spans and IsInline), for T73's fill engine.
+    public static Parser Open(string textWithoutBom, out SpanRecordingScanner scanner, bool withComments = false);
 }
 ```
+
+Rules of the shared layer (controller ruling 2026-12-04: T72 owns it, T73 consumes it):
+
+- **A1, comments.** `Open`'s `withComments` passes `skipComments: !withComments`. B1 never sets it. With comments on,
+  YamlDotNet emits `Comment` events with spans and `IsInline`, and every scalar event and scalar token span is unchanged
+  (probed by the brief writer: `a: b # c⏎# d⏎k: |⏎  x⏎` gives scalars `[0,1)`, `[3,4)`, `[13,14)`, `[16,22)` both ways,
+  plus comments `[5,8)` inline and `[9,12)` not inline).
+- **A2, comment tokens.** `YamlTokenKind.Comment` is the last member; a comment token is recorded as `Comment`, never
+  `Other`. `TryFindScalar` looks at `Scalar` tokens only, so comments don't affect it.
+- **A3, depth.** `YamlSource.MaxDepth` (64) is the one depth limit; D3's check refuses the event that would make the
+  depth `MaxDepth + 1`.
+- **The scanner only ever runs under the Parser.** Nothing iterates a `Scanner` (or `SpanRecordingScanner`) on its own;
+  `Open` is the only way to make one. T73's probe found a bare `Scanner` loop never finished on `pin: x: y`; under the
+  Parser that input is a `SemanticErrorException` at line 1, column 7 (probed, comments on and off).
+
+Tests of the shared layer, `TswapTests/Yaml/YamlSourceTests.cs`:
+
+- `CommentsOnAndOff_GiveTheSameScalars`: for every input row of the YAML reader table below that parses, plus
+  `a: b # c⏎# d⏎k: |⏎  x⏎` and a file with a comment after every kind of value (plain, quoted, block header, flow),
+  the sequence of `Scalar` events (value, style, tag, anchor, `Start`/`End` index) and the `Scalar` entries of `Tokens`
+  are identical with `withComments` false and true; with true the probe input also gives the two `Comment` events above
+  (spans and `IsInline`).
+- `CommentTokens_AreRecordedAsComment`: with comments on, `Tokens` holds a `Comment` entry for each comment and no
+  `Other` entry for any; `TryFindScalar` returns the same indices into the scalar entries as with comments off.
+- `MaxDepth_Is64`, and the reader's depth rows below use `YamlSource.MaxDepth` (64 read, 65 refused).
+- `PinXY_EndsUnderTheParser`: `pin: x: y⏎` through `Open` (both settings) ends with a `SemanticErrorException` at line
+  1, column 7 within a bounded number of `MoveNext` calls (the test stops after 1,000 and fails, never hangs); through
+  `YamlScalarReader.Read` it is D5's message `<file>: line 1, column 7: not valid YAML; nothing was changed.`
+
+Break-it-once (shared layer): (e) pass `skipComments: true` whatever `withComments` says: the comment events of
+`CommentsOnAndOff_GiveTheSameScalars` are missing; (f) record comment tokens as `Other`:
+`CommentTokens_AreRecordedAsComment` fails; (g) set `MaxDepth` to 65: `MaxDepth_Is64` and the 65 row fail.
 
 Extract's model and reader, `TswapCore/Extract/`, namespace `TswapCore.Extract`:
 
@@ -711,3 +746,6 @@ grammar and the fill engine (B2). Block, node and flow conversion (B5). `check -
 ## Amendment history
 
 - r0 (2026-12-04): first draft.
+- r1 (2026-12-04, controller ruling): T72 owns the shared YAML layer and T73 consumes it. Task 2 gains A1
+  (`Open(…, withComments)`), A2 (`YamlTokenKind.Comment`), A3 (`YamlSource.MaxDepth`), the rule that the scanner only runs
+  under the Parser, and their tests (`pin: x: y` included).
