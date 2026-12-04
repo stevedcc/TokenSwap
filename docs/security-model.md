@@ -919,7 +919,8 @@ How to share one, and the merge rules: [multi-machine.md](multi-machine.md#shari
 A vault folder can be copied today (a sync provider, a backup, a stolen laptop) and attacked later with a quantum
 computer ("harvest now, decrypt later"). Such a computer breaks RSA and elliptic curves (X25519, P-256) given the
 public key; it doesn't break AES-256, HMAC, HKDF or Argon2id. The full inventory, with the code behind each line:
-[design/2026-12-pq-inventory.md](design/2026-12-pq-inventory.md) (issue #487).
+[design/2026-12-pq-inventory.md](design/2026-12-pq-inventory.md) (issue #487). It also lists, for each item, what an
+attacker needs today without a quantum computer.
 
 **Quantum-safe now, at rest** (symmetric only): records (AES-256-GCM), record names and fingerprints (HMAC-SHA256),
 all under keys from the vault key; the vault password and the `vault-password` file; export files; YubiKey OTP
