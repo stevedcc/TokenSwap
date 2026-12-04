@@ -46,8 +46,7 @@ hardware goes through the existing simulated services (`SimulatedYubiKeyService`
 no sleeps. No message and no custom test failure text contains a secret value (a private key, K_v, KEK_slot, a
 password or their encodings). Commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`; commit with
 explicit paths; no push, merge or rebase. Stop and report when the brief can't be built as written. **No existing
-test's assertion changes except the three named in "Existing tests", and only once the owner has sanctioned them**
-(until then, stop before changing them and report). Changing an existing test's *input* because a rule changed (a file
+test's assertion changes except the three named in "Existing tests" (owner-sanctioned 2026-12-04).** Changing an existing test's *input* because a rule changed (a file
 now needs its new fields, a request now reads a password) is allowed; list each such test in the commit message.
 
 ## What is wrong (evidence)
@@ -86,7 +85,11 @@ the new fields ship with `FormatVersion` 3, and 0.3.3 refuses every new file ins
 
 ## Owner decisions
 
-None yet. See "Questions for the owner" at the end; the body states the design as decided by the brief writer.
+1. The three assertion changes in "Existing tests" are sanctioned (owner-sanctioned 2026-12-04).
+2. A TPM password slot's `slot accept` may let a mistyped password reach the TPM: one dictionary-attack lockout count
+   per typo, as every unlock of the finished slot already does (D6).
+3. Validity fixed at 7 days, no flag or setting in 0.3.4; readers accept 1 second to 30 days (D1).
+4. Config backups keep a 0.3.4 pending request's **sealed** key as a byte copy; the 0.3.3 plain key is stripped (D5).
 
 ## Design decisions
 
@@ -201,8 +204,8 @@ At request:
   named exactly `PendingSlotPrivateKey` (any value), the backup is that object without the member, serialised indented;
   otherwise (no such member, or not parseable JSON) the exact bytes, as `FileBackup.Copy` does today. A 0.3.4 sealed key
   stays in a backup as it is: it opens only with this machine's hardware (and password), the same protection the
-  finished slot's own copy in that machine's keyring has, and stripping it would change two existing tests (see
-  "Questions").
+  finished slot's own copy in that machine's keyring has (owner decision 4; stripping it would also have changed
+  `InitRecordVaultTests.cs:166-177` and `GuidedInitTests.cs:841-863`).
 - `IFileVaultStore` gets `bool RemoveLegacyPendingKey()`, implemented in both stores with the same helper: rewrites
   `config.json` (through `Owner.WriteAtomic`, as `SaveConfig` does) without the `PendingSlotPrivateKey` member; returns
   false when there was none. Only the two refusals below call it (a raw rewrite, so it never runs `RecordVaultStore.SaveConfig`'s
@@ -473,7 +476,7 @@ No change to `Description`, `HelpUsage` or `docs/commands.md` (no new flag). Rel
 
 ## Existing tests
 
-Assertions that change (owner sanction needed; the implementer stops before changing them until it is given):
+Assertions that change (owner-sanctioned 2026-12-04; name each in the commit message):
 
 1. `SlotRequestOneKeyTests.RequestWithKeyA_ApproveOnTpmVault_Accept_KeyAUnlocksTheAcceptedVault` (`:95`):
    `Assert.Equal(2, request.FormatVersion)` → `3`. Why: D2's version bump, which is what makes 0.3.3 refuse the new files.
@@ -510,17 +513,8 @@ report rather than editing it.
 - The hybrid ML-KEM wrap (#442); any change to the approve file's X25519 construction.
 - Release notes.
 
-## Questions for the owner
-
-1. Sanction the three assertion changes in "Existing tests". The alternative that keeps them seals the pending key with
-   the hardware only (no password for TPM or YubiKey password slots), which is weaker than the finished slot and than
-   #498 asks.
-2. TPM password slots: accept now lets a mistyped password reach the TPM (one dictionary-attack count per typo), as
-   every unlock of the finished slot already does. Acceptable?
-3. Validity fixed at 7 days (readers accept up to 30), no flag in 0.3.4. Acceptable, or a flag now?
-4. A 0.3.4 config backup keeps a pending request's **sealed** key (byte copy). Stripping it too would change the two
-   backup-equality tests named above. Keep (the brief's choice) or strip?
-
 ## Amendment history
 
 - r0 (2026-12-04): first draft.
+- r1 (2026-12-04): owner decisions folded in (Owner decisions 1-4): the three assertion changes sanctioned, the TPM
+  lockout count accepted, 7 days fixed with no flag, sealed key kept in backups; the questions section removed.
