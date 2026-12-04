@@ -130,7 +130,7 @@ with the relative path for files found in a folder.
 | over 4 MiB (4,194,304 bytes) | not read, `too-large` (exactly 4 MiB is read) |
 | bytes that aren't strict UTF-8 (`new UTF8Encoding(false, throwOnInvalidBytes: true)`; a UTF-16 file is one) | not read, `not-utf8`; the decoder's exception message is never printed |
 | a folder or file that can't be opened or listed | not read, `unreadable` |
-| matched by an operator `exclude_paths` entry (D8) | not read, `excluded` |
+| matched by an `exclude_paths` entry of the exclusions file (D8) | not read, `excluded`; counts toward exit 2 like every file not read (owner decision, 2026-12-04) |
 
 A file's size is checked before the read and the read stops at the cap plus one byte (a file that grew is
 `too-large`). Read bytes are zeroed (`CryptographicOperations.ZeroMemory`) when the run ends, also on error.
@@ -198,10 +198,10 @@ are judged by V only.
 - **K, key words:** a word or a pair of consecutive words of the key equals an entry: built-in `password`, `passwd`,
   `pwd`, `pass`, `passphrase`, `passcode`, `pin`, `secret`, `token`, `apikey`, `credential`, `credentials`, `dsn`; `auth`
   only when it is the key's only word; pairs `api key`, `access key`, `secret key`, `private key`, `client secret`,
-  `connection string`; plus the operator's and the repository's `key_words`.
+  `connection string`; plus the `key_words` of the widening file and of the repository file (D8).
 - **V, value shapes** (whole value unless said): a PEM private key (a line holding `-----BEGIN ` and ending
   `PRIVATE KEY-----`, anywhere in the value); a JWT (`^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$`); a prefix
-  (`ghp_`, `gho_`, `github_pat_`, `glpat-`, `sk-`, `sk_live_`, `xoxb-`, `xoxp-`, `AIza`, plus operator and repository
+  (`ghp_`, `gho_`, `github_pat_`, `glpat-`, `sk-`, `sk_live_`, `xoxb-`, `xoxp-`, `AIza`, plus the widening and repository files'
   `value_prefixes`): the value starts with it (ordinal) and has at least 8 more characters, none of them white space
   **(B1: so `sk-SK` and similar short values don't hit)**; `AKIA` followed by exactly 16 of `[0-9A-Z]` and nothing else;
   a URL with a password: anywhere in the value, `scheme://` (`[A-Za-z][A-Za-z0-9+.-]*`) whose authority (up to the first
@@ -215,7 +215,7 @@ are judged by V only.
     `ExtractMarkers.IsJsonSentinel` accepts (D3's interface; in YAML a value starting `# tswap:` is text and is judged).
   - key exclusions: the key's first word is `existing`, or its last word is `name`, `ref`, `file` or `path` (the
     design's examples `existingSecret`, `secretName`, `secretKeyRef`, `passwordFile`); or a word or pair equals an
-    operator `exclude_keys` entry.
+    `exclude_keys` entry of the exclusions file (D8).
   - value placeholders: a value that starts `${` and ends `}`, or contains `{{`.
   - A K-only hit removed by a key exclusion or a placeholder is silent. **A V hit removed by any exclusion is reported
     suspicious, reason `excluded-shape` (B1: a token-shaped value under `existingSecret` is never silently passed).**
@@ -253,23 +253,55 @@ its first 55 characters, `-`, and the first 8 lower-case hex digits of SHA-256 o
 otherwise a name already given to another value gets `Shorten(<name>-2)`, `-3`, … in file order (`reused: new`). Names
 come from paths only; the hash is of the name, never of a value. Every name passes `Validation.ValidateName`.
 
-**D8. Rule files** (Task 5; design "Rule files", owner decision 3).
+**D8. Rule files** (Task 5; design "Rule files", owner decision 3; owner decision of 2026-12-04: exclusions live in a
+root-owned file). Three files, each holding only some of the four lists:
 
-- **Operator file** `<config folder>/detection.json`: all four lists `key_words`, `value_prefixes`, `exclude_keys`,
-  `exclude_paths`. Read as `BrokerConfigFile.ReadRaw` reads `broker.json` (`:35-53`): through the file layer, a
+| File | Lists | Who can change it |
+|---|---|---|
+| **exclusions file** `/etc/tswap/detection-exclusions.json` (Linux and macOS; no such file on Windows) | `exclude_keys`, `exclude_paths` | root only (D8a) |
+| **widening file** `<config folder>/detection.json` | `key_words`, `value_prefixes` | the vault user (through `sudo tswap extract rule add`, D9, or by hand) |
+| **repository file** `<work tree>/.tswap/detection.json` | `key_words`, `value_prefixes` | anyone who can write the repository |
+
+A list in the wrong file fails the load: in the widening or repository file, `exclude_keys` or `exclude_paths` →
+`<path>: '<key>' isn't allowed here; exclusions go in /etc/tswap/detection-exclusions.json (sudo tswap extract rule add …).`
+(the repository file's message is the design's, with the exclusions file named); in the exclusions file, `key_words` or
+`value_prefixes` → `<path>: '<key>' isn't allowed here; key words and value prefixes go in <config folder>/detection.json
+(sudo tswap extract rule add …).`. So no file an agent can write holds an exclusion, and the design's anti-goal ("read an
+exclusion from a file the agent can write") holds.
+
+- **D8a. "Root-owned", parser-first.** The kernel decides who may change a file from its owner, its mode bits and the
+  same for every folder on its path (a writer of any folder above can rename a different file into place), and a
+  symbolic link anywhere hands the decision to wherever it points. So, before reading, tswap resolves the path to its
+  real path (macOS: `/etc` is a link to `/private/etc`, owned by root in a root-owned `/`, so the real path is
+  `/private/etc/tswap/detection-exclusions.json`), and then the real file and **every folder above it up to `/`** must
+  be no link, owned by uid 0, and writable by neither group nor others; the file must be a regular file. This is the
+  rule tswap already applies before loading libfido2 under sudo (`Libfido2Loader.cs:233-251`, docs/security-model.md
+  `:84-87`), with the same seams (`IUnixOwnership`, `IUnixFileModes`, a link probe); uid 0 is the only root (on macOS
+  too; group `wheel` or `admin` is not root). Then the real path is read (the walk itself rules out a swap: every folder
+  on it is root's). Read access for others is required (written 0644, D9); the file holds no secret.
+  - Missing file, or missing `/etc/tswap`: no exclusions, silently.
+  - A file or folder that fails D8a: **not read**; one line on stderr, `Warning: <path> is ignored: <reason>
+    (<real path> is a symbolic link | is not owned by root | is writable by its group or others | isn't a regular
+    file | can't be checked); extract applies no exclusions.`, and the run goes on with built-in exclusions only
+    (fail closed: ignoring an exclusion can only make extract find more; the owner prefers a warning to a refusal).
+  - **Windows:** no exclusions file is read and none can be written (D9) **(B1: checking that a file under
+    `%ProgramData%` can be changed only by administrators means reading and judging its ACL and every inherited entry,
+    which tswap has no code for; without exclusions extract finds more, never less, and Windows takes the compromise)**.
+    The built-in exclusions still apply.
+- **Widening file:** read as `BrokerConfigFile.ReadRaw` reads `broker.json` (`:35-53`): through the file layer, a
   regular file (a symlink refused), not group- or other-writable, owned by the config folder's owner (both skipped on
-  Windows, as `CheckOwner`/`CheckMode` are, `:199`, `:212`), messages naming `detection.json` in the same shapes.
-  Missing → no operator rules. Changed only by `extract rule add|remove` (D9).
-- **Repository file** `<work tree>/.tswap/detection.json`, where the work tree is the nearest folder above the input
-  file (its own folder first) holding a `.git` folder or file; none outside a work tree. Widen-only: `key_words` and
-  `value_prefixes`. Any other key → `<path>: '<key>' isn't allowed here; exclusions go in tswap's own detection rules
-  (sudo tswap extract rule add …).` (design). A symlink there is refused (`<path> is a symlink; detection.json must be a
+  Windows, as `CheckOwner`/`CheckMode` are, `:199`, `:212`), messages naming `detection.json` in the same shapes. These
+  checks keep another user's file out; they don't stop the vault user, which is fine for a file that can only widen.
+  Missing → no widening rules.
+- **Repository file:** the work tree is the nearest folder above the input file (its own folder first) holding a `.git`
+  folder or file; none outside a work tree. A symlink there is refused (`<path> is a symlink; detection.json must be a
   regular file.`).
-- **Union:** words and prefixes are built-in ∪ operator ∪ repository (each input file uses its own work tree's file);
-  exclusions are built-in X ∪ operator. Nothing removes a built-in rule.
+- **Union:** words and prefixes are built-in ∪ widening ∪ repository (each input file uses its own work tree's file);
+  exclusions are built-in X ∪ the exclusions file. Nothing removes a built-in rule.
 - **`exclude_paths`:** an entry is a relative path with `/` between folders, optionally ending `/**` (that folder and
   everything below it); without `/**` it names one file. It is matched, ordinal, against the input file's path relative
-  to its work tree, or to the current folder outside one, with `\` read as `/` on Windows.
+  to its work tree, or to the current folder outside one. A file it matches is listed as not read (`excluded`) and
+  counts toward exit 2 (owner decision, 2026-12-04).
 - **Validation, fail closed, on every load** (the run stops, exit 1; `<path>` is the file's full path; `<key>` printed
   through `Validation.Printable`; i is the 0-based index):
 
@@ -279,8 +311,8 @@ come from paths only; the hash is of the name, never of a value. Every name pass
 | not strict UTF-8, or not JSON (strict: no comments, no trailing commas) | `<path>: not valid JSON (line L).` (L from `JsonException.LineNumber` + 1; no parser text; `<path>: not valid JSON.` when it has none) |
 | top level not an object | `<path>: the top level must be a JSON object.` |
 | a property twice | `<path>: '<key>' appears twice.` |
-| an unknown property (operator file) | `<path>: '<key>' isn't a detection rule list (key_words, value_prefixes, exclude_keys, exclude_paths).` |
-| a disallowed property (repository file) | the design's message above |
+| an unknown property | `<path>: '<key>' isn't a detection rule list (key_words, value_prefixes, exclude_keys, exclude_paths).` |
+| a known list in the wrong file | the two messages above |
 | a list that isn't an array | `<path>: '<key>' must be a list of strings.` |
 | an entry that isn't a string | `<path>: '<key>'[i] isn't a string.` |
 | an empty entry | `<path>: '<key>'[i] is empty.` |
@@ -291,23 +323,39 @@ come from paths only; the hash is of the name, never of a value. Every name pass
 
   Parsing uses `JsonDocument.Parse` with default (strict) options and checks the shape by hand, so every message above
   is tswap's own. The JSON is written by a source-generated context (`DetectionRulesJsonContext`, snake-case names,
-  indented, all four lists always written).
+  indented; each file writes exactly its own lists, always both).
 
 **D9. `extract rule`** (Task 5). `sudo tswap extract rule add <kind> <text>` and `… remove <kind> <text>`, kinds
-`key-word`, `value-prefix`, `exclude-key`, `exclude-path` (to the four lists). `ctx.RequireSudo("extract rule add",
-"Changing tswap's detection rules needs sudo: exclusions decide what extract never stores.")` (and `remove`) first, as
-the broker's edits do (`BrokerCommand.cs:638`). Then, under an edit lock on `<config folder>/detection.json.lock`: the
-same mechanism as `BrokerConfigFile.LockForEdit` (`:135-178`; its own lock file, busy text `Another 'tswap extract rule'
-change is running on <folder>; try again when it has finished.`), except that on Windows it is a `FileShare.None`
-stream on the lock file without `flock` (an `IOException` there is the busy text). `BrokerConfigFile` is not changed.
-Read (D8, a missing file is empty lists), validate the text with D8's rule for that list (message without the
-`<path>: '<key>'[i]` prefix, e.g. `'Vault' must be one or two words, …`), refuse a duplicate (`'<text>' is already in
-key_words.`), a built-in (`'<text>' is built in.`, add; `Built-in rules can't be removed.`, remove) or a missing entry
-(`'<text>' isn't in key_words.`, remove), append or remove, validate the whole file, write it atomically as the folder's
-owner (`owner.WriteAtomic`, then `owner.Tighten`, as `BrokerConfigFile.Save` `:186-194`), print `Added '<text>' to
-key_words in <path>.` / `Removed …`. `tswap extract rule list` needs no sudo, takes no lock, writes nothing, and prints
-the built-in lists, the operator file's (path, or `(none)`) and the current folder's repository file's (path, or
-`(none)`); a file that fails D8 is an error (exit 1).
+`key-word`, `value-prefix` (the widening file) and `exclude-key`, `exclude-path` (the exclusions file).
+`ctx.RequireSudo("extract rule add", "Changing tswap's detection rules needs sudo: exclusions decide what extract never
+stores.")` (and `remove`) first, for every kind, as the broker's edits do (`BrokerCommand.cs:638`). Then:
+
+- **Text:** validated with D8's rule for that list (the message without the `<path>: '<key>'[i]` prefix, e.g. `'Vault'
+  must be one or two words, …`); then refuse a duplicate (`'<text>' is already in key_words.`), a built-in (`'<text>' is
+  built in.`, add; `Built-in rules can't be removed.`, remove) or a missing entry (`'<text>' isn't in key_words.`,
+  remove). Refusals leave both files and their folders unchanged.
+- **Widening kinds:** under an edit lock on `<config folder>/detection.json.lock`, the same mechanism as
+  `BrokerConfigFile.LockForEdit` (`:135-178`; its own lock file, busy text `Another 'tswap extract rule' change is running
+  on <folder>; try again when it has finished.`), except that on Windows it is a `FileShare.None` stream on the lock file
+  without `flock` (an `IOException` there is the busy text). `BrokerConfigFile` is not changed. Read (D8, missing = empty
+  lists), change, validate the whole file, write atomically as the config folder's owner (`owner.WriteAtomic`, then
+  `owner.Tighten`, as `BrokerConfigFile.Save` `:186-194`).
+- **Exclusion kinds:** Windows → `TswapException("Detection exclusions aren't supported on Windows: tswap can't yet check
+  that a file there can be changed only by administrators. Extract applies the built-in exclusions only.")`. Unix: as
+  root (sudo), never as the folder owner. `/etc/tswap` is created 0755 when missing (in `/etc`, which must pass D8a);
+  then `/etc/tswap` must pass D8a, else refuse naming the reason (the same reasons as D8a's warning, as an error). Lock:
+  `/etc/tswap/detection-exclusions.json.lock` (0600, root's; same mechanism as above). Read (D8a must pass for an
+  existing file, else refuse; missing = empty lists), change, validate, write a temporary file in `/etc/tswap` (0644,
+  created exclusive, flushed), rename it over the file, and set nothing through a path that wasn't checked.
+- Print `Added '<text>' to key_words in <path>.` / `Removed …`.
+
+`tswap extract rule list` needs no sudo, takes no lock, writes nothing, and prints the built-in lists, the widening
+file's, the exclusions file's (path, `(none)`, `(ignored: <reason>)` per D8a, or on Windows `(not supported on
+Windows)`) and the current folder's repository file's (path, or `(none)`); a file that fails D8's validation is an error
+(exit 1). The exclusions file's real path, its owner and mode checks run through a seam
+(`DetectionRulesFile.ExclusionsLocation`, an internal static with the path, `IUnixOwnership`, `IUnixFileModes` and the
+link probe; `ResetForTests()`), as `BrokerCommand.Ownership` is a static seam (`BrokerCommand.cs:276`), so tests use a
+temp folder that the fakes report as root's.
 
 **D10. The report** (design "The command"; Task 6). Everything on stdout. `ReportText(s)` is
 `Validation.TerminalSafe(s)` with TAB, LF and CR also turned into `?` **(B1: a key or path holding a line break can't
@@ -368,9 +416,11 @@ otherwise 0. The dry run returns what the run would.
 
 **D12. Threat model, for B1.** Values live only in the readers' strings, the model and the in-memory equality checks of
 D7 and D10. No value or derived form (length, hash, prefix, which characters) reaches stdout, stderr, `--json`, an
-exception message or a file. Names and paths come from the file and pass `ReportText`. The operator file is as safe as
-`broker.json` and no safer: a process running as the vault user can edit the config folder (docs/security-model.md
-`:896`, "a process running as the vault's user that edits the config folder"); the docs say so (Task 8).
+exception message or a file. Names and paths come from the file and pass `ReportText`. **Exclusions come only from root's file** (D8a), so
+no process running as the vault user (an agent included) can make extract skip a value, and the design's anti-goal
+holds. The widening file is in the config folder, which a process running as the vault user can edit
+(docs/security-model.md `:896`); it can only add key words and prefixes, so the worst such an edit does is remove
+widening rules, leaving the built-in detection. The repository file is the same. The docs say so (Task 8).
 
 ## Tasks
 
@@ -555,7 +605,7 @@ asserts never appears; (b) drop the BOM skip: the BOM row fails.
 
 `TswapCore/Extract/KeyWords.cs` (`internal static IReadOnlyList<string> Split(string key)`), `TswapCore/Extract/Detection.cs`
 (`internal static Verdict Judge(ScannedScalar s, DetectionRules rules)` with `Verdict` = none, detected (K, V or both),
-suspicious with reason), `TswapCore/Extract/DetectionRules.cs` (the built-in lists of D6 as constants; `Merge(operator,
+suspicious with reason), `TswapCore/Extract/DetectionRules.cs` (the built-in lists of D6 as constants; `Merge(widening, exclusions,
 repository)`). Tests, `TswapTests/Extract/DetectionTests.cs`, tables:
 
 - **Split:** `password` [password]; `dbPassword` [db, password]; `DB_PASSWORD` [db, password]; `db.password`; `APIKey`
@@ -581,8 +631,8 @@ repository)`). Tests, `TswapTests/Extract/DetectionTests.cs`, tables:
   `correct horse battery staple` no; `https://example.com/path/to/thing` no; `0123456789abcdef0123456789abcdef` →
   `entropy`; 19 distinct characters no; `/usr/share/java/some-library-name-x` no.
 - **Keys:** a key `ghp_` + 36 letters → detected as a key; a key `password` → nothing (keys are judged by V only).
-- **Rules widen:** an operator key word `vault token` makes `vaultToken` detected; an operator value prefix `acme_live_`
-  makes `acme_live_12345678` detected under `note`; an operator `exclude_keys` `public key` silences `publicKey`'s K hit
+- **Rules widen and exclude:** a widening-file key word `vault token` makes `vaultToken` detected; a widening-file value
+  prefix `acme_live_` makes `acme_live_12345678` detected under `note`; an exclusions-file `exclude_keys` `public key` silences `publicKey`'s K hit
   and turns a V hit there into `excluded-shape`.
 
 Break-it-once: (a) match K by substring: `monkey` fails; (b) drop the `excluded-shape` rule: the `existingSecret` +
@@ -590,26 +640,39 @@ Break-it-once: (a) match K by substring: `monkey` fails; (b) drop the `excluded-
 
 ### Task 5: rule files and `extract rule`
 
-`TswapCore/Extract/DetectionRulesFile.cs`: `Read(DirectoryOwnerMatcher owner, string configDir, IUnixOwnership?
-ownership = null)` (operator), `ReadRepository(string workTreeRoot)`, `Validate(…)`, `LockForEdit(owner, configDir)`,
-`Save(owner, configDir, rules)`, `FindWorkTree(string fileFullPath)`; `TswapCore/Extract/DetectionRulesJson.cs` (the
-source-generated context). The `rule` subcommands in `ExtractCommand` (D9). Tests, `TswapTests/Extract/DetectionRulesFileTests.cs`:
-every row of D8's validation table (exact message, operator and repository file), plus: a valid file of all four lists
-loads; the repository file with `exclude_keys` → the design's message; a symlinked repository file refused; an
-operator file mode 0664 or owned by another uid (fake `IUnixOwnership`) refused (`[UnixFact]`); `FindWorkTree` with a
-`.git` folder, a `.git` file, none. `TswapTests/Extract/ExtractRuleCommandTests.cs` (FleetMachine): `rule add` without
-sudo refuses (the "requires" rule, AGENTS.md "Sudo-refusal tests", early return when privileged); with the bypass each
-kind adds and the file is 0600 (Unix) and lists it; a duplicate, a built-in, an invalid text refuse and leave the file's
-bytes unchanged; `remove` of a missing or built-in entry refuses; `rule list` without sudo prints all three sources;
-the lock held by an open `LockForEdit` makes `add` refuse with the busy text.
+`TswapCore/Extract/DetectionRulesFile.cs`: `ReadWidening(DirectoryOwnerMatcher owner, string configDir, IUnixOwnership?
+ownership = null)`, `ReadExclusions(TextWriter warnings)` (D8a through `ExclusionsLocation`), `ReadRepository(string
+workTreeRoot)`, `Validate(…)`, `LockWidening(owner, configDir)`, `LockExclusions()`, `SaveWidening(…)`,
+`SaveExclusions(…)`, `FindWorkTree(string fileFullPath)`; `TswapCore/Extract/DetectionRulesJson.cs` (the
+source-generated context). The `rule` subcommands in `ExtractCommand` (D9). Tests:
 
-Break-it-once: (a) skip the duplicate check in `Validate`: the duplicate row fails; (b) let the repository file keep
-`exclude_keys`: its row fails; (c) skip `RequireSudo`: the refusal test fails.
+- `TswapTests/Extract/DetectionRulesFileTests.cs`: every row of D8's validation table (exact message) for each file it
+  applies to; each list in each wrong file → its message; a valid file of each kind loads; a symlinked repository file
+  refused; a widening file mode 0664 or owned by another uid (fake `IUnixOwnership`) refused (`[UnixFact]`);
+  `FindWorkTree` with a `.git` folder, a `.git` file, none.
+- `TswapTests/Extract/ExclusionsFileTests.cs` (`[UnixFact]`; temp folders, fakes report owners and modes): a file and
+  every folder up to `/` root's and 0755/0644 → read; one row per D8a failure, each on the file and on a folder above
+  it (a link, a non-root owner, group-writable, other-writable, not a regular file, an unreadable mode) → not read, the
+  exact warning line on stderr, built-in exclusions only, the run goes on; a link from `/etc` to `/private/etc` (both
+  root's) → the real path is checked and read (macOS's layout); missing → no warning. On Windows (`[WindowsFact]`): no exclusions file is consulted and `rule list` says `(not supported on
+  Windows)`.
+- `TswapTests/Extract/ExtractRuleCommandTests.cs` (FleetMachine): `rule add` of each kind without sudo refuses (the
+  "requires" rule, AGENTS.md "Sudo-refusal tests", early return when privileged); with the bypass, `key-word` and
+  `value-prefix` go to the widening file (0600 on Unix) and `exclude-key` and `exclude-path` to the exclusions file
+  (through the seam; 0644; `/etc/tswap` made 0755 when missing; Unix) and `rule list` shows each; on Windows the
+  exclusion kinds refuse with D9's text and write nothing; a duplicate, a built-in, an invalid text, and an exclusion
+  kind while the seam's folder fails D8a, refuse and leave every file's bytes unchanged; `remove` of a missing or
+  built-in entry refuses; the lock held by an open `LockWidening` or `LockExclusions` makes `add` refuse with the busy
+  text; `rule list` without sudo prints all four sources.
+
+Break-it-once: (a) skip the duplicate check in `Validate`: the duplicate row fails; (b) accept `exclude_keys` in the
+widening file: its row fails; (c) check only the file's owner, not the folders above: the folder rows of
+`ExclusionsFileTests` fail; (d) skip `RequireSudo`: the refusal test fails.
 
 ### Task 6: `extract --dry-run`: inputs, classification, names, report, exit codes
 
 `TswapCore/Extract/ExtractInputs.cs` (D2), `TswapCore/Extract/ExtractNaming.cs` (D7 names), `TswapCore/Extract/ExtractScan.cs`
-(`internal static ExtractScan Run(IReadOnlyList<string> paths, string currentDirectory, DetectionRules operatorRules,
+(`internal static ExtractScan Run(IReadOnlyList<string> paths, string currentDirectory, DetectionRules rules,
 string? prefix)`: files, items with action, reason, name and reused; B3's input), `TswapCli/Commands/ExtractCommand.cs`
 (D1, D5, D10, D11), the `--json` records in `TswapCli/CliJson.cs`, the registry line. Tests:
 
@@ -703,12 +766,15 @@ the V-shaped keys; (c) set one floor's generator branch to never fire: the floor
   `extract rule add|remove` need it"); a new section `## Finding secrets in config files (`extract`)`: the dry run in
   this version, D2's inputs, D6's rules (the lists, the exclusions, entropy), D8's two files and their validation, D9,
   D10's report and `--json` shape, D11's exit codes, and that no value or derived form is ever printed; the Files section
-  gains `detection.json` and `detection.json.lock`.
+  gains `detection.json` and `detection.json.lock` (config folder) and `/etc/tswap/detection-exclusions.json` and its
+  `.lock` (Linux and macOS).
 - `AGENTS.md`, "Privilege Boundary": `extract` in the no-sudo list ("refuses sudo; a dry run in 0.4's first step"),
   `extract rule add|remove` in the requires-sudo list.
-- `docs/security-model.md`: a short subsection "Detection rules for `extract`": the repository file only widens; the
-  operator file is changed through sudo commands, and like every file in the config folder a process running as the
-  vault user can still edit it (`:896`'s limit).
+- `docs/security-model.md`: a short subsection "Detection rules for `extract`": exclusions live only in
+  `/etc/tswap/detection-exclusions.json`, read only when it and every folder above it are root's and not group- or
+  other-writable (D8a; a file failing that is ignored with a warning); no exclusions on Windows; the widening and
+  repository files can only add detection, and like every file in the config folder the widening file can be edited by a
+  process running as the vault user (`:896`'s limit), which can at most take widening rules away.
 - `TswapTests/Docs/CommandReferenceTests.cs`: `MixedCommands` gains `"extract"`; `SudoTableDrive` gets drivers for the
   three rows. A new fact `Subcommands_Extract` asserts `["rule"]` (no existing assertion changes).
 
@@ -749,3 +815,8 @@ grammar and the fill engine (B2). Block, node and flow conversion (B5). `check -
 - r1 (2026-12-04, controller ruling): T72 owns the shared YAML layer and T73 consumes it. Task 2 gains A1
   (`Open(…, withComments)`), A2 (`YamlTokenKind.Comment`), A3 (`YamlSource.MaxDepth`), the rule that the scanner only runs
   under the Parser, and their tests (`pin: x: y` included).
+- r2 (2026-12-04, owner decisions on #171): exclusions move to the root-owned `/etc/tswap/detection-exclusions.json`
+  (D8, D8a: real path, every folder up to `/` root's and not group- or other-writable, else ignored with a warning; no
+  exclusions on Windows); the config folder's `detection.json` holds only widening lists; `extract rule add|remove`
+  write each kind to its file (D9); the residual-risk text (D12, Task 8) says the anti-goal now holds for exclusions;
+  `exclude_paths` skips count as not read, exit 2 (kept).
