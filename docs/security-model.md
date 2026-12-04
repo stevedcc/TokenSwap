@@ -2,8 +2,8 @@
 
 This page is for anyone deciding whether tswap fits their setup, or checking what a given vault
 protects against. It covers the sudo split, the threat model and its non-goals, what each kind of
-slot needs to unlock, the touch posture, what the vault password does and doesn't protect, and what
-a synced vault folder can't detect yet.
+slot needs to unlock, the touch posture, what the vault password does and doesn't protect, what
+a synced vault folder can't detect yet, and what a future quantum computer could break.
 
 The broker has its own threat model: [broker-threat-model.md](broker-threat-model.md).
 
@@ -913,3 +913,37 @@ How to share one, and the merge rules: [multi-machine.md](multi-machine.md#shari
   folder; the config folder before the first write), with a notice; only files you own. Under sudo,
   tswap does its file work as the folder's owner. (Windows: no change; files inherit
   the profile folder's permissions.)
+
+## Post-quantum status
+
+A vault folder can be copied today (a sync provider, a backup, a stolen laptop) and attacked later with a quantum
+computer ("harvest now, decrypt later"). Such a computer breaks RSA and elliptic curves (X25519, P-256) given the
+public key; it doesn't break AES-256, HMAC, HKDF or Argon2id. The full inventory, with the code behind each line:
+[design/2026-12-pq-inventory.md](design/2026-12-pq-inventory.md) (issue #487).
+
+**Quantum-safe now** (symmetric only): records, names and fingerprints (AES-256-GCM under keys from the vault key),
+the vault password and the `vault-password` file, export files, YubiKey OTP slots, FIDO2 slots, and Linux TPM slots
+(the TPM protects the sealed key with its own symmetric seed; the ECC or RSA primary key doesn't protect it).
+
+**Safe from a copied vault folder only because a public key isn't in it**, which is not a property to rely on:
+
+- the recovery slot (X25519): the recovery public key is never written;
+- Windows TPM slots (RSA-2048): the TPM key's public half is on that machine, not in the folder. With it, the slot
+  opens, vault password or not;
+- Secure Enclave slots (P-256): not yet checked whether the Enclave key blob in the keyring carries its public key.
+  Treat them as exposed. The vault password doesn't help here either.
+
+**Not quantum-safe:**
+
+- **The approve file** of `slot approve` (X25519): it holds both public keys and the wrapped vault key. Whoever keeps
+  a copy can open the vault once a quantum computer exists. Don't carry it through a synced folder, and delete it
+  after `slot accept`.
+- **The broker's HTTPS** to an upstream: a recorded session whose key exchange was classical can be decrypted later,
+  credential included. Linux with OpenSSL 3.5 offers a hybrid key exchange by default; Windows 11 needs it switched on.
+- **Signatures** (release files, the broker's ssh-agent keys): a forgery needs a quantum computer at the time it is
+  checked, so these are plan only.
+
+**The plan**, in order: a hybrid X25519 + ML-KEM wrap for the approve file, then for the recovery slot; Windows TPM and
+Secure Enclave slots that need the hardware **and** the vault password (#442, option A); an ML-KEM key in the Secure
+Enclave on macOS 26 and later; documented hybrid TLS for the broker; post-quantum signatures when Certum, Apple,
+Sigstore and OpenSSH offer them.
