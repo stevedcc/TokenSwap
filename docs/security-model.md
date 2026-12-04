@@ -921,29 +921,37 @@ computer ("harvest now, decrypt later"). Such a computer breaks RSA and elliptic
 public key; it doesn't break AES-256, HMAC, HKDF or Argon2id. The full inventory, with the code behind each line:
 [design/2026-12-pq-inventory.md](design/2026-12-pq-inventory.md) (issue #487).
 
-**Quantum-safe now** (symmetric only): records, names and fingerprints (AES-256-GCM under keys from the vault key),
-the vault password and the `vault-password` file, export files, YubiKey OTP slots, FIDO2 slots, and Linux TPM slots
-(the TPM protects the sealed key with its own symmetric seed; the ECC or RSA primary key doesn't protect it).
+**Quantum-safe now, at rest** (symmetric only): records (AES-256-GCM), record names and fingerprints (HMAC-SHA256),
+all under keys from the vault key; the vault password and the `vault-password` file; export files; YubiKey OTP
+slots; FIDO2 slots; Linux TPM slots (the TPM protects the sealed key with its own symmetric seed, not with its ECC or
+RSA primary key); and the recovery slot (its public key exists only for whoever holds the recovery key, and tswap
+never writes it). A FIDO2 unlock recorded off the USB or NFC link could be broken later; that needs a recording made
+at the time.
 
 **Safe from a copied vault folder only because a public key isn't in it**, which is not a property to rely on:
 
-- the recovery slot (X25519): the recovery public key is never written;
 - Windows TPM slots (RSA-2048): the TPM key's public half is on that machine, not in the folder. With it, the slot
   opens, vault password or not;
 - Secure Enclave slots (P-256): not yet checked whether the Enclave key blob in the keyring carries its public key.
   Treat them as exposed. The vault password doesn't help here either.
 
+Legacy single-slot TPM and Secure Enclave vaults keep the same wraps in `config.json`, with the same status.
+
 **Not quantum-safe:**
 
-- **The approve file** of `slot approve` (X25519): it holds both public keys and the wrapped vault key. Whoever keeps
-  a copy can open the vault once a quantum computer exists. Don't carry it through a synced folder, and delete it
-  after `slot accept`.
+- **The approve file** of `slot approve` (X25519). Its slot list and `vault-password` file are in the vault folder
+  anyway; what it adds is the vault key wrapped with X25519, both public keys beside it. Whoever keeps a copy can open
+  the vault once a quantum computer exists. Don't carry it through a synced folder, and delete it after `slot accept`.
+  Until `slot accept`, the joining machine's `config.json` also holds the slot's private key in plain text, which
+  opens the approve file with no quantum computer (#498).
 - **The broker's HTTPS** to an upstream: a recorded session whose key exchange was classical can be decrypted later,
-  credential included. Linux with OpenSSL 3.5 offers a hybrid key exchange by default; Windows 11 needs it switched on.
+  credential included. Whether a hybrid key exchange is negotiated depends on the OS and the upstream: OpenSSL 3.5
+  offers one by default (not verified through .NET, and distribution policies can change it), Windows 11 needs it
+  switched on, macOS is not checked.
 - **Signatures** (release files, the broker's ssh-agent keys): a forgery needs a quantum computer at the time it is
-  checked, so these are plan only.
+  checked, so these are plan only. The agent doesn't yet accept OpenSSH's post-quantum `ssh-mldsa44-ed25519` keys.
 
-**The plan**, in order: a hybrid X25519 + ML-KEM wrap for the approve file, then for the recovery slot; Windows TPM and
-Secure Enclave slots that need the hardware **and** the vault password (#442, option A); an ML-KEM key in the Secure
-Enclave on macOS 26 and later; documented hybrid TLS for the broker; post-quantum signatures when Certum, Apple,
-Sigstore and OpenSSH offer them.
+**The plan**, in order: a hybrid X25519 + ML-KEM wrap for the approve file; a check of the Secure Enclave blob;
+Windows TPM and Secure Enclave slots that need the hardware **and** the vault password (#442, option A); an ML-KEM key
+in the Secure Enclave on macOS 26 and later; documented hybrid TLS for the broker; `ssh-mldsa44-ed25519` keys in the
+agent; a hybrid recovery slot as hardening; post-quantum release signatures when Certum, Apple and Sigstore offer them.
