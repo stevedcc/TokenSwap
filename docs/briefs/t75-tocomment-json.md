@@ -47,7 +47,7 @@ Reproduced at 1d59eab with a throwaway test (not committed) through the command 
 | `nested.json` | `{ "db": { "pw": "Aaa…1" } }`, pretty | `    "pw": ""  # tswap: pw` | **no** | yes |
 | `crlf.json` | as `one.json`, CRLF | as `one.json`, CRLF kept | **no** | yes |
 | `noext` (no extension) | as `one.json` | as `one.json` | **no** (as JSON) | yes |
-| `two.json` | `"pw": "Aaa…1",`⏎`"token": "Bbb…2"` | `"pw"` line unchanged, `"token": ""  # tswap: token` | **no** | yes |
+| `two.json` | `{`⏎`  "pw": "Aaa…1",`⏎`  "token": "Bbb…2"`⏎`}` (`pw` on line 2, `token` on line 3) | line 2 unchanged, line 3 `  "token": ""  # tswap: token` | **no** | yes |
 | `two.yaml` | the same JSON text | the same as `two.json` | yes: YAML, `{'pw': 'Aaa…1', 'token': ''}` | yes |
 | `flow.json` | `{"pw": "Aaa…1"}` (one line) | unchanged | yes | yes |
 | `array.json` | `[`⏎`  "Aaa…1"`⏎`]` | unchanged | yes | yes |
@@ -66,7 +66,7 @@ Reproduced at 1d59eab with a throwaway test (not committed) through the command 
 `app.config`'s stderr: `  line 3:` / `  -        value="[REDACTED: pw]"` / `  +        value=""  # tswap: pw`, then
 `✓ 1 line(s) updated in …/app.config`.
 
-`two.json`'s stderr: the `token` diff, then `Warning: line 2: the value of 'pw' (or an encoded form of it) was left in
+`two.json`'s stderr: the line 3 (`token`) diff, then `Warning: line 2: the value of 'pw' (or an encoded form of it) was left in
 place: it is not a whole value that apply fills back (…)`, then `✓ 1 line(s) updated`. So the issue's guess about
 earlier members is not what happens: a member followed by `,` (or a one-line object or array) fails rule (b) and is
 left with a warning; only a value with nothing after it on its line is converted, and that one alone breaks the file.
@@ -75,8 +75,9 @@ left with a warning; only a value with nothing after it on its line is converted
 
 So: on a file read as JSON or XML the conversion breaks the file; on the same JSON text named `.yaml` it is correct
 today (YAML 1.2 is a superset of JSON and allows a `#` comment after a value in a multi-line flow collection) and must
-keep working. The rule below recognises JSON and XML by name and by content, and never refuses a `.yaml` or `.yml`
-name.
+keep working. The rule below recognises JSON and XML by name and by content. A `.yaml` or `.yml` name exempts
+JSON-shaped content (it is YAML), but not XML-shaped content: YAML is not a superset of XML, and the `app.config` text
+above under `values.yaml` breaks exactly as it does under its own name.
 
 The same throwaway run showed today's behaviour on three formats that must not be refused: `app.toml` (`[db]`⏎
 `password = "Aaa…1"`) becomes `password = ""  # tswap: pw`; `app.ini` (`[db]`⏎`password=Aaa…1`) becomes
@@ -98,17 +99,25 @@ What reads these files, and what that means here:
   single quotes and more, and also only `//` and `/* */` comments. None of them accepts `# tswap: …`.
 - **XML** 1.0: comments are `<!-- … -->` only; `#` text inside a tag is not well-formed, and inside element content it
   is text, which changes the value. A document starts (after an optional BOM; whitespace is allowed before the root
-  element but not before the declaration, which the rule accepts anyway) with the declaration `<?xml`, a comment
-  `<!--`, a `<!DOCTYPE`, or the root element `<` + a name start character (a letter, `_` or `:`; XML's
-  `NameStartChar` also allows other Unicode letters, which `char.IsLetter` covers). HTML documents start the same way
-  (`<!DOCTYPE html>`, `<html>`) and have no `#` comments either: they are refused as XML (the message says XML).
-- A UTF-8 BOM may precede any of them (`File.ReadAllText` drops it; the rule skips a U+FEFF too).
+  element but not before the declaration, which the rule accepts anyway) with the declaration `<?xml`, another
+  processing instruction `<?name`, a comment `<!--`, a markup declaration `<!DOCTYPE` (or, in a standalone DTD,
+  `<!ELEMENT`, `<!ATTLIST`, `<!ENTITY`, `<!NOTATION`), or the root element `<` + a name start character (a letter, `_`
+  or `:`; XML's `NameStartChar` also allows other Unicode letters, which `char.IsLetter` covers). HTML documents start
+  the same way (`<!DOCTYPE html>`, `<html>`) and have no `#` comments either: they are refused as XML (the message
+  says XML).
+- A UTF-8 BOM may precede any of them (`File.ReadAllText` drops it; the rule skips a U+FEFF too). System.Text.Json's
+  `JsonDocument.Parse(string, …)` does **not** skip one: probed on the pinned SDK 11.0.100, `"﻿[1, 2]\n"` throws
+  `'0xEF' is an invalid start of a value`, so the parse in rule (b) runs on the content without its leading U+FEFF.
+- JSON5 ends a `//` comment at CR, LF, U+2028 or U+2029 (ECMAScript's line terminators); System.Text.Json refuses
+  U+2028/U+2029 inside a comment ("Found invalid line or paragraph separator character while reading a comment",
+  probed). The skip below ends a `//` comment at all four, so such text is still looked at, not swallowed.
 - **YAML** reads JSON and accepts a `#` comment after whitespace, also inside a multi-line flow collection (the
   `two.yaml` row above). **TOML** and **INI** start with a `[table]` / `[section]` header line and accept `#` (INI
   also `;`). Template languages: Jinja, Go templates (Helm), Mustache and Handlebars start a tag with `{{`, `{%` or
   `{#`; no JSON, JSONC or JSON5 text starts with those (a key must follow `{`). None of these starts a tag with `<`.
-  The template forms that do start with `<` are `<%` (ERB, JSP, ASP) and `<?php` / `<?=` (PHP); `%`, `?` not followed
-  by `xml`, and `=` are not XML starts, so they are not refused (and are not XML).
+  The template forms that do start with `<` are `<%` (ERB, JSP, ASP) and `<?php` / `<?=` (PHP). `<%` and `<?=` are no
+  XML start (`%` and `=` are not name characters); `<?php` is shaped like a processing instruction and is excepted by
+  name. A YAML merge key `<<: *base` at the top of a file is no XML start either (`<` is not a name start).
 
 New `TswapCore/CommentlessFiles.cs`:
 
@@ -124,41 +133,52 @@ public static class CommentlessFiles
 Each returns `null` when `tocomment` may process the file, otherwise the format and the reason text that go into the
 message (Task 3).
 
+Every text comparison in both methods (name parts, `yaml`/`yml`, `php`) uses `StringComparison.OrdinalIgnoreCase`
+(the XML rule below tests character classes, so `<?XML` and `<!doctype` need no keyword comparison).
+
 **`ByName(string path)`.** Take the file name only (`Path.GetFileName(path)`; the folders never count), split it on
 `.`, and look at the parts after the first (`.json` alone gives `""` and `json`, so `json` counts). `null` when the
-last part is `yaml` or `yml` (ignoring case). Otherwise, walking the parts after the first from left to right, the
-first part that equals one of these (ignoring case, `StringComparison.OrdinalIgnoreCase`) decides:
+last part is `yaml` or `yml`. Otherwise, walking the parts after the first from left to right, the first part that
+equals one of these decides:
 
 - JSON: `json`, `jsonc`, `json5`, `jsonl`, `ndjson`;
-- XML, at any position: `xml`, `xsd`, `xsl`, `xslt`, `xaml`, `csproj`, `fsproj`, `vbproj`, `vcxproj`, `props`,
+- XML, at any position: `xml`, `xsd`, `xsl`, `xslt`, `dtd`, `xaml`, `csproj`, `fsproj`, `vbproj`, `vcxproj`, `props`,
   `targets`, `nuspec`, `resx`, `plist`, `svg`;
 - XML, **only as the last part**: `config` (`app.config`, `web.config`, `Web.Release.config`). Not at an earlier
   position, because `webpack.config.js`, `vite.config.ts`, `jest.config.mjs` are JavaScript tool configs, not XML.
 
 Reason: `its name has '.<that part as written>'`. So `config.json.j2`, `settings.json.bak`, `pom.xml.bak` and `.json`
-are refused; `config.json.yaml`, `jsonfile`, `webpack.config.js` and `web.config.bak` are not (the last is refused by
-content if it starts with `<`). The part goes into the message as written: `CliRunner.PrintError` makes the whole
-message terminal-safe.
+are refused; `config.json.yaml`, `jsonfile`, `config` (no dot), `webpack.config.js` and `web.config.bak` are not (the
+last is refused by content if it starts with `<`). The part goes into the message as written: `CliRunner.PrintError`
+makes the whole message terminal-safe.
 
-**`ByContent(string path, string content)`.** `null` when the file name's last part is `yaml` or `yml` (as above).
-Otherwise skip, from the start of `content`, any run of: U+FEFF, space, tab, CR, LF, a `//` comment (to the next CR or
-LF, or the end), a `/* … */` comment (an unterminated one runs to the end). At the first other character `c` (none
-left: `null`):
+**`ByContent(string path, string content)`.** Skip, from the start of `content`, any run of: U+FEFF, space, tab, CR,
+LF, a `//` comment (to the next CR, LF, U+2028 or U+2029, or the end), a `/* … */` comment (an unterminated one runs to
+the end). At the first other character `c` (none left: `null`):
 
-- `c` is `{`: JSON, **unless** the character after it is `{`, `%` or `#` (a template tag). Reason:
-  `its content starts with '{'`. Nothing else is checked: a JSON5 or JSONC object, a broken JSON file, and a YAML flow
-  mapping in a file not named `.yaml`/`.yml` are all refused (fail closed; the message tells a YAML file's owner what
-  to do).
-- `c` is `[`: JSON, unless **both** (a) the line from `c` to the next CR or LF (or the end) matches the table-header
-  pattern `^\[\[?[^\[\]{}\r\n]+\]\]?[ \t]*(?:[#;].*)?$` (`[db]`, `[a.b."c d"]`, `[[servers]]`, `[db] # note`), and (b)
-  the whole `content` does **not** parse with `JsonDocument.Parse(content, new JsonDocumentOptions { CommentHandling =
-  JsonCommentHandling.Skip, AllowTrailingCommas = true })` (a `JsonException` is "does not parse"; any other exception
-  propagates). Reason: `its content starts with '['`. A JSON array whose first line holds more than one bracket pair or
-  a `{` (`[` alone, `[{`, `[[1, 2],`) fails (a) and is refused without parsing, so the parser's depth limit (64) never
-  decides a refusal; a header-shaped first line that is JSON (`[1, 2]`, `["a"]`, `[ ]`) parses and is refused.
-- `c` is `<`: XML when the text after it starts with `?xml` (ignoring case), `!--`, `!DOCTYPE` (ignoring case), or a
-  character `d` with `char.IsLetter(d) || d is '_' or ':'`. Reason: `its content starts with '<'`. Otherwise (`<%`,
-  `<?php`, `<?=`, `<=`, `< a`, `<<EOF`, `<` at the end) `null`.
+- `c` is `{`: `null` when the file name's last part is `yaml` or `yml`. Otherwise JSON, **unless** the character
+  after it is `{`, `%` or `#` (a template tag). Reason: `its content starts with '{'`. Nothing else is checked: a JSON5
+  or JSONC object, a broken JSON file, and a YAML flow mapping in a file not named `.yaml`/`.yml` are all refused
+  (fail closed; the message tells a YAML file's owner what to do).
+- `c` is `[`: `null` when the file name's last part is `yaml` or `yml`. Otherwise JSON, unless **both** (a) the line
+  from `c` to the next CR or LF (or the end) matches the table-header pattern
+  `^\[\[?[^\[\]{}\r\n]+\]\]?[ \t]*(?:[#;].*)?$` (`[db]`, `[a.b."c d"]`, `[[servers]]`, `[db] # note`, `[db] ; note`),
+  and (b) `content` **without its leading U+FEFF, if any**, does **not** parse with
+  `JsonDocument.Parse(text, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas =
+  true })` (a `JsonException` is "does not parse"; any other exception propagates; the `JsonDocument` is disposed).
+  Reason: `its content starts with '['`. A JSON array whose first line holds more than one bracket pair or a `{` (`[`
+  alone, `[{`, `[[1, 2],`) fails (a) and is refused without parsing, so the parser's depth limit (64) never decides a
+  refusal; a header-shaped first line that is JSON (`[1, 2]`, `["a"]`, `[ ]`) parses and is refused. The parse runs
+  only for a header-shaped first line (TOML, INI), and fails at the first key there; config files are small, so its
+  cost (the text transcoded to UTF-8 once) is accepted. A bracket inside a quoted table key (`[a."[b]"]`) fails (a), so
+  such a file is refused: rare, and fail closed.
+- `c` is `<`, **under any name, `.yaml`/`.yml` included**: XML when the text after `<` starts with
+  - `?` + a name start character (`char.IsLetter(d) || d is '_' or ':'`), except `?php` (a PHP file);
+  - `!` + a letter (`<!DOCTYPE`, `<!ELEMENT`, `<!ATTLIST`, `<!ENTITY`, `<!NOTATION`), `!--` or `![` (`<![CDATA[`);
+  - a name start character (an element).
+
+  Reason: `its content starts with '<'`. Otherwise (`<%`, `<?php`, `<?=`, `<=`, `< a`, `<<EOF`, `<<: *base`, `<` at
+  the end) `null`.
 - any other `c`: `null`.
 
 Covered beyond the first value: the rule reads only the start of the file, so a second value, trailing text or a
@@ -168,7 +188,13 @@ of the file is TOML/INI as today. A file that *is* refused can never be processe
 
 Known gaps, processed as today (say so in the docs, Task 4): JSON- or XML-family text whose first significant
 character is none of `{`, `[`, `<` + an XML start (a JSON template starting with `{%- set … %}` or `{{`, an XML
-template starting with `<%`, in a file whose name has no listed part), and any such text under a `.yaml`/`.yml` name.
+template starting with `<%`, HTML with text before its first tag, in a file whose name has no listed part), and
+JSON-shaped text under a `.yaml`/`.yml` name (which is YAML, and converts correctly).
+
+Known false refusals (fail closed, no override; say so in the docs): `{`-rooted formats that do take `#` comments
+(Nix, HOCON with root braces, GYP, Xcode `.pbxproj`, EDN) and `<`-rooted ones that aren't XML (Apache `<IfModule …>`
+files, Vue single-file components) are refused as JSON or XML; non-XML files named `*.config` (`.mvn/maven.config`) or
+`*.props` are refused by name. None is a usual place for a secret; an override flag is out of scope.
 
 ## Task 1: `CommentlessFiles.ByName` and `CommentlessFiles.ByContent`
 
@@ -197,9 +223,10 @@ means `null`).
 | `pom.xml.bak` | `("XML", "its name has '.xml'")` |
 | `app.config` | `("XML", "its name has '.config'")` |
 | `Web.Release.CONFIG` | `("XML", "its name has '.CONFIG'")` |
-| one row each: `App.xaml`, `My.csproj`, `My.fsproj`, `My.vbproj`, `My.vcxproj`, `Directory.Build.props`, `x.targets`, `pkg.nuspec`, `Strings.resx`, `Info.plist`, `logo.svg`, `schema.xsd`, `t.xsl`, `t.xslt` | `("XML", "its name has '.<that extension>'")` |
+| one row each: `App.xaml`, `x.dtd`, `My.csproj`, `My.fsproj`, `My.vbproj`, `My.vcxproj`, `Directory.Build.props`, `x.targets`, `pkg.nuspec`, `Strings.resx`, `Info.plist`, `logo.svg`, `schema.xsd`, `t.xsl`, `t.xslt` | `("XML", "its name has '.<that extension>'")` |
 | `webpack.config.js` | — |
 | `web.config.bak` | — |
+| `config` (no dot) | — |
 | `config.json.yaml` | — |
 | `config.json.YML` | — |
 | `settings.xml.yaml` | — |
@@ -219,12 +246,15 @@ means `null`).
 | | U+FEFF `{"a":1}` | `{` |
 | | space, tab, CR, LF, then `{` | `{` |
 | | `// c⏎{⏎  "a": 1,⏎}⏎` | `{` |
+| | `// c` U+2028 `{⏎  "pw": "x"⏎}⏎` | `{` |
+| | `// c` U+2029 `{"a":1}` | `{` |
 | | `/* c */ {` | `{` |
 | | `{⏎  pw: 'x'⏎}⏎` (JSON5) | `{` |
 | | `{pw: x}⏎` (YAML flow, no YAML name) | `{` |
 | | `[⏎  {"a": 1}⏎]⏎` | `[` |
 | | `[⏎  {⏎    pw: 'x'⏎  }⏎]⏎` (JSON5) | `[` |
 | | `[1, 2]⏎` | `[` |
+| | U+FEFF `[1, 2]⏎` | `[` |
 | | `["a"]⏎` | `[` |
 | | `[ ]` | `[` |
 | | 5,000 `[` then 5,000 `]` | `[` |
@@ -232,6 +262,8 @@ means `null`).
 | | `[[servers]]⏎name = "a"⏎` | — |
 | | `["quoted key"]⏎a = 1⏎` | — |
 | | `[db] # note⏎pw = "x"⏎` | — |
+| | `[db] ; note⏎pw = x⏎` | — |
+| | `[a."[b]"]⏎pw = "x"⏎` | `[` (known false refusal) |
 | | `[db]` CRLF `pw=x` CRLF | — |
 | | `[db]` CR `pw=x` CR (lone CR) | — |
 | | `{{ ansible_managed }}⏎pw: x⏎` | — |
@@ -243,12 +275,18 @@ means `null`).
 | | `<!-- c -->⏎<a/>⏎` | `<` |
 | | `<!DOCTYPE html>⏎<html></html>⏎` | `<` |
 | | `<!doctype html>⏎` | `<` |
+| | `<!ELEMENT a (#PCDATA)>⏎` | `<` |
+| | `<!ENTITY pw "x">⏎` | `<` |
+| | `<![CDATA[x]]>⏎` | `<` |
+| | `<?mso-application progid="Excel.Sheet"?>⏎<a/>⏎` | `<` |
 | | U+FEFF `<a/>` | `<` |
 | | `  ⏎<_x/>` | `<` |
 | | `<:x/>` | `<` |
 | | `<é/>` | `<` |
 | | `<% if x %>⏎pw: x⏎` | — |
 | | `<?php echo 1; ?>⏎` | — |
+| | `<?PHP echo 1; ?>⏎` | — |
+| | `<<: *base⏎pw: x⏎` | — |
 | | `<?= $x ?>⏎` | — |
 | | `< a>` | — |
 | | `<<EOF⏎` | — |
@@ -262,30 +300,40 @@ means `null`).
 | | `/* unterminated {` | — |
 | `values.yaml` | `{⏎  "pw": "x"⏎}⏎` | — |
 | `values.YML` | `[⏎  1⏎]⏎` | — |
-| `values.yaml` | `<a/>⏎` | — |
+| `values.yaml` | `<a/>⏎` | `<` (XML is not YAML) |
+| `values.YML` | `<configuration>⏎  <add key="pw"⏎       value="x"⏎  />⏎</configuration>⏎` | `<` |
+| `values.yaml` | `<<: *base⏎pw: x⏎` | — |
 | `values.yaml.example` | `{⏎  "pw": "x"⏎}⏎` | `{` |
 
 **Invariant 1 (one generated test, `ByContent_EveryJsonTextWithAnObjectOrArrayRoot_IsRefused`):** a deterministic
 generator over: root {object `{"pw": "x"}`, array `[{"pw": "x"}]`, array `[1, 2]`, empty object, empty array} ×
 layout {pretty (the opening bracket alone on its line, members indented), compact (one line)} × prefix {none, U+FEFF,
 `"  \t"`, `"// c" + EOL`, `"/* c */ "`} × line ending EOL {LF, CRLF, CR} × suffix {none, EOL, `" // c"`}. For each
-generated text, first assert that `JsonDocument.Parse` with the options above accepts it (the generator is wrong
-otherwise), then that `ByContent("cfg", text)` is `("JSON", …)`. Count each root, layout, prefix and EOL value; assert
-every count is at least 1 and the total is 450, so a shape can't silently drop out.
+generated text, first assert that `JsonDocument.Parse` with the options above accepts the text **without its leading
+U+FEFF** (the generator is wrong otherwise; the parse refuses a U+FEFF, see "The rule"), then that
+`ByContent("cfg", text)` (with it) is `("JSON", …)`. Count each value of each dimension and assert the exact counts, so
+a shape can't silently drop out: each root 90, each layout 225, each prefix 90, each EOL 150, each suffix 150, total
+450.
 
 **Invariant 2 (`ByContent_EveryXmlDocument_IsRefused`):** root {`<?xml version="1.0"?>` + EOL + `<a x="1"/>`,
 `<a x="1"/>`, `<!-- c -->` + EOL + `<a/>`, `<!DOCTYPE a>` + EOL + `<a/>`, `<_b>t</_b>`} × prefix {none, U+FEFF} ×
 EOL {LF, CRLF, CR} × suffix {none, EOL}. A whitespace prefix is left out: XML refuses whitespace before `<?xml`. First
 assert that `System.Xml.Linq.XDocument.Parse` (test code only) accepts the text **without** its U+FEFF prefix (in a
 file the BOM is bytes the reader drops; `XDocument.Parse` on a string refuses the character, checked with .NET 11),
-then that `ByContent("cfg", text)` (with the prefix) is `("XML", …)`. Count each root, prefix and EOL value (each at
-least 1) and the total, 60.
+then that `ByContent("cfg", text)` (with the prefix) is `("XML", …)`, and that `ByContent("values.yaml", text)` is too
+(XML is refused under a YAML name). Assert the exact counts: each root 12, each prefix 30, each EOL 20, each suffix 30,
+total 60.
 
 Break-it-once: (1) delete the `[` branch: the `[⏎  {"a": 1}⏎]⏎` row and invariant 1 fail. (2) Drop the template-tag
 exception: the `{{ ansible_managed }}` row fails. (3) Drop the `yaml`/`yml` exception from `ByContent`: the
-`values.yaml` rows fail. (4) Remove `json` from the `ByName` list: the `config.json` row fails. (5) Drop condition (b)
-(no parse): the `[1, 2]⏎` row fails. (6) Delete the `<` branch: the `<configuration>` row and invariant 2 fail. (7)
-Let `config` count at any position: the `webpack.config.js` row fails.
+`values.yaml` `{` row fails. (4) Remove `json` from the `ByName` list: the `config.json` row fails. (5) Drop condition
+(b) (no parse): the `[1, 2]⏎` row fails. (6) Delete the `<` branch: the `<configuration>` row and invariant 2 fail.
+(7) Let `config` count at any position: the `webpack.config.js` row fails. (8) Parse the content with its U+FEFF: the
+U+FEFF `[1, 2]⏎` row fails. (9) Apply the `yaml`/`yml` exception to the `<` branch too: the `values.yaml` `<a/>` row
+and invariant 2 fail. (10) Drop U+FEFF from the skip: the U+FEFF `{"a":1}` row fails. (11) Drop the `//` skip: the
+`// c⏎{` row fails; end it at CR and LF only: the U+2028 row fails. (12) Drop the `/* */` skip: the `/* c */ {` row
+fails. (13) Compare `php` with `StringComparison.Ordinal`: the `<?PHP` row fails. (14) Compare name parts ordinally:
+the `settings.JSONC` row fails.
 
 ## Task 2: `tocomment` refuses extra and unknown arguments
 
@@ -308,14 +356,29 @@ may for `ingest`. A file whose name starts with `--` is named `./--x`. A single 
 Tests: new `[InlineData]` rows in `CommandArgumentErrorTests.AMissingOrExtraArgument_GivesTheCommandsUsage_BeforeAnyOtherCheck`
 (`:20-50`; the existing `tocomment` row `:31` stays as it is), each `"Usage: tswap tocomment <file> [--dry-run]"` with
 arguments: `tocomment a b`; `tocomment a b --dry-run`; `tocomment --dry-run`; `tocomment --dry-run --dry-run`;
-`tocomment a --dryrun`; `tocomment a --json`; `tocomment --json`; `tocomment --dry-run a b`. (The files need not
-exist: the usage check comes first.) And in Task 3's class one row: `tocomment --dry-run <values.yaml>` with
-`pw: A⏎` gives exit 0, the file unchanged, and the same stderr as `tocomment <values.yaml> --dry-run`.
+`tocomment a --dryrun`; `tocomment a --json`; `tocomment --json`; `tocomment --dry-run a b`; `tocomment --x`;
+`tocomment --`. (The files need not exist: the usage check comes first.)
+
+And the accepted shapes, in this task (new `TswapTests/ToCommentArgumentTests.cs`, a `FleetMachine` with
+`InitRecordVault`, `ingest pw` = `Aaaaaaaaaaaaaaaaaaaa1`; files by absolute path under the machine's folder; the
+file `values.yaml` holds `pw: Aaaaaaaaaaaaaaaaaaaa1⏎`, rewritten before each run):
+
+| Arguments | Exit | Outcome |
+|---|---|---|
+| `values.yaml --dry-run` (today's form, the reference) | 0 | file unchanged; its stderr is the reference |
+| `--dry-run values.yaml` | 0 | file unchanged; stderr equal to the reference |
+| `values.yaml --dry-run --dry-run` | 0 | file unchanged; stderr equal to the reference |
+| `-x` (no such file) | 1 | stderr holds `File not found: -x`, not `Usage:` |
+| the absolute path of a file named `--x` (holding `pw: Aaaaaaaaaaaaaaaaaaaa1⏎`), the form `./--x` takes | 0 | the file becomes `pw: ""  # tswap: pw⏎` |
+
+No output of any row contains `Aaaaaaaaaaaaaaaaaaaa1`.
 
 Existing tests that pass `tocomment` other arguments: none (every call is `<file>`, `<file> --dry-run` or
 `ToCommentBlockScalarTests.Mode(dryRun)`, `:551`, which is `[]` or `["--dry-run"]`).
 
-Break-it-once: put back `args is not [var filePath, ..]`: the `tocomment a b` and `tocomment a --dryrun` rows fail.
+Break-it-once: (1) put back `args is not [var filePath, ..]`: the `tocomment a b` and `tocomment a --dryrun` rows
+fail. (2) Drop the `Where` that removes `--dry-run` (take `args[0]` as the file): the `--dry-run values.yaml` row
+fails. (3) Refuse any argument starting with `-`: the `-x` row fails.
 
 ## Task 3: the command refuses JSON and XML files
 
@@ -333,11 +396,17 @@ In `ToCommentCommand.Execute`:
   time between reading and writing the file by the unlock, a key touch or a password.)
 - The refusal is a `TswapException` (exit code 1, the same as `File not found`). `CliRunner.PrintError` prints
   `\n❌ Error: ` and the message through `Validation.TerminalSafe`, so the path goes in as given (as `File not found`
-  does). The message, one line, `<F>` the format (`JSON` or `XML`), `<path>` the argument, `<prefix>` `ctx.Prefix`:
+  does). The message, one line, `<F>` the format (`JSON` or `XML`), `<path>` the argument, `<prefix>` `ctx.Prefix`;
+  the suggested command in backticks, as the repo quotes commands (`ElevatedCommand.For`, `ToCommentCommand.cs:38`):
 
   ```
-  <F> files are not supported by tocomment: '<path>' looks like <F> (<reason>). <F> has no '#' comments, so a '# tswap:' marker would break the file. File unchanged. If a program reads the file as <F>, keep the secret out of it and pass the value with '<prefix> run … {{name}}' (as an argument or an environment variable); if the file is YAML, give it a .yaml or .yml name.
+  <F> files are not supported by tocomment: '<path>' looks like <F> (<reason>). <F> has no '#' comments, so a '# tswap:' marker would break the file. File unchanged. If a program reads the file as <F>, keep the secret out of it and pass the value with `<prefix> run … {{name}}` (as an argument or an environment variable)<tail>.
   ```
+
+  `<tail>` is, for JSON, `; if the file is YAML, give it a name ending in .yaml or .yml` (a YAML name exempts
+  JSON-shaped content); for XML it is empty (a YAML name doesn't exempt XML-shaped content, so the advice would be
+  wrong). The message names no issue: a marker form for JSON (#171) does not exist yet, so the docs mention it, not
+  the message (#496 asked for a pointer to it "until that exists"; recorded in the amendment history).
 
 - `--dry-run` refuses the same way, with the same message and exit code 1 (a dry run of a refused file reports the
   refusal, not a preview). The file is never written in either mode.
@@ -346,10 +415,13 @@ In `ToCommentCommand.Execute`:
 folder run to skip such files in; that stays so (out of scope).
 
 Tests (new `TswapTests/ToCommentCommentlessRefusalTests.cs`, a `FleetMachine` with `InitRecordVault` as in
-`ToCommentContinuationCommandTests`; `ingest pw` = `A` = `Aaaaaaaaaaaaaaaaaaaa1`, `ingest token` = `B` =
-`Bbbbbbbbbbbbbbbbbbbb2`; clear `_m.Keys.Challenges` after the ingests). Each row runs with and without `--dry-run`
-(a `[Theory]` over the mode). `M(format, path, reason)` is `❌ Error: ` + the message above with those values and
-`tswap` as the prefix:
+`ToCommentContinuationCommandTests`; `ingest pw` = `Aaaaaaaaaaaaaaaaaaaa1`, `ingest token` = `Bbbbbbbbbbbbbbbbbbbb2`;
+in the table and below, `A` and `B` **stand for those two 21-character values**, never the single letters; clear
+`_m.Keys.Challenges` after the ingests). Each row runs with and without `--dry-run` (a `[Theory]` over the mode).
+`M(format, path, reason)` is `❌ Error: ` + the message above with those values, `tswap` as the prefix and the
+format's tail. "Pinned" for a processed row means: run that row before Task 3's code change, record its exact
+stderr through `Lf` (with the machine's path replaced by a placeholder if it differs per run), and assert equality
+with that record:
 
 | File (content) | Exit | stderr | File afterwards | Key challenges |
 |---|---|---|---|---|
@@ -359,17 +431,21 @@ Tests (new `TswapTests/ToCommentCommentlessRefusalTests.cs`, a `FleetMachine` wi
 | `crlf.json` (`one.json`'s text with CRLF) | 1 | trimmed, exactly the `.json` message | byte-identical | none |
 | `app.config` (`<configuration>⏎  <add key="pw"⏎       value="A"⏎  />⏎</configuration>⏎`) | 1 | trimmed, exactly `M("XML", path, "its name has '.config'")` | byte-identical | none |
 | `web` (the same XML) | 1 | ends with `M("XML", path, "its content starts with '<'")` | byte-identical | at least one |
+| `values.yaml` (the same XML) | 1 | ends with `M("XML", path, "its content starts with '<'")` (no YAML tail) | byte-identical | at least one |
 | `missing.json` (not created) | 1 | holds `File not found:`, not `files are not supported` | (absent) | none |
-| `two.yaml` (`{⏎  "pw": "A",⏎  "token": "B"⏎}⏎`) | 0 | as today: the line 3 diff and the line 2 warning | without `--dry-run`: exactly `{⏎  "pw": "A",⏎  "token": ""  # tswap: token⏎}⏎`; with it: unchanged | — |
-| `app.toml` (`[db]⏎password = "A"⏎`) | 0 | as today | without `--dry-run`: exactly `[db]⏎password = ""  # tswap: pw⏎` | — |
-| `t.j2` (`{{ ansible_managed }}⏎pw: A⏎`) | 0 | as today | without `--dry-run`: exactly `{{ ansible_managed }}⏎pw: ""  # tswap: pw⏎` | — |
+| `two.yaml` (`{⏎  "pw": "A",⏎  "token": "B"⏎}⏎`) | 0 | pinned (the line 3 diff and the line 2 warning) | without `--dry-run`: exactly `{⏎  "pw": "A",⏎  "token": ""  # tswap: token⏎}⏎`; with it: unchanged | — |
+| `app.toml` (`[db]⏎password = "A"⏎`) | 0 | pinned | without `--dry-run`: exactly `[db]⏎password = ""  # tswap: pw⏎` | — |
+| `t.j2` (`{{ ansible_managed }}⏎pw: A⏎`) | 0 | pinned | without `--dry-run`: exactly `{{ ansible_managed }}⏎pw: ""  # tswap: pw⏎` | — |
 
 For every row and mode: neither stdout nor stderr contains `A` or `B`. Compare stderr through `Lf` (as
 `ToCommentContinuationCommandTests` does). Compare files as bytes (`File.ReadAllBytes`).
 
 Break-it-once: (1) remove the `ByName` call: the `one.json` and `app.config` rows fail (exit 0, file changed). (2)
-Remove the `ByContent` call: the `cfg` and `web` rows fail. (3) Move the `ByName` call after the unlock: the `one.json`
-row's "no key challenges" fails.
+Remove the `ByContent` call: the `cfg`, `web` and `values.yaml` rows fail. (3) Move the `ByName` call after the
+unlock: the `one.json` row's "no key challenges" fails. (4) Change one word of the message (or give the refusal exit
+code 2): the `one.json` row fails. (5) Give XML the JSON tail: the `values.yaml` row fails. (6) Make `ByContent`
+refuse every `[` start: the `app.toml` row fails; every `{` start: the `t.j2` row fails; ignore the YAML name for `{`:
+the `two.yaml` row fails.
 
 ## Task 4: docs and release note
 
@@ -377,13 +453,18 @@ row's "no key challenges" fails.
   "Markers are not for JSON or XML: `tocomment` refuses such a file (below)."; after the paragraph at `:165-182`, a
   new paragraph: since 0.3.4 `tocomment` refuses a file that looks like JSON or XML, before changing anything and also
   with `--dry-run` (exit 1, the message's first sentence quoted), because neither has `#` comments. By name: a name
-  part `.json`, `.jsonc`, `.json5`, `.jsonl`, `.ndjson`, or `.xml`, `.xsd`, `.xsl`, `.xslt`, `.xaml`, the project and
-  build files (`.csproj`, `.fsproj`, `.vbproj`, `.vcxproj`, `.props`, `.targets`, `.nuspec`, `.resx`), `.plist`,
-  `.svg`, or a name ending in `.config`; unless the name ends in `.yaml` or `.yml`. By content: it starts, after white
-  space and `//` or `/* */` comments, with `{` (not a template tag `{{`, `{%`, `{#`), with `[` (unless its first line
-  is a TOML or INI table header and the file is not JSON), or with `<` and an XML start (`<?xml`, `<!--`, `<!DOCTYPE`,
-  or an element name; HTML counts). A file named `.yaml` or `.yml` is processed as before, JSON-shaped or not (YAML
-  reads the marker as a comment). The known gaps from "The rule". What to do instead: the message's advice.
+  part `.json`, `.jsonc`, `.json5`, `.jsonl`, `.ndjson`, or `.xml`, `.xsd`, `.xsl`, `.xslt`, `.dtd`, `.xaml`, the
+  project and build files (`.csproj`, `.fsproj`, `.vbproj`, `.vcxproj`, `.props`, `.targets`, `.nuspec`, `.resx`),
+  `.plist`, `.svg`, or a name ending in `.config`; unless the name ends in `.yaml` or `.yml`. By content: it starts,
+  after white space and `//` or `/* */` comments, with `{` (not a template tag `{{`, `{%`, `{#`), with `[` (unless its
+  first line is a TOML or INI table header and the file is not JSON), or with `<` and an XML start (`<?xml` or another
+  processing instruction other than `<?php`, `<!--`, `<!DOCTYPE` and the other `<!` declarations, `<![CDATA[`, or an
+  element name; HTML counts). A file named `.yaml` or `.yml` that starts like JSON is processed as before (YAML reads
+  the marker as a comment); one that starts like XML is refused (XML is not YAML). A refusal by content comes after
+  the vault is unlocked (a key touch, PIN or password may be asked first), because `tocomment` reads the file only
+  then; a refusal by name comes before. The known gaps and known false refusals from "The rule". What to do instead:
+  the message's advice; a marker form for JSON is planned in
+  [#171](https://github.com/stevedcc/TokenSwap/issues/171).
 - The same section: since 0.3.4 `tocomment` takes exactly one file and `--dry-run` (before or after it); any other
   argument is refused with its usage line.
 - In your report, the text of a release-note entry: `tocomment` on a pretty-printed JSON file (`.json`, or JSON
@@ -399,7 +480,11 @@ row's "no key challenges" fails.
 
 - A marker form for JSON or XML, or reading either structurally (#171).
 - `check`, `apply`, `redact` and `run` on JSON or XML files.
-- A folder mode for `tocomment`.
+- A folder mode for `tocomment`, and an option to override a refusal.
+- `redact`, `check` and `apply` also take `args is not [var filePath, ..]` (`RedactCommand.cs:15`, `CheckCommand.cs:17`,
+  `ApplyCommand.cs:17`) and ignore extra arguments silently: the same class as Task 2, for a follow-up issue. The skill
+  eval's shim (`evals/skill/shims/shim.py:432-446`) keeps accepting shapes the CLI now refuses; its scenarios use only
+  `tocomment config.yaml`.
 - Other formats without `#` comments (JavaScript and TypeScript configs such as `webpack.config.js`, CSV). Their own
   issue if wanted.
 
@@ -410,3 +495,15 @@ row's "no key challenges" fails.
   extra and unknown arguments with its usage line, matching `ingest` (new Task 2). The class became
   `CommentlessFiles` returning a format and a reason; the path and reason go into the message as given, since
   `CliRunner.PrintError` already makes it terminal-safe (round 0 said `Validation.Printable`).
+- Round 1 → 2 (GLM r1 + MiMo r1): XML-shaped content is refused under a `.yaml`/`.yml` name too (MiMo F1; the YAML
+  exemption now covers the `{` and `[` branches only), and the XML message has no YAML advice; the parse in rule (b)
+  drops a leading U+FEFF (GLM I-1, probed: `'0xEF' is an invalid start of a value`), and invariant 1 parses without
+  it; `//` comments end at U+2028/U+2029 too (MiMo F4); XML starts widened to any `<?name` except `<?php`, any `<!` +
+  letter, `<![`, plus `.dtd` by name (MiMo F3, GLM M-7); `OrdinalIgnoreCase` stated for every comparison (GLM M-3);
+  exact invariant counts (GLM M-4); Task 2 has its own accept-path tests, with `-x`, `--x`, `--` and a `--x` file (GLM
+  M-1, M-2); more rows and break-it-once mutations (MiMo F5, GLM M-5); pinned stderr defined; `A`/`B` defined; the
+  suggested command in backticks (GLM M-11); `two.json` evidence shows its braces (GLM M-10); known false refusals
+  listed (GLM M-6, M-8; no override); the unlock-before-content-refusal sentence in the docs (GLM M-13); #171 named in
+  the docs, not the message, a recorded divergence from #496's wording (MiMo F2, GLM M-14); sibling commands and the
+  eval shim under out of scope (GLM M-12); the `JsonDocument` disposed (GLM M-9; the parse's transcoding cost is
+  accepted, it runs only for TOML/INI-headed files).
