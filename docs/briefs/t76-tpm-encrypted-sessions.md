@@ -23,13 +23,15 @@ Read AGENTS.md and CLAUDE.md first, then:
 write the code. A break-it-once check per key test (name in the commit message which line you changed and which test
 failed). `./runtests.sh --unit` after each task; the full `./runtests.sh` at the end, and `./runtests.sh --tpm` against
 a local swtpm for Tasks 3 and 4 (as brief T17 did: `swtpm socket --tpm2 --tpmstate dir=<tmp> --server
-type=tcp,port=2321 --ctrl type=tcp,port=2322 --flags not-need-init,startup-clear`, never this machine's TPM, never
-`TSWAP_TEST_REAL_TPM`). No other hardware suites, no `ykman`, `sudo`, real YubiKeys or `~/.config/tswap`. Commits end
+type=tcp,port=2321 --ctrl type=tcp,port=2322 --flags not-need-init,startup-clear`). **Never use this machine's real
+TPM:** nothing the implementer runs opens `/dev/tpm*` (`/dev/tpm0`, `/dev/tpmrm0`), sets `TSWAP_TEST_REAL_TPM`, or leaves
+`TPM2TOOLS_TCTI` unset while running a tpm2-tools command or the `--tpm` suite; swtpm and the runner seam only. The
+real-TPM check is a manual controller step (see "Manual checks"). No other hardware suites, no `ykman`, `sudo`, real YubiKeys or `~/.config/tswap`. Commits end
 with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Explicit-path commits; no push, merge or rebase. No
 message, test failure text or log line contains a secret value. Stop and report when the brief can't be built as
-written. **No existing test's assertion changes except the three named in "Assertions that change"**, and those only
-once the owner has sanctioned them (asked in this brief's review); if any other assertion would change, stop and list
-it.
+written. **No existing test's assertion changes except the four in "Assertions that change"** (three tests,
+owner-sanctioned 2026-12-04); the commit that changes them names each test and line in its message. If any other
+assertion would change, stop and list it.
 
 ## What is wrong (evidence)
 
@@ -112,32 +114,40 @@ From tpm2-tools' source at tags 5.4, 5.6, 5.7 and 5.8 (each checked for the same
 | Ubuntu 26.04 resolute | 5.7 |
 
 No version is parsed. An older tpm2-tools (before 5.1) rejects `--hmac-session` with an options error, which is a failed
-start, and tswap refuses (Task 1); the message says 5.1 or later is needed. Only 5.7 and 5.8-era sources were *run*;
-5.4 and 5.6 were checked by source only (see "Manual checks").
+start, and tswap refuses (Task 1); the message says 5.1 or later is needed. 5.7 was run; 5.4, 5.6 and 5.8 were checked
+against their source, which the owner accepted on 2026-12-04 (no container run).
 
 ## Decisions
 
 - **Salted and bound to the primary tswap already rebuilds** (`-c <tmp>/primary.ctx`, the ECC P-256 one, or the RSA-2048
   one for a pre-#261 slot). No separate salt key: another primary would cost 0.26 s to 8.2 s more per operation (#261's
   table), and the primary is already loaded in this operation. Measured on the SLB 9665: the salted start takes 0.9 s,
-  `tpm2_sessionconfig` 0.14 s, the flush 0.12 s, so an unlock there is about 1.2 s slower.
+  `tpm2_sessionconfig` 0.14 s, the flush 0.12 s, so an unlock there is about 1.2 s slower (accepted by the owner,
+  2026-12-04).
 - **All four paths get a session:** seal with and without the password (the key crosses on create either way), unseal
   with and without (the unsealed key is the secret). The session is the commands' **authorisation** session, so the
   stretched password's HMAC uses the salted session key.
 - **No fallback, ever.** If the session can't be started, checked or used, the operation fails; tswap never retries
   without it. A TPM that refuses AES-128-CFB parameter encryption fails at the start.
 - **Checked, not assumed:** after starting, tswap runs `tpm2_sessionconfig` and refuses unless both `decrypt` and
-  `encrypt` are set (a safety net against a tool change; the source sets both today).
+  `encrypt` are set (a safety net against a tool change; the source sets both today). The owner keeps it (2026-12-04).
 - **The session file lives in its own memfd** (`tswap-tpm-session`, empty at creation, inherited like the auth memfd),
   open for the whole operation and closed in a `finally`. Never a file in the temp folder: it holds the session key.
 - **Flushed on every path once the start was attempted**, by `tpm2_flushcontext /proc/self/fd/<s>` in a `finally`. On a
   path that is already failing, the flush is best-effort and never replaces the exception. On the success path its exit
-  code is checked like every other tpm2-tools call in this class (`:58-61`): a failed flush fails the operation, and an
-  unseal zeroes the recovered bytes before throwing. A tswap process killed between start and flush leaves one saved
+  code is checked like every other tpm2-tools call in this class (`:58-61`): a failed flush fails the operation (owner,
+  2026-12-04: strict), and an unseal zeroes the recovered bytes before throwing. A tswap process killed between start and flush leaves one saved
   session on the TPM until it restarts; nothing can flush it without flushing other programs' sessions.
-- **Existing sealed objects are unchanged:** a session changes the transport, not the object. Every slot sealed since
-  v0.2.0 still unseals; no migration, no format or header change. Checked on swtpm: a v0.2.0-style RSA-2048 package, with
-  and without auth, unsealed through `-p session:<ctx>` / `session:<ctx>+file:-`.
+- **No file or slot format change: sessions change the transport only.** The sealed object (its `TPM2B_PUBLIC` and
+  `TPM2B_PRIVATE`), the package layout (`len(pub) LE32 | pub | priv`), the `TSTP` header and flags, the primary
+  templates and the slot format are all unchanged, so existing and new sealed objects are byte-format identical; no
+  migration, no re-enrolment. The session only wraps the command and response parameters in transit; the TPM builds the
+  object from the same decrypted `TPM2B_SENSITIVE_CREATE` and template. Checked on swtpm while drafting: an object created
+  through the salted session printed name-alg sha256, attributes `fixedtpm|fixedparent|userwithauth` (0x52), type
+  keyedhash, scheme null, exactly the fields today's `-a` gives (a side-by-side print against a session-less seal was not
+  made; Task 3's test makes it), and v0.2.0-style RSA-2048 packages made without
+  any session, with and without auth, unsealed through `-p session:<ctx>` / `session:<ctx>+file:-`. Task 3's
+  `SessionSealedObject_HasTheSameFormat` pins this.
 - **Error codes keep their values.** `TPM_RC_AUTH_FAIL` carries the session number: `0x08E + TPM_RC_S (0x800) + (1 <<
   8)` = `0x98E` for session 1, and the authorising session is still session 1 on both commands (checked on swtpm: a
   wrong auth through the salted session gives `Esys_Unseal(0x98E)`, exit 3). `TPM_RC_LOCKOUT` (`0x921`) is a warning
@@ -342,6 +352,7 @@ format, checked on swtpm and on `/dev/tpmrm0`), lowercase hex.
 | `Wire_SealWithoutPassword_CarriesNoKey` | `[TpmFact]` | `Seal(key)` | floor `00000153`; no key hex |
 | `Wire_UnsealWithPassword_ReturnsNoKeyInClear` | `[TpmFact]` | seal untraced, then traced `Unseal(pkg, true, pw)` | right key returned; floor `0000015e`; neither the key's hex nor the stretched bytes' hex |
 | `Wire_UnsealWithoutPassword_ReturnsNoKeyInClear` | `[TpmFact]` | as above, no password | same |
+| `SessionSealedObject_HasTheSameFormat` | `[TpmFact]` | `Seal(key, pw)` through tswap and `TpmTestTools.V020Seal(key, pw)`; split both packages; `tpm2_print -t TPM2B_PUBLIC` on each public part | the two prints are equal line for line except the `keyedhash:` (unique) line |
 | `SealUnseal_LeavesNoSession` | `[TpmSimulatorFact]` | read `tpm2_getcap handles-saved-session` and `handles-loaded-session`; seal and unseal with a password; read both again | both lists unchanged |
 
 The failure text names the test's pattern by role ("the key", "the stretched password"), never its value.
@@ -356,7 +367,8 @@ WrongPassword_OneTpmAttempt_RightMessage` (`0x98E` through the salted session), 
 Test first: the four wire tests fail today (the key's hex is in the dumps); quote that. Break-it-once: drop the session
 from unseal (as in Task 2) → `Wire_UnsealWithPassword_ReturnsNoKeyInClear` fails on the key; drop `-P session:` from
 create → `Wire_SealWithPassword_CarriesNeitherAuthNorKey` fails on both patterns; remove `FlushSession` →
-`SealUnseal_LeavesNoSession` fails.
+`SealUnseal_LeavesNoSession` fails; drop `userwithauth` from the password create's `-a` →
+`SessionSealedObject_HasTheSameFormat` fails.
 
 ### Task 4: docs
 
@@ -370,7 +382,7 @@ create → `Wire_SealWithPassword_CarriesNeitherAuthNorKey` fails on both patter
   saved session).
 - No README or CHANGELOG entry here (the release notes are written at release).
 
-## Assertions that change (owner's sanction needed)
+## Assertions that change (owner-sanctioned 2026-12-04)
 
 All in `TswapTests/Tpm2ArgvTests.cs`, because the argv they pin is what this brief changes:
 
@@ -382,24 +394,23 @@ All in `TswapTests/Tpm2ArgvTests.cs`, because the argv they pin is what this bri
 | `RsaUnseal_Argv_PinnedRsaTemplate_FlushBeforeEachStep` | `:197-206` | the 7-call list | unseal rows 1-11 with the RSA template, normalised |
 
 Everything else in those tests (`:59-64`, `:66-69`, `:71-72`, `:181-182`) keeps its assertion. `FakeTpm2Tools` and
-`Call.Normalised` are helpers and change as Task 2 says. If the owner declines, the implementer stops before Task 2.
+`Call.Normalised` are helpers and change as Task 2 says. The Task 2 commit message names the three tests and the lines
+(`:65`, `:70`, `:166-180`, `:197-206`) and says "owner-sanctioned 2026-12-04".
 
-## Manual checks (for the controller, not the implementer)
+## Manual checks (for the controller, not the implementer; the implementer never touches a real TPM)
 
 - **Real TPM:** on the owner's SLB 9665 workstation and the router's PTT: `tswap init --tpm --password` in a scratch vault,
   `create`, lock, read (unseal through the session), wrong password once (expect the wrong-password text), then
   `tpm2_getcap handles-saved-session` shows no session left by tswap. Optionally repeat one unlock with
   `TSS2_LOG=tcti+trace` and grep the dump for the scratch vault's key: no match. Record the unlock time against
   before.
-- **Older tools by run, not only by source:** Debian 12 (5.4) and Ubuntu 24.04 (5.6) containers with their own
-  tpm2-tools, against a host swtpm: the `--hmac-session -c` start, `-P session:` on create, `session:<ctx>+file:-` on
-  unseal, flush by file. (Attempted while drafting; the container run wasn't permitted in that session.)
 - Existing slots on the router's vault still open after the upgrade (no re-enrolment).
 
 ## Out of scope
 
 - An active interposer that substitutes the primary's public key in the `TPM2_CreatePrimary` response (it would learn the
-  salt). Pinning the primary's name in the slot at enrolment and checking it before salting is a separate issue to file.
+  salt). Pinning the primary's name in the slot at enrolment and checking it before salting: follow-up filed (0.4; a
+  slot format change).
 - Windows TPM (CNG Platform Crypto Provider) and its bus traffic.
 - Any change to the sealed object, its attributes, the `TSTP` header, the primary templates or the slot format.
 - Closing the memfds' inheritance window with close-on-exec plus explicit inheritance (needs a different process
@@ -408,4 +419,8 @@ Everything else in those tests (`:59-64`, `:66-69`, `:71-72`, `:181-182`) keeps 
 
 ## Amendment history
 
-(none yet)
+- 2026-12-04, owner decisions: the four `Tpm2ArgvTests` assertion changes sanctioned (gate before Task 2 removed; the
+  commit names them); +1.2 s per unlock on the SLB 9665 accepted and the attribute check kept; a failed flush on the
+  success path fails the operation; primary-name pinning is a filed follow-up (0.4); the source check of 5.4/5.6
+  suffices (container manual check removed). Added: the explicit no-format-change statement with
+  `SessionSealedObject_HasTheSameFormat`, and the rule that the implementer never uses the real TPM.
