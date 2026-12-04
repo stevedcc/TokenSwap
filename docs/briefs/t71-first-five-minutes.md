@@ -126,7 +126,7 @@ if [ -z "${BASH_VERSION:-}" ]; then
   fi
   case "${0##*/}" in
     -*|sh|dash|ash|busybox|bash|rbash|ksh|ksh93|mksh|lksh|oksh|loksh|pdksh|posh|yash|zsh|csh|tcsh|fish|rc|es|osh|oil|sash|hush|nu|elvish|xonsh)
-      echo "This install script needs bash, and it wasn't started from a file it can run again (it was piped in, or its file is named like a shell or a command on PATH). Save it to a file with another name, then run: bash <that file>" >&2
+      echo "This install script needs bash, and it wasn't started from a file it can run again (it was piped in, or its name is a shell's or a command's on PATH). Save it to a file and run: bash ./<that file>" >&2
       exit 1
       ;;
   esac
@@ -134,43 +134,46 @@ if [ -z "${BASH_VERSION:-}" ]; then
     */*) ;;
     *)
       if command -v "$0" >/dev/null 2>&1; then
-        echo "This install script needs bash, and it wasn't started from a file it can run again (it was piped in, or its file is named like a shell or a command on PATH). Save it to a file with another name, then run: bash <that file>" >&2
+        echo "This install script needs bash, and it wasn't started from a file it can run again (it was piped in, or its name is a shell's or a command's on PATH). Save it to a file and run: bash ./<that file>" >&2
         exit 1
       fi
       ;;
   esac
   if ! head -n 3 -- "$0" 2>/dev/null | grep -q '^# tswap install script'; then
-    echo "This install script needs bash, and it wasn't started from a file it can run again (it was piped in, or its file is named like a shell or a command on PATH). Save it to a file with another name, then run: bash <that file>" >&2
+    echo "This install script needs bash, but the file it was started from doesn't begin with the tswap install script's header (an incomplete copy, lines added before it, or it was piped in). Write it again with: tswap installscript > installTswap.sh, then run: bash installTswap.sh" >&2
     exit 1
   fi
   if ! command -v bash >/dev/null 2>&1; then
     echo "This install script needs bash, which isn't installed (or isn't on PATH). Install bash, then run: bash <this file>" >&2
     exit 1
   fi
-  TSWAP_INSTALL_REEXEC=1
-  export TSWAP_INSTALL_REEXEC
+  export TSWAP_INSTALL_REEXEC=1
   exec bash "$0" "$@"
 fi
 unset TSWAP_INSTALL_REEXEC
 ```
 
-The order is the point: every check of `$0` comes before anything reads a file, and the bash check comes last, so a
-piped script on a machine without bash is told to save it to a file (it has no file to run). What `$0` can be, and what
-happens. Fail closed: the guard re-runs only a file that was named on the command line (its name is no shell's, and a
-bare name is not a command on `PATH`) and starts with the tswap header:
+The order is the point: every check of `$0`'s name comes before anything reads a file, and the bash check comes last,
+so a piped script on a machine without bash is told to save it to a file (it has no file to run). The marker is
+**exported** (`export TSWAP_INSTALL_REEXEC=1`): a plain assignment would die with the replaced process, the second run
+would not see it, and a `bash` that isn't bash would loop. What `$0` can be, and what happens. Fail closed: the guard
+re-runs only a file that starts with the tswap header and whose name is no listed shell's; a bare name is refused when
+it is a command on `PATH`, and otherwise still gated by the header check:
 
 | How it was started | `$0` | Outcome |
 |---|---|---|
-| `bash file`, `./file` | the file | no re-exec (`BASH_VERSION` set) |
-| `sh file` where `sh` is bash (Fedora, macOS) | the file | no re-exec: bash in POSIX mode runs the script |
-| `sh file` / `dash file` / `zsh file` / `ksh file`, bash on PATH | the file | `exec bash file` |
-| `sh file`, no bash (busybox ash) | the file | the "isn't installed" message, exit 1 |
-| `sh < file`, `cat file \| sh`, `curl … \| sh`, `sh -s` | the shell's argv[0]: a shell name, a path to one (`/usr/bin/dash`) or a login form (`-sh`) | the "save it to a file" message, exit 1, **without reading any file**: a file named `sh` or `dash` in the current folder is never run |
+| `bash installTswap.sh`, `./installTswap.sh` | the script | no re-exec (`BASH_VERSION` set) |
+| `sh installTswap.sh` where `sh` is bash (Fedora, macOS) | the script | no re-exec: bash in POSIX mode runs the script |
+| `sh installTswap.sh` / `dash …` / `zsh …` / `ksh …`, bash on PATH | the script | `exec bash installTswap.sh` |
+| `sh installTswap.sh`, no bash (busybox ash) | the script | the "isn't installed" message, exit 1 |
+| `sh < installTswap.sh`, `cat installTswap.sh \| sh`, `curl … \| sh`, `sh -s` | the shell's argv[0]: a shell name, a path to one (`/usr/bin/dash`) or a login form (`-sh`) | the "save it to a file" message, exit 1, **without reading any file**: a file named `sh` or `dash` in the current folder is never run |
 | a shell name the list misses, from stdin | that bare name, which is a command on `PATH` (that is how the shell was started) | refused by the `command -v` check, without reading a file |
-| a shell the list misses, started by a path from stdin (`/opt/x/newsh < file`) | that path | `head` reads that path (the shell's own binary), which doesn't start with the tswap header: the "save it to a file" message |
-| `bash` on PATH is not bash (a wrapper that runs dash, a busybox applet) | the file | the second run sees `TSWAP_INSTALL_REEXEC` and stops with the "didn't run it as bash" message: no `exec` loop |
+| a shell the list misses, started by a path from stdin (`/opt/x/newsh < installTswap.sh`) | that path | `head` reads that path (the shell's own binary), which doesn't start with the tswap header: the "doesn't begin with the header" message |
+| a bare argv[0] the list misses and `PATH` doesn't have (`exec -a newsh dash < installTswap.sh`) | `newsh` | `head` reads `./newsh` if it exists: run only if its first lines are the tswap header (a copy of this script); otherwise the "doesn't begin with the header" message. Residual, accepted: only a header-bearing file of that exact name in the current folder runs |
+| a file named on the command line that lacks the header (an incomplete download, lines added before it) | the file | the "doesn't begin with the header" message, which says how to write it again |
+| `bash` on PATH is not bash (a wrapper that runs dash, a busybox applet) | the script | the second run sees `TSWAP_INSTALL_REEXEC` and stops with the "didn't run it as bash" message: no `exec` loop |
 | a file named like a shell (`sh`), or a bare name that is also a command on `PATH` (`sh tswap` with `tswap` installed) | that name | refused with the "save it to a file" message, which says to use another name (`sh ./tswap` still works: a name with a slash is not looked up) |
-| `BASH_VERSION` set in the environment, started by dash | the file | the guard is skipped and dash stops at `set -euo pipefail` or `CLEANUP=()`, as before this brief: nothing is installed. Accepted limitation (no POSIX test tells bash from a shell with that variable exported; fail closed) |
+| `BASH_VERSION` set in the environment, started by dash or busybox ash | the script | the guard is skipped and the shell stops at `set -euo pipefail` or `CLEANUP=()`, as before this brief: nothing is installed. Accepted limitation, fail closed for shells that reject those lines; under zsh with a forged `BASH_VERSION` the script runs under zsh, as before this brief (no regression). A `BASH_VERSINFO` array probe could close it, but whether dash rejects `${BASH_VERSINFO[0]}` while parsing (which would break the guard for every dash user) can't be measured here; not taken |
 
 Shell options given to `sh` (`sh -x file`) are not passed on to bash; the script sets its own options. The guard holds
 no `sudo`, `BINARY=`, `pgrep` or `kill` (existing tests search the script for those). `TSWAP_INSTALL_REEXEC` is not a
@@ -227,20 +230,22 @@ in the expected text is the test's own bash's (`bash -c 'echo ${BASH_VERSINFO[0]
 | Test | Run (uid from the `id` shim) | Outcome |
 |---|---|---|
 | `Dash_RunsTheScriptAgainWithBash` (`[DashFact]`) | `<dash> installTswap.sh`, normal `PATH`, uid 1000 | exit 0, stdout exactly `reached under bash <major>.…` (one line, version not `none`), stderr empty |
-| `Dash_WithoutBash_SaysSoAndStops` (`[DashFact]`) | `<dash> <full path of installTswap.sh>`, `PATH` = the shim folder only, holding links to the real `head` and `grep` (resolved by the test) and no `bash` | exit 1, stderr equals the "isn't installed" message plus a newline, stdout empty |
+| `Dash_WithoutBash_SaysSoAndStops` (`[DashFact]`) | `<dash> installTswap.sh` with the cwd the script's folder (the bare-name branch a real `sh installTswap.sh` takes), `PATH` = the shim folder only, holding links to the real `head` and `grep` (resolved by the test) and no `bash` | exit 1, stderr equals the "isn't installed" message plus a newline, stdout empty |
 | `Dash_BareNameOnPath_IsRefused` (`[DashFact]`) | cwd holds the cut script named `tswapinst`; the shim folder (first on `PATH`) holds an executable `tswapinst` that writes `ran` to a file; run `<dash> tswapinst` | exit 1, stderr equals the "save it to a file" message plus a newline; the shim's file doesn't exist |
-| `Dash_FromStdin_SaysSaveItToAFile` (`[DashFact]`, theory-like loop over `sh` and `dash`) | `bash -c 'exec -a "$1" "$2"' _ <name> <dash>` with the cut script on stdin, cwd a fresh folder holding **files named `sh` and `dash`** that start with the real header and then `echo planted; exit 0` | exit 1, stderr equals the "save it to a file" message plus a newline, stdout has no `planted` |
-| `Dash_BashThatIsNotBash_StopsInsteadOfLooping` (`[DashFact]`) | `<dash> installTswap.sh`, `PATH` = the shim folder, then the normal `PATH`; the shim folder has a `bash` shim that appends a line to `bash.log`, exits 99 when the log already has three lines, else runs `exec <dash> "$@"` | exit 1, stderr equals the "didn't run it as bash" message plus a newline; `bash.log` has one line |
+| `Dash_FromStdin_EveryListedName_IsRefused` (`[DashFact]`, a loop over every name of the list, `-sh` for `-*`) | `<bash> -c 'exec -a "$1" "$2"' _ <name> <dash>` (both by full path) with the cut script on stdin; cwd a fresh folder holding a file of that name that starts with the real header and then `echo planted; exit 0`; `PATH` = a shim folder holding links to the real `bash`, `head` and `grep` and nothing else (so `command -v <name>` finds none of the names except `bash`, and only the list can refuse them) | for each name: exit 1, stderr equals the "save it to a file" message plus a newline, stdout has no `planted`; the failure text names the row |
+| `TheShellNameList_IsPinned` (`[Fact]`) | the generated text | the line after `case "${0##*/}" in` is exactly `    -*\|sh\|dash\|ash\|busybox\|bash\|rbash\|ksh\|ksh93\|mksh\|lksh\|oksh\|loksh\|pdksh\|posh\|yash\|zsh\|csh\|tcsh\|fish\|rc\|es\|osh\|oil\|sash\|hush\|nu\|elvish\|xonsh)`, and the test's own list (shared with the row above) is that list: removing a name fails it |
+| `Dash_FileWithoutHeader_SaysWriteItAgain` (`[DashFact]`) | `<dash> broken.sh` (cwd its folder), `broken.sh` = the cut script with lines 2 and 3 (the header) removed | exit 1, stderr equals the "doesn't begin with the header" message plus a newline |
+| `Dash_BashThatIsNotBash_StopsInsteadOfLooping` (`[DashFact]`) | `<dash> installTswap.sh`, `PATH` = the shim folder, then the normal `PATH`; the shim folder has a `bash` shim that appends a line to `bash.log`, exits 99 when the log already has three lines, else runs `exec <dash> "$@"` (so the script is run again by dash, and only an exported marker stops it) | exit 1, stderr equals the "didn't run it as bash" message plus a newline; `bash.log` has exactly one line |
 | `Bash_RunsItOnce` (`[UnixFact]`) | `bash installTswap.sh`, uid 1000 | exit 0, stdout is exactly one `reached under bash` line |
 | `PosixModeBash_RunsIt` (`[UnixFact]`) | `bash --posix installTswap.sh` (`sh` on Fedora and macOS), uid 1000 | exit 0, stdout is exactly one `reached under bash` line |
 | `TheLinuxScript_ParsesInPosixModeBash` (`[UnixFact]`) | `bash --posix -n` over the **whole** generated script (with and without a module) | exit 0. A comment says its limit: bash's parser accepts `CLEANUP=()` even in POSIX mode, so it can't see the #492 class; the dash tests are the proof of that |
-| `TheGuard_IsBeforeTheFirstBashOnlyLine` (`[Fact]`) | the generated text | `exec bash "$0" "$@"` comes before `set -euo pipefail` and before `CLEANUP=()`; the script still starts `#!/usr/bin/env bash`; the header line is `# Review this script, then run it with bash: bash <this file>`; the `case "${0##*/}" in` line comes before the `command -v "$0"` line, which comes before the `head -n 3` line, which comes before `if ! command -v bash`. Every `IndexOf` is asserted `>= 0` before it is compared (an `a < b` on a missing `a` would pass) |
+| `TheGuard_IsBeforeTheFirstBashOnlyLine` (`[Fact]`) | the generated text | `exec bash "$0" "$@"` comes before `set -euo pipefail` and before `CLEANUP=()`; the script still starts `#!/usr/bin/env bash`; the header line is `# Review this script, then run it with bash: bash <this file>`; the `case "${0##*/}" in` line comes before the `command -v "$0"` line, which comes before the `head -n 3` line, which comes before `if ! command -v bash`, which comes before `export TSWAP_INSTALL_REEXEC=1`, which comes before `exec bash "$0" "$@"`. Every `IndexOf` is asserted `>= 0` before it is compared (an `a < b` on a missing `a` would pass) |
 | `AsRoot_InstallBinary_RunsWithoutSudo` (`[UnixFact]`) | `bash -c` over `set -euo pipefail` + Prelude + `install_binary <src> <temp>/sub/tswap sudo`; uid 0; `sudo` shim logs and exits 97 | exit 0; the target holds the source's bytes, mode 0755; no `sudo.log`; stdout has the root line with the run's `$HOME`; no `tswap.new.*` left |
 | `NotRoot_InstallBinary_UsesSudo` (`[UnixFact]`) | the same, uid 1000, `sudo` shim logs then runs `"$@"` | exit 0, target in place; `sudo.log` has exactly five lines, starting `mkdir -p `, `mktemp `, `cp -f `, `chmod 0755 `, `mv -f `; stdout has no `Installing as root` |
 | `AsRoot_TheModuleStep_RunsSemoduleDirectly` (`[UnixFact]`) | Prelude + the generated text from `# sbin_tool NAME` up to (not including) the first occurrence of the search string `"if [ -e /usr/local/libexec/tswap-broker ]; then\n"`, newline included, as `InstallScriptUpgradeTests.cs:89` searches (the broker-copy block, so the test doesn't depend on that file existing on the machine; the module step's one-line `if [ -e … ]; then BROKER_PENDING=1; fi` stays), script made with `Cil`; uid 0; shims `sudo` (logs, exits 97), `semodule` (logs; for `-l` prints `tswap-broker 1.0`), `restorecon` (logs) | exit 0; `semodule.log` is `-l` then `-i <dir>/tswap-broker.cil`; no `sudo.log` |
 | `AsRoot_TheCleanUp_NeedsNoSudo` (`[UnixNonRootFact]`) | Prelude, uid 0, `sudo` shim logs and exits 97, an `rm` shim that logs and then runs the real `rm` (resolved by the test), then `CLEANUP+=(<folder>/f)` where `<folder>` is mode 0555 (so the plain `rm` fails and the `\|\| sudo rm` branch is taken), then `false` | exit not 0; `rm.log` has exactly two lines, both `-rf <folder>/f` (the plain `rm`, then the root `sudo` function's); no `sudo.log`; the file is still there (nothing could remove it). In `finally` the test restores the folder's mode, then deletes its temp folder |
 
-A full run of the whole script as root can't be tested (it writes `/usr/local/bin`); the pieces above are the script's
+Every test deletes the temp folders it made in `finally`. A full run of the whole script as root can't be tested (it writes `/usr/local/bin`); the pieces above are the script's
 own text, cut where existing tests cut it.
 
 Break-it-once:
@@ -248,11 +253,15 @@ Break-it-once:
    must fail on a machine with dash (exit not 0).
 2. Change `= 0` to `= 1`: `AsRoot_InstallBinary_RunsWithoutSudo` and `AsRoot_TheCleanUp_NeedsNoSudo` must fail. Delete
    `|| sudo rm -rf "$p" 2>/dev/null` from `on_exit`: `AsRoot_TheCleanUp_NeedsNoSudo` must fail (one `rm.log` line).
-3. Delete the first `case … esac`: `Dash_FromStdin_SaysSaveItToAFile` must fail (`planted`); delete the
-   `command -v "$0"` block: `Dash_BareNameOnPath_IsRefused` must fail.
+3. Delete the first `case … esac`: `Dash_FromStdin_EveryListedName_IsRefused` must fail (`planted`, on every row but
+   `bash`) and `TheShellNameList_IsPinned` must fail (locally); delete `csh` from the list: both must fail again; delete
+   the `command -v "$0"` block: `Dash_BareNameOnPath_IsRefused` must fail; delete the header check:
+   `Dash_FileWithoutHeader_SaysWriteItAgain` must fail.
 4. Delete the `TSWAP_INSTALL_REEXEC` check: `Dash_BashThatIsNotBash_StopsInsteadOfLooping` must fail (exit 99).
+5. Change `export TSWAP_INSTALL_REEXEC=1` to a plain `TSWAP_INSTALL_REEXEC=1`: `Dash_BashThatIsNotBash_StopsInsteadOfLooping`
+   must fail (exit 99, three `bash.log` lines) and `TheGuard_IsBeforeTheFirstBashOnlyLine` must fail (locally).
 
-This machine has no dash, so mutations 1 (dash half), 3 and 4 can't run here: write "not run (no dash)" for them in
+This machine has no dash, so the dash halves of mutations 1, 3 and 5, and mutation 4, can't run here: write "not run (no dash)" for them in
 the commit message. Running them is part of the controller's acceptance: on the PR's Ubuntu CI legs (`CI_REQUIRE_DASH`
 makes the tests run there), once with the code and once per mutation on a scratch branch, or on a machine with dash.
 
@@ -377,7 +386,8 @@ internal static partial class IcuStartupCheck
         && env("DOTNET_SYSTEM_GLOBALIZATION_APPLOCALICU") is null or ""
         && !loadIcu();
 
-    /// <summary>The runtime's own ICU probe (pal_icushim.c): 1 when it loaded ICU, 0 otherwise; never aborts.</summary>
+    /// <summary>The runtime's own ICU probe (pal_icushim.c): 1 when it loaded ICU, 0 when no ICU library opens. Once one
+    /// opens, a missing symbol or data makes it abort, as the runtime's own start would.</summary>
     [LibraryImport("libSystem.Globalization.Native", EntryPoint = "GlobalizationNative_LoadICU")]
     private static partial int LoadIcuNative();
 
@@ -472,11 +482,11 @@ that: report what you measured; a larger number is not a reason to stop.
   anything. tswap needs ICU unless .NET's invariant mode is switched on (`DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` or
   `true`), which tswap doesn't support: it switches Unicode normalisation off (#463).
 - `docs/install.md`, "Installing with installscript" (`:300-312`), after the Linux/macOS block: `sh installTswap.sh`
-  works too (the script runs itself again with bash; without bash it says so); logged in as root on a machine without
+  works too (where `sh` isn't bash, the script runs itself again with bash; without bash it says so); logged in as root on a machine without
   `sudo` (Proxmox VE, minimal Debian) the system steps run directly and the script says "Installing as root"; the
-  per-user parts go wherever `$HOME` points (the script prints the folder): root's home on a root login, but a caller's
-  home under `sudo -E`, `env_keep`, plain `su`, `su -m` or `su -p`, where they would be written root-owned: run the
-  script as yourself instead. Where `sh` isn't bash (Debian, Ubuntu, Alpine), `sh < installTswap.sh`,
+  per-user parts go wherever `$HOME` points (run as root, the script names that folder in its "Installing as root"
+  line): root's home on a root login and under plain `su`, but a caller's home under `sudo -E`, `env_keep`, `su -m` or
+  `su -p`, where they would be written root-owned: run the script as yourself instead. Where `sh` isn't bash (Debian, Ubuntu, Alpine), `sh < installTswap.sh`,
   `cat installTswap.sh | sh` and `curl … | sh` are refused: save the script to a file and run that.
 - `docs/vault-password-and-agent.md:24-28` and `docs/security-model.md:811-813` describe tswap running in invariant
   mode "as in a musl image without `icu-libs`": after Task 3 such an image stops with the ICU message. Reword both to
@@ -570,3 +580,29 @@ Round 3 (MiMo r2, GLM r2 minors, 2026-12-04). Milestone moved to 0.3.4 (owner).
 - GLM nit 1 (accepted): the bash check moved after the `$0` checks.
 - GLM nit 2 (accepted): the refusal message says to use another name.
 - GLM nit 5 (accepted): the cut's search string includes the newline.
+
+Round 4 (MiMo r3, GLM r3, 2026-12-04).
+
+- MiMo F1 (checked: the round-3 guard already had `export TSWAP_INSTALL_REEXEC` on the line after the assignment, so the
+  loop guard worked; accepted as hardening): one line, `export TSWAP_INSTALL_REEXEC=1`, the body says why, the text test
+  pins its place, and break-it-once 5 proves `Dash_BashThatIsNotBash_StopsInsteadOfLooping` (whose `bash` shim runs the
+  script again with dash) fails without the export.
+- MiMo F2, GLM Important 1 (accepted): the stdin test now loops over every listed name with a `PATH` of only `bash`,
+  `head` and `grep`, so the list alone refuses; `TheShellNameList_IsPinned` pins the list's exact contents;
+  break-it-once 3 rewritten.
+- MiMo F3 (accepted): the fail-closed sentence is qualified, and the residual row (a bare name not on `PATH`, gated by
+  the header) is back.
+- MiMo F4 (a) accepted: the limitation row is scoped to shells that reject the bash-only lines, zsh noted. (b) not taken:
+  the `BASH_VERSINFO` probe can't be measured here (no dash; extracting it was refused), and a parse-time rejection in
+  dash would break the guard for every dash user.
+- MiMo F5 (accepted): the docs say the root line names the folder (every root-owned-files case runs as root). A
+  `$HOME` vs `SUDO_USER` warning stays out of scope.
+- MiMo nits (accepted): the header check has its own message; the docs' re-exec parenthetical is scoped to where `sh`
+  isn't bash.
+- GLM Minor 1 (accepted): the header check prints its own message (incomplete copy: write it again); the other message
+  says `bash ./<that file>`, which also works with `.` on `PATH`. New test `Dash_FileWithoutHeader_SaysWriteItAgain`.
+- GLM Minor 2 (accepted, checked against util-linux `su(1)`: plain `su` sets `HOME`): "plain `su`" moved to root's side.
+- GLM nit 1 (rejected): the body already says `TryGetStringValue`; `TryStringValue` appears nowhere in it.
+- GLM nits 2, 3, 4, 5, 6 (accepted): "`$0`'s name"; table rows say `installTswap.sh`, not `file`; `Dash_WithoutBash` runs
+  the bare name from the script's folder; every test deletes its temp folders; the `LoadIcu` summary no longer says
+  "never aborts".
