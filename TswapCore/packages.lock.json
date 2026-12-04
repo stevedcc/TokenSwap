@@ -25,13 +25,13 @@
       },
       "Yubico.YubiKey": {
         "type": "Direct",
-        "requested": "[1.18.1, 1.18.1]",
-        "resolved": "1.18.1",
-        "contentHash": "zaBUQOOMg9zYU80uN6HECmWodLvQnJ49/5gtW1OUWvIc5IPDGevQKlL51MQsInlkcQbM7lBia+MU1r6oukQEzw==",
+        "requested": "[1.18.2, 1.18.2]",
+        "resolved": "1.18.2",
+        "contentHash": "ZKSte0ZOk+B1Zfsqao6t1DlUUxAgu6IsOsQDYldSgy2Vyl98p+OU4MwT1YwRuG/U2sDANpG5SYT2MEbAebHUFQ==",
         "dependencies": {
           "CommunityToolkit.Diagnostics": "8.4.2",
-          "Microsoft.Bcl.AsyncInterfaces": "10.0.14",
-          "Yubico.Core": "1.18.1"
+          "Microsoft.Bcl.AsyncInterfaces": "10.0.15",
+          "Yubico.Core": "1.18.2"
         }
       },
       "CommunityToolkit.Diagnostics": {
@@ -46,8 +46,8 @@
       },
       "Microsoft.Bcl.AsyncInterfaces": {
         "type": "Transitive",
-        "resolved": "10.0.14",
-        "contentHash": "HCu9NbiXDh9++j4eRNRHCOiKPw/7I5UEJlFIRaDM3v0+ttZaH8p8rjxSWfNgP2cGv5JAa4EZnmc/nlcUOTFlpA=="
+        "resolved": "10.0.15",
+        "contentHash": "FgW54xgaEM6RGqJQxJpxYJ9RzqXyCtZya77B1VdAJLIepgwuTLvbwdcJgyJNbD7gHiYEnbiI/u0P8x1xBTbU0A=="
       },
       "Microsoft.Bcl.HashCode": {
         "type": "Transitive",
@@ -56,11 +56,11 @@
       },
       "Yubico.Core": {
         "type": "Transitive",
-        "resolved": "1.18.1",
-        "contentHash": "RGbcmI+QVHcd81r7hlxXfc0X8DWJBNXEkCbweqCizJ8bJ/izlvgCX0TOZFzOUQKLVT8+31vuoEaIIUoFyOI9fg==",
+        "resolved": "1.18.2",
+        "contentHash": "H7uHCNngsGwkftVJm5pY2p+PRSrc2XRGgQEvE9TcmV+lFY63OVcZA61ZtW2/1H7uOkj6qcVbW6qLqZWHzI2Irw==",
         "dependencies": {
           "CommunityToolkit.Diagnostics": "8.4.2",
-          "Microsoft.Bcl.AsyncInterfaces": "10.0.14",
+          "Microsoft.Bcl.AsyncInterfaces": "10.0.15",
           "Microsoft.Bcl.HashCode": "6.0.0",
           "Yubico.NativeShims": "1.18.1"
         }
