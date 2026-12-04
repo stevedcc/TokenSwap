@@ -77,7 +77,7 @@ That leaves room for the operator mode later, and keeps a root-owned file from b
   `vault` | `run` | `previous`, `reason`: a code from the refusal table), and `summary` counts. Source-generated
   serialisation, as `CliJsonContext` uses.
 - **`--prefix`** replaces the file part of derived names (see Ingest).
-- **Exit codes (my call):** check's are 0 for OK, 1 for missing, 2 for warnings (`CheckCommand.cs:88-93`), and every
+- **Exit codes (3 decided by the owner, 2026-12-04):** check's are 0 for OK, 1 for missing, 2 for warnings (`CheckCommand.cs:88-93`), and every
   `TswapException` exits 1 (`CliHost.cs:111`). Extract keeps those meanings and adds 3:
 
   | Code | Meaning | Precedence |
@@ -180,7 +180,8 @@ refuses with the marker's line.
 Conflicts: `plain` with `single`; `literal` with `folded`; chomping or indent without a block kind; `node` with
 `nodeK`; any block word or `node` word in a JSON file.
 
-**Colon-joined, not the space-separated form in the owner's decision 4 (my call, fail-closed).** I checked this
+**Colon-joined, not the space-separated form first proposed in the owner's decision 4 (decided by the owner,
+2026-12-04).** I checked this
 against copies of today's `apply` regexes (`Apply.cs:10`, `:14`, `:17`, `:20`), and the owner's spelling doesn't
 make older versions refuse:
 
@@ -313,13 +314,14 @@ left in place until that brief lands.
   safe in the vault. Its span stays as it was, and it is reported as a plaintext secret left in place, with its name
   and what the human must do. The exceptions are `not-storable` (refusal table): that value isn't stored, and the
   report says so.
-- **B6, `check` flags leftovers by fingerprint.** It builds the metadata matcher that `redact` uses and scans every file
-  it checks for stored values in any variant. Each hit is a result with status `plaintext` and the secret's name
-  (`  ✗ NAME (line N): plaintext value of a stored secret`), and it counts like a missing secret, exit 1
-  **(my call)**. **This changes `check`'s behaviour:** today it opens the vault only when it finds markers
-  (`CheckCommand.cs:22-32`), and with B6 it opens it for every scanned file.
+- **B6, `check --plaintext` flags leftovers by fingerprint (opt-in; decided by the owner, 2026-12-04).** With the
+  flag, `check` unlocks the vault as `redact` does (metadata only), builds the same matcher and scans every file it
+  checks for stored values in any variant. Each hit is a result with status `plaintext` and the secret's name
+  (`  ✗ NAME (line N): plaintext value of a stored secret`), counted like a missing secret, exit 1 **(my call)**; it
+  also runs when the files hold no markers. **Plain `check` is unchanged:** it still opens the vault only when it
+  finds markers (`CheckCommand.cs:22-32`) and never scans for plaintext.
 - The skill text from `tswap prompt` gains a rule: after `extract` exits 3, don't read the listed files until the
-  human has fixed them and `tswap check` passes.
+  human has fixed them and `tswap check --plaintext` passes.
 
 ## Threat model
 
@@ -334,7 +336,7 @@ left in place until that brief lands.
   as `[key]` **(my call)**.
 - **Equality is the one disclosure** ("already in the vault as X"), as `tocomment` makes it today.
 - **A file with leftovers still holds plaintext:** the agent must not read it until it is fixed (the skill rule, and
-  `check` from B6). Extract doesn't burn those secrets, because nothing has seen them. An agent that reads the file
+  `check --plaintext` from B6). Extract doesn't burn those secrets, because nothing has seen them. An agent that reads the file
   afterwards burns them as usual. Values already in git history are reported as exposed: rotate them and burn them.
 - **Rules from the repository** can only widen detection, so an agent writing `.tswap/detection.json` can't hide a
   secret. Exclusions come only from the sudo-changed file.
@@ -349,7 +351,7 @@ left in place until that brief lands.
 | B3 extract YAML | ingest, names, dedupe, fields, plan/verify/commit/write, leftovers and exit 3, dry run with the vault, the skill rule; converts the B3 rows | B1, B2 | after both |
 | B4 extract JSON | JSON planning and rewrite | B3 | after B3 |
 | B5 blocks and node positions | words `literal`/`folded`/`strip`/`keep`/`indentN`/`node`/`nodeK` in fill and extract; flips the B5 rows from left in place to converted | B2, B3 | after B3 |
-| B6 `check` plaintext leftovers | status `plaintext` by fingerprint | (none; `SecretMatcher` exists) | any time |
+| B6 `check --plaintext` | opt-in status `plaintext` by fingerprint; plain `check` unchanged | (none; `SecretMatcher` exists) | any time |
 | #496 `tocomment` refuses JSON | | | any time |
 | B7 `tocomment` on the parser (#470), 0.4 | | B1's scanner | after B1 |
 
@@ -409,10 +411,10 @@ the rows.
 - The exact tables of the docs task (docs/commands.md `extract` section, `check`'s new statuses, the `charset` field
   row, the marker vocabulary).
 
-## Questions still for the owner
+## Owner decisions on the design's questions (2026-12-04, design approved)
 
-1. **Marker spelling:** colon-joined words (`pin:plain`) instead of the decision's `pin plain`, because today's
-   `apply` silently fills the space form double-quoted (table above). Confirm.
-2. **Exit code 3** for "plaintext secrets left in place", next to 0, 1 and 2.
-3. **`check` opens the vault for every scanned file** (B6) to find leftovers, where today it does so only when
-   markers exist. Accept, or behind a flag (`check --plaintext`)?
+1. **Marker spelling:** colon-joined words (`pin:plain`, `pin:previous:plain`), because today's `apply` silently
+   fills the space form double-quoted (table above). Decided.
+2. **Exit code 3** for "plaintext secrets left in place", next to 0, 1 and 2. Decided.
+3. **Leftovers in `check`:** opt-in, `check --plaintext` (unlocks like `redact`); plain `check` is unchanged.
+   Decided.
