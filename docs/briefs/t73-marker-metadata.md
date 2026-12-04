@@ -7,7 +7,7 @@ Milestone 0.4. Brief B2 of the approved #171 design (`docs/design/2026-12-171-bo
 `origin/main` at 1d59eab; branch `brief/t73`; every citation is at 1d59eab unless it names the design branch.
 
 Read AGENTS.md and CLAUDE.md first, then: the design's sections "The marker vocabulary", "Refusal table" and "Tests",
-and the spike record's section 1 (`docs/design/2026-12-171-bootstrap-spike.md` on the same branch); `TswapCore/Apply.cs`
+and the spike record's section 1 (`docs/design/2026-12-171-bootstrap-spike.md` on the same branch); T72's brief (`docs/briefs/t72-extract-detect.md` on `brief/t72` at 2d01640: "Interfaces", D3, D5, Tasks 1 and 2, whose `TswapCore/Yaml/` layer this brief consumes); `TswapCore/Apply.cs`
 (the regexes `:10`, `:14`, `:16`, `:17`, `:20`, `:23`; `ApplySecretsReporting` `:45-168`, its #311 refusal `:69-77`
 and unknown-marker refusal `:79-82`; `EscapeForDoubleQuotes` `:216-233`; `IsControlCharacter` `:205-206`);
 `TswapCore/Check.cs` (`MarkerRegex` `:8`, `MarkerRef` `:15`, `ScanFile` `:24-53`, `SecretStatus` `:144`,
@@ -136,10 +136,10 @@ yet), and Helm templates and other non-YAML files keep working.
 UTF-8 BOM). Nothing is written, warned or reported unless every step passes; any refusal is a `TswapException` and
 nothing is filled.
 
-1. **Read** with `YamlSpanReader.Read` (D5). Not valid YAML: `Line {L}, column {C}: the file isn't valid YAML, so its
+1. **Read** with `MarkerYaml.Read` (D5). Not valid YAML: `Line {L}, column {C}: the file isn't valid YAML, so its
    marker words can't be filled; nothing was filled.` (L and C from the exception's position; the parser's own message
-   is never shown: it can carry input, design "Parsing"). Deeper than 64: `Line {L}: the file nests deeper than 64
-   levels; nothing was filled.` Note that `key: ""# tswap: x:plain` (no space before `#`) is not valid YAML (probe
+   is never shown: it can carry input, design "Parsing"). Deeper than 64 (B1's rule: the event that would make the
+   open mappings and sequences 65): `Line {L}, column {C}: the file nests deeper than 64 levels; nothing was filled.` Note that `key: ""# tswap: x:plain` (no space before `#`) is not valid YAML (probe
    below), so it is refused here, where today's engine inserts the space.
 2. **Markers are comments.** A marker comment is an inline comment event whose source text (`text[Start..End)`)
    matches `^#\s*tswap\s*:\s*` and whose first `AnyMarkerRegex` match starts at the comment's start. For each: the
@@ -152,7 +152,8 @@ nothing is filled.
 4. **Target.** The scalar event right before the marker comment event must be: not a key; style `DoubleQuoted` or
    `SingleQuoted`; value `""`; no anchor and no tag; inside a mapping whose `MappingStart` style is `Block`; preceded
    by its key, a scalar with `IsKey` that starts on the same line; and its token ends on the comment's line. Line
-   numbers count `\n` before an offset, plus one. Otherwise:
+   numbers are the 1-based `Line` of the token spans (B1's `YamlTokenSpan.Line`) and of the comment event's `Start`.
+   Otherwise:
    `Line {N}: '# tswap: {tail}' must follow an empty quoted value of a key on the same line (key: ""  # tswap: {tail}); nothing was filled.`
    (A sequence entry, a value on its own line, `? k`, flow collections, anchors and tags are B5's `node` words.)
 5. **Values.** In file order, each marker's secret is resolved exactly as today (`:84-103`: the "not found",
@@ -174,34 +175,45 @@ nothing is filled.
    `(token, value, written)` where written is the text without its outer quotes (plain: the value; single: the
    `''`-escaped text; double: the escaped text), as today's `Report` (`:50-57`).
 
-**D5. `YamlSpanReader` (the interface shared with T72).** `TswapCore/Yaml/YamlSpanReader.cs`, public (B3's extract
-lives in TswapCli):
+**D5. The YAML layer is B1's (T72); T73 consumes it.** Controller ruling (2026-12-04): T72 owns
+`TswapCore/Yaml/` (T72 brief `docs/briefs/t72-extract-detect.md` on `brief/t72` at 2d01640, Task 2): `YamlTokenKind`,
+`YamlTokenSpan(Kind, Start, End, Line, Column)`, `SpanRecordingScanner` (with `Tokens` and
+`TryFindScalar(long endIndex, out int tokenIndex)`), `YamlSource.WithoutBom` and `YamlSource.Open`, the depth cap of 64
+and message-free errors. T73 defines no reader, scan or exception type of its own in `TswapCore/Yaml/`. It needs three
+**additions to that layer**, which the controller carries to T72 (interface requirements on T72):
+
+- **A1, comments.** `YamlSource.Open(string textWithoutBom, out SpanRecordingScanner scanner, bool withComments = false)`:
+  `skipComments: !withComments`. The default keeps B1's behaviour exactly. With comments on, YamlDotNet's parser emits
+  `Comment` events (with `Start`/`End` marks and `IsInline`) between the other events, and the scalar events and their
+  token spans are the same (probe below).
+- **A2, the comment token kind.** `YamlTokenKind.Comment` (appended last), so `Tokens` labels a `Tokens.Comment` as
+  such and not `Other`. `TryFindScalar` is unaffected.
+- **A3, one depth constant.** `YamlSource.MaxDepth = 64`, used by B1's own depth check, so B1 and T73 can't drift.
+
+T73's own helper, `TswapCore/Markers/MarkerYaml.cs` (internal), on top of that layer:
 
 ```csharp
-namespace TswapCore.Yaml;
+namespace TswapCore.Markers;
 
-/// <summary>One parsing event with the source span of its token ([Start, End) in UTF-16 code units of the string read).</summary>
-public sealed record YamlNode(ParsingEvent Event, int Start, int End);
+/// <summary>One parsing event, with the span of its token for a scalar (B1's TryFindScalar: the token, not the event,
+/// which would include anchors and tags) and of the event otherwise; Start/End in UTF-16 code units of the text read,
+/// Line 1-based.</summary>
+internal sealed record MarkerYamlNode(ParsingEvent Event, int Start, int End, int Line);
 
-public sealed record YamlScan(IReadOnlyList<YamlNode> Nodes);
-
-/// <summary>Thrown for input that isn't valid YAML or nests too deep; the message never holds parser text or input.</summary>
-public sealed class YamlReadException(int line, int column, bool tooDeep) : TswapException(…)
-{ public int Line { get; } … public int Column { get; } … public bool TooDeep { get; } … }
-
-public static class YamlSpanReader
+internal static class MarkerYaml
 {
-    public const int MaxDepth = 64;
-    public static YamlScan Read(string text);
+    /// <summary>YamlSource.WithoutBom, then YamlSource.Open(text, out scanner, withComments: true), every event read
+    /// into nodes (indices against the original text). A YamlException, or an event that would make the open mappings
+    /// and sequences more than YamlSource.MaxDepth, throws MarkerYaml.Invalid(line, column, tooDeep), a TswapException
+    /// carrying D4.1's text: the parser's message and the exception are never kept (not even as inner).</summary>
+    public static IReadOnlyList<MarkerYamlNode> Read(string text);
 }
 ```
 
-`Read` runs YamlDotNet's `Parser` over an `IScanner` decorator around `new Scanner(reader, skipComments: false)` that
-records each `Tokens.Scalar` and `Tokens.Comment` with its `Start.Index`/`End.Index`; a `Scalar` node's span is its
-**token's** span (matched by `End`, as the spike found: the event span includes anchors and tags), every other node's
-span is its event's. It stops with `TooDeep` when the running sum of `NestingIncrease` passes 64, and turns every
-`YamlException` into `YamlReadException` from `e.Start` (no message kept). The reflection serialiser
-(`YamlDotNet.Serialization`) is never used.
+Every read also runs with comments off (B1's default `Open`) and must give the same non-comment events with the same
+spans; a difference refuses as not valid YAML (a guard against the comment mode parsing differently from the mode B1
+detects with). The reflection serialiser (`YamlDotNet.Serialization`) is never used; B1's `YamlDotNetUsageTests` guards
+that.
 
 Probe (YamlDotNet 18.1.0, a throwaway console run on 2026-12-04, Parser over a recording scanner with comments on):
 `pin: ""  # tswap: pin:plain` gives the scalar `[5,7)` DoubleQuoted then a `Comment` event `[9,27)` inline; the
@@ -213,13 +225,13 @@ errors, `x<U+0085>y` and `x<U+2028>y` are line breaks (parse error at 2:1), and 
 re-parse as one plain scalar with the same text. **A `Scanner` iterated on its own (without the parser) did not
 terminate on `pin: x: y`**: only ever use the scanner under the `Parser`.
 
-**Coordination with T72 (B1, drafted in parallel).** B1 needs the same span reader for extract. Whichever of T72 and
-T73 merges first adds the `YamlDotNet` package reference (`[18.1.0]` in `TswapCore.csproj`, with a comment as the
-other packages have, and the three regenerated `packages.lock.json`, AGENTS.md "Lock files") and `YamlSpanReader`;
-the other merges `main` and uses it, keeping its own tests. If T72 lands a reader with a different shape, the T73
-implementer adapts `MarkerFill` to it as long as it gives: scalar token spans, comment events with spans and
-`IsInline`, mapping styles, the depth cap and an error position without parser text; if it lacks one of those, stop
-and report.
+**Merge order with T72.** Whichever of T72 and T73 merges first adds YamlDotNet (`[18.1.0]` in `TswapCore.csproj`,
+written exactly as T72's Task 1 fixes the line, and the three regenerated `packages.lock.json`, AGENTS.md "Lock
+files"). If T72 has merged when T73 is built, merge `main` first and add only A1 to A3 (if T72 already has them, add
+nothing to `TswapCore/Yaml/`). If T73 is built first, Task 1 creates `TswapCore/Yaml/SpanRecordingScanner.cs` and
+`YamlSource.cs` with exactly T72's Task 2 signatures and behaviour plus A1 to A3, and T72 then merges `main` and drops its
+own copies of those two files. Either way there is one scanner in the code base. If T72's layer as merged can't give
+D4 and D7 what they need, stop and report.
 
 **D6. Plain-safe and single-safe (parser-first: YAML 1.2.2 `ns-plain-first`, `ns-plain-safe(c)`, `nb-ns-plain-in-line`,
 `c-printable`, and YAML 1.1's line breaks).** Both are pre-filters; D7's re-parse is authoritative, so a value both
@@ -241,7 +253,7 @@ Flow indicators inside the value (`a,b[c]`) are allowed: plain-safe in block con
 `SingleSafe(v)`: S1 = P2 (an empty value is allowed: `''`). Tab is refused although YAML 1.2 allows it in quotes, as
 today's engine treats it (`:130-131`).
 
-**D7. Verification (shape-independent).** Read the filled text with `YamlSpanReader`. It must parse, and pairwise with
+**D7. Verification (shape-independent).** Read the filled text with `MarkerYaml.Read`. It must parse, and pairwise with
 the original's nodes: the same count and the same event type; scalars with the same `IsKey`, anchor and tag; mapping
 and sequence starts with the same style; comments with the same text and `IsInline`, each on the same line as before;
 every scalar that wasn't a target with the same value and style; each target scalar with the stored value (ordinal),
@@ -302,27 +314,29 @@ value is plain-safe (that would need the value).
 **D10. Nothing about a value leaves the process.** Every message above names lines, markers, tokens and fields only.
 Values are .NET strings in this engine, as in today's (not zeroable); byte arrays tswap owns are zeroed.
 
-## Task 1: YamlDotNet and `YamlSpanReader`
+## Task 1: B1's YAML layer with comments, and `MarkerYaml`
 
-Code: the package reference and lock files (D5, AGENTS.md "Lock files"; restore on Linux x64 with the pinned SDK,
-check the lock-file diffs), `TswapCore/Yaml/YamlSpanReader.cs`.
+Code: per "Merge order with T72" (D5): YamlDotNet and the lock files if they aren't on `main`; A1 to A3 in
+`TswapCore/Yaml/` (or T72's Task 2 files plus A1 to A3 when T73 goes first); `TswapCore/Markers/MarkerYaml.cs`.
 
-Tests (`TswapTests/Yaml/YamlSpanReaderTests.cs`):
+Tests (`TswapTests/Markers/MarkerYamlTests.cs`; when T73 goes first, also T72's Task 2 scanner tests for the files it
+adds, copied from T72's brief):
 
 | Input | Expected |
 |---|---|
-| `pin: ""  # tswap: pin:plain\n` | nodes: key scalar `[0,3)`, value scalar `[5,7)` DoubleQuoted `""`, comment `[9,27)` inline |
-| the same with `\r\n` and a second line `x: y\r\n` | the same first spans; `x` at `[30,31)` |
+| `pin: ""  # tswap: pin:plain\n` | nodes: key scalar `[0,3)`, value scalar `[5,7)` DoubleQuoted `""`, comment `[9,27)` inline, all line 1 |
+| the same with `\r\n` and a second line `x: y\r\n` | the same first spans; `x` at `[30,31)`, line 2 |
 | `base: &x s3cr3t\n` | the value node's span is `[9,15)` (the token, not `&x`) |
-| `pin: ""# tswap: x\n` | `YamlReadException`, line 1, column 8 |
-| 65 nested `[` | `YamlReadException` with `TooDeep` |
-| an invalid document holding an evil value at the error position (`EvilValues.Cases`, each) | the exception's message holds no `Redaction.Variants` of the value |
+| `\uFEFFpin: ""  # tswap: pin\n` | spans shifted by one (indices against the original text) |
+| `pin: ""# tswap: x\n` | D4.1's not-valid text, line 1, column 8, and no inner exception |
+| 64 nested `[` closed / 65 nested | read / D4.1's depth text |
+| an invalid document holding an evil value at the error position (`EvilValues.Cases`, each) | the message holds no `Redaction.Variants` of the value |
+| every probe row of D5 and every template of Task 3's invariant generator | comments-on and comments-off reads give the same non-comment events and spans |
+| A1: `YamlSource.Open(text, out scanner)` (default) on `a: b  # c` | no comment event, no `Comment` token (B1's behaviour) |
 
-Plus `YamlSerialiserGuardTests`: no file under `TswapCore/` or `TswapCli/` mentions `YamlDotNet.Serialization`,
-`Deserializer` or `SerializerBuilder` (the reflection serialiser breaks NativeAOT, spike section 1).
-
-Break-it-once: use the event span instead of the token span (the `&x` row fails); drop the depth counter (the nesting
-row fails); keep the parser message in the exception (the evil-value row fails).
+Break-it-once: use the event span instead of `TryFindScalar` (the `&x` row fails); drop the depth counter (the nesting
+row fails); keep the `YamlException` as inner (the no-inner assertion fails); make A1's default `withComments: true`
+(the A1 row fails).
 
 ## Task 2: the marker grammar, its refusals, the space-form warning, and 0.3.3's refusal of every word
 
@@ -395,7 +409,7 @@ clock) crosses: values (every `EvilValues.Cases` value as ingest stores it, 50 `
 second of three, split by `---`). The file also holds an untouched sibling `other: 'o''x'  # unrelated` and a
 wordless marker. For each case exactly one holds:
 
-- **I1 filled:** the result, re-read by the test with `YamlSpanReader` (not through `Verify`), has the target with the
+- **I1 filled:** the result, re-read by the test with `MarkerYaml.Read` (not through `Verify`), has the target with the
   stored value and the word's style (`Plain`, `SingleQuoted`; no word: as D4.5), every other scalar as in the template,
   and the text outside the placeholder's span byte-identical to the input;
 - **I2 refused:** the message is exactly one of D4's texts for that marker, and contains no `Redaction.Variants` of
@@ -493,4 +507,7 @@ values from the invariant test, the binary size before and after (`ls -l` of a l
 
 ## Amendment history
 
-(none yet)
+- 2026-12-04, controller ruling: the YAML layer is B1's (T72, `TswapCore/Yaml/`). T73's own `YamlSpanReader`,
+  `YamlScan` and `YamlReadException` are dropped; T73 consumes `SpanRecordingScanner`, `YamlTokenSpan` and
+  `YamlSource`, asks T72 for A1 to A3 (comments, the comment token kind, one depth constant), and keeps its node list in
+  the internal `MarkerYaml` (D5, Task 1). Line numbers now come from the token spans.
