@@ -29,7 +29,7 @@ changed and which test failed), `./runtests.sh --unit` after each task, the full
 hardware suites, `ykman`, `sudo`, real YubiKeys or `~/.config/tswap`. Commits end with
 `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, explicit-path commits (`git commit -F msg -- <paths>`), no
 push, merge or rebase. Stop and report when the brief can't be built as written. **No existing test's assertion
-changes** (see "Existing tests"); if one fails, stop and report. No message and no custom test failure text contains a
+changes except the one owner-sanctioned change named in "Existing tests"**; if another fails, stop and report. No message and no custom test failure text contains a
 secret value or anything derived from one (length, prefix, hash). Tests use `TestTime.Fixed` or a fake
 `TimeProvider`, never the real clock, and no sleeps.
 
@@ -61,6 +61,12 @@ code. A test that pins behaviour that already holds passes when written; its bre
 2. `plain`: the fill writes the value unquoted only when it re-parses as exactly one plain scalar with the same text;
    otherwise it refuses. Older versions refuse the unknown marker. Rotation keeps `plain` values plain-safe.
 3. A YAML parser dependency (YamlDotNet, +0.9 MB per binary) is accepted.
+4. YamlDotNet joins Renovate's security-critical, never-automerged rule (it parses the files tswap fills with
+   secrets). The resulting change to the expected list in
+   `ReleasePackagingTests.Renovate_SecurityCriticalRule_NamesItsPackages_AndNeverAutomerges` is **owner-sanctioned**
+   ("Existing tests").
+5. `charset` as D9 states it: `digits` defaults to 15 digits; `rotate` without a length refuses when the current
+   value's length is outside the charset's range, and never prints that length.
 
 ## Design decisions
 
@@ -318,6 +324,14 @@ Values are .NET strings in this engine, as in today's (not zeroable); byte array
 
 Code: per "Merge order with T72" (D5): YamlDotNet and the lock files if they aren't on `main`; A1 to A3 in
 `TswapCore/Yaml/` (or T72's Task 2 files plus A1 to A3 when T73 goes first); `TswapCore/Markers/MarkerYaml.cs`.
+Renovate (owner decision 4), whichever brief added the package: in `renovate.json5`'s last `packageRules` entry (the
+security-critical rule, `:108-124`), append `'YamlDotNet',` after `'Otp.NET',` in `matchPackageNames` (`:111-118`) and
+add "YamlDotNet (parses the files tswap fills with secrets)" to its `description` (`:109`) before "Never automerged";
+the rule stays last. Test first: change the expected list in
+`ReleasePackagingTests.Renovate_SecurityCriticalRule_NamesItsPackages_AndNeverAutomerges` (`:1936-1937`) to end
+`"'Otp.NET',", "'YamlDotNet',"`, run it and quote the failure, then edit `renovate.json5`; update the test's summary
+(`:1923-1924`) to name YamlDotNet. This is the one sanctioned assertion change (owner decision 4); the Task 1 commit
+message says so.
 
 Tests (`TswapTests/Markers/MarkerYamlTests.cs`; when T73 goes first, also T72's Task 2 scanner tests for the files it
 adds, copied from T72's brief):
@@ -489,8 +503,12 @@ None changes its assertion. The ones closest to this change, all expected to pas
 `RunFileTokenTests.cs:709`, `:1083` (D2 keeps their text as the first sentence; `Contains`);
 `FieldTokenRefusalTests.cs:136-155` (the dotted texts are unchanged); `ApplyTests` (wordless files take today's engine);
 `CreateCommandEntropyTests` (the default path is byte-identical); every `check` test (wordless JSON and text lines are
-unchanged); the rotate report tests (no charset: today's detail). `ReleasePackagingTests.Renovate_SecurityCriticalRule_NamesItsPackages_AndNeverAutomerges`
-(`:1926-1940`) is **not** changed: YamlDotNet is not added to the never-automerge rule in this brief (owner question).
+unchanged); the rotate report tests (no charset: today's detail).
+
+**One sanctioned change (owner decision 4, #171, 2026-12-04):**
+`ReleasePackagingTests.Renovate_SecurityCriticalRule_NamesItsPackages_AndNeverAutomerges` (`:1926-1940`): its expected
+`matchPackageNames` list (`:1936-1937`) gains `"'YamlDotNet',"` as its last entry (Task 1). Nothing else in that test
+changes. Any other existing assertion that fails: stop and report.
 
 ## Out of scope
 
@@ -511,3 +529,7 @@ values from the invariant test, the binary size before and after (`ls -l` of a l
   `YamlScan` and `YamlReadException` are dropped; T73 consumes `SpanRecordingScanner`, `YamlTokenSpan` and
   `YamlSource`, asks T72 for A1 to A3 (comments, the comment token kind, one depth constant), and keeps its node list in
   the internal `MarkerYaml` (D5, Task 1). Line numbers now come from the token spans.
+- 2026-12-04, owner decisions (#171): YamlDotNet joins Renovate's security-critical rule, with the sanctioned change
+  to `Renovate_SecurityCriticalRule_NamesItsPackages_AndNeverAutomerges` (owner decision 4, Task 1, "Existing
+  tests"); `charset` confirmed as drafted (owner decision 5: digits default 15, rotate refuses an out-of-range current
+  length without printing it).
