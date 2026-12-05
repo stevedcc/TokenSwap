@@ -12,6 +12,15 @@
 using TswapCli;
 using TswapCore.Agent;
 
+// #463: before anything that makes .NET load ICU (the first libc P/Invoke does), say that ICU is missing
+// instead of the runtime's abort. Linux only.
+if (IcuStartupCheck.ShouldRefuse(OperatingSystem.IsLinux(), Environment.GetEnvironmentVariable, IcuStartupCheck.LoadIcu))
+{
+    using var icuStderr = Console.OpenStandardError();
+    icuStderr.Write(IcuStartupCheck.MissingTextUtf8);
+    return IcuStartupCheck.ExitCode;
+}
+
 // #297: no core dump of this process (it holds a PIN, the vault key, secret values). Here, not in CliHost, which tests
 // run in-process.
 ProcessHardening.HardenCli();

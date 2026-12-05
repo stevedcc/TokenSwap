@@ -7,7 +7,7 @@ namespace TswapTests;
 /// <summary>
 /// #297: the CLI holds a FIDO2 PIN, the vault key and secret values in memory, so it must not leave a core dump. Ctrl+\
 /// at the PIN prompt dumped one, and systemd-coredump kept it. <see cref="ProcessHardening.HardenCli"/> runs first thing
-/// in the binary (Program.cs, never in <see cref="TswapCli.CliHost"/>, which tests run in-process).
+/// in the binary, after the ICU check (Program.cs, never in <see cref="TswapCli.CliHost"/>, which tests run in-process).
 /// </summary>
 public class CliCoreDumpTests
 {

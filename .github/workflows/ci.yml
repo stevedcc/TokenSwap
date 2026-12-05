@@ -206,6 +206,10 @@ jobs:
       - name: E2E tests (NativeAOT binary)
         timeout-minutes: 15
         shell: bash
+        # CI_REQUIRE_BWRAP=1 on Linux (brief T71, #463): IcuStartupEndToEndTests hides ICU with bwrap and fails instead of
+        # skipping when bwrap is unusable (the unit step's setting doesn't reach this step).
+        env:
+          CI_REQUIRE_BWRAP: ${{ runner.os == 'Linux' && '1' || '' }}
         run: |
           dotnet publish TswapCli/TswapCli.csproj -c Debug
           # Select exactly one published binary deterministically; fail fast if none.
