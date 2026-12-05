@@ -85,25 +85,27 @@ owns. From there it can mount a tmpfs over `/etc/tswap` and present a "root-owne
 (GLM r3 C1).
 
 So extract trusts the operator rules file only when **the kernel** proves the process is in the system's initial
-user namespace **and** its initial mount namespace (owner decision, 2026-12-04, option (b)):
+user namespace, and, where the kernel can answer it (6.17 or later), its initial mount namespace. This is the owner's
+option (b), 2026-12-04, with the 6.11 floor confirmed on 2026-12-05.
 
-- **Proved** (both checks below pass, which needs Linux 6.17 or later): the operator rules file is opened,
-  trust-checked and applied as described under "Rule files".
+- **Proved:** the user-namespace check below passes (Linux 6.11 or later), and on 6.17 or later the mount-namespace
+  check passes too. The operator rules file is then opened, trust-checked and applied as described under "Rule
+  files".
 - **Not proved** (every other outcome): `tswap extract` still runs, but it **never opens or reads** the operator
   rules file. It uses the built-in rules plus the repository's `key_words` only, prints a warning saying why, sets
   `operatorRules: "unverified"` with `operatorRulesReason` in `--json`, and exits at least 2.
   - The warning: `Warning: tswap's operator detection rules (/etc/tswap/detection-rules.json) were not applied:
     <reason>. extract used its built-in rules only, so the operator's extra rules and exclusions don't apply.`
-  - The reasons, one per outcome (GLM r5 minor 3; `uname()`'s release is used **only** to choose the wording, never the
-    decision):
-    - `this kernel can't prove it (Linux 6.17 or later is needed)`: a kernel release below 6.17;
+  - The reasons, one per outcome (GLM r5 minor 3):
+    - `this kernel can't prove it (Linux 6.11 or later is needed)`: `ENOTTY` from the user-namespace ioctl, or
+      `ENOSYS` from `pidfd_open`;
     - `extract isn't running in the system's own user namespace (a container, a sandbox or 'unshare')`: a user
       namespace inode other than the initial one;
-    - `extract isn't running in the system's own mount namespace (a container?)`: a mount namespace inode other than
-      the initial one on 6.17 or later;
-    - `the check couldn't be completed here (a sandbox may block it)`: any error on a kernel of 6.17 or later
-      (`EPERM` from a seccomp filter, `EACCES`, `EINVAL`, `ESRCH`, `EOPNOTSUPP`, a failed `fstat` or `fstatfs`, an
-      unparseable release), and every other case. That is the catch-all, never an internal error.
+    - `extract isn't running in the system's own mount namespace (a container?)`: on a kernel that can answer it, a
+      mount namespace inode other than the initial one;
+    - `the check couldn't be completed here (a sandbox may block it)`: every other failure (`EPERM` from a seccomp
+      filter, `EACCES`, `EINVAL`, `ESRCH`, `EOPNOTSUPP`, a failed `fstat` or `fstatfs`, a wrong type, an error from
+      the mount query on a kernel that can answer it). That is the catch-all, never an internal error.
   - The same line is repeated as the last line of the summary, and on stdout in the report, so a person sees it after
     a long report (GLM r5 minor 4).
 - **`extract rule add|remove|list` still refuse** (exit 1, nothing read or written) where the **user** namespace
@@ -207,15 +209,29 @@ have written. So the mount namespace has to be proved too.
   - `NS_GET_NSTYPE` must return `CLONE_NEWNS`;
   - the inode must be `MNT_NS_INIT_INO = 0xEFFFFFF8` (`include/uapi/linux/nsfs.h` from v6.17; `init_mnt_ns` carries
     it from v6.17, `fs/namespace.c`).
-- **The decision is the inode alone, never the kernel version.**
-  - Before 6.17 the initial mount namespace has a dynamic inode (`0xF0000000` or above), like every other, so it never
-    equals `0xEFFFFFF8`. Every pre-6.17 kernel is therefore "not proved", without parsing a version.
-  - From 6.17 on, only the initial mount namespace carries that inode.
-  - Any error is "not proved" too. A seccomp filter returning an errno can't skip the check; it can only make the run
-    unverified.
-- **Consequence:** operator rules apply on Linux 6.17 or later, on the host. This is a tightening of the owner's
-  "6.11 or later" (MiMo r5 C1). On 6.11 to 6.16 the mount namespace can't be proved, so by option (b)'s own rule the
-  file isn't opened. **Open: owner to confirm** (see the end of this document).
+- **Which kernels can answer.** The decision needs to know whether the initial mount namespace has its fixed inode,
+  which it has from 6.17. tswap reads that from `uname()`'s release, and fails closed:
+  - a release it can't parse counts as 6.17 or later;
+  - so does a process whose personality has `UNAME26` set (`personality(0xffffffff)`), which makes the kernel
+    report a 2.6-style release;
+  - so a misread can only demand the mount proof, never skip it.
+- **On 6.17 or later** (as read above): the mount inode must be `0xEFFFFFF8`. Any other inode, any error, or a wrong
+  type is "not proved", and the run is unverified. A seccomp filter returning an errno can't skip the check; it can
+  only make the run unverified.
+- **On 6.11 to 6.16** the initial mount namespace has a dynamic inode, like every other, so the kernel can't answer.
+  The mount check is skipped, and the user-namespace proof alone applies the rules (`operatorRules: "applied"`).
+  `--json` adds `mountNamespaceChecked: false`, and the report says the mount namespace couldn't be checked on this
+  kernel.
+- **The stated limit (owner decision, 2026-12-05).** On 6.11 to 6.16, a rootful container that ships its own
+  `/etc/tswap` has that file applied as root's.
+  - The owner's reasoning: only someone with root, or membership of the `docker` group (root-equivalent), can create
+    a rootful container.
+  - Such a person can already edit the real `/etc/tswap`.
+  - So the gap protects against no one weaker than the trust anchor.
+  - An unprivileged agent can't create a mount namespace at all in the initial user namespace, and the user-namespace
+    proof holds against it on every kernel from 6.11.
+- A personality or release the agent changes can't help it either. Only root-made mount namespaces differ, and
+  making one already needs root.
 
 **Platforms:**
 
@@ -245,10 +261,11 @@ instrumenting it (MiMo r5 I1). The operator documentation says so.
 
 **Stated consequences:**
 
-- In a rootless or rootful container, a user-namespace sandbox (bubblewrap-style agent sandboxes included), and on a
-  Linux kernel before 6.17 (Debian 12 and 13, RHEL 9 and 10, Ubuntu 24.04 before its 6.17 HWE kernel), extract runs
-  with the built-in rules only and exits at least 2. An operator who relies on extra rules runs it on the host, on
-  Linux 6.17 or later.
+- In a rootless container or a user-namespace sandbox (bubblewrap-style agent sandboxes included), in a rootful
+  container on Linux 6.17 or later, and on a kernel before 6.11 (Debian 12, RHEL 9, Ubuntu 24.04's original 6.8
+  kernel), extract runs with the built-in rules only and exits at least 2. An operator who relies on extra rules runs
+  it on the host, on Linux 6.11 or later.
+- On 6.11 to 6.16 a rootful container's own `/etc/tswap` is applied (the stated limit above).
 - `extract rule …` works on Linux 6.11 or later, where the user namespace is proved.
 
 **Inputs.**
@@ -316,7 +333,8 @@ the operator rules file where R5 proves the namespaces (never on Windows), and t
 (`CliJsonContext`). T72b D7 has the full shape:
 
 - `dryRun`, `gitWorkTree`, and `operatorRules` (`applied` | `none` | `ignored` | `unverified` | `unsupported`) with
-  `operatorRulesReason` when ignored or unverified;
+  `operatorRulesReason` when ignored or unverified, and `mountNamespaceChecked` (`true`, or `false` on Linux 6.11 to
+  6.16 where the kernel can't answer; absent off Linux);
 - `files`: `path`, `status` (`converted` | `unchanged` | `not-read`), and `reason`, `line` and `column` when known
   (`unchanged` files carry the reason `changed` or `write-failed` when a planned write didn't happen);
 - `items`: `path`, `line`, `column`, `keyPath` (redacted), `action` (`converted` | `left-in-place` | `suspicious`),
@@ -968,12 +986,15 @@ The owner, to the controller, 2026-12-04: "leaving secrets in place will burn th
     allows.
 - **Detection can't be steered into a value oracle** (rulings R4, R5). Every operator rule (value prefixes, extra
   key words, exclusions) lives in the root-owned operator rules file. extract reads it only after **the kernel**
-  proves the initial user and mount namespaces (not a path). There, and provided the agent doesn't instrument
+  proves the initial user namespace, and on 6.17 or later the initial mount namespace (not a path). There, and
+  provided the agent doesn't instrument
   tswap's system calls (MiMo r5 I1), **the agent can't modify, delete, replay or hide operator rules**: the file and
   its parents are root's, and no namespace can fake them.
-  - Where the namespaces aren't proved (a kernel before 6.17, a container, a sandbox, `unshare`), the file is never
-    opened. Forged rules can't apply, and the real ones are reported as not applied, exit at least 2, never silently
+  - Where they aren't proved (a kernel before 6.11, a rootless container, a sandbox, `unshare`, and on 6.17 or later
+    a rootful container), the file is never opened. Forged rules can't apply, and the real ones are reported as not applied, exit at least 2, never silently
     replaced.
+  - On 6.11 to 6.16 a rootful container's own `/etc/tswap` is applied: a stated limit, because only the trust anchor
+    can create one (owner decision, 2026-12-05).
   - The agent-writable repository file adds key words only, which judge key names the agent can read anyway.
   - The output never names the rule that matched.
   - If the root file ever fails its checks, extract falls back to the built-in rules, says so, and exits at least 2.
@@ -1012,7 +1033,7 @@ decisions there are superseded:
 | Brief | Provides | Consumes | When |
 |---|---|---|---|
 | T72 (B1a) parse layer | YamlDotNet, its lock files and Renovate rule (brief decision 3); the span scanner; YAML and JSON readers; depth cap; BOM; parser exceptions caught | | first |
-| T72b (B1b) detect + report | the R5 kernel check (pidfd, user and mount namespaces), and the unverified path (built-ins only, file never opened, warning, exit ≥ 2, `rule` commands refuse); not-read rules; detection (K, V, X, Kubernetes, entropy, comments); key scalars and redaction; the operator rules file and all `extract rule` commands; the repository file; names within the run; the report and `--json` (`operatorRules`); exit codes; `extract --dry-run` without the vault | T72 | after T72 |
+| T72b (B1b) detect + report | the R5 kernel check (pidfd; the user namespace from 6.11; the mount namespace where the release, read fail closed, is 6.17 or later; `mountNamespaceChecked`), and the unverified path (built-ins only, file never opened, warning, exit ≥ 2, `rule` commands refuse); not-read rules; detection (K, V, X, Kubernetes, entropy, comments); key scalars and redaction; the operator rules file and all `extract rule` commands; the repository file; names within the run; the report and `--json` (`operatorRules`); exit codes; `extract --dry-run` without the vault | T72 | after T72 |
 | T73 (B2) fill vocabulary v1 | the marker grammar and word allow-list (`json`, `plain`, `single`); engine choice; the new fill engine with verify-or-refuse; `plain-type`, its resolvers and every write path's rule; `check` `bad-marker`; `run {{@file}}` forms | | parallel with T72 |
 | B6 `check --plaintext` | statuses `plaintext` and `unreadable` | (none; `SecretMatcher` exists) | any time, before B3 |
 | B3 extract YAML | vault dedupe; fingerprint detection (F) and key redaction; `k8s-data` decoding; ingest; names and fields; trial fill, `elsewhere`, verify, vault write, file write; leftovers and exit 3; the dry run with the vault; the agent rule. Converts the B3 rows | T72b, T73, B6 | after those |
@@ -1108,7 +1129,7 @@ least once. A counter at zero fails.
       checked and applied;
     - each not-proved outcome:
       - user inode `0xF0000001`;
-      - mount inode `0xF0000002` (a 6.12-style initial namespace, or a container on 6.17);
+      - on a `6.17` release, mount inode `0xF0000002` (a container), or an error from the mount query;
       - `ENOTTY`, `ENOSYS`, `EOPNOTSUPP`, `EACCES`, `EPERM`, `EINVAL`, `ESRCH`;
       - a failed `fstat` or `fstatfs`;
       - a wrong magic;
@@ -1121,13 +1142,19 @@ least once. A counter at zero fails.
       - `operatorRules: "unverified"` with that reason;
       - exit at least 2;
       - **the rules file's path is never opened**.
-    - the reason wording follows the seam's release string (`6.12` gives the kernel reason, `6.17` with a foreign inode
-      the namespace reason, and an unparseable string the catch-all), and the decision never does;
+    - **on 6.11 to 6.16 the mount namespace is unprovable and the rules apply** (owner decision, 2026-12-05):
+      - a `6.12` release with user inode `0xEFFFFFFD` and a dynamic mount inode (`0xF0000002`, or a mount query error)
+        gives `operatorRules: "applied"`, `mountNamespaceChecked: false` and the report line saying so;
+      - the test's name and comment state the rootful-container limit;
+    - the release is read fail closed: an unparseable release, or the `UNAME26` personality, with a dynamic mount
+      inode gives "unverified", never "applied";
+    - `ENOTTY` and `ENOSYS` give the kernel reason, a foreign user inode the user-namespace reason, a foreign mount
+      inode on 6.17 the mount-namespace reason, and everything else the catch-all;
     - `extract rule add|remove|list` refuse under a user-namespace failure, and run with a proved user namespace
       whatever the mount result;
     - a privileged `extract` is refused before any R5 output.
   - **The real probe's success path** (GLM r5 I4). An opt-in Linux CI test runs the real binary on a host (not in a
-    container) with Linux 6.17 or later. With the `Location` seam pointing at a temporary root-owned rules file, it
+    container) with Linux 6.11 or later (on 6.17 or later it also proves the mount namespace). With the `Location` seam pointing at a temporary root-owned rules file, it
     asserts `operatorRules: "applied"` and that an operator rule takes effect. It skips loudly on older kernels or in
     a container. Without it, a wrong hand-copied ioctl number would make every host unverified with CI green.
   - **Adversarial, opt-in, on Linux CI** (MiMo r4 N8, GLM r4 M2). Each run has a non-zero euid inside the namespace.
@@ -1170,15 +1197,18 @@ least once. A counter at zero fails.
 
 ## Open for the owner
 
-- **The kernel floor for applying operator rules.** Option (b) said "6.11 or later". Before 6.17 the mount namespace
-  can't be proved (the initial one has no fixed inode), so a rootful container on 6.11 to 6.16 would have its image's
-  rules applied as root's (MiMo r5 C1). The design follows option (b)'s own principle, "never open what can't be
-  proved", and applies operator rules only on 6.17 or later; the `rule` commands still work from 6.11. The owner
-  can relax this to "6.11 or later, with rootful containers a stated limit".
 - **Setting-like key names** (see "Detection", item 6).
 
 ## Amendment history
 
+- **2026-12-05, owner decision on the kernel floor.**
+  - Operator rules apply from Linux 6.11 once the user-namespace proof holds.
+  - The mount-namespace check applies where the kernel can answer it: on 6.17 or later, outside the initial mount
+    namespace, the run is unverified.
+  - On 6.11 to 6.16 a rootful container shipping its own `/etc/tswap` is a stated limit. Only root or `docker`-group
+    access can create one, and that person can already edit the real `/etc/tswap`.
+  - The kernel release is read fail closed (an unparseable release or `UNAME26` counts as 6.17 or later).
+  - This replaces round 5's 6.17 floor and removes its open question.
 - **2026-12-05, review round 5** (MiMo: 2 Critical, 2 Important, 9 Minor; GLM: 4 Important, 9 Minor). Both reviews
   found the kernel mechanism sound.
   - **MiMo r5 C1, GLM r5 I1:** the mount namespace decides by inode alone, so every pre-6.17 kernel is unverified;
