@@ -68,11 +68,34 @@ public sealed partial class SlotCommand
         return now;
     }
 
-    /// <summary>D6 step 5 (its times half): the pending request's window from config.json, present and in range.</summary>
-    private static EnrolmentTimes PendingTimes(Config config) =>
-        EnrolmentTimes.TryCreate(config.PendingRequestCreatedAt, config.PendingRequestValidForSeconds, out var times, out _)
-            ? times
-            : throw new TswapException(PendingCorruptedText);
+    /// <summary>
+    /// D6 step 5: the pending request's sealed key (base64 of exactly <see cref="PendingSlotKeySeal.SealedSize"/> bytes),
+    /// public key (base64 of exactly 32 bytes) and window (present and in range), each decoded here, so a bad value gets
+    /// <see cref="PendingCorruptedText"/>. The caller has checked that the sealed key is there (D6 step 3).
+    /// </summary>
+    private static (byte[] SealedKey, byte[] PublicKey, EnrolmentTimes Times) PendingSeal(Config config)
+    {
+        var sealedKey = TryDecode(config.PendingSlotSealedKey);
+        var publicKey = TryDecode(config.PendingSlotPublicKey);
+        if (sealedKey is not { Length: PendingSlotKeySeal.SealedSize } || publicKey is not { Length: SlotKeyPair.KeySize }
+            || !EnrolmentTimes.TryCreate(config.PendingRequestCreatedAt, config.PendingRequestValidForSeconds, out var times, out _))
+            throw new TswapException(PendingCorruptedText);
+        return (sealedKey, publicKey, times);
+    }
+
+    private static byte[]? TryDecode(string? base64)
+    {
+        if (base64 is null)
+            return null;
+        try
+        {
+            return Convert.FromBase64String(base64);
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>D6 step 6 and D10: the pending request is within its window on this machine's clock.</summary>
     private static void RequirePendingValid(EnrolmentTimes times, DateTimeOffset now, string prefix)
@@ -84,5 +107,36 @@ public sealed partial class SlotCommand
             case EnrolmentValidityState.FromTheFuture:
                 throw new TswapException(PendingFromTheFutureText(times, now, prefix));
         }
+    }
+
+    /// <summary>D6 steps 11, 12: the password typed at accept doesn't open the pending key.</summary>
+    internal const string AcceptPendingPasswordText =
+        "That password doesn't open this machine's pending slot request. Nothing was changed.\n" +
+        "If you mistyped it, run 'slot accept' again.\n" +
+        "If you typed this vault's password: " + AcceptRequestPasswordDiffersText;
+
+    /// <summary>D6 step 12: the sealed key doesn't open with this machine's device (not a password question).</summary>
+    internal static string PendingKeyUnsealFailedText(string prefix, string hardware) =>
+        $"This machine's pending slot key doesn't open with its {hardware}: config.json or the device changed since 'slot request'. " +
+        "Nothing was changed. Any approve file made for this request can't be used again: delete it. " +
+        $"Run '{prefix} slot request <file>' again and have the new request approved.";
+
+    /// <summary>D6 step 3, D10: a pending request made (or last saved) by tswap 0.3.3 or older, whose plain key is gone.</summary>
+    internal static string LegacyPendingText(string prefix) =>
+        "This machine's pending slot request has no protected key: it was made, or its config.json last saved, by tswap 0.3.3 " +
+        "or older, which kept the key unprotected. That key has been removed, so this request can't be finished. " +
+        $"Run '{prefix} slot request <file>' again (or '{prefix} slot enrol ... --fresh') and have the new request approved. " +
+        "Delete every copy of the old request's approve file, and any copy of this config folder made before tswap 0.3.4.";
+
+    /// <summary>
+    /// D4, D6: zeroes a secret a request or accept is done with, then hands it to the test seam
+    /// (<see cref="AcceptFileSeams.AfterSecretReleased"/>), as <see cref="RecoverySlotWrap"/>'s observer does.
+    /// </summary>
+    private static void ReleaseSecret(CommandContext ctx, string what, byte[]? secret)
+    {
+        if (secret is null)
+            return;
+        System.Security.Cryptography.CryptographicOperations.ZeroMemory(secret);
+        ctx.AcceptSeams?.AfterSecretReleased?.Invoke(what, secret);
     }
 }

@@ -178,8 +178,8 @@ public class SlotEnrolTests : IDisposable
                 VaultPasswordFile.Create(vaultKey, _host.Keyring.VaultId, stretched, salt, PasswordVaultTestSupport.Cheap));
         var folder = _host.VaultDir!;
 
-        // stdin: request's entropy question (default), then accept's vault password.
-        var (exit, stdout, stderr) = Enrol("\n" + Password + "\n", "--password", "--vault-dir", folder);
+        // stdin: request's vault password (brief T74 D4), its entropy question (default), then accept's vault password.
+        var (exit, stdout, stderr) = Enrol(Password + "\n\n" + Password + "\n", "--password", "--vault-dir", folder);
 
         Assert.True(exit == 0, stderr + stdout);
         AssertEnrolled(stdout, $"YubiKey {SerialB}");

@@ -144,6 +144,8 @@ public sealed partial class SlotCommand : ICliCommand
             ["--secure-enclave"] => HardwareBackend.SecureEnclave,
             _ => null,
         };
+        // Brief T74 D5: a 0.3.3 plain pending key is removed from the config folder first, whatever happens next.
+        LegacyKeySweep.Run(ctx);
         // Brief T74 D1: this run's one clock reading, for the request file's and the pending config's times; a clock
         // outside what a file can carry refuses before any question, hardware call or write.
         var now = EnrolmentNow(ctx);
@@ -166,57 +168,72 @@ public sealed partial class SlotCommand : ICliCommand
         c.Out.WriteLine("Enrolling one YubiKey for this machine's slot, then generating the slot's");
         PrintRequestIntroTail(c, hooks);
 
-        // Brief T17 ruling 16: a YubiKey request only records the v2 blob (and the folder's vault-password
-        // file); the password is typed at 'slot accept', which derives KEK_slot with it.
-        var vaultPassword = VaultPasswordChoice.Decide(ctx, passwordFlag, HardwareBackend.YubiKey)
-            ? ReadRequestVaultPassword(ctx, passwordFolder).Bytes
-            : null;
+        // Brief T17 ruling 16, brief T74 D4: a YubiKey password request reads the folder's vault-password file and asks
+        // for the password now, so the pending key is sealed with the v2 KEK_slot the finished slot will have.
+        byte[]? vaultPassword = null;
+        StretchedPassword? stretched = null;
+        if (VaultPasswordChoice.Decide(ctx, passwordFlag, HardwareBackend.YubiKey))
+        {
+            var (bytes, file, vaultDir) = ReadRequestVaultPassword(ctx, passwordFolder);
+            vaultPassword = bytes;
+            stretched = VaultPasswordChoice.AskUnverified(ctx, file, vaultDir);
+        }
+        using var stretchedScope = stretched;
 
         c.Out.WriteLine("Insert the YubiKey to enrol and press Enter...");
         if (!c.IsInputRedirected) c.ReadLine();
 
         var slotKeyPair = SlotKeyPair.Generate();
         var slotId = RandomNumberGenerator.GetBytes(KeyringFormat.SlotIdSize);
-        var (blob, kekSlot) = YubiKeySlotEnrolment.Enrol(ctx, slotId);
-        // Not kept: 'slot accept' re-derives KEK_slot from the same key and blob.
-        CryptographicOperations.ZeroMemory(kekSlot);
-        if (vaultPassword is not null)
-            blob = blob.WithPassword();
-
-        c.Out.WriteLine("\nPassword generation entropy source:");
-        c.Out.WriteLine("  [1] System RNG  — one YubiKey touch per create (default)");
-        c.Out.WriteLine("  [2] YubiKey     — two YubiKey touches per create; hardware-primary, immune to OS RNG compromise");
-        c.Out.Write("Choose [1/2, default 1]: ");
-        var rngChoice = c.ReadLine()?.Trim();
-        var rngMode = rngChoice == "2" ? RngMode.YubiKey : RngMode.System;
-
-        var hwBlob = Convert.ToBase64String(blob.Encode());
         var times = EnrolmentTimes.ForNow(now);
-        var config = new Config(
-            YubiKeySerials: [],
-            RedundancyXor: "",
-            Created: now.UtcDateTime,
-            RequiresTouch: blob.RequiresTouch,
-            RngMode: rngMode,
-            PendingSlotId: Convert.ToBase64String(slotId),
-            PendingSlotPublicKey: Convert.ToBase64String(slotKeyPair.PublicKey),
-            PendingSlotPrivateKey: Convert.ToBase64String(slotKeyPair.PrivateKey),
-            PendingSlotHwBlob: hwBlob,
-            PendingVaultPassword: vaultPassword is null ? null : Convert.ToBase64String(vaultPassword),
-            PendingRequestCreatedAt: times.CreatedAt,
-            PendingRequestValidForSeconds: times.ValidForSeconds);
-        config = KeepRecordStoreFields(ctx, config);
-        config = SecurityWarnings.Acknowledge(config); // brief T7 item 5: a YubiKey's posture is explained below
-
-        if (fileStore is not null && fileStore.Owner.FileExists(fileStore.ConfigFile))
+        YubiKeySlotBlob blob;
+        string hwBlob;
+        byte[]? kekSlot = null;
+        // Brief T74 D4: KEK_slot and the pending private key are released on every path from here to the config save.
+        try
         {
-            var backup = fileStore.BackupConfig();
-            if (hooks is not null)
-                hooks.BackupPath = backup;
+            (blob, kekSlot) = YubiKeySlotEnrolment.Enrol(ctx, slotId, password: stretched);
+
+            c.Out.WriteLine("\nPassword generation entropy source:");
+            c.Out.WriteLine("  [1] System RNG  — one YubiKey touch per create (default)");
+            c.Out.WriteLine("  [2] YubiKey     — two YubiKey touches per create; hardware-primary, immune to OS RNG compromise");
+            c.Out.Write("Choose [1/2, default 1]: ");
+            var rngChoice = c.ReadLine()?.Trim();
+            var rngMode = rngChoice == "2" ? RngMode.YubiKey : RngMode.System;
+
+            hwBlob = Convert.ToBase64String(blob.Encode());
+            var config = new Config(
+                YubiKeySerials: [],
+                RedundancyXor: "",
+                Created: now.UtcDateTime,
+                RequiresTouch: blob.RequiresTouch,
+                RngMode: rngMode,
+                PendingSlotId: Convert.ToBase64String(slotId),
+                PendingSlotPublicKey: Convert.ToBase64String(slotKeyPair.PublicKey),
+                PendingSlotHwBlob: hwBlob,
+                PendingVaultPassword: vaultPassword is null ? null : Convert.ToBase64String(vaultPassword),
+                PendingSlotSealedKey: Convert.ToBase64String(
+                    PendingSlotKeySeal.Seal(slotKeyPair.PrivateKey, kekSlot, slotId, slotKeyPair.PublicKey, times)),
+                PendingRequestCreatedAt: times.CreatedAt,
+                PendingRequestValidForSeconds: times.ValidForSeconds);
+            config = KeepRecordStoreFields(ctx, config);
+            config = SecurityWarnings.Acknowledge(config); // brief T7 item 5: a YubiKey's posture is explained below
+
+            if (fileStore is not null && fileStore.Owner.FileExists(fileStore.ConfigFile))
+            {
+                var backup = fileStore.BackupConfig();
+                if (hooks is not null)
+                    hooks.BackupPath = backup;
+            }
+            ctx.Storage.SaveConfig(config);
+            // No SaveSecrets call: there is no vault yet — 'slot accept' is what first creates one,
+            // once it has a real K_v to encrypt an empty database under.
         }
-        ctx.Storage.SaveConfig(config);
-        // No SaveSecrets call: there is no vault yet — 'slot accept' is what first creates one,
-        // once it has a real K_v to encrypt an empty database under.
+        finally
+        {
+            ReleaseSecret(ctx, "kek-slot", kekSlot);
+            ReleaseSecret(ctx, "pending-private-key", slotKeyPair.PrivateKey);
+        }
 
         path = SavedRequest(hooks, path, slotId);
         WriteRequestFile(ctx, path, slotId, slotKeyPair.PublicKey, hwBlob, times);
@@ -229,7 +246,7 @@ public sealed partial class SlotCommand : ICliCommand
         c.Out.WriteLine($"YubiKey Serial: {blob.Serial}");
         YubiKeySlotEnrolment.PrintTouchPolicy(c, blob);
         if (vaultPassword is not null)
-            c.Out.WriteLine("This slot needs the vault password: 'slot accept' asks for it.");
+            c.Out.WriteLine("This slot needs the vault password: 'slot accept' asks for it again.");
         PrintFingerprint(c, "This machine's slot", slotKeyPair.PublicKey, hooks?.FingerprintNote);
         c.Out.WriteLine($"\nRequest file written to: {path}");
         c.Out.WriteLine(RequestValidUntilLine(times));
@@ -276,52 +293,64 @@ public sealed partial class SlotCommand : ICliCommand
         // Brief T17 ruling 16: a TPM or Secure Enclave request asks for the password now and seals with it
         // (unchecked: there is no K_v here; 'slot accept' checks it against the verifier).
         byte[]? vaultPassword = null;
-        byte[] kekSlot, sealedBlob;
+        byte[]? kekSlot = null;
+        byte[] sealedBlob;
         var slotKeyPair = SlotKeyPair.Generate();
         var slotId = RandomNumberGenerator.GetBytes(KeyringFormat.SlotIdSize);
-        if (VaultPasswordChoice.Decide(ctx, passwordFlag, backend))
-        {
-            var (bytes, file, vaultDir) = ReadRequestVaultPassword(ctx, passwordFolder);
-            vaultPassword = bytes;
-            using var stretched = VaultPasswordChoice.AskUnverified(ctx, file, vaultDir);
-            (kekSlot, sealedBlob) = enrolment.Enrol(stretched);
-        }
-        else
-        {
-            (kekSlot, sealedBlob) = enrolment.Enrol(password: null);
-        }
-        // Not kept: 'slot accept' recovers KEK_slot from the blob with this machine's hardware.
-        CryptographicOperations.ZeroMemory(kekSlot);
-
-        var hwBlob = Convert.ToBase64String(sealedBlob);
         var times = EnrolmentTimes.ForNow(now);
-        var config = new Config(
-            YubiKeySerials: [],
-            RedundancyXor: "",
-            Created: now.UtcDateTime,
-            // As init --tpm/--secure-enclave (brief T11 decision 6): the Secure Enclave key requires
-            // presence unless --no-touch; a TPM key here has no PIN/PCR policy (#133). 'slot accept'
-            // carries this through to the final config.
-            RequiresTouch: backend == HardwareBackend.SecureEnclave && requirePresence,
-            RngMode: RngMode.System,
-            Backend: backend,
-            PendingSlotId: Convert.ToBase64String(slotId),
-            PendingSlotPublicKey: Convert.ToBase64String(slotKeyPair.PublicKey),
-            PendingSlotPrivateKey: Convert.ToBase64String(slotKeyPair.PrivateKey),
-            PendingSlotHwBlob: hwBlob,
-            PendingVaultPassword: vaultPassword is null ? null : Convert.ToBase64String(vaultPassword),
-            PendingRequestCreatedAt: times.CreatedAt,
-            PendingRequestValidForSeconds: times.ValidForSeconds);
-        config = KeepRecordStoreFields(ctx, config);
-        config = SecurityWarnings.Acknowledge(config); // brief T7 item 5: a YubiKey's posture is explained below
-
-        if (fileStore is not null && fileStore.Owner.FileExists(fileStore.ConfigFile))
+        string hwBlob;
+        // Brief T74 D4: the pending key is sealed under the KEK_slot the enrolment returns (the finished slot's own);
+        // both are released on every path from the keypair to the config save (a password read or prompt that throws,
+        // an enrolment that throws, a save that fails).
+        try
         {
-            var backup = fileStore.BackupConfig();
-            if (hooks is not null)
-                hooks.BackupPath = backup;
+            if (VaultPasswordChoice.Decide(ctx, passwordFlag, backend))
+            {
+                var (bytes, file, vaultDir) = ReadRequestVaultPassword(ctx, passwordFolder);
+                vaultPassword = bytes;
+                using var stretched = VaultPasswordChoice.AskUnverified(ctx, file, vaultDir);
+                (kekSlot, sealedBlob) = enrolment.Enrol(stretched);
+            }
+            else
+            {
+                (kekSlot, sealedBlob) = enrolment.Enrol(password: null);
+            }
+
+            hwBlob = Convert.ToBase64String(sealedBlob);
+            var config = new Config(
+                YubiKeySerials: [],
+                RedundancyXor: "",
+                Created: now.UtcDateTime,
+                // As init --tpm/--secure-enclave (brief T11 decision 6): the Secure Enclave key requires
+                // presence unless --no-touch; a TPM key here has no PIN/PCR policy (#133). 'slot accept'
+                // carries this through to the final config.
+                RequiresTouch: backend == HardwareBackend.SecureEnclave && requirePresence,
+                RngMode: RngMode.System,
+                Backend: backend,
+                PendingSlotId: Convert.ToBase64String(slotId),
+                PendingSlotPublicKey: Convert.ToBase64String(slotKeyPair.PublicKey),
+                PendingSlotHwBlob: hwBlob,
+                PendingVaultPassword: vaultPassword is null ? null : Convert.ToBase64String(vaultPassword),
+                PendingSlotSealedKey: Convert.ToBase64String(
+                    PendingSlotKeySeal.Seal(slotKeyPair.PrivateKey, kekSlot, slotId, slotKeyPair.PublicKey, times)),
+                PendingRequestCreatedAt: times.CreatedAt,
+                PendingRequestValidForSeconds: times.ValidForSeconds);
+            config = KeepRecordStoreFields(ctx, config);
+            config = SecurityWarnings.Acknowledge(config); // brief T7 item 5: a YubiKey's posture is explained below
+
+            if (fileStore is not null && fileStore.Owner.FileExists(fileStore.ConfigFile))
+            {
+                var backup = fileStore.BackupConfig();
+                if (hooks is not null)
+                    hooks.BackupPath = backup;
+            }
+            ctx.Storage.SaveConfig(config);
         }
-        ctx.Storage.SaveConfig(config);
+        finally
+        {
+            ReleaseSecret(ctx, "kek-slot", kekSlot);
+            ReleaseSecret(ctx, "pending-private-key", slotKeyPair.PrivateKey);
+        }
 
         path = SavedRequest(hooks, path, slotId);
         WriteRequestFile(ctx, path, slotId, slotKeyPair.PublicKey, hwBlob, times, backend);
@@ -532,6 +561,8 @@ public sealed partial class SlotCommand : ICliCommand
         // request file's public key — exactly export's threat model. Must run before anything
         // else: reading the request file (or stdin), unlocking, and writing output are all gated on this.
         ctx.RequireSudo("slot approve");
+        // Brief T74 D5: a 0.3.3 plain pending key is removed from the config folder first, whatever happens next.
+        LegacyKeySweep.Run(ctx);
 
         // Brief T27: with an approve file of '-', stdout carries the serialised approve file and nothing else: every
         // human line of this command (the unlock's included) goes to stderr, and the file is written to the original
@@ -808,9 +839,15 @@ public sealed partial class SlotCommand : ICliCommand
                 $"{vaultDir} has no keyring, so it is not a shared vault folder. Nothing was changed. Point --vault-dir at the " +
                 "folder the enrolled machines share (its 'keyring' file must be there).");
 
+        // Brief T74 D6 step 2: a 0.3.3 plain pending key is removed first, whatever happens next.
+        LegacyKeySweep.Run(ctx);
+
         var config = ctx.Storage.LoadConfig();
-        if (config.PendingSlotId is null || config.PendingSlotPublicKey is null || config.PendingSlotPrivateKey is null)
+        if (config.PendingSlotId is null || config.PendingSlotPublicKey is null)
             throw new TswapException("No pending 'slot request' found on this machine. Run 'tswap slot request <file>' first.");
+        // Brief T74 D6 step 3: a pending request made (or last saved) by 0.3.3 has no sealed key: its plain one is gone.
+        if (config.PendingSlotSealedKey is null)
+            throw new TswapException(LegacyPendingText(ctx.Prefix));
 
         // Brief T4 decision 6: a pending request now enrols one YubiKey and keeps its blob. A
         // pending pair request from an older tswap has none and cannot be finished any more.
@@ -822,17 +859,15 @@ public sealed partial class SlotCommand : ICliCommand
                 : $"Config is corrupted: this machine's pending '{config.Backend!.Value.DisplayName}' slot request has no hardware " +
                   "blob. Run 'tswap slot request' again on this machine, and have it approved again.");
 
-        // Brief T74 D6 steps 5 and 6: the pending request's own window (this machine's copy, not any file's), on this
-        // machine's clock.
+        // Brief T74 D6 steps 5 and 6: the sealed key, the public key and the request's own window (this machine's copy,
+        // not any file's), then the window on this machine's clock.
         var now = ctx.Time.GetUtcNow();
-        var pendingTimes = PendingTimes(config);
+        var (sealedKey, pendingPublicKey, pendingTimes) = PendingSeal(config);
         RequirePendingValid(pendingTimes, now, ctx.Prefix);
 
         var approve = SlotEnrolmentFileCodec.DeserializeApprove(approveText ?? File.ReadAllText(path));
 
         var pendingSlotId = DecodePending(config.PendingSlotId, "slot id");
-        var pendingPublicKey = DecodePending(config.PendingSlotPublicKey, "public key");
-        var pendingPrivateKey = DecodePending(config.PendingSlotPrivateKey, "private key");
 
         var approveSlotId = SlotEnrolmentFileCodec.DecodeFixed(approve.NewSlotId, KeyringFormat.SlotIdSize, "approve file's slot id");
         if (!approveSlotId.AsSpan().SequenceEqual(pendingSlotId))
@@ -887,21 +922,21 @@ public sealed partial class SlotCommand : ICliCommand
         var (approveVaultPassword, passwordFile) = CheckAcceptVaultPasswords(
             config, approve, targetStore, vaultId, new Slot(pendingSlotId, pendingPublicKey, [], SlotKind.Machine, pendingHwBlob));
 
-        var vaultKey = RecoverySlotWrap.Unwrap(
-            wrapped, ephemeralPublicKey, pendingPrivateKey,
-            approve.KeyringFormatVersion, vaultId, approve.K, approveSlotId, aadSuffix: EnrolmentValidity.AadSuffix(approve.Times));
+        // Brief T74 D6 step 10: a password slot asks for the password once. It can't be checked against the verifier
+        // yet (that needs K_v, which needs the pending key, which needs KEK_slot): a TPM sees a mistyped one once.
+        if (passwordFile is not null)
+            VaultPasswordChoice.PrintTpmLockoutNotice(ctx, backend);
+        using var stretched = passwordFile is null
+            ? null
+            : VaultPasswordChoice.AskUnverified(ctx, passwordFile, vaultDir ?? (ctx.Storage as RecordVaultStore)?.VaultDir);
 
-        // A password slot: the password is asked for once and checked against the verifier with the recovered
-        // K_v before any hardware is touched (ruling 15's refusal on a mismatch).
-        StretchedPassword? stretched = null;
-        byte[] kekSlot;
+        // Steps 11-15: KEK_slot, the unsealed private key and K_v are released on every path out of here.
+        byte[]? kekSlot = null, pendingPrivateKey = null, vaultKey = null;
+        Slot machineSlot;
+        TswapCore.Keyring.Keyring finalKeyring;
         try
         {
-            if (passwordFile is not null)
-            {
-                VaultPasswordChoice.PrintTpmLockoutNotice(ctx, backend);
-                stretched = VaultPasswordChoice.AskExisting(ctx, passwordFile, vaultKey, vaultDir ?? (ctx.Storage as RecordVaultStore)?.VaultDir);
-            }
+            // Step 11: KEK_slot, as the finished slot will recover it.
             VaultPasswordProvider? provider = stretched is null ? null : stretched.Clone;
             if (blob is not null)
             {
@@ -924,99 +959,116 @@ public sealed partial class SlotCommand : ICliCommand
                 }
                 catch (VaultPasswordRefusedException ex) when (stretched is not null && ex.Reason == VaultPasswordRefusal.WrongPassword)
                 {
-                    // The password passed the verifier, so the hardware object was made with another one.
-                    throw new TswapException(AcceptRequestPasswordDiffersText);
+                    throw new TswapException(AcceptPendingPasswordText);
                 }
+            }
+
+            // Step 12: the pending private key. On a YubiKey password slot the password is part of the KDF, so a wrong
+            // password and a damaged seal can't be told apart; a TPM or Secure Enclave already accepted the password.
+            try
+            {
+                pendingPrivateKey = PendingSlotKeySeal.Unseal(sealedKey, kekSlot, pendingSlotId, pendingPublicKey, pendingTimes);
+            }
+            catch (TswapException)
+            {
+                throw new TswapException(backend == HardwareBackend.YubiKey && stretched is not null
+                    ? AcceptPendingPasswordText
+                    : PendingKeyUnsealFailedText(ctx.Prefix, VaultPasswordChoice.HardwareName(backend)));
+            }
+
+            // Step 13: K_v, from the approve file, its window bound into the wrap.
+            vaultKey = RecoverySlotWrap.Unwrap(
+                wrapped, ephemeralPublicKey, pendingPrivateKey,
+                approve.KeyringFormatVersion, vaultId, approve.K, approveSlotId, aadSuffix: EnrolmentValidity.AadSuffix(approve.Times));
+
+            // Step 14: the typed password opened the pending key, so it is the request's; it must be the vault's too.
+            if (passwordFile is not null && !passwordFile.Verifies(vaultKey, stretched!))
+                throw new TswapException(AcceptRequestPasswordDiffersText);
+
+            // Step 15: the slot, the final config, and the save.
+            machineSlot = MachineSlotWrap.Wrap(
+                vaultKey, pendingPrivateKey, pendingPublicKey, pendingSlotId, kekSlot,
+                approve.KeyringFormatVersion, vaultId, approve.K) with { HwBlob = pendingHwBlob };
+
+            var existingSlots = approve.ExistingSlots.Select(dto => new Slot(
+                SlotEnrolmentFileCodec.DecodeFixed(dto.SlotId, KeyringFormat.SlotIdSize, "approve file's existing slot id"),
+                SlotEnrolmentFileCodec.DecodeFixed(dto.PublicKey, SlotKeyPair.KeySize, "approve file's existing slot public key"),
+                SlotEnrolmentFileCodec.DecodeVariable(dto.Wrapped, "approve file's existing slot wrapped bytes"),
+                dto.Kind,
+                dto.HwBlob is null ? null : SlotEnrolmentFileCodec.DecodeVariable(dto.HwBlob, "approve file's existing slot hardware blob"))).ToList();
+
+            finalKeyring = new TswapCore.Keyring.Keyring(
+                approve.KeyringFormatVersion, vaultId, approve.K,
+                existingSlots.Append(machineSlot).ToList());
+
+            var finalConfig = config with
+            {
+                Keyring = Convert.ToBase64String(KeyringCodec.Encode(finalKeyring)),
+                // Records which of finalKeyring's (now possibly several Machine-kind) slots is this
+                // machine's own — see Config.KeyringSlotId's doc comment on why this stopped being
+                // optional once a keyring can hold more than one machine's slot.
+                KeyringSlotId = Convert.ToBase64String(pendingSlotId),
+                PendingSlotId = null,
+                PendingSlotPublicKey = null,
+                PendingSlotHwBlob = null,
+                PendingVaultPassword = null,
+                PendingSlotSealedKey = null,
+                PendingRequestCreatedAt = null,
+                PendingRequestValidForSeconds = null,
+            };
+
+            var fileStore = ctx.Storage as IFileVaultStore;
+            if (vaultDir is not null)
+            {
+                // The new slot goes straight into the shared folder's keyring (a union with what is
+                // there; another vault's keyring there is refused), and config.json becomes this
+                // machine's record-store config.
+                if (fileStore is null)
+                    throw new TswapException("'slot accept --vault-dir' needs a file-based config.");
+                // Fix round 2: another vault's keyring there is refused before anything is written, the
+                // config backup included, so a failed join leaves nothing behind. (The keyring save below
+                // checks it again, against what is on disk at that moment.)
+                KeyringUnion.RequireSameVault(
+                    RecordVaultStore.ForFolder(vaultDir, finalConfig, fileStore.Owner, ctx.Time).ReadKeyring(), finalKeyring, "The shared folder's keyring");
+                WriteMissingVaultPassword(targetStore!, approveVaultPassword);
+                // As init --vault-dir (fix round 1, A6; order fix round 3): back up config.json, switch
+                // it, and only then move secrets.json.enc aside, so a failed switch leaves the old vault.
+                if (fileStore.Owner.FileExists(fileStore.ConfigFile))
+                    c.Out.WriteLine($"Previous config backed up to: {fileStore.BackupConfig()}");
+                new RecordVaultStore(fileStore.ConfigDir, fileStore.Owner, ctx.Time, c.Error).SaveConfig(finalConfig with
+                {
+                    Store = RecordVaultStore.StoreName,
+                    VaultDir = vaultDir,
+                    OriginId = RecordVaultStore.NewOriginId(),
+                });
+                if (fileStore.Owner.FileExists(fileStore.SecretsFile))
+                    c.Out.WriteLine($"Previous secrets file moved to: {FileBackup.Move(fileStore.SecretsFile, ctx.Time.GetUtcNow().UtcDateTime, fileStore.Owner)}");
+            }
+            else if (ctx.Storage is RecordVaultStore recordStore)
+            {
+                // A record-store machine (joined with init --vault-dir) already shares the vault's folder:
+                // the new slot goes into its keyring (a union), and no record is written.
+                WriteMissingVaultPassword(recordStore, approveVaultPassword);
+                ctx.Storage.SaveConfig(finalConfig);
+            }
+            else
+            {
+                // Owner decision 2026-11-02 (brief T16-S1 fix round 2): a machine without a vault gets a
+                // record vault at <config dir>/vault, with the record-format marker, as plain init makes
+                // it; a plain accept never writes a classic vault (which commands refuse) again.
+                if (fileStore is null)
+                    throw new TswapException("'slot accept' needs a file-based config.");
+                var newVaultDir = Path.GetFullPath(Path.Combine(fileStore.ConfigDir, "vault"));
+                InitCommand.RequireAbsentOrEmpty(ctx, fileStore.Owner, newVaultDir);
+                InitCommand.CreateRecordVault(ctx, fileStore, finalConfig, newVaultDir, approveVaultPassword);
+                c.Out.WriteLine($"Vault folder: {newVaultDir} (a record vault, record format {KeyringFormat.RecordFormatVersion}; empty until you add secrets or merge another copy's folder)");
             }
         }
         finally
         {
-            stretched?.Dispose();
-        }
-        Slot machineSlot;
-        try
-        {
-            machineSlot = MachineSlotWrap.Wrap(
-                vaultKey, pendingPrivateKey, pendingPublicKey, pendingSlotId, kekSlot,
-                approve.KeyringFormatVersion, vaultId, approve.K) with { HwBlob = pendingHwBlob };
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(kekSlot);
-        }
-
-        var existingSlots = approve.ExistingSlots.Select(dto => new Slot(
-            SlotEnrolmentFileCodec.DecodeFixed(dto.SlotId, KeyringFormat.SlotIdSize, "approve file's existing slot id"),
-            SlotEnrolmentFileCodec.DecodeFixed(dto.PublicKey, SlotKeyPair.KeySize, "approve file's existing slot public key"),
-            SlotEnrolmentFileCodec.DecodeVariable(dto.Wrapped, "approve file's existing slot wrapped bytes"),
-            dto.Kind,
-            dto.HwBlob is null ? null : SlotEnrolmentFileCodec.DecodeVariable(dto.HwBlob, "approve file's existing slot hardware blob"))).ToList();
-
-        var finalKeyring = new TswapCore.Keyring.Keyring(
-            approve.KeyringFormatVersion, vaultId, approve.K,
-            existingSlots.Append(machineSlot).ToList());
-
-        var finalConfig = config with
-        {
-            Keyring = Convert.ToBase64String(KeyringCodec.Encode(finalKeyring)),
-            // Records which of finalKeyring's (now possibly several Machine-kind) slots is this
-            // machine's own — see Config.KeyringSlotId's doc comment on why this stopped being
-            // optional once a keyring can hold more than one machine's slot.
-            KeyringSlotId = Convert.ToBase64String(pendingSlotId),
-            PendingSlotId = null,
-            PendingSlotPublicKey = null,
-            PendingSlotPrivateKey = null,
-            PendingSlotHwBlob = null,
-            PendingVaultPassword = null,
-            PendingRequestCreatedAt = null,
-            PendingRequestValidForSeconds = null,
-        };
-
-        var fileStore = ctx.Storage as IFileVaultStore;
-        if (vaultDir is not null)
-        {
-            // The new slot goes straight into the shared folder's keyring (a union with what is
-            // there; another vault's keyring there is refused), and config.json becomes this
-            // machine's record-store config.
-            if (fileStore is null)
-                throw new TswapException("'slot accept --vault-dir' needs a file-based config.");
-            // Fix round 2: another vault's keyring there is refused before anything is written, the
-            // config backup included, so a failed join leaves nothing behind. (The keyring save below
-            // checks it again, against what is on disk at that moment.)
-            KeyringUnion.RequireSameVault(
-                RecordVaultStore.ForFolder(vaultDir, finalConfig, fileStore.Owner, ctx.Time).ReadKeyring(), finalKeyring, "The shared folder's keyring");
-            WriteMissingVaultPassword(targetStore!, approveVaultPassword);
-            // As init --vault-dir (fix round 1, A6; order fix round 3): back up config.json, switch
-            // it, and only then move secrets.json.enc aside, so a failed switch leaves the old vault.
-            if (fileStore.Owner.FileExists(fileStore.ConfigFile))
-                c.Out.WriteLine($"Previous config backed up to: {fileStore.BackupConfig()}");
-            new RecordVaultStore(fileStore.ConfigDir, fileStore.Owner, ctx.Time, c.Error).SaveConfig(finalConfig with
-            {
-                Store = RecordVaultStore.StoreName,
-                VaultDir = vaultDir,
-                OriginId = RecordVaultStore.NewOriginId(),
-            });
-            if (fileStore.Owner.FileExists(fileStore.SecretsFile))
-                c.Out.WriteLine($"Previous secrets file moved to: {FileBackup.Move(fileStore.SecretsFile, ctx.Time.GetUtcNow().UtcDateTime, fileStore.Owner)}");
-        }
-        else if (ctx.Storage is RecordVaultStore recordStore)
-        {
-            // A record-store machine (joined with init --vault-dir) already shares the vault's folder:
-            // the new slot goes into its keyring (a union), and no record is written.
-            WriteMissingVaultPassword(recordStore, approveVaultPassword);
-            ctx.Storage.SaveConfig(finalConfig);
-        }
-        else
-        {
-            // Owner decision 2026-11-02 (brief T16-S1 fix round 2): a machine without a vault gets a
-            // record vault at <config dir>/vault, with the record-format marker, as plain init makes
-            // it; a plain accept never writes a classic vault (which commands refuse) again.
-            if (fileStore is null)
-                throw new TswapException("'slot accept' needs a file-based config.");
-            var newVaultDir = Path.GetFullPath(Path.Combine(fileStore.ConfigDir, "vault"));
-            InitCommand.RequireAbsentOrEmpty(ctx, fileStore.Owner, newVaultDir);
-            InitCommand.CreateRecordVault(ctx, fileStore, finalConfig, newVaultDir, approveVaultPassword);
-            c.Out.WriteLine($"Vault folder: {newVaultDir} (a record vault, record format {KeyringFormat.RecordFormatVersion}; empty until you add secrets or merge another copy's folder)");
+            ReleaseSecret(ctx, "kek-slot", kekSlot);
+            ReleaseSecret(ctx, "pending-private-key", pendingPrivateKey);
+            ReleaseSecret(ctx, "vault-key", vaultKey);
         }
 
         // Brief T5 decision 1: the finished slot goes back to the approver as a receipt, so its
@@ -1148,6 +1200,8 @@ public sealed partial class SlotCommand : ICliCommand
         (positional, var passwordFlag) = VaultPasswordChoice.Split(positional, addUsage);
         // FIDO2 plan, task 6: --serial picks the FIDO2 key (Linux, macOS).
         (positional, var serial) = Fido2SlotEnrolment.SplitSerial(positional, addUsage);
+        // Brief T74 D5: a 0.3.3 plain pending key is removed first, at the one point every backend passes.
+        LegacyKeySweep.Run(ctx);
         // Exactly one device, before any read, prompt, hardware call or write.
         switch (positional)
         {
@@ -1772,6 +1826,9 @@ public sealed partial class SlotCommand : ICliCommand
             throw new UsageException(usage + StdinCarriesOneText("receipt"));
         var c = ctx.Console;
 
+        // Brief T74 D5: a 0.3.3 plain pending key is removed first. Before the sudo check by design: a sweep only removes a
+        // key, so it loosens nothing (without write access to config.json it refuses, and the docs say to use sudo).
+        LegacyKeySweep.Run(ctx);
         // config.json is not secret: refuse what can never take a slot before sudo or any unlock.
         var config = ctx.Storage.LoadConfig();
         if (config.Keyring is null)

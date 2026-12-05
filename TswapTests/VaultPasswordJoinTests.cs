@@ -114,7 +114,7 @@ public class VaultPasswordJoinTests : IDisposable
     }
 
     [Fact]
-    public void Accept_WrongPassword_RefusesBeforeTouchingTheTpm()
+    public void Accept_WrongPassword_RefusesAfterOneTpmTry()
     {
         RequestTpm(Password);
         Approve();
@@ -126,8 +126,8 @@ public class VaultPasswordJoinTests : IDisposable
             (exit, _, err) = _joiner.Run("not the password\n", "slot", "accept", ApprovePath);
 
         Assert.NotEqual(0, exit);
-        Assert.Contains(NotThisVaultsPassword, err);
-        Assert.DoesNotContain("Tpm:Unlock", calls); // the verifier refused first
+        Assert.Contains(TswapCli.Commands.SlotCommand.AcceptPendingPasswordText, err);
+        Assert.Single(calls, c => c == "Tpm:Unlock"); // brief T74: the verifier needs K_v, which needs the TPM's KEK first
         Assert.NotNull(_joiner.Config.PendingSlotId); // still pending: nothing was accepted
         Assert.False(Directory.Exists(Path.Combine(_joiner.Dir, "vault")));
     }
@@ -215,10 +215,10 @@ public class VaultPasswordJoinTests : IDisposable
     public void RequestYubiKeyWithPassword_AcceptDerivesV2Kek()
     {
         _approver.RunOnTerminal(Password + "\n", "create", "db");
-        // A YubiKey request records only the v2 blob: no password is asked for here.
-        var (requestExit, _, requestErr) = _joiner.Run("", "slot", "request", "--password", "--vault-dir", _approver.VaultDir!, RequestPath);
+        // Brief T74 D4: a YubiKey password request asks for the password, and seals the pending key with the v2 KEK.
+        var (requestExit, _, requestErr) = _joiner.Run(Password + "\n", "slot", "request", "--password", "--vault-dir", _approver.VaultDir!, RequestPath);
         Assert.True(requestExit == 0, requestErr);
-        Assert.DoesNotContain(TswapCli.TerminalPasswordProvider.PromptStart, requestErr);
+        Assert.Contains(TswapCli.TerminalPasswordProvider.PromptStart, requestErr);
         var pendingBlob = YubiKeySlotBlob.Decode(Convert.FromBase64String(_joiner.Config.PendingSlotHwBlob!));
         Assert.True(pendingBlob.RequiresPassword);
         Approve();

@@ -260,6 +260,53 @@ public class FileOwnershipTests : IDisposable
         Assert.All(fake.Switches, s => Assert.Equal((UserUid, UserGid), (s.Uid, s.Gid)));
     }
 
+    // Brief T74 P3m: under sudo the legacy-key sweep rewrites the live config and an old backup as the folder's owner,
+    // 0600 whatever mode they had (slots --ack, and slot approve on a machine whose config carries the key and a keyring).
+    [UnixFact("no identity switch on Windows")]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public void Sudo_TheLegacyKeySweep_RewritesAsTheFoldersOwner_Mode0600()
+    {
+        const string Member = "PendingSlotPrivateKey";
+        var keys = SimulatedYubiKeyService.WithKeys(11111111, 22222222);
+        keys.PluggedIn = [];
+        using var router = new FleetMachine("router", keys) { Tpm = RandomNumberGenerator.GetBytes(32) };
+        router.Ok("", "init", "--tpm");
+        keys.PluggedIn = [11111111];
+        using var desktop = new FleetMachine("desktop", keys);
+        desktop.Ok("", "slot", "request", desktop.PathOf("request.json"));
+        var key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+
+        foreach (var (machine, command) in new (FleetMachine, string[])[]
+                 {
+                     (router, ["slots", "--ack"]),
+                     (router, ["slot", "approve", desktop.PathOf("request.json"), desktop.PathOf("approve.json")]),
+                 })
+        {
+            var node = System.Text.Json.Nodes.JsonNode.Parse(machine.ConfigText)!.AsObject();
+            node[Member] = key;
+            File.WriteAllText(machine.ConfigPath, node.ToJsonString());
+            var backup = machine.PathOf("config.json.bak-20261101T000000000Z");
+            File.WriteAllText(backup, $"{{\"{Member}\":\"{key}\",\"FutureField\":1}}");
+            foreach (var file in new[] { machine.ConfigPath, backup })
+                File.SetUnixFileMode(file, OwnerOnly | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+            var fake = AsRoot();
+            machine.Ownership = new DirectoryOwnerMatcher(fake);
+
+            machine.Ok("", command);
+            machine.Ownership = null;
+
+            var paths = fake.Switches.Select(s => s.Path).ToList();
+            foreach (var file in new[] { machine.ConfigPath, backup })
+            {
+                Assert.DoesNotContain(Member, File.ReadAllText(file));
+                Assert.Contains(Path.GetFullPath(file), paths);
+                Assert.Equal(OwnerOnly, File.GetUnixFileMode(file));
+            }
+            Assert.All(fake.Switches, s => Assert.Equal((UserUid, UserGid), (s.Uid, s.Gid)));
+            File.Delete(backup);
+        }
+    }
+
     [UnixFact]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public void Privileged_WriteToASymlink_ReplacesTheLink_AndNeverTouchesItsTarget()
