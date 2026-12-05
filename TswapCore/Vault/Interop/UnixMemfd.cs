@@ -5,7 +5,8 @@ namespace TswapCore.Vault.Interop;
 
 /// <summary>
 /// An anonymous in-memory file (<c>memfd_create</c>) that a child process inherits, for handing
-/// <c>tpm2_create</c> the sealed object's auth value (brief T17 task 8).
+/// <c>tpm2_create</c> the sealed object's auth value (brief T17 task 8), and, since brief T76 (#501), for the
+/// encrypted TPM session's context file, which the tpm2-tools children reopen and rewrite.
 ///
 /// <para><b>Why not a FIFO</b> (the brief's first plan; the controller's ruling replaced it). tpm2-tools 5.7
 /// seeks every <c>file:</c> path except <c>file:-</c>; a FIFO fails with "Error getting current file offset …
@@ -17,6 +18,13 @@ namespace TswapCore.Vault.Interop;
 /// inherits it. tswap opens it only around the one <c>Process.Start</c> of <c>tpm2_create</c> (enrolment is a
 /// single-threaded CLI step) and closes its own copy as soon as that child has started, and in a
 /// <c>finally</c> on every failure path. Any other child started in that window would inherit it too.</para>
+///
+/// <para><b>The session memfd (brief T76).</b> The session context (<c>tswap-tpm-session</c>) holds the session key and
+/// salt, and after a password unseal the stretched password. It is open for a whole seal or unseal operation, so its
+/// inheritance window is that operation; every tpm2-tools child started in it inherits the descriptor. After the
+/// session is flushed it is truncated (<see cref="Truncate"/>), then closed: a child that kept an inherited copy keeps
+/// the memfd alive but no content. Truncation releases the pages; it does not overwrite them first, and like the auth
+/// memfd they are ordinary swappable shared memory.</para>
 /// </summary>
 [SupportedOSPlatform("linux")]
 internal sealed partial class UnixMemfd : IDisposable

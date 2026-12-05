@@ -69,6 +69,24 @@ namespace TswapCore.Vault.Interop;
 /// object context) are TPM-protected structures, not plaintext key material, so leaving them as
 /// transient files is fine.</para>
 ///
+/// <para><b>Encrypted sessions (#501, brief T76).</b> Without a session the key crossed the TPM bus in clear on
+/// both paths (it is <c>TPM2_Create</c>'s first parameter and <c>TPM2_Unseal</c>'s response), so did the stretched
+/// password on seal (the new object's <c>userAuth</c>, a parameter too), and tpm2-tools' own unsalted session made one
+/// captured unseal an offline guessing oracle. Now <c>tpm2_create</c> and <c>tpm2_unseal</c> are authorised by an HMAC
+/// session that <c>tpm2_startauthsession --hmac-session -c &lt;primary&gt;</c> starts: <b>salted</b> (the salt is
+/// encrypted to the primary this operation already rebuilds) and <b>bound</b> to it, with <c>decrypt|encrypt</c>
+/// (AES-128-CFB). On seal the password and the key are protected by parameter encryption (<c>decrypt</c>); on unseal the
+/// password's HMAC is keyed from the salted session key, and the key comes back encrypted (<c>encrypt</c>). The session
+/// is checked with <c>tpm2_sessionconfig</c> before anything secret is sent. <b>No fallback:</b> a session that can't be
+/// started, checked, reloaded, used or flushed fails the operation, and tswap never retries without one. The session
+/// context lives in its own memfd (<see cref="UnixMemfd"/>, <c>tswap-tpm-session</c>), never a file: it holds the
+/// session key and salt, and after a password unseal tpm2-tools has saved the stretched password into it
+/// (<c>sessionValue</c>). Once the start was attempted the session is flushed by its file on every path (a failure
+/// there fails the success path only), then the memfd is truncated, so a child that inherited it keeps no content, and
+/// closed. tpm2-tss logging (<c>TSS2_LOG</c>, <c>TSS2_LOGFILE</c>) is removed from every child: it prints plaintext
+/// parameters and session keys. <c>docs/design/hardware-backends.md</c>, "Encrypted sessions (#501)", has the evidence
+/// and the limits.</para>
+///
 /// <para><b>Status:</b> both paths are verified on two physical TPMs, an Intel PTT and an Infineon
 /// SLB 9665 (RSA-2048 since #155 on the PTT, both in #261); still open are a full host power cycle and
 /// <c>tpm2_clear</c> (<c>docs/design/hardware-backends.md</c>'s Linux TPM section). The trait-gated tests prove
@@ -152,7 +170,7 @@ internal static partial class Tpm2ToolsInterop
                 $"simulator in dev/test — see docs/portable.md#linux-tpm). tpm2_getcap failed: {stderr.Trim()}");
     }
 
-    /// <summary>Enrolment: seals <paramref name="plaintextKey"/> under a freshly (re)created ECC P-256 storage primary.</summary>
+    /// <summary>Enrolment: seals <paramref name="plaintextKey"/> under a freshly (re)created ECC P-256 storage primary, through the salted, encrypting session (brief T76).</summary>
     public static byte[] Seal(byte[] plaintextKey) => SealCore(plaintextKey, null);
 
     /// <summary>
@@ -160,8 +178,9 @@ internal static partial class Tpm2ToolsInterop
     /// vault password, with explicit attributes <c>fixedtpm|fixedparent|userwithauth</c> (no <c>noda</c>: the
     /// object stays under the TPM's dictionary-attack protection). The auth reaches <c>tpm2_create</c> through
     /// an inherited memfd (<see cref="UnixMemfd"/>, <c>-p file:/proc/self/fd/&lt;n&gt;</c>) as
-    /// <c>hex:&lt;64 hex&gt;</c>; the sealed data stays on stdin. The package layout is unchanged; the caller adds
-    /// the <c>TSTP</c> header.
+    /// <c>hex:&lt;64 hex&gt;</c>; the sealed data stays on stdin. Brief T76: <c>tpm2_create</c> is authorised by the
+    /// salted, encrypting session (<c>-P session:/proc/self/fd/&lt;s&gt;</c>), so neither the auth nor the key crosses
+    /// the TPM bus in clear. The package layout is unchanged; the caller adds the <c>TSTP</c> header.
     /// </summary>
     public static byte[] Seal(byte[] plaintextKey, StretchedPassword password) => SealCore(plaintextKey, password);
 
@@ -255,15 +274,17 @@ internal static partial class Tpm2ToolsInterop
 
     /// <summary>
     /// Unlock: reconstitutes the storage primary (ECC P-256 when <paramref name="eccPrimary"/>, what
-    /// <see cref="Seal(byte[])"/> uses; else the RSA-2048 one of slots sealed before issue #261) and unseals the package.
+    /// <see cref="Seal(byte[])"/> uses; else the RSA-2048 one of slots sealed before issue #261) and unseals the package
+    /// through the salted, encrypting session (brief T76), so the key never crosses the TPM bus in clear.
     /// </summary>
     public static byte[] Unseal(byte[] wrapped, bool eccPrimary) => UnsealCore(wrapped, eccPrimary, null);
 
     /// <summary>
     /// Brief T17 task 8: unseals a password slot's package (its <c>TSTP</c> header removed) with the stretched
-    /// vault password as the object's auth: <c>tpm2_unseal -p file:-</c> with <c>hex:&lt;64 hex&gt;</c> on stdin.
-    /// One prompt means one TPM attempt: a refused auth is never retried. <paramref name="eccPrimary"/> picks the
-    /// primary, as for the password-free overload.
+    /// vault password as the object's auth: <c>tpm2_unseal -p session:/proc/self/fd/&lt;s&gt;+file:-</c> with
+    /// <c>hex:&lt;64 hex&gt;</c> on stdin (brief T76: the auth's HMAC keyed from the salted session, the key returned
+    /// encrypted). One prompt means one TPM attempt: a refused auth is never retried. <paramref name="eccPrimary"/> picks
+    /// the primary, as for the password-free overload.
     /// </summary>
     public static byte[] Unseal(byte[] wrapped, bool eccPrimary, StretchedPassword password) => UnsealCore(wrapped, eccPrimary, password);
 
