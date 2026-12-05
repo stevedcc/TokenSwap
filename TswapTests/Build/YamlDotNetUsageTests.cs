@@ -17,6 +17,11 @@ public partial class YamlDotNetUsageTests
 {
     private static readonly string Root = MarkdownLinks.RepoRoot();
 
+    [GeneratedRegex(@"(?<![A-Za-z0-9_])Scanner(?![A-Za-z0-9_])")]
+    private static partial Regex BareScannerWord();
+
+    private const string YamlSourceFile = "TswapCore/Yaml/YamlSource.cs";
+
     [GeneratedRegex(@"^\s*using\s+(?:[A-Za-z_][A-Za-z0-9_]*\s*=\s*)?YamlDotNet\.Core(?:\.Events|\.Tokens)?\s*;\s*$")]
     private static partial Regex ParserUsing();
 
@@ -75,11 +80,61 @@ public partial class YamlDotNetUsageTests
     [InlineData("using YamlDotNet.Core.Events;")]
     [InlineData("using YamlDotNet.Core.Tokens;")]
     [InlineData("using YEvents = YamlDotNet.Core.Events;")]
-    [InlineData("// YamlDotNet's Scanner never runs without the Parser")]
+    [InlineData("// YamlDotNet's bare Scanner runs only in ScanComments")]
     [InlineData("/// <see> YamlDotNet docs")]
     [InlineData(" * YamlDotNet")]
     public void Scan_AllowsTheParserUsings(string line) =>
         Assert.Empty(Violations("TswapCore/X.cs", "namespace X;\n" + line + "\n"));
+
+    /// <summary>
+    /// Brief T72 amendment 1: the lines of <paramref name="text"/> that name YamlDotNet's <c>Scanner</c> as a word, as
+    /// <c>path:line: message</c>. Whole-line comments are exempt, as in <see cref="Violations"/>.
+    /// </summary>
+    internal static IEnumerable<string> BareScannerViolations(string path, string text)
+    {
+        var lines = text.Replace("\r\n", "\n").Split('\n');
+        for (var i = 0; i < lines.Length; i++)
+        {
+            if (IsWholeLineComment(lines[i]) || !BareScannerWord().IsMatch(lines[i])) continue;
+            yield return $"{path}:{i + 1}: names YamlDotNet's Scanner outside {YamlSourceFile}; a bare Scanner loops without " +
+                         "end on malformed input, so only YamlSource.ScanComments may run one (D3).";
+        }
+    }
+
+    [Fact]
+    public void BareScanner_OnlyInYamlSource()
+    {
+        var files = MarkdownLinks.AllTracked()
+            .Where(f => f.EndsWith(".cs", StringComparison.Ordinal)
+                        && (f.StartsWith("TswapCore/", StringComparison.Ordinal) || f.StartsWith("TswapCli/", StringComparison.Ordinal)))
+            .ToList();
+        Assert.Contains(YamlSourceFile, files);
+        var found = files.Where(f => f != YamlSourceFile)
+            .SelectMany(f => BareScannerViolations(f, File.ReadAllText(Path.Combine(Root, f)))).ToList();
+        Assert.True(found.Count == 0, string.Join("\n", found));
+    }
+
+    [Theory]
+    [InlineData("var s = new Scanner(r, true);")]
+    [InlineData("var s = new Y.Scanner(r);")]
+    [InlineData("Scanner s = new(r);")]
+    [InlineData("IScanner s = new Scanner(r);")]
+    [InlineData("var s = (Scanner)x;")]
+    [InlineData("var s = new global::YamlDotNet.Core.Scanner(r);")]
+    [InlineData("using S = YamlDotNet.Core.Scanner;")]
+    [InlineData("var p = new Parser(r); // a bare Scanner here")]
+    public void BareScannerScan_FindsEachForm(string line) =>
+        Assert.Single(BareScannerViolations("TswapCore/X.cs", "namespace X;\n" + line + "\n"));
+
+    [Theory]
+    [InlineData("IScanner s = inner;")]
+    [InlineData("var w = new SpanRecordingScanner(inner);")]
+    [InlineData("FingerprintScanner f;")]
+    [InlineData("RecordDirectoryScanner d;")]
+    [InlineData("// a bare Scanner runs only in ScanComments")]
+    [InlineData(" * Scanner")]
+    public void BareScannerScan_AllowsTheRest(string line) =>
+        Assert.Empty(BareScannerViolations("TswapCore/X.cs", "namespace X;\n" + line + "\n"));
 
     [Fact]
     public void OnlyTswapCore_ReferencesYamlDotNet_AtTheExactVersion()
