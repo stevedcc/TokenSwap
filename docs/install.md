@@ -40,9 +40,18 @@ instruction sets". Arm64 (Linux, Apple Silicon) is unchanged.
 
 On Linux the binary also needs ICU (`libicu`), which .NET uses for text handling. Desktop and server
 distributions install it; minimal images (containers, some cloud images) may not, and then tswap stops at
-start with "Couldn't find a valid ICU package installed on the system". Install it with your package manager:
-`sudo dnf install libicu` (Fedora, RHEL) or `sudo apt install libicu74` (Ubuntu 24.04; the number follows the
-release, `apt search libicu` shows it).
+start, before doing anything, with "tswap can't start: it needs ICU" and the package to install (#463):
+
+| Distribution | Command |
+|---|---|
+| Debian 12 | `sudo apt install libicu72` |
+| Ubuntu 24.04 | `sudo apt install libicu74` |
+| Fedora, RHEL | `sudo dnf install libicu` |
+| Alpine | `apk add icu-libs` |
+
+On Debian and Ubuntu the number follows the release: `apt search ^libicu[0-9]` shows it. tswap needs ICU
+unless .NET's invariant mode is switched on (`DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` or `true`), which tswap
+doesn't support: it switches Unicode normalisation off.
 
 ### YubiKey prerequisites
 
@@ -310,6 +319,15 @@ script before you run it.
 # Review installTswap.sh, then:
 bash installTswap.sh
 ```
+
+`sh installTswap.sh` works too: where `sh` isn't bash (Debian, Ubuntu, Alpine), the script runs itself again with
+bash, and without bash it says so. Logged in as root on a machine without `sudo` (Proxmox VE, minimal Debian), the
+system steps run directly and the script says "Installing as root". The per-user parts (`~/.local/bin`, the skill,
+the completions) go wherever `$HOME` points, and run as root the script names that folder in its "Installing as root"
+line: root's home on a root login and under plain `su`, but a caller's home under `sudo -E`, `env_keep`, `su -m` or
+`su -p`, where they would be written root-owned: run the script as yourself instead. Where `sh` isn't bash (Debian,
+Ubuntu, Alpine), `sh < installTswap.sh`, `cat installTswap.sh | sh` and `curl … | sh` are refused: save the script to a
+file and run that.
 
 **Windows.** Write and run the script in the same shell, as below (the script is ASCII, so either shell can read
 the file the other wrote; the advice keeps each shell's two commands together). The script is plain ASCII and holds no
