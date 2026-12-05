@@ -71,6 +71,24 @@ internal sealed partial class UnixMemfd : IDisposable
         }
     }
 
+    /// <summary>
+    /// Brief T76: <c>ftruncate(fd, 0)</c>, which releases the content's pages for every holder of the memfd (a child that
+    /// inherited it keeps the memfd alive, not its content). It does not overwrite the pages first. A no-op after
+    /// <see cref="Dispose"/>; a failure throws without the content.
+    /// </summary>
+    public void Truncate()
+    {
+        var fd = _fd;
+        if (fd < 0)
+            return;
+        while (ftruncate(fd, 0) != 0)
+        {
+            var errno = Marshal.GetLastPInvokeError();
+            if (errno != 4) // EINTR
+                throw new TswapException($"TPM operation failed while clearing the TPM session file: ftruncate failed (errno {errno}).");
+        }
+    }
+
     /// <summary>Closes this process's descriptor (a child keeps its own inherited copy). Idempotent.</summary>
     public void Dispose()
     {
@@ -84,6 +102,9 @@ internal sealed partial class UnixMemfd : IDisposable
 
     [LibraryImport("libc", SetLastError = true)]
     private static unsafe partial nint write(int fd, byte* buf, nuint count);
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial int ftruncate(int fd, long length);
 
     [LibraryImport("libc", SetLastError = true)]
     private static partial int close(int fd);

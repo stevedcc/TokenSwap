@@ -353,6 +353,66 @@ public class Tpm2ArgvTests
         Assert.Equal(1, provided);
     }
 
+    private const string SessionHandleLine = "Session-Handle: 0x02000000\n";
+
+    /// <summary>
+    /// Brief T76 (#501): tswap sends the key or the password through a session only when <c>tpm2_sessionconfig</c>'s
+    /// <c>Session-Attributes:</c> line, read exactly, names both <c>decrypt</c> and <c>encrypt</c>.
+    /// </summary>
+    [LinuxTheory]
+    [InlineData(SessionHandleLine + "Session-Attributes: continuesession|decrypt|encrypt\n", true)]
+    [InlineData(SessionHandleLine + "Session-Attributes: decrypt|encrypt\n", true)]
+    [InlineData(SessionHandleLine + "Session-Attributes: continuesession|decrypt\n", false)]
+    [InlineData(SessionHandleLine + "Session-Attributes: continuesession|encrypt\n", false)]
+    [InlineData(SessionHandleLine + "Session-Attributes: \n", false)]
+    [InlineData(SessionHandleLine, false)]
+    [InlineData(SessionHandleLine + "Session-Attributes: decrypt|encrypt\nSession-Attributes: decrypt|encrypt\n", false)]
+    [InlineData(SessionHandleLine + "Session-Attributes: continuesession|decryptx|encrypt\n", false)]
+    [InlineData(SessionHandleLine + "Session-Attributes: continuesession||decrypt|encrypt\n", false)]
+    [InlineData(SessionHandleLine + "Session-Attributes: decrypt|encrypt|encrypt\n", false)]
+    [InlineData(SessionHandleLine + "session-attributes: decrypt|encrypt\n", false)]
+    [InlineData(SessionHandleLine + "Session-Attributes: decrypt|encrypt\nsession-attributes: audit\n", true)]
+    [InlineData(SessionHandleLine + "Session-Attributes:  decrypt|encrypt\n", false)]
+    [InlineData(SessionHandleLine + "Session-Attributes: decrypt|encrypt trailing\n", false)]
+    [InlineData(SessionHandleLine + "Session-Attributes: continuesession|decrypt|encrypt\r\n", true)]
+    [InlineData(SessionHandleLine + "Session-Attributes: continuesession|decrypt|encrypt\r\r\n", false)]
+    [InlineData("", false)]
+    public void SessionEncrypts_ReadsTheAttributesLineExactly(string stdout, bool expected) =>
+        Assert.Equal(expected, Tpm2ToolsInterop.SessionEncrypts(stdout));
+
+    /// <summary>
+    /// Brief T76: tpm2-tss logs plaintext parameters, the session key and the salt at debug level, so no tpm2-tools
+    /// child inherits <c>TSS2_LOG</c> or <c>TSS2_LOGFILE</c>. No child is started here: only the start info is built.
+    /// </summary>
+    [LinuxFact]
+    public void StartInfo_DropsTss2Logging()
+    {
+        const string other = "TSWAP_T76_STARTINFO_PROBE";
+        string?[] saved = [Environment.GetEnvironmentVariable("TSS2_LOG"), Environment.GetEnvironmentVariable("TSS2_LOGFILE"),
+            Environment.GetEnvironmentVariable(other)];
+        try
+        {
+            Environment.SetEnvironmentVariable("TSS2_LOG", "all+debug");
+            Environment.SetEnvironmentVariable("TSS2_LOGFILE", "/dev/null");
+            Environment.SetEnvironmentVariable(other, "kept");
+
+            var psi = Tpm2ToolsInterop.StartInfo("tpm2_unseal", ["-c", "x"], redirectStdin: true);
+
+            Assert.False(psi.Environment.ContainsKey("TSS2_LOG"));
+            Assert.False(psi.Environment.ContainsKey("TSS2_LOGFILE"));
+            Assert.Equal("kept", psi.Environment[other]);
+            Assert.Equal("tpm2_unseal", psi.FileName);
+            Assert.Equal(["-c", "x"], psi.ArgumentList);
+            Assert.True(psi.RedirectStandardInput);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TSS2_LOG", saved[0]);
+            Environment.SetEnvironmentVariable("TSS2_LOGFILE", saved[1]);
+            Environment.SetEnvironmentVariable(other, saved[2]);
+        }
+    }
+
     private static bool IsOurMemfd(int? fd)
     {
         if (fd is null)

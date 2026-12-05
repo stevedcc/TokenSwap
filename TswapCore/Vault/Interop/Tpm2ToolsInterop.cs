@@ -357,6 +357,93 @@ internal static partial class Tpm2ToolsInterop
 
     private static byte HexDigit(int nibble) => (byte)(nibble < 10 ? '0' + nibble : 'a' + nibble - 10);
 
+    private const string SessionMemfdName = "tswap-tpm-session";
+
+    // tpm2_sessionconfig's attribute names (tools/tpm2_sessionconfig.c, the same list in tpm2-tools 5.4 to 5.8).
+    private static readonly string[] SessionAttributeNames = ["continuesession", "auditexclusive", "auditreset", "decrypt", "encrypt", "audit"];
+
+    private const string SessionAttributesPrefix = "Session-Attributes: ";
+
+    /// <summary>
+    /// Brief T76 (#501): starts a salted, bound, parameter-encrypting HMAC session on <paramref name="primaryPath"/>
+    /// (the salt is encrypted to that primary, which is also the bind object; <c>-c</c> sets <c>decrypt|encrypt</c>)
+    /// into <paramref name="session"/>, then checks through <c>tpm2_sessionconfig</c> that tpm2-tools recorded both
+    /// <c>decrypt</c> and <c>encrypt</c>. Any failure throws; tswap never falls back to an unencrypted session.
+    /// </summary>
+    private static void StartEncryptedSession(string primaryPath, UnixMemfd session)
+    {
+        var path = session.ChildPath;
+        var (startExit, _, startErr) = Run("tpm2_startauthsession", "--hmac-session", "-c", primaryPath, "-S", path);
+        if (startExit != 0)
+            throw new TswapException(SessionSlotsCode().IsMatch(startErr)
+                ? "Could not start an encrypted session with the TPM: it has no free session slots. Sessions left by " +
+                  $"programs that were killed are freed when the machine restarts. tpm2-tools reported: {startErr.Trim()}"
+                : "TPM operation failed while starting an encrypted session with the TPM (tswap needs tpm2-tools 5.1 or " +
+                  $"later and never falls back to an unencrypted session): {startErr.Trim()}");
+
+        var (configExit, configOut, configErr) = Run("tpm2_sessionconfig", path);
+        if (configExit != 0)
+            throw new TswapException($"TPM operation failed while checking the encrypted TPM session: {configErr.Trim()}");
+        if (!SessionEncrypts(configOut))
+            throw new TswapException(
+                "The TPM session tswap started does not encrypt its parameters, so tswap will not send the key or the vault password to the TPM.");
+    }
+
+    /// <summary>
+    /// Brief T76: <c>tpm2_flushcontext &lt;session file&gt;</c>, which flushes that one session (never <c>-s</c>/<c>-l</c>,
+    /// which flush other programs' sessions too). With <paramref name="throwOnFailure"/> (the success path) a failure
+    /// throws; without it (a path that is already failing) every exception is caught, so it never replaces the original
+    /// one (a session that never started gives a non-zero exit, which is fine there).
+    /// </summary>
+    private static void FlushSession(UnixMemfd session, bool throwOnFailure)
+    {
+        if (!throwOnFailure)
+        {
+            try
+            {
+                Run("tpm2_flushcontext", session.ChildPath);
+            }
+            catch (Exception)
+            {
+                // A failing path: the original exception is the one to report.
+            }
+            return;
+        }
+        var (exit, _, stderr) = Run("tpm2_flushcontext", session.ChildPath);
+        if (exit != 0)
+            throw new TswapException($"TPM operation failed while closing the encrypted TPM session: {stderr.Trim()}");
+    }
+
+    /// <summary>
+    /// Brief T76: the check on <c>tpm2_sessionconfig</c>'s stdout. Exactly one line (a trailing <c>\r</c> stripped)
+    /// starts with <c>Session-Attributes: </c>; its rest, split on <c>|</c>, has no empty token, only names from
+    /// tpm2-tools' fixed list, none twice, and both <c>decrypt</c> and <c>encrypt</c>. Anything else is false.
+    /// </summary>
+    internal static bool SessionEncrypts(string sessionConfigStdout)
+    {
+        string? attributes = null;
+        foreach (var raw in sessionConfigStdout.Split('\n'))
+        {
+            var line = raw.EndsWith('\r') ? raw[..^1] : raw;
+            if (!line.StartsWith(SessionAttributesPrefix, StringComparison.Ordinal))
+                continue;
+            if (attributes is not null)
+                return false; // two such lines: not what tpm2_sessionconfig prints
+            attributes = line[SessionAttributesPrefix.Length..];
+        }
+        if (attributes is null)
+            return false;
+        var tokens = attributes.Split('|');
+        return tokens.All(t => SessionAttributeNames.Contains(t, StringComparer.Ordinal))
+            && tokens.Distinct(StringComparer.Ordinal).Count() == tokens.Length
+            && tokens.Contains("decrypt", StringComparer.Ordinal)
+            && tokens.Contains("encrypt", StringComparer.Ordinal);
+    }
+
+    // TPM_RC_SESSION_MEMORY (0x903) and TPM_RC_SESSION_HANDLES (0x905): the TPM has no free session slot.
+    [GeneratedRegex(@"\b0x0*90[35]\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SessionSlotsCode();
+
     // TPM_RC_AUTH_FAIL for the object's session (0x98E) and TPM_RC_LOCKOUT (0x921), as tpm2-tools prints them
     // ("Esys_Unseal(0x98E)", "ErrorCode (0x0000098e)"); pinned against swtpm by LinuxTpmPasswordTests.
     [GeneratedRegex(@"\b0x0*98e\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -477,7 +564,12 @@ internal static partial class Tpm2ToolsInterop
         return new TpmToolRun(process.ExitCode, stdout, stderr);
     }
 
-    private static Process Start(string command, IReadOnlyList<string> args, bool redirectStdin)
+    /// <summary>
+    /// The start info of one tpm2-tools child: the argument array, every stream redirected but stdin unless asked for,
+    /// and, brief T76, no <c>TSS2_LOG</c> or <c>TSS2_LOGFILE</c>: tpm2-tss logs the plaintext parameters, the session
+    /// key and the salt at debug level, and tswap puts a failed call's stderr into its messages.
+    /// </summary>
+    internal static ProcessStartInfo StartInfo(string command, IReadOnlyList<string> args, bool redirectStdin)
     {
         var psi = new ProcessStartInfo
         {
@@ -490,7 +582,14 @@ internal static partial class Tpm2ToolsInterop
         };
         foreach (var arg in args)
             psi.ArgumentList.Add(arg);
+        psi.Environment.Remove("TSS2_LOG");
+        psi.Environment.Remove("TSS2_LOGFILE");
+        return psi;
+    }
 
+    private static Process Start(string command, IReadOnlyList<string> args, bool redirectStdin)
+    {
+        var psi = StartInfo(command, args, redirectStdin);
         try
         {
             return Process.Start(psi)
