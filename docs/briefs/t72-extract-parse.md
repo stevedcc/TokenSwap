@@ -3,8 +3,9 @@
 This body is authoritative; the amendment history at the end is a record only.
 
 Milestone 0.4. The first half of brief B1 of the #171 design; **T72b** (`docs/briefs/t72b-extract-detect-report.md`) is
-the second half and is built after this one merges. Base `origin/main` at 1d59eab; branch `brief/t72`; every citation
-is at 1d59eab. Read first: AGENTS.md and CLAUDE.md; the design `docs/design/2026-12-171-bootstrap-design.md` and the
+the second half and is built after this one merges. Base `origin/main` at 62b4565 (T76 merged); branch `brief/t72`;
+every citation is at 1d59eab, and none of the cited files changed between 1d59eab and 62b4565 (checked with
+`git diff --stat`). Read first: AGENTS.md and CLAUDE.md; the design `docs/design/2026-12-171-bootstrap-design.md` and the
 spike `docs/design/2026-12-171-bootstrap-spike.md` (branch `design/171-spike` at 7344d45:
 `git show 7344d45:docs/design/2026-12-171-bootstrap-design.md`), sections "Parsing", "Briefs" and "Tests"; issue #171's
 comments of 2026-12-04 (the owner's decisions). Then: `TswapCli/CliRunner.cs` (`:23-34`, `PrintError` `:46-47`),
@@ -37,7 +38,10 @@ both read through. It adds no command and changes nothing a user sees.
 - `Utf8JsonReader` on `{"a": SECRETXYZ}` throws "'S' is an invalid start of a value. …". For a literal that doesn't
   match (`tru…`), .NET 11 puts **the rest of the input** in the message (`ThrowInvalidLiteral` passes
   `_buffer.Slice(_consumed)`; GLM r1 I7), so `{"debug": tru, "password": "s3cret"}` throws a message holding `s3cret`.
-- `GetString()` on `"x\uD800"` throws `InvalidOperationException` naming the surrogate's code (`'0xDC00'`).
+- `GetString()` throws `InvalidOperationException` for a lone surrogate escape. For `"x\uD800"` the message is the
+  code-free "Cannot read incomplete UTF-16 JSON text as string with missing low surrogate."; for a lone low surrogate
+  (`"\uDC00"`) it names the code (`'0xDC00'`; .NET 11 `JsonReaderHelper.Unescaping.cs:451-478`, GLM r3 M2, MiMo r3 F1).
+  Either way the message is dropped.
 - YamlDotNet throws a bare `ArgumentOutOfRangeException`, not a `YamlException`, for an escaped pair that isn't a
   valid surrogate pair: `pw: "\uD800\u0041"` and `pw: "\uDC00\uDC00"` (`char.ConvertToUtf32`; GLM r1 M3; probed).
   A lone surrogate escape followed by anything else (`pw: "\uD800A"`, `pw: "\uDC00"`, `pw: "x\uD800"`) is a
@@ -74,6 +78,9 @@ namespace TswapCore.Extract;
 // Public: T72b's command lives in TswapCli, and TswapCore's internals are visible to TswapTests only
 // (TswapCore.csproj:18; MiMo r2 M11). The YAML layer in TswapCore/Yaml stays internal: T73 uses it inside TswapCore.
 public enum ScalarPosition { KeyLine, Properties, OwnLine, SequenceEntry, Flow, DocumentRoot, Json }
+/// YamlDotNet's ScalarStyle mapped to tswap's own enum, so no YamlDotNet type is on TswapCore's public surface and
+/// TswapCli needs no YamlDotNet using (GLM r3 M4). Null for JSON.
+public enum ScannedStyle { Plain, SingleQuoted, DoubleQuoted, Literal, Folded }
 public readonly record struct KeySegment(string? Text, int? Index, bool Complex = false, bool Alias = false, bool Undecodable = false);
 
 /// A key path shared between scalars (each node points at its parent), so memory grows with the number of keys, not
@@ -90,7 +97,7 @@ public sealed class KeyPath
 /// Start/End: YAML, UTF-16 code units in the decoded text (BOM included); JSON, bytes of the input (BOM included).
 /// Line and Column are 1-based; Column counts UTF-16 code units and never the BOM.
 public sealed record ScannedScalar(int Start, int End, int Line, int Column, int Document, KeyPath Path, bool IsKey,
-    string? Value, bool Empty, ScalarStyle? Style, string? Tag, string? Anchor, ScalarPosition Position,
+    string? Value, bool Empty, ScannedStyle? Style, string? Tag, string? Anchor, ScalarPosition Position,
     bool DuplicateKey, string? PairName, JsonTokenType? JsonType);
 
 public sealed record ScannedComment(int Start, int End, int Line, int Column, string Text);
@@ -159,8 +166,19 @@ public sealed record ReadResult(IReadOnlyList<ScannedScalar> Scalars, IReadOnlyL
   `Complex`, `Alias`, `Undecodable` with both null.
 - **`Tag`** is YamlDotNet's `TagName.Value` as reported: `!!str` reads `tag:yaml.org,2002:str`, `!t` reads `!t`.
 - **`PairName`** is null when the sibling's value is empty.
-- **Bounds:** YamlDotNet's marks are `long`; the model is `int`, converted with `checked` (an overflow is
-  `internal-error`). T72b never passes more than 4 MiB (MiMo r2 M5).
+- **Bounds:** YamlDotNet's marks are `long`; the model is `int`, converted with `checked`. In the walker an overflow is
+  `internal-error`; inside `SpanRecordingScanner` it happens under the parser's call and so is `parse-error` (GLM r3
+  M18). Neither is reachable: T72b never passes more than 4 MiB (MiMo r2 M5).
+- **Order** (GLM r3 M11): `Scalars` and `Comments` are each in source order (by `Start`).
+- **Empty and odd inputs** (GLM r3 M12, probed on 18.1.0):
+  - `Read("")` gives no document, no scalar and no failure.
+  - `---⏎` alone, or a trailing `---⏎`, gives one `Empty` document-root scalar whose event span is YamlDotNet's
+    look-ahead mark (`[5,5)` for `---⏎`, past the text's end). A zero-width span is clamped to the text's length.
+  - The value of `? a⏎` with no `:` has no `Value` token, so it is `OwnLine` (GLM r3 M10).
+  - A simple key over 1,024 characters is `parse-error` at the key's end (probed: a 1,025-character key gives line 1,
+    column 1026).
+  - `{[a]: v}` **parses** in 18.1.0: `a` is a key inside a complex flow key, `v` its value, both `Flow` (probed; GLM r3
+    M12's "parse-error" doesn't hold).
 - **Aliases.** An `AnchorAlias` event gives no scalar.
 - **Duplicate keys.** In each mapping, scalar keys are compared by value (ordinal). Each value scalar whose key occurs
   more than once there is `DuplicateKey`; the key scalars themselves are not flagged (MiMo r2 M10).
@@ -175,7 +193,15 @@ public sealed record ReadResult(IReadOnlyList<ScannedScalar> Scalars, IReadOnlyL
 - **Reader options**, the same for `.json` and `.jsonc`, since the design gives both the JSONC options:
   `JsonReaderOptions { CommentHandling = JsonCommentHandling.Allow, AllowTrailingCommas = true, MaxDepth = 128 }`.
   - `Allow` makes comments into tokens. The reader collects them as `ScannedComment`s (`GetComment()`, in its own
-    catch) and otherwise skips them.
+    catch) and otherwise skips them. A comment's span starts at `TokenStartIndex`; for `//` it ends at
+    `TokenStartIndex + 2 + ValueSpan.Length`, before the line break that `BytesConsumed` includes, and for `/* */` at
+    `BytesConsumed` (probed: `// c⏎` is `[0,4)` with `BytesConsumed` 5; GLM r3 M5).
+  - **This deviates from the design**, whose "Parsing" says `CommentHandling = Skip` (MiMo r3 F5). With `Skip` the
+    reader never shows a comment, and T72b's comment scan (GLM r1 C2) would be impossible. `Allow` accepts exactly
+    the documents `Skip` does (.NET 11 `Utf8JsonReader.cs:1757-1770`). `MaxDepth = 128` is new too: tswap's own depth
+    check at 65 fires first. The controller aligns the design's "Parsing" line; no later brief may set `Skip` back.
+  - A U+2028 or U+2029 inside a `//` comment is a reader error, so the file is `parse-error` (probed; `/* */` comments
+    may hold them; GLM r3 M6).
   - The reader is built with `new Utf8JsonReader(bytes, options)`, whose span constructor sets `isFinalBlock: true`, so
     a truncated input is a parse error (GLM r2 M7).
   - tswap's own depth check (open objects and arrays; the token that would make the depth 65) fires before the
@@ -190,12 +216,17 @@ public sealed record ReadResult(IReadOnlyList<ScannedScalar> Scalars, IReadOnlyL
   with their `JsonType`.
 - **Positions.** Line and column (1-based) come from the byte offset: lines are counted on LF, and the column is the
   UTF-16 length of the line's bytes before the token, plus one, counted with a decoder that replaces invalid bytes
-  (`Encoding.UTF8`, never the strict one), so counting can't throw (MiMo r2 M6).
+  (`Encoding.UTF8`, never the strict one), so counting can't throw (MiMo r2 M6). **Counting is incremental**: the
+  reader keeps the line number, the line's start and the UTF-16 count up to the last token, and advances them over the
+  bytes between tokens only, so the whole read is linear in the input; it never decodes a line's prefix again (GLM r3
+  I2: a one-line 4 MiB minified file has hundreds of thousands of tokens). The same counter gives a failure's column.
 - **Property names are scalars** (MiMo r2 M8, GLM r2 M4): `IsKey = true`, `JsonType = PropertyName`, `Value` the
   decoded name (null when undecodable), `Path` the object's path (not including the name itself), position `Json`.
 - **Every JSON scalar** has `Document = 1`, position `Json`, and `Empty = false`.
 - **Duplicate property names** (ordinal, decodable names only) flag the values under them, as in D3.
 - **Two top-level values** are a parse error (`AllowMultipleValues` is false by default).
+- **Empty inputs** (GLM r3 M12, probed): an empty input is `parse-error`, line 1, column 1; white space alone is
+  `parse-error` at the end of it; an input of comments alone is read, with no scalar.
 
 **D5. Failures.** The design says a file that fails to parse is not read (exit 2 in T72b), and that "every call into
 YamlDotNet, `Utf8JsonReader` and the strict UTF-8 decoder is wrapped in its own catch". The strict UTF-8 decode is the
@@ -210,8 +241,8 @@ caller's (D2): T72b catches it and lists the file as `not-utf8` (MiMo r2 M7); th
   means the input isn't the JSON the reader agreed to (GLM r2 M14).
 - **Progress bound** (GLM r2 M14): a read that produces more than `8 × (input length) + 64` parser events or reader
   tokens ends as `parse-error`, no line or column. Every event and token consumes input except YAML's empty scalars and
-  structure ends, which are bounded by the input too, so no valid file reaches it; it turns a library loop into a
-  result instead of a hang.
+  structure ends, which are bounded by the input too, so no valid file reaches it. It stops a library that keeps
+  producing events; it can't stop a loop inside one library call (GLM r3 M15).
 - The readers return a `ReadFailure` and keep no exception, message or inner exception:
 
 | Cause | `ReadFailure` |
@@ -224,7 +255,8 @@ caller's (D2): T72b catches it and lists the file as `not-utf8` (MiMo r2 M7); th
 | depth (D3, D4) | `too-deep`, the line and column of the event or token that would open level 65 |
 | an exception from tswap's own walking code (a bug) | `internal-error`, no line or column |
 
-`OperationCanceledException` is not caught. A reader's result never holds a string taken from an exception.
+A reader's result never holds a string taken from an exception. (The readers take no cancellation token; r3's
+sentence about `OperationCanceledException` is dropped, GLM r3 M15.)
 
 ## Tasks
 
@@ -232,7 +264,8 @@ caller's (D2): T72b catches it and lists the file as `not-utf8` (MiMo r2 M7); th
 
 1. **The package.** Add to `TswapCore/TswapCore.csproj`, after the Otp.NET group, with a comment in the file's style.
    The comment says: brief T72, #171; the low-level parser only; MIT, no dependencies; the reflection serialiser gives
-   35 trim and AOT warnings and is never referenced; `YamlDotNetUsageTests` is the guard.
+   trim and AOT warnings (the spike measured 35, design/171-spike section 1) and is never referenced;
+   `YamlDotNetUsageTests` is the guard.
 
    ```xml
    <PackageReference Include="YamlDotNet" Version="[18.1.0]" />
@@ -246,14 +279,15 @@ caller's (D2): T72b catches it and lists the file as `not-utf8` (MiMo r2 M7); th
      expected list (`:1936-1937`) ends `"'Otp.NET',", "'YamlDotNet',"`, and its summary (`:1922-1925`) names the YAML
      parser.
    - Run it and quote the failure.
-   - Then append `'YamlDotNet',` after `'Otp.NET',` in `renovate.json5`'s last rule (`:116`), and add "YamlDotNet (it
+   - Then append `'YamlDotNet',` after `'Otp.NET',` in `renovate.json5`'s last rule (`:117`), and add "YamlDotNet (it
      parses files holding secrets; extract's spans depend on its version)" to that rule's description. The rule stays
      last.
    - This lands here, with the package, so main never holds YamlDotNet outside the rule (GLM r1 I1, MiMo r1 F1). T73's
      Task 1 drops its copy of this step; the controller re-points T73.
 3. **The guard**, new `TswapTests/Build/YamlDotNetUsageTests.cs`:
-   - `ProductCode_NamesYamlDotNetOnlyInParserUsings` scans every git-tracked `.cs` file under `TswapCore/` and
-     `TswapCli/` (`MarkdownLinks.AllTracked`).
+   - `ProductCode_NamesYamlDotNetOnlyInParserUsings` scans every `.cs` file `MarkdownLinks.AllTracked` lists under
+     `TswapCore/` and `TswapCli/` (it lists untracked, not ignored files too, which is stricter). Under `TswapCli/`
+     no line may name YamlDotNet at all: TswapCli needs none, since the model uses `ScannedStyle` (MiMo r3 F9).
      - Every line containing `YamlDotNet`, except a whole-line comment (first non-space characters `//`, `/*` or
        `*`; MiMo r2 M9, GLM r2 M10), must match
        `^\s*using\s+(?:[A-Za-z_][A-Za-z0-9_]*\s*=\s*)?YamlDotNet\.Core(?:\.Events|\.Tokens)?\s*;\s*$`.
@@ -270,6 +304,9 @@ caller's (D2): T72b catches it and lists the file as `not-utf8` (MiMo r2 M7); th
      - `using YamlDotNet.Core2;`
      - `using YamlDotNet.Core.ObjectPool;`
      - `var s = new YamlDotNet.Core.Scanner(r); // YamlDotNet scanner` (a trailing comment doesn't exempt code)
+     - `using YamlDotNet.Core; // the parser` (fail-closed: a permitted using with a trailing comment is refused;
+       MiMo r3 F9)
+     - `using YamlDotNet.Core;` in a file under `TswapCli/`
      - `global using YamlDotNet.Core;`
      - `var p = new YamlDotNet.Core.Parser(r);`
    - `Scan_AllowsTheParserUsings`, rows that pass: `using YamlDotNet.Core;`, `using YamlDotNet.Core.Events;`,
@@ -279,18 +316,25 @@ caller's (D2): T72b catches it and lists the file as `not-utf8` (MiMo r2 M7); th
      (GLM r2 M10), the `PackageReference`s and `PackageVersion`s
      whose name starts with `YamlDotNet` are exactly one: `YamlDotNet`, in `TswapCore/TswapCore.csproj`, with
      `Version="[18.1.0]"`.
-4. **AOT proof.** Run both publishes and quote both warning counts in the commit message:
-   - `dotnet publish TswapCli/TswapCli.csproj -c Release`. Every IL2xxx/IL3xxx is an error there
-     (`TswapCli.csproj:35-37`).
-   - `dotnet publish TswapCli/TswapCli.csproj -c Debug`. This is CI's E2E binary, which has one known pre-existing
-     IL2026 in Yubico (MiMo r1 F13).
-
-   Repeat both after Task 3. The Release binary's size before and after goes in the final report (#171 decision 7
-   accepted about +0.9 MB).
+4. **AOT proof.** Nothing a command reaches calls the new code until T72b, so a plain publish trims YamlDotNet and
+   the readers away and proves nothing about them (GLM r3 I1; `TswapCli.csproj:12` is a full-trim NativeAOT publish).
+   So, for the proof only, after Task 3:
+   - add a temporary call from a reached method (the start of `VersionCommand.Execute` will do) that runs
+     `YamlSource.Open`, `YamlScalarReader.Read` and `JsonScalarReader.Read` over a fixed small input and discards the
+     results;
+   - run `dotnet publish TswapCli/TswapCli.csproj -c Release` (every IL2xxx/IL3xxx is an error there,
+     `TswapCli.csproj:35-37`) and `dotnet publish TswapCli/TswapCli.csproj -c Debug` (CI's E2E binary, with one known
+     pre-existing IL2026 in Yubico; MiMo r1 F13);
+   - quote both warning counts and the Release binary's size with and without the temporary call in the commit
+     message (#171 decision 7 accepted about +0.9 MB);
+   - revert the call. The shipped binary is unchanged by T72; T72b's E2E test runs the readers in the AOT binary.
 
 Break-it-once:
-- Add `_ = new YamlDotNet.Serialization.DeserializerBuilder();` to a TswapCore file. Quote
+- Add `_ = new YamlDotNet.Serialization.DeserializerBuilder();` inside the temporary reached call of step 4 (an
+  unreached file is trimmed and would not fail the publish; GLM r3 I1). Quote
   `ProductCode_NamesYamlDotNetOnlyInParserUsings`' failure **and** the Release publish's IL2026/IL3050 error, then revert.
+- Change `[18.1.0]` to `[18.0.0]` in `TswapCore.csproj` (no restore needed for the test):
+  `OnlyTswapCore_ReferencesYamlDotNet_AtTheExactVersion` fails; revert (GLM r3 M14).
 - Remove the new `'YamlDotNet',` line from `renovate.json5`: the sanctioned test fails. Revert.
 
 ### Task 2: the shared YAML layer and the YAML reader
@@ -339,8 +383,9 @@ Rules of the shared layer (controller ruling 2026-12-04):
   `WithoutBom`'s `Offset` itself to index the original text (MiMo r2 §2).
 - **A3, depth.** `YamlSource.MaxDepth` (64) is the one depth limit.
 - **The scanner only ever runs under the Parser.** Nothing iterates a `Scanner` or `SpanRecordingScanner` on its own,
-  and `Open` is the only way to make one. A bare `Scanner` loop never finished on `pin: x: y`: T73's probe, which the
-  reviewers traced to `FetchMoreTokens`. Under the Parser that input is a `SemanticErrorException` at line 1,
+  and `Open` is the only way to make one. A bare loop `while (scanner.MoveNext()) {}` over `pin: x: y⏎` doesn't end:
+  after `Scalar`, `Error`, `Scalar` it yields `Error` tokens without limit (probed: 100,000 moves, capped; GLM r3 M15
+  expected it to end, which 18.1.0 doesn't do). Under the Parser that input is a `SemanticErrorException` at line 1,
   column 7 (probed, comments on and off).
 
 The model goes in `TswapCore/Extract/ScannedModel.cs` (D2's types), and the reader in
@@ -392,9 +437,14 @@ position, style, isKey, empty, duplicate, pairName)` and the slice `decoded[Star
 | 64 nested `[` closed by 64 `]` / 65 nested | read / `too-deep`, line 1, column 65 |
 | `pw: "abc` · `a: b⏎ c: d: e` · `a: "\qX"` · `pw: "x\uD800"` | `parse-error` at line 1, column 5 · line 2, column 3 · line 1, column 4 · line 1, column 5 |
 | `pw: "\uD800A"⏎` · `pw: "\uDC00"⏎` · `a: b` + NUL + `c⏎` | `parse-error` at line 1, column 5 · line 1, column 5 · line 1, column 6 (probed) |
-| `a:⏎⇥b: x⏎` · `pw: "\uD800\u0041"⏎` · `pw: "\uDC00\uDC00"⏎` · `}⏎` | `parse-error`, no line or column (positionless `YamlException`, `Start` and `End` both `Mark.Empty` · `ArgumentOutOfRangeException` · the same · positionless; probed) |
+| `a:⏎⇥b: x⏎` · `pw: "\uD800\u0041"⏎` · `pw: "\uDC00\uDC00"⏎` · `}⏎` | `parse-error`, no line or column (a positionless `YamlException` · `ArgumentOutOfRangeException` · the same · a `YamlException` whose `Start` and `End` are `(0,1,1)`, value-equal to `Mark.Empty`, so it is reported without a position; probed) |
 | `"abc⏎` | `parse-error`, line 1, column 1 (`Start` is `Mark.Empty` but `End` isn't: a real position at offset 0; probed) |
 | `pin: x: y⏎` | `parse-error`, line 1, column 7 |
+| `` (empty) · `---⏎` · `? a⏎` | no scalar · one `Empty` `DocumentRoot` scalar, span clamped to `[4,4)` · `a` key, its empty value `OwnLine` |
+| a 1,025-character key + `: v⏎` | `parse-error`, line 1, column 1026 |
+| `{[a]: v}⏎` | `a` key (complex flow key), `v` `Flow` |
+| `env: [{name: DB_PASSWORD, value: x}]⏎` | `x` `Flow`, `PairName` `DB_PASSWORD` (GLM r3 M17) |
+| `%YAML 1.2⏎---⏎a: b⏎` · `a: {}⏎b: []⏎` | `b` at line 3, column 4 · `a`, `b` keys, no value scalars (MiMo r3 §2) |
 
 `ReadFailure_HoldsNoInputText` (MiMo r2 I2, GLM r2 M14). Each row puts a value where the scanner fails, with an
 admissible set and an exact expectation (probed with three corpus values, including ones holding `#` and `$`):
@@ -431,6 +481,12 @@ Break-it-once:
 - (h) Set `MaxDepth` to 65: `MaxDepth_Is64` and the 65 row fail.
 - (i) Return `parse-error` instead of `internal-error` from the walker's catch: `Read_MapsAWalkerFaultToInternalError`
   fails.
+- (j) Add a `string Message` property to `ReadFailure`: the reflection check fails (MiMo r3 F13).
+- (k) Filter the unterminated-quote row's values to 10 cases: its 15-case floor fails.
+- (l) Make `PinXY_EndsUnderTheParser` loop over a bare `Scanner` instead of `Open`: it reaches its 1,000-move bound
+  and fails, which proves the bound stops a non-ending loop (MiMo r3 F13).
+- (m) Put `Properties` before `Flow` in the precedence: the `{a: &x v}` row fails (GLM r3 M14).
+- (n) Give key scalars their own segment in `Path`: the `? [a, b]` and JSON property-name rows fail (GLM r3 M14).
 
 ### Task 3: the JSON reader
 
@@ -446,7 +502,7 @@ and D5. Tests in `TswapTests/Extract/JsonScalarReaderTests.cs`:
 | `{"env": [{"name": "DB_PASSWORD", "value": "hunter2"}]}` | `hunter2` has `PairName` `DB_PASSWORD` |
 | CRLF, pretty-printed, three members | each scalar's line and column |
 | EF BB BF + `{"pw": "s3cr3t"}` | `[10,18)`, line 1 column 8 |
-| `// c⏎{ /* x */ "pw": "s3cr3t", }` | read; two comments, `Text` ` c` and ` x `, spans `[0,4)` and `[7,14)` |
+| `// c⏎{ /* x */ "pw": "s3cr3t", }` | read; two comments, `Text` ` c` and ` x `, spans `[0,4)` and `[7,14)` (probed) |
 | `{"pw": "` + byte FF + `"}` | `Value` null (invalid UTF-8 in a string; the caller normally refuses such a file first) |
 | `{"a": 1}` with the property name | the key scalar `a`: `IsKey`, `JsonType` `PropertyName`, empty `Path`, `Document` 1 |
 | `{"pin": 1234}` | a number, value `1234` |
@@ -457,6 +513,10 @@ and D5. Tests in `TswapTests/Extract/JsonScalarReaderTests.cs`:
 | 64 nested `[` / 65 | read / `too-deep`, line 1, column 65 |
 | `{"password": s3cr3t}` | `parse-error`, line 1, column 14 |
 | `{"a": 1} {"b": 2}` | `parse-error`, line 1, column 10 |
+| `{"a": true, "b": null, "c": -1.5e3}` | `true` `JsonType` True, `null` Null, `-1.5e3` Number with that raw text (MiMo r3 F6) |
+| `{"a": 1}` + NUL · `{"a":` + U+0085 + ` 1}` | `parse-error`, line 1, column 9 · line 1, column 6 (probed) |
+| `` (empty) · `  ⏎` · `// only⏎` | `parse-error`, line 1, column 1 · `parse-error`, line 2, column 1 · read, no scalar, one comment (probed) |
+| `// a` + U+2028 + `b⏎1` · `/* a` + U+2028 + `b */ 1` | `parse-error`, line 1, column 1 · read, `1` and one comment (probed) |
 
 `ReadFailure_HoldsNoInputText` (JSON; GLM r1 I7, MiMo r2 I2, GLM r2 I2). A `#` after each literal fixes the error
 position whatever the value starts with (probed: without it, `f` + a value starting `a` moves the error, since `fa`
@@ -506,14 +566,22 @@ readers directly; no command exists yet, and the command-level invariant is T72b
 - BOM, CRLF;
 - a duplicate key, a lone surrogate escape, a `name`/`value` pair.
 
-**Broken variants** (GLM r2 M11): each shape once more, with a fault after the planted value, by format:
-- YAML: an unterminated double quote, an unknown escape `\q` inside a double-quoted value, a tab-indented next line,
-  or 65 levels;
-- JSON: an unterminated string, the literal `tru#`, a second top-level value, or 65 levels.
+**Broken variants** (GLM r2 M11, r3 M9, MiMo r3 F7): each shape once more, with a fault after the whole planted
+document; a YAML fault starts on a new line at column 0, after any block scalar's content, so it can't fold into a
+value. Faults by format, each paired only with shapes it breaks:
+- YAML, on a new line at column 0 after the document: an unterminated double-quoted value `x: "abc`; an unknown
+  escape `x: "\qabc"`; a tab-indented line `x:⏎⇥y: z` (not after a flow shape, where a tab is white space); or
+  `x: ` followed by 65 nested `[` closed by 65 `]` (`too-deep`);
+- JSON: the root's closing bracket replaced by `, "x": "abc` (an unterminated string) or by `, "x": tru#}` (a bad
+  literal); a second top-level value `{}` after the root; or the whole document wrapped in 65 more `[` … `]`
+  (`too-deep`).
+
+`ReaderShapes` records each variant's expected reason (`parse-error` or `too-deep`) and position.
 
 **Values:** every `EvilValues.Cases` value, in every style that can write it exactly, plus a 10-digit number, a
-16-character letters-and-digits value and an empty value. No corpus case holds a lone surrogate
-(`EvilValues.cs:73-131`), so every case can be written double-quoted in YAML and escaped in JSON; the JSON
+16-character letters-and-digits value, a value holding `/` (`abc/def/ghi-12345`, so the `\/` spelling is exercised;
+GLM r3 M7) and an empty value. No corpus case holds a lone surrogate
+(`EvilValues.cs:73-137`), so every case can be written double-quoted in YAML and escaped in JSON; the JSON
 lone-surrogate shape is generated on its own, and YAML has no lone-surrogate shape, since its escape is a parse error
 (MiMo r2 I4, GLM r2 M9). The generator follows one set of rules (MiMo r1 §6):
 - plain only for `^[A-Za-z0-9][A-Za-z0-9_.-]*$`;
@@ -521,7 +589,9 @@ lone-surrogate shape is generated on its own, and YAML has no lone-surrogate sha
   are all line breaks to YamlDotNet, D3);
 - double-quoted for every value, escaping `\`, `"`, every C0 and C1 control, U+0085 (`\N`), U+2028 (`\L`), U+2029
   (`\P`), U+FEFF and DEL;
-- blocks only for values made of printable lines ending in LF;
+- blocks only for values made of printable lines with no CR, U+0085, U+2028 or U+2029 inside (GLM r3 M8); folded
+  only for a single-line value; clip and keep only for a value ending in one LF, strip only for a value ending in no
+  line break;
 - JSON with `JsonEncodedText` for every value.
 
 **For every generated file and planted value:**
@@ -531,11 +601,19 @@ lone-surrogate shape is generated on its own, and YAML has no lone-surrogate sha
 - **R2:** its span slices exactly the token text the generator wrote. For a block, that runs through the line breaks
   and empty lines the generator wrote after its content (D3's token rule; the table is the oracle).
 - **R3:** its `Value` equals the planted value (for a JSON lone surrogate, `null`).
-- **R4:** a broken variant gives a `ReadFailure` with the expected reason, empty lists and no exception.
+- **R4:** a broken variant gives the `ReadFailure` `ReaderShapes` recorded, empty lists and no exception.
+
+Assertions never print a value (MiMo r3 F12, as `EvilValuesTests.cs:13`, `:545` do): values and slices are compared
+with `Assert.True(a == b, "<case>, <shape>, <field>")`, never with `Assert.Equal` or `Assert.StartsWith` on the
+value, here and in the Task 2 and 3 tables.
 
 **Floors.** A counter below its floor fails the test, naming the counter.
-- Each (style, position) pair the generator can write: at least 3 times.
-- Each value of every other dimension: at least 20 times.
+- `ReaderShapes` holds the explicit lists the floors count against, and the test creates every counter before the
+  first file, so a branch that never fires leaves a counter at 0 (MiMo r3 F8):
+  - YAML (style, position) pairs: plain, single and double with each of the seven positions; literal and folded with
+    key line, explicit key, sequence entry, own line and document root (no block in a flow collection);
+  - every other dimension's values as listed above, per format (JSON has no document or style dimension).
+- Each pair: at least 3 times. Each value of every other dimension: at least 20 times.
 - Each `EvilValues.Cases` case: at least once, over both formats together.
 - Each reason the broken variants can produce, `parse-error` and `too-deep`: at least once per format. `internal-error`
   comes only from a bug, so no input produces it; `Read_MapsAWalkerFaultToInternalError` covers it through its seam
@@ -550,7 +628,8 @@ Break-it-once:
 
 ### Task 5: docs (last)
 
-AGENTS.md, "Code Organisation (TswapCore)": one paragraph naming `TswapCore/Yaml/` (the YAML layer over YamlDotNet's
+AGENTS.md: extend the `TswapCore/` paragraph (`:330`, under "Code Organisation (TswapCli)"; there is no TswapCore
+heading; GLM r3 M3, MiMo r3 F3) with sentences naming `TswapCore/Yaml/` (the YAML layer over YamlDotNet's
 low-level parser; the reflection serialiser is never used, `YamlDotNetUsageTests`) and the two readers in
 `TswapCore/Extract/`, with the rule that no parser, reader or decoder message ever leaves them (D5). No user-facing
 docs: nothing here is visible yet. British spelling; `SpellingTests` and the doc-link tests pass.
@@ -630,3 +709,27 @@ grammar and the fill (T73). XML.
     `Offset` for `YamlTokenSpan` (MiMo §2); D2's "whole input" wording (MiMo nit).
   - **Rejected:** GLM M1 (marks off by one). YamlDotNet's `Mark.Line` and `Mark.Column` are already 1-based (probed:
     index 4 reports column 5), so the body is right and doesn't add one.
+- r5 (2026-12-05, GLM r3 + MiMo r3, both with the code; MiMo ready). Probed again on YamlDotNet 18.1.0 and .NET SDK
+  11.0.100 in scratch projects outside the repository, since deleted. Base moved to 62b4565; no cited file changed.
+  - **GLM I1:** the AOT proof now uses a temporary reached call and reverts it; the break-it-once line goes there.
+  - **GLM I2:** JSON line and column counting is incremental and linear.
+  - **MiMo F5:** `CommentHandling = Allow` stated as a deviation from the design, with its reason; the controller
+    aligns the design.
+  - **MiMo F7, GLM M9:** broken variants are placed on a new line at column 0 after the document, paired only with
+    shapes they break, with recorded expectations.
+  - **Minors folded:** `renovate.json5:117` (GLM M1, MiMo F2); the `GetString` message sentence (GLM M2, MiMo F1); the
+    AGENTS.md paragraph (GLM M3, MiMo F3); `ScannedStyle` instead of YamlDotNet's type (GLM M4); the JSON comment span
+    (GLM M5); `//` comments with U+2028/U+2029 (GLM M6); a value with `/` (GLM M7); the block rules (GLM M8); the `? a`
+    position (GLM M10); source order (GLM M11); empty and odd inputs (GLM M12); break-it-once for the version guard,
+    precedence and key paths (GLM M14); the wording of `}`, the progress bound, the dropped cancellation sentence and
+    the 35 warnings (GLM M15, MiMo F10); `EvilValues.cs:73-137` (GLM M16, MiMo F4); the flow `PairName` row (GLM M17);
+    a scanner overflow is `parse-error` (GLM M18); JSON booleans, null, floats, NUL, NEL, empty inputs (MiMo F6); floor
+    denominators (MiMo F8); the guard forbids YamlDotNet in TswapCli and refuses a trailing-comment using (MiMo F9);
+    no value in assertion output (MiMo F12); break-it-once for the reflection check, the 15-case floors and the
+    1,000-move bound (MiMo F13).
+  - **Rejected with evidence:** GLM M12's `{[a]: v}` is a parse error (it parses in 18.1.0: `a` in a complex flow
+    key, `v` its value); GLM M15's "a bare `Scanner` loop ends on `pin: x: y`" (it yields `Error` tokens without
+    limit: 100,000 moves, capped).
+  - **For the controller:** the design's depth rule counts `NestingIncrease` (with `DocumentStart`), while T72 and T73
+    count open collections (GLM M13); T73 cites 00dc98a and should cite this commit (GLM r3 §6, MiMo F11); the design's
+    brief table should show T73 consuming T72 (MiMo F11); the design's `Skip` (MiMo F5).
