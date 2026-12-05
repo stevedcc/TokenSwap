@@ -5,9 +5,9 @@ a vault folder today could decrypt once a large quantum computer exists ("harves
 in the order the NSA advisory of 2026-12-02 (PP-26-4956, as summarised in #487; the advisory itself was not read for
 this record) asks for: data at rest in synced folders first, signatures late.
 
-Read against `main` at 1d59eab (2026-12-04); review rounds 1 to 6 of PR #494 folded in; row 4 also notes #508 (main 62b4565, 2026-12-05). Every row cites the lines it rests
+Read against `main` at 1d59eab (2026-12-04); review rounds 1 to 7 of PR #494 folded in; row 4 also notes #508 (main 62b4565, 2026-12-05). Every row cites the lines it rests
 on. Related: #442 (the password pairing decision, option A, and the hybrid ML-KEM wrap), #498 (the pending slot
-private key in `config.json`), #499 (the request and approve files' lifecycle).
+private key in `config.json`), #499 (the request and approve files' lifecycle); both fixed in 0.3.4 (PR #510).
 
 ## Terms
 
@@ -52,10 +52,10 @@ Details and sources per row follow.
 
 | # | What | Algorithm | Stored where | Classical today | Verdict (post-quantum) |
 |---|---|---|---|---|---|
-| 1 | Enrolment approve file (`slot approve` → `slot accept`) | X25519 ephemeral-static ECDH, HKDF-SHA256, AES-256-GCM | `approve.json`, wherever the person carries it; the joining machine's enrolment folder and the host's staging folder for `slot enrol --via` | needs the approve file + that request's private key: the joining machine's `config.json` while pending, or any backup of it (#498) | **Exposed**: both public keys are in the file |
-| 2 | Machine slots' long-term X25519 key pair | X25519 | Public key in the clear in the synced `keyring`; private key inside the slot's AES-256-GCM wrap | needs a copy of that machine's `config.json` from the pending window, or a backup of it (#498); K_v also needs the approve file (row 1) | **Not exposed** alone (no keyring slot is wrapped to it); the static half of row 1 |
+| 1 | Enrolment approve file (`slot approve` → `slot accept`) | X25519 ephemeral-static ECDH, HKDF-SHA256, AES-256-GCM | `approve.json`, wherever the person carries it; the joining machine's enrolment folder and the host's staging folder for `slot enrol --via` | needs the approve file + that request's private key: the joining machine's `config.json` while pending, or any backup of it (#498; fixed in 0.3.4, PR #510: the key is sealed under the slot's KEK, and accept deletes the approve file) | **Exposed**: both public keys are in the file |
+| 2 | Machine slots' long-term X25519 key pair | X25519 | Public key in the clear in the synced `keyring`; private key inside the slot's AES-256-GCM wrap | needs a copy of that machine's `config.json` from the pending window, or a backup of it (#498; fixed in 0.3.4, PR #510); K_v also needs the approve file (row 1) | **Not exposed** alone (no keyring slot is wrapped to it); the static half of row 1 |
 | 3 | Recovery slot | as row 1 | Synced `keyring`: the ephemeral public key and the wrap; the recovery public key is never written | needs the recovery key + the keyring, by design; no revocation (#128) | **Not exposed**, by construction (only the recovery private key yields the public key); no test pins this yet (plan item 2) |
-| 4 | Linux TPM slots | TPM sealed object under an ECC P-256 storage primary (RSA-2048 for v0.2.0 slots); child protected by AES-128-CFB, HMAC-SHA256 | Synced `keyring` (`HwBlob`), or `config.json`'s `TpmSealedKey` in a legacy vault: the sealed object's public and private areas, no public key | needs code running as the user on that machine (+ the vault password if set); before 0.3.4, a bus capture of a discrete TPM during a seal or an unseal (fixed by #508; an active interposer: #502) | **Not exposed** at rest (symmetric seed inside the TPM); since #508 a recorded bus trace rests on the P-256 (or RSA-2048) salt (and, for a password slot's unlock, on the vault password) |
+| 4 | Linux TPM slots | TPM sealed object under an ECC P-256 storage primary (RSA-2048 for v0.2.0 slots); child protected by AES-128-CFB, HMAC-SHA256 | Synced `keyring` (`HwBlob`), or `config.json`'s `TpmSealedKey` in a legacy vault: the sealed object's public and private areas, no public key | needs code running as the user on that machine (+ the vault password if set); before 0.3.4, a bus capture of a discrete TPM during a seal or an unseal (fixed by #508; an active interposer: #502) | **Not exposed** at rest (symmetric seed inside the TPM); since #508 a recorded bus trace rests on the P-256 (or RSA-2048) salt (and, for a password slot's unlock, on the vault password; a recorded seal of a password slot still yields the stretched password) |
 | 5 | Windows TPM slots | RSA-2048 OAEP-SHA256 to a non-exportable PCP key | Synced `keyring` (`HwBlob`), or `config.json`'s `TpmSealedKey` in a legacy vault: key name and RSA ciphertext | needs code running as the user on that machine (+ the vault password if set) | **Conditionally exposed**: needs the PCP public key, which is on that machine, not in the folder; the vault password doesn't help |
 | 6 | Secure Enclave slots | P-256 ephemeral-static ECDH, HKDF-SHA256, AES-256-GCM | Synced `keyring` (`HwBlob`), or `config.json`'s `SecureEnclaveWrappedKey` in a legacy vault: the key's `dataRepresentation` and the ECIES package | needs code on that Mac (no-touch: any account; with touch: Touch ID or the login password) (+ the vault password if set) | **Conditionally exposed, treat as exposed**: depends on whether `dataRepresentation` holds the public key (unverified) |
 | 7 | YubiKey OTP slots, legacy YubiKey pair slots | HMAC-SHA1 challenge-response; HKDF-SHA256 or PBKDF2-SHA256 | Synced `keyring` (`HwBlob`: serial, challenge, salt); pair slots: XOR share in `config.json` | OTP: needs the key plugged in (+ touch, + password if set), and one captured response works for good; pair: both keys, or one key + the XOR share in `config.json` | **Not exposed** |
@@ -124,6 +124,13 @@ copies outlive that:
 
 So "approve file + a pending key" can be met long after the enrolment, from one backed-up config folder (#498, #499).
 
+**Fixed in 0.3.4 (PR #510, brief T74; in review when this was written).** The pending slot's private key is sealed
+under the finished slot's KEK (its hardware, plus the vault password where the slot has one) instead of plain text in
+`config.json`, and a sweep removes 0.3.3 plain keys from `config.json` and every `config*` copy or backup. Request and
+approve files carry a creation time and a 7-day validity bound into their AEAD, and `slot accept` deletes the approve
+file it consumed and any kept `enrol/*/approve.json`. The paragraphs above describe 0.3.3 and earlier; the
+post-quantum exposure of a kept approve file (row 1) is unchanged until plan item 1.
+
 **Classical access is permanent.** tswap can't remove a slot or change K_v yet (`docs/setup.md`, "There is no
 revocation and no rotation of the vault key yet"; #128, #360). So anything that once yields a slot's KEK_slot keeps
 opening every copy of the folder, including secrets added later: a lost YubiKey, one captured challenge-response or
@@ -149,8 +156,8 @@ bus (before #508). Reprogramming a YubiKey stops the key answering, not a captur
 - `slot accept` unwraps with the pending private key (`SlotCommand.cs:845`), which sits in plain text in the joining
   machine's `config.json` from `slot request` until accept (`SlotCommand.cs:199`, `:302`; cleared at `:921-923`), and
   in that config's backups after it (see "What a harvested vault folder gives" above). That is a classical exposure,
-  tracked as #498.
-- Lifetime (#499): the hand-carried file stays wherever the person put it; `slot accept` doesn't delete it. tswap
+  tracked as #498 and fixed in 0.3.4 (PR #510).
+- Lifetime (#499, fixed in 0.3.4 by PR #510: 7-day validity, deleted by `slot accept`; as of 1d59eab): the hand-carried file stays wherever the person put it; `slot accept` doesn't delete it. tswap
   already tells people not to carry the request or approve file through a sync folder (`SlotCommand.cs:233`, `:681`).
   `slot enrol --via` keeps the files in the joining machine's `<config folder>/enrol/<id>/`, deleted on success (kept,
   with a note, if that delete fails) and kept on any failure (`TswapCli/Commands/SlotEnrol.cs:21-28`, `:542-550`); the host's staging folder is removed by
@@ -243,9 +250,12 @@ bus (before #508). Reprogramming a YubiKey stops the key answering, not a captur
     `iesys_compute_session_value` in `esys_iutil.c`; `docs/design/hardware-backends.md`, "Encrypted sessions (#501)",
     at main: "ESYS sets `sessionValue` to the session key followed by the auth of" the entity). The salt alone gives
     an offline guessing oracle for that password (the recorded HMAC: one Argon2id per guess); KEK_slot follows only
-    if the guess is right. Against a passive recording, then, a Linux TPM password slot already has the property plan
-    item 4 ("Option A") wants for Windows TPM and Secure Enclave slots: the hardware key's break leaves a password
-    guess per try;
+    if the guess is right. Against a recorded **unseal**, then, a Linux TPM password slot has the property plan
+    item 4 ("Option A") wants for Windows TPM and Secure Enclave **password** slots: the hardware key's break leaves
+    a password guess per try. Not against a recorded **seal**, which (next bullet) still gives the stretched password
+    itself. Option A's construction is stronger: the password only keys a local KDF and never enters a TPM call, so
+    its property holds against a recorded seal too (relevant to plan item 6, which would reuse the Linux
+    construction on Windows);
   - a recorded **seal** (`init --tpm`, `slot add --tpm`, `slot request --tpm`, `recover --tpm`,
     `TswapCli/Commands/RecoverCommand.cs:24-26`, `:99`): the session authorises the parent, whose auth is empty, so
     `inSensitive` rests on the salt alone: the key being sealed and, for a
@@ -438,7 +448,7 @@ now and can't keep them in tswap. Item 2 comes early because it is cheap and pin
    `slot accept` decapsulates with the pending key. New request/approve format versions; an older tswap refuses them
    clearly (today's readers refuse unknown versions, `TswapCore/Keyring/SlotEnrolmentFile.cs:165-168`, `:201-205`).
    The file lifecycle (delete after accept, the enrolment and staging folders) is #499; the pending private key in
-   `config.json` is #498.
+   `config.json` is #498; both fixed in 0.3.4 (PR #510).
 2. **A test that the recovery public key is never written** (row 3). Derive the public key from the recovery key
    `init` printed or wrote (`X25519DiffieHellman.ImportPrivateKey(...).ExportPublicKey()`), and assert that neither
    its raw bytes, its base64 nor its hex appear in `config.json`, the keyring, `seen-keyring`, stdout or the

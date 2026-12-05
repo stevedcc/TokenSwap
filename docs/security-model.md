@@ -944,7 +944,8 @@ Legacy single-slot TPM and Secure Enclave vaults keep the same wraps in `config.
   anyway; what it adds is the vault key wrapped with X25519, both public keys beside it. Whoever keeps a copy can open
   the vault once a quantum computer exists. Don't carry it through a synced folder, and delete it after `slot accept`.
   Until `slot accept`, the joining machine's `config.json` also holds the slot's private key in plain text, which
-  opens the approve file with no quantum computer, and backups of that `config.json` keep it after accept (#498).
+  opens the approve file with no quantum computer, and backups of that `config.json` keep it after accept (#498;
+  fixed in 0.3.4 by PR #510, which seals the key and deletes the approve file on accept).
 - **The broker's HTTPS** to an upstream: a recorded session whose key exchange was classical can be decrypted later,
   credential included. Whether a hybrid key exchange is negotiated depends on the OS and the upstream: OpenSSL 3.5
   offers one by default (not verified through .NET, and distribution policies can change it), Windows 11 needs it
