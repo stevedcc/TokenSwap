@@ -25,7 +25,7 @@ namespace TswapCore.Keyring;
 /// only the happy path — open/fsync/close succeed — is exercised by
 /// <c>TswapTests/DurableFileWriterTests.cs</c>, indirectly, via a successful write.</para>
 /// </summary>
-internal static partial class UnixDirectoryFsync
+public static partial class UnixDirectoryFsync
 {
     private const int ORdOnly = 0x0000;
 

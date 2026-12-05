@@ -234,6 +234,8 @@ public sealed partial class SlotCommand : ICliCommand
             ReleaseSecret(ctx, "kek-slot", kekSlot);
             ReleaseSecret(ctx, "pending-private-key", slotKeyPair.PrivateKey);
         }
+        // Brief T74 D8: a new pending request makes every kept approve file useless here.
+        DeleteApproveFiles(ctx, approvePath: null);
 
         path = SavedRequest(hooks, path, slotId);
         WriteRequestFile(ctx, path, slotId, slotKeyPair.PublicKey, hwBlob, times);
@@ -351,6 +353,8 @@ public sealed partial class SlotCommand : ICliCommand
             ReleaseSecret(ctx, "kek-slot", kekSlot);
             ReleaseSecret(ctx, "pending-private-key", slotKeyPair.PrivateKey);
         }
+        // Brief T74 D8: a new pending request makes every kept approve file useless here.
+        DeleteApproveFiles(ctx, approvePath: null);
 
         path = SavedRequest(hooks, path, slotId);
         WriteRequestFile(ctx, path, slotId, slotKeyPair.PublicKey, hwBlob, times, backend);
@@ -827,6 +831,9 @@ public sealed partial class SlotCommand : ICliCommand
         if (path.StartsWith("--") || receiptPath?.StartsWith("--") == true)
             throw new UsageException(acceptUsage);
         receiptPath ??= path + ".receipt.json";
+        // Brief T74 D6 step 1: the receipt is written after the approve file is deleted; it can't be the same file.
+        if (NamesTheSameFile(path, receiptPath))
+            throw new UsageException(acceptUsage + "\n--receipt can't be the approve file.");
         var c = ctx.Console;
 
         if (!File.Exists(path))
@@ -1070,6 +1077,13 @@ public sealed partial class SlotCommand : ICliCommand
             ReleaseSecret(ctx, "pending-private-key", pendingPrivateKey);
             ReleaseSecret(ctx, "vault-key", vaultKey);
         }
+
+        // Brief T74 D6 step 16, D8: the saved config's rename is on disk first; then the approve file read and every kept
+        // one go (this machine has no pending request any more, so none of them can be used here again). Before the
+        // receipt: a failed receipt write needs no approve file, and a receipt aliasing it can't survive the delete.
+        if (ctx.Storage is IFileVaultStore acceptedStore)
+            UnixDirectoryFsync.TryFsync(acceptedStore.ConfigDir);
+        DeleteApproveFiles(ctx, path);
 
         // Brief T5 decision 1: the finished slot goes back to the approver as a receipt, so its
         // copy (and every copy taken from it afterwards) opens with this machine's device too.

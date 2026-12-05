@@ -592,7 +592,7 @@ public class LegacyPendingKeyTests : IDisposable
         Assert.True(File.ReadAllBytes(_joiner.ConfigPath).AsSpan().SequenceEqual(bytes), "config.json changed");
     }
 
-    [UnixFact]
+    [SymlinkFact]
     public void P3r_ALinkedLiveConfig_IsCheckedOnly()
     {
         var target = F("real-config.json");
@@ -609,7 +609,7 @@ public class LegacyPendingKeyTests : IDisposable
         Assert.True(File.ReadAllBytes(target).AsSpan().SequenceEqual(targetBytes), "the link's target changed");
     }
 
-    [UnixFact]
+    [SymlinkFact]
     public void P3r_ALinkedLiveConfigWithoutTheKey_IsLeftAlone()
     {
         FinishedVault();
