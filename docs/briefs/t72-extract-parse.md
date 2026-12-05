@@ -79,7 +79,9 @@ namespace TswapCore.Extract;
 // (TswapCore.csproj:18; MiMo r2 M11). The YAML layer in TswapCore/Yaml stays internal: T73 uses it inside TswapCore.
 public enum ScalarPosition { KeyLine, Properties, OwnLine, SequenceEntry, Flow, DocumentRoot, Json }
 /// YamlDotNet's ScalarStyle mapped to tswap's own enum, so no YamlDotNet type is on TswapCore's public surface and
-/// TswapCli needs no YamlDotNet using (GLM r3 M4). Null for JSON.
+/// TswapCli needs no YamlDotNet using (GLM r3 M4). Mapped by name, never by number (YamlDotNet's enum starts with
+/// Any): Plain, SingleQuoted, DoubleQuoted, Literal and Folded to the same names; Any and ForcePlain to Plain
+/// (18.1.0 builds the empty scalar of `key: &a` with Any; MiMo r4 D, GLM r4 M5). Null for JSON.
 public enum ScannedStyle { Plain, SingleQuoted, DoubleQuoted, Literal, Folded }
 public readonly record struct KeySegment(string? Text, int? Index, bool Complex = false, bool Alias = false, bool Undecodable = false);
 
@@ -101,6 +103,10 @@ public sealed record ScannedScalar(int Start, int End, int Line, int Column, int
     bool DuplicateKey, string? PairName, JsonTokenType? JsonType);
 
 public sealed record ScannedComment(int Start, int End, int Line, int Column, string Text);
+
+// ScannedScalar, ScannedComment, KeySegment and KeyPath override ToString() to print positions and kinds only, never
+// Value, Text, PairName, Tag, Anchor or a key's text, so a whole-record Assert.Equal or a failing list comparison can't
+// print a value (GLM r4 M8). A test checks each override against a record holding a marker string.
 
 /// Why the input couldn't be read: "parse-error", "too-deep" or "internal-error"; Line/Column only when known.
 public sealed record ReadFailure(string Reason, int? Line, int? Column);
@@ -173,7 +179,9 @@ public sealed record ReadResult(IReadOnlyList<ScannedScalar> Scalars, IReadOnlyL
 - **Empty and odd inputs** (GLM r3 M12, probed on 18.1.0):
   - `Read("")` gives no document, no scalar and no failure.
   - `---⏎` alone, or a trailing `---⏎`, gives one `Empty` document-root scalar whose event span is YamlDotNet's
-    look-ahead mark (`[5,5)` for `---⏎`, past the text's end). A zero-width span is clamped to the text's length.
+    look-ahead mark (`[5,5)` for `---⏎`, past the text's end). A zero-width span is clamped to the text's length;
+    `Line` and `Column` are YamlDotNet's, not clamped (line 2, column 2 for `---⏎`; GLM r4 M7): consumers place
+    things by the span.
   - The value of `? a⏎` with no `:` has no `Value` token, so it is `OwnLine` (GLM r3 M10).
   - A simple key over 1,024 characters is `parse-error` at the key's end (probed: a 1,025-character key gives line 1,
     column 1026).
@@ -217,12 +225,14 @@ public sealed record ReadResult(IReadOnlyList<ScannedScalar> Scalars, IReadOnlyL
 - **Positions.** Line and column (1-based) come from the byte offset: lines are counted on LF, and the column is the
   UTF-16 length of the line's bytes before the token, plus one, counted with a decoder that replaces invalid bytes
   (`Encoding.UTF8`, never the strict one), so counting can't throw (MiMo r2 M6). **Counting is incremental**: the
-  reader keeps the line number, the line's start and the UTF-16 count up to the last token, and advances them over the
-  bytes between tokens only, so the whole read is linear in the input; it never decodes a line's prefix again (GLM r3
+  reader keeps the line number, the line's start, and the UTF-16 count from the current line's start up to the last
+  token, and advances them over the bytes between tokens only (at each LF the count restarts at zero; GLM r4 M4), so the whole read is linear in the input; it never decodes a line's prefix again (GLM r3
   I2: a one-line 4 MiB minified file has hundreds of thousands of tokens). The same counter gives a failure's column.
 - **Property names are scalars** (MiMo r2 M8, GLM r2 M4): `IsKey = true`, `JsonType = PropertyName`, `Value` the
   decoded name (null when undecodable), `Path` the object's path (not including the name itself), position `Json`.
-- **Every JSON scalar** has `Document = 1`, position `Json`, and `Empty = false`.
+- **Every JSON scalar** has `Document = 1`, position `Json`, `Empty = false`, and `Style`, `Tag` and `Anchor` null.
+  Every YAML scalar has `JsonType` null (GLM r4 M6).
+- **Order:** as in YAML, `Scalars` and `Comments` are each in source order (GLM r4 M6).
 - **Duplicate property names** (ordinal, decodable names only) flag the values under them, as in D3.
 - **Two top-level values** are a parse error (`AllowMultipleValues` is false by default).
 - **Empty inputs** (GLM r3 M12, probed): an empty input is `parse-error`, line 1, column 1; white space alone is
@@ -316,23 +326,12 @@ sentence about `OperationCanceledException` is dropped, GLM r3 M15.)
      (GLM r2 M10), the `PackageReference`s and `PackageVersion`s
      whose name starts with `YamlDotNet` are exactly one: `YamlDotNet`, in `TswapCore/TswapCore.csproj`, with
      `Version="[18.1.0]"`.
-4. **AOT proof.** Nothing a command reaches calls the new code until T72b, so a plain publish trims YamlDotNet and
-   the readers away and proves nothing about them (GLM r3 I1; `TswapCli.csproj:12` is a full-trim NativeAOT publish).
-   So, for the proof only, after Task 3:
-   - add a temporary call from a reached method (the start of `VersionCommand.Execute` will do) that runs
-     `YamlSource.Open`, `YamlScalarReader.Read` and `JsonScalarReader.Read` over a fixed small input and discards the
-     results;
-   - run `dotnet publish TswapCli/TswapCli.csproj -c Release` (every IL2xxx/IL3xxx is an error there,
-     `TswapCli.csproj:35-37`) and `dotnet publish TswapCli/TswapCli.csproj -c Debug` (CI's E2E binary, with one known
-     pre-existing IL2026 in Yubico; MiMo r1 F13);
-   - quote both warning counts and the Release binary's size with and without the temporary call in the commit
-     message (#171 decision 7 accepted about +0.9 MB);
-   - revert the call. The shipped binary is unchanged by T72; T72b's E2E test runs the readers in the AOT binary.
+4. **AOT proof:** Task 3's step 2 (it needs the readers, so it runs there).
 
 Break-it-once:
-- Add `_ = new YamlDotNet.Serialization.DeserializerBuilder();` inside the temporary reached call of step 4 (an
-  unreached file is trimmed and would not fail the publish; GLM r3 I1). Quote
-  `ProductCode_NamesYamlDotNetOnlyInParserUsings`' failure **and** the Release publish's IL2026/IL3050 error, then revert.
+- Add `_ = new YamlDotNet.Serialization.DeserializerBuilder();` to a TswapCore file: quote
+  `ProductCode_NamesYamlDotNetOnlyInParserUsings`' failure, then revert. (The publish half of this check is in Task 3,
+  where a reached call exists.)
 - Change `[18.1.0]` to `[18.0.0]` in `TswapCore.csproj` (no restore needed for the test):
   `OnlyTswapCore_ReferencesYamlDotNet_AtTheExactVersion` fails; revert (GLM r3 M14).
 - Remove the new `'YamlDotNet',` line from `renovate.json5`: the sanctioned test fails. Revert.
@@ -427,7 +426,7 @@ position, style, isKey, empty, duplicate, pairName)` and the slice `decoded[Star
 | `? [a, b]⏎: v⏎` | `a` and `b`: keys, empty `Path`, `Flow`; `v`: `Path` of one complex segment, `KeyLine` |
 | `{a: &x v}⏎` · `--- &a v⏎` | `v` `Flow` · `v` `Properties` (precedence) |
 | `? a⏎? b⏎: c⏎` | `a` (key), `""` (`Empty` value, `[4,4)`), `b` (key), `c` (value) |
-| `key:⏎` · `- ⏎` · `key: &a⏎next: x⏎` | `Empty` values with spans `[4,4)` · `[1,1)` · `[7,7)` (the last: anchor `a`, `Properties`) |
+| `key:⏎` · `- ⏎` · `key: &a⏎next: x⏎` | `Empty` values, style `Plain`, spans `[4,4)` · `[1,1)` · `[7,7)` (the last: anchor `a`, `Properties`, YamlDotNet style `Any` mapped to `Plain`) |
 | `pw: one⏎pw: two⏎` | two values, both `DuplicateKey` |
 | `env:⏎  - name: DB_PASSWORD⏎    value: hunter2⏎  - value: x⏎    key: API_TOKEN⏎  - value: y⏎` | `hunter2` has `PairName` `DB_PASSWORD`; `x` has `PairName` `API_TOKEN`; `y` has none |
 | `a: one⏎---⏎b: two⏎...⏎---⏎c: three⏎` | `c` in document 3, slice `three` at `[29,34)` |
@@ -440,7 +439,7 @@ position, style, isKey, empty, duplicate, pairName)` and the slice `decoded[Star
 | `a:⏎⇥b: x⏎` · `pw: "\uD800\u0041"⏎` · `pw: "\uDC00\uDC00"⏎` · `}⏎` | `parse-error`, no line or column (a positionless `YamlException` · `ArgumentOutOfRangeException` · the same · a `YamlException` whose `Start` and `End` are `(0,1,1)`, value-equal to `Mark.Empty`, so it is reported without a position; probed) |
 | `"abc⏎` | `parse-error`, line 1, column 1 (`Start` is `Mark.Empty` but `End` isn't: a real position at offset 0; probed) |
 | `pin: x: y⏎` | `parse-error`, line 1, column 7 |
-| `` (empty) · `---⏎` · `? a⏎` | no scalar · one `Empty` `DocumentRoot` scalar, span clamped to `[4,4)` · `a` key, its empty value `OwnLine` |
+| `` (empty) · `---⏎` · `? a⏎` | no scalar · one `Empty` `DocumentRoot` scalar, span clamped to `[4,4)`, line 2, column 2 · `a` key, its empty value `OwnLine` |
 | a 1,025-character key + `: v⏎` | `parse-error`, line 1, column 1026 |
 | `{[a]: v}⏎` | `a` key (complex flow key), `v` `Flow` |
 | `env: [{name: DB_PASSWORD, value: x}]⏎` | `x` `Flow`, `PairName` `DB_PASSWORD` (GLM r3 M17) |
@@ -491,7 +490,9 @@ Break-it-once:
 ### Task 3: the JSON reader
 
 `TswapCore/Extract/JsonScalarReader.cs`: `public static ReadResult Read(ReadOnlySpan<byte> bytes)`, implementing D4
-and D5. Tests in `TswapTests/Extract/JsonScalarReaderTests.cs`:
+and D5.
+
+**Step 1, the tests**, in `TswapTests/Extract/JsonScalarReaderTests.cs` (step 2, the AOT proof, follows them):
 
 | Input | Expected |
 |---|---|
@@ -513,6 +514,7 @@ and D5. Tests in `TswapTests/Extract/JsonScalarReaderTests.cs`:
 | 64 nested `[` / 65 | read / `too-deep`, line 1, column 65 |
 | `{"password": s3cr3t}` | `parse-error`, line 1, column 14 |
 | `{"a": 1} {"b": 2}` | `parse-error`, line 1, column 10 |
+| one line: `{"k0": 0, "k1": 0, …, "k99999": "é"}` (100,000 members, an `é` in every 1,000th key) | the last value's column as computed from the input by the test (MiMo r4 C); the same input with `tru#` in place of the last value: `parse-error` at that column |
 | `{"a": true, "b": null, "c": -1.5e3}` | `true` `JsonType` True, `null` Null, `-1.5e3` Number with that raw text (MiMo r3 F6) |
 | `{"a": 1}` + NUL · `{"a":` + U+0085 + ` 1}` | `parse-error`, line 1, column 9 · line 1, column 6 (probed) |
 | `` (empty) · `  ⏎` · `// only⏎` | `parse-error`, line 1, column 1 · `parse-error`, line 2, column 1 · read, no scalar, one comment (probed) |
@@ -540,6 +542,31 @@ Break-it-once:
 - (a) Let `GetString`'s exception through: the `\uD800` row fails.
 - (b) Drop the BOM skip: the BOM row fails.
 - (c) Keep `JsonException.Message` in `ReadFailure.Reason`: `ReadFailure_HoldsNoInputText` fails.
+- (d) Reset the column counter only at the input's start, not at each line start: the CRLF and long-line rows fail.
+
+**Step 2, the AOT proof** (GLM r3 I1, r4 I1, MiMo r4 A, B; GLM r4 M1, M2). Nothing a command reaches calls the new
+code until T72b, so a plain publish trims YamlDotNet and the readers away (`TswapCli.csproj:12`: a full-trim NativeAOT
+publish) and proves nothing. So, after this task's tests pass:
+1. Note the Release binary's size from `dotnet publish TswapCli/TswapCli.csproj -c Release` on the unchanged tree.
+2. Add a temporary call at the start of `VersionCommand.Execute` (`TswapCli/Commands/VersionCommand.cs:67`; the
+   registry holds the command, `CommandRegistry.cs:13-50`, so the method is rooted) that runs
+   `YamlScalarReader.Read` and `JsonScalarReader.Read` over a fixed small input and discards the results. Only the two
+   public readers: `YamlSource` is internal, and TswapCore's internals are visible to TswapTests only
+   (`TswapCore.csproj:18`); `YamlScalarReader.Read` reaches `YamlSource.Open`, `WithoutBom` and
+   `SpanRecordingScanner` itself.
+3. Publish Release and Debug. **Pass:** Release reports no IL2xxx/IL3xxx (each is an error there,
+   `TswapCli.csproj:35-37`); Debug reports exactly the one known IL2026 in Yubico (MiMo r1 F13). Anything else: stop
+   and report.
+4. Break-it-once, inside the temporary call: add `_ = new YamlDotNet.Serialization.DeserializerBuilder();`; the
+   Release publish fails with IL3050 (18.1.0's `DeserializerBuilder` carries `[RequiresDynamicCode]`), and IL2026 if
+   it appears too. Quote it, then remove that line.
+5. Revert the temporary call. Then `git diff --exit-code -- TswapCli/Commands` passes, `git status --porcelain --
+   TswapCli TswapCore` lists only files the File ownership table names, and a Release publish gives the size noted in
+   step 1.
+6. Task 3's commit message quotes: both warning counts, the size with the call (about +0.9 MB, #171 decision 7) and
+   the size after the revert, the IL3050 line, and the clean `git diff --exit-code`.
+
+The shipped binary is unchanged by T72; T72b's E2E test runs the readers in the AOT binary.
 
 ### Task 4: the readers' generated invariant test
 
@@ -566,17 +593,10 @@ readers directly; no command exists yet, and the command-level invariant is T72b
 - BOM, CRLF;
 - a duplicate key, a lone surrogate escape, a `name`/`value` pair.
 
-**Broken variants** (GLM r2 M11, r3 M9, MiMo r3 F7): each shape once more, with a fault after the whole planted
-document; a YAML fault starts on a new line at column 0, after any block scalar's content, so it can't fold into a
-value. Faults by format, each paired only with shapes it breaks:
-- YAML, on a new line at column 0 after the document: an unterminated double-quoted value `x: "abc`; an unknown
-  escape `x: "\qabc"`; a tab-indented line `x:⏎⇥y: z` (not after a flow shape, where a tab is white space); or
-  `x: ` followed by 65 nested `[` closed by 65 `]` (`too-deep`);
-- JSON: the root's closing bracket replaced by `, "x": "abc` (an unterminated string) or by `, "x": tru#}` (a bad
-  literal); a second top-level value `{}` after the root; or the whole document wrapped in 65 more `[` … `]`
-  (`too-deep`).
-
-`ReaderShapes` records each variant's expected reason (`parse-error` or `too-deep`) and position.
+**No broken variants (round 5 simplification).** r3 and r4 each found the generated fault variants wrong in a new way
+(placement, shapes a fault can't reach, faults that fail earlier than intended; MiMo r4 G, GLM r4 M3). Failures are
+already pinned per reason and per format by the Task 2 and 3 tables and by `ReadFailure_HoldsNoInputText`, so the
+generated test now covers only what it is for: spans and values over every shape. It plants no faults.
 
 **Values:** every `EvilValues.Cases` value, in every style that can write it exactly, plus a 10-digit number, a
 16-character letters-and-digits value, a value holding `/` (`abc/def/ghi-12345`, so the `\/` spelling is exercised;
@@ -592,7 +612,10 @@ lone-surrogate shape is generated on its own, and YAML has no lone-surrogate sha
 - blocks only for values made of printable lines with no CR, U+0085, U+2028 or U+2029 inside (GLM r3 M8); folded
   only for a single-line value; clip and keep only for a value ending in one LF, strip only for a value ending in no
   line break;
-- JSON with `JsonEncodedText` for every value.
+- JSON: the plain spelling with `JsonEncodedText.Encode(value, JavaScriptEncoder.UnsafeRelaxedJsonEscaping)`, the
+  `\uXXXX` spelling with the default encoder (which escapes every non-ASCII character), and the `\/` spelling by hand:
+  the plain spelling with every `/` written as `\/`. No encoder writes `\/` (.NET's `DefaultJavaScriptEncoder.cs:29`:
+  `/` needs no escape; MiMo r4 F), so the `\/` spelling is used only for values holding `/`.
 
 **For every generated file and planted value:**
 
@@ -601,7 +624,6 @@ lone-surrogate shape is generated on its own, and YAML has no lone-surrogate sha
 - **R2:** its span slices exactly the token text the generator wrote. For a block, that runs through the line breaks
   and empty lines the generator wrote after its content (D3's token rule; the table is the oracle).
 - **R3:** its `Value` equals the planted value (for a JSON lone surrogate, `null`).
-- **R4:** a broken variant gives the `ReadFailure` `ReaderShapes` recorded, empty lists and no exception.
 
 Assertions never print a value (MiMo r3 F12, as `EvilValuesTests.cs:13`, `:545` do): values and slices are compared
 with `Assert.True(a == b, "<case>, <shape>, <field>")`, never with `Assert.Equal` or `Assert.StartsWith` on the
@@ -615,9 +637,8 @@ value, here and in the Task 2 and 3 tables.
   - every other dimension's values as listed above, per format (JSON has no document or style dimension).
 - Each pair: at least 3 times. Each value of every other dimension: at least 20 times.
 - Each `EvilValues.Cases` case: at least once, over both formats together.
-- Each reason the broken variants can produce, `parse-error` and `too-deep`: at least once per format. `internal-error`
-  comes only from a bug, so no input produces it; `Read_MapsAWalkerFaultToInternalError` covers it through its seam
-  (MiMo r2 I3, GLM r2 I1).
+- No failure-reason floor: no generated file fails. `parse-error` and `too-deep` are covered per format by the
+  tables, `internal-error` by `Read_MapsAWalkerFaultToInternalError`.
 
 The test stays under 10 s on a developer machine; say in the commit message how many files and values you chose.
 
@@ -733,3 +754,20 @@ grammar and the fill (T73). XML.
   - **For the controller:** the design's depth rule counts `NestingIncrease` (with `DocumentStart`), while T72 and T73
     count open collections (GLM M13); T73 cites 00dc98a and should cite this commit (GLM r3 §6, MiMo F11); the design's
     brief table should show T73 consuming T72 (MiMo F11); the design's `Skip` (MiMo F5).
+- r6 (2026-12-05, GLM r4 + MiMo r4; checked against design f10f612, which now matches: `Allow`, `MaxDepth` 128,
+  depth as open collections, T73 consuming T72).
+  - **Round-5 note.** Two areas kept producing Important findings: the AOT proof (r3 I1, r4 I1/A) and the generated
+    fault variants (r3 F7/M9, r4 G/M3). The proof is fixed in place and moved to Task 3, where the readers exist; the
+    fault variants are **dropped** from the generator, since the tables already pin every failure per format.
+  - **GLM I1, MiMo A:** the temporary call names only the two public readers.
+  - **MiMo F:** the `\/` spelling is written by hand; no encoder writes it.
+  - **MiMo B, GLM M1, M2:** the proof's revert is checked (`git diff --exit-code`, file list, the size back to step 1's),
+    its evidence goes in Task 3's commit, and the publishes have pass conditions (IL3050 is the certain error).
+  - **MiMo C:** a 100,000-member one-line JSON row pins the counter.
+  - **MiMo D, GLM M5:** `ScannedStyle` mapped by name, `Any` and `ForcePlain` to `Plain`; the `key: &a` row pins it.
+  - **MiMo G, GLM M3:** resolved by dropping the fault variants (above).
+  - **MiMo H:** moot, the design is aligned (f10f612).
+  - **GLM M4:** the counter restarts at each line start.
+  - **GLM M6:** JSON order, `JsonType` null for YAML, `Style`/`Tag`/`Anchor` null for JSON.
+  - **GLM M7:** `---⏎`'s line and column pinned, not clamped.
+  - **GLM M8:** the model's records print no value from `ToString()`.
