@@ -69,6 +69,24 @@ namespace TswapCore.Vault.Interop;
 /// object context) are TPM-protected structures, not plaintext key material, so leaving them as
 /// transient files is fine.</para>
 ///
+/// <para><b>Encrypted sessions (#501, brief T76).</b> Without a session the key crossed the TPM bus in clear on
+/// both paths (it is <c>TPM2_Create</c>'s first parameter and <c>TPM2_Unseal</c>'s response), so did the stretched
+/// password on seal (the new object's <c>userAuth</c>, a parameter too), and tpm2-tools' own unsalted session made one
+/// captured unseal an offline guessing oracle. Now <c>tpm2_create</c> and <c>tpm2_unseal</c> are authorised by an HMAC
+/// session that <c>tpm2_startauthsession --hmac-session -c &lt;primary&gt;</c> starts: <b>salted</b> (the salt is
+/// encrypted to the primary this operation already rebuilds) and <b>bound</b> to it, with <c>decrypt|encrypt</c>
+/// (AES-128-CFB). On seal the password and the key are protected by parameter encryption (<c>decrypt</c>); on unseal the
+/// password's HMAC is keyed from the salted session key, and the key comes back encrypted (<c>encrypt</c>). The session
+/// is checked with <c>tpm2_sessionconfig</c> before anything secret is sent. <b>No fallback:</b> a session that can't be
+/// started, checked, reloaded, used or flushed fails the operation, and tswap never retries without one. The session
+/// context lives in its own memfd (<see cref="UnixMemfd"/>, <c>tswap-tpm-session</c>), never a file: it holds the
+/// session key and salt, and after a password unseal tpm2-tools has saved the stretched password into it
+/// (<c>sessionValue</c>). Once the start was attempted the session is flushed by its file on every path (a failure
+/// there fails the success path only), then the memfd is truncated, so a child that inherited it keeps no content, and
+/// closed. tpm2-tss logging (<c>TSS2_LOG</c>, <c>TSS2_LOGFILE</c>) is removed from every child: it prints plaintext
+/// parameters and session keys. <c>docs/design/hardware-backends.md</c>, "Encrypted sessions (#501)", has the evidence
+/// and the limits.</para>
+///
 /// <para><b>Status:</b> both paths are verified on two physical TPMs, an Intel PTT and an Infineon
 /// SLB 9665 (RSA-2048 since #155 on the PTT, both in #261); still open are a full host power cycle and
 /// <c>tpm2_clear</c> (<c>docs/design/hardware-backends.md</c>'s Linux TPM section). The trait-gated tests prove
@@ -152,7 +170,7 @@ internal static partial class Tpm2ToolsInterop
                 $"simulator in dev/test — see docs/portable.md#linux-tpm). tpm2_getcap failed: {stderr.Trim()}");
     }
 
-    /// <summary>Enrolment: seals <paramref name="plaintextKey"/> under a freshly (re)created ECC P-256 storage primary.</summary>
+    /// <summary>Enrolment: seals <paramref name="plaintextKey"/> under a freshly (re)created ECC P-256 storage primary, through the salted, encrypting session (brief T76).</summary>
     public static byte[] Seal(byte[] plaintextKey) => SealCore(plaintextKey, null);
 
     /// <summary>
@@ -160,8 +178,9 @@ internal static partial class Tpm2ToolsInterop
     /// vault password, with explicit attributes <c>fixedtpm|fixedparent|userwithauth</c> (no <c>noda</c>: the
     /// object stays under the TPM's dictionary-attack protection). The auth reaches <c>tpm2_create</c> through
     /// an inherited memfd (<see cref="UnixMemfd"/>, <c>-p file:/proc/self/fd/&lt;n&gt;</c>) as
-    /// <c>hex:&lt;64 hex&gt;</c>; the sealed data stays on stdin. The package layout is unchanged; the caller adds
-    /// the <c>TSTP</c> header.
+    /// <c>hex:&lt;64 hex&gt;</c>; the sealed data stays on stdin. Brief T76: <c>tpm2_create</c> is authorised by the
+    /// salted, encrypting session (<c>-P session:/proc/self/fd/&lt;s&gt;</c>), so neither the auth nor the key crosses
+    /// the TPM bus in clear. The package layout is unchanged; the caller adds the <c>TSTP</c> header.
     /// </summary>
     public static byte[] Seal(byte[] plaintextKey, StretchedPassword password) => SealCore(plaintextKey, password);
 
@@ -180,45 +199,62 @@ internal static partial class Tpm2ToolsInterop
             // most of an unlock on real chips); the caller marks it with the TSTP ECC bit.
             CreatePrimary(primaryPath, eccPrimary: true);
 
+            // Brief T76 (#501): the key (and the password, the new object's userAuth) travel in TPM2_Create's first
+            // parameter, so tpm2_create is authorised by a salted session that encrypts it (decrypt). Flushing the
+            // transients first leaves room for the session's primary loads.
             FlushTransient();
-            // "-i -": pipe the plaintext vault key over stdin rather than writing it to a temp
-            // file first — verified directly against swtpm that tpm2_create reads and seals it
-            // correctly this way. See the class doc comment.
-            List<string> args = ["-C", primaryPath, "-u", pubPath, "-r", privPath, "-i", "-"];
-            TpmToolRun create;
-            if (password is null)
+            var session = UnixMemfd.Create(SessionMemfdName, ReadOnlySpan<byte>.Empty);
+            var succeeded = false;
+            byte[] pub;
+            byte[] priv;
+            try
             {
-                create = Runner("tpm2_create", args, plaintextKey, started: null);
+                StartEncryptedSession(primaryPath, session);
+                FlushTransient();
+                // "-i -": pipe the plaintext vault key over stdin rather than writing it to a temp
+                // file first — verified directly against swtpm that tpm2_create reads and seals it
+                // correctly this way. See the class doc comment.
+                List<string> args = ["-C", primaryPath, "-P", "session:" + session.ChildPath, "-u", pubPath, "-r", privPath, "-i", "-"];
+                TpmToolRun create;
+                if (password is null)
+                {
+                    create = Runner("tpm2_create", args, plaintextKey, started: null);
+                }
+                else
+                {
+                    var authText = AuthText(password);
+                    UnixMemfd memfd;
+                    try
+                    {
+                        memfd = UnixMemfd.Create(AuthMemfdName, authText);
+                    }
+                    finally
+                    {
+                        CryptographicOperations.ZeroMemory(authText);
+                    }
+                    // The memfd is open only around this one start; the started callback closes tswap's copy as
+                    // soon as the child has inherited it, and the using closes it on every failure path.
+                    using (memfd)
+                    {
+                        args.AddRange(["-a", PasswordObjectAttributes, "-p", "file:" + memfd.ChildPath]);
+                        create = Runner("tpm2_create", args, plaintextKey, started: memfd.Dispose);
+                    }
+                }
+                if (create.ExitCode != 0)
+                    throw new TswapException($"TPM operation failed while sealing the key to the TPM: {create.Stderr.Trim()}");
+
+                if (!File.Exists(pubPath) || !File.Exists(privPath))
+                    throw new TpmOperationException(
+                        "tpm2_create reported success but did not produce the expected sealed-object files — this is a tswap bug, not a config problem.");
+
+                pub = File.ReadAllBytes(pubPath);
+                priv = File.ReadAllBytes(privPath);
+                succeeded = true;
             }
-            else
+            finally
             {
-                var authText = AuthText(password);
-                UnixMemfd memfd;
-                try
-                {
-                    memfd = UnixMemfd.Create(AuthMemfdName, authText);
-                }
-                finally
-                {
-                    CryptographicOperations.ZeroMemory(authText);
-                }
-                // The memfd is open only around this one start; the started callback closes tswap's copy as
-                // soon as the child has inherited it, and the using closes it on every failure path.
-                using (memfd)
-                {
-                    args.AddRange(["-a", PasswordObjectAttributes, "-p", "file:" + memfd.ChildPath]);
-                    create = Runner("tpm2_create", args, plaintextKey, started: memfd.Dispose);
-                }
+                CloseSession(session, succeeded);
             }
-            if (create.ExitCode != 0)
-                throw new TswapException($"TPM operation failed while sealing the key to the TPM: {create.Stderr.Trim()}");
-
-            if (!File.Exists(pubPath) || !File.Exists(privPath))
-                throw new TpmOperationException(
-                    "tpm2_create reported success but did not produce the expected sealed-object files — this is a tswap bug, not a config problem.");
-
-            var pub = File.ReadAllBytes(pubPath);
-            var priv = File.ReadAllBytes(privPath);
 
             // One self-contained blob, mirroring AppleSecureEnclaveInterop's package layout:
             // a 4-byte little-endian length prefix for the public portion, then the public
@@ -238,15 +274,17 @@ internal static partial class Tpm2ToolsInterop
 
     /// <summary>
     /// Unlock: reconstitutes the storage primary (ECC P-256 when <paramref name="eccPrimary"/>, what
-    /// <see cref="Seal(byte[])"/> uses; else the RSA-2048 one of slots sealed before issue #261) and unseals the package.
+    /// <see cref="Seal(byte[])"/> uses; else the RSA-2048 one of slots sealed before issue #261) and unseals the package
+    /// through the salted, encrypting session (brief T76), so the key never crosses the TPM bus in clear.
     /// </summary>
     public static byte[] Unseal(byte[] wrapped, bool eccPrimary) => UnsealCore(wrapped, eccPrimary, null);
 
     /// <summary>
     /// Brief T17 task 8: unseals a password slot's package (its <c>TSTP</c> header removed) with the stretched
-    /// vault password as the object's auth: <c>tpm2_unseal -p file:-</c> with <c>hex:&lt;64 hex&gt;</c> on stdin.
-    /// One prompt means one TPM attempt: a refused auth is never retried. <paramref name="eccPrimary"/> picks the
-    /// primary, as for the password-free overload.
+    /// vault password as the object's auth: <c>tpm2_unseal -p session:/proc/self/fd/&lt;s&gt;+file:-</c> with
+    /// <c>hex:&lt;64 hex&gt;</c> on stdin (brief T76: the auth's HMAC keyed from the salted session, the key returned
+    /// encrypted). One prompt means one TPM attempt: a refused auth is never retried. <paramref name="eccPrimary"/> picks
+    /// the primary, as for the password-free overload.
     /// </summary>
     public static byte[] Unseal(byte[] wrapped, bool eccPrimary, StretchedPassword password) => UnsealCore(wrapped, eccPrimary, password);
 
@@ -292,30 +330,57 @@ internal static partial class Tpm2ToolsInterop
                 throw UnlockFailed(loadErr, passwordSupplied: password is not null);
 
             FlushTransient();
-            // No "-o file": capture tpm2_unseal's stdout directly as raw bytes so the recovered
-            // vault key never touches disk — verified byte-for-byte against swtpm that this
-            // matches what "-o file" would have written, with no text-encoding round-trip risk.
-            TpmToolRun unseal;
-            if (password is null)
+            // Brief T76 (#501): the session starts after the load, so a package that doesn't load here fails before any
+            // session exists. It authorises tpm2_unseal: the password's HMAC is keyed from the salted session key, and
+            // the unsealed key comes back encrypted (encrypt).
+            var session = UnixMemfd.Create(SessionMemfdName, ReadOnlySpan<byte>.Empty);
+            var succeeded = false;
+            byte[]? key = null;
+            try
             {
-                unseal = Runner("tpm2_unseal", ["-c", loadedPath], null, started: null);
+                StartEncryptedSession(primaryPath, session);
+                FlushTransient();
+                // No "-o file": capture tpm2_unseal's stdout directly as raw bytes so the recovered
+                // vault key never touches disk — verified byte-for-byte against swtpm that this
+                // matches what "-o file" would have written, with no text-encoding round-trip risk.
+                TpmToolRun unseal;
+                if (password is null)
+                {
+                    unseal = Runner("tpm2_unseal", ["-c", loadedPath, "-p", "session:" + session.ChildPath], null, started: null);
+                }
+                else
+                {
+                    var authText = AuthText(password);
+                    try
+                    {
+                        unseal = Runner("tpm2_unseal", ["-c", loadedPath, "-p", "session:" + session.ChildPath + "+file:-"], authText, started: null);
+                    }
+                    finally
+                    {
+                        CryptographicOperations.ZeroMemory(authText);
+                    }
+                }
+                if (unseal.ExitCode != 0)
+                    throw UnlockFailed(unseal.Stderr, passwordSupplied: password is not null);
+
+                key = unseal.Stdout;
+                succeeded = true;
             }
-            else
+            finally
             {
-                var authText = AuthText(password);
                 try
                 {
-                    unseal = Runner("tpm2_unseal", ["-c", loadedPath, "-p", "file:-"], authText, started: null);
+                    CloseSession(session, succeeded);
                 }
-                finally
+                catch
                 {
-                    CryptographicOperations.ZeroMemory(authText);
+                    // A failed close on the success path fails the unlock: the recovered key must not outlive it.
+                    if (key is not null)
+                        CryptographicOperations.ZeroMemory(key);
+                    throw;
                 }
             }
-            if (unseal.ExitCode != 0)
-                throw UnlockFailed(unseal.Stderr, passwordSupplied: password is not null);
-
-            return unseal.Stdout;
+            return key;
         }
         finally
         {
@@ -356,6 +421,135 @@ internal static partial class Tpm2ToolsInterop
     }
 
     private static byte HexDigit(int nibble) => (byte)(nibble < 10 ? '0' + nibble : 'a' + nibble - 10);
+
+    private const string SessionMemfdName = "tswap-tpm-session";
+
+    // tpm2_sessionconfig's attribute names (tools/tpm2_sessionconfig.c, the same list in tpm2-tools 5.4 to 5.8).
+    private static readonly string[] SessionAttributeNames = ["continuesession", "auditexclusive", "auditreset", "decrypt", "encrypt", "audit"];
+
+    private const string SessionAttributesPrefix = "Session-Attributes: ";
+
+    /// <summary>
+    /// Brief T76 (#501): starts a salted, bound, parameter-encrypting HMAC session on <paramref name="primaryPath"/>
+    /// (the salt is encrypted to that primary, which is also the bind object; <c>-c</c> sets <c>decrypt|encrypt</c>)
+    /// into <paramref name="session"/>, then checks through <c>tpm2_sessionconfig</c> that tpm2-tools recorded both
+    /// <c>decrypt</c> and <c>encrypt</c>. Any failure throws; tswap never falls back to an unencrypted session.
+    /// </summary>
+    private static void StartEncryptedSession(string primaryPath, UnixMemfd session)
+    {
+        var path = session.ChildPath;
+        var (startExit, _, startErr) = Run("tpm2_startauthsession", "--hmac-session", "-c", primaryPath, "-S", path);
+        if (startExit != 0)
+            throw new TswapException(SessionSlotsCode().IsMatch(startErr)
+                ? "Could not start an encrypted session with the TPM: it has no free session slots. Sessions left by " +
+                  $"programs that were killed are freed when the machine restarts. tpm2-tools reported: {startErr.Trim()}"
+                : "TPM operation failed while starting an encrypted session with the TPM (tswap needs tpm2-tools 5.1 or " +
+                  $"later and never falls back to an unencrypted session): {startErr.Trim()}");
+
+        var (configExit, configOut, configErr) = Run("tpm2_sessionconfig", path);
+        if (configExit != 0)
+            throw new TswapException($"TPM operation failed while checking the encrypted TPM session: {configErr.Trim()}");
+        if (!SessionEncrypts(configOut))
+            throw new TswapException(
+                "The TPM session tswap started does not encrypt its parameters, so tswap will not send the key or the vault password to the TPM.");
+    }
+
+    /// <summary>
+    /// Brief T76: <c>tpm2_flushcontext &lt;session file&gt;</c>, which flushes that one session (never <c>-s</c>/<c>-l</c>,
+    /// which flush other programs' sessions too). With <paramref name="throwOnFailure"/> (the success path) a failure
+    /// throws; without it (a path that is already failing) every exception is caught, so it never replaces the original
+    /// one (a session that never started gives a non-zero exit, which is fine there).
+    /// </summary>
+    private static void FlushSession(UnixMemfd session, bool throwOnFailure)
+    {
+        if (!throwOnFailure)
+        {
+            try
+            {
+                Run("tpm2_flushcontext", session.ChildPath);
+            }
+            catch (Exception)
+            {
+                // A failing path: the original exception is the one to report.
+            }
+            return;
+        }
+        var (exit, _, stderr) = Run("tpm2_flushcontext", session.ChildPath);
+        if (exit != 0)
+            throw new TswapException($"TPM operation failed while closing the encrypted TPM session: {stderr.Trim()}");
+    }
+
+    /// <summary>
+    /// Brief T76: ends an operation's session, on every path once its start was attempted: flushes it
+    /// (<see cref="FlushSession"/>, throwing only when <paramref name="succeeded"/>), then truncates the session memfd
+    /// (it holds the session key and salt, and after a password unseal the stretched password; a child that inherited
+    /// it keeps the memfd alive, not its pages) and closes it. On a path that is already failing nothing here replaces
+    /// the original exception.
+    /// </summary>
+    private static void CloseSession(UnixMemfd session, bool succeeded)
+    {
+        var flushed = false;
+        try
+        {
+            FlushSession(session, throwOnFailure: succeeded);
+            flushed = true;
+        }
+        finally
+        {
+            try
+            {
+                if (succeeded && flushed)
+                {
+                    session.Truncate();
+                }
+                else
+                {
+                    try
+                    {
+                        session.Truncate();
+                    }
+                    catch (Exception)
+                    {
+                        // A failing path: the original exception is the one to report.
+                    }
+                }
+            }
+            finally
+            {
+                session.Dispose();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Brief T76: the check on <c>tpm2_sessionconfig</c>'s stdout. Exactly one line (a trailing <c>\r</c> stripped)
+    /// starts with <c>Session-Attributes: </c>; its rest, split on <c>|</c>, has no empty token, only names from
+    /// tpm2-tools' fixed list, none twice, and both <c>decrypt</c> and <c>encrypt</c>. Anything else is false.
+    /// </summary>
+    internal static bool SessionEncrypts(string sessionConfigStdout)
+    {
+        string? attributes = null;
+        foreach (var raw in sessionConfigStdout.Split('\n'))
+        {
+            var line = raw.EndsWith('\r') ? raw[..^1] : raw;
+            if (!line.StartsWith(SessionAttributesPrefix, StringComparison.Ordinal))
+                continue;
+            if (attributes is not null)
+                return false; // two such lines: not what tpm2_sessionconfig prints
+            attributes = line[SessionAttributesPrefix.Length..];
+        }
+        if (attributes is null)
+            return false;
+        var tokens = attributes.Split('|');
+        return tokens.All(t => SessionAttributeNames.Contains(t, StringComparer.Ordinal))
+            && tokens.Distinct(StringComparer.Ordinal).Count() == tokens.Length
+            && tokens.Contains("decrypt", StringComparer.Ordinal)
+            && tokens.Contains("encrypt", StringComparer.Ordinal);
+    }
+
+    // TPM_RC_SESSION_MEMORY (0x903) and TPM_RC_SESSION_HANDLES (0x905): the TPM has no free session slot.
+    [GeneratedRegex(@"\b0x0*90[35]\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SessionSlotsCode();
 
     // TPM_RC_AUTH_FAIL for the object's session (0x98E) and TPM_RC_LOCKOUT (0x921), as tpm2-tools prints them
     // ("Esys_Unseal(0x98E)", "ErrorCode (0x0000098e)"); pinned against swtpm by LinuxTpmPasswordTests.
@@ -477,7 +671,12 @@ internal static partial class Tpm2ToolsInterop
         return new TpmToolRun(process.ExitCode, stdout, stderr);
     }
 
-    private static Process Start(string command, IReadOnlyList<string> args, bool redirectStdin)
+    /// <summary>
+    /// The start info of one tpm2-tools child: the argument array, every stream redirected but stdin unless asked for,
+    /// and, brief T76, no <c>TSS2_LOG</c> or <c>TSS2_LOGFILE</c>: tpm2-tss logs the plaintext parameters, the session
+    /// key and the salt at debug level, and tswap puts a failed call's stderr into its messages.
+    /// </summary>
+    internal static ProcessStartInfo StartInfo(string command, IReadOnlyList<string> args, bool redirectStdin)
     {
         var psi = new ProcessStartInfo
         {
@@ -490,7 +689,14 @@ internal static partial class Tpm2ToolsInterop
         };
         foreach (var arg in args)
             psi.ArgumentList.Add(arg);
+        psi.Environment.Remove("TSS2_LOG");
+        psi.Environment.Remove("TSS2_LOGFILE");
+        return psi;
+    }
 
+    private static Process Start(string command, IReadOnlyList<string> args, bool redirectStdin)
+    {
+        var psi = StartInfo(command, args, redirectStdin);
         try
         {
             return Process.Start(psi)
