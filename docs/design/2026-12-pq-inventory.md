@@ -5,8 +5,8 @@ a vault folder today could decrypt once a large quantum computer exists ("harves
 in the order the NSA advisory of 2026-12-02 (PP-26-4956, as summarised in #487; the advisory itself was not read for
 this record) asks for: data at rest in synced folders first, signatures late.
 
-Read against `main` at 1d59eab (2026-12-04); review rounds 1 to 8 of PR #494 folded in; row 4 also notes #508 (main 62b4565, 2026-12-05), and
-rows 1 and 2 PR #510 (head d3a5177), which merges before this record. Every row cites the lines it rests on. Related: #442 (the password pairing decision, option A, and the hybrid ML-KEM wrap), #498 (the pending slot
+Read against `main` at 1d59eab (2026-12-04); review rounds 1 to 9 of PR #494 folded in; row 4 also notes #508 (main 62b4565, 2026-12-05), and
+rows 1 and 2 PR #510 (merged to main as 36e7282 on 2026-12-05; #510 claims checked there). Every row cites the lines it rests on. Related: #442 (the password pairing decision, option A, and the hybrid ML-KEM wrap), #498 (the pending slot
 private key in `config.json`), #499 (the request and approve files' lifecycle); both fixed in 0.3.4 by PR #510.
 
 ## Terms
@@ -36,8 +36,9 @@ public key is ever written down.
 Each row answers two questions.
 
 - **Classical, today:** what must an attacker combine (which files, keys, hardware, access) to get K_v or the secret
-  now, with no quantum computer? For example, the approve file plus a copy of the joining machine's `config.json` from
-  the pending window (backups keep one) gives K_v today (#498).
+  now, with no quantum computer? For example, up to 0.3.3 the approve file plus a copy of the joining machine's
+  `config.json` from the pending window (backups kept one) gave K_v (#498; fixed in 0.3.4 by PR #510, but 0.3.3
+  copies the sweep can't reach still do: see "What a harvested vault folder gives" below).
 - **Post-quantum, later:** what stored or recorded material yields K_v once a quantum computer exists (harvest now,
   decrypt later)?
 
@@ -52,8 +53,8 @@ Details and sources per row follow.
 
 | # | What | Algorithm | Stored where | Classical today | Verdict (post-quantum) |
 |---|---|---|---|---|---|
-| 1 | Enrolment approve file (`slot approve` → `slot accept`) | X25519 ephemeral-static ECDH, HKDF-SHA256, AES-256-GCM | `approve.json`, wherever the person carries it; the joining machine's enrolment folder and the host's staging folder for `slot enrol --via` | needs the approve file + that request's private key: the joining machine's `config.json` while pending, or any backup of it (#498; fixed in 0.3.4 by PR #510 for new requests; 0.3.3 copies outside the swept config folder keep the key) | **Exposed**: both public keys are in the file |
-| 2 | Machine slots' long-term X25519 key pair | X25519 | Public key in the clear in the synced `keyring`; private key inside the slot's AES-256-GCM wrap | needs a copy of that machine's `config.json` from the pending window, or a backup of it (#498; fixed in 0.3.4 by PR #510 for new requests; 0.3.3 copies outside the swept config folder keep the key); K_v also needs the approve file (row 1) | **Not exposed** alone (no keyring slot is wrapped to it); the static half of row 1 |
+| 1 | Enrolment approve file (`slot approve` → `slot accept`) | X25519 ephemeral-static ECDH, HKDF-SHA256, AES-256-GCM | `approve.json`, wherever the person carries it; the joining machine's enrolment folder and the host's staging folder for `slot enrol --via` | needs the approve file + that request's private key: the joining machine's `config.json` while pending, or any backup of it (#498; fixed in 0.3.4 by PR #510 for new requests; 0.3.3 copies outside the config folder, or ones the sweep only noted, keep the key) | **Exposed**: both public keys are in the file |
+| 2 | Machine slots' long-term X25519 key pair | X25519 | Public key in the clear in the synced `keyring`; private key inside the slot's AES-256-GCM wrap | needs a copy of that machine's `config.json` from the pending window, or a backup of it (#498; fixed in 0.3.4 by PR #510 for new requests; 0.3.3 copies outside the config folder, or ones the sweep only noted, keep the key); K_v also needs the approve file (row 1) | **Not exposed** alone (no keyring slot is wrapped to it); the static half of row 1 |
 | 3 | Recovery slot | as row 1 | Synced `keyring`: the ephemeral public key and the wrap; the recovery public key is never written | needs the recovery key + the keyring, by design; no revocation (#128) | **Not exposed**, by construction (only the recovery private key yields the public key); no test pins this yet (plan item 2) |
 | 4 | Linux TPM slots | TPM sealed object under an ECC P-256 storage primary (RSA-2048 for v0.2.0 slots); child protected by AES-128-CFB, HMAC-SHA256 | Synced `keyring` (`HwBlob`), or `config.json`'s `TpmSealedKey` in a legacy vault: the sealed object's public and private areas, no public key | needs code running as the user on that machine (+ the vault password if set); before 0.3.4, a bus capture of a discrete TPM during a seal or an unseal (fixed by #508; an active interposer: #502) | **Not exposed** at rest (symmetric seed inside the TPM); since #508 a recorded bus trace rests on the P-256 (or RSA-2048) salt (and, for a password slot's unlock, on the vault password; a recorded seal of a password slot still yields the stretched password) |
 | 5 | Windows TPM slots | RSA-2048 OAEP-SHA256 to a non-exportable PCP key | Synced `keyring` (`HwBlob`), or `config.json`'s `TpmSealedKey` in a legacy vault: key name and RSA ciphertext | needs code running as the user on that machine (+ the vault password if set) | **Conditionally exposed**: needs the PCP public key, which is on that machine, not in the folder; the vault password doesn't help |
@@ -125,7 +126,7 @@ copies outlive that:
 So "approve file + a pending key" can be met long after the enrolment, from one backed-up config folder (#498, #499).
 
 **Fixed in 0.3.4 by PR #510 (brief T74).** The paragraphs above describe 0.3.3 and earlier. What 0.3.4 changes
-(PR #510 at d3a5177; its own record is `docs/security-model.md`, "Enrolment files: the pending key and expiry"):
+(PR #510, merged as 36e7282; its own record is `docs/security-model.md`, "Enrolment files: the pending key and expiry"):
 
 - **The pending key is sealed.** `slot request` seals the pending slot's private key under a key derived from the
   finished slot's own KEK_slot (its hardware, plus the vault password where the slot has one; AES-256-GCM, bound to
@@ -133,30 +134,34 @@ So "approve file + a pending key" can be met long after the enrolment, from one 
   `Config.PendingSlotPrivateKey` is `JsonIgnore(Always)`). In #510's words, `config.json`, its backups and copies,
   together with the approve file, "give `K_v` only to someone who can also use this machine's device (and knows the
   password)".
-- **The sweep of 0.3.3 plain keys, and its reach** (`TswapCore/LegacyKeySweeper.cs` in #510). It runs first in the
+- **The sweep of 0.3.3 plain keys, and its reach** (`TswapCore/LegacyKeySweeper.cs` on main). It runs first in the
   enrolment commands (`slot request`, `approve`, `accept`, `merge`, `add`, `slot enrol`), `init` (both paths) and
   `tswap slots`, on the config folder in use. It strips the key from the live `config.json` and from every regular
-  file beside it whose name starts with `config` (case-insensitive), rewriting each 0600 as the folder's owner; every
+  file beside it whose name starts with `config` (case-insensitive), rewriting each as the folder's owner (0600; on Windows the
+  file keeps the user's inherited ACL); every
   new config backup leaves the key out. The live `config.json` refuses the command when the key can't be removed or
   checked (a read or write failure, a file that isn't JSON but mentions the key, a symbolic link whose target holds
-  it, a file that changed meanwhile); an old copy only gets a note (a link, a non-regular file, one over 1 MiB, one it
-  can't read). **Not reached:** copies in other folders, under other names, or as hard links to `config.json` (its
+  it, a file that changed meanwhile); an old copy only gets a note and may keep the key (a link, a non-regular file,
+  one over 1 MiB, one it can't read, one that "isn't valid JSON but mentions PendingSlotPrivateKey", one that
+  "changed while tswap was checking it": `LegacyKeySweeper.cs:53-57` on main). **Not reached:** copies in other folders, under other names, or as hard links to `config.json` (its
   own notice says so); backups taken off the machine (a backup tool, a synced or copied config folder); other
-  machines' config folders; and any config folder where none of those commands runs.
+  machines' config folders; any config folder where none of those commands runs; and, inside the folder, any copy that only got a note.
 - **Classical exposure of 0.3.3 material, independent of quantum computers.** Every plain pending key that ever
   existed under 0.3.3 is exposed to anyone who copied the config folder (or a backup of it) while it was there: with
   that request's approve file it gives K_v today, with no hardware (#498). Expiry doesn't help: it is a refusal by
   tswap, not a revocation. What to do: finish or restart every enrolment with both machines on 0.3.4 (0.3.3 request
   and approve files, and a request pending since 0.3.3, are refused); run `tswap slots` once per config folder; delete
-  config copies and backups outside the config folder, and every approve file made before 0.3.4, as #510's notice
+  config copies and backups outside the config folder, any copy the sweep only noted, and every approve file made
+  before 0.3.4, as #510's notice
   says ("delete them yourself, and every approve file made for this machine before tswap 0.3.4"). Since slots can't be
   revoked yet (#128), a copy that was already taken stays a way in.
 - **Expiry.** Request and approve files carry a creation time and a validity (tswap writes 7 days; a reader accepts
-  1 second to 30 days, `EnrolmentValidity.cs` in #510). The approve file's window is bound into the K_v wrap's
+  1 second to 30 days, `TswapCore/Keyring/EnrolmentValidity.cs` on main). The approve file's window is bound into the K_v wrap's
   associated data. The request file has no integrity of its own: the window that counts is this machine's copy in
   `config.json`, bound into the pending key's seal.
 - **Deletion.** `slot accept` deletes the approve file it read and every `approve.json` kept in
-  `<config folder>/enrol/`, after the joined config is saved and the folder fsynced; `slot request` deletes the kept
+  `<config folder>/enrol/`, after the joined config is saved and, on Unix, the folder fsynced (best effort,
+  `UnixDirectoryFsync.TryFsync`, a no-op on Windows; `SlotCommand.cs:1088` on main); `slot request` deletes the kept
   ones too. It is best effort: a failed delete is a note and the accept still succeeds, and an accept interrupted
   between the save and the delete leaves the file. #510 cleans no folder: the host's staging folder after a failed
   `slot enrol --via` is still left to `slot stage <id> clean`.
@@ -499,7 +504,8 @@ now and can't keep them in tswap. Item 2 comes early because it is cheap and pin
 4. **Option A for Windows TPM and Secure Enclave password slots** (rows 5, 6; #442). Derive KEK_slot from the
    hardware-recovered secret **and** the stretched password (HKDF over both, as the YubiKey and FIDO2 slots already
    do), so a Shor break of the hardware key leaves an Argon2id guess per try. Decide whether the password also stays
-   the device's usage auth (`PCP_USAGEAUTH`, `.applicationPassword`): keeping it keeps the hardware's rate limit but
+   the device's usage auth (`PCP_USAGEAUTH`, `.applicationPassword`): keeping it keeps the TPM's dictionary-attack lockout
+   (and the Enclave's rate limit, if it has one: not established) but
    puts the stretched password into a device call that a recording could later expose. New blob flag bits; older
    tswap refuses. Warn about existing password-free slots of these kinds and name the repair.
 5. **A post-quantum Secure Enclave key** (row 6): on macOS 26 and later, add a `SecureEnclave.MLKEM768` key beside the

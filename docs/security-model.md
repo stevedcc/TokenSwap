@@ -947,9 +947,9 @@ Legacy single-slot TPM and Secure Enclave vaults keep the same wraps in `config.
   `slot accept`, which opened the approve file with no quantum computer, and backups of that `config.json` kept it
   after accept. Fixed in 0.3.4 by PR #510: tswap seals the key with the finished slot's protection, removes old plain
   keys from the config folder's `config*` files, and `slot accept` deletes the approve file it read (see
-  "Enrolment files: the pending key and expiry" on this page, added by PR #510). Copies made under
-  0.3.3 outside the config folder, or as hard links, still hold the key until deleted: "delete them yourself, and
-  every approve file made for this machine before tswap 0.3.4".
+  "Enrolment files: the pending key and expiry" on this page, added by PR #510). Copies made under 0.3.3 outside
+  the config folder, as hard links, or ones the sweep could only note, still hold the key until deleted: "delete
+  them yourself, and every approve file made for this machine before tswap 0.3.4".
 - **The broker's HTTPS** to an upstream: a recorded session whose key exchange was classical can be decrypted later,
   credential included. Whether a hybrid key exchange is negotiated depends on the OS and the upstream: OpenSSL 3.5
   offers one by default (not verified through .NET, and distribution policies can change it), Windows 11 needs it
