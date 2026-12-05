@@ -12,9 +12,11 @@ public sealed class ToCommentCommand : ICliCommand
 
     public int Execute(CommandContext ctx, string[] args)
     {
-        if (args is not [var filePath, ..])
-            throw new UsageException($"{ctx.Prefix} tocomment <file> [--dry-run]");
+        // Brief T75 (#496): read as ingest reads its arguments; one file, --dry-run anywhere and repeatable, nothing else.
         var dryRun = args.Contains("--dry-run");
+        args = args.Where(a => a != "--dry-run").ToArray();
+        if (args is not [var filePath] || filePath.StartsWith("--", StringComparison.Ordinal))
+            throw new UsageException($"{ctx.Prefix} tocomment <file> [--dry-run]");
 
         if (!File.Exists(filePath))
             throw new TswapException($"File not found: {filePath}");
