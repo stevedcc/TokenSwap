@@ -201,7 +201,19 @@ public sealed class AgentCommandTests : IDisposable
         var at = stderr.IndexOf(RamDisclosure + Environment.NewLine, StringComparison.Ordinal);
         Assert.True(at >= 0, stderr);
         Assert.Equal(at, stderr.LastIndexOf(RamDisclosure, StringComparison.Ordinal));
-        Assert.True(at < stderr.IndexOf(TerminalPasswordProvider.PromptText, StringComparison.Ordinal), stderr);
+        Assert.True(at < stderr.IndexOf(TerminalPasswordProvider.PromptStart, StringComparison.Ordinal), stderr);
+    }
+
+    [Fact]
+    public void AgentStart_PromptNamesTheVaultFolder()
+    {
+        // Brief T71 (#493): agent start's prompt names the vault folder, as an unlock's does.
+        var (m, _) = TpmPasswordVault("start-prompt-folder");
+
+        var (exit, _, stderr) = Start(m);
+
+        Assert.True(exit == 0, stderr);
+        Assert.Contains($"tswap vault password (vault in {Path.GetFullPath(m.VaultDir!)}): ", stderr);
     }
 
     [Fact]
@@ -688,7 +700,7 @@ public sealed class AgentCommandTests : IDisposable
 
         Assert.True(exit == 0, stderr);
         Assert.Equal(value, stdout);
-        Assert.Contains(TerminalPasswordProvider.PromptText, stderr);
+        Assert.Contains(TerminalPasswordProvider.PromptStart, stderr);
     }
 
     [Fact]
@@ -729,7 +741,7 @@ public sealed class AgentCommandTests : IDisposable
 
         Assert.Equal(1, exit);
         Assert.Contains($"The tswap agent at {Address(m)} returned a key that doesn't open this vault; not using it.", stderr);
-        Assert.DoesNotContain(TerminalPasswordProvider.PromptText, stderr);
+        Assert.DoesNotContain(TerminalPasswordProvider.PromptStart, stderr);
     }
 
     [Fact]
@@ -845,7 +857,7 @@ public sealed class AgentCommandTests : IDisposable
         Assert.True(exit == 0, stderr);
         Assert.False(string.IsNullOrWhiteSpace(stdout));
         Assert.Contains($"The agent socket path {m.AgentSocket} is 132 bytes, over the 103-byte limit for a socket; set TSWAP_AGENT_SOCK to a shorter path.", stderr);
-        Assert.True(stderr.IndexOf("103-byte", StringComparison.Ordinal) < stderr.IndexOf(TerminalPasswordProvider.PromptText, StringComparison.Ordinal), stderr);
+        Assert.True(stderr.IndexOf("103-byte", StringComparison.Ordinal) < stderr.IndexOf(TerminalPasswordProvider.PromptStart, StringComparison.Ordinal), stderr);
     }
 
     [UnixFact]

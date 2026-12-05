@@ -218,7 +218,7 @@ public class VaultPasswordJoinTests : IDisposable
         // A YubiKey request records only the v2 blob: no password is asked for here.
         var (requestExit, _, requestErr) = _joiner.Run("", "slot", "request", "--password", "--vault-dir", _approver.VaultDir!, RequestPath);
         Assert.True(requestExit == 0, requestErr);
-        Assert.DoesNotContain("Vault password", requestErr);
+        Assert.DoesNotContain(TswapCli.TerminalPasswordProvider.PromptStart, requestErr);
         var pendingBlob = YubiKeySlotBlob.Decode(Convert.FromBase64String(_joiner.Config.PendingSlotHwBlob!));
         Assert.True(pendingBlob.RequiresPassword);
         Approve();

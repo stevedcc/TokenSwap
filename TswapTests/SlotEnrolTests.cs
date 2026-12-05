@@ -925,7 +925,7 @@ public class SlotEnrolTests : IDisposable
         Assert.Contains("Continuing the pending enrolment", stdout);
         var slotId = _joiner.Config.KeyringSlotId!;
         Assert.True(HasSlot(host.Keyring, slotId), "the host's keyring doesn't have the new slot");
-        Assert.Equal(2, ssh.InteractiveOutput.ToString().Split("Vault password: ").Length - 1);
+        Assert.Equal(2, ssh.InteractiveOutput.ToString().Split(TerminalPasswordProvider.PromptStart).Length - 1);
     }
 
     [Fact]

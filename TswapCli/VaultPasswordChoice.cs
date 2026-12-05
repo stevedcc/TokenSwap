@@ -233,11 +233,11 @@ internal static class VaultPasswordChoice
     /// <summary>
     /// A later password slot (ruling 15): asks for the vault password once and checks it against
     /// <paramref name="file"/>'s verifier with <paramref name="vaultKey"/>; a mismatch refuses with
-    /// <see cref="WrongPasswordText"/>.
+    /// <see cref="WrongPasswordText"/>. The prompt names <paramref name="vaultFolder"/> (#493).
     /// </summary>
-    public static StretchedPassword AskExisting(CommandContext ctx, VaultPasswordFile file, byte[] vaultKey)
+    public static StretchedPassword AskExisting(CommandContext ctx, VaultPasswordFile file, byte[] vaultKey, string? vaultFolder)
     {
-        var stretched = AskUnverified(ctx, file);
+        var stretched = AskUnverified(ctx, file, vaultFolder);
         if (file.Verifies(vaultKey, stretched))
             return stretched;
         stretched.Dispose();
@@ -246,12 +246,14 @@ internal static class VaultPasswordChoice
 
     /// <summary>
     /// Asks for the vault password once and stretches it with <paramref name="file"/>'s salt and parameters,
-    /// without checking it (<c>slot request</c> has no <c>K_v</c> to check it with). Refuses an empty one.
+    /// without checking it (<c>slot request</c> has no <c>K_v</c> to check it with). Refuses an empty one. The prompt
+    /// (<see cref="TerminalPasswordProvider.Prompt"/>) names <paramref name="vaultFolder"/>, the folder whose
+    /// <c>vault-password</c> file <paramref name="file"/> is (#493); null gives the prompt without a folder.
     /// </summary>
-    public static StretchedPassword AskUnverified(CommandContext ctx, VaultPasswordFile file)
+    public static StretchedPassword AskUnverified(CommandContext ctx, VaultPasswordFile file, string? vaultFolder)
     {
         var c = ctx.Console;
-        c.Error.Write(TerminalPasswordProvider.PromptText);
+        c.Error.Write(TerminalPasswordProvider.Prompt(vaultFolder));
         var password = c.ReadPassword(c.Error);
         if (password.Length == 0)
             throw new TswapException($"An empty vault password can't be this vault's password. Run the command again, or use {NoPasswordFlag}.");
@@ -297,7 +299,7 @@ internal static class VaultPasswordChoice
         if (store is null || !Decide(ctx, flag, backend))
             return null;
         if (store.ReadVaultPassword(keyring.VaultId) is { } existing)
-            return new Resolved(AskExisting(ctx, existing, vaultKey), null);
+            return new Resolved(AskExisting(ctx, existing, vaultKey, store.VaultDir), null);
         RefuseFirstPasswordWithoutFile(null, keyring);
         var (stretched, file) = CreateNew(ctx, vaultKey, keyring.VaultId, command);
         return new Resolved(stretched, file);

@@ -342,7 +342,7 @@ internal sealed class SlotAddHardwareScenarios : IDisposable
 
         Assert.True(exit == 0, stderr);
         Assert.Equal("", M.LastConsole!.In.ReadToEnd());
-        Assert.Equal(1, Occurrences(stderr, TerminalPasswordProvider.PromptText)); // the password asked once
+        Assert.Equal(1, Occurrences(stderr, TerminalPasswordProvider.PromptStart)); // the password asked once
         Assert.Contains(SlotCommand.OwnSlotDeadLine(Name, ShortId(old)), stderr);
         Assert.Equal(Convert.ToBase64String(M.Keyring.Slots[^1].SlotId), M.Config.KeyringSlotId);
         Assert.Equal(SlotPasswordKind.Password, SlotPassword.Classify(M.Keyring.Slots[^1]));
@@ -459,7 +459,7 @@ internal sealed class SlotAddHardwareScenarios : IDisposable
         Assert.NotEqual(0, exit);
         Assert.Contains(VaultPasswordMessages.MissingFile, stderr);
         Assert.DoesNotContain("New vault password", stderr);
-        Assert.DoesNotContain(TerminalPasswordProvider.PromptText, stderr);
+        Assert.DoesNotContain(TerminalPasswordProvider.PromptStart, stderr);
     }
 
     public void LegacyPairOwnSlot_Refused()

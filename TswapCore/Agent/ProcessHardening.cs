@@ -66,7 +66,7 @@ public static partial class ProcessHardening
     }
 
     /// <summary>
-    /// #297: the CLI itself (Program.cs, first thing): it holds a FIDO2 PIN, the vault key and secret values in memory,
+    /// #297: the CLI itself (Program.cs, first thing after the ICU check, #463): it holds a FIDO2 PIN, the vault key and secret values in memory,
     /// so a crash or Ctrl+\\ must not write them into a core file (systemd-coredump keeps one for days). Linux and
     /// macOS: a soft core limit of 0, which systemd-coredump honours. Not non-dumpable: the agent and the broker read
     /// a client's <c>/proc/&lt;pid&gt;</c> links (its user namespace) to check it, which a non-dumpable client closes.

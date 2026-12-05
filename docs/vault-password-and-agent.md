@@ -23,7 +23,8 @@ a password slot without the password. How hard it is to guess depends on the har
   either way (composed or decomposed) on every OS. The limit: a character newer than a machine's Unicode
   library may be normalised differently there, and the vault may not open on that machine with it. Keep
   vault passwords to characters a few years old. A machine without a Unicode library (.NET's invariant
-  mode: no ICU, as in a musl image without `icu-libs`) stretches the password as typed: there an accented
+  mode, `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`; without ICU and without that setting tswap stops at start
+  and says to install it) stretches the password as typed: there an accented
   letter must be typed composed (NFC, as almost every keyboard types it), or the password won't match what
   other machines stretch.
 
@@ -138,7 +139,8 @@ A command that opens a vault whose slot on this machine has the password tries, 
 1. every slot that has **no** password (a plugged-in YubiKey slot without the password opens the
    vault silently, without asking anyone);
 2. a running **tswap agent**;
-3. a prompt on the terminal (`Vault password: `, once per command). Pressing Enter without typing a
+3. a prompt on the terminal (`tswap vault password (vault in <vault folder>): `, once per command; under
+   `sudo` the folder shown is the invoking user's). Pressing Enter without typing a
    password cancels the command ("No vault password was entered, so nothing was unlocked."); no other
    slot is tried after it. `agent start` and `broker unlock` cancel the same way.
 

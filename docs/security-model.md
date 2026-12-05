@@ -808,8 +808,9 @@ formats: [commands.md](commands.md#fields-plain-data-next-to-a-secret).
     field is also stored in NFC and checked both in that form and as given). Left out: a mixed spelling
     that is neither normal form (part composed, part not), and compatibility forms (full-width letters,
     ligatures), which are other text. Records fingerprinted by an older tswap get the other spellings with
-    `sudo tswap vault reindex`. A machine without a Unicode library (.NET's invariant mode: no ICU, as in a
-    musl image without `icu-libs`) computes no other spelling itself and stretches the vault password as
+    `sudo tswap vault reindex`. A machine without a Unicode library (.NET's invariant mode,
+    `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`; without ICU and without that setting tswap stops at start and says
+    to install it) computes no other spelling itself and stretches the vault password as
     typed. The fingerprint checks (`redact`, `tocomment`, `run`'s masking of the vault's values, and this
     check) still find every spelling a record's fingerprints hold, so a record fingerprinted on a machine
     with a Unicode library is recognised in its NFC and NFD spellings there too. What it computes from a

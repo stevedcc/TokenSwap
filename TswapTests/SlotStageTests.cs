@@ -367,7 +367,7 @@ public class SlotStageTests : IDisposable
         var (exit, stdout, stderr) = host.RunOnTerminal(Password + "\n", "slot", "approve", "--staged", Id, "--expect", Sha256(request));
 
         Assert.True(exit == 0, stderr + stdout);
-        Assert.Contains(TerminalPasswordProviderPrompt, stderr);
+        Assert.Contains(TerminalPasswordProvider.PromptStart, stderr);
         Assert.True(IsApproved(host, SlotIdOf(request)));
         Accept(_joiner, Stage(host, "", Id, "get", "approve").Out);
 
@@ -378,8 +378,6 @@ public class SlotStageTests : IDisposable
         Assert.Contains(VaultPasswordMessages.NoTerminal, dashErr);
         Assert.False(IsApproved(host, SlotIdOf(second)));
     }
-
-    private const string TerminalPasswordProviderPrompt = "Vault password: ";
 
     // ------------------------------------------------------------------ A6: no staged file
 
