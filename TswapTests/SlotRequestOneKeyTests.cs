@@ -17,6 +17,9 @@ namespace TswapTests;
 /// </summary>
 public class SlotRequestOneKeyTests : IDisposable
 {
+    /// <summary>Brief T74: both machines run on one fixed clock (tests never use the real clock).</summary>
+    private readonly SettableClock _clock = new(new DateTimeOffset(2026, 12, 4, 10, 0, 0, TimeSpan.Zero));
+
     private const int SerialA = 11111111;
     private const int SerialB = 22222222;
 
@@ -49,7 +52,7 @@ public class SlotRequestOneKeyTests : IDisposable
         var console = new FakeConsole(stdin);
         var env = new CliEnvironment { Prefix = "tswap", ConfigDir = _routerDir, Verbose = false, CommandArgs = args };
         var unlocker = new VaultUnlocker(_routerKeys, additionalBackends: [new SimulatedHardwareService(HardwareBackend.Tpm, RouterTpm)]);
-        var exit = CliRunner.Run(new CommandContext(console, env, VaultStores.Open(_routerDir), _routerKeys, unlocker, TestKey: RouterTpm, SudoBypass: true), args);
+        var exit = CliRunner.Run(new CommandContext(console, env, VaultStores.Open(_routerDir, time: _clock), _routerKeys, unlocker, TestKey: RouterTpm, SudoBypass: true) { Time = _clock }, args);
         return (exit, console.OutText, console.ErrorText);
     }
 
@@ -57,12 +60,12 @@ public class SlotRequestOneKeyTests : IDisposable
     {
         var console = new FakeConsole(stdin);
         var env = new CliEnvironment { Prefix = "tswap", ConfigDir = _desktopDir, Verbose = false, CommandArgs = args };
-        var exit = CliRunner.Run(new CommandContext(console, env, VaultStores.Open(_desktopDir), _desktopKeys, new VaultUnlocker(_desktopKeys), TestKey: null, SudoBypass: true), args);
+        var exit = CliRunner.Run(new CommandContext(console, env, VaultStores.Open(_desktopDir, time: _clock), _desktopKeys, new VaultUnlocker(_desktopKeys), TestKey: null, SudoBypass: true) { Time = _clock }, args);
         return (exit, console.OutText, console.ErrorText);
     }
 
     /// <summary>The config as the store composes it (brief T16-S1: a record vault's keyring is in its folder).</summary>
-    private static Config LoadConfig(string dir) => VaultStores.Open(dir).LoadConfig();
+    private Config LoadConfig(string dir) => VaultStores.Open(dir, time: _clock).LoadConfig();
 
     private static Keyring DecodeKeyring(Config config) => KeyringCodec.Decode(Convert.FromBase64String(config.Keyring!));
 
@@ -280,8 +283,8 @@ public class SlotRequestOneKeyTests : IDisposable
         string[] args = ["slot", "approve", RequestFile, ApproveFile];
         var env = new CliEnvironment { Prefix = "tswap", ConfigDir = _routerDir, Verbose = false, CommandArgs = args };
 
-        var exit = CliRunner.Run(new CommandContext(console, env, VaultStores.Open(_routerDir), yubiKeys,
-            new VaultUnlocker(yubiKeys, overrideKey: testKey), testKey, SudoBypass: true), args);
+        var exit = CliRunner.Run(new CommandContext(console, env, VaultStores.Open(_routerDir, time: _clock), yubiKeys,
+            new VaultUnlocker(yubiKeys, overrideKey: testKey), testKey, SudoBypass: true) { Time = _clock }, args);
 
         Assert.NotEqual(0, exit);
         Assert.Contains("format version 2", console.ErrorText);

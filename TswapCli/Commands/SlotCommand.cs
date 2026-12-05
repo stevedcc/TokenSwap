@@ -270,8 +270,8 @@ public sealed partial class SlotCommand : ICliCommand
     /// machine enrols its own TPM or Secure Enclave through <see cref="IHardwareEnrolmentService"/>
     /// (as <c>init --tpm</c> does), keeps the sealed/wrapped <c>KEK_slot</c> blob in
     /// <see cref="Config.PendingSlotHwBlob"/> with <see cref="Config.Backend"/> set, and sends the
-    /// blob in the request file. <c>KEK_slot</c> itself is zeroed: <c>slot accept</c> recovers it
-    /// from the blob. No YubiKey is touched.
+    /// blob in the request file. <c>KEK_slot</c> first seals the pending private key (brief T74), then is zeroed:
+    /// <c>slot accept</c> recovers it from the blob. No YubiKey is touched.
     /// </summary>
     private static int ExecuteHardwareRequest(CommandContext ctx, HardwareBackend backend, string? path, bool requirePresence,
         bool? passwordFlag, string? passwordFolder, RequestHooks? hooks, DateTimeOffset now)

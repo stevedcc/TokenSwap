@@ -74,7 +74,8 @@ public static class LegacyKeySweeper
             return new(changed, notes);
 
         var live = Path.GetFullPath(configFile);
-        if (owner.AsOwner(live, () => new FileInfo(live).Exists || new FileInfo(live).LinkTarget is not null))
+        // A dangling link holds no key: it is left to the command, which says what it always said (GLM r1 F1).
+        if (owner.AsOwner(live, () => LiveExists(live)))
             SweepLive(live, owner, seams, changed);
 
         var entries = owner.AsOwner(folder, () => new DirectoryInfo(folder).EnumerateFileSystemInfos()
@@ -104,6 +105,15 @@ public static class LegacyKeySweeper
                 }
         }
         return new(changed, notes);
+    }
+
+    /// <summary>Whether the live config is there to read: a regular file, or a link whose final target exists.</summary>
+    private static bool LiveExists(string live)
+    {
+        var info = new FileInfo(live);
+        if (info.LinkTarget is null)
+            return info.Exists;
+        return File.ResolveLinkTarget(live, returnFinalTarget: true) is { Exists: true };
     }
 
     /// <summary>True for a regular file (never a FIFO, socket or device, whose read could hang).</summary>

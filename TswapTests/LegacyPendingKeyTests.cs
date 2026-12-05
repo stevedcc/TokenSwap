@@ -270,7 +270,7 @@ public class LegacyPendingKeyTests : IDisposable
 
         // The net: every writer serialises through TswapJsonContext.Default.Config.
         var text = JsonSerializer.Serialize(new Config([], "", T0.UtcDateTime) with { PendingSlotPrivateKey = key }, TswapJsonContext.Default.Config);
-        Assert.DoesNotContain(Member, text);
+        Assert.False(text.Contains(Member, StringComparison.Ordinal), "the serialiser wrote the plain key member");
         Ran("serialiser");
         var read = JsonSerializer.Deserialize($"{{\"YubiKeySerials\":[],\"RedundancyXor\":\"\",\"Created\":\"2026-11-01T00:00:00Z\",\"{Member}\":\"{key}\"}}",
             TswapJsonContext.Default.Config)!;
@@ -280,7 +280,7 @@ public class LegacyPendingKeyTests : IDisposable
         var classicDir = Directory.CreateTempSubdirectory("tswap-legacy-classic-").FullName;
         try
         {
-            new Storage(classicDir).SaveConfig(new Config([], "", T0.UtcDateTime) with { PendingSlotPrivateKey = key });
+            new Storage(classicDir, time: _clock).SaveConfig(new Config([], "", T0.UtcDateTime) with { PendingSlotPrivateKey = key });
             Assert.False(HasMember(Path.Combine(classicDir, "config.json")));
             Ran("Storage.SaveConfig");
         }
@@ -361,21 +361,21 @@ public class LegacyPendingKeyTests : IDisposable
         var path = "/config.json";
 
         var stripped = LegacyPendingKey.Strip(Utf8(legacy), path)!;
-        Assert.DoesNotContain(Member, Encoding.UTF8.GetString(stripped));
+        Assert.False(Encoding.UTF8.GetString(stripped).Contains(Member, StringComparison.Ordinal), "the legacy config kept the member");
         Assert.Equal(1, JsonNode.Parse(stripped)!["FutureField"]!.GetValue<int>());
 
         Assert.Null(LegacyPendingKey.Strip(Utf8("""{"YubiKeySerials":[],"FutureField":1}"""), path));
 
         var withBom = LegacyPendingKey.Strip([0xEF, 0xBB, 0xBF, .. Utf8(legacy)], path)!;
         Assert.NotEqual(0xEF, withBom[0]);
-        Assert.DoesNotContain(Member, Encoding.UTF8.GetString(withBom));
+        Assert.False(Encoding.UTF8.GetString(withBom).Contains(Member, StringComparison.Ordinal), "the BOM config kept the member");
 
         var twice = LegacyPendingKey.Strip(Utf8($"{{\"{Member}\":\"a\",\"x\":1,\"{Member}\":\"b\"}}"), path)!;
-        Assert.DoesNotContain(Member, Encoding.UTF8.GetString(twice));
+        Assert.False(Encoding.UTF8.GetString(twice).Contains(Member, StringComparison.Ordinal), "a duplicate member was kept");
         Assert.Equal(1, JsonNode.Parse(twice)!["x"]!.GetValue<int>());
 
         var escaped = LegacyPendingKey.Strip(Utf8("{\"\\u0050endingSlotPrivateKey\":\"a\",\"x\":1}"), path)!;
-        Assert.DoesNotContain("endingSlotPrivateKey", Encoding.UTF8.GetString(escaped));
+        Assert.False(Encoding.UTF8.GetString(escaped).Contains("endingSlotPrivateKey", StringComparison.Ordinal), "the escaped member was kept");
 
         var uncheckable = Assert.Throws<LegacyKeyUncheckableException>(() => LegacyPendingKey.Strip(Utf8($"not json, {Member} here"), path));
         Assert.Equal(LegacyPendingKey.UnparseableConfigWithKeyText(path), uncheckable.Message);
@@ -457,9 +457,8 @@ public class LegacyPendingKeyTests : IDisposable
     [DllImport("libc", SetLastError = true)]
     private static extern int mkfifo(string path, uint mode);
 
-    [UnixFact]
-    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
-    public void P3n_ALinkedAndAFifoCopy_AreNotesAndNeverRead()
+    [SymlinkFact]
+    public void P3n_ALinkedCopy_IsANote_AndNeverFollowed()
     {
         FinishedVault();
         var target = F("elsewhere.json");
@@ -467,6 +466,20 @@ public class LegacyPendingKeyTests : IDisposable
         var targetBytes = File.ReadAllBytes(target);
         var link = _joiner.PathOf("config.json.bak-20261101T000000000Z");
         File.CreateSymbolicLink(link, target);
+
+        var (exit, _, err) = _joiner.Run("", "slots");
+
+        Assert.True(exit == 0, err);
+        Assert.Contains(Sweep.LegacyCopyNotCleanedNote(Path.GetFullPath(link), "it is a link"), err);
+        Assert.True(File.ReadAllBytes(target).AsSpan().SequenceEqual(targetBytes), "the link's target changed");
+        Assert.NotNull(new FileInfo(link).LinkTarget);
+    }
+
+    [UnixFact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public void P3n_AFifoCopy_IsANote_AndNeverRead()
+    {
+        FinishedVault();
         var fifo = _joiner.PathOf("config.json.bak-20261102T000000000Z");
         Assert.Equal(0, mkfifo(fifo, 0x180));
 
@@ -475,10 +488,7 @@ public class LegacyPendingKeyTests : IDisposable
         var (exit, _, err) = run.Result;
 
         Assert.True(exit == 0, err);
-        Assert.Contains(Sweep.LegacyCopyNotCleanedNote(Path.GetFullPath(link), "it is a link"), err);
         Assert.Contains(Sweep.LegacyCopyNotCleanedNote(Path.GetFullPath(fifo), "it is not a regular file"), err);
-        Assert.True(File.ReadAllBytes(target).AsSpan().SequenceEqual(targetBytes), "the link's target changed");
-        Assert.NotNull(new FileInfo(link).LinkTarget);
     }
 
     [Fact]
@@ -500,7 +510,7 @@ public class LegacyPendingKeyTests : IDisposable
         Assert.NotEqual(0, exit);
         Assert.Contains(Sweep.LegacyKeyChangedText(Path.GetFullPath(_joiner.ConfigPath)), err);
         Assert.DoesNotContain(SlotCommand.LegacyPendingText("tswap"), err);
-        Assert.Equal(other, File.ReadAllText(_joiner.ConfigPath));
+        Assert.True(other == File.ReadAllText(_joiner.ConfigPath), "config.json isn't the version the other process wrote");
         Assert.True(File.ReadAllBytes(backup).AsSpan().SequenceEqual(backupBytes), "a backup was touched");
     }
 
@@ -571,7 +581,7 @@ public class LegacyPendingKeyTests : IDisposable
         var bytes = File.ReadAllBytes(_joiner.ConfigPath);
         Assert.NotEqual(0xFF, bytes[0]);
         Assert.Equal((byte)'{', bytes[0]);
-        Assert.DoesNotContain(Member, Encoding.UTF8.GetString(bytes));
+        Assert.False(Encoding.UTF8.GetString(bytes).Contains(Member, StringComparison.Ordinal), "config.json kept the member");
         AssertNoKey(_joiner.ConfigPath);
     }
 
@@ -607,6 +617,19 @@ public class LegacyPendingKeyTests : IDisposable
         Assert.DoesNotContain("Removed an unprotected slot private key", err);
         Assert.NotNull(new FileInfo(_joiner.ConfigPath).LinkTarget);
         Assert.True(File.ReadAllBytes(target).AsSpan().SequenceEqual(targetBytes), "the link's target changed");
+    }
+
+    // GLM r1 F1: a dangling link at config.json holds no key; the sweep leaves it to the command (whose error is the one it gave before T74), and never
+    // claims it couldn't read a 0.3.3 key from it.
+    [SymlinkFact]
+    public void P3r_ADanglingLiveConfigLink_IsNotASweepRefusal()
+    {
+        File.CreateSymbolicLink(_joiner.ConfigPath, F("missing-config.json"));
+
+        var (_, _, err) = _joiner.Run("", "slots");
+
+        Assert.DoesNotContain("to check it for an unprotected slot private key", err);
+        Assert.Contains("Could not find file", err); // the store's own error for it, as before T74
     }
 
     [SymlinkFact]

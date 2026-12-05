@@ -14,6 +14,9 @@ namespace TswapTests;
 /// </summary>
 public class SlotRequestHardwareTests : IDisposable
 {
+    /// <summary>Brief T74: every machine of this class runs on one fixed clock (tests never use the real clock).</summary>
+    private readonly SettableClock _clock = new(new DateTimeOffset(2026, 12, 4, 10, 0, 0, TimeSpan.Zero));
+
     private const int SerialA = 11111111;
 
     private readonly SimulatedYubiKeyService _keys = SimulatedYubiKeyService.WithKeys(SerialA);
@@ -33,7 +36,7 @@ public class SlotRequestHardwareTests : IDisposable
 
     private FleetMachine Machine(string name, byte[]? tpm = null, byte[]? secureEnclave = null)
     {
-        var m = new FleetMachine(name, _keys) { Tpm = tpm, SecureEnclave = secureEnclave };
+        var m = new FleetMachine(name, _keys) { Time = _clock, Tpm = tpm, SecureEnclave = secureEnclave };
         _machines.Add(m);
         return m;
     }

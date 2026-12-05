@@ -16,6 +16,9 @@ namespace TswapTests;
 [Collection(StaticSeamCollection.Name)]
 public class VaultPasswordJoinTests : IDisposable
 {
+    /// <summary>Brief T74: every machine of this class runs on one fixed clock (tests never use the real clock).</summary>
+    private readonly SettableClock _clock = new(new DateTimeOffset(2026, 12, 4, 10, 0, 0, TimeSpan.Zero));
+
     private const int SerialB = RecordVaultTestSupport.SerialB;
     private const string Password = "correct horse battery staple";
 
@@ -31,9 +34,9 @@ public class VaultPasswordJoinTests : IDisposable
 
     public VaultPasswordJoinTests()
     {
-        _approver = new FleetMachine("approver", SimulatedYubiKeyService.WithKeys()) { Tpm = RandomNumberGenerator.GetBytes(32) };
+        _approver = new FleetMachine("approver", SimulatedYubiKeyService.WithKeys()) { Time = _clock, Tpm = RandomNumberGenerator.GetBytes(32) };
         _approver.Ok(Password + "\n" + Password + "\n", "init", "--tpm", "--password", "--no-recovery");
-        _joiner = new FleetMachine("joiner", SimulatedYubiKeyService.WithKeys(SerialB)) { Tpm = RandomNumberGenerator.GetBytes(32) };
+        _joiner = new FleetMachine("joiner", SimulatedYubiKeyService.WithKeys(SerialB)) { Time = _clock, Tpm = RandomNumberGenerator.GetBytes(32) };
     }
 
     public void Dispose()
@@ -102,7 +105,7 @@ public class VaultPasswordJoinTests : IDisposable
     [Fact]
     public void RequestWithPassword_FolderWithoutVaultPasswordFile_SaysHowToCreateTheFirstPassword()
     {
-        using var plain = new FleetMachine("plain") { Tpm = RandomNumberGenerator.GetBytes(32) };
+        using var plain = new FleetMachine("plain") { Time = _clock, Tpm = RandomNumberGenerator.GetBytes(32) };
         plain.Ok("", "init", "--tpm", "--no-password", "--no-recovery");
 
         var (exit, _, err) = _joiner.Run(Password + "\n", "slot", "request", "--tpm", "--password", "--vault-dir", plain.VaultDir!, RequestPath);
@@ -209,6 +212,24 @@ public class VaultPasswordJoinTests : IDisposable
         Assert.True(SlotPassword.Requires(OwnSlot(_joiner)));
         var (exit, _, err) = _joiner.RunOnTerminal(Password + "\n", "names");
         Assert.True(exit == 0, err);
+    }
+
+    // Brief T74 post-merge amendment, item 1 (#493): the password prompts T74 adds, at a YubiKey request and at accept,
+    // name the vault folder, as main's other prompts do since T71.
+    [Fact]
+    public void YubiKeyPasswordRequestAndAccept_PromptsNameTheVaultFolder()
+    {
+        var folder = Path.GetFullPath(_approver.VaultDir!);
+        var prompt = TswapCli.TerminalPasswordProvider.Prompt(folder);
+
+        var (requestExit, _, requestErr) = _joiner.Run(Password + "\n", "slot", "request", "--password", "--vault-dir", folder, RequestPath);
+        Assert.True(requestExit == 0, requestErr);
+        Approve();
+        var (acceptExit, _, acceptErr) = _joiner.Run(Password + "\n", "slot", "accept", ApprovePath, "--vault-dir", folder);
+
+        Assert.True(acceptExit == 0, acceptErr);
+        Assert.Contains(prompt, requestErr);
+        Assert.Contains(prompt, acceptErr);
     }
 
     [Fact]

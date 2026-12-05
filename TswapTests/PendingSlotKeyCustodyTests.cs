@@ -259,7 +259,7 @@ public class PendingSlotKeyCustodyTests : IDisposable
         Assert.True(slotPrivateKey.AsSpan().SequenceEqual(k2), $"{shape}: the finished slot's private key is not the pending one");
         Assert.True(vaultKey.AsSpan().SequenceEqual(_vaultKey), $"{shape}: the finished slot doesn't hold the vault key");
         foreach (var member in new[] { "PendingSlotSealedKey", "PendingSlotPrivateKey", "PendingRequestCreatedAt", "PendingRequestValidForSeconds" })
-            Assert.DoesNotContain(member, _joiner.ConfigText);
+            Assert.False(_joiner.ConfigText.Contains(member, StringComparison.Ordinal), $"{shape}: config.json still has {member}");
         AssertNowhere(shape, "K2", k2, [("accept stdout", Encoding.UTF8.GetBytes(accepted.Out)), ("accept stderr", Encoding.UTF8.GetBytes(accepted.Err))]);
     }
 

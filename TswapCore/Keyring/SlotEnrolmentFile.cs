@@ -138,8 +138,8 @@ public sealed record SlotApproveFile(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? NewSlotHwBlob = null,
     // Brief T5 decision 2: the request's Backend, passed on (null for a YubiKey slot).
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] HardwareBackend? NewSlotBackend = null,
-    // Brief T17 ruling 16: base64 of the approver's vault-password file, when its vault folder has one. Optional,
-    // so the format version stays 2: a 0.1.x reader ignores the member (TswapJsonContext allows unmapped members).
+    // Brief T17 ruling 16: base64 of the approver's vault-password file, when its vault folder has one. Optional (it
+    // was added without a version bump, read by 0.1.x as an unknown member); the format is version 3 since brief T74.
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? VaultPassword = null,
     // Brief T74 D2 (version 3): when the approve file was made (Unix seconds, UTC, the approver's clock) and for how
     // long it can be accepted. Bound into the K_v wrap's AAD (D3).

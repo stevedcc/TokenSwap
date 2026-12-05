@@ -17,6 +17,9 @@ namespace TswapTests;
 /// </summary>
 public class SlotEnrolTests : IDisposable
 {
+    /// <summary>Brief T74: every machine of this class runs on one fixed clock (tests never use the real clock).</summary>
+    private readonly SettableClock _clock = new(new DateTimeOffset(2026, 12, 4, 10, 0, 0, TimeSpan.Zero));
+
     private const int SerialA = 11111111;
     private const int SerialB = 22222222;
     private const int SerialC = 33333333;
@@ -34,10 +37,10 @@ public class SlotEnrolTests : IDisposable
 
     public SlotEnrolTests()
     {
-        _host = new FleetMachine("enrol-host", SimulatedYubiKeyService.WithKeys(SerialA));
+        _host = new FleetMachine("enrol-host", SimulatedYubiKeyService.WithKeys(SerialA)) { Time = _clock };
         _hostInitOutput = _host.Ok("", "init", "--yubikey");
         _host.Ok(HostSecret, "ingest", "on-host");
-        _joiner = new FleetMachine("enrol-joiner", SimulatedYubiKeyService.WithKeys(SerialB));
+        _joiner = new FleetMachine("enrol-joiner", SimulatedYubiKeyService.WithKeys(SerialB)) { Time = _clock };
         _ssh = new LoopbackSshTransport(_host, "sudo", "-n", "tswap");
         _joiner.Ssh = _ssh;
     }
@@ -174,7 +177,7 @@ public class SlotEnrolTests : IDisposable
         var vaultKey = RecordVaultTestSupport.VaultKey(_host, RecordVaultTestSupport.RecoveryKeyFrom(_hostInitOutput));
         var salt = RandomNumberGenerator.GetBytes(VaultPasswordKdf.SaltSize);
         using (var stretched = VaultPasswordKdf.Stretch(Password, salt, PasswordVaultTestSupport.Cheap))
-            new RecordVaultStore(_host.Dir).WriteVaultPassword(
+            new RecordVaultStore(_host.Dir, time: _clock).WriteVaultPassword(
                 VaultPasswordFile.Create(vaultKey, _host.Keyring.VaultId, stretched, salt, PasswordVaultTestSupport.Cheap));
         var folder = _host.VaultDir!;
 
@@ -518,7 +521,7 @@ public class SlotEnrolTests : IDisposable
     [Fact]
     public void AcceptFails_OnAnApproveFileForAnotherRequest_ThePendingRequestSurvives()
     {
-        var other = new FleetMachine("enrol-other", SimulatedYubiKeyService.WithKeys(SerialC));
+        var other = new FleetMachine("enrol-other", SimulatedYubiKeyService.WithKeys(SerialC)) { Time = _clock };
         _others.Add(other);
         other.Ok("", "slot", "request", other.PathOf("request.json"));
         var otherApprove = _host.Ok("", "slot", "approve", other.PathOf("request.json"), "-");
@@ -872,7 +875,7 @@ public class SlotEnrolTests : IDisposable
     public void Interactive_AnApproveFileSwappedOnTheHost_ShowsAnotherFingerprint_AndEofAtTheEnterKeepsTheRequest()
     {
         // A3: a same-user process on the host swaps approve.json between approve and get, for a valid approve file of its own.
-        var other = new FleetMachine("enrol-other", SimulatedYubiKeyService.WithKeys(SerialC));
+        var other = new FleetMachine("enrol-other", SimulatedYubiKeyService.WithKeys(SerialC)) { Time = _clock };
         _others.Add(other);
         other.Ok("", "slot", "request", other.PathOf("request.json"));
         var crafted = _host.Ok("", "slot", "approve", other.PathOf("request.json"), "-");
@@ -903,7 +906,7 @@ public class SlotEnrolTests : IDisposable
     [Fact]
     public void Interactive_OnAHostWhoseVaultNeedsItsPassword_Enrols_WhereBatchFailsAtApprove()
     {
-        var host = new FleetMachine("enrol-pw-host", SimulatedYubiKeyService.WithKeys(SerialA)) { Tpm = RandomNumberGenerator.GetBytes(32) };
+        var host = new FleetMachine("enrol-pw-host", SimulatedYubiKeyService.WithKeys(SerialA)) { Time = _clock, Tpm = RandomNumberGenerator.GetBytes(32) };
         _others.Add(host);
         PasswordVaultTestSupport.InitTpmPasswordVault(host, Password);
         var batch = new LoopbackSshTransport(host, "sudo", "-n", "tswap");
@@ -1297,7 +1300,7 @@ public class SlotEnrolTests : IDisposable
     [Fact]
     public void AcceptFails_WithVaultDir_TheHintNamesTheFolder()
     {
-        var other = new FleetMachine("enrol-other", SimulatedYubiKeyService.WithKeys(SerialC));
+        var other = new FleetMachine("enrol-other", SimulatedYubiKeyService.WithKeys(SerialC)) { Time = _clock };
         _others.Add(other);
         other.Ok("", "slot", "request", other.PathOf("request.json"));
         var otherApprove = _host.Ok("", "slot", "approve", other.PathOf("request.json"), "-");
@@ -1315,7 +1318,7 @@ public class SlotEnrolTests : IDisposable
     [Fact]
     public void AcceptFails_WithVaultDirAndATrailingSeparator_TheHintTrimsIt()
     {
-        var other = new FleetMachine("enrol-other", SimulatedYubiKeyService.WithKeys(SerialC));
+        var other = new FleetMachine("enrol-other", SimulatedYubiKeyService.WithKeys(SerialC)) { Time = _clock };
         _others.Add(other);
         other.Ok("", "slot", "request", other.PathOf("request.json"));
         var otherApprove = _host.Ok("", "slot", "approve", other.PathOf("request.json"), "-");
@@ -1332,7 +1335,7 @@ public class SlotEnrolTests : IDisposable
     [Fact]
     public void Interactive_AcceptFails_TheHintNamesTheFileFormOfMerge()
     {
-        var other = new FleetMachine("enrol-other", SimulatedYubiKeyService.WithKeys(SerialC));
+        var other = new FleetMachine("enrol-other", SimulatedYubiKeyService.WithKeys(SerialC)) { Time = _clock };
         _others.Add(other);
         other.Ok("", "slot", "request", other.PathOf("request.json"));
         var crafted = _host.Ok("", "slot", "approve", other.PathOf("request.json"), "-");

@@ -269,10 +269,11 @@ public class FileOwnershipTests : IDisposable
         const string Member = "PendingSlotPrivateKey";
         var keys = SimulatedYubiKeyService.WithKeys(11111111, 22222222);
         keys.PluggedIn = [];
-        using var router = new FleetMachine("router", keys) { Tpm = RandomNumberGenerator.GetBytes(32) };
+        var clock = new SettableClock(new DateTimeOffset(2026, 12, 4, 10, 0, 0, TimeSpan.Zero));
+        using var router = new FleetMachine("router", keys) { Tpm = RandomNumberGenerator.GetBytes(32), Time = clock };
         router.Ok("", "init", "--tpm");
         keys.PluggedIn = [11111111];
-        using var desktop = new FleetMachine("desktop", keys);
+        using var desktop = new FleetMachine("desktop", keys) { Time = clock };
         desktop.Ok("", "slot", "request", desktop.PathOf("request.json"));
         var key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 
@@ -298,7 +299,7 @@ public class FileOwnershipTests : IDisposable
             var paths = fake.Switches.Select(s => s.Path).ToList();
             foreach (var file in new[] { machine.ConfigPath, backup })
             {
-                Assert.DoesNotContain(Member, File.ReadAllText(file));
+                Assert.False(File.ReadAllText(file).Contains(Member, StringComparison.Ordinal), $"{Path.GetFileName(file)} still has {Member}");
                 Assert.Contains(Path.GetFullPath(file), paths);
                 Assert.Equal(OwnerOnly, File.GetUnixFileMode(file));
             }

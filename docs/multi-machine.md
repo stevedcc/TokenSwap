@@ -86,8 +86,11 @@ that already opens the vault.
   `config.json` that is a symbolic link is only checked: if its target holds the key, tswap says so
   and you remove the line there (a link that 0.3.3 replaced on a save leaves the key in the old
   target).
-- If `slot merge` refuses because it couldn't remove the key from `config.json` or read it (a
-  root-owned `config.json` left by an earlier `sudo tswap slot merge`, for example), run it with sudo.
+- If `slot merge` refuses because it couldn't remove the key from `config.json` or read it, the
+  reason in brackets says why. A root-owned `config.json` in your own folder (left by an earlier
+  `sudo tswap slot merge`, for example) stays unreadable under sudo too, since tswap reads the folder
+  as its owner: run the `chown` the reason names, then the command again. Sudo helps only when the
+  config folder itself is root's.
 
 ### What `slot merge` adds
 
