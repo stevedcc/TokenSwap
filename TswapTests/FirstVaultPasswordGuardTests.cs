@@ -69,7 +69,7 @@ public sealed class FirstVaultPasswordGuardTests : IDisposable
         Assert.NotEqual(0, exit);
         Assert.Contains(VaultPasswordChoice.FirstPasswordWithoutFileText, stderr);
         Assert.DoesNotContain("New vault password", stdout + stderr);
-        Assert.DoesNotContain(TerminalPasswordProvider.PromptText, stdout + stderr);
+        Assert.DoesNotContain(TerminalPasswordProvider.PromptStart, stdout + stderr);
         Assert.False(File.Exists(VaultPasswordPath(m)));
         Assert.Equal(before.Keyring, File.ReadAllBytes(KeyringPath(m)));
         Assert.Equal(before.Config, File.ReadAllBytes(m.ConfigPath));

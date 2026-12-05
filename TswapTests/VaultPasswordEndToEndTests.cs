@@ -63,7 +63,7 @@ public class VaultPasswordEndToEndTests(TswapBinaryFixture binary) : IClassFixtu
         var get = Run(Password + "\n", terminal: true, "get", "db");
         Assert.True(get.Exit == 0, get.Err);
         Assert.False(string.IsNullOrWhiteSpace(get.Out));
-        Assert.Contains("Vault password: ", get.Err);
+        Assert.Contains(TswapCli.TerminalPasswordProvider.PromptStart + " (vault in ", get.Err);
 
         var again = Run(Password + "\n", terminal: true, "get", "db");
         Assert.Equal(get.Out, again.Out);

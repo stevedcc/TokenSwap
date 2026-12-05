@@ -296,7 +296,7 @@ public class BrokerLockedTests : IAsyncLifetime
         var disclosure = stderr.IndexOf(BrokerCommand.RamDisclosure, StringComparison.Ordinal);
         Assert.True(disclosure >= 0, stderr);
         Assert.Equal(disclosure, stderr.LastIndexOf(BrokerCommand.RamDisclosure, StringComparison.Ordinal));
-        Assert.True(disclosure < stderr.IndexOf(TerminalPasswordProvider.PromptText, StringComparison.Ordinal), stderr);
+        Assert.True(disclosure < stderr.IndexOf(TerminalPasswordProvider.PromptStart, StringComparison.Ordinal), stderr);
     }
 
     [UnixFact]
@@ -328,7 +328,7 @@ public class BrokerLockedTests : IAsyncLifetime
 
         Assert.NotEqual(0, exit);
         Assert.Contains($"No 'tswap broker serve' answers at {path}; is it running?", stderr);
-        Assert.DoesNotContain(TerminalPasswordProvider.PromptText, stderr);
+        Assert.DoesNotContain(TerminalPasswordProvider.PromptStart, stderr);
     }
 
     private const string Password = "correct horse battery staple";

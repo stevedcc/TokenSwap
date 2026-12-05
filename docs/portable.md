@@ -45,7 +45,9 @@ Windows. Which commands need it: [commands.md](commands.md#which-commands-need-s
 ### Linux TPM
 
 A TPM vault on Linux needs `tpm2-tools`, installed with your distro's package manager (for example
-`apt install tpm2-tools` on Debian/Ubuntu, `dnf install tpm2-tools` on Fedora). Your user also
+`apt install tpm2-tools` on Debian/Ubuntu, `dnf install tpm2-tools` on Fedora). tswap needs tpm2-tools 5.1 or later,
+which every current distribution release ships: it talks to the TPM only through an encrypted session, and refuses an
+older tpm2-tools rather than use the TPM without one. Your user also
 needs access to the TPM: the broker guide gives a user that access with group `tss`
 (`sudo usermod -aG tss <user>`, see [BROKER.md](BROKER.md#1-the-vault-user)). Both steps use an
 administrator's commands. Without access, guided init says the TPM was found but can't be opened, and
