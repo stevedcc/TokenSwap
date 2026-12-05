@@ -952,6 +952,11 @@ check templates before upgrading.
 
 ## Upgrading
 
+**A broker on a Linux TPM slot needs tpm2-tools 5.1 or later from tswap 0.3.4**, which talks to the TPM only through
+an encrypted session. Check before installing: `tpm2_startauthsession --version` prints `version="…"`, which must be 5.1 or later (an older
+tpm2-tools has no `tpm2_sessionconfig` at all). With an older one every unlock is refused; see
+[the 0.3.4 release notes, step 1](release-notes/v0.3.4.md#before-you-upgrade).
+
 A new tswap can refuse a `broker.json` the old one loaded (v0.3.3 does, see [Changed in v0.3.3](#changed-in-v033-breaking)).
 `serve` refuses the whole file at start, so a broker restarted after the upgrade doesn't start (a SIGHUP keeps the
 running config). Before installing a new tswap, run the **new** binary's `broker check` on the broker host itself (not
