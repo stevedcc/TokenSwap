@@ -925,7 +925,7 @@ attacker needs today without a quantum computer.
 **Quantum-safe now, at rest**: records (AES-256-GCM), record names and fingerprints (HMAC-SHA256),
 all under keys from the vault key; the vault password and the `vault-password` file; export files; YubiKey OTP
 slots; FIDO2 slots; Linux TPM slots (the TPM protects the sealed key with its own symmetric seed, not with its ECC or
-RSA primary key); and the recovery slot, an X25519 wrap that is safe for another reason: its public key exists
+RSA primary key; a recording of the TPM bus, since 0.3.4's encrypted sessions, does rest on that primary key); and the recovery slot, an X25519 wrap that is safe for another reason: its public key exists
 only for whoever holds the recovery key, and tswap never writes it (no test pins that yet; one should). A FIDO2 unlock recorded off the USB or NFC link could be broken later; that needs a recording made
 at the time.
 
@@ -943,9 +943,13 @@ Legacy single-slot TPM and Secure Enclave vaults keep the same wraps in `config.
 - **The approve file** of `slot approve` (X25519). Its slot list and `vault-password` file are in the vault folder
   anyway; what it adds is the vault key wrapped with X25519, both public keys beside it. Whoever keeps a copy can open
   the vault once a quantum computer exists. Don't carry it through a synced folder, and delete it after `slot accept`.
-  Until `slot accept`, the joining machine's `config.json` also holds the slot's private key in plain text, which
-  opens the approve file with no quantum computer, and backups of that `config.json` keep it after accept (#498;
-  fixed in 0.3.4 by PR #510, which seals the key and deletes the approve file on accept).
+  Before 0.3.4 (#498), the joining machine's `config.json` held the slot's private key in plain text until
+  `slot accept`, which opened the approve file with no quantum computer, and backups of that `config.json` kept it
+  after accept. Fixed in 0.3.4 by PR #510: tswap seals the key with the finished slot's protection, removes old plain
+  keys from the config folder's `config*` files, and `slot accept` deletes the approve file it read (see
+  "Enrolment files: the pending key and expiry" on this page, added by PR #510). Copies made under
+  0.3.3 outside the config folder, or as hard links, still hold the key until deleted: "delete them yourself, and
+  every approve file made for this machine before tswap 0.3.4".
 - **The broker's HTTPS** to an upstream: a recorded session whose key exchange was classical can be decrypted later,
   credential included. Whether a hybrid key exchange is negotiated depends on the OS and the upstream: OpenSSL 3.5
   offers one by default (not verified through .NET, and distribution policies can change it), Windows 11 needs it
