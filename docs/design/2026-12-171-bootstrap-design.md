@@ -1,7 +1,7 @@
 # #171 bootstrap design: `tswap extract`
 
 Design for [#171](https://github.com/stevedcc/TokenSwap/issues/171). The owner approved it on 2026-12-04, and it was
-revised after review rounds 1 to 4 the same day. **This body is authoritative**; the amendment history at the end is
+revised after review rounds 1 to 5 (2026-12-04 and 05). **This body is authoritative**; the amendment history at the end is
 a record only.
 
 It builds on the spike record ([2026-12-171-bootstrap-spike.md](2026-12-171-bootstrap-spike.md)) and overrides it
@@ -14,8 +14,9 @@ How decisions are marked:
 - **approval N:** the owner's three answers when approving the design (14:31).
 - **brief decision N:** the owner's answers on briefs T72 and T73 (14:56).
 - **T72b DN:** a numbered decision in brief T72b (`docs/briefs/t72b-extract-detect-report.md`), which refines this design.
-- **ruling RN:** the controller's rulings (R1-R3 on review round 1, R4 after round 2, R5 on round 3, revised in round 4 and by the owner's option (b)), each a fail-closed
-  tightening.
+- **ruling RN:** the controller's rulings (R1-R3 on review round 1, R4 after round 2, R5 on round 3, revised in round
+  4). R1-R4 tighten toward fail-closed. R5's option (b) is the owner's own decision: a relaxation from refusing to
+  running on the built-in rules.
 - **(my call):** my own decisions; each is fail-closed or a detail the owner left open.
 - **open:** a question still waiting for the owner.
 
@@ -84,22 +85,37 @@ owns. From there it can mount a tmpfs over `/etc/tswap` and present a "root-owne
 (GLM r3 C1).
 
 So extract trusts the operator rules file only when **the kernel** proves the process is in the system's initial
-user namespace (owner decision, 2026-12-04, option (b)):
+user namespace **and** its initial mount namespace (owner decision, 2026-12-04, option (b)):
 
-- **Proved** (Linux 6.11 or later, the check below passes): the operator rules file is opened, trust-checked and
-  applied as described under "Rule files".
+- **Proved** (both checks below pass, which needs Linux 6.17 or later): the operator rules file is opened,
+  trust-checked and applied as described under "Rule files".
 - **Not proved** (every other outcome): `tswap extract` still runs, but it **never opens or reads** the operator
   rules file. It uses the built-in rules plus the repository's `key_words` only, prints a warning saying why, sets
   `operatorRules: "unverified"` with `operatorRulesReason` in `--json`, and exits at least 2.
   - The warning: `Warning: tswap's operator detection rules (/etc/tswap/detection-rules.json) were not applied:
     <reason>. extract used its built-in rules only, so the operator's extra rules and exclusions don't apply.`
-  - The reasons: `this kernel can't prove extract runs in the system's own user namespace (Linux 6.11 or later is
-    needed)`, or `extract isn't running in the system's own user namespace (a container, a sandbox or 'unshare')`.
-- **`extract rule add|remove|list` still refuse** (exit 1, nothing read or written) where the namespace isn't
-  proved. They write or describe the root-owned file, and an operator runs them with sudo on the host.
-- The check runs first, before the privilege check, so its outcome always shows.
+  - The reasons, one per outcome (GLM r5 minor 3; `uname()`'s release is used **only** to choose the wording, never the
+    decision):
+    - `this kernel can't prove it (Linux 6.17 or later is needed)`: a kernel release below 6.17;
+    - `extract isn't running in the system's own user namespace (a container, a sandbox or 'unshare')`: a user
+      namespace inode other than the initial one;
+    - `extract isn't running in the system's own mount namespace (a container?)`: a mount namespace inode other than
+      the initial one on 6.17 or later;
+    - `the check couldn't be completed here (a sandbox may block it)`: any error on a kernel of 6.17 or later
+      (`EPERM` from a seccomp filter, `EACCES`, `EINVAL`, `ESRCH`, `EOPNOTSUPP`, a failed `fstat` or `fstatfs`, an
+      unparseable release), and every other case. That is the catch-all, never an internal error.
+  - The same line is repeated as the last line of the summary, and on stdout in the report, so a person sees it after
+    a long report (GLM r5 minor 4).
+- **`extract rule add|remove|list` still refuse** (exit 1, nothing read or written) where the **user** namespace
+  isn't proved. They need only the user-namespace check, so they work on Linux 6.11 or later. They write or describe
+  the root-owned file, and an operator runs them with sudo on the host, where root reaches the real `/etc/tswap`
+  (MiMo r5 C1). On macOS (no namespaces) and Windows (where `rule list` prints `(not supported on Windows)` and
+  `add|remove` refuse for their own reason) there is no R5 refusal (MiMo r5 minor e).
+- **Order:** `extract` does its privilege check first, then R5, so a privileged run is refused without first printing
+  an R5 warning about rules it would never use (MiMo r5 minor h). The `rule` commands do R5 first, so a namespace
+  refusal always shows its own message.
 
-**Why not refuse** (the owner's rationale). Refusing would leave an agent in a sandbox or on an older distribution
+**Why not refuse** (the owner's rationale; this is a relaxation, not a tightening). Refusing would leave an agent in a sandbox or on an older distribution
 with no safe path, and push it to read the file itself. Leaving secrets in place burns them. Not reading the rules
 file closes both attacks on it:
 
@@ -142,11 +158,14 @@ Detection never falls below the built-in rules.
 
 - `init_user_ns` has carried that inode for a long time: `PROC_USER_INIT_INO = 0xEFFFFFFDU` in
   `include/linux/proc_ns.h`, present at v6.11.
-- Since Linux 6.17 the same value is user-space ABI: `USER_NS_INIT_INO` in `include/uapi/linux/nsfs.h`, which on
-  this machine's 7.3 headers sits beside `USER_NS_INIT_ID = 3`.
+- Since Linux 6.17 the same value is user-space ABI: `USER_NS_INIT_INO` in `include/uapi/linux/nsfs.h`. (The namespace
+  ids, `USER_NS_INIT_ID = 3`, arrived later; this machine's 7.3 headers have them, v6.17's don't. MiMo r5 minor a.)
 - Every other namespace gets its inode from `proc_alloc_inum`, which hands out only numbers from
   `PROC_DYNAMIC_FIRST = 0xF0000000` up (`fs/proc/generic.c` at v6.11 and v6.18; `kernel/nscommon.c` at v6.18 for the
   dynamic case). So no other namespace can carry `0xEFFFFFFD`.
+
+**The user-namespace check also asks `NS_GET_NSTYPE`** (`_IO(0xb7, 3)`, since Linux 4.11) on the descriptor, which must
+return `CLONE_NEWUSER` (GLM r5 minor 5).
 
 **Every other outcome is "not proved"** (the rules file is not read; the `rule` commands refuse):
 
@@ -156,7 +175,15 @@ Detection never falls below the built-in rules.
 - `ENOSYS` from `pidfd_open`: before 5.3;
 - `EOPNOTSUPP`: the kernel was built without `CONFIG_USER_NS` (`fs/pidfs.c` v6.11). No namespace could exist there,
   but treating it as not proved is simpler and the configuration is rare (my call);
-- anything else (`EACCES`, `EINVAL`, a descriptor that isn't on nsfs).
+- anything else: `EPERM` (a sandbox's seccomp filter), `EACCES`, `EINVAL`, `ESRCH`, a failed `fstat` or `fstatfs`, a
+  descriptor that isn't on nsfs or isn't a user namespace.
+
+**System calls** (GLM r5 minor 5):
+- `pidfd_open` is called through the raw `syscall` (number 434 on x86-64 and arm64, the two Linux targets), so no libc
+  wrapper is needed.
+- `fstatfs` and `fstat` use the 64-bit Linux layouts; tswap ships only 64-bit Linux, and a layout mismatch fails
+  closed.
+- `st_ino` is compared as unsigned.
 
 The `rule` commands' refusals:
 
@@ -165,24 +192,30 @@ The `rule` commands' refusals:
 - On an old kernel: `This command needs Linux 6.11 or later to check that it runs in the system's own user
   namespace. Nothing was read or written.`
 
-The descriptors are closed at once. The rules file is read after the check, in the same process, which never calls
+The descriptors are closed at once. The rules file is read after both checks, in the same process, which never calls
 `unshare` or `setns`. A process can only change its own user namespace by its own call, and joining the initial one
 needs `CAP_SYS_ADMIN` in it (`setns(2)`, `user_namespaces(7)`), so nothing can move it in between.
 
-**The mount namespace** (MiMo r4 I1). An unprivileged process in the initial user namespace can't create a mount
-namespace: that needs `CAP_SYS_ADMIN` there. So any other mount namespace was made by root: a rootful container, or a
-systemd unit with private mounts. The rules file such a namespace shows is whatever root put there, and in a
-container that is the image, which an agent may have written.
+**The mount namespace** (MiMo r4 I1, MiMo r5 C1, GLM r5 I1). An unprivileged process in the initial user namespace
+can't create a mount namespace: that needs `CAP_SYS_ADMIN` there (`kernel/nsproxy.c`, `fs/namespace.c` `may_mount`).
+So any other mount namespace was made by root: a rootful container, or a systemd unit with private mounts. The rules
+file such a namespace shows is whatever root put there, and in a container that is the image, which an agent may
+have written. So the mount namespace has to be proved too.
 
-- **On Linux 6.17 or later** extract also asks `ioctl(pidfd, PIDFD_GET_MNT_NAMESPACE)` and compares the inode with
-  `MNT_NS_INIT_INO = 0xEFFFFFF8` (`include/uapi/linux/nsfs.h`; `init_mnt_ns` carries it from v6.17,
-  `fs/namespace.c`). In any other mount namespace the operator rules are **not proved** either: the file is never
-  opened, `operatorRules: "unverified"` with the reason `extract isn't running in the system's own mount namespace
-  (a container?)`, built-in rules only, exit at least 2. The `rule` commands refuse there too.
-- **On 6.11 to 6.16** the initial mount namespace has no fixed inode, so extract can't tell. The rules file is then
-  trusted as root's, and the guarantee is stated as it is: operator rules are root's choice only where root wrote
-  `/etc/tswap`. In a container whose image an agent can influence, root has delegated that choice to the agent,
-  which is outside this model. Run extract on the host.
+- extract asks `ioctl(pidfd, PIDFD_GET_MNT_NAMESPACE)` (`_IO(0xFF, 3)`, present since 6.11 with the other
+  namespace ioctls; GLM r5 I1 corrected round 4, which assumed `ENOTTY` before 6.17). On the descriptor:
+  - `NS_GET_NSTYPE` must return `CLONE_NEWNS`;
+  - the inode must be `MNT_NS_INIT_INO = 0xEFFFFFF8` (`include/uapi/linux/nsfs.h` from v6.17; `init_mnt_ns` carries
+    it from v6.17, `fs/namespace.c`).
+- **The decision is the inode alone, never the kernel version.**
+  - Before 6.17 the initial mount namespace has a dynamic inode (`0xF0000000` or above), like every other, so it never
+    equals `0xEFFFFFF8`. Every pre-6.17 kernel is therefore "not proved", without parsing a version.
+  - From 6.17 on, only the initial mount namespace carries that inode.
+  - Any error is "not proved" too. A seccomp filter returning an errno can't skip the check; it can only make the run
+    unverified.
+- **Consequence:** operator rules apply on Linux 6.17 or later, on the host. This is a tightening of the owner's
+  "6.11 or later" (MiMo r5 C1). On 6.11 to 6.16 the mount namespace can't be proved, so by option (b)'s own rule the
+  file isn't opened. **Open: owner to confirm** (see the end of this document).
 
 **Platforms:**
 
@@ -196,15 +229,27 @@ model already says of a determined local actor, is a launcher that instruments t
 - a seccomp user-notification filter that can fake an `ioctl`'s result;
 - `LD_PRELOAD`.
 
-The same user can always do that to its own child. NativeAOT ignores `DOTNET_STARTUP_HOOKS`. extract calls
-`prctl(PR_SET_DUMPABLE, 0)` first, which stops a same-user tracer from attaching later (MiMo r4 N9).
+The same user can always do that to its own child. A seccomp filter that only returns an errno is not a bypass: it
+makes the run unverified. NativeAOT ignores `DOTNET_STARTUP_HOOKS`.
+
+**No `PR_SET_DUMPABLE`** (GLM r5 I2). Round 4's step is dropped.
+- A non-dumpable client can't be checked by `tswap agent`: the agent reads the client's `ns/user` through
+  `/proc/<pid>` (`TswapCore/Agent/PeerIdentity.cs:88-97`), which a non-dumpable same-user process refuses. So
+  extract and `check --plaintext` would lose the agent unlock.
+- The codebase already decided this (`TswapCore/Agent/ProcessHardening.cs:68-75`: "Not non-dumpable"), and core dumps
+  are already prevented by the soft core limit of 0 there.
+- A tracer attaching later is in the out-of-model class above.
+
+**So the rules guarantee is conditional:** it holds when the harness, not the agent, launches tswap without
+instrumenting it (MiMo r5 I1). The operator documentation says so.
 
 **Stated consequences:**
 
-- Inside a rootless container or a user-namespace sandbox (bubblewrap-style agent sandboxes included), and on a
-  Linux kernel before 6.11 (Debian 12, RHEL 9, Ubuntu 24.04's original 6.8 kernel), extract runs with the built-in
-  rules only and exits at least 2. An operator who relies on extra rules runs it on the host, on a current kernel.
-- `extract rule …` works only where the namespace is proved.
+- In a rootless or rootful container, a user-namespace sandbox (bubblewrap-style agent sandboxes included), and on a
+  Linux kernel before 6.17 (Debian 12 and 13, RHEL 9 and 10, Ubuntu 24.04 before its 6.17 HWE kernel), extract runs
+  with the built-in rules only and exits at least 2. An operator who relies on extra rules runs it on the host, on
+  Linux 6.17 or later.
+- `extract rule …` works on Linux 6.11 or later, where the user namespace is proved.
 
 **Inputs.**
 
@@ -264,8 +309,8 @@ them as exposed, rotate them, and mark each one with 'tswap burn <name> <reason>
 **`--dry-run`** prints the same report with "would" ("would convert", "would be left in place"), writes nothing and
 returns the exit code a real run would. From B3 on it opens the vault's metadata, as `tocomment --dry-run` does, to
 show reuse and collisions. T72b's dry run has no vault and shows every name as new; its exit code is a lower bound
-until B3 adds the trial fill and the `elsewhere` scan. Every run, dry or not, reads the same rules: the built-in ones,
-the operator rules file (not on Windows) and the repository file.
+until B3 adds the trial fill and the `elsewhere` scan. Every run, dry or not, uses the same rules: the built-in ones,
+the operator rules file where R5 proves the namespaces (never on Windows), and the repository file.
 
 **`--json`** prints one object and nothing else on stdout, with camelCase names like every tswap `--json`
 (`CliJsonContext`). T72b D7 has the full shape:
@@ -347,18 +392,29 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
      this run is detected too, whatever its key (my call; GLM r3 M16), so a repeated secret under a harmless key is
      converted rather than left behind.
 
-   **Precedence** (GLM r4 I2, MiMo r4 N1). The first matching row decides:
+   **Precedence** (GLM r4 I2, MiMo r4 N1; revised for MiMo r5 C2 and I2, GLM r5 I3). The first matching row decides.
 
-   | Exclusion | K hit | V hit | F or Kubernetes hit |
-   |---|---|---|---|
-   | value exclusions (empty, null/bool, `${…}`, `{{`, `vault:`, `ref+`, already a marker) | silent | silent | silent |
-   | the operator's `exclude_keys` (root's decision) | silent | suspicious, not stored, exit 2: the operator's remedy for a value-shape false positive is reported, never silent | silent |
-   | built-in key exclusions (`existing` as any word; last word `name`, `ref`, `file`, `path`) | silent | left in place, `excluded-shape`, stored, exit 3 | left in place, `excluded-shape`, stored, exit 3 |
+   **No exclusion ever silences a known secret.** A V hit (a secret's shape) and an F hit (a stored or planned
+   value) are never silent and never merely suspicious. Under any exclusion they are left in place, stored, reported
+   `excluded-shape`, exit 3. Exclusions silence only K hits (a key name), and, for placeholders, Kubernetes hits.
 
-   A built-in exclusion can't be edited, so a known shape or a known value under it is a leftover with its own
-   message (`it has a secret's shape or value but sits where tswap doesn't convert values`). An operator exclusion is
-   root's choice; a V hit under it stays visible as suspicious (my call).
-4. **Detected** = (K, V, Kubernetes or F), not excluded as above, at any length. A non-string value (a number) counts too (#171 decision 4).
+   | Exclusion | K hit | V hit | F hit | Kubernetes hit | entropy hit |
+   |---|---|---|---|---|---|
+   | value exclusions (empty, null/bool, `${…}`, `{{`, `vault:`, `ref+`, already a marker) | silent | `excluded-shape` | `excluded-shape` | silent | silent |
+   | the operator's `exclude_keys` | silent | `excluded-shape` | `excluded-shape` | `excluded-shape` | suspicious |
+   | built-in key exclusions (`existing` as any word; last word `name`, `ref`, `file`, `path`) | silent | `excluded-shape` | `excluded-shape` | `excluded-shape` | suspicious |
+
+   Why the cells are as they are:
+   - A value exclusion means the value is a placeholder or no value, so a Kubernetes key holding `${VAR}` is a
+     template, not a secret. A V or F hit inside one still is a secret.
+   - Round 4 made a V hit under the operator's exclusion "suspicious, not stored, exit 2". That reversed MiMo r3's
+     accepted ruling and left a known secret out of the vault (MiMo r5 I2). It is restored to `excluded-shape`.
+   - Making a value-shape false positive under an operator exclusion quiet now has no remedy short of changing the
+     value. Every run there exits 3. That is the accepted cost of fail-closed.
+   - An entropy hit under a key exclusion stays suspicious (GLM r5 minor 7).
+   - The message: `it has a secret's shape or a stored secret's value but sits where tswap doesn't convert values.`
+
+4. **Detected** = (K, V, Kubernetes or F), not silenced by the table above, at any length. A non-string value (a number) counts too (#171 decision 4).
    - extract prints no short-value warning (`ValueWarnings.cs:14-18`): it states a length bound.
 5. **Suspicious, never stored.** Reported as `?`, exit 2: an entropy hit with no K or V match.
    - The rule: Shannon entropy of at least 3.5 bits per code point over at least 20 code points, no white space,
@@ -453,7 +509,8 @@ can write may hold one.
   - **Check and validate first.** The current file must pass extract's trust checks and validation before any change;
     a file that fails either is refused with the reason, for root to fix by hand (MiMo r4 N10).
   - **Idempotent.** `add` of an entry already there, or `remove` of one that isn't, changes nothing and prints a note
-    (exit 0). Every run, including a no-op, removes orphan temporary files first (GLM r4 M11).
+    (exit 0). Every run, including a no-op, removes orphan temporary files **after taking the lock**, so a concurrent
+    run's live temporary is never touched (GLM r4 M11, GLM r5 minor 2, MiMo r5 minor d).
   - **The write:** a temporary file `.detection-rules.json.<8 hex>.tmp` in `/etc/tswap`, created exclusive with mode
     0600 at creation (`UnixCreateMode`, as `FileOwnership.cs:455-461` does), written and fsynced, then chmodded 0644,
     renamed over the target, and the folder fsynced. A crash leaves at most such a temporary file. extract never
@@ -716,7 +773,7 @@ has exactly one of these reasons (T72b D5 fixes the order they are tried in).
 | duplicate keys | each converted under its own name | B3 | |
 | a JSON string; a JSON number | converted, `json`; `json:plain` | B4 | |
 | a value under `data:` in a `kind: Secret` document | left in place, `k8s-data` (see below) | T72b; B3 decodes | the value is base64 of the secret; a marker under `data:` is filled with the raw value |
-| a V hit under an exclusion (`existingSecret: ghp_…`) | left in place, `excluded-shape` | T72b | the operator or a built-in rule says values here aren't converted, but the shape says secret |
+| a V or F hit under any exclusion, or a Kubernetes hit under a key exclusion (`existingSecret: ghp_…`) | left in place, `excluded-shape` | T72b (V, Kubernetes); B3 (F) | an exclusion says values here aren't converted, but the shape or the vault says secret |
 | marker-shaped text anywhere on the value's line (YAML) | left in place, `marker-text` | T72b | older fills read the line's first marker-shaped text and could fill another secret |
 | a secret used as a mapping key | left in place, `key` | T72b | a marker fills values; replacing a key changes the structure |
 | a value its recorded style can't reproduce (a single-quoted value over lines with an empty line, which holds a line break; a plain `<<`) | left in place, `style-not-exact`, found by the per-occurrence trial fill | B3 | the style is never changed |
@@ -727,7 +784,9 @@ has exactly one of these reasons (T72b D5 fixes the order they are tried in).
 | an alias `*x` | not a value: its anchor's scalar is the one handled | | |
 
 **`k8s-data` (MiMo r3, GLM r2 minor 11).** A `data:` value is base64 of the secret, and Kubernetes decodes it.
-Moving the base64 text to `stringData:` would deploy the base64 as the secret. So B3 decodes it strictly:
+Moving the base64 text to `stringData:` would deploy the base64 as the secret. So B3 decodes it strictly, as RFC 4648
+base64 **with no white space** (GLM r5 minor 6, MiMo r5 minor g). Wrapped base64, the usual shape for `tls.crt` in a
+block scalar, is not "strict": it is stored as written and stays findable by `check --plaintext` as plain text.
 
 - **Decodes to text** (valid UTF-8 that the vault would accept as a value, the rule `ingest` applies, so CRLF and
   tab are fine; GLM r4 M5): the **decoded** value is stored. The advice
@@ -856,8 +915,8 @@ extract never changes an existing value, so it needs no sudo, like `ingest`.
    - **After the first file is written**, any failure (an exception included) is caught: the remaining files are
      `write-failed`, the report is printed, and the run exits 3, never 1 (GLM r3 I1).
    - No backup is written. A temporary file left by a crash holds only the rewritten text, which still holds every
-     value left in place. It is in the same folder with the same mode, so there is no new exposure, and its `.tmp`
-     extension keeps it out of later walks.
+     value left in place. It is in the same folder with the same mode, so there is no new exposure. A later walk lists
+     it as a crash temporary, with advice to delete it (see "Inputs").
 6. **A rerun is safe:** converted markers aren't detected again, markers already present are left alone, and
    stored values are found by fingerprint. A test pins it: a file with a valid marker plus a new secret converts the
    new one and keeps the old marker's bytes.
@@ -892,8 +951,7 @@ The owner, to the controller, 2026-12-04: "leaving secrets in place will burn th
   planned map, and in the vault writer's buffers. Byte arrays tswap owns are zeroed after
   use (`CryptographicOperations.ZeroMemory`, as `Redact.cs:98` and `:111` do).
 - **No value leaves the process**, nor any form derived from it beyond the disclosures below. This assumes a launcher
-  that doesn't instrument tswap's system calls (see "The initial user namespace"); `PR_SET_DUMPABLE` is cleared at
-  start. That covers stdout,
+  that doesn't instrument tswap's system calls (see "The initial user namespace"). That covers stdout,
   stderr, `--json`, exceptions, the temporary file (it holds only the final text) and a dry run. Parser and decoder
   exceptions are caught at each call.
 - **Disclosures by design.** Each is a fixed property of the value. The agent can steer them only **by key name**
@@ -910,20 +968,23 @@ The owner, to the controller, 2026-12-04: "leaving secrets in place will burn th
     allows.
 - **Detection can't be steered into a value oracle** (rulings R4, R5). Every operator rule (value prefixes, extra
   key words, exclusions) lives in the root-owned operator rules file. extract reads it only after **the kernel**
-  proves the initial user namespace (not a path). There, **the agent can't modify, delete, replay or hide operator
-  rules**: the file and its parents are root's, and no namespace can fake them.
-  - Where the namespace isn't proved (an old kernel, a container, a sandbox, `unshare`, and on 6.17 or later a
-    non-initial mount namespace), the file is never opened. Forged rules can't apply, and the real ones are reported
-    as not applied, exit at least 2, never silently replaced.
-  - On 6.11 to 6.16 a root-made mount namespace can't be told apart, which is a stated limit. The
-  agent-writable repository file adds key words only, which judge key names the agent can read anyway. The output
-  never names the rule that matched. If the root file ever fails its checks, extract falls back to the built-in rules,
-  says so, and exits at least 2.
+  proves the initial user and mount namespaces (not a path). There, and provided the agent doesn't instrument
+  tswap's system calls (MiMo r5 I1), **the agent can't modify, delete, replay or hide operator rules**: the file and
+  its parents are root's, and no namespace can fake them.
+  - Where the namespaces aren't proved (a kernel before 6.17, a container, a sandbox, `unshare`), the file is never
+    opened. Forged rules can't apply, and the real ones are reported as not applied, exit at least 2, never silently
+    replaced.
+  - The agent-writable repository file adds key words only, which judge key names the agent can read anyway.
+  - The output never names the rule that matched.
+  - If the root file ever fails its checks, extract falls back to the built-in rules, says so, and exits at least 2.
+  - No exclusion, the operator's included, silences a known secret (the precedence table), so an agent that renames
+    a key to an excluded one gets exit 3, not a clean bill (MiMo r5 C2).
 - **Names and paths aren't secrets, but they come from the file.** They are printed through `Validation.TerminalSafe`.
   Names are `[a-z0-9_-]` by construction, `--prefix` included. A key that is itself a secret, contains one, or looks
   random is redacted in output, names and `consumers` (ruling R2).
 - **After any outcome but a real run's exit 0, the files given may still hold plaintext.** The agent must not read
-  them until they are fixed: that is the skill rule, and `check --plaintext` is how it is checked. extract doesn't burn those secrets, because nothing
+  them until the human has fixed them: that is the skill rule. `check --plaintext` passing is necessary but not
+  sufficient (see "The agent rule"). extract doesn't burn those secrets, because nothing
   has seen them; an agent that reads the file afterwards burns them as usual. Values in git history are reported as
   exposed: rotate them, then burn them.
 - **Refusing privilege** keeps a root run from writing a user's files or reading another user's vault. The two
@@ -987,7 +1048,8 @@ deterministic generator crosses these shapes:
   - short values that occur elsewhere in the file;
   - values repeated in an escaped spelling elsewhere (`\u0040`, `\/`, `''`);
   - a file holding a marker from an earlier run, and one holding a malformed marker (not an internal error);
-  - every row of the precedence table (built-in and operator exclusions crossed with K, V, F and Kubernetes);
+  - every cell of the precedence table (value, operator and built-in exclusions crossed with K, V, F, Kubernetes and
+    entropy); in particular an F hit under an operator-excluded key gives exit 3, never 0;
   - a Kubernetes Secret with `stringData`, `data` (text and binary), a block scalar under `data:`, and a nested
     `data:` key elsewhere;
   - F under a harmless key;
@@ -1037,29 +1099,37 @@ least once. A counter at zero fails.
   - entropy on fixed strings, with digests under digest keys quiet and a 32-hex value under a plain key not quiet;
   - each rule file's validation, a case per malformed entry;
   - the operator rules file's checks on the resolved path: a `/private/etc`-style link passes; a writable parent, a
-    second hard link, a mode-0600 file and an unreadable parent are each ignored with the warning, exit 2 and
+    mode-0600 file and an unreadable parent are each ignored with the warning, exit 2 and
     `operatorRules: "ignored"`. It is also read as a non-root uid;
   - `rule add|remove`: idempotent, validate first, never touch the config folder (run as root with `SUDO_USER` set;
     nothing under that user's folder changes), refuse an untrusted `/etc/tswap` or lock file;
   - **R5, through the `NamespaceProbe` seam and a file-access seam that records every path opened:**
-    - a user-namespace inode of `0xEFFFFFFD` (and, on 6.17 or later, a mount-namespace inode of `0xEFFFFFF8`): the
-      rules file is opened, checked and applied;
+    - user inode `0xEFFFFFFD` and mount inode `0xEFFFFFF8`, both `NS_GET_NSTYPE` right: the rules file is opened,
+      checked and applied;
     - each not-proved outcome:
-      - any other user-namespace inode (`0xF0000001`);
-      - `ENOTTY` (old kernel);
-      - `ENOSYS`, `EOPNOTSUPP` and `EACCES`;
-      - a descriptor whose `fstatfs` isn't `NSFS_MAGIC`;
-      - on 6.17 or later, a mount-namespace inode other than `0xEFFFFFF8`.
+      - user inode `0xF0000001`;
+      - mount inode `0xF0000002` (a 6.12-style initial namespace, or a container on 6.17);
+      - `ENOTTY`, `ENOSYS`, `EOPNOTSUPP`, `EACCES`, `EPERM`, `EINVAL`, `ESRCH`;
+      - a failed `fstat` or `fstatfs`;
+      - a wrong magic;
+      - a wrong `NS_GET_NSTYPE`.
 
       For each, assert:
       - the built-in rules plus the repository's `key_words` only (an operator prefix and an operator exclusion in
         the seam's file have no effect);
-      - the warning with the right reason;
+      - the warning, its reason and the repeated last line;
       - `operatorRules: "unverified"` with that reason;
       - exit at least 2;
-      - **the rules file's path is never opened** (the file-access seam records no access to it).
-    - `ENOTTY` for the mount query on 6.11 to 6.16: the user check alone decides, and the file is applied;
-    - `extract rule add|remove|list` under each not-proved outcome: exit 1, nothing read or written.
+      - **the rules file's path is never opened**.
+    - the reason wording follows the seam's release string (`6.12` gives the kernel reason, `6.17` with a foreign inode
+      the namespace reason, and an unparseable string the catch-all), and the decision never does;
+    - `extract rule add|remove|list` refuse under a user-namespace failure, and run with a proved user namespace
+      whatever the mount result;
+    - a privileged `extract` is refused before any R5 output.
+  - **The real probe's success path** (GLM r5 I4). An opt-in Linux CI test runs the real binary on a host (not in a
+    container) with Linux 6.17 or later. With the `Location` seam pointing at a temporary root-owned rules file, it
+    asserts `operatorRules: "applied"` and that an operator rule takes effect. It skips loudly on older kernels or in
+    a container. Without it, a wrong hand-copied ioctl number would make every host unverified with CI green.
   - **Adversarial, opt-in, on Linux CI** (MiMo r4 N8, GLM r4 M2). Each run has a non-zero euid inside the namespace.
     extract asserts the unverified warning, built-ins only and exit at least 2; `extract rule list` asserts R5's
     refusal (which comes before the privilege check):
@@ -1070,7 +1140,9 @@ least once. A counter at zero fails.
     - a bind of another of the user's own initial-namespace processes' `/proc/<pid>/ns/user` and `uid_map` over the
       process's own.
 
-    In each, a forged rules file planted in the namespace has no effect, proving that nothing is read by path.
+    In each, a forged rules file planted in the namespace has no effect. `strace -f -e trace=%file` shows no
+    `openat` of `/etc/tswap` (GLM r5 minor 8), proving that nothing is read by path. A real root-made mount namespace
+    (`sudo unshare -m`, then extract as the user inside it) is unverified on 6.17 or later.
   - **Rules file:** a second hard link no longer makes it "ignored".
 - **An oracle test (T72b):** two runs that differ only in an operator prefix give the same output wherever K
   already matched, and no output names the rule.
@@ -1096,8 +1168,50 @@ least once. A counter at zero fails.
 - The docs task: docs/commands.md's `extract` section, `check --plaintext`, the `plain-type` field row, the marker
   vocabulary.
 
+## Open for the owner
+
+- **The kernel floor for applying operator rules.** Option (b) said "6.11 or later". Before 6.17 the mount namespace
+  can't be proved (the initial one has no fixed inode), so a rootful container on 6.11 to 6.16 would have its image's
+  rules applied as root's (MiMo r5 C1). The design follows option (b)'s own principle, "never open what can't be
+  proved", and applies operator rules only on 6.17 or later; the `rule` commands still work from 6.11. The owner
+  can relax this to "6.11 or later, with rootful containers a stated limit".
+- **Setting-like key names** (see "Detection", item 6).
+
 ## Amendment history
 
+- **2026-12-05, review round 5** (MiMo: 2 Critical, 2 Important, 9 Minor; GLM: 4 Important, 9 Minor). Both reviews
+  found the kernel mechanism sound.
+  - **MiMo r5 C1, GLM r5 I1:** the mount namespace decides by inode alone, so every pre-6.17 kernel is unverified;
+    the `rule` commands need only the user check. This tightens option (b)'s 6.11 floor, and is open for the owner.
+    Round 4's "`ENOTTY` before 6.17" was wrong: the ioctl exists since 6.11.
+  - **MiMo r5 C2, GLM r5 I3, MiMo r5 I2:** no exclusion silences a V or F hit; under any exclusion they are
+    `excluded-shape`, stored, exit 3. Kubernetes hits are silenced only by value exclusions (placeholders), and
+    entropy hits stay suspicious.
+  - **MiMo r5 I1:** the rules guarantee is stated as conditional on an uninstrumented launch.
+  - **GLM r5 I2:** `PR_SET_DUMPABLE` is dropped. It broke the agent unlock (`PeerIdentity.cs`), and the codebase
+    already decided against it (`ProcessHardening.cs:68-75`).
+  - **GLM r5 I4:** an opt-in test of the real probe's success path on a 6.17+ host.
+  - **Minors:**
+    - MiMo a: the namespace-id citation;
+    - MiMo b and GLM 3: per-outcome reasons, the catch-all, `EPERM`, `EINVAL`, `ESRCH`, the raw syscall;
+    - MiMo c: tests for every errno and a failed `fstat`/`fstatfs`;
+    - MiMo d and GLM 2: orphans removed after the lock;
+    - MiMo e: R5 refusals are Linux-only;
+    - MiMo g and GLM 6: strict base64 without white space;
+    - MiMo h: privilege before R5 for `extract`;
+    - GLM 1: stale hard-link test, dry-run wording, the `excluded-shape` row, crash-temporary wording,
+      `check --plaintext` sufficiency, option (b) called a relaxation;
+    - GLM 4: the warning repeated on the last line;
+    - GLM 5: 64-bit layouts, unsigned `st_ino`, `NS_GET_NSTYPE`;
+    - GLM 7: the entropy column;
+    - GLM 8: `strace` in the adversarial tests;
+    - GLM 9: the 6.11-6.16 limit cost removed by the C1 fix, and errno-returning seccomp named.
+  - **Rejected:**
+    - MiMo f (an older tswap ignores `detection-rules.json`): no older tswap has `extract`, so none can run without
+      the rules. The file is new with extract.
+  - **Traceability, MiMo i:** round 4's minors are dispositioned here.
+    - MiMo r4: N1-N4 and N6 accepted; N5 accepted (exit 1 wording); N7 moot; N8-N11 accepted.
+    - GLM r4: M1-M9 and M11 accepted. There was no M10.
 - **2026-12-04, owner decision on R5: option (b).** Where the kernel check can't prove the initial user namespace (a
   kernel before 6.11, any not-proved outcome, a rootless container or sandbox, and on 6.17 or later a non-initial
   mount namespace), extract no longer refuses.
