@@ -180,45 +180,62 @@ internal static partial class Tpm2ToolsInterop
             // most of an unlock on real chips); the caller marks it with the TSTP ECC bit.
             CreatePrimary(primaryPath, eccPrimary: true);
 
+            // Brief T76 (#501): the key (and the password, the new object's userAuth) travel in TPM2_Create's first
+            // parameter, so tpm2_create is authorised by a salted session that encrypts it (decrypt). Flushing the
+            // transients first leaves room for the session's primary loads.
             FlushTransient();
-            // "-i -": pipe the plaintext vault key over stdin rather than writing it to a temp
-            // file first — verified directly against swtpm that tpm2_create reads and seals it
-            // correctly this way. See the class doc comment.
-            List<string> args = ["-C", primaryPath, "-u", pubPath, "-r", privPath, "-i", "-"];
-            TpmToolRun create;
-            if (password is null)
+            var session = UnixMemfd.Create(SessionMemfdName, ReadOnlySpan<byte>.Empty);
+            var succeeded = false;
+            byte[] pub;
+            byte[] priv;
+            try
             {
-                create = Runner("tpm2_create", args, plaintextKey, started: null);
+                StartEncryptedSession(primaryPath, session);
+                FlushTransient();
+                // "-i -": pipe the plaintext vault key over stdin rather than writing it to a temp
+                // file first — verified directly against swtpm that tpm2_create reads and seals it
+                // correctly this way. See the class doc comment.
+                List<string> args = ["-C", primaryPath, "-P", "session:" + session.ChildPath, "-u", pubPath, "-r", privPath, "-i", "-"];
+                TpmToolRun create;
+                if (password is null)
+                {
+                    create = Runner("tpm2_create", args, plaintextKey, started: null);
+                }
+                else
+                {
+                    var authText = AuthText(password);
+                    UnixMemfd memfd;
+                    try
+                    {
+                        memfd = UnixMemfd.Create(AuthMemfdName, authText);
+                    }
+                    finally
+                    {
+                        CryptographicOperations.ZeroMemory(authText);
+                    }
+                    // The memfd is open only around this one start; the started callback closes tswap's copy as
+                    // soon as the child has inherited it, and the using closes it on every failure path.
+                    using (memfd)
+                    {
+                        args.AddRange(["-a", PasswordObjectAttributes, "-p", "file:" + memfd.ChildPath]);
+                        create = Runner("tpm2_create", args, plaintextKey, started: memfd.Dispose);
+                    }
+                }
+                if (create.ExitCode != 0)
+                    throw new TswapException($"TPM operation failed while sealing the key to the TPM: {create.Stderr.Trim()}");
+
+                if (!File.Exists(pubPath) || !File.Exists(privPath))
+                    throw new TpmOperationException(
+                        "tpm2_create reported success but did not produce the expected sealed-object files — this is a tswap bug, not a config problem.");
+
+                pub = File.ReadAllBytes(pubPath);
+                priv = File.ReadAllBytes(privPath);
+                succeeded = true;
             }
-            else
+            finally
             {
-                var authText = AuthText(password);
-                UnixMemfd memfd;
-                try
-                {
-                    memfd = UnixMemfd.Create(AuthMemfdName, authText);
-                }
-                finally
-                {
-                    CryptographicOperations.ZeroMemory(authText);
-                }
-                // The memfd is open only around this one start; the started callback closes tswap's copy as
-                // soon as the child has inherited it, and the using closes it on every failure path.
-                using (memfd)
-                {
-                    args.AddRange(["-a", PasswordObjectAttributes, "-p", "file:" + memfd.ChildPath]);
-                    create = Runner("tpm2_create", args, plaintextKey, started: memfd.Dispose);
-                }
+                CloseSession(session, succeeded);
             }
-            if (create.ExitCode != 0)
-                throw new TswapException($"TPM operation failed while sealing the key to the TPM: {create.Stderr.Trim()}");
-
-            if (!File.Exists(pubPath) || !File.Exists(privPath))
-                throw new TpmOperationException(
-                    "tpm2_create reported success but did not produce the expected sealed-object files — this is a tswap bug, not a config problem.");
-
-            var pub = File.ReadAllBytes(pubPath);
-            var priv = File.ReadAllBytes(privPath);
 
             // One self-contained blob, mirroring AppleSecureEnclaveInterop's package layout:
             // a 4-byte little-endian length prefix for the public portion, then the public
@@ -292,30 +309,57 @@ internal static partial class Tpm2ToolsInterop
                 throw UnlockFailed(loadErr, passwordSupplied: password is not null);
 
             FlushTransient();
-            // No "-o file": capture tpm2_unseal's stdout directly as raw bytes so the recovered
-            // vault key never touches disk — verified byte-for-byte against swtpm that this
-            // matches what "-o file" would have written, with no text-encoding round-trip risk.
-            TpmToolRun unseal;
-            if (password is null)
+            // Brief T76 (#501): the session starts after the load, so a package that doesn't load here fails before any
+            // session exists. It authorises tpm2_unseal: the password's HMAC is keyed from the salted session key, and
+            // the unsealed key comes back encrypted (encrypt).
+            var session = UnixMemfd.Create(SessionMemfdName, ReadOnlySpan<byte>.Empty);
+            var succeeded = false;
+            byte[]? key = null;
+            try
             {
-                unseal = Runner("tpm2_unseal", ["-c", loadedPath], null, started: null);
+                StartEncryptedSession(primaryPath, session);
+                FlushTransient();
+                // No "-o file": capture tpm2_unseal's stdout directly as raw bytes so the recovered
+                // vault key never touches disk — verified byte-for-byte against swtpm that this
+                // matches what "-o file" would have written, with no text-encoding round-trip risk.
+                TpmToolRun unseal;
+                if (password is null)
+                {
+                    unseal = Runner("tpm2_unseal", ["-c", loadedPath, "-p", "session:" + session.ChildPath], null, started: null);
+                }
+                else
+                {
+                    var authText = AuthText(password);
+                    try
+                    {
+                        unseal = Runner("tpm2_unseal", ["-c", loadedPath, "-p", "session:" + session.ChildPath + "+file:-"], authText, started: null);
+                    }
+                    finally
+                    {
+                        CryptographicOperations.ZeroMemory(authText);
+                    }
+                }
+                if (unseal.ExitCode != 0)
+                    throw UnlockFailed(unseal.Stderr, passwordSupplied: password is not null);
+
+                key = unseal.Stdout;
+                succeeded = true;
             }
-            else
+            finally
             {
-                var authText = AuthText(password);
                 try
                 {
-                    unseal = Runner("tpm2_unseal", ["-c", loadedPath, "-p", "file:-"], authText, started: null);
+                    CloseSession(session, succeeded);
                 }
-                finally
+                catch
                 {
-                    CryptographicOperations.ZeroMemory(authText);
+                    // A failed close on the success path fails the unlock: the recovered key must not outlive it.
+                    if (key is not null)
+                        CryptographicOperations.ZeroMemory(key);
+                    throw;
                 }
             }
-            if (unseal.ExitCode != 0)
-                throw UnlockFailed(unseal.Stderr, passwordSupplied: password is not null);
-
-            return unseal.Stdout;
+            return key;
         }
         finally
         {
@@ -412,6 +456,48 @@ internal static partial class Tpm2ToolsInterop
         var (exit, _, stderr) = Run("tpm2_flushcontext", session.ChildPath);
         if (exit != 0)
             throw new TswapException($"TPM operation failed while closing the encrypted TPM session: {stderr.Trim()}");
+    }
+
+    /// <summary>
+    /// Brief T76: ends an operation's session, on every path once its start was attempted: flushes it
+    /// (<see cref="FlushSession"/>, throwing only when <paramref name="succeeded"/>), then truncates the session memfd
+    /// (it holds the session key and salt, and after a password unseal the stretched password; a child that inherited
+    /// it keeps the memfd alive, not its pages) and closes it. On a path that is already failing nothing here replaces
+    /// the original exception.
+    /// </summary>
+    private static void CloseSession(UnixMemfd session, bool succeeded)
+    {
+        var flushed = false;
+        try
+        {
+            FlushSession(session, throwOnFailure: succeeded);
+            flushed = true;
+        }
+        finally
+        {
+            try
+            {
+                if (succeeded && flushed)
+                {
+                    session.Truncate();
+                }
+                else
+                {
+                    try
+                    {
+                        session.Truncate();
+                    }
+                    catch (Exception)
+                    {
+                        // A failing path: the original exception is the one to report.
+                    }
+                }
+            }
+            finally
+            {
+                session.Dispose();
+            }
+        }
     }
 
     /// <summary>
