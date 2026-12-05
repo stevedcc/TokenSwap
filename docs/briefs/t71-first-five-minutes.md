@@ -7,7 +7,7 @@ Milestone 0.3.4 (owner, 2026-12-04). Base `origin/main` at 1d59eab; branch `brie
 Read AGENTS.md and CLAUDE.md first, then: `TswapCore/InstallScript.cs` (the Linux template `:12-100`, its header
 `:13-15`, `set -euo pipefail` `:17`, the clean-up trap `:21-35` with its `sudo rm` `:29`, `install_binary` `:37-48`,
 the system copy `:57`, `BrokerStep` `:317-367` with `sudo "$SEMODULE"` `:323`, `:332`, the broker copy `:357` and
-`sudo "$RESTORECON"` `:359`; the macOS template `:102-194`, which this brief leaves alone); `TswapTests/InstallScriptTests.cs`;
+`sudo "$RESTORECON"` `:359`; the macOS script, `BashMacOSTemplate` `:102-150` and `BashMacOSBinarySteps` `:157-194`, which this brief leaves alone); `TswapTests/InstallScriptTests.cs`;
 `TswapTests/InstallScriptUpgradeTests.cs` (`Prelude` `:495-502`, `FunctionText` `:504-510`, `Bash`/`BashOut`
 `:512-541`, the broker-copy assertion `:92`); `TswapTests/InstallScriptInstalledCopyTests.cs` (the byte-for-byte macOS
 fixture test `:23-31`, `TswapTests/Fixtures/installscript-macos-default.txt`); `TswapTests/PlatformFacts.cs`;
@@ -121,7 +121,7 @@ before `set -euo pipefail` (exact text):
 # the "fi": dash runs each command as it reads it, so it never reads the bash-only lines below.
 if [ -z "${BASH_VERSION:-}" ]; then
   if [ -n "${TSWAP_INSTALL_REEXEC:-}" ]; then
-    echo "This install script needs bash, and the 'bash' on PATH didn't run it as bash (or TSWAP_INSTALL_REEXEC is set in your environment: unset it). Run it with bash itself: /bin/bash <this file>" >&2
+    echo "This install script needs bash, and the 'bash' on PATH didn't run it as bash (or TSWAP_INSTALL_REEXEC is set in your environment: unset it). Run it with the real bash by its full path, for example: /usr/bin/bash ./<this file>" >&2
     exit 1
   fi
   case "${0##*/}" in
@@ -131,6 +131,10 @@ if [ -z "${BASH_VERSION:-}" ]; then
       ;;
   esac
   case "$0" in
+    /dev/stdin|/dev/fd/*|/proc/*/fd/*)
+      echo "This install script needs bash, and it wasn't started from a file it can run again (it was piped in, or its name is a shell's or a command's on PATH). Save it to a file and run: bash ./<that file>" >&2
+      exit 1
+      ;;
     */*) ;;
     *)
       if command -v "$0" >/dev/null 2>&1; then
@@ -172,7 +176,10 @@ it is a command on `PATH`, and otherwise still gated by the header check:
 | a bare argv[0] the list misses and `PATH` doesn't have (`exec -a newsh dash < installTswap.sh`) | `newsh` | `head` reads `./newsh` if it exists: run only if its first lines are the tswap header (a copy of this script); otherwise the "doesn't begin with the header" message. Residual, accepted: only a header-bearing file of that exact name in the current folder runs |
 | a file named on the command line that lacks the header (an incomplete download, lines added before it) | the file | the "doesn't begin with the header" message, which says how to write it again |
 | `bash` on PATH is not bash (a wrapper that runs dash, a busybox applet) | the script | the second run sees `TSWAP_INSTALL_REEXEC` and stops with the "didn't run it as bash" message: no `exec` loop |
-| a file named like a shell (`sh`), or a bare name that is also a command on `PATH` (`sh tswap` with `tswap` installed) | that name | refused with the "save it to a file" message, which says to use another name (`sh ./tswap` still works: a name with a slash is not looked up) |
+| a file named like a shell (`sh`), or a bare name that is also a command on `PATH` (`sh tswap` with `tswap` installed, or a builtin's name) | that name | refused with the "save it to a file" message, whose advice `bash ./<that file>` works for it (a name with a slash is not looked up) |
+| `cat installTswap.sh \| sh /dev/stdin`, `sh /dev/fd/0`, `sh <(…)` | `/dev/stdin`, `/dev/fd/<n>`, `/proc/<pid>/fd/<n>` | the "save it to a file" message, exit 1: otherwise `head` would eat the first three lines of the stream and `exec bash` would run the rest |
+| a file whose name starts with `-` (`sh ./-install.sh`) | `./-install.sh` | the base name matches `-*`: the "save it to a file" message (no regression: it fails today; `bash ./-install.sh` works) |
+| `bash` on PATH is a wrapper that also clears the environment (`exec env -i dash "$@"`) | the script | the marker is lost and the wrapper loops; accepted residual (no realistic wrapper does this; the user stops it) |
 | `BASH_VERSION` set in the environment, started by dash or busybox ash | the script | the guard is skipped and the shell stops at `set -euo pipefail` or `CLEANUP=()`, as before this brief: nothing is installed. Accepted limitation, fail closed for shells that reject those lines; under zsh with a forged `BASH_VERSION` the script runs under zsh, as before this brief (no regression). A `BASH_VERSINFO` array probe could close it, but whether dash rejects `${BASH_VERSINFO[0]}` while parsing (which would break the guard for every dash user) can't be measured here; not taken |
 
 Shell options given to `sh` (`sh -x file`) are not passed on to bash; the script sets its own options. The guard holds
@@ -210,16 +217,22 @@ when `CI_REQUIRE_DASH=1` (then it is never skipped); otherwise it is skipped wit
 /bin/sh), which isn't installed here.`; off Linux it is skipped with the usual platform reason. An attribute can only
 skip, so each dash test's first statement is `var dash = DashFactAttribute.RequireDash();`, which returns dash's full
 path or calls `Assert.Fail("CI_REQUIRE_DASH=1 but dash is not on PATH")` (the `SandboxBed.CanRun` shape). No theory
-attribute. In `ci.yml`'s unit-test step env add `CI_REQUIRE_DASH: ${{ runner.os == 'Linux' && '1' || '' }}` with a
+attribute. In `release.yml`'s Test job env (`:73-76`, ubuntu-24.04, beside `CI_REQUIRE_BWRAP` and `CI_REQUIRE_LIBFIDO2`) add
+`CI_REQUIRE_DASH: '1'`. In `ci.yml`'s unit-test step env add `CI_REQUIRE_DASH: ${{ runner.os == 'Linux' && '1' || '' }}` with a
 comment: the Ubuntu runner images (ubuntu-24.04, ubuntu-26.04) ship dash as `/bin/sh`; macOS and Windows runners have
 none. If a Linux leg has no dash, stop and report it (don't drop the variable).
 
 **Tests** (new class `InstallScriptShellTests`, in the unit suite: no E2E trait). It has **its own process runner**
 (`InstallScriptUpgradeTests`' `Bash`/`BashOut` set no environment, working folder or other shell): a file name, an
-argument list, a `PATH`, a working folder and optional stdin, returning exit code, stdout and stderr. It reuses
+argument list, a `PATH`, a `HOME`, a working folder and optional stdin, returning exit code, stdout and stderr. It
+removes `BASH_VERSION`, `BASH_ENV`, `ENV` and `TSWAP_INSTALL_REEXEC` from the child's environment, sets `HOME` to an
+empty temp folder unless a row says otherwise, and waits at most 60 seconds for the child: past that it kills the
+process tree and fails naming the command (a hang guard, not a sleep), so a regression fails one test instead of
+reaching the suite's 10-minute blame-hang. Expected messages are **literals in the test** (copied from 1a's exact
+text), never read from the generated script, so they pin the user-facing wording. It reuses
 `InstallScriptUpgradeTests.Prelude`, `FunctionText` and the `Cil` constant, made `internal` (a visibility change, not an
 assertion change). The **cut script** is the generated Linux script up to (not including) the line `echo "==> Installing
-tswap binary..."`, then `printf 'reached under bash %s\n' "${BASH_VERSION:-none}"; exit 0`, written to a temp file
+tswap binary..."`, then `printf 'reached under bash %s with %s arguments\n' "${BASH_VERSION:-none}" "$#"; exit 0`, written to a temp file
 named `installTswap.sh` whose first lines are the real header. It holds the guard, `set -euo pipefail`, `CLEANUP=()`,
 the trap, the root block and `install_binary`, and installs nothing. **Shims** are scripts in a temp folder put first on
 `PATH`; every cut run has an `id` shim (so the outcome doesn't depend on who runs the suite): `id` prints the row's uid
@@ -229,15 +242,16 @@ in the expected text is the test's own bash's (`bash -c 'echo ${BASH_VERSINFO[0]
 
 | Test | Run (uid from the `id` shim) | Outcome |
 |---|---|---|
-| `Dash_RunsTheScriptAgainWithBash` (`[DashFact]`) | `<dash> installTswap.sh`, normal `PATH`, uid 1000 | exit 0, stdout exactly `reached under bash <major>.…` (one line, version not `none`), stderr empty |
+| `Dash_RunsTheScriptAgainWithBash` (`[DashFact]`) | `<dash> installTswap.sh a 'b c'` (two arguments), normal `PATH`, uid 1000 | exit 0; stdout is exactly one line, matching `^reached under bash <major>\.[^ ]* with 2 arguments$` (`<major>` the test's own bash's), so the arguments survived the re-exec; stderr empty |
 | `Dash_WithoutBash_SaysSoAndStops` (`[DashFact]`) | `<dash> installTswap.sh` with the cwd the script's folder (the bare-name branch a real `sh installTswap.sh` takes), `PATH` = the shim folder only, holding links to the real `head` and `grep` (resolved by the test) and no `bash` | exit 1, stderr equals the "isn't installed" message plus a newline, stdout empty |
 | `Dash_BareNameOnPath_IsRefused` (`[DashFact]`) | cwd holds the cut script named `tswapinst`; the shim folder (first on `PATH`) holds an executable `tswapinst` that writes `ran` to a file; run `<dash> tswapinst` | exit 1, stderr equals the "save it to a file" message plus a newline; the shim's file doesn't exist |
-| `Dash_FromStdin_EveryListedName_IsRefused` (`[DashFact]`, a loop over every name of the list, `-sh` for `-*`) | `<bash> -c 'exec -a "$1" "$2"' _ <name> <dash>` (both by full path) with the cut script on stdin; cwd a fresh folder holding a file of that name that starts with the real header and then `echo planted; exit 0`; `PATH` = a shim folder holding links to the real `bash`, `head` and `grep` and nothing else (so `command -v <name>` finds none of the names except `bash`, and only the list can refuse them) | for each name: exit 1, stderr equals the "save it to a file" message plus a newline, stdout has no `planted`; the failure text names the row |
+| `Dash_FromDevStdin_IsRefused` (`[DashFact]`, a loop over `/dev/stdin` and `/dev/fd/0`) | `<dash> <path>` with the cut script on stdin | exit 1, stderr equals the "save it to a file" message plus a newline, stdout has no `reached under bash` |
+| `Dash_FromStdin_EveryListedName_IsRefused` (`[DashFact]`, a loop over every name of the list, `-sh` for `-*`) | `<bash> -c 'exec -a "$1" "$2"' _ <name> <dash>` (both by full path) with the cut script on stdin; cwd a fresh folder holding a file of that name that starts with the real header and then `echo planted; exit 0`; `PATH` = a shim folder holding links to the real `bash`, `head` and `grep` and nothing else (so `command -v <name>` finds none of the names except `bash`, and only the list can refuse them) | for each name: exit 1, stdout has no `planted`, stderr equals the "save it to a file" message plus a newline; the failure text names the row. Exception, the `-sh` row: dash treats an argv[0] starting with `-` as a login shell and reads `/etc/profile` and `$HOME/.profile` first (dash `options.c`, `login = xargv[0] && xargv[0][0] == '-'`; `main.c`, `read_profile`), so with this `PATH` the system profile may print "not found" lines: that row asserts exit 1, no `planted`, and stderr **ends with** the message plus a newline (a comment cites the dash lines). `HOME` is the empty temp folder, so no user `.profile` runs |
 | `TheShellNameList_IsPinned` (`[Fact]`) | the generated text | the line after `case "${0##*/}" in` is exactly `    -*\|sh\|dash\|ash\|busybox\|bash\|rbash\|ksh\|ksh93\|mksh\|lksh\|oksh\|loksh\|pdksh\|posh\|yash\|zsh\|csh\|tcsh\|fish\|rc\|es\|osh\|oil\|sash\|hush\|nu\|elvish\|xonsh)`, and the test's own list (shared with the row above) is that list: removing a name fails it |
 | `Dash_FileWithoutHeader_SaysWriteItAgain` (`[DashFact]`) | `<dash> broken.sh` (cwd its folder), `broken.sh` = the cut script with lines 2 and 3 (the header) removed | exit 1, stderr equals the "doesn't begin with the header" message plus a newline |
 | `Dash_BashThatIsNotBash_StopsInsteadOfLooping` (`[DashFact]`) | `<dash> installTswap.sh`, `PATH` = the shim folder, then the normal `PATH`; the shim folder has a `bash` shim that appends a line to `bash.log`, exits 99 when the log already has three lines, else runs `exec <dash> "$@"` (so the script is run again by dash, and only an exported marker stops it) | exit 1, stderr equals the "didn't run it as bash" message plus a newline; `bash.log` has exactly one line |
-| `Bash_RunsItOnce` (`[UnixFact]`) | `bash installTswap.sh`, uid 1000 | exit 0, stdout is exactly one `reached under bash` line |
-| `PosixModeBash_RunsIt` (`[UnixFact]`) | `bash --posix installTswap.sh` (`sh` on Fedora and macOS), uid 1000 | exit 0, stdout is exactly one `reached under bash` line |
+| `Bash_RunsItOnce` (`[UnixFact]`) | `bash installTswap.sh`, uid 1000 | exit 0, stdout is exactly one line, `reached under bash … with 0 arguments` |
+| `PosixModeBash_RunsIt` (`[UnixFact]`) | `bash --posix installTswap.sh` (`sh` on Fedora and macOS), uid 1000 | exit 0, stdout is exactly one line, `reached under bash … with 0 arguments` |
 | `TheLinuxScript_ParsesInPosixModeBash` (`[UnixFact]`) | `bash --posix -n` over the **whole** generated script (with and without a module) | exit 0. A comment says its limit: bash's parser accepts `CLEANUP=()` even in POSIX mode, so it can't see the #492 class; the dash tests are the proof of that |
 | `TheGuard_IsBeforeTheFirstBashOnlyLine` (`[Fact]`) | the generated text | `exec bash "$0" "$@"` comes before `set -euo pipefail` and before `CLEANUP=()`; the script still starts `#!/usr/bin/env bash`; the header line is `# Review this script, then run it with bash: bash <this file>`; the `case "${0##*/}" in` line comes before the `command -v "$0"` line, which comes before the `head -n 3` line, which comes before `if ! command -v bash`, which comes before `export TSWAP_INSTALL_REEXEC=1`, which comes before `exec bash "$0" "$@"`. Every `IndexOf` is asserted `>= 0` before it is compared (an `a < b` on a missing `a` would pass) |
 | `AsRoot_InstallBinary_RunsWithoutSudo` (`[UnixFact]`) | `bash -c` over `set -euo pipefail` + Prelude + `install_binary <src> <temp>/sub/tswap sudo`; uid 0; `sudo` shim logs and exits 97 | exit 0; the target holds the source's bytes, mode 0755; no `sudo.log`; stdout has the root line with the run's `$HOME`; no `tswap.new.*` left |
@@ -251,7 +265,9 @@ own text, cut where existing tests cut it.
 Break-it-once:
 1. Delete the guard: `TheGuard_IsBeforeTheFirstBashOnlyLine` must fail (locally); `Dash_RunsTheScriptAgainWithBash`
    must fail on a machine with dash (exit not 0).
-2. Change `= 0` to `= 1`: `AsRoot_InstallBinary_RunsWithoutSudo` and `AsRoot_TheCleanUp_NeedsNoSudo` must fail. Delete
+2. Change `= 0` to `= 1`: `AsRoot_InstallBinary_RunsWithoutSudo`, `AsRoot_TheModuleStep_RunsSemoduleDirectly` and
+   `AsRoot_TheCleanUp_NeedsNoSudo` must fail. Change `= 0` to `= 1000`: `NotRoot_InstallBinary_UsesSudo` must fail (no
+   `sudo.log`). Delete
    `|| sudo rm -rf "$p" 2>/dev/null` from `on_exit`: `AsRoot_TheCleanUp_NeedsNoSudo` must fail (one `rm.log` line).
 3. Delete the first `case … esac`: `Dash_FromStdin_EveryListedName_IsRefused` must fail (`planted`, on every row but
    `bash`) and `TheShellNameList_IsPinned` must fail (locally); delete `csh` from the list: both must fail again; delete
@@ -260,8 +276,13 @@ Break-it-once:
 4. Delete the `TSWAP_INSTALL_REEXEC` check: `Dash_BashThatIsNotBash_StopsInsteadOfLooping` must fail (exit 99).
 5. Change `export TSWAP_INSTALL_REEXEC=1` to a plain `TSWAP_INSTALL_REEXEC=1`: `Dash_BashThatIsNotBash_StopsInsteadOfLooping`
    must fail (exit 99, three `bash.log` lines) and `TheGuard_IsBeforeTheFirstBashOnlyLine` must fail (locally).
+6. Delete the `/dev/stdin|/dev/fd/*|/proc/*/fd/*` branch: `Dash_FromDevStdin_IsRefused` must fail (it reaches bash).
+7. Delete the `if ! command -v bash` block: `Dash_WithoutBash_SaysSoAndStops` must fail.
+8. Change `[ -z "${BASH_VERSION:-}" ]` to `true` (the guard re-runs even under bash): `Bash_RunsItOnce` and
+   `PosixModeBash_RunsIt` must fail (the second run stops at the marker, exit 1). Put `if true; then fi` (an empty
+   `then`, a syntax error) after the guard: `TheLinuxScript_ParsesInPosixModeBash` must fail.
 
-This machine has no dash, so the dash halves of mutations 1, 3 and 5, and mutation 4, can't run here: write "not run (no dash)" for them in
+This machine has no dash, so the dash halves of mutations 1, 3 and 5, and mutations 4, 6 and 7, can't run here: write "not run (no dash)" for them in
 the commit message. Running them is part of the controller's acceptance: on the PR's Ubuntu CI legs (`CI_REQUIRE_DASH`
 makes the tests run there), once with the code and once per mutation on a scratch branch, or on a machine with dash.
 
@@ -336,11 +357,11 @@ the summary lines `Vault password: dropped …` (`GuidedInit.cs:61`) and `Vault 
 | Test | Outcome |
 |---|---|
 | `Prompt_NamesTswapAndTheFolder` | `Prompt("/v")` = `tswap vault password (vault in /v): `; `Prompt(null)` = `tswap vault password: ` |
-| `Prompt_EscapesTheFolder` (theory over 2a's unsafe rows) | the prompt contains no CR, LF, ESC or the other unsafe characters, and equals `tswap vault password (vault in ` + `TerminalSafeLine(folder)` + `): ` |
+| `Prompt_EscapesTheFolder` (theory over 2a's unsafe rows) | the prompt contains no CR, LF, ESC or the other unsafe characters (every `Contains`/`IndexOf` on ESC or a format character passes `StringComparison.Ordinal`, as `OrdinalControlCharacterScanTests.cs:61-118` requires; CR, LF and TAB are exempt there), and equals `tswap vault password (vault in ` + `TerminalSafeLine(folder)` + `): ` |
 | `Unlock_PromptNamesTheVaultFolder` (in `TerminalPasswordProviderTests`, the in-process `FleetMachine` password vault of its first test) | stderr contains exactly `TerminalPasswordProvider.Prompt(Path.GetFullPath(m.VaultDir!))`, once (`FleetMachine.VaultDir`, `FleetMachine.cs:111`, is config.json's string; the store prints its full path) |
-| `Unlock_InAnotherFolder_PromptNamesIt` (`[UnixFact]`, in-process through `FleetMachine` like the row above; a vault made with `init --folder <temp>/vault<ESC>x`, the name holding `\u001b`; if `init` refuses that name, use a plain other folder and say so in the report) | stderr contains `(vault in <full path, with ? for ESC>): ` and no `\u001b` |
-| `AgentStart_PromptNamesTheVaultFolder` (`AgentCommandTests`, next to `:691`) | the full prompt with `Path.GetFullPath` of the vault's folder |
-| `TheOldPromptText_IsGone` (source guard) | no `.cs` file under `TswapCli/` (excluding `bin` and `obj`) contains the 18-character string `"Vault password: "` **with both double-quote characters** (in C#: `"\"Vault password: \""`); the summary lines `GuidedInit.cs:61`, `:463` and `InitCommand.cs:821` continue after the space, so they don't match. First assert the scan sees the sources at all (`Assert.Contains("TerminalPasswordProvider.cs", files)` and `"Commands/InitCommand.cs"`, as `OrdinalControlCharacterScanTests.cs:44-50` does) |
+| `Unlock_InAnotherFolder_PromptNamesIt` (`[UnixFact]`: Windows forbids control characters in file names; in-process through `FleetMachine`; the password vault is made by `PasswordVaultTestSupport.InitTpmPasswordVault` (`:26`), given a new optional `string? folder = null` parameter that it passes to `init` as `--folder`, here `<temp>/vault<ESC>x`, the name holding `\u001b`; if `init` refuses that name, use a plain other folder and say so in the report) | stderr contains `(vault in <full path, with ? for ESC>): ` and, compared with `StringComparison.Ordinal`, no `\u001b` |
+| `AgentStart_PromptNamesTheVaultFolder` (`AgentCommandTests`, next to the `agent start` test at `:198-205`) | the full prompt with `Path.GetFullPath` of the vault's folder |
+| `TheOldPromptText_IsGone` (source guard; break-it-once: add `const string X = "Vault password: ";` to a `TswapCli/` file, it must fail) | no `.cs` file under `TswapCli/` (excluding `bin` and `obj`) contains the 18-character string `"Vault password: "` **with both double-quote characters** (in C#: `"\"Vault password: \""`); the summary lines `GuidedInit.cs:61`, `:463` and `InitCommand.cs:821` continue after the space, so they don't match. First assert the scan sees the sources at all (`Assert.Contains("TerminalPasswordProvider.cs", files)` and `"Commands/InitCommand.cs"`, as `OrdinalControlCharacterScanTests.cs:44-50` does) |
 
 Break-it-once: make `Prompt` return `PromptStart + ": "` always: `Unlock_PromptNamesTheVaultFolder` must fail; drop the
 `TerminalSafeLine` call: `Prompt_EscapesTheFolder` must fail.
@@ -388,6 +409,11 @@ internal static partial class IcuStartupCheck
 
     /// <summary>The runtime's own ICU probe (pal_icushim.c): 1 when it loaded ICU, 0 when no ICU library opens. Once one
     /// opens, a missing symbol or data makes it abort, as the runtime's own start would.</summary>
+    /// <remarks>Safe only because this P/Invoke is not resolved by name at run time: in NativeAOT the runtime's own
+    /// libSystem.Globalization.Native is linked statically, and in a JIT build CoreCLR resolves the name natively. A
+    /// P/Invoke resolved by the managed name search (as libc's is in NativeAOT) runs an ignore-case IndexOf, which reads
+    /// GlobalizationMode.Invariant first (Ordinal.cs) and so aborts without ICU: the #463 trace. If an SDK update
+    /// changes that, WithoutIcu_TswapSaysInstallLibicu on CI's AOT leg fails with the runtime's abort.</remarks>
     [LibraryImport("libSystem.Globalization.Native", EntryPoint = "GlobalizationNative_LoadICU")]
     private static partial int LoadIcuNative();
 
@@ -396,7 +422,8 @@ internal static partial class IcuStartupCheck
 ```
 
 Rules, each for a reason (the code and comments the implementer writes avoid the US spelling that `SpellingTests`
-guards in `.cs` prose: write "load ICU", not the runtime's word for it):
+guards in `.cs` prose: write "load ICU" and "set up", not the runtime's US spellings of "globalisation" and
+"initialise"; identifiers in code such as `System.Globalization.Invariant` are fine):
 - **The very first statement of `Program.cs`**, before `ProcessHardening.HardenCli()` (`:17`): any P/Invoke resolved by
   name, any culture-sensitive or ignore-case string operation before it aborts the process (the evidence above). Between
   the start of `Main` and the check: no string comparison ignoring case, no `ToUpper`/`ToLower`, no formatting, no
@@ -458,7 +485,11 @@ guards in `.cs` prose: write "load ICU", not the runtime's word for it):
 | `ShouldRefuse` theory | not Linux → false, `loadIcu` not called; `INVARIANT` `"1"` or `"true"` → false, not called; `INVARIANT` `"0"`, `"false"`, `"TRUE"`, `""` with `loadIcu` false → true (called once); `APPLOCALICU` non-empty → false, not called; `APPLOCALICU` `""` with `loadIcu` false → true (as unset); Linux, neither set: `loadIcu` true → false, false → true |
 | `LoadIcu_FindsTheTestHostsIcu` (`[LinuxFact]`) | `IcuStartupCheck.LoadIcu()` is true (the test host has ICU; this also pins the entry point; an `EntryPointNotFoundException` fails it) |
 | `MissingText_IsAsciiAndNamesThePackages` | every character is printable ASCII or LF; contains `libicu`, `dnf install libicu`, `apt install libicu`, `apk add icu-libs`; `MissingTextUtf8` equals the UTF-8 of `MissingText + "\n"` |
-| `WithoutIcu_TswapSaysInstallLibicu` (new class `IcuStartupEndToEndTests`, `[Trait("Category", "E2E")]` like `VaultPasswordEndToEndTests.cs:13`, with `TswapBinaryFixture`; Linux; gated by `SandboxBed.CanRun`, so `CI_REQUIRE_BWRAP=1` makes it fail instead of skip) | run the fixture's binary with `--version` under `bwrap --dev-bind / /` plus `--ro-bind /dev/null <f>` for every real file (symlinks resolved, duplicates dropped) that `ldconfig -p` lists for `libicuuc.so.*` and `libicui18n.so.*`; `ldconfig` is found at `/sbin/ldconfig`, then `/usr/sbin/ldconfig`, then on `PATH` (Debian keeps it in `/usr/sbin`, off a normal user's `PATH`); the test fails with a message if it finds no `ldconfig` or no ICU file. Exit 1, stderr equals `MissingText` + `\n`, stdout empty, no `Process terminated` |
+| `WithoutIcu_TswapSaysInstallLibicu` (new class `IcuStartupEndToEndTests`, `[Trait("Category", "E2E")]` like `VaultPasswordEndToEndTests.cs:13`, with `TswapBinaryFixture`; Linux; gated by `SandboxBed.CanRun`, so `CI_REQUIRE_BWRAP=1` makes it fail instead of skip) | run the fixture's binary with `--version` under `bwrap --dev-bind / /` plus `--ro-bind /dev/null <f>` for every real file (symlinks resolved, duplicates dropped) that `ldconfig -p` lists for `libicuuc.so.*` and `libicui18n.so.*`; `ldconfig` is found at `/sbin/ldconfig`, then `/usr/sbin/ldconfig`, then on `PATH` (Debian keeps it in `/usr/sbin`, off a normal user's `PATH`); the test fails with a message if it finds no `ldconfig` or no ICU file (not a skip: the test host itself loads ICU, so
+either means the probe is broken). Before asserting on tswap, it checks the hide inside the same sandbox, as
+`contrib/packaging/package.sh:156` does: `sh -c 'for f; do [ ! -s "$f" ] || exit 1; done' sh <files>` must exit 0, else
+the test fails with "bwrap did not hide <files>" (so "ICU still visible" can't pass for "tswap didn't refuse"). bwrap is
+`SandboxBed.BwrapPath`. Exit 1, stderr equals `MissingText` + `\n`, stdout empty, no `Process terminated` |
 | `WithIcu_TswapStartsAsBefore` (same class and gate) | the same `bwrap` with no binds: `--version` exits 0 (the bwrap run itself is not the cause) |
 
 In `ci.yml`'s E2E step (`:202-216`) add `env: CI_REQUIRE_BWRAP: ${{ runner.os == 'Linux' && '1' || '' }}`: today it is
@@ -470,6 +501,8 @@ the real abort path there; locally the fixture's Debug apphost (JIT) loads no IC
 (checked: `LD_DEBUG=libs` lists no `libicu` for `--version`, but does for `installscript`), so locally the test fails
 on exit 0 instead. Both are failures of the right test. Break-it-once: remove the check from `Program.cs`:
 `WithoutIcu_TswapSaysInstallLibicu` must fail (locally exit 0; on CI's AOT smoke exit 134). Record which you ran.
+Also: drop `or ""` from the `APPLOCALICU` pattern: the theory's `APPLOCALICU` `""` row must fail; change the `INVARIANT`
+pattern to `is not "1"`: its `"true"` row must fail.
 
 Also measure, once, in the commit message: `tswap --version` of the published binary, ten runs with and without the
 check (a shell loop with `time`, no new test): the brief expects at most about 0.5 ms more. Ten runs are noisier than
@@ -495,6 +528,8 @@ that: report what you measured; a larger number is not a reason to stop.
 - `docs/vault-password-and-agent.md:141`: the prompt is `tswap vault password (vault in <vault folder>): `; under
   `sudo` the folder shown is the invoking user's.
 - `docs/commands.md`: no change (`### installscript` is in the generated block).
+- Historical records stay as written: `docs/release-notes/v0.3.0.md:424` and
+  `docs/superpowers/plans/2026-11-07-v030-polish.md:286` quote the old `Vault password:` prompt as it was then.
 - No 0.3.4 release-notes draft exists (`docs/release-notes/` ends at `v0.3.3.md`): put the entry in your report instead:
   `installscript`'s Linux script runs under `sh` (dash) and as root without `sudo` (#492); the vault password prompt
   says it is tswap's and names the vault folder (#493); without libicu, tswap now says which package to install instead
@@ -606,3 +641,30 @@ Round 4 (MiMo r3, GLM r3, 2026-12-04).
 - GLM nits 2, 3, 4, 5, 6 (accepted): "`$0`'s name"; table rows say `installTswap.sh`, not `file`; `Dash_WithoutBash` runs
   the bare name from the script's folder; every test deletes its temp folders; the `LoadIcu` summary no longer says
   "never aborts".
+
+Round 5 (GLM r4, MiMo r4, 2026-12-05).
+
+- GLM I1 (accepted): a `-sh` argv[0] makes dash a login shell that reads `/etc/profile` and `$HOME/.profile`; the runner
+  sets `HOME` to an empty folder and the `-sh` row asserts stderr ends with the message.
+- GLM M1 (accepted): the runner clears `BASH_VERSION`, `BASH_ENV`, `ENV`, `TSWAP_INSTALL_REEXEC` and has a 60-second
+  hang guard (not a sleep).
+- GLM M2, MiMo 3 (accepted): mutations named for the module-step, not-root, without-bash, run-once, posix-mode, source
+  guard and ICU skip-rule tests (mutations 2, 6-8; Task 2 and Task 3 rows).
+- GLM M3 (accepted): `CI_REQUIRE_DASH: '1'` in release.yml's Test job.
+- GLM M4 (accepted): the ICU test checks the hide first, as `package.sh:156` does, and names bwrap's path. Fail, not
+  skip, on no `ldconfig` or no ICU file: the test host loads ICU, so either means the probe is broken.
+- GLM M5 (accepted): ESC and format-character assertions use `StringComparison.Ordinal`.
+- GLM M6 (accepted): `InitTpmPasswordVault` gets an optional folder; `[UnixFact]` is explained.
+- GLM M7 (accepted): "globalisation" and "initialise" named as the US spellings to avoid in `.cs` prose.
+- GLM M8 (accepted): a remark at `LoadIcuNative` records why the call is safe and which test catches a change.
+- GLM nits: `/bin/bash` replaced by an example full path (also MiMo 2); `<this file>` stays a placeholder (the guard
+  never echoes `$0`); a builtin's or `-`-leading name is covered by table rows; arguments are now pinned by
+  `Dash_RunsTheScriptAgainWithBash` (`with 2 arguments`); the ubuntu-26.04 comment is left (the tests run dash by full path).
+- GLM citations (accepted): the macOS line ranges split into its two templates; the agent test is `:198-205`.
+- MiMo 1 (ruling: the exact text wins): the table no longer says the message asks for another name; the message says
+  `bash ./<that file>`, which works for every refused name.
+- MiMo 4 (accepted): historical release notes and plans stay as written; Task 4 says so.
+- MiMo 5 (a) accepted as a table row; (b) accepted as tightening: `/dev/stdin`, `/dev/fd/*` and `/proc/*/fd/*` are
+  refused, new test and mutation 6. The env-clearing wrapper loop is recorded as a residual.
+- MiMo 6 (accepted): the expected stdout is a regex on one line.
+- Task 3 break-it-once additions (GLM M2): in the body, after the `Program.cs` mutation.
