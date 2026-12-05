@@ -470,7 +470,7 @@ public class YamlScalarReaderTests
                 Assert.False(typeof(Exception).IsAssignableFrom(memberType) || forbidden.Contains(memberType), $"{type.Name}.{name} is a {memberType}");
         }
         Assert.Equal(["Reason"], typeof(ReadFailure).GetProperties(all).Where(p => p.PropertyType == typeof(string)).Select(p => p.Name));
-        Assert.Empty(typeof(ReadFailure).GetFields(all).Where(f => f.FieldType == typeof(string) && !f.Name.Contains("<Reason>", StringComparison.Ordinal)));
+        Assert.DoesNotContain(typeof(ReadFailure).GetFields(all), f => f.FieldType == typeof(string) && !f.Name.Contains("<Reason>", StringComparison.Ordinal));
     }
 
     // ---- the layer and the model ----
@@ -506,7 +506,9 @@ public class YamlScalarReaderTests
         var segment = new KeySegment(marker, null);
         var yamlComment = new YamlComment(6, 10, 4, 2, marker, true);
 
-        var printed = new[] { scalar.ToString(), comment.ToString(), segment.ToString(), path.ToString(), yamlComment.ToString() };
+        var failure = new ReadFailure(marker, 1, 2);
+
+        var printed = new[] { scalar.ToString(), comment.ToString(), segment.ToString(), path.ToString(), yamlComment.ToString(), failure.ToString() };
         Assert.All(printed, p => Assert.DoesNotContain(marker, p, StringComparison.Ordinal));
         Assert.Contains("[11,22) line 3 column 4", printed[0], StringComparison.Ordinal);
         Assert.Contains("KeyLine", printed[0], StringComparison.Ordinal);
@@ -514,6 +516,8 @@ public class YamlScalarReaderTests
         Assert.Contains("text", printed[2], StringComparison.Ordinal);
         Assert.Contains("index 3", printed[3], StringComparison.Ordinal);
         Assert.Contains("[6,10) line 4 column 2", printed[4], StringComparison.Ordinal);
+        Assert.Contains("unknown reason, line 1, column 2", printed[5], StringComparison.Ordinal);
+        Assert.Contains("parse-error, line none", new ReadFailure("parse-error", null, null).ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

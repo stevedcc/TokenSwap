@@ -159,11 +159,15 @@ public class YamlSourceTests
     [InlineData("q: {x: y # c\n}\n")]
     public void ParserWithComments_StillFails(string text) => Assert.True(ParseOn(text) is null, TripwireMessage);
 
-    [Fact]
-    public void ParserWithComments_StillDropsAComment()
+    /// <summary>Both silent drops: the brief's (no comment, 3 scalars) and the comments-only file (one of two comments, no scalar).</summary>
+    [Theory]
+    [InlineData(SilentDrop, 0, 3)]
+    [InlineData(SecondSilentDrop, 1, 0)]
+    public void ParserWithComments_StillDropsAComment(string text, int comments, int scalars)
     {
-        var on = ParseOn(SilentDrop);
-        Assert.True(on is { Comments.Count: 0, Scalars.Count: 3 }, TripwireMessage);
+        var on = ParseOn(text);
+        Assert.True(on is not null && on.Comments.Count == comments && on.Scalars.Count == scalars, TripwireMessage);
+        Assert.True(YamlSource.ScanComments(text)!.Count == comments + 1, "ScanComments finds the dropped comment");
     }
 
     public static TheoryData<string> CommentRowNames()

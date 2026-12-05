@@ -96,7 +96,16 @@ public sealed record ScannedComment(int Start, int End, int Line, int Column, st
 }
 
 /// <summary>Why the input couldn't be read: "parse-error", "too-deep" or "internal-error"; Line/Column only when known.</summary>
-public sealed record ReadFailure(string Reason, int? Line, int? Column);
+public sealed record ReadFailure(string Reason, int? Line, int? Column)
+{
+    /// <summary>
+    /// Prints the reason only when it is one of the three known ones, so a failing assertion can't print a message a
+    /// regression put there (the reader's own reasons are constants; a parser message could hold the input).
+    /// </summary>
+    public override string ToString() =>
+        $"ReadFailure({(Reason is FailureReasons.ParseError or FailureReasons.TooDeep or FailureReasons.InternalError ? Reason : "unknown reason")}, " +
+        $"line {Line?.ToString() ?? "none"}, column {Column?.ToString() ?? "none"})";
+}
 
 /// <summary>The three <see cref="ReadFailure.Reason"/>s (kept off ReadFailure, whose only string is its Reason).</summary>
 internal static class FailureReasons

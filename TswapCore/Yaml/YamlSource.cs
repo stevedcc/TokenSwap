@@ -11,7 +11,7 @@ internal static class YamlSource
 
     /// <summary>Strips one leading U+FEFF; Offset (0 or 1) is added to every index reported against the original text.</summary>
     public static (string Text, int Offset) WithoutBom(string decoded) =>
-        decoded.Length > 0 && decoded[0] == '﻿' ? (decoded[1..], 1) : (decoded, 0);
+        decoded.Length > 0 && decoded[0] == '\uFEFF' ? (decoded[1..], 1) : (decoded, 0);
 
     /// <summary>
     /// A Parser over a <see cref="SpanRecordingScanner"/> over a Scanner of <paramref name="textWithoutBom"/>, with
