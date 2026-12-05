@@ -119,10 +119,11 @@ option (b), with the 6.17 floor decided on 2026-12-05 (see "Why the mount namesp
 - **`extract rule add|remove|move|list` refuse** (exit 1, nothing read or written) where the **user** namespace isn't
   proved. They need only that check, so they work on Linux 6.11 or later, except `rule add|move attach-setting`,
   which need both proofs (see "`rule add`"; GLM r14 M7).
-  - Where the mount proof fails, they still run with exit 0, with a warning, except `rule add|move attach-setting`,
-    which refuse (exit 1) with the mount reason (GLM r6 M10, GLM r7 M3, MiMo r7 minor 8; MiMo r15 M-1, GLM r15 M-1): `Warning: tswap can't prove this is the system's own mount namespace (Linux 6.17 or later, outside any
+  - Where the mount proof fails, they still run with exit 0, with a warning (GLM r6 M10, GLM r7 M3, MiMo r7 minor
+    8): `Warning: tswap can't prove this is the system's own mount namespace (Linux 6.17 or later, outside any
     container). The rules file seen here may not be the host's, and extract applies it only where it can prove
-    both.`
+    both.` The exception is `rule add|move attach-setting`, which refuse there (exit 1) with the mount reason (MiMo
+    r15 M-1, GLM r15 M-1, GLM r16 M-11).
   - On macOS and Windows there is no R5 refusal (see "Platforms").
 - **Order:** `extract` does its privilege check first, then R5, so a privileged run is refused without first
   printing an R5 warning about rules it would never use (MiMo r5 minor h). The `rule` commands do R5 first, so a
@@ -269,27 +270,33 @@ makes the run unverified. NativeAOT ignores `DOTNET_STARTUP_HOOKS`.
   round 14; widened after round 15, GLM r15 I-1). No agent process types into that terminal, pastes into it, or
   reads it, screen or keyboard: not through `TIOCSTI`, a multiplexer (`tmux send-keys`, `capture-pane`), a terminal
   emulator's scripting or remote control (`kitty @`, `wezterm cli`, iTerm2's Python API, an editor's integrated
-  terminal), an `expect` or `script` it started, the clipboard, synthetic keyboard input, or the terminal's
-  foreground. Restricting what an agent may do is outside tswap's scope, which is keeping values out of the agent's
+  terminal), an `expect` or `script` it started, the clipboard, synthetic keyboard input or keyboard remapping, or
+  taking the terminal's foreground (GLM r16 M-12). Restricting what an agent may do is outside tswap's scope, which is keeping values out of the agent's
   sight; that is a sandbox's or an MCP layer's job. So the residuals under this condition are documented here, not
   graded as findings:
   - **What tswap checks anyway** (see "`rule add`"): Linux only, since macOS can't turn `TIOCSTI` off;
     `dev.tty.legacy_tiocsti` at `0`; no detected multiplexer or agent-driven editor terminal; bracketed paste,
-    refusing a pasted answer; the foreground checked before and after the read, and a stop during it refused; the
-    value asked for before it is shown, so a forged display has nothing to forge.
+    refusing a pasted answer; the foreground checked before the prompt and after the read, and a stop during it
+    refused; the value asked for before it is shown, so a forged display has nothing to forge. The before-check also
+    refuses an agent that uses a cached sudo timestamp to start `rule add` itself, in the background of the
+    operator's session, unless it also takes the foreground (GLM r16 note).
   - **What it can't detect:**
     - a multiplexer under another name, or one on a remote machine (an operator in a local tmux who uses `ssh` to
       reach this one);
+    - an editor terminal whose markers neither the process ancestry nor the session leader carries: Emacs `term`,
+      Vim's `:terminal`, a fork that sets its own `TERM_PROGRAM`, or any editor reached through `ssh` (MiMo r16 I-2);
     - a terminal emulator's remote control; `expect` or `script` wrapped around the session by the agent;
     - the agent switching bracketed paste off by writing to the terminal, or a terminal without bracketed paste;
     - the clipboard;
     - **synthetic keyboard input through the display server** (GLM r15 I-1): X11 `XTest` (`xdotool type`, from any X
       client, XWayland included), `/dev/uinput` where the seated user may open it, a compositor's virtual-keyboard or
-      remote-desktop protocol, accessibility APIs. These arrive as ordinary keystrokes;
+      remote-desktop protocol, accessibility APIs. These arrive as ordinary keystrokes. So does a remapped keyboard:
+      any X client can change the keymap (`xmodmap`, `XChangeKeyboardMapping`), so the operator's own keys can spell a
+      planted value (GLM r16 note);
     - **foreground theft** (GLM r15 I-1): a process in the terminal's session that ignores `SIGTTOU` and calls
       `tcsetpgrp` for its own group reads the operator's keystrokes. The checks catch it when `rule add` is stopped or
-      finds another foreground group; a process that takes the foreground and returns it entirely between the two
-      checks, without stopping `rule add`'s read, is not caught;
+      finds another foreground group; a process that takes the foreground and returns it entirely between the checks,
+      without stopping `rule add`'s read, is not caught;
     - **an operator who takes the expected value from the file or the repository** (MiMo r15 M-5): both are the
       agent's to write, so the typed answer then matches a planted value. The prompt says so.
 
@@ -777,8 +784,9 @@ IPv6 hosts and IDN (`xn--`) labels never pass. An optional numeric port is allow
 - at most 3 digits.
 
 **The capability-host list, capability words and hook stems** are defined with rule C under Detection, where they
-carry security weight. The `url` and `host` shapes refuse anything rule C would detect, and a capability word in the
-key path is a never-suggest cause.
+carry security weight. The `url` and `host` shapes refuse a value whose own host is on the list and, for `url`, any
+hook word in its path; a listed host elsewhere in the value (`https://example.com/ntfy.sh/t`) passes the shape but is
+a C hit, which is a never-suggest cause, as is a capability word in the key path (MiMo r16 M-3).
 
 **Worked examples**, each under a K-word setting key beside a secret (all are stored either way):
 
@@ -824,15 +832,17 @@ Possibly settings (stored as secrets; the rule shown lets the operator keep each
   - A suggested value never has a redacted segment in its key path (a never-suggest cause), so this line can't print
     a redacted key (MiMo r12 F-1).
 - **The rule line** is `sudo tswap extract rule add attach-setting '<entry>'`, single-quoted for a POSIX shell (`'`
-  written as `'\''`).
-  - It is printed only when the entry passes the one entry parser and parses back to this location. Otherwise it
-    reads `(no rule can be printed for this location)` (GLM r12 M1).
-  - Where the operator rules aren't applied (`unverified`, `ignored`, `unsupported`), it reads `(operator rules
-    aren't applied here: <reason>)`.
-  - On macOS, where entries can't be made, it reads `(attach entries can't be made on macOS: rule add attach-setting
-    needs Linux)` (GLM r15 M-11).
+  written as `'\''`). The first of these that applies replaces it (GLM r16 M-4):
+  1. where the operator rules aren't applied (`unverified`, `ignored`, `unsupported`): `(operator rules aren't
+     applied here: <reason>)`;
+  2. on macOS, where entries can't be made: `(attach entries can't be made on macOS: rule add attach-setting needs
+     Linux)` (GLM r15 M-11);
+  3. when the entry doesn't pass the one entry parser or doesn't parse back to this location: `(no rule can be
+     printed for this location)` (GLM r12 M1).
+
+  In `--json`, `rule` holds the command, or `null` with `ruleNote` holding the text that replaced it.
 - **`--json`:** a top-level `possiblySettings` array of `{ path, line, keyPath, document, duplicate, name, shape,
-  rule }`.
+  rule, ruleNote? }`.
   - `keyPath` is the key path with redacted segments as `[key]`, then escaped as in the grammar (redact first). For a
     suggested value there are none.
   - `document` and `duplicate` are numbers, always present. `items[]` and `notes[]` carry them too, so no two
@@ -899,7 +909,8 @@ this, in order, writes nothing before step 6, and exits 1 on every refusal and o
 1. **Checks** (MiMo r14 C-1; GLM r14 I1, M5, M7):
    - **Linux only.** On macOS it refuses: `rule add attach-setting needs Linux: macOS can't turn off TIOCSTI, so a
      process started from this terminal could type the answer.` XNU lets a non-root process push input into its own
-     controlling terminal with `TIOCSTI` (`bsd/kern/tty.c`, `ttioctl`), and no setting turns that off. On
+     controlling terminal with `TIOCSTI` (the `TIOCSTI` case of `ttioctl_locked` in `bsd/kern/tty.c`, reached through
+     `ttioctl`; MiMo r16 M-4), and no setting turns that off. On
      Windows it refuses as every `rule add` does;
    - **both R5 proofs** (the user and the mount namespace), not only the user check the other `rule` commands need:
      the checks below read `/proc` by path, so they need the system's own mount namespace;
@@ -910,13 +921,16 @@ this, in order, writes nothing before step 6, and exits 1 on every refusal and o
      dev.tty.legacy_tiocsti=0`, kept in a file under `/etc/sysctl.d/`;
    - a controlling terminal, opened as `ControllingTerminal.Open()` opens it. Without one it refuses. The checks below
      use it, so it comes first among them (GLM r15 M-7);
-   - **no detected multiplexer or agent-driven editor terminal** (MiMo r14 C-1, GLM r15 M-12). It refuses when `TMUX`,
-     `STY` or `ZELLIJ` is set, or `TERM_PROGRAM` is `vscode`, or `TERMINAL_EMULATOR` is `JetBrains-JediTerm`, in its
-     own environment or in the environment of the terminal's session leader (`tcgetsid` on the terminal, then
-     `/proc/<sid>/environ`; sudo's `env_reset` usually drops them from its own), or when the `comm` of any process
-     from the session leader up to PID 1, or from `rule add`'s parent up, starts with `tmux`, `screen`, `SCREEN`,
-     `zellij`, `dtach` or `abduco`. What this can't detect is listed with the owner's condition in "So the rules
-     guarantee is conditional".
+   - **no detected multiplexer or agent-driven editor terminal** (MiMo r14 C-1, GLM r15 M-12; MiMo r16 I-2, GLM r16
+     M-3). It reads two chains: every process from `rule add`'s parent up to PID 1, and every process from the
+     terminal's session leader (`tcgetsid`) up to PID 1. For each, it reads `/proc/<pid>/environ` and
+     `/proc/<pid>/comm`. It refuses when any environment sets `TMUX`, `STY` or `ZELLIJ`, or `TERM_PROGRAM=vscode`, or
+     `TERMINAL_EMULATOR=JetBrains-JediTerm`, or any `comm` starts with `tmux`, `screen`, `SCREEN`, `zellij`, `dtach` or
+     `abduco`. An unreadable `environ` or `comm` refuses. The chains matter because `rule add` always runs under
+     sudo: `env_reset` drops these variables from its own environment, and with `use_pty` (the default from sudo
+     1.9.14) its session leader is sudo's own child, so neither of those two holds them; the operator's shell, an
+     ancestor of sudo, does. Nothing read from another process's environment is printed or kept (GLM r16 checklist
+     5). What this can't detect is listed with the owner's condition in "So the rules guarantee is conditional".
 
    Every prompt is written to that terminal and every answer read from it (`ITerminal`); nothing is read from stdin.
    `ControllingTerminal` discards input typed ahead (`TCSAFLUSH`). End of input, or an empty answer, is a cancel:
@@ -947,7 +961,8 @@ this, in order, writes nothing before step 6, and exits 1 on every refusal and o
    values a run would plan in this file, and the redaction of a key holding a stored value. The value must also pass
    `FieldRules.ValidateValue` (`FieldRules.cs:51-64`; `NormaliseValue` never refuses, GLM r14 M4). Otherwise it
    refuses with that cause, before anything is asked or shown, so a value the vault knows as a secret never gets an
-   entry.
+   entry. A location that holds a tswap marker gets its own text: `<location> holds a tswap marker: an earlier run
+   stored this value. Take it back first (see "Taking a stored value back").` (GLM r16 M-1.)
 5. **Asks for the value first, then compares** (MiMo r14 C-2, GLM r14 C1). Nothing about the value is on the screen
    yet:
 
@@ -960,10 +975,12 @@ this, in order, writes nothing before step 6, and exits 1 on every refusal and o
    ```
 
    - **Bracketed paste on.** `rule add` writes `ESC[?2004h` before the read and `ESC[?2004l` after it, on every exit
-     path: normal return, a refusal, an exception (a `finally`), and in `ControllingTerminal.ReadSecret`'s SIGINT,
-     SIGTERM, SIGQUIT and SIGHUP handlers beside the termios restore, and on SIGTSTP before the stop. A resumed read
-     is refused (below), so the mode is never re-asserted. SIGKILL leaves it on; the next shell prompt or `reset`
-     clears it (GLM r15 M-3). An answer holding `ESC[200~` or `ESC[201~`, or any byte outside printable ASCII (every setting shape is
+     path: normal return, a refusal, an exception (a `finally`), in the read's SIGINT, SIGTERM, SIGQUIT and SIGHUP
+     handlers beside the termios restore, and in its SIGCONT handler, before the resumed read is refused (GLM r16
+     I-1). SIGTSTP stays unintercepted, as `ControllingTerminal.cs:160-167` requires: a handler would swallow the
+     stop (and .NET's `pal_signal.c` gives SIGTSTP no default action to keep). So while `rule add` is stopped, and
+     after SIGKILL, the mode stays on until the next shell prompt or `reset` clears it. The two sequences are written
+     raw, never through `TerminalSafeLine`, which would replace their ESC. An answer holding `ESC[200~` or `ESC[201~`, or any byte outside printable ASCII (every setting shape is
      printable ASCII, so this costs nothing), refuses: `that answer was pasted or held control characters; type the
      value by hand. Nothing was recorded.` This is a barrier, not a proof: a process that writes to the terminal can
      switch the mode off again, and a terminal without bracketed paste (a serial console, an older emulator) sends no
@@ -973,11 +990,20 @@ this, in order, writes nothing before step 6, and exits 1 on every refusal and o
      compared byte for byte with the NFC value from step 3. A mismatch refuses with `the value typed doesn't match
      the value at <location>; nothing was recorded. If you typed it from the file, the file may have been changed:
      check it against a source the agent can't write.` It never shows the file's value or says how they differ.
-   - **The foreground, before and after** (GLM r15 I-1). `tcgetpgrp` on the terminal must equal `getpgrp()` just
-     before the read and just after it, and no SIGCONT may arrive during it (a handler sets a flag). A stop during
-     the read, which is what a read from the background gets (`SIGTTIN`), or another foreground group, refuses:
-     `the terminal was taken over during the read; nothing was recorded.` Unlike `ControllingTerminal`'s resume for
-     other prompts (#295), `rule add` never re-prompts after a stop.
+   - **The foreground, before and after** (GLM r15 I-1, GLM r16 M-2). `tcgetpgrp` on the terminal must equal
+     `getpgrp()` **before the prompt is written**, or it refuses with `rule add isn't in the terminal's foreground
+     (run it directly, not in the background or under 'timeout' without '--foreground'); nothing was recorded.` After
+     the read the same test, a different foreground group, or any SIGCONT during the read (a stop, by Ctrl+Z, by
+     `SIGTTIN` or by `SIGSTOP`, is always followed by one), refuses with `the terminal was taken over during the
+     read; nothing was recorded.`
+   - **The read this needs, for B3** (GLM r16 I-1). `ControllingTerminal.ReadSecret` resumes after a stop (#295:
+     the quiet mode set again, `ResumedText` written, the read goes on), and `ITerminal.ReadSecret()` returns
+     `byte[]?`, where `null` already means end of input, a cancel. So B3 adds a mode of that read, as a new
+     `ITerminal` member returning one of three outcomes: a line (the bytes, zeroed by the caller), end of input, or
+     **stopped**. In that mode the SIGCONT handler writes no `ResumedText` and doesn't set the quiet mode again; it
+     switches bracketed paste off, puts the saved terminal settings back, and wakes the read (a self-pipe the read
+     polls beside the terminal), so the read is **abandoned at the resume**, not after another line, and returns
+     stopped. `rule add` turns stopped into the refusal above. Other prompts keep #295's behaviour.
    - The byte buffer `ReadSecret` returns is zeroed; the strings made from it for the comparison can't be, like every
      parser string (MiMo r14 M-6).
    - **The operator's expectation is the check, and it rests on the operator** (MiMo r15 M-5, GLM r15 M-8). The value
@@ -993,9 +1019,11 @@ this, in order, writes nothing before step 6, and exits 1 on every refusal and o
 7. **Prints the record, after the write,** on the terminal: `Recorded <location> = <value>, beside <key path of each
    target>.` (MiMo r14 C-2: the value is printed for the record only once it matched.) The targets are those "The
    target secret, stated once" defines, judged on this one read: the secrets a run would store in that mapping, and
-   those named by valid markers there. Their key paths are redacted, as everywhere (MiMo r15 M-8, GLM r15 M-5).
+   those named by valid markers there. Their key paths are redacted, as everywhere (MiMo r15 M-8, GLM r15 M-5). With
+   no target there now, the line ends `, beside no secret yet (it attaches once one is there)` (GLM r16 M-6).
 
-**Every line `rule add`, `rule move` and the extract report write** goes through `Validation.TerminalSafeLine`, which
+**Every text line `rule add`, `rule move` and the extract report write** (not the two bracketed-paste sequences)
+goes through `Validation.TerminalSafeLine`, which
 also replaces tab, CR and LF (`Validation.cs:108`), not `TerminalSafe` (MiMo r14 I-2, GLM r14 M10). The location has
 passed `AttachEntry.Parse` (printable ASCII), and so has the value, but target key paths come from the file.
 
@@ -1009,8 +1037,9 @@ terminal.
 keeps an entry's `id`, so its label, when the clone moves or the file is renamed. It runs steps 1 to 5 on the new
 location, so the operator types the value they expect there, then checks that the value also matches the entry's
 `value_mac`, replaces only the `location`, and prints the record. Taking the typed answer as for `rule add` means a
-pipeline can't re-point an entry either. The old entry is looked up, and replaced, under the lock, from the file as
-it is then, so a concurrent re-add or remove at either location can't be lost or undone (GLM r15 M-4). An old
+pipeline can't re-point an entry either. The old entry is looked up first, before the prompt, so a move with no old
+entry refuses without asking for a value (GLM r16 M-1); it is looked up again, and replaced, under the lock, from the
+file as it is then, so a concurrent re-add or remove at either location can't be lost or undone (GLM r15 M-4). An old
 location with no entry, a new one that already has one, the same location twice (`rule move L L`: use `rule add` to
 re-confirm), or a value that doesn't match, refuses and writes nothing.
 
@@ -1050,9 +1079,11 @@ key; judged sound by both reviewers in round 14):
   visible in the vault's list, and replaced in the file by a marker; the agent can restore the file from a copy it
   made without reading it, so the guess costs a vault entry and an unlock, not the original. Once attached, the value
   is a visible field anyway (`tswap field show` needs no sudo). Stated residual.
-  - **What it costs per shape** (GLM r15 M-10): at most 2 runs for a `boolean`, 35 for an `identifier`, 65,536 for a
-    port, 100,000 for a five-digit number. "Can't be recovered" above is about the file; this test can recover a
-    small value at that many runs, each leaving a stored secret behind.
+  - **What it costs per shape** (GLM r15 M-10; counted from the shapes, MiMo r16 M-1, GLM r16 M-7): a `boolean` is
+    2 words, 48 spellings with every casing; an `identifier` is one of 33 words, more in mixed case; a `number` is one
+    of 111,110 strings of one to five digits, more with a decimal part or a time unit. A guesser starts with the usual
+    spelling, so 2, 33 or a few thousand likely ports are the practical costs. "Can't be recovered" above is about
+    the file; this test can recover a small value at that many runs, each leaving a stored secret behind.
 - **One vault.** An entry verifies only under the vault whose key made it, the invoking user's at `rule add`. A run
   with any other vault gets `value-changed`, the fail-closed outcome. On a machine where two users rule one file, the
   last `rule add` wins and the other's runs get `value-changed` (MiMo r14 I-3).
@@ -1119,14 +1150,18 @@ start with the stem; if none do, or the stem is empty, to every target. With no 
 converted, stored with a marker as any K hit. It is never left in place (GLM r12 I3).
 
 **The dry run never checks the MAC** (GLM r14 I3, MiMo r14 M-7). Otherwise it would answer a guess without storing
-it. It reports `would attach (if the value is the one typed at rule add)` after the other conditions: the key, the shape,
-and in T72b, which has no vault, the vault-free causes as "The never-suggest causes" defines them. From B3 on, a dry
-run opens the vault's metadata and adds the vault's causes; it needs the metadata, never `K_attach`. A dry run that
-can't open the vault fails as `tocomment --dry-run` does.
-
-**T72b never reports `attached`** (MiMo r15 M-4). With no vault it can't check the MAC, so a real run uses the same
-`would attach (if the value is the one typed at rule add)` and the value keeps its ordinary outcome: stored with a
-marker. From B3 on, the real run is the only place `attached` and `value-changed` appear.
+it. It reports `would attach (if the value is the one typed at rule add)` when every condition of "Suggested,
+exactly" holds, the target included (MiMo r16 M-3), with the never-suggest causes it can judge: in T72b, which has no
+vault, the vault-free causes as "The never-suggest causes" defines them; from B3 on, all of them, from the vault's
+metadata. It needs the metadata, never `K_attach`. A dry run that can't open the vault fails as `tocomment --dry-run`
+does.
+- **The items** (GLM r16 M-5): the value keeps its ordinary item, `converted` ("would convert"), and gets one
+  `would-attach` item per target, which carries `field` and `name`. The summary counts the ordinary item only.
+- **T72b, stated once** (MiMo r16 I-1, replacing round 15's "T72b real run"): every T72b run is a dry run. Without
+  `--dry-run`, T72b's extract refuses (`'tswap extract' can only do a dry run in this version`), because the vault
+  and file writes are B3's. So T72b never reports `attached`, `value-changed` or a stored value; at a ruled location
+  it reports `would attach (if …)` beside "would be stored". From B3 on, the real run is the only place `attached`
+  and `value-changed` appear.
 
 **The repository file can't hold an entry.** Only `key_words` are allowed there.
 
@@ -1137,7 +1172,8 @@ marker. From B3 on, the real run is the only place `attached` and `value-changed
   before.
 - Rules apply only on Linux 6.17 or later outside containers, or on macOS; entries can be made only on Linux, with
   `dev.tty.legacy_tiocsti` at `0` (the kernel's `LEGACY_TIOCSTI` default is `y`, so many systems need the sysctl),
-  outside a detected multiplexer (MiMo r14 C-1, GLM r14 M7).
+  outside a detected multiplexer or editor terminal, and in the terminal's foreground (not in the background or
+  under `timeout`) (MiMo r14 C-1, GLM r14 M7, GLM r16 M-9).
 - Every value is typed by hand, a `url` of up to 2048 characters included (GLM r15 M-12).
 - A location whose entry can't be written (a `#` or a character outside printable ASCII in the path, white space or
   a character outside printable ASCII in a key, an empty key) can't be kept as a field (GLM r12 M10, MiMo r14 I-2).
@@ -1826,8 +1862,9 @@ The owner, to the controller, 2026-12-04: "leaving secrets in place will burn th
     real path and one location in it, injectively. It holds a keyed MAC of the value that was in the file at `rule
     add` and that the operator typed there.
     - The operator types the value they expect before it is shown, and it must equal the file's, so neither a
-      forged display nor a value planted before the read is recorded. Under the owner's terminal condition this holds;
-      an agent that drives the terminal is the stated residual (MiMo r14 C-1, C-2).
+      forged display nor a value planted before the read is recorded. This holds under the owner's terminal
+      condition **and** when the operator types from memory, not from the file; both residuals are stated with the
+      condition (MiMo r14 C-1, C-2; GLM r16 M-8).
     - At fill time only that exact value attaches, beside any target, in any run.
     - Any other value there is `value-changed`: stored as a secret, never attached.
     - So the agent can't swap a value in after the review, and can't attach a second value by adding a target or
@@ -1881,8 +1918,9 @@ decisions there are superseded:
     - the "possibly settings" section and `possiblySettings` with the rule line;
     - the `attach_settings` list and `rule remove attach-setting` (`rule add|move attach-setting` are B3's; GLM r14
       M2);
-    - `would attach (if the value is the one typed at rule add)` for an entry's location in every T72b run, real or
-      dry; T72b never reports `attached` (round 15);
+    - every T72b run a dry run, a real run refused; `would attach (if the value is the one typed at rule add)` with
+      the ordinary `converted` item and one `would-attach` item per target; never `attached` (rounds 15 and 16);
+    - the rule line's three replacement texts in their order, and `rule`/`ruleNote` in `--json` (round 16);
     - the vault-free never-suggest causes as stated once, a C hit included, and the `url` shape's per-word hook test
       (round 15);
     - `TerminalSafeLine` for the report's paths; the macOS rule line text (round 15);
@@ -1932,7 +1970,8 @@ decisions there are superseded:
     - `rule add|move attach-setting`, which open the vault (`K_attach`, the full never-suggest set): B3 (round 13),
       with round 14's Linux-only, both-proofs, `SudoEscalated`, multiplexer, bracketed-paste and ask-first rules, and
       round 15's foreground checks, editor-terminal refusal, paste-off in the signal handlers, from-memory prompt and
-      `rule move` under the lock;
+      `rule move` under the lock, and round 16's ancestry environments, the before-prompt foreground check, SIGTSTP
+      left alone with paste off in the SIGCONT handler, and the stopped read;
     - `notes` for field writes, which are also B3's;
     - anything for non-K setting keys (`issuer`, `jwks_uri`): round 9 attached them, v1 leaves them in the file
       (GLM r10 M13).
@@ -1950,7 +1989,7 @@ decisions there are superseded:
 | T72b (B1b) detect + report | the R5 kernel check (pidfd; user and mount namespaces by inode, so operator rules need 6.17 or later; the `rule` commands T72b builds need the user check only, while B3's `rule add|move attach-setting` need both); settings beside a secret (reported, not written); and the unverified path (built-ins only, file never opened, warning, exit ≥ 2, `rule` commands refuse); not-read rules; detection (K, V, X, Kubernetes, entropy, comments); key scalars and redaction; the operator rules file and every `extract rule` command but `rule add|move attach-setting`; the repository file; names within the run; the report and `--json` (`operatorRules`); exit codes; `extract --dry-run` without the vault | T72 | after T72 |
 | T73 (B2) fill vocabulary v1 | the marker grammar and word allow-list (`json`, `plain`, `single`); engine choice; the new fill engine with verify-or-refuse; `plain-type`, its resolvers and every write path's rule; `check` `bad-marker`; `run {{@file}}` forms | T72's YAML layer (`TswapCore/Yaml/`, which T72 owns and T73 only uses) | after T72 merges |
 | B6 `check --plaintext` | statuses `plaintext` and `unreadable` | (none; `SecretMatcher` exists) | any time, before B3 |
-| B3 extract YAML | vault dedupe; fingerprint detection (F) and key redaction; `k8s-data` decoding; ingest; names and fields; operator-attached settings (`rule add|move attach-setting`: Linux only, both R5 proofs, `SudoEscalated`, the terminal, `legacy_tiocsti` and multiplexer checks, the read-only vault open with unfingerprinted vaults refused, the one hardened read (`fstatat` first), the full never-suggest set and `ValidateValue`, the value asked for before it is shown from memory, bracketed paste (off in every signal handler), the foreground checked before and after the read and a stop refused, the typed match, the record printed after the write, `TerminalSafeLine` on every line, `id` drawn and kept under the lock, `K_attach` and `value_mac`; the `attach_settings` fill-time checks and MAC, field names, the `id` label, ownership, the trial write, `notes`); trial fill, `elsewhere`, verify, vault write, file write; leftovers and exit 3; the dry run with the vault; the agent rule. Converts the B3 rows | T72b, T73, B6 | after those |
+| B3 extract YAML | vault dedupe; fingerprint detection (F) and key redaction; `k8s-data` decoding; ingest; names and fields; operator-attached settings (`rule add|move attach-setting`: Linux only, both R5 proofs, `SudoEscalated`, the terminal, `legacy_tiocsti` and multiplexer checks, the read-only vault open with unfingerprinted vaults refused, the one hardened read (`fstatat` first), the full never-suggest set and `ValidateValue`, the value asked for before it is shown from memory, bracketed paste (off in the SIGINT, SIGTERM, SIGQUIT, SIGHUP and SIGCONT handlers, SIGTSTP left alone), the foreground checked before the prompt and after the read, a stop refused through a new stopped outcome of the `ControllingTerminal` read (no #295 resume in that mode), the multiplexer and editor-terminal checks over both process chains, `rule move` looked up first and replaced under the lock, the typed match, the record printed after the write, `TerminalSafeLine` on every line, `id` drawn and kept under the lock, `K_attach` and `value_mac`; the `attach_settings` fill-time checks and MAC, field names, the `id` label, ownership, the trial write, `notes`); trial fill, `elsewhere`, verify, vault write, file write; leftovers and exit 3; the dry run with the vault; the agent rule. Converts the B3 rows | T72b, T73, B6 | after those |
 | B4 extract JSON | JSON planning and rewrite, operator-attached settings included | B3 | after B3 |
 | B5a block scalars | `literal`, `folded`, `strip`, `keep` and `indentN` in fill and extract | T73, B3 | v1 if ready |
 | B5b node positions | `node`, `nodeK` (sequence entries, properties, own line, document root, flow) | B5a | 0.4 (#171 decision 2) |
@@ -2062,7 +2101,8 @@ deterministic generator crosses these shapes:
           leader's environment, and a `tmux`, `screen`, `zellij`, `dtach` or `abduco` ancestor (MiMo r14 C-1, GLM r14
           M5, M7);
         - over a pty: bracketed paste switched on before the read and off after it, on success, refusal, cancel, an
-          exception, SIGINT, SIGTERM, SIGHUP and Ctrl+Z (GLM r15 M-3, MiMo r15 checklist 2);
+          exception, SIGINT, SIGTERM, SIGQUIT and SIGHUP, and in the SIGCONT handler after Ctrl+Z and `fg`; the two
+          sequences written raw (GLM r15 M-3, MiMo r15 checklist 2, GLM r16 I-1, M-10);
           an answer wrapped in `ESC[200~` … `ESC[201~`, or holding any control byte, records nothing (GLM r14 C1);
         - nothing about the value is written to the terminal before the answer; after a match the record line holds
           the value and the targets; after a mismatch the file's value never appears (MiMo r14 C-2);
@@ -2085,8 +2125,16 @@ deterministic generator crosses these shapes:
         - a typed value that differs (a value planted before the read): refused, nothing written, no hint of the
           difference; an NFC-equivalent spelling: accepted (restored, MiMo r15 M-3);
         - the prompt and the mismatch text tell the operator to type from memory, not from the file (GLM r15 M-8);
-        - over a pty: the foreground group changed before or after the read, and a SIGTTIN stop with SIGCONT during
-          it, each refuse without re-prompting (GLM r15 I-1);
+        - over a pty: started in the background, refused before the prompt with the foreground text; the foreground
+          group changed after the read: refused; SIGTSTP then SIGCONT during the read: the read ends at the resume
+          with the stopped outcome, no `ResumedText`, refused with the take-over text (GLM r15 I-1, GLM r16 M-2,
+          M-10);
+        - the editor-terminal and multiplexer checks with `env_reset` and `use_pty`: `TERM_PROGRAM=vscode` only in
+          the operator shell's environment, an ancestor of sudo: refused; an unreadable `environ`: refused (MiMo r16
+          I-2, GLM r16 M-3);
+        - a location holding a marker: refused with the take-back text; `rule move` with no old entry: refused before
+          the prompt (GLM r16 M-1);
+        - no target: the record line's "beside no secret yet" (GLM r16 M-6);
         - `TERM_PROGRAM=vscode` and `TERMINAL_EMULATOR=JetBrains-JediTerm`, own or session leader's: refused (GLM r15
           M-12);
         - the file read once: a test reader that fails on a second read; a value changed after the read is recorded
@@ -2103,13 +2151,17 @@ deterministic generator crosses these shapes:
         (MiMo r14 I-3);
       - a dry run never checks the MAC: a wrong value at a ruled location still reads `would attach (if the value is
         the one typed at rule add)` (GLM r14 I3);
-      - a clone moved without `rule move`: stored and suggested again, the old field kept; a fresh `rule add` there
-        gives `field-kept` on every run, `tswap field unset` included (a delete marker is kept), and attaches after
-        `tswap field set NAME FIELD=<value> --by extract:<new id>` (GLM r14 I2); after a run stored it: take-back,
-        then `rule move` or `rule add` plus the handover; `field set` before the take-back is refused by
-        `FieldSecretCheck` (MiMo r15 I-1);
-      - T72b's real run at a ruled location: `would attach (if …)`, stored with a marker, never `attached` (MiMo r15
-        M-4);
+      - a clone moved, as one ordered scenario (GLM r16 I-2):
+        1. before any run at the new path: `rule move` keeps the label and the next run attaches; or `rule add` plus
+           `tswap field set NAME FIELD=<value> --by extract:<new id>` before the next run, which then attaches;
+        2. after a run stored it there: `rule add` and `rule move` refuse with the marker text; take-back first, then
+           either of step 1's two;
+        3. `rule add` without the handover: the next run gives `field-kept` once and converts the value once; later
+           runs find a marker;
+        4. `field set` before the take-back: refused by `FieldSecretCheck`; `tswap field unset` instead of the
+           handover: the delete marker is kept, so `field-kept` as in 3;
+      - T72b without `--dry-run`: refused; T72b's dry run at a ruled location: `would attach (if …)` beside "would be
+        stored", never `attached` (MiMo r16 I-1);
       - a hook-word URL (`https://example.com/api/my-trigger`) under a setting key: never suggested, never `would
         attach` (MiMo r15 I-2);
       - the macOS rule line text (GLM r15 M-11);
@@ -2193,11 +2245,10 @@ least once. A counter at zero fails.
     `operatorRules: "ignored"`. It is also read as a non-root uid;
   - `rule add|remove`: idempotent, validate first, refuse an untrusted `/etc/tswap` or lock file. Every command but
     `rule add|move attach-setting` leaves the invoking user's folder untouched (run as root with `SUDO_USER` set:
-    nothing under that folder changes). After `rule add|move attach-setting`, nothing under it is new, nothing is
-    root-owned, every file's content is unchanged, and the vault open did no upgrade or reindex write (MiMo r14 M-3,
-    GLM r14 M3). A fixture with a legacy `tswap-poc` folder sees `CliEnvironment.ResolveConfigDir`'s existing rename
-    (`CliEnvironment.cs:316-322`), as `sudo tswap get` would; the rename keeps ownership, and the row expects it
-    (MiMo r15 checklist 1);
+    nothing under that folder changes). After `rule add|move attach-setting`, nothing under it is new except the
+    legacy `tswap-poc` → `tswap` rename that `CliEnvironment.ResolveConfigDir` does for every sudo command
+    (`CliEnvironment.cs:316-322`, keeping ownership), nothing is root-owned, every file's content is unchanged, and
+    the vault open did no upgrade or reindex write (MiMo r14 M-3, GLM r14 M3, MiMo r16 M-2);
   - **R5, through the `NamespaceProbe` seam and a file-access seam that records every path opened:**
     - user inode `0xEFFFFFFD` and mount inode `0xEFFFFFF8`, both `NS_GET_NSTYPE` right: the rules file is opened,
       checked and applied;
@@ -2310,6 +2361,26 @@ from the v1 suggestion data (which suggestions operators actually accept).
 
 ## Amendment history
 
+- **2026-12-05, review round 16** (MiMo: 0 Critical, 2 Important, 4 Minor; GLM: 0 Critical, 2 Important, 12 Minor).
+  - **SIGTSTP left alone** (GLM I-1): `ControllingTerminal.cs:160-167` and .NET's `pal_signal.c` rule out a SIGTSTP
+    handler. Bracketed paste goes off in the SIGCONT handler, the read is abandoned at the resume, and B3 adds a mode
+    of the `ControllingTerminal` read with a third outcome, stopped, since `null` already means a cancel. The two
+    mode sequences are written raw.
+  - **The move scenario as one ordered test** (GLM I-2), matching the body.
+  - **T72b stated once** (MiMo I-1): every T72b run is a dry run; there is no T72b real run that stores.
+  - **The editor-terminal check reads the process chains** (MiMo I-2, GLM M-3): `env_reset` and `use_pty` empty the
+    two places round 15 read; the operator's shell, an ancestor of sudo, still has the variables. An unreadable
+    `environ` refuses; editors without those markers are listed under "can't detect".
+  - **Minors:** guess counts from the shapes (MiMo M-1, GLM M-7); the `tswap-poc` exception inside the invariant
+    (MiMo M-2); the shapes' claim about rule C scoped, and the dry run's conditions include the target (MiMo M-3);
+    the XNU citation (MiMo M-4, GLM M-12); a marker location's own refusal and `rule move`'s early lookup (GLM M-1);
+    the foreground check before the prompt with its own text (GLM M-2); the rule line's order and `ruleNote` (GLM
+    M-4); the dry run's items (GLM M-5); "beside no secret yet" (GLM M-6); the threat-model summary names the
+    from-memory condition (GLM M-8); the B3 row and the cost of v1 (GLM M-9); SIGQUIT and the deterministic stop in
+    the tests (GLM M-10); the R5 warning text before the exception (GLM M-11); "taking the terminal's foreground",
+    keyboard remapping, and what the before-check buys against a cached sudo timestamp (GLM M-12 and notes); the
+    environment read is never printed or kept (GLM checklist 5).
+  - **Rejected:** none.
 - **2026-12-05, review round 15** (MiMo: 0 Critical, 2 Important, 8 Minor; GLM: 0 Critical, 1 Important, 12 Minor).
   - **The owner's condition widened** (GLM I-1): no agent types into, pastes into, or reads the terminal, screen or
     keyboard. New residuals: synthetic keyboard input through the display server (XTest, `xdotool`, `uinput`, a
