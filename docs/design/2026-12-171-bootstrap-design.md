@@ -529,7 +529,7 @@ case-insensitive; path segments are not.
 
 | Shape | Rule | Final word of the key |
 |---|---|---|
-| URL | **all** of the following: <ul><li>an absolute `http` or `https` URL that `System.Uri` parses, with no `\` anywhere in the value (`Uri` turns `https:\\host` into a path; GLM r8 M8);</li><li>no user info, query or fragment;</li><li>at most 2048 characters;</li><li>every host label word-shaped, or an IPv4 host, or `localhost`, plus an optional numeric port;</li><li>every segment of `Uri.AbsolutePath` word-shaped;</li><li>no segment is `hook`, `hooks`, `webhook`, `webhooks`, `catch`, `trigger` or `callback`;</li><li>the host is not on the capability-host list.</li></ul> | any setting word |
+| URL | **all** of the following: <ul><li>an absolute `http` or `https` URL that `System.Uri` parses, with no `\` anywhere in the value (`Uri` turns `https:\\host` into a path; GLM r8 M8);</li><li>no user info, query or fragment;</li><li>at most 2048 characters;</li><li>every host label word-shaped, or an IPv4 host, or `localhost`, plus an optional numeric port;</li><li>every segment of `Uri.AbsolutePath` word-shaped;</li><li>no segment is `hook`, `hooks`, `webhook`, `webhooks`, `catch`, `trigger` or `callback`;</li><li>the host is not on the capability-host list;</li><li>no word of the **key** is a capability word (below).</li></ul> | any setting word |
 | host | the same host rule, standing alone | any setting word |
 | number | `[0-9]{1,10}`, or a decimal `[0-9]{1,10}\.[0-9]{1,6}`, or `[0-9]{1,10}` plus a duration unit `ms`, `s`, `m`, `h` or `d` in any case (`m` is minutes). Applies only under the "final word" column, and never when any word of the key is `pin`, `passcode`, `otp`, `totp`, `hotp`, `code`, `cvv` or `cvc` (MiMo r8 C3): `sim_pin: 1234`, `pin: 0000` and `otp_code: 123456` stay secrets | numbers: `port`, `ttl`, `timeout`, `expiry`, `expires`, `lifetime`, `interval`, `count`, `length`, `size`, `min`, `max`, `version`; durations: the time words only |
 | boolean | `true` or `false`, in any case: two constant values that can't carry a secret | any setting word |
@@ -540,6 +540,26 @@ case-insensitive; path segments are not.
 `hooks.slack.com`, `discord.com`, `discordapp.com`, `hooks.zapier.com`, `nosnch.in`, `we.tl`, `wetransfer.com`,
 `interact.sh`, `oast.fun`, `oast.live`, `oast.me`, `oast.online`, `oast.pro`, `oast.site`, `burpcollaborator.net`. A
 host matches when it is the entry or ends in `.` plus the entry. Operators extend detection, not this list.
+
+**Capability words in the key** (controller, round 8 amendment; fail-closed). A URL never attaches when any word of
+its key, by the K word split, is one of these. Each names a URL that delivers or grants something by being known, so
+the URL itself is the credential:
+
+| Word | Why |
+|---|---|
+| `webhook`, `hook` | a webhook URL posts into a channel to anyone who has it (Slack, Discord, Teams, Zapier) |
+| `callback` | callback URLs often carry a signed or secret path the caller must not guess |
+| `notify`, `notification` | push and notification endpoints (ntfy, Gotify, Apprise) where the topic or token is the path |
+| `topic` | a pub/sub topic URL whose name is the access (ntfy topics) |
+| `invite` | an invite link admits whoever holds it |
+| `share` | a share link grants access to a file or folder |
+| `signed`, `presigned` | a signed or presigned URL carries its signature as authority (S3, GCS, CDN signed URLs) |
+| `capability` | the generic term for exactly such a URL |
+
+None of the usual keys of the token endpoints kept below contain them: `token_url`, `auth_url`, `issuer`, `jwks_uri`,
+`authorize_url`, `discovery_url`. The list is closed; widening it is fail-closed and needs no owner decision. A K-word
+setting key whose URL is refused this way is a K hit as before (stored, marker); a key without a K word is judged as
+any other value.
 
 **URLs, worked through:**
 
@@ -567,11 +587,24 @@ host matches when it is the entry or ends in `.` plus the entry. Operators exten
 | `https://example.com/d/%61%64%64%31%62%61%64%35` | no | it decodes to `add1bad5` |
 | `https://hooks.example.com/catch/Ab3dEf6hIj9k` | no | `hooks`, `catch` and the mixed segment |
 | `https://api.example.com/v1/key/12345678901234567890` | no | more than 3 digits |
+| `ntfy_topic_url: https://notify.internal/our-team-alerts-private` | no | the key word `topic` |
+| `alerts_webhook_url: https://chat.internal/incoming/ops-alerts` | no | the key word `webhook` |
+| `share_url: https://files.internal/s/quarterly-report` | no | the key word `share` |
+| `upload_signed_url: https://cdn.internal/upload/reports` | no | the key word `signed` |
+| `token_url: https://auth.example.com/oauth/token` | yes | no capability word in the key |
+| `jwks_uri: https://auth.example.com/.well-known/jwks.json` | yes, beside a secret | `jwks.json` is word-shaped; `jwks_uri` has no K word, so without a secret beside it the value is simply ignored |
 
-**The stated residual.** A credential made only of lower-case words, on a service not on the list, still attaches:
-a self-hosted ntfy topic, say, or a generated-word tunnel host. Closing it needs a closed list of path words, which
-would also refuse `realms/master` and every product's own paths. The capability-host list and the hook words are the
-compromise. Operators who meet such a service ask for it to be added.
+**The stated residual.** All of these must hold for a credential to attach:
+
+- the URL is made only of lower-case words (host labels and path segments);
+- it is on a host not on the capability-host list;
+- no segment is a hook word;
+- **no word of its key is a capability word**.
+
+An example is a self-hosted ntfy topic stored under a neutral key such as `alerts_url`, or a generated-word tunnel host
+under `endpoint`. Closing it fully needs a closed list of path words, which would also refuse `realms/master` and every
+product's own paths. That choice is with the owner; until then, operators who meet such a service ask for it to be
+added.
 
 **The rules:**
 
@@ -1507,6 +1540,10 @@ least once. A counter at zero fails.
 
 ## Amendment history
 
+- **2026-12-05, round 8 amendment** (controller, fail-closed): a URL never attaches when any word of its key is a
+  capability word (`webhook`, `hook`, `callback`, `notify`, `notification`, `topic`, `invite`, `share`, `signed`,
+  `presigned`, `capability`), each justified. The residual is restated: word-only credential URLs under a neutral key on
+  an unlisted host. The strict path-word list is with the owner.
 - **2026-12-05, review round 8** (MiMo: 4 Critical, 4 Important, 9 Minor; GLM: 1 Critical, 4 Important, 11 Minor).
   The owner accepted the narrowed settings feature and set `ptrace_scope` to 1.
   - **URLs and hosts** (MiMo C1, C2, GLM C1):
