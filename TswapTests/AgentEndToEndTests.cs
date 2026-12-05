@@ -103,7 +103,7 @@ public sealed class AgentEndToEndTests(TswapBinaryFixture binary) : IClassFixtur
         Assert.True(second.Exit == 0, second.Err);
         Assert.False(string.IsNullOrWhiteSpace(first.Out));
         Assert.Equal(first.Out, second.Out);
-        Assert.DoesNotContain("Vault password", first.Err);
+        Assert.DoesNotContain(TswapCli.TerminalPasswordProvider.PromptStart, first.Err);
 
         var status = Run("", terminal: false, "agent", "status");
         Assert.True(status.Exit == 0, status.Err);

@@ -274,9 +274,9 @@ public sealed partial class SlotCommand : ICliCommand
         var slotId = RandomNumberGenerator.GetBytes(KeyringFormat.SlotIdSize);
         if (VaultPasswordChoice.Decide(ctx, passwordFlag, backend))
         {
-            var (bytes, file) = ReadRequestVaultPassword(ctx, passwordFolder);
+            var (bytes, file, vaultDir) = ReadRequestVaultPassword(ctx, passwordFolder);
             vaultPassword = bytes;
-            using var stretched = VaultPasswordChoice.AskUnverified(ctx, file);
+            using var stretched = VaultPasswordChoice.AskUnverified(ctx, file, vaultDir);
             (kekSlot, sealedBlob) = enrolment.Enrol(stretched);
         }
         else
@@ -431,7 +431,7 @@ public sealed partial class SlotCommand : ICliCommand
     /// <c>vault-password</c> file, no vault password yet. Conflict copies keep ruling 2's message (they are refused
     /// while the file is read, before the last two).
     /// </summary>
-    private static (byte[] Bytes, VaultPasswordFile File) ReadRequestVaultPassword(CommandContext ctx, string? folder)
+    private static (byte[] Bytes, VaultPasswordFile File, string VaultDir) ReadRequestVaultPassword(CommandContext ctx, string? folder)
     {
         var fileStore = ctx.Storage as IFileVaultStore;
         var vaultDir = folder is not null ? Path.GetFullPath(folder) : (ctx.Storage as RecordVaultStore)?.VaultDir;
@@ -449,7 +449,7 @@ public sealed partial class SlotCommand : ICliCommand
             throw new TswapException(keyring.Slots.Any(s => s.Kind == SlotKind.Machine && SlotPassword.Requires(s))
                 ? RequestPasswordFileMissingText(vaultDir)
                 : RequestNoPasswordYetText(vaultDir, ctx.Prefix));
-        return (bytes, VaultPasswordFile.Decode(bytes, keyring.VaultId));
+        return (bytes, VaultPasswordFile.Decode(bytes, keyring.VaultId), vaultDir);
     }
 
     /// <summary>A record store for the shared vault folder <paramref name="vaultDir"/>, for reading and writing its files.</summary>
@@ -855,7 +855,7 @@ public sealed partial class SlotCommand : ICliCommand
             if (passwordFile is not null)
             {
                 VaultPasswordChoice.PrintTpmLockoutNotice(ctx, backend);
-                stretched = VaultPasswordChoice.AskExisting(ctx, passwordFile, vaultKey);
+                stretched = VaultPasswordChoice.AskExisting(ctx, passwordFile, vaultKey, vaultDir ?? (ctx.Storage as RecordVaultStore)?.VaultDir);
             }
             VaultPasswordProvider? provider = stretched is null ? null : stretched.Clone;
             if (blob is not null)
@@ -1293,7 +1293,7 @@ public sealed partial class SlotCommand : ICliCommand
                         recoveryKey = ReadRecoveryKey(ctx, keyring, keyOnFirstLine: true);
                     else if (c.IsInputRedirected)
                         throw new VaultPasswordUnavailableException(OwnSlotNeedsPasswordText(name, shortId));
-                    typed = VaultPasswordChoice.AskUnverified(ctx, file);
+                    typed = VaultPasswordChoice.AskUnverified(ctx, file, store!.VaultDir);
                 }
                 // A with-touch Secure Enclave slot costs one Touch ID prompt for the check.
                 if (hardware == HardwareBackend.SecureEnclave && config.RequiresTouch != false)
@@ -1317,7 +1317,7 @@ public sealed partial class SlotCommand : ICliCommand
             if (newSlotPassword && slotPassword is null)
             {
                 if (file is not null)
-                    slotPassword = asked = VaultPasswordChoice.AskExisting(ctx, file, vaultKey);
+                    slotPassword = asked = VaultPasswordChoice.AskExisting(ctx, file, vaultKey, store!.VaultDir);
                 else
                 {
                     (asked, newFile) = VaultPasswordChoice.CreateNew(ctx, vaultKey, keyring.VaultId, $"slot add {flags}");
@@ -1558,7 +1558,7 @@ public sealed partial class SlotCommand : ICliCommand
                         "which is read at a terminal (or, with --recovery-key-stdin, on the line after the recovery key), and stdin is " +
                         "not a terminal here. Run this at a terminal. Nothing was changed.");
                 if (file is not null)
-                    typed = VaultPasswordChoice.AskUnverified(ctx, file);
+                    typed = VaultPasswordChoice.AskUnverified(ctx, file, store!.VaultDir);
                 else
                 {
                     var (stretched, salt, p) = VaultPasswordChoice.AskNew(ctx, "slot add --yubikey");

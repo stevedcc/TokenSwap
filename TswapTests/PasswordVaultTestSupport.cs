@@ -21,9 +21,10 @@ internal static class PasswordVaultTestSupport
     /// <summary>
     /// Makes <paramref name="machine"/> (whose <see cref="FleetMachine.Tpm"/> must be set) a record vault in
     /// <c>&lt;dir&gt;/vault</c> with one TPM password slot for <paramref name="password"/> and the matching
-    /// <c>vault-password</c> file. Returns <c>K_v</c>.
+    /// <c>vault-password</c> file. Returns <c>K_v</c>. <paramref name="vaultFolder"/> (brief T71) puts the vault folder
+    /// elsewhere, as <c>init --folder</c> would.
     /// </summary>
-    public static byte[] InitTpmPasswordVault(FleetMachine machine, string password, VaultPasswordParams? p = null)
+    public static byte[] InitTpmPasswordVault(FleetMachine machine, string password, VaultPasswordParams? p = null, string? vaultFolder = null)
     {
         p ??= Cheap;
         var salt = RandomNumberGenerator.GetBytes(VaultPasswordKdf.SaltSize);
@@ -32,7 +33,7 @@ internal static class PasswordVaultTestSupport
         var backendConfig = new Config([], "", TestTime.Fixed, RequiresTouch: false, RngMode: RngMode.System, Backend: HardwareBackend.Tpm);
         var (config, vaultKey, _) = InitCommand.AssembleKeyring(kek, backendConfig, includeRecovery: false, hwBlob);
 
-        var vaultDir = Path.Combine(machine.Dir, "vault");
+        var vaultDir = vaultFolder ?? Path.Combine(machine.Dir, "vault");
         var machineConfig = config with
         {
             Keyring = null,
