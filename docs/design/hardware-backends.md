@@ -935,12 +935,39 @@ its backend the 32-byte **stretched password**. Where the hardware can, the hard
 
 ### Linux TPM: the auth value through tpm2-tools
 
-- **Seal:** `tpm2_create -C <primary> -u <pub> -r <priv> -i - -a fixedtpm|fixedparent|userwithauth -p file:/proc/self/fd/<N>`.
-  The data to seal stays on stdin; the auth comes from an inherited **memfd** (fd `N`, made without
-  `MFD_CLOEXEC`). The parent closes its copy as soon as the child has started, and on every failure
+Every call, in order (brief T76; `<tmp>` is the operation's temp folder, `<s>` the session memfd's descriptor, `<a>`
+the auth memfd's; the session is explained in "Encrypted sessions (#501)" below):
+
+| # | Seal (password-free and password) | stdin |
+|---|---|---|
+| 1 | `tpm2_getcap properties-fixed` | |
+| 2 | `tpm2_flushcontext -t` | |
+| 3 | `tpm2_createprimary -C o -G ecc256:null:aes128cfb -g sha256 -a <primary attributes> -c <tmp>/primary.ctx` | |
+| 4 | `tpm2_flushcontext -t` | |
+| 5 | `tpm2_startauthsession --hmac-session -c <tmp>/primary.ctx -S /proc/self/fd/<s>` | |
+| 6 | `tpm2_sessionconfig /proc/self/fd/<s>` | |
+| 7 | `tpm2_flushcontext -t` | |
+| 8 | `tpm2_create -C <tmp>/primary.ctx -P session:/proc/self/fd/<s> -u <tmp>/seal.pub -r <tmp>/seal.priv -i -`, with a password then `-a fixedtpm\|fixedparent\|userwithauth -p file:/proc/self/fd/<a>` | the key |
+| 9 | `tpm2_flushcontext /proc/self/fd/<s>` | |
+
+| # | Unseal (password-free and password; the ECC or RSA primary the `TSTP` flag picks) | stdin |
+|---|---|---|
+| 1-4 | as seal rows 1-4, with the flagged primary's template | |
+| 5 | `tpm2_load -C <tmp>/primary.ctx -u <tmp>/seal.pub -r <tmp>/seal.priv -c <tmp>/loaded.ctx` | |
+| 6 | `tpm2_flushcontext -t` | |
+| 7 | `tpm2_startauthsession --hmac-session -c <tmp>/primary.ctx -S /proc/self/fd/<s>` | |
+| 8 | `tpm2_sessionconfig /proc/self/fd/<s>` | |
+| 9 | `tpm2_flushcontext -t` | |
+| 10 | `tpm2_unseal -c <tmp>/loaded.ctx -p session:/proc/self/fd/<s>`; with a password `-p session:/proc/self/fd/<s>+file:-` | password: `hex:<64 lowercase hex>` |
+| 11 | `tpm2_flushcontext /proc/self/fd/<s>` | |
+
+- **Seal:** the data to seal stays on stdin; the auth comes from an inherited **memfd** (fd `<a>`, made without
+  `MFD_CLOEXEC`). The parent closes its copy as soon as `tpm2_create` has started, and on every failure
   path. The object keeps dictionary-attack protection (no `noda`; a swtpm test reads the attributes
   back with `tpm2_print`).
-- **Unseal:** `tpm2_load` (no auth), then `tpm2_unseal -c <loaded> -p file:-` with the auth on stdin.
+- **Unseal:** `tpm2_load` (no auth: the parent has none, and the private blob is already encrypted by
+  it), then `tpm2_unseal` with the auth on stdin after `session:<file>+`. `tpm2_createprimary` and
+  `tpm2_load` carry nothing secret and get no session.
 - **The content is `hex:<64 lowercase hex>`**, which tpm2-tools turns back into the raw 32 bytes.
   tpm2-tools reads a `file:` auth as a **password string and cuts it at the first NUL byte**, verified
   on swtpm with tpm2-tools 5.7: a file whose first byte is 0x00 sealed an **empty** auth (a plain
@@ -964,10 +991,141 @@ its backend the 32-byte **stretched password**. Where the hardware can, the hard
   the TPM can reset its failed-password counter and keep guessing the vault password. Setting one (as
   root: tpm2_changeauth -c lockout) affects every program that uses this TPM.` tswap never sets it
   (machine-wide). **A failed probe is silent**: no warning and no error.
-- **Tests:** `Tpm2ArgvTests` (unit, a fake tpm2-tools that enforces the auth) and
+- **Tests:** `Tpm2ArgvTests` (unit, a fake tpm2-tools that enforces the auth and the session) and
   `LinuxTpmPasswordTests` (`Category=Tpm`, `./runtests.sh --tpm` against swtpm; the lockout test
   drives swtpm into lockout and runs only on swtpm, and the class clears swtpm's DA counter, never a
   real TPM's).
+
+### Encrypted sessions (#501)
+
+**What was wrong** (measured 2026-12-04 with synthetic values, tpm2-tools 5.7 / tpm2-tss 4.1.5, `TSS2_LOG=tcti+trace`,
+on swtpm and on an Infineon SLB 9665 through `/dev/tpmrm0`):
+
+1. **Seal sent the stretched password and the key in clear.** `tpm2_create -p` is not an authorisation: it is the new
+   object's `userAuth` inside `TPM2B_SENSITIVE_CREATE`, a command parameter, and `-i -` puts the key in the same
+   structure. Without a decrypt session both appeared verbatim in the `TPM2_Create` command (`0x153`). Password-free
+   slots too: their `KEK_slot` crossed the bus at enrolment.
+2. **Unseal returned the key in clear** in `TPM2_Unseal`'s (`0x15e`) response.
+3. **Unseal's auth was an offline oracle.** Since tpm2-tools 4.0, `-p <password>` starts an unsalted, unbound HMAC
+   session (`tpmKey` and `bind` both `TPM_RH_NULL`, an empty salt), whose HMAC key is the auth value itself: one captured
+   unseal let an attacker test password guesses offline at one Argon2id per guess, without the TPM's dictionary-attack
+   counter.
+
+So a passive bus sniffer on a discrete TPM got the stretched password and `KEK_slot` from one enrolment, and `KEK_slot`
+plus an offline guessing oracle from one unlock. Firmware TPMs (Intel PTT, AMD fTPM) have no external bus.
+
+**The fix.** `tpm2_startauthsession --hmac-session -c <primary.ctx>` starts a session that is **salted** (the salt is
+encrypted to the primary) and **bound** to the primary, with `decrypt|encrypt` set (AES-128-CFB, the tool's default).
+The primary is the one the operation already rebuilds (ECC P-256, or RSA-2048 for a slot from before #261); another salt
+key would cost 0.26 s to 8.2 s more per operation. The session is the **authorisation** session of `tpm2_create` (`-P
+session:<file>`, the parent's auth, empty) and of `tpm2_unseal` (`-p session:<file>` or `session:<file>+file:-`, the
+object's auth). What the encryption covers (tpm2-tss `Tss2_Sys_Create.c`, `Tss2_Sys_Unseal.c`, `esys_iutil.c`): ESYS
+encrypts the first command parameter, so for `TPM2_Create` the whole `TPM2B_SENSITIVE_CREATE` (password and key; its
+size field stays in clear), and with `encrypt` the first response parameter (`outPrivate`; for `TPM2_Unseal` the key,
+`outData`). On unseal the password's HMAC is keyed from the salted session key. Sizes, handles, public areas, nonces and
+HMACs stay in clear. tswap never adds `-S` to these commands: an auxiliary encrypting session next to `-p <password>`
+would still send the auth's HMAC through tpm2-tools' own unsalted session. In the traced dumps of both TPMs above, the
+auth and the key appear 0 times with the session (5 and 3 times without); the dumps did contain the `0x153`/`0x15e`
+command codes.
+
+**Checked, not assumed.** After the start tswap runs `tpm2_sessionconfig <file>` (never `-Q`) and refuses unless its
+`Session-Attributes:` line names both `decrypt` and `encrypt` (exactly one such line; tokens from tpm2-tools' fixed list
+`continuesession`, `auditexclusive`, `auditreset`, `decrypt`, `encrypt`, `audit`; none empty or repeated). This reads
+tpm2-tools' record of the session, not the TPM's, and can't show salting; it is a net against a tool change and the first
+cross-process reload of the session. Salting is pinned by the exact argument vector, the tpm2-tools source, and
+`LinuxTpmPasswordTests.Wire_Start_IsSaltedAndBound`, which reads the `TPM2_StartAuthSession` command on swtpm: `tpmKey`
+and `bind` are transient handles and `encryptedSalt` is not empty (run by `./runtests.sh --tpm`, not by the default run
+or CI).
+
+**No fallback, ever.** A session that can't be started, checked, reloaded, used or flushed fails the operation; tswap
+never retries without it. The messages:
+
+| When | Message |
+|---|---|
+| the start fails with `0x903` (`TPM_RC_SESSION_MEMORY`) or `0x905` (`TPM_RC_SESSION_HANDLES`) | `Could not start an encrypted session with the TPM: it has no free session slots. Sessions left by programs that were killed are freed when the machine restarts. tpm2-tools reported: …` |
+| the start fails otherwise (also an older tpm2-tools, which rejects `--hmac-session`) | `TPM operation failed while starting an encrypted session with the TPM (tswap needs tpm2-tools 5.1 or later and never falls back to an unencrypted session): …` |
+| `tpm2_sessionconfig` fails | `TPM operation failed while checking the encrypted TPM session: …` |
+| the attributes lack `decrypt` or `encrypt` | `The TPM session tswap started does not encrypt its parameters, so tswap will not send the key or the vault password to the TPM.` |
+| the flush fails after a successful seal or unseal | `TPM operation failed while closing the encrypted TPM session: …` (an unseal zeroes the recovered key first) |
+
+`TPM_RC_AUTH_FAIL` still reads `0x98E` (the authorising session is session 1 on both commands, checked on swtpm) and
+`TPM_RC_LOCKOUT` `0x921`, so the wrong-password and lockout texts are unchanged.
+
+**The session file is secret.** `tpm2_startauthsession` saves the session (`Esys_ContextSave`, which appends ESYS's
+metadata: `salt`, `sessionKey` and `sessionValue`). ESYS sets `sessionValue` to the session key followed by the auth of
+the entity the session authorises, so after a password unseal the file holds the **stretched password** in clear; after
+`tpm2_create` it holds the session key and salt, enough to decrypt a captured transcript. Every tool reopens it with
+`fopen(path, "rb")` and rewrites it with `fopen(path, "w+b")`, so it must be a path each child can reopen: tswap uses
+`/proc/self/fd/<s>` of its own memfd (`tswap-tpm-session`, empty at creation, without `MFD_CLOEXEC`), never a file in the
+temp folder. The `session:` syntax splits at the first `+`; that path can't contain one, and no user or environment input
+reaches it. The memfd is open for the whole operation, so every tpm2-tools child of the operation inherits it (the
+inheritance window of `UnixMemfd` grows to the operation). After the flush, on every path, it is **truncated to zero, then
+closed**: a child that inherited it keeps the memfd alive, but no longer its content. Truncation releases the pages
+without overwriting them, and like the auth memfd they are swappable shared memory.
+
+**Flushed on every path** once the start was attempted, by `tpm2_flushcontext <file>` in a `finally` (never `-s`/`-l`,
+which flush other programs' sessions too). On a path that is already failing the flush catches everything and never
+replaces the original exception; on the success path its exit code is checked like every other tpm2-tools call, and a
+failure fails the operation. `tpm2_flushcontext -t` lists transient objects only, so it never touches the session.
+
+**Across processes, by device.** The 5.7 man page warns that a session saved to a file "will not work with resource
+managers (RMs) outside of tpm2-abrmd". The kernel RM (`/dev/tpmrm0`) flushes the sessions in a client's space when it
+closes (`drivers/char/tpm/tpm2-space.c`, `tpm2_del_space`), but a session the client saved itself is no longer loaded, so
+the kernel's own save gets `TPM_RC_REFERENCE_H0` and forgets it; it then lives on the TPM as a saved session that the next
+process reloads from the file. Observed on the SLB 9665: after `tpm2_startauthsession` exited, another process listed it
+under `tpm2_getcap handles-saved-session`, and `tpm2_sessionconfig`, `tpm2_create`, `tpm2_unseal` and
+`tpm2_flushcontext` reloaded it. If a TPM or RM can't reload the session, the first cross-process use is
+`tpm2_sessionconfig`, so the operation fails there, with the checking message, before any key or password is sent.
+
+| TPM and access | Run |
+|---|---|
+| swtpm (no RM) | yes, by the `--tpm` suite |
+| Infineon SLB 9665 through `/dev/tpmrm0` (kernel 7.3) | yes, by hand while designing |
+| Intel PTT through `/dev/tpmrm0` (the router) | **not yet: a mandatory manual check before release** |
+| tpm2-abrmd (supported by the man page) | not run |
+| a raw `/dev/tpm0` (no RM) | not run |
+
+**Versions.** `--hmac-session`, `tpm2_sessionconfig` and `-S` on create/unseal came in tpm2-tools 5.1 (2021-05-24).
+No version is parsed: an older tpm2-tools rejects `--hmac-session`, which is a failed start, and tswap refuses with the
+"5.1 or later" message above. 5.7 was run; 5.4, 5.6 and 5.8 were checked against their source.
+
+| Distribution | tpm2-tools |
+|---|---|
+| Fedora 44 | 5.7 |
+| Fedora 45, rawhide | 5.8 |
+| Fedora CoreOS stable/next (Fedora 45 base) | 5.8 |
+| Debian 12 bookworm | 5.4 |
+| Debian 13 trixie | 5.7 |
+| Ubuntu 24.04 noble | 5.6 |
+| Ubuntu 26.04 resolute | 5.7 |
+
+**Cost.** On the SLB 9665 the salted start takes 0.9 s, `tpm2_sessionconfig` 0.14 s and the flush 0.12 s, so an unlock
+there is about **1.2 s slower** (plus one more `tpm2_flushcontext -t` process, not measured). Firmware TPMs are faster.
+
+**No file or slot format change.** The session changes the transport only: the sealed object, the package layout
+(`len(pub) LE32 | pub | priv`), the `TSTP` header and flags, the primary templates and the slot format are unchanged, so
+there is no migration and no re-enrolment. `LinuxTpmPasswordTests.SessionSealedObject_HasTheSameFormat` compares the
+public area of an object sealed through the session with one sealed as v0.2.0 did: equal except the `keyedhash:` line
+(the `unique` digest over a fresh seed, different for every creation anyway). v0.2.0-style RSA packages made without
+any session still unseal through it.
+
+**No secret-bearing logs.** tpm2-tss logs the plaintext parameter, the session key and the salt at debug level when
+`TSS2_LOG` asks for it (to stderr or `TSS2_LOGFILE`), and tswap puts a failed call's stderr into its messages, so every
+tpm2-tools child starts without `TSS2_LOG` and `TSS2_LOGFILE`. The only environment variables tpm2-tools itself reads
+are `TPM2TOOLS_TCTI` and `TPM2TOOLS_ENABLE_ERRATA`; 5.8's `-z/--pwd-session` is an option only, which refuses a
+`session:` auth, and tswap never passes it.
+
+**Threat model and what stays open.** The fix answers a passive capture of the TPM bus.
+- **An active interposer** that replaces the primary's public key in the `TPM2_CreatePrimary` response would learn the
+  salt. Pinning the primary's name in the slot at enrolment and checking it before salting is a follow-up (0.4; a slot
+  format change).
+- **Not run:** the Intel PTT (mandatory before release, above), tpm2-abrmd and a raw `/dev/tpm0`.
+- **A killed tswap leaks one saved session, on every device.** Once `tpm2_startauthsession` has exited no process owns
+  the session, so a tswap killed before its flush leaves it on the TPM until the TPM restarts (`TPM2_Startup(CLEAR)`, a
+  reboot); nothing can flush it without `-s`, which would flush other programs' sessions.
+- **Session-slot exhaustion.** Leaked or concurrent sessions can use up the TPM's session slots
+  (`TPM_PT_ACTIVE_SESSIONS_MAX`, 64 on the SLB 9665; the specification's minimum of loaded sessions is 3); the start
+  then fails with the session-slots message. Concurrent tswap processes each use their own session and flush only it.
 
 ### Windows TPM: `PCP_USAGEAUTH` at creation and at use
 

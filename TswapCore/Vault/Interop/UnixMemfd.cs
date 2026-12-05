@@ -5,7 +5,8 @@ namespace TswapCore.Vault.Interop;
 
 /// <summary>
 /// An anonymous in-memory file (<c>memfd_create</c>) that a child process inherits, for handing
-/// <c>tpm2_create</c> the sealed object's auth value (brief T17 task 8).
+/// <c>tpm2_create</c> the sealed object's auth value (brief T17 task 8), and, since brief T76 (#501), for the
+/// encrypted TPM session's context file, which the tpm2-tools children reopen and rewrite.
 ///
 /// <para><b>Why not a FIFO</b> (the brief's first plan; the controller's ruling replaced it). tpm2-tools 5.7
 /// seeks every <c>file:</c> path except <c>file:-</c>; a FIFO fails with "Error getting current file offset …
@@ -17,6 +18,13 @@ namespace TswapCore.Vault.Interop;
 /// inherits it. tswap opens it only around the one <c>Process.Start</c> of <c>tpm2_create</c> (enrolment is a
 /// single-threaded CLI step) and closes its own copy as soon as that child has started, and in a
 /// <c>finally</c> on every failure path. Any other child started in that window would inherit it too.</para>
+///
+/// <para><b>The session memfd (brief T76).</b> The session context (<c>tswap-tpm-session</c>) holds the session key and
+/// salt, and after a password unseal the stretched password. It is open for a whole seal or unseal operation, so its
+/// inheritance window is that operation; every tpm2-tools child started in it inherits the descriptor. After the
+/// session is flushed it is truncated (<see cref="Truncate"/>), then closed: a child that kept an inherited copy keeps
+/// the memfd alive but no content. Truncation releases the pages; it does not overwrite them first, and like the auth
+/// memfd they are ordinary swappable shared memory.</para>
 /// </summary>
 [SupportedOSPlatform("linux")]
 internal sealed partial class UnixMemfd : IDisposable
@@ -71,6 +79,24 @@ internal sealed partial class UnixMemfd : IDisposable
         }
     }
 
+    /// <summary>
+    /// Brief T76: <c>ftruncate(fd, 0)</c>, which releases the content's pages for every holder of the memfd (a child that
+    /// inherited it keeps the memfd alive, not its content). It does not overwrite the pages first. A no-op after
+    /// <see cref="Dispose"/>; a failure throws without the content.
+    /// </summary>
+    public void Truncate()
+    {
+        var fd = _fd;
+        if (fd < 0)
+            return;
+        while (ftruncate(fd, 0) != 0)
+        {
+            var errno = Marshal.GetLastPInvokeError();
+            if (errno != 4) // EINTR
+                throw new TswapException($"TPM operation failed while clearing the TPM session file: ftruncate failed (errno {errno}).");
+        }
+    }
+
     /// <summary>Closes this process's descriptor (a child keeps its own inherited copy). Idempotent.</summary>
     public void Dispose()
     {
@@ -84,6 +110,9 @@ internal sealed partial class UnixMemfd : IDisposable
 
     [LibraryImport("libc", SetLastError = true)]
     private static unsafe partial nint write(int fd, byte* buf, nuint count);
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial int ftruncate(int fd, long length);
 
     [LibraryImport("libc", SetLastError = true)]
     private static partial int close(int fd);
