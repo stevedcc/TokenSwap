@@ -74,6 +74,7 @@ jobs:
         env:
           CI_REQUIRE_BWRAP: '1'
           CI_REQUIRE_LIBFIDO2: '1'
+          CI_REQUIRE_DASH: '1'
         shell: bash
         run: |
           set -o pipefail

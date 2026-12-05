@@ -155,3 +155,35 @@ public sealed class IcuFactAttribute : FactAttribute
     /// <summary>Whether this process normalises Unicode (false in invariant mode).</summary>
     public static bool HasIcu => "Jos\u00e9".Normalize(System.Text.NormalizationForm.FormD).Length == 5;
 }
+
+/// <summary>
+/// Brief T71 (#492): a fact that needs dash, Debian's and Ubuntu's <c>/bin/sh</c>. On Linux it runs when <c>dash</c> is on
+/// <c>PATH</c>, or when <c>CI_REQUIRE_DASH=1</c> (the Linux CI legs), where it is never skipped; otherwise it is skipped
+/// with a reason. An attribute can only skip, so each test starts with <see cref="RequireDash"/>, which fails under
+/// <c>CI_REQUIRE_DASH=1</c> when dash is missing (the <c>SandboxBed.CanRun</c> shape).
+/// </summary>
+public sealed class DashFactAttribute : FactAttribute
+{
+    public const string NotInstalledReason = "Needs dash (Debian's and Ubuntu's /bin/sh), which isn't installed here.";
+
+    public DashFactAttribute() =>
+        Skip = PlatformFacts.SkipHere(PlatformRequirement.Linux, "dash is Debian's and Ubuntu's /bin/sh")
+               ?? (Required || DashPath is not null ? null : NotInstalledReason);
+
+    private static bool Required => Environment.GetEnvironmentVariable("CI_REQUIRE_DASH") == "1";
+
+    /// <summary>dash's full path from <c>PATH</c>, or null.</summary>
+    public static string? DashPath =>
+        (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+            .Select(dir => Path.Combine(dir, "dash"))
+            .FirstOrDefault(File.Exists);
+
+    /// <summary>dash's full path; fails the test when it isn't on <c>PATH</c> (reached only under <c>CI_REQUIRE_DASH=1</c>).</summary>
+    public static string RequireDash()
+    {
+        var dash = DashPath;
+        if (dash is null)
+            Assert.Fail("CI_REQUIRE_DASH=1 but dash is not on PATH");
+        return dash;
+    }
+}

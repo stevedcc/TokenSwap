@@ -2,7 +2,7 @@
  * tswap - hardware-backed secret manager
  *
  * Build:   dotnet publish TswapCli/TswapCli.csproj -c Release
- * Install: tswap installscript > install.sh && bash install.sh
+ * Install: tswap installscript > installTswap.sh && bash installTswap.sh
  *
  * Entry point: hands the real console and process environment to CliHost, the composition
  * root (resolves the environment, wires real or test services, dispatches to a command).
