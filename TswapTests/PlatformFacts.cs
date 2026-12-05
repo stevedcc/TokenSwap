@@ -187,3 +187,44 @@ public sealed class DashFactAttribute : FactAttribute
         return dash;
     }
 }
+
+/// <summary>
+/// Brief T74 (E6): a fact that makes symbolic links. Skipped only on Windows, and only when
+/// <see cref="File.CreateSymbolicLink"/> throws <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/>
+/// there (an account without Developer Mode or the privilege); the skip reason says so.
+/// </summary>
+public sealed class SymlinkFactAttribute : FactAttribute
+{
+    public SymlinkFactAttribute() => Skip = SymlinkProbe.SkipReason.Value;
+}
+
+/// <summary>Brief T74: the theory form of <see cref="SymlinkFactAttribute"/>.</summary>
+public sealed class SymlinkTheoryAttribute : TheoryAttribute
+{
+    public SymlinkTheoryAttribute() => Skip = SymlinkProbe.SkipReason.Value;
+}
+
+internal static class SymlinkProbe
+{
+    public static readonly Lazy<string?> SkipReason = new(() =>
+    {
+        if (!OperatingSystem.IsWindows())
+            return null;
+        var dir = Directory.CreateTempSubdirectory("tswap-link-probe-").FullName;
+        try
+        {
+            var target = Path.Combine(dir, "target");
+            File.WriteAllText(target, "");
+            File.CreateSymbolicLink(Path.Combine(dir, "link"), target);
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return $"File.CreateSymbolicLink threw {ex.GetType().Name} on this Windows account (no Developer Mode or symlink privilege).";
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    });
+}

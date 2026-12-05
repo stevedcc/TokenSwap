@@ -134,8 +134,9 @@ Decisions made in brief T4 (the design reasoning is in `MULTI_MACHINE_KEYING.md`
    keys; a version 2 keyring is refused first, before sudo and any unlock), appends the new slot (its own slot id and X25519 keypair) to this machine's keyring,
    backs up `config.json` first and prints the slot's fingerprint. This is how a TPM vault on
    the router gets the owner's keys: plug each key into the router and run it.
-6. **`slot request`** enrols one key and its request file (format version 2) carries the slot's
-   blob; `slot approve` copies it into the approve file (format version 2), and `slot accept`
+6. **`slot request`** enrols one key and its request file (format version 3 since brief T74, with
+   `CreatedAt` and `ValidForSeconds`) carries the slot's blob; `slot approve` copies it into the approve
+   file (format version 3, with its own `CreatedAt` and `ValidForSeconds`), and `slot accept`
    checks it against its own pending copy (`Config.PendingSlotHwBlob`), re-derives `KEK_slot`
    from the key and writes the blob into the new slot. A version 1 request (an older tswap's
    pair request) is refused with an actionable message. `slot approve` does not change the
@@ -314,10 +315,11 @@ slots, and `broker serve` refuses a FIDO2 own slot.
 `slot request --tpm` and `slot request --secure-enclave` enrol the joining machine's own hardware
 through the enrolment seam, exactly as `init --tpm` / `--secure-enclave` do:
 `HardwareServices.Enrolment(backend, testKey, requirePresence).Enrol()` returns a random `KEK_slot` and the
-backend's blob. `KEK_slot` is zeroed at once; the blob is kept as the pending slot's blob
+backend's blob. `KEK_slot` seals the pending slot's private key (brief T74, `Config.PendingSlotSealedKey`) and is
+then zeroed; the blob is kept as the pending slot's blob
 (`Config.PendingSlotHwBlob`) with `Config.Backend` set, and travels in the request file next to
 an optional `Backend` field (`"tpm"` / `"secure-enclave"`; omitted for a YubiKey request, which is
-byte for byte the version 2 format). With no flag the request is the one-YubiKey request above;
+byte for byte the request format of its version, now version 3 with `CreatedAt` and `ValidForSeconds`). With no flag the request is the one-YubiKey request above;
 the two flags are mutually exclusive.
 
 - **Validation.** A request or approve file that names TPM or Secure Enclave must carry a blob of

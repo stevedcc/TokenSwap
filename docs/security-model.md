@@ -144,8 +144,8 @@ host; `--batch` carries the files on the session's stdin and stdout (`slot appro
   labelled `[<user@host>] ` with control characters replaced; the interactive steps are the host's raw
   terminal, framed by local `On <user@host>: ...` and `Back on this machine.` lines. No failure message
   quotes what the host printed (only its `--version` line, sanitised, when the versions differ): a
-  partial approve file is a way into the vault while this machine's pending private key is in its
-  config.
+  partial approve file is a way into the vault for whoever can open this machine's pending request,
+  whose private key is sealed in its config (see [below](#enrolment-files-the-pending-key-and-expiry)).
 - **The shared SSH connection** (Linux and macOS): during the run, and up to 60 seconds after a crash
   (`ControlPersist`), another process of the same user on the joining machine can reuse the connection
   through its socket (in a 0700 folder of that user's). That gives it the SSH login, not sudo on the
@@ -157,6 +157,44 @@ your password on the host. For `--batch`, the recommended sudoers rule lets the 
 process running as that user on the host can then approve a request, which hands out a way into the
 vault: the same class of risk as `export`, and the reason `slot approve` needs sudo at all. Give the
 rule only to a host account that runs nothing else untrusted.
+
+### Enrolment files: the pending key and expiry
+
+Brief T74 (#498, #499). What protects a machine's slot request between `slot request` and
+`slot accept`, and what the approve file and its copies are worth afterwards:
+
+- **The pending private key is sealed with the protection the finished slot will have.** `slot request`
+  enrols the device and gets the slot's own `KEK_slot` (the YubiKey's answer, with the stretched vault
+  password for a password slot; or the TPM's or Secure Enclave's sealed object, whose auth is the vault
+  password for a password slot). The private key is kept in `config.json` only encrypted under a key
+  derived from that `KEK_slot` (AES-256-GCM, bound to the slot id, the public key and the request's
+  window), so `config.json`, its backups and copies, together with the approve file, give `K_v` only to
+  someone who can also use this machine's device (and knows the password): the same as the finished
+  slot's copy in the keyring. tswap 0.3.3 kept it in plain text.
+- **Request and approve files expire after 7 days**, with 10 minutes allowed for clocks that differ.
+  The approve file's window is bound into the `K_v` wrap's associated data, so an edited time fails the
+  unwrap. What that doesn't bind: a crafted approve file chooses its own times, as it already chooses its
+  own `K_v` (see [Enrolling over SSH](#enrolling-over-ssh-what-slot-enrol---via-trusts)). The request
+  file has no integrity of its own; what counts is this machine's copy of the window in `config.json`,
+  which is bound into the seal, so neither an edited request file nor an edited `config.json` stretches
+  it. Expiry is a refusal by tswap, not a revocation: a copy of an approve file still holds `K_v`
+  wrapped to the slot's key, for whoever can open the pending key.
+- **`slot accept` deletes the approve file it read**, and every `approve.json` kept in
+  `<config folder>/enrol/`, once it has joined; `slot request` deletes the kept ones too. Copies
+  elsewhere are yours to delete.
+- **The password at accept.** A password slot's `slot accept` can no longer check the password against
+  the vault's verifier before the device sees it: the verifier needs `K_v`, and `K_v` now needs the
+  unsealed key. A mistyped password at accept therefore counts once against a TPM's dictionary-attack
+  lockout, as every unlock of the finished slot already does.
+- **0.3.3 files and keys.** Requests and approve files made by 0.3.3 (format version 2) are refused,
+  and a request pending since 0.3.3 can't be finished: request again. No 0.3.4 code writes the plain
+  key, and every config backup leaves it out. The enrolment commands, `init` and `tswap slots` remove it
+  first from `config.json` and every file beside it whose name starts with `config` (rewritten 0600, as
+  the folder's owner). The two are treated differently on purpose: the live `config.json` refuses the
+  command when the key can't be removed or checked (a write or read failure, a file that isn't JSON but
+  mentions it, a symbolic link whose target holds it, a file that changed meanwhile), so no later message
+  claims it is gone; an old copy only gets a note, so an old backup can't block the command that would
+  clean the live file. Copies in other folders, under other names, or as hard links are not found.
 
 ## Threat model and non-goals
 

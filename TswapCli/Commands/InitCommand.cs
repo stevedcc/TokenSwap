@@ -133,6 +133,9 @@ public sealed class InitCommand : ICliCommand
         if (fido2)
             Fido2SlotEnrolment.Require(ctx, serial);
 
+        // Brief T74 D5: a 0.3.3 plain pending key is removed first, before the question and the backup.
+        LegacyKeySweep.Run(ctx);
+
         // Ruling 4: any other config.json (a pending 'slot request', say) gets what init always did:
         // ask, back it up. Read through GuidedPrompts so a stray Yubico OTP line is not an answer.
         if (fileStore.Owner.FileExists(fileStore.ConfigFile))
@@ -486,6 +489,8 @@ public sealed class InitCommand : ICliCommand
                 $"{vaultDir} has no keyring, so it is not a shared vault folder (yet). To make a new shareable vault there, run " +
                 $"'{ctx.Prefix} init --folder {vaultDir}' (with --tpm or --secure-enclave for this machine's hardware).");
         var keyring = folderStore.ReadKeyring();
+        // Brief T74 D5: a 0.3.3 plain pending key is removed first, before the question and the backup.
+        LegacyKeySweep.Run(ctx);
 
         if (fileStore.Owner.FileExists(fileStore.ConfigFile))
         {

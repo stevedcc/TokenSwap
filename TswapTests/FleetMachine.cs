@@ -52,6 +52,9 @@ public sealed class FleetMachine : IDisposable
     /// <summary>Brief T34: the seam of <c>slot enrol</c>'s local file access (null: none).</summary>
     public TswapCli.Commands.EnrolFileSeams? EnrolSeams { get; set; }
 
+    /// <summary>Brief T74: the seams of <c>slot accept</c>'s and <c>slot request</c>'s files, sweep and secrets (null: none).</summary>
+    public TswapCli.Commands.AcceptFileSeams? AcceptSeams { get; set; }
+
     /// <summary>
     /// Guided init: the chip this machine's <c>init</c> sees, instead of the one <see cref="SecureEnclave"/> /
     /// <see cref="Tpm"/> give (null: those), e.g. a chip that is present but unusable.
@@ -209,6 +212,7 @@ public sealed class FleetMachine : IDisposable
             MigrationSeams = MigrationSeams,
             StagedSeams = StagedSeams,
             EnrolSeams = EnrolSeams,
+            AcceptSeams = AcceptSeams,
             Time = Time ?? TimeProvider.System,
             ChipProbe = ChipOverride ?? (() => new MachineChip(SecureEnclave is not null ? HardwareBackend.SecureEnclave : Tpm is not null ? HardwareBackend.Tpm : null, null)),
             Fido2 = fido2,

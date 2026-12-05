@@ -203,7 +203,7 @@ public class RecoverySlotWrapTests
     }
 
     // The X25519 shared secret and the KEK derived from it are zeroed once a wrap or unwrap is done with them, also
-    // when the unwrap fails (code review of #216, F3).
+    // when the unwrap fails (code review of #216, F3); and the wrap's ephemeral private key too (brief T74 D3).
     [Fact]
     public void WrapAndUnwrap_ZeroTheSharedSecretAndTheKek()
     {
@@ -218,8 +218,24 @@ public class RecoverySlotWrapTests
         tampered[^1] ^= 1;
         Assert.Throws<TswapException>(() => RecoverySlotWrap.Unwrap(tampered, ephemeralPublicKey, recoveryKeyPair.PrivateKey, FormatVersion, VaultId, K, SlotId));
 
-        Assert.Equal(6, released.Count); // a shared secret and a KEK for each of the three calls
+        Assert.Equal(7, released.Count); // a shared secret and a KEK for each of the three calls, and the wrap's ephemeral private key
         Assert.All(released, secret => Assert.Equal(new byte[32], secret));
+    }
+
+    // Brief T74 D3 (owner decision 5): the wrap's ephemeral private key is released in Wrap's finally, so it is zeroed
+    // also when the wrap fails after the key was made.
+    [Fact]
+    public void Wrap_LowOrderKey_StillReleasesTheEphemeralKey()
+    {
+        var vaultKey = RandomNumberGenerator.GetBytes(KeyringFormat.VaultKeySize);
+        List<byte[]> released = [];
+        using var _ = RecoverySlotWrap.ObserveReleasedSecrets(released.Add);
+
+        Assert.Throws<TswapException>(() => RecoverySlotWrap.Wrap(
+            vaultKey, new byte[SlotKeyPair.KeySize], FormatVersion, VaultId, K, SlotId));
+
+        var ephemeral = Assert.Single(released); // no shared secret or KEK was made
+        Assert.Equal(new byte[SlotKeyPair.KeySize], ephemeral);
     }
 
     [Fact]

@@ -364,8 +364,9 @@ work, reusing the per-slot X25519 keypair above:
 
 - `slot request` on the new machine — enrols one YubiKey, or with `--tpm` / `--secure-enclave`
   this machine's own TPM or Secure Enclave (brief T5), and emits its X25519 public key and the
-  slot's hardware blob (request file format version 2; a version 1 pair request from an older
-  tswap is refused with a message to request again).
+  slot's hardware blob (request file format version 3 since brief T74; a version 1 pair request
+  from an older tswap is refused with a message to request again, a version 2 request from 0.3.3
+  with its own message).
 - `slot approve` on an already-enrolled machine — unlocks, wraps `K_v`, emits the slot with the
   blob, and records the approval (`ApprovedSlots`). It does not change its own keyring yet.
 - `slot accept` on the new machine — imports the slot, re-wraps under its own hardware `KEK_slot`
@@ -385,6 +386,33 @@ enrolment reinstates the fingerprint as the primary control** — see "Deferred 
 
 **Document plainly, once implemented: move these two files yourself; do not drop them in the
 sync folder.** Automating the exchange over the transport is v1 work, not a v0 shortcut.
+
+### Format version 3: expiry and the sealed pending key (brief T74, #498, #499)
+
+- **Both files carry `CreatedAt` and `ValidForSeconds`** (JSON numbers: Unix seconds, UTC, and a
+  duration in seconds). tswap writes its own clock reading and 7 days; readers take `CreatedAt` from 1
+  to 253399708799 and `ValidForSeconds` from 1 to 2592000 (30 days), so a later setting needs no format
+  change. A file is valid from 10 minutes before `CreatedAt` until `CreatedAt + ValidForSeconds`. The
+  files are read through a context that refuses a member given twice; numbers must be number tokens.
+- **Why version 3 and not two optional members:** readers skip members they don't know, so a 0.3.3
+  reader would have read a file with them and ignored the expiry. Version 3 makes 0.3.3 refuse every new
+  file instead ("Use a matching tswap version on both machines"), and 0.3.4 refuses version 2 with its
+  own message. **Any new member of the request or approve file needs a version bump** for the same
+  reason (`VaultPasswordJoinTests.ApproveFile_UnknownMember_IsIgnored` pins that unknown members are
+  skipped; the receipt codec is strict instead).
+- **The approve file's window is bound into the `K_v` wrap:** its AAD is `BuildAad(...)` followed by
+  `"tswap/approve-validity/v1"` (25 ASCII bytes) ‖ int64 big-endian `CreatedAt` ‖ int64 big-endian
+  `ValidForSeconds` (41 bytes). Every other wrap (machine slots, the recovery slot) keeps its AAD
+  unchanged.
+- **The pending key is sealed under `KEK_slot`** (`PendingSlotKeySeal`): key = HKDF-SHA256(ikm =
+  `KEK_slot`, salt empty, info = `"tswap/pending-slot-key/v1"` ‖ slot id, 32 bytes); AES-256-GCM with a
+  fresh 12-byte nonce over the 32-byte private key; AAD = the same label ‖ slot id ‖ slot public key ‖
+  int64 BE `CreatedAt` ‖ int64 BE `ValidForSeconds`; stored as nonce ‖ tag ‖ ciphertext (60 bytes) in
+  `Config.PendingSlotSealedKey`, with the window in `PendingRequestCreatedAt` and
+  `PendingRequestValidForSeconds`. A derived key rather than `KEK_slot` itself keeps it apart from the
+  finished slot's wrap under the same `KEK_slot`. `slot accept` checks this machine's copy of the window,
+  never the request file's. The plain `PendingSlotPrivateKey` of 0.3.3 is never read or written
+  (`JsonIgnore(Always)`) and is swept from the config folder (security-model.md, "Enrolment files").
 
 <a id="fleet-enrollment-receipts-merge-and-the-recovery-key-brief-t5-issues-190-152-187"></a>
 
@@ -675,10 +703,14 @@ open the vault, followed by the verifier.
 **Joining.** `slot request --password` reads `vault-password` (from `--vault-dir` or this machine's
 config) and seals a TPM / Secure Enclave request with the typed password; the pending config keeps a
 copy of the file (`PendingVaultPassword`). `slot approve` puts the approver's file into the approve
-file (`VaultPassword`; the approve file stays version 2, which 0.1.x readers ignore). `slot accept`
-refuses unless the three copies are byte-identical, asks once, checks the verifier with the recovered
-`K_v` before any hardware call, then recovers `KEK_slot` with the password; a TPM refusal after a
-verified password means the request was sealed with a different one
+file (`VaultPassword`, an optional member when it was added; the approve file is version 3 since brief
+T74 for its expiry). Since T74 a YubiKey request asks for the password too and seals the pending key
+with the v2 `KEK_slot`. `slot accept` refuses unless the three copies are byte-identical, asks once,
+recovers `KEK_slot` with the password (a TPM or Secure Enclave refusing it: `That password doesn't
+open this machine's pending slot request.`), unseals the pending key (on a YubiKey password slot a
+wrong password shows here, with the same text), unwraps `K_v`, and only then checks the verifier: the
+verifier needs `K_v`, which needs the unsealed key. A password that opens the pending key but isn't
+the vault's means the request was made with a different one
 (`The password typed at 'slot request' differs; run 'slot request' again.`).
 
 ## The landmine: threshold downgrade
