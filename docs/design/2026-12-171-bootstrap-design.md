@@ -48,7 +48,8 @@ locations, never a value.
 - `.env`, `.properties` and other config formats;
 - sequence entries, anchored or tagged values and flow collections (#171 decision 2: refused and reported in v1;
   converted in 0.4 by B5b);
-- an interactive operator mode that shows values under sudo;
+- an interactive operator mode that shows values under sudo, beyond `rule add attach-setting`, which shows the one
+  value at its location on the operator's terminal (GLM r13 M1);
 - rotating the extracted secrets;
 - rewriting git history.
 
@@ -68,6 +69,7 @@ locations, never a value.
 tswap extract <file|folder>... [--dry-run] [--json] [--prefix <prefix>]
 tswap extract rule list
 sudo tswap extract rule add|remove key-word|value-prefix|exclude-key|exclude-path|attach-setting <text>   (the root-owned rules file)
+sudo tswap extract rule move attach-setting <old location> <new location>
 ```
 
 The name is #171's working name. It sits beside tswap's other verbs (`ingest`, `create`, `redact`); `import` and
@@ -259,7 +261,12 @@ makes the run unverified. NativeAOT ignores `DOTNET_STARTUP_HOOKS`.
 - the agent can't ptrace it: Yama's `ptrace_scope` is at least 1 and the agent isn't tswap's ancestor, or the agent
   runs as another user. The upstream default is 1 (`security/yama/yama_lsm.c`), but some distributions ship 0, Fedora
   among them. Check with `cat /proc/sys/kernel/yama/ptrace_scope` (GLM r7 M11). The owner has set it to 1. MiMo r8 M9:
-  the Linux Mint claim couldn't be verified and is dropped.
+  the Linux Mint claim couldn't be verified and is dropped;
+- for attach entries, the agent can't type into the operator's terminal: no `TIOCSTI` (on Linux `rule add` refuses
+  unless `/proc/sys/dev/tty/legacy_tiocsti` is `0`; macOS has no such switch, so there it is a stated condition), and
+  no multiplexer or terminal emulator the agent can send keys to (MiMo r13 C1-a). Writing to the terminal is not
+  enough: a forged display can mislead the operator, but `rule add` records only a value the operator typed and that
+  equals the file's value, so copying a forged display refuses.
 
 The process's root directory is not proved. A setuid helper that `chroot()`s a user into a tree the user can write
 would also present a root-owned file the agent chose. Setting that up needs root, which is outside the model (GLM r7
@@ -355,13 +362,14 @@ the operator rules file where R5 proves the namespaces (never on Windows), and t
   `operatorRulesReason` when ignored, unverified or unsupported (`not supported on Windows`; MiMo r11 M13);
 - `files`: `path`, `status` (`converted` | `unchanged` | `not-read`), and `reason`, `line` and `column` when known
   (`unchanged` files carry the reason `changed` or `write-failed` when a planned write didn't happen);
-- `items`: `path`, `line`, `column`, `keyPath` (redacted), `action` (`converted` | `left-in-place` | `suspicious` |
+- `items`: `path`, `line`, `column`, `keyPath` (redacted), `document`, `duplicate`, `action` (`converted` | `left-in-place` | `suspicious` |
   `attached` | `would-attach`; the last two carry `field` and the target secret's `name`, one item per target), `cause`
   (only `capability-url`, only on a converted item detected by rule C alone),
   `name` when stored, or for `elsewhere` the existing secret's name, `reused` (`new` | `run` | `vault` | `previous`),
   and `reason` on left-in-place items (a code from the refusal table; suspicious items have one text and no reason).
   For a hit in a comment, `keyPath` is `(comment)` and `line` is the comment's line;
-- `notes` (MiMo r10 I6, GLM r10 M3): an array of `{ code, path, line, keyPath, name?, field?, label?, reason? }`,
+- `notes` (MiMo r10 I6, GLM r10 M3): an array of `{ code, path, line, keyPath, document, duplicate, name?, field?,
+  label?, reason? }` (GLM r13 M4),
   where `code` is one of these:
   - `attach-refused`, with a `reason` (see "When it acts" for the order): `not-in-file`, `not-a-setting-key`,
     `never-suggest`, `no-shape`, `no-target` or `value-changed`;
@@ -487,12 +495,14 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
        values. A **URL** for C is any substring that starts `http://` or `https://`, case-insensitively, and runs to
        the first white space, quote, `<`, `>`, `` ` ``, `)`, `]`, `}`, `,` or `;`.
      - **A bare listed host** (MiMo r11 M5, MiMo r12 F-G, GLM r12 M11):
-       - **Host candidates:** C takes every maximal run of `[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\.?` in the value. A run
-         is bounded on each side by the start or end of the value or by any character outside `[A-Za-z0-9.-]`, so
-         backticks, `<`, `>` and `|` bound a run too.
-       - Each candidate is lowercased with `ToLowerInvariant`, with a trailing dot stripped.
-       - It is listed when it equals a capability-host entry or ends in `.` plus one. So `docs.ntfy.sh` and
-         `` `ntfy.sh/t` `` match.
+       - **Host candidates** (GLM r13 M5, MiMo r13 M-6): in a copy of the value with the Unicode full stops U+3002,
+         U+FF0E and U+FF61 read as `.` (as for a URL's host), C takes **every match** of the regular expression
+         `(?<![A-Za-z0-9-])[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+`, left to right (`Regex.Matches`). That is the one
+         definition. A match never ends in a dot, so `ntfy.sh..` and `docs.ntfy.sh.` give `ntfy.sh` and
+         `docs.ntfy.sh`, and `..ntfy.sh` gives `ntfy.sh`.
+       - Each candidate is lowercased with `ToLowerInvariant`.
+       - It is listed when it equals a capability-host entry or ends in `.` plus one. So `docs.ntfy.sh`,
+         `` `ntfy.sh/t` `` and `ntfy。sh/t` match.
 
        That covers `ntfy.sh/topic` and `curl https://hooks.slack.com/... -d x`.
      - **A host-looking token** (for trigger 3) is a host candidate, as above, immediately followed by `/` (GLM r11
@@ -501,7 +511,7 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
        1. the authority, which ends at the first `/`, `\`, `?` or `#`;
        2. percent-decoded once, with the Unicode full stops U+3002, U+FF0E and U+FF61 read as `.`;
        3. lowercased with `ToLowerInvariant`;
-       4. with user info and port removed, and a trailing dot stripped.
+       4. with user info and port removed, and every trailing dot stripped (GLM r13 M5).
 
        A URL whose host still can't be read is judged by its text alone: listed hosts are searched for in the URL's
        raw text as whole labels.
@@ -521,8 +531,8 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
           - It is not stored: a bare word under `trigger`, `share` or `sign` is too often a plain setting
             (`trigger: on_push`) to store fail-closed, but it is never silent (my call).
           - A typed number or boolean (`sign: true`) is not a string and is not reported.
-          - A value exclusion (a well-formed reference) silences the fallback; the operator's `exclude_keys` is the
-            remedy for the rest.
+          - The fallback is not a C hit. What silences it is its own column of the precedence table, and nothing
+            else (MiMo r13 M-1).
      - **The capability-host list** (moved here from the settings section; operators extend detection, not this
        list):
        - `ntfy.sh`;
@@ -538,12 +548,12 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
        It is converted with a marker, and never suggested as a setting.
      - **What keeps it from being converted** (MiMo r10 I4, GLM r10 I6, GLM r12 I1, MiMo r12 F-2). This is stated
        once here, and the precedence table's two C columns follow it:
-       - **`elsewhere`** beats it.
        - **The operator's `exclude_paths`:** the file isn't read at all.
        - **The operator's `exclude_keys`:**
          - a hit by trigger 1 or 2 is reported suspicious, `?`, exit 2;
-         - a trigger-3-only hit is silent;
-         - so is a trigger-3 fallback string, which is the operator's remedy for that noise.
+         - a trigger-3-only hit is silent.
+       - **Not `elsewhere`** (GLM r13 M3): the `elsewhere` scan skips spans the plan converts, so it replaces only a
+         suspicious or silent outcome on its span (see the compound rule).
        - **Not built-in key exclusions or value exclusions.** Renaming a key to `webhook_path`, `existing_webhook` or
          `webhook_name` can't hide one.
      - **The cost** (GLM r10 I4, GLM r11 minor 8; accepted, fail-closed):
@@ -581,11 +591,15 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
    - Value exclusions, being well-formed references, also silence Kubernetes and entropy hits.
    - Key exclusions leave entropy hits suspicious.
 
-   | Exclusion | K hit | V hit | F hit | Kubernetes hit | C hit, triggers 1-2 | C hit, trigger 3 only, and the C fallback | entropy hit |
-   |---|---|---|---|---|---|---|---|
-   | value exclusions (empty, null/bool, or the whole value one well-formed `${NAME}`, `{{ <path> }}`, `${{ <path> }}`, `vault:`/`ref+` reference or marker) | silent | `excluded-shape` | `excluded-shape` | silent | converted | converted (the fallback: silent) | silent |
-   | the operator's `exclude_keys` | silent | `excluded-shape` | `excluded-shape` | `excluded-shape` | suspicious | silent | suspicious |
-   | built-in key exclusions (`existing` as any word; last word `name`, `ref`, `file`, `path`) | silent | `excluded-shape` | `excluded-shape` | `excluded-shape` | converted | converted (the fallback: suspicious) | suspicious |
+   | Exclusion | K hit | V hit | F hit | Kubernetes hit | C hit, triggers 1-2 | C hit, trigger 3 only | the C fallback | entropy hit |
+   |---|---|---|---|---|---|---|---|---|
+   | value exclusions (empty, null/bool, or the whole value one well-formed `${NAME}`, `{{ <path> }}`, `${{ <path> }}`, `vault:`/`ref+` reference or marker) | silent | `excluded-shape` | `excluded-shape` | silent | converted | converted | silent | silent |
+   | the operator's `exclude_keys` | silent | `excluded-shape` | `excluded-shape` | `excluded-shape` | suspicious | silent | silent | suspicious |
+   | built-in key exclusions (`existing` as any word; last word `name`, `ref`, `file`, `path`) | silent | `excluded-shape` | `excluded-shape` | `excluded-shape` | converted | converted | suspicious | suspicious |
+   | none of the above | converted | converted | converted | converted | converted | converted | suspicious | suspicious |
+
+   The fallback and entropy have their own columns because neither is stored: with no exclusion they are suspicious,
+   not converted (MiMo r13 M-1).
 
    Why the cells are as they are:
    - A value exclusion means the value is a placeholder or no value, so a Kubernetes key holding `${VAR}` is a
@@ -601,12 +615,14 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
    - The message: `it has a secret's shape, a stored secret's value or a place in a Kubernetes Secret, but sits where
      tswap doesn't convert values.` (GLM r6 M5.)
    - **The compound rule, stated once** (MiMo r10 I4, MiMo r11 I1, GLM r11 minor 12):
-     1. The first exclusion row that matches the value picks the row, or none.
-     2. Each hit on the value takes its cell in that row: converted with no exclusion.
+     1. The first exclusion row that matches the value picks the row, or `none of the above`.
+     2. Each hit on the value, the C fallback and an entropy hit included, takes its cell in that row.
      3. The value's outcome is the strongest of those cells: converted beats `excluded-shape`, which beats
         suspicious, which beats silent.
-     4. `elsewhere` is decided before all of this, for its own span; a value it claims gets no other outcome (GLM r12
-        I1).
+     4. `elsewhere` comes after, in the rewrite's scan (GLM r13 M3, replacing round 12's "before all of this"). The
+        scan skips every span the plan converts or leaves in place with a reason. On a span whose outcome is suspicious
+        or silent, an `elsewhere` hit is reported instead. Converting comes first because it takes the value out of the
+        file; `elsewhere` leaves it there.
 
      So a value that is both a V hit and a C hit under a built-in exclusion is converted (C's cell), and under an
      operator exclusion it is `excluded-shape` (V's cell). The refusal table's `excluded-shape` row applies only when
@@ -615,9 +631,10 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
 4. **Detected** = (K, V, Kubernetes, F or C), not silenced by the table above, at any length. A non-string value (a number) counts too (#171 decision 4).
    - extract prints no short-value warning (`ValueWarnings.cs:14-18`): it states a length bound.
 5. **Suspicious, never stored.** Reported as `?`, exit 2, one item per span, in these cases (MiMo r12 F-H, GLM r12 M6):
-   - an entropy hit with no K, V, F, Kubernetes or C match;
-   - rule C's fallback (a plain string under a capability-word key path);
-   - a C hit by trigger 1 or 2 under the operator's `exclude_keys`;
+   - a value whose outcome under the compound rule is suspicious: an entropy hit, rule C's fallback (a plain string
+     under a capability-word key path) or a C hit by trigger 1 or 2 under the operator's `exclude_keys`, when no
+     other hit on the value converts it or makes it `excluded-shape`. A K match silenced by an exclusion doesn't count,
+     so an entropy hit under an operator-excluded K key is `?` (GLM r13 M2);
    - a V or capability-host hit in a comment.
    - The rule: Shannon entropy of at least 3.5 bits per code point over at least 20 code points, no white space,
      letters and digits both present, none of `/`, `.` or `:`.
@@ -786,7 +803,7 @@ Possibly settings (stored as secrets; the rule shown lets the operator keep each
 - **Exit code:** unaffected.
 
 **The operator rule** (owner decision, 2026-12-05: keep operator attach rules in v1 and fix them). The operator rules
-file holds an `attach_settings` list. Each entry binds **a location and one confirmed value**.
+file holds an `attach_settings` list. Each entry binds **a location and one value the operator typed**.
 
 **Grammar, one parser** (MiMo r12 F-A, F-B, F-C; GLM r12 M1, M2, I4). `AttachEntry.Parse` is the single definition,
 used by `rule add`, `rule remove`, the rules file's load and extract's matching.
@@ -796,16 +813,17 @@ used by `rule add`, `rule remove`, the rules file's load and extract's matching.
   - **Why this identity** (owner direction, MiMo r12 F-D, GLM r12 I4). A folder name is something the agent chooses;
     an absolute real path names one file on the machine.
   - **What it can't stop.** The agent can still replace that file's content, as it can edit any file it owns. The
-    confirmed value (below) is what stops that.
+    typed value's MAC (below) is what stops that.
   - **The costs, stated:**
-    - moving or renaming the clone makes its entries stop applying, so the values are stored as secrets and suggested
-      again;
-    - the path, home folder included, sits in the world-readable 0644 rules file;
+    - moving or renaming the clone makes its entries stop applying until `rule move` (see "After a move or rename");
+    - the path, home folder included, sits in the world-readable 0644 rules file, and in the report's rule line and
+      `--json` `rule` on stdout (MiMo r13 M-5);
     - a file whose path holds `#` or non-ASCII can't have an entry.
 - **`<key path>`** is segments joined by `.`, with `[n]` sequence indices. `n` is decimal from 0, without leading
   zeros. In a key, `\`, `.`, `#`, `[`, `]`, `~` and `@` are written `\\`, `\.`, `\#`, `\[`, `\]`, `\~` and `\@`.
   - So `"auth.token_url": …` prints `auth\.token_url`, while `auth: {token_url: …}` prints `auth.token_url`.
-  - A key holding white space, or a character outside printable ASCII, can't have an entry.
+  - An empty key, or a key holding white space or a character outside printable ASCII, can't have an entry (GLM r13
+    M7).
 - **`@<document>`** is mandatory: the 1-based document number, decimal, without leading zeros. An entry without it,
   as in the round-10 spelling, is malformed (MiMo r12 F-B).
 - **`~<n>`** picks the n-th key with that key path in that document, n ≥ 2, without leading zeros. `~1` is
@@ -821,63 +839,145 @@ used by `rule add`, `rule remove`, the rules file's load and extract's matching.
 
   So two different locations always give two different entries, and every valid entry parses back to exactly one
   location.
-- **The stored entry** in the rules file is a JSON object: `{ "location": "<printed form>", "value_sha256": "<64
-  lowercase hex>" }`. A string, an unknown key, a malformed location or a missing hash is a malformed file: exit 1,
-  as for every rules-file error (GLM r12 M12). An entry is never skipped.
+- **The stored entry** in the rules file is a JSON object with exactly three keys (MiMo r13 H-2, GLM r13 M7):
+  `{ "id": "<16 lowercase hex>", "location": "<printed form>", "value_mac": "<64 lowercase hex>" }`.
+  - `id` is drawn at random by `rule add` (`RandomNumberGenerator`) and never changes; the field label is made from
+    it.
+  - `value_mac` is defined under "The value's MAC" below.
+  - `AttachEntry.Parse` reads the whole entry, not only its location, and is the only definition of a valid one. A
+    string, a missing or unknown key, a malformed location, an `id` or `value_mac` of any other form, and two entries
+    with one `location` or one `id` all make the file malformed: exit 1, as for every rules-file error (GLM r12 M12).
+    An entry is never skipped.
 
-**`rule add`: the operator confirms the value** (owner direction, MiMo r12 F-E; closes the review-to-run window).
-`sudo tswap extract rule add attach-setting '<location>'` does all of this:
-1. **Checks:** R5's user-namespace check, a privileged process, and a controlling terminal (`/dev/tty`). Without one
-   it refuses, so a script can't add an entry blind.
-2. **Reads the location:** parses the location, opens the file at that real path read-only, without following links,
-   and reads it with T72's readers.
-3. **Requires a suggestion:** the value there must be one extract would suggest on the vault-free conditions (a K hit
-   under a setting key, a setting shape, no never-suggest cause that needs no vault). Otherwise it refuses with that
-   cause.
-4. **Asks the operator:** shows the value **on the terminal only**, never on stdout, stderr or a log:
+**`rule add`: the operator types the value** (owner direction; MiMo r12 F-E; MiMo r13 C1-a, C1-b, M-7; GLM r13 I2,
+M6). `sudo tswap extract rule add attach-setting '<location>'` does all of this, in order, and writes nothing before
+the last step:
+1. **Checks:**
+   - R5's user-namespace check and a privileged process;
+   - on Linux, `/proc/sys/dev/tty/legacy_tiocsti` reads `0`, so no process can push input into a terminal with
+     `TIOCSTI`. A missing or unreadable file refuses;
+   - a controlling terminal, opened as `ControllingTerminal.Open()` opens it. Without one it refuses.
 
-   `<location>: <value>. Keep this value as a field on its secret, visible to anyone who can run 'tswap field
-   show'? [y/N]`
+   Every prompt is written to that terminal and every answer read from it (`ITerminal`); nothing is read from stdin.
+   `ControllingTerminal` discards input typed ahead (`TCSAFLUSH`). End of input, or an empty answer, changes nothing.
+2. **Opens the vault, read-only** (MiMo r13 H-1, GLM r13 I1). It opens the invoking user's vault as `sudo tswap get`
+   does (`DirectoryOwnerMatcher`; whatever that path writes, it writes as the folder's owner, never as root). It loads
+   the records' metadata and derives the fingerprint keys and `K_attach` (below) from the vault key. It decrypts no
+   value and writes nothing to the vault.
+3. **Reads the location once** (GLM r13 M6, MiMo r13 M-7):
+   - parses it with `AttachEntry.Parse`;
+   - refuses a `<file>` that isn't its own real path;
+   - opens it read-only, without following links and without blocking (`O_NOFOLLOW | O_NONBLOCK`), then checks the
+     open descriptor: a regular file (a FIFO, a device or a folder refuses, so nothing hangs), whose real path
+     (`/proc/self/fd/<n>` on Linux, `F_GETPATH` on macOS) equals `<file>`. A parent folder may be the agent's, and
+     the process is root, so the descriptor is what is checked;
+   - applies extract's input admission checks to that descriptor: owned by the invoking user, one link, the size cap,
+     strict UTF-8, not matched by `exclude_paths`;
+   - reads it with T72's readers from that descriptor, **once**. Every later step uses this one read, and the file is
+     not read again;
+   - prints no parser or decoder message, as everywhere in extract.
+4. **Requires a suggestion, with the vault** (MiMo r13 H-1, GLM r13 I1). The value must pass every condition of
+   "Suggested, exactly" except the target: a K hit under a setting key, a setting shape, and **none of the
+   never-suggest causes**. With the vault open, that includes F, `FieldSecretCheck` against the vault's index and the
+   values a run would plan in this file, and the redaction of a key holding a stored value. The value must also pass
+   `FieldRules.NormaliseValue` (`FieldRules.cs:39-40`). Otherwise it refuses with that cause, before anything is shown
+   or recorded, so a value the vault knows as a secret never gets an entry.
+5. **Shows the value and asks the operator to type it** (MiMo r13 C1-a):
 
-   Anything but `y` changes nothing.
-5. **Writes the entry:** the location and the SHA-256 of the value's NFC UTF-8 encoding, under the lock and the
-   checks of the other lists. It never touches the vault or the invoking user's config folder.
+   ```
+   <location> holds: <value>
+   Beside it now: <key path of each target>
+   To keep this value as a field on its secret, visible to anyone who can run 'tswap field show',
+   type it here (it isn't echoed; an empty line cancels):
+   ```
 
-Adding an entry for a location again replaces its hash; this is how a deliberately changed setting is re-confirmed.
-`rule remove attach-setting '<location>'` removes it.
+   - The value is shown through `Validation.TerminalSafe`. Every setting shape is printable ASCII, so nothing is
+     escaped in practice; the escaping keeps the display safe if a shape ever widens (MiMo r13 M-3).
+   - The targets are shown as their key paths (redacted, as everywhere), so the operator sees where the value would
+     go as well as what it is (GLM r13 M10).
+   - The answer is read with the echo off (`ITerminal.ReadSecret`), normalised to NFC as the file's value is, and
+     compared byte for byte with the NFC value from step 3. A mismatch refuses with `the value typed doesn't match
+     the value at <location>; nothing was recorded.` It never says how they differ. The typed bytes are zeroed.
+   - **The typed match is the check; the display is a convenience.** A same-user process can write to the operator's
+     terminal and redraw it, so what the screen shows can't be trusted (MiMo r13 C1-a). An operator who copies a
+     forged display types a value that isn't the file's, and the match refuses. The operator types the value they
+     expect at that location, from their own knowledge of the setting.
+   - The house `(y/N)` question (`YesNo.cs`) is not used: typing the value is the confirmation (GLM r13 M10,
+     superseded).
+6. **Writes the entry** under the lock and the checks of the other lists: a new `id`, the location, and the MAC of the
+   NFC value from step 3. That is the value shown and typed; it is never re-read (MiMo r13 C1-b minor, GLM r13 M6).
 
-**What the hash discloses.** The rules file is world-readable, so anyone can test a guess against the hash. That
-discloses nothing more than attaching does: the operator confirmed the value as a non-secret setting, and once
-attached it is a visible field anyway. An operator who confirms a secret by mistake exposes it either way. This is the
-rule's stated residual (MiMo r12 F-F, GLM r12 M8).
+**Adding a location again** (MiMo r13 M-2, GLM r13 M1). The location goes through every step again, the typed match
+included. The entry keeps its `id`, so its label. Its `value_mac` is replaced when the value differs; when it is the
+same, nothing is written and a note says so (exit 0). This is how a deliberately changed setting is re-confirmed.
+`rule remove attach-setting '<location>'` removes the entry; it needs no vault and no terminal.
 
-**The operator is the check** (GLM r10 I1). The rule lines are for a person to read. Piping
-`possiblySettings[].rule` into a shell can't work, because `rule add` needs the terminal and a `y`.
+**`rule move attach-setting '<old location>' '<new location>'`** (MiMo r13 H-3, GLM r13 M8) keeps an entry's `id`,
+so its label, when the clone moves or the file is renamed. It runs steps 1 to 4 on the new location, checks that the
+value there matches the entry's `value_mac`, and replaces only the `location`. It asks for no typing, because the MAC
+already proves the value is the one typed at `rule add`. An old location with no entry, a new one that already has
+one, or a value that doesn't match, refuses and writes nothing.
+
+**The value's MAC** (MiMo r13 F-2 and H-1, GLM r13 I1; the coordinator's choice between a root-only key and a vault
+key):
+- `K_attach = HKDF(K_v, info = "tswap-extract-attach-v1")`, 32 bytes, no salt, beside the fingerprint and names keys
+  in `RecordKeyDerivation`.
+- `value_mac = HMAC-SHA256(K_attach, UTF-8(id) || 0x00 || the value's NFC UTF-8 encoding)`, as 64 lowercase hex.
+- extract derives `K_attach` when it unlocks the vault, as it derives the fingerprint keys, and compares with
+  `CryptographicOperations.FixedTimeEquals`.
+- **Why a vault key, not a root-only key.** extract runs as the vault user and must verify the MAC at fill time. A key
+  only root can read, beside the rules file, is out of its reach, so no entry could ever be verified; a key the vault
+  user can read is a key the agent can read. The vault key is the boundary tswap already uses for this: record format
+  3 keeps only keyed fingerprints, so that "no cleartext hash of any value exists to test guesses against"
+  (docs/security-model.md, "Recognising a value in the vault folder"). An entry follows the same rule.
+- **Why not in the vault's metadata.** That would make `rule add`, a root command, write the user's vault, and would
+  split one rule across two stores that can disagree. The entry lives in the rules file; the vault supplies only the
+  key.
+- **What anyone who can read the rules file learns:** that an entry exists, its location and its `id`. Without
+  `K_attach` the MAC tests no guess, offline or otherwise. A low-entropy value (five digits, a closed list) can't be
+  recovered from it, and a value that never attaches (no target, refused at fill time, a moved clone, a machine where
+  the rules aren't applied, the entry removed) is not exposed by the file. This holds from `rule add` on, not only
+  once a value is attached (MiMo r13 F-2, GLM r13 I1).
+- **What is left: an online test.** An agent that writes a guess at a ruled location and runs extract learns from the
+  outcome (attached or `value-changed`) whether it equals the entry's value. Each guess costs a run that stores the
+  guess as a secret and replaces it in the file with a marker. Once attached, the value is a visible field anyway
+  (`tswap field show` needs no sudo). Stated residual.
+- **One vault.** An entry verifies only under the vault whose key made it, the invoking user's at `rule add`. A run
+  with any other vault gets `value-changed`, the fail-closed outcome.
+- `rule remove` stops future attaching. It can't take back what a field has already shown.
+
+**The operator is the check** (GLM r10 I1, MiMo r13 C1-b, GLM r13 I2). The rule lines are for a person to read. An
+unattended run can't add an entry: `rule add` needs a controlling terminal and the value typed on it, and reads
+nothing from stdin, so `echo y | sudo …`, `printf '<value>\n' | sudo …`, or piping `possiblySettings[].rule` into a
+shell, writes nothing. A wrapper that drives a terminal for the operator (`expect`, `script`, a multiplexer's
+`send-keys`) is acting as the operator. That is the operator's choice, as it is for sudo's own password prompt.
 
 **Where it counts.** Only where the operator rules file itself is applied: the namespaces proved (R5), the file's
 trust checks passed, Linux or macOS. Elsewhere the report's rule line reads `(operator rules aren't applied here:
 <reason>)`.
 
 **When it acts, at fill time** (MiMo r10 I5, GLM r10 I2, GLM r12 C1). An entry takes effect at its location only when
-every condition of "Suggested, exactly" holds in a real run, on the value **still in the file**, and the value's
-SHA-256 equals the entry's.
+every condition of "Suggested, exactly" holds in a real run, on the value **still in the file**, and the MAC of that
+value's NFC UTF-8 encoding, under the entry's `id`, equals the entry's `value_mac` (MiMo r13 H-4).
 - That includes `FieldSecretCheck` against the vault and this run's planned values.
 - **The binding is to the value, not to a target or a field.** Whatever secret sits beside it, and in whatever run,
-  only the confirmed value can attach.
+  only the value typed at `rule add` can attach.
 - **Otherwise the entry does nothing.** The value keeps the outcome it would have without the entry: stored with a
   marker as a K hit, silent under an exclusion, or untouched when it isn't a K hit. The note `attach-refused` names
   the first reason that applies:
   1. `not-in-file`;
   2. `not-a-setting-key`;
-  3. `never-suggest`;
+  3. `never-suggest`. Its text adds `if this value is a secret, remove the entry: sudo tswap extract rule remove
+     attach-setting '<location>'` (GLM r13 I1);
   4. `no-shape`;
   5. `no-target`;
-  6. `value-changed`: the value's hash differs from the entry's.
+  6. `value-changed`: the value's MAC differs from the entry's.
 
-**The guarantee, stated precisely.** An entry can attach only the one value its operator confirmed on the terminal,
-and only while that value still passes every fill-time check. It can attach that value to every target that sits
-beside it, in this run or later. Since the value was confirmed as a visible setting, that exposes nothing the field
-doesn't already show.
+**The guarantee, stated precisely.** An entry can attach only the one value that was in the file when `rule add` read
+it and that its operator typed on the terminal, and only while that value still passes every fill-time check. It can
+attach that value to every target that sits beside it, in this run or later. Since the operator typed it as a visible
+setting, that exposes nothing the field doesn't already show. Like every operator rule, this rests on the conditions
+in "So the rules guarantee is conditional", which include the operator's terminal (MiMo r13 C1-a).
 
 **The target secret, stated once.** The secrets the value may go to are:
 - those in the same mapping that this run stores or reuses;
@@ -899,8 +999,8 @@ start with the stem; if none do, or the stem is empty, to every target. With no 
 **A value whose attachment is dropped at the write** (`field-kept`, `field-name-collision`, any `field-skipped-*`) is
 converted, stored with a marker as any K hit. It is never left in place (GLM r12 I3).
 
-**The dry run.** T72b has no vault, so it reports `would attach (subject to the vault check)` after the vault-free
-conditions and the hash. Those are the key, the shape, V, entropy, `LooksRandom`, the PIN/OTP and capability words,
+**The dry run.** T72b has no vault, so it can't check the MAC. It reports `would attach (subject to the vault
+check)` after the vault-free conditions. Those are the key, the shape, V, entropy, `LooksRandom`, the PIN/OTP and capability words,
 Kubernetes, the exclusions, a redacted segment, and F against this run's planned values. From B3 on, a dry run opens
 the vault's metadata and runs every condition.
 
@@ -923,11 +1023,13 @@ the vault's metadata and runs every condition.
    - runs of `-` collapsed, the ends trimmed, cut to 64 characters, so it matches `NamePattern`,
      `^[a-z0-9_-]{1,64}\z` (`FieldRules.cs:28-29`);
    - a name equal to `consumers`, `source`, `kind`, `expires`, `rotate` or `plain-type` gets `setting-`.
-3. **The `--by` label** is `extract:` plus the first 16 hex digits of SHA-256 over the entry's printed location (GLM
-   r12 C1, M2). The location is canonical and injective, so `"a.b"` and `a: {b: …}` get different labels.
+3. **The `--by` label** is `extract:` plus the entry's `id` (MiMo r13 H-3, GLM r13 M8, replacing round 12's hash of
+   the location). The `id` is drawn at `rule add` and kept by a re-add and by `rule move`, so the label doesn't change
+   when the file does. Two entries never share an `id` (a malformed file otherwise), so they never share a label.
 4. **Ownership,** stated once, judged on the record as it was before this run and compared after NFC, as
    `FieldEdits.Apply` does (GLM r12 M9, MiMo r12 F-I):
-   - a live field with this entry's label: set to the confirmed value (unchanged if it already holds it);
+   - a live field with this entry's label: set to the value in the file, in its NFC form, whose MAC matched
+     (unchanged if it already holds it; MiMo r13 H-4);
    - a live field with any other label, or a delete marker of any label: kept, with `field-kept`;
    - no field: the first attachment in input order writes it, and every later one gets `field-name-collision`.
 5. **The trial write.** For each record, extract checks the complete edit list before writing it: its own
@@ -947,21 +1049,41 @@ the vault's metadata and runs every condition.
    - One run can also attach a field holding a value the other run stores at the same moment. The next run's
      `FieldSecretCheck` refuses such a field write; an existing field isn't re-checked. Stated residual.
 
+**After a move or rename** (MiMo r13 F-4/H-3, GLM r13 M8). Without `rule move`, the entry names a path that no
+longer exists, and acts nowhere (`rule list` still lists it). At the new path the value is a K hit with no entry: the
+next run stores it with a marker and suggests it again. A field the entry attached earlier stays, with its label. The
+remedies:
+- **before the next run:** `rule move` to the new path. The `id` and the label stay, and the next run attaches as
+  before;
+- **after a run has stored it:** take it back as below, using `rule move` in place of `rule add`;
+- a fresh `rule add` at the new path draws a new `id`. The old field, under the old label, is then `field-kept`, and
+  the value is converted on every run until the operator removes that field with `tswap field unset NAME FIELD`
+  and runs again.
+
 **Taking a stored value back as a setting** (GLM r12 I3, replacing the `field adopt` steps of round 11). To turn
 a value that an earlier run stored as secret `S` into a field, the human:
-1. reads it with `sudo tswap get S`, which prints it on the terminal by design, and puts it back in the file in place
+1. checks that `S` holds nothing else: its `consumers` field lists every occurrence extract recorded. Deleting `S`
+   breaks every other marker that fills from it, and a value used as a secret elsewhere is not a setting (GLM r13
+   M9);
+2. reads it with `sudo tswap get S`, which prints it on the terminal by design, and puts it back in the file in place
    of the marker;
-2. deletes `S` with `sudo tswap delete S`, because `FieldSecretCheck` would otherwise refuse a field holding a
-   stored value;
-3. confirms it with `sudo tswap extract rule add attach-setting '<location>'`;
-4. runs extract.
+3. deletes `S` with `sudo tswap delete S`, because `rule add` and the fill-time `FieldSecretCheck` would otherwise
+   refuse a value the vault holds;
+4. confirms it with `sudo tswap extract rule add attach-setting '<location>'`, typing the value (or `rule move`, for
+   an entry whose clone moved);
+5. runs extract.
 
-The field is then written with the entry's label, so the steady state holds. No `@fields.json` file and no `field
-adopt` are involved (GLM r12 M7, MiMo r12 F-M). Steps 1 and 2 are sudo commands that already write the vault as its
+The order stays (MiMo r13 M-4 and GLM r13 M9, rejected with reason): `rule add` now checks the vault and refuses a
+value `S` still holds, so `S` must go first. If `rule add` then refuses or is abandoned, nothing is lost: the value is
+in the file, and the next run stores it again.
+
+The field is then written with the entry's label, so the steady state holds, unless a field of that name with
+another label exists (see "After a move or rename"). No `@fields.json` file and no `field
+adopt` are involved (GLM r12 M7, MiMo r12 F-M). Steps 2 and 3 are sudo commands that already write the vault as its
 folder's owner, as every sudo vault command does (`DirectoryOwnerMatcher`). The "refusing privilege" rule is about
 extract itself, so there is no conflict (MiMo r12 F-L, rejected as a conflict with evidence).
 
-**Disclosure.** A field is visible data. In v1 only a value an operator confirmed on the terminal is put there, and
+**Disclosure.** A field is visible data. In v1 only a value an operator typed on the terminal is put there, and
 only past every never-suggest check.
 
 **Upgrade path.** An attached field is an ordinary field. `--json` gains `possiblySettings`, `notes` and
@@ -1039,6 +1161,9 @@ can write may hold one.
   - **Nothing else.** The commands never resolve or touch the invoking user's config folder, the vault or any file
     outside `/etc/tswap`. Under sudo, `CliEnvironment.ResolveConfigDir` would map to the user's folder
     (`CliEnvironment.cs:269-325`), and touching it would leave root-owned files there (the `slot merge` bug class).
+    **The one exception** is `rule add|move attach-setting` (GLM r13 M1): it reads the one input file it names, and
+    opens the invoking user's vault read-only as `sudo tswap get` does, which writes anything it writes as the folder's
+    owner. Neither leaves a root-owned file in the user's folder (see "The operator rule").
   - **The folder:** `/etc/tswap` is created when missing with `mkdir` mode 0700, then chmodded 0755 once it is
     checked to be root's, so a permissive umask leaves no window. An existing folder that fails extract's checks
     refuses the command, naming the reason. It is never repaired silently.
@@ -1048,7 +1173,8 @@ can write may hold one.
   - **Check and validate first.** The current file must pass extract's trust checks and validation before any change;
     a file that fails either is refused with the reason, for root to fix by hand (MiMo r4 N10).
   - **Idempotent.** `add` of an entry already there, or `remove` of one that isn't, changes nothing and prints a note
-    (exit 0). Every run, including a no-op, removes orphan temporary files **after taking the lock**, so a concurrent
+    (exit 0). For `attach-setting` the input is a location, so `add` of one already there runs the full flow again (see
+    "Adding a location again"; MiMo r13 M-2, GLM r13 M1). Every run, including a no-op, removes orphan temporary files **after taking the lock**, so a concurrent
     run's live temporary is never touched (GLM r4 M11, GLM r5 minor 2, MiMo r5 minor d).
   - **The write:** a temporary file `.detection-rules.json.<8 hex>.tmp` in `/etc/tswap`, created exclusive with mode
     0600 at creation (`UnixCreateMode`, as `FileOwnership.cs:455-461` does), written and fsynced, then chmodded 0644,
@@ -1058,8 +1184,9 @@ can write may hold one.
   - **The help text** says a rule is a word or a short prefix, never a whole value: it sits in argv, the shell history
     and a world-readable file.
 
-  The commands need no vault and no unlock. The vault user reads the 0644 file, and so does the agent: the rules are
-  not secret, only their integrity matters.
+  The commands need no vault and no unlock, except `rule add|move attach-setting`. The vault user reads the 0644
+  file, and so does the agent. The rules are not secret: an attach entry holds a location, an `id` and a MAC that tests
+  no guess without the vault key (see "The value's MAC"; GLM r13 M1). Only their integrity matters.
 - **Test seams:** `DetectionRulesFile.Location` holds the path and the ownership reader, and `NamespaceProbe` the
   pidfd and namespace system calls; tests replace them. No environment variable can move the path or skip the check.
 - **`exclude_paths`:** an entry is a relative path with `/` between folders, optionally ending `/**`. It is matched
@@ -1084,8 +1211,8 @@ can write may hold one.
   - an empty or non-printable entry;
   - a prefix shorter than 3 or longer than 32 characters;
   - a malformed path (empty segment, `.`, `..`, a leading `/`, `\`, or a wildcard other than a final `/**`);
-  - a malformed `attach_settings` entry (no `#`, a wildcard in its path, a key path outside its grammar, over 512
-    characters).
+  - an `attach_settings` entry that `AttachEntry.Parse` refuses. That parser is its only definition (MiMo r13 H-2,
+    GLM r13 M1); `*` is an ordinary file-name character there.
 
   A duplicate within a file, or a word equal to a built-in one, loads with a warning and counts once (as T68b does for
   shapes). A hand edit can't lock every run out with exit 1 that way (MiMo r3).
@@ -1526,12 +1653,14 @@ The owner, to the controller, 2026-12-04: "leaving secrets in place will burn th
     renaming keys, which changes a suggestion, never what is stored;
   - **equality:** "already in the vault as X", as `tocomment` reports today;
   - **`kind`:** which built-in class matched;
-  - **attached settings:** in v1 only a value an operator confirmed on the terminal is attached, past every
+  - **attached settings:** in v1 only a value an operator typed on the terminal is attached, past every
     never-suggest check. The "possibly settings" section prints a key and a location, never a value;
-  - **a confirmed value's hash:** the rules file is world-readable, so a guess can be tested against the
-    `value_sha256` of an entry. The value is a setting the operator confirmed as non-secret and is a visible field
-    once attached, so this adds no exposure. Whether a guess at a ruled location attaches or gives `value-changed`
-    is the same disclosure (MiMo r12 F-F, GLM r12 M8);
+  - **an attach entry:** its location and `id`, from the world-readable rules file. Its `value_mac` is keyed with
+    `K_attach`, derived from the vault key, so it tests no guess: from the file an agent learns only that an entry
+    exists at that location. The online test (a guess written at the location, then a run) is destructive and stated
+    with "The value's MAC" (MiMo r13 F-2, GLM r13 I1);
+  - **the value at a ruled location, on the operator's terminal:** `rule add attach-setting` shows it there, to the
+    operator who runs it, never on stdout, stderr or a log (GLM r13 M12);
   - **`plain-type`:** what type of scalar the secret is. It is needed for an exact unquoted fill (ruling R3). An agent
     can also probe it with `field set` and a `:plain` fill, which reveals the type and never the value;
   - **refused marker forms:** that a value can't be written in a given style. One structural bit, as `run` already
@@ -1553,9 +1682,10 @@ The owner, to the controller, 2026-12-04: "leaving secrets in place will burn th
       since built-in key exclusions don't apply to C.
     - The residual is stated with rule C: a word-only capability URL on an unlisted host, with no hook segment,
       under a neutral key, is neither stored nor reported (MiMo r10 I3).
-  - **Attaching binds a confirmed value** (GLM r12 C1, MiMo r12 F-E). An entry names one file by its real path
-    and one location in it, injectively. It holds the hash of the value the operator saw and confirmed on the terminal
-    at `rule add`.
+  - **Attaching binds a typed value** (GLM r12 C1, MiMo r12 F-E, MiMo r13 C1-a). An entry names one file by its
+    real path and one location in it, injectively. It holds a keyed MAC of the value that was in the file at `rule
+    add` and that the operator typed there.
+    - A forged terminal display can't change what is recorded: the typed value must equal the file's.
     - At fill time only that exact value attaches, beside any target, in any run.
     - Any other value there is `value-changed`: stored as a secret, never attached.
     - So the agent can't swap a value in after the review, and can't attach a second value by adding a target or
@@ -1575,9 +1705,10 @@ The owner, to the controller, 2026-12-04: "leaving secrets in place will burn th
   sufficient (see "The agent rule"). extract doesn't burn those secrets, because nothing
   has seen them; an agent that reads the file afterwards burns them as usual. Values in git history are reported as
   exposed: rotate them, then burn them.
-- **Refusing privilege** keeps a root run from writing a user's files or reading another user's vault. The two
-  `extract rule add|remove` are the exception: they write only the root-owned operator rules file, and never touch the
-  user's config folder.
+- **Refusing privilege** keeps a root run from writing a user's files or reading another user's vault. The
+  `extract rule` commands are the exception: they write only the root-owned operator rules file. `rule add|move
+  attach-setting` also read the one input file named and open the invoking user's vault read-only, as `sudo tswap
+  get` does; they leave no root-owned file in the user's folder.
 
 ## Briefs (split on dependency seams)
 
@@ -1616,21 +1747,24 @@ decisions there are superseded:
       - kept from conversion only as rule C states (two C columns in the table);
       - `cause: "capability-url"` printed when rule C alone matched;
       - listed hosts in comments reported `?`;
-    - the compound rule, stated once (with `elsewhere` first);
+    - the compound rule, stated once (`elsewhere` after the plan since round 13);
     - the OTP words, `Authorization` (the HTTP header name) and the code pairs as K words;
     - the pinned assignment `NAME` (left edge, leading dashes, last-word match, `key` whole and at 20 or more
       characters);
     - the `attach_settings` grammar of round 12:
       - `<absolute real path>#<key path>@<document>[~<n>]`, with one parser `AttachEntry.Parse` for every use;
       - `@<document>` mandatory, `~1` malformed, no leading zeros, `[n]` from 0;
-      - entries stored as `{ location, value_sha256 }`;
+      - entries stored as `{ id, location, value_mac }`, the whole entry validated by `AttachEntry.Parse` (a
+        duplicate `location` or `id` malformed; round 13);
       - `document` and `duplicate` in `items`, `possiblySettings` and `notes`;
       - a rule line printed only when the entry round-trips through the parser;
-    - `rule add attach-setting`'s confirmation: a terminal required, the value read and shown on `/dev/tty` only, `y`
-      required, the hash recorded;
+    - `rule remove attach-setting` (no vault, no terminal);
     - `keyPath` in `possiblySettings` redacted first, and a redacted segment anywhere in the key path as a
       never-suggest cause;
-    - the bare-host candidate runs; the two C columns; the fallback's scope and remedy;
+    - the bare-host candidates as every match of one regular expression, after reading the Unicode full stops as
+      `.`; every trailing dot stripped from a URL's host (round 13);
+    - the precedence table's columns for C triggers 1-2, C trigger 3 only, the C fallback and entropy, with a row for
+      no exclusion; `elsewhere` after the plan, replacing only suspicious or silent outcomes (round 13);
     - rule C's trigger 3 over URLs, bare listed hosts and host-looking tokens; other strings under a capability-word
       key path reported `?`; trigger 1 and 2 hits under an operator exclusion reported `?`; hook stems on any word of a
       segment; Unicode full stops and the authority's end;
@@ -1645,6 +1779,7 @@ decisions there are superseded:
     - the cause codes for shape failures;
     - the field-name, label, ownership and trial-write rules, which apply only to operator-attached values in B3 and
       B4;
+    - `rule add|move attach-setting`, which open the vault (`K_attach`, the full never-suggest set): B3 (round 13);
     - `notes` for field writes, which are also B3's;
     - anything for non-K setting keys (`issuer`, `jwks_uri`): round 9 attached them, v1 leaves them in the file
       (GLM r10 M13).
@@ -1659,10 +1794,10 @@ decisions there are superseded:
 | Brief | Provides | Consumes | When |
 |---|---|---|---|
 | T72 (B1a) parse layer | YamlDotNet, its lock files and Renovate rule (brief decision 3); the span scanner; YAML and JSON readers; depth cap; BOM; parser exceptions caught | | first |
-| T72b (B1b) detect + report | the R5 kernel check (pidfd; user and mount namespaces by inode, so operator rules need 6.17 or later; the `rule` commands need the user check only); settings beside a secret (reported, not written); and the unverified path (built-ins only, file never opened, warning, exit ≥ 2, `rule` commands refuse); not-read rules; detection (K, V, X, Kubernetes, entropy, comments); key scalars and redaction; the operator rules file and all `extract rule` commands; the repository file; names within the run; the report and `--json` (`operatorRules`); exit codes; `extract --dry-run` without the vault | T72 | after T72 |
+| T72b (B1b) detect + report | the R5 kernel check (pidfd; user and mount namespaces by inode, so operator rules need 6.17 or later; the `rule` commands need the user check only); settings beside a secret (reported, not written); and the unverified path (built-ins only, file never opened, warning, exit ≥ 2, `rule` commands refuse); not-read rules; detection (K, V, X, Kubernetes, entropy, comments); key scalars and redaction; the operator rules file and every `extract rule` command but `rule add|move attach-setting`; the repository file; names within the run; the report and `--json` (`operatorRules`); exit codes; `extract --dry-run` without the vault | T72 | after T72 |
 | T73 (B2) fill vocabulary v1 | the marker grammar and word allow-list (`json`, `plain`, `single`); engine choice; the new fill engine with verify-or-refuse; `plain-type`, its resolvers and every write path's rule; `check` `bad-marker`; `run {{@file}}` forms | T72's YAML layer (`TswapCore/Yaml/`, which T72 owns and T73 only uses) | after T72 merges |
 | B6 `check --plaintext` | statuses `plaintext` and `unreadable` | (none; `SecretMatcher` exists) | any time, before B3 |
-| B3 extract YAML | vault dedupe; fingerprint detection (F) and key redaction; `k8s-data` decoding; ingest; names and fields; operator-attached settings (the `attach_settings` fill-time checks, field names, labels, ownership, the trial write, `notes`); trial fill, `elsewhere`, verify, vault write, file write; leftovers and exit 3; the dry run with the vault; the agent rule. Converts the B3 rows | T72b, T73, B6 | after those |
+| B3 extract YAML | vault dedupe; fingerprint detection (F) and key redaction; `k8s-data` decoding; ingest; names and fields; operator-attached settings (`rule add|move attach-setting`: the terminal and `legacy_tiocsti` checks, the read-only vault open, the one hardened read, the full never-suggest set, the typed match, `K_attach` and `value_mac`; the `attach_settings` fill-time checks and MAC, field names, the `id` label, ownership, the trial write, `notes`); trial fill, `elsewhere`, verify, vault write, file write; leftovers and exit 3; the dry run with the vault; the agent rule. Converts the B3 rows | T72b, T73, B6 | after those |
 | B4 extract JSON | JSON planning and rewrite, operator-attached settings included | B3 | after B3 |
 | B5a block scalars | `literal`, `folded`, `strip`, `keep` and `indentN` in fill and extract | T73, B3 | v1 if ready |
 | B5b node positions | `node`, `nodeK` (sequence entries, properties, own line, document root, flow) | B5a | 0.4 (#171 decision 2) |
@@ -1700,6 +1835,8 @@ deterministic generator crosses these shapes:
     - an F hit under an operator-excluded key gives exit 3, never 0;
     - a capability URL under `webhook_path` (built-in exclusion) is converted;
     - V and C together take the stronger cell;
+    - an entropy hit under an operator-excluded K key gives `?` (GLM r13 M2, M11);
+    - a C URL whose scalar also holds a stored value: converted, no `elsewhere` item for it (GLM r13 M3);
   - a Kubernetes Secret with `stringData`, `data` (text and binary), a block scalar under `data:`, and a nested
     `data:` key elsewhere;
   - F under a harmless key;
@@ -1734,6 +1871,7 @@ deterministic generator crosses these shapes:
         /services/T000/B000/XXX` reported `?`;
       - hook stems on any word: `github-webhook`, `x-catch.php`;
       - `https://ntfy%2Esh/t` and a host with U+FF0E: matched;
+      - bare hosts `ntfy.sh..`, `docs.ntfy.sh.`, `..ntfy.sh` and `ntfy。sh/t`: matched (GLM r13 M5, MiMo r13 M-6);
       - a trigger-1 hit under an operator exclusion: `?`; a trigger-3-only hit there: silent;
       - in a comment: `?`;
     - an `attach_settings` entry:
@@ -1761,14 +1899,33 @@ deterministic generator crosses these shapes:
         - `rule add` and the rules-file load refuse:
           - a missing `@`, `@0`, `~1`, leading zeros, `[00]`;
           - a relative path, `.`, `..`, an empty segment, `#` in the path;
-          - an entry without `value_sha256`, and a string entry;
+          - a string entry; a missing, unknown or malformed `id` or `value_mac`; two entries with one `location` or
+            one `id`; an empty key (MiMo r13 H-2, GLM r13 M7, M11);
         - an entry for one real path doesn't act on a copy of the file elsewhere, or through a symbolic link;
-      - `rule add attach-setting` (MiMo r12 F-E, GLM r12 C1):
-        - refused without a terminal;
-        - refused at a location extract wouldn't suggest, with the cause;
-        - shows the value on `/dev/tty` only, never on stdout or stderr;
-        - writes nothing unless the answer is `y`;
-        - records the SHA-256 of the NFC value; adding it again replaces the hash;
+      - `rule add attach-setting` (MiMo r12 F-E, GLM r12 C1; MiMo r13 C1-a, C1-b, M-7; GLM r13 I2, M6, M11):
+        - refused without a controlling terminal, and on Linux when `legacy_tiocsti` isn't `0` or can't be read;
+        - `echo y | sudo …`, `printf '<value>\n' | sudo …` and a closed stdin: nothing written, because every answer
+          comes from the terminal;
+        - refused at a location extract wouldn't suggest, with the cause, the vault's included: a value equal to a
+          stored secret, one containing a stored value, an F hit, a key holding a stored value;
+        - refused: a path that isn't its own real path, a symbolic link, a FIFO (no hang), a device, a hard-linked or
+          oversized file, another user's file, an `exclude_paths` match, a value `NormaliseValue` refuses;
+        - a parent folder swapped for a link after parsing: refused by the descriptor's real path;
+        - shows the value on the terminal only, never on stdout or stderr; the typed value isn't echoed;
+        - a typed value that differs (a forged display copied): refused, nothing written, no hint of the difference;
+          an NFC-equivalent spelling: accepted;
+        - the file read once: a test reader that fails on a second read; a value changed after the read is recorded
+          as read, so the run gives `value-changed`;
+        - the rules file holds the `id` and `value_mac`, never the value or its unkeyed SHA-256 (I4 extended to the
+          rules file); the MAC differs under another vault key;
+        - added again: the same value writes nothing and prints a note; a new value replaces `value_mac` and keeps
+          `id`;
+      - `rule move attach-setting`: `id` and label kept; refused when the value at the new location doesn't match,
+        when the old location has no entry or the new one has; the next run attaches beside the moved file;
+      - a clone moved without `rule move`: stored and suggested again, the old field kept; a fresh `rule add` there
+        gives `field-kept` until `tswap field unset`, then attaches;
+      - an entry made under one vault, run with another: `value-changed`;
+      - `attach-refused: never-suggest` names `rule remove`;
       - `value-changed`:
         - a confirmed value attached, then a different value at the location: stored with a marker, suggested again,
           the field unchanged;
@@ -1776,12 +1933,13 @@ deterministic generator crosses these shapes:
         - a value swapped in between `rule add` and the run: `value-changed`;
       - the steady state: the confirmed value stays in the file and attached over several runs, never stored;
       - a dropped attachment (`field-kept`, a collision, a `field-skipped-*`): converted, never left in place;
-      - "Taking a stored value back": get, put back, delete, `rule add`, run. The field ends with the entry's label;
+      - "Taking a stored value back": consumers checked, get, put back, delete, `rule add` with the typed value, run.
+        The field ends with the entry's label;
     - for operator-attached values:
       - the stem rule and attach-to-all;
       - a marker beside it, including `NAME:previous`, a deleted and a burned secret;
       - ownership as stated once: this label set, another label or a delete marker kept, none written first-come;
-      - label uniqueness, and the label's separators;
+      - the label is `extract:<id>`, survives a re-add and `rule move`, and passes `FieldWhoSource.ValidateBy`;
       - `tr-TR` names;
       - the trial write: each own check's code, the cap drop order, the record's own edits left alone, and no
         exception message printed;
@@ -1958,6 +2116,47 @@ from the v1 suggestion data (which suggestions operators actually accept).
 
 ## Amendment history
 
+- **2026-12-05, review round 13** (MiMo: 1 Critical, 5 Important, 7 Minor; GLM: 2 Important, 12 Minor). The
+  coordinator's calls, all toward fail-closed:
+  - **The operator types the value** (MiMo C1-a, C1-b; GLM I2). A same-user process can redraw the operator's
+    terminal, so a shown value proves nothing. `rule add attach-setting` reads every answer from the controlling
+    terminal, never stdin, shows the value as a convenience, and takes the value typed with the echo off; it records
+    only when that equals the file's value (after NFC), from the one read. On Linux it refuses unless
+    `legacy_tiocsti` is `0`. The terminal is one of the stated conditions of the rules guarantee; "a script can't add
+    an entry blind" is restated as "an unattended run can't", with wrappers acting as the operator.
+  - **No guessable hash** (MiMo F-2/H-1, GLM I1). `value_sha256` is replaced by `value_mac`, an HMAC under `K_attach`,
+    derived from the vault key. A root-only key was rejected: extract runs as the vault user and couldn't verify it.
+    Vault-side storage was rejected: a root command would write the user's vault. From the rules file an agent learns
+    only that an entry exists at a location. `rule add` now opens the vault read-only and runs every never-suggest
+    cause, F and `FieldSecretCheck` included, so a stored secret never gets an entry. The online, destructive guess is
+    the stated residual.
+  - **A stable label** (MiMo F-4/H-3, GLM M8). Entries carry a random `id`; the label is `extract:<id>`. `rule move
+    attach-setting` keeps it across a move or rename, and "After a move or rename" states what happens without it
+    and the `tswap field unset` remedy.
+  - **One definition of a valid entry** (MiMo H-2, GLM M1, M7): the validation bullet defers to `AttachEntry.Parse`,
+    which reads the whole entry; a duplicate location or `id` and an empty key are malformed.
+  - **The value and the read** (MiMo H-4, M-3, M-7; GLM M6): the MAC is over the NFC value from the one read, at
+    `rule add` and at fill time; the field is set to the file's value in NFC; the read takes a regular file only,
+    checks the descriptor's real path and applies extract's input checks; the display goes through `TerminalSafe`.
+  - **Re-adding** (MiMo M-2, GLM M1): the full flow again, `id` kept, a note when nothing changes.
+  - **Rejected with reason:** the take-back reorder (MiMo M-4, GLM M9). `rule add` now refuses a value `S` holds, so
+    `S` is deleted first; nothing is lost if `rule add` then refuses, since the value is in the file. GLM M9's other
+    point, that deleting `S` breaks other markers, is adopted as a first step. GLM M10's `(y/N)` is superseded by the
+    typed value; its targets-in-the-prompt suggestion is adopted.
+  - **Minors:**
+    - MiMo M-1: the C fallback and entropy get their own columns and a no-exclusion row; the fallback's silencers are
+      stated once, in the table;
+    - GLM M2: suspicious is the compound rule's outcome, so an entropy hit under an excluded K key is `?`;
+    - GLM M3: `elsewhere` comes after the plan and replaces only suspicious or silent outcomes, since converting takes
+      the value out of the file;
+    - GLM M4: `items[]` and `notes[]` list `document` and `duplicate`;
+    - GLM M5, MiMo M-6: bare-host candidates are every match of one regular expression, with the Unicode full stops
+      read as `.`; a URL's host loses every trailing dot;
+    - MiMo M-5: the rule line's absolute path is listed as a cost;
+    - GLM M1: the non-goal, the "nothing else" and "not secret" sentences, and idempotence updated;
+    - GLM M11, M12: test rows; the terminal display listed as a disclosure.
+  - **T72b and B3:** `rule add|move attach-setting` move to B3, which has the vault; T72b keeps the entry schema, the
+    parser, `rule remove attach-setting`, and the table and bare-host changes.
 - **2026-12-05, review round 12 and owner decision** (GLM: 1 Critical, 4 Important, 12 Minor; MiMo: 1 Critical, 7
   Important, 8 Minor). The owner chose to **keep** operator attach rules in v1 and fix them; dropping them was offered
   and declined.
