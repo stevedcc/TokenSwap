@@ -20,6 +20,9 @@ public sealed class ToCommentCommand : ICliCommand
 
         if (!File.Exists(filePath))
             throw new TswapException($"File not found: {filePath}");
+        // Brief T75 (#496): a JSON or XML name is refused before the vault is opened (no key is asked).
+        if (CommentlessFiles.ByName(filePath) is { } byName)
+            throw Refusal(ctx, filePath, byName, byContent: false);
 
         var config = ctx.Storage.LoadConfig();
         var key = ctx.Unlock(config);
@@ -30,6 +33,10 @@ public sealed class ToCommentCommand : ICliCommand
         ConflictWarnings.Summary(ctx, view.LoadAll(FormatTwoRecords.Skip).Records);
 
         var content = File.ReadAllText(filePath);
+        // Brief T75: by content only here, where the file is read (after the "not fingerprinted" refusal, which says
+        // the file was not read), and before anything is converted or printed.
+        if (CommentlessFiles.ByContent(filePath, content) is { } byContent)
+            throw Refusal(ctx, filePath, byContent, byContent: true);
         var report = Redact.ToCommentReport(content, matcher);
         var changes = report.Changes;
 
@@ -105,6 +112,20 @@ public sealed class ToCommentCommand : ICliCommand
         File.WriteAllText(filePath, report.Content);
         ctx.Console.Error.WriteLine($"\n✓ {changes.Count} line(s) updated in {filePath}");
         return 0;
+    }
+
+    /// <summary>
+    /// Brief T75 (#496): the refusal of a file that has no '#' comments. The YAML advice only for JSON found by content: a
+    /// YAML name exempts JSON-shaped content, never a JSON name or XML-shaped content.
+    /// </summary>
+    private static TswapException Refusal(CommandContext ctx, string filePath, CommentlessFile file, bool byContent)
+    {
+        var f = file.Format;
+        var tail = byContent && f == "JSON" ? "; if the file is YAML, give it a name ending in .yaml or .yml" : "";
+        return new TswapException(
+            $"{f} files are not supported by tocomment: '{filePath}' looks like {f} ({file.Reason}). {f} has no '#' comments, " +
+            $"so a '# tswap:' marker would break the file. File unchanged. If a program reads the file as {f}, keep the secret " +
+            $"out of it and pass the value with `{ctx.Prefix} run … {{{{name}}}}` (as an argument or an environment variable){tail}.");
     }
 
     /// <summary>
