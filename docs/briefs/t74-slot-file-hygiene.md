@@ -145,8 +145,12 @@ the new fields ship with `FormatVersion` 3, and 0.3.3 refuses every new file ins
   Other clock reads (backup names, `ApprovedSlot`, folder stores, `FileBackup.Move`) stay as they are.
   A clock with `now.ToUnixTimeSeconds() < 1` or `> MaxCreatedAt` refuses with `ClockOutOfRangeText` (D7). The check
   comes before any prompt, hardware call or write of the command's own, and after the legacy-key sweep (D5, which runs
-  first wherever both run): in `slot request` after the sweep and before the "already has a config" question and `HardwareServices.Enrolment`/`enrolment.Enrol` (`:269-285`, which create
-  a TPM or Secure Enclave object); in `slot approve` together with the request's validity check (below).
+  first wherever both run): in `slot request` after the sweep and before the "already has a config" question, `HardwareServices.Enrolment` (`:253`) and `enrolment.Enrol` (`:280`,
+  `:284`, which create a TPM or Secure Enclave object); in `slot approve` together with the request's validity check
+  (below). `Config.Created` of the pending config (`:194`, `:293`) takes the same `now`. In `slot enrol`, the
+  `HardwareServices.Enrolment` call at `SlotEnrol.cs:106` stays before the sweep and the checks: it is a capability probe
+  that refuses an OS without that hardware and creates nothing (no `Enrol` call), so it is not a hardware call in this
+  rule's sense.
 - The approve file's times are the approver's own and independent of the request's: nothing compares the two (C6 and
   C12 depend on that).
 
@@ -214,7 +218,10 @@ approve file, K_v comes back without the requester's key. T74 releases it in `Wr
 `Release` (`RecoverySlotWrap.cs:58-64`: zero, then the observer), like the shared secret and the KEK, so
 `ObserveReleasedSecrets` sees it (owner decision 5). Test first: change the assertion named in "Existing tests" (item
 4), run it and quote the failure (6 released, 7 wanted), then add the release. Break-it-once: remove the
-`Release(ephemeral.PrivateKey)` call; `WrapAndUnwrap_ZeroTheSharedSecretAndTheKek` fails (6 released, not 7).
+`Release(ephemeral.PrivateKey)` call; `WrapAndUnwrap_ZeroTheSharedSecretAndTheKek` fails (6 released, not 7). A new
+test (not a changed one), `Wrap_LowOrderKey_StillReleasesTheEphemeralKey`, pins the exception path: `Wrap` to an
+all-zero public key as at `RecoverySlotWrapTests.cs:155` throws, and the observer saw the ephemeral key released once,
+all zero (break-it-once: move the release out of the `finally`).
 What it does not bind: a crafted approve file chooses its own times, as it already chooses its own K_v
 (`docs/security-model.md:131-135`).
 
@@ -253,12 +260,14 @@ At request:
   (`ReadRequestVaultPassword` returns the decoded file too) and ask `VaultPasswordChoice.AskUnverified(ctx, file)` there,
   before "Insert the YubiKey…"; pass the stretched password to `YubiKeySlotEnrolment.Enrol(ctx, slotId, password:
   stretched)`, which marks the blob and derives the v2 KEK itself (`YubiKeySlotEnrolment.cs:100-112`); delete the
-  `blob.WithPassword()` lines `:180-181`. Seal with the returned KEK, then zero KEK, stretched password and the private
-  key. The closing line `:226` becomes `This slot needs the vault password: 'slot accept' asks for it again.`
-- TPM / Secure Enclave (`:269-287`): seal with the KEK `enrolment.Enrol` returns, then zero both.
-- At request, KEK_slot and the private key are zeroed in a `finally` that covers every path from the enrolment to the
-  config save, through the same release helper and `AfterSecretReleased` seam as accept (D6), named `"kek-slot"` and
-  `"pending-private-key"`.
+  `blob.WithPassword()` lines `:180-181`. Seal with the returned KEK (zeroing: the bullet below). The closing line `:226` becomes `This slot needs the vault password: 'slot accept' asks for it again.`
+- TPM / Secure Enclave (`:269-287`): seal with the KEK `enrolment.Enrol` returns.
+- **Zeroing at request (the one statement of it):** KEK_slot and the pending private key are released, through the same
+  helper and `AfterSecretReleased` seam as accept (D6), as `"kek-slot"` and `"pending-private-key"`, in a `finally` that
+  covers every path from the keypair's generation (`:175`, `:273`) to the config save: so also a password prompt or a
+  vault-password file read that throws (`:277-279`), and an enrolment that throws. The stretched password is a
+  `StretchedPassword`, disposed by `using` (native, locked memory, zeroed on `Dispose`, `StretchedPassword.cs:11-15`);
+  it is not an `AfterSecretReleased` buffer.
 - The pending config gets `PendingSlotSealedKey`, `PendingRequestCreatedAt`, `PendingRequestValidForSeconds`.
 - The password is asked once, as TPM and Secure Enclave requests already do (since T17). Asking twice (GLM M-11) is not
   taken here: a typo is caught at accept with `AcceptPendingPasswordText`, and asking twice changes the input of every
@@ -295,9 +304,13 @@ At request:
   it with `bytes => LegacyPendingKey.Strip(bytes, ConfigFile) ?? bytes`. A 0.3.4 sealed key is byte-copied (owner
   decision 4). When `Strip` throws (a config that doesn't parse but mentions the key), no backup is written and the
   exception's message (`UnparseableConfigWithKeyText`) refuses the command: fail closed. This is reachable only in a
-  race: every `BackupConfig` caller has loaded the config first (`vault move` at `VaultCommand.Move.cs:58`/`:66`
-  before its backup at `:151`; `migrate --to-records` at `RecordMigration.cs:66` before `:233`), and a config that
-  doesn't parse stops it there. So it is pinned at the store level (P3t), not through a command.
+  race. Every `BackupConfig` caller has one of two guards before its backup: it loads the config first (`vault move`
+  at `VaultCommand.Move.cs:58`/`:66` before `:151`; `migrate --to-records` at `RecordMigration.cs:66` before `:233`;
+  `vault merge`, `VaultCommand.cs:62`; `slot merge`, `:1729`; `recover`, `RecoverCommand.cs:62`; `slot add`, `:1391`;
+  `slot accept`, `:781`), and a config that doesn't parse stops it there; or it runs the sweep first (`slot request`,
+  `:207`, `:310`, which loads only on a record store, `:1054-1055`; `init`, `InitCommand.cs:142`, `:494`), which has
+  already refused such a file. A new `BackupConfig` caller needs one of the two. So it is pinned at the store level
+  (P3t), not through a command.
 - **No backup before a sweep rewrite.** The sweep never backs a file up before stripping it: a backup would copy the
   key it is removing.
 - **The live config and old copies, `IFileVaultStore.SweepLegacyPendingKeys()`**, implemented in both stores with one
@@ -308,7 +321,9 @@ At request:
     BeforeWrite }` in TswapCore. It throws only `TswapException`s with D7's texts (the live-file refusals below).
     `LegacyKeySweep.Run(ctx)` (TswapCli) passes `ctx.AcceptSeams?.Sweep`, so the CLI seam record `AcceptFileSeams`
     holds one `LegacyKeySweepSeams Sweep`.
-  - The store is not an `IFileVaultStore`, or the config folder or `config.json` doesn't exist: nothing to do.
+  - The store is not an `IFileVaultStore`, or the config folder doesn't exist: nothing to do. No `config.json`: the
+    live-file steps are skipped and the copies are still swept (a folder holding only 0.3.3 backups is cleaned by
+    `tswap slots`, which sweeps before it reports "Not initialised").
   - **A live `config.json` that is a link** (`new FileInfo(path).LinkTarget is not null`): it is read through, only to
     check, as `LoadConfig` reads it; when `Strip` finds the member, the sweep refuses with `LegacyKeyLinkedConfigText`
     (naming the path and the resolved target) and writes nothing, since rewriting would replace the link with a
@@ -320,7 +335,8 @@ At request:
   - **The live `config.json` first.** Run `BeforeRead`, read it as the folder's owner (`Owner.ReadAllBytes`),
     run `AfterRead`; `Strip` it; when it
     returned bytes, re-read the file just before writing and, if the bytes differ from the first read (another process
-    saved it meanwhile, the house's stale check, `RecordVaultStore.cs:241`), write nothing and **refuse** with
+    saved it meanwhile, the house's stale check, `RecordVaultStore.cs:241`), write nothing and `Strip` the re-read bytes:
+    no member any more (another tswap cleaned it) → nothing to do, go on; still a member → **refuse** with
     `LegacyKeyChangedText` (fail closed: the key may still be there, so no later message may say it was removed);
     otherwise run the seam `BeforeWrite` and write with
     `Owner.WriteAtomic(path, bytes, keepMode: false)` (as the folder's owner under sudo, and **0600** whatever mode the
@@ -328,15 +344,19 @@ At request:
     `FileOwnership.cs:159`, `:181-182`). A read failure → refuse with `LegacyKeyUnreadableText`; a write failure →
     refuse with `LegacyPendingNotRemovedText`; `LegacyKeyUncheckableException` → refuse with
     `UnparseableConfigWithKeyText`. A refusal stops the sweep before any other file is touched. So when a command goes
-    on past the sweep, the live `config.json` holds no plain key (or is a link the sweep refused): that is what makes
+    on past the sweep, the live `config.json` holds no plain key (a linked one included: one that holds the key makes
+    the sweep refuse): that is what makes
     `LegacyPendingText`'s "That key has been removed" true at accept step 3.
   - **Then the old copies (the one definition of the sweep's file set; D9 and the docs point here):** every entry
     directly in the config folder whose name starts with `config` (compared `OrdinalIgnoreCase` on every platform), other
-    than `config.json` itself: the backups `FileBackup` makes (`config.json.bak-*`), the temp orphans `WriteAtomic`
+    than the live file, which is excluded by its **exact** name `config.json` (ordinal), the file the store reads. So on
+    a case-sensitive file system a `Config.json` beside it is a copy and is swept; on Windows and macOS it is the live
+    file itself, already handled: the backups `FileBackup` makes (`config.json.bak-*`), the temp orphans `WriteAtomic`
     makes (`config.json.<12 hex>.tmp`, `FileOwnership.cs:163`; one a 0.3.3 save interrupted before its rename may hold
     the key), copies people make (`config.json.bak`, `config.json~`, `config.json.orig`, `Config.json.bak`) and sync
     tools' conflict copies (`config.sync-conflict-….json`, `config (conflicted copy …).json`). Any other file in the
-    config folder is not looked at (`Strip` would leave it unchanged anyway); sub-folders are not entered. All of them
+    config folder is not looked at (`Strip` would leave it unchanged anyway); folders, even those named `config…`, are
+    skipped silently and never entered. All of them
     are listed as the folder's owner (`Owner.AsOwner`). Skipped with a `Note:` (`LegacyCopyNotCleanedNote`), with these
     exact reasons: a link (`it is a link`), anything not a regular file (`it is not a regular file`; a FIFO or device
     would hang a read), a file over 1 MiB (`it is larger than 1 MiB`). Each other file goes through the same steps as the
@@ -445,9 +465,9 @@ use the members, not copies.
 | Member | Text |
 |---|---|
 | `RequestExpiredText` | `This slot request was made at <C> and expired at <E>. Nothing was changed. On the requesting machine, run '<prefix> slot request' again (or '<prefix> slot enrol ... --fresh'), and approve the new request.` |
-| `RequestFromTheFutureText` | `This slot request says it was made at <C>, more than 10 minutes ahead of this machine's clock (<N>). Nothing was changed. Check both machines' clocks, then run '<prefix> slot request' again on the requesting machine.` |
+| `RequestFromTheFutureText` | `This slot request says it was made at <C>, more than 10 minutes ahead of this machine's clock (<N>). Nothing was changed. Check both machines' clocks, then run '<prefix> slot request' again on the requesting machine (any approve file for this request is then useless: delete it).` |
 | `PendingExpiredText` | `This machine's pending slot request was made at <C> and expired at <E>. Nothing was changed. Any approve file made for it can't be used again: delete it. Run '<prefix> slot request <file>' again (or '<prefix> slot enrol ... --fresh') and have the new request approved.` |
-| `PendingFromTheFutureText` | `This machine's pending slot request says it was made at <C>, more than 10 minutes ahead of this machine's clock (<N>). Nothing was changed. Check this machine's clock, or run '<prefix> slot request <file>' again.` |
+| `PendingFromTheFutureText` | `This machine's pending slot request says it was made at <C>, more than 10 minutes ahead of this machine's clock (<N>). Nothing was changed. Check this machine's clock, or run '<prefix> slot request <file>' again (which makes any approve file for this request useless: delete it then).` |
 | `ApproveExpiredText` | `This approve file was made at <C> and expired at <E>. Nothing was changed. It can't be used again: delete it. Have this machine's request approved again (sudo <prefix> slot approve <request-file> <approve-file> on a machine that opens the vault), then accept the new approve file.` |
 | `ApproveFromTheFutureText` | `This approve file says it was made at <C>, more than 10 minutes ahead of this machine's clock (<N>). Nothing was changed. Check both machines' clocks, then have this machine's request approved again.` |
 | `ClockOutOfRangeText` | `This machine's clock reads <N>, outside the dates an enrolment file can carry (1970-01-01 00:00:01 to 9999-12-01 23:59:59 UTC). Nothing was changed. Set the clock, then run the command again.` (`<N>` is the clock's ISO 8601 round-trip text, since `Format` needs no range) |
@@ -460,13 +480,13 @@ use the members, not copies.
 | `LegacyKeyUnreadableText` | `tswap couldn't read <configFile> to check it for an unprotected slot private key left by tswap 0.3.3 or older (<reason>). Nothing was changed. Fix the cause and run the command again.` |
 | `LegacyCopyNotCleanedNote` (stderr) | `Note: couldn't check <path> for an unprotected slot private key left by tswap 0.3.3 or older (<reason>); delete it if you don't need it.` |
 | `KeptApproveFolderNote` (stderr) | `Note: couldn't look in <enrol folder> for kept approve files (<reason>); delete any approve.json in it yourself.` |
-| `LegacyKeysRemovedNotice` (stderr) | `Removed an unprotected slot private key, left by tswap 0.3.3 or older, from: <file>, <file>. This is done first, whatever the command does next; a later "Nothing was changed" is about the rest. Copies under other names, in other folders, or hard links to config.json are not cleaned: delete them yourself, and every approve file made for this machine before tswap 0.3.4.` |
+| `LegacyKeysRemovedNotice` (stderr) | `Removed an unprotected slot private key, left by tswap 0.3.3 or older, from: <file>, <file>. This is done first, whatever the command does next; a later "Nothing was changed" is about the rest. Copies whose names don't start with "config", copies in other folders, and hard links to config.json are not cleaned: delete them yourself, and every approve file made for this machine before tswap 0.3.4.` |
 | `UnparseableConfigWithKeyText` (the live config only; a copy gets `LegacyCopyNotCleanedNote` with the reason `it isn't valid JSON but mentions PendingSlotPrivateKey`) | `<path> isn't valid JSON but mentions PendingSlotPrivateKey, so it may hold an unprotected slot private key. Nothing was changed. Move it somewhere private or delete it, then run the command again.` |
 | `AcceptPendingPasswordText` | `That password doesn't open this machine's pending slot request. Nothing was changed.` + newline + `If you mistyped it, run 'slot accept' again.` + newline + `If you typed this vault's password: ` + `AcceptRequestPasswordDiffersText` |
 | `PendingKeyUnsealFailedText` | `This machine's pending slot key doesn't open with its <hardware>: config.json or the device changed since 'slot request'. Nothing was changed. Any approve file made for this request can't be used again: delete it. Run '<prefix> slot request <file>' again and have the new request approved.` |
 | `ApproveDeletedLine` (stdout) | `Approve file deleted: <full path> (it isn't needed any more; delete any other copies of it).` |
 | `KeptApproveDeletedLine` (stdout) | `Deleted the kept enrolment file: <full path>.` |
-| `ApproveNotDeletedText` (stderr) | `Note: couldn't delete the approve file <full path> (<reason>). Delete it yourself, and any other copies: it holds the vault key, wrapped to this machine's slot.` |
+| `ApproveNotDeletedText` (stderr) | `Note: couldn't delete the approve file <full path> (<reason>). Delete it yourself, and any other copies: it holds the vault key, wrapped to this machine's slot, and a copy of the vault-password file.` |
 | `ApproveLinkNote` (stderr) | `Note: <full path> was a link; only the link was deleted. Delete the file it pointed to yourself: <target>.` |
 | `RequestValidUntilLine` (stdout) | `It expires at <E>: have it approved and accepted before then.` |
 | `ApproveValidUntilLine` | `It expires at <E>. 'slot accept' deletes the copy it reads; once it has been carried over, delete this one.` |
@@ -583,7 +603,7 @@ approve file present and byte-identical, and the approver's `ApprovedSlots` unch
 
 | # | Flow | Outcome |
 |---|---|---|
-| C1 | request at R=T0 with a clock that advances 1 s per `GetUtcNow` call; approve at A=T0+7d−1ms; accept at R=T0+7d−1ms | joins; the request file and the config carry the same `CreatedAt` (one read per command run, D1); the approve file carries A's instant |
+| C1 | request at R=T0 with a clock that advances 1 s per `GetUtcNow` call; approve at A=T0+7d−1ms; accept at R=T0+7d−1ms | joins; the request file and the config carry the same `CreatedAt` (one read for the request's times, D1); the approve file carries A's instant |
 | C2 | approve at A=T0+7d | `RequestExpiredText`; no approve file written; no unlock call |
 | C3 | approve at A=T0−10min (approver behind) | approves |
 | C4 | approve at A=T0−10min−1ms | `RequestFromTheFutureText` |
@@ -663,10 +683,13 @@ enrolment folder's `request.json` to the byte search's file list.
 | P2l | YubiKey + password, right password, sealed key with one byte flipped | `AcceptPendingPasswordText` (pinned deliberately: the two causes can't be told apart there) |
 
 **Z, zeroing** (one theory over: a joining accept, P2b's wrong TPM password, P2g's unseal failure, P2f's verifier
-refusal, C10's authentication failure, E7's save failure, a successful `slot request`, and a `slot request` whose
-config save throws through a seam): with `AcceptFileSeams.AfterSecretReleased` recording each release, every buffer
-named in D6's zeroing paragraph (or D4's request bullet) that was created on that path is released exactly once and is
-all zero when handed over; `PendingSlotKeySeal.ObserveReleasedSecrets` sees the derived key released, all zero, once
+refusal, C10's authentication failure, E7's save failure, a successful `slot request`, a `slot request` with no YubiKey
+plugged in (the enrolment throws after the keypair exists), a `slot request --tpm --password` whose folder has no
+vault-password file (the read throws after the keypair exists), and a `slot request` whose config save fails because
+the config folder is 0500 (`InitRecoveryKeyOutTests.cs:297`'s way; `[UnixFact]`, as no tswap seam sits on
+`SaveConfig`)): with `AcceptFileSeams.AfterSecretReleased` recording each release, each of `"kek-slot"`,
+`"pending-private-key"` and `"vault-key"` that was created on that path is released exactly once and is all zero when
+handed over (the stretched password is outside Z: `StretchedPassword`'s own tests cover its `Dispose`); `PendingSlotKeySeal.ObserveReleasedSecrets` sees the derived key released, all zero, once
 per `Seal` or `Unseal` call made on that path (none on P2b, which stops at step 11). Failure text names `what`, never the bytes.
 
 **P3, legacy (0.3.3) plain keys.** The test writes files by hand: a pending config of today's shape, with
@@ -687,14 +710,14 @@ per `Seal` or `Unseal` call made on that path (none on P2b, which stops at step 
 | P3k | P3j with the sweep seam `BeforeWrite` throwing for one backup; and, separately, one backup that isn't JSON but mentions `PendingSlotPrivateKey` | `LegacyCopyNotCleanedNote` naming it (with the reason); the other stripped; `slots` exit 0 |
 | P3m | **under sudo, through the ownership seams** (`FileOwnershipTests.cs:234-261`'s `AsRoot()` and `fake.Switches`, `[UnixFact]`; the row lives in `FileOwnershipTests`, where `AsRoot()` is private): a legacy `config.json` and a legacy `config.json.bak-*`, both 0644; run `slots --ack`, and separately `slot approve` (as in that test, on a machine whose config carries the member and a keyring) | both files rewritten without the member; `fake.Switches` contains both full paths, every switch `(UserUid, UserGid)`; both files 0600 afterwards |
 | P3n | `slots`, with in the config folder: a `config.json.<12 hex>.tmp` with the member; a `config.json.bak-*` symlink to a legacy file elsewhere; a `config.json.bak-*` FIFO (Unix; made with a `mkfifo` import like the private one in `ControllingTerminalTests.cs:85-86`, declared again in the new test class, not a shell); a 2 MiB `config.json.bak-*` | the tmp stripped; the link, FIFO and large file each a `LegacyCopyNotCleanedNote` with its exact reason, never read or followed (the link row skipped on Windows only as E6 does) (the link's target unchanged); the command finishes (a test timeout guards the FIFO) |
-| P3o | `slot accept`, with the sweep seam `AfterRead` rewriting `config.json` (a different, still legacy, content) between the sweep's read and its write; and, separately, the same for a backup during `slots` | live: `LegacyKeyChangedText`, exit non-zero, the file is the seam's version (not reverted), no `LegacyPendingText`, no backup touched; backup: `LegacyCopyNotCleanedNote` with `it changed while tswap was checking it`, `slots` exit 0 |
+| P3o | `slot accept`, with the sweep seam `AfterRead` rewriting `config.json` (a different, still legacy, content) between the sweep's read and its write; and, separately, the same for a backup during `slots` | live: `LegacyKeyChangedText`, exit non-zero, the file is the seam's version (not reverted), no `LegacyPendingText`, no backup touched; backup: `LegacyCopyNotCleanedNote` with `it changed while tswap was checking it`, `slots` exit 0. A third case: `AfterRead` writes the **stripped** content (as another tswap's sweep would): no refusal, no notice, the command goes on |
 | P3p | `config.json` unreadable (the sweep seam `BeforeRead` throws `UnauthorizedAccessException`) | `LegacyKeyUnreadableText`; nothing else touched |
 | P3q | `slots`, with the legacy config saved as UTF-16LE with a byte-order mark; then, separately, as UTF-16LE **without** one, and as UTF-32LE without one | with: stripped and rewritten as UTF-8 without a byte-order mark, `LegacyKeysRemovedNotice`; without (both): `UnparseableConfigWithKeyText`, nothing written |
 | P3r | `slots`, with `config.json` a link to a legacy file elsewhere; then a link to a file without the member (Unix; on Windows, skip only as E6 does) | `LegacyKeyLinkedConfigText` naming the target; link and target byte-identical; no notice. Without the member: nothing done, the command goes on |
-| P3s | `slots`, with `config.json.bak`, `config.json~`, `config.json.orig`, `Config.json.bak`, `config.sync-conflict-20261205-120000-ABCDEFG.json` and `config (conflicted copy 2026-12-05).json` with the member; `other.json` with it; a folder `config.d/` holding `config.json` with it | the six stripped; `other.json` and `config.d/config.json` untouched |
+| P3s | `slots`, with `config.json.bak`, `config.json~`, `config.json.orig`, `config.sync-conflict-20261205-120000-ABCDEFG.json` and `config (conflicted copy 2026-12-05).json` with the member; `other.json` with it; a folder `config.d/` holding `config.json` with it. Separately (so no name collides on a case-insensitive volume): `Config.JSON.bak` with the member; and, `[UnixFact]` on a case-sensitive file system only, `Config.json` with the member beside the live `config.json` | the five stripped; `other.json` and `config.d/config.json` untouched, and no note for `config.d/`; `Config.JSON.bak` stripped; `Config.json` stripped while `config.json` is handled as the live file |
+| P3l | `BackupConfig` on both stores, the legacy config | the backup has the store clock's name (as `TimeProviderTests.cs:238-256`), mode 0600 on Unix, no member |
 | P3t | `BackupConfig()` on each store (`Storage`, `RecordVaultStore`) over a `config.json` that isn't JSON but mentions `PendingSlotPrivateKey` (the race D5 describes, made directly at the store) | `LegacyKeyUncheckableException` with `UnparseableConfigWithKeyText`; no `config.json.bak-*` appears |
 | P3u | **every sweep call site, one generated test**: a legacy `config.json.bak-*` in the config folder, then each of `slot request` (YubiKey), `slot request --tpm`, `slot approve`, `slot accept`, `slot merge`, `slot add --yubikey`, `slot enrol` (batch, continuing), `slots`, `init --yubikey`, `init --vault-dir`, run on a machine set up as that command needs (the approver and merger as in `FileOwnershipTests.cs:234-261`'s flow); each may refuse afterwards for its own reasons | for each: the backup stripped and `LegacyKeysRemovedNotice` naming it; per-site counters, each ≥ 1; and `slot stage` (on the host) leaves an equal backup in its config folder byte-identical |
-| P3l | `BackupConfig` on both stores, the legacy config | the backup has the store clock's name (as `TimeProviderTests.cs:238-256`), mode 0600 on Unix, no member |
 
 Break-it-once: put `Convert.ToBase64String(slotKeyPair.PrivateKey)` into `PendingSlotSealedKey` instead of the sealed
 bytes at `SlotCommand.cs:199` (P1 fails for the YubiKey shapes), and separately at `:302` (P1 fails for TPM and Secure
@@ -703,7 +726,7 @@ Enclave shapes); put `PendingSlotPrivateKey`'s attribute back to `WhenWritingNul
 the password" check and P2a's YubiKey + password row fail); drop `slotId` from `Seal`'s HKDF info and AAD (P2i
 fails); drop the times from the AAD (P2j fails); map every unseal failure on a password slot to
 `AcceptPendingPasswordText` (P2k fails); remove step 14's verifier check (P2f joins instead of refusing); make
-`BackupConfig` a byte copy again (P3e, P3l fail); sweep only `config.json` (P3j fails); remove the sweep from `slots`
+`BackupConfig` a byte copy again (P3l fails; P3e doesn't, since the sweep strips the live file before that backup); sweep only `config.json` (P3j fails); remove the sweep from `slots`
 (P3h's notice and P3j fail); drop the BOM skip (P3i's BOM row fails); rewrite with a raw `File.WriteAllBytes` in the
 sweep (P3m fails: no switch recorded); `keepMode: true` (P3j's and P3m's 0600 assertions fail); drop the re-read (P3o
 fails: the file is reverted); sweep backups before the live file (P3b's backup assertion fails); follow links in the
@@ -715,7 +738,9 @@ for it fails; P3e's and P3f's notice assertions fail for `slot request` and `ini
 (P3o's live row fails); swallow a live read failure (P3p fails); drop step 5's length checks (P2h's 59-byte row then
 gets `PendingKeyUnsealFailedText` from `Unseal`'s own length check, and its 31-byte row the public-key mismatch text of
 step 7, `SlotCommand.cs:807-811`; both fail, wanting step 5's text); match the copy names case-sensitively (P3s's
-`Config.json.bak` row fails); keep the old TPM catch at `:879-884` (P2b gives `AcceptRequestPasswordDiffersText`); move
+`Config.JSON.bak` row fails); exclude the live file case-insensitively (P3s's `Config.json` row fails on Linux); refuse
+when the re-read no longer holds the member (P3o's third case fails); enter `config…` folders or note them (P3s's
+`config.d/` assertions fail); keep the old TPM catch at `:879-884` (P2b gives `AcceptRequestPasswordDiffersText`); move
 the zeroing out of the `finally` (Z's refusal rows fail).
 
 ## Task 3: `slot accept` deletes the approve files (#499, item 1)
@@ -730,7 +755,7 @@ D6 steps 1 and 16, D8. Write the tests, run them and quote the failures, then wr
 | E4 | `BeforeApproveDelete` throws `IOException("read-only file system")` | exit 0, joined; stderr has `ApproveNotDeletedText` with the full path and that reason; file still there |
 | E5 | the same with `UnauthorizedAccessException` | the same |
 | E6 | approve file is a symlink to a file elsewhere (Unix; on Windows skip only when `File.CreateSymbolicLink` throws `IOException` or `UnauthorizedAccessException`, saying so in the skip reason) | link gone, target present and unchanged; stderr has `ApproveLinkNote` with the target |
-| E7 | accept refused (wrong slot id; C5's expiry; P2b's password; the config save failing through a read-only config folder or seam) | the approve file and every kept `approve.json` present and byte-identical |
+| E7 | accept refused (wrong slot id; C5's expiry; P2b's password; the config save failing through a 0500 config folder, `[UnixFact]` as in Z) | the approve file and every kept `approve.json` present and byte-identical |
 | E8 | `--receipt` equal to the approve path: as given; a different spelling of the same full path; the receipt path a link to the approve file; the approve path a link and `--receipt` its target | usage error with `--receipt can't be the approve file.`; nothing written |
 | E9 | the receipt path is a folder (`SlotEnrolTests.ReceiptPathIsAFolder`'s way, `:399-405`), so the receipt write throws after the config save | the approve file is already deleted (D6's order) |
 | E10 | `<config dir>/enrol/aaaa1111/approve.json` and `bbbb2222/approve.json` (with a `receipt.json` beside one) exist; a by-hand accept of a separate approve file | both `approve.json` deleted, with `KeptApproveDeletedLine` each; the folders and `receipt.json` remain |
@@ -756,10 +781,13 @@ the receipt write (E9 fails: the approve file is still there); follow a linked `
   now asks for the password at `slot request` too, and a short "From 0.3.3" note: requests and approve files made by
   0.3.3 are refused; a request pending on a machine upgraded before `slot accept` must be made again (both machines on
   0.3.4); and on **every** machine that ran `slot request` or `slot accept` under 0.3.3, run `tswap slots` once after
-  upgrading, which removes an unprotected key from `config.json` and the copies D5 defines; then delete old approve
-  files wherever they were carried, and copies the sweep doesn't see (other folders, other names, hard links; a
+  upgrading, which removes an unprotected key from `config.json` and from every file in that folder whose name begins
+  with `config` (backups, interrupted saves, hand and sync-conflict copies; not sub-folders); then delete old approve
+  files wherever they were carried, and copies the sweep doesn't see (other folders, names not beginning with
+  `config`, hard links; a
   `config.json` that was a link replaced by a 0.3.3-era save leaves the key in the old target). If `slot merge`
-  refuses with `LegacyPendingNotRemovedText` because the config isn't writable, run it with sudo. The enrolment folder
+  refuses with `LegacyPendingNotRemovedText` or `LegacyKeyUnreadableText` because the config isn't writable or readable
+  by you (a root-owned config from an old `sudo slot merge`, for example), run it with sudo. The enrolment folder
   paragraph (`:270-273`): kept `approve.json` files are deleted by `slot accept` and by `slot request`; "next to this
   machine's pending private key" becomes "next to this machine's pending request"; and if `slot accept` was
   interrupted after it joined, the approve file given to it is left: delete it.
@@ -777,7 +805,7 @@ the receipt write (E9 fails: the approve file is still there); follow a linked `
 - `docs/multi-machine.md`'s staging paragraph (`:186-218`) already says the message names `slot stage <id> clean`
   after a failure (`:208-212`); add only that after a **failed merge** the staged approve file is among what is left
   there (harmless, the host holds K_v, but clean it). The "From 0.3.3" note says `tswap slots` cleans the config folder
-  in use (the file set D5 defines), so each `TSWAP_CONFIG_DIR` folder needs its own run, and copies under other names
+  in use (`config.json` and every file beside it whose name begins with `config`), so each `TSWAP_CONFIG_DIR` folder needs its own run, and copies under other names
   or elsewhere must be found by hand.
 - `docs/design/multi-machine-keying.md` and a comment on both records: a new member on the request or approve file
   needs a `FormatVersion` bump, because readers ignore unknown members
@@ -789,7 +817,8 @@ the receipt write (E9 fails: the approve file is still there); follow a linked `
   can't be cleaned or checked, an old copy only gets a note, so an old backup can't block the command that cleans the
   live file.
 - Code comments that describe the old behaviour: `Models.cs:107-121` (the pending members), `SlotCommand.cs:107`,
-  `:728`, `SlotEnrol.cs:28`, `SlotEnrolmentFile.cs`'s format notes.
+  `:728`, `SlotEnrol.cs:28`, `SlotEnrolmentFile.cs`'s format notes, `RecoverySlotWrap.cs:42-43` (the observer's list of
+  secrets gains the ephemeral private key) and `RecoverySlotWrapTests.cs:205-206` (the test's header).
 
 No change to `Description`, `HelpUsage` or `docs/commands.md` (no new flag). Release notes are the controller's.
 
@@ -806,12 +835,12 @@ Assertions that change (items 1-3 owner-sanctioned 2026-12-04, item 4 on 2026-12
 3. `VaultPasswordJoinTests.RequestYubiKeyWithPassword_AcceptDerivesV2Kek` (`:221`): `DoesNotContain("Vault password",
    requestErr)` → the request asks for it (`Contains(TerminalPasswordProvider.PromptText, requestErr)`), with the
    password added to the request's input. Why: D4 seals a YubiKey password request with the v2 KEK.
-4. `RecoverySlotWrapTests.WrapAndUnwrap_ZeroTheSharedSecretAndTheKek` (`:220`): `Assert.Equal(6, released.Count)` → `7`,
+4. `RecoverySlotWrapTests.WrapAndUnwrap_ZeroTheSharedSecretAndTheKek` (`:221`): `Assert.Equal(6, released.Count)` → `7`,
    and its comment "a shared secret and a KEK for each of the three calls" gains "and the wrap's ephemeral private key"
    (owner-sanctioned 2026-12-05, owner decision 5). Why: D3 releases `Wrap`'s ephemeral private key through the
    observer; the `Assert.All(…, all zero)` line beside it then covers that key too.
 
-No other assertion changes; rounds 2 to 5 added none. Checked: `Accept_DifferentPasswordAtRequest_SaysRequestAgain`
+No other assertion changes: the review rounds after r1 added none beyond item 4. Checked: `Accept_DifferentPasswordAtRequest_SaysRequestAgain`
 (`AcceptPendingPasswordText` contains `AcceptRequestPasswordDiffersText` verbatim, which the test holds as its own
 copy, `RequestDiffersText`, `VaultPasswordJoinTests.cs:26`); `Accept_VaultPasswordFilesDiffer_Refuses` (step 9
 still precedes the prompt); `KeyringAssemblyTests.cs:48` (`PendingSlotPrivateKey` is always null now);
@@ -846,7 +875,9 @@ than editing it.
 - A flag or setting for the validity (owner decision 3); expiry of receipts or of the approver's `ApprovedSlots`.
 - Asking for the request's password twice (GLM M-11): a follow-up issue, since it changes many tests' input.
 - Zeroing `SlotSecretPayload.Encode`'s buffer after the slot wrap (GLM M-16): pre-existing in `init` and every `slot
-  add` as well as accept, and it needs a test seam; proposed as its own issue.
+  add` as well as accept, and it needs a test seam; proposed as its own issue, which also lists the slot private keys
+  never zeroed in `YubiKeySlotEnrolment.EnrolAsSlot` (`:71`; `NewSlotWrite.cs:34` does zero its own) and
+  `InitCommand.BuildKeyringConfig` (`:650`), by owner decision 5's standard.
 - Binding a request to a vault id (MiMo F9): pre-existing, the fingerprint is the control today; proposed for 0.3.5.
 - Removing the host's staging folder earlier after a failed merge: the host already holds K_v, so the copy adds no
   exposure (D8); the docs say to clean it.
@@ -934,3 +965,15 @@ than editing it.
 - r6 (2026-12-05): owner decision 5 folded in: `RecoverySlotWrap.Wrap`'s ephemeral private key is released through the
   observer (D3, with its break-it-once), the count change in `WrapAndUnwrap_ZeroTheSharedSecretAndTheKek` is the fourth
   sanctioned assertion change, and the questions section is removed.
+- r7 (2026-12-05), MiMo r5 and GLM r5 (GLM: ready):
+  - MiMo I-1: the live file is excluded from the copy set by its exact ordinal name, so a Linux `Config.json` is a copy;
+    P3s gains it; the notice names the set as "names that don't start with config".
+  - MiMo M-1 / GLM M1: D5's race argument names both guards (load first, or sweep first) and every caller.
+  - MiMo M-2 (the link parenthetical), M-3/M-4 and GLM M7 (request zeroing stated once, from the keypair's generation;
+    Z names its three buffers; two new throwing rows), M-5 (docs in user terms), M-6 and GLM M8/M9 (citations,
+    `Config.Created`, the observer comments), M-7 (`slot enrol`'s capability probe), M-8 (a re-read already stripped
+    is not a refusal; P3o's third case), and the nits (count wording, P3l order, the from-the-future texts, the
+    vault-password file in `ApproveNotDeletedText`).
+  - GLM M2 (P3l only), M3 (0500 config folder, Unix only, instead of a seam that doesn't exist), M4 (copies swept
+    without a live file), M5/M6 (P3s split for case-insensitive volumes; folders skipped silently), M10 (both merge
+    texts in the docs), M11 (a new exception-path test, no assertion change), M12 (the follow-up issue's list).
