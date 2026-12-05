@@ -67,7 +67,7 @@ locations, never a value.
 ```
 tswap extract <file|folder>... [--dry-run] [--json] [--prefix <prefix>]
 tswap extract rule list
-sudo tswap extract rule add|remove key-word|value-prefix|exclude-key|exclude-path <text>   (the root-owned rules file)
+sudo tswap extract rule add|remove key-word|value-prefix|exclude-key|exclude-path|attach-setting <text>   (the root-owned rules file)
 ```
 
 The name is #171's working name. It sits beside tswap's other verbs (`ingest`, `create`, `redact`); `import` and
@@ -689,6 +689,97 @@ added.
 - **Summary:** `N settings attached` (or `would attach` in a dry run).
 - **Exit codes:** unaffected. Exit 0 means nothing reported except the settings feature's lines and notes.
 
+**Three outcomes, no scores** (owner decision, 2026-12-05). Each setting-shaped value beside a secret lands in exactly
+one of three deterministic bands. There is no confidence score and no tunable threshold.
+
+1. **Certain setting:** attached, as above.
+2. **Certain secret:** stored, with a marker, as any K hit.
+3. **Uncertain:** **stored with a marker exactly as in band 2**, so the vault and the file are the same as for a
+   certain secret (fail closed). In addition it is listed in the report's **possibly-settings** section, with the
+   operator rule that would attach it next time.
+
+**Uncertain, exactly.** A value is uncertain when **all** of these hold:
+
+- its key is a setting key whose words include a K word (`token_url`, `password_policy`);
+- it sits beside a secret (rule 5) and is a single, non-empty scalar;
+- no exclusion, V, F, Kubernetes, `elsewhere` or `FieldSecretCheck` rule claims it;
+- it is not an entropy hit;
+- its key has no `pin`, `passcode`, `otp`, `totp`, `hotp`, `code`, `cvv` or `cvc` word;
+- it fails to attach **only** on shape, and the first such failure gives its cause code:
+
+| Cause | Meaning |
+|---|---|
+| `url-scheme` | a URL that isn't `http` or `https` |
+| `url-parts` | a URL with user info, a query, a fragment, a `\`, or over 2048 characters |
+| `host-label` | a host label (in a URL or a host value) that isn't word-shaped |
+| `path-segment` | a path segment that isn't word-shaped |
+| `hook-segment` | a path segment that is a hook word |
+| `capability-host` | a host on the capability-host list |
+| `key-capability-word` | a capability word in the key |
+| `number-final-word` | a number or duration under a final word that doesn't take one |
+| `no-shape` | a value of no attachable shape (`strong`, `eu-west-1`) |
+
+Everything else that fails is a **certain secret** (band 2) and is never suggested:
+- a V or F hit, a Kubernetes hit, an `elsewhere` hit, a `FieldSecretCheck` refusal;
+- an entropy hit;
+- a PIN, passcode or OTP word in the key;
+- an excluded key.
+
+A setting key without a K word that fails on shape is neither stored nor listed. It is judged as any other value,
+as before.
+
+**The report line.** After the file blocks, under its own heading:
+
+```
+Possibly settings (stored as secrets; an operator rule can attach each one next time):
+  charts/app/values-prod.yaml line 7: auth.password_policy -> app-values-prod-auth-password-policy (no-shape)
+    sudo tswap extract rule add attach-setting 'charts/app/values-prod.yaml#auth.password_policy'
+```
+
+- The heading in a dry run reads `Possibly settings (would be stored as secrets; the rule shown attaches each one in
+  the real run):`. In a real run, where the value is now a stored secret with a marker, it reads `Possibly settings
+  (stored as secrets; the rule shown attaches such a value at this location in later runs):`.
+- The first line is `<path> line <L>: <key path> -> <name> (<cause>)`.
+- The second line is the rule, as `sudo tswap extract rule add attach-setting '<path>#<key path>'`, with the
+  argument single-quoted for a POSIX shell (`'` written as `'\''`).
+- `<path>` is relative to the work tree root, or to the current folder outside one, with `/` separators.
+- `<key path>` is the dotted key path as the report prints it, with its `docN.` prefix for the second and later
+  documents.
+- If either part has a character outside printable ASCII, or the file is outside both roots, the rule line reads
+  `(no rule can be printed for this location)`.
+- On Windows the rule line reads `(operator rules aren't supported on Windows)`.
+- In `--json`: a top-level `possiblySettings` array of `{ path, line, keyPath, name, cause, rule }`.
+- The value is never printed. The key and the location are already printed for every item, so the section adds no
+  disclosure.
+- The section doesn't change the exit code, since the value was stored and converted like any other secret.
+
+**The operator rule** (the minimal addition to the grammar). The operator rules file gains one list,
+`attach_settings`. Each entry is `<relative path>#<key path>`:
+
+- the path follows the `exclude_paths` rules, with no wildcards;
+- the key path is dot-separated segments of printable ASCII without `#` or white space, an optional `docN.` prefix,
+  and `[n]` sequence indices;
+- at most 512 characters.
+
+`sudo tswap extract rule add|remove attach-setting <entry>` writes it, under the same lock, checks and atomic write as
+the other lists. Its effect is fail-closed in every direction:
+
+- **Where it counts.** It is honoured only where the operator rules file itself is applied: the namespaces proved (R5),
+  the file's trust checks passed, Linux or macOS. Anywhere else the value stays in band 3.
+- **What it changes.** It turns band 3 into band 1 at that exact location: same path, same key path, compared
+  ordinally. It never overrides a certain-secret cause. A value at that location that is a V, F, entropy or other
+  band-2 hit is still a secret.
+- **When it applies.** It acts on a value still in the file. A real run has already replaced a band-3 value with a
+  marker, so the rule is meant for the `--dry-run` that comes first. After a real run, turning the stored secret back
+  into a setting is a human's edit (the value from `sudo tswap get`, then `field set`).
+- **The repository file can't hold it.** Only `key_words` are allowed there, so an agent can't attach anything.
+
+**Why no thresholds.** A score would need calibration against real configs that tswap doesn't have, and its errors
+would go unnoticed in both directions. It would also be one more number an operator, or an agent editing config, could
+move to change what gets stored. And the same file would be judged differently by two versions with different weights,
+which breaks the rerun and fill guarantees. Deterministic classes, with an explicit, root-written rule per location
+for the uncertain band, keep every outcome explainable and reproducible.
+
 **Disclosure.** An attached value is copied into a visible field on purpose. Only the shapes above qualify. extract
 never prints it, and invariant I4 covers it.
 
@@ -726,7 +817,7 @@ snake_case JSON, as `broker.json` uses. There are exactly two:
 
 | File | May hold | Trust |
 |---|---|---|
-| **operator rules file** `/etc/tswap/detection-rules.json` (Linux, macOS) | `key_words`, `value_prefixes`, `exclude_keys`, `exclude_paths` | root-owned, written only by `sudo tswap extract rule add|remove`; in the proved initial user and mount namespaces (R5) the agent can't write, delete or replay it (brief decision 1, ruling R4) |
+| **operator rules file** `/etc/tswap/detection-rules.json` (Linux, macOS) | `key_words`, `value_prefixes`, `exclude_keys`, `exclude_paths`, `attach_settings` (see "Settings beside a secret") | root-owned, written only by `sudo tswap extract rule add|remove`; in the proved initial user and mount namespaces (R5) the agent can't write, delete or replay it (brief decision 1, ruling R4) |
 | **repository file** `.tswap/detection.json` at the root of the input's git work tree (none outside one) | `key_words` only | widen-only, agent-writable; any other key is exit 1: `.tswap/detection.json: '<key>' isn't allowed here; value prefixes and exclusions go in tswap's own rules (sudo tswap extract rule add …).` |
 
 The name `detection-rules.json` keeps the root file distinct from the repository's `detection.json` and says what it
@@ -763,7 +854,7 @@ can write may hold one.
   namespaces only root can remove it (MiMo r7 minor 14). A file that passes the checks but fails validation is exit 1.
 - **macOS extended ACLs** can grant write access without changing the mode bits, which are all .NET exposes. Only
   the owner (root) can add one, so this is root's choice and outside the model (stated limit; GLM r3 M1).
-- **Written** by `sudo tswap extract rule add|remove <key-word|value-prefix|exclude-key|exclude-path> <text>`, as
+- **Written** by `sudo tswap extract rule add|remove <key-word|value-prefix|exclude-key|exclude-path|attach-setting> <text>`, as
   root, after the R5 check:
   - **Nothing else.** The commands never resolve or touch the invoking user's config folder, the vault or any file
     outside `/etc/tswap`. Under sudo, `CliEnvironment.ResolveConfigDir` would map to the user's folder
@@ -812,7 +903,9 @@ can write may hold one.
   - a malformed file or an unknown key;
   - an empty or non-printable entry;
   - a prefix shorter than 3 or longer than 32 characters;
-  - a malformed path (empty segment, `.`, `..`, a leading `/`, `\`, or a wildcard other than a final `/**`).
+  - a malformed path (empty segment, `.`, `..`, a leading `/`, `\`, or a wildcard other than a final `/**`);
+  - a malformed `attach_settings` entry (no `#`, a wildcard in its path, a key path outside its grammar, over 512
+    characters).
 
   A duplicate within a file, or a word equal to a built-in one, loads with a warning and counts once (as T68b does for
   shapes). A hand edit can't lock every run out with exit 1 that way (MiMo r3).
@@ -1314,6 +1407,9 @@ decisions there are superseded:
   - the hashed `--by` label over the location, the document index and the ordinal;
   - the one ownership rule;
   - `notes` with the cause codes;
+  - the three bands: uncertain values stored as secrets and listed under "possibly settings" with their cause and rule
+    line, the `possiblySettings` array, the `attach_settings` list and `rule add|remove attach-setting` (B3 honours
+    the list in real runs; T72b's dry run already applies it);
   - T72b hardens at start.
 - **R5:**
   - both proofs (6.17 or later);
@@ -1405,6 +1501,13 @@ deterministic generator crosses these shapes:
     - two settings colliding on one field name; `setting-kind`; a redacted key;
     - a long location (the label stays 24 characters); a moved file (kept with a note);
     - an empty and a collection-valued setting;
+    - the three bands:
+      - one row per uncertain cause code: stored and marked as in band 2, listed with that cause and the rule line;
+      - each certain-secret cause (V, F, entropy, a PIN word, Kubernetes, `elsewhere`, an exclusion): never listed;
+      - an `attach_settings` entry for the location: band 1 when the rules file is applied, band 3 when it is
+        unverified or ignored or on Windows, and still band 2 for a V value at that location;
+      - the rule line's quoting for a path with `'`, and the "no rule can be printed" text for non-ASCII;
+      - no value appears in the section or in `possiblySettings`;
   - placeholders:
     - `${NAME}`, `${{ secrets.X }}`, `{{ .Values.x }}` and `vault:x` silence K, Kubernetes and entropy;
     - `${{ 'hunter2' }}`, `${{ secrets.X || 'p4ss' }}`, `{{ "hunter2" }}` and `prefix-${{ secrets.X }}` under a K key
@@ -1540,6 +1643,14 @@ least once. A counter at zero fails.
 
 ## Amendment history
 
+- **2026-12-05, owner decision: the uncertain band.** No confidence scores or thresholds; instead, three deterministic
+  bands for settings beside a secret.
+  - Certain setting: attached.
+  - Certain secret: stored with a marker.
+  - Uncertain (a K-word setting key that failed only on shape): stored with a marker as a certain secret, and listed
+    under "possibly settings" with its cause code and a ready `sudo tswap extract rule add attach-setting` line.
+  - The operator rules file gains `attach_settings`. It is honoured only where the file is applied, and never
+    overrides a certain-secret cause.
 - **2026-12-05, round 8 amendment** (controller, fail-closed): a URL never attaches when any word of its key is a
   capability word (`webhook`, `hook`, `callback`, `notify`, `notification`, `topic`, `invite`, `share`, `signed`,
   `presigned`, `capability`), each justified. The residual is restated: word-only credential URLs under a neutral key on
