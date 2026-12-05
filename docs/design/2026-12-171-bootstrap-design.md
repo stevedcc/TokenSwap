@@ -451,6 +451,17 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
    - **F, fingerprints (B3):** a value scalar whose whole decoded value equals a stored value or a planned value of
      this run is detected too, whatever its key (my call; GLM r3 M16), so a repeated secret under a harmless key is
      converted rather than left behind.
+   - **C, capability URLs** (owner's principle, 2026-12-04: "leaving secrets in place will burn them"; "where we can
+     fix these things with metadata we should"). A URL whose possession grants access is detected whatever its key, a
+     key without a K word included. That is a URL that:
+     - is on a host on the capability-host list;
+     - has a hook-word path segment;
+     - or sits under a key path with a capability word (see "Settings beside a secret" for all three lists).
+
+     It is stored with a marker under the usual derived name, like a K hit, and reported with the cause
+     `capability-url` so the operator sees why a key without a K word was stored. It is never suggested as a
+     setting. Exclusions and `elsewhere` still decide first, as for K (precedence table: a capability URL under an
+     exclusion is silenced like a K hit).
 
    **Precedence** (GLM r4 I2, MiMo r4 N1; revised for MiMo r5 C2 and I2, GLM r5 I3). The first matching row decides.
 
@@ -481,7 +492,7 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
    - The message: `it has a secret's shape, a stored secret's value or a place in a Kubernetes Secret, but sits where
      tswap doesn't convert values.` (GLM r6 M5.)
 
-4. **Detected** = (K, V, Kubernetes or F), not silenced by the table above, at any length. A non-string value (a number) counts too (#171 decision 4).
+4. **Detected** = (K, V, Kubernetes, F or C), not silenced by the table above, at any length. A non-string value (a number) counts too (#171 decision 4).
    - extract prints no short-value warning (`ValueWarnings.cs:14-18`): it states a length bound.
 5. **Suspicious, never stored.** Reported as `?`, exit 2: an entropy hit with no K or V match.
    - The rule: Shannon entropy of at least 3.5 bits per code point over at least 20 code points, no white space,
@@ -600,14 +611,10 @@ of these stems is a capability word (MiMo r9 C3):
 
 So `webhooks_url`, `shared_url`, `notifications.url` and `signature_url` all count.
 
-**Capability URLs are reported even without a K word** (GLM r9 I4, my call). A URL under any key, a key without a K
-word included, is reported as `suspicious` (exit 2) when any of these refuses it:
-- the capability-host list;
-- a hook word;
-- a capability word in the key path.
-
-It is not stored, because whether a webhook URL is a secret is the owner's call. But it is never silent:
-`webhook_url: https://hooks.slack.com/services/…` no longer passes with exit 0.
+**Capability URLs are stored** (detection rule C; GLM r9 I4; owner's 2026-12-04 principle). A URL on the
+capability-host list, with a hook-word segment, or under a key path with a capability word is stored with a marker
+under any key, reported with the cause `capability-url`, and never suggested. `webhook_url:
+https://hooks.slack.com/services/…` is converted, not left in place.
 
 **Worked examples**, each under a K-word setting key beside a secret (all are stored either way):
 
@@ -634,8 +641,8 @@ It is not stored, because whether a webhook URL is a secret is the owner's call.
 | `token_webhooks_url: https://chat.internal/incoming/ops-alerts` | no | a capability word (`webhooks`) |
 | `token_type: bearer` | yes | |
 
-Under a key with no K word none of these is stored or suggested. The `ntfy.sh` URL and the `webhooks` one are reported
-`suspicious` (above).
+Under a key with no K word the shapes don't matter: those values are neither stored nor suggested, except capability
+URLs, which rule C stores. The `ntfy.sh` URL and the `webhooks` one would be stored as `capability-url` under any key.
 
 **The report.**
 
@@ -1270,7 +1277,8 @@ The owner, to the controller, 2026-12-04: "leaving secrets in place will burn th
   value property** (MiMo r3, GLM r3 M20):
   - **outcome:** whether a value was detected, converted, left in place (and why), or suspicious. This is the
     purpose of the report. Through `key_words`, the agent can extend it, and the equality and type below, to a key it
-    names. That widens what is stored; it can hide nothing;
+    names. That widens what is stored; it can hide nothing. The same holds for rule C: an agent that renames a key
+    to a capability word only makes a URL stored, never left in place;
   - **equality:** "already in the vault as X", as `tocomment` reports today;
   - **`kind`:** which built-in class matched;
   - **attached settings:** in v1 only an `attach_settings` rule in the root-owned rules file attaches a value, and
@@ -1290,6 +1298,9 @@ The owner, to the controller, 2026-12-04: "leaving secrets in place will burn th
     is never opened. Forged rules can't apply, and the real ones are reported as not applied, exit at least 2, never silently
     replaced.
   - The agent-writable repository file adds key words only, which judge key names the agent can read anyway.
+  - Capability URLs (rule C) are stored under any key, so a webhook or capability link is not left in plaintext for
+    want of a K word. The capability-host list, hook words and capability words are built in. The operator's
+    exclusions can silence them, as for K; the agent can't.
   - The output never names the rule that matched.
   - If the root file ever fails its checks, extract falls back to the built-in rules, says so, and exits at least 2.
   - No exclusion, the operator's included, silences a known secret (the precedence table). An agent that renames a key
@@ -1335,7 +1346,8 @@ decisions there are superseded:
     - the "possibly settings" section and `possiblySettings` with the rule line;
     - the `attach_settings` list and `rule add|remove attach-setting`;
     - `would attach (subject to the vault check)` for an entry's location in a dry run;
-    - capability URLs reported `suspicious` under any key;
+    - rule C: capability URLs stored with a marker under any key, with the cause `capability-url` in the report and
+      `--json`, never suggested; exclusions and `elsewhere` first;
     - the OTP words as K words;
     - the widened, pinned V assignment names (`key` at 20 or more characters);
     - `{{ <path> }}`, `${{ <path> }}`, `vault:` and `ref+` grammars as whole-value references;
@@ -1415,7 +1427,9 @@ deterministic generator crosses these shapes:
     - each never-suggest cause: V, F, `FieldSecretCheck`, entropy, `LooksRandom`, a PIN or OTP word, a capability
       word in the key path (`webhooks_url`, `shared_url`, `notifications.url`), Kubernetes, `elsewhere`, an
       exclusion, a redacted key. Each is stored and never listed;
-    - capability URLs under keys without a K word: `suspicious`, exit 2, not stored;
+    - capability URLs under keys without a K word (`webhook_url`, `alerts_url` on `ntfy.sh`, `notify_url` with a hook
+      segment): stored with a marker, cause `capability-url`; under an exclusion, silenced like a K hit; with an
+      `elsewhere` hit, `elsewhere`;
     - an `attach_settings` entry:
       - attached when the rules file is applied and every check passes;
       - stored with `attach-refused` when the value matches the vault or a planned value, has a V shape, or no
@@ -1601,6 +1615,14 @@ from the v1 suggestion data (which suggestions operators actually accept).
 
 ## Amendment history
 
+- **2026-12-05, capability URLs stored** (controller, following the owner's 2026-12-04 principle: "leaving secrets in
+  place will burn them"; "where we can fix these things with metadata we should"). A new detection rule C:
+  - **What it covers:** a URL on the capability-host list, with a hook-word segment, or under a key path with a
+    capability word.
+  - **What it does:** the URL is stored with a marker under any key, reported with the cause `capability-url`, and
+    never suggested.
+  - **What still wins:** exclusions and `elsewhere`, as for K.
+  - **What it replaces:** round 9's `suspicious` (exit 2, not stored) for these URLs.
 - **2026-12-05, owner decision after review round 9: v1 is suggest-only** (MiMo: 4 Critical, 5 Important, 6 Minor;
   GLM: 1 Critical, 5 Important, 12 Minor).
   - **The decision:** #171 v1 attaches nothing automatically. Every K hit is stored with a marker. Setting-shaped
@@ -1620,7 +1642,8 @@ from the v1 suggestion data (which suggestions operators actually accept).
   - **Round 9's detection findings, fixed in v1:**
     - GLM I2: the OTP words are K words;
     - GLM I3: `key` (20 or more characters), separators and more names in the assignment rule;
-    - GLM I4: capability URLs are `suspicious` under any key;
+    - GLM I4: capability URLs are stored under any key (rule C, superseding this entry's `suspicious`; see the next
+      entry);
     - GLM I5: capability words over the key path.
   - **Operator-attached writes** (B3): MiMo I4 and I5, GLM minors 7 and 10. Own checks before the trial, one code
     each, caps dropped in reverse order, no message printed, ownership judged on the pre-run record, the label's
