@@ -275,7 +275,8 @@ public class SlotRequestHardwareTests : IDisposable
     {
         var request = new SlotRequestFile(SlotRequestFile.CurrentFormatVersion,
             Convert.ToBase64String(new byte[16]), Convert.ToBase64String(new byte[32]),
-            Convert.ToBase64String(YubiKeySlotBlob.Create(SerialA, true).Encode()), HardwareBackend.Tpm);
+            Convert.ToBase64String(YubiKeySlotBlob.Create(SerialA, true).Encode()), HardwareBackend.Tpm,
+            CreatedAt: 1_796_378_400, ValidForSeconds: 604_800);
 
         var ex = Assert.Throws<TswapException>(() =>
             SlotEnrolmentFileCodec.DeserializeRequest(SlotEnrolmentFileCodec.SerializeRequest(request)));
@@ -287,7 +288,8 @@ public class SlotRequestHardwareTests : IDisposable
     {
         var request = new SlotRequestFile(SlotRequestFile.CurrentFormatVersion,
             Convert.ToBase64String(new byte[16]), Convert.ToBase64String(new byte[32]),
-            Convert.ToBase64String(new byte[KeyringFormat.MaxHwBlobSize + 1]), HardwareBackend.Tpm);
+            Convert.ToBase64String(new byte[KeyringFormat.MaxHwBlobSize + 1]), HardwareBackend.Tpm,
+            CreatedAt: 1_796_378_400, ValidForSeconds: 604_800);
 
         var ex = Assert.Throws<TswapException>(() =>
             SlotEnrolmentFileCodec.DeserializeRequest(SlotEnrolmentFileCodec.SerializeRequest(request)));
@@ -301,7 +303,8 @@ public class SlotRequestHardwareTests : IDisposable
         var request = _router.PathOf("request.json");
         File.WriteAllText(request, SlotEnrolmentFileCodec.SerializeRequest(new SlotRequestFile(
             SlotRequestFile.CurrentFormatVersion, Convert.ToBase64String(new byte[16]),
-            Convert.ToBase64String(new byte[32]), HwBlob: null, Backend: HardwareBackend.Tpm)));
+            Convert.ToBase64String(new byte[32]), HwBlob: null, Backend: HardwareBackend.Tpm,
+            CreatedAt: 1_796_378_400, ValidForSeconds: 604_800)));
 
         var (exit, _, stderr) = _router.Run("", "slot", "approve", request, _router.PathOf("approve.json"));
 

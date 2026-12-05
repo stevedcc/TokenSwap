@@ -92,7 +92,7 @@ public class SlotRequestOneKeyTests : IDisposable
 
         Request(SerialA);
         var request = SlotEnrolmentFileCodec.DeserializeRequest(File.ReadAllText(RequestFile));
-        Assert.Equal(2, request.FormatVersion);
+        Assert.Equal(3, request.FormatVersion);
         var requestBlob = Convert.FromBase64String(request.HwBlob!);
         Assert.Equal(SerialA, YubiKeySlotBlob.Decode(requestBlob).Serial);
 

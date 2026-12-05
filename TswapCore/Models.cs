@@ -178,7 +178,12 @@ public record Config(List<int> YubiKeySerials,
     // vault its seen files (seen-records-<16 hex>.json, seen-keyring-<16 hex>) belong to, and a config written before
     // this release (LastHlc and no VaultId) gets the upgrade notice once. A value that isn't base64 of 16 bytes is
     // treated as absent everywhere. Omitted when null.
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? VaultId = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? VaultId = null,
+    // Brief T74 D1/D4, machine fields of a pending 'slot request': the same CreatedAt (Unix seconds, UTC) and
+    // ValidForSeconds the request file carries. 'slot accept' checks the window from these, not from any file, so an
+    // edited request file can't stretch it. Cleared by accept with the other pending fields; omitted when null.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? PendingRequestCreatedAt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? PendingRequestValidForSeconds = null)
 {
     /// <summary>Brief T61: <see cref="VaultId"/> decoded, or null when it is absent or not base64 of 16 bytes.</summary>
     [JsonIgnore]
@@ -442,9 +447,6 @@ public record ExportFile(string Version, DateTime Created, string Salt, string C
 [JsonSerializable(typeof(SecretsDb))]
 [JsonSerializable(typeof(ExportFile))]
 [JsonSerializable(typeof(KdfParams))]
-[JsonSerializable(typeof(SlotRequestFile))]
-[JsonSerializable(typeof(SlotApproveFile))]
-[JsonSerializable(typeof(SlotDto))]
 [JsonSerializable(typeof(SlotReceiptFile))]
 [JsonSerializable(typeof(Vault.RememberedYubiKeySlotsFile))]
 [JsonSourceGenerationOptions(WriteIndented = true)]

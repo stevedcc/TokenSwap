@@ -118,6 +118,8 @@ public sealed partial class SlotCommand
         string? folder = null;
         if (existing?.PendingSlotId is { } pendingId && !fresh)
         {
+            // Brief T74 D10: the kept request's window, before anything else is checked or any SSH call.
+            RequirePendingValid(PendingTimes(existing), ctx.Time.GetUtcNow(), ctx.Prefix);
             var kept = EnrolmentFolder(enrolRoot, DecodePending(pendingId, "slot id"));
             if (!File.Exists(Path.Combine(kept, RequestFileName)))
                 throw new TswapException(

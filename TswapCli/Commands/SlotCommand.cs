@@ -144,10 +144,13 @@ public sealed partial class SlotCommand : ICliCommand
             ["--secure-enclave"] => HardwareBackend.SecureEnclave,
             _ => null,
         };
+        // Brief T74 D1: this run's one clock reading, for the request file's and the pending config's times; a clock
+        // outside what a file can carry refuses before any question, hardware call or write.
+        var now = EnrolmentNow(ctx);
         // Brief T11 decision 7: as soon as the flags are valid, before any prompt or write.
         SecureEnclaveTouchChoice.WarnIfNoTouch(ctx.Console, requirePresence);
         if (hardware is not null)
-            return ExecuteHardwareRequest(ctx, hardware.Value, path, requirePresence ?? true, passwordFlag, passwordFolder, hooks);
+            return ExecuteHardwareRequest(ctx, hardware.Value, path, requirePresence ?? true, passwordFlag, passwordFolder, hooks, now);
         var c = ctx.Console;
 
         var fileStore = ctx.Storage as IFileVaultStore;
@@ -188,17 +191,20 @@ public sealed partial class SlotCommand : ICliCommand
         var rngMode = rngChoice == "2" ? RngMode.YubiKey : RngMode.System;
 
         var hwBlob = Convert.ToBase64String(blob.Encode());
+        var times = EnrolmentTimes.ForNow(now);
         var config = new Config(
             YubiKeySerials: [],
             RedundancyXor: "",
-            Created: ctx.Time.GetUtcNow().UtcDateTime,
+            Created: now.UtcDateTime,
             RequiresTouch: blob.RequiresTouch,
             RngMode: rngMode,
             PendingSlotId: Convert.ToBase64String(slotId),
             PendingSlotPublicKey: Convert.ToBase64String(slotKeyPair.PublicKey),
             PendingSlotPrivateKey: Convert.ToBase64String(slotKeyPair.PrivateKey),
             PendingSlotHwBlob: hwBlob,
-            PendingVaultPassword: vaultPassword is null ? null : Convert.ToBase64String(vaultPassword));
+            PendingVaultPassword: vaultPassword is null ? null : Convert.ToBase64String(vaultPassword),
+            PendingRequestCreatedAt: times.CreatedAt,
+            PendingRequestValidForSeconds: times.ValidForSeconds);
         config = KeepRecordStoreFields(ctx, config);
         config = SecurityWarnings.Acknowledge(config); // brief T7 item 5: a YubiKey's posture is explained below
 
@@ -213,7 +219,7 @@ public sealed partial class SlotCommand : ICliCommand
         // once it has a real K_v to encrypt an empty database under.
 
         path = SavedRequest(hooks, path, slotId);
-        WriteRequestFile(ctx, path, slotId, slotKeyPair.PublicKey, hwBlob);
+        WriteRequestFile(ctx, path, slotId, slotKeyPair.PublicKey, hwBlob, times);
         if (hooks is not null)
             hooks.Written = true;
 
@@ -226,6 +232,7 @@ public sealed partial class SlotCommand : ICliCommand
             c.Out.WriteLine("This slot needs the vault password: 'slot accept' asks for it.");
         PrintFingerprint(c, "This machine's slot", slotKeyPair.PublicKey, hooks?.FingerprintNote);
         c.Out.WriteLine($"\nRequest file written to: {path}");
+        c.Out.WriteLine(RequestValidUntilLine(times));
         // Brief T34 (#337.1): 'slot enrol' carries the files itself.
         if (hooks is not null)
             return 0;
@@ -246,7 +253,7 @@ public sealed partial class SlotCommand : ICliCommand
     /// from the blob. No YubiKey is touched.
     /// </summary>
     private static int ExecuteHardwareRequest(CommandContext ctx, HardwareBackend backend, string? path, bool requirePresence,
-        bool? passwordFlag, string? passwordFolder, RequestHooks? hooks)
+        bool? passwordFlag, string? passwordFolder, RequestHooks? hooks, DateTimeOffset now)
     {
         var c = ctx.Console;
         // Throws a clear TswapException on an OS without this hardware, before any output.
@@ -287,10 +294,11 @@ public sealed partial class SlotCommand : ICliCommand
         CryptographicOperations.ZeroMemory(kekSlot);
 
         var hwBlob = Convert.ToBase64String(sealedBlob);
+        var times = EnrolmentTimes.ForNow(now);
         var config = new Config(
             YubiKeySerials: [],
             RedundancyXor: "",
-            Created: ctx.Time.GetUtcNow().UtcDateTime,
+            Created: now.UtcDateTime,
             // As init --tpm/--secure-enclave (brief T11 decision 6): the Secure Enclave key requires
             // presence unless --no-touch; a TPM key here has no PIN/PCR policy (#133). 'slot accept'
             // carries this through to the final config.
@@ -301,7 +309,9 @@ public sealed partial class SlotCommand : ICliCommand
             PendingSlotPublicKey: Convert.ToBase64String(slotKeyPair.PublicKey),
             PendingSlotPrivateKey: Convert.ToBase64String(slotKeyPair.PrivateKey),
             PendingSlotHwBlob: hwBlob,
-            PendingVaultPassword: vaultPassword is null ? null : Convert.ToBase64String(vaultPassword));
+            PendingVaultPassword: vaultPassword is null ? null : Convert.ToBase64String(vaultPassword),
+            PendingRequestCreatedAt: times.CreatedAt,
+            PendingRequestValidForSeconds: times.ValidForSeconds);
         config = KeepRecordStoreFields(ctx, config);
         config = SecurityWarnings.Acknowledge(config); // brief T7 item 5: a YubiKey's posture is explained below
 
@@ -314,7 +324,7 @@ public sealed partial class SlotCommand : ICliCommand
         ctx.Storage.SaveConfig(config);
 
         path = SavedRequest(hooks, path, slotId);
-        WriteRequestFile(ctx, path, slotId, slotKeyPair.PublicKey, hwBlob, backend);
+        WriteRequestFile(ctx, path, slotId, slotKeyPair.PublicKey, hwBlob, times, backend);
         if (hooks is not null)
             hooks.Written = true;
 
@@ -333,6 +343,7 @@ public sealed partial class SlotCommand : ICliCommand
         }
         PrintFingerprint(c, "This machine's slot", slotKeyPair.PublicKey, hooks?.FingerprintNote);
         c.Out.WriteLine($"\nRequest file written to: {path}");
+        c.Out.WriteLine(RequestValidUntilLine(times));
         // Brief T34 (#337.1): 'slot enrol' carries the files itself.
         if (hooks is not null)
             return 0;
@@ -458,14 +469,17 @@ public sealed partial class SlotCommand : ICliCommand
             new Config([], "", ctx.Time.GetUtcNow().UtcDateTime, Store: RecordVaultStore.StoreName, VaultDir: vaultDir, OriginId: RecordVaultStore.NewOriginId()),
             owner, ctx.Time);
 
-    private static void WriteRequestFile(CommandContext ctx, string path, byte[] slotId, byte[] publicKey, string hwBlob, HardwareBackend? backend = null)
+    private static void WriteRequestFile(CommandContext ctx, string path, byte[] slotId, byte[] publicKey, string hwBlob,
+        EnrolmentTimes times, HardwareBackend? backend = null)
     {
         var file = new SlotRequestFile(
             SlotRequestFile.CurrentFormatVersion,
             Convert.ToBase64String(slotId),
             Convert.ToBase64String(publicKey),
             hwBlob,
-            backend);
+            backend,
+            times.CreatedAt,
+            times.ValidForSeconds);
         ctx.WriteOutputFile(path, SlotEnrolmentFileCodec.SerializeRequest(file));
     }
 
@@ -586,6 +600,18 @@ public sealed partial class SlotCommand : ICliCommand
             c.Out.WriteLine("Compare this against the fingerprint shown on the requesting machine before continuing.\n");
         }
 
+        // Brief T74 D1: the request's window on this machine's clock, before the config is loaded or the vault unlocked;
+        // the approve file gets a window of its own from the same reading.
+        var now = EnrolmentNow(ctx);
+        switch (EnrolmentValidity.Check(request.Times, now))
+        {
+            case EnrolmentValidityState.Expired:
+                throw new TswapException(RequestExpiredText(request.Times, ctx.Prefix));
+            case EnrolmentValidityState.FromTheFuture:
+                throw new TswapException(RequestFromTheFutureText(request.Times, now, ctx.Prefix));
+        }
+        var approveTimes = EnrolmentTimes.ForNow(now);
+
         var config = ctx.Storage.LoadConfig();
         if (config.Keyring is null)
             throw new TswapException(
@@ -608,7 +634,8 @@ public sealed partial class SlotCommand : ICliCommand
         try
         {
             (ephemeralPublicKey, wrapped) = RecoverySlotWrap.Wrap(
-                vaultKey, requesterPublicKey, keyring.FormatVersion, keyring.VaultId, keyring.K, newSlotId);
+                vaultKey, requesterPublicKey, keyring.FormatVersion, keyring.VaultId, keyring.K, newSlotId,
+                aadSuffix: EnrolmentValidity.AadSuffix(approveTimes));
         }
         finally
         {
@@ -632,7 +659,9 @@ public sealed partial class SlotCommand : ICliCommand
             Convert.ToBase64String(wrapped),
             request.HwBlob,
             request.Backend,
-            vaultPassword is null ? null : Convert.ToBase64String(vaultPassword));
+            vaultPassword is null ? null : Convert.ToBase64String(vaultPassword),
+            approveTimes.CreatedAt,
+            approveTimes.ValidForSeconds);
 
         var approveText = SlotEnrolmentFileCodec.SerializeApprove(approveFile);
         // Brief T28 (A3): staged, the approve file is serialised once into a buffer, that buffer is written, and the
@@ -674,6 +703,7 @@ public sealed partial class SlotCommand : ICliCommand
         }
         else
             c.Out.WriteLine($"✓ Approved. Approve file written to: {approvePath}");
+        c.Out.WriteLine(ApproveValidUntilLine(approveTimes));
         c.Out.WriteLine("This machine's own keyring is unchanged until the requesting machine's receipt is merged:");
         c.Out.WriteLine("'slot accept' there writes a receipt; bring it back here and run");
         c.Out.WriteLine($"  sudo {ctx.Prefix} slot merge <receipt-file>");
@@ -792,6 +822,12 @@ public sealed partial class SlotCommand : ICliCommand
                 : $"Config is corrupted: this machine's pending '{config.Backend!.Value.DisplayName}' slot request has no hardware " +
                   "blob. Run 'tswap slot request' again on this machine, and have it approved again.");
 
+        // Brief T74 D6 steps 5 and 6: the pending request's own window (this machine's copy, not any file's), on this
+        // machine's clock.
+        var now = ctx.Time.GetUtcNow();
+        var pendingTimes = PendingTimes(config);
+        RequirePendingValid(pendingTimes, now, ctx.Prefix);
+
         var approve = SlotEnrolmentFileCodec.DeserializeApprove(approveText ?? File.ReadAllText(path));
 
         var pendingSlotId = DecodePending(config.PendingSlotId, "slot id");
@@ -832,6 +868,15 @@ public sealed partial class SlotCommand : ICliCommand
                 "Make sure you're pairing the right approve file with this machine's own 'slot request' output.");
         var blob = backend == HardwareBackend.YubiKey ? RequestedOtpBlob(pendingHwBlob) : null;
 
+        // Brief T74 D6 step 8: the approve file's window (the approver's times, bound into the K_v wrap below).
+        switch (EnrolmentValidity.Check(approve.Times, now))
+        {
+            case EnrolmentValidityState.Expired:
+                throw new TswapException(ApproveExpiredText(approve.Times, ctx.Prefix));
+            case EnrolmentValidityState.FromTheFuture:
+                throw new TswapException(ApproveFromTheFutureText(approve.Times, now));
+        }
+
         var vaultId = SlotEnrolmentFileCodec.DecodeFixed(approve.VaultId, KeyringFormat.VaultIdSize, "approve file's vault id");
         var ephemeralPublicKey = SlotEnrolmentFileCodec.DecodeFixed(approve.NewSlotEphemeralPublicKey, SlotKeyPair.KeySize, "approve file's ephemeral public key");
         var wrapped = SlotEnrolmentFileCodec.DecodeVariable(approve.NewSlotWrapped, "approve file's wrapped slot payload");
@@ -844,7 +889,7 @@ public sealed partial class SlotCommand : ICliCommand
 
         var vaultKey = RecoverySlotWrap.Unwrap(
             wrapped, ephemeralPublicKey, pendingPrivateKey,
-            approve.KeyringFormatVersion, vaultId, approve.K, approveSlotId);
+            approve.KeyringFormatVersion, vaultId, approve.K, approveSlotId, aadSuffix: EnrolmentValidity.AadSuffix(approve.Times));
 
         // A password slot: the password is asked for once and checked against the verifier with the recovered
         // K_v before any hardware is touched (ruling 15's refusal on a mismatch).
@@ -923,6 +968,8 @@ public sealed partial class SlotCommand : ICliCommand
             PendingSlotPrivateKey = null,
             PendingSlotHwBlob = null,
             PendingVaultPassword = null,
+            PendingRequestCreatedAt = null,
+            PendingRequestValidForSeconds = null,
         };
 
         var fileStore = ctx.Storage as IFileVaultStore;
