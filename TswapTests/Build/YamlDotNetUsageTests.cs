@@ -25,12 +25,17 @@ public partial class YamlDotNetUsageTests
     [GeneratedRegex(@"^\s*using\s+(?:[A-Za-z_][A-Za-z0-9_]*\s*=\s*)?YamlDotNet\.Core(?:\.Events|\.Tokens)?\s*;\s*$")]
     private static partial Regex ParserUsing();
 
-    /// <summary>A whole-line comment: its first non-space characters are <c>//</c>, <c>/*</c> or <c>*</c>.</summary>
+    /// <summary>
+    /// A whole-line comment: its first non-space characters are <c>//</c>, <c>/*</c> or <c>*</c>, and a <c>/*</c> or
+    /// <c>*</c> line has no code after a closing <c>*/</c> (PR #516 review, GLM r1 M2: <c>/* x */ code</c> is code).
+    /// </summary>
     private static bool IsWholeLineComment(string line)
     {
         var t = line.TrimStart();
-        return t.StartsWith("//", StringComparison.Ordinal) || t.StartsWith("/*", StringComparison.Ordinal)
-               || t.StartsWith('*');
+        if (t.StartsWith("//", StringComparison.Ordinal)) return true;
+        if (!t.StartsWith("/*", StringComparison.Ordinal) && !t.StartsWith('*')) return false;
+        var close = t.IndexOf("*/", StringComparison.Ordinal);
+        return close < 0 || t[(close + 2)..].Trim().Length == 0;
     }
 
     /// <summary>The lines of <paramref name="text"/> (a file at repo-relative <paramref name="path"/>) that break the rule, as <c>path:line</c>.</summary>
@@ -72,6 +77,7 @@ public partial class YamlDotNetUsageTests
     [InlineData("TswapCli/X.cs", "using YamlDotNet.Core;")]
     [InlineData("TswapCore/X.cs", "global using YamlDotNet.Core;")]
     [InlineData("TswapCore/X.cs", "var p = new YamlDotNet.Core.Parser(r);")]
+    [InlineData("TswapCore/X.cs", "/* x */ using YamlDotNet.Serialization;")]
     public void Scan_FindsEachForbiddenForm(string path, string line) =>
         Assert.Equal([$"{path}:2"], Violations(path, "namespace X;\n" + line + "\n").ToList());
 
@@ -123,6 +129,7 @@ public partial class YamlDotNetUsageTests
     [InlineData("var s = new global::YamlDotNet.Core.Scanner(r);")]
     [InlineData("using S = YamlDotNet.Core.Scanner;")]
     [InlineData("var p = new Parser(r); // a bare Scanner here")]
+    [InlineData("/* x */ var s = new Scanner(r);")]
     public void BareScannerScan_FindsEachForm(string line) =>
         Assert.Single(BareScannerViolations("TswapCore/X.cs", "namespace X;\n" + line + "\n"));
 
@@ -133,6 +140,7 @@ public partial class YamlDotNetUsageTests
     [InlineData("RecordDirectoryScanner d;")]
     [InlineData("// a bare Scanner runs only in ScanComments")]
     [InlineData(" * Scanner")]
+    [InlineData("/* a bare Scanner */")]
     public void BareScannerScan_AllowsTheRest(string line) =>
         Assert.Empty(BareScannerViolations("TswapCore/X.cs", "namespace X;\n" + line + "\n"));
 
@@ -146,13 +154,14 @@ public partial class YamlDotNetUsageTests
         var references = (
             from p in projects
             from e in XDocument.Parse(File.ReadAllText(Path.Combine(Root, p))).Descendants()
-            where e.Name.LocalName is "PackageReference" or "PackageVersion"
+            // A <Using Include="YamlDotNet..."/> item is a global using the line scan can't see (PR #516 review, GLM r1 M2).
+            where e.Name.LocalName is "PackageReference" or "PackageVersion" or "Using"
             let name = (string?)e.Attribute("Include") ?? (string?)e.Attribute("Update") ?? ""
             where name.StartsWith("YamlDotNet", StringComparison.OrdinalIgnoreCase)
             let version = (string?)e.Attribute("Version") ?? e.Elements().FirstOrDefault(v => v.Name.LocalName == "Version")?.Value
             select $"{p}: {e.Name.LocalName} {name} {version}").ToList();
-        Assert.True(references is ["TswapCore/TswapCore.csproj: PackageReference YamlDotNet [18.1.0]"],
-            "YamlDotNet is referenced once, by TswapCore/TswapCore.csproj, as Version=\"[18.1.0]\" (brief T72); found: " +
+        Assert.True(references is ["TswapCore/TswapCore.csproj: PackageReference YamlDotNet [18.1.1]"],
+            "YamlDotNet is referenced once, by TswapCore/TswapCore.csproj, as Version=\"[18.1.1]\" (brief T72); found: " +
             string.Join("; ", references));
     }
 }

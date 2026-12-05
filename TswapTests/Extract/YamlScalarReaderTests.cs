@@ -310,6 +310,14 @@ public class YamlScalarReaderTests
         Assert.Equal((8, 9), (values[1].Start, values[1].End));
     }
 
+    /// <summary>
+    /// PR #516 review (GLM r1 M6): the 65th level is the implicit single-pair mapping of a flow sequence entry, which
+    /// YamlDotNet builds without marks; too-deep without a position, not a misleading line 1, column 1.
+    /// </summary>
+    [Fact]
+    public void TooDeep_AtAnImplicitFlowPair_HasNoPosition() =>
+        Failure(YamlScalarReader.Read(new string('[', 64) + "a: b" + new string(']', 64)), "too-deep", null, null);
+
     [Fact]
     public void Depth64_IsRead_65_IsTooDeep()
     {
@@ -340,7 +348,7 @@ public class YamlScalarReaderTests
     public void ParseErrors_WithoutAPosition(string text) => Failure(YamlScalarReader.Read(text), "parse-error", null, null);
 
     /// <summary>
-    /// Found by Task 4's generator (2026-12-05), a YamlDotNet 18.1.0 parse with comments off: an anchored scalar value
+    /// Found by Task 4's generator (2026-12-05), a YamlDotNet 18.1.0 parse with comments off (still so in 18.1.1): an anchored scalar value
     /// followed by another entry of a flow mapping is refused at the next key, though the YAML is valid. The reader
     /// fails closed (parse-error); the last entry, `{a: &amp;x v}`, parses (the Precedence row). A tripwire: when this
     /// row fails, YamlDotNet has fixed it, and ReaderShapes may stop putting anchored flow values last.
@@ -348,6 +356,36 @@ public class YamlScalarReaderTests
     [Fact]
     public void AnchoredFlowMappingValue_BeforeAnotherEntry_IsAParseError() =>
         Failure(YamlScalarReader.Read("{a: &x v, b: c}\n"), "parse-error", 1, 11);
+
+    /// <summary>
+    /// YamlDotNet/YamlDotNet#1158 (fixed in 18.1.1 by #1160): when the input's length is a multiple of the Scanner's
+    /// 1,024-character block, 18.1.0 doesn't see the end of the input in time. A reserved directive ending at the end
+    /// stalls the Scanner for about 2^32 steps (over a minute here, a Debug build) before it reads an empty stream, and a
+    /// `...` followed by spaces at the end yields a spurious Error token, so that valid file is refused. Rows of exactly
+    /// 1,024 and 2,048 characters; outcomes pinned on 18.1.1.
+    /// </summary>
+    [Theory]
+    [InlineData("directive", 1024)]
+    [InlineData("directive", 2048)]
+    [InlineData("document-end", 1024)]
+    [InlineData("document-end", 2048)]
+    public void InputAtTheScannersBlockBoundary_IsReadPromptly(string shape, int length)
+    {
+        var text = shape == "directive"
+            ? "%FOO " + new string('x', length - 5)
+            : "a: " + new string('x', length - 3 - 6) + "\n...  ";
+        Assert.Equal(length, text.Length);
+        var r = ReadOk(text);
+        Assert.Empty(r.Comments);
+        if (shape == "directive")
+        {
+            Assert.Empty(r.Scalars);
+            return;
+        }
+        var v = OneValue(r);
+        Assert.Equal((3, length - 6, 1, 4, ScalarPosition.KeyLine), (v.Start, v.End, v.Line, v.Column, v.Position));
+        Is(v.Value == new string('x', length - 9), "the value");
+    }
 
     [Fact]
     public void LongKey_IsAParseErrorAtItsEnd() =>

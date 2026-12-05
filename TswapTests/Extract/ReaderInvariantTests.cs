@@ -85,7 +85,9 @@ public class ReaderInvariantTests
 
         // R2: its span slices exactly the token the generator wrote.
         if (s.Start != file.Start || s.End != file.End) Fail($"span [{s.Start},{s.End}) not [{file.Start},{file.End})");
-        else if (file.IsYaml && file.Yaml![s.Start..s.End] != file.Token) Fail("slice");
+        else if (file.IsYaml ? file.Yaml![s.Start..s.End] != file.Token
+                 : System.Text.Encoding.UTF8.GetString(file.Json![s.Start..s.End]) != file.Token)
+            Fail("slice");
 
         // R3: its value is the planted one (null for a JSON lone surrogate).
         if (s.Value != file.Value) Fail("value");

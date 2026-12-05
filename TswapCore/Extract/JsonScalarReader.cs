@@ -156,6 +156,13 @@ public static class JsonScalarReader
                         try
                         {
                             text = reader.GetComment();
+                        }
+                        catch (Exception)
+                        {
+                            return ReadResult.Failed(FailureReasons.ParseError);
+                        }
+                        try
+                        {
                             length = reader.ValueSpan.Length;
                         }
                         catch (Exception)

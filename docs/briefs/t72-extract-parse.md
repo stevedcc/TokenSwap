@@ -322,11 +322,11 @@ sentence about `OperationCanceledException` is dropped, GLM r3 M15.)
    `YamlDotNetUsageTests` is the guard.
 
    ```xml
-   <PackageReference Include="YamlDotNet" Version="[18.1.0]" />
+   <PackageReference Include="YamlDotNet" Version="[18.1.1]" />
    ```
 
    Regenerate the three lock files on Linux x64 with `dotnet restore TokenSwap.slnx` (AGENTS.md, "Lock files"). The
-   diff adds YamlDotNet 18.1.0 (Direct in TswapCore, transitive in TswapCli and TswapTests) and nothing else.
+   diff adds YamlDotNet 18.1.1 (Direct in TswapCore, transitive in TswapCli and TswapTests) and nothing else.
 2. **Renovate (owner brief decision 3 on #171, 2026-12-04).** YamlDotNet joins the security-critical, never-automerged
    rule.
    - First change `ReleasePackagingTests.Renovate_SecurityCriticalRule_NamesItsPackages_AndNeverAutomerges`: its
@@ -370,14 +370,14 @@ sentence about `OperationCanceledException` is dropped, GLM r3 M15.)
    - `OnlyTswapCore_ReferencesYamlDotNet_AtTheExactVersion`: across tracked `.csproj`, `.props` and `.targets` files
      (GLM r2 M10), the `PackageReference`s and `PackageVersion`s
      whose name starts with `YamlDotNet` are exactly one: `YamlDotNet`, in `TswapCore/TswapCore.csproj`, with
-     `Version="[18.1.0]"`.
+     `Version="[18.1.1]"`.
 4. **AOT proof:** Task 3's step 2 (it needs the readers, so it runs there).
 
 Break-it-once:
 - Add `_ = new YamlDotNet.Serialization.DeserializerBuilder();` to a TswapCore file: quote
   `ProductCode_NamesYamlDotNetOnlyInParserUsings`' failure, then revert. (The publish half of this check is in Task 3,
   where a reached call exists.)
-- Change `[18.1.0]` to `[18.0.0]` in `TswapCore.csproj` (no restore needed for the test):
+- Change `[18.1.1]` to `[18.0.0]` in `TswapCore.csproj` (no restore needed for the test):
   `OnlyTswapCore_ReferencesYamlDotNet_AtTheExactVersion` fails; revert (GLM r3 M14).
 - Remove the new `'YamlDotNet',` line from `renovate.json5`: the sanctioned test fails. Revert.
 

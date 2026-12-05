@@ -103,8 +103,9 @@ public class YamlSourceTests
         return new Parsed(scalars, comments);
     }
 
+    /// <summary>The brief's comparison inputs; `q: {x: y} # c` is the flow mapping that works either way (PR #516 review, GLM r1 M3).</summary>
     private static IEnumerable<string> ComparedInputs() =>
-        YamlScalarReaderTests.ParsingInputs.Append(Probe).Concat(CommentRows.Select(r => r.Text));
+        YamlScalarReaderTests.ParsingInputs.Append(Probe).Append("q: {x: y} # c\n").Concat(CommentRows.Select(r => r.Text));
 
     [Fact]
     public void CommentsOnAndOff_GiveTheSameScalars()
@@ -240,12 +241,16 @@ public class YamlSourceSeamTests
         public void ConsumeCurrent() => inner.ConsumeCurrent();
     }
 
-    /// <summary>A fake: yields <paramref name="token"/> until <paramref name="limit"/> moves; throws MARKER-SCAN where told.</summary>
-    private sealed class Fake(Func<YTokens.Token> token, long limit, int throwOnMove = 0, bool throwOnCurrent = false) : IScanner
+    /// <summary>
+    /// A fake: yields <paramref name="token"/> until <paramref name="limit"/> moves, the last of them a StreamEnd token
+    /// unless <paramref name="streamEnd"/> is false; throws MARKER-SCAN where told.
+    /// </summary>
+    private sealed class Fake(Func<YTokens.Token> token, long limit, int throwOnMove = 0, bool throwOnCurrent = false, bool streamEnd = true) : IScanner
     {
         public long Moves;
         public Mark CurrentPosition => Mark.Empty;
-        public YTokens.Token? Current => throwOnCurrent ? throw new InvalidOperationException("MARKER-SCAN") : token();
+        public YTokens.Token? Current => throwOnCurrent ? throw new InvalidOperationException("MARKER-SCAN")
+            : streamEnd && Moves == limit ? new YTokens.StreamEnd(Mark.Empty, Mark.Empty) : token();
         public bool MoveNext()
         {
             Moves++;
@@ -313,6 +318,14 @@ public class YamlSourceSeamTests
         var result = With(_ => fake = new Fake(Comment, 8L * text.Length + 1000), () => YamlSource.ScanComments(text));
         Assert.Null(result);
         Assert.Equal(bound, fake!.Moves);
+    }
+
+    [Fact]
+    public void ScanComments_IsCompleteOnlyAfterStreamEnd()
+    {
+        var ended = With(_ => new Fake(Comment, 3), () => YamlSource.ScanComments("a: b # c\n"));
+        Assert.True(ended is { Count: 2 }, "two comments, then StreamEnd");
+        Assert.Null(With(_ => new Fake(Comment, 3, streamEnd: false), () => YamlSource.ScanComments("a: b # c\n")));
     }
 
     public static TheoryData<string> Throwing => new() { "move", "current", "delegate" };

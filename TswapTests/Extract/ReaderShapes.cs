@@ -319,7 +319,7 @@ internal static partial class ReaderShapes
                 case "flow-over-lines":
                     if (extra != "none" || r.Next(2) == 1)
                     {
-                        // YamlDotNet 18.1.0 refuses an anchored scalar value followed by another entry in a flow
+                        // YamlDotNet 18.1.0 and 18.1.1 refuse an anchored scalar value followed by another entry in a flow
                         // mapping (`{a: &x v, b: c}` is a SemanticErrorException at `b`; pinned by
                         // YamlScalarReaderTests.AnchoredFlowMappingValue_BeforeAnotherEntry_IsAParseError), so an
                         // anchored planted value is the mapping's last entry.

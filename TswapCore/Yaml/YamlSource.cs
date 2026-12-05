@@ -15,7 +15,7 @@ internal static class YamlSource
 
     /// <summary>
     /// A Parser over a <see cref="SpanRecordingScanner"/> over a Scanner of <paramref name="textWithoutBom"/>, with
-    /// comments off. Comments are never parsed: YamlDotNet 18.1.0's Parser fails on valid YAML with them, or drops one
+    /// comments off. Comments are never parsed: YamlDotNet's Parser (18.1.0 and 18.1.1) fails on valid YAML with them, or drops one
     /// silently (see <see cref="ScanComments"/>). The token spans index <paramref name="textWithoutBom"/>: a consumer
     /// adds <see cref="WithoutBom"/>'s Offset itself.
     /// </summary>
@@ -31,7 +31,7 @@ internal static class YamlSource
     /// </summary>
     internal static Func<IScanner, IScanner>? CommentScannerForTests;
 
-    // WORKAROUND for YamlDotNet/YamlDotNet#1171 (related: #1004, open; #260, closed), YamlDotNet 18.1.0. A Parser over a
+    // WORKAROUND for YamlDotNet/YamlDotNet#1171 (related: #1004, open; #260, closed), YamlDotNet 18.1.0 and 18.1.1. A Parser over a
     // Scanner with skipComments: false throws SemanticErrorException on valid YAML when a comment token is the next
     // token one of three look-aheads reads, bypassing the Parser's comment handling: after a flow sequence's `]`
     // (`q: [x, y] # c`, `q: [x]⏎# c⏎r: x`, `args: ["--port", "80"]  # the port`: brief T72 rows F1-F9), after a
@@ -45,8 +45,8 @@ internal static class YamlSource
 
     /// <summary>
     /// The comment pass (D3): call only after the first pass over the same text (Open's parse and the caller's walk)
-    /// ended without a failure. Never throws. Null means the pass failed (an Error token, an exception, or the
-    /// 8 × length + 64 move bound); the caller then fails the whole read. Indices are in <paramref name="textWithoutBom"/>.
+    /// ended without a failure. Never throws. Null means the pass failed (an Error token, an exception, the
+    /// 8 × length + 64 move bound, or an end without the StreamEnd token); the caller then fails the whole read. Indices are in <paramref name="textWithoutBom"/>.
     /// </summary>
     public static IReadOnlyList<YamlComment>? ScanComments(string textWithoutBom)
     {
@@ -56,12 +56,18 @@ internal static class YamlSource
             if (CommentScannerForTests is { } wrap) scanner = wrap(scanner);
             var bound = 8L * textWithoutBom.Length + 64;
             var comments = new List<YamlComment>();
+            var streamEnd = false;
             for (var moves = 0L; ; moves++)
             {
                 if (moves >= bound) return null;
-                if (!scanner.MoveNext()) return comments;
+                // The pass is complete only when the Scanner's StreamEnd token was seen, not merely when MoveNext
+                // returns false (PR #516 review, GLM r1 M1: the end of the input is what YamlDotNet#1158 got wrong).
+                if (!scanner.MoveNext()) return streamEnd ? comments : null;
                 switch (scanner.Current)
                 {
+                    case YTokens.StreamEnd:
+                        streamEnd = true;
+                        break;
                     case YTokens.Error:
                         return null;
                     case YTokens.Comment c:

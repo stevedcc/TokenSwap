@@ -95,6 +95,7 @@ public static class YamlScalarReader
         var document = 0;
         var bound = 8L * text.Length + 64;
         var events = 0L;
+        var streamEnd = false;
         while (true)
         {
             bool moved;
@@ -106,7 +107,12 @@ public static class YamlScalarReader
             {
                 return ParseFailure(ex);
             }
-            if (!moved) break;
+            if (!moved)
+            {
+                // Complete only after the StreamEnd event (PR #516 review, GLM r1 M1); the Parser always emits one.
+                if (!streamEnd) return ReadResult.Failed(FailureReasons.InternalError);
+                break;
+            }
             if (++events > bound) return ReadResult.Failed(FailureReasons.ParseError);
 
             YEvents.ParsingEvent? current;
@@ -124,6 +130,9 @@ public static class YamlScalarReader
                 WalkFaultForTests?.Invoke();
                 switch (current)
                 {
+                    case YEvents.StreamEnd:
+                        streamEnd = true;
+                        break;
                     case YEvents.DocumentStart:
                         document++;
                         frames.Clear();
@@ -136,7 +145,13 @@ public static class YamlScalarReader
                         break;
                     case YEvents.MappingStart or YEvents.SequenceStart:
                         if (frames.Count + 1 > YamlSource.MaxDepth)
-                            return ReadResult.Failed(FailureReasons.TooDeep, checked((int)current.Start.Line), checked((int)current.Start.Column));
+                        {
+                            // An implicit single-pair mapping in a flow sequence (`[a: b]`) is built without marks
+                            // (Mark.Empty): its position is unknown, not line 1, column 1 (PR #516 review, GLM r1 M6).
+                            return current.Start.Equals(Mark.Empty) && current.End.Equals(Mark.Empty)
+                                ? ReadResult.Failed(FailureReasons.TooDeep)
+                                : ReadResult.Failed(FailureReasons.TooDeep, checked((int)current.Start.Line), checked((int)current.Start.Column));
+                        }
                         OnCollectionStart(current, frames);
                         break;
                     case YEvents.MappingEnd or YEvents.SequenceEnd:

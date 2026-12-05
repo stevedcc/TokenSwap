@@ -278,7 +278,7 @@ public class JsonScalarReaderTests
             var reader = new Utf8JsonReader(bytes);
             while (reader.Read()) { }
         }).Message;
-        Assert.Contains(EvilValues.OtherSecretValue, message, StringComparison.Ordinal);
+        Assert.True(message.Contains(EvilValues.OtherSecretValue, StringComparison.Ordinal), "the control: the raw message holds the value");
         Assert.Equal(new ReadFailure("parse-error", 1, 14), JsonScalarReader.Read(bytes).Failure);
     }
 }
