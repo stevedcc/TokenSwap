@@ -1,7 +1,7 @@
 # #171 bootstrap design: `tswap extract`
 
 Design for [#171](https://github.com/stevedcc/TokenSwap/issues/171). The owner approved it on 2026-12-04, and it was
-revised after review rounds 1 to 9 (2026-12-04 and 05). **This body is authoritative**; the amendment history at the end is
+revised after review rounds 1 to 10 (2026-12-04 and 05). **This body is authoritative**; the amendment history at the end is
 a record only.
 
 It builds on the spike record ([2026-12-171-bootstrap-spike.md](2026-12-171-bootstrap-spike.md)) and overrides it
@@ -316,7 +316,8 @@ charts/app/values-prod.yaml:
   ⚠ line 12 tls.key -> app-values-prod-tls-key: plaintext secret left in place (stored). A literal or folded block
     tswap can't write back yet. Edit that value to a marker by hand (key: ""  # tswap: app-values-prod-tls-key)
     or move it out, before anything else reads this file.
-  ? line 20 webhook.url: may be a secret; not stored. If it is one, store it with 'tswap ingest' and replace it
+  ✓ line 20 alerts.webhook_url -> app-values-prod-alerts-webhook-url (new; a capability URL)
+  ? line 24 cache.salt: may be a secret; not stored. If it is one, store it with 'tswap ingest' and replace it
     by hand.
 charts/app/templates/secret.yaml: not read (a Helm template)
 config/app.toml: not read (extract reads YAML and JSON only; check it by hand)
@@ -331,6 +332,12 @@ them as exposed, rotate them, and mark each one with 'tswap burn <name> <reason>
   `tocomment`.
 - **The report never says which rule matched** (ruling R1): a K word, a built-in shape and an operator prefix all
   read the same.
+  - **The one exception is `capability-url`** (MiMo r10 I1, GLM r10 I7). It is printed only for a value that rule C
+    alone detected, so the operator sees why a key without a K word was stored: `✓ line L: alerts.url -> NAME (new;
+    a capability URL)`.
+  - It names a built-in public list and the key path already shown, never operator data. The agent can't steer
+    which list exists, so it is no oracle.
+  - A value also matched by K, V or F prints no cause.
 - The git warning appears when a `.git` folder or file is found above a file that was rewritten or holds a stored
   value (new or reused). tswap doesn't run git (my call), and the warning doesn't change the exit code.
 - **A dry run ends** with `Nothing was changed: these files still hold every value listed.` (GLM r3 I1).
@@ -349,14 +356,25 @@ the operator rules file where R5 proves the namespaces (never on Windows), and t
 - `files`: `path`, `status` (`converted` | `unchanged` | `not-read`), and `reason`, `line` and `column` when known
   (`unchanged` files carry the reason `changed` or `write-failed` when a planned write didn't happen);
 - `items`: `path`, `line`, `column`, `keyPath` (redacted), `action` (`converted` | `left-in-place` | `suspicious` |
-  `attached` | `would-attach`, the last two with `field`; see "Settings beside a secret"),
+  `attached` | `would-attach`; the last two carry `field` and the target secret's `name`, one item per target), `cause`
+  (only `capability-url`, only on a converted item detected by rule C alone),
   `name` when stored, or for `elsewhere` the existing secret's name, `reused` (`new` | `run` | `vault` | `previous`),
   and `reason` on left-in-place items (a code from the refusal table; suspicious items have one text and no reason).
   For a hit in a comment, `keyPath` is `(comment)` and `line` is the comment's line;
-- `notes`: the settings feature's notes (see "Settings beside a secret");
+- `notes` (MiMo r10 I6, GLM r10 M3): an array of `{ code, path, line, keyPath, name?, field?, label?, reason? }`,
+  where `code` is one of these:
+  - `attach-refused`, with a `reason`: `no-target`, `not-a-setting-key`, `no-shape`, `never-suggest` or
+    `not-in-file`;
+  - `field-kept`, with a `label`;
+  - `field-name-collision`;
+  - `field-skipped-name`, `field-skipped-value`, `field-skipped-label`, `field-skipped-secret` or
+    `field-skipped-cap`.
+
+  Notes are fixed text, never a `FieldRules` message;
+- `possiblySettings`: see "Settings beside a secret";
 - `summary`: the counts.
 
-No field names a detection rule.
+No field names a detection rule, except `cause: "capability-url"` (see above).
 
 **`--prefix`** replaces the file part of derived names. It is lowercased and sanitised like a key segment, and
 refused when that leaves it empty.
@@ -394,8 +412,11 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
 1. **K, the key-name allow-list:**
    - built-in words: `password`, `passwd`, `pwd`, `pass`, `passphrase`, `passcode`, `pin`, `secret`, `token`,
      `apikey`, `credential`, `credentials`, `dsn`, `auth` (alone), and the one-time-code words `otp`, `totp`,
-     `hotp`, `cvv`, `cvc` (GLM r9 I2: `otp_code: 123456` was silent);
-   - built-in pairs: `api key`, `access key`, `secret key`, `private key`, `client secret`, `connection string`;
+     `hotp`, `cvv`, `cvc` (GLM r9 I2: `otp_code: 123456` was silent), and `Authorization` (the HTTP header name; matched ignoring case) (GLM r10 I9). `auth` matches
+     as a whole word, so `auth_host` is a K hit and `author` isn't (MiMo r10 M2);
+   - built-in pairs: `api key`, `access key`, `secret key`, `private key`, `client secret`, `connection string`,
+     and the code pairs `verification code`, `recovery code`, `recovery codes`, `backup code`, `backup codes`,
+     `mfa code`, `sms code`, `security code` (GLM r10 I9, MiMo r10 M6). Bare `code` stays out (`country_code`);
    - plus the operator rules file's `key_words` and the repository's `key_words`.
 2. **V, value shapes, whatever the key:**
    - a PEM private key;
@@ -405,10 +426,15 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
    - a URL with a password in its user info;
    - **an assignment inside any value, whatever its key** (MiMo r7 F5, GLM r7 I2, MiMo r8 I1, GLM r8 I2, GLM r9
      I3):
-     - **The forms:** an assignment `NAME=` (at the start or after `;`, `&`, white space or `?`) or a URL query
-       parameter `?NAME=` / `&NAME=`, with a non-empty value.
-     - **The match:** `NAME` is compared whole, ignoring case, with `-` and `_` treated alike. So `monkey=` is not
-       `key=`, and `api-key` is `api_key`.
+     - **The forms** (GLM r10 I8): `NAME=` with a non-empty value, where `NAME` is the longest run of
+       `[A-Za-z0-9_-]` before the `=`. It may start at the beginning of the value, or after white space, `;`, `&`,
+       `?`, `,`, `"`, `'` or `(`. Leading `-` are dropped, so `--password=x` gives `password`. A URL query parameter
+       `?NAME=` or `&NAME=` is the same form.
+     - **The match:** `NAME` is compared ignoring case, with `-` and `_` treated alike. It matches when the whole name
+       is on the list, or when its last word (split on `-`/`_`) is a single-word built-in K word, as `DB_PASSWORD`
+       does. `key` matches only as the whole name, so `cache_key=` and `monkey=` stay quiet.
+     - **`key`'s value** is the raw text up to the next `&`, `;`, white space or quote. It must be 20 or more
+       characters.
      - **The names:** the built-in K words (single words); `access_token`, `refresh_token`, `id_token`,
        `security_token`, `client_secret`, `api_key`, `x_api_key`, `private_key`, `secret_key`, `access_key`; `sig`,
        `signature`, `x_amz_signature`, `x_amz_security_token`, `x_goog_signature`; and `key`, only when its value is
@@ -452,31 +478,73 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
      this run is detected too, whatever its key (my call; GLM r3 M16), so a repeated secret under a harmless key is
      converted rather than left behind.
    - **C, capability URLs** (owner's principle, 2026-12-04: "leaving secrets in place will burn them"; "where we can
-     fix these things with metadata we should"). A URL whose possession grants access is detected whatever its key, a
-     key without a K word included. That is a URL that:
-     - is on a host on the capability-host list;
-     - has a hook-word path segment;
-     - or sits under a key path with a capability word (see "Settings beside a secret" for all three lists).
+     fix these things with metadata we should"). A URL whose possession grants access is detected whatever its key,
+     a key without a K word included. Unlike the setting shapes, these lists **carry security weight**: they decide
+     what is stored.
+     - **Where C looks** (MiMo r10 I2, GLM r10 I4 and I5). C searches inside every value scalar, not only whole
+       values. A **URL** for C is any substring that starts `http://` or `https://`, case-insensitively, and runs to
+       the first white space, quote, `<`, `>`, `` ` ``, `)`, `]`, `}` or `,`. A **bare listed host** is a
+       capability-host entry found as whole labels anywhere in the value, case-insensitively, with or without a
+       trailing dot, followed by `/`, `:`, `.` and the end, white space or the end. That covers `ntfy.sh/topic` and
+       `curl https://hooks.slack.com/... -d x`.
+     - **The host of a URL** is taken from the text: the authority, lowercased with `ToLowerInvariant`, with user info
+       and port removed and a trailing dot stripped. A URL whose host can't be read this way is judged by its text
+       alone.
+     - **The triggers.** Any one detects the value:
+       1. a URL or bare listed host on the **capability-host list**: the host is the entry, or ends in `.` plus the
+          entry;
+       2. a URL with a **hook segment**: a path segment, percent-decoded once and lowercased, whose first word (split
+          on any character outside `[a-z0-9]`) starts with `hook`, `webhook`, `callback`, `catch` or `trigger`
+          (`catch.php`, `hooks-v2` and `webhook.ashx` count; MiMo r10 I3);
+       3. any URL in a value whose **key path** holds a capability word.
+     - **The capability-host list** (moved here from the settings section; operators extend detection, not this
+       list):
+       - `ntfy.sh`;
+       - `trycloudflare.com`, `ngrok.io`, `ngrok.app`, `ngrok-free.app`, `ngrok-free.dev`, `loca.lt`;
+       - `hooks.slack.com`, `discord.com`, `discordapp.com`, `hooks.zapier.com`, `nosnch.in`;
+       - `we.tl`, `wetransfer.com`;
+       - `interact.sh`, `oast.fun`, `oast.live`, `oast.me`, `oast.online`, `oast.pro`, `oast.site`,
+         `burpcollaborator.net`.
+     - **Capability words:** a word of the key **path** (any key on it; GLM r9 I5) that starts with one of `hook`,
+       `webhook`, `callback`, `catch`, `trigger`, `notif`, `notify`, `topic`, `invite`, `shar`, `sign`, `presign` or
+       `capab`. So `webhooks_url`, `shared_url`, `notifications.url` and `signature_url` all count.
+     - **What is stored:** the whole value, as for every other hit (#171 decision 5), under the usual derived name.
+       It is converted with a marker, and never suggested as a setting.
+     - **What silences it** (MiMo r10 I4, GLM r10 I6; controller): only the operator's `exclude_keys` and
+       `exclude_paths` in the protected rules file, and `elsewhere`. Built-in key exclusions and value exclusions
+       don't, so renaming a key to `webhook_path`, `existing_webhook` or `webhook_name` can't hide one.
+     - **The cost** (GLM r10 I4, accepted, fail-closed):
+       - Trigger 3 stores public callback and notification URLs too. Their repeats then meet F and `elsewhere`.
+       - A K-word setting key with a capability word is stored and never suggested, so no rule reaches it.
+     - **The residual** (MiMo r10 I3), stated: a capability URL is neither stored nor reported when all of these
+       hold:
+       - its host is not listed;
+       - no path segment starts with a hook stem;
+       - its key path has no capability word;
+       - no K, V or F rule matches.
 
-     It is stored with a marker under the usual derived name, like a K hit, and reported with the cause
-     `capability-url` so the operator sees why a key without a K word was stored. It is never suggested as a
-     setting. Exclusions and `elsewhere` still decide first, as for K (precedence table: a capability URL under an
-     exclusion is silenced like a K hit).
+       `alerts_url: https://notify.internal/our-team-alerts-private` is the example.
+
+       A general "report every URL with a path" would drown the report, so this residual is accepted as the price of
+       a list.
+     - **In comments** (GLM r10 I10): a URL or bare host on the capability-host list in a comment is reported `?`
+       (suspicious, exit 2) at the comment's line. Hook segments and key words don't apply there.
 
    **Precedence** (GLM r4 I2, MiMo r4 N1; revised for MiMo r5 C2 and I2, GLM r5 I3). The first matching row decides.
 
    **No exclusion ever silences a known secret.** A V hit (a secret's shape) and an F hit (a stored or planned
    value) are never silent and never merely suspicious. Under any exclusion they are left in place, reported
-   `excluded-shape`, exit 3, and stored from B3 on; T72b reports them without storing (MiMo r6 M2).
+   `excluded-shape`, exit 3, and stored from B3 on; T72b reports them without storing (MiMo r6 M2). A C hit (a
+   capability URL) is silenced only by the operator's exclusions and `elsewhere` (rule C).
    - Exclusions silence K hits (a key name).
    - Value exclusions, being well-formed references, also silence Kubernetes and entropy hits.
    - Key exclusions leave entropy hits suspicious.
 
-   | Exclusion | K hit | V hit | F hit | Kubernetes hit | entropy hit |
-   |---|---|---|---|---|---|
-   | value exclusions (empty, null/bool, or the whole value one well-formed `${NAME}`, `{{ <path> }}`, `${{ <path> }}`, `vault:`/`ref+` reference or marker) | silent | `excluded-shape` | `excluded-shape` | silent | silent |
-   | the operator's `exclude_keys` | silent | `excluded-shape` | `excluded-shape` | `excluded-shape` | suspicious |
-   | built-in key exclusions (`existing` as any word; last word `name`, `ref`, `file`, `path`) | silent | `excluded-shape` | `excluded-shape` | `excluded-shape` | suspicious |
+   | Exclusion | K hit | V hit | F hit | Kubernetes hit | C hit | entropy hit |
+   |---|---|---|---|---|---|---|
+   | value exclusions (empty, null/bool, or the whole value one well-formed `${NAME}`, `{{ <path> }}`, `${{ <path> }}`, `vault:`/`ref+` reference or marker) | silent | `excluded-shape` | `excluded-shape` | silent | converted | silent |
+   | the operator's `exclude_keys` | silent | `excluded-shape` | `excluded-shape` | `excluded-shape` | silent | suspicious |
+   | built-in key exclusions (`existing` as any word; last word `name`, `ref`, `file`, `path`) | silent | `excluded-shape` | `excluded-shape` | `excluded-shape` | converted | suspicious |
 
    Why the cells are as they are:
    - A value exclusion means the value is a placeholder or no value, so a Kubernetes key holding `${VAR}` is a
@@ -491,17 +559,20 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
      follows the `k8s-data` decoding rule (GLM r6 M7).
    - The message: `it has a secret's shape, a stored secret's value or a place in a Kubernetes Secret, but sits where
      tswap doesn't convert values.` (GLM r6 M5.)
+   - **When several hits meet** (MiMo r10 I4): the outcome that removes the most plaintext wins. Converted beats
+     `excluded-shape`, which beats suspicious, which beats silent. So V and C under a built-in exclusion are converted,
+     and V and C under an operator exclusion are `excluded-shape`.
 
 4. **Detected** = (K, V, Kubernetes, F or C), not silenced by the table above, at any length. A non-string value (a number) counts too (#171 decision 4).
    - extract prints no short-value warning (`ValueWarnings.cs:14-18`): it states a length bound.
-5. **Suspicious, never stored.** Reported as `?`, exit 2: an entropy hit with no K or V match.
+5. **Suspicious, never stored.** Reported as `?`, exit 2: an entropy hit with no K, V, F, Kubernetes or C match.
    - The rule: Shannon entropy of at least 3.5 bits per code point over at least 20 code points, no white space,
      letters and digits both present, none of `/`, `.` or `:`.
    - Pure hex (UUIDs included) is quiet only under a key with a digest-like word (`sha`, `hash`, `integrity`,
      `digest`, `checksum`, `commit`, `revision`, `etag`). Elsewhere it goes through the rule like any value (my call;
      GLM r2 minor 14: a 32-hex API key must not be silenced everywhere).
    - These are the spike's numbers; #9 names Shannon entropy but gives none.
-   - Comments are judged by V only; a hit there is suspicious, at the comment's line. Only the marker's own span
+   - Comments are judged by V and by C's capability-host list only; a hit there is suspicious, at the comment's line. Only the marker's own span
      (`# tswap: NAME[:words]`) in a comment is skipped, and the rest of the comment is judged (GLM r4 M1).
    - (my call) Entropy hits are never stored, so a false positive from entropy can't fill the vault. Every other
      detected hit (K, V, F, Kubernetes, `excluded-shape`) is stored from B3 on (GLM r6 M6).
@@ -554,8 +625,8 @@ and `value` must never be added. `path` is not in it: it is a built-in key exclu
 **Suggested, exactly.** A value is suggested when all of these hold:
 
 - it is a K hit and its key is a setting key;
-- its mapping also holds a stored secret, or a valid marker naming a live, stored secret. That is `NAME` or `NAME` with
-  marker words, but not `NAME:previous` or `NAME:discarded`, and not a deleted secret; a burned secret counts;
+- its mapping holds a target secret: one this run stores or reuses, or one named by a valid marker (see "The target
+  secret, stated once" below; MiMo r10 M8);
 - it is a single, non-empty scalar of a **setting shape** (below);
 - **none of the never-suggest causes** applies.
 
@@ -563,7 +634,9 @@ and `value` must never be added. `path` is not in it: it is a built-in key exclu
 the value, but the list is kept tight:
 - a V hit, an F hit, a `FieldSecretCheck` refusal (the vault's index and this run's planned values);
 - an entropy hit, `FieldSecretCheck.LooksRandom` (MiMo r9 C2, GLM r9 C1);
-- a Kubernetes hit, an `elsewhere` hit, an exclusion;
+- a Kubernetes hit, a C hit, an exclusion;
+- an `elsewhere` hit. It is decided before any suggestion or attach, so it can't meet a value that is already
+  converted (GLM r10 M6);
 - a word of the key **path** that is a PIN or OTP word: `pin`, `passcode`, `otp`, `totp`, `hotp`, `code`, `cvv`,
   `cvc`, or a word starting with one of them (`pincode`);
 - a capability word in the key **path** (below);
@@ -573,8 +646,8 @@ the value, but the list is kept tight:
 
 | Shape | Rule |
 |---|---|
-| `url` | all of the following: <ul><li>an absolute `http` or `https` URL that `System.Uri` parses;</li><li>no `\`, and no white space at either end;</li><li>no user info, query or fragment (a bare `?` or `#` counts);</li><li>at most 2048 characters;</li><li>its host passes the host rule below;</li><li>every segment of the path **as written in the value** (between the authority and the end), percent-decoded once, is word-shaped. Empty segments (leading, trailing, `//`) are skipped. A `.` or `..` segment, plain or encoded, refuses it, because `Uri.AbsolutePath` would hide what sits before it (MiMo r9 C1, GLM r9 I1);</li><li>no segment is a hook word: `hook`, `hooks`, `webhook`, `webhooks`, `catch`, `trigger`, `callback`, `callbacks`.</li></ul> |
-| `host` | the whole value parsed as `http://<value>` gives `Uri.AbsolutePath == "/"` and no user info, query or fragment. Then the host rule applies (MiMo r9 C2, GLM r9 C1) |
+| `url` | all of the following: <ul><li>an absolute `http` or `https` URL that `System.Uri` parses;</li><li>no `\`, and no white space at either end;</li><li>no user info, query or fragment (a bare `?` or `#` counts);</li><li>at most 2048 characters;</li><li>its host passes the host rule below;</li><li>every segment of the path **as written in the value** (between the authority and the end), percent-decoded once, is word-shaped. Empty segments (leading, trailing, `//`) are skipped. A `.` or `..` segment, plain or encoded, refuses it, because `Uri.AbsolutePath` would hide what sits before it (MiMo r9 C1, GLM r9 I1);</li><li>no segment starts with a hook stem (rule C).</li></ul> |
+| `host` | no white space at either end (GLM r10 M17), and the whole value parsed as `http://<value>` gives `Uri.AbsolutePath == "/"` and no user info, query or fragment. Then the host rule applies (MiMo r9 C2, GLM r9 C1) |
 | `number` | under a final word that takes one (`port`, the six time words, `count`, `length`, `size`, `min`, `max`, `version`): `[0-9]{1,5}`, a decimal `[0-9]{1,5}\.[0-9]{1,3}`, or, under the six time words only, `[0-9]{1,5}` plus `ms`, `s`, `m`, `h` or `d` in any case (`m` is minutes). Five digits cover every port and a day in seconds, and keep a longer number from being suggested (MiMo r9 C4) |
 | `boolean` | the string `true` or `false`, in any case. A typed YAML or JSON boolean is a value exclusion and never reaches this (GLM r9 minor 5) |
 | `identifier` | one of the closed list: `bearer`, `basic`, `digest`, `jwt`, `oauth`, `oauth2`, `oidc`, `saml`, `hs256`, `hs384`, `hs512`, `rs256`, `rs384`, `rs512`, `es256`, `es384`, `es512`, `ps256`, `eddsa`, `sha1`, `sha256`, `sha512`, `aes-128-gcm`, `aes-256-gcm`, `pbkdf2`, `argon2id`, `bcrypt`, `scrypt`, `none`, `strict`, `lax`, `required`, `optional`, ignoring case |
@@ -594,27 +667,9 @@ IPv6 hosts and IDN (`xn--`) labels never pass. An optional numeric port is allow
 - one of `oauth1`, `oauth2`, `saml2`, `auth0`;
 - at most 3 digits.
 
-**The capability-host list.** These services put the credential in the host or path:
-- `ntfy.sh`;
-- `trycloudflare.com`, `ngrok.io`, `ngrok.app`, `ngrok-free.app`, `ngrok-free.dev`, `loca.lt`;
-- `hooks.slack.com`, `discord.com`, `discordapp.com`, `hooks.zapier.com`, `nosnch.in`;
-- `we.tl`, `wetransfer.com`;
-- `interact.sh`, `oast.fun`, `oast.live`, `oast.me`, `oast.online`, `oast.pro`, `oast.site`, `burpcollaborator.net`.
-
-A host matches when it is the entry or ends in `.` plus the entry.
-
-**Capability words.** A word of the key **path** (any key on it, not only the last; GLM r9 I5) that starts with one
-of these stems is a capability word (MiMo r9 C3):
-- `hook`, `webhook`, `callback`, `catch`, `trigger`;
-- `notif`, `notify`;
-- `topic`, `invite`, `shar`, `sign`, `presign`, `capab`.
-
-So `webhooks_url`, `shared_url`, `notifications.url` and `signature_url` all count.
-
-**Capability URLs are stored** (detection rule C; GLM r9 I4; owner's 2026-12-04 principle). A URL on the
-capability-host list, with a hook-word segment, or under a key path with a capability word is stored with a marker
-under any key, reported with the cause `capability-url`, and never suggested. `webhook_url:
-https://hooks.slack.com/services/…` is converted, not left in place.
+**The capability-host list, capability words and hook stems** are defined with rule C under Detection, where they
+carry security weight. The `url` and `host` shapes refuse anything rule C would detect, and a capability word in the
+key path is a never-suggest cause.
 
 **Worked examples**, each under a K-word setting key beside a secret (all are stored either way):
 
@@ -661,38 +716,83 @@ Possibly settings (stored as secrets; the rule shown would keep each one as a fi
     documents.
 - **The rule line** is `sudo tswap extract rule add attach-setting '<path>#<key path>'`, single-quoted for a POSIX
   shell (`'` written as `'\''`).
-  - If a part has a character outside printable ASCII, or the file is outside both roots, it reads
-    `(no rule can be printed for this location)`.
-  - On Windows it reads `(operator rules aren't supported on Windows)`.
+  - If a part has a character outside printable ASCII, the entry would pass 512 characters, or the file is outside
+    both roots, it reads `(no rule can be printed for this location)`.
+  - Where the operator rules aren't applied (`unverified`, `ignored`, `unsupported`), it reads `(operator rules
+    aren't applied here: <reason>)`.
 - **`--json`:** a top-level `possiblySettings` array of `{ path, line, keyPath, name, shape, rule }`.
-- **What it discloses:** no value is printed. The key and location are already printed for every item, so the
-  section adds no disclosure.
+- **What it discloses:** no value is printed. The key and location are already printed for every item. The shape
+  (one of five) is a value property, listed under the threat model's disclosures (GLM r10 M5).
 - **Exit code:** unaffected.
 
 **The operator rule.** The operator rules file holds an `attach_settings` list.
-- **Grammar.** Each entry is `<relative path>#<key path>`, at most 512 characters:
-  - the path follows the `exclude_paths` rules, with no wildcards;
-  - the key path is dot-separated segments of printable ASCII without `#` or white space, with an optional `docN.`
-    prefix and `[n]` sequence indices.
+
+- **The operator is the check** (GLM r10 I1). A rule binds a location, not a value: whatever sits there when a real
+  run applies it is attached.
+  - The report shows no value, and the agent edits the files and chooses when the real run happens. It could move a
+    secret to a ruled key, or shape the list of suggestions by renaming keys or adding repository `key_words`.
+  - The fill-time checks below catch a known secret: one stored, planned, with a V shape, entropy, `LooksRandom` or a
+    PIN/OTP word.
+  - They can't catch a secret of setting shape found only there: a word-only capability URL on an unlisted host under
+    a key with no capability word, or a number of up to 5 digits under a numeric setting word. That is the operator's
+    residual, beside the deferred one.
+  - So the operator looks at each location (the human looks at the value, not the agent), adds rules one at a time,
+    and runs the real extract at once. The rule lines are for a person to read; piping `possiblySettings[].rule` into
+    a shell is automatic attach again and is not supported.
+- **Grammar** (GLM r10 I3). Each entry names exactly one location:
+  - **The form:** `<relative path>#<key path>[~<n>]`, at most 512 characters.
+  - **The path** follows the `exclude_paths` rules, with no wildcards.
+  - **The key path** is the report's printed key path:
+    - segments joined by `.`, with an optional `docN.` prefix (document N, from 2) and `[n]` sequence indices;
+    - in a key, `\`, `.`, `#`, `[`, `]` and `~` are written `\\`, `\.`, `\#`, `\[`, `\]` and `\~`, so
+      `"auth.token_url": …` prints `auth\.token_url` while `auth: {token_url: …}` prints `auth.token_url`.
+  - **`~<n>`** (from 2) picks the n-th key with that printed path in that document, as duplicate keys allow. The same
+    ordinal goes into the label.
+  - A location whose entry would hold a character outside printable ASCII, or exceed 512 characters, gets no rule
+    line.
 - **Writing it.** `sudo tswap extract rule add|remove attach-setting <entry>`, under the same lock, checks and atomic
   write as the other lists.
-- **Where it counts.** It is honoured only where the operator rules file itself is applied: the namespaces proved
-  (R5), the file's trust checks passed, Linux or macOS.
-- **What it does.** At that exact location (same path, same key path, compared ordinally), a value **that is still
-  in the file** is attached as a field on its secret instead of being stored. The rule is meant for the dry run that
-  comes first; after a real run the value is already a marker, and turning it back is a human's edit (`sudo tswap
-  get`, then `field set`).
-- **Fail closed even with a rule.** At fill time (B3; B4 for JSON) the value must still pass every never-suggest
-  cause, `FieldSecretCheck` against the vault and this run's planned values included, and still have a setting
-  shape. Otherwise it is stored with a marker as any K hit, with the note `attach-refused`.
-- **Dry run.** T72b and dry runs have no vault, so they report `would attach (subject to the vault check)`.
+- **Where it counts.** Only where the operator rules file itself is applied: the namespaces proved (R5), the file's
+  trust checks passed, Linux or macOS. Elsewhere the report's rule line reads `(operator rules aren't applied here:
+  <reason>)` (GLM r10 M12, MiMo r10 M5).
+- **When it acts** (MiMo r10 I5, GLM r10 I2). An entry takes effect at its location only when every condition of
+  "Suggested, exactly" holds at fill time, in a real run, on the value **still in the file**. That is:
+  - a K hit under a setting key;
+  - a target secret (below);
+  - a setting shape;
+  - no never-suggest cause, with `FieldSecretCheck` run against the vault and this run's planned values.
+
+  Otherwise the entry does nothing. The value keeps the outcome it would have without the entry: stored with a marker
+  as a K hit, silent under an exclusion, untouched when it isn't a K hit. The note `attach-refused` goes with it, with
+  one reason: `no-target`, `not-a-setting-key`, `no-shape`, `never-suggest`, or `not-in-file` (already a marker).
+- **The target secret, stated once.** The secrets the value may go to are:
+  - those in the same mapping that this run stores or reuses;
+  - those named by a valid marker there: `NAME` or `NAME` with words, not `NAME:previous` or `NAME:discarded`, and
+    not a deleted secret (a burned one counts).
+
+  The setting's **stem** is its key's words before the setting word. The value goes to every target whose key's words
+  start with the stem; if none do, or the stem is empty, to every target. With no target at all, `no-target` applies.
+- **The value, once attached** (GLM r10 M8):
+  - not converted and not stored;
+  - its span untouched, so I2 holds;
+  - I5 doesn't apply, since nothing is left in place.
+- **Guarantee:** a setting never fails the vault write (the trial write below). Extract never removes an attached
+  field (GLM r10 M10).
+- **The dry run.** T72b has no vault, so it reports `would attach (subject to the vault check)` after the vault-free
+  conditions: the key, the shape, V, entropy, `LooksRandom`, the PIN/OTP and capability words, Kubernetes, the
+  exclusions, a redacted key. It counts any marker-shaped value in the mapping as a possible target. From B3 on, a
+  dry run opens the vault's metadata and runs every condition (MiMo r10 M3, GLM r10 M4).
 - **The repository file can't hold it.** Only `key_words` are allowed there, so an agent can't attach anything.
+- **The cost of v1** (GLM r10 M11):
+  - No setting becomes a field without a rule, so a lone `token_url` or a `password_policy: strong` is a stored
+    secret.
+  - A non-K setting key (`issuer`, `jwks_uri`, `redirect_uri`) is neither stored nor suggested: it stays in the file
+    as before.
+  - Rules apply only on Linux 6.17 or later outside containers, or on macOS.
 
 **Writing an operator-attached field** (B3, B4). These rules apply only to values an `attach_settings` entry attaches:
 
-1. **The secret it goes to.** The setting's **stem** is its key's words before the setting word. It goes to every
-   stored secret in the mapping, or every one named by a marker, whose key's words start with the stem. If none do, or
-   the stem is empty, it goes to all of them.
+1. **The secret it goes to:** the targets chosen as in "The target secret, stated once".
 2. **The field name** is the setting's key, made into a field name:
    - lowercased with `ToLowerInvariant`; every character outside `[a-z0-9_-]` becomes `-`;
    - runs of `-` collapsed, the ends trimmed, cut to 64 characters, so it matches `NamePattern`,
@@ -709,8 +809,10 @@ Possibly settings (stored as secrets; the rule shown would keep each one as a fi
      label.
    - **A field that doesn't exist yet:** the first setting in input order writes it, and every later one gets
      `field-name-collision`.
-   - **Taking it back:** `field-kept` prints the label, so the user can hand the field back to extract with
-     `tswap field set NAME FIELD=<value> --by <label>`.
+   - **Taking it back** (GLM r10 M7, MiMo r10 M4): `field-kept` prints the label. The user can hand the field back to
+     extract with `tswap field set NAME @fields.json --by <label>`, from a file, so the value stays out of argv and
+     shell history. If an earlier run stored the setting's value as a secret, `field set` refuses that value ("No
+     secret in a field"); delete that secret first (`sudo tswap delete <its name>`).
 5. **The trial write.** For each record, extract checks the complete edit list before writing it: its own `consumers`,
    `kind` and `plain-type` edits plus every attachment.
    - **Its own checks first:** for each attachment, the name, the NFC value, the label (`FieldWhoSource.ValidateBy`)
@@ -722,9 +824,14 @@ Possibly settings (stored as secrets; the rule shown would keep each one as a fi
        passes.
      - If it still throws with no attachment left, the record's own edits are handled by their existing rules.
    - **No message escapes.** The exception's message is never printed or logged; only the code is (MiMo r9 I4).
+6. **Two runs at once** (MiMo r10 M9, GLM r10 M9). Two runs at one location both judge ownership on their own pre-run
+   record; the record store's stale-write guard fails the second vault write (exit 1 before its files, or exit 3 after
+   its first file). One run can also attach a field holding a value the other run stores at the same moment, since
+   neither sees the other's planned values. The next run's `FieldSecretCheck` refuses such a field write; an existing
+   field isn't re-checked. Stated residual.
 
 **Disclosure.** A field is visible data. In v1 only a root-written rule puts a value there, and only past every
-never-suggest check.
+never-suggest check. The operator is the final check (see "The operator rule").
 
 **Upgrade path.** An attached field is an ordinary field. `--json` gains `possiblySettings`, `notes` and
 `would-attach`, all additive; a consumer that ignores unknown fields and values reads it as before (MiMo r9 M6).
@@ -1277,8 +1384,11 @@ The owner, to the controller, 2026-12-04: "leaving secrets in place will burn th
   value property** (MiMo r3, GLM r3 M20):
   - **outcome:** whether a value was detected, converted, left in place (and why), or suspicious. This is the
     purpose of the report. Through `key_words`, the agent can extend it, and the equality and type below, to a key it
-    names. That widens what is stored; it can hide nothing. The same holds for rule C: an agent that renames a key
-    to a capability word only makes a URL stored, never left in place;
+    names. That widens what is stored; it can hide nothing. Rule C can't be hidden by a rename either: built-in key
+    exclusions don't silence it;
+  - **`capability-url`:** that rule C alone stored a value. It is the one named cause;
+  - **the suggested shape:** one of five, for a value listed under "possibly settings". An agent can aim it by
+    renaming keys, which changes a suggestion, never what is stored;
   - **equality:** "already in the vault as X", as `tocomment` reports today;
   - **`kind`:** which built-in class matched;
   - **attached settings:** in v1 only an `attach_settings` rule in the root-owned rules file attaches a value, and
@@ -1298,10 +1408,16 @@ The owner, to the controller, 2026-12-04: "leaving secrets in place will burn th
     is never opened. Forged rules can't apply, and the real ones are reported as not applied, exit at least 2, never silently
     replaced.
   - The agent-writable repository file adds key words only, which judge key names the agent can read anyway.
-  - Capability URLs (rule C) are stored under any key, so a webhook or capability link is not left in plaintext for
-    want of a K word. The capability-host list, hook words and capability words are built in. The operator's
-    exclusions can silence them, as for K; the agent can't.
-  - The output never names the rule that matched.
+  - Capability URLs (rule C) are stored under any key, wherever they sit in a value, so a listed or hook-shaped
+    webhook is not left in plaintext for want of a K word.
+    - Only the operator's exclusions and `elsewhere` silence them. The agent can't, since built-in key exclusions
+      don't apply to C.
+    - The residual is stated with rule C: a word-only capability URL on an unlisted host, with no hook segment,
+      under a neutral key, is neither stored nor reported (MiMo r10 I3).
+  - **Attaching is the operator's check** (GLM r10 I1). A rule attaches whatever sits at its location in a real run.
+    The fill-time checks catch known secrets, but a secret of setting shape found only there would be attached. The
+    operator reviews each location before adding a rule (see "The operator rule").
+  - The output never names the rule that matched, except `capability-url` for a value rule C alone detected.
   - If the root file ever fails its checks, extract falls back to the built-in rules, says so, and exits at least 2.
   - No exclusion, the operator's included, silences a known secret (the precedence table). An agent that renames a key
     to an excluded one gets exit 3 when the value has a secret's shape or a stored value. An unshaped secret known
@@ -1346,10 +1462,22 @@ decisions there are superseded:
     - the "possibly settings" section and `possiblySettings` with the rule line;
     - the `attach_settings` list and `rule add|remove attach-setting`;
     - `would attach (subject to the vault check)` for an entry's location in a dry run;
-    - rule C: capability URLs stored with a marker under any key, with the cause `capability-url` in the report and
-      `--json`, never suggested; exclusions and `elsewhere` first;
-    - the OTP words as K words;
-    - the widened, pinned V assignment names (`key` at 20 or more characters);
+    - **rule C** (round 10):
+      - substring search, URLs and bare listed hosts;
+      - host from the text, lowercased, trailing dot stripped;
+      - hook stems on decoded segments;
+      - capability words over the key path;
+      - the whole value stored;
+      - silenced only by the operator's exclusions and `elsewhere`;
+      - `cause: "capability-url"` printed when rule C alone matched;
+      - listed hosts in comments reported `?`;
+    - the precedence table's C column and the "most plaintext removed wins" rule;
+    - the OTP words, `Authorization` (the HTTP header name; matched ignoring case) and the code pairs as K words;
+    - the pinned assignment `NAME` (left edge, leading dashes, last-word match, `key` whole and at 20 or more
+      characters);
+    - the `attach_settings` grammar with key escaping and `~<n>`, and the rule-line texts for "can't be printed" and
+      "not applied here";
+    - the vault-free `would attach` conditions;
     - `{{ <path> }}`, `${{ <path> }}`, `vault:` and `ref+` grammars as whole-value references;
     - `ToLowerInvariant`;
     - T72b hardens at start.
@@ -1359,7 +1487,9 @@ decisions there are superseded:
     - the cause codes for shape failures;
     - the field-name, label, ownership and trial-write rules, which apply only to operator-attached values in B3 and
       B4;
-    - `notes` for field writes, which are also B3's.
+    - `notes` for field writes, which are also B3's;
+    - anything for non-K setting keys (`issuer`, `jwks_uri`): round 9 attached them, v1 leaves them in the file
+      (GLM r10 M13).
 - **R5:**
   - both proofs (6.17 or later);
   - no `uname()` or `personality()`;
@@ -1407,8 +1537,11 @@ deterministic generator crosses these shapes:
   - short values that occur elsewhere in the file;
   - values repeated in an escaped spelling elsewhere (`\u0040`, `\/`, `''`);
   - a file holding a marker from an earlier run, and one holding a malformed marker (not an internal error);
-  - every cell of the precedence table (value, operator and built-in exclusions crossed with K, V, F, Kubernetes and
-    entropy); in particular an F hit under an operator-excluded key gives exit 3, never 0;
+  - every cell of the precedence table (value, operator and built-in exclusions crossed with K, V, F, Kubernetes, C
+    and entropy). In particular:
+    - an F hit under an operator-excluded key gives exit 3, never 0;
+    - a capability URL under `webhook_path` (built-in exclusion) is converted;
+    - V and C together take the stronger cell;
   - a Kubernetes Secret with `stringData`, `data` (text and binary), a block scalar under `data:`, and a nested
     `data:` key elsewhere;
   - F under a harmless key;
@@ -1426,15 +1559,30 @@ deterministic generator crosses these shapes:
       - a token across two 8-character segments (not suggested);
     - each never-suggest cause: V, F, `FieldSecretCheck`, entropy, `LooksRandom`, a PIN or OTP word, a capability
       word in the key path (`webhooks_url`, `shared_url`, `notifications.url`), Kubernetes, `elsewhere`, an
-      exclusion, a redacted key. Each is stored and never listed;
-    - capability URLs under keys without a K word (`webhook_url`, `alerts_url` on `ntfy.sh`, `notify_url` with a hook
-      segment): stored with a marker, cause `capability-url`; under an exclusion, silenced like a K hit; with an
-      `elsewhere` hit, `elsewhere`;
+      exclusion, a redacted key. Each is never listed; each keeps its own outcome: stored, or silent for the
+      exclusion (GLM r10 M15);
+    - rule C, under keys without a K word:
+      - stored with a marker, cause `capability-url`: `webhook_url`, `alerts_url` on `ntfy.sh`, `notify_url` with a
+        hook segment;
+      - found inside larger values: `curl https://hooks.slack.com/services/... -d x` in a `command:` list, a bare
+        `ntfy.sh/topic`;
+      - matched however it is written: `https://NTFY.SH./t`, `https://hooks.slack.com.`, `%63atch`, `catch.php`,
+        `hooks-v2`, `webhook.ashx`;
+      - silenced only by an operator exclusion; `elsewhere` wins; a built-in exclusion doesn't silence it;
+      - not stored: the residual `alerts_url: https://notify.internal/our-team-alerts-private`;
+      - in a comment: `?`;
     - an `attach_settings` entry:
       - attached when the rules file is applied and every check passes;
-      - stored with `attach-refused` when the value matches the vault or a planned value, has a V shape, or no
-        longer has a setting shape;
-      - ignored (stored, suggested) when the rules file is unverified, ignored or on Windows;
+      - `attach-refused` with each reason:
+        - `no-target`;
+        - `not-a-setting-key` (an entry at a non-K or excluded location: the value keeps its ordinary outcome,
+          stored or silent);
+        - `no-shape`;
+        - `never-suggest` (the vault, a planned value, V);
+        - `not-in-file`;
+      - ignored when the rules file is unverified, ignored or on Windows: stored and suggested, with the "not applied
+        here" rule line;
+      - the grammar: `auth\.token_url` against `auth.token_url`, and `~2` for a duplicate key;
     - for operator-attached values:
       - the stem rule and attach-to-all;
       - a marker beside it, including `NAME:previous`, a deleted and a burned secret;
@@ -1461,7 +1609,7 @@ Invariants, for every generated file and every detected value:
   `plain` the type under both schemas.
 - **I4:** no form of any value, attached setting values included, appears in stdout, stderr or `--json`. This is
   asserted with the fingerprint matcher over the captured output, in every `VariantKind` and in the JSON and YAML
-  escapings. No rule name appears either.
+  escapings. No rule name appears, except `capability-url`.
 - **I5:** a left-in-place value is in the vault (or is `not-storable`), and its span is unchanged.
 - **I6:** the exit code follows the counts.
 - **I7:** no raw redacted key segment appears in the output, a name or `consumers`.
@@ -1556,7 +1704,7 @@ least once. A counter at zero fails.
       proof fails; before 6.17 the mount proof can't pass at all.
   - **Rules file:** a second hard link no longer makes it "ignored".
 - **An oracle test (T72b):** two runs that differ only in an operator prefix give the same output wherever K
-  already matched, and no output names the rule.
+  already matched, and no output names the rule except `capability-url`.
 - **Failure paths:**
   - malformed YAML and JSON with an evil value at the error position: no value in the output, and the file is not
     read;
@@ -1572,8 +1720,9 @@ least once. A counter at zero fails.
 ## Deferred: automatic attach
 
 Owner decision, 2026-12-05: #171 v1 attaches nothing automatically. Automatic attach, where a setting beside a secret
-becomes a field without an operator rule, needs its own design (an issue is to be filed). Its input is the work and
-review of rounds 7 to 9, kept here as a record.
+becomes a field without an operator rule, needs its own design: issue #513. Its input is the work and review of
+rounds 7 to 9, kept here as a record. That includes the uncertain band (4ea7c90): values that failed only on shape,
+stored and listed with a cause code (MiMo r10 M1).
 
 **The idea.** Attach a value only when its shape cannot carry a secret. Under a K-word setting key, attaching also
 switches the K signal off.
@@ -1615,6 +1764,33 @@ from the v1 suggestion data (which suggestions operators actually accept).
 
 ## Amendment history
 
+- **2026-12-05, review round 10** (MiMo: 6 Important, 9 Minor; GLM: 10 Important, 17 Minor; no Critical).
+  - **Rule C, stated in full under Detection** (MiMo I2-I4, GLM I4-I6, I10):
+    - its lists, which carry weight, moved there;
+    - substring search, bare listed hosts, the host taken from the text, hook stems;
+    - silenced only by the operator's exclusions and `elsewhere`, with a C column in the precedence table;
+    - the "most plaintext removed wins" rule;
+    - its cost and its residual;
+    - comments.
+  - **`capability-url`:** the one named cause, with its reason and `items.cause` (MiMo I1, GLM I7).
+  - **The operator rule** (MiMo I5, GLM I1-I3):
+    - the operator is the check, the residual for rule-attached values;
+    - when an entry acts, `attach-refused` reasons, one target rule;
+    - the grammar naming one location (key escaping, `~<n>`), restored guarantees, the dry run's vault-free
+      conditions.
+  - **Restored definitions:** `notes`, `attached` and `would-attach` (MiMo I6, GLM M3).
+  - **Detection, fail-closed:**
+    - `NAME` pinned (GLM I8);
+    - `Authorization` (the HTTP header name; matched ignoring case) and the code pairs as K words (GLM I9, MiMo M6);
+    - `auth` as a whole word (MiMo M2).
+  - **Minors:**
+    - MiMo M1, M3-M5, M7-M9;
+    - GLM M1, M2, M4-M17: #513 cited; the stale sample replaced; `field set` from a file and the delete-first step;
+      concurrency stated; "never removes a field" and the cost restored; rule lines where rules don't apply; non-K
+      setting keys in "T72b loses"; host white space.
+  - **Not adopted:**
+    - GLM M14's `$NAME` as a reference. It stays a value under a K key, which is converted (fail-closed), and is
+      already stated among the forms left out.
 - **2026-12-05, capability URLs stored** (controller, following the owner's 2026-12-04 principle: "leaving secrets in
   place will burn them"; "where we can fix these things with metadata we should"). A new detection rule C:
   - **What it covers:** a URL on the capability-host list, with a hook-word segment, or under a key path with a
