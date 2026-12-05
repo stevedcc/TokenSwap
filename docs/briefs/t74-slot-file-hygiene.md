@@ -55,8 +55,8 @@ no sleeps. No message and no custom test failure text contains a secret value (a
 password or their encodings): compare secret bytes with `Assert.True(a.AsSpan().SequenceEqual(b), "<what>")`, never
 `Assert.Equal` on the arrays (xUnit prints both), as `Older032Tests.cs:36` does. Commits end with
 `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`; commit with explicit paths; no push, merge or rebase. Stop
-and report when the brief can't be built as written. **No existing test's assertion changes except the three named in
-"Existing tests" (owner-sanctioned 2026-12-04).** Changing an existing test's *input* because a rule changed (a file
+and report when the brief can't be built as written. **No existing test's assertion changes except the four named in
+"Existing tests" (owner-sanctioned 2026-12-04 and 2026-12-05).** Changing an existing test's *input* because a rule changed (a file
 now needs its new fields, a request now reads a password) is allowed; list each such test in the commit message.
 
 ## What is wrong (evidence)
@@ -117,6 +117,9 @@ the new fields ship with `FormatVersion` 3, and 0.3.3 refuses every new file ins
    per typo, as every unlock of the finished slot already does (D6).
 3. Validity fixed at 7 days, no flag or setting in 0.3.4; readers accept 1 second to 30 days (D1).
 4. Config backups keep a 0.3.4 pending request's **sealed** key as a byte copy; the 0.3.3 plain key is stripped (D5).
+5. (2026-12-05) The zeroing of `RecoverySlotWrap.Wrap`'s ephemeral private key is pinned through the release observer,
+   and the resulting change to `RecoverySlotWrapTests.WrapAndUnwrap_ZeroTheSharedSecretAndTheKek` is sanctioned
+   ("zeroing is essential"): the fourth change in "Existing tests" (D3).
 
 ## Design decisions
 
@@ -207,9 +210,11 @@ suffix of the values it writes; `slot accept` passes the suffix of the values it
 `ValidForSeconds` that still looks valid fails the unwrap with the existing `SlotPayloadWrap.AuthenticationFailedMessage`;
 an edit to an expired or future value is refused earlier by D1. The construction (X25519, HKDF, AES-256-GCM) is
 unchanged. `RecoverySlotWrap.Wrap`'s ephemeral X25519 private key (`:82-104`) is not released today; with it and the
-approve file, K_v comes back without the requester's key. T74 zeroes it with a plain `CryptographicOperations.ZeroMemory`
-in the existing `finally` (no observer call), so `RecoverySlotWrapTests.WrapAndUnwrap_ZeroTheSharedSecretAndTheKek`'s
-`Assert.Equal(6, released.Count)` (`:220`) stays true; pinning it would change that count ("Questions for the owner").
+approve file, K_v comes back without the requester's key. T74 releases it in `Wrap`'s existing `finally` through
+`Release` (`RecoverySlotWrap.cs:58-64`: zero, then the observer), like the shared secret and the KEK, so
+`ObserveReleasedSecrets` sees it (owner decision 5). Test first: change the assertion named in "Existing tests" (item
+4), run it and quote the failure (6 released, 7 wanted), then add the release. Break-it-once: remove the
+`Release(ephemeral.PrivateKey)` call; `WrapAndUnwrap_ZeroTheSharedSecretAndTheKek` fails (6 released, not 7).
 What it does not bind: a crafted approve file chooses its own times, as it already chooses its own K_v
 (`docs/security-model.md:131-135`).
 
@@ -790,7 +795,7 @@ No change to `Description`, `HelpUsage` or `docs/commands.md` (no new flag). Rel
 
 ## Existing tests
 
-Assertions that change (owner-sanctioned 2026-12-04; name each in the commit message):
+Assertions that change (items 1-3 owner-sanctioned 2026-12-04, item 4 on 2026-12-05; name each in the commit message):
 
 1. `SlotRequestOneKeyTests.RequestWithKeyA_ApproveOnTpmVault_Accept_KeyAUnlocksTheAcceptedVault` (`:95`):
    `Assert.Equal(2, request.FormatVersion)` → `3`. Why: D2's version bump, which is what makes 0.3.3 refuse the new files.
@@ -801,6 +806,10 @@ Assertions that change (owner-sanctioned 2026-12-04; name each in the commit mes
 3. `VaultPasswordJoinTests.RequestYubiKeyWithPassword_AcceptDerivesV2Kek` (`:221`): `DoesNotContain("Vault password",
    requestErr)` → the request asks for it (`Contains(TerminalPasswordProvider.PromptText, requestErr)`), with the
    password added to the request's input. Why: D4 seals a YubiKey password request with the v2 KEK.
+4. `RecoverySlotWrapTests.WrapAndUnwrap_ZeroTheSharedSecretAndTheKek` (`:220`): `Assert.Equal(6, released.Count)` → `7`,
+   and its comment "a shared secret and a KEK for each of the three calls" gains "and the wrap's ephemeral private key"
+   (owner-sanctioned 2026-12-05, owner decision 5). Why: D3 releases `Wrap`'s ephemeral private key through the
+   observer; the `Assert.All(…, all zero)` line beside it then covers that key too.
 
 No other assertion changes; rounds 2 to 5 added none. Checked: `Accept_DifferentPasswordAtRequest_SaysRequestAgain`
 (`AcceptPendingPasswordText` contains `AcceptRequestPasswordDiffersText` verbatim, which the test holds as its own
@@ -847,14 +856,6 @@ than editing it.
 - `--receipt` naming `config.json` or the vault's `keyring` overwrites it after the save: pre-existing (GLM r3 M-9);
   proposed as its own issue.
 - Release notes.
-
-## Questions for the owner
-
-1. **Pin the zeroing of `RecoverySlotWrap.Wrap`'s ephemeral private key?** Releasing it through `Release` (zero, then
-   the observer) makes it testable, and changes one existing assertion:
-   `RecoverySlotWrapTests.WrapAndUnwrap_ZeroTheSharedSecretAndTheKek` (`:220`), `Assert.Equal(6, released.Count)` → `7`
-   (the comment "a shared secret and a KEK for each of the three calls" gains "and the wrap's ephemeral key"). Without
-   sanction, the brief zeroes it unpinned (D3), and no assertion changes.
 
 ## Amendment history
 
@@ -930,3 +931,6 @@ than editing it.
   - GLM R-1 (docs), R-3 (delete advice in the expired, legacy-approve and unseal texts), R-4 (docs).
   - MiMo M-3 first half (the ephemeral key): zeroed unpinned; pinning it would change an existing assertion, so it is a
     question for the owner.
+- r6 (2026-12-05): owner decision 5 folded in: `RecoverySlotWrap.Wrap`'s ephemeral private key is released through the
+  observer (D3, with its break-it-once), the count change in `WrapAndUnwrap_ZeroTheSharedSecretAndTheKek` is the fourth
+  sanctioned assertion change, and the questions section is removed.
