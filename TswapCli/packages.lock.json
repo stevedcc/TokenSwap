@@ -149,6 +149,11 @@
         "resolved": "1.4.1",
         "contentHash": "UXjZ80T6BfVACJWmEcz4UFZ93hwX3STKojKvVpPk3qUhubjnLwIiZMsI4Hh91HhYxC0JlatNdNrVK2wkv4O9/Q=="
       },
+      "YamlDotNet": {
+        "type": "Transitive",
+        "resolved": "18.1.0",
+        "contentHash": "5K+9KFg2TdTl7VXv88Qzi/0lqK6JFoNP3lRuImPYGRV7K/QYklDyTrj4+A+KAki1JsQi6qKY+hDyY7d6WRqjrw=="
+      },
       "Yubico.Core": {
         "type": "Transitive",
         "resolved": "1.18.1",
@@ -185,6 +190,7 @@
           "BouncyCastle.Cryptography": "[2.7.0, 2.7.0]",
           "Konscious.Security.Cryptography.Argon2": "[1.3.1, 1.3.1]",
           "Otp.NET": "[1.4.1, 1.4.1]",
+          "YamlDotNet": "[18.1.0, 18.1.0]",
           "Yubico.YubiKey": "[1.18.1, 1.18.1]"
         }
       }

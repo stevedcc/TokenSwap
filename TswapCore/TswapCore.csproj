@@ -74,6 +74,16 @@
   </ItemGroup>
 
   <!--
+    Brief T72 (#171, tswap extract): YamlDotNet (aaubry/YamlDotNet, MIT, no dependencies) for its low-level parser only:
+    the Scanner and Parser with their events and tokens (TswapCore/Yaml/), which give each scalar's exact source span.
+    Its reflection serialiser gives trim and AOT warnings (the #171 spike measured 35, design/171-spike section 1) and
+    is never referenced. Pinned to an exact version (brackets); TswapTests/Build/YamlDotNetUsageTests.cs is the guard.
+  -->
+  <ItemGroup>
+    <PackageReference Include="YamlDotNet" Version="[18.1.0]" />
+  </ItemGroup>
+
+  <!--
     Secure Enclave backend (macOS only): Vault/Interop/swift/TswapSecureEnclave.swift is a
     thin CryptoKit shim, compiled here into a dylib and copied next to the managed output —
     AppleSecureEnclaveInterop.cs P/Invokes into it. See that file's header comment for why a
