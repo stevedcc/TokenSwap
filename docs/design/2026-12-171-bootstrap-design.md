@@ -603,7 +603,7 @@ any other value.
 
 An example is a self-hosted ntfy topic stored under a neutral key such as `alerts_url`, or a generated-word tunnel host
 under `endpoint`. Closing it fully needs a closed list of path words, which would also refuse `realms/master` and every
-product's own paths. That choice is with the owner; until then, operators who meet such a service ask for it to be
+product's own paths. The owner accepted this residual on 2026-12-05 over the strict list; operators who meet such a service ask for it to be
 added.
 
 **The rules:**
@@ -1543,7 +1543,7 @@ least once. A counter at zero fails.
 - **2026-12-05, round 8 amendment** (controller, fail-closed): a URL never attaches when any word of its key is a
   capability word (`webhook`, `hook`, `callback`, `notify`, `notification`, `topic`, `invite`, `share`, `signed`,
   `presigned`, `capability`), each justified. The residual is restated: word-only credential URLs under a neutral key on
-  an unlisted host. The strict path-word list is with the owner.
+  an unlisted host. The owner accepted this residual over the strict path-word list (2026-12-05).
 - **2026-12-05, review round 8** (MiMo: 4 Critical, 4 Important, 9 Minor; GLM: 1 Critical, 4 Important, 11 Minor).
   The owner accepted the narrowed settings feature and set `ptrace_scope` to 1.
   - **URLs and hosts** (MiMo C1, C2, GLM C1):
