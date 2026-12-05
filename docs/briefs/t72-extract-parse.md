@@ -17,8 +17,8 @@ One commit per task, test first, a break-it-once check per key test (name in the
 and which test failed), `./runtests.sh --unit` after each task, the full `./runtests.sh` at the end. No hardware suites,
 `ykman`, `sudo`, real YubiKeys or `~/.config/tswap`. Commits end with
 `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, explicit-path commits (`git commit -F msg -- <paths>`), no push,
-merge or rebase. Stop and report when the brief can't be built as written. **No existing test's assertion changes
-except the one named in "Existing tests"** (owner-sanctioned). No message and no custom test failure text contains a
+merge or rebase. Stop and report when the brief can't be built as written. **No existing test changes except the two
+named in "Existing tests"** (one assertion, one test-data row). No message and no custom test failure text contains a
 value from a parsed file. No real clock, no sleeps.
 
 **Test first, every task:** write the task's tests, run them and quote the failures in your notes, then write the
@@ -141,21 +141,24 @@ public sealed record ReadResult(IReadOnlyList<ScannedScalar> Scalars, IReadOnlyL
     a flow-mapping value (`q: {x: y # c⏎}⏎`, 1:10) (probed; GLM a1 M-1, MiMo a1 minor 7). Worse, two look-aheads in a
     row can **drop a comment silently**: `q: {x: &a v # c⏎}⏎` parses with comments on, with 3 scalars and **no**
     `Comment` event, while `ScanComments` finds it at `[12,15)`, 1:13 (probed; GLM a1r2 M-1). Filed upstream as
-    YamlDotNet/YamlDotNet#1171, whose report covers the flow-sequence case and whose follow-up comment names all three
-    look-ahead sites (checked; MiMo a1r2 M-1 read only the report); the silent drop isn't in the issue yet. Related:
+    YamlDotNet/YamlDotNet#1171, whose report covers the flow-sequence case; its first follow-up comment names all three
+    look-ahead sites and its second reports the silent drop (checked with `gh issue view`; MiMo a1r3 M-1, GLM a1r3
+    minor 2). Related:
     #1004 (open) and #260 (closed). r6's single comments-on parse would have refused valid files and missed comments.
   - **`ScanComments`** runs a bare `Scanner(reader, skipComments: false)` over the same text (BOM stripped) and records
-    each `Tokens.Comment`'s span, line, column, `Value` and `IsInline`. Every `MoveNext` and `Current` call has its own
-    `catch (Exception)`, and the whole body (the `Scanner` constructor, the seam's delegate, the token property reads)
-    sits in one more, so `ScanComments` **never throws**, for the reader and for T73 and B7 alike (MiMo a1r2 M-4, GLM
-    a1r2 M-5). It **stops** at the first `Tokens.Error` token, at any exception, or after `8 × (text length) + 64`
+    each `Tokens.Comment`'s span, line, column, `Value` and `IsInline`. **One `catch (Exception)` wraps its whole
+    body**: the `Scanner` constructor, the seam's delegate, every `MoveNext` and `Current`, and every token property
+    read. Any exception there returns null, so `ScanComments` **never throws**, for the reader and for T73 and B7
+    alike (controller ruling, amendment 1 round 3: one catch, not per-call catches plus an outer one, whose inner
+    catches no test could tell apart). It **stops** at the first `Tokens.Error` token, at any exception, or after `8 × (text length) + 64`
     moves (computed in `long`); any of the three returns null, and the reader then fails the **whole read** with
     `internal-error`, never "no comments". This fails closed: a file the Parser accepted but the comment pass can't
     read is a library inconsistency, and a missed comment could hide a secret from T72b's comment scan. The reader's
     call to `ScanComments` also sits **inside its outer catch** (D5) (MiMo a1 I2, GLM a1 I-1). Probed by the implementer on the nine failing inputs and on 46 others: the
     Scanner alone never throws or emits `Error` on input the comments-off parse accepts; its comment index, line and
-    column are exact against an independent count over LF, CR, CRLF, U+0085, U+2028 and U+2029; its comment spans equal
-    the comments-on Parser's wherever that Parser succeeds. On malformed input a bare Scanner emits `Error` tokens
+    column are exact against an independent count over LF, CR, CRLF, U+0085, U+2028 and U+2029; the comments-on
+    Parser's comments, wherever that Parser succeeds, are a subset of the Scanner's with equal spans (equal sets but on
+    the silent-drop row; GLM a1r3 minor 1). On malformed input a bare Scanner emits `Error` tokens
     without end (138, 162 and 8,294 before a bound), but such input never reaches the comment pass, since its
     comments-off parse already failed.
   - **Text** is the library's own value. YAML: the comment token's `Value`, the rest of the line after `#` with the
@@ -164,7 +167,8 @@ public sealed record ReadResult(IReadOnlyList<ScannedScalar> Scalars, IReadOnlyL
     `Text` `note`, span `[6,12)`; `a: b # c␍⏎` gives `[5,8)`). JSON: `GetComment()`, without the `//` or `/* */` delimiters (probed: `// c` gives ` c`, `/* x */` gives
     ` x `) (MiMo r2 M1).
   - A code comment at `ScanComments` names the bug (YamlDotNet/YamlDotNet#1171; related #1004, #260), its three
-    look-ahead sites, and the rows F1-F9 and the anchored and flow-mapping rows that fail without the second pass.
+    look-ahead sites, the rows F1-F9 and the anchored and flow-mapping rows that fail with comments on, and the
+    silent-drop row `q: {x: &a v # c⏎}⏎`, which loses its comment without failing (GLM a1r3 minor 3).
     (TokenSwap has no workarounds register; the comment and the `ParserWithComments_StillFails` tripwire below stand in
     for one.)
 - **Spans.** A value's span is its `Tokens.Scalar` token's span, found by `TryFindScalar`: the token whose `End`
@@ -278,9 +282,11 @@ public sealed record ReadResult(IReadOnlyList<ScannedScalar> Scalars, IReadOnlyL
 YamlDotNet, `Utf8JsonReader` and the strict UTF-8 decoder is wrapped in its own catch". The strict UTF-8 decode is the
 caller's (D2): T72b catches it and lists the file as `not-utf8` (MiMo r2 M7); the readers make no decoder call.
 
-- Each call into YamlDotNet (`YamlSource.Open`, `Parser.MoveNext`, `Current`, and the bare Scanner's `MoveNext` and
-  `Current` inside `ScanComments`) and into `Utf8JsonReader` (its
-  constructor, `Read`, `GetString`, `GetComment`, `ValueSpan`) has its own `catch (Exception)` (GLM r2 M6). Reading an
+- Each call into YamlDotNet in the parse pass (`YamlSource.Open`, `Parser.MoveNext`, `Current`) and into
+  `Utf8JsonReader` (its
+  constructor, `Read`, `GetString`, `GetComment`, `ValueSpan`) has its own `catch (Exception)` (GLM r2 M6). The comment
+  pass is different: `ScanComments` has the one whole-body catch of D3, and the reader's call to it sits inside the
+  reader's outer catch too. Reading an
   event's or token's own properties (`Value`, `Style`, `Anchor`, `Tag`, `Start`, `End`, `IsInline`) parses nothing; it
   runs inside the reader's outer catch, which maps anything to `internal-error`.
 - `GetString` maps **any** exception to an undecodable string (D4), not to `parse-error`: the token was read, only its
@@ -360,7 +366,7 @@ sentence about `OperationCanceledException` is dropped, GLM r3 M15.)
    - `Scan_AllowsTheParserUsings`, rows that pass: `using YamlDotNet.Core;`, `using YamlDotNet.Core.Events;`,
      `using YamlDotNet.Core.Tokens;`, `using YEvents = YamlDotNet.Core.Events;`,
      `// YamlDotNet's bare Scanner runs only in ScanComments`, `/// <see> YamlDotNet docs`, ` * YamlDotNet`. (The
-     first row's wording changed with amendment 1; see "Existing tests".)
+     `//` comment row's wording changed with amendment 1; see "Existing tests".)
    - `OnlyTswapCore_ReferencesYamlDotNet_AtTheExactVersion`: across tracked `.csproj`, `.props` and `.targets` files
      (GLM r2 M10), the `PackageReference`s and `PackageVersion`s
      whose name starts with `YamlDotNet` are exactly one: `YamlDotNet`, in `TswapCore/TswapCore.csproj`, with
@@ -378,6 +384,8 @@ Break-it-once:
 ### Task 2: the shared YAML layer and the YAML reader
 
 Shared types in `TswapCore/Yaml/`, namespace `TswapCore.Yaml`, internal (the interface T73 and B7 consume):
+`SpanRecordingScanner.cs` holds `YamlTokenKind`, `YamlTokenSpan` and `SpanRecordingScanner`; `YamlSource.cs` holds
+`YamlSource` and `YamlComment` (MiMo a1r3 M-8 nit, GLM a1r3 minor 6).
 
 ```csharp
 internal enum YamlTokenKind { Scalar, Key, Value, BlockEntry, FlowEntry, Anchor, Tag, Alias, Other, Comment }
@@ -404,7 +412,7 @@ internal static class YamlSource
     /// Strips one leading U+FEFF; Offset (0 or 1) is added to every index reported against the original text.
     public static (string Text, int Offset) WithoutBom(string decoded);
     /// new Parser(scanner) over SpanRecordingScanner(new Scanner(new StringReader(text), skipComments: true)).
-    /// Comments are never parsed: YamlDotNet 18.1.0's Parser fails on valid YAML with them (D3, amendment 1).
+    /// Comments are never parsed: YamlDotNet 18.1.0's Parser fails on valid YAML with them, or drops one (D3).
     public static Parser Open(string textWithoutBom, out SpanRecordingScanner scanner);
     /// The comment pass (D3): call only after the first pass over the same text (Open's parse and the caller's walk)
     /// ended without a failure. Never throws. Null means the pass failed (an Error token, an exception, or the
@@ -444,10 +452,12 @@ Rules of the shared layer (controller ruling 2026-12-04):
   YAML reader does so for `ScannedComment` too (row: U+FEFF + `pw: v  # note⏎`).
 - **A3, depth.** `YamlSource.MaxDepth` (64) is the one depth limit.
 - **A bare Scanner runs only in `ScanComments`, guarded** (replaces r6's "the scanner only ever runs under the Parser";
-  amendment 1). It is enforced by `BareScanner_OnlyInYamlSource` (below, Task 2 tests). The old rule existed because a
-  bare Scanner loops without end on malformed input; the guard keeps
-  that safe: it runs only on text the Parser already accepted, stops at the first `Error` token, has the move bound,
-  and catches each call. Nowhere else iterates a `Scanner` or `SpanRecordingScanner` on its own. A bare loop `while (scanner.MoveNext()) {}` over `pin: x: y⏎` doesn't end:
+  amendment 1). `BareScanner_OnlyInYamlSource` (Task 2 tests) enforces it per file: no file but
+  `TswapCore/Yaml/YamlSource.cs` may name `Scanner`. Within that file, keeping the bare loop inside `ScanComments`,
+  and never iterating `SpanRecordingScanner` or an `IScanner` on its own anywhere, are kept by review, not by the
+  guard (MiMo a1r3 M-4, GLM a1r3 minor 9). The old rule existed because a bare Scanner loops without end on malformed
+  input; the guard keeps that safe: it runs only on text the Parser already accepted, stops at the first `Error` token,
+  has the move bound, and catches everything. A bare loop `while (scanner.MoveNext()) {}` over `pin: x: y⏎` doesn't end:
   after `Scalar`, `Error`, `Scalar` it yields `Error` tokens without limit (probed: 100,000 moves, capped; GLM r3 M15
   expected it to end, which 18.1.0 doesn't do). Under the Parser that input is a `SemanticErrorException` at line 1,
   column 7 (probed, comments on and off).
@@ -461,15 +471,16 @@ Tests in `TswapTests/Yaml/YamlSourceTests.cs`:
   parses with comments off, plus `a: b # c⏎# d⏎k: |⏎  x⏎`: **where a comments-on YamlDotNet Parser (built in the test
   only) also succeeds**, its `Scalar` events (value, style, tag, anchor, `Start`/`End`) equal `Open`'s, and its
   `Comment` events' spans, `Value` and `IsInline` equal `ScanComments`'s, except on the silent-drop row
-  `q: {x: &a v # c⏎}⏎`, where it has none and `ScanComments` has one. Where it fails (F1-F9, the every-kind row and the
+  `q: {x: &a v # c⏎}⏎`, where the test asserts it has none and `ScanComments` has one (GLM a1r3 minor 8). Where it fails (F1-F9, the every-kind row and the
   comment-position rows noted as failing with comments on), the test asserts `Open`'s parse and `ScanComments` both succeed. The test counts both groups
   and requires each to be non-empty, so it too fails when YamlDotNet fixes #1171 (GLM a1r2 M-7): read its failure
   together with the tripwire's.
 - `ParserWithComments_StillFails` (a tripwire; a theory over F1, `a: &x v # c⏎` and `q: {x: y # c⏎}⏎`, one per
   look-ahead site): a comments-on Parser still throws `SemanticErrorException`. Its failure message says: "YamlDotNet
-  may have fixed YamlDotNet/YamlDotNet#1171: revisit the two-pass comment reading in YamlSource.ScanComments". A
-  fourth case pins the silent drop: `q: {x: &a v # c⏎}⏎` with comments on gives no `Comment` event. When an upgrade
-  fixes the bug this test fails, telling whoever upgrades to revisit the two passes.
+  may have fixed YamlDotNet/YamlDotNet#1171: revisit the two-pass comment reading in YamlSource.ScanComments". When an
+  upgrade fixes the bug this test fails, telling whoever upgrades to revisit the two passes.
+- `ParserWithComments_StillDropsAComment` (a second tripwire, its own fact; MiMo a1r3 M-7, GLM a1r3 minor 8):
+  `q: {x: &a v # c⏎}⏎` with comments on parses and gives no `Comment` event. Same failure message.
 - `ScanComments_RecordsCommentTokens`: the rows F1-F9, the every-kind row and the comment-position rows below give
   exactly the listed comments (spans, line, column, `Text`, `IsInline`), compared field by field with
   `Assert.True(a == b, "<row>, <field>")`.
@@ -482,27 +493,32 @@ Tests in `TswapTests/Yaml/YamlSourceTests.cs`:
   - **Rule:** a line fails when it holds the word `Scanner` on its own, matched by
     `(?<![A-Za-z0-9_])Scanner(?![A-Za-z0-9_])`. That catches `new Scanner(`, a qualified or aliased `new Y.Scanner(`,
     `global::YamlDotNet.Core.Scanner`, a declaration such as `Scanner s = new(r);` (target-typed creation needs the
-    type named) and a cast; it doesn't match `IScanner`, `SpanRecordingScanner` or `FingerprintScanner`. A `var`
-    holding a Scanner can only come from a line that names it, so every way to make one is caught. At 1d59eab no
-    tracked product line matches (checked with `git grep -P`).
+    type named) and a cast; it doesn't match `IScanner`, `SpanRecordingScanner` or `FingerprintScanner`. Every **direct** way to make one names it (an alias would have to be declared on a line
+    naming it, which this guard and its sibling refuse; reflection is out of scope). At 1d59eab no tracked product line
+    matches (checked with `git grep -P`; MiMo a1r3 counted 0 hits in all 303 files at b18d5b3). It fails closed on a
+    code line with a trailing comment, a string literal or a block-comment line that doesn't start with `*` holding the
+    word (MiMo a1r3 M-5, M-6).
   - **Failure message:** `<file>:<line>: names YamlDotNet's Scanner outside TswapCore/Yaml/YamlSource.cs; a bare
     Scanner loops without end on malformed input, so only YamlSource.ScanComments may run one (D3).`
   - **Rows** (`BareScannerScan_FindsEachForm`, must fail): `var s = new Scanner(r, true);`, `var s = new Y.Scanner(r);`,
-    `Scanner s = new(r);`, `IScanner s = new Scanner(r);`, `var s = (Scanner)x;`. (`BareScannerScan_AllowsTheRest`,
+    `Scanner s = new(r);`, `IScanner s = new Scanner(r);`, `var s = (Scanner)x;`,
+    `var s = new global::YamlDotNet.Core.Scanner(r);`, `using S = YamlDotNet.Core.Scanner;`,
+    `var p = new Parser(r); // a bare Scanner here` (a trailing comment doesn't exempt code). (`BareScannerScan_AllowsTheRest`,
     must pass): `IScanner s = inner;`, `var w = new SpanRecordingScanner(inner);`, `FingerprintScanner f;`,
-    `// a bare Scanner runs only in ScanComments`.
-  - **Break-it-once (g10):** add `var s = new Scanner(new StringReader(""), true);` to another `TswapCore/Yaml/` file:
-    the guard fails, naming that file and line; revert.
+    `RecordDirectoryScanner d;`, `// a bare Scanner runs only in ScanComments`, ` * Scanner`.
+  - **Break-it-once:** (g10) in Task 2's list.
 - `CommentPass_NeverRunsOnAFailedParse`: through `YamlScalarReader.Read`, with `CommentScannerForTests` counting
   how often a comment scanner is built: `pw: "abc`, `pin: x: y⏎`, the 65 row (a walk failure) and `a:⏎⇥b: x⏎` give
   their `ReadFailure` and the count is zero.
 - `ScanComments_StopsAtTheFirstErrorToken`: over `pin: x: y⏎` (called directly, as no reader would) it returns null
   after the first `Error` token, within a few moves (assert fewer than 20), never hangs.
-- `ScanComments_StopsAtTheBound`: `CommentScannerForTests` returns a fake that yields `Comment` tokens without end;
-  `ScanComments` returns null after exactly `8 × length + 64` moves.
-- `ScanComments_ReturnsNullWhenTheScannerThrows` (MiMo a1 I2, GLM a1 I-1): two cases, a fake whose `MoveNext` throws
-  `InvalidOperationException("MARKER-SCAN")` on its third call, and one whose `Current` throws it. `ScanComments`
-  returns null and doesn't throw.
+- `ScanComments_StopsAtTheBound`: `CommentScannerForTests` returns a fake that yields `Comment` tokens far past the
+  bound (it returns false from `MoveNext` only after `8 × length + 1,000` moves, so it can never hang a mutated run);
+  `ScanComments` returns null after exactly `8 × length + 64` moves (MiMo a1r3 M-8, GLM a1r3 minor 7).
+- `ScanComments_ReturnsNullWhenTheScannerThrows` (MiMo a1 I2, GLM a1 I-1): three cases, called directly: a fake whose
+  `MoveNext` throws `InvalidOperationException("MARKER-SCAN")` on its third call, one whose `Current` throws it, and a
+  `CommentScannerForTests` delegate that itself throws it when invoked (GLM a1r3 minor 10). `ScanComments` returns null
+  and doesn't throw.
 - `Read_FailsWholeWhenTheCommentPassFails`: on a valid input with a comment (`a: b # c⏎`), with
   `CommentScannerForTests` set to each of: the throwing `MoveNext` fake, the throwing `Current` fake, a fake that
   yields an `Error` token, and the endless fake. `Read` doesn't throw and gives `internal-error`, no line or column,
@@ -633,10 +649,15 @@ Break-it-once:
 - (g3) Run `ScanComments` before checking the parse: `CommentPass_NeverRunsOnAFailedParse` fails.
 - (g4) Return the comments collected so far instead of null on a stop: `ScanComments_StopsAtTheFirstErrorToken`
   and `ScanComments_StopsAtTheBound` fail (they assert null; MiMo a1 minor 2, GLM a1 M-2).
-- (g5) Remove the per-call catches in `ScanComments`: `ScanComments_ReturnsNullWhenTheScannerThrows` fails with the
-  exception.
-- (g6) Remove those catches and also move the `ScanComments` call out of `Read`'s outer catch:
+- (g5) Remove `ScanComments`'s whole-body catch: `ScanComments_ReturnsNullWhenTheScannerThrows` fails with the
+  exception (all three cases).
+- (g6) Remove that catch **and** move the `ScanComments` call out of `Read`'s outer catch:
   `Read_FailsWholeWhenTheCommentPassFails` fails with an exception escaping `Read`.
+- (g6b) Remove that catch but keep the call inside `Read`'s outer catch: `Read_FailsWholeWhenTheCommentPassFails`
+  still passes (`internal-error`), which shows the outer catch alone also holds; record it as the expected outcome.
+- (g10) Add `var s = new Scanner(new StringReader(""), true);` inside a method body of another `.cs` file under
+  `TswapCore/` (`SpanRecordingScanner.cs` will do; add `using YamlDotNet.Core;` if missing):
+  `BareScanner_OnlyInYamlSource` fails, naming that file and line; revert (GLM a1r3 minor 6).
 - (g7) Treat a null from `ScanComments` as "no comments" in `Read`: `Read_FailsWholeWhenTheCommentPassFails` fails.
 - (g8) Drop comments that come before the first scalar token: the `# c⏎a: b⏎` and `# only⏎` rows fail (GLM a1 I-2).
 - (g9) Skip the BOM offset for comments: the U+FEFF comment row fails.
@@ -846,8 +867,10 @@ Two changes to existing tests are sanctioned, and no others:
   expected list gains `'YamlDotNet',` (owner brief decision 3, 2026-12-04).
 - **A test-data row:** `YamlDotNetUsageTests.Scan_AllowsTheParserUsings` (added by Task 1, a879303) changes its sample
   line `// YamlDotNet's Scanner never runs without the Parser` to `// YamlDotNet's bare Scanner runs only in
-  ScanComments`, in Task 2's commit. Amendment 1 changed the rule the row described; the owner's rule allows changing a
-  test's input when the brief changed the rules, and the commit message says so (MiMo a1r2 I-1, GLM a1r2 M-2). The row
+  ScanComments`, in Task 2's commit. Amendment 1 changed the rule the row described. The brief-writer rules forbid
+  changing an existing test's assertion unless the brief names it; this is a data row, named here, and the controller
+  relayed the owner's rule that a test's input may change when the brief changed the rules (2026-12-05). The commit
+  message says so (MiMo a1r2 I-1, GLM a1r2 M-2). The row
   stays an allowed whole-line comment either way; only its wording follows the rule.
 
 If any other existing test fails, stop and report.
@@ -858,7 +881,7 @@ If any other existing test fails, stop and report.
 |---|---|
 | `TswapCore/TswapCore.csproj`, `TswapCore/packages.lock.json`, `TswapCli/packages.lock.json`, `TswapTests/packages.lock.json` | YamlDotNet (Task 1) |
 | `renovate.json5`, `TswapTests/ReleasePackagingTests.cs` | Task 1 |
-| `TswapTests/Build/YamlDotNetUsageTests.cs` | new (Task 1) |
+| `TswapTests/Build/YamlDotNetUsageTests.cs` | new (Task 1); the comment row and `BareScanner_OnlyInYamlSource` (Task 2) |
 | `TswapCore/Yaml/*` | new (Task 2) |
 | `TswapCore/Extract/ScannedModel.cs`, `YamlScalarReader.cs`, `JsonScalarReader.cs` | new (Tasks 2, 3) |
 | `TswapTests/Yaml/*`, `TswapTests/Extract/YamlScalarReaderTests.cs`, `JsonScalarReaderTests.cs`, `ReaderInvariantTests.cs`, `ReaderShapes.cs` | new |
@@ -1022,12 +1045,26 @@ grammar and the fill (T73). XML.
   - **GLM I-1, MiMo M-3:** `BareScanner_OnlyInYamlSource` specified: files, comment exemption, a whole-word `Scanner`
     rule that catches aliased, qualified and target-typed creation, rows, message, break-it-once (g10).
   - **GLM M-1 (probed):** a comments-on parse can drop a comment silently (`q: {x: &a v # c⏎}⏎`); in "Why", A1, a row,
-    the tripwire and `CommentsOnAndOff`. Not yet in #1171.
+    the tripwire and `CommentsOnAndOff`. (Now in #1171's second follow-up comment; see round 3.)
   - **MiMo M-1 (partly rejected):** #1171's follow-up comment names all three look-ahead sites (read with `gh issue
     view`), so citing it for them is right; the text now says the report covers the flow-sequence case and the comment
     the rest.
   - **Minors:** D5's generic row scoped to the parse pass (MiMo M-2); `ScanComments` wraps its whole body, so "never
-    throws" holds for T73 and B7 (MiMo M-4, GLM M-5); R4 exact and covering JSON, with break-it-once (MiMo M-5, GLM
+    throws" holds for T73 and B7 (MiMo M-4, GLM M-5; round 3 made that one catch the only catch and re-targeted (g5)
+    and (g6)); R4 exact and covering JSON, with break-it-once (MiMo M-5, GLM
     M-4); the consumer list drops `YamlTokenKind.Comment` (GLM M-3); `xunit.runner.json` already serialises collections
     (GLM M-6, checked); the `CommentsOnAndOff` test also fails on an upstream fix (GLM M-7); (g2)'s fake caps itself;
     the Offset rule stated once; the D3 parenthetical reworded.
+- **Amendment 1, review round 3 (2026-12-05, GLM a1r3 + MiMo a1r3; both round-2 Importants resolved).**
+  - **The shared Important (MiMo I-1, GLM I-1):** (g5) and (g6) couldn't fail once `ScanComments` had a whole-body
+    catch. Controller ruling: `ScanComments` has **one** catch around its whole body and returns null on any exception;
+    the per-call catch requirement is gone from D3 and D5. (g5) removes that catch; (g6) removes it and moves the call
+    out of `Read`'s outer catch; (g6b) records that with only the catch removed, `Read` still gives `internal-error`.
+  - **Minors:** #1171 now carries the silent drop in its second follow-up comment (MiMo M-1, GLM 2); the comments-on
+    Parser's comments are a subset (GLM 1); the code comment and `Open`'s doc name the silent drop (GLM 3); the intro
+    names both sanctioned test changes (MiMo M-3, GLM 4); the Task 1 note names the `//` row (MiMo M-2, GLM 5); (g10)
+    moved to Task 2's list with a named target file, and the Yaml file names fixed (GLM 6, MiMo M-8); the bound fake's
+    self-cap in its own bullet (GLM 7, MiMo M-8); the silent drop is its own tripwire fact and `CommentsOnAndOff`
+    asserts it (GLM 8, MiMo M-7); enforcement stated as per file (GLM 9, MiMo M-4); a third throwing case for the
+    seam delegate (GLM 10); "every direct way", the fail-closed forms and more rows (MiMo M-5, M-6, GLM nit); the
+    owner's rule cited as relayed by the controller (GLM nit); the file-ownership row (MiMo M-8).
