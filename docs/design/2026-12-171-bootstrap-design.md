@@ -651,8 +651,13 @@ can write may hold one.
 **Before and while parsing:**
 
 - A leading U+FEFF is removed before parsing, and every offset gets 1 added; the bytes are written back as they were.
-- **Depth cap:** parsing stops when the running sum of `ParsingEvent.NestingIncrease` passes 64, and the file is not
-  read (`too-deep`).
+- **Depth cap, the one rule for every reader and for the fill** (T72 D3/D4, `YamlSource.MaxDepth = 64`):
+  - **Depth** is the number of open collections: YAML mappings and sequences, JSON objects and arrays.
+  - The event or token that would make it 65 ends the read, and the file is not read (`too-deep`, with that event's
+    or token's line and column).
+  - T73's fill engine uses the same rule.
+
+  This replaces the earlier wording in terms of `ParsingEvent.NestingIncrease`.
 - **Duplicate keys** in one mapping are accepted by the parser. Both values are handled under distinct names (the
   collision rule), so the file keeps its meaning whichever one its reader takes (my call).
 
@@ -662,8 +667,14 @@ wrapped in its own catch, so none of their exceptions reaches `CliRunner`'s defa
 A failure of the **original** parse makes the file not read (`parse-error`, line and column only). A failure of any
 later parse is an internal error (see "The rewrite").
 
-**JSON:** `Utf8JsonReader` with `CommentHandling = Skip` and `AllowTrailingCommas = true` for both extensions (my
-call):
+**JSON:** `Utf8JsonReader` with `JsonReaderOptions { CommentHandling = JsonCommentHandling.Allow,
+AllowTrailingCommas = true, MaxDepth = 128 }` for both extensions (T72 D4):
+
+- **Why `Allow`.** `Allow` returns comments as tokens. The reader keeps them for T72b's comment scan, which judges
+  comments by V, and skips them otherwise. `Skip` would hide every comment, making that scan impossible. `Allow`
+  accepts exactly the documents `Skip` does (.NET 11 `Utf8JsonReader.cs:1757-1770`). No later brief may set `Skip`
+  back.
+- **Why `MaxDepth` 128.** It is only the reader's own backstop. tswap's depth rule above fires at 65 first.
 
 - The rewrite keeps the file's bytes, so a file its reader accepts with comments stays exactly as accepted. Content
   that isn't JSON even then is not read (#171 decision 1).
@@ -1123,7 +1134,7 @@ decisions there are superseded:
 |---|---|---|---|
 | T72 (B1a) parse layer | YamlDotNet, its lock files and Renovate rule (brief decision 3); the span scanner; YAML and JSON readers; depth cap; BOM; parser exceptions caught | | first |
 | T72b (B1b) detect + report | the R5 kernel check (pidfd; user and mount namespaces by inode, so operator rules need 6.17 or later; the `rule` commands need the user check only); settings beside a secret (reported, not written); and the unverified path (built-ins only, file never opened, warning, exit ≥ 2, `rule` commands refuse); not-read rules; detection (K, V, X, Kubernetes, entropy, comments); key scalars and redaction; the operator rules file and all `extract rule` commands; the repository file; names within the run; the report and `--json` (`operatorRules`); exit codes; `extract --dry-run` without the vault | T72 | after T72 |
-| T73 (B2) fill vocabulary v1 | the marker grammar and word allow-list (`json`, `plain`, `single`); engine choice; the new fill engine with verify-or-refuse; `plain-type`, its resolvers and every write path's rule; `check` `bad-marker`; `run {{@file}}` forms | | parallel with T72 |
+| T73 (B2) fill vocabulary v1 | the marker grammar and word allow-list (`json`, `plain`, `single`); engine choice; the new fill engine with verify-or-refuse; `plain-type`, its resolvers and every write path's rule; `check` `bad-marker`; `run {{@file}}` forms | T72's YAML layer (`TswapCore/Yaml/`, which T72 owns and T73 only uses) | after T72 merges |
 | B6 `check --plaintext` | statuses `plaintext` and `unreadable` | (none; `SecretMatcher` exists) | any time, before B3 |
 | B3 extract YAML | vault dedupe; fingerprint detection (F) and key redaction; `k8s-data` decoding; ingest; names and fields, attached settings included; trial fill, `elsewhere`, verify, vault write, file write; leftovers and exit 3; the dry run with the vault; the agent rule. Converts the B3 rows | T72b, T73, B6 | after those |
 | B4 extract JSON | JSON planning and rewrite, attached settings included | B3 | after B3 |
@@ -1132,7 +1143,7 @@ decisions there are superseded:
 | #496 `tocomment` refuses JSON | | | any time |
 | B7 `tocomment` on the parser (#470) | | T72's scanner | 0.4 (#171 decision 9) |
 
-v1 is T72, T72b, T73, B6, B3 and B4, plus B5a if it is ready. B5a and B5b flip B3's generated-test rows for the
+T72 comes first; T72b and T73 both build on its layer and can run in parallel with each other. v1 is T72, T72b, T73, B6, B3 and B4, plus B5a if it is ready. B5a and B5b flip B3's generated-test rows for the
 reasons `block`, `position` and `flow` from left in place to converted. This design sanctions that change, and each
 brief names its rows.
 
@@ -1298,6 +1309,10 @@ least once. A counter at zero fails.
 
 ## Amendment history
 
+- **2026-12-05, aligned with T72 round 4** (brief/t72 4451a40):
+  - the JSON reader uses `CommentHandling = Allow` with `MaxDepth` 128, so the comment scan can see comments;
+  - the depth rule counts open collections, one rule for the readers and the fill;
+  - T73 consumes T72's YAML layer and builds after T72 merges.
 - **2026-12-05, review round 6 and owner decisions** (MiMo: 1 Critical, 4 Important, 9 Minor; GLM: 2 Critical, 3
   Important, 12 Minor).
   - **Owner, 1: the operator-rules floor goes back to 6.17.** Operator rules apply only where both the user- and the
