@@ -23,7 +23,7 @@ Read AGENTS.md and CLAUDE.md first, then:
   `TswapCli/RecordMigration.cs:77`, `:233-236`.
 - `TswapCli/YubiKeySlotEnrolment.cs` `:29-33`, `:88-124` (`EnrolSerial` takes the password and returns a v2 KEK);
   `TswapCli/VaultPasswordChoice.cs` (`PrintTpmLockoutNotice` `:146`, `AskExisting` `:238-245`, `AskUnverified`
-  `:251-259`, `WrongPasswordText` `:29-30`).
+  `:253-261`, `WrongPasswordText` `:29-30`).
 - `TswapCore/Keyring/SlotEnrolmentFile.cs` (all of it), `SlotPayloadWrap.cs` `:36-80` and `BuildAad`,
   `RecoverySlotWrap.cs` (`Wrap` `:76-105`, `Unwrap` `:124-149`, `ObserveReleasedSecrets` and `Release` `:46-64`),
   `MachineSlotWrap.cs`, `YubiKeySlotKek.cs`, `SlotKeyPair.cs`, `TswapCore/Keyring/UnixDirectoryFsync.cs:46`.
@@ -41,7 +41,7 @@ Read AGENTS.md and CLAUDE.md first, then:
   (`FuncTimeProvider` `:13`), `TpmInitCliTests.cs:399-402` (recovering KEK_slot through `SimulatedHardwareService`),
   `Older032Tests.cs:36` (comparing bytes without printing them).
 - Docs: `docs/multi-machine.md` (join table `:24-53`, the enrolment folder `:267-297`), `docs/security-model.md`
-  (`:105-159`), `docs/design/multi-machine-keying.md` (`:352-410`, `:675-682`), `docs/vault-password-and-agent.md:112-116`.
+  (`:105-159`), `docs/design/multi-machine-keying.md` (`:352-410`, `:675-682`), `docs/vault-password-and-agent.md:113-117`.
 
 **How to work.** One commit per task, in order. **Test first: for each task, write its tests, run them and quote the
 failures, then write the code.** A test that pins behaviour that already holds passes as soon as it is written; its
@@ -120,6 +120,20 @@ the new fields ship with `FormatVersion` 3, and 0.3.3 refuses every new file ins
 5. (2026-12-05) The zeroing of `RecoverySlotWrap.Wrap`'s ephemeral private key is pinned through the release observer,
    and the resulting change to `RecoverySlotWrapTests.WrapAndUnwrap_ZeroTheSharedSecretAndTheKek` is sanctioned
    ("zeroing is essential"): the fourth change in "Existing tests" (D3).
+
+## Post-merge amendment (controller, 2026-12-05)
+
+`origin/main` was merged into `brief/t74` at 8d07140 (T76 #508, T71 #509). Three citations moved; the text above is
+edited in place to match:
+1. `VaultPasswordChoice.AskUnverified` and `AskExisting` take the vault folder (#493; the prompt names it). The calls
+   T74 adds pass it exactly as main's existing call sites do: the YubiKey request the same folder the TPM/SE request
+   passes (`SlotCommand.cs:277-279`), accept `vaultDir ?? (ctx.Storage as RecordVaultStore)?.VaultDir` (`:858`). A new
+   test asserting the prompt uses `TerminalPasswordProvider.Prompt(folder)` or `PromptStart`.
+2. `TerminalPasswordProvider.PromptText` is gone (T71). Sanctioned change 3 becomes
+   `Assert.Contains(TerminalPasswordProvider.PromptStart, requestErr)` from main's current
+   `DoesNotContain(…PromptStart…)` (`VaultPasswordJoinTests.cs:221`): the same meaning as the owner's sanction, only
+   the constant's name changed.
+3. `docs/vault-password-and-agent.md:112-116` is now `:113-117`.
 
 ## Design decisions
 
@@ -257,7 +271,7 @@ object (whose auth is the vault password for a password slot). FIDO2 slots are n
 
 At request:
 - YubiKey (`:166-201`): when `VaultPasswordChoice.Decide` says password, read the folder's vault-password file as now
-  (`ReadRequestVaultPassword` returns the decoded file too) and ask `VaultPasswordChoice.AskUnverified(ctx, file)` there,
+  (`ReadRequestVaultPassword` returns the decoded file and the vault folder, as on main) and ask `VaultPasswordChoice.AskUnverified(ctx, file, vaultDir)` there (the same folder the TPM/SE request passes, `SlotCommand.cs:277-279`),
   before "Insert the YubiKey…"; pass the stretched password to `YubiKeySlotEnrolment.Enrol(ctx, slotId, password:
   stretched)`, which marks the blob and derives the v2 KEK itself (`YubiKeySlotEnrolment.cs:100-112`); delete the
   `blob.WithPassword()` lines `:180-181`. Seal with the returned KEK (zeroing: the bullet below). The closing line `:226` becomes `This slot needs the vault password: 'slot accept' asks for it again.`
@@ -423,7 +437,7 @@ At request:
 7. `DeserializeApprove` (D2), cross-checks (`:801-831`).
 8. **The approve file's validity**: `ApproveExpiredText` or `ApproveFromTheFutureText`.
 9. Vault-password files (`CheckAcceptVaultPasswords`, unchanged, before any prompt).
-10. **Password slot** (`passwordFile is not null`): `PrintTpmLockoutNotice`, then `AskUnverified(ctx, passwordFile)`
+10. **Password slot** (`passwordFile is not null`): `PrintTpmLockoutNotice`, then `AskUnverified(ctx, passwordFile, vaultDir ?? (ctx.Storage as RecordVaultStore)?.VaultDir)` (the folder main's accept passes, `:858`)
     (no K_v yet to check it with).
 11. KEK_slot as today (`:861-890`), the provider from step 10. A TPM or Secure Enclave
     `VaultPasswordRefusedException` with `WrongPassword` → `AcceptPendingPasswordText` (replaces the catch at `:879-884`).
@@ -799,7 +813,7 @@ the receipt write (E9 fails: the approve file is still there); follow a linked `
 - `docs/design/multi-machine-keying.md`: `:352-410` gets format version 3, the two members, the AAD suffix layout, the
   pending seal layout, and why the version bump (old readers ignore unknown members); `:675-682` ("the approve file stays
   version 2"; "checks the verifier … before any hardware call") is brought up to date.
-- `docs/vault-password-and-agent.md:112-116`: the request now asks for the password for every kind, and accept's order.
+- `docs/vault-password-and-agent.md:113-117`: the request now asks for the password for every kind, and accept's order.
 - `docs/design/hardware-backends.md:137-138` and `:320` ("format version 2", "byte for byte the version 2 format"):
   version 3, with the two members.
 - `docs/multi-machine.md`'s staging paragraph (`:186-218`) already says the message names `slot stage <id> clean`
@@ -832,8 +846,8 @@ Assertions that change (items 1-3 owner-sanctioned 2026-12-04, item 4 on 2026-12
    → `Contains(AcceptPendingPasswordText)`, and `DoesNotContain("Tpm:Unlock", calls)` → exactly one `Tpm:Unlock`
    (rename the test `Accept_WrongPassword_RefusesAfterOneTpmTry`). Why: the verifier needs K_v, which now needs the
    key sealed under the TPM's KEK (D6).
-3. `VaultPasswordJoinTests.RequestYubiKeyWithPassword_AcceptDerivesV2Kek` (`:221`): `DoesNotContain("Vault password",
-   requestErr)` → the request asks for it (`Contains(TerminalPasswordProvider.PromptText, requestErr)`), with the
+3. `VaultPasswordJoinTests.RequestYubiKeyWithPassword_AcceptDerivesV2Kek` (`:221`): `DoesNotContain(TerminalPasswordProvider.PromptStart,
+   requestErr)` → the request asks for it (`Contains(TerminalPasswordProvider.PromptStart, requestErr)`), with the
    password added to the request's input. Why: D4 seals a YubiKey password request with the v2 KEK.
 4. `RecoverySlotWrapTests.WrapAndUnwrap_ZeroTheSharedSecretAndTheKek` (`:221`): `Assert.Equal(6, released.Count)` → `7`,
    and its comment "a shared secret and a KEK for each of the three calls" gains "and the wrap's ephemeral private key"
