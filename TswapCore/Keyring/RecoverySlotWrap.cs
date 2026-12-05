@@ -39,8 +39,8 @@ public static class RecoverySlotWrap
     private static readonly AsyncLocal<Action<byte[]>?> ReleasedObserver = new();
 
     /// <summary>
-    /// Test seam: until the result is disposed, every intermediate secret (the X25519 shared secret and the KEK)
-    /// that a wrap or unwrap in the caller's async flow is done with is handed to <paramref name="observer"/> after
+    /// Test seam: until the result is disposed, every intermediate secret (the X25519 shared secret, the KEK and, in a
+    /// wrap, the ephemeral private key: brief T74 D3) that a wrap or unwrap in the caller's async flow is done with is handed to <paramref name="observer"/> after
     /// it was released, so a test can see that it was zeroed. Flow-local, so parallel tests don't see each other.
     /// </summary>
     internal static IDisposable ObserveReleasedSecrets(Action<byte[]> observer)
@@ -74,7 +74,7 @@ public static class RecoverySlotWrap
     /// (wrapping to it would derive the KEK from an all-zero secret: a known KEK).
     /// </summary>
     public static (byte[] EphemeralPublicKey, byte[] Wrapped) Wrap(
-        byte[] vaultKey, byte[] recoveryPublicKey, byte formatVersion, byte[] vaultId, byte k, byte[] slotId)
+        byte[] vaultKey, byte[] recoveryPublicKey, byte formatVersion, byte[] vaultId, byte k, byte[] slotId, byte[]? aadSuffix = null)
     {
         if (vaultKey.Length != KeyringFormat.VaultKeySize)
             throw new ArgumentException($"vaultKey must be {KeyringFormat.VaultKeySize} bytes", nameof(vaultKey));
@@ -94,13 +94,15 @@ public static class RecoverySlotWrap
             }
             kek = RecoverySlotKek.Derive(sharedSecret, ephemeral.PublicKey);
 
-            var wrapped = SlotPayloadWrap.Wrap(vaultKey, kek, formatVersion, vaultId, k, slotId);
+            var wrapped = SlotPayloadWrap.Wrap(vaultKey, kek, formatVersion, vaultId, k, slotId, aadSuffix);
             return (ephemeral.PublicKey, wrapped);
         }
         finally
         {
             Release(sharedSecret);
             Release(kek);
+            // Brief T74 D3: with it and the wrapped bytes, the payload comes back without the recipient's key.
+            Release(ephemeral.PrivateKey);
         }
     }
 
@@ -123,7 +125,7 @@ public static class RecoverySlotWrap
     /// </summary>
     public static byte[] Unwrap(
         byte[] wrapped, byte[] ephemeralPublicKey, byte[] recoveryPrivateKey,
-        byte formatVersion, byte[] vaultId, byte k, byte[] slotId)
+        byte formatVersion, byte[] vaultId, byte k, byte[] slotId, byte[]? aadSuffix = null)
     {
         byte[]? sharedSecret = null;
         byte[]? kek = null;
@@ -139,7 +141,7 @@ public static class RecoverySlotWrap
             }
             kek = RecoverySlotKek.Derive(sharedSecret, ephemeralPublicKey);
 
-            return SlotPayloadWrap.Unwrap(wrapped, kek, formatVersion, vaultId, k, slotId);
+            return SlotPayloadWrap.Unwrap(wrapped, kek, formatVersion, vaultId, k, slotId, aadSuffix);
         }
         finally
         {

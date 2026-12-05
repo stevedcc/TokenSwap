@@ -211,7 +211,13 @@ public sealed partial class RecordVaultStore : IFileVaultStore
 
     private Config MachineConfig => _machineConfig ?? ReadMachineConfig();
 
-    public string BackupConfig() => FileBackup.Copy(ConfigFile, _time.GetUtcNow().UtcDateTime, _owner);
+    // Brief T74 D5: a 0.3.3 plain pending key is left out; a 0.3.4 sealed one is copied as it is.
+    public string BackupConfig() =>
+        FileBackup.CopyTransformed(ConfigFile, _time.GetUtcNow().UtcDateTime, _owner, bytes => LegacyPendingKey.Strip(bytes, ConfigFile) ?? bytes);
+
+    /// <inheritdoc/>
+    public LegacyKeySweepResult SweepLegacyPendingKeys(LegacyKeySweepSeams? seams = null) =>
+        _detached ? new([], []) : LegacyKeySweeper.Sweep(ConfigDir, ConfigFile, _owner, seams);
 
     public void WriteFile(string path, string contents) => _owner.WriteAtomic(path, Encoding.UTF8.GetBytes(contents));
 

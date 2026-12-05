@@ -207,6 +207,9 @@ public sealed record CommandContext(
     /// <summary>Brief T34 test seam of <c>slot enrol</c>'s local file access (null outside tests).</summary>
     public Commands.EnrolFileSeams? EnrolSeams { get; init; }
 
+    /// <summary>Brief T74 test seams of <c>slot accept</c>'s and <c>slot request</c>'s files and secrets (null outside tests).</summary>
+    public Commands.AcceptFileSeams? AcceptSeams { get; init; }
+
     /// <summary>Brief T6 test seams for <c>migrate --to-records</c> (null outside tests).</summary>
     public RecordMigrationSeams? MigrationSeams { get; init; }
 

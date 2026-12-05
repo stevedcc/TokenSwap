@@ -42,6 +42,9 @@ public sealed class SlotsCommand : ICliCommand
     {
         if (args is not ([] or ["--ack"]))
             throw new UsageException($"{ctx.Prefix} slots [--ack]");
+        // Brief T74 D5: the command the docs tell an upgrading user to run once: it removes a 0.3.3 plain pending key
+        // from the config folder (before LoadConfig, so a folder with only old copies is cleaned too).
+        LegacyKeySweep.Run(ctx);
         var config = ctx.Storage.LoadConfig();
         if (args is ["--ack"])
         {

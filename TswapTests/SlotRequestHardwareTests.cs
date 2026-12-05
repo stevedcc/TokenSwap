@@ -14,6 +14,9 @@ namespace TswapTests;
 /// </summary>
 public class SlotRequestHardwareTests : IDisposable
 {
+    /// <summary>Brief T74: every machine of this class runs on one fixed clock (tests never use the real clock).</summary>
+    private readonly SettableClock _clock = new(new DateTimeOffset(2026, 12, 4, 10, 0, 0, TimeSpan.Zero));
+
     private const int SerialA = 11111111;
 
     private readonly SimulatedYubiKeyService _keys = SimulatedYubiKeyService.WithKeys(SerialA);
@@ -33,7 +36,7 @@ public class SlotRequestHardwareTests : IDisposable
 
     private FleetMachine Machine(string name, byte[]? tpm = null, byte[]? secureEnclave = null)
     {
-        var m = new FleetMachine(name, _keys) { Tpm = tpm, SecureEnclave = secureEnclave };
+        var m = new FleetMachine(name, _keys) { Time = _clock, Tpm = tpm, SecureEnclave = secureEnclave };
         _machines.Add(m);
         return m;
     }
@@ -275,7 +278,8 @@ public class SlotRequestHardwareTests : IDisposable
     {
         var request = new SlotRequestFile(SlotRequestFile.CurrentFormatVersion,
             Convert.ToBase64String(new byte[16]), Convert.ToBase64String(new byte[32]),
-            Convert.ToBase64String(YubiKeySlotBlob.Create(SerialA, true).Encode()), HardwareBackend.Tpm);
+            Convert.ToBase64String(YubiKeySlotBlob.Create(SerialA, true).Encode()), HardwareBackend.Tpm,
+            CreatedAt: 1_796_378_400, ValidForSeconds: 604_800);
 
         var ex = Assert.Throws<TswapException>(() =>
             SlotEnrolmentFileCodec.DeserializeRequest(SlotEnrolmentFileCodec.SerializeRequest(request)));
@@ -287,7 +291,8 @@ public class SlotRequestHardwareTests : IDisposable
     {
         var request = new SlotRequestFile(SlotRequestFile.CurrentFormatVersion,
             Convert.ToBase64String(new byte[16]), Convert.ToBase64String(new byte[32]),
-            Convert.ToBase64String(new byte[KeyringFormat.MaxHwBlobSize + 1]), HardwareBackend.Tpm);
+            Convert.ToBase64String(new byte[KeyringFormat.MaxHwBlobSize + 1]), HardwareBackend.Tpm,
+            CreatedAt: 1_796_378_400, ValidForSeconds: 604_800);
 
         var ex = Assert.Throws<TswapException>(() =>
             SlotEnrolmentFileCodec.DeserializeRequest(SlotEnrolmentFileCodec.SerializeRequest(request)));
@@ -301,7 +306,8 @@ public class SlotRequestHardwareTests : IDisposable
         var request = _router.PathOf("request.json");
         File.WriteAllText(request, SlotEnrolmentFileCodec.SerializeRequest(new SlotRequestFile(
             SlotRequestFile.CurrentFormatVersion, Convert.ToBase64String(new byte[16]),
-            Convert.ToBase64String(new byte[32]), HwBlob: null, Backend: HardwareBackend.Tpm)));
+            Convert.ToBase64String(new byte[32]), HwBlob: null, Backend: HardwareBackend.Tpm,
+            CreatedAt: 1_796_378_400, ValidForSeconds: 604_800)));
 
         var (exit, _, stderr) = _router.Run("", "slot", "approve", request, _router.PathOf("approve.json"));
 

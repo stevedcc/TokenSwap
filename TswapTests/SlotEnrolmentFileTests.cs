@@ -87,7 +87,8 @@ public class SlotEnrolmentFileTests
         var file = new SlotRequestFile(SlotRequestFile.CurrentFormatVersion,
             Convert.ToBase64String(RandomNumberGenerator.GetBytes(KeyringFormat.SlotIdSize)),
             Convert.ToBase64String(SlotKeyPair.Generate().PublicKey),
-            HwBlob: Convert.ToBase64String(YubiKeySlotBlob.Create(11111111, requiresTouch: true).Encode()));
+            HwBlob: Convert.ToBase64String(YubiKeySlotBlob.Create(11111111, requiresTouch: true).Encode()),
+            CreatedAt: 1_796_378_400, ValidForSeconds: 604_800);
 
         var decoded = SlotEnrolmentFileCodec.DeserializeRequest(SlotEnrolmentFileCodec.SerializeRequest(file));
 

@@ -53,6 +53,45 @@ that already opens the vault.
 - **This machine's own TPM or Secure Enclave**, on a machine that already opens the vault, needs no
   exchange either: `sudo tswap slot add --tpm` (or `--secure-enclave --with-touch|--no-touch`).
 
+### The files expire, and accept deletes them
+
+- **A request and an approve file are valid for 7 days** from when they were made, each by its
+  maker's clock. `slot request` and `slot approve` print when theirs expires. `slot approve` refuses
+  an expired request, and `slot accept` refuses an expired pending request or approve file; start
+  again with `slot request`. The machines' clocks may differ by up to 10 minutes; a file that says it
+  was made further ahead than that is refused too (check the clocks).
+- **`slot accept` deletes the approve file it reads** once this machine has joined, and every
+  `approve.json` kept in `<config folder>/enrol/` (`slot request` deletes those too, once its new
+  request is saved). Delete any other copies of the approve file yourself: it holds the vault key,
+  wrapped to this machine's slot. If `slot accept` was interrupted after it joined, the approve file
+  given to it is left: delete it.
+- **A YubiKey request with `--password`** asks for the vault password at `slot request` too, as TPM
+  and Secure Enclave requests do, and `slot accept` asks again. The pending request's private key is
+  kept sealed with the protection the finished slot will have (the YubiKey's answer and the password,
+  or the TPM's or Secure Enclave's own key), never in plain text.
+
+### From tswap 0.3.3
+
+- Requests and approve files made by 0.3.3 or older are refused (they have no expiry). A request
+  pending on a machine that was upgraded before its `slot accept` can't be finished: run
+  `slot request` again, with both machines on 0.3.4, and have it approved again.
+- tswap 0.3.3 kept a pending request's private key unprotected in `config.json`. On **every** machine
+  that ran `slot request` or `slot accept` under 0.3.3, run `tswap slots` once after upgrading: it
+  removes that key from `config.json` and from every file in the same folder whose name begins with
+  `config` (backups, interrupted saves, copies made by hand or by a sync tool; not sub-folders). It
+  cleans the config folder in use only, so run it once for each `TSWAP_CONFIG_DIR` folder you use.
+  `slot request`, `approve`, `accept`, `merge`, `add` and `enrol`, and `init`, do the same first.
+- Then delete old approve files wherever they were carried, and the copies tswap doesn't look at:
+  other folders, names that don't begin with `config`, and hard links to `config.json`. A
+  `config.json` that is a symbolic link is only checked: if its target holds the key, tswap says so
+  and you remove the line there (a link that 0.3.3 replaced on a save leaves the key in the old
+  target).
+- If `slot merge` refuses because it couldn't remove the key from `config.json` or read it, the
+  reason in brackets says why. A root-owned `config.json` in your own folder (left by an earlier
+  `sudo tswap slot merge`, for example) stays unreadable under sudo too, since tswap reads the folder
+  as its owner: run the `chown` the reason names, then the command again. Sudo helps only when the
+  config folder itself is root's.
+
 ### What `slot merge` adds
 
 - It adds a slot silently only because this machine approved it in step 2.
@@ -206,7 +245,8 @@ Why staging is safe enough:
   [security-model.md](security-model.md#enrolling-over-ssh-what-slot-enrol---via-trusts)).
 
 The staging folder is removed at the end. After a failure, the message names
-`tswap slot stage <id> clean` for the host, and an enrolment abandoned with `--fresh` may leave one
+`tswap slot stage <id> clean` for the host (after a failed merge the staged approve file is among
+what is left there: harmless, since the host holds the vault key anyway, but clean it), and an enrolment abandoned with `--fresh` may leave one
 behind: remove it with `tswap slot stage <old id> clean` there. `slot stage <id> get approve` run by
 hand at a terminal puts the approve file, a way into the vault for whoever made the request, in the
 scrollback.
@@ -269,8 +309,9 @@ password or a touch. Pick one:
 The files of each step are kept in `<config folder>/enrol/<first 8 hex of the slot id>/` on this
 machine (`request.json`, `approve.json`, `receipt.json`; on Unix the folder is 0700, readable by you
 only, and on Windows it is inside your config folder, with that folder's access rules): next to this
-machine's pending private key, never in the working directory, so the approve file can't land in a
-synced folder by accident. The folder is deleted on success. If it can't be (a file in it is open
+machine's pending request, never in the working directory, so the approve file can't land in a
+synced folder by accident. A kept `approve.json` is deleted by `slot accept` (once it has joined) and
+by `slot request`. The folder is deleted on success. If it can't be (a file in it is open
 elsewhere), the enrolment has still succeeded: tswap says the folder is kept and names it; delete it by
 hand.
 

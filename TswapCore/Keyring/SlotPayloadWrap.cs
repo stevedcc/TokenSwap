@@ -53,10 +53,10 @@ public static class SlotPayloadWrap
     /// ciphertext</c>, both nonce and tag at AES-GCM's max sizes, nonce freshly random per
     /// call.</para>
     /// </summary>
-    public static byte[] Wrap(byte[] payload, byte[] kekSlot, byte formatVersion, byte[] vaultId, byte k, byte[] slotId)
+    public static byte[] Wrap(byte[] payload, byte[] kekSlot, byte formatVersion, byte[] vaultId, byte k, byte[] slotId, byte[]? aadSuffix = null)
     {
         ValidateKekSlot(kekSlot);
-        var aad = BuildAad(formatVersion, vaultId, k, slotId);
+        var aad = WithSuffix(BuildAad(formatVersion, vaultId, k, slotId), aadSuffix);
 
         var nonceSize = AesGcm.NonceByteSizes.MaxSize;
         var tagSize = AesGcm.TagByteSizes.MaxSize;
@@ -87,7 +87,7 @@ public static class SlotPayloadWrap
     /// "tampered AAD" from the failure alone (see the design doc's "The landmine").</item>
     /// </list>
     /// </summary>
-    public static byte[] Unwrap(byte[] wrapped, byte[] kekSlot, byte formatVersion, byte[] vaultId, byte k, byte[] slotId)
+    public static byte[] Unwrap(byte[] wrapped, byte[] kekSlot, byte formatVersion, byte[] vaultId, byte k, byte[] slotId, byte[]? aadSuffix = null)
     {
         ValidateKekSlot(kekSlot);
 
@@ -98,7 +98,7 @@ public static class SlotPayloadWrap
         if (wrapped.Length < minSize)
             throw new TswapException("Malformed slot wrap: shorter than AES-GCM's minimum nonce+tag overhead");
 
-        var aad = BuildAad(formatVersion, vaultId, k, slotId);
+        var aad = WithSuffix(BuildAad(formatVersion, vaultId, k, slotId), aadSuffix);
 
         var nonce = wrapped.AsSpan(0, nonceSize);
         var tag = wrapped.AsSpan(nonceSize, tagSize);
@@ -119,6 +119,13 @@ public static class SlotPayloadWrap
 
         return payload;
     }
+
+    /// <summary>
+    /// Brief T74 D3: <paramref name="aad"/> followed by <paramref name="suffix"/> (a version 3 approve file's validity,
+    /// <see cref="EnrolmentValidity.AadSuffix"/>); with no suffix, <paramref name="aad"/> unchanged, so every other caller's
+    /// AAD stays byte for byte what it was.
+    /// </summary>
+    private static byte[] WithSuffix(byte[] aad, byte[]? suffix) => suffix is null ? aad : [.. aad, .. suffix];
 
     /// <summary>
     /// Builds the fixed-binary associated data for the slot AEAD layer (issue #117):
