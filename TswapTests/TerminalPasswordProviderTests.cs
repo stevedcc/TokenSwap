@@ -1,3 +1,4 @@
+using TswapCli;
 using TswapCore;
 using TswapCore.VaultPassword;
 using Xunit;
@@ -7,7 +8,7 @@ namespace TswapTests;
 /// <summary>
 /// Brief T17 task 5: the CLI's terminal source of the vault password (<c>TerminalPasswordProvider</c>),
 /// which <c>CommandContext.Unlock</c> hands the unlocker as its pass 3 prompt (ruling 13). It reads the
-/// vault folder's <c>vault-password</c> file, prompts <c>Vault password: </c> once on stderr, and stretches
+/// vault folder's <c>vault-password</c> file, prompts <c>tswap vault password (vault in &lt;vault folder&gt;): </c> once on stderr, and stretches
 /// the answer. A password-free vault never reaches it.
 /// </summary>
 [Collection(StaticSeamCollection.Name)]
@@ -42,8 +43,47 @@ public class TerminalPasswordProviderTests
         Assert.False(string.IsNullOrWhiteSpace(stdout));
         Assert.Equal(1, m.LastConsole!.Reads);
         // The prompt goes to stderr, so stdout stays the command's output.
-        Assert.Contains("Vault password: ", stderr);
-        Assert.DoesNotContain("Vault password", stdout);
+        Assert.Contains(TerminalPasswordProvider.Prompt(Path.GetFullPath(m.VaultDir!)), stderr);
+        Assert.DoesNotContain(TerminalPasswordProvider.PromptStart, stdout);
+    }
+
+    [Fact]
+    public void Unlock_PromptNamesTheVaultFolder()
+    {
+        // Brief T71 (#493): the prompt says it is tswap's and names the vault folder (as the store prints it, full path).
+        using var m = TpmPasswordMachine();
+
+        var (exit, _, stderr) = m.RunOnTerminal(Password + "\n", "get", "db");
+
+        Assert.True(exit == 0, stderr);
+        // Spelled out, not computed by Prompt, so a Prompt that drops the folder fails here.
+        var prompt = $"tswap vault password (vault in {Path.GetFullPath(m.VaultDir!)}): ";
+        Assert.Equal(TerminalPasswordProvider.Prompt(Path.GetFullPath(m.VaultDir!)), prompt);
+        Assert.Equal(1, stderr.Split(prompt).Length - 1);
+    }
+
+    [UnixFact("Windows forbids control characters in file names")]
+    public void Unlock_InAnotherFolder_PromptNamesIt()
+    {
+        var temp = Directory.CreateTempSubdirectory("tswap-prompt-").FullName;
+        try
+        {
+            var folder = Path.Combine(temp, "vault\u001bx");
+            using var m = new FleetMachine("tpp-other") { Tpm = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32) };
+            PasswordVaultTestSupport.InitTpmPasswordVault(m, Password, vaultFolder: folder);
+            var (createExit, _, createErr) = m.RunOnTerminal(Password + "\n", "create", "db");
+            Assert.True(createExit == 0, createErr);
+
+            var (exit, _, stderr) = m.RunOnTerminal(Password + "\n", "get", "db");
+
+            Assert.True(exit == 0, stderr);
+            Assert.Contains($"(vault in {Path.GetFullPath(folder).Replace('\u001b', '?')}): ", stderr);
+            Assert.False(stderr.Contains('\u001b', StringComparison.Ordinal), "the prompt printed an ESC");
+        }
+        finally
+        {
+            Directory.Delete(temp, recursive: true);
+        }
     }
 
     [Fact]
@@ -127,7 +167,7 @@ public class TerminalPasswordProviderTests
 
         Assert.True(exit == 0, stderr);
         Assert.Equal(0, m.LastConsole!.Reads);
-        Assert.DoesNotContain("Vault password", stderr);
+        Assert.DoesNotContain(TerminalPasswordProvider.PromptStart, stderr);
     }
 
     [Fact]

@@ -672,7 +672,7 @@ public sealed partial class YubiKeySetupTests : IDisposable
         var r = Setup(m.Keys, ["--touch", "--replace", "--serial", $"{SerialA}"], m.Dir, $"{SerialA}\n{password}\n", terminal: true);
 
         Assert.True(r.Exit == 0, r.All);
-        Assert.Contains("Vault password:", r.Err);
+        Assert.Contains(TerminalPasswordProvider.PromptStart, r.Err);
         Assert.Equal([(SerialA, true)], m.Keys.Programmed);
         AssertUnchanged(before, VaultFiles(m)); // final review item 7: setup never writes the vault
     }
@@ -732,7 +732,7 @@ public sealed partial class YubiKeySetupTests : IDisposable
         Assert.Contains("No vault password was entered, so nothing was unlocked.", r.Err);
         Assert.DoesNotContain("didn't answer", r.Err);
         Assert.DoesNotContain("Argon2", r.Err);
-        Assert.Equal(1, r.Err.Split("Vault password:").Length - 1);
+        Assert.Equal(1, r.Err.Split(TerminalPasswordProvider.PromptStart).Length - 1);
         Assert.Empty(m.Keys.Programmed);
     }
 

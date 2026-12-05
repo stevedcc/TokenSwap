@@ -630,10 +630,10 @@ public sealed partial class YubiKeyReenrolTests : IDisposable
 
         var text = console.OutText;
         Assert.True(exit == 0, text);
-        Assert.Equal(1, Regex.Count(text, Regex.Escape(TerminalPasswordProvider.PromptText)));
+        Assert.Equal(1, Regex.Count(text, Regex.Escape(TerminalPasswordProvider.PromptStart)));
         KeyMaterial.AssertNotEchoed(text, Password);
         Assert.NotNull(atFirstChallenge);
-        var prompt = atFirstChallenge.IndexOf(TerminalPasswordProvider.PromptText, StringComparison.Ordinal);
+        var prompt = atFirstChallenge.IndexOf(TerminalPasswordProvider.PromptStart, StringComparison.Ordinal);
         var count = atFirstChallenge.IndexOf(TouchCount(1), StringComparison.Ordinal);
         Assert.True(prompt >= 0 && count > prompt, atFirstChallenge); // the prompt, then the touch count, then the challenges
         Assert.Contains(ReenrolledLine(SerialA), text);
@@ -870,7 +870,7 @@ public sealed partial class YubiKeyReenrolTests : IDisposable
 
         Assert.NotEqual(0, exit);
         Assert.Contains("the vault password may have been mistyped", stderr);
-        Assert.Equal(1, Regex.Count(stdout + stderr, Regex.Escape(TerminalPasswordProvider.PromptText)));
+        Assert.Equal(1, Regex.Count(stdout + stderr, Regex.Escape(TerminalPasswordProvider.PromptStart)));
         Assert.Equal(before, File.ReadAllBytes(KeyringPath(m)));
         Assert.Equal(backupsBefore, m.Backups.Order()); // no new backup: nothing was written
     }
@@ -895,7 +895,7 @@ public sealed partial class YubiKeyReenrolTests : IDisposable
         Assert.Equal(1, exit);
         Assert.Contains("No vault password was entered, so nothing was unlocked.", stderr);
         Assert.DoesNotContain("only once the vault opens another way", stderr);
-        Assert.Equal(1, Regex.Count(stdout + stderr, Regex.Escape(TerminalPasswordProvider.PromptText)));
+        Assert.Equal(1, Regex.Count(stdout + stderr, Regex.Escape(TerminalPasswordProvider.PromptStart)));
         Assert.Equal(before, File.ReadAllBytes(KeyringPath(m)));
     }
 
