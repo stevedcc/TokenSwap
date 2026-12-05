@@ -46,4 +46,5 @@ Every page about tswap, one line each. New to tswap? Start with the
 ## Design records
 
 - [Design records](design/README.md): why tswap is built the way it is (the keyring, the hardware
-  backends, the ssh-agent wire format, the refactoring plan). Records of decisions, not guides.
+  backends, the ssh-agent wire format, the refactoring plan, the post-quantum inventory). Records of decisions, not
+  guides.
