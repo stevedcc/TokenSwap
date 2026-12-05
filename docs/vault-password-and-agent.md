@@ -110,11 +110,13 @@ sudo TSWAP_CONFIG_DIR=<new config folder> tswap import <backup file>
 `slot request --password` needs the shared folder's `vault-password` file: `--vault-dir <folder>`,
 or the folder of this machine's existing config.
 
-- A TPM or Secure Enclave request asks for the password then, and seals with it.
-- `slot accept` asks again, checks it against the vault, and refuses if the files differ between
-  the request, the approve file and the folder.
-- If `slot accept` finds the password right for the vault but the TPM refuses it, you typed a
-  different password at `slot request`: run `slot request` again.
+- Every request (YubiKey, TPM or Secure Enclave) asks for the password then, and seals the pending
+  request with it.
+- `slot accept` refuses first if the files differ between the request, the approve file and the
+  folder, then asks again. It opens the pending request with the password (a TPM counts a mistyped one
+  once against its lockout), and only then checks it against the vault.
+- If the password opens the pending request but isn't the vault's, or the vault's doesn't open it, you
+  typed a different password at `slot request`: run `slot request` again.
 - Without the folder, enrol without the password and re-enrol the slot later.
 
 The rest of joining is in [multi-machine.md](multi-machine.md#joining-another-machine).

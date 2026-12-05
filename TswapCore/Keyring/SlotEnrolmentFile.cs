@@ -46,6 +46,12 @@ namespace TswapCore.Keyring;
 /// always was, and an older tswap reading a TPM request fails safely on the blob (wrong YubiKey
 /// magic). The name is informational for the approver; accept checks the blob byte for byte
 /// against its own pending copy.</para>
+///
+/// <para><b>Version 3 (brief T74, #499):</b> <see cref="CreatedAt"/> and <see cref="ValidForSeconds"/>, the request's
+/// window (<see cref="EnrolmentValidity"/>); <c>slot approve</c> refuses a request outside it. Version 2 is refused with
+/// <see cref="SlotEnrolmentFileCodec.LegacyRequestFileText"/>. <b>A new member needs a format version bump</b>: readers
+/// skip members they don't know, so an older tswap would read a file with a new member as if it weren't there (for
+/// these two, without its expiry); the version check is what refuses it.</para>
 /// </summary>
 public sealed record SlotRequestFile(int FormatVersion, string SlotId, string PublicKey,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? HwBlob = null,
@@ -114,6 +120,9 @@ public sealed record SlotDto(string SlotId, string PublicKey, string Wrapped, Sl
 /// <see cref="YubiKeySlotBlob"/>, echoed so <c>slot accept</c> writes it into the new slot after
 /// checking it against its own pending copy. <c>slot accept</c> refuses an approve file without
 /// it.</item>
+/// <item><see cref="CreatedAt"/>/<see cref="ValidForSeconds"/> (version 3, brief T74) — the approve file's own window
+/// (the approver's clock), appended to the K_v wrap's AAD (<see cref="EnrolmentValidity.AadSuffix"/>), so an edit fails
+/// the unwrap. A new member needs a format version bump, as for the request file.</item>
 /// </list>
 /// </summary>
 public sealed record SlotApproveFile(

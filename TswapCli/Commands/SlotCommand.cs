@@ -102,10 +102,12 @@ public sealed partial class SlotCommand : ICliCommand
     /// key's <see cref="YubiKeySlotBlob"/> (fresh challenge and salt, its touch policy). The key is
     /// challenged now, so a key without slot 2 configured fails here rather than at accept. Saves a
     /// pending <see cref="Config"/> (no pair fields: <c>YubiKeySerials = []</c>,
-    /// <c>RedundancyXor = ""</c>) holding the keypair and the blob in
-    /// <see cref="Config.PendingSlotId"/>/<see cref="Config.PendingSlotPublicKey"/>/
-    /// <see cref="Config.PendingSlotPrivateKey"/>/<see cref="Config.PendingSlotHwBlob"/> until
-    /// <c>slot accept</c> finalises things, and writes the request file with the blob. No secrets
+    /// <c>RedundancyXor = ""</c>) holding the slot id, the public key, the blob and (brief T74) the private key sealed
+    /// under the finished slot's own <c>KEK_slot</c> with the request's window, in
+    /// <see cref="Config.PendingSlotId"/>/<see cref="Config.PendingSlotPublicKey"/>/<see cref="Config.PendingSlotHwBlob"/>/
+    /// <see cref="Config.PendingSlotSealedKey"/>/<see cref="Config.PendingRequestCreatedAt"/>/
+    /// <see cref="Config.PendingRequestValidForSeconds"/> until <c>slot accept</c> finalises things, and writes the
+    /// request file (format version 3, the same window) with the blob. No secrets
     /// vault is created here: there is nothing to encrypt yet, and <see cref="VaultUnlocker"/>'s
     /// pending-enrolment guard refuses ordinary use of this config until <c>slot accept</c> runs.
     /// No test-mode branch: in test mode <see cref="TestKeyYubiKeyService"/> answers the challenge.
@@ -789,9 +791,10 @@ public sealed partial class SlotCommand : ICliCommand
     /// does for a fresh vault (via <see cref="MachineSlotWrap"/>) — this is functionally "the
     /// enrolment half of a keyring <c>init</c>," not a new primitive. The finalised
     /// <see cref="Keyring"/> is the approve file's <see cref="SlotApproveFile.ExistingSlots"/>
-    /// plus this new slot (design decision #3), and <see cref="Config.PendingSlotId"/>/
-    /// <see cref="Config.PendingSlotPublicKey"/>/<see cref="Config.PendingSlotPrivateKey"/> are
-    /// cleared now that they're baked into the real keyring.
+    /// plus this new slot (design decision #3), and the pending fields (the slot id, public key, sealed private key,
+    /// blob, vault-password copy and window) are cleared now that they're baked into the real keyring. Brief T74: the
+    /// steps run in D6's order (the sweep, the window, the password, KEK_slot, the unseal, the unwrap, the verifier, the
+    /// save), then the approve file read and the kept ones are deleted, before the receipt is written.
     /// </summary>
     /// <param name="approveText">Brief T28: the approve file's text as <c>slot enrol</c> received it (its fingerprint was
     /// computed over those bytes), parsed instead of a re-read of the file at the path; null: the file.</param>

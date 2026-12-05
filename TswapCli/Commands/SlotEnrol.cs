@@ -24,8 +24,8 @@ public sealed class EnrolFileSeams
 /// <c>&lt;config dir&gt;/enrol/&lt;8 hex of the slot id&gt;/</c>; approve on the host; <c>slot accept</c> here; merge on the
 /// host (never <c>--yes</c>: the host adds only the slot it approved). It stops at the first failed step and says what
 /// is left; the folder is kept on any failure and deleted on success. No remote output is ever echoed in a failure
-/// message (only the host's sanitised <c>--version</c> line): a partial approve file is a way into the vault while this
-/// machine's pending private key is in its config.
+/// message (only the host's sanitised <c>--version</c> line): a partial approve file is a way into the vault for whoever
+/// can open this machine's pending request (its key is sealed under the slot's own KEK_slot since brief T74).
 /// <para>Brief T28: two modes. <c>--batch</c> is T27's: <c>sudo -n</c>, the files on the session's stdin and stdout
 /// (<c>slot approve - -</c>, <c>slot merge -</c>), no prompt on the host. The default, interactive, needs a terminal
 /// here: the files travel through the host's staging folder on batch-form calls without sudo (<c>slot stage</c>), and

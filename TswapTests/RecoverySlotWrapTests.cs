@@ -203,7 +203,7 @@ public class RecoverySlotWrapTests
     }
 
     // The X25519 shared secret and the KEK derived from it are zeroed once a wrap or unwrap is done with them, also
-    // when the unwrap fails (code review of #216, F3).
+    // when the unwrap fails (code review of #216, F3); and the wrap's ephemeral private key too (brief T74 D3).
     [Fact]
     public void WrapAndUnwrap_ZeroTheSharedSecretAndTheKek()
     {
