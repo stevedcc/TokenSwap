@@ -339,6 +339,16 @@ public class YamlScalarReaderTests
     [InlineData("}\n")]
     public void ParseErrors_WithoutAPosition(string text) => Failure(YamlScalarReader.Read(text), "parse-error", null, null);
 
+    /// <summary>
+    /// Found by Task 4's generator (2026-12-05), a YamlDotNet 18.1.0 parse with comments off: an anchored scalar value
+    /// followed by another entry of a flow mapping is refused at the next key, though the YAML is valid. The reader
+    /// fails closed (parse-error); the last entry, `{a: &amp;x v}`, parses (the Precedence row). A tripwire: when this
+    /// row fails, YamlDotNet has fixed it, and ReaderShapes may stop putting anchored flow values last.
+    /// </summary>
+    [Fact]
+    public void AnchoredFlowMappingValue_BeforeAnotherEntry_IsAParseError() =>
+        Failure(YamlScalarReader.Read("{a: &x v, b: c}\n"), "parse-error", 1, 11);
+
     [Fact]
     public void LongKey_IsAParseErrorAtItsEnd() =>
         Failure(YamlScalarReader.Read(LongKey + ": v\n"), "parse-error", 1, 1026);
