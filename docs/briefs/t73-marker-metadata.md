@@ -171,8 +171,8 @@ How the marker text is found:
   decoded value (D3, D8).
 
 `MarkerSyntax.Parse` reads the tail:
-- **Precondition:** `Parse` is only ever given an `AnyMarker` match's group 1, so part 0 is a name,
-  `[a-zA-Z0-9_-]+`. Marker-shaped text with no `AnyMarker` match (`# tswap: :plain`, `# tswap: ?x`) never reaches
+- **Precondition:** `Parse` is only ever given an `AnyMarker` match's group 1, or `{tail}:{word}` built from one
+  when D2 tests a suggestion, so part 0 is a name, `[a-zA-Z0-9_-]+`. Marker-shaped text with no `AnyMarker` match (`# tswap: :plain`, `# tswap: ?x`) never reaches
   `Parse`: D3.2 and D8 refuse it themselves (MiMo r5 I1).
 - Split the tail on `:` (ordinal). Part 0 is the name.
 - Part 1 is the suffix when it is `previous`, `totp` or `discarded` (ordinal, lower case).
@@ -559,13 +559,13 @@ original's (MiMo r1 I5, GLM r1 M16):
   - Each marker string gives one entry, judged as below. Marker-shaped text that is no marker (inside a longer
     string, or in a JSONC comment) gives no entry, as `check` reports markers only.
   - A marker string with no `AnyMarker` match at index 0 (`"# tswap: :plain"`) gives a `BadMarker` entry, as D3.2
-    refuses it: `Tail` is D3.2's tail (the text after the prefix and its white space, up to the next white space or
-    `#`), `SecretName` is empty, and `Problem` is D2's unknown-part reason. `Parse` is not called (D1's precondition;
+    refuses it: `Tail` is D3.2's tail for it, `SecretName` is empty, and `Problem` is D2's unknown-part reason. `Parse` is not called (D1's precondition;
     MiMo r5 I1). Today's `check` gives such a string no entry (`Check.cs:8` needs a name); no existing test has one.
 - `MarkerRef` becomes
   `MarkerRef(FilePath, LineNumber, SecretName, UnderSecretData = false, string Tail = "", IReadOnlyList<string>? Words = null, string? Problem = null)`.
-  - `Problem` is set when the match is dotted (`Fields aren't substituted.`), when `Parse` refuses the tail (D2's
-    reason sentence), or when the file rules below refuse it. `Tail` is the tail as written, and `SecretName` is the
+  - `Problem` is set when the match is dotted (`Fields aren't substituted.`), when a JSON marker string has no
+    `AnyMarker` match (above), when `Parse` refuses the tail (D2's reason sentence), or when the file rules below
+    refuse it. `Tail` is the tail as written, and `SecretName` is the
     name part.
   - For an accepted tail, `SecretName` is the name plus suffix, as today. `Words` is set when there are any, and
     `Tail` is the tail.
@@ -846,7 +846,7 @@ resets `YamlSource.CommentScannerForTests` in `finally`)
       mkdir -p "$S/src" "$S/cfg" "$S/in"
       git archive v0.3.3 | tar -x -C "$S/src"
       dotnet build -c Debug "$S/src/TswapCli/TswapCli.csproj"
-      B="$S/src/TswapCli/bin/Debug/net11.0/tswap"
+      B=$(find "$S/src/TswapCli/bin/Debug" -type f -name tswap -print -quit); test -x "$B" || exit 1
       export TSWAP_TEST_KEY=0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF
       export TSWAP_TEST_SUDO_BYPASS=1 TSWAP_CONFIG_DIR="$S/cfg"
       P='correct horse battery staple'
@@ -859,7 +859,9 @@ resets `YamlSource.CommentScannerForTests` in `finally`)
       done
       ```
 
-      These are v0.3.3's own `AgentEndToEndTests` steps (`:45-50`, `:68-70` at that tag): `apply` and `create` unlock
+      `TswapCli.csproj` sets `RuntimeIdentifier`, so the build output has a RID folder: on 2026-12-06 I built tag
+      v0.3.3 this way on Linux x64 and the binary was `TswapCli/bin/Debug/net11.0/linux-x64/tswap` (MiMo r6 I1; the
+      `find` keeps the script independent of the RID, as `ci.yml` does). These are v0.3.3's own `AgentEndToEndTests` steps (`:45-50`, `:68-70` at that tag): `apply` and `create` unlock
       through the terminal password prompt, which refuses redirected stdin without `TSWAP_TEST_TERMINAL=1`
       (`TerminalPasswordProvider.cs:31-34`). stdout, which holds filled values, goes to `/dev/null`. Each outcome is
       read from the exit code and its `.err` file only: exit 1 with `Unknown marker` or the dotted text is `Refused`;
@@ -1530,3 +1532,9 @@ This brief amends the design at ad39a01 in these places (rulings 2026-12-06):
     `plain-type` checks come after the "not found" checks; M4 the scratch is `/tmp`; M5 the generator gives a value
     whose pair isn't allowed one `plain` case with no `plain-type` field. The "wordless anchors" nit and the
     overstated "creating worktrees" parenthetical are reworded.
+- **2026-12-06, round 7** (MiMo r6: 1 Important, 3 cosmetic Minors; GLM r6 ready).
+  - **MiMo r6 I1:** the golden script's binary path lacked the RID folder. Verified by building tag v0.3.3 in Debug
+    from `git archive` in `/tmp` (deleted after): `TswapCli/bin/Debug/net11.0/linux-x64/tswap`. The script now finds
+    the binary under `bin/Debug` and checks it is executable.
+  - **MiMo r6 minors:** D1's precondition names D2's synthetic suggestion tail; `MarkerRef`'s `Problem` list names the
+    no-`AnyMarker` case; D8 cross-references D3.2's tail definition instead of repeating it.
