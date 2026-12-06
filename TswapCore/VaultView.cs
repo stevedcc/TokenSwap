@@ -233,6 +233,11 @@ public sealed class VaultView(RecordVaultStore store, byte[] vaultKey, TextWrite
     }
 
     /// <inheritdoc/>
+    /// <remarks>Brief T73 (D9): live entries only, from metadata (<see cref="Fields"/>); decrypts no value.</remarks>
+    public string? FieldValue(string name, string field) =>
+        Fields(name)?.Get(field) is { Deleted: false, Value: { } value } ? value : null;
+
+    /// <inheritdoc/>
     /// <remarks>Brief T60 (#312): from metadata; a tombstone, or a record with a newer-format lineage, gives false.</remarks>
     public bool HasDiscardedValue(string name)
     {

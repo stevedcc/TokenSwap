@@ -38,6 +38,9 @@ public sealed class CommandValues(ISecretLookup inner, DateTimeOffset now, strin
     public bool HasDiscardedValue(string name) => inner.HasDiscardedValue(name);
 
     /// <inheritdoc/>
+    public string? FieldValue(string name, string field) => inner.FieldValue(name, field);
+
+    /// <inheritdoc/>
     /// <remarks><c>name:totp</c> answers for <c>name</c>'s current value.</remarks>
     public bool IsBurnedToken(string token) => inner.IsBurnedToken(StripTotp(token, out _));
 
