@@ -6,9 +6,8 @@ Milestone 0.4.0. The second half of brief B1 of the #171 design. Base `origin/ma
 readers, merged at b1f9065, and the design, merged at 182a3c7); branch `brief/t72b`, which has main merged in. Every code
 citation is at 182a3c7 (no code file changed between b1f9065 and 182a3c7).
 
-**Where the design's references land.** The design cites "T72b D2" (reasons), "D3" (lists), "D5" (reason order, and
-the names in "Ingest"), "D6/D6a" (rule files) and "D7" (report lines). In this brief they are D2, D3-D5, D6 and D7, D9
-and D11.
+**Where the design's references land:** its "T72b D2" (reasons) is D2 here; "D3" (lists) is D3-D5; "D5" (reason
+order) is D6, and "D5" in "Ingest" (names) is D7; "D6/D6a" (rule files) is D9; "D7" (report lines) is D11.
 
 Read first, in this order:
 
@@ -357,30 +356,51 @@ the operator's, a word or two consecutive words of the last key equal an `exclud
 
 ### D7. Key paths, redaction and names
 
-- **The output rule, stated once** (design ruling R2; MiMo r2 C1, C2, GLM r2 C-1, C-2). Every component extract prints
-  that comes from a scanned file or from an attach entry is made only by `OutputRedaction.Render`
-  (`TswapCore/Extract/OutputRedaction.cs`) and carried as `RedactedText`, whose only constructor is there; the text
-  report, the `--json` records, notes, rule lines and stderr lines take `RedactedText` for every such field, so nothing
-  file-derived reaches output another way. The components: key segments, key-path texts, location keys (D9), names,
-  field names, marker names (D10 targets) and the advice's `<k>` (D11). Display paths and the `<file>` of a rule line
-  are `RedactedText.Path`, the one exemption (file and folder names: the design's stated limit).
-  - **The redaction set:** the decoded value of **every value scalar of the run, whatever its outcome** (converted,
-    left in place, suspicious, silent, `not-storable` when decoded, and values with no hit at all), except the empty
-    value; each D4 copy of those values that differs; each suspicious comment's matches (D4); the text of each key with
-    a V or entropy hit.
-  - **The forms** of a member: itself, its NFC and NFD forms, and the texts of `SecretVariants.For` (compared ignoring
-    case only).
-  - **A component matches** when its text contains a form, ignoring case (`StringComparison.OrdinalIgnoreCase`), or
-    when `NameForm(component)` contains `NameForm(form)` and that isn't empty, for the member and its NFC and NFD
-    forms. `NameForm` is the name-part transformation below (lower-case, `[^a-z0-9_-]` to `-`, runs collapsed, ends
-    trimmed), so `Secret` against `secret` and `x.y` against `x-y` match.
-  - **What a match prints:** a key segment, `[key]`; then each rendered component is checked whole, so a match across
-    segments (`a.b` with a value `a.b`) makes the whole key-path text or location key `[key]`, a name's key-derived
-    part `key`; a field name or marker name that matches makes that item not exist (D10); a location in a rule line or
-    note that matches is replaced as D10 and D11 say; a `<k>` that matches gives the "move it out" advice.
-  - **The cost, accepted fail-closed:** with every value in the set, a short value (`replicas: 3`, `mode: a`) redacts
-    every key holding it, ignoring case, and names then use `key`. Detection always judges the raw keys; only output is
-    redacted.
+- **The output rule, stated once** (design ruling R2 as amended by the owner on 2026-12-06; MiMo r2 C1, C2, GLM r2
+  C-1, C-2, MiMo r3 F1, GLM r3 R1/R2). Every component extract prints that comes from a scanned file, an attach entry
+  or a rules file is made only by `OutputRedaction.Render` (`TswapCore/Extract/OutputRedaction.cs`) and carried as
+  `RedactedText`, whose only constructor is there; the text report, the `--json` records, notes, rule lines, stderr
+  lines and exception texts take `RedactedText` for every such field, so nothing file-derived reaches output another
+  way. The components: key segments, key-path texts, location keys (D9), names, field names, marker names (D10
+  targets) and the advice's `<k>` (D11).
+  - **Paths are the one exemption, as a class** (the design's stated limit; MiMo r3 F5): every path and file or folder
+    name, wherever printed (display paths, the `<file>` of a rule line, `<real path>` and `<folder>` in D8 and D9
+    warnings, the folder in `operatorRulesReason`, a name's stem prefix), is `RedactedText.Path` and is not judged.
+  - **Two classes of member** (owner decision 2026-12-06, GLM r3 R2):
+    - **S, hit values:** the decoded value of every value scalar with a hit of any rule (K, V, Kubernetes, C, the C
+      fallback, entropy), whatever its outcome (converted, left in place, `not-storable` when decoded,
+      `excluded-shape`, suspicious, or silent because an exclusion silenced the hit); each D4 copy of those that
+      differs; each suspicious comment's matches (D4), and, for a match found in a transformed copy, the raw comment
+      text it was decoded from (the decoder keeps an offset map; MiMo r3 m1); the text of each key with a V or entropy
+      hit. S members match by **containment, at any length**.
+    - **N, no-hit values:** the decoded value of every other non-empty value scalar (no rule hit; value exclusions
+      included). N members match only as a **whole token**: an occurrence, found ignoring case, for which
+      `TokenBoundary.IsDelimited` holds (`TswapCore/Fingerprints/TokenBoundary.cs:46`; `-` and `_` are word
+      characters), in the raw text and in `NameForm`. This is the design's own rule for values in text (the `elsewhere`
+      scan's `ShortValueMatching.WholeToken`) and T30's for `redact` and `run`.
+    - **The residual, stated once:** an undetected secret glued inside a key word is printed (`xhunter2y` beside
+      `note: hunter2`; `mysql_root_password` beside `user: root`). It is an amendment to design ruling R2 ("contains a
+      value of the run"), recorded for #518.
+    - **Not in the set** (GLM r3 M-6, stated residuals): the decoded spelling of a base64 `data:` value (B3 decodes
+      and adds it) and the percent-encoded spelling of a plain value.
+  - **The forms** of a member: itself, its NFC and NFD forms, and the texts of `SecretVariants.For` (raw comparison
+    only). `NameForm` is the name-part transformation below (lower-case, `[^a-z0-9_-]` to `-`, runs collapsed, ends
+    trimmed); a member's `NameForm`, when not empty, is compared with a component's `NameForm`, so `Secret` against
+    `secret` and `x.y` against `x-y` match.
+  - **Per part, then whole** (R1, no relaxation): each key segment is judged on its own and a match prints `[key]`;
+    each name part (a key segment's part) likewise prints `key`. Then the rendered component is re-checked with every
+    replacement, position and exempt path read as a character that matches nothing (U+FFFF); only if a form survives
+    (a match across segments, `a.b` with a value `a.b`) does the whole key-path text or location key become `[key]`,
+    or every key-derived name part `key`. **Positions are never judged or redacted:** an index `[n]`, `docN`, `~N`,
+    and a collision's `-N`, which is assigned after rendering. Replacements, positions and the stem are final.
+  - A field name or marker name that matches makes that item not exist (D10); a location in a rule line or note that
+    matches is replaced as D10 and D11 say; a `<k>` that matches gives the "move it out" advice.
+  - **Matching cost:** the members' forms go into one case-insensitive multi-pattern search
+    (`SearchValues.Create(forms, StringComparison.OrdinalIgnoreCase)`), built once per run, so each component is
+    scanned once; N's boundary check runs on each hit (GLM r3 M-9).
+  - **The cost, accepted:** an S value redacts every key holding it, at any length (`pin: 1` redacts `v1`); an N value
+    redacts a key only where it stands as a whole word (`depends_on: [db]` redacts `services.db`). Detection always
+    judges the raw keys; only output is redacted.
 - **Key-path text, one form for every output** (the report, `--json`, the rule line). Text segments are joined by
   `.`, indices written `[n]`; in a key's text `\`, `.`, `#`, `[`, `]`, `~` and `@` are written `\\`, `\.`, `\#`, `\[`,
   `\]`, `\~` and `\@`. A redacted or undecodable segment is written `[key]`, a complex key `[complex]`, an alias key
@@ -394,14 +414,14 @@ the operator's, a word or two consecutive words of the last key equal an `exclud
     the stem is generic (ignoring case: `values`, `config`, `settings`, `secrets`, `appsettings`, `application`, or
     one of them followed by `-`, `_` or `.` and more), the prefix is the real parent folder's name, `-` and the stem.
   - `docN` for documents 2 and later; then each segment: a text segment's text, an index's number, `key` for a
-    redacted, undecodable, complex or alias segment.
+    redacted, undecodable, complex or alias segment (D7's output rule judges each part).
   - **Each part** is lower-cased with `ToLowerInvariant`, every character outside `[a-z0-9_-]` becomes `-`, runs of
     `-` collapse, the ends are trimmed, and an empty part is `x`. Parts are joined with `-`.
   - **Over 64 characters:** the first 55, `-`, and the first 8 lower-case hex digits of SHA-256 over the UTF-8 of the
     whole name.
-  - **Within the run**, in file order: an item whose value equals an earlier stored item's takes that name
-    (`reused: run`); otherwise a name already given to another value takes `-2`, `-3`, … (each shortened again) until
-    free (`reused: new`).
+  - **Within the run**, in file order, on the rendered (redacted) names (GLM r3 M-2): an item whose value equals an
+    earlier stored item's takes that name (`reused: run`); otherwise a name already given to another value takes `-2`,
+    `-3`, … (each shortened again) until free (`reused: new`).
   - Every name passes `Validation.ValidateName`.
 
 ### D8. R5, the namespace proof, and hardening
@@ -497,10 +517,14 @@ can assert the rules path was never touched. Tests set it in `StaticSeamCollecti
 **The repository file** for each input's work tree is loaded once: missing, nothing; a symbolic link, exit 1 (`<path> is
 a symlink; detection.json must be a regular file.`); unreadable, exit 1 (`<path> can't be read.`); otherwise
 validated. A key other than `key_words`: exit 1 with `<path>: '<key>' isn't allowed here; value prefixes and exclusions
-go in tswap's own rules (sudo tswap extract rule add …).`
+go in tswap's own rules (sudo tswap extract rule add …).`, `<key>` as the next paragraph says.
 
-**Validation, both files, fail closed** (exit 1; `<path>` is the full path; `<key>` through
-`Validation.TerminalSafeLine`; `i` is 0-based). A leading UTF-8 BOM is skipped. Parsing is `JsonDocument.Parse` with
+**Validation, both files, fail closed** (exit 1; `<path>` is the full path; `i` is 0-based). **`<key>` is never a
+property name from the file** (MiMo r3 F1: the repository file is agent-writable, and its property names could spell a
+value or a token): it prints as the list name when the property is one of `key_words`, `value_prefixes`,
+`exclude_keys`, `exclude_paths`, `attach_settings` (tswap's own text), and otherwise as `property <n>` (1-based, in
+file order). No entry text is printed either: every message names a list and an index. (A design amendment for the
+controller: the design's repository-file message prints the property name.) A leading UTF-8 BOM is skipped. Parsing is `JsonDocument.Parse` with
 no comments and no trailing commas, inside its own catch; its message is never kept.
 
 | Problem | Message |
@@ -583,7 +607,8 @@ file load, `rule remove attach-setting` and the rule line (B3 adds `rule add|mov
     file in a `finally`. It prints `Added '<text>' to <list> in /etc/tswap/detection-rules.json.` /
     `Removed …`.
   - `remove attach-setting` matches the entry whose `location` equals the text (which must pass `AttachEntry`'s
-    location grammar). It needs no vault and no terminal.
+    location grammar). It needs no vault and no terminal. Its output is the same `Removed …` line and idempotent note,
+    with `<list>` `attach_settings` (GLM r3 M-8).
 - **`rule list`** needs no sudo and no vault and writes nothing. It prints, each line through
   `Validation.TerminalSafeLine`: the built-in key words and pairs, vendor prefixes and key exclusions; the operator file
   as `<path>` and its lists, or `(none)`, `(ignored: <reason>)`, `(invalid: <reason>)` or `(not supported on Windows)` (where only the
@@ -626,7 +651,8 @@ The design's section of that name, built vault-free. Nothing here changes what i
 - **Never suggested** when any vault-free cause holds: a V hit; an entropy hit; `FieldSecretCheck.LooksRandom`; a
   Kubernetes hit; a C hit; an exclusion; a word of any `Text` segment of the key path that is, or starts with, `pin`,
   `passcode`, `otp`, `totp`, `hotp`, `code`, `cvv` or `cvc`; a capability word in the key path; a redacted segment
-  anywhere in the key path; **F and `FieldSecretCheck` against the run's other values**: the value equals, or
+  anywhere in the key path; a field name (`AttachFieldName` of the key) that D7's output rule matches (MiMo r3 F3);
+  **F and `FieldSecretCheck` against the run's other values**: the value equals, or
   `FieldSecretCheck.Refusal(index, null, …)` finds in it, a planned value or a suspicious value scalar's value **other
   than its own value** (every item holding exactly the candidate's value is left out of its index; GLM r1 I-3, so
   `token_url: https://auth.example.com/oauth/token` beside `token_issuer: https://auth.example.com` is never
@@ -718,8 +744,8 @@ Nothing was changed: these files still hold every value listed.
   matches it, the advice is "Move it out by hand, before anything else reads this file."
 - **Note texts:** `not-a-setting-key` "the value there isn't under a secret word key ending in a setting word";
   `never-suggest` "the value there may be a secret; if this value is a secret, remove the entry: sudo tswap extract rule
-  remove attach-setting '<location>'", where a location D7's output rule matches makes the text end "remove its entry
-  (sudo tswap extract rule list shows it)" (GLM r2 C-1); `no-shape` "the value there doesn't have a setting's shape"; `no-target` "no
+  remove attach-setting '<location>'", where a location D7's output rule matches, or one `AttachEntry.Print` can't print,
+  makes the text end "remove its entry (sudo tswap extract rule list shows it)" (GLM r2 C-1, GLM r3 M-4); `no-shape` "the value there doesn't have a setting's shape"; `no-target` "no
   secret sits beside it".
 - **File reason texts:** `git-folder` "inside a .git folder"; `symlink` "a symbolic link; name its target instead";
   `excluded` "excluded by the operator's detection rules"; `crash-temporary` "a temporary file a crashed tswap write
@@ -745,8 +771,7 @@ Nothing was changed: these files still hold every value listed.
                "otherFilesNotRead" } }
 ```
 
-- `path` is the display path; `keyPath` the key-path text (D7), not passed through `TerminalSafeLine` (JSON escapes
-  it); `rule` is always written, the command or `null`, with `ruleNote` holding the text that replaced it.
+- `path` is the display path; `keyPath` the key-path text (D7), in D7's one form; `rule` is always written, the command or `null`, with `ruleNote` holding the text that replaced it.
 - A file's `status` is `converted` (would be) when it has a converted item, `unchanged` when it was read, `not-read`
   otherwise. Files met in a walk and counted only aren't listed.
 - `reason` appears only on `left-in-place` items, `not-read` files and notes. A `would-attach` item has `field` and
@@ -969,7 +994,10 @@ Tests:
   other-writable, not a regular file, unreadable mode, an open that fails, a read that fails), each giving the exact
   warning and `ignored`; `/etc` a link to `/private/etc` (both root's) applies; missing gives `none` and no warning; a
   second hard link changes nothing; `RuleList_APoisonedRepositoryFile_PrintsNoInputText` (`{"key_words": [tru
-  SECRET-IN-FILE` gives the line message, and no output holds `SECRET-IN-FILE`).
+  SECRET-IN-FILE` gives the line message, and no output holds `SECRET-IN-FILE`); `RulesFile_AHostilePropertyName_IsNeverPrinted`
+  (MiMo r3 F1): valid repository files `{"ghp_` + 36 + `": []}` and `{"hunter2": []}`, the second beside `password:
+  hunter2`, give `<path>: 'property 1' isn't allowed here; …`-style messages naming `property 1`, exit 1, and neither
+  text in any output; the same for an operator file with an unknown property.
 - `OperatorRulesRealFolderTests` (`[UnixFact]`, the **real** file system, `TrustedOwners = {0, euid}`, `TrustRoot` the
   test's temp folder's real path, so macOS's `/var` → `/private/var` link isn't walked; GLM r1 I-6, GLM r2 minor 13): a valid 0644 file applies; a symbolic link at the final component, `isn't a regular
   file` (opened with `O_NOFOLLOW`); a FIFO, `isn't a regular file` with no hang (`O_NONBLOCK`); a file of 64 KiB plus
@@ -1001,7 +1029,7 @@ Tests:
 Break-it-once: (a) check only the file's owner, not the folders: the folder rows fail; (b) drop the chmod after mkdir:
 the umask row fails; (c) print `value_mac` in `list`: its assertion fails; (d) accept `~1`: its row fails; (e) skip R5
 in `rule list`: the foreign-inode row fails; (f) drop `O_NOFOLLOW` in the real file system: the real-folder symlink
-row fails; (g) drop the help sentence: its rows fail.
+row fails; (g) drop the help sentence: its rows fail; (h) print the property name: the hostile-property rows fail.
 
 ### Task 6: the dry run: scan, names, report, `--json`, exit codes
 
@@ -1044,11 +1072,18 @@ ElevationLookup = () => false }, args)`, `ExtractCommand.Harden` replaced by a r
   detects, its exclusion silences a K hit. macOS (seam): applied on the file checks. Windows (seam): `unsupported`, exit
   0 on a clean file. An ignored file: the warning, the last line, exit at least 2.
 - **The output rule** (D7), each row asserting the key path and name in the text report and in `--json`: a key holding
-  LF prints `?` in both; `db1234` beside `pin: 1234`, `db123` beside `pin: 123`, `a1b` beside `pin: 1`; `db.hunter2`
-  beside `existing_password: hunter2` (silent), `db123` beside `existing_pin: 123`, `v3` beside `replicas: 3` (no hit),
-  a key beside a 70,000-character `not-storable` value holding it (MiMo r2 C2); `Secret: secret` (`[key]`, name
-  `…-key`) and `Api_key: api_key` (GLM r2 C-2); a path `a.b` beside a value `a.b` elsewhere (the whole path `[key]`); a
-  path `x.y` beside a value `x-y` (the name's key part `key`); a key `hunter2` beside `# Password=hunter2` and a key
+  LF prints `?` in both; **S, containment:** `db1234` beside `pin: 1234`, `db123` beside `pin: 123`, `a1b` beside `pin:
+  1`; `db.hunter2` beside `existing_password: hunter2` (silenced hit), `db123` beside `existing_pin: 123`, a key beside
+  a 70,000-character `not-storable` value holding it (MiMo r2 C2); `Secret: secret` (`[key]`, name `…-key`) and
+  `Api_key: api_key` (GLM r2 C-2); **N, whole token** (owner decision 2026-12-06): `v3` beside `replicas: 3` printed;
+  `{3: x}` beside `replicas: 3` gives `[key]`; `services.db.environment.POSTGRES_PASSWORD` beside `depends_on: [db]`
+  gives `services.[key].environment.POSTGRES_PASSWORD`; `client_secret` beside `kind: Secret` printed;
+  `mysql_root_password` beside `user: root` printed and `xhunter2y` beside `note: hunter2` printed (the residual), while
+  a key `hunter2` there gives `[key]`; `DB.Password` beside `note: db-password` gives `[key]` (whole re-check on
+  `NameForm`; GLM r3 M-5); **per part, then whole:** a path `a.b` beside a value `a.b` elsewhere (the whole path
+  `[key]`); a path `x.y` beside a value `x-y` (the path `[key]` and the name's key part `key`); `auth.token` beside
+  `password: auth` gives `[key].token` (only that segment); two names that render alike (`a.hunter2` and `a.ghp_…`
+  beside both values) get `…-a-key` and `…-a-key-2`; `items[3].token` beside `pin: 3` keeps `[3]` and `-3-` (positions); a key `hunter2` beside `# Password=hunter2` and a key
   `ghp_…` beside `# old: ghp_…` (MiMo r2 C2); beside `# see https://docs.ntfy.sh/`, a key `x-docs.ntfy.sh` is
   redacted and `docs_url` isn't (only the comment's matches count, never its other words).
 - **The advice's `<k>`** (MiMo r2 I2): a YAML key `db.password` gives `db.password: ""`; a YAML key `a: b` gives
@@ -1076,8 +1111,10 @@ appears; (c) open the rules file before R5: the seam's "never reached" assertion
 1: the exit-code row fails; (e) name the rule on the suspicious line: the fixed report fails; (f) put back a
 4-character floor on redaction: the `db123` and `a1b` rows fail; per output path, bypass `OutputRedaction` for: (g)
 key segments (the `db123` row), (h) whole key-path texts (the `a.b` row), (i) names (the `x.y` row), (j) the advice's
-`<k>` (`{hunter2_pw: x}` beside `pin: hunter2`: left in place as `flow`, the move-it-out advice); compare ordinally
-(the `Secret` row).
+`<k>` (`{hunter2_pw: x}` beside `pin: hunter2`: left in place as `flow`, the move-it-out advice); (k) compare
+ordinally: the `Secret` row fails; (l) match N members by containment: the `v3` row fails (R2's break-it-once); (m)
+drop the `NameForm` comparison: the `DB.Password` row fails; (n) collapse the whole path on any segment match: the
+`auth.token` row fails (R1's); (o) redact positions: the `items[3]` row fails.
 
 ### Task 7: settings beside a secret
 
@@ -1119,17 +1156,20 @@ named:
   (`CultureInfo.CurrentCulture` set and restored in `finally`) doesn't change it; 80 characters → 64.
 - No value appears in "Possibly settings", `possiblySettings`, `notes` or `would-attach` items. Rows: `token_url` beside
   `token: ""  # tswap: ghp_` + 36, with an entry: no target, no `would-attach`, the name never in any output (MiMo r2
-  C1); a marker `# tswap: hunter2` beside `x: hunter2`: no target; `password: auth` with `auth: {token: t, token_url:
-  https://auth.example.com}` and an entry at `auth.token_url@1`: the note's `keyPath` is `[key].token_url`, the text
+  C1); a marker `# tswap: hunter2` beside `x: hunter2`: no target; `password: auth` with `auth: {token: q9z, token_url:
+  https://auth.example.com}` (no key holds `q9z`; GLM r3 I-3) and an entry at `auth.token_url@1`: the note's `keyPath` is `[key].token_url`, the text
   ends "remove its entry (sudo tswap extract rule list shows it)", and `auth` is in no file-derived output (GLM r2
   C-1); a `not-in-file` entry whose key part holds a value of the file: `[key]`; `Token_url` beside `token: token`:
-  not suggested, no field name printed.
+  not suggested, no field name printed; **the field gate** (MiMo r3 F3): `Auth_URL: https://a.example` beside `token:
+  q9z` and `pin: auth_url`, with an entry: not suggested, no `would-attach`, no field name, also with the
+  redacted-segment cause switched off by a test seam.
 
 Break-it-once: (a) let a host `System.Uri` types `IPv4` fall back to the DNS rule: `auth_host: 127.1` is suggested
-(MiMo r1 M1); (b) drop the IPv4 fix: `246813` fails; (c) count candidates as targets: the two-settings row fails; (d) include the candidate's own value in the F set:
-every suggestion row fails; (e) print the rule line under `unverified`: its row fails; (g) bypass `OutputRedaction` for
-marker names: the `ghp_` marker row fails; (h) for note locations: the `auth` row fails; (f) index only non-candidates:
-the issuer/url row fails.
+(MiMo r1 M1); (b) drop the IPv4 fix: `246813` fails; (c) count candidates as targets: the two-settings row fails; (d)
+include the candidate's own value in the F set: every suggestion row fails; (e) print the rule line under `unverified`:
+its row fails; (f) index only non-candidates: the issuer/url row fails; (g) bypass `OutputRedaction` for marker names:
+the `ghp_` marker row fails; (h) for note locations: the `auth` row fails; (i) drop the field gate (with the seam on):
+the field-gate row fails.
 
 ### Task 8: the command-level generated invariant test
 
@@ -1145,21 +1185,27 @@ For every generated file:
 - **I1:** exactly one item at the planted line and column (a comment's at its line) with the action and reason D6's
   order gives for the shape; silently excluded plants give no item; no other item unless the shape planted another
   (`extra=duplicate`), judged the same way.
-- **I4, every value, every length, every output path** (MiMo r1 C2, r2 C1-C2, GLM r2 C-1, C-2):
-  - (a) no form of any value of the file (every value scalar, the D4 copies, every comment match) of 4 or more
-    characters appears anywhere in stdout, stderr or the JSON (`SecretVariants.For`'s texts, the token text written,
-    `JsonEncodedText.Encode` with the default and `UnsafeRelaxedJsonEscaping` encoders);
-  - (b) **the structured result:** a seam on `OutputRedaction` records every `RedactedText` made in the run; none
-    matches (D7's comparison, both ways) any member of the redaction set, at any length, except `RedactedText.Path`;
-  - (c) **the rendered output:** with `OutputRedaction.MarkForTests` set, every `RedactedText` renders between U+0001
-    and U+0002. In `--json`, every file-derived field (`path`, `keyPath`, `name`, `field`, `rule`, `ruleNote`, the
-    notes' `keyPath`) is wholly marked; in the text report, each line, with marked spans replaced by `<x>` and digit runs
-    by `<n>`, equals one of D11's line templates (a test copy). So no file-derived text reaches either output unmarked,
-    and (b) covers every marked span;
+- **I4, every member, every length, every output path** (MiMo r1 C2, r2 C1-C2, GLM r2 C-1, C-2, MiMo r3 F4, GLM r3
+  I-1, I-2):
+  - (a) no form of any **S** member (D7) of 4 or more characters appears anywhere in stdout, stderr or the JSON outside
+    `RedactedText.Path` spans and D11's fixed text (`SecretVariants.For`'s texts, the token text written,
+    `JsonEncodedText.Encode` with the default and `UnsafeRelaxedJsonEscaping` encoders); N members are judged by (b);
+  - (b) **the structured result:** a seam on `OutputRedaction` records every `RedactedText` made in the run. Over
+    what each leaves unreplaced (not its `[key]`/`key` replacements, not its positions, not a `Path`), no S member's
+    form is contained and no N member's form stands as a whole token, under D7's two comparisons (the raw text
+    ignoring case, and `NameForm`), at any length;
+  - (c) **the rendered output:** with `OutputRedaction.MarkForTests` set, each `RedactedText` renders between U+0001 and
+    U+0002, added after `Validation.TerminalSafeLine` (which would turn them into `?`), and the seam is reset in
+    `finally` (GLM r3 M-7). In `--json`, every file-derived field (`path`, `keyPath`, `name`, `field`, the key part of
+    `rule`, the notes' `keyPath`) is wholly marked; `ruleNote`, `(comment)` and `(root)` are fixed text. In the text
+    report, each line, with marked spans replaced by `<x>` and digit runs by `<n>`, equals one of the templates in
+    `ReportTemplates.Lines`, the production list the renderer itself uses (MiMo r3 m4: no test copy to drift). So no
+    file-derived text reaches either output unmarked, and (b) covers every marked span;
   - no rule name but `capability-url`. Failures name the case and shape, never the value.
-  - The generator plants, beside the planted value, keys holding it (1 to 3 characters under `pin`; silent ones under
-    `existing_pin`; a no-hit `replicas` value), value-shaped marker names (`# tswap: ghp_…` beside a candidate with an
-    applied entry), and assignment and URL-password secrets in comments with a key holding the secret part.
+  - The generator plants, beside the planted value, keys holding it (1 to 3 characters under `pin`; silenced ones under
+    `existing_pin`), a no-hit value with a key holding it as a whole token (redacted) and one with it glued inside a
+    word (printed, the residual), value-shaped marker names (`# tswap: ghp_…` beside a candidate with an applied
+    entry), and assignment and URL-password secrets in comments with a key holding the secret part.
 - **I6:** the exit code follows D12 from the counts.
 - **I7:** no raw redacted key segment appears in the output or a name.
 - **I8 (vault-free):** every K plant not silenced is an item that would be stored; no suggested value meets a
@@ -1172,7 +1218,7 @@ at least once. The test stays under 20 s.
 
 Break-it-once: (a) classify anchored values as converted: I1 fails with a count; (b) drop redaction: I7 fails; (c) make
 one plant kind never fire: its floor fails; (d) put back a 4-character redaction floor: I4 (b) fails; (e) leave silent
-values out of the redaction set: I4 (b) fails; (f) print one file-derived field as a plain string (the `field` of a
+hit values out of the redaction set: I4 (b) fails; (f) print one file-derived field as a plain string (the `field` of a
 `would-attach` item): I4 (c) fails.
 
 ### Task 9: the real-kernel tests (opt-in)
@@ -1217,7 +1263,8 @@ Break-it-once: point `NamespaceProbe`'s user check at `/proc/self/ns/user` by pa
 
 - **Delete `docs/briefs/t72b-extract-detect-report.md`** (the superseded e8dd8b1 draft; GLM r2 minor 2).
 - **`docs/commands.md`:** a section `## Finding secrets in config files (extract)` covering: the dry run of this
-  version; the output rule and its cost (a short value redacts every key holding it); the `sk-`/`hf_` residual; D2's inputs, the reasons, the 4 MiB cap, and that a file with an anchored value inside a flow mapping followed
+  version; the output rule (a value with a rule hit hides every key holding it; any other value hides a key only where
+  it stands as a whole word; an undetected secret glued inside a key word is printed); the `sk-`/`hf_` residual; D2's inputs, the reasons, the 4 MiB cap, and that a file with an anchored value inside a flow mapping followed
   by another entry (`{a: &x v, b: c}`) is not read (`parse-error`: a YamlDotNet 18.1.1 limitation; tswap refuses the
   file rather than guess); D3-D6 in the user's words (what is found, what is suspicious, what exclusions do and never
   do, what stays in place and why); names; settings and the rule line; the report and `--json`; exit codes; and that no
@@ -1324,3 +1371,17 @@ Not touched: `TswapCore/Yaml/`, T72's readers and `ScannedModel.cs`, `Apply.cs`,
   - **Minors folded:** MiMo 1-8; GLM 1-13. **Rejected:** MiMo minor 9 (the umask test races other collections): the
     assembly runs one collection at a time (`xunit.runner.json`, guarded by `TestRunnerConfigTests`,
     `TswapTests/StaticSeamCollection.cs:20-24`), so no other test runs while `umask(077)` is set.
+- **2026-12-06, round 4** (MiMo r3: 1 Critical, 4 Important, 5 Minor; GLM r3: 5 Important, 10 Minor) and an **owner
+  decision** on the redaction set (2026-12-06): GLM's R1 and R2 adopted.
+  - **Owner decision, R1:** redaction per key segment and per name part, then a whole re-check that falls back to
+    `[key]`/`key` only if a form survives; the name's stem is judged like a path; indices, `docN`, `~N` and collision
+    `-N` are positions, never redacted, and `-N` is assigned after rendering. **R2:** S (hit values) by containment at
+    any length; N (no-hit values) only as a whole token (`TokenBoundary.IsDelimited`, raw and `NameForm`). The
+    residual (an undetected secret glued inside a key word) is stated once in D7. **Design amendment for #518:**
+    ruling R2's "contains a value of the run" becomes these two classes.
+  - **MiMo F1 (Critical):** rules-file messages never print a property name from the file; `property <n>` instead.
+    **F2 / GLM M-1:** D11's `TerminalSafeLine` exception removed. **F3 / GLM M-3:** the field-name gate is in D10, with a
+    row. **F4 / GLM I-2:** I4 (b) judges only unreplaced text under D7's two comparisons. **F5:** paths exempt as a
+    class. **MiMo cost finding / GLM I-4, I-5:** closed by R2.
+  - **GLM I-1:** I4 (a) covers S members only and skips paths and fixed text. **I-3:** the `auth` fixture uses `q9z`.
+  - **Minors folded:** MiMo m1-m4; GLM M-2, M-4 to M-10.
