@@ -1,20 +1,21 @@
 using System.Text.RegularExpressions;
+using TswapCore.Markers;
 
 namespace TswapCore;
 
 public static class Apply
 {
+    /// <summary>Brief T73 D3: the reason a worded tail is refused by the line engine.</summary>
+    internal const string WordsNotFilledHere = "Marker words aren't filled by this engine.";
+
     // Fix round 1, B: '# tswap: name:previous' names the value the last rotation replaced. Brief T58 (#374):
     // '# tswap: name:totp' the current code of a TOTP seed. Brief T60 (#312): '# tswap: name:discarded' the value a
     // merge set aside. One suffix at most.
     private static readonly Regex MarkerRegex = new(@"#\s*tswap\s*:\s*([a-zA-Z0-9_-]+(?::previous|:totp|:discarded)?)");
 
     // Fix round 3/4: every marker on a line must be 'name', 'name:previous', 'name:totp' or 'name:discarded'; any other
-    // ':suffix' is a typo, refused (naming it) instead of applying 'name'.
-    private static readonly Regex AnyMarkerRegex = new(@"#\s*tswap\s*:\s*([a-zA-Z0-9_-]+(?::[^\s#]*)*)");
-    // #311: a secret name followed by '.' in a marker is a field (or a typo), never a request for the secret.
-    private static readonly Regex DottedMarkerRegex = new(@"#\s*tswap\s*:\s*([a-zA-Z0-9_-]+)\.([^\s#]*)");
-    private static readonly Regex ValidMarkerTail = new(@"^[a-zA-Z0-9_-]+(?::previous|:totp|:discarded)?$");
+    // ':suffix' is a typo, refused (naming it) instead of applying 'name'. Brief T73: the tails are read by
+    // MarkerSyntax.Parse, which also knows the marker words; its AnyMarker and DottedMarker are the regexes that were here.
     
     // Match empty string patterns with quotes: key: "" or key: ''
     private static readonly Regex EmptyValueRegex = new(@"^(.*[:=]\s*)([""'])\2(\s*)$");
@@ -67,7 +68,7 @@ public static class Apply
                 continue;
 
             // #311 (owner decision A): '# tswap: NAME.…' used to fill NAME's value silently; refuse it.
-            foreach (Match dotted in DottedMarkerRegex.Matches(line))
+            foreach (Match dotted in MarkerSyntax.DottedMarker.Matches(line))
             {
                 var shown = Validation.Printable(dotted.Value);
                 throw new TswapException((Validation.IsFieldName(dotted.Groups[2].Value)
@@ -76,10 +77,19 @@ public static class Apply
                       "and fields aren't substituted into commands.") + $" (line {i + 1})");
             }
 
-            foreach (Match marker in AnyMarkerRegex.Matches(line))
-                if (!ValidMarkerTail.IsMatch(marker.Groups[1].Value))
-                    throw new TswapException(
-                        $"Unknown marker '# tswap: {Validation.Printable(marker.Groups[1].Value)}' (line {i + 1}): the suffixes are ':previous', ':totp' and ':discarded'.");
+            // Brief T73 (D2, D3): a tail Parse refuses gets D2's refusal; an accepted tail with marker words never reaches
+            // this engine once the dispatch exists, and is refused here; a space-form word after a tail is warned about.
+            foreach (Match marker in MarkerSyntax.AnyMarker.Matches(line))
+            {
+                var tail = marker.Groups[1].Value;
+                var parsed = MarkerSyntax.Parse(tail, out var problem);
+                if (parsed is null)
+                    throw new TswapException(MarkerSyntax.Refusal(tail, i + 1, problem!));
+                if (parsed.Words.Count > 0)
+                    throw new TswapException(MarkerSyntax.Refusal(tail, i + 1, WordsNotFilledHere));
+                if (MarkerSyntax.SpaceFormWarning(tail, line[(marker.Index + marker.Length)..], i + 1) is { } spaceForm)
+                    warnings.WriteLine(spaceForm);
+            }
 
             var secretName = markerMatch.Groups[1].Value;
 
