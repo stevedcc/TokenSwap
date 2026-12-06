@@ -394,8 +394,9 @@ the operator's, a word or two consecutive words of the last key equal an `exclud
       `1a2b3c4d`; `password: files` beside the dry-run line), the price of names over 64 characters, of positions and of
       a readable report; (4) a key holding a spelling of a plain hit value that no form covers, such as hex
       (`7333637233742d7077` beside `pin: s3cr3t-pw`), base32 or another encoding, or wrapped base64 (other base64 spellings
-      are caught: padded base64url contains the unpadded form, and unpadded standard base64 has the base64url form's
-      `NameForm`, `Pj4+YQ` and `Pj4-YQ` both giving `pj4-yq`; MiMo r8 R-2, GLM r8 M-1, r9 m-5), or a re-spelled value (`s3cr3t_pw`
+      are caught: padded base64url contains the unpadded form, and unpadded standard base64 has the canonical base64 form's
+      `NameForm` (`Pj4+YQ` and `Pj4+YQ==` both give `pj4-yq`; `YWI/ZGU` and `YWI/ZGU=` both give `ywi-zgu`; GLM r10
+      n-1); MiMo r8 R-2, GLM r8 M-1, r9 m-5), or a re-spelled value (`s3cr3t_pw`
       beside `pin: s3cr3t-pw`) (GLM r7 M-1, M-2); and a
       `data:` value whose base64 is wrapped, unpadded or base64url, which adds no decoded member (MiMo r5 C, r6 C1, GLM
       r6 M-1: the canonical base64 and the unpadded base64url are forms, `SecretVariants.cs:105-111`). Paths are the
@@ -506,7 +507,9 @@ reset it in `finally`). No environment variable can change it.
 
 macOS has no R5: the file is judged on D9's checks alone. Windows reads no file: `operatorRules: "unsupported"`,
 reason `not supported on Windows`, no exit effect. A test seam `DetectionRulesFile.Location.Platform` lets Linux tests
-play macOS and Windows.
+play macOS and Windows. **Only R5, the operator and repository files and hardening take their platform from it**; D2's
+Unix rows (hard links, owner, mode) follow the real OS, as `ExtractInputsTests`' `[UnixFact]` rows do, so a test that
+sets `Platform = Linux` over real temp files still reads them on Windows (GLM r10 I-1).
 
 ### D9. Rule files, attach entries and `extract rule`
 
@@ -820,7 +823,9 @@ Nothing was changed: these files still hold every value listed.
 **The catch.** `Execute`'s body, the `rule` path included, is wrapped: a `TswapException` or `UsageException` it raised
 itself passes through, `OperationCanceledException` passes through, and anything else becomes
 `TswapException($"extract stopped on an internal error ({ex.GetType().Name}); nothing was changed.")`, without
-`inner`. tswap's own calls into `JsonDocument`, the strict decoder and file I/O are caught where they are made.
+`inner`. tswap's own calls into `JsonDocument`, the strict decoder and file I/O are caught where they are made: the
+file-facts and read calls absorb `IOException` and `UnauthorizedAccessException` only (giving D2's `unreadable` or its
+row's reason), and anything else propagates to this catch (MiMo r10 F5).
 
 Every path, real path, folder, key or location inside a stderr line or an exception message passes
 `Validation.TerminalSafeLine` before it is put there (`CliRunner.PrintError`'s `TerminalSafe` keeps LF and TAB; GLM r1
@@ -1033,7 +1038,12 @@ Tests:
   file` (opened with `O_NOFOLLOW`); a FIFO, `isn't a regular file` with no hang (`O_NONBLOCK`); a file of 64 KiB plus
   one byte, the size message; a mode-000 file (early return when privileged), `can't be opened`; a 0664 file, `is
   writable by its group or others`.
-- `ExtractRuleCommandTests` (`FleetMachine`, the seams, temp folders; `[UnixFact]` unless named):
+- `ExtractRuleCommandTests` (`FleetMachine`, the seams, temp folders; `[UnixFact]` unless named). Its refusals that
+  throw are rows of one internal `TheoryData`, `ExtractRuleCommandTests.ExceptionRows` (arguments, seam set-up, the
+  `ExceptionLines` template): every usage error, the not-in-this-version text, both R5 refusals, the `requires` text,
+  the busy text, the folder, lock and current-file refusals, and each kind's invalid text; Task 5's facts and Task 8's
+  drift test both drive from it. D9's validation-table messages come from `DetectionRulesFileTests.ValidationRows`, the
+  same way (MiMo r10 F3, GLM r10 M-2):
   - each kind added and removed; the file 0644, the folder 0755, the lock 0600, also under umask 077 (set with
     `umask(2)` and restored in `finally`, in `StaticSeamCollection`); a folder made by a concurrent run (`EEXIST`) goes
     on; `add` twice and
@@ -1068,7 +1078,7 @@ output rule, `RedactedText`), `TswapCli/ExtractReportTemplates.cs` (`ReportTempl
 which the renderer uses), `ExtractScan.cs`
 (`internal static ExtractScanResult Run(ExtractRequest)`, which B3 consumes), the scan path of `ExtractCommand`
 (D1, D11, D12), the `--json` records in `CliJson.cs`, `Validation.MaxIngestedLength` made `internal`, and
-`ExtractCommand.Harden`. Settings (D10) come in Task 7; until then `possiblySettings` and `notes` are empty arrays.
+`ExtractCommand.Harden` and `ExtractCommand.FileFactsForTests` (GLM r10 n-4). Settings (D10) come in Task 7; until then `possiblySettings` and `notes` are empty arrays.
 
 Tests (`TswapTests/Extract/ExtractCommandTests.cs`, in process, `CliRunner.Run(m.Context(console, args) with {
 ElevationLookup = () => false }, args)`, `ExtractCommand.Harden` replaced by a recorder, `NamespaceProbe.Calls` and
@@ -1123,8 +1133,9 @@ ElevationLookup = () => false }, args)`, `ExtractCommand.Harden` replaced by a r
   advice.
 - **Round-5 to round-7 rows:** a key `czNjcjN0LXB3` beside `pin: s3cr3t-pw` gives `[key]` (a form), and a key
   `7333637233742d7077` there is printed (residual (4)) (MiMo r6 C1); a key `Pj4-YQ` beside `pin: '>>>a'` gives
-  `[key]` (the unpadded base64url form), so does `Pj4-YQ==` (containment), and so do `Pj4+YQ` and `pj4.yq` (their
-  `NameForm` is the base64url form's; GLM r7 M-1, MiMo r8 R-2, GLM r9 m-5); `v1` beside `password: ""` printed (MiMo r4 C1); a key path long enough to shorten beside `pin:`
+  `[key]` (the unpadded base64url form), so does `Pj4-YQ==` (padded base64url, containment), and so do `Pj4+YQ` and
+  `pj4.yq` (their `NameForm` is the canonical form's; GLM r7 M-1, MiMo r8 R-2, GLM r9 m-5, r10 n-2); keys `YWI_ZGU`,
+  `YWI_ZGU=`, `YWI/ZGU` and `YWI/ZGU=` beside `password: 'ab?de'` each give `[key]` (GLM r10 M-3); `v1` beside `password: ""` printed (MiMo r4 C1); a key path long enough to shorten beside `pin:`
   set to the hash's first 4 hex digits (`ExtractNaming.HashForTests`, an `internal static` set in `StaticSeamCollection` and reset in `finally`; MiMo r5 E): the hash printed, the name otherwise judged (MiMo r4
   C2); `xhunter2hunter2y` beside `note: hunter2hunter2` printed, a key `hunter2hunter2` there `[key]` (MiMo r4 I2); a
   key `s3cr3t-pw` beside a Secret's `data: {a: czNjcjN0LXB3}` (base64 of `s3cr3t-pw`) gives `[key]`, and a key
@@ -1160,7 +1171,8 @@ drop the `NameForm` comparison: the `DB.Password` row fails; (n) collapse the wh
 from S: the `password: ""` row fails; (q) judge the shortening hash: the hash row fails; (r) reuse T30's matcher
 (containment for 8 characters or more): the `xhunter2hunter2y` row fails; (s) leave the base64 decoding out of S:
 the `data:` row fails; (t) drop each component copy in turn: the `hunter%32` row, then the U+200C row, fails (MiMo r5 A, GLM r6 M-4); (u)
-leave `SecretVariants.For`'s texts out of the forms: the base64-key row fails; (v) compare `SecretVariants.For` texts raw only, without their `NameForm`: the `Pj4+YQ` row fails (GLM r9 m-5).
+leave `SecretVariants.For`'s texts out of the forms: the base64-key row fails; (v) compare `SecretVariants.For` texts raw only, without their `NameForm`: the `Pj4+YQ` row fails (GLM r9 m-5); (w)
+keep only the `Base64` variant: the `YWI_ZGU` row fails (GLM r10 M-3).
 
 ### Task 7: settings beside a secret
 
@@ -1226,37 +1238,49 @@ The code: no production code but `ReportTemplates.StderrLines` and `ExceptionLin
 
 `TswapTests/Extract/ExtractInvariantTests.cs`. `ReaderShapes.Yaml` and `ReaderShapes.Json` gain an optional `key`
 parameter (default `"k"`, so T72's callers are unchanged) and a YAML comment dimension `comment=marker` (a trailing
-`# tswap: old`). It plants, per file, one of: a value under `password` (only values no value exclusion matches: the test
-skips empty values and the null and bool spellings it lists); a V value under `note`; a V value under `existingSecret`;
-an entropy value under `note`; a capability URL under `note`; `${X}` under `password`; a secret in a trailing
-comment; a value under `data:` of a `kind: Secret` document; and a V-shaped key (GLM r1 minor 4). It runs `extract --dry-run --json` and the text form in process.
+`# tswap: old`). It runs `extract --dry-run --json` and the text form in process.
 
-**The seams Task 8 sets** (GLM r7 I-1, r8 I-1, I-2), on every host, so every CI leg runs the same cases:
-`DetectionRulesFile.Location` to a record with **`Platform = Linux`** (the fake probe and file system are pure) and a
-fake file system; `NamespaceProbe.Calls` to a proved fake; `ExtractCommand.Harden` to a recorder; and
-`ExtractCommand.FileFactsForTests` (Task 6); `ElevationLookup = () => false`; the scan reads its platform from
-`Location.Platform` alone (GLM r9 n-4). The corpus is generated into one temp folder holding a `.git` folder, so a
-repository file applies (GLM r9 n-1). The shares are deterministic, by `i`, the file's index in the whole corpus;
-plants are drawn by the seeded generator independently of `i` (MiMo r8 nit a, GLM r9 I-1):
-- most runs: the proved probe and a valid operator file holding the run's attach entries;
+**The corpus, deterministic** (MiMo r10 F1, F2, GLM r10 M-1, n-5). `i` is the file's 0-based index in the whole
+corpus, `i = 0 … 440`: **441 files**, YAML for even `i`, JSON for odd `i`, the shape drawn by the seeded generator.
+The **plant kind** is `i % 9`:
+0. a value under `password`: **`EvilValues.Cases[(i / 9) % 49]`**, forced into a shape that can write it (the
+   generator retries shapes; double-quoted YAML and JSON write every case), so the 49 cases (`max-length` included)
+   each land in exactly one scanned file (`i = 0, 9, …, 432`), alternating YAML and JSON; `marker-syntax` takes D6's
+   `marker-text` in YAML, and `token-syntax` is no value exclusion (its `-` breaks the reference grammar);
+1. a V value under `note`; 2. a V value under `existingSecret`; 3. an entropy value under `note`; 4. a capability URL
+   under `note`; 5. `${X}` under `password`; 6. a secret in a trailing comment; 7. a value under `data:` of a
+   `kind: Secret` document; 8. a V-shaped key (GLM r1 minor 4).
+
+**The seams Task 8 sets** (GLM r7 I-1, r8 I-1, I-2), on every host: `DetectionRulesFile.Location` to a record with
+**`Platform = Linux`** and a fake file system (D8: only R5, the rules files and hardening read it; D2's Unix rows
+follow the real OS, so every leg reads the corpus; GLM r10 I-1); `NamespaceProbe.Calls` to a proved fake;
+`ExtractCommand.Harden` to a recorder; `ExtractCommand.FileFactsForTests` null (the real facts) but for class 4;
+`ElevationLookup = () => false`. The corpus folder holds a `.git` folder, so it is a work tree (GLM r9 n-1); its
+repository file is valid (`key_words: []`) except during class 2's run, which installs a hostile one and restores the
+valid one after (MiMo r10 F4). **The shares**, by `i % 11` (9 and 11 are coprime, so every share meets every plant
+kind):
+- default: the proved probe and a valid operator file holding the run's attach entries;
 - `i % 11 == 1`: a not-proved probe (a foreign user inode): D8's warning;
 - `i % 11 == 2`: an operator file with a group-writable parent: D9's ignored warning with its real path;
 - `i % 11 == 3`: an operator file with a duplicate `exclude_keys` entry `zzunused` (a word no plant uses, so I1's
-  outcomes don't change; GLM r9 n-2) and a `key_words` entry `password`: the
-  duplicate-entry and built-in-word warnings (MiMo r8 R-4);
+  outcomes don't change; GLM r9 n-2) and a `key_words` entry `password`: the duplicate-entry and built-in-word
+  warnings (MiMo r8 R-4);
 - `i % 11 == 4`: a hardening step that fails;
-- **throwing runs** (GLM r8 I-1 option (a); GLM r9 I-1 option (b), the controller's rulings): only the **first** file
-  of each of four classes throws, and every other file scans normally. Class 1, an operator file, and class 2, a
-  repository file, each hold a foreign property whose name is the next of `EvilValues.Cases` in turn (D9's `property
-  <n>` message; GLM r9 n-3); class 3 is a missing path given beside the generated file (D2's message); class 4 is
-  `FileFactsForTests` throwing `InvalidOperationException` whose message is the file's planted value (D12's
-  internal-error text). Each calls `CommandRegistry.Dispatch` (not `CliRunner.Run`, so no `❌ Error:` line) and
+- **throwing classes** (GLM r8 I-1 option (a); GLM r9 I-1 option (b), the controller's rulings): class `k` (1-4) is
+  `i % 11 == 4 + k`; only its lowest `i` throws (`i = 5, 6, 7, 8`), and every later member takes the default share.
+  Class 1 (`i = 5`) is an operator file with a foreign property named `EvilValues.Cases[0]` (`single-quote`), class 2
+  (`i = 6`) the repository file with a foreign property named `EvilValues.Cases[1]` (`double-quote`) (D9's `property
+  <n>` message); class 3 (`i = 7`) adds a missing path beside the generated file (D2's message); class 4 (`i = 8`) sets
+  `FileFactsForTests` to throw `InvalidOperationException` whose message is `TSWAP-PLANTED-` followed by
+  `EvilValues`' `all-shell-characters` value (D12's internal-error text; a fixed string, since `i = 8` plants a key
+  and no value; GLM r10 n-3). Each calls `CommandRegistry.Dispatch` (not `CliRunner.Run`, so no `❌ Error:` line) and
   asserts: a `TswapException` with `ExitCode` 1; empty stdout; stderr holding only lines of `StderrLines`; the
-  normalised `ex.Message` in `ReportTemplates.ExceptionLines`; and neither the hostile name nor the planted value in
-  `ex.Message` or stderr (GLM r9 m-4). I1, I4 (a)-(c), I7 and I8 apply to every other file. **The plant floors and the
-  `EvilValues` floors count scanned runs only.**
+  normalised `ex.Message` in `ReportTemplates.ExceptionLines`; nothing written; and that neither the hostile name, the
+  class-4 message nor the file's planted value (`${X}`, the comment's secret, the `data:` value: each 4 or more
+  characters) is in `ex.Message` or stderr (GLM r9 m-4). I1, I4, I6, I7 and I8 apply to the other **437 scanned
+  files**.
 
-For every generated file:
+For every scanned file:
 
 - **I1:** exactly one item at the planted line and column (a comment's at its line) with the action and reason D6's
   order gives for the shape; silently excluded plants give no item; no other item unless the shape planted another
@@ -1312,7 +1336,8 @@ For every generated file:
 - **I7:** no raw redacted key segment appears in the output or a name.
 - **I8 (vault-free):** every K plant not silenced is an item that would be stored; no suggested value meets a
   never-suggest cause.
-- Nothing written: every file's bytes and the folder listing unchanged.
+- Nothing written: every file's bytes and the folder listing unchanged, compared around each run, the throwing runs
+  included (the test's own installs of class 2's file excluded; MiMo r10 nits).
 
 Floors: at least one variant of each of the five scan stderr kinds (D8's warning, D9's ignored warning with its real
 path, the duplicate-entry warning, the built-in-word warning, a hardening warning) produced and matched (GLM r7 I-1,
@@ -1320,7 +1345,11 @@ r8 M-3; every template is `StderrTemplatesTests`' job); every `ExceptionLines` e
 path, D9's property message for each file, D12's internal error) produced and matched at least once (GLM r8 I-1); every reason in D6's outcomes table and `key` (MiMo
 r2 minor 7), and each action at
 least once per format where the format can produce it; each plant kind at least 10 times; each `EvilValues.Cases` case
-at least once. The test stays under 20 s.
+at least once. All counted over scanned runs only. **The numbers, checked once** (MiMo r10 F1): plant kinds 0-4 have
+49 scanned files each and kinds 5-8 have 48 (each lost its `i = 5 … 8` file to a throwing class), all at least 10; the
+49 cases sit at `i = 9m` (`m = 0 … 48`), none of which is a throwing `i`, so each is scanned once; each warning share
+(`i % 11 = 1 … 4`) has 40 files (441 = 11 × 40 + 1, so only residue 0 has 41); each of the 99 (plant kind,
+residue) pairs occurs 4 or 5 times; each throwing class runs once. The test stays under 20 s.
 
 Break-it-once: (a) classify anchored values as converted: I1 fails with a count; (b) drop redaction: I7 fails; (c) make
 one plant kind never fire: its floor fails; (d) put back a 4-character redaction floor: I4 (b) fails; (e) leave silent
@@ -1549,3 +1578,13 @@ Not touched: `TswapCore/Yaml/`, T72's readers and `ScannedModel.cs`, `Apply.cs`,
     with Task 5), m-3 (`<t>` in D12's template), m-4 (`Dispatch`, `ExitCode`, stderr, the planted value absent), m-5
     (every form's `NameForm` compared, so `Pj4+YQ` and `pj4.yq` are caught; residual (4) narrowed to wrapped base64 and
     other encodings); nits n-1 to n-4.
+- **2026-12-06, round 11** (MiMo r10: 1 Important, 4 Minor, 3 nits; GLM r10: 1 Important, 2 Minor, 5 nits).
+  - **MiMo F1:** the corpus is defined: 441 files, plant kind `i % 9`, the `password` plant cycling `EvilValues.Cases`
+    by `i / 9`, so each of the 49 cases is scanned once; the numbers are stated with the floors.
+  - **GLM I-1 option (a):** only R5, the rules files and hardening read `Location.Platform`; D2's Unix rows follow the
+    real OS.
+  - **Minors:** MiMo F2 / GLM M-1 (classes as `i % 11 == 4 + k`, the rest default), F3 / M-2 (`ExceptionRows`,
+    `ValidationRows`), F4 (the repository file installed for class 2 only), F5 (what the facts calls absorb); GLM M-3
+    (the `/` rows and (w)); nits (0-based `i`; nothing written around throwing runs; GLM n-1 to n-5: the canonical
+    form's `NameForm`, the `Pj4-YQ==` row, class 4's fixed message, `FileFactsForTests` in Task 6's code, which cases).
+    MiMo's count of 48 cases is 49 at 182a3c7 (`EvilValues.cs`, `Cases`).
