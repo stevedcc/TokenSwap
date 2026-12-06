@@ -1091,7 +1091,9 @@ under `tpm2_getcap handles-saved-session`, and `tpm2_sessionconfig`, `tpm2_creat
 **Versions.** `--hmac-session`, `tpm2_sessionconfig` and `-S` on create/unseal came in tpm2-tools 5.1 (2021-05-24).
 No version is parsed: an older tpm2-tools rejects `--hmac-session`, which is a failed start, and tswap refuses with the
 "5.1 or later" message above. 5.7 was run (swtpm, SLB 9665) and 5.8 (Intel PTT), password-free and password slots on
-both; 5.2, 5.4 and 5.6 were checked against their source.
+both. 5.4 and 5.6 were checked against their source while this was designed, and 5.1, 5.2 and 5.3 by a reviewer
+of the 0.3.4 release notes (2026-12-05: `-c` sets decrypt and encrypt, and `tpm2_sessionconfig` prints the same
+`Session-Attributes:` line).
 
 | Distribution | tpm2-tools |
 |---|---|
