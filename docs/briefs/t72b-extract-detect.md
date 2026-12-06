@@ -43,8 +43,8 @@ The standard rules hold:
   (`git commit -F msg -- <paths>`); no push, merge or rebase;
 - stop and report when the brief can't be built as written;
 - **no existing test's assertion changes** except the one named in "Existing tests";
-- no message, report line, `--json` field, exception text or custom test failure text holds a value from a scanned
-  file, or any form of one;
+- no message, report line, `--json` field, exception text or custom test failure text holds a detected value from a
+  scanned file, or any form of one; the one stated residual is D7's (an undetected value glued inside a key word);
 - no real clock, no sleeps.
 
 ## What is wrong (evidence)
@@ -72,8 +72,8 @@ tightens the IPv4 case to a dotted quad as written.
 ## What this brief adds
 
 - `tswap extract --dry-run [--json] [--prefix P] <file-or-folder ...>`: reads YAML and JSON files, detects secrets,
-  names them, lists settings beside them, and reports what a real run would do, without the vault and without a value
-  or any form of one. **Every T72b run is a dry run**: without `--dry-run` it refuses (D1).
+  names them, lists settings beside them, and reports what a real run would do, without the vault and without a detected
+  value or any form of one (D7 states the one residual). **Every T72b run is a dry run**: without `--dry-run` it refuses (D1).
 - The R5 namespace check (D8) and the root-owned operator rules file (D9), which extract applies only where R5 proves
   the namespaces.
 - `tswap extract rule list` and `sudo tswap extract rule add|remove key-word|value-prefix|exclude-key|exclude-path
@@ -367,37 +367,51 @@ the operator's, a word or two consecutive words of the last key equal an `exclud
     name, wherever printed (display paths, the `<file>` of a rule line, `<real path>` and `<folder>` in D8 and D9
     warnings, the folder in `operatorRulesReason`, a name's stem prefix), is `RedactedText.Path` and is not judged.
   - **Two classes of member** (owner decision 2026-12-06, GLM r3 R2):
-    - **S, hit values:** the decoded value of every value scalar with a hit of any rule (K, V, Kubernetes, C, the C
+    - **S, hit values:** the decoded value of every **non-empty** value scalar with a hit of any rule (MiMo r4 C1: an
+      empty string would match everything; `password: ""` is a silenced hit) (K, V, Kubernetes, C, the C
       fallback, entropy), whatever its outcome (converted, left in place, `not-storable` when decoded,
       `excluded-shape`, suspicious, or silent because an exclusion silenced the hit); each D4 copy of those that
       differs; each suspicious comment's matches (D4), and, for a match found in a transformed copy, the raw comment
       text it was decoded from (the decoder keeps an offset map; MiMo r3 m1); the text of each key with a V or entropy
-      hit. S members match by **containment, at any length**.
+      hit; and, for a Kubernetes `data:` value, its strict base64 decoding (RFC 4648, no white space; .NET's decoder
+      ignores white space, so that is checked first) when it is valid UTF-8 (MiMo r4 I1: the secret's plaintext). S
+      members match by **containment, at any length**.
     - **N, no-hit values:** the decoded value of every other non-empty value scalar (no rule hit; value exclusions
       included). N members match only as a **whole token**: an occurrence, found ignoring case, for which
       `TokenBoundary.IsDelimited` holds (`TswapCore/Fingerprints/TokenBoundary.cs:46`; `-` and `_` are word
-      characters), in the raw text and in `NameForm`. This is the design's own rule for values in text (the `elsewhere`
-      scan's `ShortValueMatching.WholeToken`) and T30's for `redact` and `run`.
+      characters), in the raw text and in `NameForm`, **at every length** (owner decision 2026-12-06). This is modelled
+      on the `elsewhere` scan's `ShortValueMatching.WholeToken` and T30's rule for `redact` and `run`, with one
+      difference: those apply the boundary only to values shorter than 8 characters and match longer ones anywhere
+      (`TokenBoundary.cs:11-15`, `Validation.cs:169-176`); N applies it at every length, so T30's matcher can't be
+      reused as it is (MiMo r4 I2, GLM r4 M-2).
     - **The residual, stated once:** an undetected secret glued inside a key word is printed (`xhunter2y` beside
-      `note: hunter2`; `mysql_root_password` beside `user: root`). It is an amendment to design ruling R2 ("contains a
-      value of the run"), recorded for #518.
-    - **Not in the set** (GLM r3 M-6, stated residuals): the decoded spelling of a base64 `data:` value (B3 decodes
-      and adds it) and the percent-encoded spelling of a plain value.
-  - **The forms** of a member: itself, its NFC and NFD forms, and the texts of `SecretVariants.For` (raw comparison
-    only). `NameForm` is the name-part transformation below (lower-case, `[^a-z0-9_-]` to `-`, runs collapsed, ends
-    trimmed); a member's `NameForm`, when not empty, is compared with a component's `NameForm`, so `Secret` against
-    `secret` and `x.y` against `x-y` match.
+      `note: hunter2`; `mysql_root_password` beside `user: root`; at any length, `xhunter2hunter2y` beside `note:
+      hunter2hunter2`), and so is a form that spans a position, a generated text or the stem (`items3` across
+      `items[3]`; MiMo r4 m3). It is an amendment to design ruling R2 ("contains a value of the run"), recorded for
+      #518.
+  - **The forms** of a member: itself, its NFC and NFD forms, and the texts of `SecretVariants.For` (raw, ignoring
+    case). `NameForm` is the name-part transformation below (lower-case, `[^a-z0-9_-]` to `-`, runs collapsed, ends
+    trimmed). The member's, NFC and NFD forms' `NameForm`, when not empty, are also compared with the component's
+    `NameForm`: contained (S) or a whole token (N), so `Secret` against `secret` and `x.y` against `x-y` match (MiMo r4
+    m4, GLM r4 M-6). A component is also compared in its once-percent-decoded copy, so a key holding `hunter%32` meets
+    `hunter2` (MiMo r4 I1).
   - **Per part, then whole** (R1, no relaxation): each key segment is judged on its own and a match prints `[key]`;
     each name part (a key segment's part) likewise prints `key`. Then the rendered component is re-checked with every
-    replacement, position and exempt path read as a character that matches nothing (U+FFFF); only if a form survives
-    (a match across segments, `a.b` with a value `a.b`) does the whole key-path text or location key become `[key]`,
-    or every key-derived name part `key`. **Positions are never judged or redacted:** an index `[n]`, `docN`, `~N`,
-    and a collision's `-N`, which is assigned after rendering. Replacements, positions and the stem are final.
+    replacement, generated text and exempt path read as a break that matches nothing: in the raw text a U+FFFF, which
+    `IsDelimited` reads as a non-word neighbour; for `NameForm`, each unmasked run is transformed and compared on its
+    own, so a mask can't bridge two runs (MiMo r4 m1). Only if a form survives (a match across segments, `a.b` with a
+    value `a.b`) does the whole key-path text or location key become `[key]`, or the whole key-derived part of a name
+    one `key` (so `x.y` collapses to `…-key`; GLM r4 M-5).
+  - **Generated text is never judged or redacted** (MiMo r4 C2, GLM r4 I-1): the replacements `[key]`, `[complex]`,
+    `[alias]` and `key`; the empty part's `x`; the positions, an index `[n]`, `docN`, a location key's `@<document>`
+    and `~N`; and a name's collision `-N` and its 8-hex shortening hash, both assigned after the re-check. With the stem,
+    they are final. A hash that happens to spell a short value is the price of a name over 64 characters.
   - A field name or marker name that matches makes that item not exist (D10); a location in a rule line or note that
     matches is replaced as D10 and D11 say; a `<k>` that matches gives the "move it out" advice.
   - **Matching cost:** the members' forms go into one case-insensitive multi-pattern search
-    (`SearchValues.Create(forms, StringComparison.OrdinalIgnoreCase)`), built once per run, so each component is
-    scanned once; N's boundary check runs on each hit (GLM r3 M-9).
+    (`SearchValues.Create(forms, StringComparison.OrdinalIgnoreCase)`), built once per run (skipped for an empty set,
+    which `Create` refuses). It returns only an offset, so at each hit every form matching there is found again, the S
+    or N rule applied to each, and the scan goes on past a hit that fails `IsDelimited` (GLM r3 M-9, GLM r4 M-3).
   - **The cost, accepted:** an S value redacts every key holding it, at any length (`pin: 1` redacts `v1`); an N value
     redacts a key only where it stands as a whole word (`depends_on: [db]` redacts `services.db`). Detection always
     judges the raw keys; only output is redacted.
@@ -532,7 +546,7 @@ no comments and no trailing commas, inside its own catch; its message is never k
 | larger than 64 KiB | `<path>: larger than 64 KiB.` |
 | not strict UTF-8, or not JSON | `<path>: not valid JSON (line L).`, or `<path>: not valid JSON.` without a line |
 | the top level isn't an object | `<path>: the top level must be a JSON object.` |
-| a property twice | `<path>: '<key>' appears twice.` |
+| a property twice | `<path>: '<key>' appears twice.` (`property <n>` numbers the second occurrence) |
 | a key the operator file may not hold | `<path>: '<key>' isn't one of key_words, value_prefixes, exclude_keys, exclude_paths, attach_settings.` |
 | a list that isn't an array | `<path>: '<key>' must be a list.` |
 | a `key_words`, `value_prefixes`, `exclude_keys` or `exclude_paths` entry that isn't a string, or is empty | `<path>: '<key>'[i] isn't a string.` / `<path>: '<key>'[i] is empty.` |
@@ -651,7 +665,8 @@ The design's section of that name, built vault-free. Nothing here changes what i
 - **Never suggested** when any vault-free cause holds: a V hit; an entropy hit; `FieldSecretCheck.LooksRandom`; a
   Kubernetes hit; a C hit; an exclusion; a word of any `Text` segment of the key path that is, or starts with, `pin`,
   `passcode`, `otp`, `totp`, `hotp`, `code`, `cvv` or `cvc`; a capability word in the key path; a redacted segment
-  anywhere in the key path; a field name (`AttachFieldName` of the key) that D7's output rule matches (MiMo r3 F3);
+  anywhere in the key path; a field name (`AttachFieldName` of the key) that D7's output rule matches (MiMo r3 F3; **T72b**, a design amendment for
+  the controller);
   **F and `FieldSecretCheck` against the run's other values**: the value equals, or
   `FieldSecretCheck.Refusal(index, null, …)` finds in it, a planned value or a suspicious value scalar's value **other
   than its own value** (every item holding exactly the candidate's value is left out of its index; GLM r1 I-3, so
@@ -1033,7 +1048,9 @@ row fails; (g) drop the help sentence: its rows fail; (h) print the property nam
 
 ### Task 6: the dry run: scan, names, report, `--json`, exit codes
 
-The code: `TswapCore/Extract/ExtractNaming.cs` (D7), `KeyPathText.cs` (D7's text form), `ExtractScan.cs`
+The code: `TswapCore/Extract/ExtractNaming.cs` (D7), `KeyPathText.cs` (D7's text form), `OutputRedaction.cs` (D7's
+output rule, `RedactedText`), `TswapCli/ExtractReportTemplates.cs` (`ReportTemplates.Lines`, D11's line templates,
+which the renderer uses), `ExtractScan.cs`
 (`internal static ExtractScanResult Run(ExtractRequest)`, which B3 consumes), the scan path of `ExtractCommand`
 (D1, D11, D12), the `--json` records in `CliJson.cs`, `Validation.MaxIngestedLength` made `internal`, and
 `ExtractCommand.Harden`. Settings (D10) come in Task 7; until then `possiblySettings` and `notes` are empty arrays.
@@ -1089,6 +1106,11 @@ ElevationLookup = () => false }, args)`, `ExtractCommand.Harden` replaced by a r
 - **The advice's `<k>`** (MiMo r2 I2): a YAML key `db.password` gives `db.password: ""`; a YAML key `a: b` gives
   `"a: b": ""`; a JSON key `db.password` gives `"db.password": "# tswap: …:json"`; a key with `é` gives the move-it-out
   advice.
+- **Round-5 rows:** `v1` beside `password: ""` printed (MiMo r4 C1); a key path long enough to shorten beside `pin:`
+  set to the hash's first 4 hex digits (a seam fixes the hash): the hash printed, the name otherwise judged (MiMo r4
+  C2); `xhunter2hunter2y` beside `note: hunter2hunter2` printed, a key `hunter2hunter2` there `[key]` (MiMo r4 I2); a
+  key `s3cr3t-pw` beside a Secret's `data: {a: czNjcjN0LXB3}` (base64 of `s3cr3t-pw`) gives `[key]`, and a key
+  `hunter%32` beside `pin: hunter2` gives `[key]` (MiMo r4 I1).
 - **A failing parse:** a YAML and a JSON file each with an `EvilValues` value at the error position: `parse-error`, and
   no form of the value in any output.
 - **Oracle** (design, "Tests"): two runs differing only in an operator prefix produce byte-identical output wherever K
@@ -1114,7 +1136,10 @@ key segments (the `db123` row), (h) whole key-path texts (the `a.b` row), (i) na
 `<k>` (`{hunter2_pw: x}` beside `pin: hunter2`: left in place as `flow`, the move-it-out advice); (k) compare
 ordinally: the `Secret` row fails; (l) match N members by containment: the `v3` row fails (R2's break-it-once); (m)
 drop the `NameForm` comparison: the `DB.Password` row fails; (n) collapse the whole path on any segment match: the
-`auth.token` row fails (R1's); (o) redact positions: the `items[3]` row fails.
+`auth.token` row fails (R1's); (o) redact positions: the `items[3]` row fails; (p) drop the empty-value exception
+from S: the `password: ""` row fails; (q) judge the shortening hash: the hash row fails; (r) reuse T30's matcher
+(containment for 8 characters or more): the `xhunter2hunter2y` row fails; (s) leave the base64 decoding out of S:
+the `data:` row fails.
 
 ### Task 7: settings beside a secret
 
@@ -1162,14 +1187,16 @@ named:
   C-1); a `not-in-file` entry whose key part holds a value of the file: `[key]`; `Token_url` beside `token: token`:
   not suggested, no field name printed; **the field gate** (MiMo r3 F3): `Auth_URL: https://a.example` beside `token:
   q9z` and `pin: auth_url`, with an entry: not suggested, no `would-attach`, no field name, also with the
-  redacted-segment cause switched off by a test seam.
+  redacted-segment cause switched off by `SettingShapes.RedactedSegmentCauseForTests` (an `internal static`, set in
+  `StaticSeamCollection` and reset in `finally`; GLM r4 M-8); **`@<document>` is a position** (GLM r4 I-1): `replicas:
+  1`, `token: q9z` and `token_url: https://a.example` give the location `token_url@1` and its rule line.
 
 Break-it-once: (a) let a host `System.Uri` types `IPv4` fall back to the DNS rule: `auth_host: 127.1` is suggested
 (MiMo r1 M1); (b) drop the IPv4 fix: `246813` fails; (c) count candidates as targets: the two-settings row fails; (d)
 include the candidate's own value in the F set: every suggestion row fails; (e) print the rule line under `unverified`:
 its row fails; (f) index only non-candidates: the issuer/url row fails; (g) bypass `OutputRedaction` for marker names:
 the `ghp_` marker row fails; (h) for note locations: the `auth` row fails; (i) drop the field gate (with the seam on):
-the field-gate row fails.
+the field-gate row fails; (j) judge `@<document>`: the `replicas: 1` row fails.
 
 ### Task 8: the command-level generated invariant test
 
@@ -1187,17 +1214,18 @@ For every generated file:
   (`extra=duplicate`), judged the same way.
 - **I4, every member, every length, every output path** (MiMo r1 C2, r2 C1-C2, GLM r2 C-1, C-2, MiMo r3 F4, GLM r3
   I-1, I-2):
-  - (a) no form of any **S** member (D7) of 4 or more characters appears anywhere in stdout, stderr or the JSON outside
-    `RedactedText.Path` spans and D11's fixed text (`SecretVariants.For`'s texts, the token text written,
+  - (a) no form of any **S** member (D7) of 4 or more characters appears in stdout, stderr or the JSON, judged on (c)'s
+    marked rendering: everything but `Path` spans and the literal text of each line's matching template (MiMo r4 m2) (`SecretVariants.For`'s texts, the token text written,
     `JsonEncodedText.Encode` with the default and `UnsafeRelaxedJsonEscaping` encoders); N members are judged by (b);
   - (b) **the structured result:** a seam on `OutputRedaction` records every `RedactedText` made in the run. Over
-    what each leaves unreplaced (not its `[key]`/`key` replacements, not its positions, not a `Path`), no S member's
+    what each leaves unreplaced (not D7's generated text: `[key]`, `[complex]`, `[alias]`, `key`, `x`, positions,
+    collision suffixes and hashes; not a `Path`; GLM r4 M-4), no S member's
     form is contained and no N member's form stands as a whole token, under D7's two comparisons (the raw text
     ignoring case, and `NameForm`), at any length;
   - (c) **the rendered output:** with `OutputRedaction.MarkForTests` set, each `RedactedText` renders between U+0001 and
     U+0002, added after `Validation.TerminalSafeLine` (which would turn them into `?`), and the seam is reset in
     `finally` (GLM r3 M-7). In `--json`, every file-derived field (`path`, `keyPath`, `name`, `field`, the key part of
-    `rule`, the notes' `keyPath`) is wholly marked; `ruleNote`, `(comment)` and `(root)` are fixed text. In the text
+    `rule`, the notes' `keyPath`) is wholly marked, its positions, generated text and stem inside the marked span; `ruleNote`, `(comment)` and `(root)` are fixed text. In the text
     report, each line, with marked spans replaced by `<x>` and digit runs by `<n>`, equals one of the templates in
     `ReportTemplates.Lines`, the production list the renderer itself uses (MiMo r3 m4: no test copy to drift). So no
     file-derived text reaches either output unmarked, and (b) covers every marked span;
@@ -1268,7 +1296,8 @@ Break-it-once: point `NamespaceProbe`'s user check at `/proc/self/ns/user` by pa
   by another entry (`{a: &x v, b: c}`) is not read (`parse-error`: a YamlDotNet 18.1.1 limitation; tswap refuses the
   file rather than guess); D3-D6 in the user's words (what is found, what is suspicious, what exclusions do and never
   do, what stays in place and why); names; settings and the rule line; the report and `--json`; exit codes; and that no
-  value, no derived form and no matched rule (but `capability-url`) is ever printed. A paragraph on the operator rules
+  detected value, no derived form of one and no matched rule (but `capability-url`) is ever printed, with D7's residual
+  in the user's words. A paragraph on the operator rules
   file, R5 (Linux 6.17 or later on the host, outside any container; what happens elsewhere), `extract rule`, and the
   repository file. "Files" gains `/etc/tswap/detection-rules.json` and its `.lock` (Linux, macOS) and
   `.tswap/detection.json`.
@@ -1304,6 +1333,7 @@ British spelling; `SpellingTests`, the doc-link tests and `CommandReferenceIsCur
 | File | Change |
 |---|---|
 | `TswapCore/Extract/ExtractInputs.cs`, `KeyWords.cs`, `ValueShapes.cs`, `PlainScalarTypes.cs`, `Exclusions.cs`, `CapabilityUrls.cs`, `DetectionRules.cs`, `Detection.cs`, `NamespaceProbe.cs`, `AttachEntry.cs`, `DetectionRulesFile.cs`, `DetectionRulesJson.cs`, `KeyPathText.cs`, `OutputRedaction.cs`, `ExtractNaming.cs`, `SettingShapes.cs`, `ExtractScan.cs` | new |
+| `TswapCli/ExtractReportTemplates.cs` | new (Task 6) |
 | `docs/briefs/t72b-extract-detect-report.md` | deleted (Task 10) |
 | `TswapCore/Agent/ProcessHardening.cs` | `HardenExtract` (Task 4) |
 | `TswapCore/Validation.cs` | `MaxIngestedLength` internal (Task 6) |
@@ -1385,3 +1415,14 @@ Not touched: `TswapCore/Yaml/`, T72's readers and `ScannedModel.cs`, `Apply.cs`,
     class. **MiMo cost finding / GLM I-4, I-5:** closed by R2.
   - **GLM I-1:** I4 (a) covers S members only and skips paths and fixed text. **I-3:** the `auth` fixture uses `q9z`.
   - **Minors folded:** MiMo m1-m4; GLM M-2, M-4 to M-10.
+- **2026-12-06, round 5** (MiMo r4: 2 Critical, 2 Important, 5 Minor; GLM r4: 1 Important, 8 Minor). Controller
+  rulings applied:
+  - **MiMo C1:** S holds non-empty values only (the empty exception restored); `password: ""` beside `v1` row and (p).
+  - **MiMo C2, GLM I-1:** generated text (replacements, the empty part's `x`, positions including a location key's
+    `@<document>`, collision suffixes and the shortening hash, assigned after the re-check) is never judged; rows and
+    (q), Task 7's (j).
+  - **MiMo I1:** S also holds a `data:` value's base64 decoding; components are compared in a percent-decoded copy too;
+    the "Not in the set" residuals are gone.
+  - **MiMo I2, GLM M-2:** N's whole-token rule kept at every length as the owner decided; the justification now says
+    "modelled on" T30 and `elsewhere` and states the difference; the `xhunter2hunter2y` row and (r).
+  - **Minors folded:** MiMo m1-m5 (the cost finding was round 3's fifth minor); GLM M-1, M-3 to M-8.
