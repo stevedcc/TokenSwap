@@ -8,8 +8,8 @@ layer and the two readers). Branch `brief/t72b`. Every citation is at b1f9065.
 Read first, in this order:
 
 - AGENTS.md and CLAUDE.md;
-- the design, `docs/design/2026-12-171-bootstrap-design.md` at ad39a01 (`git show
-  ad39a01:docs/design/2026-12-171-bootstrap-design.md`; both reviewers approved it at round 17), sections "The
+- the design, `docs/design/2026-12-171-bootstrap-design.md` on main (merged at 182a3c7; both reviewers approved it at
+  round 17), sections "The
   command", "Detection" (all of it, "Settings beside a secret" and "Key scalars" included), "Rule files", "Parsing",
   the refusal table, "Ingest" (names only), "Threat model", "Briefs" and "Tests". The design names this brief
   `t72b-extract-detect-report.md`; this file is that brief;
@@ -1055,11 +1055,13 @@ British spelling; `SpellingTests`, the doc-link tests and `CommandReferenceIsCur
 
 ## Existing tests
 
-- **One assertion changes, sanctioned by this brief for the controller to confirm:**
+- **One assertion changes, sanctioned by the owner on 2026-12-06:**
   `VaultFreeCommandTests.NeedsVaultMarker_IsFalseExactlyForTheVaultFreeCommands` (`TswapTests/VaultFreeCommandTests.cs:56-61`)
   gains `"extract"` in its expected list. Why: T72b's `extract` opens no vault, and its `rule` commands must never
   resolve the invoking user's config folder (design, "Rule files"), so `NeedsVault` is false; `ClassicVaultRefusalTests`
-  would otherwise require it to open the store. B3 reverts both.
+  would otherwise require it to open the store. B3 reverts both. The commit that makes this change names it in its
+  message as "owner-sanctioned assertion change (2026-12-06): NeedsVaultMarker_IsFalseExactlyForTheVaultFreeCommands
+  gains extract".
 - **Test-code changes, no assertion changed:** `VaultFreeCommandTests.EveryVaultFreeCommand_WorksWithoutAHomeFolder`
   skips `extract` as it skips `yubikey` (Task 6 adds its own test); `CommandReferenceTests.MixedCommands` and
   `SudoTableDrive` (Task 5); `ReaderShapes.Yaml`/`Json` gain an optional `key` parameter and a comment dimension
@@ -1108,3 +1110,6 @@ Not touched: `TswapCore/Yaml/`, T72's readers and `ScannedModel.cs`, `Apply.cs`,
   add attach-setting` in this build; MiMo r17 minors 5 and 6: the rule-line order rows and the `example.com/ntfy.sh/t`
   row, the refusal's `--json`); the controller's notes (the byte cap before parsing, the `{a: &x v, b: c}` docs line,
   every rule stated once). Superseded parts of the e8dd8b1 draft of this brief are gone.
+- **2026-12-06, owner sanction:** the `NeedsVaultMarker_IsFalseExactlyForTheVaultFreeCommands` change is
+  owner-sanctioned; the other drafting decisions are accepted as stated. The design citation points at main (182a3c7;
+  its text is unchanged from ad39a01).
