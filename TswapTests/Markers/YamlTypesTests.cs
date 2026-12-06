@@ -246,7 +246,7 @@ public class YamlTypesFitsPlainTests
             { "aB3dE5gH", "str/str", true },
             { "1.2.3", "str/float", true },
             { "1.2.3", "str/str", false },
-            { "-x", "str/str", false }, { "a #b", "str/str", false }, { "a #b", "str/str", false },
+            { "-x", "str/str", false }, { "a #b", "str/str", false }, { "a\u00A0#b", "str/str", false },
             { "1234\n", "int/int", false },
         };
         foreach (var pair in new[] { "int/int", "int/str", "str/int", "str/str", "float/float", "str/timestamp" })

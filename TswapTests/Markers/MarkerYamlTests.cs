@@ -68,7 +68,7 @@ public class MarkerYamlTests
     [Fact]
     public void Bom_ShiftsEverySpan()
     {
-        var d = MarkerYaml.Read("﻿pin: \"\"  # tswap: pin\n");
+        var d = MarkerYaml.Read("\uFEFFpin: \"\"  # tswap: pin\n");
         var s = Scalars(d);
         Assert.Equal((1, 4), (s[0].Start, s[0].End));
         Assert.Equal((6, 8), (s[1].Start, s[1].End));

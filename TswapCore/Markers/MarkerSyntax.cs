@@ -122,7 +122,7 @@ public static class MarkerSyntax
 
     // D2: a separator (white space then an optional ':' or U+FF1A, or U+FF1A directly), optional white space, and a word
     // ending at white space, '#', ':' or the end of the line.
-    private static readonly Regex SpaceForm = new(@"\A(?:\s+[:：]?|：)\s*([^\s#:]+)(?=[\s#:]|\z)");
+    private static readonly Regex SpaceForm = new(@"\A(?:\s+[:\uFF1A]?|\uFF1A)\s*([^\s#:]+)(?=[\s#:]|\z)");
 
     /// <summary>
     /// D2: the word as written when the text right after a tail is the space form of a marker word (equal, ignoring

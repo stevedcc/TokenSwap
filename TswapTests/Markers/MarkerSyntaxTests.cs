@@ -69,7 +69,7 @@ public class MarkerSyntaxTests
         { "pin:plain.x", UnknownPart },
         { "pin:pIain", UnknownPart },
         { "pin:plain,", UnknownPart },
-        { "pin:plain​", UnknownPart },
+        { "pin:plain\u200B", UnknownPart },
         { "pin:1", UnknownPart },
         { "pin:plain:plain", RepeatedWord },
         { "pin:plain:single", Conflict("plain", "single") },
@@ -119,7 +119,7 @@ public class MarkerSyntaxTests
     [InlineData("pin plain", "pin", true)]
     [InlineData("pin :plain", "pin", true)]
     [InlineData("pin : plain", "pin", true)]
-    [InlineData("pin：plain", "pin", true)]
+    [InlineData("pin\uFF1Aplain", "pin", true)]
     [InlineData("pin:plain#note", "pin:plain", false)]
     [InlineData("pin:plain see docs", "pin:plain", false)]
     public void Tail_EndsAtWhiteSpaceOrHash(string marker, string tail, bool warns)
@@ -168,17 +168,18 @@ public class LineEngineMarkerWordTests
             e.Message);
     }
 
+    /// <summary>Task 4's dispatch: a worded marker never reaches the line engine (its interim refusal is unreachable).</summary>
     [Fact]
-    public void AcceptedWord_IsRefusedByThisEngine()
+    public void AcceptedWord_GoesToTheYamlEngine()
     {
         var e = Assert.Throws<TswapException>(() => Fill("pin: \"\"  # tswap: pin:plain\n"));
-        Assert.Equal(MarkerSyntaxTests.Refusal("pin:plain", 1, "Marker words aren't filled by this engine."), e.Message);
+        Assert.Equal(MarkerFillTests.NoPlainType(1, "pin:plain", "pin"), e.Message);
     }
 
     [Theory]
     [InlineData(" plain", "plain")]
     [InlineData(" :plain", "plain")]
-    [InlineData("：plain", "plain")]
+    [InlineData("\uFF1Aplain", "plain")]
     [InlineData(" : PLAIN", "PLAIN")]
     public void SpaceForm_FillsAsWithoutTheWord_AndWarns(string after, string written)
     {
