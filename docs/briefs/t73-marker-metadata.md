@@ -10,9 +10,9 @@ sentences this brief amends. Base `origin/main` at b1f9065; branch `brief/t73`. 
 
 **T72 has merged (b1f9065).** T73 consumes:
 - T72's YAML layer, `TswapCore/Yaml/`, which T72 owns; T73 defines nothing there:
-  - `YamlSource.WithoutBom(string)`, `YamlSource.Open(string textWithoutBom, out SpanRecordingScanner scanner)`,
-    `YamlSource.ScanComments(string textWithoutBom)`, `YamlSource.MaxDepth` and the test seam
-    `YamlSource.CommentScannerForTests` (`YamlSource.cs:10`, `:13`, `:22`, `:32`, `:51`);
+  - `YamlSource.MaxDepth` (`YamlSource.cs:10`), `WithoutBom(string)` (`:13`),
+    `Open(string textWithoutBom, out SpanRecordingScanner scanner)` (`:22`), the test seam `CommentScannerForTests`
+    (`:32`) and `ScanComments(string textWithoutBom)` (`:51`);
   - `YamlComment(int Start, int End, int Line, int Column, string Text, bool IsInline)` (`YamlSource.cs:93`);
   - `SpanRecordingScanner.TryFindScalar(long startIndex, long endIndex, out int tokenIndex)` and `Tokens`
     (`SpanRecordingScanner.cs:31`, `:62`).
@@ -119,8 +119,9 @@ the evidence.
    - Ruling R3: a `plain` fill checks the value's type under both schemas against the record field `plain-type`.
 4. **`check` doesn't read suffixes.** `Check.MarkerRegex` (`Check.cs:8`) matches `pin` inside `pin:bogus`, so
    `check` reports OK for a marker that `apply` refuses.
-5. **`rotate` and `create` can't keep a value plain-safe.** Both draw from one 76-character set that includes `#`,
-   `:`, `&`, `*`, `!`, `%` and `@` (`CreateCommand.cs:11`).
+5. **`rotate` and `create` can't keep a value plain-safe.** Both draw from one 76-character set,
+   `a-zA-Z0-9!@#$%^&*()-_=+` (`CreateCommand.cs:11`), so a value can start with `-`, `#`, `&`, `*`, `!`, `%` or `@`,
+   which P4 refuses as a plain value's first character. (The set has no `:`; MiMo r4 2.)
 
 ## Owner decisions and rulings this brief builds on (2026-12-04)
 
@@ -179,19 +180,23 @@ How the marker text is found:
   - a suffix after a word, or a second suffix;
   - a part that is neither a suffix nor a word;
   - a repeated word.
-- Then the conflicts, over the whole tail: `plain` with `single`, and `json` with `single`.
+- Then the conflicts, over the whole tail: `plain` with `single`, `json` with `single`, and the suffix `totp` with
+  `plain`. The last is my call, fail-closed (GLM r4 M2): a TOTP code starting with `0` (one in ten,
+  `RunTotpTests.cs:167` shows `050471`) is a leading-zero integer, which every `plain` fill refuses (D9), so
+  `:totp:plain` would fail one fill in ten at random. It is refused every time instead; the conflict text names
+  `'totp' and 'plain'`. `:totp:single` and a wordless `:totp` fill every code.
 - The grammar leaves room for B5a and B5b: they add their words to `Words` and their conflicts to the table. **No
   other code path names a word.**
 
 | Tail | Result |
 |---|---|
 | `pin`, `pin:previous`, `pin:totp`, `pin:discarded` | wordless: today's fill, unchanged |
-| `pin:plain`, `pin:single`, `pin:previous:plain`, `pin:totp:plain`, `pin:discarded:single`, `pin:json`, `pin:json:plain`, `pin:plain:json` | worded |
+| `pin:plain`, `pin:single`, `pin:previous:plain`, `pin:totp:single`, `pin:discarded:single`, `pin:json`, `pin:json:plain`, `pin:plain:json` | worded |
 | `pin:`, `pin::plain`, `pin:plain:`, `pin:previous:` | refused: an empty part |
 | `pin:plain:previous`, `t:previous:totp`, `pin:totp:discarded`, `pin:plain:single:previous` (left to right, the suffix is decided first) | refused: a suffix out of place |
 | `pin:Plain`, `pin:PLAIN`, `pin:JSON`, `pin:Previous`, `pin:literal`, `pin:node`, `pin:indent2`, `pin:bogus`, `pin:plain.x`, `pin:pIain`, `pin:plain,`, `pin:plain\u200B`, `pin:1` | refused: an unknown part |
 | `pin:plain:plain` | refused: a repeated word |
-| `pin:plain:single`, `pin:single:plain`, `pin:json:single` | refused: conflicting words |
+| `pin:plain:single`, `pin:single:plain`, `pin:json:single`, `pin:totp:plain`, `pin:totp:json:plain` | refused: conflicting words |
 | `pin plain`, `pin :plain`, `pin : plain`, `pin\uFF1Aplain` | tail `pin`, wordless, plus the space-form warning (D2) |
 | `pin:plain#note`, `pin:plain see docs` | worded; the rest of the line is a note and is ignored |
 
@@ -201,7 +206,9 @@ What else the marker text can hold:
 - A marker can't contain a line break.
 - The prefix keeps today's rules: `#\s*tswap\s*:\s*`, case-sensitive. `# TSWAP: x` and `# tswap: :plain` stay
   invisible to the line and YAML engines, as today (out of scope). In a JSON file, `# tswap: :plain` is marker-shaped
-  text, so it sends the file to the JSON path (D3), which refuses it.
+  text: `apply` sends the file to the JSON path (D3), which refuses it with D2's unknown-part reason. `run` refuses
+  it earlier, with today's "has no '# tswap:' markers" text, because `ReadSource` gates on `Apply.HasMarkers`, whose
+  `MarkerRegex` needs a name (`RunCommand.cs:507-526`; MiMo r4 4). Both refuse; Task 4 has a row for each.
 
 **D2. Refusal and warning texts.**
 
@@ -264,7 +271,8 @@ with more than one value, a template) is refused with step 1's not-valid text. T
 The design's engine choice:
 
 - **A JSON file whose text holds marker-shaped text (`MarkerShaped`) on any line** goes to the JSON path. Nothing is
-  filled on this path in T73; it chooses the most useful refusal, in this order:
+  filled on this path in T73; it chooses the most useful refusal, in this order. It has no size cap, by design: it
+  fills nothing, and the reader is linear in the file (MiMo r4 5). B4 adds the cap with the JSON fill.
   1. **Read** the file with `JsonScalarReader.Read` over `Encoding.UTF8.GetBytes(content)`; the byte array is zeroed
      when the read returns. The reader never throws and keeps no message (T72 D5). Its failure gives J1 (`parse-error`),
      J2 (`too-deep`) or J3 (`internal-error`), from the table below.
@@ -324,7 +332,9 @@ Input is the file's decoded text. `File.ReadAllText` drops a UTF-8 BOM; a BOM st
 - "Byte for byte" below means the decoded text. `run` writes its copy as UTF-8 without a BOM, as today (GLM r1 M17).
 - The engine returns text and writes no file. `apply` prints it (`ApplyCommand.cs:38-39`) and `run` writes its private
   copy (`RunCommand.cs:222`) exactly as today: the same owner, mode and atomicity (MiMo r3 checklist 1).
-- Nothing is filled, warned or reported unless every step passes.
+- Nothing is filled, written to the warnings writer or reported unless every step passes. Resolving a token through
+  `CommandValues` can still print its conflict warnings (names only) to stderr as it resolves, as today
+  (`CommandValues.cs:104`, `ConflictWarnings.cs:35`; GLM r4 M4).
 - A refusal is a `TswapException`. The exception is today's "not found" text, which keeps its type (`Apply.cs:95`;
   GLM r1 M10).
 - Every `{tail}` and file name in a message goes through `Validation.Printable` (GLM r1 M6).
@@ -387,9 +397,12 @@ Input is the file's decoded text. `File.ReadAllText` drops a UTF-8 BOM; a BOM st
        position therefore applies only in today's line engine: a file whose markers carry words is read as YAML
        (GLM r1 I2).
 5. **Values.** In file order, each marker's secret is resolved exactly as today: the "not found", unreadable and "no
-   previous value" texts and `ResolveToken` (`:84-103`). Then its text is formed.
+   previous value" texts and `ResolveToken` (`:84-103`). Then its text is formed. For `plain`, steps 1 and 2 below
+   (the `plain-type` field, metadata only) run **before** `ResolveToken` decrypts the value, so a marker refused for
+   its field decrypts nothing (brief T16-S2's rule; GLM r4 M11).
    - **No word:** exactly today's fill for that placeholder (design: wordless markers keep their quote character).
-     - `""` gives `"` + `EscapeForDoubleQuotes(value)` + `"`.
+     - `""` gives `"` + `EscapeForDoubleQuotes(value)` + `"`. `Apply.EscapeForDoubleQuotes` (`Apply.cs:216`, private
+       today) is made `internal` and called by `MarkerFill` and the invariant test, never copied (GLM r4 M5).
      - `''` gives single quotes with `''` escaping, or double quotes when `HasControlCharacter(value)` (`:130-132`).
    - **`plain`**, in this order:
      1. The secret's `plain-type` (`ISecretLookup.FieldValue(name, "plain-type")`, D9) must exist:
@@ -429,8 +442,10 @@ helper, `TswapCore/Markers/MarkerYaml.cs`, which reads in T72's two passes:
 namespace TswapCore.Markers;
 
 /// <summary>One parsing event, comments never among them. Start/End: a scalar's token span (TryFindScalar with the
-/// event's Start.Index and End.Index; the event span would include anchors and tags), or the event's own zero-width span
-/// when it has no token; any other event's own marks. UTF-16 code units of the text given (the BOM offset added).
+/// event's Start.Index and End.Index; the event span would include anchors and tags). A scalar with no token follows
+/// T72's rule (YamlScalarReader.cs:247-261): with properties (`key: &a`), zero-width where its last property token
+/// ends; otherwise its event's zero-width span, clamped to the text's length. Any other event: its own marks.
+/// UTF-16 code units of the text given (the BOM offset added).
 /// Line: 1-based, of Start. Parent: the index in Nodes of the enclosing MappingStart or SequenceStart, -1 at document
 /// level.</summary>
 internal sealed record MarkerYamlNode(ParsingEvent Event, int Start, int End, int Line, int Parent);
@@ -560,6 +575,9 @@ original's (MiMo r1 I5, GLM r1 M16):
   - A worded marker gives `Name` = name plus suffix, with `Words` set.
 - `check` decrypts nothing. It doesn't test `plain-type`, and it doesn't check a marker's position (out of scope;
   GLM r2 M7).
+- `check` judges grammar and the file rules only. So until B4, it reports `✓ pin:json` for a JSON marker that `apply`
+  refuses with J6, and gives no entry for marker-shaped text in a JSONC comment, which J6 also refuses. This is by
+  design and documented (Task 7); GLM r4 M3 is recorded, not changed.
 
 **D9. `plain-type` (ruling R3).** A well-known field, stored as fields are (visible metadata, #311). Its value is
 `<YAML 1.2 type>/<YAML 1.1 type>`.
@@ -676,9 +694,9 @@ original's (MiMo r1 I5, GLM r1 M16):
 
 | Path | Rule |
 |---|---|
-| `rotate <name> [len]` | **Generates by type.** The `plain-type` is this call's edit when there is one (a value; an unset means none), else the stored live field. `int/int`: digits, the first from `123456789` and the rest from `0123456789`, length 1-15. `str/str`: the first from the 52 ASCII letters and the rest from the 62 letters and digits, length 8-4096 (`Validation.MaxGeneratedLength`, made `internal`; MiMo r1 M7). Without `len`, the current value's length in Unicode scalars, counted from `ReadCurrentValue`'s bytes without making a string; those bytes are read **once**, for this and for the TOTP check (`RefuseTotpSeed`, `:62-78`), then zeroed. The refusals: <ul><li>`len` out of range: `Invalid length {n} for plain-type {pt}: such a value is {min} to {max} characters long.`</li><li>current value unreadable, or its length out of range: `Give a length: the current value of '{name}' can't set it for plain-type {pt} ({min} to {max} characters).`</li><li>any other valid type (design text): `'{name}' is a {pt} value written unquoted; tswap can't generate one. Store a new value with 'tswap ingest --rotate {name}'.`</li><li>a stored value that isn't a valid `plain-type`: `'{name}' has the field plain-type '{FieldRules.Escape(v)}', which tswap can't read; fix it with 'tswap field set {name} plain-type=…' or remove it with 'tswap field unset {name} plain-type'.` (GLM r1 I4)</li></ul> The report: for a `plain-type` secret the detail is `new random value of plain-type {pt}`, with no number, whatever the length's source (the design's "omits N for such a secret"). Without `plain-type` it is today's `new {length}-char random value`: there the length is `len` or the default 32 (`RotateCommand.cs:24`), never taken from the current value (MiMo r2 M2, rejected with this evidence). |
+| `rotate <name> [len]` | **Generates by type.** The `plain-type` is this call's edit when there is one (a value; an unset means none), else the stored live field. `int/int`: digits, the first from `123456789` and the rest from `0123456789`, length 1-15. `str/str`: the first from the 52 ASCII letters and the rest from the 62 letters and digits, length 8-4096 (`Validation.MaxGeneratedLength`, `Validation.cs:133`, made `public`: it is used from TswapCli, and TswapCore's only `InternalsVisibleTo` is TswapTests, `TswapCore.csproj:18`; GLM r4 I2, MiMo r1 M7). Sampling keeps today's exact uniformity: each set gets its own rejection ceiling, `(256 / n) * n` for its length `n`, as `CreateCommand.RejectionSampleChars` does for the 76-character set (`CreateCommand.cs:19`, `:153-165`; GLM r4 M1). Without `len`, the current value's length in Unicode scalars, counted from `ReadCurrentValue`'s bytes without making a string; those bytes are read **once**, for this and for the TOTP check (`RefuseTotpSeed`, `:62-78`), then zeroed. The refusals: <ul><li>`len` out of range: `Invalid length {n} for plain-type {pt}: such a value is {min} to {max} characters long.`</li><li>current value unreadable, or its length out of range: `Give a length: the current value of '{name}' can't set it for plain-type {pt} ({min} to {max} characters).`</li><li>any other valid type (design text): `'{name}' is a {pt} value written unquoted; tswap can't generate one. Store a new value with 'tswap ingest --rotate {name}'.`</li><li>a stored value that isn't a valid `plain-type`: `'{name}' has the field plain-type '{FieldRules.Escape(v)}', which tswap can't read; fix it with 'tswap field set {name} plain-type=…' or remove it with 'tswap field unset {name} plain-type'.` (GLM r1 I4)</li></ul> The report: for a `plain-type` secret the detail is `new random value of plain-type {pt}`, with no number, whatever the length's source (the design's "omits N for such a secret"). Without `plain-type` it is today's `new {length}-char random value`: there the length is `len` or the default 32 (`RotateCommand.cs:24`), never taken from the current value (MiMo r2 M2, rejected with this evidence). |
 | `create <name> [len] --field plain-type=…` (or `--fields`) | Generates as `rotate` does. Without `len`: 15 for `int/int` (brief decision 4) and 32 for `str/str`. `len` is checked as above. Other types: `'{name}': tswap can generate only plain-type int/int or str/str.` The output line stays `✓ Secret 'NAME' created ({length} chars)`, because that length is the user's or the default, not one taken from a value. |
-| `ingest --rotate`, `add`, `import`, `restore` | Stored anyway. When the effective `plain-type` is set and valid and `!FitsPlain(value, pt)`, stderr gets this after the commit: `Warning: '{name}' has plain-type {pt}; the new value can't be written unquoted as that type, so '{name}:plain' markers won't fill until the value or the field is changed.` This is the design's text, with "is of another type" widened to "can't be written unquoted as that type" because the trigger also covers a leading zero and the pre-filters (my call). The effective type: for `ingest --rotate` and `add`, the call's edit, else the stored field; for `import`, the imported record's fields; for `restore`, the stored field. `restore` checks the bytes `VaultWriter.Restore` already decrypts: `Restore(string name, Action<ReadOnlySpan<byte>>? inspect = null)` calls `inspect` before staging, and `RestoreCommand` passes it only for a valid `plain-type`, so there is no second decryption. |
+| `ingest --rotate`, `add`, `import`, `restore` | Stored anyway. When the effective `plain-type` is set and valid and `!FitsPlain(value, pt)`, stderr gets this after the commit: `Warning: '{name}' has plain-type {pt}; the new value can't be written unquoted as that type, so '{name}:plain' markers won't fill until the value or the field is changed.` This is the design's text, with "is of another type" widened to "can't be written unquoted as that type" because the trigger also covers a leading zero and the pre-filters (my call). The effective type: for `ingest --rotate` and `add`, the call's edit, else the stored field; for `import`, the imported record's fields; for `restore`, the stored field. `restore --discarded` (`RestoreCommand.cs:57-84`) gives no warning: it brings back a value a merge set aside, which the design's "No check" for merges covers; a `:plain` fill still refuses it (GLM r4 M7). `restore` checks the bytes `VaultWriter.Restore` already decrypts: `Restore(string name, Action<ReadOnlySpan<byte>>? inspect = null)` calls `inspect` before staging, and `RestoreCommand` passes it only for a valid `plain-type`, so there is no second decryption. |
 | `ingest` (new), `field set plain-type=…` | Grammar only (`FieldRules.Validate`), per the design's table: the fill re-resolves every time. MiMo r2 M6 is rejected with the design's table as evidence. |
 | `vault merge`, and other copies a merge brings in | No check, per the design's table: a merge doesn't judge values, and T73 adds nothing to it. A merged record's `plain-type` may therefore be unreadable or not fit its value; the fill refuses such a marker (D4.5) and `rotate` refuses such a secret (MiMo r3 I4). |
 
@@ -719,11 +737,14 @@ resets `YamlSource.CommentScannerForTests` in `finally`)
 | `[` × 64 then `]` × 64 / `[` × 65 then `]` × 65 | read / D4.1's depth text, line 1, column 65 (T72's `Depth64_IsRead_65_IsTooDeep`, `YamlScalarReaderTests.cs:322`) |
 | `pin: ""  # tswap: pin:plain⏎` with `CommentScannerForTests` returning a scanner that throws on `MoveNext` | D4.1's incomplete-read text; `InnerException` is null |
 | an invalid document with an evil value at the error position (each `EvilValues.Cases` value of 8 characters or more) | the message holds none of `Redaction.Variants(value)` |
+| `o: "a\uD800b"⏎` and `o: 'a\uD800b'⏎`, the lone surrogate raw (not an escape) | read; the value is the three code units as written, span `[3,8)` (probed, 18.1.1; a wordless lone-surrogate fill re-parses, GLM r4 M8) |
+| `? ""  # tswap: pin:plain⏎: x⏎` | read; the scalar before the comment is a key (`IsKey`), used by Task 4's key row |
 
 **Break-it-once**
 - Use the event span instead of `TryFindScalar`: the `&x` row fails.
 - Drop the depth counter: the 65 row fails.
 - Keep the `YamlException` as `inner`: the null-inner assertion fails.
+- Put the `YamlException`'s message into the refusal text: the evil-value row fails (GLM r4 M12).
 - Forget the BOM offset on comments (nodes kept right): the BOM row fails.
 - Return no comments when `ScanComments` returns null: the seam row fails.
 - Skip `ScanComments` and return no comments: the silent-drop row fails.
@@ -766,7 +787,8 @@ resets `YamlSource.CommentScannerForTests` in `finally`)
 - **`Legacy033MarkerTests`** (the old-version proof; the design's "Old-version refusal (T73), frozen behaviour, not
   only the regexes"):
   - **The frozen copy.** `TswapTests/Markers/Legacy033Apply.cs` holds `TswapCore/Apply.cs` as at tag v0.3.3, the whole
-    file verbatim except its namespace (`TswapTests.Markers`) and class name (`Legacy033Apply`), and `Check.cs:8`'s
+    file verbatim except its namespace (`TswapTests.Markers`), its class name (`Legacy033Apply`) and an added
+    `using TswapCore;`, and `Check.cs:8`'s
     `MarkerRegex` as `Legacy033Apply.CheckMarkerRegex`. At b1f9065 both files are still identical to v0.3.3
     (`git diff v0.3.3 b1f9065 -- TswapCore/Apply.cs TswapCore/Check.cs` is empty), so the copy is today's file. A
     header comment says the copy stays v0.3.3: it is never updated and is **exempt from every later refactoring or
@@ -775,8 +797,10 @@ resets `YamlSource.CommentScannerForTests` in `finally`)
     `ISecretLookup` that holds every name the inputs use, and classifies each input: `Refused` (a `TswapException`
     whose message starts with `Unknown marker` or is the dotted text), `Filled` (the content changed, no warning),
     `SkipsPopulated` (the "already populated" warning) or `NoMarker`.
-  - **Inputs.** Generate every combination `MarkerSyntax.Format` can write: each allowed word set from `Words`, with
-    every suffix; B5's words then join automatically. Put each `{m}` in these lines, every one expected `Refused`:
+  - **Inputs.** Generate every **worded** tail `MarkerSyntax.Format` can write that `Parse` accepts: each non-empty
+    word set from `Words`, with no suffix and with every suffix, leaving out the combinations D1's conflicts refuse;
+    B5's words then join automatically. Put each worded `{m}` in these lines, every one expected `Refused` (the
+    wordless anchors below are the only other inputs; MiMo r4 1):
     - `k: ""  # tswap: {m}`, `k: ''  # tswap: {m}`, `k: ""  #tswap:{m}`, `k: ""  # tswap : {m}`;
     - the JSON forms `"k": "# tswap: {m}"` and `"k": "# tswap: {m}",`;
     - the order row `k: "x"  # tswap: {m}`: refused, not skipped, which shows the marker check runs before the
@@ -789,13 +813,17 @@ resets `YamlSource.CommentScannerForTests` in `finally`)
     asserts that the copy's outcome equals the golden outcome for every input, and that the golden table holds every
     generated input. How to record it:
     - The released binary can run `apply` only under sudo, on a real vault; both are forbidden here. Test mode
-      (`TSWAP_TEST_KEY`) exists only in Debug builds (`CommandContext.cs:10-11`). So build **tag v0.3.3 in Debug** in a
-      scratch worktree outside this one (`git worktree add <scratch>/v033 v0.3.3`), and run its `apply <file>` on one
+      (`TSWAP_TEST_KEY`) exists only in Debug builds (`CommandContext.cs:10-11`). So build **tag v0.3.3 in Debug** from
+      an exported tree, never a second worktree (the harness forbids creating or deleting worktrees; GLM r4 I1):
+      `git archive v0.3.3 | tar -x -C <scratch>/v033`, with `<scratch>` a new folder outside this worktree, then
+      `dotnet build -c Debug` its `TswapCli` (`global.json` pins 11.0.100 at both v0.3.3 and b1f9065, so this SDK
+      builds it). Run its `apply <file>` on one
       file per input with `TSWAP_TEST_KEY` (any 64 hex characters), `TSWAP_TEST_SUDO_BYPASS=1` and `TSWAP_CONFIG_DIR`
       set to a scratch folder, after an `init` and a `create db-pw` done as v0.3.3's own `AgentEndToEndTests` does them
       (`init --tpm --password --no-recovery`, then `create`, the password on stdin).
       The outcome is read from the exit code and stderr only; never print a value.
-    - Remove the scratch worktree and folders afterwards. If v0.3.3 can't be driven this way, stop and report.
+    - Delete the scratch folders afterwards (`rm -r <scratch>`: plain folders, no git object). If v0.3.3 can't be
+      driven this way, stop and report.
     - **Ruling (controller, 2026-12-06): accepted.** The released binary can't be used: it runs `apply` only under
       sudo on a real vault, both forbidden here, and has no test mode. The Debug build runs the same `Apply.cs` source
       (the empty diff above), so its outcomes are v0.3.3's.
@@ -808,6 +836,7 @@ resets `YamlSource.CommentScannerForTests` in `finally`)
 
 **Break-it-once**
 - Let `Parse` accept a repeated word: the `pin:plain:plain` row fails.
+- Drop the `totp`-with-`plain` conflict: the `pin:totp:plain` row fails.
 - Drop the optional `:` from `SpaceFormWord`: the `pin :plain` warning row fails.
 - Drop the direct `\uFF1A` alternative: the `pin\uFF1Aplain` row fails (GLM r2 I1).
 - Give the suggestion without checking `Parse`: the `single sign-on` conflict row fails.
@@ -980,6 +1009,9 @@ and `plain-type` fields). `⏎` is LF and `␍⏎` is CRLF.
 | `{"k": "# tswap: db.username"}` as `v.json` | | the dotted text, `Apply.cs:69-77`, line 1 (MiMo r3 I3) |
 | `{"k": "# tswap: pin:json:single"}` as `v.json` | | the conflict refusal (grammar before the json-word check) |
 | `{"k": "use # tswap: pin:json"}` as `v.json`; `{"k": "x" /* # tswap: pin:json */}` as `v.jsonc` | | J6 (marker-shaped text that is no marker) |
+| `{"k": "# tswap: :plain"}` as `v.json`, through `Apply` | | D2's refusal, unknown part, tail `:plain` (D3.2) |
+| an invalid JSON document with an evil value at the error position, as `v.json` (each `EvilValues.Cases` value of 8 characters or more) | | J1; the message holds none of `Redaction.Variants(value)` |
+| `? ""  # tswap: pin:plain⏎: x⏎` | | the D4.4 refusal (the scalar before the marker is a key) |
 | `{"k": ""  # tswap: pin}` as `v.json` (an older `tocomment`'s form); `{"k": "# tswap: pin:json"` as `v.json` | | `v.json isn't valid JSON (line 1), so its markers can't be filled. Make it JSON, or give it an extension tswap fills line by line.` |
 | `[` × 65, `"# tswap: pin:json"`, `]` × 65 as `v.json` | | J2, line 1 |
 | `{"k": "# tswap: pin:json"}` as `x.json5`, as `x.ndjson` and as `x.json-seq` (each valid JSON) | | J6: JSON-family names take the JSON path |
@@ -1004,6 +1036,13 @@ For every refusal row:
 - A `:single` value holding `'`: the child's output holding its `''` form is redacted.
 - A refused `:plain` file starts no child and creates no folder, as `RunFileToken_Refusals_WriteNothing` checks.
 - A worded `.json` file is refused the same way, which proves that `run` passes `source`.
+- `{"k": "# tswap: :plain"}` as `v.json` is refused with today's "has no '# tswap:' markers" text (`ReadSource`,
+  `RunCommand.cs:523`), before the engine (MiMo r4 4).
+
+`apply` tests (in the style of `ApplyTests.Apply_WithSudo_UnchangedOutput`, `ApplyTests.cs:295-302`; GLM r4 I3):
+- `apply v.json` on `{"k": "# tswap: pin"}` exits 1 with J4 on stderr and an empty stdout. Without the file name
+  the line engine would skip it as "already populated" with exit 0.
+- `apply v.yaml` on a `:plain` file prints the plain fill.
 
 `MarkerFillVerifyTests`: `Verify` is given an original and a filled text written by hand. It returns the culprit's
 index, or -1.
@@ -1092,6 +1131,7 @@ index, or -1.
 - Decide "follows content" from `IsInline`: the `[a, b]` row gives D4.3's text and fails.
 - Let a wordless JSON marker reach the line engine: the "carries ':json'" rows fail.
 - Don't pass `source` in `run`: the worded `.json` run test fails.
+- Don't pass `filePath` in `apply` (`ApplyCommand.cs:38`): the `apply v.json` test fails (exit 0).
 - Refuse a lone surrogate for wordless markers: the wordless lone-surrogate row fails.
 
 ## Task 5: `check` reports malformed markers
@@ -1142,6 +1182,10 @@ index, or -1.
   - For both types over 200 fixed IKMs: position 0 is always in the first set, and the rest in the rest set.
   - Over 10,000 fixed IKMs, position 0 hits every character of the first set. This checks coverage; it is not a
     statistical test.
+  - **Uniform by construction** (GLM r4 M1): for each set (9 first digits, 10 digits, 52 letters, 62 letters and
+    digits), feeding each byte 0-255 once to that set's sampler accepts exactly `(256 / n) * n` bytes and maps the
+    same number, `256 / n`, onto every character; every other byte is rejected. Break-it-once: use plain `b % n`
+    without the ceiling, and this test fails.
 - **`rotate`** (a burned secret, so no sudo is needed):
   - A stored `int/int` with the current value `123456` gives a new 6-digit value that doesn't start with `0`. The
     detail is `new random value of plain-type int/int`, with no number.
@@ -1252,7 +1296,9 @@ Any other existing assertion that fails is a stop: list it in the report for the
 - B3's trial fill and its `style-not-exact` for number-shaped originals, and running the frozen v0.3.3 copy over
   extract's files (B3).
 - Writing the release notes (D3 gives the text's substance; the controller writes them).
-- The prompt text (`tswap prompt`).
+- The prompt text (`tswap prompt`). Recorded for the owner (GLM r4 M10): `Prompt.cs:167-168` tells agents a JSONC
+  file can carry a `# tswap:` line for `{{@file}}`; after T73 such a file is refused until B4. Its update belongs with
+  B4 or a prompt brief, since changing it changes the prompt's hash.
 - Moving the line engine onto the parser (#470, B7).
 - Concurrent fills and the atomicity of `run`'s copy: today's behaviour, unchanged.
 
@@ -1284,6 +1330,12 @@ This brief amends the design at ad39a01 in these places (rulings 2026-12-06):
   test-mode build of tag v0.3.3 (the same `Apply.cs`)".
 - The JSON-path texts of D3 that the design doesn't pin (too-deep, internal-error, the needs-json text without a
   suggestion, the whole-file refusal) can be added to its message list.
+- Three departures the body calls its own (GLM r4 M6):
+  - "Default position": the design's "ends with `:` or `=`" holds only in the line engine; the YAML engine refuses a
+    `KEY=""` line (D4.4), because YAML reads it as one plain scalar;
+  - "Write paths", the warning text: "the new value is of another type" becomes "the new value can't be written
+    unquoted as that type" (D9);
+  - the `plain` refusals: a leading `:` is refused as a first character (P4), and `:totp:plain` is a conflict (D1).
 
 ## Amendment history
 
@@ -1392,3 +1444,20 @@ This brief amends the design at ad39a01 in these places (rulings 2026-12-06):
   - Ruling 4: T73 consumes `JsonScalarReader`; the design's "Briefs" table is in "Design follow-up".
   - Ruling 5: the JSON-path texts are pinned as D3's table J1-J6.
   - The "Open questions" section became "Design follow-up".
+- **2026-12-06, round 5** (GLM r4: 0 Critical, 3 Important, 12 Minor; MiMo r4: 0 Critical, 1 Important, 5 Minor).
+  - **MiMo r4 1:** the legacy inputs are the worded tails only; the wordless anchors are the only other inputs.
+  - **GLM r4 I1:** the v0.3.3 build comes from `git archive v0.3.3 | tar -x`, never a second worktree, and the
+    scratch folders are deleted.
+  - **GLM r4 I2:** `Validation.MaxGeneratedLength` is made `public` (TswapCli uses it; TswapCore's only
+    `InternalsVisibleTo` is TswapTests).
+  - **GLM r4 I3:** `apply` tests on a JSON file and a `:plain` file, with a break-it-once check on `filePath`.
+  - **MiMo r4 2-6:** the 76-character set has no `:`; D5 names T72's empty-scalar span rule (also GLM r4 M12);
+    `# tswap: :plain` in JSON is scoped per entry point, with rows; the JSON path has no size cap, by design; the
+    `YamlSource` members are paired with their lines.
+  - **GLM r4 minors:** M1 per-set rejection sampling, with a byte 0-255 test; M2 `:totp:plain` is a conflict (my call,
+    fail-closed: one code in ten has a leading zero); M3 recorded in D8, not changed; M4 the conflict warnings from
+    `CommandValues` are named; M5 `EscapeForDoubleQuotes` is made `internal` and called; M6 three departures added to
+    "Design follow-up"; M7 `restore --discarded` gives no warning; M8 raw lone-surrogate row (probed: it re-parses);
+    M9 rows for a key target, `# tswap: :plain` in JSON and the JSON evil value; M10 the prompt's JSONC line recorded
+    for the owner; M11 the `plain-type` lookup precedes decryption; M12 the clamp, `using TswapCore;` and the
+    evil-value break-it-once.
