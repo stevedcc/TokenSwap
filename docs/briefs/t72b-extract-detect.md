@@ -394,8 +394,9 @@ the operator's, a word or two consecutive words of the last key equal an `exclud
       `1a2b3c4d`; `password: files` beside the dry-run line), the price of names over 64 characters, of positions and of
       a readable report; (4) a key holding a spelling of a plain hit value that no form covers, such as hex
       (`7333637233742d7077` beside `pin: s3cr3t-pw`), base32 or another encoding, base64 in a spelling
-      `SecretVariants.For` doesn't make (wrapped; and, for a value whose canonical base64 holds `+` or `/`, unpadded
-      standard base64 or padded base64url: `>>>a` gives `Pj4+YQ` and `Pj4-YQ==`), or a re-spelled value (`s3cr3t_pw`
+      `SecretVariants.For` doesn't make (wrapped; and unpadded standard base64 of a value whose canonical base64 holds `+` or `/`
+      and has padding, as `SecretVariants.For` decides: `>>>a` gives `Pj4+YQ`; padded base64url contains the unpadded
+      form and so is caught; MiMo r8 R-2, GLM r8 M-1), or a re-spelled value (`s3cr3t_pw`
       beside `pin: s3cr3t-pw`) (GLM r7 M-1, M-2); and a
       `data:` value whose base64 is wrapped, unpadded or base64url, which adds no decoded member (MiMo r5 C, r6 C1, GLM
       r6 M-1: the canonical base64 and the unpadded base64url are forms, `SecretVariants.cs:105-111`). Paths are the
@@ -403,7 +404,7 @@ the operator's, a word or two consecutive words of the last key equal an `exclud
       recorded for #518.
   - **The forms** of a member: itself, its NFC and NFD forms, and the texts of `SecretVariants.For` (raw, ignoring
     case). `NameForm` is the name-part transformation below (lower-case, `[^a-z0-9_-]` to `-`, runs collapsed, ends
-    trimmed). The member's, NFC and NFD forms' `NameForm`, when not empty, are also compared with the component's
+    trimmed). The member's, NFC and NFD forms' `NameForm` (never a `SecretVariants.For` text's), when not empty, are also compared with the component's
     `NameForm`: contained (S) or a whole token (N), so `Secret` against `secret` and `x.y` against `x-y` match (MiMo r4
     m4, GLM r4 M-6). A component is also compared in two copies, made with D4's decoders (MiMo r5 B): once
     percent-decoded, so a key holding `hunter%32` meets `hunter2` (MiMo r4 I1), and with format characters removed, so
@@ -637,8 +638,8 @@ file load, `rule remove attach-setting` and the rule line (B3 adds `rule add|mov
   - `remove attach-setting` matches the entry whose `location` equals the text (which must pass `AttachEntry`'s
     location grammar). It needs no vault and no terminal. Its output is the same `Removed …` line and idempotent note,
     with `<list>` `attach_settings` (GLM r3 M-8).
-- **`rule list`** needs no sudo and no vault and writes nothing. It prints, each line through
-  `Validation.TerminalSafeLine`: the built-in key words and pairs, vendor prefixes and key exclusions; the operator file
+- **`rule list`** needs no sudo and no vault and writes nothing. It prints, each component through
+  `Validation.TerminalSafeLine` before the line is composed (never the composed line; MiMo r8 R-3, GLM r8 M-2): the built-in key words and pairs, vendor prefixes and key exclusions; the operator file
   as `<path>` and its lists, or `(none)`, `(ignored: <reason>)`, `(invalid: <reason>)` or `(not supported on Windows)` (where only the
   mount namespace is unproved, the file is listed after the mount warning); each `attach_settings` entry as `<id>  <location>`, **never its `value_mac`**; then
   the current folder's repository file as `<path>` and its `key_words`, or `(none)`, or `(invalid: <reason>)`. Exit 0.
@@ -722,7 +723,8 @@ The design's section of that name, built vault-free. Nothing here changes what i
 ### D11. The report and `--json`
 
 Everything goes to stdout, in this order: the file blocks; the possibly-settings section; the summary; the git warning;
-the dry-run line; the operator-rules line. Every line passes `Validation.TerminalSafeLine`. File and folder names are
+the dry-run line; the operator-rules line. Every component passes `Validation.TerminalSafeLine` before the line is
+composed; the composed line is not run through it again (D7). File and folder names are
 printed as they are: a value inside a file name is the stated limit (design, "Key scalars").
 
 ```
@@ -1122,7 +1124,8 @@ ElevationLookup = () => false }, args)`, `ExtractCommand.Harden` replaced by a r
   advice.
 - **Round-5 to round-7 rows:** a key `czNjcjN0LXB3` beside `pin: s3cr3t-pw` gives `[key]` (a form), and a key
   `7333637233742d7077` there is printed (residual (4)) (MiMo r6 C1); a key `Pj4-YQ` beside `pin: '>>>a'` gives
-  `[key]` (the unpadded base64url form) and `Pj4+YQ` is printed (GLM r7 M-1); `v1` beside `password: ""` printed (MiMo r4 C1); a key path long enough to shorten beside `pin:`
+  `[key]` (the unpadded base64url form), so does `Pj4-YQ==` (containment), and `Pj4+YQ` is printed (GLM r7 M-1, MiMo
+  r8 R-2); `v1` beside `password: ""` printed (MiMo r4 C1); a key path long enough to shorten beside `pin:`
   set to the hash's first 4 hex digits (`ExtractNaming.HashForTests`, an `internal static` set in `StaticSeamCollection` and reset in `finally`; MiMo r5 E): the hash printed, the name otherwise judged (MiMo r4
   C2); `xhunter2hunter2y` beside `note: hunter2hunter2` printed, a key `hunter2hunter2` there `[key]` (MiMo r4 I2); a
   key `s3cr3t-pw` beside a Secret's `data: {a: czNjcjN0LXB3}` (base64 of `s3cr3t-pw`) gives `[key]`, and a key
@@ -1226,11 +1229,23 @@ skips empty values and the null and bool spellings it lists); a V value under `n
 an entropy value under `note`; a capability URL under `note`; `${X}` under `password`; a secret in a trailing
 comment; a value under `data:` of a `kind: Secret` document; and a V-shaped key (GLM r1 minor 4). It runs `extract --dry-run --json` and the text form in process.
 
-**The seams Task 8 sets** (GLM r7 I-1): `ExtractCommand.Harden` to a recorder; `NamespaceProbe.Calls` to a proved fake
-for most runs and to a not-proved fake (a foreign user inode) for a share of them; `DetectionRulesFile.Location` to a
-fake file system holding a valid operator file with the run's attach entries for most runs, an untrusted one (a
-group-writable parent, so the ignored warning names its real path) for a share, and one with a duplicate
-`exclude_keys` entry for a share; a hardening recorder that fails its step for a share.
+**The seams Task 8 sets** (GLM r7 I-1, r8 I-1, I-2), on every host, so every CI leg runs the same cases:
+`DetectionRulesFile.Location` to a record with **`Platform = Linux`** (the fake probe and file system are pure) and a
+fake file system; `NamespaceProbe.Calls` to a proved fake; `ExtractCommand.Harden` to a recorder; and
+`ExtractCommand.FileFactsForTests` (an `internal static` `IExtractFileFacts`, null for the real one, set in
+`StaticSeamCollection` and reset in `finally`). The shares are deterministic, by the file's index `i` (MiMo r8 nit a):
+- most runs: the proved probe and a valid operator file holding the run's attach entries;
+- `i % 11 == 1`: a not-proved probe (a foreign user inode): D8's warning;
+- `i % 11 == 2`: an operator file with a group-writable parent: D9's ignored warning with its real path;
+- `i % 11 == 3`: an operator file with a duplicate `exclude_keys` entry and a `key_words` entry `password`: the
+  duplicate-entry and built-in-word warnings (MiMo r8 R-4);
+- `i % 11 == 4`: a hardening step that fails;
+- **throwing runs** (GLM r8 I-1 option (a), the controller's ruling): `i % 11 == 5`, an operator file, and `i % 11 ==
+  6`, a repository file, each holding a foreign property whose name is an `EvilValues` case (D9's `property <n>`
+  message); `i % 11 == 7`, a missing path beside the generated file (D2's message); `i % 11 == 8`, `FileFactsForTests`
+  throwing `InvalidOperationException` with an `EvilValues` value as its message (D12's internal-error text). Each
+  asserts exit 1, empty stdout, and that the normalised `ex.Message` caught from `CommandRegistry.Dispatch` is in
+  `ReportTemplates.ExceptionLines`; I1's item rule doesn't apply to them.
 
 For every generated file:
 
@@ -1243,7 +1258,7 @@ For every generated file:
     written, `ReaderShapes.GeneratedFile.Token`, and `JsonEncodedText.Encode` with the default and `UnsafeRelaxedJsonEscaping` encoders; MiMo r5 D) appears
     in the file-derived text of stdout, stderr or the JSON. That text is exactly what (c)'s marks enclose, minus `Path`
     text (its spans and a name's stem, known from the recorded `RedactedText`'s parts) and minus D7's generated text;
-    outside the marks, (c) holds every line and every unmarked JSON value to fixed text, so a line number, a count, a JSON property name or a
+    outside the marks, (c) holds every line and every unmarked JSON string value to fixed text, so a line number, a count, a JSON property name or a
     fixed text can't fail (a) (residual (3); MiMo r4 m2, r5 F1). **Generated text is recognised only where D7's
     grammar puts it** (GLM r6 M-3): an index wherever the key path has one (first, after a segment or after another index; GLM r7 M-3), `docN` right
     after the stem, `@N` and `~N` at the
@@ -1261,17 +1276,21 @@ For every generated file:
     `rule`, the notes' `keyPath`) is wholly marked, its positions, generated text and stem inside the marked span; `ruleNote`, `(comment)` and `(root)` are fixed text. In the text
     report, each line, with marked spans replaced by `<x>` and digit runs by `<n>`, equals one of the templates in
     `ReportTemplates.Lines`, the production list the renderer itself uses (MiMo r3 m4: no test copy to drift).
-    **Stderr lines extract writes itself** (D8's R5 warning, D9's ignored and duplicate-entry warnings, the hardening
-    warnings), the same way, each equal one of `ReportTemplates.StderrLines`. That list is a **pinned copy** of those
-    texts (TswapCore writes some of them and can't read a TswapCli list); `StderrTemplatesTests` catches drift by
-    producing each of them through its real code path (the seams below) and matching it against the list, and by
-    asserting the list holds no template no path produced. **Exception texts** are checked at the throw, not on
+    **Stderr lines extract writes itself** (D8's R5 warning, D9's ignored, duplicate-entry and built-in-word warnings,
+    the hardening warnings), the same way, each equal one of `ReportTemplates.StderrLines`. That list is a **pinned
+    copy** of those texts (TswapCore writes some of them and can't read a TswapCli list). `StderrTemplatesTests` (Task
+    8, `[Collection(StaticSeamCollection.Name)]`; GLM r8 M-4) catches drift: it produces each template through its real
+    code path (the seams above; the hardening texts by calling `ProcessHardening.HardenExtract` with a failing step per
+    platform, as `ExtractHardeningTests` does), matches it against the list, and asserts the list holds no template no
+    path produced; it does the same for `ExceptionLines`, whose `rule`-command entries come from Task 5's rows, not from
+    I4. **Exception texts** are checked at the throw, not on
     stderr (`CliRunner.PrintError` runs a whole message through `TerminalSafe`, `CliRunner.cs:46-47`): the test calls
     `CommandRegistry.Dispatch`, catches the `TswapException`, and normalises `ex.Message` like a report line against
     `ReportTemplates.ExceptionLines` (the texts of D1, D2, D9, D12 and the `rule` commands), so no `❌ Error:` template
-    exists. **Every `--json` record** holds exactly D11's properties for its kind, and every unmarked property value
+    exists; the caught message's marked text is judged by (a) too. **Every `--json` record** holds exactly D11's properties for its kind, and every unmarked **string** property value
     (`status`, `action`, `reason`, `code`, `shape`, `ruleNote`, `operatorRules`, `operatorRulesReason`, `cause`,
-    `reused`) is one of D11's fixed values (GLM r6 I-1, r7 M-4). So no file-derived text reaches any output unmarked,
+    `reused`) is one of D11's fixed values; positions, counts and flags stay unmarked (residual (3); GLM r6 I-1, r7 M-4,
+    MiMo r8 R-5). So no file-derived text reaches any output unmarked,
     and (b) covers every marked span;
   - no rule name but `capability-url`. Failures name the case and shape, never the value.
   - The generator plants, beside the planted value, keys holding it (1 to 3 characters under `pin`; silenced ones under
@@ -1284,8 +1303,10 @@ For every generated file:
   never-suggest cause.
 - Nothing written: every file's bytes and the folder listing unchanged.
 
-Floors: each scan stderr line (D8's warning, D9's ignored warning with its real path, the duplicate-entry warning, a
-hardening warning) produced and matched at least once (GLM r7 I-1); every reason in D6's outcomes table and `key` (MiMo
+Floors: at least one variant of each of the five scan stderr kinds (D8's warning, D9's ignored warning with its real
+path, the duplicate-entry warning, the built-in-word warning, a hardening warning) produced and matched (GLM r7 I-1,
+r8 M-3; every template is `StderrTemplatesTests`' job); every `ExceptionLines` entry a scan can produce (D2's missing
+path, D9's property message for each file, D12's internal error) produced and matched at least once (GLM r8 I-1); every reason in D6's outcomes table and `key` (MiMo
 r2 minor 7), and each action at
 least once per format where the format can produce it; each plant kind at least 10 times; each `EvilValues.Cases` case
 at least once. The test stays under 20 s.
@@ -1294,9 +1315,9 @@ Break-it-once: (a) classify anchored values as converted: I1 fails with a count;
 one plant kind never fire: its floor fails; (d) put back a 4-character redaction floor: I4 (b) fails; (e) leave silent
 hit values out of the redaction set: I4 (b) fails; (f) print one file-derived field as a plain string (the `field` of a
 `would-attach` item): I4 (c) fails; (g) write one file-derived string to stderr outside `OutputRedaction`: I4 (c)
-fails; (h) add a JSON property holding it: I4 (c) fails (GLM r6 I-1); (i) change one word of D8's warning in the
-production text only: `StderrTemplatesTests` fails; (j) put a key's text into an exception message outside
-`OutputRedaction`: the Dispatch check fails (GLM r7 I-1).
+fails; (h) add a JSON property holding it: I4 (c) fails (GLM r6 I-1); (i) change one word of D8's warning, then of a
+hardening warning, in the production text only: `StderrTemplatesTests` fails each time; (j) print the hostile
+property's name in D9's message instead of `property <n>`: the throwing runs' check fails (GLM r7 I-1, r8 I-1, M-4).
 
 ### Task 9: the real-kernel tests (opt-in)
 
@@ -1499,3 +1520,14 @@ Not touched: `TswapCore/Yaml/`, T72's readers and `ScannedModel.cs`, `Apply.cs`,
     named), M-3 (an index anywhere), M-4 (unmarked JSON values held to D11's fixed values).
   - **MiMo nit (audit trail):** round 7's "GLM r6: 6 Minor" were M-1 to M-6; M-1 was folded with MiMo C1 and the other
     five are listed there.
+- **2026-12-06, round 9** (GLM r8: 2 Important, 4 Minor; MiMo r8: 1 Important, 4 Minor, 2 nits). Controller ruling:
+  GLM's option (a).
+  - **GLM I-1 / MiMo R-1:** Task 8 gains deterministic throwing runs (hostile property names in both rules files, a
+    missing path, a throwing `ExtractCommand.FileFactsForTests`), each checked against `ExceptionLines`, with a floor;
+    `rule`-command entries are Task 5's; (j) now targets D9's message.
+  - **GLM I-2:** `Platform = Linux` on every host for Task 8's seams.
+  - **MiMo R-2 / GLM M-1:** residual (4) is unpadded standard base64 of a value whose canonical base64 holds `+` or `/`
+    and has padding; padded base64url is caught by containment (row).
+  - **Minors:** MiMo R-3 / GLM M-2 (per-component `TerminalSafeLine` in D9 and D11), R-4 (the built-in-word warning), R-5
+    (string values), the nits (deterministic shares; `NameForm` never over `SecretVariants` texts); GLM M-3 (floor per
+    kind), M-4 (`StderrTemplatesTests` placed, real hardening texts, (i) covers one).
