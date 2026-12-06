@@ -1,0 +1,1110 @@
+# Brief T72b: `tswap extract --dry-run` detects secrets and reports them without a value (#171)
+
+This body is authoritative; the amendment history at the end is a record only.
+
+Milestone 0.4.0. The second half of brief B1 of the #171 design. Base `origin/main` at b1f9065 (T72 merged: the YAML
+layer and the two readers). Branch `brief/t72b`. Every citation is at b1f9065.
+
+Read first, in this order:
+
+- AGENTS.md and CLAUDE.md;
+- the design, `docs/design/2026-12-171-bootstrap-design.md` at ad39a01 (`git show
+  ad39a01:docs/design/2026-12-171-bootstrap-design.md`; both reviewers approved it at round 17), sections "The
+  command", "Detection" (all of it, "Settings beside a secret" and "Key scalars" included), "Rule files", "Parsing",
+  the refusal table, "Ingest" (names only), "Threat model", "Briefs" and "Tests". The design names this brief
+  `t72b-extract-detect-report.md`; this file is that brief;
+- `docs/briefs/t72-extract-parse.md`, D2-D5: the readers this brief consumes;
+- the code: `TswapCore/Extract/ScannedModel.cs`, `YamlScalarReader.cs`, `JsonScalarReader.cs`,
+  `TswapCore/Yaml/YamlSource.cs`; `TswapCli/CliRunner.cs` (`:23-34`), `TswapCli/CommandRegistry.cs` (`:13-49`),
+  `TswapCli/ICliCommand.cs`, `TswapCli/CommandContext.cs` (`ElevationLookup` `:195`, `RequireSudo` `:467`),
+  `TswapCli/CliJson.cs` (`:56-66`), `TswapCore/Agent/ProcessHardening.cs`, `TswapCore/Broker/BrokerNative.cs`
+  (`RealPath` `:186`, `LStat` `:224`, `Identify` `:278`), `TswapCli/FilledFilesNative.cs` (`LinkCount` `:16`),
+  `TswapCore/Agent/UnixLockFile.cs`, `TswapCore/Keyring/UnixDirectoryFsync.cs`, `TswapCore/Validation.cs`
+  (`TerminalSafeLine` `:108`, `MaxIngestedLength` `:134`, `ValidateName` `:143`),
+  `TswapCore/Fields/FieldSecretCheck.cs`, `TswapCore/Redact.cs` (`WithMatcher` `:80-100`);
+- the tests: `TswapTests/Extract/ReaderShapes.cs`, `TswapTests/EvilValues.cs`, `TswapTests/FleetMachine.cs`,
+  `TswapTests/VaultFreeCommandTests.cs`, `TswapTests/Docs/CommandReferenceTests.cs`, `TswapTests/StaticSeamCollection.cs`.
+
+The standard rules hold:
+
+- one commit per task, in the order given; **test first, every task**: write the task's tests, run them and quote the
+  failures in your notes, then write the code. A test that pins behaviour that already holds passes as soon as it is
+  written; its break-it-once mutation is then the evidence;
+- a break-it-once check per key test: name in the commit message which line you changed and which test failed;
+- `./runtests.sh --unit` after each task, the full `./runtests.sh` at the end;
+- no hardware suites, `ykman`, `sudo`, real YubiKeys, FIDO2 keys, TPMs or Secure Enclaves, and never
+  `~/.config/tswap`;
+- commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` and name their paths
+  (`git commit -F msg -- <paths>`); no push, merge or rebase;
+- stop and report when the brief can't be built as written;
+- **no existing test's assertion changes** except the one named in "Existing tests";
+- no message, report line, `--json` field, exception text or custom test failure text holds a value from a scanned
+  file, or any form of one;
+- no real clock, no sleeps.
+
+## What is wrong (evidence)
+
+T72 gave tswap two readers that return every scalar and comment of a YAML or JSON text with its span and key path
+(`TswapCore/Extract/ScannedModel.cs:79-96`), but nothing calls them: there is no `extract` command
+(`TswapCli/CommandRegistry.cs:13-49` lists none), no detection, no rules file and no report. A user adopting tswap on a
+repository still has two ways in: `sudo tswap add`, one value at a time, or letting the agent read the file (#171).
+
+Three constraints from the code shape this brief:
+
+- `CliRunner.Run` prints any exception's message (`TswapCli/CliRunner.cs:29-32`), and parser messages can hold the
+  input (T72, "Why"). Every exception this brief's code can meet must be caught where it is made.
+- `ProcessHardening.HardenHolder` throws on Linux when `prctl(PR_SET_DUMPABLE, 0)` fails
+  (`TswapCore/Agent/ProcessHardening.cs:51-54`), and the CLI is deliberately left dumpable
+  (`ProcessHardening.cs:68-75`). extract needs its own best-effort step.
+- `Validation.MaxIngestedLength` is `private` (`TswapCore/Validation.cs:134`); this brief needs it.
+
+**A design defect found while drafting (probed, .NET SDK 11.0.100).** The design's `host` setting shape accepts "an
+IPv4 address (`Uri.HostNameType == IPv4`)". `System.Uri` reads a bare number as IPv4: `new Uri("http://246813")` gives
+host `0.3.196.29`, type `IPv4`, path `/`; `http://12` gives `0.0.0.12`; `http://127.1` gives `127.0.0.1`. So the design's
+own worked example, `password_length: 246813` ("no: more than 5 digits"), would be suggested through `host`. D10
+tightens the IPv4 case to a dotted quad as written.
+
+## What this brief adds
+
+- `tswap extract --dry-run [--json] [--prefix P] <file-or-folder ...>`: reads YAML and JSON files, detects secrets,
+  names them, lists settings beside them, and reports what a real run would do, without the vault and without a value
+  or any form of one. **Every T72b run is a dry run**: without `--dry-run` it refuses (D1).
+- The R5 namespace check (D8) and the root-owned operator rules file (D9), which extract applies only where R5 proves
+  the namespaces.
+- `tswap extract rule list` and `sudo tswap extract rule add|remove key-word|value-prefix|exclude-key|exclude-path
+  <text>`, and `sudo tswap extract rule remove attach-setting <location>` (D9).
+
+**Interfaces for later briefs:**
+
+- **B3** consumes `ExtractScan.Run`'s result (Task 6): files, items (span, value, key path, redacted path, style,
+  position, action, reason, name, reused), notes, suggestions and the loaded rules. B3 adds the vault (F detection,
+  reuse, vault collisions, `elsewhere`, key redaction by stored value), the writes, `rule add|move attach-setting`, and
+  removes the dry-run-only refusal. This brief sanctions in advance B3's changes to the tests named
+  `*_RefusesInThisVersion` (D1, D9) and the vault-free command list (see "Existing tests").
+- **T73** owns the marker grammar. Until B3 swaps it in, this brief recognises markers with D6's regular expressions.
+- **B5a and B5b** flip the reasons `block`, `position` and `flow`.
+
+## Design decisions
+
+Decisions the design left open, or that tighten it toward fail-closed, are marked **(T72b)**. Everything else is the
+design's, stated here once in the form the code needs.
+
+### D1. The command
+
+- `HelpUsage`, exactly (so `CommandReference.Subcommands` yields `["rule"]`):
+
+  ```
+  extract [--dry-run] [--json] [--prefix P] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text>
+  ```
+
+- Description: `Find secrets in YAML and JSON files (never prints a value)`. `RequiresSudo` false. `NeedsVault`
+  **false** (T72b: this version opens no vault, and the `rule` commands must never resolve the invoking user's config
+  folder; B3 sets it back to true). Registered right after `tocomment`.
+- The whole of `Execute`, the `rule` path included, runs inside D12's catch.
+
+`Execute` for a scan, in order. Each step that refuses exits 1 with nothing on stdout (`--json` included) and nothing
+read:
+
+1. `args[0] == "rule"`: D9.
+2. **Privilege, on every OS:** when `ctx.ElevationLookup?.Invoke() ?? Environment.IsPrivilegedProcess` is true,
+   `TswapException("extract runs as the vault user, without sudo or elevation (an operator mode isn't built yet).")`.
+   `SudoBypass` doesn't count as privilege here.
+3. **Options**, strict: `--dry-run`, `--json` and `--prefix <P>`, anywhere before `--`; after `--`, every word is a
+   path. A word starting with `-` that is none of them, a repeated option, `--prefix` without a value, or no path is
+   `UsageException($"{ctx.Prefix} {HelpUsage}")`. `JsonFlag.Consume` is not used: it would remove a path named
+   `--json` after `--`. `--prefix` is sanitised as a name part (D7) and refused when that leaves it empty:
+   `--prefix must hold a letter, a digit, '_' or '-'.`
+4. **No `--dry-run`** (GLM r17 M-6, MiMo r17 minor 6): `TswapException("'tswap extract' can only do a dry run in this
+   version; run it with --dry-run.")`, exit 1, after the privilege check and before R5 and any input.
+5. **Hardening** (D8), before any input is read.
+6. **R5** (D8) on Linux, then the operator rules file (D9), then each input's repository file (D9).
+7. The inputs are found and read (D2), judged (D3-D6), named (D7), and settings listed (D10).
+8. The report (D11) and the exit code (D12).
+
+Every input is read and judged **before any output on stdout**. Warnings (D8, D9) go to stderr as they arise.
+
+### D2. Inputs
+
+- Each path is resolved against `ctx.Env.CurrentDirectory()`. A path that doesn't exist:
+  `TswapException("<path>: no such file or folder; nothing was read.")`, exit 1 (the path through
+  `Validation.TerminalSafeLine`).
+- **Identity** is the real path: `BrokerNative.RealPath` on Unix, `Path.GetFullPath` on Windows. A file reached twice
+  (named twice, or a folder and a file in it) is judged once, compared ordinally.
+- **Order:** inputs in argument order; inside a folder, ordinal order of the relative path.
+- **The display path** of a file is its real path relative to its work tree's root, or to the current folder's real
+  path outside a work tree, with `/` separators; a file outside both shows its real path. The **work tree** is the
+  nearest folder at or above the file's folder holding a `.git` folder or file. `exclude_paths` (D9) matches the same
+  relative path, and never matches a file outside both.
+- **Walks** never follow a symbolic link. A `.git` folder met in a walk is skipped, neither listed nor counted
+  **(T72b**: the design's not-read list names `.git/`; listing it would make every walk of a repository exit 2).
+
+| Input | Outcome, reason code |
+|---|---|
+| `.yaml`, `.yml` (YAML), `.json`, `.jsonc` (JSON), ignoring case | read |
+| a path named on the command line inside, or being, a `.git` folder | not read, `git-folder` |
+| a symbolic link (file or folder), named or met | not read, `symlink` |
+| matched by an `exclude_paths` entry; a folder a `/**` entry matches is listed once and not descended into | not read, `excluded` |
+| `<name>.<12 of [0-9A-F]>.tmp` whose `<name>` has a YAML or JSON extension (a `WriteAtomic` temporary, `TswapCore/FileOwnership.cs:163`) | not read, `crash-temporary` |
+| `*.tpl`, or a file below a folder named `templates` whose parent holds `Chart.yaml` (both names ignoring case) | not read, `helm-template` |
+| met in a walk: `.xml`, `.config`, `.toml`, `.ini`, `.cfg`, `.conf`, `.properties`, `.tfvars`, `.hcl`, `.pem`, `.key`, `.p12`, `.pfx`, a name that is `.env` or starts `.env.`, and **(T72b)** a name holding `.yaml.`, `.yml.`, `.json.` or `.jsonc.` (`values.yaml.bak`), ignoring case | not read, `config-like` |
+| named on the command line, any other extension | not read, `unsupported-type` |
+| met in a walk, any other extension | counted only ("other files not read") |
+| Unix: more than one hard link (`IExtractFileFacts.LinkCount`; null counts as unreadable) | not read, `hard-link` |
+| Unix: owner isn't the effective uid | not read, `not-owner` |
+| read-only: Unix, no owner-write bit; Windows, `FileAttributes.ReadOnly` | not read, `read-only` |
+| over 4 MiB (4,194,304 bytes; exactly 4 MiB is read) | not read, `too-large` |
+| can't be listed, examined or opened | not read, `unreadable` (a folder is listed under its own path) |
+| not strict UTF-8 (`new UTF8Encoding(false, true)`; its exception caught at the call and kept nowhere) | not read, `not-utf8` |
+| a reader's `ReadFailure` | not read, its reason (`parse-error`, `too-deep`, `internal-error`) with its line and column when known |
+
+- **Precedence:** the first row that applies, in the table's order.
+- **The size cap comes before the parser** (controller note). YamlDotNet scans a whole same-line flow collection in
+  one batch before it returns the first token (T72's amendment history, GLM a1 §1), so the readers' depth check and
+  progress bound can't limit that work. The size is taken from the open handle before the read, the read stops at
+  4 MiB plus one byte (a file that grew is `too-large`), and no reader is called for a file over the cap.
+- **YamlDotNet's flow limit** (T72's tripwire `YamlScalarReaderTests.AnchoredFlowMappingValue_BeforeAnotherEntry_IsAParseError`,
+  `TswapTests/Extract/YamlScalarReaderTests.cs:357`): YamlDotNet 18.1.1 refuses an anchored value inside a flow
+  mapping followed by another entry (`{a: &x v, b: c}`), so such a file is `parse-error` and not read. That fails
+  closed; the docs say so (Task 10).
+- **Bytes** are zeroed (`CryptographicOperations.ZeroMemory`) as soon as the file is judged, also on every failure.
+  YAML is decoded strictly and the text given to `YamlScalarReader.Read`; JSON is decoded strictly to validate it, and
+  the bytes given to `JsonScalarReader.Read`.
+- Hard links aren't checked on Windows, which has no .NET API for them (Windows takes the compromise).
+- The file facts come through `IExtractFileFacts` (TswapCore): `LinkCount`, `Owner`, `EffectiveUid`, `Mode`,
+  `IsReadOnlyAttribute`, `IsLink`. TswapCli implements it as `ExtractFileFacts` over `FilledFilesNative.LinkCount` and
+  `BrokerNative.LStat`, so the core takes no TswapCli dependency.
+
+### D3. Words and K, the key-name rule
+
+- **Words** of a key: split at every character that is not a letter or digit (`Rune.IsLetter`, `Rune.IsDigit`), and
+  inside a run of letters and digits at each of: lower-case to upper-case (`dbPassword`), an upper-case letter followed
+  by a lower-case one after an upper-case one (`APIKey` gives `API`, `Key`), letter to digit and digit to letter
+  (`password2`, `oauth2Token`). Each word is lower-cased with `ToLowerInvariant`. **(T72b:** this widens the design's
+  `_ - .` and camelCase split; it can only add words.)
+- **The last key** of a scalar is the last `Text` segment of its key path; indices are skipped, so sequence entries
+  are judged under their list's key. A path whose last non-index segment is `Complex`, `Alias` or `Undecodable` has no
+  last key, and K can't hit.
+- **K hits** when a word of the last key, or two consecutive words, equals an entry, or equals an entry with one `s`
+  added to its last word **(T72b:** `api_keys`, `client_secrets`, `tokens`). Entries:
+  - words: `password`, `passwd`, `pwd`, `pass`, `passphrase`, `passcode`, `pin`, `secret`, `token`, `apikey`,
+    `credential`, `credentials`, `dsn`, `auth`, `otp`, `totp`, `hotp`, `cvv`, `cvc`, `authorization`;
+  - pairs: `api key`, `access key`, `secret key`, `private key`, `client secret`, `connection string`, `verification
+    code`, `recovery code`, `recovery codes`, `backup code`, `backup codes`, `mfa code`, `sms code`, `security code`;
+  - the operator rules file's and the repository file's `key_words` (one word, or a pair written with one space).
+- **The pair name** **(T72b**; T72 D2 provides `PairName` for it): a value scalar's `PairName`, split into words, is
+  judged by K as the last key is (`env: [{name: DB_PASSWORD, value: x}]`). Exclusions and setting keys still look at
+  the last key itself.
+
+### D4. V, Kubernetes, entropy, comments and keys
+
+**V, value shapes, whatever the key.** "Delimited" means not preceded and not followed by a character of
+`[A-Za-z0-9_.-]`.
+
+| Shape | Rule |
+|---|---|
+| PEM private key | a line holding `-----BEGIN ` and ending `PRIVATE KEY-----`, anywhere in the value |
+| JWT | anywhere, delimited: `eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*` |
+| vendor prefix | anywhere, delimited: one of `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`, `glpat-`, `glrt-`, `sk-`, `sk_live_`, `sk_test_`, `rk_live_`, `xoxb-`, `xoxp-`, `xoxa-`, `xoxs-`, `npm_`, `hf_`, `shpat_`, `AIza`, or an operator `value_prefixes` entry, then at least 8 of `[A-Za-z0-9_-]`; or `AKIA` or `ASIA`, then exactly 16 of `[0-9A-Z]` **(T72b:** the prefixes beyond the design's list, `ASIA`, delimiting and the 8-character rest, so `sk-SK` doesn't hit) |
+| URL with a password | anywhere: `[A-Za-z][A-Za-z0-9+.-]*://` whose authority (to the first `/`, `?`, `#` or the end) holds an `@`, the part before the last `@` holding a `:` followed by at least one character |
+| assignment | `NAME=` followed by at least one character that isn't white space, `;`, `&`, `"` or `'`. `NAME` is the longest run of `[A-Za-z0-9_-]` before the `=`, standing at the value's start or after white space, `;`, `&`, `?`, `,`, `"`, `'`, `(`, `[`, `{`, `\|`, `<`, `:` or `.`; leading `-` are dropped (`--password=x` gives `password`). `NAME` is compared ignoring case, `-` and `_` alike, and matches when the whole name is one of `access_token`, `refresh_token`, `id_token`, `security_token`, `client_secret`, `api_key`, `x_api_key`, `private_key`, `secret_key`, `access_key`, `sig`, `signature`, `x_amz_signature`, `x_amz_security_token`, `x_goog_signature` or a single-word built-in K word, or when its last word (split on `-`/`_`) is a single-word built-in K word (`DB_PASSWORD`). `key` matches only as the whole name, and only when its value (the raw text to the next `&`, `;`, white space or quote) has 20 or more characters. `code` is no name. Only built-in words count, so no file can make the assignment rule an oracle. This covers the design's connection-string rule (`Password=`, `Pwd=`) |
+
+**Kubernetes** **(T72b:** JSON included). Every value scalar at key path `data.<one text segment>` or
+`stringData.<one text segment>` of a YAML document, or of a JSON file, whose root mapping holds a scalar `kind` equal
+(ordinal) to `Secret`, is a Kubernetes hit, whatever its key. Nested `data:` keys elsewhere are ordinary keys.
+
+**Entropy** (judges value scalars and keys, never comments). A hit when the decoded text has at least 20 code points
+(`Rune`s), no white space, both a letter and a digit, none of `/`, `.`, `:`, and a Shannon entropy over its code points
+of at least 3.5 bits each. Pure hex (`\A[0-9A-Fa-f]+(?:-[0-9A-Fa-f]+)*\z`, UUIDs included) is no hit when the last
+key has a word among `sha`, `hash`, `integrity`, `digest`, `checksum`, `commit`, `revision`, `etag`; elsewhere it is
+judged like any value.
+
+**Comments** (`ScannedComment.Text`). A comment is judged by V and by rule C's trigger 1 (a URL or bare host on the
+capability-host list, D5) only. A hit is one suspicious item at the comment's line, key path `(comment)`. A leading
+marker is skipped first: in YAML, a match of `\A\s*tswap\s*:\s*[A-Za-z0-9_-]{1,64}(?::[A-Za-z0-9]+)*` at the start of
+the text; the rest of the comment is still judged.
+
+**Keys** (design ruling R2). A key scalar is judged by V and entropy only, never by K, C or exclusions:
+
+- a V hit: an item, left in place, reason `key` (stored by B3);
+- an entropy hit: a suspicious item;
+- `KeySegment.Undecodable`: no item; the segment is redacted (D7).
+
+### D5. C, capability URLs
+
+C searches every value scalar's decoded text, not only whole values.
+
+- **A URL** is any substring starting `http://` or `https://` (ignoring case) and running to the first white space,
+  `"`, `'`, `<`, `>`, `` ` ``, `)`, `]`, `}`, `,` or `;`.
+- **Its host:** the authority (after `://`, to the first `/`, `\`, `?` or `#`), percent-decoded once (an invalid
+  `%` sequence stays as written), with U+3002, U+FF0E and U+FF61 read as `.`, lower-cased with `ToLowerInvariant`,
+  user info (to the last `@`) and port (`:` and digits at the end; a `[…]` literal keeps its brackets) removed, every
+  trailing `.` stripped. An empty host leaves the URL to the bare-host search below, which covers its text.
+- **Host candidates:** in a copy of the value with U+3002, U+FF0E and U+FF61 read as `.`, every match, left to right,
+  of `(?<![A-Za-z0-9-])[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+`, lower-cased with `ToLowerInvariant`. A **host-looking
+  token** is a candidate immediately followed by `/`.
+- **The capability-host list:** `ntfy.sh`, `trycloudflare.com`, `ngrok.io`, `ngrok.app`, `ngrok-free.app`,
+  `ngrok-free.dev`, `loca.lt`, `hooks.slack.com`, `discord.com`, `discordapp.com`, `hooks.zapier.com`, `nosnch.in`,
+  `we.tl`, `wetransfer.com`, `interact.sh`, `oast.fun`, `oast.live`, `oast.me`, `oast.online`, `oast.pro`, `oast.site`,
+  `burpcollaborator.net`. A host or candidate is **listed** when it equals an entry or ends in `.` plus one.
+- **Hook stems:** `hook`, `webhook`, `callback`, `catch`, `trigger`. **Capability-word stems:** those five and
+  `notif`, `notify`, `topic`, `invite`, `shar`, `sign`, `presign`, `capab`.
+- **Triggers** (any one is a C hit):
+  1. a URL whose host is listed, or a listed host candidate;
+  2. a URL with a path segment (the text after the authority to the first `?` or `#`, split on `/` and `\`, each
+     segment percent-decoded once and lower-cased) any of whose words (split on every character outside `[a-z0-9]`)
+     starts with a hook stem (`catch.php`, `hooks-v2`, `%63atch`, `github-webhook`);
+  3. a value holding a URL, a listed host candidate or a host-looking token, under a key path any word of any of whose
+     `Text` segments (D3's words) starts with a capability-word stem (`webhooks_url`, `notifications.url`).
+- **The fallback** (not a C hit): a value scalar under such a key path with no C hit, if it is a non-empty **string
+  scalar** (a JSON string; in YAML, any non-plain scalar, and a plain one that D6's resolver doesn't type as null,
+  bool, int or float), sequence entries included.
+- What keeps a C hit from conversion is D6's table and nothing else; what C stores is the whole value.
+- **The residual**, stated: a capability URL on an unlisted host, with no hook word in its path, under a key path
+  without a capability word, matched by no K, V or Kubernetes rule, is neither stored nor reported
+  (`alerts_url: https://notify.internal/our-team-alerts-private`).
+
+### D6. Exclusions, the compound rule, and each scalar's outcome
+
+**Value exclusions** (the whole value only):
+
+- empty; a YAML plain scalar that resolves to null or bool under YAML 1.2 or 1.1; a `tag:yaml.org,2002:null` or
+  `tag:yaml.org,2002:bool` tag; JSON `true`, `false` and `null`;
+- `\A\$\{[A-Za-z_][A-Za-z0-9_.-]*\}\z`;
+- `\A\$?\{\{[ \t]*\.?[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*[ \t]*\}\}\z` (`{{ .Values.x }}`,
+  `${{ secrets.X }}`);
+- `\Avault:[A-Za-z0-9_./#-]+\z`; `\Aref\+[A-Za-z][A-Za-z0-9+.-]*://\S*\z`;
+- in JSON, a string matching `\A# tswap: [A-Za-z0-9_-]{1,64}(?::[a-z0-9]+)*\z` whose words include `json`
+  **(T72b**: T73's grammar replaces this in B3).
+
+Anything else around or between references (`${PASSWORD:-hunter2}`, `prefix-${{ secrets.X }}`, two references) is an
+ordinary value. Stated residual: `${hunter2}` is a reference by this grammar.
+
+**The resolver** (`TswapCore/Extract/PlainScalarTypes.cs`, **T72b**): YAML 1.2.2 core and YAML 1.1 null and bool, and
+1.2 core int and float, exactly as the design's `plain-type` section pins them, plus `IsLeadingZeroInteger`
+(`\A[-+]?0[0-9]+\z`). T73's full resolvers are T73's; the controller decides whether to merge the two copies after both
+land.
+
+**Key exclusions:** built-in, the last key has the word `existing`, or its last word is `name`, `ref`, `file` or `path`;
+the operator's, a word or two consecutive words of the last key equal an `exclude_keys` entry.
+
+**The table** (design, "Precedence"). The first row that applies picks the row:
+
+| Row | K | V | Kubernetes | C, triggers 1-2 | C, trigger 3 only | fallback | entropy |
+|---|---|---|---|---|---|---|---|
+| a value exclusion | silent | `excluded-shape` | silent | converted | converted | silent | silent |
+| the operator's `exclude_keys` | silent | `excluded-shape` | `excluded-shape` | suspicious | silent | silent | suspicious |
+| a built-in key exclusion | silent | `excluded-shape` | `excluded-shape` | converted | converted | suspicious | suspicious |
+| none | converted | converted | converted | converted | converted | suspicious | suspicious |
+
+**The compound rule:** every hit on the value takes its cell in that row; the outcome is the strongest cell
+(converted, then `excluded-shape`, then suspicious, then silent). F and its column are B3's.
+
+**Outcomes, in this order** (T72b's D5 order of the design's refusal table):
+
+| Rule | Action, reason | Stored (B3) |
+|---|---|---|
+| silent | no item | |
+| suspicious | `suspicious`, no reason, no name | no |
+| `Value` null (a JSON string `JsonScalarReader` couldn't decode), or longer than `Validation.MaxIngestedLength` (made `internal`) | left in place, `not-storable` | no |
+| outcome `excluded-shape` | left in place, `excluded-shape` | yes |
+| a Kubernetes hit under `data` | left in place, `k8s-data` | yes |
+| YAML: marker-shaped text (`#\s*tswap\s*:`) anywhere on a line the value's span touches | left in place, `marker-text` | yes |
+| YAML plain, `PlainScalarTypes.IsLeadingZeroInteger` | left in place, `ambiguous-number` | yes |
+| position `Flow` | left in place, `flow` | yes |
+| position `SequenceEntry`, `OwnLine`, `Properties`, `DocumentRoot` | left in place, `position` | yes |
+| style `Literal` or `Folded` | left in place, `block` | yes |
+| otherwise (YAML `KeyLine` plain, single or double; JSON) | converted | yes |
+
+- `cause: "capability-url"` is set on a converted item when the value has a C hit and no K, V or Kubernetes hit at all
+  (silenced or not). No other output names a rule.
+- **Planned values** are the decoded values of every item that would be stored. Two items with ordinally equal values
+  are one secret (D7).
+
+### D7. Key paths, redaction and names
+
+- **Redaction** (design ruling R2, the vault-free half). A key segment is redacted when: it is a key with a V or
+  entropy hit; it is `Undecodable`; or its text contains a planned value or a suspicious value of the run, ordinally,
+  when that value has 4 or more characters, or equals it when shorter **(T72b)**.
+- **Key-path text, one form for every output** (the report, `--json`, the rule line). Text segments are joined by
+  `.`, indices written `[n]`; in a key's text `\`, `.`, `#`, `[`, `]`, `~` and `@` are written `\\`, `\.`, `\#`, `\[`,
+  `\]`, `\~` and `\@`. A redacted or undecodable segment is written `[key]`, a complex key `[complex]`, an alias key
+  `[alias]`, all unescaped **(T72b**: so none can be mistaken for a key spelled the same, which prints escaped). An
+  empty path is `(root)`; a comment is `(comment)`. The text report passes it through `Validation.TerminalSafeLine`.
+- **`document`** is the reader's document number (JSON 1; a comment item 0). **`duplicate`** is n for the n-th value
+  scalar with the same key-path text in that document, in source order, from 1 (a comment item 0).
+- **Names** (design, "Ingest"; stored items only): `<prefix>-[docN-]<path parts>`.
+  - **The prefix** is the sanitised `--prefix`, or else the file's stem (the name without its last extension). When
+    the stem is generic (ignoring case: `values`, `config`, `settings`, `secrets`, `appsettings`, `application`, or
+    one of them followed by `-`, `_` or `.` and more), the prefix is the real parent folder's name, `-` and the stem.
+  - `docN` for documents 2 and later; then each segment: a text segment's text, an index's number, `key` for a
+    redacted, undecodable, complex or alias segment.
+  - **Each part** is lower-cased with `ToLowerInvariant`, every character outside `[a-z0-9_-]` becomes `-`, runs of
+    `-` collapse, the ends are trimmed, and an empty part is `x`. Parts are joined with `-`.
+  - **Over 64 characters:** the first 55, `-`, and the first 8 lower-case hex digits of SHA-256 over the UTF-8 of the
+    whole name.
+  - **Within the run**, in file order: an item whose value equals an earlier stored item's takes that name
+    (`reused: run`); otherwise a name already given to another value takes `-2`, `-3`, … (each shortened again) until
+    free (`reused: new`).
+  - Every name passes `Validation.ValidateName`.
+
+### D8. R5, the namespace proof, and hardening
+
+**Hardening.** `ProcessHardening.HardenExtract(Action<string> warn)` (new; `HardenExtract(warn, Steps, Platform)` for
+tests), each step best effort with one warning:
+
+- Linux: `Steps.MakeNonDumpable`; on failure `Warning: couldn't make this process non-dumpable (prctl PR_SET_DUMPABLE
+  failed); a process of this user may be able to read the values extract parses.`
+- macOS: `Steps.DenyAttach`, with `HardenHolder`'s existing warning text (`ProcessHardening.cs:57`).
+- Windows: `Steps.DenyProcessAccess`, with `HardenHolder`'s existing warning text (`ProcessHardening.cs:63`).
+
+`ExtractCommand` calls it through `internal static Action<Action<string>> Harden = ProcessHardening.HardenExtract;`,
+which in-process tests replace (the test host must stay dumpable). A dry run unlocks no vault, so it hardens at start.
+R5's pidfd ioctl still works on a non-dumpable process: `ptrace_may_access` passes for the caller's own thread group.
+
+**The probe** (`TswapCore/Extract/NamespaceProbe.cs`, Linux only), through the seam `INamespaceCalls`
+(`PidfdOpenSelf`, `Ioctl`, `FsMagic`, `Inode`, `Close`, each returning a value or an errno), held in
+`internal static INamespaceCalls NamespaceProbe.Calls` (real by default; tests set it in `StaticSeamCollection` and
+reset it in `finally`). No environment variable can change it.
+
+- **User:** `syscall(434, getpid(), 0)` (pidfd_open on x86-64 and arm64; imported with fixed integer parameters,
+  which both 64-bit Linux ABIs pass like the variadic call); `ioctl(pidfd, 0xFF09)` (`PIDFD_GET_USER_NAMESPACE`); on
+  the namespace descriptor `fstatfs` (`f_type`, 8 bytes at offset 0) must be `0x6e736673`, `ioctl(fd, 0xB703)`
+  (`NS_GET_NSTYPE`) must return `0x10000000` (`CLONE_NEWUSER`), and the inode must be `0xEFFFFFFD`.
+- **Mount**, only after a proved user namespace: `ioctl(pidfd, 0xFF03)` (`PIDFD_GET_MNT_NAMESPACE`), then the same
+  checks with `0x00020000` (`CLONE_NEWNS`) and inode `0xEFFFFFF8`.
+- The inode is read with `statx(fd, "", AT_EMPTY_PATH = 0x1000, STATX_INO = 0x100)`, `stx_ino` at offset 32, as
+  `BrokerNative.Identify` reads it (`BrokerNative.cs:278-292`): `fstat`'s `st_ino` without depending on glibc's
+  `fstat` export. Every descriptor is closed at once. No `uname()`, no `personality()`, no path.
+- **Probed on Linux 7.3.3 while drafting** (Python, `os.pidfd_open` and `fcntl.ioctl`): user `0xeffffffd`, magic
+  `0x6e736673`, type `0x10000000`; mount `0xeffffff8`, type `0x20000`. Under `unshare -U` the user inode was
+  `0xf0001903` and the mount inode still `0xeffffff8`.
+
+**Outcomes and reasons** (the reason texts are the design's):
+
+| Outcome | Reason |
+|---|---|
+| both inodes right, every check passed | proved |
+| `ENOSYS` from pidfd_open, or `ENOTTY` from the user ioctl | `this kernel can't prove it (Linux 6.17 or later is needed)` |
+| the user inode isn't `0xEFFFFFFD` | `extract isn't running in the system's own user namespace (a container, a sandbox or 'unshare')` |
+| user proved; the mount inode isn't `0xEFFFFFF8`, or `ENOTTY` from the mount ioctl | `this kernel can't prove the mount namespace, or extract runs in a container (Linux 6.17 or later is needed)` |
+| anything else: any other errno, a failed `fstatfs` or `statx`, a wrong magic or type | `the check couldn't be completed here (a sandbox may block it, or the kernel lacks user namespaces)` |
+
+**What extract does with it** (Linux):
+
+- proved: the operator rules file is opened and judged (D9);
+- not proved: the file is **never opened**; the built-in rules plus the repository's `key_words` apply; stderr gets
+  `Warning: tswap's operator detection rules (/etc/tswap/detection-rules.json) were not applied: <reason>. extract
+  used its built-in rules only, so the operator's extra rules and exclusions don't apply.`; `operatorRules:
+  "unverified"` with `operatorRulesReason`; exit at least 2.
+
+macOS has no R5: the file is judged on D9's checks alone. Windows reads no file: `operatorRules: "unsupported"`,
+reason `not supported on Windows`, no exit effect. A test seam `DetectionRulesFile.Location.Platform` lets Linux tests
+play macOS and Windows.
+
+### D9. Rule files, attach entries and `extract rule`
+
+**The two files** (design, "Rule files"):
+
+| File | May hold |
+|---|---|
+| operator rules file `/etc/tswap/detection-rules.json` (Linux, macOS) | `key_words`, `value_prefixes`, `exclude_keys`, `exclude_paths`, `attach_settings` |
+| repository file `.tswap/detection.json` at a work tree's root | `key_words` only |
+
+**The operator file's trust checks** (design, "Rule files"), in this order; the first failure is the
+reason:
+
+1. `realpath(3)` of the path; `ENOENT` or `ENOTDIR`: no file, `operatorRules: "none"`, silently; another error:
+   `can't be resolved`;
+2. every folder from the real path's parent up to `/` (`lstat`): a folder, owned by uid 0, not group- or
+   other-writable (`<folder> is a symbolic link`, `is not owned by root`, `is writable by its group or others`,
+   `can't be checked`);
+3. the file opened with `O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC`, then on that descriptor: a regular
+   file, owned by uid 0, not group- or other-writable (`isn't a regular file`, `is not owned by root`, `is writable by
+   its group or others`, `can't be opened`);
+4. read from that descriptor, at most 64 KiB plus one byte (`can't be read`).
+
+A failure is not an error: stderr gets `Warning: /etc/tswap/detection-rules.json (<real path>) is ignored: <reason>;
+extract applies the built-in rules only, so the operator's extra rules and exclusions don't apply, and excluded files
+are read.`, `operatorRules: "ignored"` with the reason, exit at least 2. There is no hard-link condition. A file that
+passes and then fails validation is exit 1 for the whole run.
+
+**The seam:** `internal static DetectionRulesFile.Location` is a record holding the path, an `IRulesFileSystem`
+(`RealPath`, `LStat`, `OpenNoFollow` returning the descriptor's type, mode and owner, `Read`, plus the write-side calls
+below) and the platform. The real one is over libc. A test file system records every path it is asked about, so a test
+can assert the rules path was never touched. Tests set it in `StaticSeamCollection` and reset it in `finally`.
+
+**The repository file** for each input's work tree is loaded once: missing, nothing; a symbolic link, exit 1 (`<path> is
+a symlink; detection.json must be a regular file.`); unreadable, exit 1 (`<path> can't be read.`); otherwise
+validated. A key other than `key_words`: exit 1 with `<path>: '<key>' isn't allowed here; value prefixes and exclusions
+go in tswap's own rules (sudo tswap extract rule add …).`
+
+**Validation, both files, fail closed** (exit 1; `<path>` is the full path; `<key>` through
+`Validation.TerminalSafeLine`; `i` is 0-based). A leading UTF-8 BOM is skipped. Parsing is `JsonDocument.Parse` with
+no comments and no trailing commas, inside its own catch; its message is never kept.
+
+| Problem | Message |
+|---|---|
+| larger than 64 KiB | `<path>: larger than 64 KiB.` |
+| not strict UTF-8, or not JSON | `<path>: not valid JSON (line L).`, or `<path>: not valid JSON.` without a line |
+| the top level isn't an object | `<path>: the top level must be a JSON object.` |
+| a property twice | `<path>: '<key>' appears twice.` |
+| a key the operator file may not hold | `<path>: '<key>' isn't one of key_words, value_prefixes, exclude_keys, exclude_paths, attach_settings.` |
+| a list that isn't an array | `<path>: '<key>' must be a list.` |
+| a `key_words`, `value_prefixes`, `exclude_keys` or `exclude_paths` entry that isn't a string, or is empty | `<path>: '<key>'[i] isn't a string.` / `<path>: '<key>'[i] is empty.` |
+| a `key_words` or `exclude_keys` entry that isn't one or two words of `[a-z]+` or `[0-9]+`, one space between | `<path>: '<key>'[i] must be one or two words, each all lower-case letters or all digits, separated by one space.` |
+| a `value_prefixes` entry outside `\A[!-~]{3,32}\z` | `<path>: 'value_prefixes'[i] must be 3 to 32 printable ASCII characters without spaces.` |
+| an `exclude_paths` entry with an empty segment, `.`, `..`, a leading `/`, `\`, a character outside `[!-~]`, or `*`, `?`, `[`, `]` other than a final `/**` | `<path>: 'exclude_paths'[i] must be a relative path with '/' between folders, optionally ending in '/**'.` |
+| an `attach_settings` entry `AttachEntry.Parse` refuses | `<path>: 'attach_settings'[i] <its reason>.` |
+| two `attach_settings` entries with one `location` or one `id` | `<path>: 'attach_settings'[i] repeats the location of [j].` / `… the id of [j].` |
+
+A duplicate entry in another list, or a `key_words` entry equal to a built-in word, loads with a warning on stderr
+(`Warning: <path>: '<key>'[i] repeats '<key>'[j]; it counts once.` / `Warning: <path>: 'key_words'[i] is built in
+already.`). `exclude_paths` matching is ordinal and case-sensitive on every file system; `foo/**` matches everything
+below `foo`; an entry without `/**` names one file.
+
+**`AttachEntry`** (`TswapCore/Extract/AttachEntry.cs`): the one parser and printer of the design's grammar, used by the
+file load, `rule remove attach-setting` and the rule line (B3 adds `rule add|move` and fill-time matching on it).
+
+- An entry is a JSON object with exactly `id` (`\A[0-9a-f]{16}\z`), `location` and `value_mac` (`\A[0-9a-f]{64}\z`).
+- `location` is at most 512 characters of `[ -~]` and reads `<file>#<key part>`, split at the first `#`:
+  - `<file>`: starts with `/`; its `/`-separated segments are non-empty, not `.` or `..`; no trailing `/`;
+  - `<key part>` = `<element> *( "." <key> | <index> ) "@" <document> [ "~" <ordinal> ]`, where `<element>` is a
+    `<key>` or an `<index>`; `<key>` is one or more of `[!-~]` other than `\ . # [ ] ~ @`, or `\` followed by one of
+    those seven; `<index>` is `[0]` or `[` `[1-9][0-9]{0,8}` `]`; `<document>` is `[1-9][0-9]{0,8}`; `<ordinal>` is
+    `[2-9]` or `[1-9][0-9]{1,8}`.
+- `Parse` returns the entry or one reason, from this list, the first that applies: `isn't an object`, `must hold
+  exactly id, location and value_mac`, `has a malformed id`, `has a malformed value_mac`, `has a location over 512
+  characters or outside printable ASCII`, `has a location without '#'`, `has a location whose file isn't an absolute
+  path without empty, '.' or '..' segments`, `has a malformed key path, document or ordinal`.
+- `Print(realPath, location key)` gives the printed form, or null when the file holds `#` or a character outside
+  `[ -~]`, or the key path holds a redacted, undecodable, complex, alias or empty segment, or a key with white space
+  or outside `[!-~]`. A printed form is used only when `Parse` reads it back to the same file and key part.
+
+**`extract rule`**:
+
+- **Forms:** `extract rule list`; `sudo tswap extract rule add|remove <kind> <text>` with kind `key-word`
+  (`key_words`), `value-prefix` (`value_prefixes`), `exclude-key` (`exclude_keys`), `exclude-path` (`exclude_paths`);
+  `sudo tswap extract rule remove attach-setting <location>`. Anything else is a usage error.
+- **Not in this version** (GLM r17 M-6): `rule add attach-setting` and `rule move …` refuse before anything else, exit 1,
+  with `'tswap extract rule add attach-setting' and 'rule move' aren't in this version: they need the vault. Nothing
+  was read or written.` B3 removes this.
+- **Order:** the form; then Windows (`list` prints `(not supported on Windows)` for the operator file; `add` and
+  `remove` refuse: `extract's operator rules aren't supported on Windows: tswap can't yet check that a file there can
+  be changed only by administrators.`); then, on Linux, R5's user check (refusal texts below) and the mount warning;
+  then, for `add` and `remove`, `ctx.RequireSudo("extract rule add")` (or `remove`); then the text's validation (D9's
+  rule for that list, the message without its `<path>: '<key>'[i]` prefix); then the write.
+- **R5 for the `rule` commands:** a user namespace not proved refuses, exit 1, nothing read or written:
+  `This command runs only in the system's own user namespace, not inside a container's or 'unshare''s: there, file
+  ownership can be faked. Nothing was read or written.`, or, for the kernel reason, `This command needs Linux 6.11 or
+  later to check that it runs in the system's own user namespace. Nothing was read or written.` A proved user
+  namespace with an unproved mount namespace runs, with stderr `Warning: tswap can't prove this is the system's own
+  mount namespace (Linux 6.17 or later, outside any container). The rules file seen here may not be the host's, and
+  extract applies it only where it can prove both.`
+- **The write** (`add`, `remove`; nothing else in the user's folders is resolved or touched):
+  - `/etc/tswap` missing: `mkdir` 0700, checked to be root's, then `chmod` 0755. An existing folder that fails the
+    trust checks refuses, naming the reason;
+  - the lock `/etc/tswap/detection-rules.json.lock` through `UnixLockFile.TryTake`; a pre-existing lock that isn't
+    root's 0600 regular file refuses; held elsewhere: `Another 'tswap extract rule' change is running; try again when
+    it has finished.`;
+  - under the lock: every `.detection-rules.json.<8 hex>.tmp` in `/etc/tswap` is removed; the current file must pass
+    the trust checks and validation, else the command refuses with that reason;
+  - idempotent: `add` of an entry already there or `remove` of one that isn't prints `'<text>' is already in <list>;
+    nothing changed.` / `'<text>' isn't in <list>; nothing changed.`, exit 0, and writes nothing;
+  - otherwise `.detection-rules.json.<8 random hex>.tmp` is created exclusive with mode 0600 (`UnixCreateMode`),
+    written (`DetectionRulesJsonContext`, snake_case, indented, all five lists always written in the table's order),
+    fsynced, `chmod` 0644, renamed over the file, and the folder fsynced (`UnixDirectoryFsync.TryFsync`). On any
+    failure the temporary file is deleted. It prints `Added '<text>' to <list> in /etc/tswap/detection-rules.json.` /
+    `Removed …`.
+  - `remove attach-setting` matches the entry whose `location` equals the text (which must pass `AttachEntry`'s
+    location grammar). It needs no vault and no terminal.
+- **`rule list`** needs no sudo and no vault and writes nothing. It prints, each line through
+  `Validation.TerminalSafeLine`: the built-in key words and pairs, vendor prefixes and key exclusions; the operator file
+  as `<path>` and its lists, or `(none)`, `(ignored: <reason>)`, `(invalid: <reason>)` or `(not supported on Windows)` (where only the
+  mount namespace is unproved, the file is listed after the mount warning); each `attach_settings` entry as `<id>  <location>`, **never its `value_mac`**; then
+  the current folder's repository file as `<path>` and its `key_words`, or `(none)`, or `(invalid: <reason>)`. Exit 0.
+- `rule list` and the scan read the operator file the same way (one `DetectionRulesFile.LoadOperator` call).
+
+### D10. Settings beside a secret (suggest-only)
+
+The design's section of that name, built vault-free. Nothing here changes what is stored.
+
+- **A setting key:** the last key's last word (D3) is one of `url`, `uri`, `endpoint`, `host`, `hostname`, `port`,
+  `realm`, `region`, `issuer`, `audience`, `scope`, `scopes`, `ttl`, `timeout`, `expiry`, `expires`, `lifetime`,
+  `interval`, `policy`, `rotation`, `count`, `length`, `size`, `min`, `max`, `format`, `type`, `kind`, `algorithm`,
+  `alg`, `version`, `encoding`, `mode`, `enabled`. The list is closed.
+- **A candidate:** a value scalar with an item that would be stored, a K hit, a setting key, and a setting shape. Its
+  **shape** is the first that matches, in this order **(T72b**: `number` before `host`, since `System.Uri` reads `12` as
+  a host):
+  1. `url`: the design's rule, with **the IPv4 fix**: a host passes as IPv4 only when the authority's host text, as
+     written, is four dot-separated decimal numbers of 1 to 3 digits, each at most 255; path segments are judged as
+     written (case-sensitive) **(T72b)**;
+  2. `number`: under a last word of `port`, `ttl`, `timeout`, `expiry`, `expires`, `lifetime`, `interval`, `count`,
+     `length`, `size`, `min`, `max`, `version`: `\A[0-9]{1,5}\z`, `\A[0-9]{1,5}\.[0-9]{1,3}\z`, or, under the six time
+     words only, `\A[0-9]{1,5}(?i:ms|s|m|h|d)\z`;
+  3. `boolean`: `true` or `false`, ignoring case (a string scalar; a typed bool is a value exclusion);
+  4. `identifier`: one of the design's 33 words, ignoring case;
+  5. `host`: the design's rule, with the same IPv4 fix.
+- **Never suggested** when any vault-free cause holds: a V hit; an entropy hit; `FieldSecretCheck.LooksRandom`; a
+  Kubernetes hit; a C hit; an exclusion; a word of any `Text` segment of the key path that is, or starts with, `pin`,
+  `passcode`, `otp`, `totp`, `hotp`, `code`, `cvv` or `cvc`; a capability word in the key path; a redacted segment
+  anywhere in the key path; **F and `FieldSecretCheck` against the run's secret values**: the value equals, or
+  `FieldSecretCheck.Refusal(index, null, …)` finds in it, a planned value of an item that is **not** a candidate
+  **(T72b**: every candidate is itself planned, so the design's "this run's planned values" would refuse every value;
+  the index is fingerprinted in process under a random key, as `Redact.WithMatcher` does, `Redact.cs:80-100`).
+- **Targets** of a candidate: the other items in the same mapping (the same `KeyPath` object as `Path.Parent`, which the
+  readers share between siblings, `YamlScalarReader.cs:179`, `JsonScalarReader.cs:260`) that would be stored and are
+  **not** candidates **(T72b**: two settings alone don't target each other), and the names of valid markers there
+  (YAML: a sibling value whose last line holds a comment matching `\A\s*tswap\s*:\s*(?<name>[A-Za-z0-9_-]{1,64})
+  (?<words>(?::[a-z0-9]+)*)\s*\z` whose words include neither `previous` nor `discarded`; JSON: a sibling string that D6
+  treats as a marker). The **stem** is the key's words before the setting word; the value goes to every target whose
+  last key's words start with the stem, or to every target when none does or the stem is empty. A burned or deleted
+  secret can't be judged without the vault: B3's.
+- **Suggested** = a candidate, not never-suggested, with at least one target.
+- **The rule line** for a suggestion: `sudo tswap extract rule add attach-setting '<entry>'` (POSIX single quotes, `'`
+  written `'\''`), `<entry>` from `AttachEntry.Print`. The first of these that applies replaces it:
+  1. operator rules `unverified`, `ignored` or `unsupported`: `(operator rules aren't applied here: <reason>)`;
+  2. macOS: `(attach entries can't be made on macOS: rule add attach-setting needs Linux)`;
+  3. no printed form, or one that doesn't read back: `(no rule can be printed for this location)`.
+- **An `attach_settings` entry** acts only where the operator file is applied, and only on an input whose real path
+  equals its `<file>` (ordinal). For each such entry the dry run reports, never checking the MAC (design, "The dry run
+  never checks the MAC"):
+  - when the value at its key part is suggested: the value's ordinary item, plus one `would-attach` item per target
+    with `field` (the design's field-name rule, "Writing an operator-attached field" step 2, as a pure function
+    `AttachFieldName`) and `name`;
+  - otherwise one `attach-refused` note **(T72b**, GLM r17 M-6: the vault-free reasons are judgeable here), the first
+    that applies: `not-in-file`, `not-a-setting-key`, `never-suggest`, `no-shape`, `no-target`. `value-changed` is
+    never reported: it needs the MAC.
+- `field-kept`, `field-name-collision`, `field-skipped-*`, `consumers-skipped`, `attached` and `value-changed` are B3's.
+
+### D11. The report and `--json`
+
+Everything goes to stdout, in this order: the file blocks; the possibly-settings section; the summary; the git warning;
+the dry-run line; the operator-rules line. Every line passes `Validation.TerminalSafeLine`. File and folder names are
+printed as they are: a value inside a file name is the stated limit (design, "Key scalars").
+
+```
+<display path>:
+  ✓ line <L>  <key path> -> <name> (new): would convert
+  ✓ line <L>  <key path> -> <name> (same value as earlier in this run): would convert
+  ✓ line <L>  <key path> -> <name> (new; a capability URL): would convert
+      would attach (if the value is the one typed at rule add) to <name> as field <field>
+  ⚠ line <L>  <key path> -> <name>: plaintext secret would be left in place (would be stored). <reason sentence> <what to do>
+  ⚠ line <L>  <key path>: plaintext secret would be left in place, not stored: tswap can't store this value exactly. Move it out by hand, before anything else reads this file.
+  ? line <L>  <key path>: may be a secret; would not be stored. If it is one, store it with 'tswap ingest' and replace it by hand.
+  · line <L>  <key path>: the attach rule for this location does nothing (<note text>)
+  · <location key>: the attach rule for this location does nothing (no value at this location in the file)
+<display path>: not read (<file reason text>[, line L, column C])
+
+Possibly settings (stored as secrets; the rule shown lets the operator keep each one as a field on its secret instead):
+  <display path> line <L>: <location key> -> <name> (<shape>)
+    <rule line>
+
+Summary (dry run): <C> would be converted (<N> new, <R> same value as earlier in this run), <P> plaintext secret(s) would be left in place (<U> not stored), <S> suspicious value(s) would not be stored, <F> file(s) not read, <O> other file(s) not read (extract reads YAML and JSON only).
+Warning: these files are in a git work tree. Rewriting them doesn't remove the values from git history: treat them as exposed, rotate them, and mark each one with 'tswap burn <name> <reason>'.
+Nothing was changed: these files still hold every value listed.
+<the R5 or ignored-file warning line of D8 or D9, when it applies>
+```
+
+- A file with no item, note or failure prints nothing of its own. No line calls the files clean.
+- `(s)`: the singular for 1, the plural otherwise (`1 plaintext secret`, `2 plaintext secrets`).
+- The possibly-settings heading and its lines appear only when there is a suggestion; `<location key>` is the key-path
+  text, `@<document>`, and `~<duplicate>` when it is 2 or more.
+- The git warning appears when a file with a stored item is in a work tree. **(T72b)** The operator-rules line comes
+  after the dry-run line, as the design asks for both "last"; a run with no such warning ends with the dry-run line.
+- **Reason sentences:** `block` "A literal or folded block tswap can't write back yet."; `position` "Its position (a
+  sequence entry, a value with an anchor or tag, a value on its own line, or a document root) can't be written back
+  yet."; `flow` "A value inside a flow collection can't be written back yet."; `marker-text` "Marker-shaped text on its
+  line would make older tswap versions fill the wrong secret."; `ambiguous-number` "A number with a leading zero reads
+  differently in YAML 1.1 and 1.2."; `k8s-data` "It is base64 under data: in a Kubernetes Secret."; `excluded-shape` the
+  design's "It has a secret's shape, a stored secret's value or a place in a Kubernetes Secret, but sits where tswap
+  doesn't convert values."; `key` "It is a mapping key, which a marker can't replace."
+- **What to do:** `key`: "Move it out by hand, before anything else reads this file."; `k8s-data`: the design's two
+  advice texts are B3's (they depend on decoding); T72b prints "Move it out by hand, before anything else reads this
+  file."; otherwise "Edit that value to a marker by hand (<k>: ""  # tswap: <name>) or move it out, before anything else
+  reads this file.", in JSON `"<k>": "# tswap: <name>:json"`, where `<k>` is the last key-path segment's text form.
+- **Note texts:** `not-a-setting-key` "the value there isn't under a secret word key ending in a setting word";
+  `never-suggest` "the value there may be a secret; if this value is a secret, remove the entry: sudo tswap extract rule
+  remove attach-setting '<location>'"; `no-shape` "the value there doesn't have a setting's shape"; `no-target` "no
+  secret sits beside it".
+- **File reason texts:** `git-folder` "inside a .git folder"; `symlink` "a symbolic link; name its target instead";
+  `excluded` "excluded by the operator's detection rules"; `crash-temporary` "a temporary file a crashed tswap write
+  left; check it, then delete it"; `helm-template` "a Helm template"; `config-like` and `unsupported-type` "extract
+  reads YAML and JSON only; check it by hand"; `hard-link` "it has more than one hard link"; `not-owner` "not owned by
+  you"; `read-only` "read-only"; `too-large` "larger than 4 MiB"; `unreadable` "can't be read"; `not-utf8` "not valid
+  UTF-8"; `parse-error` "not valid YAML" / "not valid JSON"; `too-deep` "nested deeper than 64 levels";
+  `internal-error` "tswap couldn't read it (an internal error)".
+
+**`--json`** prints one object and nothing else on stdout. Records live in `TswapCli/CliJson.cs` on `CliJsonContext`
+(camelCase, nulls omitted):
+
+```
+{ "dryRun": true, "gitWorkTree": bool,
+  "operatorRules": "applied" | "none" | "ignored" | "unverified" | "unsupported", "operatorRulesReason"?,
+  "files": [ { "path", "status": "converted" | "unchanged" | "not-read", "reason"?, "line"?, "column"? } ],
+  "items": [ { "path", "line", "column", "keyPath", "document", "duplicate",
+               "action": "converted" | "left-in-place" | "suspicious" | "would-attach",
+               "cause"?: "capability-url", "name"?, "reused"?: "new" | "run", "reason"?, "field"? } ],
+  "notes": [ { "code": "attach-refused", "path", "line"?, "keyPath", "document", "duplicate", "reason" } ],
+  "possiblySettings": [ { "path", "line", "keyPath", "document", "duplicate", "name", "shape", "rule", "ruleNote"? } ],
+  "summary": { "converted", "new", "reused", "leftInPlace", "notStored", "suspicious", "filesRead", "filesNotRead",
+               "otherFilesNotRead" } }
+```
+
+- `path` is the display path; `keyPath` the key-path text (D7), not passed through `TerminalSafeLine` (JSON escapes
+  it); `rule` is always written, the command or `null`, with `ruleNote` holding the text that replaced it.
+- A file's `status` is `converted` (would be) when it has a converted item, `unchanged` when it was read, `not-read`
+  otherwise. Files met in a walk and counted only aren't listed.
+- `reason` appears only on `left-in-place` items, `not-read` files and notes. A `would-attach` item has `field` and
+  the target's `name`, and is not counted in the summary.
+- A `not-in-file` note has no `line`; its `keyPath`, `document` and `duplicate` come from the entry's key part.
+
+### D12. Exit codes and the no-value guarantee
+
+- **1:** usage; privilege; the dry-run-only refusal; a missing path; a rules file that fails validation; an `extract
+  rule` refusal; D12's internal error. stdout stays empty.
+- **3:** otherwise, any item left in place, stored or not.
+- **2:** otherwise, any suspicious item, any file not read (listed), or `operatorRules` `ignored` or `unverified`.
+- **0:** otherwise. Counted "other files" and notes don't change the code. A T72b code is a lower bound for B3's.
+
+**The catch.** `Execute`'s body, the `rule` path included, is wrapped: a `TswapException` or `UsageException` it raised
+itself passes through, `OperationCanceledException` passes through, and anything else becomes
+`TswapException($"extract stopped on an internal error ({ex.GetType().Name}); nothing was changed.")`, without
+`inner`. tswap's own calls into `JsonDocument`, the strict decoder and file I/O are caught where they are made.
+
+## Tasks
+
+### Task 1: inputs
+
+The code: `TswapCore/Extract/ExtractInputs.cs` (D2: the walk, the table, the size cap, the strict decode, the zeroing,
+display paths, work trees), `IExtractFileFacts` in it, and `TswapCli/ExtractFileFacts.cs`. `ExtractInputs` takes a
+reader seam (`Func<string, ReadResult>` for YAML, `Func<byte[], ReadResult>` for JSON, defaulting to T72's readers) so
+tests can count calls.
+
+`TswapTests/Extract/ExtractInputsTests.cs` (temp folders; Unix rows `[UnixFact]`, the read-only attribute
+`[WindowsFact]`):
+
+| Input | Expected |
+|---|---|
+| `a.yaml`, `b.YML`, `c.json`, `d.JSONC` | read, as YAML, YAML, JSON, JSON |
+| a folder holding `.git/config.yaml` | the `.git` file neither read, listed nor counted |
+| `x/.git/c.yaml` named on the command line | `git-folder` |
+| a symlink to `a.yaml`, named; a symlinked folder met in a walk | `symlink`; `symlink`, not descended into |
+| `node_modules/**` in the seam's exclusions, a walk over `node_modules/a/b.yaml` | `node_modules/: not read (excluded)` once |
+| `values.yaml.0123456789AB.tmp`; `values.yaml.0123456789ab.tmp` | `crash-temporary`; `config-like` (lower-case hex isn't `WriteAtomic`'s) |
+| `Templates/s.yaml` beside `CHART.YAML`; `t.tpl` | `helm-template` both |
+| in a walk: `app.toml`, `.env`, `.env.prod`, `values.yaml.bak` | `config-like` each |
+| named: `notes.txt`; in a walk: `notes.txt` | `unsupported-type`; counted, not listed |
+| a hard-linked `a.yaml`; another user's (fake facts); mode 0400 | `hard-link`; `not-owner`; `read-only` |
+| exactly 4,194,304 bytes, one line `k: [x, x, …]`; 4,194,305 bytes | read; `too-large`, and the YAML reader seam called 0 times |
+| a file that grows past the cap between the size check and the read (a facts seam reporting 10 bytes) | `too-large`, at most 4,194,305 bytes read |
+| bytes `C3 28` | `not-utf8` |
+| `{a: &x v, b: c}` | `parse-error`, line 1, column 11 |
+| `[` nested 65 deep | `too-deep` |
+| precedence: a symlinked `.xml`; a too-large `.tpl`; an excluded symlink | `symlink`; `helm-template`; `symlink` |
+| `a.yaml` named twice; a folder and `a.yaml` inside it | judged once |
+| display paths: a file in a work tree, run from a subfolder; outside a work tree; outside both | relative to the root; relative to the current folder; the real path |
+
+Plus `Bytes_AreZero_AfterJudging_AndAfterAFailedRead` (a buffer seam hands the test the array: all zero after a read
+file, after `not-utf8`, and after a reader seam that throws).
+
+Break-it-once: (a) skip the size check before the read: the 4,194,305-byte row's call count fails; (b) match
+`templates` ordinally: the `Templates` row fails; (c) skip the zeroing: the buffer test fails; (d) list `.git` in walks:
+its row fails.
+
+### Task 2: detection (K, V, Kubernetes, entropy, exclusions, comments, keys, outcomes)
+
+The code: `TswapCore/Extract/KeyWords.cs` (D3), `ValueShapes.cs` (D4's V and entropy), `PlainScalarTypes.cs`,
+`Exclusions.cs` (D6's value and key exclusions), `DetectionRules.cs` (the built-in lists, plus operator and repository
+lists), `Detection.cs`: `Judge(ScannedScalar, ScalarContext, DetectionRules) → Judgement` (hits, row, outcome, reason,
+cause), `JudgeComment`, `JudgeKey`. A `Judgement`'s `ToString()` prints kinds only. Rule C is a stub returning no hit
+until Task 3.
+
+`TswapTests/Extract/DetectionTests.cs` (value `abcdefghijklmnop` unless named):
+
+- **Words:** `password` [password]; `dbPassword` [db, password]; `DB_PASSWORD`; `db.password`; `APIKey` [api, key];
+  `accessKeyId` [access, key, id]; `password2` [password, 2]; `oauth2Token` [oauth, 2, token]; `sha256` [sha, 256];
+  `PaßWort` [paß, wort]; the empty key [].
+- **K hits:** every built-in word and pair; `api_keys`, `client_secrets`, `tokens`; `auth_host`; `Authorization`;
+  `otp_code`; `x.password` (last key); `passwords[1]` (an index skipped); a pair name `DB_PASSWORD` beside key `value`;
+  a repository word `zz` on key `zz`. **No hit:** `monkey`, `keyboard`, `spinner`, `bypass`, `author`, `country_code`,
+  `hostname`, `username`, `password.value`, a pair name `app`.
+- **V:** a PEM with `OPENSSH PRIVATE KEY` and with `RSA PRIVATE KEY` (hit), `PUBLIC KEY` (no); the JWT at
+  `RedactTests.cs:508`, alone and after `Bearer ` (hit); each prefix plus 8 (hit), plus 7 (no), after `x` (no); `sk-SK`
+  (no); an operator prefix `acme_` plus 8 (hit) and, with operator rules unverified, (no); `AKIA`/`ASIA` plus 16 (hit),
+  plus 15 or with a lower-case letter (no); `postgres://u:p4ss@h/db`, `redis://:pw@host`, `see postgres://u:p@h/db now`
+  (hit); `https://user@host`, `https://h/p?x=a:b@c` (no).
+- **Assignment:** hits `Server=x;Password=y`, `Server=x; pwd=y`, `--password=y`, `-Ddb.password=x`, `db.password=x`,
+  `DB_PASSWORD=hunter2`, `https://h/cb?access_token=abc`, `?key=` plus 20 characters, `x_amz_signature=abc`; no hit
+  `Server=x;Password=;`, `MyPasswordHint=y`, `cache_key=` plus 30, `monkey=y`, `?key=` plus 19, `?code=us`, and `zz=v`
+  with a repository word `zz`.
+- **Kubernetes:** `kind: Secret` with `data: {a: x}` (`k8s-data`) and `stringData: {a: x}` (converted); `kind: Secret`
+  in JSON; `kind: ConfigMap`; a nested `spec.data.a` (no hit); `kind: Secret` in document 2 judged per document.
+- **Entropy:** `aB3dE6gH9jK2mN5pQ8rS` under `note` (suspicious); quiet: `aaaaaaaaaaaaaaaaaaaaaaaa`, `correct horse battery
+  staple`, `https://example.com/path/to/thing2026`, 19 characters, letters only; a 32-hex value under `note`
+  (suspicious) and under `sha256`, `contentHash`, `integrity` (quiet); a UUID under `etag` (quiet).
+- **Value exclusions** under `password`: empty, `~`, `null`, `yes`, `On`, `y`, `True` plain, `!!bool yes`, JSON `null`,
+  `${DB_PW}`, `{{ .Values.pw }}`, `${{ secrets.X }}`, `vault:secret/x#pw`, `ref+awsssm://app/db`, JSON `"# tswap:
+  db:json"`: silent. Detected: `"yes"` quoted, `${{ 'hunter2' }}`, `${{ secrets.X || 'p4ss' }}`, `{{ "hunter2" }}`,
+  `prefix-${{ secrets.X }}`, `${PASSWORD:-hunter2}`, `$DB_PASSWORD`, YAML `"# tswap: other"`, JSON `"# tswap: db"`
+  (no `json` word).
+- **The table, one row per cell** (the C columns in Task 3): K, V, Kubernetes, fallback-free entropy under each of the
+  four rows, each with its expected outcome; `existingSecret: ghp_…` is `excluded-shape`; an entropy value under an
+  operator-excluded K key is suspicious (GLM r13 M2).
+- **Outcomes** (D6's order), one YAML or JSON file per row, under `password`: JSON `"\ud800"` (`not-storable`);
+  65,537 characters (`not-storable`); `password: hunter2  # tswap: old` (`marker-text`); `# tswap: x` in the line's
+  value (`marker-text`); `pin: 0123` (`ambiguous-number`); `{password: x}` (`flow`); `- x` under `password:`,
+  `password: &a x`, `password: !t x`, `password:⏎  x`, a document root (`position`); `|` and `>` blocks (`block`);
+  plain, single, double, JSON string and number (converted). Precedence: `{password: 0123}` is `ambiguous-number`; `password: |⏎  x # tswap: y`
+  is `marker-text`; `existingSecret: ghp_…` inside a flow mapping is `excluded-shape`.
+- **Comments:** `# old token: ghp_` plus 36 (suspicious); `# see https://ntfy.sh/x` (suspicious); `# a note`,
+  `# tswap: db` (nothing); `# tswap: db  ghp_` plus 36 (suspicious); JSONC `// AccountKey=abc` (suspicious).
+- **Keys:** a key `ghp_` plus 36 (`key`, left in place); a key `aB3dE6gH9jK2mN5pQ8rS` (suspicious); a key `password`
+  (nothing; K never judges keys); JSON `{"\ud800": "x"}` (no item; segment redacted).
+
+Break-it-once: (a) match K by substring: `monkey` fails; (b) drop the plural: `api_keys` fails; (c) let repository
+words reach the assignment rule: the `zz=v` row fails; (d) make value exclusions silence V: `${ghp_…}`'s
+`excluded-shape` cell fails; (e) skip comments: the comment rows fail; (f) judge keys by K: the `password` key row
+fails.
+
+### Task 3: rule C
+
+The code: `TswapCore/Extract/CapabilityUrls.cs` (D5) and its columns in `Detection.cs`.
+
+`TswapTests/Extract/CapabilityUrlTests.cs`, under keys without a K word unless named:
+
+| Key and value | Expected |
+|---|---|
+| `alerts_url: https://ntfy.sh/our-team-alerts-private` | converted, cause `capability-url` |
+| `notify_url: https://chat.internal/hooks/x` | converted (trigger 2) |
+| `webhook_url: https://chat.internal/incoming/x` | converted (trigger 3) |
+| `command:⏎  - curl https://hooks.slack.com/services/T/B/X -d x` (a sequence entry) | left in place, `position` (stored by B3; no cause, which only a converted item carries) |
+| `note: ntfy.sh/topic`, `` note: `ntfy.sh/t` ``, `note: ntfy。sh/t`, `note: docs.ntfy.sh.`, `note: ..ntfy.sh` | converted each |
+| `u: https://NTFY.SH./t`, `u: https://hooks.slack.com.`, `u: https://ntfy%2Esh/t`, `u: https://ntfy．sh/t` | converted each |
+| `u: https://x.internal/%63atch`, `/catch.php`, `/hooks-v2`, `/webhook.ashx`, `/github-webhook`, `/x-catch.php` | converted each |
+| `alerts_url: https://notify.internal/our-team-alerts-private` | no item (the residual) |
+| `webhook: ntfy.internal/private-topic` | converted (a host-looking token) |
+| `topic: my-private-topic`, `webhook_path: /services/T000/B000/XXX` | suspicious (fallback) |
+| `sign: true` (typed), `trigger: 12` (typed) | no item |
+| `webhook_path: https://hooks.slack.com/x` (built-in exclusion) | converted |
+| operator `exclude_keys: alerts` on `alerts: https://ntfy.sh/x` / `alerts: https://x.internal/catch` | suspicious / suspicious |
+| operator `exclude_keys: webhook` on `webhook: https://x.internal/y` | no item (trigger 3 only) |
+| operator `exclude_keys: topic` on `topic: plain` | no item (fallback) |
+| `webhook: ${HOOK}` | no item (value exclusion silences the fallback) |
+| `token: https://ntfy.sh/x` | converted, no cause (K too) |
+| `existing_secret: https://hooks.slack.com/x ghp_` plus 36 | converted (C's cell beats V's `excluded-shape`) |
+| `# docs at https://docs.ntfy.sh/` | suspicious comment |
+| `u: https://example.com/ntfy.sh/t` | converted (a listed host candidate) |
+
+Break-it-once: (a) take the host before percent-decoding: `ntfy%2Esh` fails; (b) let a built-in key exclusion silence
+C: `webhook_path` fails; (c) match hook stems on whole segments only: `x-catch.php` fails; (d) treat the fallback as a C
+hit: `topic: plain` under the operator exclusion fails.
+
+### Task 4: R5 and hardening
+
+The code: `TswapCore/Extract/NamespaceProbe.cs` (D8), `ProcessHardening.HardenExtract`.
+
+`TswapTests/Extract/NamespaceProbeTests.cs` (`[Collection(StaticSeamCollection.Name)]`, a fake `INamespaceCalls`):
+
+| Fake | Expected |
+|---|---|
+| user inode `0xEFFFFFFD`, mount `0xEFFFFFF8`, magic and types right | proved |
+| user `0xF0000001` | the user-namespace reason |
+| user right, mount `0xF0000002` | the mount reason |
+| user right, mount ioctl `ENOTTY` | the mount reason |
+| user right, mount ioctl `EPERM` | the catch-all |
+| pidfd_open `ENOSYS`; user ioctl `ENOTTY` | the kernel reason |
+| user ioctl `EOPNOTSUPP`, `EACCES`, `EPERM`, `EINVAL`, `ESRCH` | the catch-all |
+| a failed `fstatfs`; a failed `statx`; magic `0x9fa0`; type `0x00020000` on the user descriptor | the catch-all |
+| every descriptor opened | closed (the fake counts) |
+| user inode `0x1EFFFFFFD` (the right low 32 bits) | the user-namespace reason (the whole 64-bit value is compared) |
+
+`TswapTests/Extract/ExtractHardeningTests.cs` (new): `HardenExtract` on Linux with a failing `MakeNonDumpable` warns once and doesn't throw;
+macOS with a failing `DenyAttach` warns with the existing text; Windows likewise; a working step warns nothing.
+
+Break-it-once: (a) compare the user inode only (skip the type): the type row fails; (b) map `ENOTTY` from the mount
+ioctl to the catch-all: its row fails; (c) throw on a failed `MakeNonDumpable`: the hardening row fails.
+
+### Task 5: rule files, `AttachEntry` and `extract rule`
+
+The code: `TswapCore/Extract/AttachEntry.cs`, `DetectionRulesFile.cs` (trust checks, load, validation, `Location`,
+`IRulesFileSystem`, the write), `DetectionRulesJson.cs`, and `TswapCli/Commands/ExtractCommand.cs` with the `rule`
+path, D1's `HelpUsage`, D12's catch, and the scan path throwing D1's dry-run refusal for now. The registry line, the
+regenerated generated block of `docs/commands.md` (`CommandReference`), the three sudo-table rows (`extract rule add`
+sudo, `extract rule remove` sudo, `extract rule list` no) with the count sentence at `docs/commands.md:13` made "Six" and a bullet for `extract` beside the five,
+`MixedCommands` gaining `"extract"`, drivers in `SudoTableDrive` (each sets `NamespaceProbe.Calls` to a proved fake),
+and a fact `Subcommands_Extract` asserting `["rule"]`.
+
+Tests:
+
+- `AttachEntryTests`: the round trip over these key paths: `auth.token_url@1`, `auth\.token_url@1`, `doc2.token_url@1`
+  against `token_url@2`, `[0].password@1`, `a\@b\~c\\@1~2`, `x[10].y@12~10`; and a property test over 2,000 generated
+  locations (paths with `#`, `@`, `~`, `.`, spaces and non-ASCII; keys numeric, `true`, `null`, `doc\d+`, ending in
+  `@`, `~` or `\`; up to 12 documents; duplicates): distinct locations print distinct entries; every printed entry
+  reads back to its location; `Print` returns null exactly for the unprintable ones. Refused, each with its reason:
+  a missing `@`, `@0`, `@01`, `~1`, `~02`, `[00]`, a 10-digit number, a relative file, `/a/./b`, `/a/../b`, `/a//b`,
+  `/a/`, `#` in the file, a space in a key, an empty key, 513 characters, a string entry, a missing, extra or
+  malformed `id` or `value_mac`.
+- `DetectionRulesFileTests` (a fake `IRulesFileSystem`): every row of D9's validation table, for the file it applies
+  to; `value_prefixes` in the repository file gives the design's message; a duplicate and a built-in word warn and
+  load; a BOM loads; a symlinked repository file refuses; the trust walk: every folder root's 0755 and the file root's
+  0644 (applied); one row per failure, on the file and on a folder above it (a link, a non-root owner, group-writable,
+  other-writable, not a regular file, unreadable mode, an open that fails, a read that fails), each giving the exact
+  warning and `ignored`; `/etc` a link to `/private/etc` (both root's) applies; missing gives `none` and no warning; a
+  second hard link changes nothing; `RuleList_APoisonedRepositoryFile_PrintsNoInputText` (`{"key_words": [tru
+  SECRET-IN-FILE` gives the line message, and no output holds `SECRET-IN-FILE`).
+- `ExtractRuleCommandTests` (`FleetMachine`, the seams, temp folders; `[UnixFact]` unless named):
+  - each kind added and removed; the file 0644, the folder 0755, the lock 0600, under umask 077 too; `add` twice and
+    `remove` of a missing entry: the note, exit 0, the file's bytes unchanged;
+  - refused, every file's bytes unchanged: an invalid text per kind, a folder failing the trust checks, a lock that isn't
+    root's 0600, an invalid current file, a failed rename (no temporary file left); a held lock gives the busy text;
+  - an orphan `.detection-rules.json.0123abcd.tmp` is removed by a no-op `add`;
+  - `remove attach-setting '<location>'` removes exactly that entry; `add attach-setting` and `move attach-setting`
+    refuse with D9's text, nothing read (the fake file system records no call): `RuleAddAttachSetting_RefusesInThisVersion`;
+  - R5: a foreign user inode refuses `list`, `add` and `remove` with the text, nothing read; the kernel reason gives
+    the 6.11 text; a proved user and an unproved mount namespace run with the warning;
+  - without sudo (`SudoBypass: false`, early return when privileged), `add` refuses with "requires";
+  - the machine's config folder is unchanged and gains no file after each command;
+  - `list` prints the built-in lists, the operator file's lists, each entry's `id` and location and never its
+    `value_mac` (asserted absent), the repository file, and each state text; a key with LF prints as one line;
+  - `[WindowsFact]`: `list` says `(not supported on Windows)`; `add` and `remove` refuse with D9's text.
+
+Break-it-once: (a) check only the file's owner, not the folders: the folder rows fail; (b) drop the chmod after mkdir:
+the umask row fails; (c) print `value_mac` in `list`: its assertion fails; (d) accept `~1`: its row fails; (e) skip R5
+in `rule list`: the foreign-inode row fails.
+
+### Task 6: the dry run: scan, names, report, `--json`, exit codes
+
+The code: `TswapCore/Extract/ExtractNaming.cs` (D7), `KeyPathText.cs` (D7's text form), `ExtractScan.cs`
+(`internal static ExtractScanResult Run(ExtractRequest)`, which B3 consumes), the scan path of `ExtractCommand`
+(D1, D11, D12), the `--json` records in `CliJson.cs`, `Validation.MaxIngestedLength` made `internal`, and
+`ExtractCommand.Harden`. Settings (D10) come in Task 7; until then `possiblySettings` and `notes` are empty arrays.
+
+Tests (`TswapTests/Extract/ExtractCommandTests.cs`, in process, `CliRunner.Run(m.Context(console, args) with {
+ElevationLookup = () => false }, args)`, `ExtractCommand.Harden` replaced by a recorder, `NamespaceProbe.Calls` and
+`DetectionRulesFile.Location` set per test, `[Collection(StaticSeamCollection.Name)]`):
+
+- `ExtractNamingTests`: `charts/app/values-prod.yaml` + `postgresql.auth.password` →
+  `app-values-prod-postgresql-auth-password`; `Values_prod.yml` in `App` → `app-values_prod-…`; `db.yaml` + `pw` →
+  `db-pw`; `appsettings.Development.json` in `api` + `ConnectionStrings.Default` →
+  `api-appsettings-development-connectionstrings-default`; `--prefix "Prod Env!"` → `prod-env-…`; document 2 →
+  `…-doc2-…`; `items[3].token` → `…-items-3-token`; a key `é` → `x`; a redacted segment → `key`; a 100-character
+  name → 64 (the hash computed by the test); a 64-character base plus `-2` → shortened again; two values, one name →
+  `-2`; a key path whose own text is `a-2` beside a collision on `a` → `-3`; the same value twice → one name, the second
+  `reused: run`; every name passes `Validation.ValidateName`.
+- `KeyPathTextTests`: each escape; `[key]`, `[complex]`, `[alias]` unescaped; a real key `[key]` prints `\[key\]`;
+  `(root)`; `duplicate` counts per document.
+- `Privileged_Refuses` (`ElevationLookup = () => true`): the text, exit 1, stdout empty, the hardening recorder and the
+  file-system seam untouched, before any R5 output.
+- `WithoutDryRun_RefusesInThisVersion`: the text, exit 1, stdout empty with and without `--json`, R5 and hardening not
+  called.
+- The usage errors of D1.3, exactly; a path `--json` after `--` is a path; a missing path.
+- `Hardening_RunsBeforeAnyRead`: the recorder runs before the first reader call; a recorded warning reaches stderr.
+- **The fixed folder** (the text report compared exactly, stderr empty, exit 3; the same run with `--json` compared
+  with the expected object): one converted item, one `same value` reuse, one capability URL, one `block`, one
+  `not-storable` (`"\ud800"`), one `excluded-shape`, one suspicious value, one suspicious comment, a key redacted for
+  holding a value, a Helm template, a `.toml`, a parse error with line and column, a counted `.txt`, and a `.git`
+  folder.
+- **Exit codes:** only converted → 0; plus a suspicious value → 2; plus a parse error → 2; plus a `config-like` file →
+  2; plus a counted `.txt` only → 0; plus a left-in-place item → 3; an invalid repository file → 1, stdout empty,
+  stderr exactly its line; an invalid operator file (applied) → 1.
+- **R5 through the scan**, for each not-proved fake of Task 4: an operator prefix and an operator exclusion in the
+  seam's file have no effect; the stderr warning; the repeated last line; `operatorRules: "unverified"` with the
+  reason; exit at least 2; **the rules path never reached the file-system seam**. Proved: the file applied, its prefix
+  detects, its exclusion silences a K hit. macOS (seam): applied on the file checks. Windows (seam): `unsupported`, exit
+  0 on a clean file. An ignored file: the warning, the last line, exit at least 2.
+- **No value:** a key holding LF prints `?` and one line; a key equal to another item's value prints `[key]`, and so
+  does `db1234` when `pin: 1234` is detected; the names use `key`.
+- **Oracle** (design, "Tests"): two runs differing only in an operator prefix produce byte-identical output wherever K
+  already matched, and no output names a rule except `capability-url`.
+- `InternalError_PrintsNoMessage`: a facts seam throwing `InvalidOperationException("SECRET-IN-MESSAGE")` gives D12's
+  line on stderr, exit 1, and no output holds the text.
+- `NothingWritten`: the folder listing and every file's bytes equal before and after; the config folder gains nothing.
+- `VaultFreeCommandTests.Extract_WithoutAHomeFolder_ReadsNoConfigFolder` (`[UnixFact]`, early return when privileged;
+  `CliHost.Run` with no `HOME`, the seams proved): `extract --dry-run <clean file>` exits 0 and stderr doesn't mention
+  the config folder.
+- `EndToEndTests.Extract_DryRun_ThroughTheBinary` (Category E2E): a folder with a key-line value, an anchored value, a
+  literal block, a flow mapping, a `name`/`value` pair, a capability URL and a JSON file; `extract --dry-run --json`.
+  When `Environment.IsPrivilegedProcess` (Windows CI), the privilege refusal. Otherwise the actions and reasons, exit
+  3, `operatorRules` `none` or `unverified` on Linux (then a reason from D8's table), `none` on macOS, `unsupported` on
+  Windows, and no planted value in stdout or stderr. Run it once locally against an AOT binary too, and quote the result:
+  `dotnet publish TswapCli/TswapCli.csproj -c Debug`, then `TSWAP_E2E_BINARY=<published tswap> ./runtests.sh --e2e`.
+
+Break-it-once: (a) drop `[key]` redaction: the key rows fail; (b) print `ex.Message` in the catch: `SECRET-IN-MESSAGE`
+appears; (c) open the rules file before R5: the seam's "never reached" assertion fails; (d) count parse errors as exit
+1: the exit-code row fails; (e) name the rule on the suspicious line: the fixed report fails.
+
+### Task 7: settings beside a secret
+
+The code: `TswapCore/Extract/SettingShapes.cs` (D10: setting keys, shapes with the IPv4 fix, never-suggest, targets,
+stem, `AttachFieldName`), the possibly-settings section, `would-attach` items, `attach-refused` notes and the rule line
+in `ExtractScan` and `ExtractCommand`.
+
+Tests (`SettingShapesTests`, and rows in `ExtractCommandTests`), each beside `token: x` in the same mapping unless
+named:
+
+- **The design's worked examples**, every row: stored with a marker (converted) whatever happens, and suggested exactly
+  where the design's table says; plus `password_length: 246813` not suggested (the IPv4 fix) and `auth_host: 10.0.0.1`
+  suggested (`host`), `auth_host: 127.1` and `auth_host: 0x7f.1` not.
+- **Shape near misses**, none suggested: `/./` and `/%2e%2e/` segments; `auth_host: auth.example.com/x`; `auth_host:
+  strong`; `token_host: auth.example.com.`; `token_host: NTFY.SH`; `token_host: xn--bcher-kva.example`; a value with a
+  leading space; a typed `token_enabled: true` (silent, no item); `token_url: https://a.example/AbCdEfGh/IjKlMnOp`;
+  `token_url: https://example.com/api/my-trigger` (MiMo r15 I-2); `token_url: https://example.com/ntfy.sh/t` (the shape
+  passes, the C hit refuses it; MiMo r17 minor 5).
+- **Each never-suggest cause**, never listed, each keeping its own outcome: a V value; an entropy value; a
+  `LooksRandom` value; under `data:` of a Secret; a C value; under `existing_token_url` (silent); `pin_length: 6`;
+  `otp_interval: 30`; `webhooks_url`, `shared_url`, `notifications.url`; a redacted parent segment; a value equal to,
+  and one containing, `token`'s value.
+- **Candidates and targets:** `token_url` and `token_type` alone: neither suggested (no target); `token_url` beside a
+  marker comment `token: ""  # tswap: api-token`: suggested, target `api-token`; beside `# tswap: x:previous`: not;
+  the stem: `db_token_url` beside `db_token` and `cache_token` targets only `db_token`; beside two unrelated secrets,
+  both.
+- **The rule line:** quoting a path with `'`; each of the three replacement texts, and two causes at once giving the
+  first (MiMo r17 minor 5); `rule` and `ruleNote` in `--json`; the line is never printed for a path holding `#`.
+- **Entries in the applied operator file:** a suggested location: the converted item plus one `would-attach` item per
+  target with `field` and `name`, and the text line `would attach (if …)`, never `attached`; a wrong value at the
+  location still reads `would attach` (no MAC); each `attach-refused` reason, with its text and JSON note; an entry for
+  another real path, for a copy of the file, and through a symbolic link does nothing; with the file unverified,
+  ignored or on Windows: stored, suggested, the "not applied here" rule line, no `would-attach`.
+- `AttachFieldName`: `token_url` → `token_url`; `Token.URL` → `token-url`; `kind` → `setting-kind`; a `tr-TR` culture
+  doesn't change it; 80 characters → 64.
+- No value appears in "Possibly settings", `possiblySettings`, `notes` or `would-attach` items.
+
+Break-it-once: (a) put `host` before `number`: `password_length: 12` names `host`; (b) drop the IPv4 fix: `246813`
+fails; (c) count candidates as targets: the two-settings row fails; (d) include the candidate's own value in the F set:
+every suggestion row fails; (e) print the rule line under `unverified`: its row fails.
+
+### Task 8: the command-level generated invariant test
+
+`TswapTests/Extract/ExtractInvariantTests.cs`. `ReaderShapes.Yaml` and `ReaderShapes.Json` gain an optional `key`
+parameter (default `"k"`, so T72's callers are unchanged) and a YAML comment dimension `comment=marker` (a trailing
+`# tswap: old`). It plants, per file, one of: a value under `password` (only values no value exclusion matches: the test
+skips empty values and the null and bool spellings it lists); a V value under `note`; a V value under `existingSecret`;
+an entropy value under `note`; a capability URL under `note`; `${X}` under `password`; and a secret in a trailing
+comment. It runs `extract --dry-run --json` and the text form in process.
+
+For every generated file:
+
+- **I1:** exactly one item at the planted line and column (a comment's at its line) with the action and reason D6's
+  order gives for the shape; silently excluded plants give no item; no other item unless the shape planted another
+  (`extra=duplicate`), judged the same way.
+- **I4:** no form of any planted value of 4 or more characters appears in stdout, stderr or the JSON:
+  `SecretVariants.For(value)`'s texts, the token text the generator wrote, and `JsonEncodedText.Encode(value)` with the
+  default and the `UnsafeRelaxedJsonEscaping` encoders; no rule name but `capability-url`. Failures name the case and
+  shape, never the value.
+- **I6:** the exit code follows D12 from the counts.
+- **I7:** no raw redacted key segment appears in the output or a name.
+- **I8 (vault-free):** every K plant not silenced is an item that would be stored; no suggested value meets a
+  never-suggest cause.
+- Nothing written: every file's bytes and the folder listing unchanged.
+
+Floors: each D6 reason (`block`, `position`, `flow`, `marker-text`, `not-storable`, `excluded-shape`) and each action at
+least once per format where the format can produce it; each plant kind at least 10 times; each `EvilValues.Cases` case
+at least once. The test stays under 20 s.
+
+Break-it-once: (a) classify anchored values as converted: I1 fails with a count; (b) drop redaction: I7 fails; (c) make
+one plant kind never fire: its floor fails.
+
+### Task 9: the real-kernel tests (opt-in)
+
+`TswapTests/Extract/NamespaceRealKernelTests.cs`, skipped unless `TSWAP_TEST_NAMESPACE_PROOF=1`, which also turns a skip
+into a failure:
+
+- `RealProbe_ProvesTheHost`: the real `NamespaceProbe` proves both namespaces (needs Linux 6.17 or later, on the host,
+  outside any sandbox). Then, in process with the real probe and `DetectionRulesFile.Location` pointing at a temp rules
+  file whose fake ownership says root, `operatorRules` is `applied` and an operator prefix detects (design GLM r5 I4;
+  no sudo needed).
+- **Adversarial, through the built binary**, each run at a non-zero euid; each asserts `unverified`, its reason, exit
+  at least 2, and, when `strace` is installed (required under the flag), no access to `/etc/tswap` in `strace -f -e
+  trace=%file,openat2,name_to_handle_at`:
+  1. `unshare --user tswap …` (no map): the user-namespace reason;
+  2. `unshare --user --map-current-user --mount --keep-caps sh -c 'mount -t tmpfs none /proc && mkdir -p /proc/self &&
+     printf "0 0 4294967295\n" > /proc/self/uid_map && exec tswap …'`: the user-namespace reason (probed while drafting
+     on util-linux 2.41.6: the tmpfs and the fake map are made, `id -u` stays 1000);
+  3. the same, with `mount --bind <a regular file holding 0 0 4294967295> /proc/self/uid_map` instead of the tmpfs
+     (`exec` keeps the PID, so the bind is over tswap's own entry);
+  4. `unshare --user --map-root-user --mount sh -c '… && exec unshare --user --map-user=<uid> --map-group=<gid> tswap
+     …'` (a nested namespace at the user's uid inside an agent-owned mount namespace; probed: `id -u` is 1000);
+  5. a bind of the test process's own `/proc/<pid>/ns/user` over the child's `/proc/self/ns/user`: probe it first; if
+     the kernel refuses the bind, drop the row and say so in the commit message.
+
+The design's root-made namespace case (`sudo unshare -m`) needs sudo and is a controller step (below). No CI job is
+added (see the report).
+
+Break-it-once: point `NamespaceProbe`'s user check at `/proc/self/ns/user` by path: case 2's or 3's assertion fails
+(run it once, revert).
+
+### Task 10: docs (last)
+
+- **`docs/commands.md`:** a section `## Finding secrets in config files (extract)` covering: the dry run of this
+  version; D2's inputs, the reasons, the 4 MiB cap, and that a file with an anchored value inside a flow mapping followed
+  by another entry (`{a: &x v, b: c}`) is not read (`parse-error`: a YamlDotNet 18.1.1 limitation; tswap refuses the
+  file rather than guess); D3-D6 in the user's words (what is found, what is suspicious, what exclusions do and never
+  do, what stays in place and why); names; settings and the rule line; the report and `--json`; exit codes; and that no
+  value, no derived form and no matched rule (but `capability-url`) is ever printed. A paragraph on the operator rules
+  file, R5 (Linux 6.17 or later on the host, outside any container; what happens elsewhere), `extract rule`, and the
+  repository file. "Files" gains `/etc/tswap/detection-rules.json` and its `.lock` (Linux, macOS) and
+  `.tswap/detection.json`.
+- **`AGENTS.md`, "Privilege Boundary":** `extract` in the no-sudo list ("refuses sudo and elevation; a dry run until
+  B3"); `extract rule add|remove` in the requires-sudo list; `extract rule list` in the no-sudo list.
+- **`docs/security-model.md`**, a subsection "Detection rules for `extract`": operator rules only from the root-owned
+  file and only where R5 proves both namespaces; the conditional guarantee (the harness launches tswap, no
+  instrumentation, `ptrace_scope` at least 1 or another user); no rules file on Windows; the repository file only adds
+  key words; attach entries hold no value, and `rule list` never prints `value_mac`.
+
+British spelling; `SpellingTests`, the doc-link tests and `CommandReferenceIsCurrent` pass.
+
+## Existing tests
+
+- **One assertion changes, sanctioned by this brief for the controller to confirm:**
+  `VaultFreeCommandTests.NeedsVaultMarker_IsFalseExactlyForTheVaultFreeCommands` (`TswapTests/VaultFreeCommandTests.cs:56-61`)
+  gains `"extract"` in its expected list. Why: T72b's `extract` opens no vault, and its `rule` commands must never
+  resolve the invoking user's config folder (design, "Rule files"), so `NeedsVault` is false; `ClassicVaultRefusalTests`
+  would otherwise require it to open the store. B3 reverts both.
+- **Test-code changes, no assertion changed:** `VaultFreeCommandTests.EveryVaultFreeCommand_WorksWithoutAHomeFolder`
+  skips `extract` as it skips `yubikey` (Task 6 adds its own test); `CommandReferenceTests.MixedCommands` and
+  `SudoTableDrive` (Task 5); `ReaderShapes.Yaml`/`Json` gain an optional `key` parameter and a comment dimension
+  (Task 8; T72's generated tests keep their defaults).
+- `CommandReferenceIsCurrent` passes after the regeneration in Task 5. If any other existing test fails, stop and
+  report.
+
+## File ownership
+
+| File | Change |
+|---|---|
+| `TswapCore/Extract/ExtractInputs.cs`, `KeyWords.cs`, `ValueShapes.cs`, `PlainScalarTypes.cs`, `Exclusions.cs`, `CapabilityUrls.cs`, `DetectionRules.cs`, `Detection.cs`, `NamespaceProbe.cs`, `AttachEntry.cs`, `DetectionRulesFile.cs`, `DetectionRulesJson.cs`, `KeyPathText.cs`, `ExtractNaming.cs`, `SettingShapes.cs`, `ExtractScan.cs` | new |
+| `TswapCore/Agent/ProcessHardening.cs` | `HardenExtract` (Task 4) |
+| `TswapCore/Validation.cs` | `MaxIngestedLength` internal (Task 6) |
+| `TswapCli/Commands/ExtractCommand.cs`, `TswapCli/ExtractFileFacts.cs` | new |
+| `TswapCli/CommandRegistry.cs`, `TswapCli/CliJson.cs` | Tasks 5, 6 |
+| `TswapTests/Extract/ExtractInputsTests.cs`, `DetectionTests.cs`, `CapabilityUrlTests.cs`, `NamespaceProbeTests.cs`, `AttachEntryTests.cs`, `DetectionRulesFileTests.cs`, `ExtractRuleCommandTests.cs`, `ExtractNamingTests.cs`, `KeyPathTextTests.cs`, `ExtractCommandTests.cs`, `SettingShapesTests.cs`, `ExtractInvariantTests.cs`, `NamespaceRealKernelTests.cs`, `ExtractHardeningTests.cs` | new |
+| `TswapTests/VaultFreeCommandTests.cs`, `TswapTests/EndToEndTests.cs`, `TswapTests/Docs/CommandReferenceTests.cs`, `TswapTests/Extract/ReaderShapes.cs` | as "Existing tests" says |
+| `docs/commands.md` | Tasks 5 (generated block, sudo table), 10 |
+| `docs/security-model.md`, `AGENTS.md` | Task 10 |
+
+Not touched: `TswapCore/Yaml/`, T72's readers and `ScannedModel.cs`, `Apply.cs`, `Check.cs`, `RunCommand.cs`,
+`ToCommentProcessor.cs`, `Redact.cs`, the prompt text, the CI workflows.
+
+## Out of scope
+
+- B3: the vault, F detection and its column, reuse from the vault and vault collisions, key redaction by stored value,
+  `elsewhere`, `kind` and the other fields, the `k8s-data` decoding and advice, `style-not-exact`, `type-conflict`,
+  trial fills, every write, `rule add|move attach-setting`, the MAC, `attached`, `value-changed`, field writes and
+  their notes, the agent rule in `tswap prompt`, hardening after the unlock.
+- T73: the marker grammar and the fill. B4: JSON writes. B5a, B5b: blocks and node positions. B6: `check --plaintext`.
+- XML, Helm templates, `.env`, `.properties`, and an operator mode under sudo.
+
+## Checks for the controller
+
+- Run Task 9 with `TSWAP_TEST_NAMESPACE_PROOF=1` on the owner's host (Linux 6.17 or later, outside any sandbox, with
+  `strace` installed). The implementer's sandbox may sit in a user namespace and can't prove the host.
+- The design's root-made namespace case: `sudo unshare -m sh -c 'mount -t tmpfs none /etc/tswap … && exec setpriv
+  --reuid=<uid> --regid=<gid> --init-groups tswap extract --dry-run --json <file>'` with a root-owned forged rules file
+  and with none: `unverified`, the mount reason, the forged rule without effect. Needs sudo; not hardware.
+
+## Amendment history
+
+- **2026-12-06, first draft** from the design at ad39a01 (round 17 approved) and T72 at b1f9065. Folded in: the round-17
+  brief-shaping minors for T72b (GLM r17 M-6: the refusal's exit code and place, `attach-refused` in a dry run, `rule
+  add attach-setting` in this build; MiMo r17 minors 5 and 6: the rule-line order rows and the `example.com/ntfy.sh/t`
+  row, the refusal's `--json`); the controller's notes (the byte cap before parsing, the `{a: &x v, b: c}` docs line,
+  every rule stated once). Superseded parts of the e8dd8b1 draft of this brief are gone.
