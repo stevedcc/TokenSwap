@@ -1921,7 +1921,8 @@ public class ReleasePackagingTests : IDisposable
 
     /// <summary>
     /// Brief T62 Task 6: the security-critical rule (never automerged, the last packageRules entry) names the key,
-    /// crypto, PTY and CBOR packages and, since T58, Otp.NET (it computes the TOTP codes from a stored seed).
+    /// crypto, PTY and CBOR packages, since T58 Otp.NET (it computes the TOTP codes from a stored seed), and since T72
+    /// YamlDotNet (the YAML parser: it parses files holding secrets, and extract's spans depend on its version).
     /// </summary>
     [Fact]
     public void Renovate_SecurityCriticalRule_NamesItsPackages_AndNeverAutomerges()
@@ -1934,7 +1935,7 @@ public class ReleasePackagingTests : IDisposable
         var names = rule[(start + "\n      matchPackageNames: [\n".Length)..end].Split('\n').Select(l => l.Trim()).ToList();
 
         Assert.Equal(["'Yubico.YubiKey',", "'BouncyCastle.Cryptography',", "'Konscious.Security.Cryptography.Argon2',", "'RedactingPty',",
-            "'System.Formats.Cbor',", "'Otp.NET',"], names);
+            "'System.Formats.Cbor',", "'Otp.NET',", "'YamlDotNet',"], names);
         Assert.Contains("\n      groupName: 'security-critical packages',\n", rule);
         Assert.Contains("\n      matchDatasources: ['nuget'],\n", rule);
         Assert.Contains("\n      automerge: false,\n", rule);

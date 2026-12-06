@@ -31,7 +31,9 @@ public class HwBlobHardeningTests
             Convert.ToBase64String(RandomNumberGenerator.GetBytes(KeyringFormat.SlotIdSize)),
             Convert.ToBase64String(SlotKeyPair.Generate().PublicKey),
             Convert.ToBase64String(SlotKeyPair.Generate().PublicKey),
-            Convert.ToBase64String(RandomNumberGenerator.GetBytes(48))));
+            Convert.ToBase64String(RandomNumberGenerator.GetBytes(48)),
+            CreatedAt: 1_796_378_400,
+            ValidForSeconds: 604_800));
 
     [Fact]
     public void ApproveFile_Version2KeyringSlotWithAHwBlob_IsACleanTswapException()

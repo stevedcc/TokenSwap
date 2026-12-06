@@ -24,8 +24,8 @@ public sealed class EnrolFileSeams
 /// <c>&lt;config dir&gt;/enrol/&lt;8 hex of the slot id&gt;/</c>; approve on the host; <c>slot accept</c> here; merge on the
 /// host (never <c>--yes</c>: the host adds only the slot it approved). It stops at the first failed step and says what
 /// is left; the folder is kept on any failure and deleted on success. No remote output is ever echoed in a failure
-/// message (only the host's sanitised <c>--version</c> line): a partial approve file is a way into the vault while this
-/// machine's pending private key is in its config.
+/// message (only the host's sanitised <c>--version</c> line): a partial approve file is a way into the vault for whoever
+/// can open this machine's pending request (its key is sealed under the slot's own KEK_slot since brief T74).
 /// <para>Brief T28: two modes. <c>--batch</c> is T27's: <c>sudo -n</c>, the files on the session's stdin and stdout
 /// (<c>slot approve - -</c>, <c>slot merge -</c>), no prompt on the host. The default, interactive, needs a terminal
 /// here: the files travel through the host's staging folder on batch-form calls without sudo (<c>slot stage</c>), and
@@ -107,6 +107,8 @@ public sealed partial class SlotCommand
         // Brief T28: the interactive default hands the host's commands this terminal; a script says --batch.
         if (!batch && (ctx.Console.IsInputRedirected || ctx.Console.IsOutputRedirected))
             throw new TswapException(NeedsTerminalText);
+        // Brief T74 D10: a 0.3.3 plain pending key is removed first, whatever happens next.
+        LegacyKeySweep.Run(ctx);
 
         var c = ctx.Console;
         var fileStore = ctx.Storage as IFileVaultStore ?? throw new TswapException("'slot enrol' needs a file-based config.");
@@ -118,6 +120,11 @@ public sealed partial class SlotCommand
         string? folder = null;
         if (existing?.PendingSlotId is { } pendingId && !fresh)
         {
+            // Brief T74 D10: a 0.3.3 request (its plain key is gone), a damaged pending request, then the kept request's
+            // window, before anything else is checked or any SSH call.
+            if (existing.PendingSlotSealedKey is null)
+                throw new TswapException(LegacyPendingText(ctx.Prefix));
+            RequirePendingValid(PendingSeal(existing).Times, ctx.Time.GetUtcNow(), ctx.Prefix);
             var kept = EnrolmentFolder(enrolRoot, DecodePending(pendingId, "slot id"));
             if (!File.Exists(Path.Combine(kept, RequestFileName)))
                 throw new TswapException(

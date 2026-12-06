@@ -11,7 +11,12 @@ namespace TswapCli;
 /// </summary>
 internal static class TerminalPasswordProvider
 {
-    public const string PromptText = "Vault password: ";
+    /// <summary>The start every vault-password prompt shares (tests find a prompt by it).</summary>
+    public const string PromptStart = "tswap vault password";
+
+    /// <summary>#493: the prompt for the vault whose folder is <paramref name="vaultFolder"/> (null when the caller has none).</summary>
+    public static string Prompt(string? vaultFolder) =>
+        vaultFolder is null ? PromptStart + ": " : $"{PromptStart} (vault in {Validation.TerminalSafeLine(vaultFolder)}): ";
 
     /// <summary>
     /// The provider for one unlock of <paramref name="config"/>. When called it:
@@ -20,7 +25,7 @@ internal static class TerminalPasswordProvider
     /// and refuses with <see cref="VaultPasswordMessages.MissingFile"/> when there is none: no source can
     /// unlock a password slot without it, so this message comes before the no-terminal one;</item>
     /// <item>refuses with <see cref="VaultPasswordMessages.NoTerminal"/> when stdin is not a terminal;</item>
-    /// <item>prompts <see cref="PromptText"/> once on stderr (stdout stays the command's output) and
+    /// <item>prompts <see cref="Prompt"/> once on stderr (stdout stays the command's output) and
     /// stretches the answer with the file's salt and parameters; an empty answer cancels (<see cref="ReadNonEmpty"/>).</item>
     /// </list>
     /// The brief names <c>For(CommandContext)</c>; the config is passed too, because the vault id that
@@ -32,16 +37,16 @@ internal static class TerminalPasswordProvider
         var c = ctx.Console;
         if (c.IsInputRedirected)
             throw new VaultPasswordUnavailableException(VaultPasswordMessages.NoTerminal);
-        return VaultPasswordKdf.Stretch(ReadNonEmpty(c), file.Salt, file.Params, c.Error);
+        return VaultPasswordKdf.Stretch(ReadNonEmpty(c, (ctx.Storage as RecordVaultStore)?.VaultDir), file.Salt, file.Params, c.Error);
     };
 
     /// <summary>
-    /// Prompts <see cref="PromptText"/> on stderr and reads the vault password once. An empty answer cancels the
+    /// Prompts <see cref="Prompt"/> for <paramref name="vaultFolder"/> on stderr and reads the vault password once. An empty answer cancels the
     /// command (<see cref="VaultPasswordCancelledException"/>) before anything is stretched.
     /// </summary>
-    public static string ReadNonEmpty(IConsole c)
+    public static string ReadNonEmpty(IConsole c, string? vaultFolder)
     {
-        c.Error.Write(PromptText);
+        c.Error.Write(Prompt(vaultFolder));
         var password = c.ReadPassword(c.Error);
         return password.Length == 0 ? throw new VaultPasswordCancelledException() : password;
     }

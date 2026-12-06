@@ -101,6 +101,14 @@ public static class Validation
     }
 
     /// <summary>
+    /// Brief T71 (#493): caller-controlled text inside one line of output, such as a path in a prompt (#482 item 2: Unix
+    /// allows LF in file names). Each CR, LF and TAB becomes '?', then <see cref="TerminalSafe"/> applies, so no line
+    /// ending survives and every control and format character (Cc, Cf, U+180E, LS, PS) becomes '?', one per character.
+    /// </summary>
+    public static string TerminalSafeLine(string text) =>
+        TerminalSafe(text.Replace('\r', '?').Replace('\n', '?').Replace('\t', '?'));
+
+    /// <summary>
     /// A character <see cref="TerminalSafe"/> doesn't print: Unicode categories Cc and Cf (C0, DEL, C1, the bidi controls
     /// U+061C, U+200E-F, U+202A-E and U+2066-9, zero-width characters, the BOM, the tag characters...), plus U+180E
     /// MONGOLIAN VOWEL SEPARATOR, listed explicitly because its category changed between Unicode versions (Zs until

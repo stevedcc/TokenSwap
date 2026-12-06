@@ -12,7 +12,7 @@ namespace TswapTests;
 /// </summary>
 public class InstallScriptUpgradeTests
 {
-    private const string Cil = "(type tswap_broker_t)\n; a comment with 'quotes' and $dollars\n";
+    internal const string Cil = "(type tswap_broker_t)\n; a comment with 'quotes' and $dollars\n";
 
     // ── Every generated bash script is valid bash ─────────────────────────────
 
@@ -492,7 +492,7 @@ public class InstallScriptUpgradeTests
     }
 
     /// <summary>The script's shared prelude: cleanup trap and install_binary, as generated.</summary>
-    private static string Prelude(string script)
+    internal static string Prelude(string script)
     {
         var start = script.IndexOf("# Temporary files of this run", StringComparison.Ordinal);
         Assert.True(start >= 0, "no prelude");
@@ -501,7 +501,7 @@ public class InstallScriptUpgradeTests
         return script[start..(end + 2)];
     }
 
-    private static string FunctionText(string script, string name)
+    internal static string FunctionText(string script, string name)
     {
         var start = script.IndexOf(name + "() {", StringComparison.Ordinal);
         Assert.True(start >= 0, $"no function {name} in the script");

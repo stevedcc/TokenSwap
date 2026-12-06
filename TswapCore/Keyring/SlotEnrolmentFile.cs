@@ -46,13 +46,33 @@ namespace TswapCore.Keyring;
 /// always was, and an older tswap reading a TPM request fails safely on the blob (wrong YubiKey
 /// magic). The name is informational for the approver; accept checks the blob byte for byte
 /// against its own pending copy.</para>
+///
+/// <para><b>Version 3 (brief T74, #499):</b> <see cref="CreatedAt"/> and <see cref="ValidForSeconds"/>, the request's
+/// window (<see cref="EnrolmentValidity"/>); <c>slot approve</c> refuses a request outside it. Version 2 is refused with
+/// <see cref="SlotEnrolmentFileCodec.LegacyRequestFileText"/>. <b>A new member needs a format version bump</b>: readers
+/// skip members they don't know, so an older tswap would read a file with a new member as if it weren't there (for
+/// these two, without its expiry); the version check is what refuses it.</para>
 /// </summary>
 public sealed record SlotRequestFile(int FormatVersion, string SlotId, string PublicKey,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? HwBlob = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] HardwareBackend? Backend = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] HardwareBackend? Backend = null,
+    // Brief T74 D2 (version 3): when the request was made (Unix seconds, UTC) and for how long it can be approved.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? CreatedAt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? ValidForSeconds = null)
 {
-    /// <summary>Current format version this build writes and requires on read.</summary>
-    public const int CurrentFormatVersion = 2;
+    /// <summary>
+    /// Current format version this build writes and requires on read: 3 since brief T74, which added
+    /// <see cref="CreatedAt"/> and <see cref="ValidForSeconds"/>. A new member needs a version bump, because readers skip
+    /// members they don't know (an older tswap would read the file without its expiry).
+    /// </summary>
+    public const int CurrentFormatVersion = 3;
+
+    /// <summary>Brief T74: the version before the expiry (0.3.3 and older), refused with its own text.</summary>
+    public const int NoExpiryFormatVersion = 2;
+
+    /// <summary>Brief T74 D2: the request's validity window; only on a record the codec returned (it checked it).</summary>
+    [JsonIgnore]
+    public EnrolmentTimes Times => SlotEnrolmentFileCodec.TimesOf(CreatedAt, ValidForSeconds);
 
     /// <summary>The pair-enrolment request format made by tswap before brief T4.</summary>
     public const int PairFormatVersion = 1;
@@ -100,6 +120,9 @@ public sealed record SlotDto(string SlotId, string PublicKey, string Wrapped, Sl
 /// <see cref="YubiKeySlotBlob"/>, echoed so <c>slot accept</c> writes it into the new slot after
 /// checking it against its own pending copy. <c>slot accept</c> refuses an approve file without
 /// it.</item>
+/// <item><see cref="CreatedAt"/>/<see cref="ValidForSeconds"/> (version 3, brief T74) — the approve file's own window
+/// (the approver's clock), appended to the K_v wrap's AAD (<see cref="EnrolmentValidity.AadSuffix"/>), so an edit fails
+/// the unwrap. A new member needs a format version bump, as for the request file.</item>
 /// </list>
 /// </summary>
 public sealed record SlotApproveFile(
@@ -115,13 +138,28 @@ public sealed record SlotApproveFile(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? NewSlotHwBlob = null,
     // Brief T5 decision 2: the request's Backend, passed on (null for a YubiKey slot).
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] HardwareBackend? NewSlotBackend = null,
-    // Brief T17 ruling 16: base64 of the approver's vault-password file, when its vault folder has one. Optional,
-    // so the format version stays 2: a 0.1.x reader ignores the member (TswapJsonContext allows unmapped members).
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? VaultPassword = null)
+    // Brief T17 ruling 16: base64 of the approver's vault-password file, when its vault folder has one. Optional (it
+    // was added without a version bump, read by 0.1.x as an unknown member); the format is version 3 since brief T74.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? VaultPassword = null,
+    // Brief T74 D2 (version 3): when the approve file was made (Unix seconds, UTC, the approver's clock) and for how
+    // long it can be accepted. Bound into the K_v wrap's AAD (D3).
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? CreatedAt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? ValidForSeconds = null)
 {
-    /// <summary>Current format version this build writes and requires on read (2 since brief T4,
-    /// which added <see cref="NewSlotHwBlob"/>).</summary>
-    public const int CurrentFormatVersion = 2;
+    /// <summary>
+    /// Current format version this build writes and requires on read: 2 since brief T4 (which added
+    /// <see cref="NewSlotHwBlob"/>), 3 since brief T74 (<see cref="CreatedAt"/> and <see cref="ValidForSeconds"/>). A new
+    /// member needs a version bump, because readers skip members they don't know (an older tswap would read the file
+    /// without its expiry).
+    /// </summary>
+    public const int CurrentFormatVersion = 3;
+
+    /// <summary>Brief T74: the version before the expiry (0.3.3 and older), refused with its own text.</summary>
+    public const int NoExpiryFormatVersion = 2;
+
+    /// <summary>Brief T74 D2: the approve file's validity window; only on a record the codec returned (it checked it).</summary>
+    [JsonIgnore]
+    public EnrolmentTimes Times => SlotEnrolmentFileCodec.TimesOf(CreatedAt, ValidForSeconds);
 }
 
 /// <summary>
@@ -134,8 +172,25 @@ public sealed record SlotApproveFile(
 /// </summary>
 public static class SlotEnrolmentFileCodec
 {
+    /// <summary>Brief T74 D7: a version 2 request file (tswap 0.3.3 or older), which has no expiry.</summary>
+    public const string LegacyRequestFileText =
+        "This slot request was made by tswap 0.3.3 or older. It has no expiry, and this tswap no longer approves such " +
+        "requests. Nothing was changed. On the requesting machine, update tswap and run 'tswap slot request' again.";
+
+    /// <summary>Brief T74 D7: a version 2 approve file (tswap 0.3.3 or older), which has no expiry.</summary>
+    public const string LegacyApproveFileText =
+        "This approve file was made by tswap 0.3.3 or older. It has no expiry, and this tswap no longer accepts such " +
+        "files. Nothing was changed. It can't be used again: delete it. Update tswap on the approving machine, then have " +
+        "this machine's request approved again.";
+
+    /// <summary>A record's <c>Times</c>: valid only on a record the codec returned.</summary>
+    internal static EnrolmentTimes TimesOf(long? createdAt, long? validForSeconds) =>
+        EnrolmentTimes.TryCreate(createdAt, validForSeconds, out var times, out var problem)
+            ? times
+            : throw new InvalidOperationException($"This enrolment file record has no usable times ({problem}).");
+
     public static string SerializeRequest(SlotRequestFile file) =>
-        JsonSerializer.Serialize(file, TswapJsonContext.Default.SlotRequestFile);
+        JsonSerializer.Serialize(file, SlotEnrolmentJsonContext.Default.SlotRequestFile);
 
     /// <summary>
     /// Parses a <see cref="SlotRequestFile"/> previously produced by
@@ -148,7 +203,7 @@ public static class SlotEnrolmentFileCodec
         SlotRequestFile? file;
         try
         {
-            file = JsonSerializer.Deserialize(json, TswapJsonContext.Default.SlotRequestFile);
+            file = JsonSerializer.Deserialize(json, SlotEnrolmentJsonContext.Default.SlotRequestFile);
         }
         catch (JsonException ex)
         {
@@ -162,18 +217,21 @@ public static class SlotEnrolmentFileCodec
                 "This slot request was made by an older tswap, which enrols a YubiKey pair. Keyring slots now take " +
                 "one YubiKey each, and pair enrolments are no longer accepted. On the requesting machine, update " +
                 "tswap and run 'tswap slot request <file>' again with one YubiKey plugged in.");
+        if (file.FormatVersion == SlotRequestFile.NoExpiryFormatVersion)
+            throw new TswapException(LegacyRequestFileText);
         if (file.FormatVersion != SlotRequestFile.CurrentFormatVersion)
             throw new TswapException(
                 $"Unsupported slot request file format version {file.FormatVersion} " +
                 $"(this build supports {SlotRequestFile.CurrentFormatVersion}). Use a matching tswap version on both machines.");
         if (file.HwBlob is not null)
             ValidateNewSlotBlob(file.Backend, DecodeVariable(file.HwBlob, "slot request file's hardware blob"), "slot request file");
+        RequireTimes(file.CreatedAt, file.ValidForSeconds, "slot request file");
 
         return file;
     }
 
     public static string SerializeApprove(SlotApproveFile file) =>
-        JsonSerializer.Serialize(file, TswapJsonContext.Default.SlotApproveFile);
+        JsonSerializer.Serialize(file, SlotEnrolmentJsonContext.Default.SlotApproveFile);
 
     /// <summary>
     /// Parses a <see cref="SlotApproveFile"/> previously produced by
@@ -189,7 +247,7 @@ public static class SlotEnrolmentFileCodec
         SlotApproveFile? file;
         try
         {
-            file = JsonSerializer.Deserialize(json, TswapJsonContext.Default.SlotApproveFile);
+            file = JsonSerializer.Deserialize(json, SlotEnrolmentJsonContext.Default.SlotApproveFile);
         }
         catch (JsonException ex)
         {
@@ -198,6 +256,8 @@ public static class SlotEnrolmentFileCodec
 
         if (file is null)
             throw new TswapException("Slot approve file is empty or invalid.");
+        if (file.FormatVersion == SlotApproveFile.NoExpiryFormatVersion)
+            throw new TswapException(LegacyApproveFileText);
         if (file.FormatVersion != SlotApproveFile.CurrentFormatVersion)
             throw new TswapException(
                 $"Unsupported slot approve file format version {file.FormatVersion} " +
@@ -235,8 +295,19 @@ public static class SlotEnrolmentFileCodec
                 throw new TswapException(
                     $"Malformed slot approve file: a slot's hardware blob is {hwBlob.Length} bytes, more than the {KeyringFormat.MaxHwBlobSize}-byte limit.");
         }
+        RequireTimes(file.CreatedAt, file.ValidForSeconds, "slot approve file");
 
         return file;
+    }
+
+    /// <summary>
+    /// Brief T74 D2, the last check of a version 3 file: both times present and in range. The codec has no clock; the
+    /// commands check the window itself (<see cref="EnrolmentValidity.Check"/>).
+    /// </summary>
+    private static void RequireTimes(long? createdAt, long? validForSeconds, string what)
+    {
+        if (!EnrolmentTimes.TryCreate(createdAt, validForSeconds, out _, out var problem))
+            throw new TswapException($"Malformed {what}: {problem}");
     }
 
     /// <summary>FIDO2 plan, task 2: a request or approve file whose new slot is a FIDO2 slot.</summary>
@@ -297,3 +368,14 @@ public static class SlotEnrolmentFileCodec
         }
     }
 }
+
+/// <summary>
+/// Brief T74 D2: the request and approve files' own JSON context, strict where <see cref="TswapJsonContext"/> isn't: a
+/// member given twice is refused (<c>AllowDuplicateProperties = false</c>), so a file can't say one <c>CreatedAt</c> to
+/// one reader and another to the next. Numbers must be JSON number tokens and comments are refused (the defaults).
+/// Output is what <see cref="TswapJsonContext"/> wrote (indented, no naming policy).
+/// </summary>
+[JsonSerializable(typeof(SlotRequestFile))]
+[JsonSerializable(typeof(SlotApproveFile))]
+[JsonSourceGenerationOptions(WriteIndented = true, AllowDuplicateProperties = false)]
+internal partial class SlotEnrolmentJsonContext : JsonSerializerContext { }

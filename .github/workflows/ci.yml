@@ -117,6 +117,10 @@ jobs:
           CI_REQUIRE_SE: ${{ runner.os == 'macOS' && '1' || '' }}
           # CI_REQUIRE_LIBFIDO2=1 on Linux and macOS (installed above): Libfido2SmokeTests fails instead of skipping.
           CI_REQUIRE_LIBFIDO2: ${{ runner.os != 'Windows' && '1' || '' }}
+          # CI_REQUIRE_DASH=1 on Linux (brief T71, #492): the Ubuntu runner images (ubuntu-24.04, ubuntu-26.04) ship dash
+          # as /bin/sh, so the install script's dash tests (InstallScriptShellTests) fail instead of skipping; macOS and
+          # Windows runners have no dash.
+          CI_REQUIRE_DASH: ${{ runner.os == 'Linux' && '1' || '' }}
         # --blame-hang (2026-11-16): a test that runs past 10 minutes is stopped and named, with a dump, instead of
         # the job hanging until GitHub's 6-hour limit (T31's macOS runs hung silently for hours).
         run: dotnet test TokenSwap.slnx --no-build --blame-hang --blame-hang-timeout 10m --filter "Category!=E2E&Category!=SecureEnclave&Category!=Tpm&Category!=TpmWindows&Category!=YubiKey&Category!=Perf"
@@ -202,6 +206,10 @@ jobs:
       - name: E2E tests (NativeAOT binary)
         timeout-minutes: 15
         shell: bash
+        # CI_REQUIRE_BWRAP=1 on Linux (brief T71, #463): IcuStartupEndToEndTests hides ICU with bwrap and fails instead of
+        # skipping when bwrap is unusable (the unit step's setting doesn't reach this step).
+        env:
+          CI_REQUIRE_BWRAP: ${{ runner.os == 'Linux' && '1' || '' }}
         run: |
           dotnet publish TswapCli/TswapCli.csproj -c Debug
           # Select exactly one published binary deterministically; fail fast if none.

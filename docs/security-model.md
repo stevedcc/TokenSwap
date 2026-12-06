@@ -2,8 +2,8 @@
 
 This page is for anyone deciding whether tswap fits their setup, or checking what a given vault
 protects against. It covers the sudo split, the threat model and its non-goals, what each kind of
-slot needs to unlock, the touch posture, what the vault password does and doesn't protect, and what
-a synced vault folder can't detect yet.
+slot needs to unlock, the touch posture, what the vault password does and doesn't protect, what
+a synced vault folder can't detect yet, and what a future quantum computer could break.
 
 The broker has its own threat model: [broker-threat-model.md](broker-threat-model.md).
 
@@ -144,8 +144,8 @@ host; `--batch` carries the files on the session's stdin and stdout (`slot appro
   labelled `[<user@host>] ` with control characters replaced; the interactive steps are the host's raw
   terminal, framed by local `On <user@host>: ...` and `Back on this machine.` lines. No failure message
   quotes what the host printed (only its `--version` line, sanitised, when the versions differ): a
-  partial approve file is a way into the vault while this machine's pending private key is in its
-  config.
+  partial approve file is a way into the vault for whoever can open this machine's pending request,
+  whose private key is sealed in its config (see [below](#enrolment-files-the-pending-key-and-expiry)).
 - **The shared SSH connection** (Linux and macOS): during the run, and up to 60 seconds after a crash
   (`ControlPersist`), another process of the same user on the joining machine can reuse the connection
   through its socket (in a 0700 folder of that user's). That gives it the SSH login, not sudo on the
@@ -157,6 +157,44 @@ your password on the host. For `--batch`, the recommended sudoers rule lets the 
 process running as that user on the host can then approve a request, which hands out a way into the
 vault: the same class of risk as `export`, and the reason `slot approve` needs sudo at all. Give the
 rule only to a host account that runs nothing else untrusted.
+
+### Enrolment files: the pending key and expiry
+
+Brief T74 (#498, #499). What protects a machine's slot request between `slot request` and
+`slot accept`, and what the approve file and its copies are worth afterwards:
+
+- **The pending private key is sealed with the protection the finished slot will have.** `slot request`
+  enrols the device and gets the slot's own `KEK_slot` (the YubiKey's answer, with the stretched vault
+  password for a password slot; or the TPM's or Secure Enclave's sealed object, whose auth is the vault
+  password for a password slot). The private key is kept in `config.json` only encrypted under a key
+  derived from that `KEK_slot` (AES-256-GCM, bound to the slot id, the public key and the request's
+  window), so `config.json`, its backups and copies, together with the approve file, give `K_v` only to
+  someone who can also use this machine's device (and knows the password): the same as the finished
+  slot's copy in the keyring. tswap 0.3.3 kept it in plain text.
+- **Request and approve files expire after 7 days**, with 10 minutes allowed for clocks that differ.
+  The approve file's window is bound into the `K_v` wrap's associated data, so an edited time fails the
+  unwrap. What that doesn't bind: a crafted approve file chooses its own times, as it already chooses its
+  own `K_v` (see [Enrolling over SSH](#enrolling-over-ssh-what-slot-enrol---via-trusts)). The request
+  file has no integrity of its own; what counts is this machine's copy of the window in `config.json`,
+  which is bound into the seal, so neither an edited request file nor an edited `config.json` stretches
+  it. Expiry is a refusal by tswap, not a revocation: a copy of an approve file still holds `K_v`
+  wrapped to the slot's key, for whoever can open the pending key.
+- **`slot accept` deletes the approve file it read**, and every `approve.json` kept in
+  `<config folder>/enrol/`, once it has joined; `slot request` deletes the kept ones too. Copies
+  elsewhere are yours to delete.
+- **The password at accept.** A password slot's `slot accept` can no longer check the password against
+  the vault's verifier before the device sees it: the verifier needs `K_v`, and `K_v` now needs the
+  unsealed key. A mistyped password at accept therefore counts once against a TPM's dictionary-attack
+  lockout, as every unlock of the finished slot already does.
+- **0.3.3 files and keys.** Requests and approve files made by 0.3.3 (format version 2) are refused,
+  and a request pending since 0.3.3 can't be finished: request again. No 0.3.4 code writes the plain
+  key, and every config backup leaves it out. The enrolment commands, `init` and `tswap slots` remove it
+  first from `config.json` and every file beside it whose name starts with `config` (rewritten 0600, as
+  the folder's owner). The two are treated differently on purpose: the live `config.json` refuses the
+  command when the key can't be removed or checked (a write or read failure, a file that isn't JSON but
+  mentions it, a symbolic link whose target holds it, a file that changed meanwhile), so no later message
+  claims it is gone; an old copy only gets a note, so an old backup can't block the command that would
+  clean the live file. Copies in other folders, under other names, or as hard links are not found.
 
 ## Threat model and non-goals
 
@@ -808,8 +846,9 @@ formats: [commands.md](commands.md#fields-plain-data-next-to-a-secret).
     field is also stored in NFC and checked both in that form and as given). Left out: a mixed spelling
     that is neither normal form (part composed, part not), and compatibility forms (full-width letters,
     ligatures), which are other text. Records fingerprinted by an older tswap get the other spellings with
-    `sudo tswap vault reindex`. A machine without a Unicode library (.NET's invariant mode: no ICU, as in a
-    musl image without `icu-libs`) computes no other spelling itself and stretches the vault password as
+    `sudo tswap vault reindex`. A machine without a Unicode library (.NET's invariant mode,
+    `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`; without ICU and without that setting tswap stops at start and says
+    to install it) computes no other spelling itself and stretches the vault password as
     typed. The fingerprint checks (`redact`, `tocomment`, `run`'s masking of the vault's values, and this
     check) still find every spelling a record's fingerprints hold, so a record fingerprinted on a machine
     with a Unicode library is recognised in its NFC and NFD spellings there too. What it computes from a
@@ -913,3 +952,52 @@ How to share one, and the merge rules: [multi-machine.md](multi-machine.md#shari
   folder; the config folder before the first write), with a notice; only files you own. Under sudo,
   tswap does its file work as the folder's owner. (Windows: no change; files inherit
   the profile folder's permissions.)
+
+## Post-quantum status
+
+A vault folder can be copied today (a sync provider, a backup, a stolen laptop) and attacked later with a quantum
+computer ("harvest now, decrypt later"). Such a computer breaks RSA and elliptic curves (X25519, P-256) given the
+public key; it doesn't break AES-256, HMAC, HKDF or Argon2id. The full inventory, with the code behind each line:
+[design/2026-12-pq-inventory.md](design/2026-12-pq-inventory.md) (issue #487). It also lists, for each item, what an
+attacker needs today without a quantum computer.
+
+**Quantum-safe now, at rest**: records (AES-256-GCM), record names and fingerprints (HMAC-SHA256),
+all under keys from the vault key; the vault password and the `vault-password` file; export files; YubiKey OTP
+slots; FIDO2 slots; Linux TPM slots (the TPM protects the sealed key with its own symmetric seed, not with its ECC or
+RSA primary key; a recording of the TPM bus, since 0.3.4's encrypted sessions, does rest on that primary key); and the recovery slot, an X25519 wrap that is safe for another reason: its public key exists
+only for whoever holds the recovery key, and tswap never writes it (no test pins that yet; one should). A FIDO2 unlock recorded off the USB or NFC link could be broken later; that needs a recording made
+at the time.
+
+**Safe from a copied vault folder only because a public key isn't in it**, which is not a property to rely on:
+
+- Windows TPM slots (RSA-2048): the TPM key's public half is on that machine, not in the folder. With it, the slot
+  opens, vault password or not;
+- Secure Enclave slots (P-256): not yet checked whether the Enclave key blob in the keyring carries its public key.
+  Treat them as exposed. The vault password doesn't help here either.
+
+Legacy single-slot TPM and Secure Enclave vaults keep the same wraps in `config.json`, with the same status.
+
+**Not quantum-safe:**
+
+- **The approve file** of `slot approve` (X25519). Its slot list and `vault-password` file are in the vault folder
+  anyway; what it adds is the vault key wrapped with X25519, both public keys beside it. Whoever keeps a copy can open
+  the vault once a quantum computer exists. Don't carry it through a synced folder, and delete it after `slot accept`.
+  Before 0.3.4 (#498), the joining machine's `config.json` held the slot's private key in plain text until
+  `slot accept`, which opened the approve file with no quantum computer, and backups of that `config.json` kept it
+  after accept. Fixed in 0.3.4 by PR #510: tswap seals the key with the finished slot's protection, removes old plain
+  keys from the config folder's `config*` files, and `slot accept` deletes the approve file it read (see
+  "Enrolment files: the pending key and expiry" on this page, added by PR #510). Copies made under 0.3.3 outside
+  the config folder, as hard links, or ones the sweep could only note, still hold the key until deleted: "delete
+  them yourself, and every approve file made for this machine before tswap 0.3.4".
+- **The broker's HTTPS** to an upstream: a recorded session whose key exchange was classical can be decrypted later,
+  credential included. Whether a hybrid key exchange is negotiated depends on the OS and the upstream: OpenSSL 3.5
+  offers one by default (not verified through .NET, and distribution policies can change it), Windows 11 needs it
+  switched on, macOS is not checked.
+- **Signatures** (release files, the broker's ssh-agent keys): a forgery needs a quantum computer at the time it is
+  checked, so these are plan only. The agent doesn't yet accept OpenSSH's post-quantum `mldsa44-ed25519` keys.
+
+**The plan**, in order: a hybrid X25519 + ML-KEM wrap for the approve file; a test that the recovery public key is
+never written; a check of the Secure Enclave blob;
+Windows TPM and Secure Enclave slots that need the hardware **and** the vault password (#442, option A); an ML-KEM key
+in the Secure Enclave on macOS 26 and later; documented hybrid TLS for the broker; `mldsa44-ed25519` keys in the
+agent; a hybrid recovery slot as hardening; post-quantum release signatures when Certum, Apple and Sigstore offer them.
