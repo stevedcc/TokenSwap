@@ -1082,15 +1082,16 @@ under `tpm2_getcap handles-saved-session`, and `tpm2_sessionconfig`, `tpm2_creat
 | TPM and access | Run |
 |---|---|
 | swtpm (no RM) | yes, by the `--tpm` suite |
-| Infineon SLB 9665 through `/dev/tpmrm0` (kernel 7.3) | yes, by hand while designing, and 2026-12-06 on the merged build (below) |
-| Intel PTT through `/dev/tpmrm0` (the router, i3-1215U) | yes, 2026-12-06, on the merged build (below) |
+| Infineon SLB 9665 through `/dev/tpmrm0` (kernel 7.3) | yes, by hand while designing, and 2026-12-06 with main 182a3c7 (the release check, below) |
+| Intel PTT through `/dev/tpmrm0` (the router, i3-1215U) | yes, 2026-12-06 with main 182a3c7 (the release check, below) |
 | tpm2-abrmd (supported by the man page) | not run |
 | a raw `/dev/tpm0` (no RM) | not run |
+| any other TPM (AMD fTPM, other firmware or discrete TPMs) | not run |
 
 **Versions.** `--hmac-session`, `tpm2_sessionconfig` and `-S` on create/unseal came in tpm2-tools 5.1 (2021-05-24).
 No version is parsed: an older tpm2-tools rejects `--hmac-session`, which is a failed start, and tswap refuses with the
-"5.1 or later" message above. 5.7 was run (swtpm, SLB 9665) and 5.8 (Intel PTT); 5.4 and 5.6 were checked against
-their source.
+"5.1 or later" message above. 5.7 was run (swtpm, SLB 9665) and 5.8 (Intel PTT), password-free and password slots on
+both; 5.2, 5.4 and 5.6 were checked against their source.
 
 | Distribution | tpm2-tools |
 |---|---|
@@ -1104,33 +1105,47 @@ their source.
 
 **Cost.** On the SLB 9665 the salted start takes 0.9 s, `tpm2_sessionconfig` 0.14 s and the flush 0.12 s, so an unlock
 there is about **1.2 s slower** (plus one more `tpm2_flushcontext -t` process, not measured; a design-time run). End to
-end on the merged build (below), a whole unlock is about **1.25 s slower** on the SLB 9665 and about **0.55 s slower** on
-the Intel PTT.
+end on the merged build (below), a password-free unlock is about **1.25 s slower** on the SLB 9665 and about **0.55 s
+slower** on the Intel PTT.
 
-**Intel PTT, 2026-12-06.** Run on the router's Intel i3-1215U PTT through `/dev/tpmrm0` (passed through to the VM), with
-tswap 0.3.4-pre-182a3c7 (main 182a3c7, NativeAOT linux-x64), tpm2-tools 5.8, kernel 7.3.4-300.fc45, as the `tss` member `tswaptest` in a throwaway folder. Every command exited 0:
-- `init --tpm --no-password --no-recovery`, `create x 24`, and `slots`, which showed `TPM (Linux, ECC P-256), sealed to
-  this machine's TPM, no password`.
-- An unlock (`run true {{x}}`): 1.63, 1.61 and 1.61 s with 0.3.4; the same slot with v0.3.3 (no session) 1.07 and
-  1.08 s, so the session costs about 0.55 s there.
-- v0.3.3 opened the slot 0.3.4 made, and 0.3.4 opened a slot v0.3.3 made (1.62 s): no format change, both ways.
+**The release check, 2026-12-06.** The check the T76 brief made mandatory before release, run on both physical TPMs
+with a build of main 182a3c7 (tswap 0.3.4-pre-182a3c7, NativeAOT linux-x64), each through `/dev/tpmrm0`, in throwaway
+vaults:
+- **Intel PTT:** the router's i3-1215U (passed through to its VM), tpm2-tools 5.8, kernel 7.3.4-300.fc45, as the `tss`
+  member `tswaptest`.
+- **Infineon SLB 9665:** the owner's workstation (oort), tpm2-tools 5.7 (Fedora 44), kernel 7.3.3-200.fc44, as the
+  owner's user (a `tss` member) under `env -i` with `HOME` and `XDG_CONFIG_HOME` in a throwaway folder under
+  `/var/tmp`.
+
+A password-free slot, every command exit 0:
+
+| | Intel PTT | SLB 9665 |
+|---|---|---|
+| `init --tpm --no-password --no-recovery`, `create x 24` | exit 0 | 2.69 s, 3.59 s |
+| `slots` | `TPM (Linux, ECC P-256), sealed to this machine's TPM, no password` | `TPM (Linux, ECC P-256)` |
+| unlock (`run true {{x}}`) with 0.3.4 | 1.63, 1.61, 1.61 s | 3.56, 3.56, 3.54 s |
+| the same slot with v0.3.3 (no session) | 1.07, 1.08 s | 2.29, 2.31 s |
+| v0.3.3 opens the 0.3.4 slot; 0.3.4 opens a v0.3.3 slot | yes; yes (1.62 s) | yes; yes (3.55 s) |
+
+A password slot, with a fresh random test password per run (never printed), typed by a pty driver after each prompt
+appeared (the times include about 0.2 s of the driver's pause per prompt):
+
+| | Intel PTT | SLB 9665 |
+|---|---|---|
+| `tpm2_getcap handles-saved-session` before | empty | empty |
+| `init --tpm --password --no-recovery` | exit 0, 2.10 s | exit 0, 3.48 s |
+| `create x 24` | exit 0, 2.30 s | exit 0, 4.16 s |
+| read (`run true {{x}}`), three times | exit 0, 2.27, 2.28, 2.27 s | exit 0, 4.16, 4.16, 4.15 s |
+| one wrong password | exit 1, `Wrong vault password. The TPM counts failed attempts and locks out for a while after several.` | the same |
+| read after it | exit 0, 2.27 s | exit 0, 4.14 s |
+| `slots` | `TPM (Linux, ECC P-256), sealed to this machine's TPM, vault password` | the same |
+| `tpm2_getcap handles-saved-session` after | empty | empty |
+| the password in any output | no | no |
 
 A successful 0.3.4 unlock means the session started, `tpm2_sessionconfig` reported `decrypt` and `encrypt` (tswap
-refuses otherwise), and the session was reloaded across tpm2-tools processes on this TPM through the kernel RM. Not
-covered by this run: a password slot (so no wrong-password or lockout case), the seal of a password, a check for
-leftover sessions, and the bus itself (a firmware TPM has none to probe).
-
-**Infineon SLB 9665, 2026-12-06.** Run on the owner's workstation (oort) through `/dev/tpmrm0`, with the same build
-(tswap 0.3.4-pre-182a3c7, main 182a3c7), tpm2-tools 5.7 (Fedora 44), kernel 7.3.3-200.fc44, as the owner's user (a `tss`
-member) under `env -i` with `HOME` and `XDG_CONFIG_HOME` in a throwaway folder under `/var/tmp`. Every command exited 0:
-- `init --tpm --no-password --no-recovery` (2.69 s), `create x 24` (3.59 s), and `slots`, which showed `TPM (Linux, ECC
-  P-256)`.
-- An unlock (`run true {{x}}`): 3.56, 3.56 and 3.54 s with 0.3.4; the same slot with v0.3.3 (no session) 2.29 and
-  2.31 s, so the session costs about 1.25 s there, as the design-time run's parts added up to.
-- v0.3.3 opened the slot 0.3.4 made, and 0.3.4 opened a slot v0.3.3 made (3.55 s): no format change, both ways.
-
-The same scope as the PTT run: no password slot (so no wrong-password or lockout case), no seal of a password, no check
-for leftover sessions, and no bus capture on the merged build (the traced dumps above are from the design-time run).
+refuses otherwise), and the session was reloaded across tpm2-tools processes on that TPM through the kernel RM. The
+password run also covers the seal of a password through the session, the wrong-password text and no session left
+behind.
 
 **No file or slot format change.** The session changes the transport only: the sealed object, the package layout
 (`len(pub) LE32 | pub | priv`), the `TSTP` header and flags, the primary templates and the slot format are unchanged, so
@@ -1149,8 +1164,10 @@ are `TPM2TOOLS_TCTI` and `TPM2TOOLS_ENABLE_ERRATA`; 5.8's `-z/--pwd-session` is 
 - **An active interposer** that replaces the primary's public key in the `TPM2_CreatePrimary` response would learn the
   salt. Pinning the primary's name in the slot at enrolment and checking it before salting is a follow-up (0.4; a slot
   format change).
-- **Not run:** tpm2-abrmd and a raw `/dev/tpm0`; on either physical TPM, a password slot, a leftover-session check or
-  a bus capture of the merged build.
+- **Not run:** tpm2-abrmd, a raw `/dev/tpm0`, and any TPM but the two above (AMD fTPM included); a bus capture or
+  `TSS2_LOG=tcti+trace` dump of the merged build (the traced dumps above are from the design-time run); a slot on the
+  RSA-2048 primary (made before v0.3.0) through the session on real hardware (swtpm only); and opening the router's own
+  vault, whose existing slot is a TPM password slot, with 0.3.4 (the release check used throwaway vaults).
 - **A killed tswap leaks one saved session, on every device.** Once `tpm2_startauthsession` has exited no process owns
   the session, so a tswap killed before its flush leaves it on the TPM until the TPM restarts (`TPM2_Startup(CLEAR)`, a
   reboot); nothing can flush it without `-s`, which would flush other programs' sessions.
