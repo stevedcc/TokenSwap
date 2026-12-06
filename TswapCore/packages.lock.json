@@ -23,6 +23,12 @@
         "resolved": "1.4.1",
         "contentHash": "UXjZ80T6BfVACJWmEcz4UFZ93hwX3STKojKvVpPk3qUhubjnLwIiZMsI4Hh91HhYxC0JlatNdNrVK2wkv4O9/Q=="
       },
+      "YamlDotNet": {
+        "type": "Direct",
+        "requested": "[18.1.1, 18.1.1]",
+        "resolved": "18.1.1",
+        "contentHash": "K/mJp2XLo+4WXQqCIQmY1wBg5rUOq/sNcVUqF5jukMswYKVVzOPMVMDTBfTCOvyLIk9CXSVemJBaIMu2aDHQIg=="
+      },
       "Yubico.YubiKey": {
         "type": "Direct",
         "requested": "[1.18.1, 1.18.1]",

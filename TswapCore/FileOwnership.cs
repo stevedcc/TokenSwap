@@ -597,6 +597,17 @@ public static class FileBackup
     }
 
     /// <summary>
+    /// Brief T74 D5: as <see cref="Copy"/>, with the bytes passed through <paramref name="transform"/> before they are
+    /// written (the config backups leave out a 0.3.3 plain pending key). An exception from <paramref name="transform"/>
+    /// writes no backup.
+    /// </summary>
+    public static string CopyTransformed(string file, DateTime utcNow, DirectoryOwnerMatcher owner, Func<byte[], byte[]> transform)
+    {
+        var bytes = transform(owner.ReadAllBytes(file));
+        return Next(file, utcNow, backup => owner.WriteNew(backup, bytes));
+    }
+
+    /// <summary>
     /// Moves <paramref name="file"/> aside under a backup name (keeps its owner and mode), renamed
     /// by <paramref name="owner"/> (null: <see cref="DirectoryOwnerMatcher.Default"/>): as the
     /// folder's owner under sudo.

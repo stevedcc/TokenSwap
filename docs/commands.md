@@ -132,7 +132,7 @@ go (`--dry-run` shows them as `[removed block line]`, never their text). Inside 
 the value without its whitespace) is left as it is, with a warning naming the line number and the
 secret, because a marker is always filled with the plain value. A plain value inside a block follows the
 same whole-value rule as any other line (below): `export TOKEN=…` is replaced, and the marker's `#` becomes
-part of the block's text, a shell comment; `run --user …` is not. Markers are not for JSON. Known gaps, handled as any other line: a document-root block
+part of the block's text, a shell comment; `run --user …` is not. Markers are not for JSON or XML: `tocomment` refuses such a file (below). Known gaps, handled as any other line: a document-root block
 (`--- |`, `--- >`), a bare nested entry (`- - |`), an empty key (`: |`) and keys containing `#`
 (`- - key: |` and `? key: |` are recognised). `check` warns (exit 2) about a
 marker under `data:` in a `kind: Secret` manifest, where Kubernetes expects base64 but the marker gets
@@ -166,7 +166,7 @@ Since 0.3.3 `tocomment` replaces a value only where `apply` fills it back, doubl
 after `KEY=` when the value holds no control character; with nothing but a `#` comment after it, and
 whitespace before that `#`; with no `#` before it outside quotes; and with no other `# tswap:` text
 anywhere on the line. So `namespace: authentik` is replaced, while `- authentik.sources…`, a command line,
-a URL, a comment and a flow collection (`{user: x}`, `[x]`) are not. For each occurrence it leaves, it
+a URL, a `#` comment and a flow collection (`{user: x}`, `[x]`) are not. For each occurrence it leaves, it
 warns, naming the line and the secret, never the value ("…was left in place: …. If it is the secret
 there, move it out by hand."); a file it doesn't change then ends with `File unchanged.`, exit code 0. A
 value with a line break is found whatever the line endings of the value and of the file. It is replaced
@@ -180,6 +180,56 @@ For each replaced secret whose **name** contains `user`, `login`, `account` or `
 the value), `tocomment` prints one note pointing to `field adopt`
 (`sudo tswap field adopt NAME username --from <secret>`): a field is not a secret, so `tocomment` leaves it
 alone.
+
+Since 0.3.4 `tocomment` refuses a file that looks like JSON or XML, before it changes anything and also with
+`--dry-run` (exit code 1; the message starts `JSON files are not supported by tocomment: '<file>' looks like JSON
+(…).`, or the same with XML), because neither format has `#` comments: a `# tswap:` marker would break the file.
+**By name:** a name part `.json`, `.jsonc`, `.json5`, `.jsonl`, `.ndjson`, `.json-seq`, or `.xml`, `.xsd`, `.xsl`,
+`.xslt`, `.dtd`, `.xaml`, the project and build files (`.csproj`, `.fsproj`, `.vbproj`, `.vcxproj`, `.props`,
+`.targets`, `.nuspec`, `.resx`), `.plist`, `.svg`, or a name ending in `.config` (`app.config`, `web.config`; not
+`webpack.config.js`); unless the name ends in `.yaml` or `.yml`. So `config.json.j2` and `settings.json.bak` are
+refused, `config.json.yaml` is not. **By content:** the file starts, after white space and `//` or `/* */` comments,
+with a record separator U+001E (RFC 7464), with `{` (not a template tag `{{`, `{%`, `{#`), with `[` (not a template
+tag `[%`, and unless its first line is a TOML or INI table header such as `[db]` and the file is not JSON), or with
+`<` and an XML start (`<?xml` or another processing instruction other than `<?php`, a comment `<!-- … -->`,
+`<!DOCTYPE` and the other `<!` declarations, `<![CDATA[`, or an element name).
+HTML counts as XML here, and a PHP, ERB, Handlebars or Jinja view
+or a Vue, Svelte, Astro or JSX component that starts with HTML is refused on purpose: `#` is no comment in HTML or in
+their scripts either, so a marker would break them too. A file named `.yaml` or `.yml` that starts like JSON is
+processed as before (YAML reads the marker as a comment); one that starts like XML is refused (XML is not YAML). A
+refusal by content comes after the vault is unlocked (a key touch, PIN or password may be asked first), because
+`tocomment` reads the file only then; a refusal by name comes before.
+
+What to do instead, as the message says: if a program reads the file as JSON or XML, keep the secret out of it and pass
+the value with `tswap run … {{name}}` (as an argument or an environment variable); for a JSON refusal by content, a
+YAML file is given a name ending in `.yaml` or `.yml`. A marker form for JSON is tracked in
+[#171](https://github.com/stevedcc/TokenSwap/issues/171). There is no option to override a refusal.
+
+Known gaps, processed as before: JSON- or XML-family text whose first significant character is none of `{`, `[`,
+U+001E or `<` and an XML start, in a file whose name has no listed part, such as a JSON template starting with
+`{%- set … %}`, `{{` or `[%`, an XML or HTML template starting with `{% extends "base.html" %}`, `{{ … }}` or `<%`,
+HTML with text before its first tag, or several JSON values one after another with no separator (`1` and then an
+object: not one JSON document); and JSON-shaped text under a `.yaml` or `.yml` name, which is YAML and converts
+correctly. Known limitation: `tocomment` knows `#` comments only, so in a JSONC or JSON5 file these rules let through
+(a root that is a plain string such as `"production"`, or a header-shaped array that System.Text.Json refuses, such as
+JSON5's `[Infinity]` or `['x']`), a `//` or `/* */` comment line shaped `pw: <value>` is converted, and following
+base64-looking lines of a `/* */` comment can be removed as continuation lines. The marker then sits inside the
+comment, so the file still parses, and `apply` fills the value back into that comment, where it already was.
+
+Known false refusals, for example (no override; none is a usual place for a secret): `{`-rooted formats that are
+neither JSON nor YAML (Nix, HOCON with root braces, GYP, Xcode `.pbxproj`, EDN, templates whose tag isn't `{{`, `{%`
+or `{#` such as Smarty's or Mako-style `{include …}`, and a Go template comment `{/* … */}`), refused as JSON;
+`<`-rooted files that aren't XML (Apache `<IfModule …>` files, Markdown whose first line is raw HTML, and under a
+`.yaml` or `.yml` name a document whose root is a plain scalar such as `<b>x</b>`), refused as XML; a TOML or INI file
+whose first table header has a bracket or brace in its key (`[a."[b]"]`, `[a [b]]`, KDE's `[a][b]`, `.editorconfig`'s
+`[*.{js,ts}]` and `[{Makefile,*.mk}]`), a backslash inside a quoted key (`[a."b\"c"]`), `//` or `/*` in the key or a
+`//` comment after it (`[db] // note`), a lone quote (`[Bob's]`) or unbalanced brackets (`[[x]`), refused as JSON; a
+shell file whose first line, before any comment, is a test (`[[ -f x ]] && …`, `[ -f x ] && …`), refused as JSON; and
+files named `*.config` or `*.props` that aren't XML (`.mvn/maven.config`, `.mvn/jvm.config`), refused by name.
+
+Since 0.3.4 `tocomment` also takes exactly one file and `--dry-run` once or more, before or after it
+(`tswap tocomment --dry-run values.yaml`); any other argument (a second file, `--dryrun`, `--json`) is refused with
+its usage line, `Usage: tswap tocomment <file> [--dry-run]`. A file whose name starts with `--` is named `./--x`.
 
 `run` (since 0.3) decrypts only the value versions it substitutes and masks every other value in the
 vault that has fingerprints, in its stored forms (verbatim, whitespace-stripped, base64, base64url),

@@ -108,20 +108,22 @@ public record Config(List<int> YubiKeySerials,
     // on the NEW, not-yet-enrolled machine between 'slot request' (which enrols this machine's
     // own hardware immediately — one YubiKey since brief T4, see PendingSlotHwBlob — but
     // has no K_v yet to build a real Keyring above from) and 'slot accept' (which recovers K_v
-    // from another machine's 'slot approve' file and finalises Keyring, clearing these three
+    // from another machine's 'slot approve' file and finalises Keyring, clearing the pending
     // fields back to null). PendingSlotId/PendingSlotPublicKey are this slot's identity, chosen
     // at request time and carried unchanged into the finalised Machine slot 'slot accept'
-    // eventually writes (see MachineSlotWrap). PendingSlotPrivateKey is that slot's own X25519
-    // private key, held here in the clear until accept hardware-wraps it into the real keyring —
-    // the same plaintext-in-local-config custody model this file already uses for the XOR share
-    // above. VaultUnlocker.Unlock refuses ordinary use of a vault with Keyring == null and
+    // eventually writes (see MachineSlotWrap). Since brief T74 the slot's private key is kept
+    // sealed under its own KEK_slot (PendingSlotSealedKey, below), never in the clear.
+    // VaultUnlocker.Unlock refuses ordinary use of a vault with Keyring == null and
     // PendingSlotId != null (see that type's pending-enrolment guard), so an incomplete
-    // enrolment can never be silently mistaken for a working, derived-key vault. All three are
-    // omitted from config.json when null — every vault that predates this flow, or completes it,
-    // or never uses it, is completely unaffected.
+    // enrolment can never be silently mistaken for a working, derived-key vault. Omitted from
+    // config.json when null — every vault that predates this flow, or completes it, or never
+    // uses it, is completely unaffected.
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PendingSlotId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PendingSlotPublicKey = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PendingSlotPrivateKey = null,
+    // Always null since brief T74 (#498): tswap 0.3.3 and older kept the pending slot's private key here in the clear.
+    // JsonIgnore(Always): it is never read from a config.json and never written, by any writer now or later; the
+    // legacy-key sweep (LegacyKeySweeper) removes it from the files that still hold it.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Always)] string? PendingSlotPrivateKey = null,
     // Brief T4 decision 6: base64 of the pending slot's YubiKeySlotBlob (serial, challenge, salt,
     // touch policy), saved by 'slot request' next to the three fields above, so 'slot accept' can
     // check the approve file's copy against it and re-derive KEK_slot from the same key. Cleared
@@ -178,7 +180,16 @@ public record Config(List<int> YubiKeySerials,
     // vault its seen files (seen-records-<16 hex>.json, seen-keyring-<16 hex>) belong to, and a config written before
     // this release (LastHlc and no VaultId) gets the upgrade notice once. A value that isn't base64 of 16 bytes is
     // treated as absent everywhere. Omitted when null.
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? VaultId = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? VaultId = null,
+    // Brief T74 D4, a machine field of a pending 'slot request': base64 of the pending slot's private key sealed under
+    // its own KEK_slot (PendingSlotKeySeal, 60 bytes), so it is as protected as the finished slot will be. Cleared by
+    // 'slot accept' with the other pending fields; omitted when null.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PendingSlotSealedKey = null,
+    // Brief T74 D1/D4, machine fields of a pending 'slot request': the same CreatedAt (Unix seconds, UTC) and
+    // ValidForSeconds the request file carries. 'slot accept' checks the window from these, not from any file, so an
+    // edited request file can't stretch it. Cleared by accept with the other pending fields; omitted when null.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? PendingRequestCreatedAt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? PendingRequestValidForSeconds = null)
 {
     /// <summary>Brief T61: <see cref="VaultId"/> decoded, or null when it is absent or not base64 of 16 bytes.</summary>
     [JsonIgnore]
@@ -442,9 +453,6 @@ public record ExportFile(string Version, DateTime Created, string Salt, string C
 [JsonSerializable(typeof(SecretsDb))]
 [JsonSerializable(typeof(ExportFile))]
 [JsonSerializable(typeof(KdfParams))]
-[JsonSerializable(typeof(SlotRequestFile))]
-[JsonSerializable(typeof(SlotApproveFile))]
-[JsonSerializable(typeof(SlotDto))]
 [JsonSerializable(typeof(SlotReceiptFile))]
 [JsonSerializable(typeof(Vault.RememberedYubiKeySlotsFile))]
 [JsonSourceGenerationOptions(WriteIndented = true)]

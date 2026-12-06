@@ -65,6 +65,13 @@ public interface IFileVaultStore : IVaultStore
     string BackupConfig();
 
     /// <summary>
+    /// Brief T74 D5: removes a plain pending slot key left by tswap 0.3.3 or older from <c>config.json</c> and from every
+    /// file beside it whose name starts with <c>config</c> (<see cref="LegacyKeySweeper"/>). Throws only
+    /// <see cref="TswapException"/>s with D7's texts, for the live file.
+    /// </summary>
+    LegacyKeySweepResult SweepLegacyPendingKeys(LegacyKeySweepSeams? seams = null);
+
+    /// <summary>
     /// Writes a file a command produces (receipt, request, approve or export file) like the vault's
     /// own files: atomically, mode 0600, replacing (never writing through) a symlink, and with its
     /// folder's owner when tswap runs privileged (T5, see <see cref="DirectoryOwnerMatcher"/>).

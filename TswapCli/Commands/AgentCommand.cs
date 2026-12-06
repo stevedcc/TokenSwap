@@ -102,7 +102,7 @@ public sealed class AgentCommand : ICliCommand
         if (c.IsInputRedirected)
             throw new TswapException(StartNoTerminalText);
         PrintDisclosure(c, config);
-        var password = TerminalPasswordProvider.ReadNonEmpty(c);
+        var password = TerminalPasswordProvider.ReadNonEmpty(c, (ctx.Storage as RecordVaultStore)?.VaultDir);
 
         var psi = ChildStartInfo(ctx, timeoutText);
         var stretched = VaultPasswordKdf.Stretch(password, file.Salt, file.Params, c.Error);
@@ -357,7 +357,7 @@ public sealed class AgentCommand : ICliCommand
 
         host.Harden(line => c.Error.WriteLine(line));
         PrintDisclosure(c, config);
-        var held = VaultPasswordKdf.Stretch(TerminalPasswordProvider.ReadNonEmpty(c), file.Salt, file.Params, c.Error);
+        var held = VaultPasswordKdf.Stretch(TerminalPasswordProvider.ReadNonEmpty(c, (ctx.Storage as RecordVaultStore)?.VaultDir), file.Salt, file.Params, c.Error);
         var server = Listen(ctx, ownership, config, vaultId, file, location, held, timeout, out var expiresAt);
         c.Out.WriteLine($"The tswap agent is running for this vault at {server.SocketPath} " +
                         (expiresAt is null ? "with no timeout" : $"until {FormatExpiry(expiresAt)}") + "; Ctrl+C stops it.");

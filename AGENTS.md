@@ -327,7 +327,14 @@ test mode) for the unlocker and `CommandContext.Fido2`; the PIN comes from `Fido
 automated test may create a credential or ask for a PIN on a real key; the owner's checks are in
 [docs/superpowers/fido2-owner-checks.md](docs/superpowers/fido2-owner-checks.md).
 
-`TswapCore/` holds shared library types: `Config`, `Secret`, `SecretsDb` records, `Crypto`, `Storage`, `Prompt`, `InstallScript`, and the `JsonSerializerContext` (source-generated, required for NativeAOT).
+`TswapCore/` holds shared library types: `Config`, `Secret`, `SecretsDb` records, `Crypto`, `Storage`, `Prompt`, `InstallScript`, and the `JsonSerializerContext` (source-generated, required for NativeAOT). `TswapCore/Yaml/` (brief T72, #171) is the YAML layer over YamlDotNet's low-level Scanner and Parser
+(`YamlSource`, `SpanRecordingScanner`): structure comes from a comments-off parse and comments from
+`YamlSource.ScanComments`, a guarded second pass, because YamlDotNet's Parser with comments on fails on valid YAML or
+drops a comment (YamlDotNet/YamlDotNet#1171); the reflection serialiser is never used (`YamlDotNetUsageTests`).
+`TswapCore/Extract/` holds the two readers `extract` reads files through, `YamlScalarReader` and `JsonScalarReader`:
+every scalar with its exact span, key path and position, and every comment. They never throw for anything in the
+input, and no parser, reader or decoder message ever leaves them (such a message can hold the input): a failure is a
+`ReadFailure` with a fixed reason (`parse-error`, `too-deep` or `internal-error`) and at most a line and column.
 
 **The vault password (brief T17, v0.2.0):** `TswapCore/VaultPassword/` (stretching with Argon2id, the
 locked-memory `StretchedPassword`, the `vault-password` codec, the refusal texts) and `TswapCore/Agent/`
