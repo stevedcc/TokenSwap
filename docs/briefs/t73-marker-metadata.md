@@ -2,20 +2,42 @@
 
 This body is authoritative; the amendment history at the end is a record only.
 
-Milestone 0.4. Brief B2 of the #171 design, `docs/design/2026-12-171-bootstrap-design.md` on branch
-`design/171-spike` at **9d29bf0**. The relevant sections are "The marker vocabulary", "`plain-type` (ruling R3)",
-"Refusal table", "Briefs" and "Tests". The design's review rounds 1 and 2 (7344d45, aec9cd5) changed B2; R4 (9d29bf0)
-touches only the detection rule files, not B2. Base `origin/main` at 1d59eab; branch `brief/t73`. Every code
-citation is at 1d59eab.
+Milestone 0.4.0. Brief T73 (B2) of the #171 design, `docs/design/2026-12-171-bootstrap-design.md` on branch
+`design/171-spike` at **ad39a01**, the final design both reviewers approved. The relevant sections are "Parsing", "The
+marker vocabulary", "`plain-type` (ruling R3)", "Refusal table", "Briefs" and "Tests". Where this brief departs from
+the design, it says so and why (D3's JSON markers, D9's three widenings and number-shape rule, Task 2's golden
+table). Base `origin/main` at b1f9065; branch `brief/t73`. Every code citation is at b1f9065.
 
-**Built after T72 merges.** T73 consumes B1's YAML layer: `TswapCore/Yaml/` from brief T72 on `brief/t72` at
-00dc98a, Task 2. That layer is `SpanRecordingScanner`, `YamlTokenSpan`, `YamlTokenKind.Comment` and `YamlSource`
-(`WithoutBom`, `Open(…, withComments)`, `MaxDepth`). T73 also consumes T72's YamlDotNet reference and its guard,
-`YamlDotNetUsageTests`. The brief-writer rules say a dependent brief is built after its dependency merges. If `main`
-doesn't have T72's layer when you start, stop and report; the controller merges, not you.
+**T72 has merged (b1f9065).** T73 consumes:
+- T72's YAML layer, `TswapCore/Yaml/`, which T72 owns; T73 defines nothing there:
+  - `YamlSource.WithoutBom(string)`, `YamlSource.Open(string textWithoutBom, out SpanRecordingScanner scanner)`,
+    `YamlSource.ScanComments(string textWithoutBom)`, `YamlSource.MaxDepth` and the test seam
+    `YamlSource.CommentScannerForTests` (`YamlSource.cs:10`, `:13`, `:22`, `:32`, `:51`);
+  - `YamlComment(int Start, int End, int Line, int Column, string Text, bool IsInline)` (`YamlSource.cs:93`);
+  - `SpanRecordingScanner.TryFindScalar(long startIndex, long endIndex, out int tokenIndex)` and `Tokens`
+    (`SpanRecordingScanner.cs:31`, `:62`).
+- T72's JSON reader, `TswapCore/Extract/JsonScalarReader.Read(ReadOnlySpan<byte>)` (`JsonScalarReader.cs:24`), with
+  `ScannedScalar`, `ReadFailure` and `ReadResult` (`ScannedModel.cs:79`, `:99`, `:119`), for JSON files (D3, D8). The
+  design's "Briefs" table names only the YAML layer under T73's "Consumes"; using the reader is my call, because a
+  JSON marker's tail can't be read from the line (D3).
+- T72's guards, `YamlDotNetUsageTests` (`TswapTests/Build/YamlDotNetUsageTests.cs`): product code names YamlDotNet
+  only in `using YamlDotNet.Core;`, `.Events` or `.Tokens` lines, and no file in `TswapCore/` or `TswapCli/` but
+  `YamlSource.cs` names `Scanner` as a word outside a whole-line comment (`BareScanner_OnlyInYamlSource`).
+
+**T72's reading rules bind T73** (T72's brief, "Consumers" `:62-66` and D3 `:130-237`; post-implementation amendment 1):
+- Structure comes from `Open`, which parses **with comments off**. `Open` has no `withComments` parameter: YamlDotNet's
+  Parser with comments on fails on valid YAML, or drops a comment silently (YamlDotNet/YamlDotNet#1171).
+- Comments come from `ScanComments`, called **only after** that parse and T73's own walk ended without a failure. It
+  never throws; null means the pass failed, and the caller fails the whole read.
+- `YamlTokenSpan` and `YamlComment` indices are in the BOM-stripped text; T73 adds `WithoutBom`'s `Offset` itself.
+- `YamlComment.IsInline` is the library's value, which is false for some comments after content (T72's row F5,
+  `[a, b] # c`). T73 never decides anything from it (D4.2).
 
 Read AGENTS.md and CLAUDE.md first, then:
-- the design sections above, and T72's brief (D3, D5, Tasks 1 and 2);
+- the design sections above, and T72's brief (`docs/briefs/t72-extract-parse.md`: "Consumers", D3, D5, Task 2's
+  shared-layer rules);
+- `TswapCore/Yaml/YamlSource.cs`, `TswapCore/Yaml/SpanRecordingScanner.cs`, and `TswapCore/Extract/YamlScalarReader.cs`
+  (`Read` `:18-36`, `ParseFailure` `:49-52`, `Walk` `:80-170`): `MarkerYaml` (D5) follows the same pattern;
 - `TswapCore/Apply.cs`:
   - the regexes `:10`, `:14`, `:16`, `:17`, `:20`, `:23`;
   - `ApplySecrets` `:33-34`;
@@ -24,7 +46,7 @@ Read AGENTS.md and CLAUDE.md first, then:
   - `EscapeForDoubleQuotes` `:216-233`, `IsControlCharacter` `:205-206`;
 - the secret lookup:
   - `TswapCore/ISecretLookup.cs:10-37`, including the default method `HasDiscardedValue` at `:36`;
-  - `TswapCore/Models.cs`: `SecretsDb` `:267`, `Secret.Fields` `:236`;
+  - `TswapCore/Models.cs`: `SecretsDb` `:278`, `Secret.Fields` `:247`;
   - `TswapCore/VaultView.cs`: `Fields` `:107`;
   - `TswapCore/Totp/CommandValues.cs:17`;
 - `check`: `TswapCore/Check.cs` (`:8`, `:15`, `:24-53`, `:144`, `:152-183`),
@@ -40,16 +62,16 @@ Read AGENTS.md and CLAUDE.md first, then:
   - `TswapCore/VaultWriter.cs`: `ReadCurrentValue` `:70-83`, `Fields` `:143-148`, `Restore` `:173-200`;
   - `TswapCore/RecordVaultStore.cs:180`: `ValueDecrypted`, the decryption seam;
 - `TswapCore/Fields/FieldRules.cs` (`:24-25`, `:83-100`; `Escape` `:173`) and `TswapCore/Fields/FieldSet.cs:64`;
-- `TswapCore/Validation.cs` (`Printable` `:63`, `MaxGeneratedLength` `:125`, `ValidateLength` `:181-187`) and
+- `TswapCore/Validation.cs` (`Printable` `:63`, `MaxGeneratedLength` `:133`, `ValidateLength` `:189-195`) and
   `TswapCli/ValueWarnings.cs`;
 - the tests:
   - `EvilValues.cs:73`, `CreateCommandEntropyTests.cs`, `ApplyTests.cs`;
   - `RunFileTokenTests.cs`: `:704-726`, `:1083`;
   - `Totp/RunTotpTests.cs:401`, `FieldTokenRefusalTests.cs:136-155`, `WriteCommandDecryptionTests.cs:40-52`;
-  - `ReleasePackagingTests.cs:1922-1940`, `Docs/CommandReferenceTests.cs:45-56`;
-- `renovate.json5:108-124`;
-- `docs/commands.md`: the generated block `:520-802`, the fields table `:246-253`;
-- `docs/security-model.md:421-448`;
+  - `Docs/CommandReferenceTests.cs:45-56`;
+  - T72's `TswapTests/Yaml/YamlSourceTests.cs` and `TswapTests/StaticSeamCollection.cs` (the seam collection);
+- `docs/commands.md`: the generated block `:570-852`, the fields table `:296-302`;
+- `docs/security-model.md`, "Files with secrets" `:459-510`;
 - the YAML specs D9 cites: YAML 1.2.2 section 10.3.2, and yaml.org/type `int`, `float`, `bool`, `null`, `timestamp`,
   `merge`, `value` and `binary`.
 
@@ -62,12 +84,12 @@ Read AGENTS.md and CLAUDE.md first, then:
 - No push, merge or rebase.
 - Stop and report when the brief can't be built as written.
 
-**No existing test's assertion changes, except the one owner-sanctioned change in "Existing tests".** If any other
-fails, stop and report.
+**No existing test's assertion changes** ("Existing tests"). If one fails, stop and report.
 - No message, and no custom test failure text, contains a secret value or anything derived from one: its length,
   prefix, hash, characters or resolved type.
 - Tests use `TestTime.Fixed` or a fake `TimeProvider`, never the real clock, and no sleeps.
-- In every table below, a non-ASCII or invisible character is written as a `\uXXXX` escape, never raw.
+- In test data, a non-ASCII or invisible character is written as a `\uXXXX` escape, never raw. The exceptions are the
+  notation `⏎` (LF), `␍⏎` (CRLF), `…`, `×` and `→`, and the characters of tswap's own output (`✓`, `✗`, `⚠`, `—`).
 
 **Test first, every task:** write the task's tests, run them and quote the failures in your report, then write the
 code. A test that pins behaviour that already holds passes as soon as it is written; its break-it-once mutation is then
@@ -103,20 +125,18 @@ the evidence.
 1. **#171 decision 4 and approval 1:** marker words are colon-joined (`pin:plain`, `pin:previous:plain`). `plain`
    writes unquoted only when the text re-parses as exactly one plain scalar with the same text; otherwise it refuses.
 2. **#171 decision 3:** the YAML parser is accepted (YamlDotNet, +0.9 MB per binary).
-3. **Ruling R3** (the design's "`plain-type`" section, as of 9d29bf0):
+3. **Ruling R3** (the design's "`plain-type`" section, as of ad39a01):
    - The field `plain-type`, written `<YAML 1.2 type>/<YAML 1.1 type>`, replaces the draft's `charset`.
    - Its parts are `str`, `int`, `float`, and `timestamp` in the 1.1 part only. `null`, `bool`, `merge` and `value`
      can never be recorded.
    - A `plain` fill resolves the value under both schemas and refuses unless both types equal the secret's
      `plain-type`.
-   - It also refuses a leading-zero integer, and a secret without `plain-type`.
+   - It also refuses a leading-zero integer (`[-+]?0[0-9]+`, `08` and `09` included), and a secret without
+     `plain-type`.
    - The design's table sets the rule for each write path.
-4. **Owner brief decision, YamlDotNet in Renovate:**
-   - YamlDotNet joins Renovate's security-critical, never-automerged rule, because it parses the files tswap fills
-     with secrets.
-   - The change this makes to the expected list in
-     `ReleasePackagingTests.Renovate_SecurityCriticalRule_NamesItsPackages_AndNeverAutomerges` is
-     **owner-sanctioned** (see "Existing tests").
+4. **Owner brief decision, YamlDotNet in Renovate: done by T72.** YamlDotNet is in Renovate's security-critical,
+   never-automerged rule (`renovate.json5:109`, `:118`), and the sanctioned test lists it
+   (`ReleasePackagingTests.cs:1938`). T73 changes neither.
 5. **Owner brief decision 4, generation ranges.** The owner first ruled on `charset`; that field is **superseded by
    R3**. The owner-accepted generation ranges carry over to `plain-type`:
    - `int/int`: 1-15 digits, never a leading zero, default 15;
@@ -139,6 +159,13 @@ How the marker text is found:
 - Every marker scan is **per line**, as `Apply.cs:58-64` and `Check.ScanFile` scan. The content is split on `\n`,
   ignoring a `\r` before it, so a match never spans a line break (MiMo r1 I6, GLM r1 M7).
 - The #311 dotted check (`DottedMarkerRegex`, `:16`) still runs first on each line and keeps its messages.
+- `AnyMarkerRegex`, `DottedMarkerRegex` and the prefix `#\s*tswap\s*:` (the design's **marker-shaped text**) move,
+  with their patterns unchanged, to `MarkerSyntax` as the `internal static` members `AnyMarker`, `DottedMarker` and
+  `MarkerShaped`. `Apply` and `Check` use them; the frozen copy (Task 2) keeps its own.
+- **A JSON marker's tail is never read from its line.** `[^\s#]` takes the closing quote and what follows it, so the
+  line `"k": "# tswap: pin:json",` gives the tail `pin:json",`, an unknown part. In a JSON file a marker is a string
+  token whose decoded value starts with marker-shaped text (the design's definition), and its tail is read from that
+  decoded value (D3, D8).
 
 `MarkerSyntax.Parse` reads the tail:
 - Split the tail on `:` (ordinal). Part 0 is the name, `[a-zA-Z0-9_-]+`; the regex already guarantees that.
@@ -171,7 +198,8 @@ What else the marker text can hold:
 - Text after the tail is a note and is ignored, apart from D2's warning.
 - A marker can't contain a line break.
 - The prefix keeps today's rules: `#\s*tswap\s*:\s*`, case-sensitive. `# TSWAP: x` and `# tswap: :plain` stay
-  invisible to every engine, as today (out of scope).
+  invisible to the line and YAML engines, as today (out of scope). In a JSON file, `# tswap: :plain` is marker-shaped
+  text, so it sends the file to the JSON path (D3), which refuses it.
 
 **D2. Refusal and warning texts.**
 
@@ -205,7 +233,8 @@ The warning, on `warnings`:
 Warning: line {N}: '# tswap: {tail}' is followed by '{word as written, Printable}', which isn't read: marker words are joined to the marker with ':'{suggestion}.
 ```
 
-- `{suggestion}` is ` (# tswap: {tail}:{word lower-cased})`, given only when `Parse` accepts that tail.
+- `{suggestion}` is ` (# tswap: {tail}:{word lower-cased})`, given only when `Parse` accepts the tail
+  `{tail}:{word lower-cased}` (MiMo r3 minor 8).
 - Otherwise it is empty. For `# tswap: pin:plain  single sign-on`, `pin:plain:single` would conflict, so there is
   no suggestion (GLM r2 M4).
 - The fill goes on; the word is not applied.
@@ -218,24 +247,46 @@ Warning: line {N}: '# tswap: {tail}' is followed by '{word as written, Printable
 - Null means not JSON.
 - Tests and callers that pass nothing keep compiling.
 
-`MarkerSyntax.UsesWords(content)` is true when any line has an `AnyMarkerRegex` match whose tail `Parse` accepts with
-at least one word. A **JSON file** is a `fileName` whose extension is `.json` or `.jsonc`, ignoring case. The design's
-engine choice:
+`MarkerSyntax.UsesWords(content)` is true when any line has an `AnyMarker` match whose tail `Parse` accepts with
+at least one word. A **JSON file** is a `fileName` whose extension is `.json` or `.jsonc`, ignoring case (the design's
+rule; see "Open questions" on T75's wider list). The design's engine choice:
 
-- **A JSON file whose text holds marker-shaped text on any line** goes to the JSON path.
-  1. Grammar and conflicts come first, line by line: D2's refusal.
-  2. Then a marker without `json`:
-     `Line {N}: '# tswap: {tail}': a JSON file's marker carries ':json' (# tswap: {tail}:json); nothing was filled.`
-     The suggestion is given only when `Parse` accepts it; otherwise the parenthesis is left out.
+- **A JSON file whose text holds marker-shaped text (`MarkerShaped`) on any line** goes to the JSON path. Nothing is
+  filled on this path in T73; it chooses the most useful refusal, in this order:
+  1. **Read** the file with `JsonScalarReader.Read` over `Encoding.UTF8.GetBytes(content)`; the byte array is zeroed
+     when the read returns. The reader never throws and keeps no message (T72 D5). Its failure gives:
+     - `parse-error`, the design's text (GLM r4 M7):
+       `{Printable(file name)} isn't valid JSON (line {L}), so its markers can't be filled. Make it JSON, or give it an extension tswap fills line by line.`
+       With no line, ` (line {L})` is left out.
+     - `too-deep`: `{Printable(file name)} nests deeper than 64 levels (line {L}), so its markers can't be filled.`
+       (the same rule for the line).
+     - `internal-error`: `{Printable(file name)} couldn't be read as JSON, so its markers can't be filled.`
+  2. **Markers.** A JSON marker is a string scalar, key or value, whose decoded `Value` (non-null) has a
+     `MarkerShaped` match at index 0 (the design's definition). For each, in file order, matched against its decoded
+     value, never its line (D1):
+     - the #311 dotted check first, `DottedMarker` at index 0, with `Apply.cs:69-77`'s text and the scalar's line
+       (MiMo r3 I3);
+     - then `AnyMarker` at index 0. When it doesn't match (`# tswap: :plain`), D2's refusal with the unknown-part
+       reason, `{tail}` being the text after the prefix and its white space, up to the next white space or `#`;
+     - then `Parse`: D2's refusal;
+     - then a marker without `json`, the design's text:
+       `'# tswap: {Printable(tail)}' in a JSON file needs the json word: "# tswap: {Printable(tail)}:json" (line {N}).`
+       When `Parse` refuses the tail `{tail}:json` (a `single` word conflicts), the text stops after `json word` and
+       gives ` (line {N}).` without the suggestion.
   3. Then the whole file is refused:
-     `'{Printable(file name)}': this version of tswap doesn't fill JSON markers yet; nothing was filled.`
+     `{Printable(file name)}: this version of tswap doesn't fill JSON markers yet; nothing was filled.`
+     This also catches marker-shaped text that is no marker: inside a longer string (`"use # tswap: x"`) or in a
+     JSONC comment.
 
-  B4 replaces step 3 with the JSON fill. This is a behaviour change the design sanctions: today a wordless JSON
-  marker (`"k": "# tswap: x"`) is skipped as "already populated" with exit 0, and `tocomment`'s `""  # tswap: x` form
-  in a `.json` file is filled into JSON that is still invalid.
+  B4 replaces step 3 with the JSON fill. This is a behaviour change the design sanctions ("What this changes"):
+  - today a wordless JSON marker (`"k": "# tswap: x"`) is skipped as "already populated" with exit 0;
+  - today a `.json` or `.jsonc` file holding `tocomment`'s `""  # tswap: x` form, or JSON5, is filled by the line
+    engine into a file that still isn't JSON. Since T75 (#496, merged), `tocomment` refuses JSON files
+    (`CommentlessFiles.ByName`, `CommentlessFiles.cs:37`), so only files an older `tocomment` wrote hold that form;
+    they now get step 1's text.
 - **Otherwise, when `UsesWords` is false:** today's line engine runs, with three changes:
   - `ValidMarkerTail.IsMatch` (`:80`) becomes "`MarkerSyntax.Parse` accepts it with no words". This is identical on
-    every tail it accepted or refused before.
+    every tail it accepted or refused before; only the refusal text gains its reason sentence.
   - Its refusal is D2's text.
   - It gives D2's warning.
 
@@ -244,40 +295,51 @@ engine choice:
 - **Otherwise:** the YAML engine (D4) fills the whole file, wordless markers included.
 
 So a file with no marker words that isn't a JSON file holding markers is decided exactly as today (MiMo r2 M8).
-Helm templates, JSON5 and `.env` files without words keep working.
+Helm templates, `.json5` files and `.env` files without words keep working.
 
 **D4. The YAML engine.**
 
 Input is the file's decoded text. `File.ReadAllText` drops a UTF-8 BOM; a BOM still in the string is handled by
 `YamlSource.WithoutBom` and kept in the output.
 - "Byte for byte" below means the decoded text. `run` writes its copy as UTF-8 without a BOM, as today (GLM r1 M17).
+- The engine returns text and writes no file. `apply` prints it (`ApplyCommand.cs:38-39`) and `run` writes its private
+  copy (`RunCommand.cs:222`) exactly as today: the same owner, mode and atomicity (MiMo r3 checklist 1).
 - Nothing is filled, warned or reported unless every step passes.
 - A refusal is a `TswapException`. The exception is today's "not found" text, which keeps its type (`Apply.cs:95`;
   GLM r1 M10).
 - Every `{tail}` and file name in a message goes through `Validation.Printable` (GLM r1 M6).
 
-0. **Size.** More than 4 MiB of text (4 × 1,048,576 characters), which is T72's cap (GLM r1 M18):
+0. **Size.** More than 4 MiB of text (4 × 1,048,576 characters), the design's cap for the files extract reads (GLM r1
+   M18):
    `The file is larger than 4 MiB, too large for marker words; nothing was filled.`
-1. **Read** with `MarkerYaml.Read` (D5).
-   - Not valid YAML:
+1. **Read** with `MarkerYaml.Read` (D5), which refuses, with one of these texts:
+   - Not valid YAML, with the position from the `YamlException`'s `Start`:
      `Line {L}, column {C}: the file isn't valid YAML, so its marker words can't be filled; nothing was filled.`
-     L and C come from the `YamlException`'s `Start`. The parser's message is never shown, and the exception is never
-     kept as `inner`.
+     Without a position (both marks `Mark.Empty`, or an exception that isn't a `YamlException`, as
+     `YamlScalarReader.ParseFailure` decides, `:49-52`):
+     `The file isn't valid YAML, so its marker words can't be filled; nothing was filled.`
    - Deeper than `YamlSource.MaxDepth`: `Line {L}, column {C}: the file nests deeper than 64 levels; nothing was filled.`
+     Without a position (an implicit pair in a flow sequence has `Mark.Empty`, `YamlScalarReader.cs:147-153`):
+     `The file nests deeper than 64 levels; nothing was filled.`
+   - The comment pass returns null, the walk faults, or the parse ends without `StreamEnd` (T72's `internal-error`
+     cases): `The file's YAML couldn't be read completely, so its marker words can't be filled; nothing was filled.`
+   - The parser's message is never shown, and no exception is kept as `inner`.
    - `key: ""# tswap: x:plain` (no space before `#`) is not valid YAML, so it is refused here. Today's engine inserts
      the space instead.
-2. **Markers are comments.** A marker comment is a `Comment` event that:
-   - is inline;
+2. **Markers are comments.** A marker comment is a comment from `MarkerYaml.Read` (T72's `ScanComments`) that:
+   - **follows content on its line:** the text from the start of the comment's line to its `Start` holds a character
+     other than space and tab. The line starts after the last LF, CR, U+0085, U+2028 or U+2029 before `Start` (the
+     breaks YamlDotNet counts, as T72 checked). This is tswap's own rule, decided from the text; `IsInline` is never
+     used for it, because the library reports false for some comments after content (T72's row F5);
    - has source text (`text[Start..End)`) matching `^#\s*tswap\s*:\s*`;
-   - is where its line's first `AnyMarkerRegex` match starts.
+   - is where its line's first `AnyMarker` match starts.
 
    For each marker comment, in file order: the dotted check (`Apply.cs:69-77` text), then `MarkerSyntax.Parse`
    (D2's refusal), then the `json` check:
    `Line {N}: '# tswap: {tail}': ':json' marks a JSON file's marker; this file is read as YAML, so nothing was filled.`
    This whole step runs before step 3 (GLM r2 M3).
 3. **Safety net, shape-independent.**
-   - Every `AnyMarkerRegex` and `DottedMarkerRegex` match, on every line, must start exactly where a marker comment
-     starts.
+   - Every `AnyMarker` and `DottedMarker` match, on every line, must start exactly where a marker comment starts.
    - Each marker comment must hold exactly one match (the design's "Several markers on one line").
    - Otherwise:
      `Line {N}: '# tswap:' text that isn't a marker comment after a value (inside a value, a second marker in one comment, or a comment on its own line); nothing was filled.`
@@ -285,17 +347,20 @@ Input is the file's decoded text. `File.ReadAllText` drops a UTF-8 BOM; a BOM st
    This covers marker-shaped text in quoted or block values, in comments after prose and on comment-only lines,
    whatever the layout.
 4. **Target** (the design's default position, today's `EmptyValueRegex` form, `Apply.cs:20`).
-   - The scalar event right before the marker comment event must be:
+   - The comments-off parse has no comment events, so the target is found by position: the scalar node with the
+     greatest `End` that is not after the comment's `Start` (on a tie, the later one in event order). It must be:
      - a mapping **value**, not a key;
      - style `DoubleQuoted` or `SingleQuoted`, value `""`, with no anchor and no tag;
-     - inside a mapping whose `MappingStart` style is `Block`.
+     - inside a mapping (its `Parent` node, D5) whose `MappingStart` style is `Block`.
    - The text on its line before its token must end in `:`, followed only by spaces or tabs. That covers `key: ""`,
      `- key: ""` and `? k⏎: ""` (GLM r1 I2).
-   - No line break may lie between the token's end and the comment's start (GLM r1 M5).
+   - Only spaces and tabs lie between the token's end and the comment's start, so no line break and no other node
+     (GLM r1 M5).
    - Otherwise:
      `Line {N}: '# tswap: {tail}' must follow an empty quoted value after 'key:' on its line (key: ""  # tswap: {tail}); nothing was filled.`
    - By design, this refuses:
-     - an unquoted placeholder (`key:  # …`; in the probe its empty scalar has no token);
+     - an unquoted placeholder (`key:  # …`; its empty plain scalar has no token, and its zero-width event span
+       `[4,4)` comes before the comment, D5's probe);
      - a non-empty value. Today that is "already populated", skipped with a warning (`:159-162`; MiMo r1 M3).
      - a sequence entry, an anchor or tag, a value on its own line, or a flow collection (B5b);
      - a `KEY=""` line. YAML parses `KEY=""` as one plain scalar, so `""` is no token. The design's `=` default
@@ -338,35 +403,59 @@ Input is the file's decoded text. `File.ReadAllText` drops a UTF-8 BOM; a BOM st
      escaped text.
 
 **D5. The YAML layer is T72's; T73 consumes it.** T73 defines nothing in `TswapCore/Yaml/`. It adds one internal
-helper, `TswapCore/Markers/MarkerYaml.cs`:
+helper, `TswapCore/Markers/MarkerYaml.cs`, which reads in T72's two passes:
 
 ```csharp
 namespace TswapCore.Markers;
 
-/// <summary>One parsing event. Start/End: a scalar's token span (TryFindScalar; the event span would include anchors and
-/// tags), any other event's own marks; UTF-16 code units of the text given (the BOM offset added). Line: 1-based, of Start.</summary>
-internal sealed record MarkerYamlNode(ParsingEvent Event, int Start, int End, int Line);
+/// <summary>One parsing event, comments never among them. Start/End: a scalar's token span (TryFindScalar with the
+/// event's Start.Index and End.Index; the event span would include anchors and tags), or the event's own zero-width span
+/// when it has no token; any other event's own marks. UTF-16 code units of the text given (the BOM offset added).
+/// Line: 1-based, of Start. Parent: the index in Nodes of the enclosing MappingStart or SequenceStart, -1 at document
+/// level.</summary>
+internal sealed record MarkerYamlNode(ParsingEvent Event, int Start, int End, int Line, int Parent);
+
+/// <summary>One comment from YamlSource.ScanComments: Start/End in the text given (the BOM offset added), Line 1-based,
+/// IsInline the library's value (compared by D7, never decided on).</summary>
+internal sealed record MarkerYamlComment(int Start, int End, int Line, bool IsInline);
+
+internal sealed record MarkerYamlDocument(IReadOnlyList<MarkerYamlNode> Nodes, IReadOnlyList<MarkerYamlComment> Comments);
 
 internal static class MarkerYaml
 {
-    /// <summary>YamlSource.WithoutBom, then YamlSource.Open(text, out scanner, withComments: true), every event read into
-    /// nodes, counting open mappings and sequences: the event that would make them YamlSource.MaxDepth + 1 throws D4.1's
-    /// depth refusal. A YamlException throws D4.1's not-valid refusal (its Start only). Nothing else is caught.</summary>
-    public static IReadOnlyList<MarkerYamlNode> Read(string text);
+    /// <summary>
+    /// YamlSource.WithoutBom; YamlSource.Open (comments off); every event read into Nodes, counting open mappings and
+    /// sequences: the MappingStart or SequenceStart that would make them YamlSource.MaxDepth + 1 throws D4.1's depth
+    /// refusal. Then, only after that walk ended at StreamEnd without a failure, YamlSource.ScanComments over the same
+    /// BOM-stripped text: null throws D4.1's incomplete-read refusal. Every exception is caught where it is raised and
+    /// turned into one of D4.1's texts, as YamlScalarReader does (Read :18-36, Walk :80-170), with the same event bound
+    /// (8 x length + 64; past it, the not-valid text without a position). Throws TswapException only.
+    /// </summary>
+    public static MarkerYamlDocument Read(string text);
 }
 ```
 
-T72's `CommentsOnAndOff_GiveTheSameScalars` proves that parsing with comments on keeps every scalar event and span, so
-this engine parses once.
+`Read` parses the text once with comments off and scans its comments once; `Verify` (D7) calls it again for the filled
+text. `MarkerYaml.cs` names YamlDotNet only in `using YamlDotNet.Core;` and `using YamlDotNet.Core.Events;` lines, and
+never names `Scanner` (T72's guards).
 
-My probe (YamlDotNet 18.1.0, 2026-12-04, the Parser over a recording scanner with comments on):
-- `pin: ""  # tswap: pin:plain` gives the scalar `[5,7)` DoubleQuoted, then an inline `Comment` event `[9,27)`.
+My probe (YamlDotNet 18.1.1, the version on main, 2026-12-06: `YamlSource.Open`'s comments-off parse, and a
+`skipComments: false` Scanner standing in for `ScanComments`, which records the same tokens):
+- `pin: ""  # tswap: pin:plain` gives the scalars `[0,3)` and `[5,7)` DoubleQuoted, and the comment `[9,27)`, line 1,
+  `IsInline` true.
+- `pin: 1234  # tswap: pin:plain` (filled) gives the comment `[11,29)`, `IsInline` true.
+- `- k: ""`, `? pin⏎: ""`, a nested `b: ""` and `"a#b": ""`, each followed by `  # tswap: …`, give the comment
+  `IsInline` true. A comment alone on its line (`# tswap: pin:plain`) gives `IsInline` false, and so does the comment
+  `[8,26)` of `[a, b]  # tswap: pin:plain`, which follows content (as T72's row F5); under `k: [a, b]` it is true.
+- `pin: ""  # tswap: pin:plain␍⏎x: y␍⏎` gives `x` at `[29,30)`, line 2; the comment ends at 27, before the CR.
 - `pin: ""# tswap: pin:plain` is a parser error at 1:8.
-- `pin:  # tswap: x` gives the comment **before** an empty plain scalar `[4,4)`.
+- `pin:  # tswap: x` gives an empty plain scalar with the zero-width span `[4,4)`, before the comment `[6,16)`.
 - `- ""  # tswap: x` gives a scalar in a `SequenceStart`.
-- `a: ""  # tswap: a:plain # tswap: b` is **one** comment.
-- Written plain:
-  - `a #b` re-parses as `a` plus a comment;
+- `a: ""  # tswap: a:plain # tswap: b` and `k: ""  # note # tswap: pin:plain` are each **one** comment.
+- `k: |⏎  # tswap: o⏎j: ""  # tswap: pin:plain⏎`: the `# tswap: o` line is inside the literal scalar `[3,18)`; there
+  is one comment, `[25,43)`.
+- Written plain, as `pin: V  # tswap: pin:plain`:
+  - `a #b` re-parses as `a` plus the comment `#b  # tswap: pin:plain`;
   - `x: y`, `- x`, `%x`, `@x` and `` `x `` are parse errors;
   - `x\u0085y` and `x\u2028y` are line breaks (a parse error at 2:1);
   - `?x`, `:x`, `-x`, `a,b[c]{d}` and `a\tb` re-parse as one plain scalar with the same text.
@@ -397,8 +486,9 @@ Flow indicators inside a value (`a,b[c]`) are allowed: in block context they are
 `MarkerFill.SingleSafe(v)` is P2 alone, and the empty value is allowed (`''`). Tab is refused although YAML 1.2
 allows it in quotes, as today's engine treats it (`:130-131`).
 
-**D7. Verification (shape-independent).** Read the filled text with `MarkerYaml.Read`. It must parse. Then compare
-it with the original's nodes (MiMo r1 I5, GLM r1 M16):
+**D7. Verification (shape-independent).** Read the filled text with `MarkerYaml.Read`. Any refusal from that read is
+a failure: `Verify` catches it and drops its text. Then compare the filled text's nodes and comments with the
+original's (MiMo r1 I5, GLM r1 M16):
 - **(a) Events:** the same count and, pairwise, the same event type.
 - **(b) Scalars:**
   - the same `IsKey`, anchor, tag and start line;
@@ -407,17 +497,26 @@ it with the original's nodes (MiMo r1 I5, GLM r1 M16):
   - for `plain`, the target's source text `filled[Start..End)` equals the value.
 - **(c) Collections and aliases:** `MappingStart` and `SequenceStart` keep their style, anchor and tag; `AnchorAlias`
   keeps its name.
-- **(d) Comments:** the same text, `IsInline` and line.
+- **(d) Comments:** the same count and, pairwise, the same source text (`text[Start..End)`), line and `IsInline`.
+  `IsInline` is the library's value, compared as it is; D5's probe shows a fill keeps it.
 - **(e) Untouched text:** with the placeholder text put back over each written span, the result equals the original
   (ordinal). This also catches a line-ending change inside an untouched multi-line scalar, which a value comparison
   can't see, because YamlDotNet folds CRLF.
 
-`MarkerFill.Verify(original, filled, targets)` returns the index of the first target that fails, or −1. It is
+`MarkerFill.Verify(original, filled, targets)` returns the index of the first target that fails, or -1. It is
 `internal`, so tests can hand it a filled text that the pre-filters would never produce.
 
 **D8. `check` learns the vocabulary.**
-- `Check.ScanFile` reads each line's `DottedMarkerRegex` and `AnyMarkerRegex` matches. A dotted match replaces the
-  any-match at the same index.
+- `Check.ScanFile` reads each line's `MarkerSyntax.DottedMarker` and `AnyMarker` matches. A dotted match replaces
+  the any-match at the same index.
+- **A JSON file** (`.json` or `.jsonc`, ignoring case) holding marker-shaped text is read as D3 reads it: through
+  `JsonScalarReader`, with its markers taken from string tokens, never from lines.
+  - A read failure gives one `BadMarker` entry for the file, at the failure's line (line 0 when it has none), with
+    `Tail` and `SecretName` empty and the problem `The file isn't valid JSON, so its markers can't be filled.`
+    (`too-deep` and `internal-error` give the same problem: `check` only reports). Its text line is
+    `  ✗ (line {N}) — BAD MARKER: {Problem}`, and its JSON entry has `Name` `""`.
+  - Each marker string gives one entry, judged as below. Marker-shaped text that is no marker (inside a longer
+    string, or in a JSONC comment) gives no entry, as `check` reports markers only.
 - `MarkerRef` becomes
   `MarkerRef(FilePath, LineNumber, SecretName, UnderSecretData = false, string Tail = "", IReadOnlyList<string>? Words = null, string? Problem = null)`.
   - `Problem` is set when the match is dotted (`Fields aren't substituted.`), when `Parse` refuses the tail (D2's
@@ -468,34 +567,40 @@ it with the original's nodes (MiMo r1 I5, GLM r1 M16):
     - bool: `true|True|TRUE|false|False|FALSE`;
     - int: `[-+]?[0-9]+`, `0o[0-7]+`, `0x[0-9a-fA-F]+`;
     - float: `[-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?`, `[-+]?(\.inf|\.Inf|\.INF)`, `\.nan|\.NaN|\.NAN`.
-  - **YAML 1.1, the "Regexp" of each yaml.org/type page.** I copied these on 2026-12-04, verbatim except for two
-    widenings (MiMo r2 C1, C2), explained below:
+  - **YAML 1.1, the "Regexp" of each yaml.org/type page.** I copied these on 2026-12-04, verbatim except for three
+    widenings (MiMo r2 C1, C2; MiMo r3 C1), explained below:
     - null: `~|null|Null|NULL` and the empty value;
     - bool: `y|Y|yes|Yes|YES|n|N|no|No|NO|true|True|TRUE|false|False|FALSE|on|On|ON|off|Off|OFF`;
     - int: `[-+]?0b[0-1_]+`, `[-+]?0[0-7_]+`, `[-+]?(0|[1-9][0-9_]*)`, `[-+]?0x[0-9a-fA-F_]+`,
       `[-+]?[1-9][0-9_]*(:[0-5]?[0-9])+`;
     - float: `[-+]?([0-9][0-9_]*)?\.[0-9._]*([eE][-+][0-9]+)?` (the page has `[0-9.]*`),
       `[-+]?[0-9][0-9_]*(:[0-5]?[0-9])+\.[0-9_]*`, `[-+]?\.(inf|Inf|INF)`, `\.(nan|NaN|NAN)`;
-    - timestamp: `[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]` and
+    - timestamp: `[0-9][0-9][0-9][0-9]-[0-9][0-9]?-[0-9][0-9]?` (the page has `-[0-9][0-9]-[0-9][0-9]`) and
       `[0-9][0-9][0-9][0-9]-[0-9][0-9]?-[0-9][0-9]?([Tt]|[ \t]+)[0-9][0-9]?:[0-9][0-9]:[0-9][0-9](\.[0-9]*)?([ \t]*(Z|[-+][0-9][0-9]?(:[0-9][0-9])?))?`
       (the page has `(([ \t]*)Z|[-+][0-9][0-9]?(:[0-9][0-9])?)?`);
     - merge: `<<`; value: `=`.
-  - **Why the two widenings.** Two pages' own regexps don't match their own Example 1. I checked each page's every
-    example against its regexp on 2026-12-04.
+  - **Why the three widenings.** Two pages' own regexps don't match their own Example 1, and one doesn't match its
+    own definition. I checked each page's every example against its regexp on 2026-12-04; MiMo r3 re-ran them.
     - The float page's regexp misses `685.230_15e+03`, its "exponentioal" example: `[0-9.]*` stops at the `_`.
     - The timestamp page's regexp misses `2001-12-14 21:59:43.10 -5`, its "space separated" example: the `[ \t]*`
       before the zone sits inside the `Z` alternative only.
+    - The timestamp page's definition says "the time part may be omitted altogether, resulting in a date format",
+      and its timed alternative takes a one-digit month and day, but its date-only alternative demands two digits.
+      So `2001-1-1` is `str` by the page's regexp, while go-yaml v2 (`2006-1-2`) reads a timestamp and Ruby's Psych a
+      Date (MiMo r3 C1).
 
     The page's regexp alone would therefore resolve those values to `str`, so a `str/str` secret could be filled with
     them unquoted while a 1.1 reader sees a float or a timestamp: a type-changing fill. The widened patterns are
     supersets of the page's, and each matches every example on its page. Widening is the fail-closed direction: a
     value is `str` only when no reading of the page makes it something else. MiMo r2 reports PyYAML's 1.1 float
-    fraction as `[0-9_]*`, which `[0-9._]*` also covers.
+    fraction as `[0-9_]*`, which `[0-9._]*` also covers; MiMo r3 found the widened timestamp equal to PyYAML's and
+    SnakeYAML's.
 
-    The design at 9d29bf0 says "the page's `[0-9.]*` is kept as published … the fill only needs the same resolver
-    before and after". That holds for a value extract records itself, but not for a value that `ingest --rotate`
-    stores later, whose type is judged by the same narrow resolver. **This brief deviates on purpose; the controller
-    should amend the design's resolver paragraph to match.**
+    The final design (ad39a01) still says "the page's `[0-9.]*` is kept as published … the fill only needs the same
+    resolver before and after", and has the two-digit date. That holds for a value extract records itself, but not
+    for a value that `ingest --rotate` or `add` stores later, whose type is judged by the same narrow resolver. **This
+    brief deviates on purpose; the controller should amend the design's resolver paragraph to match** (open question
+    1).
   - **Not implicit:** `binary`. Its page's "Regexp" is prose ("Base64 including white space and line breaks"), and
     unlike the int page it doesn't say the expression "may also be used for implicit tag resolution". So `binary` is
     only ever an explicit `!!binary` (GLM r2 M1). The 1.1 `str`, `seq`, `map`, `omap`, `pairs` and `set` types
@@ -505,8 +610,33 @@ it with the original's nodes (MiMo r1 I5, GLM r1 M16):
   - `PlainSafe(value)`;
   - `Resolve12(value)` and `Resolve11(value)` equal the two halves of `plainType`. A `null`, `bool`, `merge` or `value`
     resolution can never equal an allowed part, so it is refused (design);
-  - the value doesn't match `[-+]?0[0-9]+`, the design's leading-zero rule (MiMo r2 M1 at design level): in 1.1 it is
-    octal, in 1.2 decimal.
+  - the value doesn't match `[-+]?0[0-9]+`, the design's leading-zero rule, for every pair (MiMo r2 M1 at design
+    level): YAML 1.2 reads such a value as decimal, while 1.1 reads `0[0-7]+` as octal (another number) and `08` or
+    `09` as a string (another type), so the two readers never agree (design, "Leading-zero integers"). So `08`, which
+    resolves `int/str`, fits nothing (MiMo r3 minor 5);
+  - for `str/str` only, the value isn't **number-shaped** (`YamlTypes.NumberShaped`, below).
+
+  **The number-shape rule** (my call, fail-closed; MiMo r3 C2). The resolvers follow the specs, but readers in use
+  read more spellings as numbers. MiMo r3 found `str/str` values that a `plain` fill would write unquoted while a
+  reader gets a number: SnakeYAML takes an unsigned exponent (`1_0e5`, `1_e5`, `1.5_5e5`, `1_0.5e5`); go-yaml v2
+  strips every `_` and then tries Go's integer and float parsers (`0_8`, `08_`, `1e5_5`), which also take `0X1A`,
+  `0B1`, `0O7` and hex floats (`0x1p5`); Psych's integers allow `,` (`1,000`). Adding each spelling to the
+  resolvers would chase readers one at a time (the brief-writer rules' "shape-independent safety net"), so a
+  `str/str` value is refused when, with every `_` and `,` removed, it matches (anchored `\A(?:…)\z`,
+  `RegexOptions.IgnoreCase | RegexOptions.CultureInvariant`):
+
+  ```
+  [-+]?(0[xob][0-9a-f.]*(p[-+]?[0-9]+)?|([0-9]+(\.[0-9]*)?|\.[0-9]+)(e[-+]?[0-9]+)?|[0-9]+(:[0-9]+)+(\.[0-9]*)?|\.(inf|nan))|[-+](inf(inity)?|nan)
+  ```
+
+  - In words: an optional sign, then a radix prefix, decimal digits with an optional fraction and exponent, or
+    base 60; or `.inf`, `.nan`, or a signed `inf`, `infinity` or `nan` (Go's float parser, reached by go-yaml v2 for a
+    sign). Every reader MiMo checked starts a number with a digit, a sign or `.`, so a letter-led value is never
+    number-shaped, and `rotate`'s `str/str` values, which start with a letter, always pass.
+  - It applies to `str/str` only. Every other pair already says the value is a number in at least one schema, and
+    the fill writes the stored text, which those readers read as the record says.
+  - Its cost falls on B3: an original plain `str/str` value such as `1,000` or `0_8` fails the trial fill and is
+    left in place (`style-not-exact`).
 
   **The leading-zero rule replaces round 2's number-equality rule** (my call; MiMo r2 I1). With it, every value that
   is `int` in both schemas has the same number in both:
@@ -518,16 +648,18 @@ it with the original's nodes (MiMo r1 I5, GLM r1 M16):
   (`1.2.3`) is gone. `1.2.3` is `str/float` and fits that plain-type only: it was the original file's text, and both
   readers read it as before.
 
-  Examples: `1234` fits `int/int`. `0123` and `017` fit nothing. `0o17` is `int/str`. `1e5` is `float/str`.
-  `1_000` is `str/int`. `2001-12-14` is `str/timestamp`. `yes` and `~` fit nothing (bool, null).
-- **Write paths** (the design's table, as of 9d29bf0):
+  Examples: `1234` fits `int/int`. `0123`, `017` and `08` fit nothing. `0o17` is `int/str`. `1e5` is `float/str`.
+  `1_000` is `str/int`. `2001-12-14` and `2001-1-1` are `str/timestamp`. `yes` and `~` fit nothing (bool, null).
+  `1_0e5` and `0_8` resolve `str/str` and fit nothing (number-shaped).
+- **Write paths** (the design's table, as of ad39a01):
 
 | Path | Rule |
 |---|---|
 | `rotate <name> [len]` | **Generates by type.** The `plain-type` is this call's edit when there is one (a value; an unset means none), else the stored live field. `int/int`: digits, the first from `123456789` and the rest from `0123456789`, length 1-15. `str/str`: the first from the 52 ASCII letters and the rest from the 62 letters and digits, length 8-4096 (`Validation.MaxGeneratedLength`, made `internal`; MiMo r1 M7). Without `len`, the current value's length in Unicode scalars, counted from `ReadCurrentValue`'s bytes without making a string; those bytes are read **once**, for this and for the TOTP check (`RefuseTotpSeed`, `:62-78`), then zeroed. The refusals: <ul><li>`len` out of range: `Invalid length {n} for plain-type {pt}: such a value is {min} to {max} characters long.`</li><li>current value unreadable, or its length out of range: `Give a length: the current value of '{name}' can't set it for plain-type {pt} ({min} to {max} characters).`</li><li>any other valid type (design text): `'{name}' is a {pt} value written unquoted; tswap can't generate one. Store a new value with 'tswap ingest --rotate {name}'.`</li><li>a stored value that isn't a valid `plain-type`: `'{name}' has the field plain-type '{FieldRules.Escape(v)}', which tswap can't read; fix it with 'tswap field set {name} plain-type=…' or remove it with 'tswap field unset {name} plain-type'.` (GLM r1 I4)</li></ul> The report: for a `plain-type` secret the detail is `new random value of plain-type {pt}`, with no number, whatever the length's source (the design's "omits N for such a secret"). Without `plain-type` it is today's `new {length}-char random value`: there the length is `len` or the default 32 (`RotateCommand.cs:24`), never taken from the current value (MiMo r2 M2, rejected with this evidence). |
 | `create <name> [len] --field plain-type=…` (or `--fields`) | Generates as `rotate` does. Without `len`: 15 for `int/int` (brief decision 4) and 32 for `str/str`. `len` is checked as above. Other types: `'{name}': tswap can generate only plain-type int/int or str/str.` The output line stays `✓ Secret 'NAME' created ({length} chars)`, because that length is the user's or the default, not one taken from a value. |
 | `ingest --rotate`, `add`, `import`, `restore` | Stored anyway. When the effective `plain-type` is set and valid and `!FitsPlain(value, pt)`, stderr gets this after the commit: `Warning: '{name}' has plain-type {pt}; the new value can't be written unquoted as that type, so '{name}:plain' markers won't fill until the value or the field is changed.` This is the design's text, with "is of another type" widened to "can't be written unquoted as that type" because the trigger also covers a leading zero and the pre-filters (my call). The effective type: for `ingest --rotate` and `add`, the call's edit, else the stored field; for `import`, the imported record's fields; for `restore`, the stored field. `restore` checks the bytes `VaultWriter.Restore` already decrypts: `Restore(string name, Action<ReadOnlySpan<byte>>? inspect = null)` calls `inspect` before staging, and `RestoreCommand` passes it only for a valid `plain-type`, so there is no second decryption. |
-| `ingest` (new), `field set plain-type=…`, `vault merge` | Grammar only, per the design's table: the fill re-resolves every time. MiMo r2 M6 is rejected with the design's table as evidence. |
+| `ingest` (new), `field set plain-type=…` | Grammar only (`FieldRules.Validate`), per the design's table: the fill re-resolves every time. MiMo r2 M6 is rejected with the design's table as evidence. |
+| `vault merge`, and other copies a merge brings in | No check, per the design's table: a merge doesn't judge values, and T73 adds nothing to it. A merged record's `plain-type` may therefore be unreadable or not fit its value; the fill refuses such a marker (D4.5) and `rotate` refuses such a secret (MiMo r3 I4). |
 
   - With no `plain-type`, `rotate` and `create` are unchanged. A `:plain` marker that names such a secret is refused
     by the fill (D4.5), loudly. That is R3's answer to MiMo r1 I4.
@@ -545,40 +677,35 @@ it with the original's nodes (MiMo r1 I5, GLM r1 M16):
 - Values are .NET strings in this engine, as in today's, and can't be zeroed. Byte arrays tswap owns are zeroed.
 - Concurrent fills, and the atomicity of `run`'s copy, are today's behaviour and unchanged (MiMo r2 checklist).
 
-## Task 1: Renovate, and `MarkerYaml` on T72's layer
+## Task 1: `MarkerYaml` on T72's layer
 
-**Code**
-- **Renovate (owner decision 4).** In the last `packageRules` entry of `renovate.json5` (the security-critical rule,
-  `:108-124`):
-  - append `'YamlDotNet',` after `'Otp.NET',` in `matchPackageNames` (`:111-118`);
-  - add "YamlDotNet (parses the files tswap fills with secrets)" to its `description` (`:109`), before "Never
-    automerged";
-  - keep the rule last.
+T72 already put YamlDotNet into Renovate's security-critical rule (owner decision 4), so this task has no Renovate step
+and no assertion change.
 
-  Test first: change the expected list in
-  `ReleasePackagingTests.Renovate_SecurityCriticalRule_NamesItsPackages_AndNeverAutomerges` (`:1936-1937`) to end
-  `"'Otp.NET',", "'YamlDotNet',"`. Run it and quote the failure, then edit `renovate.json5`. Update the test's summary
-  (`:1923-1924`) to name YamlDotNet. The commit message says this is the owner-sanctioned assertion change.
-- `TswapCore/Markers/MarkerYaml.cs` (D5).
+**Code:** `TswapCore/Markers/MarkerYaml.cs` (D5).
 
-**Tests** (`TswapTests/Markers/MarkerYamlTests.cs`)
+**Tests** (`TswapTests/Markers/MarkerYamlTests.cs`; the seam row runs in `[Collection(StaticSeamCollection.Name)]` and
+resets `YamlSource.CommentScannerForTests` in `finally`)
 
 | Input | Expected |
 |---|---|
-| `pin: ""  # tswap: pin:plain\n` | nodes: key scalar `[0,3)`, value scalar `[5,7)` DoubleQuoted `""`, inline comment `[9,27)`, all on line 1 |
-| the same with `\r\n`, then `x: y\r\n` | the same first spans; `x` at `[29,30)`, line 2 (GLM r1 I3) |
-| `base: &x s3cr3t\n` | the value node's span is `[9,15)` (the token, not `&x`) |
-| `\uFEFFpin: ""  # tswap: pin\n` | every span shifted by one |
-| `pin: ""# tswap: x\n` | D4.1's not-valid text, line 1, column 8; `InnerException` is null |
-| 64 nested `[` closed by 64 `]` / 65 nested | read / D4.1's depth text, line 1, column 65 (as T72's row) |
+| `pin: ""  # tswap: pin:plain⏎` | nodes: key scalar `[0,3)`, value scalar `[5,7)` DoubleQuoted `""`, both line 1, `Parent` the `MappingStart`; one comment `[9,27)`, line 1, `IsInline` true |
+| the same with `␍⏎`, then `x: y␍⏎` | the same first spans; `x` at `[29,30)`, line 2 (GLM r1 I3) |
+| `base: &x s3cr3t⏎` | the value node's span is `[9,15)` (the token, not `&x`) |
+| `\uFEFFpin: ""  # tswap: pin⏎` | every node span and the comment `[10,22)` shifted by one |
+| `q: {x: &a v # c⏎}⏎` (T72's silent-drop row) | read; the comment `[12,15)`, line 1, which a comments-on parse would drop |
+| `pin: ""# tswap: x⏎` | D4.1's not-valid text, line 1, column 8; `InnerException` is null |
+| `[` × 64 then `]` × 64 / `[` × 65 then `]` × 65 | read / D4.1's depth text, line 1, column 65 (T72's `Depth64_IsRead_65_IsTooDeep`, `YamlScalarReaderTests.cs:322`) |
+| `pin: ""  # tswap: pin:plain⏎` with `CommentScannerForTests` returning a scanner that throws on `MoveNext` | D4.1's incomplete-read text; `InnerException` is null |
 | an invalid document with an evil value at the error position (each `EvilValues.Cases` value of 8 characters or more) | the message holds none of `Redaction.Variants(value)` |
 
 **Break-it-once**
 - Use the event span instead of `TryFindScalar`: the `&x` row fails.
 - Drop the depth counter: the 65 row fails.
 - Keep the `YamlException` as `inner`: the null-inner assertion fails.
-- Forget the BOM offset: the BOM row fails.
-- Renovate: remove the new line again, and the sanctioned test fails.
+- Forget the BOM offset on comments (nodes kept right): the BOM row fails.
+- Return no comments when `ScanComments` returns null: the seam row fails.
+- Skip `ScanComments` and return no comments: the silent-drop row fails.
 
 ## Task 2: the marker grammar, its refusals, the warning, and 0.3.3's refusal of every word
 
@@ -589,7 +716,9 @@ it with the original's nodes (MiMo r1 I5, GLM r1 M16):
     plus the suffix;
   - `Parse(string tail, out string? problem)` and `Refusal(string tail, int line, string problem)`;
   - `Format(string name, string? suffix, IEnumerable<string> words)`;
-  - `UsesWords(string content)` and `SpaceFormWord(string restOfLine)`.
+  - `UsesWords(string content)` and `SpaceFormWord(string restOfLine)`;
+  - the `internal static` regexes `AnyMarker`, `DottedMarker` and `MarkerShaped` (D1), moved from `Apply.cs:14`,
+    `:16` with their patterns unchanged.
 - In `Apply.cs`: `:79-82` goes through `MarkerSyntax`, with D3's interim reason, and the line engine gives D2's
   warning.
 
@@ -613,35 +742,61 @@ it with the original's nodes (MiMo r1 I5, GLM r1 M16):
       error.
     - Scanned as a whole text, `\s*` would span the line break and read `pin:plain`. The file would then go to the YAML
       engine and be refused as invalid YAML.
-- **`Legacy033MarkerTests`** (the old-version proof):
-  - `TswapTests/Markers/Legacy033Markers.cs` holds a **frozen copy**, verbatim as at 1d59eab, of `Apply.cs:10`, `:14`,
-    `:16`, `:17`, `:20`, `:23` and `Check.cs:8`, with a comment saying they must never be updated.
-  - It also holds `Decide(line)`, mirroring `Apply.cs:61-84` and `:113-162`:
-    - `NoMarker` when `MarkerRegex` doesn't match;
-    - `Refused` when there is a dotted match, or any `AnyMarkerRegex` tail fails `ValidMarkerTail`;
-    - otherwise `Fills(name)` when `EmptyValueRegex` or `UnquotedRegex` matches the text before the marker;
-    - otherwise `SkipsPopulated`.
-  - Generate every combination `MarkerSyntax.Format` can write: each allowed word set from `Words`, with every
-    suffix. B5's words then join automatically. Put each in these lines; `Decide` must give `Refused` for every one:
+- **`Legacy033MarkerTests`** (the old-version proof; the design's "Old-version refusal (T73), frozen behaviour, not
+  only the regexes"):
+  - **The frozen copy.** `TswapTests/Markers/Legacy033Apply.cs` holds `TswapCore/Apply.cs` as at tag v0.3.3, the whole
+    file verbatim except its namespace (`TswapTests.Markers`) and class name (`Legacy033Apply`), and `Check.cs:8`'s
+    `MarkerRegex` as `Legacy033Apply.CheckMarkerRegex`. At b1f9065 both files are still identical to v0.3.3
+    (`git diff v0.3.3 b1f9065 -- TswapCore/Apply.cs TswapCore/Check.cs` is empty), so the copy is today's file. A
+    header comment says the copy stays v0.3.3: it is never updated and is **exempt from every later refactoring or
+    style clean-up** (design; MiMo r3, GLM r3 M11 at design level).
+  - **Outcome.** The test runs `Legacy033Apply.ApplySecretsReporting(input, lookup, warnings)` with a fake
+    `ISecretLookup` that holds every name the inputs use, and classifies each input: `Refused` (a `TswapException`
+    whose message starts with `Unknown marker` or is the dotted text), `Filled` (the content changed, no warning),
+    `SkipsPopulated` (the "already populated" warning) or `NoMarker`.
+  - **Inputs.** Generate every combination `MarkerSyntax.Format` can write: each allowed word set from `Words`, with
+    every suffix; B5's words then join automatically. Put each `{m}` in these lines, every one expected `Refused`:
     - `k: ""  # tswap: {m}`, `k: ''  # tswap: {m}`, `k: ""  #tswap:{m}`, `k: ""  # tswap : {m}`;
-    - the JSON forms `"k": "# tswap: {m}"` and `"k": "# tswap: {m}",`.
-  - Anchors: `Decide` fills `db-pw` on `k: ""  # tswap: db-pw` and refuses `db-pw:bogus`.
-  - Two facts record known gaps:
+    - the JSON forms `"k": "# tswap: {m}"` and `"k": "# tswap: {m}",`;
+    - the order row `k: "x"  # tswap: {m}`: refused, not skipped, which shows the marker check runs before the
+      populated check (design).
+  - **Anchors:** `k: ""  # tswap: db-pw` is `Filled`; `k: ""  # tswap: db-pw:bogus` is `Refused`;
+    `"k": "# tswap: db-pw"` is `SkipsPopulated`.
+  - **The golden table** (design: "recorded once by running the released v0.3.3 binary over the same inputs"). Record
+    each input's outcome once from a real v0.3.3 run and pin it beside the copy, in
+    `TswapTests/Markers/Legacy033Golden.cs` (input, outcome), with a comment naming the commands used. The test
+    asserts that the copy's outcome equals the golden outcome for every input, and that the golden table holds every
+    generated input. How to record it:
+    - The released binary can run `apply` only under sudo, on a real vault; both are forbidden here. Test mode
+      (`TSWAP_TEST_KEY`) exists only in Debug builds (`CommandContext.cs:10-11`). So build **tag v0.3.3 in Debug** in a
+      scratch worktree outside this one (`git worktree add <scratch>/v033 v0.3.3`), and run its `apply <file>` on one
+      file per input with `TSWAP_TEST_KEY` (any 64 hex characters), `TSWAP_TEST_SUDO_BYPASS=1` and `TSWAP_CONFIG_DIR`
+      set to a scratch folder, after an `init` and a `create db-pw` done as v0.3.3's own `AgentEndToEndTests` does them
+      (`init --tpm --password --no-recovery`, then `create`, the password on stdin).
+      The outcome is read from the exit code and stderr only; never print a value.
+    - Remove the scratch worktree and folders afterwards. If v0.3.3 can't be driven this way, stop and report.
+    - This is the closest run to the released binary the rules allow (open question 3).
+  - **Known gaps, recorded as facts:**
     - the frozen check regex reads `pin` from `# tswap: pin:plain`, so an old `check` says OK (it fills nothing);
-    - a wordless JSON marker, `"k": "# tswap: db-pw"`, is `SkipsPopulated`. That is why `json` is required.
+    - a wordless JSON marker, `"k": "# tswap: db-pw"`, is `SkipsPopulated` (the anchor above). That is why `json` is
+      required.
+  - The design also runs the frozen copy over every file the generated extract tests write. Those tests are B3's;
+    `Legacy033Apply` is `internal` to the test project so B3 can call it.
 
 **Break-it-once**
 - Let `Parse` accept a repeated word: the `pin:plain:plain` row fails.
 - Drop the optional `:` from `SpaceFormWord`: the `pin :plain` warning row fails.
 - Drop the direct `\uFF1A` alternative: the `pin\uFF1Aplain` row fails (GLM r2 I1).
 - Give the suggestion without checking `Parse`: the `single sign-on` conflict row fails.
-- In the frozen copy, make `ValidMarkerTail` accept `(?::[a-z]+)*`: the legacy test fails, which shows it can fail.
+- In the frozen copy, make `ValidMarkerTail` accept `(?::[a-z]+)*`: the legacy test fails against the golden table,
+  which shows it can fail. Revert.
+- Drop one generated input from the golden table: the "holds every generated input" assertion fails.
 - Scan the whole text in `UsesWords`: the per-line row fails.
 
 ## Task 3: `YamlTypes` and the `plain-type` field rule
 
 **Code**
-- `TswapCore/Markers/YamlTypes.cs` (D9): `Resolve12`, `Resolve11`, `PlainTypeOf`, `FitsPlain` and
+- `TswapCore/Markers/YamlTypes.cs` (D9): `Resolve12`, `Resolve11`, `PlainTypeOf`, `NumberShaped`, `FitsPlain` and
   `TryParsePlainType`.
 - The `plain-type` case in `FieldRules.Validate`.
 - `ISecretLookup.FieldValue` and its three overrides.
@@ -650,7 +805,9 @@ it with the original's nodes (MiMo r1 I5, GLM r1 M16):
 - **`YamlTypesSpecTests`, generated from the specs' examples** (the controller's ask). `TswapTests/Markers/YamlSpecExamples.cs`
   holds each example below **verbatim**, as a C# raw string, with the page's URL and the section in a comment. The test
   parses each example with YamlDotNet's parser (through T72's `YamlSource.Open`). It then asserts that **every plain
-  scalar value** in it resolves to the type stated for it. No example value is typed by hand outside the example text.
+  scalar each bullet names** resolves to the type stated for it: the values, and the keys where a bullet names keys
+  (the null page's key `~`, the merge page's `<<`, the value page's `=`; MiMo r3 minor 6). No example value is typed
+  by hand outside the example text.
   If the page differs from the text below, the page wins: report it.
   - **yaml.org/type/int.html, Example 1:** every value is 1.1 `int`, and its number is 685230 (checked through the
     integer reading the resolver's alternative implies).
@@ -707,13 +864,14 @@ it with the original's nodes (MiMo r1 I5, GLM r1 M16):
     - `Floats`, `Also floats`: float.
 
     `Not a null: ""` is quoted, so it isn't resolved and is skipped. The ints are also checked against the example's
-    JSON column: 0, 7, 58, −19.
+    JSON column: 0, 7, 58, -19.
   - Also, from the design's extra list: `0o17` → `int/str`, `0b101` → `str/int`, `1:30` → `str/int`, `08` →
     `int/str`, `~` → `null/null`, `y` → `str/bool`, `on` → `str/bool`, `.inf` → `float/float`, `1e5` → `float/str`,
-    `1_000` → `str/int`, `2001-12-14` → `str/timestamp`.
-  - **The two widenings, both ways:** `685.230_15e+03` and `2001-12-14 21:59:43.10 -5` must resolve as their pages'
-    type with the brief's pattern. A second test runs the page's unwidened pattern and asserts it does **not** match
-    them, so the reason for the deviation stays recorded.
+    `1_000` → `str/int`, `2001-12-14` → `str/timestamp`; and the design's value for every recordable pair: `1.5` →
+    `float/float`, `1_0.5` → `str/float`, plus `2001-1-1` → `str/timestamp` (the third widening).
+  - **The three widenings, both ways:** `685.230_15e+03`, `2001-12-14 21:59:43.10 -5` and `2001-1-1` must resolve as
+    their pages' type with the brief's pattern. A second test runs the page's unwidened pattern and asserts it does
+    **not** match them, so the reason for each deviation stays recorded.
 - **`FitsPlain` table:**
 
 | Value | `plain-type` | Result |
@@ -726,8 +884,14 @@ it with the original's nodes (MiMo r1 I5, GLM r1 M16):
 | `1e5` | `float/str` | fits |
 | `685.230_15e+03` | `str/float` | fits |
 | `685.230_15e+03` | `str/str` | no (the widening) |
-| `2001-12-14` | `str/timestamp` | fits |
-| `2001-12-14 21:59:43.10 -5` | `str/str` | no (the widening, and P5 isn't involved: it has no `: `) |
+| `2001-12-14`, `2001-1-1` | `str/timestamp` | fits |
+| `2001-12-14 21:59:43.10 -5`, `2001-1-1` | `str/str` | no (the widenings, and P5 isn't involved: neither has `: `) |
+| `08` | `int/str` | no (leading zero, whatever the pair) |
+| `1.5` | `float/float` | fits |
+| `1_0.5` | `str/float` | fits |
+| `0b101`, `1:30` | `str/int` | fits |
+| `1_0e5`, `1_e5`, `1.5_5e5`, `1_0.5e5`, `0_8`, `08_`, `1e5_5`, `0X1A`, `0x1p5`, `1,000`, `+inf`, `+Infinity`, `+nan` | `str/str` (each resolves so) | no (number-shaped) |
+| `5f4dcc3b5aa765d61d8327deb882cf99`, `3abc1234`, `x12345678` | `str/str` | fits (digit-led or letter-led, not number-shaped) |
 | `yes`, `~`, `<<`, `=` | `str/str`, and any allowed pair | no (bool, null, merge, value) |
 | `1.2.3` | `str/float` | fits |
 | `1.2.3` | `str/str` | no |
@@ -744,6 +908,10 @@ it with the original's nodes (MiMo r1 I5, GLM r1 M16):
 - Use the page's timestamp pattern unwidened: the `space separated` example fails.
 - Drop the base-60 alternative from 1.1 int: the `sexagesimal` int example fails.
 - Drop the leading-zero rule: the `0123` row fails.
+- Apply the leading-zero rule to `int/int` only: the `08` row fails.
+- Use the page's date-only timestamp pattern: the `2001-1-1` rows fail.
+- Remove only `_`, not `,`, in `NumberShaped`: the `1,000` row fails.
+- Apply `NumberShaped` to every pair: the `0o17` (`int/str`) row fails.
 - Resolve 1.1 `<<` as `str`: the merge example fails.
 - Accept `bool` as a part: its field row fails.
 - Use `^…$` instead of `\A…\z`: add the row `1234\n` (`int/int` → no) and it fails.
@@ -772,19 +940,25 @@ and `plain-type` fields). `⏎` is LF and `␍⏎` is CRLF.
 | `pin: ""  # tswap: pin:plain⏎o: ""  # tswap: o⏎` | o holds a lone surrogate | `o` filled as today (no refusal for a wordless marker) |
 | `pin: ""  # tswap: pin:plain⏎` | `1234`, no `plain-type` | the no-plain-type refusal |
 | `pin: ""  # tswap: pin:plain⏎` | `1234`, `plain-type` `hex` (written through the record API) | the unreadable-plain-type refusal (GLM r2 M2) |
-| `pin: ""  # tswap: pin:plain⏎` | `0123` (`int/int`); `yes` (`str/str`); `~` (`str/str`); `685.230_15e+03` (`str/str`) | the plain refusal |
+| `pin: ""  # tswap: pin:plain⏎` | `0123` (`int/int`); `08` (`int/str`); `yes` (`str/str`); `~` (`str/str`); `685.230_15e+03` (`str/str`); `2001-1-1` (`str/str`); `1_0e5` (`str/str`); `0_8` (`str/str`) | the plain refusal |
 | plain values `a #b`, `a\t#b`, `x: y`, `ends:`, ` lead`, `trail `, `-x`, `?x`, `:x`, `#x`, `&a`, `*a`, `!t`, `\|x`, `>x`, `'q`, `"q`, `%x`, `@x`, `` `x ``, `,x`, `[x`, `{x`, `a\tb`, `a\nb`, `a\u2028b`, `a\u0085b`, `\uFEFFa`, a lone surrogate, the empty value | `str/str` | the plain refusal, exact text |
 | plain values `a,b[c]{d}x`, `\u00E9\U0001F600abcdefg`, `x\u00A0yabcdef` | `str/str` | filled, text identical |
 | single values `a\nb`, `a\tb`, `a\u2028b`, `a\u0007b`, a lone surrogate | | the single refusal, exact text |
 | `pin:  # tswap: pin:plain⏎`; `pin: "x"  # tswap: pin:plain⏎` | | the D4.4 refusal (an unquoted placeholder; a non-empty value) |
 | `- ""  # tswap: pin:plain⏎`, `pin: &a ""  # …⏎`, `pin: !!str ""  # …⏎`, `{pin: ""  # tswap: pin:plain⏎}⏎`, `pin:⏎  ""  # tswap: pin:plain⏎`, `KEY=""  # tswap: pin:plain⏎` | | the D4.4 refusal (MiMo r1 M7 for `KEY=`) |
+| `[a, b]  # tswap: pin:plain⏎` | | the D4.4 refusal: the comment follows content on its line, so it is a marker comment, although the library reports `IsInline` false here (D5's probe; T72's row F5) |
 | `pin: ""# tswap: pin:plain⏎` | | D4.1, line 1, column 8 |
 | `pin: "# tswap: x"⏎k: ""  # tswap: pin:plain⏎`; `# tswap: pin:plain⏎` alone; `k: ""  # note # tswap: pin:plain⏎`; `k: ""  # tswap: pin:plain # tswap: o⏎`; `k: \|⏎  # tswap: o⏎j: ""  # tswap: pin:plain⏎` | | the D4.3 refusal |
 | `k: ""  # tswap: pin:json⏎` (no file name) | | the `json`-in-YAML refusal |
 | `pin: "# tswap: x"⏎k: ""  # tswap: pin:json⏎` | | the `json`-in-YAML refusal, line 2 (step 2 runs before step 3) |
-| `{"k": "# tswap: pin:json:plain"}` as `v.json`; the same as `V.JSONC` | | the JSON-file refusal |
-| `{"k": "# tswap: pin"}` as `v.json`; `{"k": ""  # tswap: pin}` as `v.json` | | the "carries ':json'" refusal, with the suggestion (design: no longer "already populated") |
-| `{"k": "# tswap: pin:json:single"}` as `v.json` | | the conflict refusal (grammar first) |
+| `{"k": "# tswap: pin:json:plain"}` as `v.json`; the same as `V.JSONC`; `{"k": "# tswap: pin:previous:json"}` as `v.json` | | the JSON-file refusal (D3.3): the tails are read from the decoded strings, not the lines, where they would end in `"}` |
+| `{"k": "# tswap: pin"}` as `v.json` | | `'# tswap: pin' in a JSON file needs the json word: "# tswap: pin:json" (line 1).` (design: no longer "already populated") |
+| `{"k": "# tswap: pin:single"}` as `v.json` | | the needs-json text without the suggestion (`pin:single:json` conflicts) |
+| `{"k": "# tswap: db.username"}` as `v.json` | | the dotted text, `Apply.cs:69-77`, line 1 (MiMo r3 I3) |
+| `{"k": "# tswap: pin:json:single"}` as `v.json` | | the conflict refusal (grammar before the json-word check) |
+| `{"k": "use # tswap: pin:json"}` as `v.json`; `{"k": "x" /* # tswap: pin:json */}` as `v.jsonc` | | the JSON-file refusal (marker-shaped text that is no marker) |
+| `{"k": ""  # tswap: pin}` as `v.json` (an older `tocomment`'s form); `{"k": "# tswap: pin:json"` as `v.json` | | `v.json isn't valid JSON (line 1), so its markers can't be filled. Make it JSON, or give it an extension tswap fills line by line.` |
+| `[` × 65, `"# tswap: pin:json"`, `]` × 65 as `v.json` | | the JSON depth text, line 1 |
 | `{"k": "x"}` as `v.json` (no marker) | | not refused: `ReadSource` has no markers (today's text, `RunCommand.cs:523`); `apply` prints it unchanged |
 | a worded file of 4 MiB + 1 character | | the size refusal |
 | `k: ""  # tswap: missing:plain⏎` | | today's "not found" text |
@@ -803,7 +977,7 @@ For every refusal row:
 - A worded `.json` file is refused the same way, which proves that `run` passes `source`.
 
 `MarkerFillVerifyTests`: `Verify` is given an original and a filled text written by hand. It returns the culprit's
-index, or −1.
+index, or -1.
 - `a #b` written plain: index 0 (value).
 - `x: y`: index 0 (structure).
 - The marker comment moved to another line: refused.
@@ -812,7 +986,7 @@ index, or −1.
 - An anchor added to a mapping: refused.
 - CRLF changed to LF inside an untouched double-quoted multi-line value: refused by (e).
 - Two targets, the second broken: index 1.
-- A correct fill: −1.
+- A correct fill: -1.
 - `MarkerFill.StructureRefusal(line, tail)` gives D4.7's generic text exactly. That text is reachable only through
   `Verify`, because the pre-filters stop every public input first (GLM r2 M2).
 
@@ -882,6 +1056,9 @@ index, or −1.
 - Require the key on the placeholder's line: the `? pin⏎:` row fails.
 - Emit the burned warning before verifying: the "no warning when refused" row fails.
 - Route by a case-sensitive extension: the `V.JSONC` row fails.
+- Read a JSON marker's tail from its line: the `pin:json:plain` and `pin:previous:json` rows fail with an unknown part.
+- Skip the dotted check on the JSON path: the `db.username` JSON row fails.
+- Decide "follows content" from `IsInline`: the `[a, b]` row gives D4.3's text and fails.
 - Let a wordless JSON marker reach the line engine: the "carries ':json'" rows fail.
 - Don't pass `source` in `run`: the worded `.json` run test fails.
 - Refuse a lone surrogate for wordless markers: the wordless lone-surrogate row fails.
@@ -901,6 +1078,9 @@ index, or −1.
 | `a.yaml`: `k: ""  # tswap: pin:json` | `✗ pin:json (line 1) — BAD MARKER: ':json' marks a JSON file's marker.` | `bad-marker` | 1 |
 | `a.json`: `{"k": "# tswap: pin"}` | `✗ pin (line 1) — BAD MARKER: A JSON file's marker carries ':json'.` | `bad-marker` | 1 |
 | `a.JSON`: `{"k": "# tswap: pin:json"}` | `✓ pin:json (line 1)` | `Words` `json` | 0 |
+| `a.json`: `{"k": "# tswap: pin:previous:json",` on line 1, `"j": 1}` on line 2 (pin has a previous value) | `✓ pin:previous:json (line 1)`: the tail comes from the string, not the line (where it would be `pin:previous:json",`) | `Name` `pin:previous`, `Words` `json` | 0 |
+| `a.json`: `{"k": "# tswap: db.username"}` | `✗ db.username (line 1) — BAD MARKER: Fields aren't substituted.` | `bad-marker` | 1 |
+| `a.json`: `{"k": ""  # tswap: pin}` | `✗ (line 1) — BAD MARKER: The file isn't valid JSON, so its markers can't be filled.` | `Name` `""`, `bad-marker` | 1 |
 | `a.yaml`: `k: ""  # tswap: pin` | today's line | JSON without `Words` or `Problem`, byte-identical to today's | 0 |
 | `a.yaml`: `k: ""  # tswap: pin:x\u001b[2J` | the tail printed through `Printable` | | 1 |
 | `a.yaml`: a burned secret with `:plain` | `⚠ pin:plain (line 1) — BURNED, needs rotation` | | 2 |
@@ -910,6 +1090,7 @@ index, or −1.
 - Let the any-match through at a dotted index: the `db.username` single-entry assertion fails.
 - Print `SecretName` instead of the tail in the burned line: its row fails.
 - Compare the extension case-sensitively: the `a.JSON` row fails.
+- Read a JSON file's markers from its lines: the `pin:previous:json` row fails.
 
 ## Task 6: `plain-type` on every write path
 
@@ -925,7 +1106,7 @@ index, or −1.
   - `--field plain-type=str/timestamp` gives the other-type refusal.
   - With no field: today's 76-character set.
 - **The YubiKey path:**
-  - `DeriveYubiKeyChars(FixedIkm, 300)` equals a vector recorded from 1d59eab before the change, so the default path
+  - `DeriveYubiKeyChars(FixedIkm, 300)` equals a vector recorded from b1f9065 before the change, so the default path
     stays byte-identical.
   - For both types over 200 fixed IKMs: position 0 is always in the first set, and the rest in the rest set.
   - Over 10,000 fixed IKMs, position 0 hits every character of the first set. This checks coverage; it is not a
@@ -947,10 +1128,13 @@ index, or −1.
   - `ingest --rotate` with a stored `int/int` and the value `12a4` stores the value, writes the warning exactly to
     stderr and exits 0. The value `1234` gives no warning.
   - `add` with the call's `--field plain-type=int/int` and the value `0123` warns.
+  - `ingest --rotate` with a stored `str/str` and the value `1_0e5` warns (number-shaped, D9).
   - `import` of a v3 file holding `int/int` and the value `yes` warns once, for that name.
   - `restore` to a previous value that doesn't fit warns, and `ValueDecrypted` counts exactly one decryption, the same
     as without `plain-type`.
   - `ingest new --field plain-type=int/int` with `12a4` stores the value without a warning (the design's table).
+  - `vault merge` bringing in a record with `plain-type` `int/int` and the value `yes`, in the style of
+    `VaultMergeTests`, stores it with no `plain-type` warning (the design's "No check").
 - **No message in this task holds a value, or a length taken from a value:** assert each refusal and warning
   against its exact text.
 
@@ -963,7 +1147,7 @@ index, or −1.
 
 ## Task 7: docs (last)
 
-**Nothing goes inside the generated block.** `docs/commands.md:520-802` is generated from each command's `HelpUsage`
+**Nothing goes inside the generated block.** `docs/commands.md:570-852` is generated from each command's `HelpUsage`
 and `Description` (`TswapTests/Docs/CommandReference.cs`), and `CommandReferenceTests.CommandReferenceIsCurrent`
 (`:45-56`) compares it verbatim. No command's `HelpUsage` or `Description` changes in this brief, so the block stays
 as it is (MiMo r1 I1).
@@ -974,17 +1158,23 @@ as it is (MiMo r1 I1).
   - the YAML engine's rules: the file must be valid YAML; CRLF is kept; the placeholder is `""` or `''` after `key:`
     on its line; a non-empty value is refused; `.env` lines take no words;
   - the refusals, with no fallback to double quotes;
-  - `plain-type`: the two schemas, the examples (`1234` is `int/int`, `0123` fits nothing, `yes` can't be
+  - `plain-type`: the two schemas, the examples (`1234` is `int/int`, `0123` and `08` fit nothing, `yes` can't be
     `plain`), and that `single` always reads as a string;
-  - that the YAML 1.1 resolvers follow yaml.org's type repository, widened where its own examples need it, so a
-    real 1.1 parser may see a string where tswap refuses; that direction is fail-closed (MiMo r2 M7);
+  - how far the type check reaches, in both directions (MiMo r2 M7, MiMo r3 C2): the resolvers follow YAML 1.2.2
+    and yaml.org's 1.1 type pages, widened where the pages' own examples and definition need it, and a `str/str`
+    value that looks like a number to any common reader (D9's number-shape rule) is refused too. So tswap refuses
+    some values a given parser would read as a string, which is the safe direction. A parser that reads a number
+    spelling none of these rules covers can still see a number where `plain-type` says `str`: `single` is the form
+    that reads as a string in every parser;
+  - the JSON path: JSON markers need `:json`; a `.json` or `.jsonc` file holding marker-shaped text must be JSON
+    (comments and trailing commas allowed), else it is refused with the way out; and such files are refused until B4
+    fills them;
   - `check`'s `bad-marker`, and that `check` doesn't verify a marker's position (GLM r2 M7);
-  - that JSON markers need `:json`, and that JSON files holding markers are refused until B4 fills them;
   - the upgrade path (D9);
   - that 0.3.x refuses worded markers, and an older `check` reads `pin:plain` as `pin`.
-- **The well-known fields table (`:246-253`):** a `plain-type` row, with the behaviour of `create`, `rotate`,
-  `ingest --rotate`, `add`, `import` and `restore`, and the ranges.
-- **`docs/security-model.md`, "Files with secrets" (`:421-448`):** a paragraph on worded markers (the unquoted and
+- **The well-known fields table (`:296-302`):** a `plain-type` row, with the behaviour of `create`, `rotate`,
+  `ingest --rotate`, `add`, `import` and `restore`, the ranges, and that `vault merge` copies it unchecked.
+- **`docs/security-model.md`, "Files with secrets" (`:459-510`):** a paragraph on worded markers (the unquoted and
   single-quoted forms written and redacted, and the verify-or-refuse rule), and on `plain-type` as a visible field
   that says a secret's scalar type. It is the design's second deliberate disclosure, open to probing through
   `field set` (GLM r1 I4).
@@ -993,12 +1183,9 @@ Write in British English; the spelling guard runs in the unit suite.
 
 ## Existing tests
 
-**One owner-sanctioned change (owner decision 4, #171, 2026-12-04):**
-`ReleasePackagingTests.Renovate_SecurityCriticalRule_NamesItsPackages_AndNeverAutomerges` (`:1926-1940`). Its expected
-`matchPackageNames` list (`:1936-1937`) gains `"'YamlDotNet',"` as its last entry (Task 1). Nothing else in that test
-changes.
-
-**No other assertion is expected to change.** I checked each of these, and they should pass unchanged:
+**No assertion is expected to change.** T72 already made the one owner-sanctioned change (YamlDotNet in
+`ReleasePackagingTests.Renovate_SecurityCriticalRule_NamesItsPackages_AndNeverAutomerges`, `:1938`). I checked each of
+these at b1f9065, and they should pass unchanged:
 - `RunTotpTests.cs:401` and `RunFileTokenTests.cs:709`, `:1083`: D2 keeps their text as the first sentence, and they
   use `Contains`.
 - `FieldTokenRefusalTests.cs:136-155`: the dotted texts are unchanged.
@@ -1009,8 +1196,12 @@ changes.
 - The rotate report tests: without `plain-type`, today's detail.
 - `CommandReferenceTests`: no `HelpUsage` or `Description` changes.
 - **Wordless JSON markers:** the design changes their behaviour (D3, D8), from "already populated" to refused. I
-  found no test that fills, runs or checks a `.json` or `.jsonc` file holding a marker. The only `.json` files in the
-  fill, run and check tests are vault and config files (`config.json`, exports), which hold no `# tswap:` text.
+  found no test that fills, runs or checks a `.json` or `.jsonc` file holding a marker. The `.json` files in tests
+  that also mention `# tswap` are vault, config, export and slot files, and `ShortValueRedactTests.cs:174`'s
+  `sessions.json` for `redact`, none holding marker text. T75's `tocomment` tests (`ToCommentCommentlessRefusalTests`,
+  `CommentlessFilesTests`) run no fill.
+- **T72's tests:** `YamlDotNetUsageTests` keep passing because `MarkerYaml.cs` names YamlDotNet only in parser
+  usings and never names `Scanner` (D5); T73 changes nothing in `TswapCore/Yaml/` or `TswapCore/Extract/`.
 - **The space-form warning:** no test or doc has a marker followed by a space or `:` and then `json`, `plain` or
   `single`. I searched `TswapTests`, `TswapCore`, `TswapCli`, `docs`, `evals`, `contrib` and `README.md`.
 - No test sets a field named `plain-type`.
@@ -1023,9 +1214,12 @@ Any other existing assertion that fails is a stop: list it in the report for the
 - Block, chomping and indentation words (B5a); `node` words (B5b).
 - Extract itself (B1, B3).
 - `check --plaintext` (B6).
-- `tocomment`, which still writes wordless markers.
+- `tocomment`, which still writes wordless markers (and refuses JSON files since T75).
 - `check` testing a `:plain` secret's `plain-type`, or a marker's position.
-- `# tswap: :plain` and `# TSWAP:`, which every engine ignores, as today.
+- `# tswap: :plain` and `# TSWAP:` in the line and YAML engines, which ignore them, as today.
+- B3's trial fill and its `style-not-exact` for number-shaped originals, and running the frozen v0.3.3 copy over
+  extract's files (B3).
+- The release notes' line on the JSON behaviour change (the design asks for one; the controller writes them).
 - The prompt text (`tswap prompt`).
 - Moving the line engine onto the parser (#470, B7).
 - Concurrent fills and the atomicity of `run`'s copy: today's behaviour, unchanged.
@@ -1037,8 +1231,25 @@ Any other existing assertion that fails is a stop: list it in the report for the
 - each break-it-once check: the line you changed and the test that failed;
 - the invariant test's case count, final counters and run time;
 - any spec pattern or example that differs from D9 or Task 3;
+- how the golden table was recorded (the v0.3.3 commit, the commands, and that the scratch worktree was removed);
 - the binary size before and after (`ls -l` of a local Release publish on Linux x64);
 - `./runtests.sh`'s summary lines.
+
+## Open questions for the controller
+
+1. **The design's resolver paragraph** (ad39a01, "`plain-type`") still keeps the float page's `[0-9.]*` and the
+   two-digit date "as published". This brief widens three patterns and adds the number-shape rule for `str/str` (D9),
+   both fail-closed; the design should be amended to match, or the controller rules otherwise.
+2. **Which files are JSON.** The design and this brief use the extension `.json` or `.jsonc`. T75's
+   `CommentlessFiles.ByName` (`CommentlessFiles.cs:17`, `:37`) also counts `.json5`, `.jsonl`, `.ndjson`, `.json-seq`
+   and a `.json` part before another extension (`values.json.tmpl`). Such a file holding a wordless JSON marker keeps
+   today's line engine and its "already populated" skip. Aligning the two lists is a design decision.
+3. **The golden table** comes from a Debug build of tag v0.3.3 driven in test mode (Task 2), not from the released
+   binary the design names: the released binary runs `apply` only under sudo on a real vault. Its `Apply.cs` is the
+   same source.
+4. **T73 consumes `JsonScalarReader`** (D3, D8), which the design's "Briefs" table doesn't list under T73.
+5. **JSON-path texts:** the design pins the not-valid-JSON and needs-json texts; the too-deep, internal-error,
+   no-suggestion and whole-file texts are mine.
 
 ## Amendment history
 
@@ -1098,3 +1309,42 @@ Any other existing assertion that fails is a stop: list it in the report for the
   - **GLM r2 M7:** `check` doesn't check position; this is out of scope and documented.
   - **GLM r2 M8:** `\A…\z` anchoring, P5 on any white space, and impossible pairs accepted as harmless.
   - **MiMo r2 checklist:** concurrency and the atomic write are noted as today's behaviour.
+- **2026-12-06, round 4: design deltas, T72 merged APIs, MiMo r3** (MiMo r3: 2 Critical, 2 Important, 4 Minor, two
+  checklist notes; GLM r3 failed on its quota, so there are no GLM r3 findings). Base b1f9065 (T72 merged), design
+  ad39a01 (final).
+  - **T72 merged APIs:**
+    - Renovate and its sanctioned test change were done by T72 (`renovate.json5:118`, `ReleasePackagingTests.cs:1938`),
+      so Task 1 lost its Renovate step and the brief has no assertion change.
+    - Reading follows T72's amendment 1: `Open` parses with comments off and has no `withComments`; comments come
+      from `ScanComments` after the walk; offsets are BOM-stripped; `IsInline` is the library's value and decides
+      nothing. D5's `MarkerYaml.Read` now returns `MarkerYamlDocument` (nodes with `Parent`, and comments); D4.2
+      decides "follows content" from the text; D4.4 finds the target by position; D7(d) compares comments by source
+      text; D4.1 gained the unpositioned and incomplete-read texts. Probe re-run on YamlDotNet 18.1.1.
+    - `TryFindScalar` is called with the event's start and end; T72's guards are named; citations moved to b1f9065
+      (`Models.cs`, `Validation.cs`, `docs/commands.md`, `docs/security-model.md`).
+  - **Design deltas since 9d29bf0:**
+    - the depth rule counts open collections (already so);
+    - a JSON marker is a string token whose decoded value starts with marker-shaped text; the wordless-JSON and
+      not-valid-JSON texts (GLM r4 M7 at design level), so the JSON path reads the file with `JsonScalarReader`;
+    - the leading-zero rule holds for every pair, `08` and `09` included;
+    - one test value per recordable pair;
+    - the frozen v0.3.3 copy is the decision path itself, exempt from clean-ups, checked against a golden table from
+      a real v0.3.3 run (Task 2; open question 3);
+    - `vault merge` is "No check";
+    - #496 has landed (T75), so `tocomment` no longer writes the JSON form.
+  - **My own finding:** read from its line, a JSON marker's tail takes the closing quote (`pin:json"}`), so round 3's
+    JSON rows (`a.JSON` OK, the JSON-file refusal) could not have passed. Tails are now read from the decoded string
+    (D1, D3, D8), with rows and break-it-once checks.
+  - **MiMo r3 C1** (date-only timestamps with a one-digit month or day): folded, a third widening with rows, a
+    break-it-once check and docs.
+  - **MiMo r3 C2** (`1_0e5`, `0_8` and the like are `str/str` but numbers to SnakeYAML or go-yaml v2): folded as the
+    number-shape rule for `str/str` (my call, fail-closed; a shape-independent net rather than more resolver
+    patterns), and Task 7's sentence now states both directions.
+  - **MiMo r3 I3** (the JSON path skipped the dotted check): folded; the dotted check comes first, with a row.
+  - **MiMo r3 I4** (`vault merge` mis-stated): folded; its own row, "No check", with a test.
+  - **MiMo r3 minor 5** (`08`): folded per the final design: refused for every pair, with a row.
+  - **MiMo r3 minors 6, 7 and 8:** folded (keys named in Task 3; ASCII `-19` and `-1`; D2's suggestion wording).
+  - **MiMo r3 checklist 1** (the file write stays today's): folded as a sentence in D4.
+  - **MiMo r3 checklist 4** (a rerun isn't idempotent): rejected. `apply` prints to stdout (`ApplyCommand.cs:38-39`)
+    and `run` fills a private copy (`RunCommand.cs:222`); the source file is never written, so a rerun reads the same
+    placeholders.
