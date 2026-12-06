@@ -10,7 +10,7 @@ environment variables against the code; the Files section is not checked.
 
 ## Which commands need sudo
 
-A command whose usage line below starts with `sudo` needs sudo. Five commands mix the two:
+A command whose usage line below starts with `sudo` needs sudo. Six commands mix the two:
 
 - `slot` is marked `sudo` as a whole, but only some of its subcommands check for it.
 - `broker` is marked without `sudo`, but the subcommands that change `broker.json` need it.
@@ -19,6 +19,8 @@ A command whose usage line below starts with `sudo` needs sudo. Five commands mi
   a secret value into a visible field, needs it.
 - `conflicts` is marked without `sudo`: listing values a merge set aside and `--ack` need none; only `--clear`, which
   drops such a value for good, needs it.
+- `extract` is marked without `sudo`: a scan refuses sudo and elevation, and `extract rule list` needs none; only
+  `extract rule add` and `extract rule remove`, which change the operator's rules file, need it.
 
 This table lists each of their subcommands. "sudo" means it refuses to run without sudo.
 
@@ -56,6 +58,9 @@ This table lists each of their subcommands. "sudo" means it refuses to run witho
 | `field adopt` | sudo | Decrypts a secret's value and turns it into a visible field (deleting that secret): the one deliberate path from secret to visible, so the owner approves each |
 | `conflicts --ack` | no | Marks a kept value as seen on this machine; it shows and drops no value |
 | `conflicts --clear` | sudo | Drops a value a merge set aside, for good: the only way back to it is an older file put back from before the clear |
+| `extract rule add` | sudo | Changes `/etc/tswap/detection-rules.json`, the operator's rules every user's `extract` applies |
+| `extract rule remove` | sudo | Changes `/etc/tswap/detection-rules.json`, as above |
+| `extract rule list` | no | Lists the rules and changes nothing; it never prints an attach entry's MAC |
 
 A FIDO2 slot, on a YubiKey or a security key of another brand, needs tswap 0.3.0 or newer on every
 machine that opens it: 0.2.x has no FIDO2 slots and can't open a vault through one.
@@ -688,6 +693,14 @@ tswap tocomment <file> [--dry-run]
 ```
 
 Replace inline secrets with # tswap: comments
+
+### extract
+
+```
+tswap extract [--dry-run] [--json] [--prefix P] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text>
+```
+
+Find secrets in YAML and JSON files (never prints a value)
 
 ### apply
 

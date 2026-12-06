@@ -1,0 +1,498 @@
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using TswapCli;
+using TswapCli.Commands;
+using TswapCore;
+using TswapCore.Agent;
+using TswapCore.Extract;
+using Xunit;
+
+namespace TswapTests.Extract;
+
+/// <summary>
+/// A machine, a real temp rules folder (<c>&lt;root&gt;/etc/tswap</c>, the test's uid trusted, the walk stopping at the root)
+/// and a proved probe, for the <c>extract rule</c> commands.
+/// </summary>
+internal sealed class RuleFixture : IDisposable
+{
+    public readonly FleetMachine Machine = new("rule");
+    public readonly string Root;
+    public readonly string Folder;
+    public readonly string RulesPath;
+    public readonly string LockPath;
+    public FakeNamespaceCalls Calls = FakeNamespaceCalls.Proved();
+    public IRulesFileSystem FileSystem = DetectionRulesFile.Default().FileSystem;
+    public ProcessHardening.Platform Platform = ProcessHardening.Platform.Linux;
+
+    public RuleFixture()
+    {
+        Root = ExtractFileFacts.Instance.RealPath(Directory.CreateTempSubdirectory("tswap-rule-").FullName)!;
+        Directory.CreateDirectory(Path.Combine(Root, "etc"));
+        Folder = Path.Combine(Root, "etc", "tswap");
+        RulesPath = Path.Combine(Folder, "detection-rules.json");
+        LockPath = RulesPath + ".lock";
+    }
+
+    public RulesLocation Location() =>
+        new(RulesPath, FileSystem, Platform, new HashSet<uint> { 0, new UnixOwnership().EffectiveUid }, Root);
+
+    public void WriteRules(string json)
+    {
+        Directory.CreateDirectory(Folder);
+        File.WriteAllText(RulesPath, json);
+        File.SetUnixFileMode(RulesPath, (UnixFileMode)0x1A4);
+    }
+
+    /// <summary>Every file under the root and in the machine's folder, with its bytes.</summary>
+    public Dictionary<string, string> Snapshot() =>
+        new[] { Root, Machine.Dir }.SelectMany(d => Directory.EnumerateFiles(d, "*", SearchOption.AllDirectories))
+            .Where(f => !f.EndsWith(".lock", StringComparison.Ordinal))
+            .ToDictionary(f => f, f => Convert.ToHexString(File.ReadAllBytes(f)));
+
+    public (int Exit, string Out, string Err) Run(params string[] args)
+    {
+        using var _ = new RulesSeams(Location(), Calls);
+        return Machine.Run("", ["extract", "rule", .. args]);
+    }
+
+    /// <summary>Runs through <see cref="CommandRegistry.Dispatch"/> and returns the exception it throws (null for none).</summary>
+    public (TswapException? Error, string Out, string Err) Dispatch(params string[] args)
+    {
+        using var _ = new RulesSeams(Location(), Calls);
+        string[] full = ["extract", "rule", .. args];
+        var console = new FakeConsole("");
+        try
+        {
+            CommandRegistry.Dispatch(Machine.Context(console, full), full);
+            return (null, console.OutText, console.ErrorText);
+        }
+        catch (TswapException ex)
+        {
+            return (ex, console.OutText, console.ErrorText);
+        }
+    }
+
+    /// <summary>A message with every path under the root written <c>&lt;x&gt;</c>.</summary>
+    public string Normalise(string message) => Regex.Replace(message, Regex.Escape(Root) + @"[^\s':]*", "<x>");
+
+    public void Dispose()
+    {
+        Machine.Dispose();
+        foreach (var dir in Directory.EnumerateDirectories(Root, "*", SearchOption.AllDirectories))
+            File.SetUnixFileMode(dir, (UnixFileMode)0x1C0);
+        Directory.Delete(Root, true);
+    }
+}
+
+/// <summary>A file system that fails the rename (and otherwise is the real one).</summary>
+internal sealed class FailingRename(IRulesFileSystem inner) : IRulesFileSystem
+{
+    public string? RealPath(string path, out int errno) => inner.RealPath(path, out errno);
+    public RulesStat? LStat(string path) => inner.LStat(path);
+    public IRulesFile? OpenNoFollow(string path, out int errno) => inner.OpenNoFollow(path, out errno);
+    public int MakeDirectory(string path, UnixFileMode mode) => inner.MakeDirectory(path, mode);
+    public int Chmod(string path, UnixFileMode mode) => inner.Chmod(path, mode);
+    public IDisposable? TryLock(string path, out bool heldElsewhere) => inner.TryLock(path, out heldElsewhere);
+    public IReadOnlyList<string> ListNames(string folder) => inner.ListNames(folder);
+    public void Delete(string path) => inner.Delete(path);
+    public void CreateExclusive(string path, byte[] bytes) => inner.CreateExclusive(path, bytes);
+    public void Rename(string from, string to) => throw new IOException("rename failed");
+    public void FsyncFolder(string folder) => inner.FsyncFolder(folder);
+}
+
+/// <summary>A file system whose mkdir finds the folder made by a concurrent run (EEXIST).</summary>
+internal sealed class ConcurrentMkdir(IRulesFileSystem inner) : IRulesFileSystem
+{
+    public string? RealPath(string path, out int errno) => inner.RealPath(path, out errno);
+    public RulesStat? LStat(string path) => inner.LStat(path);
+    public IRulesFile? OpenNoFollow(string path, out int errno) => inner.OpenNoFollow(path, out errno);
+    public int MakeDirectory(string path, UnixFileMode mode)
+    {
+        inner.MakeDirectory(path, mode);
+        return 17;
+    }
+    public int Chmod(string path, UnixFileMode mode) => inner.Chmod(path, mode);
+    public IDisposable? TryLock(string path, out bool heldElsewhere) => inner.TryLock(path, out heldElsewhere);
+    public IReadOnlyList<string> ListNames(string folder) => inner.ListNames(folder);
+    public void Delete(string path) => inner.Delete(path);
+    public void CreateExclusive(string path, byte[] bytes) => inner.CreateExclusive(path, bytes);
+    public void Rename(string from, string to) => inner.Rename(from, to);
+    public void FsyncFolder(string folder) => inner.FsyncFolder(folder);
+}
+
+/// <summary>Brief T72b (#171), Task 5: <c>extract rule list|add|remove</c> (D9).</summary>
+[Collection(StaticSeamCollection.Name)]
+public class ExtractRuleCommandTests
+{
+    private const string Mac = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    /// <summary>One refusal of a <c>rule</c> command: its arguments, the set-up, and its <c>ExceptionLines</c> template.</summary>
+    internal sealed record ExceptionRow(string Name, string[] Args, Action<RuleFixture>? Setup, string Template, bool NeedsUnprivileged = false);
+
+    private const string Usage =
+        "Usage: tswap extract rule list | sudo tswap extract rule <add|remove> <key-word|value-prefix|exclude-key|exclude-path> <text> | " +
+        "sudo tswap extract rule remove attach-setting <location>\n" + ExtractCommand.HelpSentence;
+
+    /// <summary>Every refusal the <c>rule</c> commands throw; Task 8's drift test replays them.</summary>
+    internal static readonly IReadOnlyList<ExceptionRow> ExceptionRowList =
+    [
+        new("usage-unknown", ["bogus"], null, Usage),
+        new("usage-list-extra", ["list", "x"], null, Usage),
+        new("usage-missing-text", ["add", "key-word"], null, Usage),
+        new("usage-kind", ["add", "nonsense", "x"], null, Usage),
+        new("usage-remove-attach", ["remove", "attach-setting"], null, Usage),
+        new("not-in-this-version-add", ["add", "attach-setting", "/a#k@1"], null, ExtractCommand.NotInThisVersion),
+        new("not-in-this-version-move", ["move", "attach-setting", "/a#k@1", "/b#k@1"], null, ExtractCommand.NotInThisVersion),
+        new("windows", ["add", "key-word", "zz"], f => f.Platform = ProcessHardening.Platform.Windows, ExtractCommand.WindowsRefusal),
+        new("r5-foreign", ["list"], f => f.Calls = FakeNamespaceCalls.ForeignUser(), ExtractCommand.ForeignNamespaceRefusal),
+        new("r5-kernel", ["add", "key-word", "zz"], f => f.Calls = new FakeNamespaceCalls { OpenErrno = 38 }, ExtractCommand.KernelRefusal),
+        new("requires", ["add", "key-word", "zz"], f => f.Machine.Sudo = false,
+            "The 'extract rule add' command requires sudo.\nRun: sudo tswap extract rule add ...", NeedsUnprivileged: true),
+        new("invalid-key-word", ["add", "key-word", "Upper"], null, "A key-word " + DetectionRulesFile.WordsRule),
+        new("invalid-value-prefix", ["add", "value-prefix", "ab"], null, "A value-prefix " + DetectionRulesFile.PrefixRule),
+        new("invalid-exclude-key", ["remove", "exclude-key", "a b c"], null, "A exclude-key " + DetectionRulesFile.WordsRule),
+        new("invalid-exclude-path", ["add", "exclude-path", "/abs"], null, "A exclude-path " + DetectionRulesFile.PathRule),
+        new("invalid-empty", ["add", "key-word", ""], null, "The key-word is empty."),
+        new("invalid-location", ["remove", "attach-setting", "nope"], null, "The location isn't valid: it has a location without '#'."),
+        new("folder", ["add", "key-word", "zz"], f =>
+        {
+            Directory.CreateDirectory(f.Folder);
+            File.SetUnixFileMode(f.Folder, (UnixFileMode)0x1FD);
+        }, DetectionRulesFile.Refusal("<x> is writable by its group or others")),
+        new("lock", ["add", "key-word", "zz"], f =>
+        {
+            f.WriteRules("{}");
+            File.WriteAllText(f.LockPath, "");
+            File.SetUnixFileMode(f.LockPath, (UnixFileMode)0x1A4);
+        }, DetectionRulesFile.Refusal("<x> isn't root's 0600 regular file")),
+        new("current-invalid", ["add", "key-word", "zz"], f => f.WriteRules("[]"),
+            DetectionRulesFile.Refusal("<x>: the top level must be a JSON object")),
+        new("current-untrusted", ["add", "key-word", "zz"], f =>
+        {
+            f.WriteRules("{}");
+            File.SetUnixFileMode(f.RulesPath, (UnixFileMode)0x1B6);
+        }, DetectionRulesFile.Refusal("<x> is writable by its group or others")),
+        new("rename", ["add", "key-word", "zz"], f =>
+        {
+            f.WriteRules("{}");
+            f.FileSystem = new FailingRename(f.FileSystem);
+        }, DetectionRulesFile.Refusal("the new detection-rules.json couldn't be renamed into place")),
+        new("busy", ["add", "key-word", "zz"], f =>
+        {
+            f.WriteRules("{}");
+            Held = UnixLockFile.TryTake(f.LockPath, out _);
+        }, DetectionRulesFile.BusyText),
+    ];
+
+    /// <summary>A lock a row holds for its run (the busy row), released after it.</summary>
+    internal static FileStream? Held;
+
+    public static TheoryData<string> ExceptionRows() => new(ExceptionRowList.Select(r => r.Name));
+
+    [UnixTheory]
+    [MemberData(nameof(ExceptionRows))]
+    public void Refusal_IsExact_AndChangesNothing(string name)
+    {
+        var row = ExceptionRowList.Single(r => r.Name == name);
+        if (row.NeedsUnprivileged && Environment.IsPrivilegedProcess)
+            return;
+        using var f = new RuleFixture();
+        try
+        {
+            row.Setup?.Invoke(f);
+            var before = f.Snapshot();
+            var (error, stdout, _) = f.Dispatch(row.Args);
+            Assert.NotNull(error);
+            Assert.Equal(1, error.ExitCode);
+            Assert.Equal(row.Template, f.Normalise(error.Message));
+            Assert.Equal("", stdout);
+            Assert.Equal(before, f.Snapshot());
+            Assert.Empty(Directory.Exists(f.Folder) ? Directory.GetFiles(f.Folder, "*.tmp") : []);
+        }
+        finally
+        {
+            Held?.Dispose();
+            Held = null;
+        }
+    }
+
+    // ---------------------------------------------------------------- the write
+
+    private const UnixFileMode Mode0644 = (UnixFileMode)0x1A4;
+    private const UnixFileMode Mode0755 = (UnixFileMode)0x1ED;
+    private const UnixFileMode Mode0600 = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+
+    [UnixTheory]
+    [InlineData("key-word", "zz", "key_words")]
+    [InlineData("value-prefix", "acme_", "value_prefixes")]
+    [InlineData("exclude-key", "legacy token", "exclude_keys")]
+    [InlineData("exclude-path", "vendor/**", "exclude_paths")]
+    public void EachKind_AddedAndRemoved(string kind, string text, string list)
+    {
+        using var f = new RuleFixture();
+        var add = f.Run("add", kind, text);
+        Assert.True(add.Exit == 0, add.Err);
+        Assert.Equal($"Added '{text}' to {list} in {f.RulesPath}.\n", add.Out);
+        using (var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(f.RulesPath)))
+        {
+            Assert.Equal(DetectionRulesFile.Lists, doc.RootElement.EnumerateObject().Select(p => p.Name));
+            Assert.Equal([text], doc.RootElement.GetProperty(list).EnumerateArray().Select(e => e.GetString()));
+        }
+        Assert.Equal(Mode0644, File.GetUnixFileMode(f.RulesPath));
+        Assert.Equal(Mode0755, File.GetUnixFileMode(f.Folder));
+        Assert.Equal(Mode0600, File.GetUnixFileMode(f.LockPath));
+
+        var remove = f.Run("remove", kind, text);
+        Assert.Equal($"Removed '{text}' from {list} in {f.RulesPath}.\n", remove.Out);
+        using var after = System.Text.Json.JsonDocument.Parse(File.ReadAllText(f.RulesPath));
+        Assert.Empty(after.RootElement.GetProperty(list).EnumerateArray());
+    }
+
+    [UnixFact]
+    public void Modes_HoldUnderUmask077()
+    {
+        using var f = new RuleFixture();
+        var old = umask(0x3F);
+        try
+        {
+            Assert.Equal(0, f.Run("add", "key-word", "zz").Exit);
+        }
+        finally
+        {
+            umask(old);
+        }
+        Assert.Equal(Mode0644, File.GetUnixFileMode(f.RulesPath));
+        Assert.Equal(Mode0755, File.GetUnixFileMode(f.Folder));
+        Assert.Equal(Mode0600, File.GetUnixFileMode(f.LockPath));
+    }
+
+    [UnixFact]
+    public void AFolderMadeByAConcurrentRun_GoesOn()
+    {
+        using var f = new RuleFixture();
+        f.FileSystem = new ConcurrentMkdir(f.FileSystem);
+        Assert.Equal(0, f.Run("add", "key-word", "zz").Exit);
+        Assert.Equal(Mode0755, File.GetUnixFileMode(f.Folder));
+    }
+
+    [UnixFact]
+    public void ARootOwned0700Folder_IsMade0755()
+    {
+        using var f = new RuleFixture();
+        Directory.CreateDirectory(f.Folder);
+        File.SetUnixFileMode(f.Folder, (UnixFileMode)0x1C0);
+        Assert.Equal(0, f.Run("add", "key-word", "zz").Exit);
+        Assert.Equal(Mode0755, File.GetUnixFileMode(f.Folder));
+    }
+
+    [UnixFact]
+    public void AddTwice_AndRemoveMissing_AreNotes_WithNoWrite()
+    {
+        using var f = new RuleFixture();
+        Assert.Equal(0, f.Run("add", "key-word", "zz").Exit);
+        var bytes = File.ReadAllBytes(f.RulesPath);
+        var twice = f.Run("add", "key-word", "zz");
+        Assert.Equal((0, "'zz' is already in key_words; nothing changed.\n"), (twice.Exit, twice.Out));
+        var missing = f.Run("remove", "key-word", "yy");
+        Assert.Equal((0, "'yy' isn't in key_words; nothing changed.\n"), (missing.Exit, missing.Out));
+        Assert.Equal(bytes, File.ReadAllBytes(f.RulesPath));
+    }
+
+    [UnixFact]
+    public void AnOrphanTemporary_IsRemovedByANoOpAdd()
+    {
+        using var f = new RuleFixture();
+        f.WriteRules("{\"key_words\": [\"zz\"]}");
+        var orphan = Path.Combine(f.Folder, ".detection-rules.json.0123abcd.tmp");
+        File.WriteAllText(orphan, "x");
+        Assert.Equal(0, f.Run("add", "key-word", "zz").Exit);
+        Assert.False(File.Exists(orphan));
+    }
+
+    [UnixFact]
+    public void RemoveAttachSetting_RemovesExactlyThatEntry()
+    {
+        using var f = new RuleFixture();
+        f.WriteRules($$"""
+            {"attach_settings": [
+              {"id": "0123456789abcdef", "location": "/srv/a.yaml#token_url@1", "value_mac": "{{Mac}}"},
+              {"id": "fedcba9876543210", "location": "/srv/a.yaml#token_host@1", "value_mac": "{{Mac}}"}
+            ]}
+            """);
+        var run = f.Run("remove", "attach-setting", "/srv/a.yaml#token_url@1");
+        Assert.Equal($"Removed '/srv/a.yaml#token_url@1' from attach_settings in {f.RulesPath}.\n", run.Out);
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(f.RulesPath));
+        Assert.Equal(["/srv/a.yaml#token_host@1"],
+            doc.RootElement.GetProperty("attach_settings").EnumerateArray().Select(e => e.GetProperty("location").GetString()));
+    }
+
+    [Fact]
+    public void RuleAddAttachSetting_RefusesInThisVersion()
+    {
+        var fs = new FakeRulesFileSystem().WithFile("{}");
+        using var m = new FleetMachine("rule-attach");
+        using var _ = new RulesSeams(RulesSeams.Fake(fs));
+        foreach (var args in new[] { new[] { "add", "attach-setting", "/a#k@1" }, ["move", "attach-setting", "/a#k@1", "/b#k@1"] })
+        {
+            var (exit, stdout, stderr) = m.Run("", ["extract", "rule", .. args]);
+            Assert.Equal(1, exit);
+            Assert.Equal("", stdout);
+            Assert.Contains(ExtractCommand.NotInThisVersion, stderr);
+        }
+        Assert.Empty(fs.Asked);
+    }
+
+    // ---------------------------------------------------------------- R5
+
+    [Fact]
+    public void R5_AForeignUserInode_RefusesEveryForm_NothingRead()
+    {
+        var fs = new FakeRulesFileSystem().WithFile("{}");
+        using var m = new FleetMachine("rule-r5");
+        using var _ = new RulesSeams(RulesSeams.Fake(fs), FakeNamespaceCalls.ForeignUser());
+        foreach (var args in new[] { new[] { "list" }, ["add", "key-word", "zz"], ["remove", "key-word", "zz"] })
+        {
+            var (exit, stdout, stderr) = m.Run("", ["extract", "rule", .. args]);
+            Assert.Equal((1, ""), (exit, stdout));
+            Assert.Contains(ExtractCommand.ForeignNamespaceRefusal, stderr);
+        }
+        Assert.Empty(fs.Asked);
+    }
+
+    [Fact]
+    public void R5_TheKernelReason_GivesThe611Text()
+    {
+        using var m = new FleetMachine("rule-kernel");
+        using var _ = new RulesSeams(RulesSeams.Fake(new FakeRulesFileSystem()), new FakeNamespaceCalls { UserIoctlErrno = 25 });
+        var (exit, _, stderr) = m.Run("", "extract", "rule", "list");
+        Assert.Equal(1, exit);
+        Assert.Contains(ExtractCommand.KernelRefusal, stderr);
+    }
+
+    [Fact]
+    public void R5_AProvedUser_AndUnprovedMount_RunsWithTheWarning()
+    {
+        using var m = new FleetMachine("rule-mount");
+        using var _ = new RulesSeams(RulesSeams.Fake(new FakeRulesFileSystem().WithFile("{\"key_words\": [\"zz\"]}")),
+            new FakeNamespaceCalls { MountInode = 1 });
+        var (exit, stdout, stderr) = m.Run("", "extract", "rule", "list");
+        Assert.Equal(0, exit);
+        Assert.Equal(ExtractCommand.MountWarning + "\n", stderr);
+        Assert.Contains("  key_words: zz", stdout);
+    }
+
+    [UnixFact]
+    public void WithoutSudo_AddRefuses()
+    {
+        if (Environment.IsPrivilegedProcess)
+            return;
+        using var f = new RuleFixture();
+        f.Machine.Sudo = false;
+        var (exit, _, stderr) = f.Run("add", "key-word", "zz");
+        Assert.Equal(1, exit);
+        Assert.Contains("requires", stderr);
+        Assert.False(File.Exists(f.RulesPath));
+    }
+
+    [UnixFact]
+    public void TheConfigFolder_GainsNothing()
+    {
+        using var f = new RuleFixture();
+        var before = Directory.GetFileSystemEntries(f.Machine.Dir, "*", SearchOption.AllDirectories).Order().ToArray();
+        f.Run("add", "key-word", "zz");
+        f.Run("list");
+        f.Run("remove", "key-word", "zz");
+        Assert.Equal(before, Directory.GetFileSystemEntries(f.Machine.Dir, "*", SearchOption.AllDirectories).Order().ToArray());
+    }
+
+    // ---------------------------------------------------------------- list
+
+    [Fact]
+    public void List_PrintsEverything_NeverAMac()
+    {
+        var (m, root) = DetectionRulesFileTests.WorkTree("{\"key_words\": [\"qq\"]}");
+        using var _ = m;
+        var fs = new FakeRulesFileSystem().WithFile($$"""
+            {"key_words": ["zz"], "value_prefixes": ["acme_"], "exclude_keys": ["legacy"], "exclude_paths": ["vendor/**"],
+             "attach_settings": [{"id": "0123456789abcdef", "location": "/srv/a.yaml#token_url@1", "value_mac": "{{Mac}}"}]}
+            """);
+        using var seams = new RulesSeams(RulesSeams.Fake(fs));
+        var (exit, stdout, _) = m.Run("", "extract", "rule", "list");
+        Assert.Equal(0, exit);
+        Assert.Contains("Built-in key words: password, passwd", stdout);
+        Assert.Contains("Built-in key word pairs: api key", stdout);
+        Assert.Contains("Built-in value prefixes: ghp_", stdout);
+        Assert.Contains("Built-in key exclusions:", stdout);
+        Assert.Contains($"Operator rules file: {FakeRulesFileSystem.RulesPath}\n  key_words: zz\n  value_prefixes: acme_\n  exclude_keys: legacy\n" +
+            "  exclude_paths: vendor/**\n  attach_settings:\n    0123456789abcdef  /srv/a.yaml#token_url@1\n", stdout);
+        Assert.DoesNotContain(Mac, stdout);
+        Assert.Contains($"Repository file: {DetectionRulesFile.RepositoryPath(root)}\n  key_words: qq\n", stdout);
+    }
+
+    [Fact]
+    public void List_EachStateText()
+    {
+        using var m = new FleetMachine("rule-states");
+        m.CurrentDirectory = () => m.Dir;
+        string ListWith(FakeRulesFileSystem fs, ProcessHardening.Platform platform = ProcessHardening.Platform.Linux)
+        {
+            using var _ = new RulesSeams(RulesSeams.Fake(fs, platform));
+            var (exit, stdout, _) = m.Run("", "extract", "rule", "list");
+            Assert.Equal(0, exit);
+            return stdout;
+        }
+        Assert.Contains("Operator rules file: (none)\nRepository file: (none)\n", ListWith(new FakeRulesFileSystem()));
+        var ignored = new FakeRulesFileSystem().WithFile("{}", mode: (UnixFileMode)0x1B6);
+        Assert.Contains($"Operator rules file: (ignored: {FakeRulesFileSystem.RulesPath} is writable by its group or others)", ListWith(ignored));
+        Assert.Contains($"Operator rules file: (invalid: {FakeRulesFileSystem.RulesPath}: the top level must be a JSON object.)",
+            ListWith(new FakeRulesFileSystem().WithFile("[]")));
+        Assert.Contains("Operator rules file: (not supported on Windows)",
+            ListWith(new FakeRulesFileSystem(), ProcessHardening.Platform.Windows));
+    }
+
+    [UnixFact]
+    public void List_AKeyWithLF_PrintsAsOneLine()
+    {
+        using var m = new FleetMachine("rule-lf");
+        var root = Path.Combine(m.Dir, "a\nb");
+        Directory.CreateDirectory(Path.Combine(root, ".git"));
+        Directory.CreateDirectory(Path.Combine(root, ".tswap"));
+        File.WriteAllText(DetectionRulesFile.RepositoryPath(root), "{\"key_words\": []}");
+        m.CurrentDirectory = () => root;
+        using var _ = new RulesSeams(RulesSeams.Fake(new FakeRulesFileSystem()));
+        var (_, stdout, _) = m.Run("", "extract", "rule", "list");
+        var line = stdout.Split('\n').Single(l => l.StartsWith("Repository file:", StringComparison.Ordinal));
+        Assert.Equal($"Repository file: {Path.Combine(m.Dir, "a?b", ".tswap", "detection.json")}", line);
+    }
+
+    [WindowsFact]
+    public void Windows_ListSaysUnsupported_AddAndRemoveRefuse()
+    {
+        using var m = new FleetMachine("rule-win");
+        using var _ = new RulesSeams(DetectionRulesFile.Default());
+        Assert.Contains("(not supported on Windows)", m.Run("", "extract", "rule", "list").Out);
+        Assert.Contains(ExtractCommand.WindowsRefusal, m.Run("", "extract", "rule", "add", "key-word", "zz").Err);
+        Assert.Contains(ExtractCommand.WindowsRefusal, m.Run("", "extract", "rule", "remove", "key-word", "zz").Err);
+    }
+
+    // ---------------------------------------------------------------- help
+
+    [Fact]
+    public void Help_PrintsTheSentence()
+    {
+        using var m = new FleetMachine("rule-help");
+        using var _ = new RulesSeams(RulesSeams.Fake(new FakeRulesFileSystem()));
+        foreach (var args in new[] { new[] { "extract", "rule" }, ["extract", "rule", "--help"] })
+        {
+            var (exit, stdout, _) = m.Run("", args);
+            Assert.Equal(0, exit);
+            Assert.Contains(ExtractCommand.HelpSentence, stdout);
+        }
+        var usage = m.Run("", "extract", "rule", "add", "key-word");
+        Assert.Equal(1, usage.Exit);
+        Assert.Contains(ExtractCommand.HelpSentence, usage.Err);
+    }
+
+    [DllImport("libc")]
+    private static extern uint umask(uint mask);
+}

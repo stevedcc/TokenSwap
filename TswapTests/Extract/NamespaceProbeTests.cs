@@ -124,6 +124,8 @@ public class NamespaceProbeTests
         Assert.Equal(NamespaceProbe.CatchAllReason, Probe(new() { UserInodeErrno = 5 }).Reason);
         Assert.Equal(NamespaceProbe.CatchAllReason, Probe(new() { UserMagic = 0x9fa0 }).Reason);
         Assert.Equal(NamespaceProbe.CatchAllReason, Probe(new() { UserType = 0x00020000 }).Reason);
+        Assert.Equal(NamespaceProbe.CatchAllReason, Probe(new() { MountMagicErrno = 5 }).Reason);
+        Assert.Equal(NamespaceProbe.CatchAllReason, Probe(new() { MountInodeErrno = 5 }).Reason);
     }
 
     [Fact]
