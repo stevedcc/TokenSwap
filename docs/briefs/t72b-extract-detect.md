@@ -1116,7 +1116,8 @@ ElevationLookup = () => false }, args)`, `ExtractCommand.Harden` replaced by a r
   set to the hash's first 4 hex digits (`ExtractNaming.HashForTests`, an `internal static` set in `StaticSeamCollection` and reset in `finally`; MiMo r5 E): the hash printed, the name otherwise judged (MiMo r4
   C2); `xhunter2hunter2y` beside `note: hunter2hunter2` printed, a key `hunter2hunter2` there `[key]` (MiMo r4 I2); a
   key `s3cr3t-pw` beside a Secret's `data: {a: czNjcjN0LXB3}` (base64 of `s3cr3t-pw`) gives `[key]`, and a key
-  `hunter%32` beside `pin: hunter2` gives `[key]` (MiMo r4 I1).
+  `hunter%32` beside `pin: hunter2` gives `[key]` (MiMo r4 I1), and so does a key `hun` + U+200C + `ter2` there
+  (MiMo r5 C).
 - **A failing parse:** a YAML and a JSON file each with an `EvilValues` value at the error position: `parse-error`, and
   no form of the value in any output.
 - **Oracle** (design, "Tests"): two runs differing only in an operator prefix produce byte-identical output wherever K
