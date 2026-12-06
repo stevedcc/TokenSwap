@@ -87,9 +87,13 @@ namespace TswapCore.Vault.Interop;
 /// parameters and session keys. <c>docs/design/hardware-backends.md</c>, "Encrypted sessions (#501)", has the evidence
 /// and the limits.</para>
 ///
-/// <para><b>Status:</b> both paths are verified on two physical TPMs, an Intel PTT and an Infineon
-/// SLB 9665 (RSA-2048 since #155 on the PTT, both in #261); still open are a full host power cycle and
-/// <c>tpm2_clear</c> (<c>docs/design/hardware-backends.md</c>'s Linux TPM section). The trait-gated tests prove
+/// <para><b>Status:</b> both primary templates (RSA-2048 and ECC P-256) were verified without a session on two physical
+/// TPMs, an Intel PTT (RSA-2048 since #155, both in #261) and an Infineon SLB 9665 (#261). The encrypted session
+/// (#501) was run on the SLB 9665 by hand while it was designed (2026-12-04, not on the merged build), and on the Intel
+/// PTT (i3-1215U, <c>/dev/tpmrm0</c>, tpm2-tools 5.8) on 2026-12-06 with the merged build (main 182a3c7): init, create
+/// and unlock of a password-free ECC slot, and opening slots made by v0.3.3 and by this build both ways. Not run:
+/// tpm2-abrmd, a raw <c>/dev/tpm0</c>, a password slot on the PTT. Still open are a full host power cycle and
+/// <c>tpm2_clear</c> (<c>docs/design/hardware-backends.md</c>'s Linux TPM section and "Encrypted sessions (#501)"). The trait-gated tests prove
 /// protocol-level correctness (seal/unseal round-trip, error handling, wire format, the pinned
 /// templates) against swtpm, not that the real hardware root-of-trust property holds.</para>
 /// </summary>
