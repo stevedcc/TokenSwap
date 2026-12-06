@@ -1,0 +1,255 @@
+namespace TswapCore.Extract;
+
+/// <summary>The rules that hit one value scalar (D6's table columns).</summary>
+[Flags]
+public enum RuleHits
+{
+    None = 0,
+    K = 1,
+    V = 2,
+    Kubernetes = 4,
+    /// <summary>Rule C, trigger 1 or 2.</summary>
+    CapabilityUrl = 8,
+    /// <summary>Rule C, trigger 3 only.</summary>
+    CapabilityWord = 16,
+    /// <summary>D5's fallback (not a C hit).</summary>
+    Fallback = 32,
+    Entropy = 64,
+}
+
+/// <summary>D6's table rows.</summary>
+public enum TableRow { ValueExclusion, OperatorExclusion, BuiltInExclusion, None }
+
+/// <summary>A table cell, weakest first.</summary>
+public enum TableCell { Silent, Suspicious, ExcludedShape, Converted }
+
+/// <summary>What the dry run reports for a scalar.</summary>
+public enum ItemAction { None, Suspicious, LeftInPlace, Converted }
+
+/// <summary>D6's reasons for an item left in place, and D4's <c>key</c>.</summary>
+public static class ItemReasons
+{
+    public const string NotStorable = "not-storable";
+    public const string ExcludedShape = "excluded-shape";
+    public const string K8sData = "k8s-data";
+    public const string MarkerText = "marker-text";
+    public const string AmbiguousNumber = "ambiguous-number";
+    public const string Flow = "flow";
+    public const string Position = "position";
+    public const string Block = "block";
+    public const string Key = "key";
+}
+
+/// <summary>
+/// A scalar's judgement. <see cref="ToString"/> prints kinds only. <see cref="Stored"/>: the item would be stored (B3):
+/// converted, or left in place for any reason but <c>not-storable</c>.
+/// </summary>
+public sealed record Judgement(RuleHits Hits, TableRow Row, TableCell Cell, ItemAction Action, string? Reason, bool CapabilityUrlCause)
+{
+    public static Judgement Nothing { get; } = new(RuleHits.None, TableRow.None, TableCell.Silent, ItemAction.None, null, false);
+
+    public bool Stored => Action is ItemAction.Converted || (Action is ItemAction.LeftInPlace && Reason != ItemReasons.NotStorable);
+
+    public bool IsItem => Action is not ItemAction.None;
+
+    public override string ToString() =>
+        $"Judgement({Hits}, {Row}, {Cell}, {Action}{(Reason is null ? "" : ", " + Reason)}{(CapabilityUrlCause ? ", capability-url" : "")})";
+}
+
+/// <summary>What a scalar's judgement needs beyond the scalar: its file's format, its document's kind and the YAML text.</summary>
+public sealed record ScalarContext(InputFormat Format, bool KubernetesSecret, string? YamlText = null)
+{
+    public override string ToString() => $"ScalarContext({Format}, secret {KubernetesSecret})";
+}
+
+/// <summary>A suspicious comment, and its matches (each hit's whole text and secret-bearing part, in the raw text).</summary>
+public sealed record CommentJudgement(bool Suspicious, IReadOnlyList<(int Start, int End)> Matches)
+{
+    public override string ToString() => $"CommentJudgement(suspicious {Suspicious}, {Matches.Count} matches)";
+}
+
+/// <summary>
+/// Brief T72b (#171), D3-D6: judges value scalars, keys and comments. Never keeps or prints a value.
+/// </summary>
+public static class Detection
+{
+    /// <summary>D6: the judgement of a value scalar (a key goes to <see cref="JudgeKey"/>).</summary>
+    public static Judgement Judge(ScannedScalar s, ScalarContext context, DetectionRules rules)
+    {
+        if (s.IsKey)
+            return JudgeKey(s, rules);
+        var hits = HitsOf(s, context, rules, out var lastKeyWords);
+        if (hits is RuleHits.None)
+            return Judgement.Nothing;
+        var row = Exclusions.IsValueExclusion(s) ? TableRow.ValueExclusion
+            : Exclusions.IsOperatorKeyExclusion(lastKeyWords, rules.ExcludeKeys) ? TableRow.OperatorExclusion
+            : Exclusions.IsBuiltInKeyExclusion(lastKeyWords) ? TableRow.BuiltInExclusion
+            : TableRow.None;
+        var cell = TableCell.Silent;
+        foreach (var hit in Enum.GetValues<RuleHits>())
+            if (hit is not RuleHits.None && hits.HasFlag(hit) && CellOf(row, hit) > cell)
+                cell = CellOf(row, hit);
+        var cause = hits.HasFlag(RuleHits.CapabilityUrl) || hits.HasFlag(RuleHits.CapabilityWord);
+        cause = cause && (hits & (RuleHits.K | RuleHits.V | RuleHits.Kubernetes)) == 0;
+        var (action, reason) = Outcome(s, context, cell, hits);
+        return new Judgement(hits, row, cell, action, reason, cause && action is ItemAction.Converted);
+    }
+
+    /// <summary>Every rule that hits a value scalar, whatever its row.</summary>
+    public static RuleHits HitsOf(ScannedScalar s, ScalarContext context, DetectionRules rules, out IReadOnlyList<string> lastKeyWords)
+    {
+        var lastKey = KeyWords.LastKey(s.Path);
+        lastKeyWords = lastKey is null ? [] : KeyWords.Words(lastKey);
+        var hits = RuleHits.None;
+        if ((lastKey is not null && KeyWords.Hits(lastKeyWords, rules.KeyWords))
+            || (s.PairName is { } pair && KeyWords.Hits(KeyWords.Words(pair), rules.KeyWords)))
+            hits |= RuleHits.K;
+        if (s.Value is { } value)
+        {
+            if (ValueShapes.Hits(value, rules.ValuePrefixes))
+                hits |= RuleHits.V;
+            if (ValueShapes.Entropy(value, lastKeyWords))
+                hits |= RuleHits.Entropy;
+        }
+        if (context.KubernetesSecret && IsKubernetesDataPath(s.Path, out _))
+            hits |= RuleHits.Kubernetes;
+        hits |= CapabilityUrls.Judge(s, context);
+        return hits;
+    }
+
+    /// <summary>A key path <c>data.&lt;text&gt;</c> or <c>stringData.&lt;text&gt;</c>.</summary>
+    public static bool IsKubernetesDataPath(KeyPath path, out bool underData)
+    {
+        underData = false;
+        if (path.Depth != 2 || path.Segment is not { Text: not null } || path.Parent!.Segment is not { Text: { } first })
+            return false;
+        underData = first == "data";
+        return first is "data" or "stringData";
+    }
+
+    /// <summary>D6's table: the cell of one hit in one row.</summary>
+    internal static TableCell CellOf(TableRow row, RuleHits hit) => (row, hit) switch
+    {
+        (TableRow.ValueExclusion, RuleHits.V) => TableCell.ExcludedShape,
+        (TableRow.ValueExclusion, RuleHits.CapabilityUrl or RuleHits.CapabilityWord) => TableCell.Converted,
+        (TableRow.ValueExclusion, _) => TableCell.Silent,
+        (TableRow.OperatorExclusion, RuleHits.V or RuleHits.Kubernetes) => TableCell.ExcludedShape,
+        (TableRow.OperatorExclusion, RuleHits.CapabilityUrl or RuleHits.Entropy) => TableCell.Suspicious,
+        (TableRow.OperatorExclusion, _) => TableCell.Silent,
+        (TableRow.BuiltInExclusion, RuleHits.K) => TableCell.Silent,
+        (TableRow.BuiltInExclusion, RuleHits.V or RuleHits.Kubernetes) => TableCell.ExcludedShape,
+        (TableRow.BuiltInExclusion, RuleHits.CapabilityUrl or RuleHits.CapabilityWord) => TableCell.Converted,
+        (TableRow.BuiltInExclusion, _) => TableCell.Suspicious,
+        (TableRow.None, RuleHits.Fallback or RuleHits.Entropy) => TableCell.Suspicious,
+        (TableRow.None, _) => TableCell.Converted,
+        _ => TableCell.Silent,
+    };
+
+    /// <summary>D6's outcomes, in order.</summary>
+    private static (ItemAction, string?) Outcome(ScannedScalar s, ScalarContext context, TableCell cell, RuleHits hits)
+    {
+        if (cell is TableCell.Silent)
+            return (ItemAction.None, null);
+        if (cell is TableCell.Suspicious)
+            return (ItemAction.Suspicious, null);
+        if (s.Value is null || s.Value.Length > Validation.MaxIngestedLength)
+            return (ItemAction.LeftInPlace, ItemReasons.NotStorable);
+        if (cell is TableCell.ExcludedShape)
+            return (ItemAction.LeftInPlace, ItemReasons.ExcludedShape);
+        if (hits.HasFlag(RuleHits.Kubernetes) && IsKubernetesDataPath(s.Path, out var underData) && underData)
+            return (ItemAction.LeftInPlace, ItemReasons.K8sData);
+        if (context.Format is InputFormat.Yaml && context.YamlText is { } text && TouchesMarkerText(text, s.Start, s.End))
+            return (ItemAction.LeftInPlace, ItemReasons.MarkerText);
+        if (context.Format is InputFormat.Yaml && s.Style is ScannedStyle.Plain && PlainScalarTypes.IsLeadingZeroInteger(s.Value))
+            return (ItemAction.LeftInPlace, ItemReasons.AmbiguousNumber);
+        if (s.Position is ScalarPosition.Flow)
+            return (ItemAction.LeftInPlace, ItemReasons.Flow);
+        if (s.Position is ScalarPosition.SequenceEntry or ScalarPosition.OwnLine or ScalarPosition.Properties or ScalarPosition.DocumentRoot)
+            return (ItemAction.LeftInPlace, ItemReasons.Position);
+        if (s.Style is ScannedStyle.Literal or ScannedStyle.Folded)
+            return (ItemAction.LeftInPlace, ItemReasons.Block);
+        return (ItemAction.Converted, null);
+    }
+
+    /// <summary>Marker-shaped text anywhere on a line the span <c>[start, end)</c> touches.</summary>
+    internal static bool TouchesMarkerText(string text, int start, int end)
+    {
+        start = Math.Clamp(start, 0, text.Length);
+        end = Math.Clamp(Math.Max(end, start), 0, text.Length);
+        var lineStart = start == 0 ? 0 : text.LastIndexOfAny(['\n', '\r'], start - 1) + 1;
+        var lineEnd = text.IndexOfAny(['\n', '\r'], end);
+        if (lineEnd < 0)
+            lineEnd = text.Length;
+        return Exclusions.MarkerText.IsMatch(text.AsSpan(lineStart, lineEnd - lineStart));
+    }
+
+    /// <summary>
+    /// D4, keys (design ruling R2): judged by V and entropy only. A V hit is an item left in place (<c>key</c>); an entropy
+    /// hit is suspicious; an undecodable key is no item.
+    /// </summary>
+    public static Judgement JudgeKey(ScannedScalar key, DetectionRules rules)
+    {
+        if (key.Value is not { } text || text.Length == 0)
+            return Judgement.Nothing;
+        if (ValueShapes.Hits(text, rules.ValuePrefixes))
+            return new Judgement(RuleHits.V, TableRow.None, TableCell.ExcludedShape, ItemAction.LeftInPlace, ItemReasons.Key, false);
+        var parentKey = KeyWords.LastKey(key.Path);
+        if (ValueShapes.Entropy(text, parentKey is null ? [] : KeyWords.Words(parentKey)))
+            return new Judgement(RuleHits.Entropy, TableRow.None, TableCell.Suspicious, ItemAction.Suspicious, null, false);
+        return Judgement.Nothing;
+    }
+
+    /// <summary>
+    /// D4, comments: judged by V and rule C's trigger 1 only, in D4's three copies, after a leading marker is cut off;
+    /// the marker's name is judged by V too. The matches are in the raw comment text.
+    /// </summary>
+    public static CommentJudgement JudgeComment(ScannedComment comment, DetectionRules rules)
+    {
+        var text = comment.Text;
+        var matches = new List<(int, int)>();
+        var from = 0;
+        if (Exclusions.YamlMarkerPrefix.Match(text) is { Success: true } marker)
+        {
+            var name = marker.Groups["name"];
+            foreach (var m in ValueShapes.Matches(name.Value, rules.ValuePrefixes))
+            {
+                matches.Add((name.Index + m.Start, name.Index + m.End));
+                matches.Add((name.Index + m.SecretStart, name.Index + m.SecretEnd));
+            }
+            foreach (var m in ValueShapes.Copies(name.Value).Skip(1))
+                foreach (var hit in ValueShapes.Matches(m.Text, rules.ValuePrefixes))
+                {
+                    var (s, e) = m.Original(hit.Start, hit.End);
+                    matches.Add((name.Index + s, name.Index + e));
+                }
+            from = marker.Length;
+        }
+        var rest = text[from..];
+        foreach (var copy in ValueShapes.Copies(rest))
+        {
+            foreach (var m in ValueShapes.Matches(copy.Text, rules.ValuePrefixes))
+            {
+                AddMatch(matches, copy, from, m.Start, m.End);
+                AddMatch(matches, copy, from, m.SecretStart, m.SecretEnd);
+            }
+            foreach (var (s, e) in CapabilityUrls.CommentMatches(copy.Text))
+                AddMatch(matches, copy, from, s, e);
+        }
+        return new CommentJudgement(matches.Count > 0, matches.Distinct().ToList());
+    }
+
+    private static void AddMatch(List<(int, int)> matches, DecodedCopy copy, int offset, int start, int end)
+    {
+        var (s, e) = copy.Original(start, end);
+        if (e > s)
+            matches.Add((offset + s, offset + e));
+    }
+
+    /// <summary>
+    /// The documents of a read file that are Kubernetes Secrets: a root mapping holding a scalar <c>kind</c> equal
+    /// (ordinal) to <c>Secret</c>.
+    /// </summary>
+    public static IReadOnlySet<int> SecretDocuments(ReadResult result) =>
+        result.Scalars.Where(s => !s.IsKey && s.Path.Depth == 1 && s.Path.Segment is { Text: "kind" } && s.Value == "Secret")
+            .Select(s => s.Document).ToHashSet();
+}

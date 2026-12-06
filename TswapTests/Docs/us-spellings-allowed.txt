@@ -65,3 +65,6 @@ TswapCore/Validation.cs	"--target-sanitize", // spelt as the program spells it	e
 TswapCore/Validation.cs	"--color", // spelt as the program spells it	external name: julia's --color option
 TswapCore/Validation.cs	"--optimize", // spelt as the program spells it	external name: julia's --optimize option
 TswapCore/Validation.cs	"tokenize", // spelt as the program spells it	external name: CPython's tokenize module
+
+# Brief T72b (#171): a key word extract matches in files
+TswapCore/Extract/KeyWords.cs	"credentials", "dsn", "auth", "otp", "totp", "hotp", "cvv", "cvc", "authorization",	data: the key word matched in files (the HTTP Authorization header), spelt as files spell it
