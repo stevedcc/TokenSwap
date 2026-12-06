@@ -44,7 +44,7 @@ The standard rules hold:
 - stop and report when the brief can't be built as written;
 - **no existing test's assertion changes** except the one named in "Existing tests";
 - no message, report line, `--json` field, exception text or custom test failure text holds a detected value from a
-  scanned file, or any form of one, beyond the stated residuals, which are D7's (MiMo r5 F2; GLM r4 M-1);
+  scanned file, or any form of one, beyond D7's stated residuals (MiMo r5 F2, r6 M3; GLM r4 M-1);
 - no real clock, no sleeps.
 
 ## What is wrong (evidence)
@@ -213,7 +213,7 @@ Every input is read and judged **before any output on stdout**. Warnings (D8, D9
 **V, value shapes, whatever the key** (MiMo r1 C1: fail-closed boundaries; a token is found where it is glued in,
 `ghp_….`, `revoked-ghp_…`, `db.ghp_…`, `KEY=sk-…`, a URL query, a file-name-like string). Over-detection is accepted:
 `task_live_abcdefgh` hits `sk_live_`. Only `sk-` and `hf_` take a left boundary, **not preceded by an ASCII letter or
-digit**, because they end ordinary words (`task-runner`, `flask-app`, `disk-cache`); the stated residual is an `sk-` or
+digit**, because they end ordinary words (`task-runner`, `flask-app`, `disk-cache`); the detection residual is an `sk-` or
 `hf_` token glued straight after a letter or digit (`revokedsk-…`, `xhf_…`), which isn't found (MiMo r2 minor 1). No
 shape has a right-hand boundary (the assignment's value rule below included): the run is greedy, so a following `.`,
 `-`, quote or letter can't hide it.
@@ -388,19 +388,25 @@ the operator's, a word or two consecutive words of the last key equal an `exclud
     - **The stated residuals, all of them** (MiMo r5 F2): (1) an undetected secret glued inside a key word
       (`xhunter2y` beside `note: hunter2`; `mysql_root_password` beside `user: root`; at any length,
       `xhunter2hunter2y` beside `note: hunter2hunter2`); (2) a form that spans a position, a generated text or the stem
-      (`items3` across `items[3]`; MiMo r4 m3); (3) a form that coincides with generated text, which is never judged
-      (below): a shortening hash, `x`, a position, a collision suffix or a replacement that happens to spell a value
-      (`pin: 1a2b` beside a name hashed `1a2b3c4d`), the price of names over 64 characters and of positions; (4) a key
-      holding another encoding of a plain hit value, base64 or hex (`czNjcjN0LXB3` beside `pin: s3cr3t-pw`), and a
-      `data:` value whose base64 is wrapped, unpadded or base64url, which adds no decoded member (MiMo r5 C). Residuals
-      (1) and (2) amend design ruling R2 ("contains a value of the run"), recorded for #518.
+      (`items3` across `items[3]`; MiMo r4 m3); (3) a form that coincides with text tswap writes itself (MiMo r6 M1, GLM
+      r6 M-2): D7's generated text, which is never judged (below), fixed report text, a JSON property name, a line
+      number or a count; any of these that happens to spell a value prints (`pin: 1a2b` beside a name hashed
+      `1a2b3c4d`; `password: files` beside the dry-run line), the price of names over 64 characters, of positions and of
+      a readable report; (4) a key holding an encoding of a plain hit value that no form covers: hex
+      (`7333637233742d7077` beside `pin: s3cr3t-pw`), or base64 in a spelling `SecretVariants.For` doesn't make
+      (wrapped, unpadded standard base64 of a value whose canonical base64 has padding, padded base64url); and a
+      `data:` value whose base64 is wrapped, unpadded or base64url, which adds no decoded member (MiMo r5 C, r6 C1, GLM
+      r6 M-1: the canonical base64 and the unpadded base64url are forms, `SecretVariants.cs:105-111`). Paths are the
+      exemption above, not a residual. Residuals (1) and (2) amend design ruling R2 ("contains a value of the run"),
+      recorded for #518.
   - **The forms** of a member: itself, its NFC and NFD forms, and the texts of `SecretVariants.For` (raw, ignoring
     case). `NameForm` is the name-part transformation below (lower-case, `[^a-z0-9_-]` to `-`, runs collapsed, ends
     trimmed). The member's, NFC and NFD forms' `NameForm`, when not empty, are also compared with the component's
     `NameForm`: contained (S) or a whole token (N), so `Secret` against `secret` and `x.y` against `x-y` match (MiMo r4
     m4, GLM r4 M-6). A component is also compared in two copies, made with D4's decoders (MiMo r5 B): once
     percent-decoded, so a key holding `hunter%32` meets `hunter2` (MiMo r4 I1), and with format characters removed, so
-    `hun` + U+200C + `ter2` meets it too (MiMo r5 C-i). "D7's comparisons" means all of these.
+    `hun` + U+200C + `ter2` meets it too (MiMo r5 C-i). Each copy gets both comparisons, raw and `NameForm` (GLM r6
+    M-6). "D7's comparisons" means all of these.
   - **Per part, then whole** (R1, no relaxation): each key segment is judged on its own and a match prints `[key]`;
     each name part (a key segment's part) likewise prints `key`. Then the rendered component is re-checked with every
     replacement, generated text and exempt path read as a break that matches nothing: in the raw text a U+FFFF, which
@@ -887,7 +893,7 @@ until Task 3.
   plus 7 (no); **glued, each a hit** (MiMo r1 C1): `ghp_` + 36 followed by `.`, `revoked-ghp_…`, `db.ghp_…`, `_ghp_…`,
   `xghp_…`, `KEY=sk-` + 20, `prefix-sk-` + 20, `https://x/?k=AIza` + 35, `file-AKIA` + 16 + `.json`, `xAKIA` + 16 +
   `Z`, `self_hf_` + 10, `ésk-` + 20, `task_live_abcdefgh`, `xoxe-` + 20; **not hits**: `task-runner-abcdefgh`,
-  `disk-cache-abcdefgh`, `heyJude.mp3.bak`, `sk-SK`, `1sk-` + 20, and the stated residuals `revokedsk-` + 20 and `xhf_` +
+  `disk-cache-abcdefgh`, `heyJude.mp3.bak`, `sk-SK`, `1sk-` + 20, and the detection residuals `revokedsk-` + 20 and `xhf_` +
   10; **copies** (MiMo r2 I1), each a hit: `ghp_%61` + 35, `https://x.example/cb?k=ghp_%61` + 35, `ghp_` + U+200B + 36,
   `%67hp_` + 36; **PEM**: a JSON string holding an RSA key with CRLF line breaks, and a `PGP PRIVATE KEY BLOCK`, under
   `note` (hits); an operator prefix `acme_` plus 8 (hit) and, with operator rules unverified, (no); `AKIA`/`ASIA` plus 16 (hit),
@@ -944,7 +950,7 @@ The code: `TswapCore/Extract/CapabilityUrls.cs` (D5) and its columns in `Detecti
 | `note: ntfy.sh/topic`, `` note: `ntfy.sh/t` ``, `note: ntfy。sh/t`, `note: docs.ntfy.sh.`, `note: ..ntfy.sh` | converted each |
 | `u: https://NTFY.SH./t`, `u: https://hooks.slack.com.`, `u: https://ntfy%2Esh/t`, `u: https://ntfy．sh/t` | converted each |
 | `u: https://x.internal/%63atch`, `/catch.php`, `/hooks-v2`, `/webhook.ashx`, `/github-webhook`, `/x-catch.php` | converted each |
-| `alerts_url: https://notify.internal/our-team-alerts-private` | no item (the residual) |
+| `alerts_url: https://notify.internal/our-team-alerts-private` | no item (D5's residual) |
 | `webhook: ntfy.internal/private-topic` | converted (a host-looking token) |
 | `topic: my-private-topic`, `webhook_path: /services/T000/B000/XXX` | suspicious (fallback) |
 | `sign: true` (typed), `trigger: 12` (typed) | no item |
@@ -1101,7 +1107,7 @@ ElevationLookup = () => false }, args)`, `ExtractCommand.Harden` replaced by a r
   `Api_key: api_key` (GLM r2 C-2); **N, whole token** (owner decision 2026-12-06): `v3` beside `replicas: 3` printed;
   `{3: x}` beside `replicas: 3` gives `[key]`; `services.db.environment.POSTGRES_PASSWORD` beside `depends_on: [db]`
   gives `services.[key].environment.POSTGRES_PASSWORD`; `client_secret` beside `kind: Secret` printed;
-  `mysql_root_password` beside `user: root` printed and `xhunter2y` beside `note: hunter2` printed (the residual), while
+  `mysql_root_password` beside `user: root` printed and `xhunter2y` beside `note: hunter2` printed (residual (1)), while
   a key `hunter2` there gives `[key]`; `DB.Password` beside `note: db-password` gives `[key]` (whole re-check on
   `NameForm`; GLM r3 M-5); **per part, then whole:** a path `a.b` beside a value `a.b` elsewhere (the whole path
   `[key]`); a path `x.y` beside a value `x-y` (the path `[key]` and the name's key part `key`); `auth.token` beside
@@ -1112,7 +1118,8 @@ ElevationLookup = () => false }, args)`, `ExtractCommand.Harden` replaced by a r
 - **The advice's `<k>`** (MiMo r2 I2): a YAML key `db.password` gives `db.password: ""`; a YAML key `a: b` gives
   `"a: b": ""`; a JSON key `db.password` gives `"db.password": "# tswap: …:json"`; a key with `é` gives the move-it-out
   advice.
-- **Round-5 rows:** `v1` beside `password: ""` printed (MiMo r4 C1); a key path long enough to shorten beside `pin:`
+- **Round-5 to round-7 rows:** a key `czNjcjN0LXB3` beside `pin: s3cr3t-pw` gives `[key]` (a form), and a key
+  `7333637233742d7077` there is printed (residual (4)) (MiMo r6 C1); `v1` beside `password: ""` printed (MiMo r4 C1); a key path long enough to shorten beside `pin:`
   set to the hash's first 4 hex digits (`ExtractNaming.HashForTests`, an `internal static` set in `StaticSeamCollection` and reset in `finally`; MiMo r5 E): the hash printed, the name otherwise judged (MiMo r4
   C2); `xhunter2hunter2y` beside `note: hunter2hunter2` printed, a key `hunter2hunter2` there `[key]` (MiMo r4 I2); a
   key `s3cr3t-pw` beside a Secret's `data: {a: czNjcjN0LXB3}` (base64 of `s3cr3t-pw`) gives `[key]`, and a key
@@ -1146,7 +1153,8 @@ drop the `NameForm` comparison: the `DB.Password` row fails; (n) collapse the wh
 `auth.token` row fails (R1's); (o) redact positions: the `items[3]` row fails; (p) drop the empty-value exception
 from S: the `password: ""` row fails; (q) judge the shortening hash: the hash row fails; (r) reuse T30's matcher
 (containment for 8 characters or more): the `xhunter2hunter2y` row fails; (s) leave the base64 decoding out of S:
-the `data:` row fails; (t) drop the component's percent-decoded copy: the `hunter%32` row fails (MiMo r5 A).
+the `data:` row fails; (t) drop each component copy in turn: the `hunter%32` row, then the U+200C row, fails (MiMo r5 A, GLM r6 M-4); (u)
+leave `SecretVariants.For`'s texts out of the forms: the base64-key row fails.
 
 ### Task 7: settings beside a secret
 
@@ -1222,26 +1230,34 @@ For every generated file:
 - **I4, every member, every length, every output path** (MiMo r1 C2, r2 C1-C2, GLM r2 C-1, C-2, MiMo r3 F4, GLM r3
   I-1, I-2):
   - (a) no form of any **S** member (D7) of 4 or more characters (its `SecretVariants.For` texts, the token text
-    written, and `JsonEncodedText.Encode` with the default and `UnsafeRelaxedJsonEscaping` encoders; MiMo r5 D) appears
+    written, `ReaderShapes.GeneratedFile.Token`, and `JsonEncodedText.Encode` with the default and `UnsafeRelaxedJsonEscaping` encoders; MiMo r5 D) appears
     in the file-derived text of stdout, stderr or the JSON. That text is exactly what (c)'s marks enclose, minus `Path`
-    spans and minus D7's generated text (the list under "Generated text is never judged"); nothing outside the marks
-    is judged, so a line number, a count, a JSON property name or a fixed text can't fail it (MiMo r4 m2, r5 F1). N
-    members are judged by (b);
+    text (its spans and a name's stem, known from the recorded `RedactedText`'s parts) and minus D7's generated text;
+    outside the marks, (c) holds every line to a fixed template, so a line number, a count, a JSON property name or a
+    fixed text can't fail (a) (residual (3); MiMo r4 m2, r5 F1). **Generated text is recognised only where D7's
+    grammar puts it** (GLM r6 M-3): an index right after a segment, `docN` right after the stem, `@N` and `~N` at the
+    end of a location key, `-N` and the hash at the end of a name, `x` and `key` only as a whole name part, and the
+    three bracketed replacements as whole segments; the recorded parts say which is which, never a pattern over the
+    text, and file-derived text spelled alike stays judged. N members are judged by (b);
   - (b) **the structured result:** a seam on `OutputRedaction` records every `RedactedText` made in the run. Over
     what each leaves unreplaced (not D7's generated text: `[key]`, `[complex]`, `[alias]`, `key`, `x`, positions,
-    collision suffixes and hashes; not a `Path`; GLM r4 M-4), no S member's
+    collision suffixes and hashes, recognised as (a) says; not `Path` text, its spans or a name's stem; GLM r4 M-4, r6
+    M-5), no S member's
     form is contained and no N member's form stands as a whole token, under D7's comparisons, at any length;
   - (c) **the rendered output:** with `OutputRedaction.MarkForTests` set, each `RedactedText` renders between U+0001 and
     U+0002, added after `Validation.TerminalSafeLine` (which would turn them into `?`), and the seam is reset in
     `finally` (GLM r3 M-7). In `--json`, every file-derived field (`path`, `keyPath`, `name`, `field`, the key part of
     `rule`, the notes' `keyPath`) is wholly marked, its positions, generated text and stem inside the marked span; `ruleNote`, `(comment)` and `(root)` are fixed text. In the text
     report, each line, with marked spans replaced by `<x>` and digit runs by `<n>`, equals one of the templates in
-    `ReportTemplates.Lines`, the production list the renderer itself uses (MiMo r3 m4: no test copy to drift). So no
-    file-derived text reaches either output unmarked, and (b) covers every marked span;
+    `ReportTemplates.Lines`, the production list the renderer itself uses (MiMo r3 m4: no test copy to drift). **Every
+    stderr line**, the same way, equals one of `ReportTemplates.StderrLines`: the fixed stderr texts of D8, D9, D12 and
+    the `rule` commands, with their exception texts as `CliRunner` prints them; and **every `--json` record** holds
+    exactly D11's properties for its kind, no more (GLM r6 I-1). So no file-derived text reaches any output unmarked,
+    and (b) covers every marked span;
   - no rule name but `capability-url`. Failures name the case and shape, never the value.
   - The generator plants, beside the planted value, keys holding it (1 to 3 characters under `pin`; silenced ones under
     `existing_pin`), a no-hit value with a key holding it as a whole token (redacted) and one with it glued inside a
-    word (printed, the residual), value-shaped marker names (`# tswap: ghp_…` beside a candidate with an applied
+    word (printed, residual (1)), value-shaped marker names (`# tswap: ghp_…` beside a candidate with an applied
     entry), and assignment and URL-password secrets in comments with a key holding the secret part.
 - **I6:** the exit code follows D12 from the counts.
 - **I7:** no raw redacted key segment appears in the output or a name.
@@ -1256,7 +1272,8 @@ at least once. The test stays under 20 s.
 Break-it-once: (a) classify anchored values as converted: I1 fails with a count; (b) drop redaction: I7 fails; (c) make
 one plant kind never fire: its floor fails; (d) put back a 4-character redaction floor: I4 (b) fails; (e) leave silent
 hit values out of the redaction set: I4 (b) fails; (f) print one file-derived field as a plain string (the `field` of a
-`would-attach` item): I4 (c) fails.
+`would-attach` item): I4 (c) fails; (g) write one file-derived string to stderr outside `OutputRedaction`: I4 (c)
+fails; (h) add a JSON property holding it: I4 (c) fails (GLM r6 I-1).
 
 ### Task 9: the real-kernel tests (opt-in)
 
@@ -1305,8 +1322,8 @@ Break-it-once: point `NamespaceProbe`'s user check at `/proc/self/ns/user` by pa
   by another entry (`{a: &x v, b: c}`) is not read (`parse-error`: a YamlDotNet 18.1.1 limitation; tswap refuses the
   file rather than guess); D3-D6 in the user's words (what is found, what is suspicious, what exclusions do and never
   do, what stays in place and why); names; settings and the rule line; the report and `--json`; exit codes; and that no
-  detected value, no derived form of one and no matched rule (but `capability-url`) is ever printed, with D7's stated
-  residuals in the user's words. A paragraph on the operator rules
+  detected value, no derived form of one and no matched rule (but `capability-url`) is ever printed, beyond D7's stated
+  residuals, which it gives in the user's words (MiMo r6 M1). A paragraph on the operator rules
   file, R5 (Linux 6.17 or later on the host, outside any container; what happens elsewhere), `extract rule`, and the
   repository file. "Files" gains `/etc/tswap/detection-rules.json` and its `.lock` (Linux, macOS) and
   `.tswap/detection.json`.
@@ -1443,3 +1460,11 @@ Not touched: `TswapCore/Yaml/`, T72's readers and `ScannedModel.cs`, `Apply.cs`,
     copy for components; base64 or hex of a plain value and non-strict `data:` base64 named as residual (4); the
     non-empty guard), D (I4 (a)'s parenthetical re-attached), E (`ExtractNaming.HashForTests`), F (GLM r4 M-1 and M-7
     cited where folded), the nit ("8 characters or more").
+- **2026-12-06, round 7** (MiMo r6: 1 Critical, 3 Minor; GLM r6: 1 Important, 6 Minor, 3 nits).
+  - **MiMo C1, GLM M-1:** residual (4) keeps only encodings no form covers (hex, non-canonical base64), checked against
+    `SecretVariants.For`; a row pins a canonical-base64 key as redacted, with (u).
+  - **GLM I-1:** I4 (c) holds every stderr line to `ReportTemplates.StderrLines` and every JSON record to D11's
+    properties; Task 8's (g) and (h).
+  - **Minors:** MiMo M1 / GLM M-2 (residual (3) covers text tswap writes; Task 10 says "beyond"), M2 (the example),
+    M3 (D4's is "the detection residual"); GLM M-3 (generated text recognised by D7's grammar), M-4 ((t) per copy),
+    M-5 (a name's stem as `Path` text), M-6 (both comparisons per copy), the nits.
