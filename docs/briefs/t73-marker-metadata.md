@@ -5,8 +5,8 @@ This body is authoritative; the amendment history at the end is a record only.
 Milestone 0.4.0. Brief T73 (B2) of the #171 design, `docs/design/2026-12-171-bootstrap-design.md` on branch
 `design/171-spike` at **ad39a01**, the final design both reviewers approved. The relevant sections are "Parsing", "The
 marker vocabulary", "`plain-type` (ruling R3)", "Refusal table", "Briefs" and "Tests". Where this brief departs from
-the design, it says so and why (D3's JSON markers, D9's three widenings and number-shape rule, Task 2's golden
-table). Base `origin/main` at b1f9065; branch `brief/t73`. Every code citation is at b1f9065.
+the design, it says so and why, under a controller ruling (2026-12-06), and "Design follow-up" lists the design
+sentences this brief amends. Base `origin/main` at b1f9065; branch `brief/t73`. Every code citation is at b1f9065.
 
 **T72 has merged (b1f9065).** T73 consumes:
 - T72's YAML layer, `TswapCore/Yaml/`, which T72 owns; T73 defines nothing there:
@@ -18,8 +18,10 @@ table). Base `origin/main` at b1f9065; branch `brief/t73`. Every code citation i
     (`SpanRecordingScanner.cs:31`, `:62`).
 - T72's JSON reader, `TswapCore/Extract/JsonScalarReader.Read(ReadOnlySpan<byte>)` (`JsonScalarReader.cs:24`), with
   `ScannedScalar`, `ReadFailure` and `ReadResult` (`ScannedModel.cs:79`, `:99`, `:119`), for JSON files (D3, D8). The
-  design's "Briefs" table names only the YAML layer under T73's "Consumes"; using the reader is my call, because a
-  JSON marker's tail can't be read from the line (D3).
+  design's "Briefs" table names only the YAML layer under T73's "Consumes". **Ruling (controller, 2026-12-06):** T73
+  consumes the reader, because a JSON marker's tail can't be read from the line (D3); the design's table is amended
+  ("Design follow-up").
+- T75's `CommentlessFiles.ByName(string path)` (`CommentlessFiles.cs:37`), which decides a JSON-family name (D3).
 - T72's guards, `YamlDotNetUsageTests` (`TswapTests/Build/YamlDotNetUsageTests.cs`): product code names YamlDotNet
   only in `using YamlDotNet.Core;`, `.Events` or `.Tokens` lines, and no file in `TswapCore/` or `TswapCli/` but
   `YamlSource.cs` names `Scanner` as a word outside a whole-line comment (`BareScanner_OnlyInYamlSource`).
@@ -248,19 +250,24 @@ Warning: line {N}: '# tswap: {tail}' is followed by '{word as written, Printable
 - Tests and callers that pass nothing keep compiling.
 
 `MarkerSyntax.UsesWords(content)` is true when any line has an `AnyMarker` match whose tail `Parse` accepts with
-at least one word. A **JSON file** is a `fileName` whose extension is `.json` or `.jsonc`, ignoring case (the design's
-rule; see "Open questions" on T75's wider list). The design's engine choice:
+at least one word. A **JSON file** is a `fileName` for which `CommentlessFiles.ByName(fileName)?.Format == "JSON"`.
+
+**Ruling (controller, 2026-12-06): JSON files are the JSON family, by T75's name rules.** `tocomment` and the fill
+decide by one rule: any part after the first `.` of the file name (never its folders) that is `json`, `jsonc`,
+`json5`, `jsonl`, `ndjson` or `json-seq`, ignoring case, unless the name ends in `.yaml` or `.yml`
+(`CommentlessFiles.cs:17`, `:37-51`). So `x.json`, `X.JSONC`, `x.json5`, `events.jsonl`, `x.ndjson` and
+`values.json.tmpl` are JSON files; `x.yaml` and `x.json.yaml` are not. A JSON-family file is **never** filled by the
+line engine: one that isn't JSON as `JsonScalarReader` reads it (comments and trailing commas allowed: JSON5, JSONL
+with more than one value, a template) is refused with step 1's not-valid text. This replaces the design's
+"`.json`, `.jsonc`" (fail-closed; "Design follow-up").
+
+The design's engine choice:
 
 - **A JSON file whose text holds marker-shaped text (`MarkerShaped`) on any line** goes to the JSON path. Nothing is
   filled on this path in T73; it chooses the most useful refusal, in this order:
   1. **Read** the file with `JsonScalarReader.Read` over `Encoding.UTF8.GetBytes(content)`; the byte array is zeroed
-     when the read returns. The reader never throws and keeps no message (T72 D5). Its failure gives:
-     - `parse-error`, the design's text (GLM r4 M7):
-       `{Printable(file name)} isn't valid JSON (line {L}), so its markers can't be filled. Make it JSON, or give it an extension tswap fills line by line.`
-       With no line, ` (line {L})` is left out.
-     - `too-deep`: `{Printable(file name)} nests deeper than 64 levels (line {L}), so its markers can't be filled.`
-       (the same rule for the line).
-     - `internal-error`: `{Printable(file name)} couldn't be read as JSON, so its markers can't be filled.`
+     when the read returns. The reader never throws and keeps no message (T72 D5). Its failure gives J1 (`parse-error`),
+     J2 (`too-deep`) or J3 (`internal-error`), from the table below.
   2. **Markers.** A JSON marker is a string scalar, key or value, whose decoded `Value` (non-null) has a
      `MarkerShaped` match at index 0 (the design's definition). For each, in file order, matched against its decoded
      value, never its line (D1):
@@ -269,21 +276,34 @@ rule; see "Open questions" on T75's wider list). The design's engine choice:
      - then `AnyMarker` at index 0. When it doesn't match (`# tswap: :plain`), D2's refusal with the unknown-part
        reason, `{tail}` being the text after the prefix and its white space, up to the next white space or `#`;
      - then `Parse`: D2's refusal;
-     - then a marker without `json`, the design's text:
-       `'# tswap: {Printable(tail)}' in a JSON file needs the json word: "# tswap: {Printable(tail)}:json" (line {N}).`
-       When `Parse` refuses the tail `{tail}:json` (a `single` word conflicts), the text stops after `json word` and
-       gives ` (line {N}).` without the suggestion.
-  3. Then the whole file is refused:
-     `{Printable(file name)}: this version of tswap doesn't fill JSON markers yet; nothing was filled.`
-     This also catches marker-shaped text that is no marker: inside a longer string (`"use # tswap: x"`) or in a
-     JSONC comment.
+     - then a marker without `json`: J4, or J5 when `Parse` refuses the tail `{tail}:json` (a `single` word
+       conflicts).
+  3. Then the whole file is refused with J6. This also catches marker-shaped text that is no marker: inside a longer
+     string (`"use # tswap: x"`) or in a JSONC comment.
+
+  **The JSON-path texts. Ruling (controller, 2026-12-06): pinned as written here.** `{file}` is
+  `Validation.Printable(file name)`, `{tail}` is `Validation.Printable(tail)`; in J1 and J2, ` (line {L})` is left out
+  when the reader gives no line.
+
+  | Id | When | Text |
+  |---|---|---|
+  | J1 | `parse-error` (the design's text, GLM r4 M7) | `{file} isn't valid JSON (line {L}), so its markers can't be filled. Make it JSON, or give it an extension tswap fills line by line.` |
+  | J2 | `too-deep` | `{file} nests deeper than 64 levels (line {L}), so its markers can't be filled.` |
+  | J3 | `internal-error` | `{file} couldn't be read as JSON, so its markers can't be filled.` |
+  | J4 | a marker without `json` (the design's text) | `'# tswap: {tail}' in a JSON file needs the json word: "# tswap: {tail}:json" (line {N}).` |
+  | J5 | the same, when `{tail}:json` doesn't parse | `'# tswap: {tail}' in a JSON file needs the json word (line {N}).` |
+  | J6 | every JSON file that reaches step 3 (until B4) | `{file}: this version of tswap doesn't fill JSON markers yet; nothing was filled.` |
 
   B4 replaces step 3 with the JSON fill. This is a behaviour change the design sanctions ("What this changes"):
   - today a wordless JSON marker (`"k": "# tswap: x"`) is skipped as "already populated" with exit 0;
-  - today a `.json` or `.jsonc` file holding `tocomment`'s `""  # tswap: x` form, or JSON5, is filled by the line
-    engine into a file that still isn't JSON. Since T75 (#496, merged), `tocomment` refuses JSON files
-    (`CommentlessFiles.ByName`, `CommentlessFiles.cs:37`), so only files an older `tocomment` wrote hold that form;
-    they now get step 1's text.
+  - today a JSON-family file holding `tocomment`'s `""  # tswap: x` form, a JSON5 or JSONL file, or a template such
+    as `values.json.tmpl` is filled by the line engine. Each is now refused with step 1's not-valid text, or, when it
+    reads as JSON, by steps 2 and 3.
+  - **For the release notes** (the user-visible consequence): `apply` and `run {{@file}}` refuse every file whose name
+    marks it JSON-family (`.json`, `.jsonc`, `.json5`, `.jsonl`, `.ndjson`, `.json-seq`, or a `.json` part such as
+    `values.json.tmpl`) that holds `# tswap:` text: until B4 fills JSON, nothing in such a file is filled, and a file
+    that isn't JSON is told so. `tocomment` has refused these names since 0.3.4 (T75, #496), so markers in them were
+    written by hand or by an older `tocomment`; the way out is a YAML file, or a `{{name}}` token.
 - **Otherwise, when `UsesWords` is false:** today's line engine runs, with three changes:
   - `ValidMarkerTail.IsMatch` (`:80`) becomes "`MarkerSyntax.Parse` accepts it with no words". This is identical on
     every tail it accepted or refused before; only the refusal text gains its reason sentence.
@@ -294,8 +314,8 @@ rule; see "Open questions" on T75's wider list). The design's engine choice:
   the reason `Marker words aren't filled by this engine.` (GLM r1 M9). CRLF is still turned into LF (`:58`).
 - **Otherwise:** the YAML engine (D4) fills the whole file, wordless markers included.
 
-So a file with no marker words that isn't a JSON file holding markers is decided exactly as today (MiMo r2 M8).
-Helm templates, `.json5` files and `.env` files without words keep working.
+So a file with no marker words that isn't a JSON-family file holding markers is decided exactly as today (MiMo r2
+M8). Helm templates under YAML names and `.env` files without words keep working.
 
 **D4. The YAML engine.**
 
@@ -509,7 +529,7 @@ original's (MiMo r1 I5, GLM r1 M16):
 **D8. `check` learns the vocabulary.**
 - `Check.ScanFile` reads each line's `MarkerSyntax.DottedMarker` and `AnyMarker` matches. A dotted match replaces
   the any-match at the same index.
-- **A JSON file** (`.json` or `.jsonc`, ignoring case) holding marker-shaped text is read as D3 reads it: through
+- **A JSON file** (D3's rule, `CommentlessFiles.ByName`) holding marker-shaped text is read as D3 reads it: through
   `JsonScalarReader`, with its markers taken from string tokens, never from lines.
   - A read failure gives one `BadMarker` entry for the file, at the failure's line (line 0 when it has none), with
     `Tail` and `SecretName` empty and the problem `The file isn't valid JSON, so its markers can't be filled.`
@@ -525,7 +545,7 @@ original's (MiMo r1 I5, GLM r1 M16):
   - For an accepted tail, `SecretName` is the name plus suffix, as today. `Words` is set when there are any, and
     `Tail` is the tail.
 - **File rules** (the design's conflicts), by the scanned file's extension:
-  - In a JSON file (`.json` or `.jsonc`, ignoring case), a marker without `json` has the problem
+  - In a JSON file (D3's rule), a marker without `json` has the problem
     `A JSON file's marker carries ':json'.`
   - In any other file, a marker with `json` has the problem `':json' marks a JSON file's marker.`
 - New status `SecretStatus.BadMarker`, decided before any vault lookup. It counts with the missing ones (exit 1).
@@ -598,9 +618,10 @@ original's (MiMo r1 I5, GLM r1 M16):
 
     The final design (ad39a01) still says "the page's `[0-9.]*` is kept as published … the fill only needs the same
     resolver before and after", and has the two-digit date. That holds for a value extract records itself, but not
-    for a value that `ingest --rotate` or `add` stores later, whose type is judged by the same narrow resolver. **This
-    brief deviates on purpose; the controller should amend the design's resolver paragraph to match** (open question
-    1).
+    for a value that `ingest --rotate` or `add` stores later, whose type is judged by the same narrow resolver.
+    **Ruling (controller, 2026-12-06): the three widenings and the number-shape rule stand** (a fail-closed
+    tightening, the controller's call). This brief amends the design's resolver paragraph; "Design follow-up" lists
+    the sentences.
   - **Not implicit:** `binary`. Its page's "Regexp" is prose ("Base64 including white space and line breaks"), and
     unlike the int page it doesn't say the expression "may also be used for implicit tag resolution". So `binary` is
     only ever an explicit `!!binary` (GLM r2 M1). The 1.1 `str`, `seq`, `map`, `omap`, `pairs` and `set` types
@@ -775,7 +796,9 @@ resets `YamlSource.CommentScannerForTests` in `finally`)
       (`init --tpm --password --no-recovery`, then `create`, the password on stdin).
       The outcome is read from the exit code and stderr only; never print a value.
     - Remove the scratch worktree and folders afterwards. If v0.3.3 can't be driven this way, stop and report.
-    - This is the closest run to the released binary the rules allow (open question 3).
+    - **Ruling (controller, 2026-12-06): accepted.** The released binary can't be used: it runs `apply` only under
+      sudo on a real vault, both forbidden here, and has no test mode. The Debug build runs the same `Apply.cs` source
+      (the empty diff above), so its outcomes are v0.3.3's.
   - **Known gaps, recorded as facts:**
     - the frozen check regex reads `pin` from `# tswap: pin:plain`, so an old `check` says OK (it fills nothing);
     - a wordless JSON marker, `"k": "# tswap: db-pw"`, is `SkipsPopulated` (the anchor above). That is why `json` is
@@ -951,14 +974,20 @@ and `plain-type` fields). `⏎` is LF and `␍⏎` is CRLF.
 | `pin: "# tswap: x"⏎k: ""  # tswap: pin:plain⏎`; `# tswap: pin:plain⏎` alone; `k: ""  # note # tswap: pin:plain⏎`; `k: ""  # tswap: pin:plain # tswap: o⏎`; `k: \|⏎  # tswap: o⏎j: ""  # tswap: pin:plain⏎` | | the D4.3 refusal |
 | `k: ""  # tswap: pin:json⏎` (no file name) | | the `json`-in-YAML refusal |
 | `pin: "# tswap: x"⏎k: ""  # tswap: pin:json⏎` | | the `json`-in-YAML refusal, line 2 (step 2 runs before step 3) |
-| `{"k": "# tswap: pin:json:plain"}` as `v.json`; the same as `V.JSONC`; `{"k": "# tswap: pin:previous:json"}` as `v.json` | | the JSON-file refusal (D3.3): the tails are read from the decoded strings, not the lines, where they would end in `"}` |
+| `{"k": "# tswap: pin:json:plain"}` as `v.json`; the same as `V.JSONC`; `{"k": "# tswap: pin:previous:json"}` as `v.json` | | J6 (D3.3): the tails are read from the decoded strings, not the lines, where they would end in `"}` |
 | `{"k": "# tswap: pin"}` as `v.json` | | `'# tswap: pin' in a JSON file needs the json word: "# tswap: pin:json" (line 1).` (design: no longer "already populated") |
-| `{"k": "# tswap: pin:single"}` as `v.json` | | the needs-json text without the suggestion (`pin:single:json` conflicts) |
+| `{"k": "# tswap: pin:single"}` as `v.json` | | J5, without the suggestion (`pin:single:json` conflicts) |
 | `{"k": "# tswap: db.username"}` as `v.json` | | the dotted text, `Apply.cs:69-77`, line 1 (MiMo r3 I3) |
 | `{"k": "# tswap: pin:json:single"}` as `v.json` | | the conflict refusal (grammar before the json-word check) |
-| `{"k": "use # tswap: pin:json"}` as `v.json`; `{"k": "x" /* # tswap: pin:json */}` as `v.jsonc` | | the JSON-file refusal (marker-shaped text that is no marker) |
+| `{"k": "use # tswap: pin:json"}` as `v.json`; `{"k": "x" /* # tswap: pin:json */}` as `v.jsonc` | | J6 (marker-shaped text that is no marker) |
 | `{"k": ""  # tswap: pin}` as `v.json` (an older `tocomment`'s form); `{"k": "# tswap: pin:json"` as `v.json` | | `v.json isn't valid JSON (line 1), so its markers can't be filled. Make it JSON, or give it an extension tswap fills line by line.` |
-| `[` × 65, `"# tswap: pin:json"`, `]` × 65 as `v.json` | | the JSON depth text, line 1 |
+| `[` × 65, `"# tswap: pin:json"`, `]` × 65 as `v.json` | | J2, line 1 |
+| `{"k": "# tswap: pin:json"}` as `x.json5`, as `x.ndjson` and as `x.json-seq` (each valid JSON) | | J6: JSON-family names take the JSON path |
+| `{k: "# tswap: pin:json"}` (JSON5 syntax) as `x.json5` | | J1, line 1 |
+| `{"k": "# tswap: pin:json"}⏎{"j": 1}⏎` as `events.jsonl` | | J1 (two top-level values) |
+| `{"k": "# tswap: pin"}` as `events.ndjson` | | J4 |
+| `k: ""  # tswap: pin⏎` as `values.json.tmpl` | | J1, line 1: never the line engine for a JSON-family name |
+| `k: ""  # tswap: pin⏎` as `x.json.yaml` | `s3cr3t` | `k: "s3cr3t"  # tswap: pin⏎` (a YAML name: today's line engine) |
 | `{"k": "x"}` as `v.json` (no marker) | | not refused: `ReadSource` has no markers (today's text, `RunCommand.cs:523`); `apply` prints it unchanged |
 | a worded file of 4 MiB + 1 character | | the size refusal |
 | `k: ""  # tswap: missing:plain⏎` | | today's "not found" text |
@@ -1056,6 +1085,8 @@ index, or -1.
 - Require the key on the placeholder's line: the `? pin⏎:` row fails.
 - Emit the burned warning before verifying: the "no warning when refused" row fails.
 - Route by a case-sensitive extension: the `V.JSONC` row fails.
+- Route by the extension `.json`/`.jsonc` instead of `CommentlessFiles.ByName`: the `.json5`, `.jsonl` and
+  `values.json.tmpl` rows fail.
 - Read a JSON marker's tail from its line: the `pin:json:plain` and `pin:previous:json` rows fail with an unknown part.
 - Skip the dotted check on the JSON path: the `db.username` JSON row fails.
 - Decide "follows content" from `IsInline`: the `[a, b]` row gives D4.3's text and fails.
@@ -1166,9 +1197,9 @@ as it is (MiMo r1 I1).
     some values a given parser would read as a string, which is the safe direction. A parser that reads a number
     spelling none of these rules covers can still see a number where `plain-type` says `str`: `single` is the form
     that reads as a string in every parser;
-  - the JSON path: JSON markers need `:json`; a `.json` or `.jsonc` file holding marker-shaped text must be JSON
-    (comments and trailing commas allowed), else it is refused with the way out; and such files are refused until B4
-    fills them;
+  - the JSON path: which names are JSON-family (D3's rule, the same as `tocomment`'s); JSON markers need `:json`; a
+    JSON-family file holding marker-shaped text must be JSON (comments and trailing commas allowed), else it is
+    refused with the way out; and such files are refused until B4 fills them;
   - `check`'s `bad-marker`, and that `check` doesn't verify a marker's position (GLM r2 M7);
   - the upgrade path (D9);
   - that 0.3.x refuses worded markers, and an older `check` reads `pin:plain` as `pin`.
@@ -1196,7 +1227,8 @@ these at b1f9065, and they should pass unchanged:
 - The rotate report tests: without `plain-type`, today's detail.
 - `CommandReferenceTests`: no `HelpUsage` or `Description` changes.
 - **Wordless JSON markers:** the design changes their behaviour (D3, D8), from "already populated" to refused. I
-  found no test that fills, runs or checks a `.json` or `.jsonc` file holding a marker. The `.json` files in tests
+  found no test that fills, runs or checks a JSON-family file holding a marker (I also searched for `.json5`,
+  `.jsonl`, `.ndjson`, `.json-seq` and `.json.` names). The `.json` files in tests
   that also mention `# tswap` are vault, config, export and slot files, and `ShortValueRedactTests.cs:174`'s
   `sessions.json` for `redact`, none holding marker text. T75's `tocomment` tests (`ToCommentCommentlessRefusalTests`,
   `CommentlessFilesTests`) run no fill.
@@ -1219,7 +1251,7 @@ Any other existing assertion that fails is a stop: list it in the report for the
 - `# tswap: :plain` and `# TSWAP:` in the line and YAML engines, which ignore them, as today.
 - B3's trial fill and its `style-not-exact` for number-shaped originals, and running the frozen v0.3.3 copy over
   extract's files (B3).
-- The release notes' line on the JSON behaviour change (the design asks for one; the controller writes them).
+- Writing the release notes (D3 gives the text's substance; the controller writes them).
 - The prompt text (`tswap prompt`).
 - Moving the line engine onto the parser (#470, B7).
 - Concurrent fills and the atomicity of `run`'s copy: today's behaviour, unchanged.
@@ -1235,21 +1267,23 @@ Any other existing assertion that fails is a stop: list it in the report for the
 - the binary size before and after (`ls -l` of a local Release publish on Linux x64);
 - `./runtests.sh`'s summary lines.
 
-## Open questions for the controller
+## Design follow-up (for the controller's design amendment)
 
-1. **The design's resolver paragraph** (ad39a01, "`plain-type`") still keeps the float page's `[0-9.]*` and the
-   two-digit date "as published". This brief widens three patterns and adds the number-shape rule for `str/str` (D9),
-   both fail-closed; the design should be amended to match, or the controller rules otherwise.
-2. **Which files are JSON.** The design and this brief use the extension `.json` or `.jsonc`. T75's
-   `CommentlessFiles.ByName` (`CommentlessFiles.cs:17`, `:37`) also counts `.json5`, `.jsonl`, `.ndjson`, `.json-seq`
-   and a `.json` part before another extension (`values.json.tmpl`). Such a file holding a wordless JSON marker keeps
-   today's line engine and its "already populated" skip. Aligning the two lists is a design decision.
-3. **The golden table** comes from a Debug build of tag v0.3.3 driven in test mode (Task 2), not from the released
-   binary the design names: the released binary runs `apply` only under sudo on a real vault. Its `Apply.cs` is the
-   same source.
-4. **T73 consumes `JsonScalarReader`** (D3, D8), which the design's "Briefs" table doesn't list under T73.
-5. **JSON-path texts:** the design pins the not-valid-JSON and needs-json texts; the too-deep, internal-error,
-   no-suggestion and whole-file texts are mine.
+This brief amends the design at ad39a01 in these places (rulings 2026-12-06):
+- "`plain-type` (ruling R3)", YAML 1.1 resolvers: "(the type pages at yaml.org/type, as published)", the float
+  pattern's `\.[0-9.]*` and the sentence "The page's `[0-9.]*` is kept as published, where PyYAML has `[0-9_]*`. The
+  fill only needs the same resolver before and after.", and the date-only timestamp `[0-9]{4}-[0-9]{2}-[0-9]{2}` and
+  the timed pattern's zone group `(([ \t]*)Z|…)?`: replace with D9's three widenings and their reason.
+- "The fill", the `plain` bullet ("It must also resolve to the secret's recorded `plain-type` under both YAML 1.2 and
+  1.1, and must not be a leading-zero integer"): add D9's number-shape rule for `str/str`.
+- "The fill", "Engine choice": "**or when it is JSON by extension** (`.json`, `.jsonc`, ignoring case)", "A
+  `.json`/`.jsonc` file that isn't JSON at all gets a message …" and "What this changes: a `.json`/`.jsonc` file …":
+  replace with D3's JSON-family rule (`CommentlessFiles.ByName`), never the line engine for such a name.
+- "Briefs", T73's "Consumes": add T72's `JsonScalarReader` and T75's `CommentlessFiles.ByName`.
+- "Tests", "Old-version refusal (T73)": "recorded once by running the released v0.3.3 binary" becomes "a Debug
+  test-mode build of tag v0.3.3 (the same `Apply.cs`)".
+- The JSON-path texts of D3 that the design doesn't pin (too-deep, internal-error, the needs-json text without a
+  suggestion, the whole-file refusal) can be added to its message list.
 
 ## Amendment history
 
@@ -1329,7 +1363,7 @@ Any other existing assertion that fails is a stop: list it in the report for the
     - the leading-zero rule holds for every pair, `08` and `09` included;
     - one test value per recordable pair;
     - the frozen v0.3.3 copy is the decision path itself, exempt from clean-ups, checked against a golden table from
-      a real v0.3.3 run (Task 2; open question 3);
+      a real v0.3.3 run (Task 2; accepted by ruling 3 below);
     - `vault merge` is "No check";
     - #496 has landed (T75), so `tocomment` no longer writes the JSON form.
   - **My own finding:** read from its line, a JSON marker's tail takes the closing quote (`pin:json"}`), so round 3's
@@ -1348,3 +1382,13 @@ Any other existing assertion that fails is a stop: list it in the report for the
   - **MiMo r3 checklist 4** (a rerun isn't idempotent): rejected. `apply` prints to stdout (`ApplyCommand.cs:38-39`)
     and `run` fills a private copy (`RunCommand.cs:222`); the source file is never written, so a rerun reads the same
     placeholders.
+- **2026-12-06, round 4 rulings (controller):**
+  - Ruling 1: the three resolver widenings and the number-shape rule stand (fail-closed); the brief amends the
+    design's resolver paragraph, and "Design follow-up" lists the sentences.
+  - Ruling 2: JSON files are the JSON family by T75's `CommentlessFiles.ByName`, not `.json`/`.jsonc` only; such a
+    file never reaches the line engine, and one that isn't JSON gets J1. Rows for `.json5`, `.jsonl`, `.ndjson`,
+    `.json-seq` and `values.json.tmpl`, a break-it-once check, and the release-notes consequence in D3.
+  - Ruling 3: the golden table from a Debug test-mode build of tag v0.3.3 is accepted (same `Apply.cs`).
+  - Ruling 4: T73 consumes `JsonScalarReader`; the design's "Briefs" table is in "Design follow-up".
+  - Ruling 5: the JSON-path texts are pinned as D3's table J1-J6.
+  - The "Open questions" section became "Design follow-up".
