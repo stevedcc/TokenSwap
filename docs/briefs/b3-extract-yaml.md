@@ -145,13 +145,16 @@ A scan, real or dry, in this order. Each refusal exits 1 with nothing on stdout 
 12. The exit code (D12).
 
 **After the vault commit** (GLM C1, MiMo F3): from the moment `writer.Commit()` returns, every exception, from a file
-write, the second rendering or writing stdout (a full disk, a closed pipe), is caught in `ExtractCommand` itself, never
+write, the second rendering or writing stdout (a full disk, a closed pipe), `OperationCanceledException` included
+(T72b D12 lets that one through before the commit; after it, it is caught like any other; GLM r3 minor 5), is caught in `ExtractCommand` itself, never
 by T72b's wrapper: the run exits 3, never 1, and writes one fixed line to stderr, best effort: `PartialLine` =
 `extract stopped after it stored <n> secret(s) and rewrote <m> of <k> file(s); the rewritten files now hold markers.
 Don't read the files you gave it until each is checked with tswap check --plaintext.` The three holes are numbers and
 the rest is fixed prose (MiMo r2 M-2). Then, only when the failure was not in writing stdout, no report line has been
-printed, **and every planned file write succeeded**, step 10's report is printed after that line, best effort;
-otherwise no report is printed, since step 10's report would claim writes that didn't happen (MiMo r2 M-6, GLM r2 M2).
+printed, **and every planned file was actually rewritten** (none skipped as `changed`, none `write-failed`), step 10's
+report is printed after that line, best effort; otherwise no report is printed, since step 10's report would claim
+writes that didn't happen (MiMo r2 M-6, GLM r2 M2; strict reading, controller ruling on MiMo r3 I-1). Ctrl+C's SIGINT
+ends the process with its default action, raising no exception; that is the killed case below.
 The catch also covers disposing the vault writer and view (`VaultWriter.Dispose` ends the write session and can throw;
 GLM r2 M1), so their `using` scopes close inside it. T72b's `InternalError` text ("nothing was changed") is never used
 after the commit. A process killed after the commit prints nothing; the agent rule (D13) treats that as "any other
@@ -313,6 +316,11 @@ Each planned record carries field edits, written with the value (new) or as a me
     `Previous` reuse of a secret without `plain-type` records the **previous** value's type, which `:previous:plain`
     needs; extract can't see the current value's type (metadata only), so a later `NAME:plain` marker of the current
     value may then be refused by the fill, loudly, never filled wrong (MiMo r2 M-5; stated consequence).
+  - **One run with both** (controller ruling on MiMo r3 M-3): when one run holds a `plain` occurrence of a name's
+    current value and one of its previous value, and the record has no `plain-type`, the **current** occurrence's type
+    is recorded, whatever the file order. The previous occurrence is then filled against that type in the trial; if it
+    doesn't fit, it is `style-not-exact`, stored already. The planned lookup holds one `plain-type` per name, so the plan
+    is the same in every order.
 - **Who:** `FieldWhoSource.Current(ctx, "extract")`, so every field extract writes carries the `--by` label `extract`
   **(B3a)**.
 - **Caps** **(B3a)**: before the vault write, each record's own edits go through a trial `FieldEdits.Apply(before, edits,
@@ -387,18 +395,25 @@ with at least one converted item:
 - **The matchers (B6's interface, no new matcher):** the vault's `SecretMatcher` from D1.4 (exposed by
   `IExtractVault.Matcher`, which D2 adds beside `Index`), and a `SecretMatcher` over this run's planned values,
   fingerprinted in process under a random key as `Redact.WithMatcher` does (`Redact.cs:79-97`). That index serves D6's
-  `FieldSecretCheck` and this scan, so the key is zeroed after the last `elsewhere` scan of the run, never before
-  (GLM r2 M11). Both are asked only through B6's `SecretMatcher.Matches(text)`, which returns the spans `redact` would replace
+  `FieldSecretCheck`, this scan and staging's recomputed edits (D9), so the key is zeroed after staging, never before
+  (GLM r2 M11, GLM r3 minor 1). Both are asked only through B6's `SecretMatcher.Matches(text)`, which returns the spans `redact` would replace
   (`MatchedSpan(Start, End, Token, Kind)`), already resolving overlaps and matching short values only as whole tokens.
 - **Where** (MiMo r2 C-1: every spelling D4 calls secret-bearing is looked for here too): the file's raw `YamlText`,
   every decoded scalar (keys and values), and every comment's text; then **each of those three kinds of text again in
   T72b D7's decoded copies** (`ValueShapes.Copies(text).Skip(1)`: percent-decoded once, format characters removed, the
   copies D4's `containsStored` judges); and, as B6's D2 does, each decoded scalar value holding a space, tab, CR or LF
   once more with those four removed (the white-space-stripped variant of a folded value). A hit in a copy maps back to
-  the text it came from through the copy's offset map (`DecodedCopy.Original`, `ValueShapes.cs:13-19`). A hit in a
+  the text it came from through the copy's offset map (`DecodedCopy.Original`, `ValueShapes.cs:13-32`). A hit in a
   decoded scalar or a comment maps to that token's span; a hit in the raw text maps to the token it lies in, or, when it
   crosses tokens, to the token holding its first character, or the first token after it when that character is in none
-  (GLM r2 M4). The item takes that token's line and key path (`(comment)` for a comment); raw text is never printed.
+  (GLM r2 M4), or, when no token follows, **the last token of the file** (controller ruling on MiMo r3 M-2: a hit
+  past the last token lies in a `---`, a `...`, a directive or trailing white space). The item takes that token's line
+  and key path (`(comment)` for a comment). In a file with no scalar and no comment at all, a hit is reported at line 1
+  with key path `(root)`. Raw text is never printed.
+- **Copies are not composed** (GLM r3 minor 8, stated residual): a percent-decoded copy is not also stripped of format
+  characters or white space, and a white-space-stripped scalar is not percent-decoded, so `hunter2%2D` followed by a
+  U+200C and `long`, or percent-encoding inside a folded scalar, is not found. D4's `containsStored` has the same limit,
+  so D8 still covers every spelling D4 redacts. A copy equal to its source is skipped.
   JSON's undecodable strings (B6 D6) don't arise: B3a scans YAML only, and a YAML scalar's `Value` is never null.
 - **How:** every `MatchedSpan` of either matcher. The short-value rule (`ShortValueMatching.WholeToken`,
   `TokenBoundary.IsDelimited`) is `Matches`' own; B3a adds none.
@@ -421,7 +436,9 @@ with at least one converted item:
   one comment token runs to the line's end, so a marker and an old comment on one line are one token, and the spacing
   before the old comment is whatever the file had): each edited line of the rewritten text equals, exactly, the
   original's text from its line start to the span's start, then `""`, then `  # tswap: `, then the marker, then the
-  original's text from the span's end to the end of the span's last line. **Other comments:** every comment that
+  original's text from the span's end to the end of the span's last line. In block context a line holds at most one
+  converted value (flow collections are left in place, T72b), so at most one edit touches a line; a plan with two on one
+  line is `VerifyFailed` (GLM r3 minor 11). **Other comments:** every comment that
   starts on a line no edit touches pairs one to one, in order, with the original's, with the same text;
 - (c) `FillInserted` over the whole rewritten text, with the planned lookup, gives a text whose scalars, read again,
   equal the original's in `Value`, `Style`, `Tag` and `Anchor`, and, for a `plain` one, in `YamlTypes.PlainTypeOf`.
@@ -445,13 +462,19 @@ the file: it holds secrets.`, exit 1, before the vault write. The path goes thro
   internal error (`VerifyFailed`'s text, exit 1, nothing written; GLM r2 M3);
 - a new secret: `writer.SetValue(name, value, created: ctx.Time.GetUtcNow().UtcDateTime, fields: edits, who: who)`;
 - a reused secret with edits: `writer.SetFields(name, edits, who)`;
-- then one `writer.Commit()`. Any exception from it, or from staging, ends the run with exit 1, no file written, and
-  its own text, never T72b's "nothing was changed" (MiMo r2 M-1): `VaultWriteFailed` = `extract couldn't write the
-  vault, so no file was changed. Secrets it wrote before the failure stay stored; run extract again and it reuses
-  them.` A commit that fails part-way leaves the records it wrote; a rerun finds them by fingerprint (D3) and reuses
-  them.
-- The writer is reached through `IExtractVaultWriter` (new, in `TswapCli/ExtractWrite.cs`: `Record`, `Fields`,
-  `SetValue`, `SetFields`, `Commit`, over `VaultWriter`, which is sealed), so tests can make a call throw (GLM M3).
+- then one `writer.Commit()`. Any exception from staging or from it ends the run with exit 1, no file written, and
+  its own text, never T72b's "nothing was changed" (MiMo r2 M-1); two texts (controller ruling on MiMo r3 M-5):
+  - before `Commit` is called (staging): `VaultStageFailed` = `extract couldn't prepare the vault write, so nothing was
+    stored and no file was changed. Run extract again.`;
+  - from `Commit`: `VaultWriteFailed` = `extract couldn't write the vault, so no file was changed. Secrets it wrote
+    before the failure may stay stored; run extract again and it reuses them.`
+  - A `TswapException` from the writer (the stale-write guard, an unreadable record, a rollback refusal, `SeenFloor`)
+    carries the vault's own value-free text: that text is printed on stderr first, then the matching line above (GLM r3
+    minor 10). Any other exception prints only the line above.
+  A commit that fails part-way leaves the records it wrote; a rerun finds them by fingerprint (D3) and reuses them.
+- The writer is reached through `IExtractVaultWriter : IDisposable` (new, in `TswapCli/ExtractWrite.cs`: `Find`,
+  `Record`, `Fields`, `SetValue`, `SetFields`, `Commit`, `Dispose`, over `VaultWriter`, which is sealed), so tests can
+  make any call throw, `Dispose` included (GLM M3; MiMo r3 M-1, GLM r3 minor 6).
 - Every byte array tswap owns for a value is zeroed after use (`VaultWriter` already zeroes its own,
   `ZeroValues`, `VaultWriter.cs:342`, `:363`; MiMo r2 M-3).
 
@@ -462,15 +485,18 @@ the file: it holds secrets.`, exit 1, before the vault write. The path goes thro
 1. **Unchanged since the read:** `InputEntry` gains `ReadDigest(long Length, byte[] Sha256)`, taken from the bytes
    `ExtractInputs.ReadFile` read (before they are zeroed). The file is read again through the same `IExtractFileFacts`;
    a different length or SHA-256 leaves it unwritten: file status `unchanged`, reason `changed`, and each of its
-   converted items left in place with reason `changed`. A re-read that fails (the file deleted, unreadable, any
+   converted items left in place with reason `changed`. The re-read's buffer is zeroed after the digest, as
+   `ExtractInputs.ReadFile` zeroes its own (GLM r3 minor 4). A re-read that fails (the file deleted, unreadable, any
    exception) is `write-failed` (GLM M5, MiMo F3).
 2. **The write:** the rewritten text in UTF-8, the BOM kept as read, to the entry's **real path** (`InputEntry.RealPath`;
    GLM M5) through `DirectoryOwnerMatcher.WriteAtomic(path,
    bytes, keepMode: true, keepGroup: true)`. `keepGroup` (new parameter, default false, Unix only) gives the temporary
-   file the original's group (`fchown(fd, -1, gid)` on the open temporary file) before the rename, and **before** the
-   mode is set (a chown clears set-id bits; GLM r2 M7). When it fails with `EPERM`, nothing is renamed, the temporary
-   file is deleted, and the file is `write-failed` with the message `couldn't keep the group <group>; tswap can't
-   rewrite this file while you aren't a member of it`; any other error is `the write failed`. `<group>` passes
+   file the original's group before the rename, and **before** the mode is set (a chown clears set-id bits; GLM r2
+   M7): it compares the open temporary file's `fstat` gid with the original's, and calls `fchown(fd, -1, gid)` **only
+   when they differ** (a setgid folder, or macOS, which gives a new file its folder's group, often already has it;
+   MiMo r3 M-4, GLM r3 minor 3). When that `fchown` fails with `EPERM`, nothing is renamed, the temporary file is
+   deleted, and the file is `write-failed` with the message `tswap can't set this file's group back to <group>, so it
+   didn't rewrite it`; any other error is `the write failed`. `<group>` passes
    through `Validation.TerminalSafeLine`; it is the group's
    name from `UnixGroups.Name(gid)` (new, in `FileOwnership.cs` beside `UnixOwnership`: `getgrgid_r` through libc,
    null when there is none; MiMo F6), or its number when it has none. On Windows `keepGroup` does nothing; the ACL
@@ -497,7 +523,9 @@ and listed in `ReportTemplates.Lines` (so T72b's invariant test reads them):
     <x>'s last rotation, burned: rotate it)`.
 - **A set-aside value** (D3; MiMo r2 M-7): its reason stays `not-storable` (the design's code), but its line is its own:
   `  ⚠ line <n>  <x>: plaintext secret left in place: it is a value a merge set aside on <x> (see 'tswap conflicts
-  <x>'). Move it out by hand, before anything else reads this file.` (a dry run: `would be left in place`).
+  <x>'). Move it out by hand, before anything else reads this file.` (a dry run: `would be left in place`). Its
+  `--json` item carries `name`, the secret the value was set aside on, as an `elsewhere` item names its secret (GLM r3
+  minor 9).
 - **Advice** (GLM r2 M5): `type-conflict`, `style-not-exact`, and `excluded-shape` under a Kubernetes `data:` key get
   `MoveOut`, since a hand-written marker there would change the value's type or style or fill a decoded value where
   base64 is needed; the other reasons keep T72b's advice.
@@ -525,7 +553,7 @@ and listed in `ReportTemplates.Lines` (so T72b's invariant test reads them):
   `reused: new`, `reused` every other converted item (run, vault or previous).
 - No line names a rule, except `capability-url` (T72b).
 - Every new exception or stderr text (`AttachNotInThisVersion`, `JsonNotInThisVersion`, `VerifyFailed`, the
-  planning-window text, `VaultWriteFailed`, `PartialLine`) is added to `ReportTemplates.ExceptionLines` or `StderrLines` with its holes,
+  planning-window text, `VaultStageFailed`, `VaultWriteFailed`, `PartialLine`) is added to `ReportTemplates.ExceptionLines` or `StderrLines` with its holes,
   and `DryRunOnly` leaves `ExceptionLines` (GLM M7).
 
 ### D12. Exit codes
@@ -545,9 +573,9 @@ vault commit is 1 (D1, D9). Any failure after the commit is 3 (D1, D10). A dry r
   inside tswap; you see names and line numbers, never a value. After a real run (not `--dry-run`) that exits 0 you
   may read the `.yaml`, `.yml`, `.json` and `.jsonc` files it read; it says nothing about other files. After any
   other outcome (exit 1, 2 or 3, or `--dry-run`), don't read any of the files you gave it until the user has checked
-  them: they may still hold plaintext secrets. `%CMD% check --plaintext <path>` passing is necessary before then,
-  not sufficient: it finds only values the vault holds. With `--json`, it has passed only when it exits 0 and its
-  JSON has a `scanned` member.
+  them: they may still hold plaintext secrets. Check them with `%CMD% check --plaintext --json <path>`: it has passed
+  only when it exits 0 and its JSON has a `scanned` member. That is necessary before then, not sufficient: it finds
+  only values the vault holds.
 ```
 
 The line at `:163` ("freely read config files") gains `that hold only markers`.
@@ -745,6 +773,9 @@ Write the tests, run them and quote the failures, then write the code (D8).
 | `Encoded_FormatCharacter` | the same password and `note: "hunter2\u200C-long"` (the escape written in the file) | `elsewhere` (format characters removed) |
 | `Encoded_ShortPercent` | vault holds `ab12`; `note: x ab%312 y` | `elsewhere` (the decoded copy holds `ab12` as a whole token) |
 | `FoldedValue` | `password: hunter2-long-value` and `note: >⏎  hunter2-long⏎  -value⏎` | `elsewhere` (white space removed) |
+| `HitAfterLastToken` | the vault holds the value `...` (stored with `ingest`); the file is `a: 1⏎...⏎` (a document end marker after the last token) | one `elsewhere` item at line 1, key path `a` (the last token, the scalar `1`) |
+| `HitInATokenlessFile` | the same vault; the file is `---⏎...⏎` | one item at line 1, key path `(root)` |
+| `NoCopyEqualToSource` | a value with no `%` and no format character | each text scanned once (a seam counts `Matches` calls) |
 | `CrossTokenHit` | a stored value spanning a key and its value (`ab: cd` with `ab: cd` stored) | one item at the key's line, the key's path |
 | `InsideConvertedSpan` | vault holds `ab12`; `password: "xab12y-long-value"` | converted, no `elsewhere` item for the stored value inside it |
 | `Exit3` | any `elsewhere` | exit 3 |
@@ -773,7 +804,7 @@ Write the tests, run them and quote the failures, then write the code (D1, D9, D
 | `AttachEntries_DryRunReports` | same, `--dry-run` | T72b's `would attach` lines, exit as computed |
 | `ChangedDuringRun` | `BufferObserverForTests` rewrites the file after its read | `not rewritten (it changed …)`, items `changed`, exit 3, vault written |
 | `GroupKept` [Unix] | the file's group is one of the user's supplementary groups (skip with a message when the user has none) | group unchanged after the write |
-| `GroupNotMember` [Unix] | a `keepGroup` seam whose `fchown` fails with `EPERM` | `write-failed` with D10's text naming the group, temp file gone, original unchanged |
+| `GroupNotMember` [Unix] | a `keepGroup` seam reporting a different gid and an `fchown` that fails with `EPERM` | `write-failed` with D10's text naming the group, temp file gone, original unchanged |
 | `ModeKept` [Unix] | mode 0640 | 0640 after |
 | `WindowsAttributes` [Windows] | the file has `Hidden` set | still set after the write (`File.Replace`) |
 | `ReReadFails` | `BufferObserverForTests` deletes the file after its read | `write-failed`, exit 3, vault written |
@@ -781,6 +812,13 @@ Write the tests, run them and quote the failures, then write the code (D1, D9, D
 | `StdoutFails_AfterCommit` | a console whose `Out` throws `IOException` on its first write | exit 3; stderr holds `PartialLine` with the stored, rewritten and total counts; files rewritten, vault written |
 | `SecondRenderFails_AfterCommit` | a `ReportTemplates` seam that throws on the second rendering only, every write having succeeded | exit 3, `PartialLine`, then step 10's report |
 | `SecondRenderFails_AfterAFailedWrite` | the same seam, with one file `write-failed` | exit 3, `PartialLine`, no report |
+| `SecondRenderFails_AfterAChangedFile` | the same seam, with one file skipped as `changed` (`BufferObserverForTests` rewrites it after its read) and every write that ran succeeding | exit 3, `PartialLine`, no report |
+| `CancelAfterCommit` | a seam that throws `OperationCanceledException` in the first file write | exit 3, `PartialLine` |
+| `PreviousAndCurrent_OneRun` | vault `s` rotated from `1234` to `abcd`, no `plain-type`; `a.yaml` `x: 1234` then `y: abcd`, and the same file with the two lines swapped | both orders: `plain-type` `str/str` recorded; `y` converted (`s:plain`); `x` `style-not-exact`, stored |
+| `GroupAlreadyRight` [Unix] | a setgid folder whose group the user is not in; the file has that group | rewritten, no `fchown` called (a seam counts calls), group kept |
+| `SetGidModeKept` [Unix] | a file of mode 2750 in a group the user belongs to | mode 2750 and the group kept; swapping `fchown` after the chmod fails this row |
+| `StageFails_Text` | an `IExtractVaultWriter` whose `SetValue` throws | exit 1, `VaultStageFailed`, nothing stored, no file written |
+| `WriterRefusal_PassesThrough` | the stale-write guard's `TswapException` from `Commit` | its text, then `VaultWriteFailed`; exit 1 |
 | `ConcurrentFieldChange` | a seam runs `tswap field set S consumers=x` after the unlock and before `OpenVaultForWrite` | exit 1, the planning-window text, nothing written; `S`'s field still `x` |
 | `CommitFailsPartWay` | an `IExtractVaultWriter` seam that writes the first record and then throws | exit 1, no file written; a rerun reuses the written record (`vault`) and converts every value |
 | `RenameFails_ThenRerun` | a `WriteAtomic` seam that throws on the rename for one file | that file `write-failed`, exit 3; a rerun converts it, reusing the stored values |
@@ -790,7 +828,7 @@ Write the tests, run them and quote the failures, then write the code (D1, D9, D
 | `NameAppeared` | a seam creates the planned name between plan and stage | exit 1, the planning-window text, nothing written |
 | `DeletedName_RealRun` | the vault had `a-password` and deleted it (a tombstone); `a.yaml` `password: x` | exit 0, a new secret `a-password` holding `x`, the file converted; a second run exit 0 |
 | `ReusedDeleted_InWindow` | a seam deletes a reused secret after the unlock and before `OpenVaultForWrite` | exit 1, the planning-window text, nothing written |
-| `VaultWriteFailed_Text` | the `Commit` seam throws | stderr holds `VaultWriteFailed`, never "nothing was changed" |
+| `VaultWriteFailed_Text` | the `Commit` seam throws an `IOException` | stderr holds `VaultWriteFailed` only, never "nothing was changed" |
 | `DisposeThrows_AfterCommit` | an `IExtractVaultWriter` whose `Dispose` throws after a successful commit and writes | exit 3, `PartialLine` |
 | `HardLink_NotRead` [Windows] | an input with a second hard link (`CreateHardLink`) | not read, `hard-link`, exit 2, nothing written (as on Unix) |
 | `TwoRunsAtOnce` | the second run's commit meets the stale-write guard (a seam runs another `extract` before `Commit`) | one run exits 0, the other 1 with no file written |
@@ -895,7 +933,8 @@ on all three unless it is marked **[Unix]** (`[UnixFact]`: skipped with a reason
   would replace one link and leave the plaintext in the other. **(B3a)** `ExtractFileFacts.LinkCount` on Windows reads
   `nNumberOfLinks` through `GetFileInformationByHandle` on a handle opened without following a reparse point, and
   `ExtractInputs` asks it on every OS; a file with more than one link is `hard-link`, not read, as on Unix
-  (`HardLink_NotRead`).
+  (`HardLink_NotRead`). The doc comments of `IExtractFileFacts.LinkCount` and `ExtractFileFacts` that say Windows is
+  never asked are corrected (GLM r3 minor 12).
 - **Signals and terminals:** none in B3a.
 - The `Order_*` and seam rows run everywhere; `NonDumpableOnlyAfterTheUnlock` asserts the order through the `Harden`
   seam, never the real `prctl`.
@@ -934,7 +973,7 @@ on all three unless it is marked **[Unix]** (`[UnixFact]`: skipped with a reason
   - **Input only (controller, 2026-12-07):** `StderrTemplatesTests.ExceptionLines_EachProduced_NoneExtra` (T72b, `:139-171`): its producer list loses the
     `Dispatch("a.yaml")` row (the `DryRunOnly` refusal no longer exists) and gains one producer for each new exception
     text of D11 (`AttachNotInThisVersion`, `JsonNotInThisVersion`, `VerifyFailed`, the planning-window text,
-    `VaultWriteFailed`), each
+    `VaultStageFailed`, `VaultWriteFailed`), each
     through a seam; its assertion (every template produced, none extra) is unchanged.
   - **Setup only (controller, 2026-12-07):** `NamespaceRealKernelTests` (T72b, `:52-121`, release-gating per #518): the adversarial rows run the binary as
     `extract --dry-run --json` with no vault, which from B3a fails at the unlock (exit 1, no report), and rows with a
@@ -985,13 +1024,15 @@ Manual, after the build (no automated test can do these):
 
 1. A real run over a copy of a real chart folder (not the owner's live repository), with the vault unlocked through the
    agent: the report, then `tswap run helm template … -f {{@values.yaml}}` renders the same manifests as the original.
+   D1.8 refuses a real run over any `.json` input, so a chart holding `values.schema.json` is run by naming its YAML
+   files (GLM r3 note).
 2. A file whose group is a shared group the user belongs to: group and mode kept.
 3. On Windows: a real run keeps the file's ACL (`File.Replace`) and attributes.
 4. `tswap prompt` read as an agent would: the agent rule reads clearly.
 
 ## Design ambiguities (for the controller)
 
-1. **B6 before B3.** B6 (`brief/b6`, 7e84f94) must merge first: D8 uses its `SecretMatcher.Matches`, and D13's skill text
+1. **B6 before B3.** B6 (`brief/b6`, 25b6252) must merge first: D8 uses its `SecretMatcher.Matches`, and D13's skill text
    cites `check --plaintext`. If B6's interface changes in its review, D8 follows it.
 2. **JSON between B3 and B4.** The design gives B3 YAML and B4 JSON but says nothing of a real run on JSON in between;
    D1.8 refuses it (exit 1, nothing written).
@@ -1104,3 +1145,17 @@ first, `rule add|move` second):
     `consumers` lines (GLM M6); `keepGroup` order, `EPERM`, `TerminalSafeLine` (GLM M7); Windows hard links (GLM M8);
     the `RealRun` guard (GLM M9); upper-case crash hex (GLM M10); the key's lifetime (GLM M11); a shared fill core
     allowed (GLM section 6). B6's note on `check --plaintext --json` (`scanned`) is in D13.
+- 2026-12-07, review round 3 (GLM: ready, 12 Minor; MiMo: 1 Important, 5 Minor). Controller rulings applied:
+  - **The report after `PartialLine`** (MiMo I-1): only when every planned file was rewritten, none `changed` or
+    `write-failed`; row `SecondRenderFails_AfterAChangedFile`.
+  - **`IExtractVaultWriter`** gains `Find` and `IDisposable` (MiMo M-1, GLM 6).
+  - **A hit after the last token** maps to the last token; a file with no token reports at line 1, `(root)` (MiMo M-2).
+  - **Current and previous in one run:** the current occurrence's type is recorded (MiMo M-3); row.
+  - **`keepGroup`** compares the gid first and calls `fchown` only when it differs; the `EPERM` text says the group
+    couldn't be set (MiMo M-4, GLM 3); rows `GroupAlreadyRight`, `SetGidModeKept` (GLM 7).
+  - **Two vault-write texts**, staging and commit, with the writer's own `TswapException` text passed through first
+    (MiMo M-5, GLM 10).
+  - **GLM minors adopted:** the key zeroed after staging (1); the agent told to run `check --plaintext --json` (2); the
+    re-read buffer zeroed (4); `OperationCanceledException` caught after the commit (5); copies not composed, stated as a
+    residual, and copies equal to their source skipped (8); the set-aside item's `name` (9); one edit per line (11);
+    citations and doc comments (12); the `values.schema.json` note in manual check 1.
