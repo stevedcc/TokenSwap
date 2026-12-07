@@ -212,7 +212,7 @@ public class ExtractCommandTests
             Warning: these files are in a git work tree. Rewriting them doesn't remove the values from git history: treat them as exposed, rotate them, and mark each one with 'tswap burn <name> <reason>'.
             Nothing was changed: these files still hold every value listed.
 
-            """.Replace("\r\n", "\n"), stdout.Replace("pass_[key]", "pass_[key]"));
+            """.Replace("\r\n", "\n"), stdout);
         Assert.DoesNotContain("hunter2", stdout);
     }
 

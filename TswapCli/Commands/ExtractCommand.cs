@@ -101,7 +101,8 @@ internal sealed class ExtractCommand : ICliCommand
         if (json)
             ctx.Console.Out.WriteLine(System.Text.Json.JsonSerializer.Serialize(Json(result), CliJsonContext.Default.ExtractReport));
         else
-            foreach (var line in TextReport(result))
+            // Rendered whole before the first write, so a failure while rendering leaves stdout empty (exit 1 means empty).
+            foreach (var line in TextReport(result).ToList())
                 ctx.Console.Out.WriteLine(line);
         return exit;
     }

@@ -245,6 +245,8 @@ internal static class ReportTemplates
         foreach (var reason in new[]
         {
             "<x> is writable by its group or others", "<x> isn't root's 0600 regular file", "the new <x> couldn't be renamed into place",
+            "<x> can't be checked", "<x> can't be made", "<x> can't be made 0755", "<x> can't be locked", "<x> can't be written",
+            "<x> can't be made 0644",
             "<x>: the top level must be a JSON object",
         })
             lines.Add(DetectionRulesFile.Refusal(reason));

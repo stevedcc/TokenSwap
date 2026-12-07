@@ -100,6 +100,34 @@ internal sealed class FailingRename(IRulesFileSystem inner) : IRulesFileSystem
     public void FsyncFolder(string folder) => inner.FsyncFolder(folder);
 }
 
+/// <summary>The real file system with single calls replaced (PR #521 review, MiMo r1 F5: the write's failure texts).</summary>
+internal sealed class Faulty(IRulesFileSystem inner) : IRulesFileSystem
+{
+    public Func<string, RulesStat?, RulesStat?> LStatOverride = (_, s) => s;
+    public Func<string, int, int> MkdirOverride = (_, e) => e;
+    public Func<string, int, int> ChmodOverride = (_, e) => e;
+    public bool LockFails, WriteFails;
+    public string? RealPath(string path, out int errno) => inner.RealPath(path, out errno);
+    public RulesStat? LStat(string path) => LStatOverride(path, inner.LStat(path));
+    public IRulesFile? OpenNoFollow(string path, out int errno) => inner.OpenNoFollow(path, out errno);
+    public int MakeDirectory(string path, UnixFileMode mode) => MkdirOverride(path, inner.MakeDirectory(path, mode));
+    public int Chmod(string path, UnixFileMode mode) => ChmodOverride(path, inner.Chmod(path, mode));
+    public IDisposable? TryLock(string path, out bool heldElsewhere)
+    {
+        heldElsewhere = false;
+        return LockFails ? null : inner.TryLock(path, out heldElsewhere);
+    }
+    public IReadOnlyList<string> ListNames(string folder) => inner.ListNames(folder);
+    public void Delete(string path) => inner.Delete(path);
+    public void CreateExclusive(string path, byte[] bytes)
+    {
+        if (WriteFails) throw new IOException("no space");
+        inner.CreateExclusive(path, bytes);
+    }
+    public void Rename(string from, string to) => inner.Rename(from, to);
+    public void FsyncFolder(string folder) => inner.FsyncFolder(folder);
+}
+
 /// <summary>A file system whose mkdir finds the folder made by a concurrent run (EEXIST).</summary>
 internal sealed class ConcurrentMkdir(IRulesFileSystem inner) : IRulesFileSystem
 {
@@ -177,6 +205,27 @@ public class ExtractRuleCommandTests
             f.WriteRules("{}");
             f.FileSystem = new FailingRename(f.FileSystem);
         }, DetectionRulesFile.Refusal("the new detection-rules.json couldn't be renamed into place")),
+        new("folder-unchecked", ["add", "key-word", "zz"], f => f.FileSystem = new Faulty(f.FileSystem)
+            { LStatOverride = (p, st) => p == f.Folder ? null : st }, DetectionRulesFile.Refusal("<x> can't be checked")),
+        new("mkdir", ["add", "key-word", "zz"], f => f.FileSystem = new Faulty(f.FileSystem) { MkdirOverride = (_, _) => 13 },
+            DetectionRulesFile.Refusal("<x> can't be made")),
+        new("chmod-folder", ["add", "key-word", "zz"], f => f.FileSystem = new Faulty(f.FileSystem)
+            { ChmodOverride = (p, e) => p == f.Folder ? 1 : e }, DetectionRulesFile.Refusal("<x> can't be made 0755")),
+        new("lock-failed", ["add", "key-word", "zz"], f =>
+        {
+            f.WriteRules("{}");
+            f.FileSystem = new Faulty(f.FileSystem) { LockFails = true };
+        }, DetectionRulesFile.Refusal("<x> can't be locked")),
+        new("write", ["add", "key-word", "zz"], f =>
+        {
+            f.WriteRules("{}");
+            f.FileSystem = new Faulty(f.FileSystem) { WriteFails = true };
+        }, DetectionRulesFile.Refusal("<x> can't be written")),
+        new("chmod-temporary", ["add", "key-word", "zz"], f =>
+        {
+            f.WriteRules("{}");
+            f.FileSystem = new Faulty(f.FileSystem) { ChmodOverride = (p, e) => p.EndsWith(".tmp", StringComparison.Ordinal) ? 1 : e };
+        }, DetectionRulesFile.Refusal("<x> can't be made 0644")),
         new("busy", ["add", "key-word", "zz"], f =>
         {
             f.WriteRules("{}");

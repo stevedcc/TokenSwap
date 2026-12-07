@@ -415,6 +415,8 @@ public class DetectionTests
         Assert.True(Comment($"# tswap: db  {Ghp}\nk: v\n"));
         Assert.True(Comment($"# tswap: {Ghp}\nk: v\n"));
         Assert.True(Comment("", "// AccountKey=abc\n{\"k\": 1}"));
+        // PR #521 review (GLM r1 M-1): a token wholly inside one percent-escape run is still a hit.
+        Assert.True(Comment("# old %67%68%70%5F%61%62%63%64%65%66%67%68%2Ex\nk: v\n"));
     }
 
     // ---------------------------------------------------------------- keys

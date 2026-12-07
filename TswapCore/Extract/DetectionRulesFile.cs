@@ -615,10 +615,23 @@ internal sealed partial class RealRulesFileSystem : IRulesFileSystem
         _ => ExtractEntryType.Other,
     }, s.Mode, s.Uid);
 
+    // Linux open(2) flags (v6.17). x86-64 uses include/uapi/asm-generic/fcntl.h (O_NOFOLLOW 00400000); arm64 overrides
+    // four of them in arch/arm64/include/uapi/asm/fcntl.h (O_DIRECTORY 040000, O_NOFOLLOW 0100000, O_DIRECT 0200000,
+    // O_LARGEFILE 0400000). RulesOpenFlagsTests pins these.
+    internal const int LinuxX64NoFollow = 0x20000;
+    internal const int LinuxArm64NoFollow = 0x8000;
+    internal const int LinuxNonBlock = 0x800;
+    internal const int LinuxNoCtty = 0x100;
+    internal const int LinuxCloexec = 0x80000;
+
+    /// <summary>O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC on Linux for <paramref name="architecture"/>.</summary>
+    internal static int LinuxOpenFlags(Architecture architecture) =>
+        (architecture == Architecture.Arm64 ? LinuxArm64NoFollow : LinuxX64NoFollow) | LinuxNonBlock | LinuxNoCtty | LinuxCloexec;
+
     private static int OpenFlags =>
         OperatingSystem.IsMacOS()
             ? 0x100 | 0x4 | 0x20000 | 0x1000000
-            : (RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? 0x8000 : 0x20000) | 0x800 | 0x100 | 0x80000;
+            : LinuxOpenFlags(RuntimeInformation.ProcessArchitecture);
 
     public IRulesFile? OpenNoFollow(string path, out int errno)
     {

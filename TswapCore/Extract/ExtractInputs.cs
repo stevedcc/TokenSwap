@@ -121,10 +121,11 @@ public sealed class ExtractInputs
         var resolved = new List<string>(paths.Count);
         foreach (var path in paths)
         {
-            var full = Path.GetFullPath(path, currentDirectory);
-            if (Examine(full) is ExtractEntryType.Missing)
+            // An empty argument names nothing (Path.GetFullPath would make it the current folder): the missing-path refusal.
+            var full = path.Length == 0 ? null : Path.GetFullPath(path, currentDirectory);
+            if (full is null || Examine(full) is ExtractEntryType.Missing)
                 throw new TswapException($"{OutputRedaction.Path(path).Text}: no such file or folder; nothing was read.");
-            resolved.Add(full);
+            resolved.Add(full!);
         }
         return resolved;
     }
@@ -150,7 +151,11 @@ public sealed class ExtractInputs
             }
             else if (type is ExtractEntryType.Directory)
             {
-                Walk(full, cwdReal, excludePaths, candidates, ref other);
+                var display = DisplayFor(full, cwdReal, out var relative, out _);
+                if (relative && ExcludedFolder(display, excludePaths))
+                    candidates.Add(new Candidate(full, true, Named: true, Fixed: InputReasons.Excluded));
+                else
+                    Walk(full, cwdReal, excludePaths, candidates, ref other);
             }
             else
             {
@@ -465,7 +470,8 @@ public sealed class ExtractInputs
     private static bool IsBelow(string path, string root)
     {
         var withSep = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
-        return path.StartsWith(withSep, StringComparison.Ordinal);
+        // Windows paths compare ignoring case (PR #521 review, GLM r1 M-6); Unix paths are ordinal.
+        return path.StartsWith(withSep, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
     }
 
     /// <summary>The nearest folder at or above <paramref name="folder"/> holding a `.git` folder or file.</summary>

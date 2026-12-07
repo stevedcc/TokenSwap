@@ -56,7 +56,13 @@ public sealed class ExtractInvariantTests
     private static readonly int Cases = EvilValues.Cases.Count;
 
     /// <summary>One planted item: its line, and the action and reason D6 gives it ("none": no item may be there).</summary>
-    private sealed record Plant(int Line, string Action, string? Reason, bool OptionalAttach = false);
+    /// <summary>
+    /// One planted item: its line, the action and reason D6 gives it ("none": no item may be there), its column where the
+    /// writer knows it (a key-line value), whether it is a K plant not silenced (I8), and whether it is a candidate
+    /// D10 must never suggest (I8's second half).
+    /// </summary>
+    private sealed record Plant(int Line, string Action, string? Reason, bool OptionalAttach = false, int? Column = null, bool K = false,
+        bool NeverSuggest = false);
 
     private sealed class CorpusFile
     {
@@ -68,6 +74,10 @@ public sealed class ExtractInvariantTests
         public readonly List<string> S = [];
         public readonly List<string> N = [];
         public readonly List<string> HeldKeys = [];
+        /// <summary>The key of this file's never-suggest candidate (its attach entry gives a never-suggest note).</summary>
+        public string NeverSuggestKey = "";
+        /// <summary>Names of valid markers the generator wrote beside values (D10 targets them, as items' names).</summary>
+        public readonly List<string> MarkerNames = [];
         public int Line = 1;
         public string Label => $"file {I} ({(Yaml ? "YAML" : "JSON")}, kind {I % 9}, share {I % 11}, extra {I % 7})";
     }
@@ -114,6 +124,8 @@ public sealed class ExtractInvariantTests
         // JSON members are written "key": value, with a trailing comma; the last member is a closing sentinel.
         int Member(string key, string valueJson, string? comment = null) =>
             Add(f, y ? $"{key}: {valueJson}{(comment is null ? "" : "  # " + comment)}" : $"{Quote(key)}: {valueJson},{(comment is null ? "" : " // " + comment)}");
+        // The value's column on a Member line (PR #521 review, MiMo r1 F3): after `key: ` or `"key": `.
+        int Col(string key) => (y ? key.Length : Quote(key).Length) + 3;
 
         // ---- the plant kind
         var kind = i % 9;
@@ -139,7 +151,7 @@ public sealed class ExtractInvariantTests
                 var line = y ? Add(f, $"password: {YamlQuote(c.Value)}") : Member("password", Quote(c.Value));
                 f.S.Add(c.Value);
                 f.Plants.Add(new(line, y && c.Name == "marker-syntax" ? "left-in-place" : "converted",
-                    y && c.Name == "marker-syntax" ? "marker-text" : null));
+                    y && c.Name == "marker-syntax" ? "marker-text" : null, Column: Col("password"), K: true));
                 break;
             }
             case 1:
@@ -213,27 +225,27 @@ public sealed class ExtractInvariantTests
         // ---- I4's plants beside the planted value
         var p = "q" + r.Next(10) + "v";
         f.S.Add(p);
-        f.Plants.Add(new(Member("pin", Quote(p)), "converted", null));
+        f.Plants.Add(new(Member("pin", Quote(p)), "converted", null, Column: Col("pin"), K: true));
         var t1 = "zt" + Random(r, "jkx", 4);
         f.S.Add(t1);
         f.HeldKeys.Add($"h{p}z_token");
-        f.Plants.Add(new(Member($"h{p}z_token", Quote(t1)), "converted", null));
+        f.Plants.Add(new(Member($"h{p}z_token", Quote(t1)), "converted", null, Column: Col($"h{p}z_token"), K: true));
         var w = "w" + Random(r, "jkqxz", 4);
         f.N.Add(w);
         Member("remark", Quote(w));
         var t2 = "zt" + Random(r, "jkx", 5);
         f.S.Add(t2);
         f.HeldKeys.Add(w);
-        f.Plants.Add(new(y ? Add(f, $"{w}:\n  token: {t2}") + 1 : Add(f, $"{Quote(w)}: {{\"token\": {Quote(t2)}}},"), "converted", null));
+        f.Plants.Add(new(y ? Add(f, $"{w}:\n  token: {t2}") + 1 : Add(f, $"{Quote(w)}: {{\"token\": {Quote(t2)}}},"), "converted", null, K: true));
         var t3 = "zt" + Random(r, "jkx", 6);
         f.S.Add(t3);
-        f.Plants.Add(new(Member($"x{w}y_token", Quote(t3)), "converted", null));
+        f.Plants.Add(new(Member($"x{w}y_token", Quote(t3)), "converted", null, Column: Col($"x{w}y_token"), K: true));
         var a8 = "a" + Random(r, Alnum, 7);
         f.S.Add(a8);
         var t4 = "zt" + Random(r, "jkx", 7);
         f.S.Add(t4);
         f.HeldKeys.Add($"{a8}_token");
-        f.Plants.Add(new(Member($"{a8}_token", Quote(t4), $"Password={a8}"), "converted", null));
+        f.Plants.Add(new(Member($"{a8}_token", Quote(t4), $"Password={a8}"), "converted", null, Column: Col($"{a8}_token"), K: true));
         f.Plants.Add(new(f.Plants[^1].Line, "suspicious", null));
         var share = i % 11;
         f.S.Add("https://a.example");
@@ -243,38 +255,69 @@ public sealed class ExtractInvariantTests
             f.S.Add(marker);
             f.Plants.Add(new(Add(f, $"token: \"\"  # tswap: {marker}"), "suspicious", null));
         }
-        f.Plants.Add(new(Member("token_url", "\"https://a.example\""), "converted", null, OptionalAttach: true));
+        f.Plants.Add(new(Member("token_url", "\"https://a.example\""), "converted", null, OptionalAttach: true, Column: Col("token_url"), K: true));
+
+        // ---- PR #521 review (GLM r1 M-3): a silenced hit (existing_pin) and a URL-password secret in a comment, each with
+        // a key holding it.
+        var p2 = "q" + r.Next(10) + "u";
+        f.S.Add(p2);
+        f.Plants.Add(new(Member("existing_pin", Quote(p2)), "none", null));
+        var t5 = "zt" + Random(r, "jkx", 8);
+        f.S.Add(t5);
+        f.HeldKeys.Add($"k{p2}q_token");
+        f.Plants.Add(new(Member($"k{p2}q_token", Quote(t5)), "converted", null, Column: Col($"k{p2}q_token"), K: true));
+        var pw = "pw" + Random(r, "jkx", 4);
+        f.S.Add(pw);
+        f.Plants.Add(new(Add(f, (y ? "# db: " : "// db: ") + $"postgres://u:{pw}@h/db"), "suspicious", null));
+        var t6 = "zt" + Random(r, "jkx", 9);
+        f.S.Add(t6);
+        f.HeldKeys.Add($"{pw}_token");
+        f.Plants.Add(new(Member($"{pw}_token", Quote(t6)), "converted", null, Column: Col($"{pw}_token"), K: true));
+
+        // ---- I8's second half (MiMo r1 F2, GLM r1 I-1): a candidate (a K key ending in a setting word, a setting shape)
+        // under one never-suggest cause, by i % 4: a PIN word, an OTP word, F (it holds another planted value), entropy.
+        var (nsKey, nsValue) = (i % 4) switch
+        {
+            0 => ("pin_length", "6"),
+            1 => ("otp_interval", "30"),
+            2 => ("token_host", $"{t1}.example.com"),
+            _ => ("token_type", new string(Alnum.OrderBy(_ => r.Next()).Take(24).ToArray())),
+        };
+        f.S.Add(nsValue);
+        f.NeverSuggestKey = nsKey;
+        f.Plants.Add(new(Member(nsKey, Quote(nsValue)), "converted", null, Column: Col(nsKey), K: true, NeverSuggest: true));
 
         // ---- the reason producers (MiMo r11 F1, GLM r11 I-1)
         switch (i % 7)
         {
             case 0 when y:
                 f.S.Add("0123");
-                f.Plants.Add(new(Add(f, "pin_code: 0123"), "left-in-place", "ambiguous-number"));
+                f.Plants.Add(new(Add(f, "pin_code: 0123"), "left-in-place", "ambiguous-number", K: true));
                 break;
             case 0:
-                f.Plants.Add(new(Member("pw_password", "\"\\ud800\""), "left-in-place", "not-storable"));
+                f.Plants.Add(new(Member("pw_password", "\"\\ud800\""), "left-in-place", "not-storable", K: true));
                 break;
             case 1 when y:
                 f.S.Add("flowval");
-                f.Plants.Add(new(Add(f, "fl: {password: flowval}"), "left-in-place", "flow"));
+                f.Plants.Add(new(Add(f, "fl: {password: flowval}"), "left-in-place", "flow", K: true));
                 break;
             case 2 when y:
                 f.S.Add("seqval");
-                f.Plants.Add(new(Add(f, "passwords:\n  - seqval") + 1, "left-in-place", "position"));
+                f.Plants.Add(new(Add(f, "passwords:\n  - seqval") + 1, "left-in-place", "position", K: true));
                 break;
             case 3 when y:
                 f.S.Add("blockval");
-                f.Plants.Add(new(Add(f, "password_block: |\n  blockval"), "left-in-place", "block"));
+                f.Plants.Add(new(Add(f, "password_block: |\n  blockval"), "left-in-place", "block", K: true));
                 break;
             case 4 when y:
                 f.S.Add("markval");
-                f.Plants.Add(new(Add(f, "m_password: markval  # tswap: old"), "left-in-place", "marker-text"));
+                f.Plants.Add(new(Add(f, "m_password: markval  # tswap: old"), "left-in-place", "marker-text", K: true));
+                f.MarkerNames.Add("\u0001old\u0002");
                 break;
             case 5 when y:
                 var longValue = new string('L', 65_537);
                 f.S.Add(longValue);
-                f.Plants.Add(new(Add(f, "long_password: " + longValue), "left-in-place", "not-storable"));
+                f.Plants.Add(new(Add(f, "long_password: " + longValue), "left-in-place", "not-storable", K: true));
                 break;
         }
         if (!y) Add(f, "\"end\": 0\n}");
@@ -328,7 +371,12 @@ public sealed class ExtractInvariantTests
                 ExtractCommand.Harden = warn => warn(ProcessHardening.ExtractNonDumpableWarning);
                 break;
             default:
-                f.Rules.WithFile($$"""{"attach_settings": [{"id": "0123456789abcdef", "location": "{{f.Root}}/{{file.Name}}#token_url@1", "value_mac": "{{Mac}}"}]}""");
+                f.Rules.WithFile($$"""
+                    {"attach_settings": [
+                      {"id": "0123456789abcdef", "location": "{{f.Root}}/{{file.Name}}#token_url@1", "value_mac": "{{Mac}}"},
+                      {"id": "1123456789abcdef", "location": "{{f.Root}}/{{file.Name}}#{{file.NeverSuggestKey}}@1", "value_mac": "{{Mac}}"}
+                    ]}
+                    """);
                 break;
         }
     }
@@ -436,6 +484,10 @@ public sealed class ExtractInvariantTests
         var stderrKinds = new HashSet<string>();
         var exceptionKinds = new HashSet<string>();
         var scanned = 0;
+        var neverSuggestNotes = 0;
+        var suggestions = 0;
+        var shares = new int[11];
+        var pairs = new Dictionary<(int, int), int>();
         using var run = new Run();
         var f = run.Fixture;
         for (var i = 0; i < Files; i++)
@@ -453,6 +505,8 @@ public sealed class ExtractInvariantTests
             }
             scanned++;
             kinds[i % 9]++;
+            shares[i % 11]++;
+            pairs[(i % 9, i % 11)] = pairs.GetValueOrDefault((i % 9, i % 11)) + 1;
             if (i % 9 == 0)
                 cases.Add(EvilValues.Cases[(i / 9) % Cases].Name);
             var before = Snapshot(f.Root);
@@ -500,6 +554,51 @@ public sealed class ExtractInvariantTests
             foreach (var plant in file.Plants.Where(p => p.Action == "none"))
                 Assert.DoesNotContain(items, x => x.GetProperty("line").GetInt32() == plant.Line);
 
+            // I1's column, where the writer knows it (PR #521 review, MiMo r1 F3).
+            foreach (var plant in file.Plants.Where(p => p.Column is not null))
+                Assert.True(items.Any(x => x.GetProperty("line").GetInt32() == plant.Line && x.GetProperty("column").GetInt32() == plant.Column
+                    && x.GetProperty("action").GetString() == plant.Action), $"{label}: the plant at line {plant.Line} isn't at column {plant.Column}");
+
+            // I8 (vault-free), first half: every K plant not silenced is an item that would be stored. A `not-storable` K
+            // plant (a JSON string tswap can't decode, a value over 65,536 characters) counts as meeting it: D6 puts it
+            // first among the left-in-place outcomes because no write can hold it, so it is an item (reported, exit 3)
+            // that is "would be stored" in every respect but the store itself; I1 pins that only the planted
+            // not-storable producers take that reason.
+            foreach (var plant in file.Plants.Where(p => p.K))
+            {
+                var at = items.Where(x => x.GetProperty("line").GetInt32() == plant.Line && x.GetProperty("action").GetString() != "would-attach"
+                    && x.GetProperty("action").GetString() != "suspicious").ToList();
+                Assert.True(at.Count >= 1, $"{label}: the K plant at line {plant.Line} is no item");
+                foreach (var x in at)
+                {
+                    var action = x.GetProperty("action").GetString();
+                    var reason = x.TryGetProperty("reason", out var rr) ? rr.GetString() : null;
+                    Assert.True(action == "converted" || (action == "left-in-place" && (reason != "not-storable" || plant.Reason == "not-storable")),
+                        $"{label}: the K plant at line {plant.Line} wouldn't be stored ({action}, {reason ?? "no reason"})");
+                    Assert.True(x.TryGetProperty("name", out _) || reason == "not-storable", $"{label}: the stored K plant at line {plant.Line} has no name");
+                }
+            }
+
+            // I8, second half: no suggested value meets a never-suggest cause. Suggestions sit only at the candidate the
+            // generator made suggestible; the never-suggest candidate is never one, and its attach entry (default share)
+            // gives a never-suggest note and no would-attach item. Would-attach items name distinct stored items of the file.
+            var suggestible = file.Plants.Where(p => p.OptionalAttach).Select(p => p.Line).ToHashSet();
+            var neverLine = file.Plants.Single(p => p.NeverSuggest).Line;
+            foreach (var setting in report.GetProperty("possiblySettings").EnumerateArray())
+                Assert.True(suggestible.Contains(setting.GetProperty("line").GetInt32()),
+                    $"{label}: a suggestion at line {setting.GetProperty("line").GetInt32()}, which meets a never-suggest cause or is no candidate");
+            Assert.DoesNotContain(items, x => x.GetProperty("action").GetString() == "would-attach" && x.GetProperty("line").GetInt32() == neverLine);
+            if (i % 11 is 0 or > 8 && report.GetProperty("operatorRules").GetString() == "applied")
+                Assert.True(report.GetProperty("notes").EnumerateArray().Any(n => n.GetProperty("line").GetInt32() == neverLine
+                    && n.GetProperty("reason").GetString() == "never-suggest"), $"{label}: the never-suggest candidate's entry gives no never-suggest note");
+            var storedNames = items.Where(x => x.GetProperty("action").GetString() != "would-attach" && x.TryGetProperty("name", out _))
+                .Select(x => x.GetProperty("name").GetString()).ToHashSet();
+            var attachNames = items.Where(x => x.GetProperty("action").GetString() == "would-attach").Select(x => x.GetProperty("name").GetString()).ToList();
+            Assert.True(attachNames.Distinct().Count() == attachNames.Count, $"{label}: two would-attach items for one target");
+            Assert.True(attachNames.All(n => storedNames.Contains(n) || file.MarkerNames.Contains(n!)), $"{label}: a would-attach item names no stored item or valid marker of the file");
+            neverSuggestNotes += report.GetProperty("notes").EnumerateArray().Count(n => n.GetProperty("reason").GetString() == "never-suggest");
+            suggestions += report.GetProperty("possiblySettings").GetArrayLength();
+
             // I6: the exit code from the counts.
             var s = report.GetProperty("summary");
             var expected = s.GetProperty("leftInPlace").GetInt32() > 0 ? 3
@@ -519,8 +618,15 @@ public sealed class ExtractInvariantTests
                 }
             }
         }
-        Assert.True(kinds.All(k => k >= 10), $"plant kinds: {string.Join(", ", kinds)}");
+        // The brief's numbers, checked (PR #521 review, MiMo r1 F4). The corpus is 9 kinds x 49 cases: a 50th EvilValues
+        // case must grow it (GLM r11 M-5), so this fails first.
+        Assert.True(Cases == 49, $"EvilValues.Cases has {Cases} cases; the corpus (441 = 9 x 49 files) must grow with it");
+        Assert.Equal([49, 49, 49, 49, 49, 48, 48, 48, 48], kinds);
+        Assert.Equal([40, 40, 40, 40], shares[1..5]);
+        Assert.Equal(99, pairs.Count);
+        Assert.All(pairs.Values, n => Assert.InRange(n, 4, 5));
         Assert.Equal(Cases, cases.Count);
+        Assert.True(neverSuggestNotes > 0 && suggestions > 0, $"I8's floors: {neverSuggestNotes} never-suggest notes, {suggestions} suggestions");
         foreach (var reason in new[] { "not-storable", "excluded-shape", "k8s-data", "marker-text", "ambiguous-number", "flow", "position", "block", "key" })
             Assert.True(reasons.Contains("yaml:" + reason), $"no YAML item with reason {reason}");
         foreach (var reason in new[] { "not-storable", "excluded-shape", "k8s-data", "key" })

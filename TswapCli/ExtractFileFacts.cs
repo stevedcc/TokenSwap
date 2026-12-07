@@ -30,8 +30,15 @@ internal sealed class ExtractFileFacts : IExtractFileFacts
     {
         if (!OperatingSystem.IsWindows())
             return BrokerNative.LStat(path) is { Type: BrokerNative.EntryType.Symlink };
-        var info = new FileInfo(path);
-        return info.Exists || Directory.Exists(path) ? (info.Attributes & FileAttributes.ReparsePoint) != 0 : false;
+        // The entry's own attributes (a dangling link has them too: PR #521 review, MiMo r1 F8).
+        try
+        {
+            return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return false;
+        }
     }
 
     public ExtractEntryType? EntryType(string path)

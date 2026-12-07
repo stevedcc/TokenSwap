@@ -1019,8 +1019,9 @@ key, a JWT, a vendor token such as `ghp_…` or `sk_live_…` even glued inside 
 password, `NAME=value` with a secret name, also once percent-decoded and without invisible characters); a value under
 `data:` or `stringData:` of a Kubernetes Secret; and a capability URL (a webhook, an `ntfy.sh` topic, a tunnel host,
 or any URL under a key such as `webhook_url`). One stated gap: an `sk-` or `hf_` token glued straight after a letter
-or digit (`revokedsk-…`) isn't found. A long random-looking value, or a value with a secret's shape that sits in a
-comment or a key, is reported as **suspicious**: it is listed but would not be stored.
+or digit (`revokedsk-…`) isn't found. A long random-looking value, a secret in a comment, or a
+long random-looking mapping key is reported as **suspicious**: it is listed but would not be stored. A mapping key
+with a secret's shape (`ghp_…: x`) is listed as left in place: it would be stored, but a marker can't replace a key.
 
 **What exclusions do.** A reference (`${VAR}`, `{{ .Values.x }}`, `vault:…`, `ref+…://…`), an empty value, a YAML
 null or boolean, and a key ending in `name`, `ref`, `file` or `path` or holding the word `existing` are not converted.

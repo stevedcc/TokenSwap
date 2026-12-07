@@ -13,7 +13,20 @@ public readonly record struct ShapeMatch(int Start, int End, int SecretStart, in
 public sealed record DecodedCopy(string Text, int[] Map)
 {
     /// <summary>The original text's span that <c>[start, end)</c> of this copy was decoded from.</summary>
-    public (int Start, int End) Original(int start, int end) => (Map[start], Map[end]);
+    /// A match that starts and ends inside one percent-escape run (whose characters all map to the run's start) maps to
+    /// that whole run, never to an empty span (PR #521 review, GLM r1 M-1).
+    public (int Start, int End) Original(int start, int end)
+    {
+        var (s, e) = (Map[start], Map[end]);
+        if (e == s && end > start)
+        {
+            var k = end;
+            while (k < Map.Length - 1 && Map[k] == s)
+                k++;
+            e = Map[k] > s ? Map[k] : Map[^1];
+        }
+        return (s, e);
+    }
 
     public override string ToString() => $"DecodedCopy(length {Text.Length})";
 }

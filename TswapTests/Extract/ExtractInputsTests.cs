@@ -113,6 +113,16 @@ public sealed class ExtractInputsTests : IDisposable
     }
 
     [Fact]
+    public void ADanglingLink_IsASymlink()
+    {
+        // PR #521 review (MiMo r1 F8): a link whose target is gone is still named a link, on every OS.
+        var link = Path.Combine(_root, "gone.yaml");
+        File.CreateSymbolicLink(link, Path.Combine(_root, "nothing-here.yaml"));
+        var (result, _) = Run(paths: link);
+        Assert.Equal(InputReasons.Symlink, Single(result).Reason);
+    }
+
+    [Fact]
     public void ExcludedFolder_IsListedOnce_AndNotDescendedInto()
     {
         Write("node_modules/a/b.yaml");
@@ -122,6 +132,26 @@ public sealed class ExtractInputsTests : IDisposable
         Assert.Equal("node_modules/", entry.DisplayPath);
         Assert.Equal(InputReasons.Excluded, entry.Reason);
         Assert.Equal(0, calls.Yaml);
+    }
+
+    [Fact]
+    public void ANamedFolder_AnExcludedFolderMatches_IsListedOnce()
+    {
+        // PR #521 review (GLM r1 M-2).
+        Write("node_modules/a/b.yaml");
+        var (result, calls) = Run(exclude: ["node_modules/**"], paths: Path.Combine(_root, "node_modules"));
+        var entry = Single(result);
+        Assert.Equal(("node_modules/", InputReasons.Excluded), (entry.DisplayPath, entry.Reason));
+        Assert.Equal(0, calls.Yaml);
+    }
+
+    [Fact]
+    public void AnEmptyPath_IsTheMissingPathRefusal()
+    {
+        // PR #521 review (GLM r1 M-4): Path.GetFullPath("") throws; it must be D2's refusal, not D12's internal error.
+        var inputs = new ExtractInputs(ExtractFileFacts.Instance);
+        var ex = Assert.Throws<TswapException>(() => inputs.Resolve([""], _root));
+        Assert.Equal(": no such file or folder; nothing was read.", ex.Message);
     }
 
     [Fact]

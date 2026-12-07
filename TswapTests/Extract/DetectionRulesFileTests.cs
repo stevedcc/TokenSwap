@@ -320,6 +320,27 @@ public class DetectionRulesFileTests
 }
 
 /// <summary>
+/// PR #521 review (MiMo r1 F1, rejected with evidence): the open flags differ per Linux architecture. Linux v6.17's
+/// arch/arm64/include/uapi/asm/fcntl.h defines O_DIRECTORY 040000, O_NOFOLLOW 0100000 (0x8000), O_DIRECT 0200000 and
+/// O_LARGEFILE 0400000; x86-64 takes include/uapi/asm-generic/fcntl.h, where O_NOFOLLOW is 00400000 (0x20000). These
+/// facts pin the constants, so a later "fix" that unifies them fails here.
+/// </summary>
+public class RulesOpenFlagsTests
+{
+    [Fact]
+    public void NoFollow_IsPerArchitecture()
+    {
+        Assert.Equal(0x20000, RealRulesFileSystem.LinuxX64NoFollow);
+        Assert.Equal(0x8000, RealRulesFileSystem.LinuxArm64NoFollow);
+        Assert.Equal(0x800, RealRulesFileSystem.LinuxNonBlock);
+        Assert.Equal(0x100, RealRulesFileSystem.LinuxNoCtty);
+        Assert.Equal(0x80000, RealRulesFileSystem.LinuxCloexec);
+        Assert.Equal(0x20000 | 0x800 | 0x100 | 0x80000, RealRulesFileSystem.LinuxOpenFlags(System.Runtime.InteropServices.Architecture.X64));
+        Assert.Equal(0x8000 | 0x800 | 0x100 | 0x80000, RealRulesFileSystem.LinuxOpenFlags(System.Runtime.InteropServices.Architecture.Arm64));
+    }
+}
+
+/// <summary>
 /// Brief T72b (#171), Task 5: the operator file's trust checks over the real file system (<see cref="RealRulesFileSystem"/>),
 /// with the test's own uid trusted and the walk stopping at its temp folder.
 /// </summary>
