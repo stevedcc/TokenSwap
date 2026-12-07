@@ -14,7 +14,7 @@ Read AGENTS.md and CLAUDE.md first, then:
 - `TswapCli/Commands/CheckCommand.cs` (all of it: the argument check `:15-18`, the marker scan `:20`, the early return
   with no markers `:22-32`, the unlock `:34-35`, the metadata load `:40-43`, `WriteText` `:52-100`, `WriteJson`
   `:104-139`);
-- `TswapCore/Check.cs` (`ScanFile` `:34-75` with its silent skip `:38-46` and T73's JSON path `:48-51`, `ScanJson`,
+- `TswapCore/Check.cs` (`ScanFile` `:34-73` with its silent skip `:38-46` and T73's JSON path `:48-51`, `ScanJson`,
   `ExcludedDirs` `:176-177`, `ScanPath` `:184-197`, `EnumerateFiles` `:200-212`);
 - `TswapCli/Commands/RedactCommand.cs:21-27` and `TswapCli/Commands/FingerprintRedaction.cs:19-28` (the metadata-only
   unlock and the fail-closed matcher: unreadable records and records without fingerprints refuse);
@@ -27,7 +27,7 @@ Read AGENTS.md and CLAUDE.md first, then:
   throw for input and keep no input text in a failure; JSON lines count LF only, `:36-40`);
 - `TswapCore/Broker/BrokerNative.cs` (`RealPath` `:186`, `LStat` `:224-264`);
 - `TswapCli/CliJson.cs` (`CheckEntry` `:19-21`, `CheckReport` `:23`, `WhenWritingNull` in the source-generation options);
-- `TswapCore/Validation.cs` (`TerminalSafeLine` `:108`, `ShortValueLength` `:176`);
+- `TswapCore/Validation.cs` (`TerminalSafeLine` `:108`, `ShortValueLength` `:177`);
 - tests: `TswapTests/RedactWithoutDecryptingTests.cs` (the vault seams `ValueDecrypted`/`RecordDecrypted`,
   `InitFormatTwo`, the refusal text `:76-78`), `TswapTests/CommandArgumentErrorTests.cs:17-53` (`ErrorLine` uses
   `Environment.NewLine`), `TswapTests/FieldCommandTests.cs:43-45` (the `Lf` helper), `TswapTests/RecordVaultTestSupport.cs`
@@ -84,16 +84,20 @@ The design's agent rule (B3) makes `check --plaintext` passing a necessary condi
   whose name's last part (after the final `.`, ignoring case) is `yaml` or `yml` is also read with `YamlScalarReader`,
   given **the same decoded text** the raw scan used, and one whose last part is `json` or `jsonc` with
   `JsonScalarReader`, given the UTF-8 bytes of that text (zeroed with `Array.Clear` in a `finally`, as `Check.ScanJson`
-  does). Then each decoded scalar's value (keys included) and each comment's text is scanned on its own, so an escaped
+  does). Then each decoded scalar (values and keys) is scanned on its own, so an escaped
   spelling (`"Kv8-moth-R\x61in-27"`, `"Kv8-moth-R\u0061in-27"`, `'it''s-…'`, a folded or block scalar) is found; and
   each decoded scalar value holding a space, tab, CR or LF is scanned once more with those four characters removed,
   which matches the matcher's white-space-stripped variant of a multi-line value that YAML folding turned into spaces.
-  No other format is decoded (the design's stated limit).
+  Comments are covered by the raw scan: the readers don't decode comment text (YAML and JSON have no escapes in
+  comments), so the raw scan already sees exactly what is there, and they get no second scan (controller ruling on
+  MiMo r2 F1). JSON number, `true`, `false` and `null` tokens have no escapes and no decoded `Value`; the raw scan covers
+  them. No other format is decoded (the design's stated limit).
 - **D3, one report per place.** Per file, each `(line, token)` is reported once. Lines are counted on one rule for both
   scans: line breaks are `\r\n`, `\n` and a lone `\r`, over the decoded text. The raw scan reports the line of the
-  span's first character. A decoded hit is reported at the line of its scalar's or comment's start offset (YAML:
+  span's first character. A decoded hit is reported at the line of its scalar's start offset (YAML:
   `Start` is a UTF-16 offset into the text given, which has no BOM; JSON: `Start` is a byte offset into the UTF-8 bytes,
-  turned into a character offset with `Encoding.UTF8.GetCharCount(bytes, 0, Start)`), so a CR-only JSON file gets the
+  turned into a character offset with `Encoding.UTF8.GetCharCount(bytes, 0, Start)`, computed once for each scalar
+  that has a decoded hit), so a CR-only JSON file gets the
   same lines from both scans (the reader's own `Line` counts LF only and is not used). A decoded hit is reported **only
   for a token the raw scan didn't find anywhere in that file**: a token found raw is the same occurrence seen twice, and
   any other escaped copy of it shows up on the next run once the raw one is gone (the exit code is 1 until then either
@@ -103,8 +107,10 @@ The design's agent rule (B3) makes `check --plaintext` passing a necessary condi
   plaintext scan (`Check.cs:176-177`; design, GLM r4 M8). Hidden files and folders are walked: a folder is listed with
   `new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false, RecurseSubdirectories = false,
   ReturnSpecialDirectories = false }` (.NET's default options skip dot-names on Unix and `Hidden`/`System` entries on
-  Windows), the whole listing materialised inside one `try`. Entries are visited in ordinal order of their full path.
-  Each entry is classified **without following links**, before anything is opened, and **every outcome is either
+  Windows), the whole listing materialised inside one `try`. Entries are visited in ordinal order of their full path,
+  **one at a time: each entry is classified and then, if it is a regular file, opened and scanned before the next entry
+  is classified** (no pass classifies a whole folder first). Each entry is classified **without following links**,
+  before it is opened, and **every outcome is either
   scanned, walked, counted or reported**; none is dropped:
 
   | Entry | Unix (`BrokerNative.LStat`) | Windows (`FileSystemInfo`) | Outcome |
@@ -113,6 +119,7 @@ The design's agent rule (B3) makes `check --plaintext` passing a necessary condi
   | folder | `Directory` | `Directory`, `LinkTarget` null | walked (or `.git`: not walked) |
   | link | `Symlink` | `LinkTarget` non-null (a symbolic link or a junction) | D4a |
   | other | `Socket`, `Other` (FIFO, device) | `Device` | `unreadable` `NotRegular`, never opened |
+  | name not readable | the listed name holds U+FFFD (a Linux name that isn't valid UTF-8, which .NET decodes lossily, so `LStat` of it would say `Missing`); checked before `LStat` | (Windows names are UTF-16) | `unreadable` `CouldNotExamine` |
   | gone | `Missing` (deleted after the listing) | `FileNotFoundException`/`DirectoryNotFoundException` | `unreadable` `Vanished` |
   | unknown | `LStat` null (any other error, e.g. `EACCES`) | `IOException`/`UnauthorizedAccessException` from the attributes or `LinkTarget` | `unreadable` `CouldNotExamine` |
 
@@ -125,17 +132,23 @@ The design's agent rule (B3) makes `check --plaintext` passing a necessary condi
     or `final.Exists` is false (dangling, or a target that can't be examined): `unreadable` `LinkUnresolved`. A link
     whose target can't be reached is never a silent skip;
   - otherwise its real path is `BrokerNative.RealPath(link)` (Unix; null gives `LinkUnresolved`) or
-    `Path.GetFullPath(final.FullName)` (Windows). Inside the root's real path: not followed and **counted**
-    (`skippedLinks`), because the walk reaches the target on its own. Outside: `unreadable` `LinkOutside`, and the
-    target is never opened.
+    `Path.GetFullPath(final.FullName)` (Windows). Inside the root's real path and not under a folder named exactly
+    `.git` below the root: not followed and **counted** (`skippedLinks`), because the walk reaches the target on its own.
+    Inside but under such a `.git` folder (`l.txt` → `.git/config`), which the walk never enters: `unreadable`
+    `LinkIntoGit`. Outside: `unreadable` `LinkOutside`. In every case the target is never opened.
   - "Inside": equal to the root's real path, or starting with it followed by the directory separator, where the
     separator is appended only when the root doesn't already end with one (so a root of `/` contains everything);
-    ordinal on Linux, `OrdinalIgnoreCase` on Windows and macOS.
+    ordinal on Linux, `OrdinalIgnoreCase` on Windows and macOS. Residuals of the comparison, both fail-safe or narrow:
+    on a case-sensitive APFS volume a link to a sibling folder whose name differs from the root's only by case counts
+    as inside (and that folder isn't walked); on Windows `Path.GetFullPath` doesn't resolve a linked folder *inside* a
+    path, so with a linked parent an inside link can be reported `LinkOutside` (noise, never a miss).
 
   **The root** (the path given). Before the vault is unlocked: its real path is `BrokerNative.RealPath(path)` (Unix) or
   `Path.GetFullPath` of the path, or of `ResolveLinkTarget(true)` when it is a link (Windows). If that fails because
   nothing is there (Unix `LStat` of the path, or of a link's target, is `Missing`; Windows: neither `File.Exists` nor
-  `Directory.Exists`): `Path not found: <path>`, exit 1, the text `Check.ScanPath` uses. Any other failure:
+  `Directory.Exists`): `Path not found: <path>`, exit 1, the text `Check.ScanPath` uses. Any other failure (Unix:
+  `RealPath` null with the path present; either OS: `IOException`, `UnauthorizedAccessException`, `ArgumentException`
+  or `NotSupportedException` from the resolution, e.g. a character Windows forbids):
   `Can't resolve the real path of <path>; nothing was read.`, exit 1. The real path is then classified as an entry:
   a regular file is scanned alone, a folder is walked, anything else is refused: `<path> is not a regular file or
   folder; nothing was read.`, exit 1. A link given as the path is followed, as plain `check` follows it. Reported file
@@ -143,9 +156,12 @@ The design's agent rule (B3) makes `check --plaintext` passing a necessary condi
 - **D5, reading a file.** A regular file is opened read-only (`FileShare.Read`), after its classification. At most
   `MaxScanBytes + 1` bytes are read (16 MiB, `16 * 1024 * 1024`): a file that yields more is `unreadable`
   `TooLargeToScan` and its text is not scanned, so a file that grew after the listing can't take more memory. The bytes
-  are decoded as `File.ReadAllText` decodes (a BOM selects UTF-8, UTF-16 LE/BE or UTF-32 and is dropped; otherwise
-  UTF-8, invalid bytes become U+FFFD), then the byte buffer is zeroed. An `IOException` or
-  `UnauthorizedAccessException` while opening or reading is `unreadable` `CouldNotRead`; the exception's message is
+  are decoded as `File.ReadAllText` decodes: `new StreamReader(new MemoryStream(bytes, 0, n), Encoding.UTF8,
+  detectEncodingFromByteOrderMarks: true).ReadToEnd()` (a BOM selects UTF-8, UTF-16 LE/BE or UTF-32 and is dropped;
+  otherwise UTF-8, invalid bytes become U+FFFD), then the byte buffer is zeroed. A `FileNotFoundException` or
+  `DirectoryNotFoundException` while opening is `Vanished` (on both OSes, so a file deleted between classification and
+  open gives the same text as one deleted before); any other `IOException` or `UnauthorizedAccessException` while
+  opening or reading is `unreadable` `CouldNotRead`; the exception's message is
   never kept or printed. A folder whose listing throws either is `unreadable` `CouldNotList`, and nothing under it is
   walked. Any other exception propagates (exit 1 through `CliRunner`).
   **Residuals, stated once here:**
@@ -167,7 +183,12 @@ The design's agent rule (B3) makes `check --plaintext` passing a necessary condi
   `yaml`/`yml`/`json`/`jsonc` file whose escaped spellings weren't looked for is `unreadable` (exit 2), because it
   couldn't be fully checked; its raw text is still scanned and its raw hits reported:
   - larger than `MaxParseBytes` (4 MiB, as T72's `extract` inputs; exactly that is parsed): `TooLargeToParse`, line 0;
-  - its reader returns a `Failure` (`parse-error`, `too-deep`, `internal-error`): `NotYaml` or `NotJson`, at line 0.
+  - its reader returns a `Failure` (`parse-error`, `too-deep`, `internal-error`): `NotYaml` or `NotJson`, at line 0;
+  - (JSON) the read succeeds but a string or property name couldn't be decoded: a scalar with `IsKey` or
+    `JsonType == JsonTokenType.String` whose `Value` is null (`JsonScalarReader.TryGetString` returns null, for
+    example, for an unpaired surrogate escape `\uD800`; the read is then not a `Failure`): `NotJson`, line 0, once per
+    file. YAML has no such case: its scalar `Value` is never null (`YamlScalarReader`'s builder `Value` is `required
+    string`), and an escape YamlDotNet can't decode fails the parse, which is the `Failure` row.
 
   **Cost:** a Helm chart's `templates/*.yaml` (Go template syntax, not YAML) never passes: each is `unreadable` and the
   run exits 2. The way through is to check the rendered output, or the values files alone (`extract` also lists Helm
@@ -193,8 +214,10 @@ The design's agent rule (B3) makes `check --plaintext` passing a necessary condi
   records lacking fingerprints refuses with `'check --plaintext' recognises secrets by their fingerprints, and N
   record(s) in this vault have none yet (…). … The file was not read.`, exit 1, and the sentence is true. No value is
   decrypted. Then **one** walk, `PlaintextScan.Scan`, reads every file once; **the markers come from the same text**
-  (`Check.ScanContent`, Task 1), for every regular file read whose path below the root has no folder named `bin`,
-  `obj` or `node_modules` (plain `check`'s marker skips, `OrdinalIgnoreCase` as today). `Check.ScanPath` isn't called,
+  (`Check.ScanContent`, Task 1), for every regular file read whose path below the root has no folder in plain
+  `check`'s `ExcludedDirs` (`.git`, `bin`, `obj`, `node_modules`, `OrdinalIgnoreCase` as today; the walk never enters
+  `.git` itself, so a `.GIT` folder, which the plaintext scan does walk, is still skipped for markers as plain `check`
+  skips it). `Check.ScanPath` isn't called,
   so plain `check`'s walk never opens a FIFO, a device, a link's target or an unlistable folder under `--plaintext`.
   For a tree with no links, no non-regular entries and nothing unreadable, the marker results equal plain `check`'s
   (pinned in Task 2). Where they differ, `--plaintext` is the stricter: an unreadable file is reported instead of
@@ -207,9 +230,13 @@ The design's agent rule (B3) makes `check --plaintext` passing a necessary condi
   [--plaintext] [--json]`. This refuses `check a b` and `check a --plain`, which plain `check` accepts today by
   ignoring them (the evidence above: a mistyped flag passes silently). A path starting with `--` is named `./--x`.
 - **D11, what output holds.** A report line holds a path, a line number, a token or one of the fixed problem texts, or a
-  marker line as T73 prints it. Under `--plaintext`, a marker's shown tail (`MarkerRef.Shown`, which echoes a bad or
-  dotted marker's text, e.g. `# tswap: db.<value>`) and its `Problem` are passed through `matcher.Redact` before they
-  are printed or put in the JSON, so a stored value written into a marker prints as its label. Every file header is
+  marker line as T73 prints it. A marker's name is `[a-zA-Z0-9_-]+` (`MarkerSyntax.cs:29`), so a generated value can
+  itself be a marker name (`# tswap: Kv8-moth-Rain-27`, status `missing`), and a bad or dotted marker echoes its tail
+  (`# tswap: db.<value>`). So under `--plaintext` **every** marker's printed text is redacted first and made printable
+  after: text `Shown` and JSON `name` are `Validation.Printable(matcher.Redact(Tail.Length > 0 || Problem is not null ?
+  Tail : SecretName))` (the raw text is redacted before `Printable` turns non-ASCII into `?`, which would stop a
+  non-ASCII value matching), and `Problem` is `matcher.Redact(Problem)`. Marker words come from a closed list and are
+  printed as they are. Every file header is
   printed through `Validation.TerminalSafeLine` (a file name may hold LF on Unix). **Residual:** file and folder names
   are printed as they are (JSON: as the path), and the scan doesn't look at names: a file named after a value prints
   that value, as it shows on disk and in `ls`. Plain `check`'s output is unchanged.
@@ -229,7 +256,7 @@ public IReadOnlyList<MatchedSpan> Matches(string content) =>
 
 `Redact` is unchanged. `MatchedSpan`'s default `ToString` prints offsets, a token and a kind: no value.
 
-**`TswapCore/Check.cs`**: split `ScanFile` (`:34-75`) into the read and the rest, so the marker rules run on text
+**`TswapCore/Check.cs`**: split `ScanFile` (`:34-73`) into the read and the rest, so the marker rules run on text
 already read:
 
 - `private static List<MarkerRef> ScanLines(string filePath, string[] lines)`: today's body from `:48` on, unchanged;
@@ -238,7 +265,7 @@ already read:
   where `SplitLines` splits as `File.ReadAllLines` does (`StreamReader.ReadLine`: on `\r\n`, `\n` and a lone `\r`; a
   final line without a break is kept; a break at the end adds no empty line; empty text gives no lines);
 - `public static bool SkipsForMarkers(string relativePath)`: true when a folder part of the path (not the file name) is
-  in `ExcludedDirs`.
+  in `ExcludedDirs` (`.git`, `bin`, `obj`, `node_modules`, `OrdinalIgnoreCase`), plain `check`'s set.
 
 **`TswapCore/PlaintextScan.cs`** (new):
 
@@ -283,6 +310,7 @@ The problem texts are constants in `PlaintextScan` (`internal const string`), ex
 | `NotRegular` | `not a regular file; not read` |
 | `LinkOutside` | `a link to a path outside the folder; not followed` |
 | `LinkUnresolved` | `a link whose target couldn't be resolved or doesn't exist; not followed` |
+| `LinkIntoGit` | `a link into a .git folder; not followed` |
 | `TooLargeToScan` | `larger than 16 MiB; not scanned` |
 | `TooLargeToParse` | `larger than 4 MiB; escaped spellings not checked` |
 | `NotYaml` | `not valid YAML as tswap reads it; escaped spellings not checked` |
@@ -345,7 +373,7 @@ replaced by `RedactProcessor.Label(token, kind)`, then `\r\n` turned into `\n`, 
 (`Assert.True(equal, caseName)`).
 
 **`ScanContent` agreement** (same test class, a second generated test): for files with LF, CRLF and CR-only breaks,
-with and without a final break, empty, a `.json` file holding a `:json` marker and a `.yaml` file with markers under a
+with and without a final break, empty, with a UTF-8 BOM and with a UTF-16 LE BOM, a `.json` file holding a `:json` marker and a `.yaml` file with markers under a
 Secret's `data:`, `Check.ScanContent(path, File.ReadAllText(path))` equals `Check.ScanFile(path)` (records compared
 field by field).
 
@@ -353,7 +381,7 @@ field by field).
 
 Same matcher. Each row builds a folder under the test's own temporary folder and asserts `Findings` exactly (path
 relative to the root, line, token or problem), `FilesScanned` and `SkippedLinks`. The size rows set
-`MaxScanBytesForTests` = 1024 and `MaxParseBytesForTests` = 256 (restored in `Dispose`), and one assertion pins the
+`MaxScanBytesForTests` = 1024 and `MaxParseBytesForTests` = 256, and one assertion pins the
 defaults (`MaxScanBytes == 16 * 1024 * 1024`, `MaxParseBytes == 4 * 1024 * 1024`).
 
 | Folder | Findings | Scanned | Links |
@@ -379,9 +407,14 @@ defaults (`MaxScanBytes == 16 * 1024 * 1024`, `MaxParseBytes == 4 * 1024 * 1024`
 | `link.txt` → `real.txt` in the root holding the value | `db` in `real.txt` only | 1 | 1 |
 | `loop/` → the root itself; `a.txt` with the value | `db` in `a.txt` only (no loop) | 1 | 1 |
 | `dangling.txt` → a missing path | `LinkUnresolved` for `dangling.txt` | 0 | 0 |
+| `l.txt` → `.git/config` (inside the root, holding the value) | `LinkIntoGit` for `l.txt`; `.git/config` never opened | 0 | 0 |
+| `a.json`: `{"k":"\uD800Kv8-moth-R\u0061in-27"}` (an unpaired surrogate escape, then the value escaped) | `NotJson` only | 1 | 0 |
+| `b.json`: `{"\uDC00x":1}` (an undecodable property name) | `NotJson` only | 1 | 0 |
+| (Linux) a file whose name is the byte `0xFF` then `.txt`, made by running `/bin/sh` with the argument `-c` and the script `printf x > "$(printf '\377').txt"` (return early without `/bin/sh`) | `CouldNotExamine` for it | 0 | 0 |
 | `l1` → `l2`, `l2` → `l1` (a link loop) | `LinkUnresolved` for both | 0 | 0 |
 | (Unix) `sock`, a bound `UnixDomainSocketEndPoint` socket file | `NotRegular` for `sock`; never opened | 0 | 0 |
-| an entry that `LStat` reports `Missing` (a classification seam is not added: delete `gone.txt` from `OpenReadForTests` while the walk opens `a.txt`, ordinal before it) | `Vanished` for `gone.txt`; `db` in `a.txt` | 1 | 0 |
+| an entry deleted after the listing (no classification seam: `OpenReadForTests` deletes `gone.txt` while the walk opens `a.txt`, ordinal before it; this relies on D4's one-entry-at-a-time order) | `Vanished` for `gone.txt` (Unix: `LStat` `Missing`; Windows: the attributes read throws `FileNotFoundException`); `db` in `a.txt` | 1 | 0 |
+| a file deleted between its classification and its open (`OpenReadForTests` throws `FileNotFoundException` for `a.txt`) | `Vanished` for `a.txt` | 0 | 0 |
 | the root is a file `a.txt` holding the value twice on line 3 and once on line 5 | `db` line 3, `db` line 5 | 1 | 0 |
 | the root is a link to a folder holding `a.txt` with the value | `db` in `a.txt` (path under the link's name) | 1 | 0 |
 | `a.yaml`: `a: "Kv8-moth-R\x61in-27"` on line 2 and `b: Kv8-moth-Rain-27` on line 4 | `db` line 4 only (D3) | 1 | 0 |
@@ -404,12 +437,21 @@ or folder; nothing was read.`).
 - Permissions: the `000` and `0600` rows run on Linux and macOS only (return early on Windows, which has no mode bits,
   and when privileged); `OpenReadForTests` gives `CouldNotRead` on every OS.
 - Links: made with `File.CreateSymbolicLink`/`Directory.CreateSymbolicLink`. On Windows a row whose link can't be made
-  (`UnauthorizedAccessException` or `IOException` from the call, no Developer Mode outside CI) returns early; CI's
-  Windows runner is elevated and makes them, so they run there. A junction isn't made (no .NET API); D4's `LinkTarget`
+  returns early only for `UnauthorizedAccessException`, or an `IOException` whose `HResult` is
+  `ERROR_PRIVILEGE_NOT_HELD` (`unchecked((int)0x80070522)`): no Developer Mode outside CI. Any other exception (a link
+  that already exists, a bad path) fails the test. CI's Windows runner is elevated and makes them, so they run there. A junction isn't made (no .NET API); D4's `LinkTarget`
   rule covers it untested, stated in the commit. macOS: the temporary folder is under `/var`, a link to `/private/var`;
   the root's real path and the targets' real paths both resolve it, and expected paths are compared relative to the
   root as given.
-- Sockets: Linux and macOS only.
+- Sockets: Linux and macOS only. A Unix socket path is limited to 104 bytes on macOS (108 on Linux), so the socket rows
+  bind in a short folder of their own, `Path.Combine("/tmp", "b6-" + 8 random hex)`, removed in `Dispose`.
+- The non-UTF-8 name row: Linux only (macOS APFS refuses such names; Windows names are UTF-16).
+
+**Test hygiene.** Every class that sets `OpenReadForTests`, `MaxScanBytesForTests` or `MaxParseBytesForTests` is in
+`[Collection(StaticSeamCollection.Name)]` (the convention for classes that set process-wide seams) and resets all three
+to null in `Dispose`. Rows that set a mode (`000`, `0600`) restore `0700`/`0600` on what they changed in `Dispose`,
+before the temporary folder is deleted, so the recursive delete can't fail; the same in the command tests under
+`FleetMachine`.
 
 **Break-it-once** (each in the commit message):
 1. Scan only the raw text (drop D2's decoded scan): the `double-hex`, `unicode-escape`, `escaped-key`, `single-doubled`,
@@ -426,6 +468,8 @@ or folder; nothing was read.`).
 8. Skip a dangling link silently: the `dangling.txt` row fails.
 9. Catch the read failure and skip the file: the `OpenReadForTests` row fails.
 10. Report a parse failure nothing (the round-1 rule): `t.yaml` and `big2.yaml` fail.
+10a. Skip JSON scalars whose `Value` is null: the two surrogate-escape rows fail.
+10b. Count an inside link into `.git` as `skippedLinks`: the `.git/config` link row fails.
 11. Read the whole stream without the bound: the growing-stream row fails.
 12. In `Matches`, call `Entries(…, wholeTokenShortValues: false)` instead of `Select`: `short-in-word` fails.
 
@@ -480,7 +524,8 @@ public sealed record CheckReport(List<CheckEntry> Results, int Ok, int Warning, 
 ```
 
 A plaintext finding is `CheckEntry(file, line, token, "plaintext")`; an unreadable one `CheckEntry(file, line, "",
-"unreadable", Problem: text)`; a bad marker's `name` and `problem` are the redacted forms (D11). Entries in the text
+"unreadable", Problem: text)`; under `--plaintext` **every** marker entry's `name` is D11's redacted, printable form, and `problem` is redacted (a
+plain `check` entry is unchanged). Entries in the text
 order above. `ok`, `warning` and `missing` count the marker results as today; the four new members are set (0
 included).
 
@@ -491,7 +536,9 @@ included).
 through `ReplaceLineEndings("\n")` before any comparison** (the `Lf` helper of `FieldCommandTests.cs:43-45`): `WriteLine`
 ends lines with `Environment.NewLine`, `\r\n` on Windows. Expected paths are built with `Path.Combine`. JSON output is
 compared after `JsonDocument.Parse` (property by property), never as a string, so Windows paths' escaped backslashes
-don't matter. Every row also asserts that stdout and stderr contain neither `Kv8-moth-Rain-27` nor its base64, and every
+don't matter. Every row also asserts that stdout and stderr contain neither `Kv8-moth-Rain-27` nor its base64, with
+`Assert.True(!text.Contains(v, StringComparison.Ordinal), "<row name>")` (never `Assert.DoesNotContain`, which prints the
+whole text on failure), and every
 successful `--plaintext` row that no value was decrypted (`ValueDecrypted` empty) while metadata was read.
 
 | Arguments, files | Exit | Outcome |
@@ -500,11 +547,13 @@ successful `--plaintext` row that no value was decrypted (`ValueDecrypted` empty
 | `check a.yaml` (same file; reference for D9) | 0 | `No # tswap: markers found.`; no YubiKey challenge (`Challenges` empty) |
 | `check b.yaml --plaintext`, `x: ""  # tswap: db` ⏎ `old: Kv8-moth-Rain-27` | 1 | `✓ db (line 1)` then `✗ db (line 2) — PLAINTEXT…`; summary `1 ok, 0 warning(s), 0 missing, 1 plaintext, 0 unreadable` |
 | `check --json --plaintext b.yaml` | 1 | JSON: results `[{file,line 1,name db,status ok},{file,line 2,name db,status plaintext}]`, `ok 1, warning 0, missing 0, plaintext 1, unreadable 0, scanned 1, skippedLinks 0` |
-| marker parity: a folder with ok, missing, burned and `data:` markers, a `bin/` marker file and a `.json` `:json` marker, no plaintext, no links | 1 | the marker lines of `check --plaintext` equal plain `check`'s (same lines, same counts `ok`/`warning`/`missing`) |
+| marker parity: a folder with ok, missing, burned and `data:` markers, a `bin/` marker file and a `.json` `:json` marker, no plaintext, no links | 1 | the marker lines of `check --plaintext` equal plain `check`'s **as a set** of (file, line text) pairs (plain `check` orders files culture-sensitively, `--plaintext` ordinally), and the counts `ok`/`warning`/`missing` are equal |
 | `check --plaintext c.yaml`, after `ingest --rotate db` (new value `Zr4-lamp-Fog-81`), holding the old value | 1 | `✗ db:previous (line 1) — PLAINTEXT…`; neither value in output |
 | `check --plaintext c.yaml` after `burn db`, holding the current value | 1 | `✗ db (line 1) — PLAINTEXT…` |
 | `check --plaintext d.yaml` (marker for a burned secret, no plaintext) | 2 | `⚠ … BURNED`; `0 plaintext` |
 | `check --plaintext e.yaml`: `x: ""  # tswap: db.Kv8-moth-Rain-27` (a dotted marker holding the value) | 1 | the `BAD MARKER` line shows `db.[REDACTED: db]`; the value is in no output; the line is also a `PLAINTEXT` finding |
+| `check --plaintext --json f.yaml`: `x: ""  # tswap: Kv8-moth-Rain-27` (the value as a marker name) | 1 | text run: `✗ [REDACTED: db] (line 1) — NOT FOUND` and a `PLAINTEXT` line; JSON run: that entry's `name` is `[REDACTED: db]`, `status` `missing`; the value in no output |
+| `check --plaintext g.yaml` after `ingest uni` = `Kv8-möth-Rain-27` (non-ASCII), `x: ""  # tswap: db.Kv8-möth-Rain-27` | 1 | the `BAD MARKER` line shows `db.[REDACTED: uni]` (redacted before `Printable`), not `db.Kv8-m?th-Rain-27`; neither the value nor its `?` form in any output |
 | a folder with an ok marker file and `a.txt` made unreadable through `OpenReadForTests` | 2 | `⚠ UNREADABLE: couldn't be read; not scanned` under `a.txt`; JSON run: `status unreadable`, `name ""`, `problem` that text, `unreadable 1` |
 | the same plus `b.txt` holding the value | 1 | both lines (`plaintext` beats `unreadable`) |
 | the same plus a missing-secret marker instead | 1 | both lines |
@@ -542,6 +591,8 @@ passes extra arguments to `check` (searched at 5d8f389 and 345ae68: every call i
    exception) and the FIFO row times out.
 5. Keep the early "No # tswap: markers found." return with `--plaintext`: the first row fails.
 6. Print `Shown` unredacted: the dotted-marker row fails.
+6a. Redact only bad markers' JSON `name`: the value-as-name row fails.
+6b. Redact after `Printable` (redact `Shown`): the non-ASCII row fails.
 7. Print headers raw: the LF file name row fails.
 
 ## Task 3: docs
@@ -565,8 +616,24 @@ passes extra arguments to `check` (searched at 5d8f389 and 345ae68: every call i
   - file names aren't searched, and are printed as they are;
   - a large tree (`node_modules`) takes time, so name a narrower path when you can.
 
-  And that passing it is **necessary, not sufficient** before an agent reads files `extract` left plaintext in (design,
-  "The agent rule").
+  - a value whose white space differs from the file's (a one-line value wrapped over lines, a multi-line value written
+    on one line) is found in YAML and JSON scalars through the stripped scan, but elsewhere only where the file's text
+    equals the stored value's white-space-stripped form exactly;
+  - records fingerprinted by an older variant set are matched with the variants they have (a note says so, and the
+    run can still exit 0): `sudo tswap vault reindex` adds the rest;
+  - archives, databases and other binary files are read as text: a value stored compressed or in a binary encoding
+    isn't found;
+  - comments in YAML and JSON are scanned as raw text (they have no escapes).
+
+  It adds two statuses (`plaintext`, `unreadable`) and four counts to `--json`: a consumer that switches on `status`
+  sees values it may not know. Passing it is **necessary, not sufficient** before an agent reads files `extract` left
+  plaintext in (design, "The agent rule").
+
+  **In older versions** (a paragraph like T73's "Marker words in older versions", `docs/commands.md:346`): tswap 0.3.x
+  and every build before this one ignores `--plaintext` and any other argument after the path, so `check <path>
+  --plaintext` runs plain `check` and can exit 0 over a file full of plaintext (it prints `No # tswap: markers found.`).
+  A caller must confirm it ran the new check: the text output ends with a `Scanned N file(s) …` line, and the `--json`
+  output has a `scanned` member; without them, the check didn't run.
 - `docs/agent-integration.md:30`'s table: one row after `check <path>`: `` `check --plaintext <path>` `` | Find stored
   values left in plain text | Requires unlocked vault to match values; reveals which secret and line, as `redact`'s
   labels do |.
@@ -584,7 +651,7 @@ Kept by the controller; each is fail-closed or neutral and stated in the body:
 4. Strict arguments (D10): `check a b` and `check a --plain` are usage errors, plain `check` included.
 5. Separate JSON counts (Task 2): `plaintext`, `unreadable`, `scanned`, `skippedLinks`, omitted in plain `check`'s JSON.
 6. Marker skips kept (D8): under `--plaintext` the markers come from the one walk's text, minus `bin`, `obj` and
-   `node_modules`; the plaintext scan walks those too. (Round 1's "marker walk unchanged, run first" is replaced: it
+   `node_modules` (plain `check`'s `ExcludedDirs`, `.git` included); the plaintext scan walks all but `.git`. (Round 1's "marker walk unchanged, run first" is replaced: it
    opened FIFOs, devices and link targets and threw on unlistable folders, GLM r1 I1, MiMo r1 3.)
 7. The text line format (Task 2): `✗ NAME (line N) — PLAINTEXT value of a stored secret`, in `check`'s own ` — `
    style.
@@ -594,7 +661,11 @@ feasibility argument in D6: they are `unreadable`.
 
 **For B3:** `SecretMatcher.Matches` is the shared primitive for B3's `elsewhere` scan: B3 finds stored values outside
 a convertible scalar with it rather than a second matcher, so `check --plaintext`, `redact` and `extract` agree on what
-plaintext is.
+plaintext is. **And:** the skill text B3 adds must not trust an exit 0 from a tswap older than this one, which ignores
+`--plaintext` (docs, "In older versions"). B3 tells the agent to run `check --plaintext --json <path>` (once per path) and treat the
+result as passing only when the exit is 0 **and** the JSON has a `scanned` member (an old binary prints plain `check`'s
+JSON, which has none); the version (`tswap --version` at least 0.4.0) is a second check, not the only one, since a
+development build reports `0.4.0-pre-<commit>` before B6 lands.
 
 ## File ownership
 
@@ -620,6 +691,10 @@ plaintext is.
 - Sharing the walk with T72b's `ExtractInputs` (a later refactor once both are merged).
 - A time budget or streaming for very large trees; a size cap above 16 MiB.
 - Any change to `redact`, `tocomment` or `run`.
+- Plain `check` still prints a bad or dotted marker's tail as written (`MarkerRef.Shown`), so a value written into a
+  marker shows under plain `check` and `check --json` today (pre-existing since T73; MiMo r2 F6). B6 redacts it under
+  `--plaintext` only; making plain `check` redact too needs the vault opened for every marker line and is a follow-up
+  issue for the controller, not this brief.
 
 ## Amendment history
 
@@ -655,3 +730,25 @@ plaintext is.
   - GLM M12: an explicit stack.
   - MiMo 8: the metadata load and `ThrowIfAnyUnreadable` come from `Matcher` only.
   - MiMo 9a, 9c: the escaped-key shape; whole-text assertions never print the texts.
+- **2026-12-07, round 3 (GLM r2 + MiMo r2):**
+  - GLM C1: a JSON string or property name the reader can't decode (`Value` null) makes the file `NotJson` (D6); YAML
+    has no such case (stated); two walk rows; break-it-once 10a.
+  - GLM I1: under `--plaintext` every marker's text and JSON `name` is redacted (D11); value-as-name row.
+  - GLM I2: docs "In older versions" paragraph; the B3 line on not trusting exit 0 without `scanned`.
+  - GLM M1, MiMo F2: an inside link into `.git` is `LinkIntoGit`; `.GIT` and the marker skips stated (D8).
+  - GLM M2, MiMo Q3 nit: the case-sensitive APFS and Windows linked-parent residuals (D4a).
+  - GLM M3, M4, MiMo F4: test hygiene (`StaticSeamCollection`, seams and modes reset in `Dispose`, short socket path,
+    narrow link-creation catch).
+  - GLM M5: `FileNotFoundException`/`DirectoryNotFoundException` on open is `Vanished` on both OSes; row added.
+  - GLM M5b: the root refusal's exception types named.
+  - GLM M6: redact before `Printable`; non-ASCII row.
+  - GLM M7: a non-UTF-8 name is `CouldNotExamine`; Linux row.
+  - GLM M8: no-value assertions use `Assert.True(!…Contains…, row)`.
+  - GLM M9: three docs limits added, and the new JSON statuses noted.
+  - GLM M10, MiMo F3: the parity row compares as a set.
+  - GLM M11: citations `:34-73` and `:177`.
+  - GLM pins: one entry at a time (classify, then open); the `StreamReader` decode; the JSON offset per scalar with a hit.
+  - MiMo F1 (controller ruling): decoded scalars (values and keys) only; comments are covered by the raw scan.
+  - MiMo F5: `SkipsForMarkers` and D8 both name plain `check`'s `ExcludedDirs`.
+  - MiMo F6: recorded under Out of scope as a follow-up.
+  - MiMo F7: BOM cases in the `ScanContent` agreement.
