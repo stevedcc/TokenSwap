@@ -508,6 +508,19 @@ This replaces `apply` for agents, which now needs sudo. What it does not do:
 - **`run` with a file token refuses to run as root**, so root never creates a secret file in a
   user's folder.
 
+### Detection rules for `extract`
+
+`extract` (a dry run in this version) applies extra detection rules only from `/etc/tswap/detection-rules.json`, a file
+root owns: every folder above it and the file itself must be root's and not writable by group or others, it is opened
+without following a symbolic link, and on Linux it is read only when tswap proves, from a pidfd of its own process,
+that it runs in the system's own user and mount namespaces (Linux 6.17 or later). Inside a container, a sandbox or an
+`unshare` namespace, where file ownership can be faked, the file is never opened; `extract` says so and uses its
+built-in rules. The guarantee is conditional: the harness launches tswap without instrumentation, and
+`ptrace_scope` is at least 1 or the agent is another user. Windows has no rules file yet (tswap can't check that only
+administrators can change one). A repository's `.tswap/detection.json`, which an agent can write, only adds key words:
+it can make `extract` find more, never less. Attach entries hold no value, only a MAC of one, and `extract rule list`
+never prints that MAC.
+
 ### Design rationale
 
 The `run` command's exfiltration prevention is deliberately a **shallow blocklist, not a sandbox**.
