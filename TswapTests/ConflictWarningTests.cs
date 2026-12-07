@@ -905,7 +905,7 @@ public sealed class ConflictWarningTests : IDisposable
     private (int Exit, string Out, string Err) CheckPlaintextOnA()
     {
         var file = System.IO.Path.Combine(_a.Dir, "clean.yaml");
-        File.WriteAllText(file, "x: 1\n");
+        File.WriteAllBytes(file, "x: 1\n"u8.ToArray());
         var (exit, stdout, stderr) = _a.Run("", "check", "--plaintext", file);
         return (exit, stdout.ReplaceLineEndings("\n"), stderr.ReplaceLineEndings("\n"));
     }
@@ -935,7 +935,7 @@ public sealed class ConflictWarningTests : IDisposable
 
         // Reference (no assertion change): plain check still names the secret in its summary, as it does today.
         var marker = System.IO.Path.Combine(_a.Dir, "marker.yaml");
-        File.WriteAllText(marker, "x: \"\"  # tswap: db\n");
+        File.WriteAllBytes(marker, "x: \"\"  # tswap: db\n"u8.ToArray());
         Assert.True(_a.Run("", "check", marker).Err.Contains($"set aside: {ValueName}.", StringComparison.Ordinal), "plain check names it");
     }
 

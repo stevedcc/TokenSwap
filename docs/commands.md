@@ -368,7 +368,8 @@ version counts: the current value (`NAME`), the previous one (`NAME:previous`) a
 that token and the line, as `redact`'s labels already do; it never prints a value.
 
 **Where it looks.** Every regular file below the path, at any depth: hidden files and folders, `bin`, `obj` and
-`node_modules` too (plain `check` skips them for markers, and still does under `--plaintext`). A git directory's own
+`node_modules` too (plain `check` skips them, and `.git`, for markers, and still does under `--plaintext`: a marker
+under `.git` is never reported). A git directory's own
 files (`.git/config`, `COMMIT_EDITMSG`, `logs/`, hooks) are scanned, but its `objects` and `lfs` folders (git's object
 store and LFS content) are skipped and counted; a git directory is a folder holding a file `HEAD` and a folder `refs`,
 so a bare repository and a submodule's `.git/modules/<name>` count too. The raw text of every file is scanned. YAML
@@ -412,8 +413,8 @@ that have no fingerprints yet refuses (`… recognises secrets by their fingerpr
 ask the user to run `vault reindex`. Under `--plaintext`, every name and marker text printed goes through the same
 redaction first (a secret's name can itself be a stored value), a bad marker is shown without its text (its line and
 problem only), and the vault's own notices are printed redacted at the end; when the matcher can't be built they are
-withheld behind one line. The run updates the vault's own bookkeeping (the seen state), as every command that loads
-the vault does; it writes nothing else.
+withheld behind one line. The run updates the vault's own bookkeeping, as every command that loads the vault does: the
+seen state, a missing vault id in `config.json`, the seen keyring, and file modes it tightens. It writes nothing else.
 
 **Limits.**
 
@@ -447,6 +448,8 @@ the vault does; it writes nothing else.
   found. A file swapped for a FIFO between the listing and the read makes the run wait; one swapped for a link is read
   through it.
 - File names aren't searched, and are printed as they are.
+- A marker or secret name that is only part of a stored value (one word of a passphrase, a piece of a longer value)
+  isn't a stored value, so it prints as it is; a whole stored value inside a name is redacted.
 - A large tree (`node_modules`) takes time: name a narrower path when you can.
 
 Passing it is **necessary, not sufficient**, before an agent reads files that `extract` left plaintext in.

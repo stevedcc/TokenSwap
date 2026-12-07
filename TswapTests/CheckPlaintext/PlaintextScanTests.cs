@@ -311,9 +311,10 @@ public sealed class PlaintextScanTests : IDisposable
         Assert.True(File.Exists(path));
     }
 
-    /// <summary>A stream that never ends: every read fills the buffer with 'x'.</summary>
+    /// <summary>A stream that never ends: every read fills the buffer with 'x'; <see cref="Requested"/> counts the bytes asked for.</summary>
     private sealed class EndlessStream : Stream
     {
+        public long Requested { get; private set; }
         public override bool CanRead => true;
         public override bool CanSeek => false;
         public override bool CanWrite => false;
@@ -322,6 +323,7 @@ public sealed class PlaintextScanTests : IDisposable
         public override void Flush() { }
         public override int Read(byte[] buffer, int offset, int count)
         {
+            Requested += count;
             Array.Fill(buffer, (byte)'x', offset, count);
             return count;
         }
@@ -336,9 +338,12 @@ public sealed class PlaintextScanTests : IDisposable
         PlaintextScan.MaxScanBytesForTests = 1024;
         var root = NewRoot();
         Put(root, "a.txt", Value);
-        PlaintextScan.OpenReadForTests = _ => new EndlessStream();
+        var stream = new EndlessStream();
+        PlaintextScan.OpenReadForTests = _ => stream;
 
         Expect(Scan(root), "growing stream", 0, 0, 0, Problem(root, "a.txt", PlaintextScan.TooLargeToScan));
+        // The bound itself: never more than the limit plus one byte asked for.
+        Assert.True(stream.Requested <= 1025, "bytes requested: " + stream.Requested);
     }
 
     [Fact]
@@ -454,6 +459,34 @@ public sealed class PlaintextScanTests : IDisposable
         var result = await Task.Run(() => Scan(root));
 
         Expect(result, "loop", 1, 1, 0, Hit(root, "a.txt", 1));
+    }
+
+    /// <summary>PR #525 r1 (GLM): a junction (a mount point) is a link (LinkTarget non-null); mklink /J needs no privilege.</summary>
+    private static void Junction(string link, string target)
+    {
+        var start = new ProcessStartInfo("cmd.exe") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var a in new[] { "/c", "mklink", "/J", link, target })
+            start.ArgumentList.Add(a);
+        using var cmd = Process.Start(start)!;
+        cmd.StandardOutput.ReadToEnd();
+        cmd.StandardError.ReadToEnd();
+        cmd.WaitForExit();
+        Assert.True(cmd.ExitCode == 0 && Directory.Exists(link), "mklink /J");
+    }
+
+    [Fact]
+    public void Junctions_InsideAreCounted_OutsideAreReported_OnWindows()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+        var root = NewRoot();
+        Put(root, "in/a.txt", Value);
+        var outside = Path.Combine(Path.GetDirectoryName(root)!, "outside");
+        Put(outside, "b.txt", Value);
+        Junction(Path.Combine(root, "j-in"), Path.Combine(root, "in"));
+        Junction(Path.Combine(root, "j-out"), outside);
+
+        Expect(Scan(root), "junctions", 1, 1, 0, Hit(root, "in/a.txt", 1), Problem(root, "j-out", PlaintextScan.LinkOutside));
     }
 
     [Fact]

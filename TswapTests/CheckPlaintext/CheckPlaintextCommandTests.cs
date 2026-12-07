@@ -43,6 +43,7 @@ public sealed class CheckPlaintextCommandTests : IDisposable
         PlaintextScan.MaxScanBytesForTests = null;
         PlaintextScan.MaxParseBytesForTests = null;
         PlaintextScan.ListForTests = null;
+        TswapCli.Commands.CheckCommand.FlushFaultForTests = null;
         if (!OperatingSystem.IsWindows())
         {
             foreach (var path in _modeRestore)
@@ -221,6 +222,37 @@ public sealed class CheckPlaintextCommandTests : IDisposable
             .StartsWith(plainSummary + ", ", StringComparison.Ordinal), "the same marker counts");
     }
 
+    /// <summary>PR #525 r1 (MiMo M2): .git's files are scanned for plaintext, but its markers aren't reported (D8).</summary>
+    [Fact]
+    public void MarkersUnderDotGit_AreNotReported_ButItsPlaintextIs()
+    {
+        Init();
+        var file = Write(".git/m.yaml", "x: \"\"  # tswap: db\nold: Kv8-moth-Rain-27\n");
+
+        var run = Run("check", "--plaintext", _repo);
+
+        Assert.Equal(1, run.Exit);
+        Assert.True(run.Out == $"\n{file}:\n  ✗ db (line 2){Plaintext}\n" + Summary(0, 0, 0, 1, 0, 1), ".git stdout");
+        NoValue(run, ".git markers");
+    }
+
+    /// <summary>PR #525 r1 (GLM 6): a worded marker's JSON entry keeps plain check's shape: name, then words apart.</summary>
+    [Fact]
+    public void AWordedMarker_InJson_HasItsNameAndItsWords()
+    {
+        Init();
+        var file = Write("w.yaml", "x: \"\"  # tswap: db:plain\n");
+
+        var run = Run("check", "--plaintext", "--json", file);
+
+        Assert.Equal(0, run.Exit);
+        using var doc = JsonDocument.Parse(run.Out);
+        var entry = Assert.Single(doc.RootElement.GetProperty("results").EnumerateArray());
+        Assert.Equal("db", entry.GetProperty("name").GetString());
+        Assert.Equal("plain", entry.GetProperty("words").GetString());
+        Assert.Equal("ok", entry.GetProperty("status").GetString());
+    }
+
     [Fact]
     public void ThePreviousValue_IsReportedAsPrevious()
     {
@@ -374,6 +406,36 @@ public sealed class CheckPlaintextCommandTests : IDisposable
     }
 
     [Fact]
+    public void TheExceptionNet_CoversTheFlush()
+    {
+        Init();
+        var file = Write("a.txt", "nothing\n");
+        TswapCli.Commands.CheckCommand.FlushFaultForTests = () => throw new InvalidOperationException("x " + Value + " y");
+
+        var run = Run("check", "--plaintext", file);
+
+        Assert.Equal(1, run.Exit);
+        Assert.True(run.Err.Contains("x [REDACTED: db] y", StringComparison.Ordinal), "the flush's error, redacted");
+        NoValue(run, "flush net");
+    }
+
+    [Fact]
+    public void AFlushError_AfterABodyError_KeepsTheBodysError_Redacted()
+    {
+        Init();
+        var file = Write("a.txt", "nothing\n");
+        PlaintextScan.OpenReadForTests = _ => throw new TswapException("a " + Value + " b", 3);
+        TswapCli.Commands.CheckCommand.FlushFaultForTests = () => throw new InvalidOperationException("c " + Value + " d");
+
+        var run = Run("check", "--plaintext", file);
+
+        Assert.Equal(3, run.Exit);
+        Assert.True(run.Err.Contains("a [REDACTED: db] b", StringComparison.Ordinal), "the body's error, redacted");
+        Assert.True(!run.Err.Contains("c [REDACTED: db] d", StringComparison.Ordinal), "the flush's error doesn't replace it");
+        NoValue(run, "body and flush errors");
+    }
+
+    [Fact]
     public void AnExceptionBeforeTheMatcher_PrintsNoMessage()
     {
         Init();
@@ -414,7 +476,57 @@ public sealed class CheckPlaintextCommandTests : IDisposable
         NoValue(run, "line after the matcher");
     }
 
-    private void Unreadable(string path) => PlaintextScan.OpenReadForTests = p => p == path ? throw new IOException("x") : File.OpenRead(p);
+    /// <summary>
+    /// Makes the file named like <paramref name="path"/> fail to open, and returns the opens that failed. The seam is
+    /// called with the path the walk opens, under the root's real path (on macOS /private/var, while a test spells
+    /// /var), so it matches by file name; each caller asserts the seam fired, so a seam that never matches fails the row.
+    /// </summary>
+    private List<string> Unreadable(string path)
+    {
+        var name = Path.GetFileName(path);
+        List<string> failed = [];
+        PlaintextScan.OpenReadForTests = p =>
+        {
+            if (Path.GetFileName(p) != name)
+                return File.OpenRead(p);
+            failed.Add(p);
+            throw new IOException("x");
+        };
+        return failed;
+    }
+
+    /// <summary>
+    /// PR #525 r1 (macOS CI): a root given through a link, as macOS's temporary folder (/var is a link to /private/var).
+    /// The walk opens files under the root's real path; the file is still reported under the path as given.
+    /// </summary>
+    [Fact]
+    public void AnUnreadableFile_UnderARootGivenThroughALink_ExitsTwo()
+    {
+        Init();
+        Write("a.txt", "x\n");
+        var link = _m.PathOf("repo-link");
+        try
+        {
+            Directory.CreateSymbolicLink(link, _repo);
+        }
+        catch (UnauthorizedAccessException) when (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        catch (IOException e) when (OperatingSystem.IsWindows() && e.HResult == unchecked((int)0x80070522))
+        {
+            return;
+        }
+        // The file named as the user names it, through the link (on macOS every test path is spelled that way).
+        var failed = Unreadable(Path.Combine(link, "a.txt"));
+
+        var run = Run("check", "--plaintext", link);
+        Assert.True(failed.Count > 0, "the seam made the file unreadable");
+
+        Assert.Equal(2, run.Exit);
+        Assert.True(run.Out == $"\n{Path.Combine(link, "a.txt")}:\n  ⚠ UNREADABLE: couldn't be read; not scanned\n" + Summary(0, 0, 0, 0, 1, 0),
+            "linked root stdout");
+    }
 
     [Fact]
     public void AnUnreadableFile_ExitsTwo_InTextAndJson()
@@ -422,9 +534,10 @@ public sealed class CheckPlaintextCommandTests : IDisposable
         Init();
         var ok = Write("ok.yaml", "a: \"\"  # tswap: db\n");
         var a = Write("a.txt", "x\n");
-        Unreadable(a);
+        var failed = Unreadable(a);
 
         var text = Run("check", "--plaintext", _repo);
+        Assert.True(failed.Count > 0, "the seam made the file unreadable");
         var json = Run("check", "--plaintext", "--json", _repo);
 
         Assert.Equal(2, text.Exit);
@@ -443,9 +556,10 @@ public sealed class CheckPlaintextCommandTests : IDisposable
         Write("ok.yaml", "a: \"\"  # tswap: db\n");
         var a = Write("a.txt", "x\n");
         var b = Write("b.txt", Value + "\n");
-        Unreadable(a);
+        var failed = Unreadable(a);
 
         var run = Run("check", "--plaintext", _repo);
+        Assert.True(failed.Count > 0, "the seam made the file unreadable");
 
         Assert.Equal(1, run.Exit);
         Assert.True(run.Out.Contains($"\n{a}:\n  ⚠ UNREADABLE: couldn't be read; not scanned\n\n{b}:\n  ✗ db (line 1){Plaintext}\n",
@@ -459,9 +573,10 @@ public sealed class CheckPlaintextCommandTests : IDisposable
         Init();
         var m = Write("ok.yaml", "a: \"\"  # tswap: nope\n");
         var a = Write("a.txt", "x\n");
-        Unreadable(a);
+        var failed = Unreadable(a);
 
         var run = Run("check", "--plaintext", _repo);
+        Assert.True(failed.Count > 0, "the seam made the file unreadable");
 
         Assert.Equal(1, run.Exit);
         Assert.True(run.Out.Contains($"\n{a}:\n  ⚠ UNREADABLE: couldn't be read; not scanned\n\n{m}:\n  ✗ nope (line 1) — NOT FOUND\n",

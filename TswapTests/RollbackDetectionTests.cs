@@ -1944,7 +1944,7 @@ public sealed class RollbackDetectionTests : IDisposable
     private string CheckPlaintextErr(FleetMachine m)
     {
         var file = Path.Combine(m.Dir, "clean.yaml");
-        File.WriteAllText(file, "x: 1\n");
+        File.WriteAllBytes(file, "x: 1\n"u8.ToArray());
         var (exit, _, err) = m.Run("", "check", "--plaintext", file);
         Assert.Equal(0, exit);
         err = err.ReplaceLineEndings("\n");

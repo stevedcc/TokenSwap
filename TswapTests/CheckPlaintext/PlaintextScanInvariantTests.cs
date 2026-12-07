@@ -10,6 +10,7 @@ namespace TswapTests.CheckPlaintext;
 /// shape), with per-shape counters and floors, and its agreement with <c>redact</c> and with plain <c>check</c>'s marker
 /// scan. Fixtures are written as bytes; assertions compare findings, never texts holding a value.
 /// </summary>
+[Collection(StaticSeamCollection.Name)]
 public sealed class PlaintextScanInvariantTests : IDisposable
 {
     private readonly PlaintextTestMatcher _m = new();

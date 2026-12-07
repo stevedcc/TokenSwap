@@ -69,6 +69,7 @@ public sealed class CheckCommand : ICliCommand
         VaultView? view = null;
         FingerprintKeys? keys = null;
         SecretMatcher? matcher = null;
+        var flushed = false;
         try
         {
             try
@@ -84,25 +85,49 @@ public sealed class CheckCommand : ICliCommand
                 // MiMo r5 F3: a message from before the matcher exists can't be redacted, so it is never printed.
                 throw new TswapException($"'check --plaintext' couldn't load the vault ({e.GetType().Name}); nothing was read.", 1, e);
             }
+            // D11: one net around everything after the matcher exists, the flush included (PR #525 r1, MiMo I1). A
+            // body error is kept over a flush error; either goes out redacted with the exit code CliRunner would give it.
+            Exception? failure = null;
+            var exit = 0;
             try
             {
                 var scan = PlaintextScan.Scan(path, root, matcher);
                 var results = Check.CheckMarkers(scan.Markers, view);
-                return json ? WritePlaintextJson(ctx, results, scan, matcher) : WritePlaintextText(ctx, results, scan, matcher);
+                exit = json ? WritePlaintextJson(ctx, results, scan, matcher) : WritePlaintextText(ctx, results, scan, matcher);
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
-                // MiMo r4 M-2: any later message goes out redacted; the exit code is what CliRunner gives it.
-                throw new TswapException(matcher.RedactName(e.Message), e is TswapException t ? t.ExitCode : 1, e);
+                failure = e;
             }
+            flushed = true;
+            try
+            {
+                FlushAll(ctx, path, held, view, matcher);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                failure ??= e;
+            }
+            if (failure is not null)
+                throw new TswapException(matcher.RedactName(failure.Message), failure is TswapException t ? t.ExitCode : 1, failure);
+            return exit;
         }
         finally
         {
             try
             {
-                if (view is not null)
-                    FingerprintTexts.WarnFormatTwo(ctx.Console.Error, ctx.Prefix, view.FormatTwoDecoded, FormatTwoUse.Read);
-                Flush(ctx, path, held, view, matcher);
+                // Not flushed yet: no matcher (the withheld line), or a cancellation in flight, whose own error wins.
+                if (!flushed)
+                {
+                    try
+                    {
+                        FlushAll(ctx, path, held, view, matcher);
+                    }
+                    catch (Exception e) when (matcher is not null && e is not OperationCanceledException)
+                    {
+                        // A cancellation is in flight; this message can't be redacted into it, so it is dropped.
+                    }
+                }
             }
             finally
             {
@@ -112,6 +137,17 @@ public sealed class CheckCommand : ICliCommand
             }
         }
     }
+
+    /// <summary>The finally's output: the format 2 warning, then the held lines (<see cref="Flush"/>).</summary>
+    private static void FlushAll(CommandContext ctx, string path, HeldOutput held, VaultView? view, SecretMatcher? matcher)
+    {
+        if (view is not null)
+            FingerprintTexts.WarnFormatTwo(ctx.Console.Error, ctx.Prefix, view.FormatTwoDecoded, FormatTwoUse.Read);
+        Flush(ctx, path, held, view, matcher);
+    }
+
+    /// <summary>Test seam (PR #525 r1, MiMo I1): runs at the start of the flush once the matcher exists.</summary>
+    internal static Action? FlushFaultForTests;
 
     /// <summary>D8a: the held lines, redacted, then the conflict summary; or, without a matcher, one fixed line.</summary>
     private static void Flush(CommandContext ctx, string path, HeldOutput held, VaultView? view, SecretMatcher? matcher)
@@ -124,6 +160,7 @@ public sealed class CheckCommand : ICliCommand
                     $"or a plain '{ctx.Prefix} check {Validation.TerminalSafeLine(path)}' to see them.");
             return;
         }
+        FlushFaultForTests?.Invoke();
         foreach (var item in held.Items)
         {
             if (item.Record is { } record)
