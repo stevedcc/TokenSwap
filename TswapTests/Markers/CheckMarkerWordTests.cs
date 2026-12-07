@@ -28,7 +28,8 @@ public sealed class CheckMarkerWordTests : IDisposable
         var json = _m.Run("", "check", path, "--json");
         using var doc = JsonDocument.Parse(json.Out);
         var results = doc.RootElement.GetProperty("results");
-        return (text.Exit, text.Out, json.Exit, results.EnumerateArray().First().Clone(), results.GetArrayLength());
+        // check writes Environment.NewLine; the expected lines use "\n" (as FieldCommandTests' Lf does).
+        return (text.Exit, text.Out.ReplaceLineEndings("\n"), json.Exit, results.EnumerateArray().First().Clone(), results.GetArrayLength());
     }
 
     private static string? Prop(JsonElement e, string name) => e.TryGetProperty(name, out var p) ? p.GetString() : null;
@@ -138,10 +139,10 @@ public sealed class CheckMarkerWordTests : IDisposable
         File.WriteAllText(path, "k: \"\"  # tswap: pin\n");
         var r = Check("a.yaml", "k: \"\"  # tswap: pin\n");
         Assert.Contains("  ✓ pin (line 1)\n", r.Text);
-        var json = _m.Run("", "check", path, "--json").Out;
+        var json = _m.Run("", "check", path, "--json").Out.ReplaceLineEndings("\n");
         Assert.Equal(
             "{\n  \"results\": [\n    {\n      \"file\": " + JsonSerializer.Serialize(path) + ",\n      \"line\": 1,\n      \"name\": \"pin\",\n      \"status\": \"ok\"\n    }\n  ],\n  \"ok\": 1,\n  \"warning\": 0,\n  \"missing\": 0\n}\n",
-            json.Replace("\r\n", "\n"));
+            json);
     }
 
     [Fact]
