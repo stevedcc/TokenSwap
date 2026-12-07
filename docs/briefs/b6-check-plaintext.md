@@ -106,18 +106,23 @@ The design's agent rule (B3) makes `check --plaintext` passing a necessary condi
   Entries are visited in ordinal order of their full path.
 - **D5, reading a file.** Its length is taken from the classification (`FileInfo.Length`); over `MaxScanBytes`
   (16 MiB, `16 * 1024 * 1024`; exactly that is read) it is `unreadable` (`larger than 16 MiB; not scanned`) and never
-  opened. Otherwise it is opened read-only (`FileShare.Read`) and decoded as `File.ReadAllText` decodes (UTF-8 by
+  opened. **Residual:** a file over 16 MiB is never searched for plaintext; it is reported, so the run exits at least
+  2, but a value in it stays unfound until the file is split or checked another way (the limit exists because
+  `redact`'s line-ending views take about 16 times the file's size in memory). Otherwise it is opened read-only (`FileShare.Read`) and decoded as `File.ReadAllText` decodes (UTF-8 by
   default, a BOM selects UTF-8/16/32 and is dropped, invalid bytes become U+FFFD). An `IOException` or
   `UnauthorizedAccessException` while opening or reading makes it `unreadable` (`couldn't be read; not scanned`);
   the exception's message is never kept or printed. A folder whose listing throws either is one `unreadable` entry for
   that folder (`a folder that couldn't be listed; not scanned`), and nothing under it is walked. Any other exception
   propagates (exit 1 through `CliRunner`).
-- **D6, decoded formats that don't decode.** A YAML or JSON file (D2) larger than `MaxParseBytes` (4 MiB, as T72's
-  `extract` inputs; exactly that is parsed) is raw-scanned and reported `unreadable` (`larger than 4 MiB; scanned as
-  plain text only`). One whose reader returns a `Failure` is raw-scanned and reported `unreadable` at the failure's line
-  (or 0) (`not valid YAML as tswap reads it; scanned as plain text only`, `JSON` for a JSON file). Fail-closed: its
-  escaped spellings weren't looked for, so plaintext may remain (exit 2). The JSON reader is given the UTF-8 bytes of
-  the decoded text, and that buffer is zeroed (`Array.Clear`) in a `finally`, as `Check.ScanJson` does.
+- **D6, decoded formats that don't decode (controller ruling, 2026-12-07).** Every file is scanned as raw text, so a
+  YAML or JSON parse failure doesn't reduce plaintext coverage: it is **not** reported and doesn't change the exit code.
+  A YAML or JSON file (D2) larger than `MaxParseBytes` (4 MiB, as T72's `extract` inputs; exactly that is parsed), or
+  one whose reader returns a `Failure`, gets the raw scan only, silently. Parse failures matter to marker parsing, which
+  plain `check` handles as today (T73's `bad-marker` for a JSON-family file that isn't JSON). The JSON reader is given
+  the UTF-8 bytes of the decoded text, and that buffer is zeroed (`Array.Clear`) in a `finally`, as `Check.ScanJson`
+  does.
+- **`unreadable` means only:** the file's or folder's bytes couldn't be read or scanned: a listing failure, a read or
+  permission failure, the 16 MiB refusal, a FIFO/socket/device, a link pointing outside the folder (D4, D5).
 - **D7, statuses and exit codes.** Two new statuses: `plaintext` (`✗`, counted with `missing` for the exit code: 1)
   and `unreadable` (`⚠`, counted with the warnings for the exit code: 2). Precedence, whole run:
 
@@ -194,9 +199,6 @@ The problem texts are constants in `PlaintextScan` (`internal const string`), ex
 | `LinkOutside` | `a link to a path outside the folder; not followed` |
 | `NotRegular` | `not a regular file; not read` |
 | `TooLargeToScan` | `larger than 16 MiB; not scanned` |
-| `TooLargeToParse` | `larger than 4 MiB; scanned as plain text only` |
-| `NotYaml` | `not valid YAML as tswap reads it; scanned as plain text only` |
-| `NotJson` | `not valid JSON as tswap reads it; scanned as plain text only` |
 
 `Findings` are ordered by file path (ordinal), then line, then problems before tokens, then token (ordinal).
 `FilePath` is the walked path as built from the given root (`Path.Combine` of the root as given and the entry names),
@@ -254,9 +256,11 @@ Same matcher as above. Each row builds a folder and asserts `Findings` exactly (
 | Folder | Findings | Scanned |
 |---|---|---|
 | `bin/a.txt`, `obj/a.txt`, `node_modules/m/a.txt`, `.hidden/a.txt`, `.env` each `Kv8-moth-Rain-27`; `.git/config` the same | `db` line 1 in each of the five; none under `.git` | 5 |
-| `a.yaml` holding `x: [` ⏎ `password: Kv8-moth-Rain-27` | `NotYaml` at the reader's failure line; `db` line 2 | 1 |
-| `a.json` holding `{ "a": ` ⏎ `"Kv8-moth-Rain-27"` (truncated) | `NotJson` at the failure line or 0; `db` line 2 | 1 |
-| `big.yaml`: 4 MiB + 1 byte, `Kv8-moth-Rain-27` on its last line | `TooLargeToParse` line 0; `db` at that line | 1 |
+| `a.yaml` holding `x: [` ⏎ `password: Kv8-moth-Rain-27` (doesn't parse) | `db` line 2 only (no problem entry: D6) | 1 |
+| `a.json` holding `{ "a": ` ⏎ `"Kv8-moth-Rain-27"` (truncated) | `db` line 2 only | 1 |
+| `t.yaml` holding `x: [` ⏎ `nothing: here` (doesn't parse, no value) | none | 1 |
+| `big.yaml`: 4 MiB + 1 byte, `Kv8-moth-Rain-27` on its last line | `db` at that line only | 1 |
+| `big2.yaml`: 4 MiB + 1 byte, the value only escaped (`"Kv8-moth-R\x61in-27"`) on its last line | none (not parsed: D6) | 1 |
 | `ok.yaml`: exactly 4 MiB, the value escaped (`"Kv8-moth-R\x61in-27"`) on its last line | `db` at that line (decoded) | 1 |
 | `huge.txt`: 16 MiB + 1 byte holding the value | `TooLargeToScan` line 0 only | 0 |
 | `edge.txt`: exactly 16 MiB holding the value on its last line | `db` at that line | 1 |
@@ -319,10 +323,11 @@ at one line, marker results first, then problems, then plaintext tokens (ordinal
 ```
   ✗ db (line 2) — PLAINTEXT value of a stored secret
   ⚠ UNREADABLE: couldn't be read; not scanned
-  ⚠ (line 1) UNREADABLE: not valid YAML as tswap reads it; scanned as plain text only
+  ⚠ UNREADABLE: a link to a path outside the folder; not followed
 ```
 
-(The `(line N) ` part only when the line isn't 0.) Then
+(Every `unreadable` finding has line 0 in this version, so it prints no `(line N)` part; should a later one carry a
+line, it prints `  ⚠ (line N) UNREADABLE: …`.) Then
 
 ```
 
@@ -398,7 +403,7 @@ test passes extra arguments to `check` (searched at 5d8f389: every call is `chec
   only values the vault holds (not a secret that was never stored); escaped spellings only in `.yaml`, `.yml`, `.json`
   and `.jsonc` files that parse; no URL (percent) encoding, hex, or other encodings beyond the matcher's variants
   (base64, base64url, white space stripped, NFC/NFD, line-ending forms); a UTF-16 file without a BOM is read as UTF-8;
-  files over 16 MiB aren't scanned (reported); a large tree (`node_modules`) takes time, so name a narrower path when
+  files over 16 MiB aren't scanned (the D5 residual, reported as `unreadable`); a large tree (`node_modules`) takes time, so name a narrower path when
   you can. And that passing it is **necessary, not sufficient** before an agent reads files `extract` left plaintext
   in (design, "The agent rule").
 - `docs/agent-integration.md:30`'s table: one row after `check <path>`: `` `check --plaintext <path>` `` | Find stored
@@ -406,6 +411,25 @@ test passes extra arguments to `check` (searched at 5d8f389: every call is `chec
   labels do |.
 - Nothing else: `AGENTS.md`'s command list still reads correctly (`check <path>`; T72b edits that line), and the skill
   text (`TswapCore/Prompt.cs`) is B3's (the agent rule).
+
+## Decisions recorded (controller, 2026-12-07)
+
+The controller kept these drafting decisions; each is fail-closed or neutral, and each is stated in the body above:
+
+1. Links (D4): not followed; dangling and inside-the-folder links skipped, a link pointing outside is `unreadable`.
+2. Size limit (D5): 16 MiB for the raw scan, with the residual stated there.
+3. One report per place (D3): a decoded hit only for a token the raw scan didn't find in that file.
+4. Strict arguments (D10): `check a b` and `check a --plain` are usage errors, plain `check` included.
+5. Separate JSON counts (Task 2): `plaintext`, `unreadable`, `scanned`, omitted in plain `check`'s JSON.
+6. The marker scan keeps plain `check`'s walk (D8); only the plaintext scan walks `bin`, `obj`, `node_modules`.
+7. The text line format (Task 2): `✗ NAME (line N) — PLAINTEXT value of a stored secret`, in `check`'s own ` — `
+   style (the design's `: plaintext value…` predates T73's `BAD MARKER` line).
+
+The ruling on parse failures (D6) replaced the draft's decision 1, which reported them `unreadable` with exit 2.
+
+**For B3:** `SecretMatcher.Matches` is the shared primitive for B3's `elsewhere` scan: B3 finds stored values outside
+a convertible scalar with it rather than a second matcher, so `check --plaintext`, `redact` and `extract` agree on what
+plaintext is.
 
 ## File ownership
 
@@ -433,3 +457,6 @@ test passes extra arguments to `check` (searched at 5d8f389: every call is `chec
 ## Amendment history
 
 - **2026-12-07:** first draft.
+- **2026-12-07:** controller ruling: a YAML/JSON parse failure (or a file over 4 MiB) is raw-scanned only and not
+  reported (D6); `unreadable` defined; decisions 2-8 recorded; the 16 MiB residual stated once (D5); the B3 line on
+  `Matches`.
