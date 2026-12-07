@@ -193,11 +193,32 @@ internal sealed class ExtractCommand : ICliCommand
                 continue;
             }
             var items = result.Items.Where(i => i.File == file).ToList();
-            if (items.Count == 0)
+            var notes = result.Notes.Where(n => n.File == file).ToList();
+            if (items.Count == 0 && notes.Count == 0)
                 continue;
             yield return ReportTemplates.Fill(ReportTemplates.FileHeader, file.DisplayPath);
-            foreach (var item in items)
-                yield return ItemLine(item);
+            var lines = items.Select(i => (Line: i.Line, Column: i.Column, Text: (IEnumerable<string>)
+                    [ItemLine(i), .. result.WouldAttach.Where(w => w.Setting == i).Select(w =>
+                        ReportTemplates.Fill(ReportTemplates.WouldAttach, w.TargetName, w.Field))]))
+                .Concat(notes.Where(n => n.Line is not null).Select(n => (Line: n.Line!.Value, Column: int.MaxValue, Text: (IEnumerable<string>)[NoteLine(n)])))
+                .OrderBy(l => l.Line).ThenBy(l => l.Column);
+            foreach (var line in lines.SelectMany(l => l.Text))
+                yield return line;
+            foreach (var note in notes.Where(n => n.Line is null))
+                yield return ReportTemplates.Fill(ReportTemplates.NoteNotInFile, note.KeyPathText.WithLocation(note.Document, note.Duplicate));
+        }
+        if (result.Suggestions.Count > 0)
+        {
+            yield return "";
+            yield return ReportTemplates.SettingsHeading;
+            foreach (var suggestion in result.Suggestions)
+            {
+                yield return ReportTemplates.Fill(string.Format(ReportTemplates.SettingLine, suggestion.Shape), suggestion.Item.File.DisplayPath,
+                    suggestion.Item.Line, suggestion.LocationKey, suggestion.Item.Name!);
+                yield return suggestion.RuleEntry is { } entry
+                    ? ReportTemplates.Fill(ReportTemplates.RuleLine, entry)
+                    : string.Format(ReportTemplates.RuleNoteLine, suggestion.RuleNote);
+            }
         }
         var c = Counts(result);
         yield return "";
@@ -210,6 +231,17 @@ internal sealed class ExtractCommand : ICliCommand
         yield return ReportTemplates.DryRunLine;
         if (RulesLine(result.OperatorRules) is { } rulesLine)
             yield return rulesLine;
+    }
+
+    private static string NoteLine(ExtractNote note)
+    {
+        var text = note.Reason == "never-suggest"
+            ? note.Location is null ? ReportTemplates.NeverSuggestNoteUnprintable : ReportTemplates.NeverSuggestNote
+            : ReportTemplates.NoteTexts[note.Reason];
+        var template = string.Format(ReportTemplates.Note, text);
+        return note.Reason == "never-suggest" && note.Location is { } location
+            ? ReportTemplates.Fill(template, note.Line!.Value, note.KeyPathText, location)
+            : ReportTemplates.Fill(template, note.Line!.Value, note.KeyPathText);
     }
 
     private static string ItemLine(ExtractItem item)
@@ -254,10 +286,21 @@ internal sealed class ExtractCommand : ICliCommand
         var c = Counts(result);
         var files = result.Files.Select(f => new ExtractFileJson(f.DisplayPath.Text, f.Status,
             f.Read ? null : f.Entry.Reason, f.Read ? null : f.Entry.Line, f.Read ? null : f.Entry.Column)).ToList();
-        var items = result.Items.Select(i => new ExtractItemJson(i.File.DisplayPath.Text, i.Line, i.Column, i.KeyPathText.Text,
-            i.Document, i.Duplicate, ActionText(i.Action), i.Judgement.CapabilityUrlCause ? "capability-url" : null, i.Name?.Text,
-            i.Name is null ? null : i.Reused, i.Action is ItemAction.LeftInPlace ? i.Reason : null, null)).ToList();
-        return new ExtractReport(true, result.GitWorkTree, result.OperatorRules.StatusText, result.OperatorRules.Reason, files, items, [], [],
+        var items = new List<ExtractItemJson>();
+        foreach (var i in result.Items)
+        {
+            items.Add(new ExtractItemJson(i.File.DisplayPath.Text, i.Line, i.Column, i.KeyPathText.Text,
+                i.Document, i.Duplicate, ActionText(i.Action), i.Judgement.CapabilityUrlCause ? "capability-url" : null, i.Name?.Text,
+                i.Name is null ? null : i.Reused, i.Action is ItemAction.LeftInPlace ? i.Reason : null, null));
+            foreach (var w in result.WouldAttach.Where(w => w.Setting == i))
+                items.Add(new ExtractItemJson(i.File.DisplayPath.Text, i.Line, i.Column, i.KeyPathText.Text, i.Document, i.Duplicate,
+                    "would-attach", null, w.TargetName.Text, null, null, w.Field.Text));
+        }
+        var notes = result.Notes.Select(n => new ExtractNoteJson("attach-refused", n.File.DisplayPath.Text, n.Line, n.KeyPathText.Text,
+            n.Document, n.Duplicate, n.Reason)).ToList();
+        var settings = result.Suggestions.Select(x => new ExtractSettingJson(x.Item.File.DisplayPath.Text, x.Item.Line,
+            x.Item.KeyPathText.Text, x.Item.Document, x.Item.Duplicate, x.Item.Name!.Text, x.Shape, x.Rule, x.RuleNote)).ToList();
+        return new ExtractReport(true, result.GitWorkTree, result.OperatorRules.StatusText, result.OperatorRules.Reason, files, items, notes, settings,
             new ExtractSummaryJson(c.Converted, c.New, c.Reused, c.LeftInPlace, c.NotStored, c.Suspicious, c.FilesRead, c.FilesNotRead, c.Other));
     }
 

@@ -74,8 +74,8 @@ public sealed record ExtractSuggestion(ExtractItem Item, string Shape, RedactedT
     public override string ToString() => $"ExtractSuggestion({Shape})";
 }
 
-/// <summary>A <c>would-attach</c> item (D10; Task 7).</summary>
-public sealed record WouldAttach(ExtractItem Setting, ExtractItem Target, RedactedText Field)
+/// <summary>A <c>would-attach</c> item (D10): the setting, its target (an item, or null for a marker) and the field.</summary>
+public sealed record WouldAttach(ExtractItem Setting, ExtractItem? Target, RedactedText TargetName, RedactedText Field)
 {
     public override string ToString() => "WouldAttach";
 }
@@ -183,7 +183,9 @@ public static class ExtractScan
             items.Add(item);
         }
         var git = items.Any(i => i.Stored && i.File.Entry.WorkTreeRoot is not null);
-        return new ExtractScanResult(operatorRules, rules, files, items, [], [], [], collected.OtherFilesNotRead, git, redaction);
+        var settings = SettingShapes.Run(items, redaction, operatorRules, DetectionRulesFile.Current.Platform, files);
+        return new ExtractScanResult(operatorRules, rules, files, items, settings.Notes, settings.Suggestions, settings.WouldAttach,
+            collected.OtherFilesNotRead, git, redaction);
     }
 
     /// <summary>A name's text without test marks (collisions compare rendered names).</summary>

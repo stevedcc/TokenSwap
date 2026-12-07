@@ -48,6 +48,10 @@ public sealed class RedactedText
 
     public override string ToString() => $"RedactedText({Parts.Count} parts)";
 
+    /// <summary>This key-path text as a location key: <c>@document</c> and <c>~N</c> (generated) appended.</summary>
+    public RedactedText WithLocation(int document, int duplicate) =>
+        Factory.Make([.. Parts, new(RedactedPartKind.Generated, "@" + document + (duplicate >= 2 ? "~" + duplicate : ""))]);
+
     /// <summary>Only <see cref="OutputRedaction"/> makes one (the nested type reaches the private constructor).</summary>
     internal static class Factory
     {
@@ -206,6 +210,19 @@ public sealed class OutputRedaction
     /// <summary>One judged component (a field name, the advice's <c>&lt;k&gt;</c>): itself, or null when it matches.</summary>
     public RedactedText? Judged(string component) =>
         Matches(component) ? null : RedactedText.Factory.Make([new(RedactedPartKind.File, Safe(component))]);
+
+    /// <summary>
+    /// An attach entry's location (<c>&lt;file&gt;#&lt;key part&gt;</c>), already judged by its caller: the file a path, the key
+    /// part file-derived text (its <c>@document</c> and <c>~N</c> inside it).
+    /// </summary>
+    public static RedactedText Entry(string location)
+    {
+        var hash = location.IndexOf('#');
+        return hash < 0
+            ? RedactedText.Factory.Make([new(RedactedPartKind.File, Safe(location))])
+            : RedactedText.Factory.Make([new(RedactedPartKind.Path, Safe(location[..hash])), new(RedactedPartKind.Fixed, "#"),
+                new(RedactedPartKind.File, Safe(location[(hash + 1)..]))]);
+    }
 
     /// <summary>A text built only from tswap's generated text (a replacement on its own).</summary>
     public static RedactedText Generated(string text) => RedactedText.Factory.Make([new(RedactedPartKind.Generated, text)]);
