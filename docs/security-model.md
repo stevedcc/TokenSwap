@@ -345,9 +345,21 @@ the vault. Records that can't be matched (format 2 records, a version without fi
 unreadable record) are counted in a warning printed before the child starts and again after it
 exits; `run` keeps working (owner decision).
 
+A value `run` substitutes into a JSON file (`{{@file}}` with `"key": "# tswap: NAME:json"`, brief B4a) is also masked
+in the spellings a program that reads the file and prints it again would use: `run` masks a JSON value as these
+re-serialisers print it with their default options: .NET's `System.Text.Json` (default and relaxed encoders),
+Python's `json.dumps` (`ensure_ascii` on), Go's `encoding/json` (so Helm's `toJson` and kubectl), PHP's `json_encode`,
+JavaScript's `JSON.stringify`, and tswap's own YAML double-quoted spelling. Any other escaping is not masked: another
+library or non-default options (Go with HTML escaping off is covered only when the value holds no `<`, `>` or `&`,
+where it prints the same; PHP with `JSON_HEX_*` or `JSON_UNESCAPED_*` flags; Python with `ensure_ascii=False` and a
+control character), escaped ASCII letters (`\u0061`), or a YAML re-serialiser's escapes (#526). Masking that decodes
+escape sequences in the output before matching is a separate, later change. These spellings are for `run`'s own
+substituted values; the table's row on other vault values' "JSON, URL or hex encodings" is about the values matched
+by their fingerprints, which are still not masked in those encodings.
+
 | Output contains | Masked |
 |---|---|
-| A substituted value's forms (raw, escaped in a file, base64/base64url padded and unpadded, the `\r\n`, `\n`, lone-`\r` and PTY-printed forms of a multi-line value and their encodings) | yes¹ |
+| A substituted value's forms (raw, escaped in a file, base64/base64url padded and unpadded, the `\r\n`, `\n`, lone-`\r` and PTY-printed forms of a multi-line value and their encodings, and, for a JSON file's value, the re-serialiser spellings listed above) | yes¹ |
 | Any other vault value, current or previous, burned included, and since 0.3.3 a value a merge set aside (labelled `x:discarded`; one another secret also holds is labelled with that secret): verbatim, whitespace-stripped, base64 padded, base64url unpadded | yes¹ (a value made only of whitespace: when it arrives in one read, see below) |
 | … base64url with padding | the unpadded core¹; the `=` stay visible |
 | … base64 with its padding removed; wrapped base64; a re-indented PEM (YAML block); JSON, URL or hex encodings; inside a larger base64 blob | no (a later variant-set version) |
