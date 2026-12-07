@@ -718,7 +718,8 @@ The docs say: a real run stores and rewrites YAML (JSON from B4), what reuse loo
   goes back to main's list, `["completion", "installscript", "prompt", "prompt-hash", "version", "yubikey"]` (T72b
   added `extract`; B3a sets `NeedsVault` true). Its sibling `EveryVaultFreeCommand_WorksWithoutAHomeFolder` loses T72b's
   `extract` exclusion, which no longer matches any vault-free command (a test input, not an assertion).
-- **Needs the controller's sanction** (each follows from the design's B3 row; ambiguity 6):
+- **Owner-sanctioned (owner decision, 2026-12-07)**, each following from the design's B3 row. The commit that makes each
+  change names it in its message as "owner-sanctioned 2026-12-07":
   - `ExtractCommandTests.WithoutDryRun_RefusesInThisVersion` is deleted: the refusal it pins is removed by D1.
     `ExtractRealRunTests.Converts_AndFillsBack` replaces it.
   - `VaultFreeCommandTests.Extract_WithoutAHomeFolder_ReadsNoConfigFolder`: a dry run now opens the vault (design,
@@ -783,8 +784,7 @@ Manual, after the build (no automated test can do these):
    case and `NameForm` residual, since tswap has no stored plaintext.
 5. **Own-field caps** (D6), the `kind` order (D6), the `extract` label (D6) and the whole-first trial (D7) are B3a
    decisions the design left open.
-6. **Test changes** listed under "Existing tests" as needing sanction: each is a consequence of the design (a dry run
-   that opens the vault, a real run that exists), but the brief rules require a named sanction for each.
+6. **Test changes** listed under "Existing tests": sanctioned by the owner on 2026-12-07.
 
 ## Outline: B3b, operator-attached settings (drafted after B3a merges)
 
@@ -846,3 +846,5 @@ first, `rule add|move` second):
 ## Amendment history
 
 - 2026-12-07: first draft (B3 split into B3a, drafted here, and B3b, outlined).
+- 2026-12-07: owner sanctions for the four existing-test changes, recorded under "Existing tests"; the controller
+  accepted the B3a/B3b split, both interim refusals (D1.6, D1.8) and the other B3a decisions as stated.
