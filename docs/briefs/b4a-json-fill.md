@@ -115,7 +115,7 @@ internal static (string Content, List<(string Token, string Raw, string Written)
 
 /// <summary>Brief B4a: JsonPlainRefusal, JsonStringRefusal and the structure refusal, typed so B4b can tell a style
 /// refusal from a planning bug (B3a D7).</summary>
-internal sealed class JsonFillStyleException(string message) : TswapException(message);
+internal sealed class JsonFillStyleException(string message) : TswapException(message); // never given an inner exception (GLM r2 m9)
 ```
 
 `Apply.ApplySecretsReporting` (`Apply.cs:61-62`) calls `JsonMarkerFill.Fill(content, db, warnings, fileName!)` where it
@@ -125,7 +125,7 @@ its steps 1 and 2 move into `JsonMarkerFill.Fill` unchanged (texts J1-J5, T73 D3
 
 **Byte-exact means the engine** (MiMo r1 M-1, GLM r1 m9): `Fill` keeps every character outside the marker tokens of the
 string it is given, a leading U+FEFF included. `apply` and `run` read with `File.ReadAllText`, which drops a UTF-8
-BOM, and `run` writes its copy without one (`ApplyCommand.cs:37`, `RunCommand.cs:513`, `FilledFiles.cs:162`): a BOM
+BOM, and `run` writes its copy without one (`ApplyCommand.cs:32`, `RunCommand.cs:513`, `FilledFiles.cs:162`): a BOM
 doesn't survive the command layer. That predates B4a (the YAML fill has the same shape) and B4a doesn't change it;
 filed as #527.
 
@@ -142,11 +142,12 @@ filed as #527.
    - then **JK, a property name** **(B4a)**: `Line {N}: '# tswap: {tail}' is a JSON property name; a marker fills a value
      ("key": "# tswap: {tail}"), so nothing was filled.` JK comes before the `json` check, so a property name is never
      told to add `:json` (GLM r1 m11);
-   - then T73's check for a marker without `json` (J4, J5);
    - then **JW, the whole string** **(B4a)**: after `AnyMarker`'s match at index 0, only white space may follow, so the
      whole decoded value is the marker (`Exclusions.JsonMarker`, `Exclusions.cs:29-30`, has the same whole-string shape
      but caps the name at 64 and the words at `[a-z0-9]+`; JW uses `AnyMarker` and `Parse`, not that regex). JW is a
-     rule with no text of its own: a value that breaks it gets **JM's text** (MiMo r1 M-2).
+     rule with no text of its own: a value that breaks it gets **JM's text** (MiMo r1 M-2). JW comes before the `json`
+     check, so `"# tswap: pw and more"` is never told to add `:json` (GLM r2 m6);
+   - then T73's check for a marker without `json` (J4, J5).
 
    Any other marker-shaped text is **JM** **(B4a)**: a `MarkerShaped` match anywhere else in a decoded string (key or
    value: `"use # tswap: pin:json"`), in a comment's text, or in the raw span of a string whose `Value` is null (a lone
@@ -180,22 +181,46 @@ filed as #527.
      (ordinal), in this order:
      1. the value itself (raw);
      2. `JsonEncodedText.Encode(value, JavaScriptEncoder.UnsafeRelaxedJsonEscaping)` (what the fill writes);
-     3. `JsonEncodedText.Encode(value)` (`JavaScriptEncoder.Default`, .NET's serialiser default: `"` as `\u0022`, `<`,
-        `>`, `&`, `'`, `+` and every non-ASCII character escaped), which .NET writes in upper-case hex
-        (`HexConverter`, checked in the source by MiMo r1);
+     3. `JsonEncodedText.Encode(value)` (`JavaScriptEncoder.Default`, .NET's serialiser default, the same as
+        `JsonSerializer.Serialize`'s): `"` as `\u0022`; `<`, `>`, `&`, `'`, `+` and the backtick as `\u003C`, `\u003E`,
+        `\u0026`, `\u0027`, `\u002B`, `\u0060`; `\` as `\\`; `\b \t \n \f \r` in short form; every other C0 control
+        and DEL as `\uXXXX`; every non-ASCII UTF-16 unit as `\uXXXX` (a character above U+FFFF as its escaped surrogate
+        pair); everything else raw; hex upper-case (`AllowedBmpCodePointsBitmap.ForbidHtmlCharacters`,
+        `DefaultJavaScriptEncoder`'s extra characters, `HexConverter`'s upper-case default; MiMo r2 I-1, GLM r2 m7);
      4. the same with every `\uXXXX` escape's hex digits lower-cased, found by scanning the escapes left to right (a `\\`
         pair is one escape and is skipped), never by lower-casing other text;
      5. the **ensure_ascii** form (Python's `json.dumps` default, `py_encode_basestring_ascii`): `"` as `\"`, `\` as
         `\\`, `\b \f \n \r \t` in short form, every other UTF-16 unit outside U+0020-U+007E (controls, DEL, every
         non-ASCII unit, each half of a surrogate pair) as `\u` and four **lower-case** hex digits, the rest raw;
      6. the same in **upper-case** hex;
-     7. `Apply.EscapeForDoubleQuotes(value)` (the YAML engine's double-quoted spelling, also valid JSON).
+     7. `Apply.EscapeForDoubleQuotes(value)` (the YAML engine's double-quoted spelling, also valid JSON);
+     8. **Go `encoding/json`, default** (`json.Marshal`, HTML escaping on; Go's `src/encoding/json/encode.go`,
+        `appendString`, Go 1.22 and later): `"` as `\"`, `\` as `\\`, `\b \f \n \r \t` in short form, every other
+        C0 control as `\u00` and two lower-case hex digits; `<`, `>`, `&` as `\u003c`, `\u003e`, `\u0026`; U+2028 and
+        U+2029 as `\u2028`, `\u2029`; everything else raw (DEL and every other non-ASCII character included). This is
+        what Helm's `toJson`, kubectl and `sigs.k8s.io/json` print;
+     9. the same as 8, but with `\b` and `\f` as `\u0008` and `\u000c` (Go before 1.22, whose release notes record the
+        change);
+     10. **PHP `json_encode`, default flags** (php-src `ext/json/json_encoder.c`, `php_json_escape_string`): `"` as
+         `\"`, `\` as `\\`, `/` as `\/`, `\b \f \n \r \t` in short form, every other C0 control and every non-ASCII
+         UTF-16 unit (each half of a surrogate pair) as `\u` and four lower-case hex digits, everything else raw (DEL
+         included);
+     11. **JavaScript `JSON.stringify`** (ECMA-262, `QuoteJSONString` and `UnicodeEscape`, "lowercase hexadecimal
+         digits"): `"` as `\"`, `\` as `\\`, `\b \t \n \f \r` in short form, every other code unit below U+0020 as
+         `\u` and four lower-case hex digits, everything else raw (DEL, every non-ASCII character and U+2028 included;
+         a lone surrogate, which it also escapes, can't reach here: the fill refuses it).
 
      For `plain`, the one row `(token, value, value)`. `Apply.ApplySecretsReporting` already merges rows per token and
      deduplicates their forms (`Apply.cs:51-58`), and `run` masks every form (`RunCommand.cs:222-228`).
-     **Residual, stated once** (in `docs/commands.md` and `docs/security-model.md`, Task 3): a spelling none of these
-     produce, such as one that escapes ASCII letters (`\u0061`) or a non-JSON re-serialiser's escapes, isn't masked. The YAML
-     fill has the same gap for its own spellings: #526.
+     **Residual, stated once** (in `docs/commands.md` and `docs/security-model.md`, Task 3; controller ruling on MiMo r2
+     C-1 and GLM r2 I-1): `run` masks a JSON value as these re-serialisers print it **with their default options**:
+     .NET's `System.Text.Json` (default and relaxed encoders), Python's `json.dumps` (`ensure_ascii` on), Go's
+     `encoding/json` (so Helm's `toJson` and kubectl), PHP's `json_encode`, JavaScript's `JSON.stringify`, and tswap's
+     own YAML double-quoted spelling. Any other escaping is not masked: another library or non-default options (Go with
+     HTML escaping off is covered only when the value holds no `<`, `>` or `&`, where it equals 8; PHP with `JSON_HEX_*` or
+     `JSON_UNESCAPED_*` flags; Python with `ensure_ascii=False` and a control character), escaped ASCII letters
+     (`\u0061`), or a YAML re-serialiser's escapes (#526). The general fix, masking that decodes escape sequences in the
+     output before matching, is the controller's separate issue.
 4. **Write**, last span first, replacing each marker token's character span.
 5. **Verify** **(B4a: the JSON form of T73 D7)**: `JsonMarkerFill.Verify(original, filled, targets)` (internal, returns the
    culprit index or -1, as `MarkerFill.Verify` does, `:281-298`: the whole fill, then each target alone, the first that
@@ -209,7 +234,9 @@ filed as #527.
    - the comments pair one to one with equal `Text`;
    - putting each target's marker token back over its written span gives `original` exactly (ordinal).
 
-   A culprit with `plain` throws JsonPlainRefusal, otherwise `MarkerFill.StructureRefusal(line, tail)`. Every read
+   The targets are `internal sealed record JsonFillTarget(int Start, int End, string Written, bool Plain, string Value)`
+   (character offsets into `original`; GLM r2 m9). A culprit with `plain` throws JsonPlainRefusal, otherwise
+   `MarkerFill.StructureRefusal(line, tail)`. Every read
    (step 1 and each re-read here) goes through one helper that takes the text, gets its UTF-8 bytes, reads them and
    zeroes the array in a `finally` (GLM r1 m7).
 6. **Then** the burned and space-form warnings, as `MarkerFill.cs:224-232` writes them (the space form can't occur in
@@ -239,8 +266,11 @@ string style for a marker to record.
   given reader: `1E400` or a 20-digit integer is written as stored, and an IEEE 754 or JavaScript reader then sees
   `Infinity` or a rounded number. The YAML `:plain` fill has the same property.
 - **Stated consequence, a value holding `# tswap:` text** (MiMo r1 M-9): it fills once; the output then holds
-  marker-shaped text, so an `apply` or `run` of that output refuses with JM, and `check` of it reports a marker whose
-  name comes from the value. `apply` and `run` never write the source, so the source is unaffected.
+  marker-shaped text. When that text isn't at the start of the value, an `apply` or `run` of the output refuses with JM.
+  When the value **starts** with `# tswap: ` it is itself a marker in the output: a re-fill refuses with J4, J5, JK or
+  an unknown-marker text naming its first word as the tail, and if that word is `NAME:json` for an existing secret it
+  fills **that** secret (GLM r2 m5). `check` of the output reports such a marker. `apply` and `run` never write the
+  source, so the source is unaffected; re-filling a filled output is not a supported use.
 - **Stated consequence:** a YAML `:plain` marker of a value a JSON file holds as a number is refused when T73's
   `PlainSafe` refuses it (`-5` starts with a YAML indicator, `MarkerFill.cs:22`, `:34`): loudly, never filled wrong.
 
@@ -267,12 +297,13 @@ nothing else in the file), `TswapCore/Apply.cs` (`:59-62`),
 
 Write the tests, run them and quote the failures, then write the code (D2-D4). Every row calls
 `Apply.ApplySecretsReporting(content, db, warnings, fileName)` with `MarkerFillTests.Db`/`S` lookups and file name
-`v.json` unless the row names another; "filled" compares the whole text (`Assert.True(equal, "<row>")`).
+`v.json` unless the row names another (the `Totp`, `Discarded` and `Number_NoDecryption` rows are in Task 2: `SecretsDb`
+refuses those suffixes, `ISecretLookup.cs:6-8`, and the no-decryption row needs a `FleetMachine`; GLM r2 m4); "filled" compares the whole text (`Assert.True(equal, "<row>")`).
 
 | Test | Input (file text) and lookup | Expected |
 |---|---|---|
 | `String` | `{"password": "# tswap: pw:json"}`, `pw` = `hunter2` | `{"password": "hunter2"}`; row `(pw, hunter2, hunter2)` |
-| `String_Escapes` | the same, `pw` = `a"b\c` + LF + U+0001 + `/` + U+00E9 + U+2028 | `{"password": "a\"b\\c\n\u0001/` + U+00E9 + `\u2028"}` exactly (the relaxed encoder's spelling, U+00E9 as raw UTF-8 C3 A9); re-read gives the value |
+| `String_Escapes` | the same, `pw` = `a"b\c` + LF + U+0001 + U+001B + `/` + U+00E9 + U+2028 | `{"password": "a\"b\\c\n\u0001\u001B/` + U+00E9 + `\u2028"}` exactly (the relaxed encoder's spelling, U+00E9 as raw UTF-8 C3 A9); re-read gives the value |
 | `String_Astral` | `pw` = U+1F600 + `x` | `"\uD83D\uDE00x"`; re-read gives the value |
 | `String_LoneSurrogate` | `pw` = `a` U+D800 `b` | JsonStringRefusal, line 1; nothing filled |
 | `Number` | `{"pin": "# tswap: pin:json:plain"}`, `pin` = `1234`, `int/int` | `{"pin": 1234}` |
@@ -280,13 +311,11 @@ Write the tests, run them and quote the failures, then write the code (D2-D4). E
 | `Number_NoPlainType` | `pin` without the field | the YAML engine's "has no plain-type field" text |
 | `Number_TypeMismatch` | `pin` = `1234`, `str/str` | JsonPlainRefusal |
 | `Number_NotJson` | `pin` = `1_000` with `str/int`; `0123` with `int/int`; `+1` with `int/int` (each passes the type check, since both resolvers give that pair) | JsonPlainRefusal each: the filled text doesn't parse, so the culprit is the `plain` target (no break-it-once claims this row: a parse failure masks the token check, MiMo r1 I-1) |
-| `Number_NotANumber` | `pin` = `[1]`, `{"a": 1}`, `"abc"` (with its quotes) and `x`, each with `plain-type` = `PlainTypeOf(value)` (`str/str`) | JsonPlainRefusal each: `[1]`, `{"a": 1}` and `"abc"` parse, and only the target-type check refuses them (MiMo r1 I-1) |
-| `Number_NoDecryption` | `pin` without `plain-type`, on a `FleetMachine` store with `StoreOpened` counting `ValueDecrypted` (as `RunMarkerWordTests.cs:108-130`) | the no-plain-type text; no value decrypted (MiMo r1 M-3) |
+| `Number_NotANumber` | `pin` = `[1]`, `{"a": 1}`, `"abc"` (with its quotes) and `x`, each with `plain-type` = `PlainTypeOf(value)` (`str/str`) | JsonPlainRefusal each. `"abc"` parses and pairs, so only the target-type check refuses it; `[1]` and `{"a": 1}` parse but also fail the scalar pairing; `x` doesn't parse (MiMo r1 I-1, r2 M-1) |
+| `J6_PlainInputs` | `{"k": "# tswap: pin:json:plain"}` as `v.json` and as `V.JSONC`, `pin` = `1234`, `int/int` (the two moved `Json_J6` inputs, as written; GLM r2 m3) | `{"k": 1234}` each |
 | `Previous_String` | `pin:previous:json`, previous `abc`, current `xyz` | `{"k": "abc"}` (MiMo r1 I-2) |
 | `Previous_Missing` | `{"k": "# tswap: pin:previous:json"}`, no previous value (the moved `Json_J6` input) | `ResolveToken`'s "no previous value" text, line 1 (MiMo r1 I-2) |
 | `Number_Previous` | `pin:previous:json:plain`, previous `1234`, current `5678`, `int/int` | `1234` |
-| `Totp` | `t:totp:json`, a TOTP secret (T58's test seed, fixed clock) | the current code as a JSON string |
-| `Discarded` | `x:discarded:json`, one set-aside value | that value as a JSON string |
 | `Positions` | `["# tswap: pw:json", {"a": ["# tswap: pin:json:plain"]}]`; and a whole file `"# tswap: pw:json"` | each filled; root filled |
 | `Minified_ManyOnOneLine` | `{"a":"# tswap: pw:json","b":"# tswap: pw:json","c":"# tswap: pin:json:plain"}` | all three filled, one line |
 | `Jsonc_Kept` | `// c\n{\r\n  "password": "# tswap: pw:json", /* c */\r\n  "list": [1,],\r\n}\r\n` as `v.jsonc` | only the token changed; comments, CRLF and trailing commas kept |
@@ -308,16 +337,16 @@ Write the tests, run them and quote the failures, then write the code (D2-D4). E
 | `Verify_Culprit` | `JsonMarkerFill.Verify` with a hand-made filled text whose second target's number text differs | returns 1 |
 | `Verify_StringCulprit` | `JsonMarkerFill.Verify` with a hand-made filled text whose first target is a `String` decoding to another value | returns 0 (GLM r1 I2) |
 | `EvilRoundTrip` | for each `EvilValues.Cases` value and `EvilValues.LongValue(4096)`: `{"k": "# tswap: pw:json"}`; and `{"k": "# tswap: pw:json:plain"}` with `plain-type` `str/str` | the string fills, re-reads to the value and is otherwise identical (a value with a lone surrogate: JsonStringRefusal); every `:plain` is JsonPlainRefusal (GLM r1 I2) |
-| `Spellings_Table` | `JsonMarkerFill.Spellings` of `it"s-a-secret`, `caf` U+00E9 `-secret-value`, `x` U+1F600 `-secret-value`, `a<&>'=+b-secret` and the value `a`, one backslash, then `u0041-secret` (its escaped spellings hold an escaped backslash pair followed by `u0041`, which is not an escape) | each of the seven spellings exactly as D3 defines them, deduplicated; the last value's hex lower-casing leaves its escaped backslash pair and the letters after it alone |
+| `Spellings_Table` | `JsonMarkerFill.Spellings` of `it"s-a-secret`, `caf` U+00E9 `-secret-value`, `x` U+1F600 `-secret-value`, `a<&>'=+b-secret`, `a/b-secret-value`, `a` + U+000B + U+007F + `-secret-value`, a value with a backtick, and the value `a`, one backslash, then `u004A-secret` (its escaped spellings hold an escaped backslash pair followed by `u004A`, which is not an escape) | each of the eleven spellings exactly as D3 defines them, deduplicated; spelling 4 leaves `u004A` after the escaped backslash pair upper-case (a lower-caser that ignores the pair writes `u004a`; GLM r2 m2) |
 | `Run_OnlyItsMarkers` | `{"a": "# tswap: old:json:bogus", "n": "see # tswap: x", "p": "# tswap: pw:json"}`, `Run` with `only` = `p`'s quote | `p` filled; the rest unchanged; no refusal |
 | `Run_StyleIsTyped` | `Run` with `only` on a `pin:json:plain` whose value is `1_000`, `str/int`; and `Fill` on the same file | `JsonFillStyleException` both times, with JsonPlainRefusal's text |
 | `NoValueInRefusals` | every refusal row with each `EvilValues` value of 8 characters or more as the secret | no `Redaction.Variants(value)` in the message |
 | `Utf8Offsets_Table` | text `a` U+00E9 U+20AC U+1F600 `b` (bytes 1+2+3+4+1) with byte offsets 0, 1, 3, 6, 10, 11 | 0, 1, 2, 3, 5, 6; offset 2 (inside U+00E9), 12, and 3 after 6 (decreasing) throw; 3 twice gives 2 twice |
 
 Break-it-once: map byte offsets as character offsets -> `NonAsciiBefore` fails; treat `plain` targets as verified
-without checking their token type -> `Number_NotANumber` fills `[1]`; write the raw value between quotes ->
-`String_Escapes` fails; skip Verify's `String` equality -> `Verify_StringCulprit` returns -1; drop spelling 5 ->
-`Spellings_Table` fails; drop JK -> `Refuse_Key` fills a property name; let `Run` with `only` judge every token ->
+without checking their token type -> `Number_NotANumber` fills `"abc"` (GLM r2 m1); write the raw value between quotes ->
+`String_Escapes` fails; skip Verify's `String` equality -> `Verify_StringCulprit` returns -1; drop spelling 5, or 8 -> `Spellings_Table`
+fails; drop JK -> `Refuse_Key` fills a property name; let `Run` with `only` judge every token ->
 `Run_OnlyItsMarkers` refuses.
 
 Windows and macOS: every row is in-process text and runs on all three; inputs are C# strings with explicit `\n`/`\r\n`.
@@ -332,14 +361,17 @@ Write the tests, run them and quote the failures (they pass once Task 1 is in: t
 | Test | Setup | Expected |
 |---|---|---|
 | `Apply_Json` | `ingest pw` = `a"b` (stdin), `v.json` `{"p": "# tswap: pw:json", "n": 1}`, `apply v.json` through the sudo bypass, in a new class `JsonApplyTests` on its own `FleetMachine`, modelled on `ApplyMarkerWordTests` (which is sealed; GLM r1 m2) | stdout `{"p": "a\"b", "n": 1}`, exit 0 |
-| `Run_Json_MasksRawRelaxedDefaultAsciiAndYamlSpellings` (theory) | for each value `it"s-a-secret`, `caf` U+00E9 `-secret-value`, `x` U+1F600 `-secret-value`, `a<&>'=+b-secret`, and each of D3's seven spellings of it: `run mytool -f {{@v.json}}`, the child prints that spelling (computed in the test from the spelling's own definition, not from `Spellings`) | exit 0; the child got the filled JSON; the printed spelling is masked in the output (`[REDACTED: pw]` where it was); I4's matcher finds no form of the value (MiMo r1 C-1) |
+| `Run_Json_MasksEachListedSpelling` (theory) | for each value `it"s-a-secret`, `caf` U+00E9 `-secret-value`, `x` U+1F600 `-secret-value`, `a<&>'=+b-secret` and `a/b-secret-value`, and each of D3's eleven spellings of it (rows deduplicated per value): `run mytool -f {{@v.json}}`, the child prints that spelling, computed in the test from the spelling's own definition and source, not from `Spellings` | exit 0; the child got the filled JSON; the printed spelling is replaced by `[REDACTED: pw]`, and no `Redaction.Variants(s)` of any listed spelling `s` of the value appears in the output (MiMo r1 C-1, r2 C-1, M-2). The test name claims each listed spelling, never every form |
+| `Totp` | `ingest` a TOTP secret `t` (T58's test seed), `FleetMachine.Clock` fixed; `apply` of `{"k": "# tswap: t:totp:json"}` | the current code as a JSON string |
+| `Discarded` | a value set aside on `x` (the `FieldMergeTests` helper); `apply` of `{"k": "# tswap: x:discarded:json"}` | that value as a JSON string |
+| `Number_NoDecryption` | `pin` without `plain-type`, `StoreOpened` counting `ValueDecrypted` (as `RunMarkerWordTests.cs:108-130`); `apply` of `{"k": "# tswap: pin:json:plain"}` | the no-plain-type text; no value decrypted (MiMo r1 M-3) |
 | `Run_Json_Number` | `pin` `1234` with `plain-type=int/int`; `{"pin": "# tswap: pin:json:plain"}` | the child got `{"pin": 1234}` |
 | `Run_JsonRefusal_WritesNothing` | `{"k": "use # tswap: pw:json"}` | exit not 0, JM on stderr, no child started, no run folder (as `RunFileToken_WordRefusals_WriteNothing`) |
 | `Check_Json_Unchanged` | `check v.json` on `{"k": "# tswap: pw:json"}` | its OK line for `pw:json (line 1)`, as `CheckMarkerWordTests.Json_UpperCaseName_Ok` |
 | `Legacy033_RefusesExtractsForms` | `Legacy033MarkerTests.Classify` over `{"k": "# tswap: n:json"}`, `n:json:plain`, `n:previous:json`, `n:previous:json:plain`, each also minified with two markers on one line | `Refused` each |
 
-Break-it-once: report only the relaxed spelling -> `Run_Json_MasksRawRelaxedDefaultAsciiAndYamlSpellings` fails on the
-`\u0022` and `\u00e9` rows; send the file to the line engine instead -> `Apply_Json` fails (refused or left unfilled).
+Break-it-once: report only the relaxed spelling -> `Run_Json_MasksEachListedSpelling` fails on the `\u0022`,
+`\u00e9`, `\u003c` and `\/` rows; send the file to the line engine instead -> `Apply_Json` fails (refused or left unfilled).
 
 Windows and macOS: all three. The `run` rows are a new part of the partial class `RunFileTokenTests`
 (`RunMarkerWordTests.cs:10`), whose fake PTY (`_pty.Child`, `_pty.During`) runs in process as plain `[Fact]`s.
@@ -347,7 +379,9 @@ Windows and macOS: all three. The `run` rows are a new part of the partial class
 ### Task 3: docs (last)
 
 Files: `docs/commands.md` ("Marker words in JSON files", `:331-341`, and "What `check` reports about marker words",
-`:343-349`, only), `docs/security-model.md` ("What `run` masks", `:339-`, one paragraph), `TswapTests/Docs/us-spellings-allowed.txt`
+`:343-349`, only), `docs/security-model.md` ("What `run` masks", `:339-`: one paragraph, and the table's first row, "A substituted value's
+forms", gains "and, for a JSON file's value, the re-serialiser spellings listed above"; the row about other vault values'
+"JSON, URL or hex encodings" stays, since it is about fingerprinted values, and the paragraph says so; MiMo r2 M-3), `TswapTests/Docs/us-spellings-allowed.txt`
 if a new word needs it.
 
 Write the text, then run the doc-link and spelling tests (they must pass).
@@ -356,7 +390,8 @@ The docs say: `apply` and `run {{@file}}` fill JSON markers (`"key": "# tswap: N
 number, written raw and checked against `plain-type`); what the fill writes (the value in the relaxed encoder's
 spelling, never the original escapes); the refusals JK and JM and why (a marker is a whole string value; `# tswap:` text
 in any JSON string or comment stops the fill of that whole file until it is edited, MiMo r1 M-7); the spellings `run`
-masks for a JSON value and the residual (D3; the same paragraph in the security model); the consumer and `# tswap:`-value
+masks for a JSON value, naming the re-serialisers and saying their default options, and the residual exactly as D3
+words it (the same paragraph in the security model); the consumer and `# tswap:`-value
 consequences (D4); that a JSON-family file fills when it is one JSON text, comments and
 trailing commas allowed; that older versions refuse every JSON marker (D5). The sentences saying JSON markers aren't
 filled yet (`:339-341`, `:348-349`) go; `check`'s paragraph adds that `apply` and `run` also refuse a marker in a
@@ -453,10 +488,28 @@ Manual, after the build (no real hardware):
 2. **A marker is a whole string value** (JW, JK), and stray `# tswap:` text is refused (JM). Accepted by the controller,
    2026-12-07. Cost if wrong: any `# tswap:` text in a JSON string or comment stops the fill of that whole file until it
    is edited (a `settings.json` value holding a shell snippet with `# tswap:` in it, for one); fail-closed (MiMo r1 M-7).
-4. **#518 said "strict JSON"** (MiMo r1 M-4, GLM r1 m8); #518 is now amended (2026-12-07): "strict JSON" is one JSON
-   text as `JsonScalarReader` reads it, JSONC allowed, as B4a, T73 D3 and the design's "Parsing" read it.
 3. **The fill doesn't keep escape spellings** (D3). Accepted, 2026-12-07. Cost if wrong: a consumer that signs the
    file's bytes sees another spelling of the same value.
+4. **#518 said "strict JSON"** (MiMo r1 M-4, GLM r1 m8); #518 is now amended (2026-12-07): "strict JSON" is one JSON
+   text as `JsonScalarReader` reads it, JSONC allowed, as B4a, T73 D3 and the design's "Parsing" read it.
+5. **The spellings are a list, not a proof** (MiMo r2 C-1, GLM r2 I-1). B4a masks the eleven listed spellings; the
+   general fix (masking that decodes JSON and YAML escapes in the output) is the controller's separate issue.
+
+## Frozen at round 3
+
+The brief is frozen; the code review checks the rest. Open points, which the implementer treats as requirements and
+reports on in the commit messages:
+
+1. **Each spelling from its source.** `Spellings` implements D3's eleven definitions as written. Where a cited source
+   (the .NET, CPython, Go, php-src or ECMA-262 text) disagrees with D3's wording on a point the tests reach, stop and
+   report with the source line; never widen or narrow a spelling silently.
+2. **The docs' residual** names exactly the re-serialisers D3 lists, with "default options", and nothing D3 doesn't.
+3. **Shared files** (`MarkerFill.cs`, `docs/commands.md`, `docs/security-model.md`): merge `origin/main` first when
+   another of B6 and B3a has merged; only B4a's own hunks change.
+4. **No existing assertion changes** but the two under "Existing tests".
+5. **No value in any refusal, report row's text or test failure text** (`NoValueInRefusals`; whole-text comparisons
+   through `Assert.True(equal, "<case>")`).
+6. **Every row on Linux, macOS and Windows**, as "Platforms" states.
 
 ## Amendment history
 
@@ -482,3 +535,15 @@ Manual, after the build (no real hardware):
     the YAML engine.
 - 2026-12-07: #526 (the YAML fill's masking gap) and #527 (the BOM drop in `apply`/`run`) filed; #518 amended ("strict
   JSON" is one JSON text as `JsonScalarReader` reads it); the skill-text correction moved to B4b, owner-sanctioned.
+- 2026-12-07, review round 2, final (MiMo: 1 Critical, 1 Minor-graded I-1, 4 Minor, not ready; GLM: 1 Important, 9
+  Minor, ready). Controller rulings applied, then frozen:
+  - **More re-serialisers** (MiMo C-1, GLM I-1): spellings 8-11 (Go, Go before 1.22, PHP, `JSON.stringify`), each from
+    its source; the residual names exactly the covered re-serialisers and their default options; the theory renamed
+    `Run_Json_MasksEachListedSpelling`, with a `/`-bearing value; the general fix is the controller's issue.
+  - **Minors adopted:** the Default set completed, backtick, controls and DEL (MiMo I-1, GLM m7); `Number_NotANumber`'s
+    wording and its break-it-once input `"abc"` (MiMo M-1, GLM m1); `Redaction.Variants` named instead of "I4's matcher"
+    (MiMo M-2); the security-model table row tied in (MiMo M-3); ambiguities renumbered (MiMo M-4); `u004A` in
+    `Spellings_Table` (GLM m2); the two `pin:json:plain` `Json_J6` inputs as written (GLM m3); the `Totp`, `Discarded`
+    and no-decryption rows moved to Task 2 (GLM m4); the M-9 consequence completed (GLM m5); JW before the `json` check
+    (GLM m6); U+001B in `String_Escapes` and `ApplyCommand.cs:32` (GLM m7); #526 and #527 already cited (GLM m8);
+    `JsonFillTarget` and no inner exception (GLM m9).
