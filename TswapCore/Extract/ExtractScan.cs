@@ -66,6 +66,9 @@ public sealed record ExtractItem(ScannedFile File, ItemSource Source, int Line, 
     /// <summary>Brief B3a (#171), D5: the value stored for this item (the decoded <c>data:</c> value or the scalar's); never printed.</summary>
     internal string? StoredValue { get; set; }
 
+    /// <summary>Brief B3a (#171), D5: <see cref="StoredValue"/> is a <c>data:</c> value's decoding (its advice says so).</summary>
+    public bool Decoded { get; internal set; }
+
     /// <summary>
     /// The advice's <c>&lt;k&gt;</c>, rendered for the file's format (YAML as written or double-quoted, JSON a JSON string),
     /// or null for the move-it-out advice.
@@ -201,7 +204,7 @@ public static class ExtractScan
             }
             var item = new ExtractItem(byEntry[r.Entry], r.Source, r.Line, r.Column, r.Path,
                 r.Source is ItemSource.Comment ? OutputRedaction.Generated("(comment)") : redaction.KeyPath(r.Path, keyItem: r.Source is ItemSource.Key),
-                r.Document, r.Duplicate, judgement) { Value = r.Value, Scalar = r.Scalar, StoredValue = r.StoredValue };
+                r.Document, r.Duplicate, judgement) { Value = r.Value, Scalar = r.Scalar, StoredValue = r.StoredValue, Decoded = r.Decoded };
             if (match is { Kind: VaultMatchKind.SetAside })
             {
                 item.SetAsideOn = redaction.VaultName(vault.Matcher.RedactName(match.Name));
@@ -268,6 +271,9 @@ public static class ExtractScan
     {
         /// <summary>D5: the value stored for the item (a <c>k8s-data</c> value decoded when it can be).</summary>
         public string? StoredValue { get; init; }
+
+        /// <summary>D5: <see cref="StoredValue"/> is a <c>data:</c> value's decoding.</summary>
+        public bool Decoded { get; init; }
     }
 
     /// <summary>One scalar's first judgement (and, after the F pass, its final one).</summary>
@@ -390,7 +396,7 @@ public static class ExtractScan
             }
             if (judgement.IsItem)
                 fileItems.Add(new(entry, ItemSource.Value, scalar.Line, scalar.Column, scalar.Path, scalar.Document, j.Duplicate, judgement,
-                    scalar.Value, scalar, scalar.Start) { StoredValue = StoredValueOf(scalar, j.Context!) });
+                    scalar.Value, scalar, scalar.Start) { StoredValue = StoredValueOf(scalar, j.Context!), Decoded = DecodedData(scalar, j.Context!) is not null });
         }
         foreach (var (comment, judged) in file.Comments)
         {
@@ -401,11 +407,21 @@ public static class ExtractScan
         raw.AddRange(fileItems.OrderBy(i => i.Line).ThenBy(i => i.Column));
     }
 
-    /// <summary>D5: the value a value scalar's item stores (the scalar's value; Task 3 decodes a <c>data:</c> value).</summary>
-    private static string? StoredValueOf(ScannedScalar scalar, ScalarContext context)
+    /// <summary>
+    /// D5: the value a value scalar's item stores: for a <c>data:</c> value of a Kubernetes Secret its strict base64
+    /// decoding when that is text the vault accepts (non-empty, at most <see cref="Validation.MaxIngestedLength"/>
+    /// characters, no U+0000: B3a's fail-closed addition of import's NUL rule), otherwise the scalar's value as written.
+    /// </summary>
+    internal static string? StoredValueOf(ScannedScalar scalar, ScalarContext context) =>
+        DecodedData(scalar, context) ?? scalar.Value;
+
+    /// <summary>D5's decoded value of a <c>data:</c> scalar, or null when it is stored as written (or isn't one).</summary>
+    internal static string? DecodedData(ScannedScalar scalar, ScalarContext context)
     {
-        _ = context;
-        return scalar.Value;
+        if (!context.KubernetesSecret || !Detection.IsKubernetesDataPath(scalar.Path, out var underData) || !underData
+            || scalar.Value is not { } value)
+            return null;
+        return StrictBase64Utf8(value) is { Length: > 0 and <= Validation.MaxIngestedLength } decoded && !decoded.Contains('\0') ? decoded : null;
     }
 
     /// <summary>A <c>data:</c> value's strict base64 decoding (RFC 4648 with padding, no white space), when valid UTF-8.</summary>

@@ -60,6 +60,12 @@ internal static class ReportTemplates
     public const string DryRunLine = "Nothing was changed: these files still hold every value listed.";
 
     public const string MoveOut = "Move it out by hand, before anything else reads this file.";
+
+    // Brief B3a (#171), D5: the advice of a k8s-data item, by how its value was stored.
+    public const string K8sDecoded =
+        "Move this key to stringData: and write a marker there by hand (key: \"\"  # tswap: NAME); tswap stored the decoded value.";
+    public const string K8sAsWritten =
+        "Its stored value is the base64 text, not the secret itself: keep it under data:, and don't fill it into stringData:. Move it out by hand.";
     public const string EditYaml = "Edit that value to a marker by hand (<x>: \"\"  # tswap: <x>) or move it out, before anything else reads this file.";
     public const string EditJson = "Edit that value to a marker by hand (<x>: \"# tswap: <x>:json\") or move it out, before anything else reads this file.";
 
@@ -147,7 +153,9 @@ internal static class ReportTemplates
         };
         foreach (var (reason, sentence) in ReasonSentences)
         {
-            var todos = reason is ItemReasons.Key or ItemReasons.K8sData ? [MoveOut] : new[] { MoveOut, EditYaml, EditJson };
+            var todos = reason is ItemReasons.Key ? [MoveOut]
+                : reason is ItemReasons.K8sData ? [K8sDecoded, K8sAsWritten]
+                : new[] { MoveOut, EditYaml, EditJson };
             foreach (var todo in todos)
                 lines.Add(string.Format(LeftStored, sentence, todo));
         }

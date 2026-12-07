@@ -30,6 +30,9 @@ internal sealed class ExtractCommand : ICliCommand
     /// <summary>D8: hardening, replaced by in-process tests (the test host must stay dumpable).</summary>
     internal static Action<Action<string>> Harden = ProcessHardening.HardenExtract;
 
+    /// <summary>Test seam (B3a): handed each scan's result (the planned values and records are internal to the tests).</summary>
+    internal static Action<ExtractScanResult>? ResultObserverForTests;
+
     /// <summary>The file facts (null: the real ones; tests set it in <c>StaticSeamCollection</c> and reset it in <c>finally</c>).</summary>
     internal static IExtractFileFacts? FileFactsForTests;
 
@@ -125,6 +128,7 @@ internal sealed class ExtractCommand : ICliCommand
                 var request = new ExtractRequest(paths, ctx.Env.CurrentDirectory(), prefix, FileFactsForTests ?? ExtractFileFacts.Instance,
                     line => ctx.Console.Error.WriteLine(line)) { Vault = vault, RealRun = !dryRun };
                 var result = ExtractScan.Run(request);
+                ResultObserverForTests?.Invoke(result);
                 var exit = ExitCode(result);
                 // D1.10: the whole report rendered before anything is written or printed.
                 var report = Render(result, json);
@@ -364,7 +368,10 @@ internal sealed class ExtractCommand : ICliCommand
                     var edit = item.File.Entry.Format is InputFormat.Json ? ReportTemplates.EditJson : ReportTemplates.EditYaml;
                     return ReportTemplates.Fill(string.Format(ReportTemplates.LeftStored, sentence, edit), item.Line, item.KeyPathText, item.Name!, k, item.Name!);
                 }
-                return ReportTemplates.Fill(string.Format(ReportTemplates.LeftStored, sentence, ReportTemplates.MoveOut), item.Line, item.KeyPathText, item.Name!);
+                var advice = item.Reason == ItemReasons.K8sData
+                    ? item.Decoded ? ReportTemplates.K8sDecoded : ReportTemplates.K8sAsWritten
+                    : ReportTemplates.MoveOut;
+                return ReportTemplates.Fill(string.Format(ReportTemplates.LeftStored, sentence, advice), item.Line, item.KeyPathText, item.Name!);
             default:
                 return ReportTemplates.Fill(ReportTemplates.Suspicious, item.Line, item.KeyPathText);
         }
