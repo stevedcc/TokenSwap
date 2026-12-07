@@ -91,8 +91,9 @@ The design's agent rule (B3) makes `check --plaintext` passing a necessary condi
     Read with `JsonScalarReader`, given the UTF-8 bytes of the decoded text (zeroed with `Array.Clear` in a `finally`,
     as `Check.ScanJson` does). When the whole-text read fails and the text has more than one non-empty line, each
     non-empty line (split on D3's line rule, a leading U+001E record separator dropped) is read as its own JSON
-    document, and the file decodes when every line does (JSON Lines, NDJSON, RFC 7464 sequences); offsets are then
-    relative to that line's start. A JSON5 file (unquoted keys, single quotes) the reader refuses is `NotJson` (D6).
+    document, and the file decodes when every line does (JSON Lines, NDJSON, RFC 7464 sequences); each scalar's offset is then
+    that line's character start in the decoded text plus its own offset within the line, so D3's line lookup and
+    order work on the whole file. A JSON5 file (unquoted keys, single quotes) the reader refuses is `NotJson` (D6).
     A file `ByName` calls XML is raw-scanned only, like any other format. Then each decoded scalar (values and keys) is scanned on its own, so an escaped
   spelling (`"Kv8-moth-R\x61in-27"`, `"Kv8-moth-R\u0061in-27"`, `'it''s-…'`, a folded or block scalar) is found; and
   each decoded scalar value holding a space, tab, CR or LF is scanned once more with those four characters removed,
@@ -112,11 +113,16 @@ The design's agent rule (B3) makes `check --plaintext` passing a necessary condi
   for a token the raw scan didn't find anywhere in that file**: a token found raw is the same occurrence seen twice, and
   any other escaped copy of it shows up on the next run once the raw one is gone (the exit code is 1 until then either
   way).
-- **D4, the walk.** `--plaintext` walks every folder **below the root** except one named exactly `.git` (ordinal), at
-  any depth, with an explicit stack (no recursion). The root itself is always walked, whatever its name: `check
-  --plaintext .git` scans the `.git` folder, as plain `check .git` does (its skips apply below the root only,
-  `Check.cs:205-208`), so naming it can never scan nothing and pass (fail-closed; MiMo r3 Minor 1). Every folder below
-  the root that is skipped as `.git` is **counted** (`skippedGit`), so the output shows it. It does **not** take plain `check`'s skips of `bin`, `obj` and `node_modules` for the
+- **D4, the walk.** `--plaintext` walks every folder below the root, at any depth, with an explicit stack (no
+  recursion), **`.git` included** (controller ruling, MiMo r4 I-1: `.git/config` can hold an `http.extraHeader` token,
+  `.git/COMMIT_EDITMSG`, `.git/logs/` and hooks can hold a pasted value). The one exception: a folder named `objects`
+  or `lfs` that is **inside a `.git` folder** (some path segment before it, the root's own name included, is `.git`) is
+  not walked, because it holds git's compressed objects and LFS content, binary and large; each such folder is
+  **counted** (`skippedGit`) and shown. Segment names are compared ordinally on Linux and with `OrdinalIgnoreCase` on
+  Windows and macOS (their file systems fold case, so `.GIT\config` and `.git\config` are one file; GLM r4 M6).
+  **Residual:** committed history lives in those compressed objects and is never checked: a value committed and later
+  removed from the working tree is found only by a history scanner. The root itself is always walked, whatever its
+  name. It does **not** take plain `check`'s skips of `bin`, `obj` and `node_modules` (or `.git`) for the
   plaintext scan (`Check.cs:176-177`; design, GLM r4 M8). Hidden files and folders are walked: a folder is listed with
   `new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false, RecurseSubdirectories = false,
   ReturnSpecialDirectories = false }` (.NET's default options skip dot-names on Unix and `Hidden`/`System` entries on
@@ -129,7 +135,7 @@ The design's agent rule (B3) makes `check --plaintext` passing a necessary condi
   | Entry | Unix (`BrokerNative.LStat`) | Windows (`FileSystemInfo`) | Outcome |
   |---|---|---|---|
   | regular file | `Regular` | no `Directory`, no `Device`, `LinkTarget` null | read (D5) |
-  | folder | `Directory` | `Directory`, `LinkTarget` null | walked (or `.git`: not walked) |
+  | folder | `Directory` | `Directory`, `LinkTarget` null | walked (or, for `objects`/`lfs` inside a `.git`: counted, not walked) |
   | link | `Symlink` | `LinkTarget` non-null (a symbolic link or a junction) | D4a |
   | other | `Socket`, `Other` (FIFO, device) | `Device` | `unreadable` `NotRegular`, never opened |
   | name not readable (Unix only) | the listed name holds U+FFFD (a Linux name that isn't valid UTF-8, which .NET decodes lossily, so `LStat` of it would say `Missing`); checked before `LStat`. A name that really holds U+FFFD is refused the same way (fail-closed; docs limits) | not applied: Windows names are UTF-16 and a U+FFFD in one is read normally | `unreadable` `CouldNotExamine` |
@@ -145,10 +151,10 @@ The design's agent rule (B3) makes `check --plaintext` passing a necessary condi
     or `final.Exists` is false (dangling, or a target that can't be examined): `unreadable` `LinkUnresolved`. A link
     whose target can't be reached is never a silent skip;
   - otherwise its real path is `BrokerNative.RealPath(link)` (Unix; null gives `LinkUnresolved`) or
-    `Path.GetFullPath(final.FullName)` (Windows). Inside the root's real path and with no path segment after the root
-    equal to `.git` (ordinal; the `.git` folder itself included): not followed and **counted** (`skippedLinks`), because the walk reaches the target on its own.
-    Inside but with such a segment (`l.txt` → `.git/config`, or → `.git`), which the walk never enters: `unreadable`
-    `LinkIntoGit`. Outside: `unreadable` `LinkOutside`. In every case the target is never opened.
+    `Path.GetFullPath(final.FullName)` (Windows). Inside the root's real path and not at or below a folder the walk
+    doesn't enter (an `objects` or `lfs` folder inside a `.git`, by D4's rule and case comparison): not followed and
+    **counted** (`skippedLinks`), because the walk reaches the target on its own. Inside but at or below such a folder
+    (`l.txt` → `.git/objects/ab/cd`), which the walk never enters: `unreadable` `LinkIntoGitObjects`. Outside: `unreadable` `LinkOutside`. In every case the target is never opened.
   - "Inside": equal to the root's real path, or starting with it followed by the directory separator, where the
     separator is appended only when the root doesn't already end with one (so a root of `/` contains everything);
     ordinal on Linux, `OrdinalIgnoreCase` on Windows and macOS. Residuals of the comparison, both fail-safe or narrow:
@@ -166,8 +172,10 @@ The design's agent rule (B3) makes `check --plaintext` passing a necessary condi
   a regular file is scanned alone, a folder is walked, anything else is refused: `<path> is not a regular file or
   folder; nothing was read.`, exit 1. A link given as the path is followed, as plain `check` follows it. Reported file
   paths are built from the path as given (`Path.Combine` with the entry names), so they read as the user wrote them.
-- **D5, reading a file.** A regular file is opened read-only (`FileShare.Read`), after its classification. At most
-  `MaxScanBytes + 1` bytes are read (16 MiB, `16 * 1024 * 1024`): a file that yields more is `unreadable`
+- **D5, reading a file.** A regular file is opened read-only (`FileShare.Read`), after its classification. The read
+  buffer is sized from the entry's length (plus one, capped at `MaxScanBytes + 1`), grows by doubling only when it is
+  full (up to that cap), and only the bytes read are cleared, so a tree of small files costs no 16 MiB clear per file
+  (GLM r4 M4). At most `MaxScanBytes + 1` bytes are read (16 MiB, `16 * 1024 * 1024`): a file that yields more is `unreadable`
   `TooLargeToScan` and its text is not scanned, so a file that grew after the listing can't take more memory. The bytes
   are decoded as `File.ReadAllText` decodes: `new StreamReader(new MemoryStream(bytes, 0, n), Encoding.UTF8,
   detectEncodingFromByteOrderMarks: true).ReadToEnd()`, reader and stream in `using` (a BOM selects UTF-8, UTF-16 LE/BE
@@ -176,7 +184,9 @@ The design's agent rule (B3) makes `check --plaintext` passing a necessary condi
   `DirectoryNotFoundException` while opening is `Vanished` (on both OSes, so a file deleted between classification and
   open gives the same text as one deleted before); any other `IOException` or `UnauthorizedAccessException` while
   opening or reading is `unreadable` `CouldNotRead`; the exception's message is
-  never kept or printed. A folder whose listing throws either is `unreadable` `CouldNotList`, and nothing under it is
+  never kept or printed. A folder whose listing throws `DirectoryNotFoundException` or `FileNotFoundException` is `Vanished` (GLM r4 M5); one
+  whose listing throws any other `IOException` or `UnauthorizedAccessException` is `unreadable` `CouldNotList`; either
+  way nothing under it is
   walked. Any other exception propagates (exit 1 through `CliRunner`).
   **Residuals, stated once here:**
   - a file over 16 MiB is never searched for plaintext. It is reported, so the run exits at least 2, but a value in it
@@ -223,22 +233,58 @@ The design's agent rule (B3) makes `check --plaintext` passing a necessary condi
   | otherwise | 0 |
 
 - **D8, one walk, the vault first.** With `--plaintext` the command checks the root (D4), then unlocks and builds the
-  matcher **before reading any file**: `ctx.Unlock(config, warnIfNoTouch: false)` (as `check` today), `ctx.OpenVault`,
+  matcher **before reading any file**, with the vault's load-time lines **held** (D8a): `ctx.Unlock(config,
+  warnIfNoTouch: false)` (as `check` today), `ctx.OpenVault(key, held)`,
   `FingerprintKeys.Derive`, `FingerprintRedaction.Matcher(ctx, view, keys, "check --plaintext", changesFile: false)`
   (which loads the metadata and runs `ThrowIfAnyUnreadable("check --plaintext")` itself), then
-  `ConflictWarnings.Summary(ctx, view.LoadAll(FormatTwoRecords.Skip).Records, matcher.Redact)` (as
+  `ConflictWarnings.Summary(ctx, view.LoadAll(FormatTwoRecords.Skip).Records, matcher.RedactName)` (as
   `RedactCommand.cs:27`, plus D11's redaction of the names it prints). A vault with
   records lacking fingerprints refuses with `'check --plaintext' recognises secrets by their fingerprints, and N
   record(s) in this vault have none yet (…). … The file was not read.`, exit 1, and the sentence is true. No value is
   decrypted. Then **one** walk, `PlaintextScan.Scan`, reads every file once; **the markers come from the same text**
   (`Check.ScanContent`, Task 1), for every regular file read whose path below the root has no folder in plain
-  `check`'s `ExcludedDirs` (`.git`, `bin`, `obj`, `node_modules`, `OrdinalIgnoreCase` as today; the walk never enters
-  `.git` itself, so a `.GIT` folder, which the plaintext scan does walk, is still skipped for markers as plain `check`
-  skips it). `Check.ScanPath` isn't called,
+  `check`'s `ExcludedDirs` (`.git`, `bin`, `obj`, `node_modules`, `OrdinalIgnoreCase` as today): the plaintext scan
+  reads `.git`'s files, but the marker scan keeps plain `check`'s skips, so no marker is reported from `.git`. `Check.ScanPath` isn't called,
   so plain `check`'s walk never opens a FIFO, a device, a link's target or an unlistable folder under `--plaintext`.
   For a tree with no links, no non-regular entries and nothing unreadable, the marker results equal plain `check`'s
   (pinned in Task 2). Where they differ, `--plaintext` is the stricter: an unreadable file is reported instead of
   skipped, and a file behind a link inside the root is checked once, under its own path.
+- **D8a, the vault's load-time lines are held until the matcher exists (controller ruling on GLM r4 C1).** Loading
+  the metadata (`FingerprintRedaction.Matcher` calls `view.LoadAll`, `FingerprintRedaction.cs:21`) prints lines that
+  name secrets, before any matcher exists. A name can be a stored value (D11), so under `--plaintext` none of them is
+  written directly. Every load-time writer, from the code:
+
+  | Writer | Lines (examples) | Names a secret |
+  |---|---|---|
+  | the `warnings` writer `VaultView` passes to `RecordVaultStore.LoadMetadata` (`VaultView.cs:52`, `CommandContext.cs:371-372`) | `CopyNote` (`RecordVaultStore.cs:1655`, `:1679`), `UnusableCopyText` (`:1624`), `UnreadableText` (`:1446`, `:670`), the unreadable count (`:1450`), `YearAheadText` (`:1455`), `WarnFormatTwoHolding` (`:1517`), `WarnNewerLineage` (`:1565`), the marker-file warnings (`:1762`, `:1777`) | yes (`CopyNote`, newer lineage), no (the rest: file names, counts) |
+  | the store's own `_warnings` (`RecordVaultStore.cs:74`, set at construction to stderr, `CliHost.cs:84`) and the seen state's `Warnings` (`RecordVaultStore.Seen.cs:53`, `:285`) | rollback reports through `ReportAll`/`ReportRecord`/`WarnRecord` (`RecordVaultStore.Seen.cs:358-403`): `SeenFloor.OlderWarning`, `MissingWarning`, `R4Lines`, `NewerLineageWarning`, `Summary` (`SeenFloor.cs:202-320`), and `SeenState`'s file warnings (`SeenState.cs:112-115`, `:369`) | yes (`OlderWarning`, `R4Lines`, `NewerLineageWarning`, `Summary`) |
+  | `RecordVaultStore.ConflictCreated` (`:89`, wired to `ConflictWarnings.ForSecret` at `CommandContext.cs:70`; raised at `:831`, `:1685`) | `ConflictWarnings.ForSecret`'s lines (`ConflictWarnings.cs:19-36`, `:62-80`) | yes |
+
+  The mechanism:
+  - `TswapCli/HeldOutput.cs` (new): a `TextWriter` that keeps each written line, in order, as a held item, and a
+    `Hold(RecordMetadata)` that keeps a conflict callback as an item in the same list.
+  - `CommandContext.OpenVault(byte[] key, TextWriter warnings)`: an overload that passes `warnings` instead of
+    `Console.Error`; the existing overload calls it with `Console.Error`.
+  - `RecordVaultStore.HoldWarnings(TextWriter writer, Action<RecordMetadata> conflictCreated)`: returns an
+    `IDisposable` that sets `_warnings`, the seen state's `Warnings` and `ConflictCreated` to the given ones and restores
+    all three on `Dispose`. The `--plaintext` path opens it around everything from `OpenVault` until the matcher exists.
+  - When the matcher exists: the scope is disposed, then each held item is written to stderr in order: a text item
+    line by line as `Validation.TerminalSafeLine(matcher.RedactName(line))` (`TerminalSafeLine`, not `Printable`, so
+    the lines' own `⚠` stays; every control character still becomes `?`), a conflict item through
+    `ConflictWarnings.ForSecret(ctx, record, matcher.RedactName)` (`ForSecret` gains the same optional redact as
+    `Summary`, applied to the name before `Printable`; other callers unchanged). Lines written to the console
+    *after* that point (the later loads of the same view print nothing new; a later conflict would go straight to
+    `ForSecret` with the redact, because `ConflictCreated` is set to that for the rest of the run) follow D11.
+  - **When the matcher can't be built** (`ThrowIfAnyUnreadable`, the no-fingerprints refusal, any other exception
+    before it exists): **none** of the held items is printed. Instead one fixed line goes to stderr, `⚠ N vault
+    notice(s) withheld: tswap couldn't check them for stored values. Run '<prefix> conflicts' or a plain '<prefix> check
+    <path>' to see them.` (only when N > 0; the path printed through `TerminalSafeLine`), then the refusal as today.
+  - Prompts and notices from `ctx.Unlock` (touch, PIN, device choice) are **not** held: they must reach the user live,
+    and they name no secret (D11).
+
+  Every load-time line in the code reaches one of the three writers above; the implementer greps `WriteLine` in
+  `RecordVaultStore*.cs`, `SeenState.cs` and `VaultView.cs` and lists in the commit message that each is covered.
+  A line that reaches stderr any other way during the load is a stop-and-report.
 - **D9, plain `check` is unchanged** except for D10: same walk, same output, same exit codes, the vault opened only
   when it finds markers, never a plaintext scan.
 - **D10, arguments (fail-closed).** `--json` is consumed as today (`JsonFlag.Consume`). Then every `--plaintext` is
@@ -249,10 +295,14 @@ The design's agent rule (B3) makes `check --plaintext` passing a necessary condi
   `check` and passing (GLM r3 M-1). This refuses `check a b` and `check a --plain`, which plain `check` accepts today by
   ignoring them (the evidence above: a mistyped flag passes silently). A path starting with `--` is named `./--x`.
 - **D11, what output holds.** Secret names and marker names are `[a-zA-Z0-9_-]+` (`Validation.cs:131`,
-  `MarkerSyntax.cs:29`), so a generated value can itself be a name: a marker `# tswap: Kv8-moth-Rain-27`, or a secret
-  created under that name. So under `--plaintext` **every text the command prints that comes from a name or a marker
-  is passed through `matcher.Redact` first and made printable after** (`Validation.Printable(matcher.Redact(x))`; the
-  raw text is redacted before `Printable` turns non-ASCII into `?`). The print sites in the `--plaintext` path, each
+  `MarkerSyntax.cs:29`), so a generated value can itself be a name, or be inside one: a marker `# tswap:
+  Kv8-moth-Rain-27` or `# tswap: pin7139`, or a secret created under such a name. So under `--plaintext` **every text
+  the command prints that comes from a name or a marker is passed through `matcher.RedactName` first and made
+  printable after** (`Validation.Printable(matcher.RedactName(x))`; the raw text is redacted before `Printable` turns
+  non-ASCII into `?`). `RedactName` (Task 1) is `Redact` with **every** stored value version matched anywhere, at any
+  length: the whole-token rule for short values (D1) is for file content, where `7139` inside `ab7139cd` is likely
+  chance; a name has no spaces to delimit a token, so a short value inside it is matched too (controller ruling on
+  GLM r4 M1; over-redaction in a held prose line, D8a, is cosmetic and fail-closed). File content keeps D1's rule. The print sites in the `--plaintext` path, each
   with its rule:
 
   | Site | What it prints | Rule under `--plaintext` |
@@ -260,16 +310,18 @@ The design's agent rule (B3) makes `check --plaintext` passing a necessary condi
   | `ctx.Unlock` notices and prompts | device and slot wording | no name: unchanged |
   | `FingerprintTexts.Refusal`, `NoteOlderVariants`, `WarnFormatTwo` (`FingerprintTexts.cs:26-63`) | counts and a fix command | no name: unchanged |
   | `SecretsDb.AnyUnreadableText` via `ThrowIfAnyUnreadable` (`Models.cs:371-373`) | hashed record file names | no name: unchanged |
-  | `ConflictWarnings.Summary` (`ConflictWarnings.cs:44-60`) | up to five secret names | gains an optional `Func<string, string>? redact` parameter, applied to each name before `Printable`; the `--plaintext` path passes `matcher.Redact`; every other caller passes nothing and is unchanged |
-  | marker lines (text) and marker entries' `name` (JSON) | a marker's name, suffix and words, or a bad marker's tail | a marker that isn't bad: `Printable(Redact(Tail.Length > 0 ? Tail : SecretName))`. A **bad** marker (status `bad-marker`): **no tail at all**, text `  ✗ (line N) — BAD MARKER: <problem>` and JSON `name` `""`, because a tail can hold part of a value `Redact` can't match (a multi-word value cut at its first space, a short value glued to other characters, `pin.7139abc`; GLM r3 M-2) |
-  | a marker's `Problem` | T73's fixed texts, and `MarkerSyntax`'s reasons | `Redact(Problem)` |
-  | findings | a token (`NAME`, `NAME:previous`, `NAME:discarded`) | the token is a secret name: `Printable(Redact(token))` |
+  | the vault's load-time lines (D8a) | `CopyNote`, `ForSecret`, rollback reports, … | held until the matcher exists, then `TerminalSafeLine(RedactName(line))` and `ForSecret(…, RedactName)`; withheld behind one fixed line when the matcher can't be built |
+  | `ConflictWarnings.Summary` (`ConflictWarnings.cs:44-60`) | up to five secret names | gains an optional `Func<string, string>? redact` parameter, applied to each name before `Printable`; the `--plaintext` path passes `matcher.RedactName`; every other caller passes nothing and is unchanged |
+  | marker lines (text) and marker entries' `name` (JSON) | a marker's name, suffix and words, or a bad marker's tail | a marker that isn't bad: `Printable(RedactName(Tail.Length > 0 ? Tail : SecretName))`. A **bad** marker (status `bad-marker`): **no tail at all**, text `  ✗ (line N) — BAD MARKER: <problem>` and JSON `name` `""`, because a tail can hold part of a value `Redact` can't match (a multi-word value cut at its first space, a short value glued to other characters, `pin.7139abc`; GLM r3 M-2) |
+  | a marker's `Problem` | T73's fixed texts, and `MarkerSyntax`'s reasons | `RedactName(Problem)` |
+  | findings | a token (`NAME`, `NAME:previous`, `NAME:discarded`) | the token is a secret name: `Printable(RedactName(token))` |
   | file headers, JSON `file` | a path | `TerminalSafeLine` for the text header (a name may hold LF); the residual below |
-  | any `TswapException` raised after the matcher exists (e.g. `SecretsDb.UnreadableRecordText`, which names a marker's secret, unreachable today after `ThrowIfAnyUnreadable`) | its message | the `--plaintext` path catches `TswapException` once, around everything after the matcher is built, and rethrows `new TswapException(matcher.Redact(ex.Message), ex.ExitCode, ex)`, so a future message can't print a name that is a value |
+  | D4's root refusals (`Path not found: <path>`, `Can't resolve …`, `… is not a regular file or folder …`) | the path given | `<path>` through `TerminalSafeLine` (MiMo r4 M-1); thrown before the vault opens, so no redaction exists yet (the path is the user's own argument) |
+  | any exception raised after the matcher exists (e.g. `SecretsDb.UnreadableRecordText`, which names a marker's secret, unreachable today after `ThrowIfAnyUnreadable`) | its message | the `--plaintext` path catches every exception but `OperationCanceledException` once, around everything after the matcher is built, and rethrows `new TswapException(matcher.RedactName(ex.Message), ex is TswapException t ? t.ExitCode : 1, ex)`: the exit code is what `CliRunner` gives today (1 for a non-`TswapException`, `CliRunner.cs:28-33`), and no future message can print a name that is a value (MiMo r4 M-2) |
 
   Marker words come from a closed list and are printed as they are.
   **Residuals:** a marker name or secret name that is a *part* of a multi-word value (`# tswap: correct` for the value
-  `correct horse …`) isn't a stored value and prints; file and folder names are printed as they
+  `correct horse …`) isn't a stored value and prints (a whole short value inside a name is redacted, `RedactName`); file and folder names are printed as they
   are (JSON: as the path), and the scan doesn't look at names, so a file named after a value prints that value, as it
   shows on disk and in `ls`. Plain `check`'s output is unchanged (its echo of a bad marker's tail is the follow-up under
   Out of scope).
@@ -287,7 +339,15 @@ public IReadOnlyList<MatchedSpan> Matches(string content) =>
     [.. Select(content).Values.Select(static s => new MatchedSpan(s.Start, s.End, s.Token, s.Kind))];
 ```
 
-`Redact` is unchanged. `MatchedSpan`'s default `ToString` prints offsets, a token and a kind: no value.
+And `RedactName` (D11): `Select` gains a parameter `bool wholeTokenShortValues = true`, passed on to `Entries`; then
+
+```csharp
+/// <summary>Brief B6: <see cref="Redact"/> with every value version matched anywhere, short ones included: for names (D11).</summary>
+public string RedactName(string text) => Replace(text, Select(text, wholeTokenShortValues: false)).Replace("\r\n", "\n");
+```
+
+`Redact` and `Matches` keep `wholeTokenShortValues: true`. `MatchedSpan`'s default `ToString` prints offsets, a token
+and a kind: no value.
 
 **`TswapCore/Check.cs`**: split `ScanFile` (`:34-73`) into the read and the rest, so the marker rules run on text
 already read:
@@ -316,11 +376,11 @@ public static class PlaintextScan
 
     /// <summary>
     /// <see cref="FilesScanned"/>: files whose raw text was scanned (D5), D6's outcomes included; <see cref="SkippedLinks"/>:
-    /// links inside the root (D4a); <see cref="SkippedGit"/>: `.git` folders below the root (D4); <see cref="Markers"/>:
+    /// links inside the root (D4a); <see cref="SkippedGit"/>: `objects`/`lfs` folders inside a `.git` (D4); <see cref="Markers"/>:
     /// Check.ScanContent of each file read, but those SkipsForMarkers names (D8).
     /// </summary>
     public sealed record Result(IReadOnlyList<Finding> Findings, int FilesScanned, int SkippedLinks, int SkippedGit,
-        IReadOnlyList<Check.MarkerRef> Markers);
+        List<Check.MarkerRef> Markers);
 
     /// <summary>The root checks of D4 (throws the D4 refusals as TswapException); call before unlocking.</summary>
     public static string ResolveRoot(string path);
@@ -344,7 +404,7 @@ The problem texts are constants in `PlaintextScan` (`internal const string`), ex
 | `NotRegular` | `not a regular file; not read` |
 | `LinkOutside` | `a link to a path outside the folder; not followed` |
 | `LinkUnresolved` | `a link whose target couldn't be resolved or doesn't exist; not followed` |
-| `LinkIntoGit` | `a link into a .git folder; not followed` |
+| `LinkIntoGitObjects` | `a link into a .git objects or lfs folder; not followed` |
 | `TooLargeToScan` | `larger than 16 MiB; not scanned` |
 | `TooLargeToParse` | `larger than 4 MiB; escaped spellings not checked` |
 | `NotYaml` | `not valid YAML as tswap reads it; escaped spellings not checked` |
@@ -420,8 +480,10 @@ defaults (`MaxScanBytes == 16 * 1024 * 1024`, `MaxParseBytes == 4 * 1024 * 1024`
 
 | Folder | Findings | Scanned | Links |
 |---|---|---|---|
-| `bin/a.txt`, `obj/a.txt`, `node_modules/m/a.txt`, `.hidden/a.txt`, `.env`, `sub/.Git/a.txt` each `Kv8-moth-Rain-27`; `.git/config` the same | `db` line 1 in each of the six; none under `.git`; `SkippedGit` 1 | 6 | 0 |
-| the root **is** a folder named `.git` holding `config` with the value | `db` line 1 in `config` (the root is walked whatever its name; D4); `SkippedGit` 0 | 1 | 0 |
+| `bin/a.txt`, `obj/a.txt`, `node_modules/m/a.txt`, `.hidden/a.txt`, `.env` each `Kv8-moth-Rain-27`; `.git/config`, `.git/COMMIT_EDITMSG` and `.git/logs/HEAD` the same; `.git/objects/ab/cdef` and `.git/lfs/objects/x` the same | `db` line 1 in each of the eight that aren't under `objects`/`lfs`; none under them; `SkippedGit` 2 | 8 | 0 |
+| `sub/objects/a.txt` and `sub/lfs/a.txt` (not inside a `.git`) with the value | `db` line 1 in both; `SkippedGit` 0 | 2 | 0 |
+| `.git/modules/m/objects/x` with the value (a submodule's git folder) | none; `SkippedGit` 1 | 0 | 0 |
+| the root **is** a folder named `.git` holding `config` with the value and `objects/x` | `db` line 1 in `config`; `SkippedGit` 1 | 1 | 0 |
 | `a.jsonl`: two lines, each `{"k":"Kv8-moth-R\u0061in-27"}` | exactly `db` line 1 and `db` line 2 (the whole-text read fails, so each line is decoded on its own) | 1 | 0 |
 | `b.json5`: `{k: 'Kv8-moth-Rain-27'}` | `NotJson` line 0; `db` line 1 | 1 | 0 |
 | `c.json.tmpl`: `{"k": {{ .Values.k }}}` | `NotJson` only | 1 | 0 |
@@ -447,7 +509,8 @@ defaults (`MaxScanBytes == 16 * 1024 * 1024`, `MaxParseBytes == 4 * 1024 * 1024`
 | `link.txt` → `real.txt` in the root holding the value | `db` in `real.txt` only | 1 | 1 |
 | `loop/` → the root itself; `a.txt` with the value | `db` in `a.txt` only (no loop) | 1 | 1 |
 | `dangling.txt` → a missing path | `LinkUnresolved` for `dangling.txt` | 0 | 0 |
-| `l.txt` → `.git/config` (inside the root, holding the value) | `LinkIntoGit` for `l.txt`; `.git/config` never opened | 0 | 0 |
+| `l.txt` → `.git/objects/x` (inside the root, holding the value) | `LinkIntoGitObjects` for `l.txt`; the target never opened; `SkippedGit` 1 | 0 | 0 |
+| `l.txt` → `.git/config` (holding the value) | `db` in `.git/config` once; `SkippedLinks` 1 | 1 | 1 |
 | `a.json`: `{"k":"\uD800Kv8-moth-R\u0061in-27"}` (an unpaired surrogate escape, then the value escaped) | `NotJson` only | 1 | 0 |
 | `b.json`: `{"\uDC00x":1}` (an undecodable property name) | `NotJson` only | 1 | 0 |
 | (Linux) a file whose name is the byte `0xFF` then `.txt`, made by running `/bin/sh` with the argument `-c`, the script `printf x > "$(printf '\377').txt"` and `WorkingDirectory` the row's root (return early without `/bin/sh`) | `CouldNotExamine` for it | 0 | 0 |
@@ -472,8 +535,9 @@ or folder; nothing was read.`).
 - Line endings: fixtures are bytes (above), so every row is the same on every OS; nothing compares console output.
 - Hidden entries: dot-names are `Hidden` only on Unix in .NET, so the first row's `.hidden`/`.env` cells catch the
   default `EnumerationOptions` on Linux and macOS, and the Windows-only `Hidden | System` row catches it on Windows.
-- Case: `sub/.Git` is walked on every OS (ordinal); on Windows and macOS it is in its own folder, so it can't collide
-  with `.git`.
+- Case: on Windows and macOS (case-folding file systems) `.GIT/OBJECTS` is git's folder and is skipped there; on Linux
+  only the exact spellings are. A Windows/macOS-only row: `.git/Objects/x` with the value gives no finding, `SkippedGit`
+  1; a Linux-only row: the same gives `db`, `SkippedGit` 0.
 - Permissions: the `000` and `0600` rows run on Linux and macOS only (return early on Windows, which has no mode bits,
   and when privileged); `OpenReadForTests` gives `CouldNotRead` on every OS.
 - Links: made with `File.CreateSymbolicLink`/`Directory.CreateSymbolicLink`. On Windows a row whose link can't be made
@@ -509,7 +573,9 @@ before the temporary folder is deleted, so the recursive delete can't fail; the 
 9. Catch the read failure and skip the file: the `OpenReadForTests` row fails.
 10. Report a parse failure nothing (the round-1 rule): `t.yaml` and `big2.yaml` fail.
 10a. Skip JSON scalars whose `Value` is null: the two surrogate-escape rows fail.
-10b. Count an inside link into `.git` as `skippedLinks`: the `.git/config` link row fails.
+10b. Skip `.git` entirely (the round-4 rule): the `.git/config`, `COMMIT_EDITMSG` and `logs/HEAD` cells fail.
+10c. Walk `objects`/`lfs` inside `.git`: the `.git/objects` cells fail.
+10d. Count a link into `.git/objects` as `skippedLinks`: that link row fails.
 11. Read the whole stream without the bound: the growing-stream row fails.
 12. In `Matches`, call `Entries(…, wholeTokenShortValues: false)` instead of `Select`: `short-in-word` fails.
 
@@ -550,7 +616,7 @@ D11's rules (a bad marker prints no tail). New lines:
 ```
 
 Summary: 1 ok, 0 warning(s), 0 missing, 1 plaintext, 0 unreadable
-Scanned 1 file(s) for stored values in plain text; 0 link(s) inside the folder not followed; 0 .git folder(s) not walked.
+Scanned 1 file(s) for stored values in plain text; 0 link(s) inside the folder not followed; 0 .git objects folder(s) not walked.
 ```
 
 `No # tswap: markers found.` is never printed with `--plaintext`. Exit code by D7.
@@ -583,10 +649,10 @@ successful `--plaintext` row that no value was decrypted (`ValueDecrypted` empty
 
 | Arguments, files | Exit | Outcome |
 |---|---|---|
-| `check --plaintext a.yaml`, `password: Kv8-moth-Rain-27` | 1 | stdout (normalised) exactly `\n<a.yaml>:\n  ✗ db (line 1) — PLAINTEXT value of a stored secret\n\nSummary: 0 ok, 0 warning(s), 0 missing, 1 plaintext, 0 unreadable\nScanned 1 file(s) for stored values in plain text; 0 link(s) inside the folder not followed; 0 .git folder(s) not walked.\n` |
+| `check --plaintext a.yaml`, `password: Kv8-moth-Rain-27` | 1 | stdout (normalised) exactly `\n<a.yaml>:\n  ✗ db (line 1) — PLAINTEXT value of a stored secret\n\nSummary: 0 ok, 0 warning(s), 0 missing, 1 plaintext, 0 unreadable\nScanned 1 file(s) for stored values in plain text; 0 link(s) inside the folder not followed; 0 .git objects folder(s) not walked.\n` |
 | `check a.yaml` (same file; reference for D9) | 0 | `No # tswap: markers found.`; no YubiKey challenge (`Challenges` empty) |
 | `check b.yaml --plaintext`, `x: ""  # tswap: db` ⏎ `old: Kv8-moth-Rain-27` | 1 | `✓ db (line 1)` then `✗ db (line 2) — PLAINTEXT…`; summary `1 ok, 0 warning(s), 0 missing, 1 plaintext, 0 unreadable` |
-| `check --json --plaintext b.yaml` | 1 | JSON: results `[{file,line 1,name db,status ok},{file,line 2,name db,status plaintext}]`, `ok 1, warning 0, missing 0, plaintext 1, unreadable 0, scanned 1, skippedLinks 0` |
+| `check --json --plaintext b.yaml` | 1 | JSON: results `[{file,line 1,name db,status ok},{file,line 2,name db,status plaintext}]`, `ok 1, warning 0, missing 0, plaintext 1, unreadable 0, scanned 1, skippedLinks 0, skippedGit 0` |
 | marker parity: a folder with ok, missing, burned and `data:` markers, a `bin/` marker file and a `.json` `:json` marker, no plaintext, no links | 1 | the marker lines of `check --plaintext` equal plain `check`'s **as a set** of (file, line text) pairs (plain `check` orders files culture-sensitively, `--plaintext` ordinally), and the counts `ok`/`warning`/`missing` are equal |
 | `check --plaintext c.yaml`, after `ingest --rotate db` (new value `Zr4-lamp-Fog-81`), holding the old value | 1 | `✗ db:previous (line 1) — PLAINTEXT…`; neither value in output |
 | `check --plaintext c.yaml` after `burn db`, holding the current value | 1 | `✗ db (line 1) — PLAINTEXT…` |
@@ -597,6 +663,11 @@ successful `--plaintext` row that no value was decrypted (`ValueDecrypted` empty
 | `check --plaintext h.yaml` after `ingest pin` = `7139`: `x: ""  # tswap: pin.7139abc` and `y: ""  # tswap: correct.horse battery` | 1 | both `BAD MARKER` lines have no tail; `7139` in no output (GLM r3 M-2) |
 | name/value collision (in `ConflictWarningTests`, which has the two-machine set-up): `ingest db` = `Kv8-moth-Rain-27`, then `Conflict(name: "Kv8-moth-Rain-27")` and `FoldOnB("Kv8-moth-Rain-27")`, so a secret **named** like `db`'s value has a value a merge set aside; `check --plaintext` on a clean file | 0 | stderr holds `⚠ 1 secret has a value a merge set aside: [REDACTED: db].`; `Kv8-moth-Rain-27` in no output (MiMo r3 Critical 1). Plain `check` on a file with a marker for `db` still prints the name, as today (reference row, no assertion change) |
 | the exception net: `OpenReadForTests` throws `new TswapException("x Kv8-moth-Rain-27 y")` for one file | 1 | stderr holds `x [REDACTED: db] y`; the value in no output |
+| the exception net, non-`TswapException`: `OpenReadForTests` throws `new InvalidOperationException("x Kv8-moth-Rain-27 y")` | 1 | stderr holds `x [REDACTED: db] y` |
+| held load lines, copy and conflict (in `ConflictWarningTests`): `ingest db` = `Kv8-moth-Rain-27`, `Conflict(name: "Kv8-moth-Rain-27")` and **no** `FoldOnB`, so the sync-conflicted copy is folded at load (`CopyNote`) and a value is set aside (`ConflictCreated` → `ForSecret`); `check --plaintext` on a clean file | 0 | stderr holds the copy note and `ForSecret`'s line, each with `[REDACTED: db]` where the name was; the value in no output |
+| held load lines, rollback (in `RollbackDetectionTests`, its put-back set-up of `OlderValuePutBack_Names_PrintsR1_AndKeepsTheFloor`, `:68`, with the secret named `Kv8-moth-Rain-27` and `db` = that value): `check --plaintext` | 0 | stderr holds R1's text with `[REDACTED: db]` for the name; the value in no output; and with two secrets rolled back (`TwoRolledBack…`, `:185`) the one summary line, redacted the same way |
+| held lines withheld: the copy-and-conflict set-up above plus one record whose file is made unreadable (truncated), so `ThrowIfAnyUnreadable` refuses | 1 | stderr holds `⚠ 2 vault notice(s) withheld: …` (the count of held items) and the refusal, and neither the copy note nor `ForSecret`'s line; the value in no output |
+| `check --plaintext h2.yaml` after `ingest pin` = `7139`: `x: ""  # tswap: pin7139` | 1 | `✗ pin[REDACTED: pin] (line 1) — NOT FOUND`; JSON `name` the same; `7139` in no output (GLM r4 M1) |
 | a folder with an ok marker file and `a.txt` made unreadable through `OpenReadForTests` | 2 | `⚠ UNREADABLE: couldn't be read; not scanned` under `a.txt`; JSON run: `status unreadable`, `name ""`, `problem` that text, `unreadable 1` |
 | the same plus `b.txt` holding the value | 1 | both lines (`plaintext` beats `unreadable`) |
 | the same plus a missing-secret marker instead | 1 | both lines |
@@ -635,8 +706,12 @@ passes extra arguments to `check` (searched at 5d8f389 and 345ae68: every call i
 5. Keep the early "No # tswap: markers found." return with `--plaintext`: the first row fails.
 6. Print a bad marker's tail (redacted): the dotted-marker row passes but the `pin.7139abc` row fails.
 6a. Redact only bad markers' JSON `name`: the value-as-name row fails.
-6b. Call `ConflictWarnings.Summary` without `matcher.Redact`: the collision row fails.
-6c. Drop the exception net: the exception-net row fails.
+6b. Call `ConflictWarnings.Summary` without `matcher.RedactName`: the collision row fails.
+6c. Drop the exception net: the exception-net row fails; catch only `TswapException`: the non-`TswapException` row
+   fails.
+6d. Write the load-time lines straight to stderr (no hold): both held-line rows fail.
+6e. Print the held lines when the matcher can't be built: the withheld row fails.
+6f. Use `Redact` instead of `RedactName` for names: the `pin7139` row fails.
 7. Print headers raw: the LF file name row fails.
 
 ## Task 3: docs
@@ -644,8 +719,8 @@ passes extra arguments to `check` (searched at 5d8f389 and 345ae68: every call i
 - `docs/commands.md`: regenerate the command block (`TSWAP_REGENERATE_DOCS=1 dotnet test TswapTests --filter
   CommandReferenceIsCurrent`) and commit the `### check` change it makes. Add a section **before** `## Fields: plain data
   next to a secret` (T73's marker-word section stays where it is), `## Stored values left in files: check --plaintext`,
-  stating: what counts (D1, the `redact` parity, the tokens); where it looks (D2, D4: `.git` skipped; `bin`, `obj`,
-  `node_modules` and hidden files walked; links never followed, those pointing outside or unresolved reported, those
+  stating: what counts (D1, the `redact` parity, the tokens); where it looks (D2, D4: `.git` walked but its `objects` and `lfs`
+  folders skipped and counted; `bin`, `obj`, `node_modules` and hidden files walked; links never followed, those pointing outside or unresolved reported, those
   inside counted; on Windows, reading an online-only cloud file may download it); the statuses, their text and JSON
   forms, and the exit table (D7); that it unlocks the vault and refuses a vault without fingerprints (D8); and **its
   limits**, in one list:
@@ -658,7 +733,11 @@ passes extra arguments to `check` (searched at 5d8f389 and 345ae68: every call i
     XML and other formats are read as raw text only;
   - a file (Linux, macOS) whose name holds U+FFFD is reported `unreadable` (`couldn't be examined`), whatever its bytes,
     because tswap can't tell it from a name that isn't valid UTF-8;
-  - every `.git` folder below the path is skipped (counted in the summary); name it as the path to check it;
+  - git history isn't checked: `.git`'s plain files (`config`, `COMMIT_EDITMSG`, `logs/`, hooks) are scanned, but its
+    `objects` and `lfs` folders, where every committed version lives compressed, are skipped (counted in the summary).
+    A value committed once and removed later is found only by a history scanner;
+  - base64 split over several lines (a wrapped certificate) is found inside a YAML or JSON string through the stripped
+    scan, but elsewhere only on one line (the base64 variant is a single string);
   - under `--plaintext` a bad marker is shown without its text (its line and problem only);
   - no URL (percent) encoding, hex, or other encoding beyond the matcher's variants (base64, base64url, white space
     stripped, NFC/NFD, line-ending forms);
@@ -703,7 +782,8 @@ Kept by the controller; each is fail-closed or neutral and stated in the body:
 5. Separate JSON counts (Task 2): `plaintext`, `unreadable`, `scanned`, `skippedLinks`, `skippedGit`, omitted in plain
    `check`'s JSON.
 6. Marker skips kept (D8): under `--plaintext` the markers come from the one walk's text, minus `bin`, `obj` and
-   `node_modules` (plain `check`'s `ExcludedDirs`, `.git` included); the plaintext scan walks all but `.git`. (Round 1's "marker walk unchanged, run first" is replaced: it
+   `node_modules` (plain `check`'s `ExcludedDirs`, `.git` included); the plaintext scan walks all of them, `.git` too,
+   but `objects`/`lfs` inside a `.git`. (Round 1's "marker walk unchanged, run first" is replaced: it
    opened FIFOs, devices and link targets and threw on unlistable folders, GLM r1 I1, MiMo r1 3.)
 7. The text line format (Task 2): `✗ NAME (line N) — PLAINTEXT value of a stored secret`, in `check`'s own ` — `
    style.
@@ -828,3 +908,22 @@ development build reports `0.4.0-pre-<commit>` before B6 lands.
   - GLM M-10: the `.git` rule is "any path segment after the root equals `.git`", the folder itself included.
   - GLM M-11: a walk row pins the YAML claim (either `NotYaml` or a decoded hit, never neither).
   - GLM nit: the byte buffer is zeroed on every path.
+- **2026-12-07, round 5 (GLM r4 + MiMo r4), with the controller's rulings:**
+  - GLM C1 (ruling 1): D8a holds every vault load-time line (the three writers enumerated from the code) until the
+    matcher exists, then prints each redacted; `ForSecret` gains the optional redact; when the matcher can't be built,
+    one fixed "withheld" line instead; rows for the copy note and conflict, rollback, and the withheld case; 6d, 6e.
+  - GLM M1 (ruling 2): `RedactName` matches every value version anywhere for names; file content keeps the whole-token
+    rule; `pin7139` row; 6f.
+  - MiMo I-1 (ruling 3): `.git` is scanned except `objects` and `lfs` folders inside it (counted as `skippedGit`); the
+    history residual; rows for `.git/config`, `COMMIT_EDITMSG`, `logs/HEAD`, `objects`, `lfs`, a submodule's objects and
+    `objects`/`lfs` outside `.git`; `LinkIntoGit` becomes `LinkIntoGitObjects`; the marker scan keeps plain `check`'s
+    skips; docs updated; 10b-10d.
+  - GLM M2: the docs limits name git history and line-wrapped base64 outside YAML/JSON.
+  - GLM M3: `Result.Markers` is a `List<Check.MarkerRef>`, as `CheckMarkers` takes.
+  - GLM M4: the read buffer is sized from the entry and only the bytes read are cleared.
+  - GLM M5: a folder whose listing finds it gone is `Vanished`.
+  - GLM M6: `.git`/`objects`/`lfs` segments compare ignoring case on Windows and macOS; per-OS rows.
+  - MiMo r4 M-1: the root refusal texts print the path through `TerminalSafeLine`.
+  - MiMo r4 M-2: the exception net catches every exception but cancellation; non-`TswapException` row.
+  - MiMo r4 N-1: the JSON row lists `skippedGit 0`. N-2: JSON Lines offsets add the line's start.
+  - GLM M-9's rejection was upheld by both reviewers.
