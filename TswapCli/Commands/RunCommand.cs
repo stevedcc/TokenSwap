@@ -219,7 +219,7 @@ public sealed partial class RunCommand : ICliCommand
                     var source = FullSourcePath(token, filesEnv.CurrentDirectory);
                     if (!bySource.TryGetValue(source, out var content))
                     {
-                        var (text, applied) = Apply.ApplySecretsReporting(ReadSource(token, source), values, ctx.Console.Error);
+                        var (text, applied) = Apply.ApplySecretsReporting(ReadSource(token, source), values, ctx.Console.Error, source);
                         foreach (var (name, raw, written) in applied)
                         {
                             Redact(name, raw, written);

@@ -63,19 +63,25 @@ public sealed class CheckCommand : ICliCommand
                 switch (result.Status)
                 {
                     case Check.SecretStatus.Ok:
-                        ctx.Console.Out.WriteLine($"  ✓ {result.Marker.SecretName} (line {result.Marker.LineNumber})");
+                        ctx.Console.Out.WriteLine($"  ✓ {result.Marker.Shown} (line {result.Marker.LineNumber})");
                         okCount++;
                         break;
                     case Check.SecretStatus.Burned:
-                        ctx.Console.Out.WriteLine($"  ⚠ {result.Marker.SecretName} (line {result.Marker.LineNumber}) — BURNED, needs rotation");
+                        ctx.Console.Out.WriteLine($"  ⚠ {result.Marker.Shown} (line {result.Marker.LineNumber}) — BURNED, needs rotation");
                         warnCount++;
                         break;
                     case Check.SecretStatus.DataNotBase64:
-                        ctx.Console.Out.WriteLine($"  ⚠ {result.Marker.SecretName} (line {result.Marker.LineNumber}) — under data: in a Secret, which expects base64; use stringData:");
+                        ctx.Console.Out.WriteLine($"  ⚠ {result.Marker.Shown} (line {result.Marker.LineNumber}) — under data: in a Secret, which expects base64; use stringData:");
                         warnCount++;
                         break;
                     case Check.SecretStatus.Missing:
-                        ctx.Console.Out.WriteLine($"  ✗ {result.Marker.SecretName} (line {result.Marker.LineNumber}) — NOT FOUND");
+                        ctx.Console.Out.WriteLine($"  ✗ {result.Marker.Shown} (line {result.Marker.LineNumber}) — NOT FOUND");
+                        missingCount++;
+                        break;
+                    case Check.SecretStatus.BadMarker:
+                        // Brief T73 (D8): counted with the missing ones (exit 1); a whole-file problem has no tail.
+                        var shown = result.Marker.Shown.Length > 0 ? result.Marker.Shown + " " : "";
+                        ctx.Console.Out.WriteLine($"  ✗ {shown}(line {result.Marker.LineNumber}) — BAD MARKER: {result.Marker.Problem}");
                         missingCount++;
                         break;
                 }
@@ -107,6 +113,7 @@ public sealed class CheckCommand : ICliCommand
                 Check.SecretStatus.Ok => "ok",
                 Check.SecretStatus.Burned => "burned",
                 Check.SecretStatus.DataNotBase64 => "data-not-base64",
+                Check.SecretStatus.BadMarker => "bad-marker",
                 _ => "missing",
             };
             switch (r.Status)
@@ -115,7 +122,10 @@ public sealed class CheckCommand : ICliCommand
                 case Check.SecretStatus.Burned or Check.SecretStatus.DataNotBase64: warning++; break;
                 default: missing++; break;
             }
-            entries.Add(new CheckEntry(r.Marker.FilePath, r.Marker.LineNumber, r.Marker.SecretName, status));
+            entries.Add(r.Status == Check.SecretStatus.BadMarker
+                ? new CheckEntry(r.Marker.FilePath, r.Marker.LineNumber, r.Marker.Shown, status, Problem: r.Marker.Problem)
+                : new CheckEntry(r.Marker.FilePath, r.Marker.LineNumber, r.Marker.SecretName, status,
+                    r.Marker.Words is { Count: > 0 } words ? string.Join(':', words) : null));
         }
 
         ctx.Console.Out.WriteLine(JsonSerializer.Serialize(

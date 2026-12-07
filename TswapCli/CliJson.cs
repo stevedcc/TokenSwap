@@ -16,7 +16,9 @@ public sealed record NameEntry(string Name, bool Burned, DateTime? BurnedAt, str
 /// <param name="Status">Brief T6: "outstanding", or "rotated" for a burn a newer value superseded.</param>
 public sealed record BurnedEntry(string Name, DateTime? BurnedAt, string? Reason, string? Status = null);
 
-public sealed record CheckEntry(string File, int Line, string Name, string Status);
+/// <param name="Words">Brief T73 (D8): the marker words joined with ':'; null (omitted) for none.</param>
+/// <param name="Problem">Brief T73 (D8): why a <c>bad-marker</c> entry is bad; null (omitted) otherwise.</param>
+public sealed record CheckEntry(string File, int Line, string Name, string Status, string? Words = null, string? Problem = null);
 
 public sealed record CheckReport(List<CheckEntry> Results, int Ok, int Warning, int Missing);
 
