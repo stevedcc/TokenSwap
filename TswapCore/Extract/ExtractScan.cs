@@ -318,8 +318,39 @@ public static class ExtractScan
     /// </summary>
     private static void RuleF(List<FileJudgement> files, IExtractVault vault)
     {
-        _ = files;
-        _ = vault;
+        // The values this run stores (each stored item's stored value), counted, so a scalar is never F by its own value.
+        var planned = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var file in files)
+            foreach (var j in file.Scalars)
+                if (StoredBy(j) is { } value)
+                    planned[value] = planned.GetValueOrDefault(value) + 1;
+        bool IsF(string value, bool own) =>
+            value.Length > 0
+            && (planned.GetValueOrDefault(value) - (own ? 1 : 0) > 0
+                || vault.Find(value) is { Kind: VaultMatchKind.Current or VaultMatchKind.Previous });
+        foreach (var file in files)
+        {
+            foreach (var j in file.Scalars)
+            {
+                var own = StoredBy(j);
+                if (j.Scalar.IsKey)
+                {
+                    if (j.Scalar.Value is { } text && IsF(text, own is not null))
+                        j.Judgement = Detection.JudgeKey(j.Scalar, j.Rules, f: true);
+                    continue;
+                }
+                if (StoredValueOf(j.Scalar, j.Context!) is { } value && IsF(value, own is not null))
+                    j.Judgement = Detection.Judge(j.Scalar, j.Context!, j.Rules, f: true);
+            }
+        }
+    }
+
+    /// <summary>The value a scalar's first judgement stores, or null: a stored value item's stored value (D5), a key item's text.</summary>
+    private static string? StoredBy(ScalarJudgement j)
+    {
+        if (j.Scalar.IsKey)
+            return j.Judgement.IsItem && j.Judgement.Action is ItemAction.LeftInPlace ? j.Scalar.Value : null;
+        return j.Judgement.Stored ? StoredValueOf(j.Scalar, j.Context!) : null;
     }
 
     /// <summary>The run's raw items and S and N members from one file's judgements.</summary>

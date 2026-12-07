@@ -251,7 +251,8 @@ public sealed class ExtractVaultTests
     internal static void SetAsideOn(ScanFixture f, string name, string aside, string current, bool fold = true)
     {
         const string Copy = ".sync-conflict-20261114-162020-ABCDEF";
-        var t0 = ScanFixture.Now.AddDays(-1);
+        // Later than every write the fixture made, so the HLC orders A and B by these clocks.
+        var t0 = ScanFixture.Now.AddHours(1);
         var nowA = t0;
         var nowB = t0;
         var a = f.Machine;

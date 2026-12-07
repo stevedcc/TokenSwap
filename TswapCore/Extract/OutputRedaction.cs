@@ -149,13 +149,18 @@ public sealed class OutputRedaction
         return builder.ToString().Trim('-');
     }
 
-    /// <summary>Whether D7's comparisons find a member in <paramref name="component"/> (raw and NameForm, in each of D4's copies).</summary>
+    /// <summary>
+    /// Whether D7's comparisons find a member in <paramref name="component"/> (raw and NameForm, in each of D4's copies),
+    /// or, from B3a (D4), the vault finds a stored value in it or in either decoded copy.
+    /// </summary>
     public bool Matches(string component)
     {
-        if (component.Length == 0 || (_rawSearch is null && _namedSearch is null))
+        if (component.Length == 0 || (_rawSearch is null && _namedSearch is null && _containsStored is null))
             return false;
         foreach (var copy in ValueShapes.Copies(component))
         {
+            if (_containsStored is not null && _containsStored(copy.Text))
+                return true;
             if (Find(copy.Text, _raw, _rawSearch))
                 return true;
             if (Find(NameForm(copy.Text), _named, _namedSearch))
@@ -167,10 +172,13 @@ public sealed class OutputRedaction
     /// <summary>The whole re-check: <paramref name="masked"/> holds <see cref="Break"/> where generated text or a path stands.</summary>
     private bool MatchesMasked(string masked)
     {
-        if (_rawSearch is null && _namedSearch is null)
+        if (_rawSearch is null && _namedSearch is null && _containsStored is null)
             return false;
         foreach (var copy in ValueShapes.Copies(masked))
         {
+            // B3a (D4, fail-closed): a stored value across two segments of the rendered text, per unmasked run.
+            if (_containsStored is not null && copy.Text.Split(Break).Any(run => run.Length > 0 && _containsStored(run)))
+                return true;
             if (Find(copy.Text, _raw, _rawSearch))
                 return true;
             // NameForm per unmasked run, so a mask can't bridge two runs.

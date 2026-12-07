@@ -15,6 +15,8 @@ public enum RuleHits
     /// <summary>D5's fallback (not a C hit).</summary>
     Fallback = 32,
     Entropy = 64,
+    /// <summary>Brief B3a (#171), D4: the whole value is a stored (current or previous) value or one this run stores.</summary>
+    F = 128,
 }
 
 /// <summary>D6's table rows.</summary>
@@ -79,12 +81,14 @@ public sealed record CommentJudgement(bool Suspicious, IReadOnlyList<(int Start,
 /// </summary>
 public static class Detection
 {
-    /// <summary>D6: the judgement of a value scalar (a key goes to <see cref="JudgeKey"/>).</summary>
-    public static Judgement Judge(ScannedScalar s, ScalarContext context, DetectionRules rules)
+    /// <summary>D6: the judgement of a value scalar (a key goes to <see cref="JudgeKey"/>); <paramref name="f"/> adds B3a's F hit (D4).</summary>
+    public static Judgement Judge(ScannedScalar s, ScalarContext context, DetectionRules rules, bool f = false)
     {
         if (s.IsKey)
-            return JudgeKey(s, rules);
+            return JudgeKey(s, rules, f);
         var hits = HitsOf(s, context, rules, out var lastKeyWords);
+        if (f)
+            hits |= RuleHits.F;
         if (hits is RuleHits.None)
             return Judgement.Nothing;
         var row = Exclusions.IsValueExclusion(s) ? TableRow.ValueExclusion
@@ -96,7 +100,8 @@ public static class Detection
             if (hit is not RuleHits.None && hits.HasFlag(hit) && CellOf(row, hit) > cell)
                 cell = CellOf(row, hit);
         var cause = hits.HasFlag(RuleHits.CapabilityUrl) || hits.HasFlag(RuleHits.CapabilityWord);
-        cause = cause && (hits & (RuleHits.K | RuleHits.V | RuleHits.Kubernetes)) == 0;
+        // B3a D4 (GLM M1): a stored or planned value prints no capability-url cause.
+        cause = cause && (hits & (RuleHits.K | RuleHits.V | RuleHits.Kubernetes | RuleHits.F)) == 0;
         var (action, reason) = Outcome(s, context, cell, hits);
         return new Judgement(hits, row, cell, action, reason, cause && action is ItemAction.Converted);
     }
@@ -133,17 +138,17 @@ public static class Detection
         return first is "data" or "stringData";
     }
 
-    /// <summary>D6's table: the cell of one hit in one row.</summary>
+    /// <summary>D6's table: the cell of one hit in one row. B3a's F takes V's column (design, the precedence table).</summary>
     internal static TableCell CellOf(TableRow row, RuleHits hit) => (row, hit) switch
     {
-        (TableRow.ValueExclusion, RuleHits.V) => TableCell.ExcludedShape,
+        (TableRow.ValueExclusion, RuleHits.V or RuleHits.F) => TableCell.ExcludedShape,
         (TableRow.ValueExclusion, RuleHits.CapabilityUrl or RuleHits.CapabilityWord) => TableCell.Converted,
         (TableRow.ValueExclusion, _) => TableCell.Silent,
-        (TableRow.OperatorExclusion, RuleHits.V or RuleHits.Kubernetes) => TableCell.ExcludedShape,
+        (TableRow.OperatorExclusion, RuleHits.V or RuleHits.Kubernetes or RuleHits.F) => TableCell.ExcludedShape,
         (TableRow.OperatorExclusion, RuleHits.CapabilityUrl or RuleHits.Entropy) => TableCell.Suspicious,
         (TableRow.OperatorExclusion, _) => TableCell.Silent,
         (TableRow.BuiltInExclusion, RuleHits.K) => TableCell.Silent,
-        (TableRow.BuiltInExclusion, RuleHits.V or RuleHits.Kubernetes) => TableCell.ExcludedShape,
+        (TableRow.BuiltInExclusion, RuleHits.V or RuleHits.Kubernetes or RuleHits.F) => TableCell.ExcludedShape,
         (TableRow.BuiltInExclusion, RuleHits.CapabilityUrl or RuleHits.CapabilityWord) => TableCell.Converted,
         (TableRow.BuiltInExclusion, _) => TableCell.Suspicious,
         (TableRow.None, RuleHits.Fallback or RuleHits.Entropy) => TableCell.Suspicious,
@@ -190,15 +195,18 @@ public static class Detection
     }
 
     /// <summary>
-    /// D4, keys (design ruling R2): judged by V and entropy only. A V hit is an item left in place (<c>key</c>); an entropy
-    /// hit is suspicious; an undecodable key is no item.
+    /// D4, keys (design ruling R2): judged by V and entropy only, and from B3a by F (<paramref name="f"/>: the key's text is a
+    /// stored or planned value). A V or F hit is an item left in place (<c>key</c>); an entropy hit is suspicious; an
+    /// undecodable key is no item.
     /// </summary>
-    public static Judgement JudgeKey(ScannedScalar key, DetectionRules rules)
+    public static Judgement JudgeKey(ScannedScalar key, DetectionRules rules, bool f = false)
     {
         if (key.Value is not { } text || text.Length == 0)
             return Judgement.Nothing;
-        if (ValueShapes.Hits(text, rules.ValuePrefixes))
-            return new Judgement(RuleHits.V, TableRow.None, TableCell.ExcludedShape, ItemAction.LeftInPlace, ItemReasons.Key, false);
+        var v = ValueShapes.Hits(text, rules.ValuePrefixes);
+        if (v || f)
+            return new Judgement((v ? RuleHits.V : RuleHits.None) | (f ? RuleHits.F : RuleHits.None), TableRow.None, TableCell.ExcludedShape,
+                ItemAction.LeftInPlace, ItemReasons.Key, false);
         var parentKey = KeyWords.LastKey(key.Path);
         if (ValueShapes.Entropy(text, parentKey is null ? [] : KeyWords.Words(parentKey)))
             return new Judgement(RuleHits.Entropy, TableRow.None, TableCell.Suspicious, ItemAction.Suspicious, null, false);
