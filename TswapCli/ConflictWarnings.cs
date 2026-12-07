@@ -16,7 +16,8 @@ internal static class ConflictWarnings
     /// One line per entry of <paramref name="record"/> that warns (<see cref="ConflictDisplay.Warns"/>), unless this
     /// command already warned about the secret. Null (no record, or an unreadable one) warns about nothing.
     /// </summary>
-    internal static void ForSecret(CommandContext ctx, RecordMetadata? record)
+    /// <param name="redact">Brief B6 (D8a): applied to the secret's name before <see cref="Validation.Printable"/>, at both name sites.</param>
+    internal static void ForSecret(CommandContext ctx, RecordMetadata? record, Func<string, string>? redact = null)
     {
         if (record is null || ctx.ConflictsWarned.Contains(record.Name) || ctx.Storage is not RecordVaultStore store)
             return;
@@ -27,11 +28,11 @@ internal static class ConflictWarnings
         ctx.ConflictsWarned.Add(record.Name);
         foreach (var view in warns)
         {
-            var line = Line(ctx.Prefix, record, view, origin);
+            var line = Line(ctx.Prefix, record, view, origin, redact);
             // Whole-feature review r1 (GLM Important 2), r2 (GLM I-1), r3: merged in memory only, the value is still in whichever
             // of the record's files lost (the main file or a conflicted copy), so none may be deleted before the next write.
             if (store.MergedInMemoryOnly(record, view.Entry.Version))
-                line = line[..^1] + $" (the merge is in memory only until '{Validation.Printable(record.Name)}' is next written; don't delete any of its files).";
+                line = line[..^1] + $" (the merge is in memory only until '{Validation.Printable(redact?.Invoke(record.Name) ?? record.Name)}' is next written; don't delete any of its files).";
             ctx.Console.Error.WriteLine(line);
         }
     }
@@ -41,7 +42,8 @@ internal static class ConflictWarnings
     /// <c>x (deleted)</c>, at most five named; a secret <see cref="ForSecret"/> already warned about in this command is
     /// left out of the names and the count. Nothing when none is left.
     /// </summary>
-    internal static void Summary(CommandContext ctx, IEnumerable<RecordMetadata> records)
+    /// <param name="redact">Brief B6 (D11): applied to each name before <see cref="Validation.Printable"/>.</param>
+    internal static void Summary(CommandContext ctx, IEnumerable<RecordMetadata> records, Func<string, string>? redact = null)
     {
         if (ctx.Storage is not RecordVaultStore store)
             return;
@@ -49,7 +51,7 @@ internal static class ConflictWarnings
         var names = records
             .Where(r => !ctx.ConflictsWarned.Contains(r.Name) && ConflictDisplay.Of(r, origin).Any(ConflictDisplay.Warns))
             .OrderBy(r => r.Name, StringComparer.Ordinal)
-            .Select(r => Validation.Printable(r.Name) + (r.Type == RecordType.Tombstone ? " (deleted)" : ""))
+            .Select(r => Validation.Printable(redact?.Invoke(r.Name) ?? r.Name) + (r.Type == RecordType.Tombstone ? " (deleted)" : ""))
             .ToList();
         if (names.Count == 0)
             return;
@@ -59,9 +61,9 @@ internal static class ConflictWarnings
             : $"⚠ {names.Count} secrets have values a merge set aside: {shown}. See '{ctx.Prefix} conflicts'.");
     }
 
-    private static string Line(string prefix, RecordMetadata record, DiscardedView view, byte[] origin)
+    private static string Line(string prefix, RecordMetadata record, DiscardedView view, byte[] origin, Func<string, string>? redact)
     {
-        var name = Validation.Printable(record.Name);
+        var name = Validation.Printable(redact?.Invoke(record.Name) ?? record.Name);
         var entry = view.Entry.Version;
         if (record.Type == RecordType.Tombstone)
             return $"⚠ {name}: it was deleted while machine {Machine(entry, origin)} changed its value (at {Time(entry)}). " +
