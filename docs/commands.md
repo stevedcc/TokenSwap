@@ -355,6 +355,111 @@ being filled the old way; an older `check` reads `pin:plain` as `pin` and report
 `plain-type` keeps it as an ordinary field: its `rotate` generates from the 76-character set, and the next `:plain`
 fill refuses the value; rotate again with this version.
 
+## Stored values left in files: `check --plaintext`
+
+`tswap check --plaintext <path> [--json]` reports, besides the markers plain `check` reports, every place in the files
+under `<path>` where a value the vault holds is written out in plain text. Use it after moving secrets out of a file
+(`extract`, `tocomment`) to find what was left behind.
+
+**What counts.** A span `redact` would label: the same fingerprint matcher, every variant it knows (the value as is,
+with its white space removed, its base64 and base64url, its line-ending forms), longest match first. Every value
+version counts: the current value (`NAME`), the previous one (`NAME:previous`) and a value a merge set aside
+(`NAME:discarded`), burned ones included (a burned value is still a stored value in plain text). The finding names
+that token and the line, as `redact`'s labels already do; it never prints a value.
+
+**Where it looks.** Every regular file below the path, at any depth: hidden files and folders, `bin`, `obj` and
+`node_modules` too (plain `check` skips them for markers, and still does under `--plaintext`). A git directory's own
+files (`.git/config`, `COMMIT_EDITMSG`, `logs/`, hooks) are scanned, but its `objects` and `lfs` folders (git's object
+store and LFS content) are skipped and counted; a git directory is a folder holding a file `HEAD` and a folder `refs`,
+so a bare repository and a submodule's `.git/modules/<name>` count too. The raw text of every file is scanned. YAML
+files and the JSON family are also decoded, so an escaped spelling (`"\x61"`, `"\u0061"`, `'it''s'`, a folded or
+block scalar) is found too. Links are never followed: a link to something inside the path is counted (the walk reaches
+its target on its own), a link to something outside it, a link that can't be resolved and a link into a git `objects`
+or `lfs` folder are reported. On Windows, reading a file that is only online (a OneDrive placeholder) may make the
+sync client download it.
+
+**Statuses.** Two are added to `check`'s:
+
+| Text | `--json` `status` | Meaning | Exit |
+|---|---|---|---|
+| `✗ NAME (line N) — PLAINTEXT value of a stored secret` | `plaintext` (`name` the token) | a stored value in plain text | 1 |
+| `⚠ UNREADABLE: <problem>` | `unreadable` (`name` `""`, `problem` the text) | the entry couldn't be read, examined or fully checked | 2 |
+
+The problems: `couldn't be read; not scanned`, `a folder that couldn't be listed; not scanned`, `couldn't be examined;
+not scanned`, `disappeared during the scan; not scanned`, `not a regular file; not read` (a FIFO, socket or device),
+`a link to a path outside the folder; not followed`, `a link whose target couldn't be resolved or doesn't exist; not
+followed`, `a link into a .git objects or lfs folder; not followed`, `larger than 16 MiB; not scanned`, `larger than 4
+MiB; escaped spellings not checked`, and `not valid YAML as tswap reads it` or `not valid JSON as tswap reads it`
+(`; escaped spellings not checked`). The last three are YAML or JSON files whose raw text was scanned (its findings are
+reported) but whose escaped spellings couldn't be looked for.
+
+The exit code, over the whole run:
+
+| Condition | Exit |
+|---|---|
+| a usage error, a path not found or refused, a vault refusal | 1, nothing scanned |
+| any `missing`, `bad-marker` or `plaintext` | 1 |
+| otherwise any `burned`, `data-not-base64` or `unreadable` | 2 |
+| otherwise | 0 |
+
+The text output ends with `Summary: … ok, … warning(s), … missing, … plaintext, … unreadable` and a line `Scanned N
+file(s) for stored values in plain text; N link(s) inside the folder not followed; N git object or LFS folder(s) not
+walked.`; `--json` adds the members `plaintext`, `unreadable`, `scanned`, `skippedLinks` and `skippedGit` (plain
+`check`'s JSON has none of them). A consumer that switches on `status` meets two values it may not know.
+
+**The vault.** `--plaintext` unlocks the vault and reads metadata only: no value is decrypted. A vault with records
+that have no fingerprints yet refuses (`… recognises secrets by their fingerprints …`, exit 1) before any file is read:
+ask the user to run `vault reindex`. Under `--plaintext`, every name and marker text printed goes through the same
+redaction first (a secret's name can itself be a stored value), a bad marker is shown without its text (its line and
+problem only), and the vault's own notices are printed redacted at the end; when the matcher can't be built they are
+withheld behind one line. The run updates the vault's own bookkeeping (the seen state), as every command that loads
+the vault does; it writes nothing else.
+
+**Limits.**
+
+- It finds only values the vault holds: not a secret that was never stored, and not one already deleted (a deleted
+  secret's values aren't fingerprinted any more, as for `redact`), so check before deleting a leaked secret.
+- A stored value under 8 characters is found only as a whole word or number (`pin: 7139` yes, `ab7139cd` no).
+- Escaped spellings are decoded only in YAML files (`.yaml`, `.yml`) and the JSON family `check` already knows
+  (`.json`, `.jsonc`, `.json5`, `.jsonl`, `.ndjson`, `.json-seq` anywhere in the name; JSON Lines line by line). Such a
+  file that doesn't parse (JSON5 syntax, templates) or is over 4 MiB is reported `unreadable`, so a Helm chart's
+  templates never pass: check the rendered output, or the values files alone. `.env`, `.toml`, XML and other formats
+  are read as raw text only.
+- A file (Linux, macOS) whose name holds U+FFFD is reported `unreadable` (`couldn't be examined`), whatever its bytes,
+  because tswap can't tell it from a name that isn't valid UTF-8.
+- Git history isn't checked: a value committed once and removed later lives only in `objects`, where every committed
+  version is kept compressed, and is found only by a history scanner. A value in an LFS-tracked file is found in its
+  working-tree copy, not in `.git/lfs`.
+- Base64 split over several lines (a wrapped certificate) is found inside a YAML or JSON string, but elsewhere only on
+  one line (the base64 variant is a single string).
+- A value whose white space differs from the file's (a one-line value wrapped over lines, a multi-line value written on
+  one line) is found in YAML and JSON scalars, but elsewhere only where the file's text equals the stored value's
+  white-space-stripped form exactly.
+- No URL (percent) encoding, hex or other encoding beyond the matcher's variants (base64, base64url, white space
+  stripped, NFC/NFD, line-ending forms).
+- Records fingerprinted by an older variant set are matched with the variants they have (a note says so, and the run
+  can still exit 0): `sudo tswap vault reindex` adds the rest.
+- Archives, databases and other binary files are read as text: a value stored compressed or in a binary encoding isn't
+  found.
+- Comments in YAML and JSON are scanned as raw text (they have no escapes).
+- A file over 16 MiB is reported, never searched. A file in a legacy encoding (UTF-16 or UTF-32 without a byte order
+  mark, Latin-1) is read as UTF-8, so a non-ASCII value, or any value in a UTF-16 file without a byte order mark, isn't
+  found. A file swapped for a FIFO between the listing and the read makes the run wait; one swapped for a link is read
+  through it.
+- File names aren't searched, and are printed as they are.
+- A large tree (`node_modules`) takes time: name a narrower path when you can.
+
+Passing it is **necessary, not sufficient**, before an agent reads files that `extract` left plaintext in.
+
+### `check --plaintext` in older versions
+
+tswap 0.3.x, and every build before this one, ignores `--plaintext` and any other argument after the path. Put
+`--plaintext` before the path, as the usage line does: an older build then fails with `Path not found: --plaintext`
+(exit 1). Written after the path (`check <path> --plaintext`), an older build runs plain `check` and can exit 0 over a
+file full of plaintext (it prints `No # tswap: markers found.`). A caller must confirm it ran the new check: the text
+output ends with a `Scanned N file(s) …` line, and the `--json` output has a `scanned` member; without them, the check
+didn't run.
+
 ## Fields: plain data next to a secret
 
 Fields are bundled storage for convenience: everything about a credential is kept in one place next to its
