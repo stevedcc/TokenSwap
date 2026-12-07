@@ -1,0 +1,611 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using TswapCli;
+using TswapCli.Commands;
+using TswapCore;
+using TswapCore.Agent;
+using TswapCore.Extract;
+using Xunit;
+
+namespace TswapTests.Extract;
+
+/// <summary>Normalises an output line for the template lists: marked spans to <c>&lt;x&gt;</c>, quoted keys, reasons, digits.</summary>
+internal static class TemplateForm
+{
+    private static readonly Regex Marked = new("\u0001[^\u0002]*\u0002", RegexOptions.CultureInvariant);
+    private static readonly Regex Digits = new("[0-9]+", RegexOptions.CultureInvariant);
+
+    public static string Of(string text)
+    {
+        var t = Marked.Replace(text, "<x>");
+        t = Digits.Replace(t, "<n>");
+        foreach (var key in ReportTemplates.QuotedKeys)
+            t = t.Replace($"'{Digits.Replace(key, "<n>")}'", "'<k>'");
+        foreach (var reason in ReportTemplates.AttachReasons)
+            t = t.Replace(reason, "<r>");
+        return t;
+    }
+
+    /// <summary>A template in the same form (its digits normalised, its holes kept).</summary>
+    public static string Template(string template)
+    {
+        var t = Digits.Replace(template, "<n>");
+        foreach (var key in ReportTemplates.QuotedKeys)
+            t = t.Replace($"'{Digits.Replace(key, "<n>")}'", "'<k>'");
+        foreach (var reason in ReportTemplates.AttachReasons)
+            t = t.Replace(reason, "<r>");
+        return t;
+    }
+
+    /// <summary>D12's exception template with its one unmarked hole.</summary>
+    public static string Exception(string message) =>
+        Regex.Replace(Of(message), @"internal error \([A-Za-z0-9_.]+\)", "internal error (<t>)");
+}
+
+/// <summary>
+/// Brief T72b (#171), Task 8: the command-level generated invariant test over a deterministic corpus of 441 files
+/// (<c>i = 0 … 440</c>, YAML for even <c>i</c>), plant kind <c>i % 9</c>, warning shares and throwing classes by
+/// <c>i % 11</c>, and reason producers by <c>i % 7</c>. Failures name the file index, kind and share, never a value.
+/// </summary>
+[Collection(StaticSeamCollection.Name)]
+public sealed class ExtractInvariantTests
+{
+    private const string Mac = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    private const int Files = 441;
+    private static readonly int Cases = EvilValues.Cases.Count;
+
+    /// <summary>One planted item: its line, and the action and reason D6 gives it ("none": no item may be there).</summary>
+    private sealed record Plant(int Line, string Action, string? Reason, bool OptionalAttach = false);
+
+    private sealed class CorpusFile
+    {
+        public required int I;
+        public required bool Yaml;
+        public required string Name;
+        public readonly StringBuilder Text = new();
+        public readonly List<Plant> Plants = [];
+        public readonly List<string> S = [];
+        public readonly List<string> N = [];
+        public readonly List<string> HeldKeys = [];
+        public int Line = 1;
+        public string Label => $"file {I} ({(Yaml ? "YAML" : "JSON")}, kind {I % 9}, share {I % 11}, extra {I % 7})";
+    }
+
+    private static string Random(Random r, string alphabet, int n) => new(Enumerable.Range(0, n).Select(_ => alphabet[r.Next(alphabet.Length)]).ToArray());
+
+    private const string Alnum = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+
+    private static string Ghp(Random r) => "ghp_" + Random(r, Alnum, 36);
+
+    private static string Quote(string value) => "\"" + JsonEncodedText.Encode(value, System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping) + "\"";
+
+    /// <summary>A YAML double-quoted scalar of any value (escapes for every control, format and line character).</summary>
+    private static string YamlQuote(string value)
+    {
+        var b = new StringBuilder("\"");
+        foreach (var rune in value.EnumerateRunes())
+        {
+            var v = rune.Value;
+            if (v == '"' || v == '\\') b.Append('\\').Append((char)v);
+            else if (v < 0x20 || v is 0x7F or 0x85 or 0x2028 or 0x2029 or 0xFEFF || Rune.GetUnicodeCategory(rune) is System.Globalization.UnicodeCategory.Format)
+                b.Append(v <= 0xFFFF ? $"\\u{v:X4}" : $"\\U{v:X8}");
+            else b.Append(rune.ToString());
+        }
+        return b.Append('"').ToString();
+    }
+
+    /// <summary>Appends one line (YAML) or one member (JSON, the caller writes commas) and returns its line number.</summary>
+    private static int Add(CorpusFile f, string line)
+    {
+        var at = f.Line;
+        f.Text.Append(line).Append('\n');
+        f.Line += line.Count(c => c == '\n') + 1;
+        return at;
+    }
+
+    private static CorpusFile Generate(int i)
+    {
+        var r = new Random(171_000 + i);
+        var f = new CorpusFile { I = i, Yaml = i % 2 == 0, Name = $"f{i:000}" + (i % 2 == 0 ? ".yaml" : ".json") };
+        var y = f.Yaml;
+        var members = new List<(string Key, string Value)>();
+        if (!y) Add(f, "{");
+        // JSON members are written "key": value, with a trailing comma; the last member is a closing sentinel.
+        int Member(string key, string valueJson, string? comment = null) =>
+            Add(f, y ? $"{key}: {valueJson}{(comment is null ? "" : "  # " + comment)}" : $"{Quote(key)}: {valueJson},{(comment is null ? "" : " // " + comment)}");
+
+        // ---- the plant kind
+        var kind = i % 9;
+        var shape = y ? r.Next(5) : 0; // YAML: keyline, flow, block, seq, anchor
+        string ShapeReason(string keyline) => shape switch { 1 => "flow", 2 => "block", 3 => "position", 4 => "position", _ => keyline };
+        int Shaped(string key, string value)
+        {
+            if (!y) return Member(key, Quote(value));
+            return shape switch
+            {
+                1 => Add(f, $"f{i}: {{{key}: {YamlQuote(value)}}}"),
+                2 => Add(f, $"{key}: |-\n  {value}"),
+                3 => Add(f, $"{key}:\n  - {YamlQuote(value)}") + 1,
+                4 => Add(f, $"{key}: &a{i} {YamlQuote(value)}"),
+                _ => Add(f, $"{key}: {YamlQuote(value)}"),
+            };
+        }
+        switch (kind)
+        {
+            case 0:
+            {
+                var c = EvilValues.Cases[(i / 9) % Cases];
+                var line = y ? Add(f, $"password: {YamlQuote(c.Value)}") : Member("password", Quote(c.Value));
+                f.S.Add(c.Value);
+                f.Plants.Add(new(line, y && c.Name == "marker-syntax" ? "left-in-place" : "converted",
+                    y && c.Name == "marker-syntax" ? "marker-text" : null));
+                break;
+            }
+            case 1:
+            {
+                var v = Ghp(r);
+                f.S.Add(v);
+                var line = Shaped("note", v);
+                var reason = ShapeReason("converted");
+                f.Plants.Add(new(line, reason == "converted" ? "converted" : "left-in-place", reason == "converted" ? null : reason));
+                break;
+            }
+            case 2:
+            {
+                var v = Ghp(r);
+                f.S.Add(v);
+                f.Plants.Add(new(Shaped("existingSecret", v), "left-in-place", "excluded-shape"));
+                break;
+            }
+            case 3:
+            {
+                // 24 distinct characters (16 letters, 8 digits): an entropy of log2(24) bits each, whatever the draw.
+                var v = new string("ABCDEFGHJKLMNPQRSTUVWXYZ".OrderBy(_ => r.Next()).Take(16).Concat("23456789".OrderBy(_ => r.Next()))
+                    .OrderBy(_ => r.Next()).ToArray());
+                f.S.Add(v);
+                f.Plants.Add(new(Shaped("note", v), "suspicious", null));
+                break;
+            }
+            case 4:
+            {
+                var v = "https://ntfy.sh/" + Random(r, "abcdefghijk", 10);
+                f.S.Add(v);
+                var line = Shaped("note", v);
+                var reason = ShapeReason("converted");
+                f.Plants.Add(new(line, reason == "converted" ? "converted" : "left-in-place", reason == "converted" ? null : reason));
+                break;
+            }
+            case 5:
+                f.S.Add("${X}");
+                f.Plants.Add(new(y ? Add(f, "password: ${X}") : Member("password", "\"${X}\""), "none", null));
+                break;
+            case 6:
+            {
+                var v = Ghp(r);
+                f.S.Add(v);
+                f.N.Add("vv");
+                f.Plants.Add(new(Member("k6", "\"vv\"", $"old: {v}"), "suspicious", null));
+                break;
+            }
+            case 7:
+            {
+                var plain = "q" + Random(r, Alnum, 11);
+                var b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(plain));
+                f.S.Add(b64);
+                f.S.Add(plain);
+                f.N.Add("Secret");
+                Member("kind", "\"Secret\"");
+                var line = y ? Add(f, $"data:\n  a: {b64}") + 1 : Add(f, $"\"data\": {{\"a\": {Quote(b64)}}},");
+                f.Plants.Add(new(line, "left-in-place", "k8s-data"));
+                break;
+            }
+            default:
+            {
+                var key = Ghp(r);
+                f.S.Add(key);
+                f.N.Add("vv");
+                f.Plants.Add(new(Member(key, "\"vv\""), "left-in-place", "key"));
+                break;
+            }
+        }
+
+        // ---- I4's plants beside the planted value
+        var p = "q" + r.Next(10) + "v";
+        f.S.Add(p);
+        f.Plants.Add(new(Member("pin", Quote(p)), "converted", null));
+        var t1 = "zt" + Random(r, "jkx", 4);
+        f.S.Add(t1);
+        f.HeldKeys.Add($"h{p}z_token");
+        f.Plants.Add(new(Member($"h{p}z_token", Quote(t1)), "converted", null));
+        var w = "w" + Random(r, "jkqxz", 4);
+        f.N.Add(w);
+        Member("remark", Quote(w));
+        var t2 = "zt" + Random(r, "jkx", 5);
+        f.S.Add(t2);
+        f.HeldKeys.Add(w);
+        f.Plants.Add(new(y ? Add(f, $"{w}:\n  token: {t2}") + 1 : Add(f, $"{Quote(w)}: {{\"token\": {Quote(t2)}}},"), "converted", null));
+        var t3 = "zt" + Random(r, "jkx", 6);
+        f.S.Add(t3);
+        f.Plants.Add(new(Member($"x{w}y_token", Quote(t3)), "converted", null));
+        var a8 = "a" + Random(r, Alnum, 7);
+        f.S.Add(a8);
+        var t4 = "zt" + Random(r, "jkx", 7);
+        f.S.Add(t4);
+        f.HeldKeys.Add($"{a8}_token");
+        f.Plants.Add(new(Member($"{a8}_token", Quote(t4), $"Password={a8}"), "converted", null));
+        f.Plants.Add(new(f.Plants[^1].Line, "suspicious", null));
+        var share = i % 11;
+        f.S.Add("https://a.example");
+        if (y && share is 0 or > 8)
+        {
+            var marker = Ghp(r);
+            f.S.Add(marker);
+            f.Plants.Add(new(Add(f, $"token: \"\"  # tswap: {marker}"), "suspicious", null));
+        }
+        f.Plants.Add(new(Member("token_url", "\"https://a.example\""), "converted", null, OptionalAttach: true));
+
+        // ---- the reason producers (MiMo r11 F1, GLM r11 I-1)
+        switch (i % 7)
+        {
+            case 0 when y:
+                f.S.Add("0123");
+                f.Plants.Add(new(Add(f, "pin_code: 0123"), "left-in-place", "ambiguous-number"));
+                break;
+            case 0:
+                f.Plants.Add(new(Member("pw_password", "\"\\ud800\""), "left-in-place", "not-storable"));
+                break;
+            case 1 when y:
+                f.S.Add("flowval");
+                f.Plants.Add(new(Add(f, "fl: {password: flowval}"), "left-in-place", "flow"));
+                break;
+            case 2 when y:
+                f.S.Add("seqval");
+                f.Plants.Add(new(Add(f, "passwords:\n  - seqval") + 1, "left-in-place", "position"));
+                break;
+            case 3 when y:
+                f.S.Add("blockval");
+                f.Plants.Add(new(Add(f, "password_block: |\n  blockval"), "left-in-place", "block"));
+                break;
+            case 4 when y:
+                f.S.Add("markval");
+                f.Plants.Add(new(Add(f, "m_password: markval  # tswap: old"), "left-in-place", "marker-text"));
+                break;
+            case 5 when y:
+                var longValue = new string('L', 65_537);
+                f.S.Add(longValue);
+                f.Plants.Add(new(Add(f, "long_password: " + longValue), "left-in-place", "not-storable"));
+                break;
+        }
+        if (!y) Add(f, "\"end\": 0\n}");
+        return f;
+    }
+
+    // ---------------------------------------------------------------- the seams
+
+    private sealed class Run : IDisposable
+    {
+        public readonly ScanFixture Fixture = new();
+        public readonly List<RedactedText> Recorded = [];
+
+        public Run()
+        {
+            OutputRedaction.MarkForTests = true;
+            OutputRedaction.RecorderForTests = Recorded.Add;
+            Fixture.Platform = ProcessHardening.Platform.Linux;
+            Fixture.Write(".tswap/detection.json", "{\"key_words\": []}");
+        }
+
+        public void Dispose()
+        {
+            OutputRedaction.MarkForTests = false;
+            OutputRedaction.RecorderForTests = null;
+            ExtractCommand.FileFactsForTests = null;
+            Fixture.Dispose();
+        }
+    }
+
+    /// <summary>Sets one file's share: the probe, the operator file and the hardening.</summary>
+    private static void Share(Run run, CorpusFile file)
+    {
+        var f = run.Fixture;
+        f.Rules = new FakeRulesFileSystem();
+        f.Calls = FakeNamespaceCalls.Proved();
+        ExtractCommand.Harden = _ => { };
+        switch (file.I % 11)
+        {
+            case 1:
+                f.Calls = FakeNamespaceCalls.ForeignUser();
+                break;
+            case 2:
+                f.Rules.WithFile("{}");
+                f.Rules.Entries["/etc"] = f.Rules.Entries["/etc"] with { Mode = (UnixFileMode)0x1FD };
+                break;
+            case 3:
+                f.Rules.WithFile("{\"exclude_keys\": [\"zzunused\", \"zzunused\"], \"key_words\": [\"password\"]}");
+                break;
+            case 4:
+                ExtractCommand.Harden = warn => warn(ProcessHardening.ExtractNonDumpableWarning);
+                break;
+            default:
+                f.Rules.WithFile($$"""{"attach_settings": [{"id": "0123456789abcdef", "location": "{{f.Root}}/{{file.Name}}#token_url@1", "value_mac": "{{Mac}}"}]}""");
+                break;
+        }
+    }
+
+    private static Dictionary<string, string> Snapshot(string root) =>
+        Directory.EnumerateFileSystemEntries(root, "*", SearchOption.AllDirectories)
+            .ToDictionary(p => p, p => File.Exists(p) ? Convert.ToHexString(File.ReadAllBytes(p)) : "dir");
+
+    // ---------------------------------------------------------------- the invariants
+
+    private static readonly HashSet<string> FixedValues =
+    [
+        "converted", "unchanged", "not-read", "left-in-place", "suspicious", "would-attach", "attach-refused", "capability-url", "new", "run",
+        "applied", "none", "ignored", "unverified", "unsupported", "url", "number", "boolean", "identifier", "host",
+        "not-storable", "excluded-shape", "k8s-data", "marker-text", "ambiguous-number", "flow", "position", "block", "key",
+        "not-in-file", "not-a-setting-key", "never-suggest", "no-shape", "no-target",
+        "git-folder", "symlink", "excluded", "unreadable", "crash-temporary", "helm-template", "config-like", "unsupported-type",
+        "hard-link", "not-owner", "read-only", "too-large", "not-utf8", "parse-error", "too-deep", "internal-error",
+    ];
+
+    private static readonly Dictionary<string, string[]> Properties = new()
+    {
+        ["report"] = ["dryRun", "gitWorkTree", "operatorRules", "operatorRulesReason", "files", "items", "notes", "possiblySettings", "summary"],
+        ["files"] = ["path", "status", "reason", "line", "column"],
+        ["items"] = ["path", "line", "column", "keyPath", "document", "duplicate", "action", "cause", "name", "reused", "reason", "field"],
+        ["notes"] = ["code", "path", "line", "keyPath", "document", "duplicate", "reason"],
+        ["possiblySettings"] = ["path", "line", "keyPath", "document", "duplicate", "name", "shape", "rule", "ruleNote"],
+        ["summary"] = ["converted", "new", "reused", "leftInPlace", "notStored", "suspicious", "filesRead", "filesNotRead", "otherFilesNotRead"],
+    };
+
+    private static readonly string[] Marked = ["path", "keyPath", "name", "field"];
+
+    private static bool WhollyMarked(string s) => s.Length >= 2 && s[0] == '\u0001' && s[^1] == '\u0002' && s.IndexOf('\u0002') == s.Length - 1;
+
+    /// <summary>I4 (c) over --json: exactly D11's properties, file-derived strings wholly marked, the rest fixed values.</summary>
+    private static void CheckJson(JsonElement report, string label)
+    {
+        void Props(JsonElement e, string kind)
+        {
+            foreach (var p in e.EnumerateObject())
+            {
+                Assert.True(Properties[kind].Contains(p.Name), $"{label}: {kind} has a property D11 doesn't name");
+                if (p.Value.ValueKind is not JsonValueKind.String)
+                    continue;
+                var s = p.Value.GetString()!;
+                if (Marked.Contains(p.Name))
+                    Assert.True(WhollyMarked(s), $"{label}: {kind}.{p.Name} isn't wholly marked");
+                else if (p.Name == "rule")
+                    Assert.True(Regex.IsMatch(s, "\\Asudo tswap extract rule add attach-setting '\u0001[^\u0002]*\u0002'\\z"), $"{label}: a rule isn't marked");
+                else if (p.Name == "ruleNote")
+                    Assert.True(RuleNotes.Contains(TemplateForm.Of(s)), $"{label}: ruleNote isn't fixed text");
+                else if (p.Name == "operatorRulesReason")
+                    Assert.True(RulesReasons.Contains(TemplateForm.Of(s)), $"{label}: operatorRulesReason isn't fixed text");
+                else
+                    Assert.True(FixedValues.Contains(s), $"{label}: {kind}.{p.Name} isn't one of D11's values");
+            }
+        }
+        Props(report, "report");
+        foreach (var kind in new[] { "files", "items", "notes", "possiblySettings" })
+            foreach (var e in report.GetProperty(kind).EnumerateArray())
+                Props(e, kind);
+        Props(report.GetProperty("summary"), "summary");
+    }
+
+    /// <summary>A form of a member as it could be printed: its forms, the written token and JSON's encodings.</summary>
+    private static IEnumerable<string> PrintedForms(string member)
+    {
+        foreach (var form in OutputRedaction.Forms(member))
+            yield return form;
+        yield return JsonEncodedText.Encode(member).ToString();
+        yield return JsonEncodedText.Encode(member, System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping).ToString();
+    }
+
+    private static readonly HashSet<string> Generated = ["[key]", "[complex]", "[alias]", "key", "x", "(comment)", "(root)"];
+
+    /// <summary>I4 (a) and (b) over every recorded RedactedText's file-derived parts.</summary>
+    private static void CheckRecorded(IEnumerable<RedactedText> recorded, CorpusFile file, string label)
+    {
+        var oracle = new OutputRedaction(file.S, file.N);
+        foreach (var text in recorded)
+            foreach (var part in text.Parts.Where(p => p.Kind is RedactedPartKind.File))
+            {
+                Assert.False(oracle.Matches(part.Text), $"{label}: a recorded component holds a member under D7's comparisons");
+                foreach (var member in file.S.Where(m => m.Length >= 4))
+                    foreach (var form in PrintedForms(member).Where(x => x.Length >= 4))
+                        Assert.False(part.Text.Contains(form, StringComparison.OrdinalIgnoreCase), $"{label}: a recorded component holds an S form");
+            }
+    }
+
+    private static readonly HashSet<string> RulesReasons = ReportTemplates.RulesReasons().Select(TemplateForm.Template).ToHashSet();
+
+    private static readonly HashSet<string> RuleNotes = ReportTemplates.RulesReasons().Select(ReportTemplates.NotAppliedHere)
+        .Append(ReportTemplates.MacOsNote).Append(ReportTemplates.NoRuleNote).Select(TemplateForm.Template).ToHashSet();
+
+    [Fact]
+    public void TheCorpus_HoldsEveryInvariant()
+    {
+        var templates = ReportTemplates.Lines.Select(TemplateForm.Template).ToHashSet();
+        var stderrTemplates = ReportTemplates.StderrLines.Select(TemplateForm.Template).ToHashSet();
+        var exceptionTemplates = ReportTemplates.ExceptionLines.Select(TemplateForm.Template).ToHashSet();
+        var kinds = new int[9];
+        var cases = new HashSet<string>();
+        var reasons = new HashSet<string>();
+        var actions = new HashSet<string>();
+        var stderrKinds = new HashSet<string>();
+        var exceptionKinds = new HashSet<string>();
+        var scanned = 0;
+        using var run = new Run();
+        var f = run.Fixture;
+        for (var i = 0; i < Files; i++)
+        {
+            var file = Generate(i);
+            var label = file.Label;
+            f.Write(file.Name, file.Text.ToString());
+            Share(run, file);
+            var cls = i % 11 - 4;
+            if (cls is >= 1 and <= 4 && i == 4 + cls)
+            {
+                Throwing(run, file, cls, exceptionTemplates, stderrTemplates, exceptionKinds);
+                File.Delete(Path.Combine(f.Root, file.Name));
+                continue;
+            }
+            scanned++;
+            kinds[i % 9]++;
+            if (i % 9 == 0)
+                cases.Add(EvilValues.Cases[(i / 9) % Cases].Name);
+            var before = Snapshot(f.Root);
+            run.Recorded.Clear();
+            var (exit, stdout, stderr) = f.Run("--dry-run", file.Name);
+            var (jsonExit, json, jsonErr) = f.Run("--dry-run", "--json", file.Name);
+            Assert.True(before.SequenceEqual(Snapshot(f.Root)), $"{label}: the run wrote something");
+            Assert.Equal(exit, jsonExit);
+
+            // I4 (c): every stdout and stderr line is a template.
+            foreach (var line in stdout.TrimEnd('\n').Split('\n'))
+                Assert.True(templates.Contains(TemplateForm.Of(line)), $"{label}: a stdout line is no template: {TemplateForm.Of(line).Replace("\u0001", "").Length} chars");
+            foreach (var line in (stderr + jsonErr).Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var form = TemplateForm.Of(line);
+                Assert.True(stderrTemplates.Contains(form), $"{label}: a stderr line is no template");
+                stderrKinds.Add(form.StartsWith("Warning: tswap's operator", StringComparison.Ordinal) ? "r5"
+                    : form.Contains("is ignored:") ? "ignored" : form.Contains("repeats") ? "duplicate" : form.Contains("built in") ? "builtin" : "hardening");
+            }
+            var report = JsonDocument.Parse(json).RootElement;
+            CheckJson(report, label);
+            CheckRecorded(run.Recorded, file, label);
+
+            // I1: exactly the planted items, at their lines.
+            var items = report.GetProperty("items").EnumerateArray().ToList();
+            foreach (var item in items)
+            {
+                var line = item.GetProperty("line").GetInt32();
+                var action = item.GetProperty("action").GetString()!;
+                var reason = item.TryGetProperty("reason", out var rr) ? rr.GetString() : null;
+                if (action == "would-attach")
+                {
+                    Assert.True(file.Plants.Any(p => p.Line == line && p.OptionalAttach), $"{label}: a would-attach item at an unplanted line");
+                    continue;
+                }
+                Assert.True(file.Plants.Any(p => p.Line == line && p.Action == action && p.Reason == reason),
+                    $"{label}: an item at line {line} ({action}, {reason ?? "no reason"}) is no planted outcome");
+                reasons.Add((file.Yaml ? "yaml:" : "json:") + (reason ?? action));
+                actions.Add((file.Yaml ? "yaml:" : "json:") + action);
+            }
+            foreach (var plant in file.Plants.Where(p => p.Action != "none"))
+                Assert.True(items.Count(x => x.GetProperty("line").GetInt32() == plant.Line && x.GetProperty("action").GetString() == plant.Action
+                    && (x.TryGetProperty("reason", out var r) ? r.GetString() : null) == plant.Reason) == 1,
+                    $"{label}: the plant at line {plant.Line} ({plant.Action}) isn't exactly one item");
+            foreach (var plant in file.Plants.Where(p => p.Action == "none"))
+                Assert.DoesNotContain(items, x => x.GetProperty("line").GetInt32() == plant.Line);
+
+            // I6: the exit code from the counts.
+            var s = report.GetProperty("summary");
+            var expected = s.GetProperty("leftInPlace").GetInt32() > 0 ? 3
+                : s.GetProperty("suspicious").GetInt32() > 0 || s.GetProperty("filesNotRead").GetInt32() > 0
+                  || report.GetProperty("operatorRules").GetString() is "ignored" or "unverified" ? 2 : 0;
+            Assert.True(expected == exit, $"{label}: exit {exit}, the counts say {expected}");
+
+            // I7: no raw held key as a key-path segment or a name part.
+            foreach (var item in items)
+            {
+                var segments = item.GetProperty("keyPath").GetString()!.Trim('\u0001', '\u0002').Split('.');
+                var parts = item.TryGetProperty("name", out var nm) ? nm.GetString()!.Trim('\u0001', '\u0002').Split('-') : [];
+                foreach (var key in file.HeldKeys)
+                {
+                    Assert.False(segments.Contains(key), $"{label}: a key holding a value is printed raw");
+                    Assert.False(parts.Contains(OutputRedaction.NameForm(key)), $"{label}: a name holds a key holding a value");
+                }
+            }
+        }
+        Assert.True(kinds.All(k => k >= 10), $"plant kinds: {string.Join(", ", kinds)}");
+        Assert.Equal(Cases, cases.Count);
+        foreach (var reason in new[] { "not-storable", "excluded-shape", "k8s-data", "marker-text", "ambiguous-number", "flow", "position", "block", "key" })
+            Assert.True(reasons.Contains("yaml:" + reason), $"no YAML item with reason {reason}");
+        foreach (var reason in new[] { "not-storable", "excluded-shape", "k8s-data", "key" })
+            Assert.True(reasons.Contains("json:" + reason), $"no JSON item with reason {reason}");
+        foreach (var action in new[] { "converted", "left-in-place", "suspicious" })
+            Assert.True(actions.Contains("yaml:" + action) && actions.Contains("json:" + action), $"action {action} missing in a format");
+        Assert.True(stderrKinds.SetEquals(["r5", "ignored", "duplicate", "builtin", "hardening"]), $"stderr kinds: {string.Join(", ", stderrKinds)}");
+        Assert.True(exceptionKinds.SetEquals(["operator-property", "repository-property", "missing", "internal"]),
+            $"exception kinds: {string.Join(", ", exceptionKinds)}");
+        Assert.Equal(437, scanned);
+    }
+
+    /// <summary>Throwing class <paramref name="cls"/> (1-4): Dispatch, a TswapException with exit 1, empty stdout, templates, no value.</summary>
+    private static void Throwing(Run run, CorpusFile file, int cls, HashSet<string> exceptionTemplates, HashSet<string> stderrTemplates,
+        HashSet<string> kinds)
+    {
+        var f = run.Fixture;
+        var label = file.Label + $" class {cls}";
+        string[] args = ["extract", "--dry-run", file.Name];
+        string? hostile = null;
+        var repository = Path.Combine(f.Root, ".tswap", "detection.json");
+        switch (cls)
+        {
+            case 1:
+                hostile = EvilValues.Cases[0].Value;
+                f.Rules.WithFile("{" + Quote(hostile) + ": []}");
+                kinds.Add("operator-property");
+                break;
+            case 2:
+                hostile = EvilValues.Cases[1].Value;
+                File.WriteAllText(repository, "{" + Quote(hostile) + ": []}");
+                kinds.Add("repository-property");
+                break;
+            case 3:
+                args = ["extract", "--dry-run", file.Name, "nosuch-" + file.I + ".yaml"];
+                kinds.Add("missing");
+                break;
+            default:
+                hostile = "TSWAP-PLANTED-" + EvilValues.Get("all-shell-characters").Value;
+                var message = hostile;
+                ExtractCommand.FileFactsForTests = new Throwing_(message);
+                kinds.Add("internal");
+                break;
+        }
+        var before = Snapshot(f.Root).Where(kv => kv.Key != repository).ToDictionary();
+        using var seams = new RulesSeams(RulesSeams.Fake(f.Rules, ProcessHardening.Platform.Linux), f.Calls);
+        var console = new FakeConsole("");
+        TswapException? error = null;
+        try
+        {
+            CommandRegistry.Dispatch(f.Machine.Context(console, args) with { ElevationLookup = () => false }, args);
+        }
+        catch (TswapException ex)
+        {
+            error = ex;
+        }
+        finally
+        {
+            ExtractCommand.FileFactsForTests = null;
+            if (cls == 2)
+                File.WriteAllText(repository, "{\"key_words\": []}");
+        }
+        Assert.True(error is { ExitCode: 1 }, $"{label}: no TswapException with exit 1");
+        Assert.True(console.OutText == "", $"{label}: stdout isn't empty");
+        foreach (var line in console.ErrorText.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            Assert.True(stderrTemplates.Contains(TemplateForm.Of(line)), $"{label}: a stderr line is no template");
+        Assert.True(exceptionTemplates.Contains(TemplateForm.Exception(error!.Message)), $"{label}: the message is no ExceptionLines template");
+        Assert.True(before.SequenceEqual(Snapshot(f.Root).Where(kv => kv.Key != repository).ToDictionary()), $"{label}: something was written");
+        foreach (var secret in new[] { hostile }.Concat(file.S.Where(v => v.Length >= 4)).Where(v => v is not null))
+        {
+            Assert.False(error.Message.Contains(secret!, StringComparison.Ordinal), $"{label}: the message holds a planted text");
+            Assert.False(console.ErrorText.Contains(secret!, StringComparison.Ordinal), $"{label}: stderr holds a planted text");
+        }
+    }
+
+    private sealed class Throwing_(string message) : IExtractFileFacts
+    {
+        public long? LinkCount(string path) => throw new InvalidOperationException(message);
+        public uint? Owner(string path) => throw new InvalidOperationException(message);
+        public uint EffectiveUid => 0;
+        public UnixFileMode? Mode(string path) => throw new InvalidOperationException(message);
+        public bool IsReadOnlyAttribute(string path) => throw new InvalidOperationException(message);
+        public bool IsLink(string path) => throw new InvalidOperationException(message);
+        public ExtractEntryType? EntryType(string path) => throw new InvalidOperationException(message);
+        public string? RealPath(string path) => throw new InvalidOperationException(message);
+        public Stream OpenRead(string path) => throw new InvalidOperationException(message);
+    }
+}

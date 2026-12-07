@@ -106,17 +106,15 @@ internal static class ReportTemplates
     /// <summary>D10's shapes (Task 7).</summary>
     public static readonly IReadOnlyList<string> Shapes = ["url", "number", "boolean", "identifier", "host"];
 
-    /// <summary>The reasons an operator rules file is not applied or ignored, with paths as holes (D8, D9).</summary>
-    public static IEnumerable<string> RulesReasons()
-    {
-        yield return NamespaceProbe.KernelReason;
-        yield return NamespaceProbe.UserReason;
-        yield return NamespaceProbe.MountReason;
-        yield return NamespaceProbe.CatchAllReason;
-        yield return "not supported on Windows";
-        foreach (var phrase in DetectionRulesFile.TrustPhrases)
-            yield return "<x> " + phrase;
-    }
+    /// <summary>D8's reasons an operator rules file is not applied.</summary>
+    public static IEnumerable<string> ProbeReasons() =>
+        [NamespaceProbe.KernelReason, NamespaceProbe.UserReason, NamespaceProbe.MountReason, NamespaceProbe.CatchAllReason];
+
+    /// <summary>D9's reasons a file is ignored, with the path as a hole.</summary>
+    public static IEnumerable<string> TrustReasons() => DetectionRulesFile.TrustPhrases.Select(p => "<x> " + p);
+
+    /// <summary>Every reason an operator rules file is not applied, ignored or unsupported (D8, D9).</summary>
+    public static IEnumerable<string> RulesReasons() => ProbeReasons().Concat(TrustReasons()).Append("not supported on Windows");
 
     /// <summary>Every template of a stdout line (the possible texts of each), in the form the invariant test compares.</summary>
     public static IReadOnlyList<string> Lines { get; } = BuildLines();
@@ -153,11 +151,103 @@ internal static class ReportTemplates
                 foreach (var c in new[] { "file", "files" })
                     foreach (var d in new[] { "file", "files" })
                         lines.Add(string.Format(Summary, a, b, c, d));
-        foreach (var reason in RulesReasons())
+        lines.AddRange(ProbeReasons().Select(DetectionRulesFile.NotAppliedWarningTemplate));
+        lines.AddRange(TrustReasons().Select(DetectionRulesFile.IgnoredWarningTemplate));
+        return lines;
+    }
+
+    /// <summary>The list names a rules-file message quotes (or <c>property &lt;n&gt;</c>), normalised to <c>'&lt;k&gt;'</c>.</summary>
+    public static readonly IReadOnlyList<string> QuotedKeys =
+        ["key_words", "value_prefixes", "exclude_keys", "exclude_paths", "attach_settings", "property <n>"];
+
+    /// <summary>
+    /// Every template of a stderr line extract writes itself (Task 8): a pinned copy, since TswapCore writes some of them
+    /// (StderrTemplatesTests produces each through its code path and catches drift).
+    /// </summary>
+    public static IReadOnlyList<string> StderrLines { get; } = BuildStderr();
+
+    private static List<string> BuildStderr()
+    {
+        // Pinned: every text is written out here, not taken from the code that prints it, so a change to either shows.
+        var lines = new List<string>
         {
-            lines.Add(DetectionRulesFile.NotAppliedWarningTemplate(reason));
-            lines.Add(DetectionRulesFile.IgnoredWarningTemplate(reason));
-        }
+            "Warning: couldn't make this process non-dumpable (prctl PR_SET_DUMPABLE failed); a process of this user may be able to read the values extract parses.",
+            "Warning: ptrace(PT_DENY_ATTACH) failed; a debugger of this user could attach to this process.",
+            "Warning: couldn't set this process's DACL to deny memory access to other processes of this user.",
+            "Warning: tswap can't prove this is the system's own mount namespace (Linux 6.17 or later, outside any container). The rules file seen here may not be the host's, and extract applies it only where it can prove both.",
+            "Warning: <x>: '<k>'[<n>] repeats '<k>'[<n>]; it counts once.",
+            "Warning: <x>: 'key_words'[<n>] is built in already.",
+        };
+        string[] probe =
+        [
+            "this kernel can't prove it (Linux 6.17 or later is needed)",
+            "extract isn't running in the system's own user namespace (a container, a sandbox or 'unshare')",
+            "this kernel can't prove the mount namespace, or extract runs in a container (Linux 6.17 or later is needed)",
+            "the check couldn't be completed here (a sandbox may block it, or the kernel lacks user namespaces)",
+        ];
+        foreach (var reason in probe)
+            lines.Add($"Warning: tswap's operator detection rules (<x>) were not applied: {reason}. extract used its built-in rules only, so the operator's extra rules and exclusions don't apply.");
+        string[] trust =
+        [
+            "is a symbolic link", "is not owned by root", "is writable by its group or others", "can't be checked", "isn't a regular file",
+            "can't be opened", "can't be read", "can't be resolved",
+        ];
+        foreach (var phrase in trust)
+            lines.Add($"Warning: <x> (<x>) is ignored: <x> {phrase}; extract applies the built-in rules only, so the operator's extra rules and exclusions don't apply, and excluded files are read.");
+        return lines;
+    }
+
+    /// <summary>
+    /// Every template of an exception text extract throws (D1, D2, D9, D12 and the <c>rule</c> commands), checked at the
+    /// throw, never on stderr. <c>&lt;t&gt;</c> is D12's one unmarked hole (an exception type's name); <c>&lt;k&gt;</c> a quoted
+    /// list name; <c>&lt;r&gt;</c> an <see cref="AttachEntry"/> reason (Task 8).
+    /// </summary>
+    public static IReadOnlyList<string> ExceptionLines { get; } = BuildExceptions();
+
+    /// <summary>The attach-entry reasons, normalised to <c>&lt;r&gt;</c>.</summary>
+    public static readonly IReadOnlyList<string> AttachReasons =
+    [
+        AttachEntry.NotAnObject, AttachEntry.WrongMembers, AttachEntry.MalformedId, AttachEntry.MalformedMac, AttachEntry.BadLocationText,
+        AttachEntry.NoHash, AttachEntry.BadFile, AttachEntry.BadKeyPart,
+    ];
+
+    private static List<string> BuildExceptions()
+    {
+        const string ScanUsage = "Usage: tswap extract [--dry-run] [--json] [--prefix P] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text>";
+        var lines = new List<string>
+        {
+            Commands.ExtractCommand.PrivilegeRefusal, Commands.ExtractCommand.DryRunOnly, Commands.ExtractCommand.PrefixEmpty, ScanUsage,
+            "Usage: tswap extract rule list | sudo tswap extract rule <add|remove> <key-word|value-prefix|exclude-key|exclude-path> <text> | sudo tswap extract rule remove attach-setting <location>\n"
+                + Commands.ExtractCommand.HelpSentence,
+            Commands.ExtractCommand.NotInThisVersion, Commands.ExtractCommand.WindowsRefusal, Commands.ExtractCommand.ForeignNamespaceRefusal,
+            Commands.ExtractCommand.KernelRefusal,
+            "The 'extract rule add' command requires sudo.\nRun: sudo tswap extract rule add ...",
+            "<x>: no such file or folder; nothing was read.",
+            "extract stopped on an internal error (<t>); nothing was changed.",
+            "<x> is a symlink; detection.json must be a regular file.",
+            DetectionRulesFile.BusyText,
+            "A key-word " + DetectionRulesFile.WordsRule, "A exclude-key " + DetectionRulesFile.WordsRule,
+            "A value-prefix " + DetectionRulesFile.PrefixRule, "A exclude-path " + DetectionRulesFile.PathRule,
+            "The key-word is empty.", "The location isn't valid: it <r>.",
+        };
+        string[] validation =
+        [
+            "<x>: larger than 64 KiB.", "<x>: not valid JSON (line <n>).", "<x>: not valid JSON.", "<x>: the top level must be a JSON object.",
+            "<x>: '<k>' appears twice.",
+            "<x>: '<k>' isn't allowed here; value prefixes and exclusions go in tswap's own rules (sudo tswap extract rule add …).",
+            "<x>: '<k>' isn't one of key_words, value_prefixes, exclude_keys, exclude_paths, attach_settings.",
+            "<x>: '<k>' must be a list.", "<x>: '<k>'[<n>] isn't a string.", "<x>: '<k>'[<n>] is empty.",
+            "<x>: '<k>'[<n>] " + DetectionRulesFile.WordsRule, "<x>: '<k>'[<n>] " + DetectionRulesFile.PrefixRule,
+            "<x>: '<k>'[<n>] " + DetectionRulesFile.PathRule, "<x>: '<k>'[<n>] <r>.",
+            "<x>: '<k>'[<n>] repeats the location of [<n>].", "<x>: '<k>'[<n>] repeats the id of [<n>].",
+        ];
+        lines.AddRange(validation);
+        foreach (var reason in new[]
+        {
+            "<x> is writable by its group or others", "<x> isn't root's 0600 regular file", "the new <x> couldn't be renamed into place",
+            "<x>: the top level must be a JSON object",
+        })
+            lines.Add(DetectionRulesFile.Refusal(reason));
         return lines;
     }
 
