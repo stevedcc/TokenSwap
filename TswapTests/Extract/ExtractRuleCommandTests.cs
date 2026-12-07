@@ -52,7 +52,7 @@ internal sealed class RuleFixture : IDisposable
     public (int Exit, string Out, string Err) Run(params string[] args)
     {
         using var _ = new RulesSeams(Location(), Calls);
-        return Machine.Run("", ["extract", "rule", .. args]);
+        return ExtractTestText.Run(Machine, ["extract", "rule", .. args]);
     }
 
     /// <summary>Runs through <see cref="CommandRegistry.Dispatch"/> and returns the exception it throws (null for none).</summary>
@@ -84,33 +84,40 @@ internal sealed class RuleFixture : IDisposable
     }
 }
 
-/// <summary>A file system that fails the rename (and otherwise is the real one).</summary>
-internal sealed class FailingRename(IRulesFileSystem inner) : IRulesFileSystem
-{
-    public string? RealPath(string path, out int errno) => inner.RealPath(path, out errno);
-    public RulesStat? LStat(string path) => inner.LStat(path);
-    public IRulesFile? OpenNoFollow(string path, out int errno) => inner.OpenNoFollow(path, out errno);
-    public int MakeDirectory(string path, UnixFileMode mode) => inner.MakeDirectory(path, mode);
-    public int Chmod(string path, UnixFileMode mode) => inner.Chmod(path, mode);
-    public IDisposable? TryLock(string path, out bool heldElsewhere) => inner.TryLock(path, out heldElsewhere);
-    public IReadOnlyList<string> ListNames(string folder) => inner.ListNames(folder);
-    public void Delete(string path) => inner.Delete(path);
-    public void CreateExclusive(string path, byte[] bytes) => inner.CreateExclusive(path, bytes);
-    public void Rename(string from, string to) => throw new IOException("rename failed");
-    public void FsyncFolder(string folder) => inner.FsyncFolder(folder);
-}
-
 /// <summary>The real file system with single calls replaced (PR #521 review, MiMo r1 F5: the write's failure texts).</summary>
 internal sealed class Faulty(IRulesFileSystem inner) : IRulesFileSystem
 {
     public Func<string, RulesStat?, RulesStat?> LStatOverride = (_, s) => s;
     public Func<string, int, int> MkdirOverride = (_, e) => e;
     public Func<string, int, int> ChmodOverride = (_, e) => e;
-    public bool LockFails, WriteFails;
-    public string? RealPath(string path, out int errno) => inner.RealPath(path, out errno);
+    public bool LockFails, WriteFails, RenameFails;
+    public int? RealPathErrno, OpenErrno;
+    public bool ReadFails;
+    public string? RealPath(string path, out int errno)
+    {
+        if (RealPathErrno is { } e) { errno = e; return null; }
+        return inner.RealPath(path, out errno);
+    }
     public RulesStat? LStat(string path) => LStatOverride(path, inner.LStat(path));
-    public IRulesFile? OpenNoFollow(string path, out int errno) => inner.OpenNoFollow(path, out errno);
-    public int MakeDirectory(string path, UnixFileMode mode) => MkdirOverride(path, inner.MakeDirectory(path, mode));
+    public IRulesFile? OpenNoFollow(string path, out int errno)
+    {
+        if (OpenErrno is { } e) { errno = e; return null; }
+        var file = inner.OpenNoFollow(path, out errno);
+        return file is null || !ReadFails ? file : new Unreadable(file);
+    }
+    private sealed class Unreadable(IRulesFile inner) : IRulesFile
+    {
+        public RulesStat Stat => inner.Stat;
+        public byte[]? Read(int max) => null;
+        public void Dispose() => inner.Dispose();
+    }
+    /// <summary>Whether the real mkdir runs before the override's errno (the EEXIST row); otherwise nothing is made.</summary>
+    public bool MkdirRuns = true;
+    public int MakeDirectory(string path, UnixFileMode mode)
+    {
+        var errno = MkdirRuns ? inner.MakeDirectory(path, mode) : 0;
+        return MkdirOverride(path, errno);
+    }
     public int Chmod(string path, UnixFileMode mode) => ChmodOverride(path, inner.Chmod(path, mode));
     public IDisposable? TryLock(string path, out bool heldElsewhere)
     {
@@ -124,28 +131,19 @@ internal sealed class Faulty(IRulesFileSystem inner) : IRulesFileSystem
         if (WriteFails) throw new IOException("no space");
         inner.CreateExclusive(path, bytes);
     }
-    public void Rename(string from, string to) => inner.Rename(from, to);
-    public void FsyncFolder(string folder) => inner.FsyncFolder(folder);
-}
-
-/// <summary>A file system whose mkdir finds the folder made by a concurrent run (EEXIST).</summary>
-internal sealed class ConcurrentMkdir(IRulesFileSystem inner) : IRulesFileSystem
-{
-    public string? RealPath(string path, out int errno) => inner.RealPath(path, out errno);
-    public RulesStat? LStat(string path) => inner.LStat(path);
-    public IRulesFile? OpenNoFollow(string path, out int errno) => inner.OpenNoFollow(path, out errno);
-    public int MakeDirectory(string path, UnixFileMode mode)
+    public void FsyncFile(string path) => inner.FsyncFile(path);
+    public void Rename(string from, string to)
     {
-        inner.MakeDirectory(path, mode);
-        return 17;
+        if (RenameFails) throw new IOException("rename failed");
+        inner.Rename(from, to);
     }
-    public int Chmod(string path, UnixFileMode mode) => inner.Chmod(path, mode);
-    public IDisposable? TryLock(string path, out bool heldElsewhere) => inner.TryLock(path, out heldElsewhere);
-    public IReadOnlyList<string> ListNames(string folder) => inner.ListNames(folder);
-    public void Delete(string path) => inner.Delete(path);
-    public void CreateExclusive(string path, byte[] bytes) => inner.CreateExclusive(path, bytes);
-    public void Rename(string from, string to) => inner.Rename(from, to);
     public void FsyncFolder(string folder) => inner.FsyncFolder(folder);
+
+    /// <summary>A file system that fails the rename.</summary>
+    public static Faulty FailingRename(IRulesFileSystem inner) => new(inner) { RenameFails = true };
+
+    /// <summary>A file system whose mkdir finds the folder made by a concurrent run (EEXIST).</summary>
+    public static Faulty ConcurrentMkdir(IRulesFileSystem inner) => new(inner) { MkdirOverride = (_, _) => 17 };
 }
 
 /// <summary>Brief T72b (#171), Task 5: <c>extract rule list|add|remove</c> (D9).</summary>
@@ -203,11 +201,11 @@ public class ExtractRuleCommandTests
         new("rename", ["add", "key-word", "zz"], f =>
         {
             f.WriteRules("{}");
-            f.FileSystem = new FailingRename(f.FileSystem);
+            f.FileSystem = Faulty.FailingRename(f.FileSystem);
         }, DetectionRulesFile.Refusal("the new detection-rules.json couldn't be renamed into place")),
         new("folder-unchecked", ["add", "key-word", "zz"], f => f.FileSystem = new Faulty(f.FileSystem)
             { LStatOverride = (p, st) => p == f.Folder ? null : st }, DetectionRulesFile.Refusal("<x> can't be checked")),
-        new("mkdir", ["add", "key-word", "zz"], f => f.FileSystem = new Faulty(f.FileSystem) { MkdirOverride = (_, _) => 13 },
+        new("mkdir", ["add", "key-word", "zz"], f => f.FileSystem = new Faulty(f.FileSystem) { MkdirOverride = (_, _) => 13, MkdirRuns = false },
             DetectionRulesFile.Refusal("<x> can't be made")),
         new("chmod-folder", ["add", "key-word", "zz"], f => f.FileSystem = new Faulty(f.FileSystem)
             { ChmodOverride = (p, e) => p == f.Folder ? 1 : e }, DetectionRulesFile.Refusal("<x> can't be made 0755")),
@@ -226,6 +224,37 @@ public class ExtractRuleCommandTests
             f.WriteRules("{}");
             f.FileSystem = new Faulty(f.FileSystem) { ChmodOverride = (p, e) => p.EndsWith(".tmp", StringComparison.Ordinal) ? 1 : e };
         }, DetectionRulesFile.Refusal("<x> can't be made 0644")),
+        // PR #521 review r2 (GLM M-3): the trust checks' phrases, through `rule add`.
+        new("folder-link", ["add", "key-word", "zz"], f =>
+        {
+            f.WriteRules("{}");
+            f.FileSystem = new Faulty(f.FileSystem) { LStatOverride = (p, st) => p == f.Folder ? st! with { Type = ExtractEntryType.Symlink } : st };
+        }, DetectionRulesFile.Refusal("<x> is a symbolic link")),
+        new("folder-owner", ["add", "key-word", "zz"], f =>
+        {
+            f.WriteRules("{}");
+            f.FileSystem = new Faulty(f.FileSystem) { LStatOverride = (p, st) => p == f.Folder ? st! with { Uid = 4242 } : st };
+        }, DetectionRulesFile.Refusal("<x> is not owned by root")),
+        new("current-not-regular", ["add", "key-word", "zz"], f =>
+        {
+            f.WriteRules("{}");
+            f.FileSystem = new Faulty(f.FileSystem) { OpenErrno = OperatingSystem.IsMacOS() ? 62 : 40 };
+        }, DetectionRulesFile.Refusal("<x> isn't a regular file")),
+        new("current-unopenable", ["add", "key-word", "zz"], f =>
+        {
+            f.WriteRules("{}");
+            f.FileSystem = new Faulty(f.FileSystem) { OpenErrno = 13 };
+        }, DetectionRulesFile.Refusal("<x> can't be opened")),
+        new("current-unreadable", ["add", "key-word", "zz"], f =>
+        {
+            f.WriteRules("{}");
+            f.FileSystem = new Faulty(f.FileSystem) { ReadFails = true };
+        }, DetectionRulesFile.Refusal("<x> can't be read")),
+        new("current-unresolved", ["add", "key-word", "zz"], f =>
+        {
+            f.WriteRules("{}");
+            f.FileSystem = new Faulty(f.FileSystem) { RealPathErrno = 13 };
+        }, DetectionRulesFile.Refusal("<x> can't be resolved")),
         new("busy", ["add", "key-word", "zz"], f =>
         {
             f.WriteRules("{}");
@@ -319,7 +348,7 @@ public class ExtractRuleCommandTests
     public void AFolderMadeByAConcurrentRun_GoesOn()
     {
         using var f = new RuleFixture();
-        f.FileSystem = new ConcurrentMkdir(f.FileSystem);
+        f.FileSystem = Faulty.ConcurrentMkdir(f.FileSystem);
         Assert.Equal(0, f.Run("add", "key-word", "zz").Exit);
         Assert.Equal(Mode0755, File.GetUnixFileMode(f.Folder));
     }
@@ -383,7 +412,7 @@ public class ExtractRuleCommandTests
         using var _ = new RulesSeams(RulesSeams.Fake(fs));
         foreach (var args in new[] { new[] { "add", "attach-setting", "/a#k@1" }, ["move", "attach-setting", "/a#k@1", "/b#k@1"] })
         {
-            var (exit, stdout, stderr) = m.Run("", ["extract", "rule", .. args]);
+            var (exit, stdout, stderr) = ExtractTestText.Run(m, ["extract", "rule", .. args]);
             Assert.Equal(1, exit);
             Assert.Equal("", stdout);
             Assert.Contains(ExtractCommand.NotInThisVersion, stderr);
@@ -401,7 +430,7 @@ public class ExtractRuleCommandTests
         using var _ = new RulesSeams(RulesSeams.Fake(fs), FakeNamespaceCalls.ForeignUser());
         foreach (var args in new[] { new[] { "list" }, ["add", "key-word", "zz"], ["remove", "key-word", "zz"] })
         {
-            var (exit, stdout, stderr) = m.Run("", ["extract", "rule", .. args]);
+            var (exit, stdout, stderr) = ExtractTestText.Run(m, ["extract", "rule", .. args]);
             Assert.Equal((1, ""), (exit, stdout));
             Assert.Contains(ExtractCommand.ForeignNamespaceRefusal, stderr);
         }
@@ -413,7 +442,7 @@ public class ExtractRuleCommandTests
     {
         using var m = new FleetMachine("rule-kernel");
         using var _ = new RulesSeams(RulesSeams.Fake(new FakeRulesFileSystem()), new FakeNamespaceCalls { UserIoctlErrno = 25 });
-        var (exit, _, stderr) = m.Run("", "extract", "rule", "list");
+        var (exit, _, stderr) = ExtractTestText.Run(m, "extract", "rule", "list");
         Assert.Equal(1, exit);
         Assert.Contains(ExtractCommand.KernelRefusal, stderr);
     }
@@ -424,7 +453,7 @@ public class ExtractRuleCommandTests
         using var m = new FleetMachine("rule-mount");
         using var _ = new RulesSeams(RulesSeams.Fake(new FakeRulesFileSystem().WithFile("{\"key_words\": [\"zz\"]}")),
             new FakeNamespaceCalls { MountInode = 1 });
-        var (exit, stdout, stderr) = m.Run("", "extract", "rule", "list");
+        var (exit, stdout, stderr) = ExtractTestText.Run(m, "extract", "rule", "list");
         Assert.Equal(0, exit);
         Assert.Equal(ExtractCommand.MountWarning + "\n", stderr);
         Assert.Contains("  key_words: zz", stdout);
@@ -466,7 +495,7 @@ public class ExtractRuleCommandTests
              "attach_settings": [{"id": "0123456789abcdef", "location": "/srv/a.yaml#token_url@1", "value_mac": "{{Mac}}"}]}
             """);
         using var seams = new RulesSeams(RulesSeams.Fake(fs));
-        var (exit, stdout, _) = m.Run("", "extract", "rule", "list");
+        var (exit, stdout, _) = ExtractTestText.Run(m, "extract", "rule", "list");
         Assert.Equal(0, exit);
         Assert.Contains("Built-in key words: password, passwd", stdout);
         Assert.Contains("Built-in key word pairs: api key", stdout);
@@ -486,7 +515,7 @@ public class ExtractRuleCommandTests
         string ListWith(FakeRulesFileSystem fs, ProcessHardening.Platform platform = ProcessHardening.Platform.Linux)
         {
             using var _ = new RulesSeams(RulesSeams.Fake(fs, platform));
-            var (exit, stdout, _) = m.Run("", "extract", "rule", "list");
+            var (exit, stdout, _) = ExtractTestText.Run(m, "extract", "rule", "list");
             Assert.Equal(0, exit);
             return stdout;
         }
@@ -509,7 +538,7 @@ public class ExtractRuleCommandTests
         File.WriteAllText(DetectionRulesFile.RepositoryPath(root), "{\"key_words\": []}");
         m.CurrentDirectory = () => root;
         using var _ = new RulesSeams(RulesSeams.Fake(new FakeRulesFileSystem()));
-        var (_, stdout, _) = m.Run("", "extract", "rule", "list");
+        var (_, stdout, _) = ExtractTestText.Run(m, "extract", "rule", "list");
         var line = stdout.Split('\n').Single(l => l.StartsWith("Repository file:", StringComparison.Ordinal));
         Assert.Equal($"Repository file: {Path.Combine(m.Dir, "a?b", ".tswap", "detection.json")}", line);
     }
@@ -519,9 +548,9 @@ public class ExtractRuleCommandTests
     {
         using var m = new FleetMachine("rule-win");
         using var _ = new RulesSeams(DetectionRulesFile.Default());
-        Assert.Contains("(not supported on Windows)", m.Run("", "extract", "rule", "list").Out);
-        Assert.Contains(ExtractCommand.WindowsRefusal, m.Run("", "extract", "rule", "add", "key-word", "zz").Err);
-        Assert.Contains(ExtractCommand.WindowsRefusal, m.Run("", "extract", "rule", "remove", "key-word", "zz").Err);
+        Assert.Contains("(not supported on Windows)", ExtractTestText.Run(m, "extract", "rule", "list").Out);
+        Assert.Contains(ExtractCommand.WindowsRefusal, ExtractTestText.Run(m, "extract", "rule", "add", "key-word", "zz").Err);
+        Assert.Contains(ExtractCommand.WindowsRefusal, ExtractTestText.Run(m, "extract", "rule", "remove", "key-word", "zz").Err);
     }
 
     // ---------------------------------------------------------------- help
@@ -533,11 +562,11 @@ public class ExtractRuleCommandTests
         using var _ = new RulesSeams(RulesSeams.Fake(new FakeRulesFileSystem()));
         foreach (var args in new[] { new[] { "extract", "rule" }, ["extract", "rule", "--help"] })
         {
-            var (exit, stdout, _) = m.Run("", args);
+            var (exit, stdout, _) = ExtractTestText.Run(m, args);
             Assert.Equal(0, exit);
             Assert.Contains(ExtractCommand.HelpSentence, stdout);
         }
-        var usage = m.Run("", "extract", "rule", "add", "key-word");
+        var usage = ExtractTestText.Run(m, "extract", "rule", "add", "key-word");
         Assert.Equal(1, usage.Exit);
         Assert.Contains(ExtractCommand.HelpSentence, usage.Err);
     }

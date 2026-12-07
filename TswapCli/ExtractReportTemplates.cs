@@ -244,9 +244,10 @@ internal static class ReportTemplates
         lines.AddRange(validation);
         foreach (var reason in new[]
         {
-            "<x> is writable by its group or others", "<x> isn't root's 0600 regular file", "the new <x> couldn't be renamed into place",
-            "<x> can't be checked", "<x> can't be made", "<x> can't be made 0755", "<x> can't be locked", "<x> can't be written",
-            "<x> can't be made 0644",
+            "<x> is a symbolic link", "<x> is not owned by root", "<x> is writable by its group or others", "<x> can't be checked",
+            "<x> isn't a regular file", "<x> can't be opened", "<x> can't be read", "<x> can't be resolved",
+            "<x> isn't root's 0600 regular file", "the new <x> couldn't be renamed into place",
+            "<x> can't be made", "<x> can't be made 0755", "<x> can't be locked", "<x> can't be written", "<x> can't be made 0644",
             "<x>: the top level must be a JSON object",
         })
             lines.Add(DetectionRulesFile.Refusal(reason));

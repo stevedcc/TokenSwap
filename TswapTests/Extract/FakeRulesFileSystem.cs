@@ -28,6 +28,9 @@ internal sealed class FakeRulesFileSystem : IRulesFileSystem
 
     public readonly List<string> Asked = [];
 
+    /// <summary>The write calls in order, as "op path".</summary>
+    public readonly List<string> Ops = [];
+
     /// <summary>When set, <see cref="RealPath"/> fails with this errno.</summary>
     public int? RealPathErrno;
 
@@ -106,6 +109,7 @@ internal sealed class FakeRulesFileSystem : IRulesFileSystem
     public int Chmod(string path, UnixFileMode mode)
     {
         Asked.Add(path);
+        Ops.Add("chmod " + path);
         Entries[path] = Entries[path] with { Mode = mode };
         return 0;
     }
@@ -139,13 +143,21 @@ internal sealed class FakeRulesFileSystem : IRulesFileSystem
     public void CreateExclusive(string path, byte[] bytes)
     {
         Asked.Add(path);
+        Ops.Add("create " + path);
         Entries[path] = new(ExtractEntryType.Regular, UnixFileMode.UserRead | UnixFileMode.UserWrite, 0);
         Contents[path] = bytes;
+    }
+
+    public void FsyncFile(string path)
+    {
+        Asked.Add(path);
+        Ops.Add("fsync " + path);
     }
 
     public void Rename(string from, string to)
     {
         Asked.Add(from);
+        Ops.Add("rename " + from);
         Entries[to] = Entries[from];
         Contents[to] = Contents[from];
         Entries.Remove(from);

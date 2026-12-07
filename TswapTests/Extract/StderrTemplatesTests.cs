@@ -43,7 +43,7 @@ public class StderrTemplatesTests
 
             using (var m = new FleetMachine("stderr-mount"))
             using (new RulesSeams(RulesSeams.Fake(new FakeRulesFileSystem()), new FakeNamespaceCalls { MountInode = 1 }))
-                foreach (var line in m.Run("", "extract", "rule", "list").Err.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                foreach (var line in ExtractTestText.Run(m, "extract", "rule", "list").Err.Split('\n', StringSplitOptions.RemoveEmptyEntries))
                     Add(line);
 
             DetectionRulesFile.Validate(Encoding.UTF8.GetBytes("{\"key_words\": [\"password\", \"zz\", \"zz\"]}"), "/etc/x.json", true, Add);

@@ -13,17 +13,20 @@ public readonly record struct ShapeMatch(int Start, int End, int SecretStart, in
 public sealed record DecodedCopy(string Text, int[] Map)
 {
     /// <summary>The original text's span that <c>[start, end)</c> of this copy was decoded from.</summary>
-    /// A match that starts and ends inside one percent-escape run (whose characters all map to the run's start) maps to
-    /// that whole run, never to an empty span (PR #521 review, GLM r1 M-1).
+    /// A match whose last character was decoded from a percent-escape run that goes on past it (every character of a run
+    /// maps to the run's start) ends where that run ends, so no escape that decoded part of it is left out (PR #521
+    /// review: GLM r1 M-1, MiMo r2 Important 1).
     public (int Start, int End) Original(int start, int end)
     {
         var (s, e) = (Map[start], Map[end]);
-        if (e == s && end > start)
+        if (end > start && Map[end] == Map[end - 1])
         {
+            var run = Map[end - 1];
             var k = end;
-            while (k < Map.Length - 1 && Map[k] == s)
+            // The map's last entry is the original's length, past every run, so the walk always stops.
+            while (Map[k] == run)
                 k++;
-            e = Map[k] > s ? Map[k] : Map[^1];
+            e = Map[k];
         }
         return (s, e);
     }

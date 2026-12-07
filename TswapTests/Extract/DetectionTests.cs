@@ -419,6 +419,19 @@ public class DetectionTests
         Assert.True(Comment("# old %67%68%70%5F%61%62%63%64%65%66%67%68%2Ex\nk: v\n"));
     }
 
+    [Fact]
+    public void PercentCopy_MapsAMatchEndingInsideARun_ToTheWholeRun()
+    {
+        // PR #521 review r2 (MiMo Important 1, GLM M-6): "ab%63%40%41" decodes to "abc@A", the escapes one run; the
+        // decoded "abc" ([9,12)) came from the raw "ab%63%40%41" ([9,20)), not "ab".
+        const string raw = "http://u:ab%63%40%41h/x";
+        var copy = ValueShapes.PercentDecodeOnce(raw);
+        Assert.Equal("http://u:abc@Ah/x", copy.Text);
+        Assert.Equal((9, 20), copy.Original(9, 12));
+        Assert.Equal((11, 20), copy.Original(11, 12)); // wholly inside the run
+        Assert.Equal((0, 4), copy.Original(0, 4));     // no run
+    }
+
     // ---------------------------------------------------------------- keys
 
     private static string KeyOutcome(string text, bool json = false)

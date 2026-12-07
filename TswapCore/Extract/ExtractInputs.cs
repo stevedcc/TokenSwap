@@ -124,7 +124,7 @@ public sealed class ExtractInputs
             // An empty argument names nothing (Path.GetFullPath would make it the current folder): the missing-path refusal.
             var full = path.Length == 0 ? null : Path.GetFullPath(path, currentDirectory);
             if (full is null || Examine(full) is ExtractEntryType.Missing)
-                throw new TswapException($"{OutputRedaction.Path(path).Text}: no such file or folder; nothing was read.");
+                throw new TswapException($"{OutputRedaction.Path(path.Length == 0 ? "''" : path).Text}: no such file or folder; nothing was read.");
             resolved.Add(full!);
         }
         return resolved;

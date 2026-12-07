@@ -248,6 +248,17 @@ public class DetectionRulesFileTests
         Assert.Empty(fs.Asked);
     }
 
+    [Fact]
+    public void TheWrite_FsyncsAfterTheChmod_BeforeTheRename()
+    {
+        // PR #521 review r2 (MiMo minor 5): a crash can't keep the rename and lose the 0644.
+        var fs = new FakeRulesFileSystem().WithFile("{}");
+        using var _ = new RulesSeams(RulesSeams.Fake(fs));
+        DetectionRulesFile.Change(DetectionRulesFile.KeyWordsList, "zz", add: true, _ => { });
+        var ops = fs.Ops.Where(o => o.EndsWith(".tmp", StringComparison.Ordinal)).Select(o => o.Split(' ')[0]).ToList();
+        Assert.Equal(["create", "chmod", "fsync", "rename"], ops);
+    }
+
     // ---------------------------------------------------------------- the repository file
 
     [UnixFact]
@@ -290,7 +301,7 @@ public class DetectionRulesFileTests
         var (m, root) = WorkTree("{\"key_words\": [tru SECRET-IN-FILE");
         using var _ = m;
         using var seams = new RulesSeams(RulesSeams.Fake(new FakeRulesFileSystem()));
-        var (exit, stdout, stderr) = m.Run("", "extract", "rule", "list");
+        var (exit, stdout, stderr) = ExtractTestText.Run(m, "extract", "rule", "list");
         Assert.Equal(0, exit);
         Assert.Contains($"Repository file: (invalid: {DetectionRulesFile.RepositoryPath(root)}: not valid JSON (line 1).)", stdout);
         Assert.DoesNotContain("SECRET-IN-FILE", stdout + stderr);
@@ -305,7 +316,7 @@ public class DetectionRulesFileTests
             var (m, root) = WorkTree(json);
             using var _ = m;
             using var seams = new RulesSeams(RulesSeams.Fake(new FakeRulesFileSystem()));
-            var (exit, stdout, stderr) = m.Run("", "extract", "rule", "list");
+            var (exit, stdout, stderr) = ExtractTestText.Run(m, "extract", "rule", "list");
             Assert.Contains($"{DetectionRulesFile.RepositoryPath(root)}: 'property 1' isn't allowed here;", stdout);
             Assert.DoesNotContain(token, stdout + stderr);
             Assert.DoesNotContain("hunter2", stdout + stderr);
@@ -332,11 +343,32 @@ public class RulesOpenFlagsTests
     {
         Assert.Equal(0x20000, RealRulesFileSystem.LinuxX64NoFollow);
         Assert.Equal(0x8000, RealRulesFileSystem.LinuxArm64NoFollow);
+        Assert.Equal(0x8000, RealRulesFileSystem.LinuxArmNoFollow); // arch/arm/include/uapi/asm/fcntl.h, v6.17
         Assert.Equal(0x800, RealRulesFileSystem.LinuxNonBlock);
         Assert.Equal(0x100, RealRulesFileSystem.LinuxNoCtty);
         Assert.Equal(0x80000, RealRulesFileSystem.LinuxCloexec);
         Assert.Equal(0x20000 | 0x800 | 0x100 | 0x80000, RealRulesFileSystem.LinuxOpenFlags(System.Runtime.InteropServices.Architecture.X64));
         Assert.Equal(0x8000 | 0x800 | 0x100 | 0x80000, RealRulesFileSystem.LinuxOpenFlags(System.Runtime.InteropServices.Architecture.Arm64));
+        Assert.Equal(0x8000 | 0x800 | 0x100 | 0x80000, RealRulesFileSystem.LinuxOpenFlags(System.Runtime.InteropServices.Architecture.Arm));
+        Assert.Equal(0x8000 | 0x800 | 0x100 | 0x80000, RealRulesFileSystem.LinuxOpenFlags(System.Runtime.InteropServices.Architecture.Armv6));
+    }
+
+    [Fact]
+    public void AnUncheckedArchitecture_IsRefused()
+    {
+        // PR #521 review r2 (MiMo Important 2, GLM M-1): fail closed rather than guess another header's values.
+        foreach (var architecture in new[] { System.Runtime.InteropServices.Architecture.X86, System.Runtime.InteropServices.Architecture.RiscV64,
+                     System.Runtime.InteropServices.Architecture.Ppc64le, System.Runtime.InteropServices.Architecture.S390x })
+            Assert.Null(RealRulesFileSystem.LinuxOpenFlags(architecture));
+    }
+
+    [Fact]
+    public void MacOs_FromXnusFcntlH()
+    {
+        // xnu bsd/sys/fcntl.h: O_NOFOLLOW 0x00000100, O_NONBLOCK 0x00000004, O_NOCTTY 0x00020000, O_CLOEXEC 0x01000000.
+        Assert.Equal((0x100, 0x4, 0x20000, 0x1000000),
+            (RealRulesFileSystem.MacNoFollow, RealRulesFileSystem.MacNonBlock, RealRulesFileSystem.MacNoCtty, RealRulesFileSystem.MacCloexec));
+        Assert.Equal(0x100 | 0x4 | 0x20000 | 0x1000000, RealRulesFileSystem.MacOpenFlags);
     }
 }
 

@@ -139,10 +139,14 @@ public sealed class ExtractInputsTests : IDisposable
     {
         // PR #521 review (GLM r1 M-2).
         Write("node_modules/a/b.yaml");
-        var (result, calls) = Run(exclude: ["node_modules/**"], paths: Path.Combine(_root, "node_modules"));
-        var entry = Single(result);
-        Assert.Equal(("node_modules/", InputReasons.Excluded), (entry.DisplayPath, entry.Reason));
-        Assert.Equal(0, calls.Yaml);
+        foreach (var named in new[] { Path.Combine(_root, "node_modules"), Path.Combine(_root, "node_modules") + Path.DirectorySeparatorChar })
+        {
+            // With and without a trailing separator (GLM r2 M-4: DisplayFor takes the folder's own name either way).
+            var (result, calls) = Run(exclude: ["node_modules/**"], paths: named);
+            var entry = Single(result);
+            Assert.Equal(("node_modules/", InputReasons.Excluded), (entry.DisplayPath, entry.Reason));
+            Assert.Equal(0, calls.Yaml);
+        }
     }
 
     [Fact]
@@ -151,17 +155,18 @@ public sealed class ExtractInputsTests : IDisposable
         // PR #521 review (GLM r1 M-4): Path.GetFullPath("") throws; it must be D2's refusal, not D12's internal error.
         var inputs = new ExtractInputs(ExtractFileFacts.Instance);
         var ex = Assert.Throws<TswapException>(() => inputs.Resolve([""], _root));
-        Assert.Equal(": no such file or folder; nothing was read.", ex.Message);
+        Assert.Equal("'': no such file or folder; nothing was read.", ex.Message);
     }
 
     [Fact]
     public void CrashTemporaries_UpperCaseHexOnly()
     {
+        // Two stems: on a case-insensitive volume (macOS, Windows) names differing only in case are one file.
         Write("values.yaml.0123456789AB.tmp");
-        Write("values.yaml.0123456789ab.tmp");
+        Write("other.yaml.0123456789ab.tmp");
         var (result, _) = Run(paths: _root);
         Assert.Equal(InputReasons.CrashTemporary, ReasonOf(result, "values.yaml.0123456789AB.tmp"));
-        Assert.Equal(InputReasons.ConfigLike, ReasonOf(result, "values.yaml.0123456789ab.tmp"));
+        Assert.Equal(InputReasons.ConfigLike, ReasonOf(result, "other.yaml.0123456789ab.tmp"));
     }
 
     [Fact]
@@ -432,7 +437,7 @@ public sealed class ExtractInputsTests : IDisposable
         Assert.Null(Single(cwd).WorkTreeRoot);
 
         var (both, _) = Run(cwd: Path.Combine(_root, "plain"), paths: elsewhere);
-        Assert.Equal(elsewhere, Single(both).DisplayPath);
+        Assert.Equal(Path.GetFullPath(elsewhere), Single(both).DisplayPath); // the real path, in the OS's own separators
     }
 
     [Fact]

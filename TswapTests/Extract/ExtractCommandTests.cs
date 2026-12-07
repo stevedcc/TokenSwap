@@ -8,6 +8,16 @@ using Xunit;
 
 namespace TswapTests.Extract;
 
+/// <summary>Runs extract on a machine with its output's line endings made LF (Windows writes CRLF).</summary>
+internal static class ExtractTestText
+{
+    public static (int Exit, string Out, string Err) Run(FleetMachine m, params string[] args)
+    {
+        var (exit, stdout, stderr) = m.Run("", args);
+        return (exit, stdout.ReplaceLineEndings("\n"), stderr.ReplaceLineEndings("\n"));
+    }
+}
+
 /// <summary>
 /// A scan in process: a machine, a work-tree folder of its own, the hardening recorder, a proved probe and a fake rules
 /// file system (no operator file unless a test writes one).
@@ -46,7 +56,7 @@ internal sealed class ScanFixture : IDisposable
         string[] full = ["extract", .. args];
         var console = new FakeConsole("");
         var exit = CliRunner.Run(Machine.Context(console, full) with { ElevationLookup = () => Privileged }, full);
-        return (exit, console.OutText, console.ErrorText);
+        return (exit, console.OutText.ReplaceLineEndings("\n"), console.ErrorText.ReplaceLineEndings("\n"));
     }
 
     public JsonElement Json(params string[] args)

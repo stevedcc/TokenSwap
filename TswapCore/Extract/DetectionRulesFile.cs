@@ -49,8 +49,11 @@ public interface IRulesFileSystem
 
     void Delete(string path);
 
-    /// <summary>Creates the file exclusively with mode 0600, writes and fsyncs it.</summary>
+    /// <summary>Creates the file exclusively with mode 0600 and writes it (not yet fsynced: <see cref="FsyncFile"/>).</summary>
     void CreateExclusive(string path, byte[] bytes);
+
+    /// <summary>Fsyncs a file's content and mode (after its chmod, so a crash can't keep the rename and lose the mode).</summary>
+    void FsyncFile(string path);
 
     /// <summary>Renames over the target.</summary>
     void Rename(string from, string to);
@@ -141,6 +144,17 @@ public static class DetectionRulesFile
     /// <summary>A path in a message: exempt, rendered by <see cref="OutputRedaction.Path"/> (D7).</summary>
     private static string Safe(string path) => OutputRedaction.Path(path).Text;
 
+    /// <summary>
+    /// The folder of a POSIX path (the operator file exists only on Linux and macOS): System.IO.Path would rewrite `/` as
+    /// `\` on a Windows host, where tests play Linux through the platform seam (PR #521 CI, Windows). Null at `/`.
+    /// </summary>
+    internal static string? PosixDirectory(string path)
+    {
+        var trimmed = path.Length > 1 ? path.TrimEnd('/') : path;
+        var slash = trimmed.LastIndexOf('/');
+        return slash < 0 || trimmed == "/" ? null : slash == 0 ? "/" : trimmed[..slash];
+    }
+
     /// <summary>D9's trust-check phrases, after the path they name.</summary>
     public static readonly IReadOnlyList<string> TrustPhrases =
     [
@@ -205,7 +219,7 @@ public static class DetectionRulesFile
             const int Enoent = 2, Enotdir = 20;
             return errno is Enoent or Enotdir ? (null, null, null, true) : (null, null, $"{Safe(location.Path)} can't be resolved", false);
         }
-        if (FolderReason(location, Path.GetDirectoryName(real)) is { } folderReason)
+        if (FolderReason(location, PosixDirectory(real)) is { } folderReason)
             return (null, real, folderReason, false);
         using var file = fs.OpenNoFollow(location.Path, out var openErrno);
         if (file is null)
@@ -221,7 +235,7 @@ public static class DetectionRulesFile
     /// <summary>Every folder from <paramref name="folder"/> up to the trust root: a folder, trusted owner, not group- or other-writable.</summary>
     internal static string? FolderReason(RulesLocation location, string? folder)
     {
-        for (var f = folder; f is not null; f = Path.GetDirectoryName(f))
+        for (var f = folder; f is not null; f = PosixDirectory(f))
         {
             var stat = location.FileSystem.LStat(f);
             if (stat is null || stat.Type is ExtractEntryType.Missing)
@@ -464,8 +478,8 @@ public static class DetectionRulesFile
     {
         var location = Location;
         var fs = location.FileSystem;
-        var folder = Path.GetDirectoryName(location.Path)!;
-        var parent = Path.GetDirectoryName(folder);
+        var folder = PosixDirectory(location.Path)!;
+        var parent = PosixDirectory(folder);
         EnsureFolder(location, folder, parent);
 
         var lockPath = location.Path + ".lock";
@@ -480,10 +494,10 @@ public static class DetectionRulesFile
         if (held is null)
             throw new TswapException(busy ? BusyText : Refusal($"{Safe(lockPath)} can't be locked"));
 
-        var name = Path.GetFileName(location.Path);
+        var name = location.Path[(location.Path.LastIndexOf('/') + 1)..];
         var temporary = new Regex($@"\A\.{Regex.Escape(name)}\.[0-9a-f]{{8}}\.tmp\z", RegexOptions.CultureInvariant);
         foreach (var stale in fs.ListNames(folder).Where(n => temporary.IsMatch(n)))
-            fs.Delete(Path.Combine(folder, stale));
+            fs.Delete(folder + "/" + stale);
 
         var current = RulesContent.Empty;
         var (bytes, _, reason, missing) = ReadTrusted(location);
@@ -520,13 +534,15 @@ public static class DetectionRulesFile
         var document = new DetectionRulesDocument(lists[KeyWordsList], lists[ValuePrefixesList], lists[ExcludeKeysList],
             lists[ExcludePathsList], attach.Select(e => new AttachEntryJson(e.Id, e.Location, e.ValueMac)).ToList());
         var json = JsonSerializer.SerializeToUtf8Bytes(document, DetectionRulesJsonContext.Default.DetectionRulesDocument);
-        var tmp = Path.Combine(folder, $".{name}.{Convert.ToHexString(RandomNumberGenerator.GetBytes(4)).ToLowerInvariant()}.tmp");
+        var tmp = folder + "/" + ($".{name}.{Convert.ToHexString(RandomNumberGenerator.GetBytes(4)).ToLowerInvariant()}.tmp");
         var renamed = false;
         try
         {
             fs.CreateExclusive(tmp, json);
             if (fs.Chmod(tmp, (UnixFileMode)0x1A4) != 0)
                 throw new TswapException(Refusal($"{Safe(tmp)} can't be made 0644"));
+            // PR #521 review r2 (MiMo minor 5): content and mode reach the disk together, before the rename commits them.
+            fs.FsyncFile(tmp);
             try
             {
                 fs.Rename(tmp, location.Path);
@@ -615,27 +631,57 @@ internal sealed partial class RealRulesFileSystem : IRulesFileSystem
         _ => ExtractEntryType.Other,
     }, s.Mode, s.Uid);
 
-    // Linux open(2) flags (v6.17). x86-64 uses include/uapi/asm-generic/fcntl.h (O_NOFOLLOW 00400000); arm64 overrides
-    // four of them in arch/arm64/include/uapi/asm/fcntl.h (O_DIRECTORY 040000, O_NOFOLLOW 0100000, O_DIRECT 0200000,
-    // O_LARGEFILE 0400000). RulesOpenFlagsTests pins these.
+    // Linux open(2) flags (v6.17). x86-64 uses include/uapi/asm-generic/fcntl.h (O_NOFOLLOW 00400000); arm64
+    // (arch/arm64/include/uapi/asm/fcntl.h) and 32-bit arm (arch/arm/include/uapi/asm/fcntl.h) both override four of them
+    // (O_DIRECTORY 040000, O_NOFOLLOW 0100000, O_DIRECT 0200000, O_LARGEFILE 0400000). Any other architecture is refused
+    // (fail closed: the file "can't be opened", so the operator's rules are ignored) until its header is checked.
+    // RulesOpenFlagsTests pins these.
     internal const int LinuxX64NoFollow = 0x20000;
+    internal const int LinuxArmNoFollow = 0x8000;
     internal const int LinuxArm64NoFollow = 0x8000;
     internal const int LinuxNonBlock = 0x800;
     internal const int LinuxNoCtty = 0x100;
     internal const int LinuxCloexec = 0x80000;
 
-    /// <summary>O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC on Linux for <paramref name="architecture"/>.</summary>
-    internal static int LinuxOpenFlags(Architecture architecture) =>
-        (architecture == Architecture.Arm64 ? LinuxArm64NoFollow : LinuxX64NoFollow) | LinuxNonBlock | LinuxNoCtty | LinuxCloexec;
+    // macOS (xnu bsd/sys/fcntl.h): O_NOFOLLOW 0x00000100, O_NONBLOCK 0x00000004, O_NOCTTY 0x00020000, O_CLOEXEC 0x01000000.
+    internal const int MacNoFollow = 0x100;
+    internal const int MacNonBlock = 0x4;
+    internal const int MacNoCtty = 0x20000;
+    internal const int MacCloexec = 0x1000000;
 
-    private static int OpenFlags =>
-        OperatingSystem.IsMacOS()
-            ? 0x100 | 0x4 | 0x20000 | 0x1000000
-            : LinuxOpenFlags(RuntimeInformation.ProcessArchitecture);
+    /// <summary>The refusal errno for an architecture whose flags aren't known (EOPNOTSUPP).</summary>
+    internal const int UnknownArchitecture = 95;
+
+    /// <summary>
+    /// O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC on Linux for <paramref name="architecture"/>; null for an
+    /// architecture whose header hasn't been checked.
+    /// </summary>
+    internal static int? LinuxOpenFlags(Architecture architecture)
+    {
+        int? noFollow = architecture switch
+        {
+            Architecture.X64 => LinuxX64NoFollow,
+            Architecture.Arm64 => LinuxArm64NoFollow,
+            Architecture.Arm or Architecture.Armv6 => LinuxArmNoFollow,
+            _ => null,
+        };
+        return noFollow is { } n ? n | LinuxNonBlock | LinuxNoCtty | LinuxCloexec : null;
+    }
+
+    /// <summary>The same flags on macOS.</summary>
+    internal const int MacOpenFlags = MacNoFollow | MacNonBlock | MacNoCtty | MacCloexec;
+
+    private static int? OpenFlags =>
+        OperatingSystem.IsMacOS() ? MacOpenFlags : LinuxOpenFlags(RuntimeInformation.ProcessArchitecture);
 
     public IRulesFile? OpenNoFollow(string path, out int errno)
     {
-        var fd = open(path, OpenFlags);
+        if (OpenFlags is not { } flags)
+        {
+            errno = UnknownArchitecture;
+            return null;
+        }
+        var fd = open(path, flags);
         if (fd < 0)
         {
             errno = Marshal.GetLastPInvokeError();
@@ -729,6 +775,12 @@ internal sealed partial class RealRulesFileSystem : IRulesFileSystem
             options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
         using var stream = new FileStream(path, options);
         stream.Write(bytes);
+        stream.Flush(flushToDisk: false);
+    }
+
+    public void FsyncFile(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         stream.Flush(flushToDisk: true);
     }
 

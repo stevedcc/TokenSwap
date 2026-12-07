@@ -10,6 +10,12 @@ namespace TswapTests.Extract;
 [Collection(StaticSeamCollection.Name)]
 public class SettingShapesTests
 {
+    /// <summary>
+    /// Attach entries and rule lines name a file by its POSIX absolute real path (D9's grammar), and Windows reads no
+    /// operator file at all: on a Windows host there is no path an entry could name, whatever the platform seam says.
+    /// </summary>
+    private const string AttachIsUnix = "attach entries and rule lines name POSIX real paths; Windows has no operator file (D9)";
+
     private const string Mac = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
     /// <summary>The possiblySettings records of a scan of <paramref name="yaml"/> (with the item at line 2 checked stored).</summary>
@@ -155,7 +161,7 @@ public class SettingShapesTests
         Assert.Empty(Settings(f, "token: \"\"  # tswap: x:previous\ntoken_url: https://a.example\n"));
     }
 
-    [Fact]
+    [UnixFact(AttachIsUnix)]
     public void TheStem_PicksItsTargets()
     {
         using var f = new ScanFixture();
@@ -171,7 +177,7 @@ public class SettingShapesTests
 
     // ---------------------------------------------------------------- the rule line
 
-    [Fact]
+    [UnixFact(AttachIsUnix)]
     public void TheRuleLine_QuotesAPathWithAQuote()
     {
         using var f = new ScanFixture();
@@ -181,7 +187,7 @@ public class SettingShapesTests
         Assert.Contains("  it's/s.yaml line 2: token_url@1 -> s-token_url (url)", stdout);
     }
 
-    [Fact]
+    [UnixFact(AttachIsUnix)]
     public void TheRuleLine_Replacements()
     {
         using var f = new ScanFixture { Calls = FakeNamespaceCalls.ForeignUser() };
@@ -208,7 +214,7 @@ public class SettingShapesTests
     private static string EntryFile(string location) =>
         $$"""{"attach_settings": [{"id": "0123456789abcdef", "location": "{{location}}", "value_mac": "{{Mac}}"}]}""";
 
-    [Fact]
+    [UnixFact(AttachIsUnix)]
     public void AnEntry_AtASuggestedLocation_WouldAttach()
     {
         using var f = new ScanFixture();
@@ -223,7 +229,7 @@ public class SettingShapesTests
         Assert.Equal(1, f.Json("s.yaml").GetProperty("summary").GetProperty("converted").GetInt32() - 1);
     }
 
-    [Theory]
+    [UnixTheory(AttachIsUnix)]
     [InlineData("token: q9z\ntoken_url: https://a.example\n", "#nothing@1", "not-in-file")]
     [InlineData("token: q9z\nnote: https://a.example\n", "#note@1", "not-a-setting-key")]
     [InlineData("token: q9z\nexisting_token_url: https://a.example\n", "#existing_token_url@1", "not-a-setting-key")]
@@ -242,7 +248,7 @@ public class SettingShapesTests
         Assert.Contains("the attach rule for this location does nothing (", stdout);
     }
 
-    [Fact]
+    [UnixFact(AttachIsUnix)]
     public void Entries_ForAnotherFile_ACopy_OrALink_DoNothing()
     {
         using var f = new ScanFixture();
@@ -266,7 +272,7 @@ public class SettingShapesTests
         Assert.DoesNotContain(ScanFixture.Items(report), i => i.GetProperty("action").GetString() == "would-attach");
     }
 
-    [Fact]
+    [UnixFact(AttachIsUnix)]
     public void AnEntryForAHelmTemplate_GivesNoNote()
     {
         using var f = new ScanFixture();
@@ -298,7 +304,7 @@ public class SettingShapesTests
 
     // ---------------------------------------------------------------- no value
 
-    [Fact]
+    [UnixFact(AttachIsUnix)]
     public void NoValue_InSettingsNotesOrWouldAttach()
     {
         using var f = new ScanFixture();
@@ -334,7 +340,7 @@ public class SettingShapesTests
         Assert.Empty(t.GetProperty("possiblySettings").EnumerateArray());
     }
 
-    [Fact]
+    [UnixFact(AttachIsUnix)]
     public void TheFieldGate_EvenWithTheRedactedSegmentCauseOff()
     {
         SettingShapes.RedactedSegmentCauseForTests = false;
@@ -354,7 +360,7 @@ public class SettingShapesTests
         }
     }
 
-    [Fact]
+    [UnixFact(AttachIsUnix)]
     public void TheDocument_IsAPosition()
     {
         using var f = new ScanFixture();

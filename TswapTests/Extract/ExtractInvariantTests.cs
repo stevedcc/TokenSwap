@@ -55,7 +55,6 @@ public sealed class ExtractInvariantTests
     private const int Files = 441;
     private static readonly int Cases = EvilValues.Cases.Count;
 
-    /// <summary>One planted item: its line, and the action and reason D6 gives it ("none": no item may be there).</summary>
     /// <summary>
     /// One planted item: its line, the action and reason D6 gives it ("none": no item may be there), its column where the
     /// writer knows it (a key-line value), whether it is a K plant not silenced (I8), and whether it is a candidate
@@ -275,7 +274,8 @@ public sealed class ExtractInvariantTests
         f.Plants.Add(new(Member($"{pw}_token", Quote(t6)), "converted", null, Column: Col($"{pw}_token"), K: true));
 
         // ---- I8's second half (MiMo r1 F2, GLM r1 I-1): a candidate (a K key ending in a setting word, a setting shape)
-        // under one never-suggest cause, by i % 4: a PIN word, an OTP word, F (it holds another planted value), entropy.
+        // under one never-suggest cause, by i % 4: the PIN-word cause twice (pin_length, otp_interval: one cause, two of its
+        // words), F (it holds another planted value), and LooksRandom (and entropy).
         var (nsKey, nsValue) = (i % 4) switch
         {
             0 => ("pin_length", "6"),
@@ -370,13 +370,18 @@ public sealed class ExtractInvariantTests
             case 4:
                 ExtractCommand.Harden = warn => warn(ProcessHardening.ExtractNonDumpableWarning);
                 break;
-            default:
+            case int when !OperatingSystem.IsWindows():
                 f.Rules.WithFile($$"""
                     {"attach_settings": [
                       {"id": "0123456789abcdef", "location": "{{f.Root}}/{{file.Name}}#token_url@1", "value_mac": "{{Mac}}"},
                       {"id": "1123456789abcdef", "location": "{{f.Root}}/{{file.Name}}#{{file.NeverSuggestKey}}@1", "value_mac": "{{Mac}}"}
                     ]}
                     """);
+                break;
+            default:
+                // A Windows host: an attach entry names a POSIX real path (D9), which no file here has; the share applies
+                // an operator file without entries.
+                f.Rules.WithFile("{}");
                 break;
         }
     }
@@ -485,6 +490,7 @@ public sealed class ExtractInvariantTests
         var exceptionKinds = new HashSet<string>();
         var scanned = 0;
         var neverSuggestNotes = 0;
+        var wouldAttach = 0;
         var suggestions = 0;
         var shares = new int[11];
         var pairs = new Dictionary<(int, int), int>();
@@ -588,7 +594,8 @@ public sealed class ExtractInvariantTests
                 Assert.True(suggestible.Contains(setting.GetProperty("line").GetInt32()),
                     $"{label}: a suggestion at line {setting.GetProperty("line").GetInt32()}, which meets a never-suggest cause or is no candidate");
             Assert.DoesNotContain(items, x => x.GetProperty("action").GetString() == "would-attach" && x.GetProperty("line").GetInt32() == neverLine);
-            if (i % 11 is 0 or > 8 && report.GetProperty("operatorRules").GetString() == "applied")
+            // Every file that isn't in a warning share (1-4) takes the default share, whose operator file holds the entry.
+            if (i % 11 is 0 or >= 5 && !OperatingSystem.IsWindows())
                 Assert.True(report.GetProperty("notes").EnumerateArray().Any(n => n.GetProperty("line").GetInt32() == neverLine
                     && n.GetProperty("reason").GetString() == "never-suggest"), $"{label}: the never-suggest candidate's entry gives no never-suggest note");
             var storedNames = items.Where(x => x.GetProperty("action").GetString() != "would-attach" && x.TryGetProperty("name", out _))
@@ -596,6 +603,7 @@ public sealed class ExtractInvariantTests
             var attachNames = items.Where(x => x.GetProperty("action").GetString() == "would-attach").Select(x => x.GetProperty("name").GetString()).ToList();
             Assert.True(attachNames.Distinct().Count() == attachNames.Count, $"{label}: two would-attach items for one target");
             Assert.True(attachNames.All(n => storedNames.Contains(n) || file.MarkerNames.Contains(n!)), $"{label}: a would-attach item names no stored item or valid marker of the file");
+            wouldAttach += attachNames.Count;
             neverSuggestNotes += report.GetProperty("notes").EnumerateArray().Count(n => n.GetProperty("reason").GetString() == "never-suggest");
             suggestions += report.GetProperty("possiblySettings").GetArrayLength();
 
@@ -622,11 +630,12 @@ public sealed class ExtractInvariantTests
         // case must grow it (GLM r11 M-5), so this fails first.
         Assert.True(Cases == 49, $"EvilValues.Cases has {Cases} cases; the corpus (441 = 9 x 49 files) must grow with it");
         Assert.Equal([49, 49, 49, 49, 49, 48, 48, 48, 48], kinds);
-        Assert.Equal([40, 40, 40, 40], shares[1..5]);
+        // Residue 0 holds 41 files; residues 5-8 each lost their first file to a throwing class.
+        Assert.Equal([41, 40, 40, 40, 40, 39, 39, 39, 39, 40, 40], shares);
         Assert.Equal(99, pairs.Count);
         Assert.All(pairs.Values, n => Assert.InRange(n, 4, 5));
         Assert.Equal(Cases, cases.Count);
-        Assert.True(neverSuggestNotes > 0 && suggestions > 0, $"I8's floors: {neverSuggestNotes} never-suggest notes, {suggestions} suggestions");
+        Assert.True(((neverSuggestNotes > 0 && wouldAttach > 0) || OperatingSystem.IsWindows()) && suggestions > 0, $"I8's floors: {neverSuggestNotes} never-suggest notes, {wouldAttach} would-attach items, {suggestions} suggestions");
         foreach (var reason in new[] { "not-storable", "excluded-shape", "k8s-data", "marker-text", "ambiguous-number", "flow", "position", "block", "key" })
             Assert.True(reasons.Contains("yaml:" + reason), $"no YAML item with reason {reason}");
         foreach (var reason in new[] { "not-storable", "excluded-shape", "k8s-data", "key" })
@@ -691,7 +700,7 @@ public sealed class ExtractInvariantTests
         }
         Assert.True(error is { ExitCode: 1 }, $"{label}: no TswapException with exit 1");
         Assert.True(console.OutText == "", $"{label}: stdout isn't empty");
-        foreach (var line in console.ErrorText.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        foreach (var line in console.ErrorText.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries))
             Assert.True(stderrTemplates.Contains(TemplateForm.Of(line)), $"{label}: a stderr line is no template");
         Assert.True(exceptionTemplates.Contains(TemplateForm.Exception(error!.Message)), $"{label}: the message is no ExceptionLines template");
         Assert.True(before.SequenceEqual(Snapshot(f.Root).Where(kv => kv.Key != repository).ToDictionary()), $"{label}: something was written");
