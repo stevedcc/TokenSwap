@@ -66,6 +66,9 @@ TswapCore/Validation.cs	"--color", // spelt as the program spells it	external na
 TswapCore/Validation.cs	"--optimize", // spelt as the program spells it	external name: julia's --optimize option
 TswapCore/Validation.cs	"tokenize", // spelt as the program spells it	external name: CPython's tokenize module
 
+# Brief T72b (#171): a key word extract matches in files
+TswapCore/Extract/KeyWords.cs	"credentials", "dsn", "auth", "otp", "totp", "hotp", "cvv", "cvc", "authorization",	data: the key word matched in files (the HTTP Authorization header), spelt as files spell it
+
 # Brief T73 Task 3: yaml.org/type/merge.html Example 1, kept verbatim (the spec examples are the test data)
 TswapTests/Markers/YamlSpecExamples.cs	- &CENTER { x: 1, y: 2 }	external text: yaml.org merge example, verbatim
 TswapTests/Markers/YamlSpecExamples.cs	<< : *CENTER	external text: yaml.org merge example, verbatim

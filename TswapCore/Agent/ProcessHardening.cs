@@ -54,15 +54,57 @@ public static partial class ProcessHardening
                 break;
             case Platform.MacOs:
                 if (!steps.DenyAttach())
-                    warn("Warning: ptrace(PT_DENY_ATTACH) failed; a debugger of this user could attach to this process.");
+                    warn(DenyAttachWarning);
                 if (!steps.ZeroCoreLimit())
                     warn("Warning: setrlimit(RLIMIT_CORE, 0) failed; a crash could write a core file holding the password.");
                 break;
             case Platform.Windows:
                 if (!steps.DenyProcessAccess())
-                    warn("Warning: couldn't set this process's DACL to deny memory access to other processes of this user.");
+                    warn(DenyProcessAccessWarning);
                 break;
         }
+    }
+
+    /// <summary>Brief T72b (#171), D8: extract's warning when Linux can't make it non-dumpable.</summary>
+    public const string ExtractNonDumpableWarning =
+        "Warning: couldn't make this process non-dumpable (prctl PR_SET_DUMPABLE failed); a process of this user may be able to read the values extract parses.";
+
+    /// <summary><see cref="HardenHolder"/>'s macOS warning, which extract shares.</summary>
+    public const string DenyAttachWarning = "Warning: ptrace(PT_DENY_ATTACH) failed; a debugger of this user could attach to this process.";
+
+    /// <summary><see cref="HardenHolder"/>'s Windows warning, which extract shares.</summary>
+    public const string DenyProcessAccessWarning =
+        "Warning: couldn't set this process's DACL to deny memory access to other processes of this user.";
+
+    /// <summary>
+    /// Brief T72b (#171), D8: hardening for <c>extract</c>, which parses values: each step best effort with one warning
+    /// (Linux non-dumpable, macOS <c>PT_DENY_ATTACH</c>, Windows the deny ACE). It never throws.
+    /// </summary>
+    public static void HardenExtract(Action<string> warn) => HardenExtract(warn, Steps.Native, Current);
+
+    internal static void HardenExtract(Action<string> warn, Steps steps, Platform platform)
+    {
+        var (step, warning) = platform switch
+        {
+            Platform.Linux => (steps.MakeNonDumpable, ExtractNonDumpableWarning),
+            Platform.MacOs => (steps.DenyAttach, DenyAttachWarning),
+            Platform.Windows => (steps.DenyProcessAccess, DenyProcessAccessWarning),
+            _ => ((Func<bool>?)null, (string?)null),
+        };
+        if (step is null)
+            return;
+        bool ok;
+        try
+        {
+            ok = step();
+        }
+        catch (Exception)
+        {
+            // Best effort: an unexpected interop failure is a failed step, never a stopped command.
+            ok = false;
+        }
+        if (!ok)
+            warn(warning!);
     }
 
     /// <summary>

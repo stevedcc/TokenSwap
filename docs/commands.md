@@ -10,7 +10,7 @@ environment variables against the code; the Files section is not checked.
 
 ## Which commands need sudo
 
-A command whose usage line below starts with `sudo` needs sudo. Five commands mix the two:
+A command whose usage line below starts with `sudo` needs sudo. Six commands mix the two:
 
 - `slot` is marked `sudo` as a whole, but only some of its subcommands check for it.
 - `broker` is marked without `sudo`, but the subcommands that change `broker.json` need it.
@@ -19,6 +19,8 @@ A command whose usage line below starts with `sudo` needs sudo. Five commands mi
   a secret value into a visible field, needs it.
 - `conflicts` is marked without `sudo`: listing values a merge set aside and `--ack` need none; only `--clear`, which
   drops such a value for good, needs it.
+- `extract` is marked without `sudo`: a scan refuses sudo and elevation, and `extract rule list` needs none; only
+  `extract rule add` and `extract rule remove`, which change the operator's rules file, need it.
 
 This table lists each of their subcommands. "sudo" means it refuses to run without sudo.
 
@@ -56,6 +58,9 @@ This table lists each of their subcommands. "sudo" means it refuses to run witho
 | `field adopt` | sudo | Decrypts a secret's value and turns it into a visible field (deleting that secret): the one deliberate path from secret to visible, so the owner approves each |
 | `conflicts --ack` | no | Marks a kept value as seen on this machine; it shows and drops no value |
 | `conflicts --clear` | sudo | Drops a value a merge set aside, for good: the only way back to it is an older file put back from before the clear |
+| `extract rule add` | sudo | Changes `/etc/tswap/detection-rules.json`, the operator's rules every user's `extract` applies |
+| `extract rule remove` | sudo | Changes `/etc/tswap/detection-rules.json`, as above |
+| `extract rule list` | no | Lists the rules and changes nothing; it never prints an attach entry's MAC |
 
 A FIDO2 slot, on a YubiKey or a security key of another brand, needs tswap 0.3.0 or newer on every
 machine that opens it: 0.2.x has no FIDO2 slots and can't open a vault through one.
@@ -794,6 +799,14 @@ tswap tocomment <file> [--dry-run]
 
 Replace inline secrets with # tswap: comments
 
+### extract
+
+```
+tswap extract [--dry-run] [--json] [--prefix P] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text>
+```
+
+Find secrets in YAML and JSON files (never prints a value)
+
 ### apply
 
 ```
@@ -1087,6 +1100,83 @@ differently. A 6-digit code is masked only where it stands as a whole word or nu
 The broker refuses TOTP records ([BROKER.md](BROKER.md)); [security-model.md](security-model.md#totp-secrets) has the
 limits.
 
+## Finding secrets in config files (extract)
+
+`tswap extract --dry-run [--json] [--prefix P] <file-or-folder ...>` reads YAML and JSON files, finds the secrets in
+them, names each one, and reports what a real run would do. **This version only does a dry run**: without
+`--dry-run` it refuses (exit code 1), and it never opens the vault or changes a file. It runs as the vault user and
+refuses sudo and elevation.
+
+**What it reads.** `.yaml`, `.yml`, `.json` and `.jsonc` files, named or found in a folder. A walk reads hidden
+folders too (`.github/`, `.circleci/`), never follows a symbolic link and skips `.git`. It lists, and does not read: a
+symbolic link (name its target instead), a file inside a `.git` folder, a file the operator's rules exclude, a FIFO,
+device or socket, a temporary file a crashed tswap write left, a Helm template (`*.tpl`, or a file under `templates/`
+beside `Chart.yaml`), a config file of another kind (`.toml`, `.env`, `.properties`, `.xml`, `values.yaml.bak`, …), a
+file with more than one hard link, one you don't own, a read-only one, one larger than 4 MiB (checked before it is
+parsed), one that isn't valid UTF-8, and one that isn't valid YAML or JSON (with the line and column when known). One
+known limit: YamlDotNet 18.1.1 refuses an anchored value inside a flow mapping followed by another entry
+(`{a: &x v, b: c}`), so such a file is listed as not valid YAML and not read; tswap refuses the file rather than guess.
+Other files met in a walk are only counted.
+
+**What it finds.** A value under a key whose words name a secret (`password`, `token`, `api_key`, `client_secrets`,
+`dbPassword`, …; a `name`/`value` pair counts by its name); a value with a secret's shape wherever it sits (a private
+key, a JWT, a vendor token such as `ghp_…` or `sk_live_…` even glued inside a longer word, an `AKIA` key, a URL with a
+password, `NAME=value` with a secret name, also once percent-decoded and without invisible characters); a value under
+`data:` or `stringData:` of a Kubernetes Secret; and a capability URL (a webhook, an `ntfy.sh` topic, a tunnel host,
+or any URL under a key such as `webhook_url`). One stated gap: an `sk-` or `hf_` token glued straight after a letter
+or digit (`revokedsk-…`) isn't found. A long random-looking value, a secret in a comment, or a
+long random-looking mapping key is reported as **suspicious**: it is listed but would not be stored. A mapping key
+with a secret's shape (`ghp_…: x`) is listed as left in place: it would be stored, but a marker can't replace a key.
+
+**What exclusions do.** A reference (`${VAR}`, `{{ .Values.x }}`, `vault:…`, `ref+…://…`), an empty value, a YAML
+null or boolean, and a key ending in `name`, `ref`, `file` or `path` or holding the word `existing` are not converted.
+An exclusion never hides a value with a secret's shape: that is listed, left in place.
+
+**What stays in place, and why.** A value that would be stored but can't be written back yet is listed as left in
+place, with the reason: a literal or folded block, a position (a sequence entry, a value with an anchor or tag, a
+value on its own line, a document root), a flow collection, marker-shaped text on its line, a YAML number with a
+leading zero, a Kubernetes `data:` value, or a mapping key. A value tswap can't store exactly (longer than 65,536
+characters, or a JSON string it can't decode) is left in place and not stored.
+
+**Names.** `<prefix>-[docN-]<key path>`: the prefix is `--prefix`, or the file's name without its extension (with the
+folder's name in front for a generic name such as `values.yaml`); each part lower-cased with other characters turned
+into `-`; over 64 characters a name is shortened with a hash; the same value twice gets one name.
+
+**Settings beside a secret.** A value such as `token_url`, `auth_host` or `password_length` next to a secret is stored
+as a secret too, and listed under "Possibly settings" with the rule an operator can add to keep it as a field on that
+secret instead (`sudo tswap extract rule add attach-setting '<file>#<key path>@<document>'`, not in this version: it
+needs the vault). Nothing is ever suggested for a value that may be a secret.
+
+**No value is printed.** No report line, `--json` field, warning or error holds a detected value, a derived form of
+one or the rule that matched (only `capability-url` is named). A key, path part or name that holds a value with a hit
+is printed as `[key]` (a name part as `key`), at any length; a key that holds any other value of the file as a whole
+word is printed that way too. What can still show, by design: an undetected secret glued inside a longer key word
+(`xhunter2y` beside `note: hunter2`); a value that spans a position or generated text (`items3` across `items[3]`);
+text tswap writes itself (a line number, a count, a fixed word or a name's hash) that happens to spell a value; a key
+holding a value in an encoding no form covers (hex, base32, wrapped base64); and file and folder names, which are
+printed as they are.
+
+**The report and `--json`.** Each file with something to say gets a block (`✓` would convert, `⚠` left in place, `?`
+suspicious), then the summary, a warning when the files are in a git work tree (rewriting them doesn't remove the
+values from history), and `Nothing was changed`. `--json` prints one object: `dryRun`, `gitWorkTree`,
+`operatorRules` (`applied`, `none`, `ignored`, `unverified`, `unsupported`) and its reason, `files`, `items`,
+`notes`, `possiblySettings` and `summary`.
+
+**Exit codes.** 1: a usage error, sudo, no `--dry-run`, a missing path, a rules file that isn't valid, an internal
+error (stdout stays empty). 3: a value would be left in place. 2: otherwise, a suspicious value, a file not read, or
+the operator's rules not applied. 0: otherwise.
+
+**The operator's rules.** `/etc/tswap/detection-rules.json` (root-owned, on Linux and macOS) adds key words, value
+prefixes, key and path exclusions and attach entries for every user's `extract`. tswap reads it only when every
+folder above it and the file itself are root's and not writable by group or others, and on Linux only when it can
+prove it runs in the system's own user and mount namespaces (Linux 6.17 or later, on the host, outside any
+container): elsewhere it says so, applies its built-in rules only and exits at least 2. Windows reads no rules file.
+`tswap extract rule list` shows the built-in lists, the operator file (never an attach entry's MAC) and the current
+work tree's file. `sudo tswap extract rule add|remove key-word|value-prefix|exclude-key|exclude-path <text>` and
+`sudo tswap extract rule remove attach-setting <location>` change it. A rule is a word or a short prefix, never a
+whole value: it sits in argv, your shell history and a world-readable file. A repository may hold
+`.tswap/detection.json` at its work tree's root with `key_words` only; anything else in it stops the run.
+
 ## Environment variables
 
 | Variable | Effect |
@@ -1115,6 +1205,10 @@ if there is none and `TSWAP_CONFIG_DIR` isn't set.
 | Linux | `$XDG_CONFIG_HOME/tswap/` (only an absolute `XDG_CONFIG_HOME` counts), else `~/.config/tswap/` |
 | macOS | `~/Library/Application Support/tswap/` (also under sudo; see the macOS note under [Environment variables](#environment-variables)) |
 | Windows | `%APPDATA%\tswap\` |
+
+`extract`'s rules live outside the config directory: `/etc/tswap/detection-rules.json` and its lock
+`/etc/tswap/detection-rules.json.lock` (Linux and macOS, root's; `extract rule add|remove` writes them), and
+`.tswap/detection.json` at a repository's work-tree root (`key_words` only).
 
 The kinds of vault, in the words these pages use:
 

@@ -278,6 +278,62 @@ public class EndToEndTests : IClassFixture<TswapBinaryFixture>, IDisposable
     // --- InstallScript ---
 
     /// <summary>
+    /// Brief T72b (#171): <c>extract --dry-run --json</c> through the binary, over a folder of the reasons a value is left
+    /// in place, a pair name, a capability URL and a JSON file. No planted value reaches stdout or stderr.
+    /// </summary>
+    [Fact]
+    public void Extract_DryRun_ThroughTheBinary()
+    {
+        var dir = Directory.CreateTempSubdirectory("tswap-e2e-extract-");
+        try
+        {
+            File.WriteAllText(Path.Combine(dir.FullName, "app.yaml"),
+                "password: e2e-keyline-Q7\ntoken: &a e2e-anchored-Q7\nsecret: |\n  e2e-literal-Q7\nflow: {pwd: e2e-flow-Q7}\n" +
+                "env:\n  - name: DB_PASSWORD\n    value: e2e-pair-Q7\nalerts: https://ntfy.sh/e2e-topic-Q7\n");
+            File.WriteAllText(Path.Combine(dir.FullName, "b.json"), "{\"api_key\": \"e2e-json-Q7\"}");
+            var (exit, stdout, stderr) = RunTswapIn(dir, "extract", "--dry-run", "--json", ".");
+            if (Environment.IsPrivilegedProcess)
+            {
+                Assert.Equal(1, exit);
+                Assert.Contains("extract runs as the vault user, without sudo or elevation", stderr);
+                return;
+            }
+            Assert.True(exit == 3, $"exit {exit}: {stderr}");
+            var report = System.Text.Json.JsonDocument.Parse(stdout).RootElement;
+            var items = report.GetProperty("items").EnumerateArray()
+                .Select(i => (i.GetProperty("keyPath").GetString(), i.GetProperty("action").GetString(),
+                    i.TryGetProperty("reason", out var r) ? r.GetString() : null)).ToList();
+            Assert.Contains(("password", "converted", null), items);
+            Assert.Contains(("token", "left-in-place", "position"), items);
+            Assert.Contains(("secret", "left-in-place", "block"), items);
+            Assert.Contains(("flow.pwd", "left-in-place", "flow"), items);
+            Assert.Contains(("env[0].value", "converted", null), items);
+            Assert.Contains(("alerts", "converted", null), items);
+            Assert.Contains(("api_key", "converted", null), items);
+            var rules = report.GetProperty("operatorRules").GetString();
+            if (OperatingSystem.IsWindows())
+                Assert.Equal("unsupported", rules);
+            else if (OperatingSystem.IsMacOS())
+                Assert.Equal("none", rules);
+            else
+            {
+                Assert.True(rules is "none" or "unverified", rules);
+                if (rules == "unverified")
+                    Assert.Contains(report.GetProperty("operatorRulesReason").GetString(), new[]
+                    {
+                        TswapCore.Extract.NamespaceProbe.KernelReason, TswapCore.Extract.NamespaceProbe.UserReason,
+                        TswapCore.Extract.NamespaceProbe.MountReason, TswapCore.Extract.NamespaceProbe.CatchAllReason,
+                    });
+            }
+            Assert.DoesNotContain("-Q7", stdout + stderr);
+        }
+        finally
+        {
+            dir.Delete(true);
+        }
+    }
+
+    /// <summary>
     /// Tests invoke the compiled apphost binary directly, so Environment.ProcessPath is
     /// the binary itself and installscript succeeds and embeds the actual binary path.
     /// </summary>

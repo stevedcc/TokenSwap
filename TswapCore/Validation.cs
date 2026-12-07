@@ -132,7 +132,7 @@ public static class Validation
     private const int MaxNameLength = 64;
     /// <summary>The longest value create and rotate generate (brief T73: also the str/str range's maximum).</summary>
     public const int MaxGeneratedLength = 4096;
-    private const int MaxIngestedLength = 65536;
+    internal const int MaxIngestedLength = 65536;
 
     private static readonly HashSet<string> BlockedCommands = new(StringComparer.OrdinalIgnoreCase)
         { "echo", "printf", "cat", "env", "printenv", "set", "tee" };
