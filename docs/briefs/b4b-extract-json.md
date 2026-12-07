@@ -18,7 +18,7 @@ Read first, in this order:
 - AGENTS.md and CLAUDE.md;
 - the design: "Inputs", "Parsing" (the JSON paragraph), "The marker vocabulary" (the JSON marker), "`plain-type`", the
   refusal table's JSON rows, "The rewrite", "Tests" ("The same invariant for JSON (B4)") and the Briefs table;
-- issue #518;
+- issue #518 (amended 2026-12-07: "strict JSON" is one JSON text as `JsonScalarReader` reads it, JSONC allowed);
 - **B3a's frozen brief** (`git show origin/brief/b3:docs/briefs/b3-extract-yaml.md`), all of it: B4b adds JSON beside
   every B3a interface and restates none of B3a's rules;
 - **B4a's brief**, all of it (the fill, its texts, `Utf8Offsets`);
@@ -229,7 +229,7 @@ escapes) is B4a D3's rule.
 - **UTF-8 BOM:** kept (D3); B4a's fill reads past it (`JsonScalarReader.cs:28`). **UTF-16 and UTF-32** files fail strict
   UTF-8 decoding and are `not-utf8`, not read, exit 2 (`ExtractInputs.cs:331-338`, unchanged). `apply` and `run` decode
   them with `File.ReadAllText` and fill the text; `run` writes its copy as UTF-8 without a BOM, as it does for YAML (T73
-  D4).
+  D4; the BOM drop is #527, out of scope here).
 - **CRLF** sits only outside tokens and is untouched.
 - **Size:** inputs over 4 MiB are not read (unchanged); a rewrite over `MarkerFill.MaxLength` characters leaves every
   candidate of that file `style-not-exact` with `TooLongSentence` (B3a D7.1); B4a's fill refuses content over the same cap
@@ -428,7 +428,7 @@ Windows and macOS: all three; every file written with `File.WriteAllBytes`.
 
 Files: `docs/commands.md` (the `extract` section and "Finding secrets in config files"; B4a owns the marker-word
 sections), `docs/security-model.md` (B3a's extract paragraphs, where they say YAML
-only), `TswapCore/Prompt.cs` (B3a D13's sentence), `AGENTS.md` (where B3a's text says extract rewrites YAML only),
+only), `TswapCore/Prompt.cs` (B3a D13's sentence, and the `{{@file}}` preference at `:167-169`), `AGENTS.md` (where B3a's text says extract rewrites YAML only),
 `TswapTests/Docs/us-spellings-allowed.txt` if a new word needs it.
 
 Write the test, run it and quote the failure, then write the text.
@@ -436,7 +436,15 @@ Write the test, run it and quote the failure, then write the text.
 | Test | Expected |
 |---|---|
 | `Prompt_HasTheAgentRule` (B3a's, sanctioned change) | the sentence says `YAML and JSON files` |
+| `PromptTests.cs:311` (sanctioned change) | the `{{@file}}` preference names the real JSON form (below) |
 | the existing doc-link and spelling tests | pass |
+
+**The skill's `{{@file}}` preference** (`Prompt.cs:167-169`, owner-sanctioned 2026-12-07). Today it says a config file
+"can carry the secret on a `# tswap:` line (YAML, INI, TOML, JSONC; not strict JSON)", which is wrong since T73 (a `#`
+line in a JSON-family file is refused, J1). It becomes: a config file that can carry the secret as a marker, a
+`# tswap: NAME` comment line in YAML, INI or TOML, or in JSON and JSONC a whole string value `"key": "# tswap:
+NAME:json"` (`NAME:json:plain` for a number), such as Helm values. The exact wording is the implementer's within
+those facts; the test asserts the JSON form and that "not strict JSON" is gone.
 
 The docs say: extract rewrites `.json` and `.jsonc` (the other JSON-family names are listed as not read), writes
 `"# tswap: NAME:json"` (`:json:plain` for a number), keeps every byte outside the replaced tokens (comments, trailing
@@ -452,6 +460,8 @@ then refuses (D6), and reports an undecodable string as suspicious (D7). The "th
 1. B3a's `ExtractRealRunTests.JsonInput_Refused` is deleted: the refusal it pins is B3a's interim D1.8, which the
    design's B4 row removes. `ExtractJsonRealRunTests.Converts_AndFillsBack` (Task 3) replaces it.
 2. B3a's `Prompt_HasTheAgentRule`: its expected sentence gains `and JSON` (D9). `prompt-hash` changes with it.
+3. `PromptTests.cs:311` (owner-sanctioned 2026-12-07): its expected `{{@file}}` preference changes from "(YAML, INI,
+   TOML, JSONC; not strict JSON)" to Task 5's JSON marker form. `prompt-hash` changes with it (the same change as 2).
 
 **Input only (controller, 2026-12-07):** B3a's `StderrTemplatesTests.ExceptionLines_EachProduced_NoneExtra` loses the
 `JsonNotInThisVersion` producer; its assertion (every template produced, none extra) is unchanged.
@@ -484,7 +494,8 @@ B4b is implemented after B3a and B4a merge (and after B6, which B3a follows).
 | `TswapCore/Extract/ExtractInputs.cs` | `JsonText` |
 | `TswapCore/Extract/ExtractPlan.cs`, `ElsewhereScan.cs`, `ExtractFields.cs` (B3a's) | JSON branches |
 | `TswapCore/Extract/ExtractScan.cs`, `TswapCli/Commands/ExtractCommand.cs`, `TswapCli/ExtractReportTemplates.cs` (B3a's) | D1.8 removed |
-| `TswapCore/Prompt.cs`, `docs/commands.md` (extract sections), `docs/security-model.md`, `AGENTS.md` | Task 5 |
+| `TswapCore/Prompt.cs` (D13's sentence and `:167-169`), `docs/commands.md` (extract sections), `docs/security-model.md`, `AGENTS.md` | Task 5 |
+| `TswapTests/PromptTests.cs` | the `:311` assertion (Existing tests 3) |
 | `TswapTests/Extract/ExtractJsonPlanTests.cs`, `ElsewhereJsonTests.cs`, `ExtractJsonRealRunTests.cs`, `ExtractJsonRealRunInvariantTests.cs` | new |
 | B3a's `ExtractRealRunTests.cs`, `StderrTemplatesTests.cs` and prompt test | as named under "Existing tests" |
 
@@ -532,3 +543,5 @@ Each was accepted by the controller on 2026-12-07 as stated.
 - 2026-12-07: split from B4 (controller): the JSON fill moved to B4a; B4b is extract on JSON, implemented after B3a and
   B4a merge. Owner sanction of the two existing-test changes recorded under "Existing tests"; the producer change ruled
   input only; attach for JSON stays with whichever of B3b and B4b merges second.
+- 2026-12-07: the skill's `{{@file}}` preference (`Prompt.cs:167-169`) corrected to the JSON marker form, with the
+  `PromptTests.cs:311` change (owner-sanctioned); #518 amended and #527 cited.

@@ -126,7 +126,8 @@ its steps 1 and 2 move into `JsonMarkerFill.Fill` unchanged (texts J1-J5, T73 D3
 **Byte-exact means the engine** (MiMo r1 M-1, GLM r1 m9): `Fill` keeps every character outside the marker tokens of the
 string it is given, a leading U+FEFF included. `apply` and `run` read with `File.ReadAllText`, which drops a UTF-8
 BOM, and `run` writes its copy without one (`ApplyCommand.cs:37`, `RunCommand.cs:513`, `FilledFiles.cs:162`): a BOM
-doesn't survive the command layer. That predates B4a (the YAML fill has the same shape) and B4a doesn't change it.
+doesn't survive the command layer. That predates B4a (the YAML fill has the same shape) and B4a doesn't change it;
+filed as #527.
 
 **`Fill`, in order; nothing is written, warned or reported unless every step passes:**
 
@@ -193,7 +194,8 @@ doesn't survive the command layer. That predates B4a (the YAML fill has the same
      For `plain`, the one row `(token, value, value)`. `Apply.ApplySecretsReporting` already merges rows per token and
      deduplicates their forms (`Apply.cs:51-58`), and `run` masks every form (`RunCommand.cs:222-228`).
      **Residual, stated once** (in `docs/commands.md` and `docs/security-model.md`, Task 3): a spelling none of these
-     produce, such as one that escapes ASCII letters (`\u0061`) or a non-JSON re-serialiser's escapes, isn't masked.
+     produce, such as one that escapes ASCII letters (`\u0061`) or a non-JSON re-serialiser's escapes, isn't masked. The YAML
+     fill has the same gap for its own spellings: #526.
 4. **Write**, last span first, replacing each marker token's character span.
 5. **Verify** **(B4a: the JSON form of T73 D7)**: `JsonMarkerFill.Verify(original, filled, targets)` (internal, returns the
    culprit index or -1, as `MarkerFill.Verify` does, `:281-298`: the whole fill, then each target alone, the first that
@@ -430,7 +432,8 @@ or `TswapCore/Prompt.cs`.
   `# tswap:` line", which has been wrong since T73 (a `#` line in a JSON-family file is J1) and stays wrong after B4a
   (the working form is a whole string value, `"key": "# tswap: NAME:json"`). B4a doesn't change it: the sentence is
   pinned by `PromptTests.cs:311` (an assertion change needs the owner's sanction) and `Prompt.cs` is B3a's file. It goes
-  to B4b with an owner sanction, or to a prompt follow-up (controller). B4a's docs state the JSON form.
+  to B4b, which corrects it (owner-sanctioned 2026-12-07, with the `PromptTests.cs:311` change). B4a's docs state the
+  JSON form.
 - B6's private byte-to-character converter in `PlaintextScan.cs` and `Utf8Offsets` will coexist after both merge; a
   later clean-up folds them into one (GLM r1 m12).
 - B5a, B5b, B7; `tocomment` (it refuses JSON since T75).
@@ -450,8 +453,8 @@ Manual, after the build (no real hardware):
 2. **A marker is a whole string value** (JW, JK), and stray `# tswap:` text is refused (JM). Accepted by the controller,
    2026-12-07. Cost if wrong: any `# tswap:` text in a JSON string or comment stops the fill of that whole file until it
    is edited (a `settings.json` value holding a shell snippet with `# tswap:` in it, for one); fail-closed (MiMo r1 M-7).
-4. **#518 says "strict JSON"** (MiMo r1 M-4, GLM r1 m8); B4a, T73 D3 and the design's "Parsing" read it as one JSON
-   text as `JsonScalarReader` reads it, comments and trailing commas allowed. #518's wording wants amending to match.
+4. **#518 said "strict JSON"** (MiMo r1 M-4, GLM r1 m8); #518 is now amended (2026-12-07): "strict JSON" is one JSON
+   text as `JsonScalarReader` reads it, JSONC allowed, as B4a, T73 D3 and the design's "Parsing" read it.
 3. **The fill doesn't keep escape spellings** (D3). Accepted, 2026-12-07. Cost if wrong: a consumer that signs the
    file's bytes sees another spelling of the same value.
 
@@ -477,3 +480,5 @@ Manual, after the build (no real hardware):
     m12). **Rejected:** MiMo M-8 (the golden table already holds the four forms, `Legacy033MarkerTests.cs:20-29`, `:56`).
     GLM m11's first half (the plain-type texts read oddly for a number) is kept as is: one text per refusal, shared with
     the YAML engine.
+- 2026-12-07: #526 (the YAML fill's masking gap) and #527 (the BOM drop in `apply`/`run`) filed; #518 amended ("strict
+  JSON" is one JSON text as `JsonScalarReader` reads it); the skill-text correction moved to B4b, owner-sanctioned.
