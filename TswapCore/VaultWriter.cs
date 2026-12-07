@@ -170,7 +170,8 @@ public sealed class VaultWriter : IDisposable
     /// in its order (an unreadable record named at once, "not found", "no previous value"); then
     /// decrypts that one value (format 3: the previous value section only).
     /// </summary>
-    public void Restore(string name)
+    /// <remarks>Brief T73 (D9): <paramref name="inspect"/>, when given, sees the decrypted previous value before it is staged (restore's plain-type warning; no second decryption).</remarks>
+    public void Restore(string name, Action<ReadOnlySpan<byte>>? inspect = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var opened = Open(name);
@@ -198,6 +199,7 @@ public sealed class VaultWriter : IDisposable
         if (previous is null)
             throw new TswapException($"Secret '{name}' not found");
         _values.Add(previous);
+        inspect?.Invoke(previous);
         Stage(new ValueWrite(name, opened.Entry, previous, Always: true, Restored: true, DateTime.UnixEpoch));
     }
 

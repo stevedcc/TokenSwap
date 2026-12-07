@@ -65,3 +65,9 @@ TswapCore/Validation.cs	"--target-sanitize", // spelt as the program spells it	e
 TswapCore/Validation.cs	"--color", // spelt as the program spells it	external name: julia's --color option
 TswapCore/Validation.cs	"--optimize", // spelt as the program spells it	external name: julia's --optimize option
 TswapCore/Validation.cs	"tokenize", // spelt as the program spells it	external name: CPython's tokenize module
+
+# Brief T73 Task 3: yaml.org/type/merge.html Example 1, kept verbatim (the spec examples are the test data)
+TswapTests/Markers/YamlSpecExamples.cs	- &CENTER { x: 1, y: 2 }	external text: yaml.org merge example, verbatim
+TswapTests/Markers/YamlSpecExamples.cs	<< : *CENTER	external text: yaml.org merge example, verbatim
+TswapTests/Markers/YamlSpecExamples.cs	<< : [ *CENTER, *BIG ]	external text: yaml.org merge example, verbatim
+TswapTests/Markers/YamlSpecExamples.cs	label: center/big	external text: yaml.org merge example, verbatim

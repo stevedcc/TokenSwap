@@ -246,6 +246,110 @@ substitutes and the fingerprinted values, not these. Ask the user to run `sudo t
 decrypted whole, with the warning above after the command's output. Exit codes don't change; a
 redaction failure ends `run` with exit 1 after the command, its output cut off at the failure.
 
+## Marker words: `json`, `plain` and `single`
+
+A `# tswap:` marker can carry **marker words** after the name and its suffix, each joined with `:`:
+`# tswap: NAME[:previous|:totp|:discarded][:word]…`. The words are `json`, `plain` and `single`, lower case; they may
+come in any order, each once. The suffix, if any, comes right after the name.
+
+| Marker | Result |
+|---|---|
+| `pin`, `pin:previous`, `pin:totp`, `pin:discarded` | no word: filled as before |
+| `pin:plain`, `pin:single`, `pin:previous:plain`, `pin:totp:single`, `pin:json` | worded |
+| `pin:`, `pin::plain` | refused: every `:` must be followed by a suffix or a word |
+| `pin:plain:previous`, `pin:totp:discarded` | refused: one suffix at most, right after the name |
+| `pin:Plain`, `pin:bogus`, `pin:literal` | refused: an unknown part |
+| `pin:plain:plain` | refused: a repeated word |
+| `pin:plain:single`, `pin:json:single`, `pin:totp:plain` | refused: words that can't be combined |
+
+`:totp:plain` is refused every time: a TOTP code starting with `0` (one in ten) is a leading-zero number, which `plain`
+refuses, so the marker would fail at random. `:totp:single` and a wordless `:totp` fill every code.
+
+A word written after a space (`# tswap: pin plain`, `# tswap: pin : plain`) isn't read: the marker is filled as
+without it, and a warning names the colon form (`# tswap: pin:plain`). Other text after a marker is a note, as before.
+
+**What each word writes:**
+
+- **`plain`** writes the value unquoted (`pin: 1234`), so a number stays a number. The value must read back as exactly
+  one plain YAML scalar with the same text, of the secret's `plain-type` (below), in both YAML 1.2 and 1.1.
+- **`single`** writes the value single-quoted (`key: 'it''s'`), which every YAML reader takes as a string. A value
+  with a line break, a tab or another control character can't be written so and is refused.
+- **`json`** marks a JSON file's marker (below).
+
+There is no fallback: a value a word can't write is refused, never written double-quoted instead. Drop the word to
+fill it double-quoted, as a marker without words is.
+
+**The file.** A file with at least one worded marker is read as YAML and filled as a whole, its wordless markers
+included:
+
+- the file must be valid YAML (no more than 64 levels deep, at most 4 MiB); a `KEY=""` line (`.env` style) takes no
+  words, since YAML reads it as one plain value;
+- each marker is a comment after an empty quoted value, `""` or `''`, after `key:` on its line (`key: ""  # tswap:
+  pin:plain`, also `- key: ""` and `? key` with `: ""` on the next line); an unquoted placeholder, a value that is
+  already filled, a sequence entry, an anchor or tag, or a flow collection is refused;
+- marker-shaped text anywhere else (inside a value, on a comment-only line, a second marker in one comment) is
+  refused;
+- line endings (CRLF too) and a byte-order mark are kept, and everything outside the placeholders is left as it
+  was;
+- the filled file is read again and compared with the original (its structure, every other value and every
+  comment); if anything differs, nothing is filled.
+
+A file without marker words is filled line by line, as before.
+
+### `plain-type`
+
+A `plain` fill checks the value's type against the secret's well-known field `plain-type`, written
+`<YAML 1.2 type>/<YAML 1.1 type>`: the two schemas a reader may use. The types are `str`, `int` and `float`, and
+`timestamp` in the YAML 1.1 part. Set it with `tswap field set NAME plain-type=int/int`. A `:plain` marker naming a
+secret without `plain-type`, or with one tswap can't read, is refused.
+
+| Value | Its type | |
+|---|---|---|
+| `1234` | `int/int` | fits `int/int` |
+| `0123`, `08` | a leading zero: YAML 1.2 reads a decimal, YAML 1.1 octal or a string | fits nothing |
+| `0o17` | `int/str` | |
+| `1e5` | `float/str` | |
+| `1_000` | `str/int` | |
+| `2001-12-14` | `str/timestamp` | |
+| `yes`, `on` | a boolean in YAML 1.1 | can't be `plain` |
+| `~`, `null` | null | can't be `plain` |
+
+`single` always reads as a string, whatever the value looks like.
+
+How far the type check reaches, in both directions: the resolvers follow YAML 1.2.2's core schema and the YAML 1.1
+type pages at yaml.org, widened where those pages' own examples and definition need it (a float fraction with `_`, a
+date with a one-digit month or day, a time zone after a space). A `str/str` value that looks like a number to a
+common reader (`1_0e5`, `0_8`, `0x1p5`, `1,000`, `+inf`) is refused too. So tswap refuses some values a given parser
+would read as a string, which is the safe direction. A parser that reads a number spelling none of these rules covers
+can still see a number where `plain-type` says `str`: `single` is the form that reads as a string in every parser.
+
+### Marker words in JSON files
+
+A file whose name marks it JSON-family is never filled line by line: any part of the name after the first `.` that is
+`json`, `jsonc`, `json5`, `jsonl`, `ndjson` or `json-seq`, ignoring case, unless the name ends in `.yaml` or `.yml`
+(the rule `tocomment` uses), so `values.json`, `X.JSONC` and `values.json.tmpl` too. In such a file a marker is a JSON
+string whose text starts with `# tswap:` (`"password": "# tswap: db-pw:json"`), and it needs the `json` word. A
+JSON-family file holding `# tswap:` text must be JSON as tswap reads it (comments and trailing commas allowed);
+otherwise it is refused (`… isn't valid JSON …: make it JSON, or give it an extension tswap fills line by line`).
+**This version of tswap fills no JSON markers yet**: `apply` and `run` with `{{@file}}` refuse every JSON-family
+file holding `# tswap:` text, so nothing in it is filled. Use a YAML file, or a `{{name}}` token.
+
+### What `check` reports about marker words
+
+`check` reads the same grammar. A marker it refuses (a bad tail, a dotted field marker, `json` outside a JSON file, a
+JSON file's marker without `json`, a JSON-family file that isn't JSON) is a `BAD MARKER` line (`"status":
+"bad-marker"` with `"problem"` in `--json`) and counts with the missing ones (exit 1); a worded marker's words are in
+`"words"`. `check` decrypts nothing: it doesn't test a `:plain` secret's `plain-type`, and it doesn't check where a
+marker stands. Until JSON markers are filled, it reports a JSON file's `:json` marker OK although `apply` and `run`
+refuse the file, and it gives no entry for `# tswap:` text in a JSONC comment, which they refuse too.
+
+### Marker words in older versions
+
+tswap 0.3.x refuses every worded marker (`Unknown marker …`), so a file using words fails loudly there instead of
+being filled the old way; an older `check` reads `pin:plain` as `pin` and reports it OK. A tswap without
+`plain-type` keeps it as an ordinary field: its `rotate` generates from the 76-character set, and the next `:plain`
+fill refuses the value; rotate again with this version.
+
 ## Fields: plain data next to a secret
 
 Fields are bundled storage for convenience: everything about a credential is kept in one place next to its
@@ -300,6 +404,7 @@ tswap field show opnsense-root --history    # each field's last changes, removed
   | `kind` | what the value is | one of `password`, `token`, `api-key`, `private-key`, `certificate`, `connection-string`, `other` |
   | `expires` | when the value stops working | `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SSZ` (UTC with `Z`), nothing else |
   | `rotate` | how to rotate it | free text, may be several lines |
+  | `plain-type` | the value's YAML scalar type, for `:plain` markers ([Marker words](#plain-type)) | `<YAML 1.2 type>/<YAML 1.1 type>`: `str`, `int`, `float`, and `timestamp` in the 1.1 part, such as `int/int` or `str/str`. `create` and `rotate` generate by it: `int/int` digits never led by `0`, 1-15 long (default 15); `str/str` a letter, then letters and digits, 8-4096 long (default 32; `rotate` without a length keeps the current value's length); any other type is refused. `ingest --rotate`, `add`, `import` and `restore` store a value that can't be written unquoted as that type, with a warning; `ingest` of a new secret and `field set` check only the field's form; `vault merge` copies it unchecked |
 
   `username`, `url`, `host` and `port` are conventions, not checked.
 - **No secret in a field.** Every value is checked against the fingerprints of every stored value (every retained

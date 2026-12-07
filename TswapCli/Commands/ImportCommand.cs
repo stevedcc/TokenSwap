@@ -92,6 +92,8 @@ public sealed class ImportCommand : ICliCommand
         try
         {
             int imported = 0, skippedExisting = 0, skippedBurned = 0, skippedNul = 0;
+            // Brief T73 (D9): each imported secret's value and plain-type, warned about after the commit.
+            List<(string Name, string Value, string? PlainType)> written = [];
             foreach (var (name, secret) in exportedDb.Secrets.OrderBy(kv => kv.Key))
             {
                 if (secret.BurnedAt is not null && !includeBurned)
@@ -129,11 +131,14 @@ public sealed class ImportCommand : ICliCommand
                 var fields = secret.Fields?.OrderBy(f => f.Key, StringComparer.Ordinal).Select(f => new FieldEdit(f.Key, f.Value)).ToList();
                 writer.SetValue(name, secret.Value, secret.Created, importedBurnAt: secret.BurnedAt, importedBurnReason: secret.BurnReason,
                     fields: fields, who: who, checkFieldCaps: false);
+                written.Add((name, secret.Value, secret.Fields?.GetValueOrDefault(FieldRules.PlainTypeField)));
                 imported++;
             }
 
             writer.Commit();
             ctx.Console.Out.WriteLine($"\n✓ Imported {imported} secret(s)");
+            foreach (var (name, value, plainType) in written)
+                PlainTypeWrites.WarnIfNotFitting(ctx, name, plainType, value);
             if (skippedBurned > 0)   ctx.Console.Out.WriteLine($"  Skipped {skippedBurned} burned secret(s)");
             if (skippedExisting > 0) ctx.Console.Out.WriteLine($"  Skipped {skippedExisting} already-existing secret(s)");
             if (skippedNul > 0)      ctx.Console.Out.WriteLine($"  Skipped {skippedNul} secret(s) with null or NUL-byte values, or null fields (re-export from source after fixing values)");

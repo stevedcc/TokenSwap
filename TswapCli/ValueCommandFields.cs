@@ -49,6 +49,9 @@ internal sealed class ValueCommandFields : IDisposable
     /// <summary>True when the call sets fields.</summary>
     public bool Any => _edits is not null;
 
+    /// <summary>Brief T73 (D9): this call's last edit of <paramref name="field"/> (a value, or an unset: Value null), or null.</summary>
+    public FieldEdit? Edit(string field) => _edits?.LastOrDefault(e => e.Name == field);
+
     /// <summary>
     /// Takes <c>--field</c>, <c>--fields</c> and <c>--by</c> out of <paramref name="args"/> (<paramref name="rest"/> is
     /// what remains, in order) and checks the fields' shape, names and values. Touches no store.
