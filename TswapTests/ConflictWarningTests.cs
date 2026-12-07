@@ -894,4 +894,105 @@ public sealed class ConflictWarningTests : IDisposable
         var exit = CliRunner.Run(ctx, command);
         return (exit, pty.Output.ToString(), console.ErrorText);
     }
+
+    // ── Brief B6: check --plaintext (D8a, D11) ─────────────────────────────────────────────
+
+    /// <summary>A value stored as db, used as a secret's name below (a name can be a stored value).</summary>
+    private const string ValueName = "Kv8-moth-Rain-27";
+    private const string RedactedName = "[REDACTED: db]";
+
+    /// <summary><c>check --plaintext</c> on a file holding no value, on A; output with line endings normalised.</summary>
+    private (int Exit, string Out, string Err) CheckPlaintextOnA()
+    {
+        var file = System.IO.Path.Combine(_a.Dir, "clean.yaml");
+        File.WriteAllText(file, "x: 1\n");
+        var (exit, stdout, stderr) = _a.Run("", "check", "--plaintext", file);
+        return (exit, stdout.ReplaceLineEndings("\n"), stderr.ReplaceLineEndings("\n"));
+    }
+
+    private static void NoValueName((int Exit, string Out, string Err) run, string row)
+    {
+        var base64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(ValueName));
+        foreach (var text in new[] { run.Out, run.Err })
+        {
+            Assert.True(!text.Contains(ValueName, StringComparison.Ordinal), row + ": the value printed");
+            Assert.True(!text.Contains(base64, StringComparison.Ordinal), row + ": the value's base64 printed");
+        }
+    }
+
+    [Fact]
+    public void CheckPlaintext_ASecretNamedLikeAValue_IsRedactedInTheSummary()
+    {
+        _a.Ok(ValueName, "ingest", "db");
+        Conflict(name: ValueName);
+        FoldOnB(ValueName);
+
+        var run = CheckPlaintextOnA();
+
+        Assert.Equal(0, run.Exit);
+        Assert.True(run.Err.Contains($"⚠ 1 secret has a value a merge set aside: {RedactedName}. See 'tswap conflicts'.", StringComparison.Ordinal), "expected text");
+        NoValueName(run, "collision");
+
+        // Reference (no assertion change): plain check still names the secret in its summary, as it does today.
+        var marker = System.IO.Path.Combine(_a.Dir, "marker.yaml");
+        File.WriteAllText(marker, "x: \"\"  # tswap: db\n");
+        Assert.True(_a.Run("", "check", marker).Err.Contains($"set aside: {ValueName}.", StringComparison.Ordinal), "plain check names it");
+    }
+
+    [Fact]
+    public void CheckPlaintext_HoldsAConflictLine_AndPrintsItRedacted_Once()
+    {
+        _a.Ok(ValueName, "ingest", "db");
+        Conflict(name: ValueName);
+
+        var run = CheckPlaintextOnA();
+
+        Assert.Equal(0, run.Exit);
+        Assert.Equal(1, Count(run.Err, InMemoryOnly(Replaced(RedactedName), RedactedName)));
+        Assert.True(!run.Err.Contains("set aside: ", StringComparison.Ordinal), "unexpected text");
+        NoValueName(run, "held conflict");
+    }
+
+    [Fact]
+    public void CheckPlaintext_HoldsACopyNote_AndPrintsItRedacted()
+    {
+        _a.Ok(ValueName, "ingest", "db");
+        _a.Ok("v0-marker", "ingest", ValueName);
+        _a.Ok("", "burn", ValueName, "test");
+        var v0 = File.ReadAllBytes(Path(ValueName));
+        _nowA = T0.AddSeconds(16);
+        _a.Ok("from-a", "ingest", "--rotate", ValueName);
+        // The stale copy holds v0, which the main file's rotation replaced: nothing is set aside, so the note prints.
+        File.WriteAllBytes(Path(ValueName) + Copy, v0);
+
+        var run = CheckPlaintextOnA();
+
+        Assert.Equal(0, run.Exit);
+        Assert.True(run.Err.Contains(
+            $"Note: record {FileOf(ValueName)} ('{RedactedName}') has a Syncthing conflicted copy ({FileOf(ValueName)}{Copy}): version ",
+            StringComparison.Ordinal), "the copy note");
+        NoValueName(run, "copy note");
+    }
+
+    [Fact]
+    public void CheckPlaintext_WithoutAMatcher_WithholdsTheVaultsLines()
+    {
+        _a.Ok(ValueName, "ingest", "db");
+        _a.Ok("other-value-9", "ingest", "other");
+        Conflict(name: ValueName);
+        // A truncated record: ThrowIfAnyUnreadable refuses before the matcher exists.
+        var other = Path("other");
+        File.WriteAllBytes(other, File.ReadAllBytes(other)[..10]);
+
+        var run = CheckPlaintextOnA();
+
+        Assert.Equal(1, run.Exit);
+        var withheld = System.Text.RegularExpressions.Regex.Match(run.Err, @"⚠ (\d+) vault notice\(s\) withheld: tswap couldn't check them for stored values\. ");
+        Assert.True(withheld.Success, "the withheld line");
+        Assert.True(int.Parse(withheld.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) >= 2, "withheld count");
+        Assert.True(run.Err.Contains("'check --plaintext' covers every secret, but 1 record(s) can't be read", StringComparison.Ordinal), "expected text");
+        Assert.True(!run.Err.Contains("two machines changed its value", StringComparison.Ordinal), "unexpected text");
+        Assert.True(!run.Err.Contains("Warning: record ", StringComparison.Ordinal), "unexpected text");
+        NoValueName(run, "withheld");
+    }
 }

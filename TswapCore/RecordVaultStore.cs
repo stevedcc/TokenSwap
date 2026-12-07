@@ -89,6 +89,43 @@ public sealed partial class RecordVaultStore : IFileVaultStore
     public Action<RecordMetadata>? ConflictCreated { get; set; }
 
     /// <summary>
+    /// Brief B6 (D8a): until the returned scope is disposed, the store's own warnings, the seen state's (one made later
+    /// in the scope picks the store's up) and <see cref="ConflictCreated"/> go to <paramref name="writer"/> and
+    /// <paramref name="conflictCreated"/>; <c>Dispose</c> restores all three.
+    /// </summary>
+    public IDisposable HoldWarnings(TextWriter writer, Action<RecordMetadata> conflictCreated)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(conflictCreated);
+        var (warnings, seenWarnings, conflict, seen) = (_warnings, _seenState?.Warnings, ConflictCreated, _seenState);
+        _warnings = writer;
+        if (seen is not null)
+            seen.Warnings = writer;
+        ConflictCreated = conflictCreated;
+        return new WarningsScope(() =>
+        {
+            _warnings = warnings;
+            if (seen is not null)
+                seen.Warnings = seenWarnings;
+            // A seen state made inside the scope took the held writer; it goes back to the store's own.
+            if (_seenState is { } made && !ReferenceEquals(made, seen))
+                made.Warnings = warnings;
+            ConflictCreated = conflict;
+        });
+    }
+
+    private sealed class WarningsScope(Action restore) : IDisposable
+    {
+        private Action? _restore = restore;
+
+        public void Dispose()
+        {
+            _restore?.Invoke();
+            _restore = null;
+        }
+    }
+
+    /// <summary>
     /// Whole-feature review r1 (GLM Important 2): the entries a load's fold created in memory, by record file, until this
     /// store writes that record. Until then the merge is in memory only: the set-aside value is in whichever of the record's
     /// files lost (whole-feature review r2, GLM I-1), so keep the main file and every conflicted copy until the next write.

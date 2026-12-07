@@ -778,10 +778,10 @@ Print the current code of a TOTP secret (an otpauth://totp/ URI, or a Base32 see
 ### check
 
 ```
-tswap check <path> [--json]
+tswap check [--plaintext] <path> [--json]
 ```
 
-Verify # tswap: markers in file/dir
+Verify # tswap: markers in file/dir; --plaintext also finds stored values left in plain text
 
 ### redact
 
