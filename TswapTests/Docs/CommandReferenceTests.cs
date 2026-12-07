@@ -145,7 +145,7 @@ public class CommandReferenceTests
 
     // ------------------------------------------------------------------ the sudo table
 
-    private static readonly string[] MixedCommands = ["slot", "broker", "vault", "field", "conflicts"];
+    private static readonly string[] MixedCommands = ["slot", "broker", "vault", "field", "conflicts", "extract"];
 
     /// <summary>The rows of the "Which commands need sudo" table: the subcommand (backticks dropped) and its Sudo cell.</summary>
     internal static List<(string Row, string Sudo)> SudoTable(string page)
@@ -203,6 +203,8 @@ public class CommandReferenceTests
             CommandReference.Subcommands(CommandRegistry.All.Single(c => c.Name == "slot")));
         Assert.Equal(["serve", "check", "unlock", "lock", "status", "forward", "call", "route", "socket", "template"],
             CommandReference.Subcommands(CommandRegistry.All.Single(c => c.Name == "broker")));
+        // Brief T72b (#171): extract's one subcommand word.
+        Assert.Equal(["rule"], CommandReference.Subcommands(CommandRegistry.All.Single(c => c.Name == "extract")));
         // An option alternative ('|' inside or outside brackets) never counts as a subcommand.
         Assert.Equal(["a", "b"], CommandReference.Subcommands("x", "x a [--p|--q] <f> | x b --r|--s (a and b take --t)"));
         // Brief T60 (#312): an alternative with no word but options after the name names its first option as a mode.
@@ -469,6 +471,17 @@ internal static class SudoTableDrive
         var ack = f.Run("", "conflicts", "--ack", "s");
         results["conflicts --ack"] = R(ack, ack.Exit == 0 && ack.Out == "No open value conflicts for 's'.\n");
         results["conflicts --clear"] = R(f.Run("", "conflicts", "--clear", "s"));
+
+        // ---- extract rule (brief T72b): add and remove driven to their sudo refusal, list to its job. A fake rules file and
+        // a proved probe (RulesSeams), so nothing under /etc is read.
+        using (var x = new FleetMachine("sudo-x") { Sudo = false })
+        using (new Extract.RulesSeams(Extract.RulesSeams.Fake(new Extract.FakeRulesFileSystem())))
+        {
+            results["extract rule add"] = R(x.Run("", "extract", "rule", "add", "key-word", "zz"));
+            results["extract rule remove"] = R(x.Run("", "extract", "rule", "remove", "key-word", "zz"));
+            var list = x.Run("", "extract", "rule", "list");
+            results["extract rule list"] = R(list, list.Exit == 0 && list.Out.Contains("Operator rules file: (none)", StringComparison.Ordinal));
+        }
 
         // ---- broker unlock|lock|status: a password broker's control socket, the real password proof.
         using var d = new FleetMachine("sudo-d") { Tpm = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32) };

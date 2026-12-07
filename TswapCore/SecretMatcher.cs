@@ -47,6 +47,16 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
         return Replace(content, taken).Replace("\r\n", "\n");
     }
 
+    /// <summary>Brief B6: one span <see cref="Redact"/> would replace, with its token (NAME, NAME:previous or NAME:discarded) and kind.</summary>
+    public readonly record struct MatchedSpan(int Start, int End, string Token, VariantKind Kind);
+
+    /// <summary>Brief B6: the spans <see cref="Redact"/> replaces in <paramref name="content"/>, left to right (its own selection).</summary>
+    public IReadOnlyList<MatchedSpan> Matches(string content) =>
+        [.. Select(content).Values.Select(static s => new MatchedSpan(s.Start, s.End, s.Token, s.Kind))];
+
+    /// <summary>Brief B6: <see cref="Redact"/> with every value version matched anywhere, short ones included: for names (D11).</summary>
+    public string RedactName(string text) => Replace(text, Select(text, wholeTokenShortValues: false)).Replace("\r\n", "\n");
+
     /// <summary>A hit with the text it matched (in its view) and its span in the raw text.</summary>
     private readonly record struct ViewHit(FingerprintHit Hit, string Text, int RawStart, int RawEnd);
 
@@ -945,10 +955,11 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
     /// Selection for <c>redact</c>: each occurrence's raw span, replaced by its label (short values whole-token
     /// only, brief T30). Overlaps and an entry's previous taken occurrence are checked on raw positions.
     /// </summary>
-    private SortedList<int, Span> Select(string text)
+    /// <param name="wholeTokenShortValues">Brief B6 (D11): false for <see cref="RedactName"/>, which matches short values anywhere.</param>
+    private SortedList<int, Span> Select(string text, bool wholeTokenShortValues = true)
     {
         SortedList<int, Span> taken = [];
-        foreach (var (entry, spans) in Entries(text, ViewHits(text, anyLineBreak: true), wholeTokenShortValues: true))
+        foreach (var (entry, spans) in Entries(text, ViewHits(text, anyLineBreak: true), wholeTokenShortValues))
         {
             var replacement = RedactProcessor.Label(entry.Token, entry.Kind);
             var position = 0;

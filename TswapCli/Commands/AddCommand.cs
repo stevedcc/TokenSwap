@@ -36,11 +36,14 @@ public sealed class AddCommand : ICliCommand
         {
             // Brief T60 (#312), Task 4: on the record as opened, before staging.
             ConflictWarnings.ForSecret(ctx, writer.Record(name));
+            var plainType = PlainTypeWrites.Effective(fields, writer, name);
             fields.Stage(ctx, key, writer, name, value, ctx.Time.GetUtcNow().UtcDateTime, always: false, "add");
             writer.Commit();
 
             ctx.Console.Out.WriteLine($"\n✓ Secret '{name}' added successfully");
             fields.Report(ctx, warnIfValueInAField: true);
+            // Brief T73 (D9): stored anyway; warned when it can't be written unquoted as its plain-type.
+            PlainTypeWrites.WarnIfNotFitting(ctx, name, plainType, value);
             // Owner decision 5: stored as typed, but trailing whitespace is usually a paste mistake, and
             // run can't always mask such a value. The secret and the reason only: never the value or its length.
             if (Validation.EndsInWhitespace(value))

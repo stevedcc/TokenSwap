@@ -21,7 +21,7 @@ namespace TswapTests;
 /// real <see cref="StreamRedactor"/>, as every RedactingPty runner does), and the private folder's
 /// seams (names, stat, euid, signals, cleanup steps) through <see cref="FilledFilesEnvironment"/>.
 /// </summary>
-public sealed class RunFileTokenTests : IDisposable
+public sealed partial class RunFileTokenTests : IDisposable
 {
     private readonly ITestOutputHelper _output;
     private readonly string _tempDir;

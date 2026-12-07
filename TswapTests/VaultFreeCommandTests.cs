@@ -10,6 +10,7 @@ namespace TswapTests;
 /// process environment), with an environment that has no HOME and no TSWAP_CONFIG_DIR, so the
 /// config folder cannot be resolved: only a command that needs a vault may try.
 /// </summary>
+[Collection(StaticSeamCollection.Name)]
 public class VaultFreeCommandTests
 {
     private const string TestKeyHex = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF";
@@ -57,19 +58,62 @@ public class VaultFreeCommandTests
     {
         var vaultFree = CommandRegistry.All.Where(c => !c.NeedsVault).Select(c => c.Name).Order().ToArray();
 
-        Assert.Equal(["completion", "installscript", "prompt", "prompt-hash", "version", "yubikey"], vaultFree);
+        Assert.Equal(["completion", "extract", "installscript", "prompt", "prompt-hash", "version", "yubikey"], vaultFree);
     }
 
     [UnixFact]
     public void EveryVaultFreeCommand_WorksWithoutAHomeFolder()
     {
         // yubikey setup always ends in a refusal in test mode (the test key's slot is configured and can't be
-        // programmed): YubiKeySetup_WithoutAHomeFolder_ChecksNoVaultAndGoesOn covers it.
-        foreach (var command in CommandRegistry.All.Where(c => !c.NeedsVault && c.Name != "yubikey"))
+        // programmed): YubiKeySetup_WithoutAHomeFolder_ChecksNoVaultAndGoesOn covers it. extract (brief T72b) needs a
+        // path and its seams: ExtractRuleList_WithoutAHomeFolder_ResolvesNoConfigFolder and
+        // Extract_WithoutAHomeFolder_ReadsNoConfigFolder cover it.
+        foreach (var command in CommandRegistry.All.Where(c => !c.NeedsVault && c.Name is not ("yubikey" or "extract")))
         {
             string[] args = command.Name == "completion" ? [command.Name, "bash"] : [command.Name];
             var (exit, _, stderr) = Run(new(), args);
             Assert.True(exit == 0, $"{command.Name}: exit {exit}: {stderr}");
+        }
+    }
+
+    /// <summary>
+    /// Brief T72b (#171): <c>extract rule list</c> never resolves the invoking user's config folder (it needs no vault, and
+    /// the rules commands must not reach the user's folders): without a home folder it lists and exits 0.
+    /// </summary>
+    [UnixFact]
+    public void ExtractRuleList_WithoutAHomeFolder_ResolvesNoConfigFolder()
+    {
+        using var seams = new Extract.RulesSeams(Extract.RulesSeams.Fake(new Extract.FakeRulesFileSystem()));
+        var (exit, stdout, stderr) = Run(new(), "extract", "rule", "list");
+
+        Assert.True(exit == 0, $"exit {exit}: {stderr}");
+        Assert.Contains("Built-in key words:", stdout);
+        Assert.DoesNotContain("config folder", stderr);
+    }
+
+    /// <summary>Brief T72b (#171): a dry run on a clean file reads no config folder (no home folder needed).</summary>
+    [UnixFact]
+    public void Extract_WithoutAHomeFolder_ReadsNoConfigFolder()
+    {
+        if (Environment.IsPrivilegedProcess)
+            return;
+        var dir = Directory.CreateTempSubdirectory("tswap-vaultfree-extract-");
+        var harden = TswapCli.Commands.ExtractCommand.Harden;
+        TswapCli.Commands.ExtractCommand.Harden = _ => { };
+        try
+        {
+            var file = Path.Combine(dir.FullName, "clean.yaml");
+            File.WriteAllText(file, "replicas: 3\n");
+            using var seams = new Extract.RulesSeams(Extract.RulesSeams.Fake(new Extract.FakeRulesFileSystem()));
+            var (exit, _, stderr) = Run(new(), "extract", "--dry-run", file);
+
+            Assert.True(exit == 0, $"exit {exit}: {stderr}");
+            Assert.DoesNotContain("config folder", stderr);
+        }
+        finally
+        {
+            TswapCli.Commands.ExtractCommand.Harden = harden;
+            dir.Delete(true);
         }
     }
 

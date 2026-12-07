@@ -16,9 +16,13 @@ public sealed record NameEntry(string Name, bool Burned, DateTime? BurnedAt, str
 /// <param name="Status">Brief T6: "outstanding", or "rotated" for a burn a newer value superseded.</param>
 public sealed record BurnedEntry(string Name, DateTime? BurnedAt, string? Reason, string? Status = null);
 
-public sealed record CheckEntry(string File, int Line, string Name, string Status);
+/// <param name="Words">Brief T73 (D8): the marker words joined with ':'; null (omitted) for none.</param>
+/// <param name="Problem">Brief T73 (D8): why a <c>bad-marker</c> entry is bad; null (omitted) otherwise.</param>
+public sealed record CheckEntry(string File, int Line, string Name, string Status, string? Words = null, string? Problem = null);
 
-public sealed record CheckReport(List<CheckEntry> Results, int Ok, int Warning, int Missing);
+/// <param name="Plaintext">Brief B6: the counts <c>check --plaintext</c> adds; null (omitted) in plain <c>check</c>.</param>
+public sealed record CheckReport(List<CheckEntry> Results, int Ok, int Warning, int Missing,
+    int? Plaintext = null, int? Unreadable = null, int? Scanned = null, int? SkippedLinks = null, int? SkippedGit = null);
 
 /// <summary>
 /// Issue #311: one state of a field in <c>field show --history --json</c>: the current state first, then each replaced
@@ -53,6 +57,28 @@ public sealed record BurnJson(string Time, [property: JsonIgnore(Condition = Jso
 
 public sealed record AckJson(string Time, string Machine, [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? By);
 
+/// <summary>Brief T72b (#171), D11: <c>extract --dry-run --json</c>, one object.</summary>
+public sealed record ExtractReport(bool DryRun, bool GitWorkTree, string OperatorRules, string? OperatorRulesReason,
+    List<ExtractFileJson> Files, List<ExtractItemJson> Items, List<ExtractNoteJson> Notes, List<ExtractSettingJson> PossiblySettings,
+    ExtractSummaryJson Summary);
+
+/// <param name="Status"><c>converted</c>, <c>unchanged</c> or <c>not-read</c>.</param>
+public sealed record ExtractFileJson(string Path, string Status, string? Reason, int? Line, int? Column);
+
+/// <param name="Action"><c>converted</c>, <c>left-in-place</c>, <c>suspicious</c> or <c>would-attach</c>.</param>
+public sealed record ExtractItemJson(string Path, int Line, int Column, string KeyPath, int Document, int Duplicate, string Action,
+    string? Cause, string? Name, string? Reused, string? Reason, string? Field);
+
+/// <param name="Code">Always <c>attach-refused</c> in this version.</param>
+public sealed record ExtractNoteJson(string Code, string Path, int? Line, string KeyPath, int Document, int Duplicate, string Reason);
+
+/// <param name="Rule">The rule line's command, or null with <paramref name="RuleNote"/> holding the text that replaced it.</param>
+public sealed record ExtractSettingJson(string Path, int Line, string KeyPath, int Document, int Duplicate, string Name, string Shape,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? Rule, string? RuleNote);
+
+public sealed record ExtractSummaryJson(int Converted, int New, int Reused, int LeftInPlace, int NotStored, int Suspicious, int FilesRead,
+    int FilesNotRead, int OtherFilesNotRead);
+
 [JsonSourceGenerationOptions(
     WriteIndented = true,
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
@@ -63,6 +89,7 @@ public sealed record AckJson(string Time, string Machine, [property: JsonIgnore(
 [JsonSerializable(typeof(Dictionary<string, string>))]
 [JsonSerializable(typeof(FieldHistoryReport))]
 [JsonSerializable(typeof(ConflictsReport))]
+[JsonSerializable(typeof(ExtractReport))]
 public partial class CliJsonContext : JsonSerializerContext { }
 
 /// <summary>Helpers for the shared <c>--json</c> flag.</summary>

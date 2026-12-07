@@ -485,6 +485,18 @@ double-quoted line read back correctly). A shell-sourced file therefore needs si
 (`KEY=''`), and a value containing `'` breaks even that: the `''` a single-quoted line gets for it
 reads back as nothing.
 
+**Marker words** (`# tswap: NAME:plain`, `# tswap: NAME:single`; [commands.md](commands.md#marker-words-json-plain-and-single))
+change only how a value is written: unquoted, or single-quoted. `run` redacts the form it wrote (the value itself, or
+its single-quoted text with `''` for each `'`), as it does a double-quoted one. A file with marker words is read as YAML,
+and the filled copy is read again and compared with the original: its structure, every other value, every comment and
+the text outside the placeholders. Anything that differs (a value that would end the scalar early, start a comment,
+change the structure or read back as another value or type) refuses the whole file, and nothing is written. A
+`plain` fill also refuses a value whose type, under YAML 1.2 and 1.1, isn't the secret's `plain-type`. That field is
+visible metadata, like every field: it says a secret's scalar type (that the value is a number, say), which anyone who
+can run `field show` reads without sudo. This is a second deliberate disclosure beside the fields themselves, and since
+`field set NAME plain-type=…` needs no sudo, an agent can probe a value's type with repeated `:plain` fills: it learns
+the type, never the value.
+
 This replaces `apply` for agents, which now needs sudo. What it does not do:
 
 - **A process running as the same user can read the copy while the child runs.** An agent that
@@ -507,6 +519,19 @@ This replaces `apply` for agents, which now needs sudo. What it does not do:
   10-second grace kill.
 - **`run` with a file token refuses to run as root**, so root never creates a secret file in a
   user's folder.
+
+### Detection rules for `extract`
+
+`extract` (a dry run in this version) applies extra detection rules only from `/etc/tswap/detection-rules.json`, a file
+root owns: every folder above it and the file itself must be root's and not writable by group or others, it is opened
+without following a symbolic link, and on Linux it is read only when tswap proves, from a pidfd of its own process,
+that it runs in the system's own user and mount namespaces (Linux 6.17 or later). Inside a container, a sandbox or an
+`unshare` namespace, where file ownership can be faked, the file is never opened; `extract` says so and uses its
+built-in rules. The guarantee is conditional: the harness launches tswap without instrumentation, and
+`ptrace_scope` is at least 1 or the agent is another user. Windows has no rules file yet (tswap can't check that only
+administrators can change one). A repository's `.tswap/detection.json`, which an agent can write, only adds key words:
+it can make `extract` find more, never less. Attach entries hold no value, only a MAC of one, and `extract rule list`
+never prints that MAC.
 
 ### Design rationale
 

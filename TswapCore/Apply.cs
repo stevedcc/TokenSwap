@@ -1,20 +1,21 @@
 using System.Text.RegularExpressions;
+using TswapCore.Markers;
 
 namespace TswapCore;
 
 public static class Apply
 {
+    /// <summary>Brief T73 D3: the reason a worded tail is refused by the line engine.</summary>
+    internal const string WordsNotFilledHere = "Marker words aren't filled by this engine.";
+
     // Fix round 1, B: '# tswap: name:previous' names the value the last rotation replaced. Brief T58 (#374):
     // '# tswap: name:totp' the current code of a TOTP seed. Brief T60 (#312): '# tswap: name:discarded' the value a
     // merge set aside. One suffix at most.
     private static readonly Regex MarkerRegex = new(@"#\s*tswap\s*:\s*([a-zA-Z0-9_-]+(?::previous|:totp|:discarded)?)");
 
     // Fix round 3/4: every marker on a line must be 'name', 'name:previous', 'name:totp' or 'name:discarded'; any other
-    // ':suffix' is a typo, refused (naming it) instead of applying 'name'.
-    private static readonly Regex AnyMarkerRegex = new(@"#\s*tswap\s*:\s*([a-zA-Z0-9_-]+(?::[^\s#]*)*)");
-    // #311: a secret name followed by '.' in a marker is a field (or a typo), never a request for the secret.
-    private static readonly Regex DottedMarkerRegex = new(@"#\s*tswap\s*:\s*([a-zA-Z0-9_-]+)\.([^\s#]*)");
-    private static readonly Regex ValidMarkerTail = new(@"^[a-zA-Z0-9_-]+(?::previous|:totp|:discarded)?$");
+    // ':suffix' is a typo, refused (naming it) instead of applying 'name'. Brief T73: the tails are read by
+    // MarkerSyntax.Parse, which also knows the marker words; its AnyMarker and DottedMarker are the regexes that were here.
     
     // Match empty string patterns with quotes: key: "" or key: ''
     private static readonly Regex EmptyValueRegex = new(@"^(.*[:=]\s*)([""'])\2(\s*)$");
@@ -30,8 +31,8 @@ public static class Apply
     /// (discarded when null — callers that surface warnings must pass a writer). Brief T16-S2: a
     /// value is resolved through <paramref name="db"/> only for a line it fills.
     /// </summary>
-    public static string ApplySecrets(string content, ISecretLookup db, TextWriter? warnings = null)
-        => ApplySecretsReporting(content, db, warnings).Content;
+    public static string ApplySecrets(string content, ISecretLookup db, TextWriter? warnings = null, string? fileName = null)
+        => ApplySecretsReporting(content, db, warnings, fileName).Content;
 
     /// <summary>True when <paramref name="content"/> has at least one <c># tswap: &lt;name&gt;</c> marker.</summary>
     public static bool HasMarkers(string content) => MarkerRegex.IsMatch(content);
@@ -43,7 +44,7 @@ public static class Apply
     /// distinct string written into the file for it (the value escaped for its quotes).
     /// </summary>
     public static (string Content, IReadOnlyList<(string Name, string Raw, IReadOnlyList<string> WrittenForms)> Applied)
-        ApplySecretsReporting(string content, ISecretLookup db, TextWriter? warnings)
+        ApplySecretsReporting(string content, ISecretLookup db, TextWriter? warnings, string? fileName = null)
     {
         warnings ??= TextWriter.Null;
         List<(string Name, string Raw, List<string> WrittenForms)> applied = [];
@@ -55,6 +56,18 @@ public static class Apply
             else if (!applied[row].WrittenForms.Contains(written))
                 applied[row].WrittenForms.Add(written);
         }
+        // Brief T73 (D3): which engine fills the file. A JSON-family file holding marker-shaped text is refused until
+        // B4 fills JSON; a file whose markers carry words is filled by the YAML engine; anything else as before.
+        if (MarkerFill.IsJsonPath(content, fileName))
+            throw MarkerFill.RefuseJson(content, fileName!);
+        if (MarkerSyntax.UsesWords(content))
+        {
+            var (filled, rows) = MarkerFill.Fill(content, db, warnings);
+            foreach (var (token, raw, written) in rows)
+                Report(token, raw, written);
+            return (filled, applied.Select(r => (r.Name, r.Raw, (IReadOnlyList<string>)r.WrittenForms)).ToList());
+        }
+
         content = content.Replace("\r\n", "\n");
         var lines = content.Split('\n');
 
@@ -67,19 +80,22 @@ public static class Apply
                 continue;
 
             // #311 (owner decision A): '# tswap: NAME.…' used to fill NAME's value silently; refuse it.
-            foreach (Match dotted in DottedMarkerRegex.Matches(line))
-            {
-                var shown = Validation.Printable(dotted.Value);
-                throw new TswapException((Validation.IsFieldName(dotted.Groups[2].Value)
-                    ? Validation.FieldTokenMessage(shown, dotted.Groups[1].Value)
-                    : $"'{shown}' is not a valid marker: a marker is # tswap: NAME, # tswap: NAME:previous, # tswap: NAME:totp or # tswap: NAME:discarded, " +
-                      "and fields aren't substituted into commands.") + $" (line {i + 1})");
-            }
+            foreach (Match dotted in MarkerSyntax.DottedMarker.Matches(line))
+                throw DottedRefusal(dotted, i + 1);
 
-            foreach (Match marker in AnyMarkerRegex.Matches(line))
-                if (!ValidMarkerTail.IsMatch(marker.Groups[1].Value))
-                    throw new TswapException(
-                        $"Unknown marker '# tswap: {Validation.Printable(marker.Groups[1].Value)}' (line {i + 1}): the suffixes are ':previous', ':totp' and ':discarded'.");
+            // Brief T73 (D2, D3): a tail Parse refuses gets D2's refusal; an accepted tail with marker words never reaches
+            // this engine once the dispatch exists, and is refused here; a space-form word after a tail is warned about.
+            foreach (Match marker in MarkerSyntax.AnyMarker.Matches(line))
+            {
+                var tail = marker.Groups[1].Value;
+                var parsed = MarkerSyntax.Parse(tail, out var problem);
+                if (parsed is null)
+                    throw new TswapException(MarkerSyntax.Refusal(tail, i + 1, problem!));
+                if (parsed.Words.Count > 0)
+                    throw new TswapException(MarkerSyntax.Refusal(tail, i + 1, WordsNotFilledHere));
+                if (MarkerSyntax.SpaceFormWarning(tail, line[(marker.Index + marker.Length)..], i + 1) is { } spaceForm)
+                    warnings.WriteLine(spaceForm);
+            }
 
             var secretName = markerMatch.Groups[1].Value;
 
@@ -167,12 +183,23 @@ public static class Apply
             applied.Select(r => (r.Name, r.Raw, (IReadOnlyList<string>)r.WrittenForms)).ToList());
     }
 
+    /// <summary>#311: the refusal of a dotted marker (a field, or a typo), naming its line. Brief T73: shared with the
+    /// YAML engine and the JSON path.</summary>
+    internal static TswapException DottedRefusal(Match dotted, int line)
+    {
+        var shown = Validation.Printable(dotted.Value);
+        return new TswapException((Validation.IsFieldName(dotted.Groups[2].Value)
+            ? Validation.FieldTokenMessage(shown, dotted.Groups[1].Value)
+            : $"'{shown}' is not a valid marker: a marker is # tswap: NAME, # tswap: NAME:previous, # tswap: NAME:totp or # tswap: NAME:discarded, " +
+              "and fields aren't substituted into commands.") + $" (line {line})");
+    }
+
     /// <summary>
     /// The end of a burned line's warning: rotate, or for a marker that gave a TOTP code (code review round 1), the
     /// advice to replace the seed, which can't be rotated; brief T60 (#312): for a <c>:discarded</c> marker, the advice to
     /// drop the value a merge set aside (<see cref="Totp.CommandValues.BurnedAdvice"/>).
     /// </summary>
-    private static string BurnedAdvice(ISecretLookup db, string marker) =>
+    internal static string BurnedAdvice(ISecretLookup db, string marker) =>
         (db as Totp.CommandValues)?.BurnedAdvice(marker) ?? "rotate this secret after use";
 
     /// <summary>
@@ -213,7 +240,7 @@ public static class Apply
     /// <c>\r</c>, <c>\t</c>, every other control character as <c>\uXXXX</c>. A value without a control
     /// character is escaped as before (backslash first, then the quote).
     /// </summary>
-    private static string EscapeForDoubleQuotes(string value)
+    internal static string EscapeForDoubleQuotes(string value)
     {
         var sb = new System.Text.StringBuilder(value.Length + 8);
         foreach (var c in value)

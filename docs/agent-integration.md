@@ -28,6 +28,7 @@ a secret value:
 | `burned` | List burned secrets | Reveals names + burn metadata |
 | `conflicts [name]` / `conflicts --ack <name>` | List values a merge set aside; acknowledge one | Reveals names, stamps and machine ids, no value |
 | `check <path>` | Verify `# tswap:` markers | None — reads markers, not values |
+| `check --plaintext <path>` | Find stored values left in plain text | Requires unlocked vault to match values; reveals which secret and line, as `redact`'s labels do |
 | `redact <file>` | View file with values masked | None — replaces values with `[REDACTED]` |
 | `tocomment <file>` | Annotate file with markers | Requires unlocked vault to match values |
 | `rotate <name>` / `ingest --rotate <name>` of a **burned** secret | Replace a compromised value | None — the new value is never displayed; a secret that isn't burned needs sudo |

@@ -277,6 +277,10 @@ public sealed record PastBurn(DateTime BurnedAt, string? Reason);
 
 public record SecretsDb(Dictionary<string, Secret> Secrets) : ISecretLookup
 {
+    /// <summary>Brief T73 (D9): a live field of a secret, from <see cref="Secret.Fields"/>.</summary>
+    public string? FieldValue(string name, string field) =>
+        Secrets.TryGetValue(name, out var secret) && secret.Fields is { } fields && fields.TryGetValue(field, out var value) ? value : null;
+
     /// <summary>
     /// Brief T6 decision 4 (record store only): for a name whose record file can't be read
     /// (truncated mid-sync, fails authentication), that file's hashed name; else null. Such a

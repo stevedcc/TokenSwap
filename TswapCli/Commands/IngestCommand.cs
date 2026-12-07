@@ -41,9 +41,12 @@ public sealed class IngestCommand : ICliCommand
                 var existing = SecretRotation.Check(ctx, writer, name, "ingest --rotate");
                 // Brief T60 (#312), Task 4: on the record as opened, before staging.
                 ConflictWarnings.ForSecret(ctx, writer.Record(name));
+                var plainType = PlainTypeWrites.Effective(fields, writer, name);
                 SecretRotation.Write(ctx, key, writer, fields, name, value, "ingest --rotate");
                 SecretRotation.Report(ctx, name, existing, "new value from stdin");
                 fields.Report(ctx, warnIfValueInAField: true);
+                // Brief T73 (D9): stored anyway; warned when it can't be written unquoted as its plain-type.
+                PlainTypeWrites.WarnIfNotFitting(ctx, name, plainType, value);
                 ValueWarnings.WarnIfShort(ctx, name, value);
                 return 0;
             }

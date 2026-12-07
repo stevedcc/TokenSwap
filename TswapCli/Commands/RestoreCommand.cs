@@ -35,13 +35,21 @@ public sealed class RestoreCommand : ICliCommand
         {
             // Brief T60 (#312), Task 4: on the record as opened, before staging.
             ConflictWarnings.ForSecret(ctx, writer.Record(name));
-            writer.Restore(name);
+            // Brief T73 (D9): for a valid stored plain-type, the bytes Restore decrypts anyway are checked (no second decryption).
+            var plainType = PlainTypeWrites.Stored(writer, name);
+            var fits = true;
+            if (plainType is not null && TswapCore.Markers.YamlTypes.TryParsePlainType(plainType, out _, out _))
+                writer.Restore(name, previous => fits = TswapCore.Markers.YamlTypes.FitsPlain(System.Text.Encoding.UTF8.GetString(previous), plainType));
+            else
+                writer.Restore(name);
             var restored = writer.Commit()[name];
 
             ctx.Console.Out.WriteLine($"\n✓ Secret '{name}' restored to its previous value (a new version; the value it replaced is now the previous one).");
             if (restored?.BurnedAt is not null)
                 ctx.Console.Out.WriteLine($"  ⚠ That value was burned ({restored.BurnReason ?? "no reason given"}); the burn is outstanding again. Rotate it once the service uses it.");
             ctx.Console.Out.WriteLine("  Remember to update the external system that uses it.");
+            if (!fits)
+                ctx.Console.Error.WriteLine(PlainTypeWrites.Warning(name, plainType!));
             return 0;
         }
         finally

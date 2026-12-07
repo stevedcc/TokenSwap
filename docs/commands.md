@@ -10,7 +10,7 @@ environment variables against the code; the Files section is not checked.
 
 ## Which commands need sudo
 
-A command whose usage line below starts with `sudo` needs sudo. Five commands mix the two:
+A command whose usage line below starts with `sudo` needs sudo. Six commands mix the two:
 
 - `slot` is marked `sudo` as a whole, but only some of its subcommands check for it.
 - `broker` is marked without `sudo`, but the subcommands that change `broker.json` need it.
@@ -19,6 +19,8 @@ A command whose usage line below starts with `sudo` needs sudo. Five commands mi
   a secret value into a visible field, needs it.
 - `conflicts` is marked without `sudo`: listing values a merge set aside and `--ack` need none; only `--clear`, which
   drops such a value for good, needs it.
+- `extract` is marked without `sudo`: a scan refuses sudo and elevation, and `extract rule list` needs none; only
+  `extract rule add` and `extract rule remove`, which change the operator's rules file, need it.
 
 This table lists each of their subcommands. "sudo" means it refuses to run without sudo.
 
@@ -56,6 +58,9 @@ This table lists each of their subcommands. "sudo" means it refuses to run witho
 | `field adopt` | sudo | Decrypts a secret's value and turns it into a visible field (deleting that secret): the one deliberate path from secret to visible, so the owner approves each |
 | `conflicts --ack` | no | Marks a kept value as seen on this machine; it shows and drops no value |
 | `conflicts --clear` | sudo | Drops a value a merge set aside, for good: the only way back to it is an older file put back from before the clear |
+| `extract rule add` | sudo | Changes `/etc/tswap/detection-rules.json`, the operator's rules every user's `extract` applies |
+| `extract rule remove` | sudo | Changes `/etc/tswap/detection-rules.json`, as above |
+| `extract rule list` | no | Lists the rules and changes nothing; it never prints an attach entry's MAC |
 
 A FIDO2 slot, on a YubiKey or a security key of another brand, needs tswap 0.3.0 or newer on every
 machine that opens it: 0.2.x has no FIDO2 slots and can't open a vault through one.
@@ -246,6 +251,218 @@ substitutes and the fingerprinted values, not these. Ask the user to run `sudo t
 decrypted whole, with the warning above after the command's output. Exit codes don't change; a
 redaction failure ends `run` with exit 1 after the command, its output cut off at the failure.
 
+## Marker words: `json`, `plain` and `single`
+
+A `# tswap:` marker can carry **marker words** after the name and its suffix, each joined with `:`:
+`# tswap: NAME[:previous|:totp|:discarded][:word]…`. The words are `json`, `plain` and `single`, lower case; they may
+come in any order, each once. The suffix, if any, comes right after the name.
+
+| Marker | Result |
+|---|---|
+| `pin`, `pin:previous`, `pin:totp`, `pin:discarded` | no word: filled as before |
+| `pin:plain`, `pin:single`, `pin:previous:plain`, `pin:totp:single`, `pin:json` | worded |
+| `pin:`, `pin::plain` | refused: every `:` must be followed by a suffix or a word |
+| `pin:plain:previous`, `pin:totp:discarded` | refused: one suffix at most, right after the name |
+| `pin:Plain`, `pin:bogus`, `pin:literal` | refused: an unknown part |
+| `pin:plain:plain` | refused: a repeated word |
+| `pin:plain:single`, `pin:json:single`, `pin:totp:plain` | refused: words that can't be combined |
+
+`:totp:plain` is refused every time: a TOTP code starting with `0` (one in ten) is a leading-zero number, which `plain`
+refuses, so the marker would fail at random. `:totp:single` and a wordless `:totp` fill every code.
+
+A word written after a space (`# tswap: pin plain`, `# tswap: pin : plain`) isn't read: the marker is filled as
+without it, and a warning names the colon form (`# tswap: pin:plain`). Other text after a marker is a note, as before.
+
+**What each word writes:**
+
+- **`plain`** writes the value unquoted (`pin: 1234`), so a number stays a number. The value must read back as exactly
+  one plain YAML scalar with the same text, of the secret's `plain-type` (below), in both YAML 1.2 and 1.1.
+- **`single`** writes the value single-quoted (`key: 'it''s'`), which every YAML reader takes as a string. A value
+  with a line break, a tab or another control character can't be written so and is refused.
+- **`json`** marks a JSON file's marker (below).
+
+There is no fallback: a value a word can't write is refused, never written double-quoted instead. Drop the word to
+fill it double-quoted, as a marker without words is.
+
+**The file.** A file with at least one worded marker is read as YAML and filled as a whole, its wordless markers
+included:
+
+- the file must be valid YAML (no more than 64 levels deep, at most 4 MiB); a `KEY=""` line (`.env` style) takes no
+  words, since YAML reads it as one plain value;
+- each marker is a comment after an empty quoted value, `""` or `''`, after `key:` on its line (`key: ""  # tswap:
+  pin:plain`, also `- key: ""` and `? key` with `: ""` on the next line); an unquoted placeholder, a value that is
+  already filled, a sequence entry, an anchor or tag, or a flow collection is refused;
+- marker-shaped text anywhere else (inside a value, on a comment-only line, a second marker in one comment) is
+  refused;
+- line endings (CRLF too) and a byte-order mark are kept, and everything outside the placeholders is left as it
+  was;
+- the filled file is read again and compared with the original (its structure, every other value and every
+  comment); if anything differs, nothing is filled.
+
+A file without marker words is filled line by line, as before.
+
+### `plain-type`
+
+A `plain` fill checks the value's type against the secret's well-known field `plain-type`, written
+`<YAML 1.2 type>/<YAML 1.1 type>`: the two schemas a reader may use. The types are `str`, `int` and `float`, and
+`timestamp` in the YAML 1.1 part. Set it with `tswap field set NAME plain-type=int/int`. A `:plain` marker naming a
+secret without `plain-type`, or with one tswap can't read, is refused.
+
+| Value | Its type | |
+|---|---|---|
+| `1234` | `int/int` | fits `int/int` |
+| `0123`, `08` | a leading zero: YAML 1.2 reads a decimal, YAML 1.1 octal or a string | fits nothing |
+| `0o17` | `int/str` | |
+| `1e5` | `float/str` | |
+| `1_000` | `str/int` | |
+| `2001-12-14` | `str/timestamp` | |
+| `yes`, `on` | a boolean in YAML 1.1 | can't be `plain` |
+| `~`, `null` | null | can't be `plain` |
+
+`single` always reads as a string, whatever the value looks like.
+
+How far the type check reaches, in both directions: the resolvers follow YAML 1.2.2's core schema and the YAML 1.1
+type pages at yaml.org, widened where those pages' own examples and definition need it (a float fraction with `_`, a
+date with a one-digit month or day, a time zone after a space). A `str/str` value that looks like a number to a
+common reader (`1_0e5`, `0_8`, `0x1p5`, `1,000`, `+inf`) is refused too. So tswap refuses some values a given parser
+would read as a string, which is the safe direction. A parser that reads a number spelling none of these rules covers
+can still see a number where `plain-type` says `str`: `single` is the form that reads as a string in every parser.
+
+### Marker words in JSON files
+
+A file whose name marks it JSON-family is never filled line by line: any part of the name after the first `.` that is
+`json`, `jsonc`, `json5`, `jsonl`, `ndjson` or `json-seq`, ignoring case, unless the name ends in `.yaml` or `.yml`
+(the rule `tocomment` uses), so `values.json`, `X.JSONC` and `values.json.tmpl` too. In such a file a marker is a JSON
+string whose text starts with `# tswap:` (`"password": "# tswap: db-pw:json"`), and it needs the `json` word. A
+JSON-family file holding `# tswap:` text must be JSON as tswap reads it (comments and trailing commas allowed);
+otherwise it is refused (`… isn't valid JSON …: make it JSON, or give it an extension tswap fills line by line`).
+**This version of tswap fills no JSON markers yet**: `apply` and `run` with `{{@file}}` refuse every JSON-family
+file holding `# tswap:` text, so nothing in it is filled. Use a YAML file, or a `{{name}}` token.
+
+### What `check` reports about marker words
+
+`check` reads the same grammar. A marker it refuses (a bad tail, a dotted field marker, `json` outside a JSON file, a
+JSON file's marker without `json`, a JSON-family file that isn't JSON) is a `BAD MARKER` line (`"status":
+"bad-marker"` with `"problem"` in `--json`) and counts with the missing ones (exit 1); a worded marker's words are in
+`"words"`. `check` decrypts nothing: it doesn't test a `:plain` secret's `plain-type`, and it doesn't check where a
+marker stands. Until JSON markers are filled, it reports a JSON file's `:json` marker OK although `apply` and `run`
+refuse the file, and it gives no entry for `# tswap:` text in a JSONC comment, which they refuse too.
+
+### Marker words in older versions
+
+tswap 0.3.x refuses every worded marker (`Unknown marker …`), so a file using words fails loudly there instead of
+being filled the old way; an older `check` reads `pin:plain` as `pin` and reports it OK. A tswap without
+`plain-type` keeps it as an ordinary field: its `rotate` generates from the 76-character set, and the next `:plain`
+fill refuses the value; rotate again with this version.
+
+## Stored values left in files: `check --plaintext`
+
+`tswap check --plaintext <path> [--json]` reports, besides the markers plain `check` reports, every place in the files
+under `<path>` where a value the vault holds is written out in plain text. Use it after moving secrets out of a file
+(`extract`, `tocomment`) to find what was left behind.
+
+**What counts.** A span `redact` would label: the same fingerprint matcher, every variant it knows (the value as is,
+with its white space removed, its base64 and base64url, its line-ending forms), longest match first. Every value
+version counts: the current value (`NAME`), the previous one (`NAME:previous`) and a value a merge set aside
+(`NAME:discarded`), burned ones included (a burned value is still a stored value in plain text). The finding names
+that token and the line, as `redact`'s labels already do; it never prints a value.
+
+**Where it looks.** Every regular file below the path, at any depth: hidden files and folders, `bin`, `obj` and
+`node_modules` too (plain `check` skips them, and `.git`, for markers, and still does under `--plaintext`: a marker
+under `.git` is never reported). A git directory's own
+files (`.git/config`, `COMMIT_EDITMSG`, `logs/`, hooks) are scanned, but its `objects` and `lfs` folders (git's object
+store and LFS content) are skipped and counted; a git directory is a folder holding a file `HEAD` and a folder `refs`,
+so a bare repository and a submodule's `.git/modules/<name>` count too. The raw text of every file is scanned. YAML
+files and the JSON family are also decoded, so an escaped spelling (`"\x61"`, `"\u0061"`, `'it''s'`, a folded or
+block scalar) is found too. Links are never followed: a link to something inside the path is counted (the walk reaches
+its target on its own), a link to something outside it, a link that can't be resolved and a link into a git `objects`
+or `lfs` folder are reported. On Windows, reading a file that is only online (a OneDrive placeholder) may make the
+sync client download it.
+
+**Statuses.** Two are added to `check`'s:
+
+| Text | `--json` `status` | Meaning | Exit |
+|---|---|---|---|
+| `✗ NAME (line N) — PLAINTEXT value of a stored secret` | `plaintext` (`name` the token) | a stored value in plain text | 1 |
+| `⚠ UNREADABLE: <problem>` | `unreadable` (`name` `""`, `problem` the text) | the entry couldn't be read, examined or fully checked | 2 |
+
+The problems: `couldn't be read; not scanned`, `a folder that couldn't be listed; not scanned`, `couldn't be examined;
+not scanned`, `disappeared during the scan; not scanned`, `not a regular file; not read` (a FIFO, socket or device),
+`a link to a path outside the folder; not followed`, `a link whose target couldn't be resolved or doesn't exist; not
+followed`, `a link into a .git objects or lfs folder; not followed`, `larger than 16 MiB; not scanned`, `larger than 4
+MiB; escaped spellings not checked`, and `not valid YAML as tswap reads it` or `not valid JSON as tswap reads it`
+(`; escaped spellings not checked`). The last three are YAML or JSON files whose raw text was scanned (its findings are
+reported) but whose escaped spellings couldn't be looked for.
+
+The exit code, over the whole run:
+
+| Condition | Exit |
+|---|---|
+| a usage error, a path not found or refused, a vault refusal | 1, nothing scanned |
+| any `missing`, `bad-marker` or `plaintext` | 1 |
+| otherwise any `burned`, `data-not-base64` or `unreadable` | 2 |
+| otherwise | 0 |
+
+The text output ends with `Summary: … ok, … warning(s), … missing, … plaintext, … unreadable` and a line `Scanned N
+file(s) for stored values in plain text; N link(s) inside the folder not followed; N git object or LFS folder(s) not
+walked.`; `--json` adds the members `plaintext`, `unreadable`, `scanned`, `skippedLinks` and `skippedGit` (plain
+`check`'s JSON has none of them). A consumer that switches on `status` meets two values it may not know.
+
+**The vault.** `--plaintext` unlocks the vault and reads metadata only: no value is decrypted. A vault with records
+that have no fingerprints yet refuses (`… recognises secrets by their fingerprints …`, exit 1) before any file is read:
+ask the user to run `vault reindex`. Under `--plaintext`, every name and marker text printed goes through the same
+redaction first (a secret's name can itself be a stored value), a bad marker is shown without its text (its line and
+problem only), and the vault's own notices are printed redacted at the end; when the matcher can't be built they are
+withheld behind one line. The run updates the vault's own bookkeeping, as every command that loads the vault does: the
+seen state, a missing vault id in `config.json`, the seen keyring, and file modes it tightens. It writes nothing else.
+
+**Limits.**
+
+- It finds only values the vault holds: not a secret that was never stored, and not one already deleted (a deleted
+  secret's values aren't fingerprinted any more, as for `redact`), so check before deleting a leaked secret.
+- A stored value under 8 characters is found only as a whole word or number (`pin: 7139` yes, `ab7139cd` no).
+- Escaped spellings are decoded only in YAML files (`.yaml`, `.yml`) and the JSON family `check` already knows
+  (`.json`, `.jsonc`, `.json5`, `.jsonl`, `.ndjson`, `.json-seq` anywhere in the name; JSON Lines line by line). Such a
+  file that doesn't parse (JSON5 syntax, templates) or is over 4 MiB is reported `unreadable`, so a Helm chart's
+  templates never pass: check the rendered output, or the values files alone. `.env`, `.toml`, XML and other formats
+  are read as raw text only.
+- A file (Linux, macOS) whose name holds U+FFFD is reported `unreadable` (`couldn't be examined`), whatever its bytes,
+  because tswap can't tell it from a name that isn't valid UTF-8.
+- Git history isn't checked: a value committed once and removed later lives only in `objects`, where every committed
+  version is kept compressed, and is found only by a history scanner. A value in an LFS-tracked file is found in its
+  working-tree copy, not in `.git/lfs`.
+- Base64 split over several lines (a wrapped certificate) is found inside a YAML or JSON string, but elsewhere only on
+  one line (the base64 variant is a single string).
+- A value whose white space differs from the file's (a one-line value wrapped over lines, a multi-line value written on
+  one line) is found in YAML and JSON scalars, but elsewhere only where the file's text equals the stored value's
+  white-space-stripped form exactly.
+- No URL (percent) encoding, hex or other encoding beyond the matcher's variants (base64, base64url, white space
+  stripped, NFC/NFD, line-ending forms).
+- Records fingerprinted by an older variant set are matched with the variants they have (a note says so, and the run
+  can still exit 0): `sudo tswap vault reindex` adds the rest.
+- Archives, databases and other binary files are read as text: a value stored compressed or in a binary encoding isn't
+  found.
+- Comments in YAML and JSON are scanned as raw text (they have no escapes).
+- A file over 16 MiB is reported, never searched. A file in a legacy encoding (UTF-16 or UTF-32 without a byte order
+  mark, Latin-1) is read as UTF-8, so a non-ASCII value, or any value in a UTF-16 file without a byte order mark, isn't
+  found. A file swapped for a FIFO between the listing and the read makes the run wait; one swapped for a link is read
+  through it.
+- File names aren't searched, and are printed as they are.
+- A marker or secret name that is only part of a stored value (one word of a passphrase, a piece of a longer value)
+  isn't a stored value, so it prints as it is; a whole stored value inside a name is redacted.
+- A large tree (`node_modules`) takes time: name a narrower path when you can.
+
+Passing it is **necessary, not sufficient**, before an agent reads files that `extract` left plaintext in.
+
+### `check --plaintext` in older versions
+
+tswap 0.3.x, and every build before this one, ignores `--plaintext` and any other argument after the path. Put
+`--plaintext` before the path, as the usage line does: an older build then fails with `Path not found: --plaintext`
+(exit 1). Written after the path (`check <path> --plaintext`), an older build runs plain `check` and can exit 0 over a
+file full of plaintext (it prints `No # tswap: markers found.`). A caller must confirm it ran the new check: the text
+output ends with a `Scanned N file(s) …` line, and the `--json` output has a `scanned` member; without them, the check
+didn't run.
+
 ## Fields: plain data next to a secret
 
 Fields are bundled storage for convenience: everything about a credential is kept in one place next to its
@@ -300,6 +517,7 @@ tswap field show opnsense-root --history    # each field's last changes, removed
   | `kind` | what the value is | one of `password`, `token`, `api-key`, `private-key`, `certificate`, `connection-string`, `other` |
   | `expires` | when the value stops working | `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SSZ` (UTC with `Z`), nothing else |
   | `rotate` | how to rotate it | free text, may be several lines |
+  | `plain-type` | the value's YAML scalar type, for `:plain` markers ([Marker words](#plain-type)) | `<YAML 1.2 type>/<YAML 1.1 type>`: `str`, `int`, `float`, and `timestamp` in the 1.1 part, such as `int/int` or `str/str`. `create` and `rotate` generate by it: `int/int` digits never led by `0`, 1-15 long (default 15); `str/str` a letter, then letters and digits, 8-4096 long (default 32; `rotate` without a length keeps the current value's length); any other type is refused. `ingest --rotate`, `add`, `import` and `restore` store a value that can't be written unquoted as that type, with a warning; `ingest` of a new secret and `field set` check only the field's form; `vault merge` copies it unchecked |
 
   `username`, `url`, `host` and `port` are conventions, not checked.
 - **No secret in a field.** Every value is checked against the fingerprints of every stored value (every retained
@@ -668,10 +886,10 @@ Print the current code of a TOTP secret (an otpauth://totp/ URI, or a Base32 see
 ### check
 
 ```
-tswap check <path> [--json]
+tswap check [--plaintext] <path> [--json]
 ```
 
-Verify # tswap: markers in file/dir
+Verify # tswap: markers in file/dir; --plaintext also finds stored values left in plain text
 
 ### redact
 
@@ -688,6 +906,14 @@ tswap tocomment <file> [--dry-run]
 ```
 
 Replace inline secrets with # tswap: comments
+
+### extract
+
+```
+tswap extract [--dry-run] [--json] [--prefix P] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text>
+```
+
+Find secrets in YAML and JSON files (never prints a value)
 
 ### apply
 
@@ -982,6 +1208,83 @@ differently. A 6-digit code is masked only where it stands as a whole word or nu
 The broker refuses TOTP records ([BROKER.md](BROKER.md)); [security-model.md](security-model.md#totp-secrets) has the
 limits.
 
+## Finding secrets in config files (extract)
+
+`tswap extract --dry-run [--json] [--prefix P] <file-or-folder ...>` reads YAML and JSON files, finds the secrets in
+them, names each one, and reports what a real run would do. **This version only does a dry run**: without
+`--dry-run` it refuses (exit code 1), and it never opens the vault or changes a file. It runs as the vault user and
+refuses sudo and elevation.
+
+**What it reads.** `.yaml`, `.yml`, `.json` and `.jsonc` files, named or found in a folder. A walk reads hidden
+folders too (`.github/`, `.circleci/`), never follows a symbolic link and skips `.git`. It lists, and does not read: a
+symbolic link (name its target instead), a file inside a `.git` folder, a file the operator's rules exclude, a FIFO,
+device or socket, a temporary file a crashed tswap write left, a Helm template (`*.tpl`, or a file under `templates/`
+beside `Chart.yaml`), a config file of another kind (`.toml`, `.env`, `.properties`, `.xml`, `values.yaml.bak`, …), a
+file with more than one hard link, one you don't own, a read-only one, one larger than 4 MiB (checked before it is
+parsed), one that isn't valid UTF-8, and one that isn't valid YAML or JSON (with the line and column when known). One
+known limit: YamlDotNet 18.1.1 refuses an anchored value inside a flow mapping followed by another entry
+(`{a: &x v, b: c}`), so such a file is listed as not valid YAML and not read; tswap refuses the file rather than guess.
+Other files met in a walk are only counted.
+
+**What it finds.** A value under a key whose words name a secret (`password`, `token`, `api_key`, `client_secrets`,
+`dbPassword`, …; a `name`/`value` pair counts by its name); a value with a secret's shape wherever it sits (a private
+key, a JWT, a vendor token such as `ghp_…` or `sk_live_…` even glued inside a longer word, an `AKIA` key, a URL with a
+password, `NAME=value` with a secret name, also once percent-decoded and without invisible characters); a value under
+`data:` or `stringData:` of a Kubernetes Secret; and a capability URL (a webhook, an `ntfy.sh` topic, a tunnel host,
+or any URL under a key such as `webhook_url`). One stated gap: an `sk-` or `hf_` token glued straight after a letter
+or digit (`revokedsk-…`) isn't found. A long random-looking value, a secret in a comment, or a
+long random-looking mapping key is reported as **suspicious**: it is listed but would not be stored. A mapping key
+with a secret's shape (`ghp_…: x`) is listed as left in place: it would be stored, but a marker can't replace a key.
+
+**What exclusions do.** A reference (`${VAR}`, `{{ .Values.x }}`, `vault:…`, `ref+…://…`), an empty value, a YAML
+null or boolean, and a key ending in `name`, `ref`, `file` or `path` or holding the word `existing` are not converted.
+An exclusion never hides a value with a secret's shape: that is listed, left in place.
+
+**What stays in place, and why.** A value that would be stored but can't be written back yet is listed as left in
+place, with the reason: a literal or folded block, a position (a sequence entry, a value with an anchor or tag, a
+value on its own line, a document root), a flow collection, marker-shaped text on its line, a YAML number with a
+leading zero, a Kubernetes `data:` value, or a mapping key. A value tswap can't store exactly (longer than 65,536
+characters, or a JSON string it can't decode) is left in place and not stored.
+
+**Names.** `<prefix>-[docN-]<key path>`: the prefix is `--prefix`, or the file's name without its extension (with the
+folder's name in front for a generic name such as `values.yaml`); each part lower-cased with other characters turned
+into `-`; over 64 characters a name is shortened with a hash; the same value twice gets one name.
+
+**Settings beside a secret.** A value such as `token_url`, `auth_host` or `password_length` next to a secret is stored
+as a secret too, and listed under "Possibly settings" with the rule an operator can add to keep it as a field on that
+secret instead (`sudo tswap extract rule add attach-setting '<file>#<key path>@<document>'`, not in this version: it
+needs the vault). Nothing is ever suggested for a value that may be a secret.
+
+**No value is printed.** No report line, `--json` field, warning or error holds a detected value, a derived form of
+one or the rule that matched (only `capability-url` is named). A key, path part or name that holds a value with a hit
+is printed as `[key]` (a name part as `key`), at any length; a key that holds any other value of the file as a whole
+word is printed that way too. What can still show, by design: an undetected secret glued inside a longer key word
+(`xhunter2y` beside `note: hunter2`); a value that spans a position or generated text (`items3` across `items[3]`);
+text tswap writes itself (a line number, a count, a fixed word or a name's hash) that happens to spell a value; a key
+holding a value in an encoding no form covers (hex, base32, wrapped base64); and file and folder names, which are
+printed as they are.
+
+**The report and `--json`.** Each file with something to say gets a block (`✓` would convert, `⚠` left in place, `?`
+suspicious), then the summary, a warning when the files are in a git work tree (rewriting them doesn't remove the
+values from history), and `Nothing was changed`. `--json` prints one object: `dryRun`, `gitWorkTree`,
+`operatorRules` (`applied`, `none`, `ignored`, `unverified`, `unsupported`) and its reason, `files`, `items`,
+`notes`, `possiblySettings` and `summary`.
+
+**Exit codes.** 1: a usage error, sudo, no `--dry-run`, a missing path, a rules file that isn't valid, an internal
+error (stdout stays empty). 3: a value would be left in place. 2: otherwise, a suspicious value, a file not read, or
+the operator's rules not applied. 0: otherwise.
+
+**The operator's rules.** `/etc/tswap/detection-rules.json` (root-owned, on Linux and macOS) adds key words, value
+prefixes, key and path exclusions and attach entries for every user's `extract`. tswap reads it only when every
+folder above it and the file itself are root's and not writable by group or others, and on Linux only when it can
+prove it runs in the system's own user and mount namespaces (Linux 6.17 or later, on the host, outside any
+container): elsewhere it says so, applies its built-in rules only and exits at least 2. Windows reads no rules file.
+`tswap extract rule list` shows the built-in lists, the operator file (never an attach entry's MAC) and the current
+work tree's file. `sudo tswap extract rule add|remove key-word|value-prefix|exclude-key|exclude-path <text>` and
+`sudo tswap extract rule remove attach-setting <location>` change it. A rule is a word or a short prefix, never a
+whole value: it sits in argv, your shell history and a world-readable file. A repository may hold
+`.tswap/detection.json` at its work tree's root with `key_words` only; anything else in it stops the run.
+
 ## Environment variables
 
 | Variable | Effect |
@@ -1010,6 +1313,10 @@ if there is none and `TSWAP_CONFIG_DIR` isn't set.
 | Linux | `$XDG_CONFIG_HOME/tswap/` (only an absolute `XDG_CONFIG_HOME` counts), else `~/.config/tswap/` |
 | macOS | `~/Library/Application Support/tswap/` (also under sudo; see the macOS note under [Environment variables](#environment-variables)) |
 | Windows | `%APPDATA%\tswap\` |
+
+`extract`'s rules live outside the config directory: `/etc/tswap/detection-rules.json` and its lock
+`/etc/tswap/detection-rules.json.lock` (Linux and macOS, root's; `extract rule add|remove` writes them), and
+`.tswap/detection.json` at a repository's work-tree root (`key_words` only).
 
 The kinds of vault, in the words these pages use:
 

@@ -34,4 +34,10 @@ public interface ISecretLookup
     /// refuses <c>:discarded</c> anyway).
     /// </summary>
     bool HasDiscardedValue(string name) => false;
+
+    /// <summary>
+    /// Brief T73 (#171, D9): the value of <paramref name="name"/>'s live field <paramref name="field"/> (visible metadata,
+    /// no value decrypted), or null when the secret or the field doesn't exist. Null by default (test fakes).
+    /// </summary>
+    string? FieldValue(string name, string field) => null;
 }
