@@ -165,8 +165,9 @@ public static class SettingShapes
 
     /// <summary>D10 over a scan's items.</summary>
     public static Settings Run(IReadOnlyList<ExtractItem> items, OutputRedaction redaction, OperatorRules operatorRules,
-        ProcessHardening.Platform platform, IReadOnlyList<ScannedFile> files)
+        ProcessHardening.Platform platform, IReadOnlyList<ScannedFile> files, IExtractVault? vault = null)
     {
+        vault ??= ExtractVault.Empty;
         var settings = new Settings([], [], []);
         var values = items.Where(i => i.Source is ItemSource.Value && i.Scalar is not null).ToList();
         var candidates = new Dictionary<ExtractItem, Candidate>();

@@ -58,17 +58,16 @@ public class VaultFreeCommandTests
     {
         var vaultFree = CommandRegistry.All.Where(c => !c.NeedsVault).Select(c => c.Name).Order().ToArray();
 
-        Assert.Equal(["completion", "extract", "installscript", "prompt", "prompt-hash", "version", "yubikey"], vaultFree);
+        Assert.Equal(["completion", "installscript", "prompt", "prompt-hash", "version", "yubikey"], vaultFree);
     }
 
     [UnixFact]
     public void EveryVaultFreeCommand_WorksWithoutAHomeFolder()
     {
         // yubikey setup always ends in a refusal in test mode (the test key's slot is configured and can't be
-        // programmed): YubiKeySetup_WithoutAHomeFolder_ChecksNoVaultAndGoesOn covers it. extract (brief T72b) needs a
-        // path and its seams: ExtractRuleList_WithoutAHomeFolder_ResolvesNoConfigFolder and
-        // Extract_WithoutAHomeFolder_ReadsNoConfigFolder cover it.
-        foreach (var command in CommandRegistry.All.Where(c => !c.NeedsVault && c.Name is not ("yubikey" or "extract")))
+        // programmed): YubiKeySetup_WithoutAHomeFolder_ChecksNoVaultAndGoesOn covers it. (Brief B3a: extract needs the
+        // vault now, so it is no longer vault-free.)
+        foreach (var command in CommandRegistry.All.Where(c => !c.NeedsVault && c.Name is not "yubikey"))
         {
             string[] args = command.Name == "completion" ? [command.Name, "bash"] : [command.Name];
             var (exit, _, stderr) = Run(new(), args);
@@ -91,8 +90,13 @@ public class VaultFreeCommandTests
         Assert.DoesNotContain("config folder", stderr);
     }
 
-    /// <summary>Brief T72b (#171): a dry run on a clean file reads no config folder (no home folder needed).</summary>
-    [UnixFact]
+    /// <summary>
+    /// Brief T72b (#171), changed by brief B3a (owner-sanctioned 2026-12-07): a dry run opens the vault's metadata, so
+    /// without a home folder it refuses with the config-folder text, before any input is read. Linux only, as
+    /// <see cref="VaultCommand_WithoutAHomeFolder_SaysItCannotDetermineTheConfigFolder"/>: on macOS .NET finds Application
+    /// Support without HOME, so the run would reach the real user's folder.
+    /// </summary>
+    [LinuxFact("only there does a missing HOME leave no config folder")]
     public void Extract_WithoutAHomeFolder_ReadsNoConfigFolder()
     {
         if (Environment.IsPrivilegedProcess)
@@ -100,6 +104,8 @@ public class VaultFreeCommandTests
         var dir = Directory.CreateTempSubdirectory("tswap-vaultfree-extract-");
         var harden = TswapCli.Commands.ExtractCommand.Harden;
         TswapCli.Commands.ExtractCommand.Harden = _ => { };
+        var read = 0;
+        TswapCore.Extract.ExtractInputs.BufferObserverForTests = _ => read++;
         try
         {
             var file = Path.Combine(dir.FullName, "clean.yaml");
@@ -107,11 +113,13 @@ public class VaultFreeCommandTests
             using var seams = new Extract.RulesSeams(Extract.RulesSeams.Fake(new Extract.FakeRulesFileSystem()));
             var (exit, _, stderr) = Run(new(), "extract", "--dry-run", file);
 
-            Assert.True(exit == 0, $"exit {exit}: {stderr}");
-            Assert.DoesNotContain("config folder", stderr);
+            Assert.True(exit == 1, $"exit {exit}: {stderr}");
+            Assert.Contains("Cannot determine the config folder", stderr);
+            Assert.Equal(0, read);
         }
         finally
         {
+            TswapCore.Extract.ExtractInputs.BufferObserverForTests = null;
             TswapCli.Commands.ExtractCommand.Harden = harden;
             dir.Delete(true);
         }

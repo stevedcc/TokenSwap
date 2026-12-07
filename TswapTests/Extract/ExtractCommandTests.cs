@@ -24,7 +24,7 @@ internal static class ExtractTestText
 /// </summary>
 internal sealed class ScanFixture : IDisposable
 {
-    public readonly FleetMachine Machine = new("extract");
+    public readonly FleetMachine Machine = new("extract", SimulatedYubiKeyService.WithKeys(RecordVaultTestSupport.SerialA));
     public readonly string Root;
     public readonly List<string> Hardened = [];
     public FakeRulesFileSystem Rules = new();
@@ -34,8 +34,23 @@ internal sealed class ScanFixture : IDisposable
     public bool WorkTree = true;
     private readonly Action<Action<string>> _harden = ExtractCommand.Harden;
 
-    public ScanFixture()
+    /// <summary>Brief B3a (#171): the fixed time every scan's vault sees (setup, not an assertion).</summary>
+    public static readonly DateTimeOffset Now = new(2026, 12, 7, 12, 0, 0, TimeSpan.Zero);
+
+    /// <summary>Brief B3a: the vault key (null without a vault), for tests that read or plant records.</summary>
+    public readonly byte[] VaultKey = null!;
+
+    /// <param name="vault">Brief B3a: false leaves the machine without a vault (a row that can't unlock).</param>
+    public ScanFixture(bool vault = true)
     {
+        // Brief B3a (#171), D1.4: every scan opens the vault, so the machine has a record vault and a fixed clock.
+        Machine.Clock = () => Now;
+        if (vault)
+        {
+            VaultKey = RecordVaultTestSupport.VaultKey(Machine, RecordVaultTestSupport.InitRecordVault(Machine));
+            // Unlocked once, as a user's vault has been: the first unlock on a machine writes its remembered slots and seen state.
+            Machine.Ok("", "names");
+        }
         Root = ExtractFileFacts.Instance.RealPath(Directory.CreateTempSubdirectory("tswap-scan-").FullName)!;
         Directory.CreateDirectory(Path.Combine(Root, ".git"));
         Machine.CurrentDirectory = () => Root;

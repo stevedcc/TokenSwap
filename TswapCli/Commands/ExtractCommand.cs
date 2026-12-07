@@ -1,6 +1,7 @@
 using TswapCore;
 using TswapCore.Agent;
 using TswapCore.Extract;
+using TswapCore.Fingerprints;
 
 namespace TswapCli.Commands;
 
@@ -20,8 +21,11 @@ internal sealed class ExtractCommand : ICliCommand
 
     public bool RequiresSudo => false;
 
-    /// <summary>T72b opens no vault, and the <c>rule</c> commands must never resolve the user's config folder (B3: true).</summary>
-    public bool NeedsVault => false;
+    /// <summary>
+    /// Brief B3a (#171), D1: every scan opens the vault (metadata only); the <c>rule</c> commands never touch
+    /// <c>ctx.Storage</c>, so they still resolve no config folder.
+    /// </summary>
+    public bool NeedsVault => true;
 
     /// <summary>D8: hardening, replaced by in-process tests (the test host must stay dumpable).</summary>
     internal static Action<Action<string>> Harden = ProcessHardening.HardenExtract;
@@ -86,6 +90,10 @@ internal sealed class ExtractCommand : ICliCommand
 
     public const string PrefixEmpty = "--prefix leaves nothing once it is made a name part ([a-z0-9_-]).";
 
+    /// <summary>
+    /// Brief B3a (#171), D1: privilege, options, the vault (metadata only, its own lines held until the matcher exists),
+    /// hardening after the unlock, then the scan, the report rendered whole, the held lines flushed, and stdout.
+    /// </summary>
     private int Scan(CommandContext ctx, string[] args)
     {
         if (ctx.ElevationLookup?.Invoke() ?? Environment.IsPrivilegedProcess)
@@ -93,19 +101,103 @@ internal sealed class ExtractCommand : ICliCommand
         var (dryRun, json, prefix, paths) = Options(ctx, args);
         if (!dryRun)
             throw new TswapException(DryRunOnly);
-        Harden(line => ctx.Console.Error.WriteLine(line));
-        var request = new ExtractRequest(paths, ctx.Env.CurrentDirectory(), prefix, FileFactsForTests ?? ExtractFileFacts.Instance,
-            line => ctx.Console.Error.WriteLine(line));
-        var result = ExtractScan.Run(request);
-        var exit = ExitCode(result);
-        if (json)
-            ctx.Console.Out.WriteLine(System.Text.Json.JsonSerializer.Serialize(Json(result), CliJsonContext.Default.ExtractReport));
-        else
-            // Rendered whole before the first write, so a failure while rendering leaves stdout empty (exit 1 means empty).
-            foreach (var line in TextReport(result).ToList())
-                ctx.Console.Out.WriteLine(line);
-        return exit;
+        var store = ctx.Storage as RecordVaultStore ?? throw new TswapException("This command needs a record vault.");
+        // D1 (GLM r5 C-1): the vault's own lines are held from before the unlock, as B6's D8a.
+        var held = new HeldOutput();
+        var scope = store.HoldWarnings(held, held.Hold);
+        VaultView? view = null;
+        FingerprintKeys? keys = null;
+        SecretMatcher? matcher = null;
+        var flushed = false;
+        try
+        {
+            // D1.4: the run's only agent or broker connection; a refusal of the vault comes before any rules-file access.
+            var config = ctx.Storage.LoadConfig();
+            var key = ctx.Unlock(config);
+            view = ctx.OpenVault(key, held);
+            keys = FingerprintKeys.Derive(key);
+            matcher = FingerprintRedaction.Matcher(ctx, view, keys, "extract", changesFile: !dryRun);
+            try
+            {
+                // D1.5: hardening right after the unlock, before any input is read.
+                Harden(line => ctx.Console.Error.WriteLine(line));
+                var vault = new ExtractVaultView(view, keys, matcher);
+                var request = new ExtractRequest(paths, ctx.Env.CurrentDirectory(), prefix, FileFactsForTests ?? ExtractFileFacts.Instance,
+                    line => ctx.Console.Error.WriteLine(line)) { Vault = vault, RealRun = !dryRun };
+                var result = ExtractScan.Run(request);
+                var exit = ExitCode(result);
+                // D1.10: the whole report rendered before anything is written or printed.
+                var report = Render(result, json);
+                flushed = true;
+                FlushAll(ctx, held, view, matcher);
+                foreach (var line in report)
+                    ctx.Console.Out.WriteLine(line);
+                return exit;
+            }
+            catch (TswapException ex)
+            {
+                // B6's post-matcher rule: a message is printed only through the vault matcher's RedactName.
+                throw new TswapException(matcher.RedactName(ex.Message), ex.ExitCode, ex);
+            }
+        }
+        finally
+        {
+            try
+            {
+                if (!flushed)
+                {
+                    try
+                    {
+                        FlushAll(ctx, held, view, matcher);
+                    }
+                    catch (Exception e) when (matcher is not null && e is not OperationCanceledException)
+                    {
+                        // An error is in flight; this one can't be redacted into it, so it is dropped.
+                    }
+                }
+            }
+            finally
+            {
+                scope.Dispose();
+                keys?.Dispose();
+                view?.Dispose();
+            }
+        }
     }
+
+    /// <summary>The report as lines: the text report, or the one JSON document.</summary>
+    private static List<string> Render(ExtractScanResult result, bool json)
+    {
+        ReportTemplates.RenderFaultForTests?.Invoke(1);
+        return json
+            ? [System.Text.Json.JsonSerializer.Serialize(Json(result), CliJsonContext.Default.ExtractReport)]
+            : TextReport(result).ToList();
+    }
+
+    /// <summary>B6's flush: the format 2 warning, the held lines redacted, then the conflict summary; without a matcher, one fixed line.</summary>
+    private static void FlushAll(CommandContext ctx, HeldOutput held, VaultView? view, SecretMatcher? matcher)
+    {
+        if (view is not null)
+            FingerprintTexts.WarnFormatTwo(ctx.Console.Error, ctx.Prefix, view.FormatTwoDecoded, FormatTwoUse.Read);
+        if (matcher is null || view is null)
+        {
+            if (held.Count > 0)
+                ctx.Console.Error.WriteLine(WithheldLine(ctx.Prefix, held.Count));
+            return;
+        }
+        foreach (var item in held.Items)
+        {
+            if (item.Record is { } record)
+                ConflictWarnings.ForSecret(ctx, record, matcher.RedactName);
+            else
+                ctx.Console.Error.WriteLine(Validation.TerminalSafeLine(matcher.RedactName(item.Text!)));
+        }
+        ConflictWarnings.Summary(ctx, view.LoadAll(FormatTwoRecords.Skip).Records, matcher.RedactName);
+    }
+
+    /// <summary>B6's withheld line, for extract: the held lines' count, and where to see them.</summary>
+    public static string WithheldLine(string prefix, int count) =>
+        $"⚠ {count} vault notice(s) withheld: tswap couldn't check them for stored values. Run '{prefix} conflicts' to see them.";
 
     /// <summary>D1.3: <c>--dry-run</c>, <c>--json</c> and <c>--prefix P</c>, strictly, anywhere before <c>--</c>.</summary>
     private (bool DryRun, bool Json, string? Prefix, List<string> Paths) Options(CommandContext ctx, string[] args)
@@ -223,10 +315,13 @@ internal sealed class ExtractCommand : ICliCommand
         }
         var c = Counts(result);
         yield return "";
+        object[] numbers = c.Vault > 0
+            ? [c.Converted, c.New, c.Run, c.Vault, c.LeftInPlace, c.NotStored, c.Suspicious, c.FilesNotRead, c.Other]
+            : [c.Converted, c.New, c.Run, c.LeftInPlace, c.NotStored, c.Suspicious, c.FilesNotRead, c.Other];
         yield return ReportTemplates.Fill(string.Format(ReportTemplates.Summary,
                 c.LeftInPlace == 1 ? "plaintext secret" : "plaintext secrets", c.Suspicious == 1 ? "suspicious value" : "suspicious values",
-                c.FilesNotRead == 1 ? "file" : "files", c.Other == 1 ? "file" : "files"),
-            c.Converted, c.New, c.Reused, c.LeftInPlace, c.NotStored, c.Suspicious, c.FilesNotRead, c.Other);
+                c.FilesNotRead == 1 ? "file" : "files", c.Other == 1 ? "file" : "files", c.Vault > 0 ? ReportTemplates.VaultClause : ""),
+            numbers);
         if (result.GitWorkTree)
             yield return ReportTemplates.GitWarning;
         yield return ReportTemplates.DryRunLine;
@@ -249,11 +344,17 @@ internal sealed class ExtractCommand : ICliCommand
     {
         switch (item.Action)
         {
+            case ItemAction.Converted when item.Reused is "previous":
+                return ReportTemplates.Fill(item.Burned ? ReportTemplates.ConvertedPreviousBurned : ReportTemplates.ConvertedPrevious,
+                    item.Line, item.KeyPathText, item.Name!, item.Name!);
             case ItemAction.Converted:
                 var template = item.Reused == "run" ? ReportTemplates.ConvertedRun
+                    : item.Reused == "vault" ? item.Burned ? ReportTemplates.ConvertedVaultBurned : ReportTemplates.ConvertedVault
                     : item.Judgement.CapabilityUrlCause ? ReportTemplates.ConvertedCapability
                     : ReportTemplates.ConvertedNew;
                 return ReportTemplates.Fill(template, item.Line, item.KeyPathText, item.Name!);
+            case ItemAction.LeftInPlace when item.SetAsideOn is { } secret:
+                return ReportTemplates.Fill(ReportTemplates.SetAside, item.Line, item.KeyPathText, secret, secret);
             case ItemAction.LeftInPlace when item.Reason == ItemReasons.NotStorable:
                 return ReportTemplates.Fill(ReportTemplates.NotStored, item.Line, item.KeyPathText);
             case ItemAction.LeftInPlace:
@@ -269,13 +370,18 @@ internal sealed class ExtractCommand : ICliCommand
         }
     }
 
-    private sealed record SummaryCounts(int Converted, int New, int Reused, int LeftInPlace, int NotStored, int Suspicious, int FilesRead,
-        int FilesNotRead, int Other);
+    /// <summary>D11 (B3a): <see cref="Run"/> counts <c>reused: run</c>, <see cref="Vault"/> <c>vault</c> and <c>previous</c>.</summary>
+    private sealed record SummaryCounts(int Converted, int New, int Run, int Vault, int LeftInPlace, int NotStored, int Suspicious, int FilesRead,
+        int FilesNotRead, int Other)
+    {
+        public int Reused => Run + Vault;
+    }
 
     private static SummaryCounts Counts(ExtractScanResult result)
     {
         var converted = result.Items.Where(i => i.Action is ItemAction.Converted).ToList();
-        return new(converted.Count, converted.Count(i => i.Reused != "run"), converted.Count(i => i.Reused == "run"),
+        return new(converted.Count, converted.Count(i => i.Reused == "new"), converted.Count(i => i.Reused == "run"),
+            converted.Count(i => i.Reused is "vault" or "previous"),
             result.Items.Count(i => i.Action is ItemAction.LeftInPlace),
             result.Items.Count(i => i.Action is ItemAction.LeftInPlace && i.Reason == ItemReasons.NotStorable),
             result.Items.Count(i => i.Action is ItemAction.Suspicious),
@@ -291,7 +397,7 @@ internal sealed class ExtractCommand : ICliCommand
         foreach (var i in result.Items)
         {
             items.Add(new ExtractItemJson(i.File.DisplayPath.Text, i.Line, i.Column, i.KeyPathText.Text,
-                i.Document, i.Duplicate, ActionText(i.Action), i.Judgement.CapabilityUrlCause ? "capability-url" : null, i.Name?.Text,
+                i.Document, i.Duplicate, ActionText(i.Action), i.Judgement.CapabilityUrlCause ? "capability-url" : null, (i.Name ?? i.SetAsideOn)?.Text,
                 i.Name is null ? null : i.Reused, i.Action is ItemAction.LeftInPlace ? i.Reason : null, null));
             foreach (var w in result.WouldAttach.Where(w => w.Setting == i))
                 items.Add(new ExtractItemJson(i.File.DisplayPath.Text, i.Line, i.Column, i.KeyPathText.Text, i.Document, i.Duplicate,

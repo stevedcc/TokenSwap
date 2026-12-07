@@ -17,6 +17,18 @@ internal static class ReportTemplates
     public const string ConvertedNew = "  ✓ line <n>  <x> -> <x> (new): would convert";
     public const string ConvertedRun = "  ✓ line <n>  <x> -> <x> (same value as earlier in this run): would convert";
     public const string ConvertedCapability = "  ✓ line <n>  <x> -> <x> (new; a capability URL): would convert";
+
+    // Brief B3a (#171), D11: reuse from the vault (a dry run appends ": would convert").
+    public const string ConvertedVault = "  ✓ line <n>  <x> -> <x> (already in the vault): would convert";
+    public const string ConvertedVaultBurned = "  ✓ line <n>  <x> -> <x> (already in the vault, burned: rotate it): would convert";
+    public const string ConvertedPrevious =
+        "  ✓ line <n>  <x> -> <x>:previous (already in the vault as the value before <x>'s last rotation): would convert";
+    public const string ConvertedPreviousBurned =
+        "  ✓ line <n>  <x> -> <x>:previous (already in the vault as the value before <x>'s last rotation, burned: rotate it): would convert";
+
+    /// <summary>D11 (MiMo r2 M-7): a value a merge set aside; its reason stays <c>not-storable</c>.</summary>
+    public const string SetAside =
+        "  ⚠ line <n>  <x>: plaintext secret would be left in place: it is a value a merge set aside on <x> (see 'tswap conflicts <x>'). Move it out by hand, before anything else reads this file.";
     public const string WouldAttach = "      would attach (if the value is the one typed at rule add) to <x> as field <x>";
     public const string LeftStored = "  ⚠ line <n>  <x> -> <x>: plaintext secret would be left in place (would be stored). {0} {1}";
     public const string NotStored =
@@ -36,7 +48,13 @@ internal static class ReportTemplates
     public const string RuleNoteLine = "    {0}";
 
     public const string Summary =
-        "Summary (dry run): <n> would be converted (<n> new, <n> same value as earlier in this run), <n> {0} would be left in place (<n> not stored), <n> {1} would not be stored, <n> {2} not read, <n> other {3} not read (extract reads YAML and JSON only).";
+        "Summary (dry run): <n> would be converted (<n> new, <n> same value as earlier in this run{4}), <n> {0} would be left in place (<n> not stored), <n> {1} would not be stored, <n> {2} not read, <n> other {3} not read (extract reads YAML and JSON only).";
+
+    /// <summary>D11 (B3a): the summary's <c>{4}</c> when a converted item reuses a vault value.</summary>
+    public const string VaultClause = ", <n> already in the vault";
+
+    /// <summary>Test seam (B3a, D1.10): called before each rendering of the report (1: before any write; 2: after them).</summary>
+    internal static Action<int>? RenderFaultForTests;
     public const string GitWarning =
         "Warning: these files are in a git work tree. Rewriting them doesn't remove the values from git history: treat them as exposed, rotate them, and mark each one with 'tswap burn <name> <reason>'.";
     public const string DryRunLine = "Nothing was changed: these files still hold every value listed.";
@@ -123,7 +141,8 @@ internal static class ReportTemplates
     {
         var lines = new List<string>
         {
-            FileHeader, ConvertedNew, ConvertedRun, ConvertedCapability, WouldAttach, NotStored, Suspicious, NoteNotInFile,
+            FileHeader, ConvertedNew, ConvertedRun, ConvertedCapability, ConvertedVault, ConvertedVaultBurned, ConvertedPrevious,
+            ConvertedPreviousBurned, SetAside, WouldAttach, NotStored, Suspicious, NoteNotInFile,
             SettingsHeading, RuleLine, GitWarning, DryRunLine, "",
         };
         foreach (var (reason, sentence) in ReasonSentences)
@@ -150,7 +169,8 @@ internal static class ReportTemplates
             foreach (var b in new[] { "suspicious value", "suspicious values" })
                 foreach (var c in new[] { "file", "files" })
                     foreach (var d in new[] { "file", "files" })
-                        lines.Add(string.Format(Summary, a, b, c, d));
+                        foreach (var e in new[] { "", VaultClause })
+                            lines.Add(string.Format(Summary, a, b, c, d, e));
         lines.AddRange(ProbeReasons().Select(DetectionRulesFile.NotAppliedWarningTemplate));
         lines.AddRange(TrustReasons().Select(DetectionRulesFile.IgnoredWarningTemplate));
         return lines;

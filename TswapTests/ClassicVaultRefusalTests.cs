@@ -57,6 +57,8 @@ public sealed class ClassicVaultRefusalTests : IDisposable
         "broker" => [command, "serve"],
         "agent" => [command, "status"],
         "field" => [command, "show", "db"],
+        // Brief B3a (#171): extract opens the vault now, so the theory reaches the store through a dry run.
+        "extract" => [command, "--dry-run", Path.Combine(scratch, "file.yaml")],
         _ => [command],
     };
 

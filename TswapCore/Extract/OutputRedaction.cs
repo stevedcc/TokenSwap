@@ -87,14 +87,20 @@ public sealed class OutputRedaction
     private readonly Dictionary<string, bool> _named = new(StringComparer.Ordinal);
     private readonly SearchValues<string>? _rawSearch;
     private readonly SearchValues<string>? _namedSearch;
+    private readonly Func<string, bool>? _containsStored;
 
     /// <summary>A run with no members: nothing matches (paths, fixed text).</summary>
     public static OutputRedaction Empty { get; } = new([], []);
 
     /// <param name="s">S: hit values (and the other S members), matched by containment.</param>
     /// <param name="n">N: no-hit values, matched only as a whole token.</param>
-    public OutputRedaction(IEnumerable<string> s, IEnumerable<string> n)
+    /// <param name="containsStored">
+    /// Brief B3a (#171), D4: whether a text holds a stored value (the vault's <see cref="IExtractVault.ContainsStored"/>),
+    /// asked of a component's raw text and of D4's decoded copies; null: none.
+    /// </param>
+    public OutputRedaction(IEnumerable<string> s, IEnumerable<string> n, Func<string, bool>? containsStored = null)
     {
+        _containsStored = containsStored;
         foreach (var member in s.Where(m => m.Length > 0))
             Add(member, contained: true);
         foreach (var member in n.Where(m => m.Length > 0))
@@ -206,6 +212,12 @@ public sealed class OutputRedaction
 
     /// <summary>A path or file name: exempt, never judged, rendered through <see cref="Validation.TerminalSafeLine"/>.</summary>
     public static RedactedText Path(string path) => RedactedText.Factory.Make([new(RedactedPartKind.Path, Safe(path))]);
+
+    /// <summary>
+    /// Brief B3a (#171), D11: a secret's name from the vault, given already through the vault matcher's
+    /// <see cref="SecretMatcher.RedactName"/>: judged as one component, and <c>[name]</c> when D7's comparisons match it.
+    /// </summary>
+    public RedactedText VaultName(string redactedName) => Judged(redactedName) ?? Generated("[name]");
 
     /// <summary>One judged component (a field name, the advice's <c>&lt;k&gt;</c>): itself, or null when it matches.</summary>
     public RedactedText? Judged(string component) =>
