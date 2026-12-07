@@ -165,6 +165,18 @@ GLM r2 M1), so their `using` scopes close inside it. T72b's `InternalError` text
 after the commit. A process killed after the commit prints nothing; the agent rule (D13) treats that as "any other
 outcome".
 
+**The vault's own lines are held** (controller ruling on GLM r5 C-1): extract applies B6's D8a as built (B6 brief
+9786b3e, D8a and D11; B3a depends on that code and doesn't restate it). A `HeldOutput` scope opens before step 4's
+`ctx.Unlock`; the vault is opened with `ctx.OpenVault(key, held)` and the store's direct lines go through
+`RecordVaultStore.HoldWarnings(held, held.Hold)`. The hold stays open **through the vault write** (`OpenVaultForWrite`,
+staging, `Commit()` and the writer's `Dispose`), since the store prints there too. Once the matcher exists, held items
+are flushed in order, each text line as `Validation.TerminalSafeLine(matcher.RedactName(line))` and each conflict
+through `ConflictWarnings.ForSecret(ctx, record, matcher.RedactName)`, at the points B6 flushes (before stdout's
+report, and in the command's `finally`); when the matcher was never built, none is printed and B6's fixed withheld
+line takes their place. An exception before the matcher exists follows B6's pre-matcher rule (a reachable
+`TswapException` as today, any other as a fixed text with its type name only); one after it, B6's post-matcher rule
+(`RedactName` over its message), except where D9 and D1 give extract's own texts. Row `HeldVaultLines` (Task 1).
+
 Every input is still read and judged before any output on stdout.
 
 ### D2. The vault in the scan: `IExtractVault`
@@ -300,7 +312,8 @@ Each planned record carries field edits, written with the value (new) or as a me
   `FieldRules.ValidateValue` refuses it (a control, format or private-use character from a folder name or key);
   `FieldSecretCheck.Refusal(Vault.Index, <this run's planned values' index>, name, "consumers", value)` refuses it. The
   note is `consumers-skipped` (`{ code, path, line, keyPath, document, duplicate, name }`; text: `  · line <n>  <x>:
-  not recorded in <x>'s consumers field (too long, a character a field can't hold, or a stored value in it)`). A note
+  not recorded in <x>'s consumers field (too long, a character a field can't hold, or a stored value in it)`, the
+  first hole the item's rendered key path and the second the record's name, never the line itself; MiMo r5 M-8). A note
   never changes the exit code.
 - **`kind`**, new secrets only, from a **built-in** rule, the first that applies **(B3a: the order; and a deviation,
   GLM M8: the design says "the matched K word"; B3a looks at the last key's words, where a K word matches except
@@ -368,7 +381,7 @@ with at least one converted item:
 - **The trial fill** (design, "The rewrite" 1) **(B3a: whole first, bounded)**, per file:
   1. If the rewrite with every candidate is longer than `MarkerFill.MaxLength`, every candidate in that file is left
      in place, `style-not-exact`, stored, and steps 2-4 are skipped (GLM M9). Their line uses its own sentence,
-     `TooLongSentence` = `Written back with markers, the file would be over 4 MiB, the most tswap fills.` (MiMo r4 F2);
+     `TooLongSentence` = `Written back with markers, the file would be over 4 MiB, the largest file tswap fills.` (MiMo r4 F2);
      the `--json` reason stays `style-not-exact`.
   2. `FillInserted` over all inserted markers. If it passes, every candidate stays converted.
   3. If it throws `MarkerStyleException`, each candidate is tried alone (a rewrite with only its edit). Each that throws
@@ -506,16 +519,24 @@ any report rendered):
    fails (the file deleted, unreadable, any exception but `OperationCanceledException`) is `write-failed`.
 2. **The write:** the rewritten text's UTF-8 bytes (the BOM kept as read) go to the entry's **real path**
    (`InputEntry.RealPath`) through **`DirectoryOwnerMatcher.ReplaceUserFile(path, bytes)`** (new, in `FileOwnership.cs`,
-   below). The byte array is zeroed after the call, whatever its outcome: it holds every value left in place (GLM r4
-   M-3; the string it came from can't be zeroed, like every parser string).
+   below). The byte array is zeroed in a `finally` around the call, so also when an `OperationCanceledException`
+   escapes it: it holds every value left in place (GLM r4 M-3, GLM r5 M-9; the string it came from can't be zeroed, like
+   every parser string).
 3. **`ReplaceUserFile`, the one rule for both platforms** (controller ruling on GLM r4 C-1): **the temporary file is
    deleted only when the target is confirmed present and no backup of it exists; otherwise nothing is deleted, and the
    outcome says where every copy is.** It returns a `ReplaceOutcome` (`Replaced`, `Unchanged`, `OriginalAtBackup`,
-   `Unknown`) carrying the temporary and backup paths; it never throws for a failed replace (any exception from a step
+   `Unknown`) carrying the temporary and backup paths and a `TemporaryLeft` flag (a delete of the temporary that was
+   allowed but failed: the copy is reported, nothing else is deleted; GLM r5 I-2, MiMo r5 M-3); it never throws for a failed replace (any exception from a step
    is caught there and turned into an outcome; `OperationCanceledException` is not caught).
    - **Names.** The temporary file is `<name>.<12 upper-case hex>.tmp` beside the target (as today's crash
-     temporaries), created exclusive, 0600 on Unix. On Windows the backup is another name of the same pattern, so a
-     rerun's walk lists whichever is left as a crash temporary (`IsCrashTemporary`) and never reads it.
+     temporaries), created exclusive, 0600 on Unix. On Windows it is created with an owner-only DACL, inheritance
+     protected, built as `WindowsPrivateFolder.TryCreate` (`TswapCli/FilledFiles.cs:313`) builds its current-user-only
+     folder's ACL but for a file (a `FileSecurity` granting the current user only, passed at creation), so the values left in
+     place are no wider readable than on Unix until `File.Replace` merges the original's DACL onto it (GLM r5 M-5, MiMo
+     r5 M-6). On Windows the backup is another name of the same pattern; `ReplaceFileW` gives it the replaced file's
+     protection. A rerun's walk lists whichever is left as a crash temporary (`IsCrashTemporary`) and never reads it
+     (see "Crash leftovers" below). The names are 17 characters longer than the target's, so a name near the file
+     system's limit fails as `Unchanged` (`the write failed`) on every run, never a loss (GLM r5 M-8).
    - **Unix:** write and `fsync` the temporary file; compare its `fstat` gid with the original's and call
      `fchown(fd, -1, gid)` **only when they differ** (MiMo r3 M-4); then `fchmod` to the original's mode, **after** the
      chown, since a chown clears set-id bits; then `fstat` again and require the mode to be exactly the original's
@@ -525,7 +546,9 @@ any report rendered):
      A failed gid change (`EPERM`) gives `Unchanged` with the group text; a mode that didn't stick, `Unchanged` with the
      mode text; any other failure before the rename, `Unchanged`. A failed `rename` leaves the target as it was by
      POSIX; the temporary file is still deleted only after `lstat` confirms the target present, else the outcome is
-     `Unknown` and the temporary file is kept.
+     `Unknown` and the temporary file is kept. **After a successful `rename`** the outcome is `Replaced` whatever
+     follows: a failed folder `fsync` (a write-and-search-only folder fails it every time) doesn't change it, since the
+     data was `fsync`ed before the rename (GLM r5 M-3, MiMo r5 M-2).
    - **Windows:** verified in the .NET source (`System.Private.CoreLib/src/System/IO/FileSystem.Windows.cs`,
      `ReplaceFile`): `File.Replace(src, dest, backup)` passes `dwReplaceFlags` 0 to `ReplaceFileW`
      (`REPLACEFILE_IGNORE_MERGE_ERRORS` only with `ignoreMetadataErrors: true`). Win32's `ReplaceFileW` documentation
@@ -537,10 +560,13 @@ any report rendered):
      `File.Replace(tmp, target, backup)`, which keeps the ACL, attributes and the other items the Win32 remarks list.
      - On success it deletes the backup. If that delete fails, the outcome is `Replaced` with the backup path kept: the
        file is rewritten, but the backup still holds the original's plaintext (below).
-     - On failure it probes `target`, `tmp` and `backup` with `File.Exists` (a probe that throws counts as "unknown"):
-       target present and no backup → `Unchanged`, and the temporary file is deleted; target present and a backup
-       present, or any probe unknown → `Unknown`, nothing deleted; target absent and the backup present →
-       `OriginalAtBackup`, nothing deleted; target and backup both absent → `Unknown`, nothing deleted.
+     - On failure it probes `target`, `tmp` and `backup` with a **three-state probe** (GLM r5 M-2, MiMo r5 M-4):
+       `File.GetAttributes` returning is present, `FileNotFoundException` or `DirectoryNotFoundException` is absent,
+       any other exception is unknown (`File.Exists` can't be used: it answers false for "can't tell"). Then: target
+       present, temporary absent and backup present → the replace finished: `Replaced` with the backup kept (GLM r5
+       M-11); target present and no backup → `Unchanged`, and the temporary file is deleted; target present and a
+       backup present otherwise, or any probe unknown → `Unknown`, nothing deleted; target absent and the backup
+       present → `OriginalAtBackup`, nothing deleted; target and backup both absent → `Unknown`, nothing deleted.
    - **`WriteAtomic` is untouched** **(B3a: the smaller safe change)**: it serves the vault's own files, `config.json`,
      the broker config and the seen-state files (`Storage.cs`, `BrokerConfigFile.cs`, `LegacyKeySweeper.cs`,
      `SeenState.cs`, `RecordVaultStore*.cs`, `DurableFileWriter.cs`, `RememberedYubiKeySlots.cs`, `InitCommand.cs`,
@@ -556,12 +582,28 @@ any report rendered):
    `write-failed` with `the replace failed and tswap couldn't tell which copy is where; it deleted nothing. Check <x>,
    <x> and <x>.` (the target, the temporary and the backup paths, the last only on Windows). Every path and `<group>`
    passes `Validation.TerminalSafeLine`; `<group>` is `UnixGroups.Name(gid)` (new, beside `UnixOwnership`:
-   `getgrgid_r`, null when none) or the number. No exception message is printed. Each such file's items are left in
-   place with reason `write-failed`. Each text is a `ReportTemplates` line, listed in `ReportTemplates.Lines`.
+   `getgrgid_r`, null when none) or the number, and the group name also passes through the vault matcher's
+   `RedactName` first (MiMo r5 I-2: a system-supplied name could spell a stored value). No exception message is printed.
+   Each such file's items are left in place with reason `write-failed`. A `TemporaryLeft` outcome adds the file line
+   `<x>: tswap couldn't delete its temporary copy <x>, which holds this file's values left in place: delete it by
+   hand.`, whatever the other outcome. Each text is a `ReportTemplates` line, listed in `ReportTemplates.Lines`.
+   - **`--json`** (GLM r5 I-1, MiMo r5 M-7): each outcome other than a plain `Replaced` or `Unchanged` adds a note
+     `{ code, path, copies }`, `copies` holding `target`, `temporary` and `backup` paths as they apply (paths are T72b's
+     exempt class; each through `Validation.TerminalSafeLine` as every JSON path is). Codes: `backup-left`,
+     `original-at-backup`, `replace-unknown`, `temporary-left`, `group-not-kept`, `mode-not-kept` (the last two with
+     no `copies`; the group's name is not in the JSON). A note never changes the exit code; the items' `write-failed`
+     already makes it 3.
+   - **Crash leftovers** (MiMo r5 I-1, GLM r5 M-10): a process killed between the replace and the backup delete leaves
+     the backup, the original's complete plaintext, under the crash-temporary pattern; one killed before the rename or
+     replace leaves the temporary, which holds every value left in place. The next walk lists either with T72b's
+     `crash-temporary` line, which B3a words as `<x>: not read (a temporary file a crashed tswap write left; it may hold
+     a file's original plaintext secrets: check it, then delete it by hand)`, naming the path (the display path, as
+     every not-read line does). Task 9's docs say the same.
 5. **Exceptions in this loop** (controller ruling on MiMo r4 F1, GLM r4 I-2): every exception **other than
-   `OperationCanceledException`** is caught per file: that file is `write-failed` (`Unknown` when it came from inside
-   `ReplaceUserFile`'s caller after the call began), the loop goes on to the next file, and the run continues to the
-   second rendering (exit 3). An `OperationCanceledException` stops the loop: this file and every later one are
+   `OperationCanceledException`** is caught per file: that file is `write-failed` with `the write failed` (an
+   exception here can only come from extract's own code around the call, since `ReplaceUserFile` turns its own failures
+   into outcomes; GLM r5 M-4, MiMo r5 M-5), the loop goes on to the next file, and the run continues to the second
+   rendering (exit 3). An `OperationCanceledException` stops the loop: this file and every later one are
    `write-failed`, and it reaches D1's after-commit catch (`PartialLine`, exit 3).
 
 ### D11. The report
@@ -598,8 +640,12 @@ and listed in `ReportTemplates.Lines` (so T72b's invariant test reads them):
   comment, a key or a larger value, which a marker can't name.` (the `-> <x>` names the secret); `changed` `The file
   changed while extract ran, so it wasn't rewritten; run extract again.`; `write-failed` `The file couldn't be
   rewritten.` The advice for `elsewhere` and `write-failed` items is `MoveOut`; a `changed` item has none.
-- **File lines:** `<x>: not rewritten (it changed while extract ran)` and `<x>: not rewritten ({0})` with D10's two
-  texts, before that file's items.
+- **File lines:** `<x>: not rewritten (it changed while extract ran)`; `<x>: not rewritten ({0})` with each of D10.4's
+  `Unchanged`, `OriginalAtBackup` and `Unknown` texts; and D10.4's two lines for a rewritten file (`backup-left`,
+  `TemporaryLeft`); before that file's items (GLM r5 M-1, MiMo r5 M-1).
+- **Every name or text from the vault or the system goes through `RedactName`** (MiMo r5 I-2): vault names (above),
+  the vault's held lines (D1), a writer `TswapException`'s text (D9) and the group name (D10.4). Paths stay T72b's
+  exempt class. The full list of print sites is a frozen-brief requirement (below).
 - **Summary, real run:** `Summary: <n> converted (<n> new, <n> same value as earlier in this run{0}), <n> {1} left in
   place (<n> not stored), <n> {2} not stored, <n> {3} not read, <n> other {4} not read (extract reads YAML and JSON
   only).` **(B3a)** `{0}` is `, <n> already in the vault` when that count is above 0, and empty otherwise; it counts
@@ -672,6 +718,7 @@ by T72b's `DryRunOnly` until Task 7, D2, D3, D11's reuse lines).
 | `Summary_VaultCountOnlyWhenAboveZero` | with and without a vault match | the `, <n> already in the vault` clause appears only with one |
 | `Json_ReusedValues` | the above | `reused` ∈ {`new`,`run`,`vault`,`previous`}; summary `reused` counts run + vault + previous |
 | `NoValueInOutput` | every row above | I4 (the T72b invariant test's matcher) over stdout, stderr and `--json` |
+| `HeldVaultLines` | a record whose name contains another secret's stored value (`admin-token` beside a stored `admin`) plus a conflict copy that makes the store print a copy note and `ForSecret`'s line; once with a working vault, once with a record made unreadable so the matcher is never built | first: the lines appear after the matcher exists, the name redacted, I4 over stderr; second: B6's withheld line only, no name |
 | `ConflictSummary` | a record with a value a merge set aside | `ConflictWarnings.Summary`'s line on stderr, as `tocomment` prints it |
 | `ReportRenderedBeforeWrite` | a `ReportTemplates` seam that throws while rendering (dry run) | exit 1, T72b's internal-error text, nothing read after the plan, nothing written |
 
@@ -877,12 +924,20 @@ Write the tests, run them and quote the failures, then write the code (D1, D9, D
 | `Replace_1176` [Windows] | a seam failing with 1176, both files keeping their names (a backup name was given) | `Unchanged`, the temporary file deleted |
 | `Replace_1177` [Windows] | a seam failing with 1177: the target gone, the original at the backup name, the rewritten copy at the temporary name | `OriginalAtBackup`: nothing deleted; the text names the backup and the temporary file; both files still exist afterwards |
 | `Replace_OtherError` [Windows] | a seam failing with `ERROR_INVALID_PARAMETER`, both keeping their names | `Unchanged`, the temporary file deleted |
-| `Replace_ProbeThrows` [Windows] | a failure, then a probe that throws | `Unknown`, nothing deleted |
+| `Replace_ProbeThrows` [Windows] | a failure, then a probe seam whose `File.GetAttributes` throws `UnauthorizedAccessException` | `Unknown`, nothing deleted |
 | `Replace_BackupLeft` [Windows] | success, then a backup delete that fails | the file rewritten, the "couldn't delete <x>" line, exit 3 |
 | `Replace_RealBackupDeleted` [Windows] | a real successful replace | no file but the target is left; the target holds the rewritten bytes |
-| `RewrittenBytesZeroed` | a seam observing the array passed to `ReplaceUserFile` | all zero after the call, on success and on each failure outcome |
+| `RewrittenBytesZeroed` | a seam observing the array passed to `ReplaceUserFile` | all zero after the call, on success, on each failure outcome and when the seam throws `OperationCanceledException` |
+| `TemporaryNotDeleted` | a delete seam that fails for the temporary on an `Unchanged` outcome | the `TemporaryLeft` line naming the temporary; nothing else deleted; JSON note `temporary-left` with `copies.temporary` |
+| `Replace_FinishedDespiteError` [Windows] | a seam failing after the replace finished (target present, temporary gone, backup present) | `Replaced` with the backup kept: the backup line, exit 3 |
+| `RenameThenFsyncFails` [Unix] | a folder `fsync` seam that fails after a successful `rename` | `Replaced`, the file counted as rewritten |
+| `OutcomeNotes_Json` | each of the outcome seams above with `--json` | one note per outcome with its code and copy paths; `group-not-kept` and `mode-not-kept` without `copies`; I4 over the JSON |
+| `GroupNameRedacted` [Unix] | a group seam whose name equals a stored value, with `EPERM` | the group text with the name redacted |
+| `WindowsTempAcl` [Windows] | the temporary file during the write (a seam pauses after creation) | its DACL has the current user only, inheritance protected |
+| `CrashTemporaryText` | a crash temporary beside an input | the B3a wording naming the path |
 | `ReReadOverCap` | `BufferObserverForTests` grows the file past 4 MiB after its read | `changed`, the re-read stops at `MaxFileBytes + 1` |
 | `CaseSpellings_PlannedOnce` [Windows], [macOS] | `values.yaml` named as `values.yaml` and `Values.yaml` | planned once, one item per value, exit as for one file |
+| `SameFileIdOtherPath` | a `FileId` seam giving two different files the same ID | both planned (the paths differ ignoring case) |
 | `RawHit_OnATokenWithAnItem` | a stored value `...` and a file `a: !!str hunter2-long⏎...⏎` whose `a` is a `position` item | the `position` item stands; one more `elsewhere` item at the same line |
 | `RawHit_OnItsOwnConversion` | a raw hit mapped to a token converted with the same value | no extra item |
 | `ModeKept` [Unix] | mode 0640 | 0640 after |
@@ -991,8 +1046,10 @@ Write the test, run it and quote the failure, then write the text (D13).
 
 The docs say: a real run stores and rewrites YAML (JSON from B4), what reuse looks like, the five new reasons, the
 `extract` label on its fields, that a dry run now unlocks the vault, the two interim refusals (JSON, attach entries) as
-"this version", the git-history warning, what each `write-failed` text means and that a backup or temporary file it
-names holds the original's plaintext, and, after a `PartialLine`, that `check --plaintext` finds stored values only, so
+"this version", the git-history warning, what each `write-failed` text means, that a **backup** it names holds the
+original's plaintext and a **temporary** copy holds the rewritten text with every value left in place (GLM r5 M-10),
+that a crash temporary the walk lists may hold either, that a sync client or virus scanner holding the file can make a
+Windows replace fail (rerun; GLM r5 M-6, rejected as a retry: a retry would need a sleep), and, after a `PartialLine`, that `check --plaintext` finds stored values only, so
 the full picture (suspicious and `not-storable` values) needs extract run again (GLM r4 M-9). No security advisory or
 CVE id.
 
@@ -1018,8 +1075,10 @@ on all three unless it is marked **[Unix]** (`[UnixFact]`: skipped with a reason
   case, and macOS's `realpath` can do the same on a case-insensitive volume, so `Values.yaml` and `values.yaml` would be
   planned twice and the second write would meet `changed`. **(B3a)** `IExtractFileFacts` gains `FileId(path)` (Unix:
   `st_dev` and `st_ino` from `lstat`; Windows: the volume serial number and file index from
-  `GetFileInformationByHandle`, on the handle `LinkCount` opens), and `ExtractInputs` dedupes inputs by it as well as
-  by real path; rows `CaseSpellings_PlannedOnce` [Windows] and [macOS].
+  `GetFileInformationByHandle`, on the handle `LinkCount` opens), and `ExtractInputs` dedupes two inputs as one only
+  when their `FileId`s are equal **and** their real paths are equal ignoring case (GLM r5 M-7: the 64-bit Windows file
+  index may not be unique on ReFS, so the ID alone never merges two files); it also dedupes by equal real path as
+  before; rows `CaseSpellings_PlannedOnce` [Windows] and [macOS].
 - **Links.** Rows with symbolic links are [Unix] (creating one on Windows needs a privilege CI doesn't grant).
   **Hard links on Windows** (GLM r2 M8): T72b never asks `LinkCount` there (`ExtractInputs.cs:258`), so a real run
   would replace one link and leave the plaintext in the other. **(B3a)** `ExtractFileFacts.LinkCount` on Windows reads
@@ -1076,6 +1135,11 @@ on all three unless it is marked **[Unix]** (`[UnixFact]`: skipped with a reason
     ownership checks pass; with `--map-current-user` the uid is the user's own. The assertions (`unverified`, the
     reason, exit ≥ 2, no `/etc/tswap` in the trace) are unchanged. If a row can't open the vault inside its namespace,
     stop and report it: the unlock order (D1.4 before R5) must not be changed to make it pass.
+- **Found in the final round, awaiting the controller** (GLM r5 I-1, MiMo r5 I-1): `ExtractInvariantTests.Properties`
+  gains `copies` under `notes` and `FixedValues` the six outcome codes and the `copies` keys; any T72b test that
+  asserts the `crash-temporary` reason's old text (none found by grep in the T72b tests at cb6bc68 beyond templates the
+  test reads from `ReportTemplates`) changes with D10.4's wording. The implementer names each in its commit message;
+  any other assertion that would change is a stop-and-report.
 - **Setup, not assertions:** T72b's `ScanFixture` constructor initialises a record vault
   (`RecordVaultTestSupport.InitRecordVault(Machine)`) and sets `Machine.Clock` to a fixed time; the same in
   `ExtractInvariantTests`' and `SettingShapesTests`' command-level fixtures. `ClassicVaultRefusalTests.ArgsFor` gains
@@ -1195,6 +1259,28 @@ first, `rule add|move` second):
      the take-over text and leaves the terminal usable; `echo v | sudo tswap extract rule add …` writes nothing; a
      successful add, then a real run attaches, then a changed value gives `value-changed`.
 
+## Frozen at round 5
+
+The brief is frozen; the code review checks the rest. Open points, which the implementer treats as requirements and
+reports on in the commit messages:
+
+1. **Every print site, from `ctx.Unlock` to exit** (as B6's frozen requirement 1): grep every `WriteLine`, `Write` and
+   `throw` reachable in the extract run, in `ExtractCommand.cs`, `ExtractWrite.cs`, `ExtractVaultView.cs`,
+   `ExtractScan.cs` and the code it calls in `TswapCore/Extract/`, `FileOwnership.cs` (`ReplaceUserFile`,
+   `UnixGroups`), `RecordVaultStore*.cs`, `SeenState.cs`, `VaultView.cs`, `VaultWriter.cs`, `FingerprintRedaction.cs`
+   and `ConflictWarnings.cs`, and list how each is **held** (D1's hold), **exempt** (a fixed text, a count, a path, a
+   hashed file name) or **redacted** (`OutputRedaction` or `RedactName`). A line or message that escapes all three is a
+   stop-and-report.
+2. **B6 as built:** merge `origin/main` after B6 merges, and check `SecretMatcher.Matches`, `MatchedSpan`,
+   `RedactName`, `HeldOutput`, `RecordVaultStore.HoldWarnings`, `OpenVault(key, warnings)`,
+   `ConflictWarnings.Summary`/`ForSecret`'s redact parameter and `check --plaintext --json`'s `scanned` against D1,
+   D8, D11 and D13. A difference is a stop-and-report.
+3. **Every row's Windows and macOS behaviour** as stated under "Platforms"; a row that can't run on an OS returns early
+   only for the reasons the brief names.
+4. **`ReplaceUserFile`'s outcome table** is implemented exactly; no path deletes a file but the temporary (target
+   confirmed present, no backup) and the backup (after a successful replace).
+5. **No existing assertion changes** except those named under "Existing tests".
+
 ## Amendment history
 
 - 2026-12-07: first draft (B3 split into B3a, drafted here, and B3b, outlined).
@@ -1266,3 +1352,14 @@ first, `rule add|move` second):
     file identity (M-6); `GroupAlreadyRight` through the seam (M-7); the writer disposed before the file writes (M-8);
     the docs on `check --plaintext` after `PartialLine` (M-9); the design's rewrite step 5 updated in Task 9 (M-10);
     macOS `fstat` layout (M-11). MiMo F2: `TooLongSentence`.
+- 2026-12-07, review round 5, final (GLM: 1 Critical, 2 Important, 11 Minor; MiMo: 2 Important, 9 Minor). Frozen.
+  - **The vault's lines held** (GLM C-1): B6's D8a applied as built, held through the vault write; row `HeldVaultLines`.
+  - **`--json` outcomes** (GLM I-1, MiMo M-7): notes with codes and copy paths.
+  - **A temporary that can't be deleted** (GLM I-2, MiMo M-3): `TemporaryLeft`, reported, nothing else deleted.
+  - **Crash leftovers** (MiMo I-1): the crash-temporary line and the docs say it may hold plaintext.
+  - **System names through `RedactName`** (MiMo I-2): the group name; the print-site list is frozen requirement 1.
+  - **Minors adopted:** D11's file lines (GLM M-1, MiMo M-1); a three-state probe (GLM M-2, MiMo M-4); `Replaced` after a
+    successful rename (GLM M-3, MiMo M-2); D10.5's caller-side failure (GLM M-4, MiMo M-5); an owner-only Windows
+    temporary (GLM M-5, MiMo M-6); `FileId` with equal paths (GLM M-7); name length stated (GLM M-8); zeroing in a
+    `finally` (GLM M-9, MiMo M-9); texts (GLM M-10); a finished replace reported as such (GLM M-11); the
+    `consumers-skipped` holes (MiMo M-8). **Rejected:** GLM M-6's bounded retry (it needs a sleep); the docs note it.
