@@ -80,6 +80,7 @@ public class StderrTemplatesTests
         yield return (fs => fs.OpenErrno = 13, "opened");
         yield return (fs => fs.ReadFails = true, "read");
         yield return (fs => fs.RealPathErrno = 13, "resolved");
+        yield return (fs => fs.CanOpen = false, "unknown-flags");
     }
 
     [UnixFact]

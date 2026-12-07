@@ -18,16 +18,30 @@ internal sealed class RuleFixture : IDisposable
     public readonly FleetMachine Machine = new("rule");
     public readonly string Root;
     public readonly string Folder;
+    public readonly string RealFolder;
     public readonly string RulesPath;
     public readonly string LockPath;
     public FakeNamespaceCalls Calls = FakeNamespaceCalls.Proved();
     public IRulesFileSystem FileSystem = DetectionRulesFile.Default().FileSystem;
     public ProcessHardening.Platform Platform = ProcessHardening.Platform.Linux;
 
-    public RuleFixture()
+    /// <param name="etcIsALink">
+    /// <c>&lt;root&gt;/etc</c> is a symbolic link to <c>&lt;root&gt;/private/etc</c>, as macOS's <c>/etc</c> is
+    /// (PR #521 review r3, GLM I-1); <see cref="RealFolder"/> is then where the files really are.
+    /// </param>
+    public RuleFixture(bool etcIsALink = false)
     {
         Root = ExtractFileFacts.Instance.RealPath(Directory.CreateTempSubdirectory("tswap-rule-").FullName)!;
-        Directory.CreateDirectory(Path.Combine(Root, "etc"));
+        if (etcIsALink)
+        {
+            Directory.CreateDirectory(Path.Combine(Root, "private", "etc"));
+            Directory.CreateSymbolicLink(Path.Combine(Root, "etc"), Path.Combine(Root, "private", "etc"));
+        }
+        else
+        {
+            Directory.CreateDirectory(Path.Combine(Root, "etc"));
+        }
+        RealFolder = Path.Combine(Root, etcIsALink ? "private/etc" : "etc", "tswap");
         Folder = Path.Combine(Root, "etc", "tswap");
         RulesPath = Path.Combine(Folder, "detection-rules.json");
         LockPath = RulesPath + ".lock";
@@ -90,7 +104,8 @@ internal sealed class Faulty(IRulesFileSystem inner) : IRulesFileSystem
     public Func<string, RulesStat?, RulesStat?> LStatOverride = (_, s) => s;
     public Func<string, int, int> MkdirOverride = (_, e) => e;
     public Func<string, int, int> ChmodOverride = (_, e) => e;
-    public bool LockFails, WriteFails, RenameFails;
+    public bool LockFails, WriteFails, RenameFails, UnknownFlags;
+    public bool CanOpenNoFollow => !UnknownFlags && inner.CanOpenNoFollow;
     public int? RealPathErrno, OpenErrno;
     public bool ReadFails;
     public string? RealPath(string path, out int errno)
@@ -255,6 +270,8 @@ public class ExtractRuleCommandTests
             f.WriteRules("{}");
             f.FileSystem = new Faulty(f.FileSystem) { RealPathErrno = 13 };
         }, DetectionRulesFile.Refusal("<x> can't be resolved")),
+        new("unknown-flags", ["add", "key-word", "zz"], f => f.FileSystem = new Faulty(f.FileSystem) { UnknownFlags = true },
+            DetectionRulesFile.Refusal("<x> " + DetectionRulesFile.UnknownFlagsPhrase)),
         new("busy", ["add", "key-word", "zz"], f =>
         {
             f.WriteRules("{}");
@@ -342,6 +359,53 @@ public class ExtractRuleCommandTests
         Assert.Equal(Mode0644, File.GetUnixFileMode(f.RulesPath));
         Assert.Equal(Mode0755, File.GetUnixFileMode(f.Folder));
         Assert.Equal(Mode0600, File.GetUnixFileMode(f.LockPath));
+    }
+
+    [UnixFact]
+    public void ALinkedEtc_IsResolvedBeforeTheChecks_AndWritten()
+    {
+        // PR #521 review r3 (GLM I-1): macOS's /etc is a link to /private/etc; the read side resolves it, and so must the
+        // write, which refused "<x> is a symbolic link" after making the folder.
+        using var f = new RuleFixture(etcIsALink: true);
+        var add = f.Run("add", "key-word", "zz");
+        Assert.True(add.Exit == 0, add.Err);
+        var file = Path.Combine(f.RealFolder, "detection-rules.json");
+        Assert.Equal(Mode0644, File.GetUnixFileMode(file));
+        Assert.Equal(Mode0755, File.GetUnixFileMode(f.RealFolder));
+        Assert.Equal(Mode0600, File.GetUnixFileMode(file + ".lock"));
+        Assert.Contains("  key_words: zz", f.Run("list").Out);
+    }
+
+    [UnixFact]
+    public void AParentFailingTheChecks_RefusesBeforeAnythingIsMade()
+    {
+        // GLM r3 I-1: the parents are checked before the folder is made, so a refusal leaves nothing behind.
+        using var f = new RuleFixture();
+        File.SetUnixFileMode(Path.Combine(f.Root, "etc"), (UnixFileMode)0x1FF);
+        var add = f.Run("add", "key-word", "zz");
+        Assert.Equal(1, add.Exit);
+        Assert.Contains("is writable by its group or others", add.Err);
+        Assert.False(Directory.Exists(f.Folder), "the refusal left the rules folder behind");
+    }
+
+    [UnixFact]
+    public void UnknownFlags_RuleAddRefusesBeforeMakingAnything()
+    {
+        // GLM r3 M-2: no folder, lock or temporary is made when the rules file couldn't be opened safely anyway.
+        using var f = new RuleFixture();
+        var flags = RealRulesFileSystem.FlagsForTests;
+        RealRulesFileSystem.FlagsForTests = () => null;
+        try
+        {
+            var add = f.Run("add", "key-word", "zz");
+            Assert.Equal(1, add.Exit);
+            Assert.Contains(DetectionRulesFile.UnknownFlagsPhrase, add.Err);
+            Assert.False(Directory.Exists(f.Folder), "the refusal made the rules folder");
+        }
+        finally
+        {
+            RealRulesFileSystem.FlagsForTests = flags;
+        }
     }
 
     [UnixFact]

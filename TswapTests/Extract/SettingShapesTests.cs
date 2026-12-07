@@ -177,6 +177,16 @@ public class SettingShapesTests
 
     // ---------------------------------------------------------------- the rule line
 
+    [Fact]
+    public void ThePossiblySettingsLine_ForAPathWithAQuote()
+    {
+        // GLM r3 M-1: the host-independent half (the rule line below needs a POSIX path).
+        using var f = new ScanFixture();
+        f.Write("it's/s.yaml", "token: q9z\ntoken_url: https://a.example\n");
+        var (_, stdout, _) = f.Run("--dry-run", "it's/s.yaml");
+        Assert.Contains("  it's/s.yaml line 2: token_url@1 -> s-token_url (url)", stdout);
+    }
+
     [UnixFact(AttachIsUnix)]
     public void TheRuleLine_QuotesAPathWithAQuote()
     {
@@ -184,10 +194,9 @@ public class SettingShapesTests
         f.Write("it's/s.yaml", "token: q9z\ntoken_url: https://a.example\n");
         var (_, stdout, _) = f.Run("--dry-run", "it's/s.yaml");
         Assert.Contains($"    sudo tswap extract rule add attach-setting '{f.Root}/it'\\''s/s.yaml#token_url@1'", stdout);
-        Assert.Contains("  it's/s.yaml line 2: token_url@1 -> s-token_url (url)", stdout);
     }
 
-    [UnixFact(AttachIsUnix)]
+    [Fact]
     public void TheRuleLine_Replacements()
     {
         using var f = new ScanFixture { Calls = FakeNamespaceCalls.ForeignUser() };
@@ -201,8 +210,6 @@ public class SettingShapesTests
         f.Platform = ProcessHardening.Platform.Linux;
         var hash = Settings(f, "token: q9z\ntoken_url: https://a.example\n", "h#.yaml").Single();
         Assert.Equal("(no rule can be printed for this location)", hash.GetProperty("ruleNote").GetString());
-        var plain = Settings(f, "token: q9z\ntoken_url: https://a.example\n").Single();
-        Assert.Equal($"sudo tswap extract rule add attach-setting '{f.Root}/s.yaml#token_url@1'", plain.GetProperty("rule").GetString());
         // Two causes at once give the first: unverified on macOS is the not-applied note.
         f.Platform = ProcessHardening.Platform.Windows;
         Assert.StartsWith("(operator rules aren't applied here:", Settings(f, "token: q9z\ntoken_url: https://a.example\n").Single()
@@ -305,6 +312,30 @@ public class SettingShapesTests
     // ---------------------------------------------------------------- no value
 
     [UnixFact(AttachIsUnix)]
+    public void TheRuleLine_Printed()
+    {
+        using var f = new ScanFixture();
+        var plain = Settings(f, "token: q9z\ntoken_url: https://a.example\n").Single();
+        Assert.Equal($"sudo tswap extract rule add attach-setting '{f.Root}/s.yaml#token_url@1'", plain.GetProperty("rule").GetString());
+    }
+
+    [Fact]
+    public void NoValue_InSuggestions_WithoutEntries()
+    {
+        // GLM r3 M-1: the rows that need no attach entry run on every host.
+        using var f = new ScanFixture();
+        var ghp = DetectionTests.Ghp;
+        f.Write("s.yaml", $"token: \"\"  # tswap: {ghp}\ntoken_url: https://a.example\n");
+        var s = f.Json("s.yaml");
+        Assert.Empty(s.GetProperty("possiblySettings").EnumerateArray());
+        Assert.DoesNotContain(ghp, s.GetRawText());
+        f.Write("m.yaml", "x: hunter2\ny:\n  token: \"\"  # tswap: hunter2\n  token_url: https://a.example\n");
+        Assert.Empty(f.Json("m.yaml").GetProperty("possiblySettings").EnumerateArray());
+        f.Write("t.yaml", "token: token\nToken_url: https://a.example\n");
+        Assert.Empty(f.Json("t.yaml").GetProperty("possiblySettings").EnumerateArray());
+    }
+
+    [UnixFact(AttachIsUnix)]
     public void NoValue_InSettingsNotesOrWouldAttach()
     {
         using var f = new ScanFixture();
@@ -360,13 +391,15 @@ public class SettingShapesTests
         }
     }
 
-    [UnixFact(AttachIsUnix)]
+    [Fact]
     public void TheDocument_IsAPosition()
     {
         using var f = new ScanFixture();
         var setting = Settings(f, "replicas: 1\ntoken: q9z\ntoken_url: https://a.example\n").Single();
         Assert.Equal("token_url", setting.GetProperty("keyPath").GetString());
-        Assert.EndsWith("s.yaml#token_url@1'", setting.GetProperty("rule").GetString());
+        // The rule's entry names a POSIX real path; on Windows the location prints no rule.
+        if (!OperatingSystem.IsWindows())
+            Assert.EndsWith("s.yaml#token_url@1'", setting.GetProperty("rule").GetString());
         var (_, stdout, _) = f.Run("--dry-run", "s.yaml");
         Assert.Contains("  s.yaml line 3: token_url@1 -> s-token_url (url)", stdout);
     }

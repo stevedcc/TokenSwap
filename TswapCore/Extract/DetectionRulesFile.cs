@@ -35,6 +35,9 @@ public interface IRulesFileSystem
     /// <summary>Opens with <c>O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC</c>, or null with the errno.</summary>
     IRulesFile? OpenNoFollow(string path, out int errno);
 
+    /// <summary>Whether this file system knows how to open without following a link here (the platform's flags).</summary>
+    bool CanOpenNoFollow => true;
+
     /// <summary><c>mkdir</c>: 0 or the errno.</summary>
     int MakeDirectory(string path, UnixFileMode mode);
 
@@ -155,11 +158,17 @@ public static class DetectionRulesFile
         return slash < 0 || trimmed == "/" ? null : slash == 0 ? "/" : trimmed[..slash];
     }
 
+    /// <summary>
+    /// The reason when tswap doesn't know this OS or architecture's open flags (PR #521 review r3, GLM M-2): it can't
+    /// open the rules file without following a link, so it doesn't open it.
+    /// </summary>
+    public const string UnknownFlagsPhrase = "can't be opened without following a link: tswap doesn't know this platform's open flags";
+
     /// <summary>D9's trust-check phrases, after the path they name.</summary>
     public static readonly IReadOnlyList<string> TrustPhrases =
     [
         "is a symbolic link", "is not owned by root", "is writable by its group or others", "can't be checked", "isn't a regular file",
-        "can't be opened", "can't be read", "can't be resolved",
+        "can't be opened", "can't be read", "can't be resolved", UnknownFlagsPhrase,
     ];
 
     private const string NotAppliedText =
@@ -221,6 +230,8 @@ public static class DetectionRulesFile
         }
         if (FolderReason(location, PosixDirectory(real)) is { } folderReason)
             return (null, real, folderReason, false);
+        if (!fs.CanOpenNoFollow)
+            return (null, real, $"{Safe(real)} {UnknownFlagsPhrase}", false);
         using var file = fs.OpenNoFollow(location.Path, out var openErrno);
         if (file is null)
             return (null, real, openErrno == Eloop ? $"{Safe(real)} isn't a regular file" : $"{Safe(real)} can't be opened", false);
@@ -478,11 +489,23 @@ public static class DetectionRulesFile
     {
         var location = Location;
         var fs = location.FileSystem;
-        var folder = PosixDirectory(location.Path)!;
-        var parent = PosixDirectory(folder);
-        EnsureFolder(location, folder, parent);
+        // The folder's parent is resolved and checked before anything is made (PR #521 review r3, GLM I-1): macOS's /etc is
+        // a link to /private/etc, and the read side resolves the path the same way (ReadTrusted).
+        if (!fs.CanOpenNoFollow)
+            throw new TswapException(Refusal($"{Safe(location.Path)} {UnknownFlagsPhrase}"));
+        var name = location.Path[(location.Path.LastIndexOf('/') + 1)..];
+        var named = PosixDirectory(location.Path)!;
+        var folderName = named[(named.LastIndexOf('/') + 1)..];
+        var parent = PosixDirectory(named) ?? "/";
+        var realParent = fs.RealPath(parent, out _)
+            ?? throw new TswapException(Refusal($"{Safe(parent)} can't be resolved"));
+        if (FolderReason(location, realParent) is { } parentReason)
+            throw new TswapException(Refusal(parentReason));
+        var folder = (realParent == "/" ? "" : realParent) + "/" + folderName;
+        EnsureFolder(location, folder);
+        var target = folder + "/" + name;
 
-        var lockPath = location.Path + ".lock";
+        var lockPath = target + ".lock";
         var lockStat = fs.LStat(lockPath);
         if (lockStat is null)
             throw new TswapException(Refusal($"{Safe(lockPath)} can't be checked"));
@@ -494,7 +517,6 @@ public static class DetectionRulesFile
         if (held is null)
             throw new TswapException(busy ? BusyText : Refusal($"{Safe(lockPath)} can't be locked"));
 
-        var name = location.Path[(location.Path.LastIndexOf('/') + 1)..];
         var temporary = new Regex($@"\A\.{Regex.Escape(name)}\.[0-9a-f]{{8}}\.tmp\z", RegexOptions.CultureInvariant);
         foreach (var stale in fs.ListNames(folder).Where(n => temporary.IsMatch(n)))
             fs.Delete(folder + "/" + stale);
@@ -545,7 +567,7 @@ public static class DetectionRulesFile
             fs.FsyncFile(tmp);
             try
             {
-                fs.Rename(tmp, location.Path);
+                fs.Rename(tmp, target);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -576,7 +598,7 @@ public static class DetectionRulesFile
     /// it is checked as an existing one); existing, it and every folder above must pass the trust checks, and a
     /// root-owned 0700 folder (a crash between the two steps) is made 0755.
     /// </summary>
-    private static void EnsureFolder(RulesLocation location, string folder, string? parent)
+    private static void EnsureFolder(RulesLocation location, string folder)
     {
         var fs = location.FileSystem;
         var stat = fs.LStat(folder);
@@ -671,8 +693,18 @@ internal sealed partial class RealRulesFileSystem : IRulesFileSystem
     /// <summary>The same flags on macOS.</summary>
     internal const int MacOpenFlags = MacNoFollow | MacNonBlock | MacNoCtty | MacCloexec;
 
-    private static int? OpenFlags =>
-        OperatingSystem.IsMacOS() ? MacOpenFlags : LinuxOpenFlags(RuntimeInformation.ProcessArchitecture);
+    /// <summary>The flags for an OS and architecture: macOS's, Linux's per architecture, and null for any other OS.</summary>
+    internal static int? OpenFlagsFor(bool isLinux, bool isMacOs, Architecture architecture) =>
+        isMacOs ? MacOpenFlags : isLinux ? LinuxOpenFlags(architecture) : null;
+
+    /// <summary>Test seam: the flags this process uses (null: the real OS and architecture's).</summary>
+    internal static Func<int?>? FlagsForTests;
+
+    private static int? OpenFlags => FlagsForTests is { } seam
+        ? seam()
+        : OpenFlagsFor(OperatingSystem.IsLinux(), OperatingSystem.IsMacOS(), RuntimeInformation.ProcessArchitecture);
+
+    public bool CanOpenNoFollow => OpenFlags is not null;
 
     public IRulesFile? OpenNoFollow(string path, out int errno)
     {

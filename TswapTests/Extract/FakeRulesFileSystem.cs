@@ -37,6 +37,11 @@ internal sealed class FakeRulesFileSystem : IRulesFileSystem
     /// <summary>When set, <see cref="OpenNoFollow"/> fails with this errno.</summary>
     public int? OpenErrno;
 
+    /// <summary>False plays a platform whose open flags tswap doesn't know.</summary>
+    public bool CanOpen = true;
+
+    public bool CanOpenNoFollow => CanOpen;
+
     /// <summary>When set, a read fails.</summary>
     public bool ReadFails;
 
@@ -130,7 +135,8 @@ internal sealed class FakeRulesFileSystem : IRulesFileSystem
     public IReadOnlyList<string> ListNames(string folder)
     {
         Asked.Add(folder);
-        return Entries.Keys.Where(k => Path.GetDirectoryName(k) == folder).Select(Path.GetFileName).ToList()!;
+        // POSIX: the fake's paths are '/'-separated on every host (GLM r3 M-3: Path.GetDirectoryName gives '\' on Windows).
+        return Entries.Keys.Where(k => k.LastIndexOf('/') is var i and > 0 && k[..i] == folder).Select(k => k[(k.LastIndexOf('/') + 1)..]).ToList();
     }
 
     public void Delete(string path)

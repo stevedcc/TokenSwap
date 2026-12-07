@@ -191,6 +191,7 @@ internal static class ReportTemplates
         [
             "is a symbolic link", "is not owned by root", "is writable by its group or others", "can't be checked", "isn't a regular file",
             "can't be opened", "can't be read", "can't be resolved",
+            "can't be opened without following a link: tswap doesn't know this platform's open flags",
         ];
         foreach (var phrase in trust)
             lines.Add($"Warning: <x> (<x>) is ignored: <x> {phrase}; extract applies the built-in rules only, so the operator's extra rules and exclusions don't apply, and excluded files are read.");
@@ -246,6 +247,7 @@ internal static class ReportTemplates
         {
             "<x> is a symbolic link", "<x> is not owned by root", "<x> is writable by its group or others", "<x> can't be checked",
             "<x> isn't a regular file", "<x> can't be opened", "<x> can't be read", "<x> can't be resolved",
+            "<x> " + DetectionRulesFile.UnknownFlagsPhrase,
             "<x> isn't root's 0600 regular file", "the new <x> couldn't be renamed into place",
             "<x> can't be made", "<x> can't be made 0755", "<x> can't be locked", "<x> can't be written", "<x> can't be made 0644",
             "<x>: the top level must be a JSON object",

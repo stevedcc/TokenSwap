@@ -249,6 +249,30 @@ public class DetectionRulesFileTests
     }
 
     [Fact]
+    public void AStaleTemporary_IsReaped_OnEveryHost()
+    {
+        // GLM r3 M-3: the fake lists a folder's files by POSIX paths, so the reap runs on the Windows leg too.
+        var fs = new FakeRulesFileSystem().WithFile("{}");
+        fs.WithFile("x", "/etc/tswap/.detection-rules.json.0123abcd.tmp");
+        using var _ = new RulesSeams(RulesSeams.Fake(fs));
+        DetectionRulesFile.Change(DetectionRulesFile.KeyWordsList, "zz", add: true, _ => { });
+        Assert.DoesNotContain("/etc/tswap/.detection-rules.json.0123abcd.tmp", fs.Entries.Keys);
+    }
+
+    [Fact]
+    public void PosixDirectory_Rows()
+    {
+        // GLM r3 M-5.
+        Assert.Null(DetectionRulesFile.PosixDirectory("/"));
+        Assert.Null(DetectionRulesFile.PosixDirectory("//"));
+        Assert.Equal("/", DetectionRulesFile.PosixDirectory("/x/"));
+        Assert.Equal("/", DetectionRulesFile.PosixDirectory("/x"));
+        Assert.Equal("/etc", DetectionRulesFile.PosixDirectory("/etc/tswap"));
+        Assert.Null(DetectionRulesFile.PosixDirectory("x"));
+        Assert.Null(DetectionRulesFile.PosixDirectory(""));
+    }
+
+    [Fact]
     public void TheWrite_FsyncsAfterTheChmod_BeforeTheRename()
     {
         // PR #521 review r2 (MiMo minor 5): a crash can't keep the rename and lose the 0644.
@@ -358,8 +382,45 @@ public class RulesOpenFlagsTests
     {
         // PR #521 review r2 (MiMo Important 2, GLM M-1): fail closed rather than guess another header's values.
         foreach (var architecture in new[] { System.Runtime.InteropServices.Architecture.X86, System.Runtime.InteropServices.Architecture.RiscV64,
-                     System.Runtime.InteropServices.Architecture.Ppc64le, System.Runtime.InteropServices.Architecture.S390x })
+                     System.Runtime.InteropServices.Architecture.Ppc64le, System.Runtime.InteropServices.Architecture.S390x,
+            System.Runtime.InteropServices.Architecture.LoongArch64 })
             Assert.Null(RealRulesFileSystem.LinuxOpenFlags(architecture));
+    }
+
+    [Fact]
+    public void TheFlags_PerOs_UnknownOsIsRefused()
+    {
+        // GLM r3 M-2: only Linux and macOS have flags; any other OS is refused, never treated as Linux.
+        Assert.Equal(RealRulesFileSystem.MacOpenFlags, RealRulesFileSystem.OpenFlagsFor(isLinux: false, isMacOs: true, System.Runtime.InteropServices.Architecture.Arm64));
+        Assert.Equal(RealRulesFileSystem.LinuxOpenFlags(System.Runtime.InteropServices.Architecture.X64),
+            RealRulesFileSystem.OpenFlagsFor(isLinux: true, isMacOs: false, System.Runtime.InteropServices.Architecture.X64));
+        Assert.Null(RealRulesFileSystem.OpenFlagsFor(isLinux: false, isMacOs: false, System.Runtime.InteropServices.Architecture.X64));
+    }
+
+    [UnixFact]
+    public void UnknownFlags_TheReadSaysSo()
+    {
+        // GLM r3 M-2: the real file system with no known flags (the seam) says why, not "can't be opened".
+        var root = TswapCli.ExtractFileFacts.Instance.RealPath(Directory.CreateTempSubdirectory("tswap-flags-").FullName)!;
+        var flags = RealRulesFileSystem.FlagsForTests;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "etc", "tswap"));
+            var path = Path.Combine(root, "etc", "tswap", "detection-rules.json");
+            File.WriteAllText(path, "{}");
+            File.SetUnixFileMode(path, (UnixFileMode)0x1A4);
+            RealRulesFileSystem.FlagsForTests = () => null;
+            using var _ = new RulesSeams(new RulesLocation(path, DetectionRulesFile.Default().FileSystem, ProcessHardening.Platform.Linux,
+                new HashSet<uint> { 0, new TswapCore.UnixOwnership().EffectiveUid }, root));
+            var rules = DetectionRulesFile.LoadOperator(_ => { });
+            Assert.Equal(OperatorRulesStatus.Ignored, rules.Status);
+            Assert.Equal($"{path} {DetectionRulesFile.UnknownFlagsPhrase}", rules.Reason);
+        }
+        finally
+        {
+            RealRulesFileSystem.FlagsForTests = flags;
+            Directory.Delete(root, true);
+        }
     }
 
     [Fact]
