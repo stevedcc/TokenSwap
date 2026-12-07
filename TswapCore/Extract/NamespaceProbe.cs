@@ -150,7 +150,9 @@ internal sealed partial class RealNamespaceCalls : INamespaceCalls
 
     public (int Result, int Errno) Ioctl(int fd, uint request)
     {
-        var result = ioctl(fd, request);
+        // The third argument is passed as 0: ioctl is variadic, and the kernel's pidfd namespace ioctls refuse a non-zero
+        // argument (EINVAL), which an unset register would be (found by NamespaceRealKernelTests on Linux 7.3).
+        var result = ioctl(fd, request, 0);
         return result < 0 ? (-1, Marshal.GetLastPInvokeError()) : (result, 0);
     }
 
@@ -174,7 +176,7 @@ internal sealed partial class RealNamespaceCalls : INamespaceCalls
     private static partial long syscall(long number, int pid, uint flags);
 
     [LibraryImport("libc", SetLastError = true)]
-    private static partial int ioctl(int fd, nuint request);
+    private static partial int ioctl(int fd, nuint request, nint argument);
 
     [LibraryImport("libc", SetLastError = true)]
     private static unsafe partial int fstatfs(int fd, byte* buffer);
