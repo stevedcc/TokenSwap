@@ -1135,8 +1135,10 @@ on all three unless it is marked **[Unix]** (`[UnixFact]`: skipped with a reason
     ownership checks pass; with `--map-current-user` the uid is the user's own. The assertions (`unverified`, the
     reason, exit ≥ 2, no `/etc/tswap` in the trace) are unchanged. If a row can't open the vault inside its namespace,
     stop and report it: the unlock order (D1.4 before R5) must not be changed to make it pass.
-- **Found in the final round, awaiting the controller** (GLM r5 I-1, MiMo r5 I-1): `ExtractInvariantTests.Properties`
-  gains `copies` under `notes` and `FixedValues` the six outcome codes and the `copies` keys; any T72b test that
+- **Owner-sanctioned (owner decision, 2026-12-07, round 5)** (GLM r5 I-1, MiMo r5 I-1): `ExtractInvariantTests.Properties`
+  gains `copies` under `notes`; `FixedValues` gains the six outcome codes and the `copies` keys, covered by the
+  2026-12-07 sanction "`FixedValues` gains B3's codes". The commit names each as "owner-sanctioned 2026-12-07". Any
+  T72b test that
   asserts the `crash-temporary` reason's old text (none found by grep in the T72b tests at cb6bc68 beyond templates the
   test reads from `ReportTemplates`) changes with D10.4's wording. The implementer names each in its commit message;
   any other assertion that would change is a stop-and-report.
@@ -1363,3 +1365,4 @@ reports on in the commit messages:
     temporary (GLM M-5, MiMo M-6); `FileId` with equal paths (GLM M-7); name length stated (GLM M-8); zeroing in a
     `finally` (GLM M-9, MiMo M-9); texts (GLM M-10); a finished replace reported as such (GLM M-11); the
     `consumers-skipped` holes (MiMo M-8). **Rejected:** GLM M-6's bounded retry (it needs a sleep); the docs note it.
+- 2026-12-07: owner sanction of the round-5 test changes recorded under "Existing tests"; the freeze stands.
