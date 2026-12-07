@@ -1934,4 +1934,54 @@ public sealed class RollbackDetectionTests : IDisposable
         Assert.Contains("'tswap vault merge <a newer copy>' (from an elevated command prompt)", texts);
         Assert.Contains(DeleteLine("x", windows: true), texts);
     }
+
+    // ── Brief B6: check --plaintext holds the rollback reports and prints them redacted (D8a) ──
+
+    /// <summary>A value stored as db, used as the rolled-back secret's name.</summary>
+    private const string ValueName = "Kv8-moth-Rain-27";
+    private const string RedactedName = "[REDACTED: db]";
+
+    private string CheckPlaintextErr(FleetMachine m)
+    {
+        var file = Path.Combine(m.Dir, "clean.yaml");
+        File.WriteAllBytes(file, "x: 1\n"u8.ToArray());
+        var (exit, _, err) = m.Run("", "check", "--plaintext", file);
+        Assert.Equal(0, exit);
+        err = err.ReplaceLineEndings("\n");
+        var base64 = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(ValueName));
+        Assert.True(!err.Contains(ValueName, StringComparison.Ordinal) && !err.Contains(base64, StringComparison.Ordinal), "the value printed");
+        return err;
+    }
+
+    [Fact]
+    public void CheckPlaintext_PrintsR1_WithTheNameRedacted()
+    {
+        Write(A, "db", ValueName, T0);
+        var (_, v1, v2) = RolledBackValue(A, ValueName);
+
+        var err = CheckPlaintextErr(A);
+
+        var file = _f.FileOf(ValueName);
+        Assert.True(err.Contains(
+            $"⚠ Record {Short(file)} (secret '{RedactedName}') is older than the copy this machine saw on {T(v2)}: then its value was from " +
+            $"machine {Machine(A)} at {T(v2)}; now it holds an older value from machine {Machine(A)} at {T(v1)}" + OlderTail(RedactedName),
+            StringComparison.Ordinal), "R1 redacted");
+    }
+
+    [Fact]
+    public void CheckPlaintext_PrintsTheRollbackSummary_WithTheNameRedacted()
+    {
+        Write(A, "db", ValueName, T0);
+        RolledBackValue(A, ValueName);
+        Write(A, Other, "marker-o1", T0.AddMinutes(4));
+        var saved = Bytes(Other);
+        Write(A, Other, "marker-o2", T0.AddMinutes(5), rotate: true);
+        PutBack(Other, saved);
+
+        var err = CheckPlaintextErr(A);
+
+        Assert.True(err.Contains("⚠ 2 records are older than this machine saw: ", StringComparison.Ordinal), "expected text");
+        Assert.True(err.Contains($"'{RedactedName}'", StringComparison.Ordinal), "expected text");
+        Assert.True(err.Contains($"'{Other}'", StringComparison.Ordinal), "expected text");
+    }
 }

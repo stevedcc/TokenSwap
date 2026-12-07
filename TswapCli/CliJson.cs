@@ -20,7 +20,9 @@ public sealed record BurnedEntry(string Name, DateTime? BurnedAt, string? Reason
 /// <param name="Problem">Brief T73 (D8): why a <c>bad-marker</c> entry is bad; null (omitted) otherwise.</param>
 public sealed record CheckEntry(string File, int Line, string Name, string Status, string? Words = null, string? Problem = null);
 
-public sealed record CheckReport(List<CheckEntry> Results, int Ok, int Warning, int Missing);
+/// <param name="Plaintext">Brief B6: the counts <c>check --plaintext</c> adds; null (omitted) in plain <c>check</c>.</param>
+public sealed record CheckReport(List<CheckEntry> Results, int Ok, int Warning, int Missing,
+    int? Plaintext = null, int? Unreadable = null, int? Scanned = null, int? SkippedLinks = null, int? SkippedGit = null);
 
 /// <summary>
 /// Issue #311: one state of a field in <c>field show --history --json</c>: the current state first, then each replaced

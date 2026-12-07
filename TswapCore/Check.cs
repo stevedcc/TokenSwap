@@ -45,6 +45,53 @@ public static class Check
             return results;
         }
 
+        return ScanLines(filePath, lines);
+    }
+
+    /// <summary>
+    /// Brief B6 (#171): <see cref="ScanFile"/>'s marker rules over text already read (<c>check --plaintext</c> reads each
+    /// file once). The text is split as <see cref="File.ReadAllLines(string)"/> splits it.
+    /// </summary>
+    public static List<MarkerRef> ScanContent(string filePath, string content) => ScanLines(filePath, SplitLines(content));
+
+    /// <summary>
+    /// Splits as <see cref="StreamReader.ReadLine"/> does: on <c>\r\n</c>, <c>\n</c> and a lone <c>\r</c>; a final line
+    /// without a break is kept, a break at the end adds no empty line, and empty text gives no lines.
+    /// </summary>
+    private static string[] SplitLines(string content)
+    {
+        List<string> lines = [];
+        var start = 0;
+        for (var i = 0; i < content.Length; i++)
+        {
+            var c = content[i];
+            if (c is not ('\r' or '\n'))
+                continue;
+            lines.Add(content[start..i]);
+            if (c == '\r' && i + 1 < content.Length && content[i + 1] == '\n')
+                i++;
+            start = i + 1;
+        }
+        if (start < content.Length)
+            lines.Add(content[start..]);
+        return [.. lines];
+    }
+
+    /// <summary>
+    /// Brief B6 (D8): true when a folder part of <paramref name="relativePath"/> (not its file name) is one plain
+    /// <c>check</c> skips (<c>.git</c>, <c>bin</c>, <c>obj</c>, <c>node_modules</c>, ignoring case).
+    /// </summary>
+    public static bool SkipsForMarkers(string relativePath)
+    {
+        var parts = relativePath.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return parts[..^1].Any(ExcludedDirs.Contains);
+    }
+
+    /// <summary>ScanFile's marker rules over the lines of one file.</summary>
+    private static List<MarkerRef> ScanLines(string filePath, string[] lines)
+    {
+        List<MarkerRef> results = [];
+
         // Brief T73 (D8): a JSON-family file holding marker-shaped text is read as the fill reads it (D3).
         var isJson = CommentlessFiles.ByName(filePath)?.Format == "JSON";
         if (isJson && lines.Any(l => MarkerSyntax.MarkerShaped.IsMatch(l)))

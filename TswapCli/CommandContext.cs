@@ -368,8 +368,11 @@ public sealed record CommandContext(
     /// command uses them), its load-time findings on stderr. Classic vaults were refused when the
     /// store opened (<see cref="Storage"/>), so the store is always a record store here.
     /// </summary>
-    public VaultView OpenVault(byte[] key) => new(
-        Storage as RecordVaultStore ?? throw new TswapException("This command needs a record vault."), key, Console.Error);
+    public VaultView OpenVault(byte[] key) => OpenVault(key, Console.Error);
+
+    /// <summary>Brief B6 (D8a): <see cref="OpenVault(byte[])"/> with its load-time findings on <paramref name="warnings"/>.</summary>
+    public VaultView OpenVault(byte[] key, TextWriter warnings) => new(
+        Storage as RecordVaultStore ?? throw new TswapException("This command needs a record vault."), key, warnings);
 
     /// <summary>
     /// Brief T16-S2b: the vault as a <see cref="VaultWriter"/> for the write commands (each record
