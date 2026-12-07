@@ -123,7 +123,7 @@ public sealed class ExtractInputs
         {
             var full = Path.GetFullPath(path, currentDirectory);
             if (Examine(full) is ExtractEntryType.Missing)
-                throw new TswapException($"{Validation.TerminalSafeLine(path)}: no such file or folder; nothing was read.");
+                throw new TswapException($"{OutputRedaction.Path(path).Text}: no such file or folder; nothing was read.");
             resolved.Add(full);
         }
         return resolved;

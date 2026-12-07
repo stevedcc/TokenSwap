@@ -65,6 +65,12 @@ public sealed record ScalarContext(InputFormat Format, bool KubernetesSecret, st
 /// <summary>A suspicious comment, and its matches (each hit's whole text and secret-bearing part, in the raw text).</summary>
 public sealed record CommentJudgement(bool Suspicious, IReadOnlyList<(int Start, int End)> Matches)
 {
+    /// <summary>
+    /// D7's S members from this comment: each match's text in the copy it was found in, and the raw text it was decoded
+    /// from (the offset map). Never printed.
+    /// </summary>
+    public IReadOnlyList<string> MatchTexts { get; init; } = [];
+
     public override string ToString() => $"CommentJudgement(suspicious {Suspicious}, {Matches.Count} matches)";
 }
 
@@ -207,42 +213,42 @@ public static class Detection
     {
         var text = comment.Text;
         var matches = new List<(int, int)>();
+        var texts = new List<string>();
         var from = 0;
+        void Add(DecodedCopy copy, int offset, int start, int end)
+        {
+            if (end <= start)
+                return;
+            texts.Add(copy.Text[start..end]);
+            var (s, e) = copy.Original(start, end);
+            if (e > s)
+            {
+                matches.Add((offset + s, offset + e));
+                texts.Add(text[(offset + s)..(offset + e)]);
+            }
+        }
         if (Exclusions.YamlMarkerPrefix.Match(text) is { Success: true } marker)
         {
             var name = marker.Groups["name"];
-            foreach (var m in ValueShapes.Matches(name.Value, rules.ValuePrefixes))
-            {
-                matches.Add((name.Index + m.Start, name.Index + m.End));
-                matches.Add((name.Index + m.SecretStart, name.Index + m.SecretEnd));
-            }
-            foreach (var m in ValueShapes.Copies(name.Value).Skip(1))
-                foreach (var hit in ValueShapes.Matches(m.Text, rules.ValuePrefixes))
+            foreach (var copy in ValueShapes.Copies(name.Value))
+                foreach (var m in ValueShapes.Matches(copy.Text, rules.ValuePrefixes))
                 {
-                    var (s, e) = m.Original(hit.Start, hit.End);
-                    matches.Add((name.Index + s, name.Index + e));
+                    Add(copy, name.Index, m.Start, m.End);
+                    Add(copy, name.Index, m.SecretStart, m.SecretEnd);
                 }
             from = marker.Length;
         }
-        var rest = text[from..];
-        foreach (var copy in ValueShapes.Copies(rest))
+        foreach (var copy in ValueShapes.Copies(text[from..]))
         {
             foreach (var m in ValueShapes.Matches(copy.Text, rules.ValuePrefixes))
             {
-                AddMatch(matches, copy, from, m.Start, m.End);
-                AddMatch(matches, copy, from, m.SecretStart, m.SecretEnd);
+                Add(copy, from, m.Start, m.End);
+                Add(copy, from, m.SecretStart, m.SecretEnd);
             }
             foreach (var (s, e) in CapabilityUrls.CommentMatches(copy.Text))
-                AddMatch(matches, copy, from, s, e);
+                Add(copy, from, s, e);
         }
-        return new CommentJudgement(matches.Count > 0, matches.Distinct().ToList());
-    }
-
-    private static void AddMatch(List<(int, int)> matches, DecodedCopy copy, int offset, int start, int end)
-    {
-        var (s, e) = copy.Original(start, end);
-        if (e > s)
-            matches.Add((offset + s, offset + e));
+        return new CommentJudgement(matches.Count > 0, matches.Distinct().ToList()) { MatchTexts = texts.Distinct().ToList() };
     }
 
     /// <summary>

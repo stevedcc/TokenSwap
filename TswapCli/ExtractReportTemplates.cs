@@ -1,0 +1,192 @@
+using TswapCore.Agent;
+using TswapCore.Extract;
+
+namespace TswapCli;
+
+/// <summary>
+/// Brief T72b (#171), D11: the report's line templates. <c>&lt;x&gt;</c> is a hole for one rendered component (a
+/// <see cref="RedactedText"/>), <c>&lt;n&gt;</c> for a number. The renderer fills these very templates
+/// (<see cref="Fill"/>), and the invariant test compares every printed line with them, so there is no test copy to drift.
+/// </summary>
+internal static class ReportTemplates
+{
+    public const string X = "<x>";
+    public const string N = "<n>";
+
+    public const string FileHeader = "<x>:";
+    public const string ConvertedNew = "  ✓ line <n>  <x> -> <x> (new): would convert";
+    public const string ConvertedRun = "  ✓ line <n>  <x> -> <x> (same value as earlier in this run): would convert";
+    public const string ConvertedCapability = "  ✓ line <n>  <x> -> <x> (new; a capability URL): would convert";
+    public const string WouldAttach = "      would attach (if the value is the one typed at rule add) to <x> as field <x>";
+    public const string LeftStored = "  ⚠ line <n>  <x> -> <x>: plaintext secret would be left in place (would be stored). {0} {1}";
+    public const string NotStored =
+        "  ⚠ line <n>  <x>: plaintext secret would be left in place, not stored: tswap can't store this value exactly. Move it out by hand, before anything else reads this file.";
+    public const string Suspicious =
+        "  ? line <n>  <x>: may be a secret; would not be stored. If it is one, store it with 'tswap ingest' and replace it by hand.";
+    public const string Note = "  · line <n>  <x>: the attach rule for this location does nothing ({0})";
+    public const string NoteNotInFile = "  · <x>: the attach rule for this location does nothing (no value at this location in the file)";
+    public const string NotRead = "<x>: not read ({0})";
+    public const string NotReadLine = "<x>: not read ({0}, line <n>)";
+    public const string NotReadLineColumn = "<x>: not read ({0}, line <n>, column <n>)";
+
+    public const string SettingsHeading =
+        "Possibly settings (stored as secrets; the rule shown lets the operator keep each one as a field on its secret instead):";
+    public const string SettingLine = "  <x> line <n>: <x> -> <x> ({0})";
+    public const string RuleLine = "    sudo tswap extract rule add attach-setting '<x>'";
+    public const string RuleNoteLine = "    {0}";
+
+    public const string Summary =
+        "Summary (dry run): <n> would be converted (<n> new, <n> same value as earlier in this run), <n> {0} would be left in place (<n> not stored), <n> {1} would not be stored, <n> {2} not read, <n> other {3} not read (extract reads YAML and JSON only).";
+    public const string GitWarning =
+        "Warning: these files are in a git work tree. Rewriting them doesn't remove the values from git history: treat them as exposed, rotate them, and mark each one with 'tswap burn <name> <reason>'.";
+    public const string DryRunLine = "Nothing was changed: these files still hold every value listed.";
+
+    public const string MoveOut = "Move it out by hand, before anything else reads this file.";
+    public const string EditYaml = "Edit that value to a marker by hand (<x>: \"\"  # tswap: <x>) or move it out, before anything else reads this file.";
+    public const string EditJson = "Edit that value to a marker by hand (<x>: \"# tswap: <x>:json\") or move it out, before anything else reads this file.";
+
+    /// <summary>D11's reason sentences.</summary>
+    public static readonly IReadOnlyDictionary<string, string> ReasonSentences = new Dictionary<string, string>
+    {
+        [ItemReasons.Block] = "A literal or folded block tswap can't write back yet.",
+        [ItemReasons.Position] = "Its position (a sequence entry, a value with an anchor or tag, a value on its own line, or a document root) can't be written back yet.",
+        [ItemReasons.Flow] = "A value inside a flow collection can't be written back yet.",
+        [ItemReasons.MarkerText] = "Marker-shaped text on its line would make older tswap versions fill the wrong secret.",
+        [ItemReasons.AmbiguousNumber] = "A number with a leading zero reads differently in YAML 1.1 and 1.2.",
+        [ItemReasons.K8sData] = "It is base64 under data: in a Kubernetes Secret.",
+        [ItemReasons.ExcludedShape] = "It has a secret's shape, a stored secret's value or a place in a Kubernetes Secret, but sits where tswap doesn't convert values.",
+        [ItemReasons.Key] = "It is a mapping key, which a marker can't replace.",
+    };
+
+    /// <summary>D11's file reason texts (parse errors by format).</summary>
+    public static string FileReason(string reason, InputFormat? format) => reason switch
+    {
+        InputReasons.GitFolder => "inside a .git folder",
+        InputReasons.Symlink => "a symbolic link; name its target instead",
+        InputReasons.Excluded => "excluded by the operator's detection rules",
+        InputReasons.CrashTemporary => "a temporary file a crashed tswap write left; check it, then delete it",
+        InputReasons.HelmTemplate => "a Helm template",
+        InputReasons.ConfigLike or InputReasons.UnsupportedType => "extract reads YAML and JSON only; check it by hand",
+        InputReasons.HardLink => "it has more than one hard link",
+        InputReasons.NotOwner => "not owned by you",
+        InputReasons.ReadOnly => "read-only",
+        InputReasons.TooLarge => "larger than 4 MiB",
+        InputReasons.Unreadable => "can't be read",
+        InputReasons.NotUtf8 => "not valid UTF-8",
+        "parse-error" => format is InputFormat.Json ? "not valid JSON" : "not valid YAML",
+        "too-deep" => "nested deeper than 64 levels",
+        _ => "tswap couldn't read it (an internal error)",
+    };
+
+    private static readonly string[] FileReasons =
+    [
+        InputReasons.GitFolder, InputReasons.Symlink, InputReasons.Excluded, InputReasons.CrashTemporary, InputReasons.HelmTemplate,
+        InputReasons.ConfigLike, InputReasons.HardLink, InputReasons.NotOwner, InputReasons.ReadOnly, InputReasons.TooLarge,
+        InputReasons.Unreadable, InputReasons.NotUtf8, "too-deep", "internal-error",
+    ];
+
+    /// <summary>D11's attach-refused note texts (Task 7); a location in a note is a hole.</summary>
+    public static readonly IReadOnlyDictionary<string, string> NoteTexts = new Dictionary<string, string>
+    {
+        ["not-a-setting-key"] = "the value there isn't under a secret word key ending in a setting word",
+        ["no-shape"] = "the value there doesn't have a setting's shape",
+        ["no-target"] = "no secret sits beside it",
+    };
+
+    public const string NeverSuggestNote =
+        "the value there may be a secret; if this value is a secret, remove the entry: sudo tswap extract rule remove attach-setting '<x>'";
+    public const string NeverSuggestNoteUnprintable =
+        "the value there may be a secret; if this value is a secret, remove its entry (sudo tswap extract rule list shows it)";
+
+    /// <summary>D10's rule-line replacements (Task 7).</summary>
+    public static string NotAppliedHere(string reason) => $"(operator rules aren't applied here: {reason})";
+    public const string MacOsNote = "(attach entries can't be made on macOS: rule add attach-setting needs Linux)";
+    public const string NoRuleNote = "(no rule can be printed for this location)";
+
+    /// <summary>D10's shapes (Task 7).</summary>
+    public static readonly IReadOnlyList<string> Shapes = ["url", "number", "boolean", "identifier", "host"];
+
+    /// <summary>The reasons an operator rules file is not applied or ignored, with paths as holes (D8, D9).</summary>
+    public static IEnumerable<string> RulesReasons()
+    {
+        yield return NamespaceProbe.KernelReason;
+        yield return NamespaceProbe.UserReason;
+        yield return NamespaceProbe.MountReason;
+        yield return NamespaceProbe.CatchAllReason;
+        yield return "not supported on Windows";
+        foreach (var phrase in DetectionRulesFile.TrustPhrases)
+            yield return "<x> " + phrase;
+    }
+
+    /// <summary>Every template of a stdout line (the possible texts of each), in the form the invariant test compares.</summary>
+    public static IReadOnlyList<string> Lines { get; } = BuildLines();
+
+    private static List<string> BuildLines()
+    {
+        var lines = new List<string>
+        {
+            FileHeader, ConvertedNew, ConvertedRun, ConvertedCapability, WouldAttach, NotStored, Suspicious, NoteNotInFile,
+            SettingsHeading, RuleLine, GitWarning, DryRunLine, "",
+        };
+        foreach (var (reason, sentence) in ReasonSentences)
+        {
+            var todos = reason is ItemReasons.Key or ItemReasons.K8sData ? [MoveOut] : new[] { MoveOut, EditYaml, EditJson };
+            foreach (var todo in todos)
+                lines.Add(string.Format(LeftStored, sentence, todo));
+        }
+        foreach (var note in NoteTexts.Values.Append(NeverSuggestNote).Append(NeverSuggestNoteUnprintable))
+            lines.Add(string.Format(Note, note));
+        foreach (var reason in FileReasons)
+            lines.Add(string.Format(NotRead, FileReason(reason, null)));
+        foreach (var parse in new[] { "not valid YAML", "not valid JSON" })
+        {
+            lines.Add(string.Format(NotRead, parse));
+            lines.Add(string.Format(NotReadLine, parse));
+            lines.Add(string.Format(NotReadLineColumn, parse));
+        }
+        foreach (var shape in Shapes)
+            lines.Add(string.Format(SettingLine, shape));
+        foreach (var note in RulesReasons().Select(NotAppliedHere).Append(MacOsNote).Append(NoRuleNote))
+            lines.Add(string.Format(RuleNoteLine, note));
+        foreach (var a in new[] { "plaintext secret", "plaintext secrets" })
+            foreach (var b in new[] { "suspicious value", "suspicious values" })
+                foreach (var c in new[] { "file", "files" })
+                    foreach (var d in new[] { "file", "files" })
+                        lines.Add(string.Format(Summary, a, b, c, d));
+        foreach (var reason in RulesReasons())
+        {
+            lines.Add(DetectionRulesFile.NotAppliedWarningTemplate(reason));
+            lines.Add(DetectionRulesFile.IgnoredWarningTemplate(reason));
+        }
+        return lines;
+    }
+
+    /// <summary>
+    /// Fills a template: each <c>&lt;x&gt;</c> with the next component's text, each <c>&lt;n&gt;</c> with the next number,
+    /// in order of appearance (components and numbers are passed in that order, mixed).
+    /// </summary>
+    public static string Fill(string template, params object[] values)
+    {
+        var builder = new System.Text.StringBuilder(template.Length + 32);
+        var next = 0;
+        var i = 0;
+        while (i < template.Length)
+        {
+            if (template.AsSpan(i).StartsWith(X) || template.AsSpan(i).StartsWith(N))
+            {
+                builder.Append(values[next++] switch
+                {
+                    RedactedText text => text.Text,
+                    int number => number.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    var other => throw new ArgumentException($"a template hole takes a RedactedText or an int, not {other.GetType().Name}"),
+                });
+                i += 3;
+                continue;
+            }
+            builder.Append(template[i++]);
+        }
+        if (next != values.Length)
+            throw new ArgumentException($"the template has {next} holes, {values.Length} values were given");
+        return builder.ToString();
+    }
+}

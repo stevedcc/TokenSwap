@@ -84,11 +84,181 @@ internal sealed class ExtractCommand : ICliCommand
 
     // ------------------------------------------------------------------ the scan
 
+    public const string PrefixEmpty = "--prefix leaves nothing once it is made a name part ([a-z0-9_-]).";
+
     private int Scan(CommandContext ctx, string[] args)
     {
         if (ctx.ElevationLookup?.Invoke() ?? Environment.IsPrivilegedProcess)
             throw new TswapException(PrivilegeRefusal);
-        throw new TswapException(DryRunOnly);
+        var (dryRun, json, prefix, paths) = Options(ctx, args);
+        if (!dryRun)
+            throw new TswapException(DryRunOnly);
+        Harden(line => ctx.Console.Error.WriteLine(line));
+        var request = new ExtractRequest(paths, ctx.Env.CurrentDirectory(), prefix, FileFactsForTests ?? ExtractFileFacts.Instance,
+            line => ctx.Console.Error.WriteLine(line));
+        var result = ExtractScan.Run(request);
+        var exit = ExitCode(result);
+        if (json)
+            ctx.Console.Out.WriteLine(System.Text.Json.JsonSerializer.Serialize(Json(result), CliJsonContext.Default.ExtractReport));
+        else
+            foreach (var line in TextReport(result))
+                ctx.Console.Out.WriteLine(line);
+        return exit;
+    }
+
+    /// <summary>D1.3: <c>--dry-run</c>, <c>--json</c> and <c>--prefix P</c>, strictly, anywhere before <c>--</c>.</summary>
+    private (bool DryRun, bool Json, string? Prefix, List<string> Paths) Options(CommandContext ctx, string[] args)
+    {
+        bool dryRun = false, json = false, rest = false;
+        string? prefix = null;
+        var paths = new List<string>();
+        UsageException Usage() => new($"{ctx.Prefix} {HelpUsage}");
+        for (var i = 0; i < args.Length; i++)
+        {
+            var arg = args[i];
+            if (rest)
+            {
+                paths.Add(arg);
+                continue;
+            }
+            switch (arg)
+            {
+                case "--":
+                    rest = true;
+                    break;
+                case "--dry-run":
+                    if (dryRun) throw Usage();
+                    dryRun = true;
+                    break;
+                case "--json":
+                    if (json) throw Usage();
+                    json = true;
+                    break;
+                case "--prefix":
+                    if (prefix is not null || i + 1 >= args.Length) throw Usage();
+                    prefix = args[++i];
+                    break;
+                default:
+                    if (arg.StartsWith('-')) throw Usage();
+                    paths.Add(arg);
+                    break;
+            }
+        }
+        if (paths.Count == 0)
+            throw Usage();
+        if (prefix is not null && OutputRedaction.NameForm(prefix).Length == 0)
+            throw new TswapException(PrefixEmpty);
+        return (dryRun, json, prefix, paths);
+    }
+
+    /// <summary>D12: 3 for any item left in place; 2 for a suspicious item, a file not read, or rules ignored or unverified; else 0.</summary>
+    internal static int ExitCode(ExtractScanResult result)
+    {
+        if (result.Items.Any(i => i.Action is ItemAction.LeftInPlace))
+            return 3;
+        if (result.Items.Any(i => i.Action is ItemAction.Suspicious) || result.Files.Any(f => !f.Read)
+            || result.OperatorRules.Status is OperatorRulesStatus.Ignored or OperatorRulesStatus.Unverified)
+            return 2;
+        return 0;
+    }
+
+    /// <summary>The stdout line D8's or D9's warning repeats last, or null.</summary>
+    private static string? RulesLine(OperatorRules rules) => rules.Status switch
+    {
+        OperatorRulesStatus.Unverified => DetectionRulesFile.NotAppliedWarning(rules.Reason!),
+        OperatorRulesStatus.Ignored => DetectionRulesFile.IgnoredWarning(rules.RealPath ?? DetectionRulesFile.Current.Path, rules.Reason!),
+        _ => null,
+    };
+
+    private static string ActionText(ItemAction action) => action switch
+    {
+        ItemAction.Converted => "converted",
+        ItemAction.LeftInPlace => "left-in-place",
+        _ => "suspicious",
+    };
+
+    private static IEnumerable<string> TextReport(ExtractScanResult result)
+    {
+        foreach (var file in result.Files)
+        {
+            var entry = file.Entry;
+            if (!file.Read)
+            {
+                var reason = ReportTemplates.FileReason(entry.Reason ?? entry.Result?.Failure?.Reason ?? "internal-error", entry.Format);
+                yield return entry.Line is { } line
+                    ? entry.Column is { } column
+                        ? ReportTemplates.Fill(string.Format(ReportTemplates.NotReadLineColumn, reason), file.DisplayPath, line, column)
+                        : ReportTemplates.Fill(string.Format(ReportTemplates.NotReadLine, reason), file.DisplayPath, line)
+                    : ReportTemplates.Fill(string.Format(ReportTemplates.NotRead, reason), file.DisplayPath);
+                continue;
+            }
+            var items = result.Items.Where(i => i.File == file).ToList();
+            if (items.Count == 0)
+                continue;
+            yield return ReportTemplates.Fill(ReportTemplates.FileHeader, file.DisplayPath);
+            foreach (var item in items)
+                yield return ItemLine(item);
+        }
+        var c = Counts(result);
+        yield return "";
+        yield return ReportTemplates.Fill(string.Format(ReportTemplates.Summary,
+                c.LeftInPlace == 1 ? "plaintext secret" : "plaintext secrets", c.Suspicious == 1 ? "suspicious value" : "suspicious values",
+                c.FilesNotRead == 1 ? "file" : "files", c.Other == 1 ? "file" : "files"),
+            c.Converted, c.New, c.Reused, c.LeftInPlace, c.NotStored, c.Suspicious, c.FilesNotRead, c.Other);
+        if (result.GitWorkTree)
+            yield return ReportTemplates.GitWarning;
+        yield return ReportTemplates.DryRunLine;
+        if (RulesLine(result.OperatorRules) is { } rulesLine)
+            yield return rulesLine;
+    }
+
+    private static string ItemLine(ExtractItem item)
+    {
+        switch (item.Action)
+        {
+            case ItemAction.Converted:
+                var template = item.Reused == "run" ? ReportTemplates.ConvertedRun
+                    : item.Judgement.CapabilityUrlCause ? ReportTemplates.ConvertedCapability
+                    : ReportTemplates.ConvertedNew;
+                return ReportTemplates.Fill(template, item.Line, item.KeyPathText, item.Name!);
+            case ItemAction.LeftInPlace when item.Reason == ItemReasons.NotStorable:
+                return ReportTemplates.Fill(ReportTemplates.NotStored, item.Line, item.KeyPathText);
+            case ItemAction.LeftInPlace:
+                var sentence = ReportTemplates.ReasonSentences[item.Reason!];
+                if (item.AdviceKey is { } k)
+                {
+                    var edit = item.File.Entry.Format is InputFormat.Json ? ReportTemplates.EditJson : ReportTemplates.EditYaml;
+                    return ReportTemplates.Fill(string.Format(ReportTemplates.LeftStored, sentence, edit), item.Line, item.KeyPathText, item.Name!, k, item.Name!);
+                }
+                return ReportTemplates.Fill(string.Format(ReportTemplates.LeftStored, sentence, ReportTemplates.MoveOut), item.Line, item.KeyPathText, item.Name!);
+            default:
+                return ReportTemplates.Fill(ReportTemplates.Suspicious, item.Line, item.KeyPathText);
+        }
+    }
+
+    private sealed record SummaryCounts(int Converted, int New, int Reused, int LeftInPlace, int NotStored, int Suspicious, int FilesRead,
+        int FilesNotRead, int Other);
+
+    private static SummaryCounts Counts(ExtractScanResult result)
+    {
+        var converted = result.Items.Where(i => i.Action is ItemAction.Converted).ToList();
+        return new(converted.Count, converted.Count(i => i.Reused != "run"), converted.Count(i => i.Reused == "run"),
+            result.Items.Count(i => i.Action is ItemAction.LeftInPlace),
+            result.Items.Count(i => i.Action is ItemAction.LeftInPlace && i.Reason == ItemReasons.NotStorable),
+            result.Items.Count(i => i.Action is ItemAction.Suspicious),
+            result.Files.Count(f => f.Read), result.Files.Count(f => !f.Read), result.OtherFilesNotRead);
+    }
+
+    private static ExtractReport Json(ExtractScanResult result)
+    {
+        var c = Counts(result);
+        var files = result.Files.Select(f => new ExtractFileJson(f.DisplayPath.Text, f.Status,
+            f.Read ? null : f.Entry.Reason, f.Read ? null : f.Entry.Line, f.Read ? null : f.Entry.Column)).ToList();
+        var items = result.Items.Select(i => new ExtractItemJson(i.File.DisplayPath.Text, i.Line, i.Column, i.KeyPathText.Text,
+            i.Document, i.Duplicate, ActionText(i.Action), i.Judgement.CapabilityUrlCause ? "capability-url" : null, i.Name?.Text,
+            i.Name is null ? null : i.Reused, i.Action is ItemAction.LeftInPlace ? i.Reason : null, null)).ToList();
+        return new ExtractReport(true, result.GitWorkTree, result.OperatorRules.StatusText, result.OperatorRules.Reason, files, items, [], [],
+            new ExtractSummaryJson(c.Converted, c.New, c.Reused, c.LeftInPlace, c.NotStored, c.Suspicious, c.FilesRead, c.FilesNotRead, c.Other));
     }
 
     // ------------------------------------------------------------------ extract rule

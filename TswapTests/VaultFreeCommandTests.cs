@@ -91,6 +91,32 @@ public class VaultFreeCommandTests
         Assert.DoesNotContain("config folder", stderr);
     }
 
+    /// <summary>Brief T72b (#171): a dry run on a clean file reads no config folder (no home folder needed).</summary>
+    [UnixFact]
+    public void Extract_WithoutAHomeFolder_ReadsNoConfigFolder()
+    {
+        if (Environment.IsPrivilegedProcess)
+            return;
+        var dir = Directory.CreateTempSubdirectory("tswap-vaultfree-extract-");
+        var harden = TswapCli.Commands.ExtractCommand.Harden;
+        TswapCli.Commands.ExtractCommand.Harden = _ => { };
+        try
+        {
+            var file = Path.Combine(dir.FullName, "clean.yaml");
+            File.WriteAllText(file, "replicas: 3\n");
+            using var seams = new Extract.RulesSeams(Extract.RulesSeams.Fake(new Extract.FakeRulesFileSystem()));
+            var (exit, _, stderr) = Run(new(), "extract", "--dry-run", file);
+
+            Assert.True(exit == 0, $"exit {exit}: {stderr}");
+            Assert.DoesNotContain("config folder", stderr);
+        }
+        finally
+        {
+            TswapCli.Commands.ExtractCommand.Harden = harden;
+            dir.Delete(true);
+        }
+    }
+
     /// <summary>
     /// YubiKey SDK stage 1, task 4: <c>yubikey setup</c> needs no vault. Without a home folder it still reads the key,
     /// and <c>--replace</c> (typed serial at a terminal) warns that it couldn't check a vault and goes on to programming,

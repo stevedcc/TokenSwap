@@ -133,14 +133,32 @@ public static class DetectionRulesFile
     // ------------------------------------------------------------------ the operator file
 
     /// <summary>D8's not-applied warning.</summary>
-    public static string NotAppliedWarning(string reason) =>
-        $"Warning: tswap's operator detection rules ({Safe(Location.Path)}) were not applied: {reason}. extract used its built-in rules only, so the operator's extra rules and exclusions don't apply.";
+    public static string NotAppliedWarning(string reason) => string.Format(NotAppliedText, Safe(Location.Path), reason);
 
     /// <summary>D9's ignored warning.</summary>
-    public static string IgnoredWarning(string realPath, string reason) =>
-        $"Warning: {Safe(Location.Path)} ({Safe(realPath)}) is ignored: {reason}; extract applies the built-in rules only, so the operator's extra rules and exclusions don't apply, and excluded files are read.";
+    public static string IgnoredWarning(string realPath, string reason) => string.Format(IgnoredText, Safe(Location.Path), Safe(realPath), reason);
 
-    private static string Safe(string text) => Validation.TerminalSafeLine(text);
+    /// <summary>A path in a message: exempt, rendered by <see cref="OutputRedaction.Path"/> (D7).</summary>
+    private static string Safe(string path) => OutputRedaction.Path(path).Text;
+
+    /// <summary>D9's trust-check phrases, after the path they name.</summary>
+    public static readonly IReadOnlyList<string> TrustPhrases =
+    [
+        "is a symbolic link", "is not owned by root", "is writable by its group or others", "can't be checked", "isn't a regular file",
+        "can't be opened", "can't be read", "can't be resolved",
+    ];
+
+    private const string NotAppliedText =
+        "Warning: tswap's operator detection rules ({0}) were not applied: {1}. extract used its built-in rules only, so the operator's extra rules and exclusions don't apply.";
+
+    private const string IgnoredText =
+        "Warning: {0} ({1}) is ignored: {2}; extract applies the built-in rules only, so the operator's extra rules and exclusions don't apply, and excluded files are read.";
+
+    /// <summary>D8's warning as a template (paths as holes).</summary>
+    public static string NotAppliedWarningTemplate(string reason) => string.Format(NotAppliedText, "<x>", reason);
+
+    /// <summary>D9's ignored warning as a template (paths as holes).</summary>
+    public static string IgnoredWarningTemplate(string reason) => string.Format(IgnoredText, "<x>", "<x>", reason);
 
     /// <summary>
     /// The one load of the operator file (the scan and <c>rule list</c>): Windows reads nothing; on Linux, when
