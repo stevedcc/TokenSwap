@@ -130,8 +130,9 @@ public static class Validation
 
     private static readonly Regex ValidNameRegex = new(@"^[a-zA-Z0-9_-]+$");
     private const int MaxNameLength = 64;
-    private const int MaxGeneratedLength = 4096;
-    private const int MaxIngestedLength = 65536;
+    /// <summary>The longest value create and rotate generate (brief T73: also the str/str range's maximum).</summary>
+    public const int MaxGeneratedLength = 4096;
+    internal const int MaxIngestedLength = 65536;
 
     private static readonly HashSet<string> BlockedCommands = new(StringComparer.OrdinalIgnoreCase)
         { "echo", "printf", "cat", "env", "printenv", "set", "tee" };

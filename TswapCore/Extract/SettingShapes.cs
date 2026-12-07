@@ -1,0 +1,388 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using TswapCore.Agent;
+using TswapCore.Fields;
+using TswapCore.Fingerprints;
+
+namespace TswapCore.Extract;
+
+/// <summary>
+/// Brief T72b (#171), D10: settings beside a secret, suggest-only and vault-free. A candidate is a stored value with a K
+/// hit that survives D6's table, a setting key and a setting shape; it is suggested when no never-suggest cause holds
+/// and it has a target. Nothing here changes what is stored.
+/// </summary>
+public static class SettingShapes
+{
+    /// <summary>Test seam: false switches off the redacted-segment cause, so the field gate can be seen on its own.</summary>
+    internal static bool RedactedSegmentCauseForTests = true;
+
+    public static readonly IReadOnlyList<string> SettingWords =
+    [
+        "url", "uri", "endpoint", "host", "hostname", "port", "realm", "region", "issuer", "audience", "scope", "scopes", "ttl",
+        "timeout", "expiry", "expires", "lifetime", "interval", "policy", "rotation", "count", "length", "size", "min", "max",
+        "format", "type", "kind", "algorithm", "alg", "version", "encoding", "mode", "enabled",
+    ];
+
+    private static readonly string[] NumberWords =
+        ["port", "ttl", "timeout", "expiry", "expires", "lifetime", "interval", "count", "length", "size", "min", "max", "version"];
+
+    private static readonly string[] TimeWords = ["ttl", "timeout", "expiry", "expires", "lifetime", "interval"];
+
+    private static readonly string[] Identifiers =
+    [
+        "bearer", "basic", "digest", "jwt", "oauth", "oauth2", "oidc", "saml", "hs256", "hs384", "hs512", "rs256", "rs384", "rs512",
+        "es256", "es384", "es512", "ps256", "eddsa", "sha1", "sha256", "sha512", "aes-128-gcm", "aes-256-gcm", "pbkdf2", "argon2id",
+        "bcrypt", "scrypt", "none", "strict", "lax", "required", "optional",
+    ];
+
+    private static readonly string[] PinWords = ["pin", "passcode", "otp", "totp", "hotp", "code", "cvv", "cvc"];
+
+    private static readonly string[] ReservedFields = ["consumers", "source", "kind", "expires", "rotate", "plain-type"];
+
+    private const RegexOptions Options = RegexOptions.CultureInvariant | RegexOptions.NonBacktracking;
+    private static readonly Regex Number = new(@"\A[0-9]{1,5}(?:\.[0-9]{1,3})?\z", Options);
+    private static readonly Regex Duration = new(@"\A[0-9]{1,5}(?:[mM][sS]|[sSmMhHdD])\z", Options);
+    private static readonly Regex Word = new(@"\A\.?[a-z]+(?:[-_.][a-z]+)*\z", Options);
+    private static readonly Regex Version = new(@"\Av[0-9]{1,2}(?:\.[0-9]{1,2})?\z", Options);
+    private static readonly Regex DottedQuad = new(@"\A[0-9]{1,3}(?:\.[0-9]{1,3}){3}\z", Options);
+
+    /// <summary>The last key's last word is a setting word.</summary>
+    public static bool IsSettingKey(IReadOnlyList<string> lastKeyWords) => lastKeyWords.Count > 0 && SettingWords.Contains(lastKeyWords[^1]);
+
+    /// <summary>D10's shape of a value under a key whose last key has <paramref name="lastKeyWords"/>, the first that matches; null for none.</summary>
+    public static string? Shape(string value, IReadOnlyList<string> lastKeyWords)
+    {
+        var last = lastKeyWords.Count > 0 ? lastKeyWords[^1] : "";
+        if (IsUrl(value))
+            return "url";
+        if (NumberWords.Contains(last) && (Number.IsMatch(value) || (TimeWords.Contains(last) && Duration.IsMatch(value))))
+            return "number";
+        if (value.Equals("true", StringComparison.OrdinalIgnoreCase) || value.Equals("false", StringComparison.OrdinalIgnoreCase))
+            return "boolean";
+        if (Identifiers.Any(i => i.Equals(value, StringComparison.OrdinalIgnoreCase)))
+            return "identifier";
+        if (IsHost(value))
+            return "host";
+        return null;
+    }
+
+    private static bool HasEndSpace(string value) => value.Length > 0 && (char.IsWhiteSpace(value[0]) || char.IsWhiteSpace(value[^1]));
+
+    private static bool IsUrl(string value)
+    {
+        if (value.Length > 2048 || value.Contains('\\') || HasEndSpace(value) || value.Contains('?') || value.Contains('#'))
+            return false;
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || uri.UserInfo.Length > 0)
+            return false;
+        var schemeEnd = value.IndexOf("://", StringComparison.Ordinal);
+        if (schemeEnd < 0)
+            return false;
+        var authorityStart = schemeEnd + 3;
+        var pathStart = value.IndexOf('/', authorityStart);
+        var authority = pathStart < 0 ? value[authorityStart..] : value[authorityStart..pathStart];
+        if (authority.Contains('@') || !HostRule(uri, authority))
+            return false;
+        if (pathStart < 0)
+            return true;
+        foreach (var segment in value[pathStart..].Split('/'))
+        {
+            if (segment.Length == 0)
+                continue;
+            var decoded = ValueShapes.PercentDecodeOnce(segment).Text;
+            if (decoded is "." or ".." || !WordShaped(decoded))
+                return false;
+            if (CapabilityUrls.SegmentWords(decoded.ToLowerInvariant()).Any(w => CapabilityUrls.HookStems.Any(w.StartsWith)))
+                return false;
+        }
+        return true;
+    }
+
+    private static bool IsHost(string value)
+    {
+        if (value.Length == 0 || HasEndSpace(value) || value.Contains('?') || value.Contains('#') || value.Contains('@'))
+            return false;
+        if (!Uri.TryCreate("http://" + value, UriKind.Absolute, out var uri) || uri.AbsolutePath != "/" || uri.UserInfo.Length > 0
+            || uri.Query.Length > 0 || uri.Fragment.Length > 0 || value.Contains('/') || value.Contains('\\'))
+            return false;
+        return HostRule(uri, value);
+    }
+
+    /// <summary>D10's host rule over <see cref="Uri.Host"/>, with the authority's host text as written for the IPv4 fix.</summary>
+    internal static bool HostRule(Uri uri, string authority)
+    {
+        var hostText = authority;
+        var colon = hostText.LastIndexOf(':');
+        if (colon >= 0)
+        {
+            if (!hostText[(colon + 1)..].All(char.IsAsciiDigit) || colon == hostText.Length - 1)
+                return false;
+            hostText = hostText[..colon];
+        }
+        var host = uri.Host;
+        if (host == "localhost")
+            return true;
+        if (uri.HostNameType is UriHostNameType.IPv4)
+            return DottedQuad.IsMatch(hostText) && hostText.Split('.').All(p => int.Parse(p, System.Globalization.CultureInfo.InvariantCulture) <= 255);
+        if (uri.HostNameType is not UriHostNameType.Dns || hostText.EndsWith('.') || CapabilityUrls.IsListed(host.ToLowerInvariant()))
+            return false;
+        var labels = hostText.Split('.');
+        return labels.Length >= 2 && labels.All(l => l.Length > 0 && !l.StartsWith("xn--", StringComparison.OrdinalIgnoreCase) && WordShaped(l))
+            && !labels.All(l => l.All(char.IsAsciiDigit));
+    }
+
+    /// <summary>Word-shaped, case-sensitive: a word run, a <c>vN[.N]</c>, one of four auth names, or at most 3 digits.</summary>
+    internal static bool WordShaped(string text) =>
+        (text.Length <= 32 && Word.IsMatch(text)) || Version.IsMatch(text) || text is "oauth1" or "oauth2" or "saml2" or "auth0"
+        || (text.Length is >= 1 and <= 3 && text.All(char.IsAsciiDigit));
+
+    /// <summary>The design's field-name rule (a pure function): lower-case, <c>[^a-z0-9_-]</c> to <c>-</c>, collapsed, trimmed, 64; reserved names get <c>setting-</c>.</summary>
+    public static string AttachFieldName(string key)
+    {
+        var name = OutputRedaction.NameForm(key);
+        if (name.Length > 64)
+            name = name[..64].TrimEnd('-');
+        if (ReservedFields.Contains(name))
+            name = "setting-" + name;
+        return name.Length > 64 ? name[..64] : name;
+    }
+
+    // ------------------------------------------------------------------ the run
+
+    /// <summary>One target of a candidate: a stored item beside it, or a valid marker's name.</summary>
+    public sealed record Target(ExtractItem? Item, RedactedText Name, IReadOnlyList<string> LastKeyWords)
+    {
+        public override string ToString() => "Target";
+    }
+
+    /// <summary>What D10 adds to a scan.</summary>
+    public sealed record Settings(List<ExtractSuggestion> Suggestions, List<WouldAttach> WouldAttach, List<ExtractNote> Notes)
+    {
+        public override string ToString() => $"Settings({Suggestions.Count})";
+    }
+
+    private sealed record Candidate(ExtractItem Item, string Shape, IReadOnlyList<string> LastKeyWords);
+
+    /// <summary>D10 over a scan's items.</summary>
+    public static Settings Run(IReadOnlyList<ExtractItem> items, OutputRedaction redaction, OperatorRules operatorRules,
+        ProcessHardening.Platform platform, IReadOnlyList<ScannedFile> files)
+    {
+        var settings = new Settings([], [], []);
+        var values = items.Where(i => i.Source is ItemSource.Value && i.Scalar is not null).ToList();
+        var candidates = new Dictionary<ExtractItem, Candidate>();
+        foreach (var item in values)
+            if (CandidateOf(item) is { } c)
+                candidates[item] = c;
+        var suggested = new Dictionary<ExtractItem, IReadOnlyList<Target>>();
+        foreach (var (item, candidate) in candidates)
+        {
+            if (NeverSuggest(item, items, redaction))
+                continue;
+            var targets = Targets(item, candidate, values, candidates, redaction);
+            if (targets.Count == 0)
+                continue;
+            suggested[item] = targets;
+            var location = LocationKey(item, redaction);
+            var printed = AttachEntry.Print(item.File.Entry.RealPath ?? "", item.Path, item.Document, item.Duplicate,
+                seg => seg.Text is { } t && redaction.Matches(t));
+            string? note = operatorRules.Status is OperatorRulesStatus.Unverified or OperatorRulesStatus.Ignored or OperatorRulesStatus.Unsupported
+                ? $"(operator rules aren't applied here: {operatorRules.Reason})"
+                : platform is ProcessHardening.Platform.MacOs ? "(attach entries can't be made on macOS: rule add attach-setting needs Linux)"
+                : printed is null || LocationMatches(item, redaction) ? "(no rule can be printed for this location)"
+                : null;
+            var entry = note is null ? OutputRedaction.Entry(printed!.Replace("'", "'\\''")) : null;
+            settings.Suggestions.Add(new ExtractSuggestion(item, candidate.Shape, location,
+                entry is null ? null : $"sudo tswap extract rule add attach-setting '{entry.Text}'", entry, note));
+        }
+        if (operatorRules.Status is OperatorRulesStatus.Applied)
+            Attach(items, files, operatorRules.Content.AttachSettings, candidates, suggested, redaction, settings);
+        return settings;
+    }
+
+    private static Candidate? CandidateOf(ExtractItem item)
+    {
+        var j = item.Judgement;
+        if (!item.Stored || !j.Hits.HasFlag(RuleHits.K) || j.Row is not TableRow.None || item.Value is not { } value)
+            return null;
+        var last = KeyWords.LastKey(item.Path);
+        var words = last is null ? [] : KeyWords.Words(last);
+        return IsSettingKey(words) && Shape(value, words) is { } shape ? new Candidate(item, shape, words) : null;
+    }
+
+    /// <summary>D10's never-suggest causes (vault-free).</summary>
+    internal static bool NeverSuggest(ExtractItem item, IReadOnlyList<ExtractItem> all, OutputRedaction redaction)
+    {
+        var j = item.Judgement;
+        if ((j.Hits & (RuleHits.V | RuleHits.Entropy | RuleHits.Kubernetes | RuleHits.CapabilityUrl | RuleHits.CapabilityWord)) != 0)
+            return true;
+        if (j.Row is not TableRow.None || item.Value is not { } value || FieldSecretCheck.LooksRandom(value))
+            return true;
+        var segments = item.Path.Segments();
+        if (segments.Any(s => s.Text is { } t && KeyWords.Words(t).Any(w => PinWords.Any(w.StartsWith))))
+            return true;
+        if (CapabilityUrls.HasCapabilityWord(item.Path))
+            return true;
+        if (RedactedSegmentCauseForTests && segments.Any(s => s.Index is null && (s.Text is not { } t || redaction.Matches(t))))
+            return true;
+        if (KeyWords.LastKey(item.Path) is { } last && redaction.Matches(AttachFieldName(last)))
+            return true;
+        // F against the run's other values: planned values and suspicious value scalars', but never its own value.
+        var others = all.Where(i => i.Source is ItemSource.Value && i.Value is { Length: > 0 } v && v != value
+            && (i.Stored || i.Action is ItemAction.Suspicious)).Select(i => i.Value!).Distinct().ToList();
+        return others.Count > 0 && ContainsAny(others, value);
+    }
+
+    /// <summary><see cref="FieldSecretCheck.Refusal"/> over an index fingerprinted in process under a random key.</summary>
+    private static bool ContainsAny(IReadOnlyList<string> values, string candidate)
+    {
+        var key = RandomNumberGenerator.GetBytes(32);
+        try
+        {
+            using var keys = FingerprintKeys.Derive(key);
+            var sets = values.Select((v, i) =>
+            {
+                var bytes = Encoding.UTF8.GetBytes(v);
+                try { return ($"v{i}", false, Fingerprinter.Compute(bytes, keys)); }
+                finally { CryptographicOperations.ZeroMemory(bytes); }
+            }).ToList();
+            return FieldSecretCheck.Refusal(FingerprintIndex.Build(sets, keys), null, "x", "x", candidate) is not null;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key);
+        }
+    }
+
+    /// <summary>The other stored non-candidate items of the same mapping, and valid markers there; then the stem's choice.</summary>
+    private static List<Target> Targets(ExtractItem item, Candidate candidate, IReadOnlyList<ExtractItem> values,
+        Dictionary<ExtractItem, Candidate> candidates, OutputRedaction redaction)
+    {
+        var all = new List<Target>();
+        var parent = item.Path.Parent;
+        if (parent is null || item.Path.Depth == 0)
+            return all;
+        foreach (var other in values)
+        {
+            if (other == item || other.File != item.File || other.Document != item.Document || !ReferenceEquals(other.Path.Parent, parent))
+                continue;
+            if (other.Stored && !candidates.ContainsKey(other) && other.Name is { } name)
+                all.Add(new Target(other, name, KeyWords.LastKey(other.Path) is { } k ? KeyWords.Words(k) : []));
+        }
+        foreach (var marker in Markers(item, redaction))
+            all.Add(marker);
+        var stem = candidate.LastKeyWords.Take(candidate.LastKeyWords.Count - 1).ToList();
+        if (stem.Count == 0)
+            return all;
+        var matching = all.Where(t => t.LastKeyWords.Take(stem.Count).SequenceEqual(stem)).ToList();
+        return matching.Count > 0 ? matching : all;
+    }
+
+    /// <summary>Valid markers among a candidate's siblings (YAML: a comment on a sibling's last line; JSON: a marker string with json).</summary>
+    private static IEnumerable<Target> Markers(ExtractItem item, OutputRedaction redaction)
+    {
+        var entry = item.File.Entry;
+        var result = entry.Result!;
+        var parent = item.Path.Parent!;
+        foreach (var sibling in result.Scalars.Where(s => !s.IsKey && s.Document == item.Document && ReferenceEquals(s.Path.Parent, parent)
+                     && !ReferenceEquals(s, item.Scalar)))
+        {
+            System.Text.RegularExpressions.Match? marker = null;
+            if (entry.Format is InputFormat.Yaml && entry.YamlText is { } text)
+            {
+                var end = Math.Max(sibling.End - 1, sibling.Start);
+                var lineEnd = text.IndexOfAny(['\n', '\r'], Math.Min(end, text.Length));
+                var line = text[..(lineEnd < 0 ? text.Length : lineEnd)].Count(c => c == '\n') + 1;
+                var comment = result.Comments.FirstOrDefault(c => c.Line == line && c.Start >= sibling.End);
+                if (comment is not null && Exclusions.YamlMarker.Match(comment.Text) is { Success: true } m)
+                    marker = m;
+            }
+            else if (entry.Format is InputFormat.Json && sibling.Value is { } value && Exclusions.JsonMarker.Match(value) is { Success: true } m
+                     && Exclusions.MarkerWords(m).Contains("json"))
+            {
+                marker = m;
+            }
+            if (marker is null)
+                continue;
+            var words = Exclusions.MarkerWords(marker);
+            if (words.Contains("previous") || words.Contains("discarded"))
+                continue;
+            var name = marker.Groups["name"].Value;
+            if (ValueShapes.Hits(name, []) || ValueShapes.Entropy(name, []) || redaction.Judged(name) is not { } rendered)
+                continue;
+            yield return new Target(null, rendered, KeyWords.LastKey(sibling.Path) is { } k ? KeyWords.Words(k) : []);
+        }
+    }
+
+    /// <summary>D11's location key: the key-path text, <c>@document</c>, and <c>~duplicate</c> when 2 or more.</summary>
+    internal static RedactedText LocationKey(ExtractItem item, OutputRedaction redaction) =>
+        redaction.KeyPath(item.Path, suffix: "@" + item.Document + (item.Duplicate >= 2 ? "~" + item.Duplicate : ""));
+
+    /// <summary>A location key D7's output rule matches: its rendering kept no file-derived text.</summary>
+    private static bool LocationMatches(ExtractItem item, OutputRedaction redaction) =>
+        !LocationKey(item, redaction).Parts.Any(p => p.Kind is RedactedPartKind.File);
+
+    /// <summary>The applied file's attach entries for the inputs read: would-attach items, or one attach-refused note each.</summary>
+    private static void Attach(IReadOnlyList<ExtractItem> items, IReadOnlyList<ScannedFile> files, IReadOnlyList<AttachEntry> entries,
+        Dictionary<ExtractItem, Candidate> candidates, Dictionary<ExtractItem, IReadOnlyList<Target>> suggested, OutputRedaction redaction,
+        Settings settings)
+    {
+        foreach (var entry in entries)
+        {
+            var part = AttachEntry.ParseKeyPart(entry.KeyPart);
+            if (part is null)
+                continue;
+            foreach (var file in files.Where(f => f.Read && f.Entry.RealPath == entry.File))
+            {
+                var scalar = file.Entry.Result!.Scalars.FirstOrDefault(s => !s.IsKey && s.Document == part.Document && SamePath(s.Path, part)
+                    && Duplicate(file, s) == part.Ordinal);
+                var item = scalar is null ? null : items.FirstOrDefault(i => ReferenceEquals(i.Scalar, scalar));
+                if (scalar is null)
+                {
+                    var path = KeyPath.Root;
+                    foreach (var e in part.Elements)
+                        path = path.Append(e.Key is { } k ? new KeySegment(k, null) : new KeySegment(null, e.Index));
+                    settings.Notes.Add(new ExtractNote(file, null, redaction.KeyPath(path), part.Document, part.Ordinal, "not-in-file", null));
+                    continue;
+                }
+                if (item is not null && suggested.TryGetValue(item, out var targets))
+                {
+                    var last = KeyWords.LastKey(item.Path)!;
+                    var field = redaction.Judged(AttachFieldName(last));
+                    if (field is null)
+                        continue;
+                    foreach (var target in targets)
+                        settings.WouldAttach.Add(new WouldAttach(item, target.Item, target.Name, field));
+                    continue;
+                }
+                var lastKey = KeyWords.LastKey(scalar.Path);
+                var words = lastKey is null ? [] : KeyWords.Words(lastKey);
+                var reason = item is null || !item.Judgement.Hits.HasFlag(RuleHits.K) || item.Judgement.Row is not TableRow.None || !IsSettingKey(words)
+                        ? "not-a-setting-key"
+                    : NeverSuggest(item, items, redaction) ? "never-suggest"
+                    : !candidates.ContainsKey(item) ? "no-shape"
+                    : "no-target";
+                var printable = AttachEntry.LocationReason(entry.Location) is null && !redaction.Matches(entry.KeyPart);
+                settings.Notes.Add(new ExtractNote(file, scalar.Line, redaction.KeyPath(scalar.Path), scalar.Document, part.Ordinal, reason,
+                    printable ? OutputRedaction.Entry(entry.Location.Replace("'", "'\\''")) : null));
+            }
+        }
+    }
+
+    private static bool SamePath(KeyPath path, AttachEntry.KeyPartValue part) =>
+        path.Segments().Select(s => new AttachEntry.Element(s.Text, s.Index)).SequenceEqual(part.Elements);
+
+    private static int Duplicate(ScannedFile file, ScannedScalar scalar)
+    {
+        var text = KeyPathText.Canonical(scalar.Path);
+        var n = 0;
+        foreach (var s in file.Entry.Result!.Scalars)
+        {
+            if (s.IsKey || s.Document != scalar.Document || KeyPathText.Canonical(s.Path) != text)
+                continue;
+            n++;
+            if (ReferenceEquals(s, scalar))
+                return n;
+        }
+        return n;
+    }
+}

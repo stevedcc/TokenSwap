@@ -35,7 +35,7 @@ public sealed class ApplyCommand : ICliCommand
             {
                 Using = n => ConflictWarnings.ForSecret(ctx, view.Record(n)),
             };
-            var applied = Apply.ApplySecrets(content, values, warnings: ctx.Console.Error);
+            var applied = Apply.ApplySecrets(content, values, warnings: ctx.Console.Error, fileName: filePath);
             ctx.Console.Out.Write(applied);
             return 0;
         }

@@ -27,6 +27,7 @@ public static class CommandRegistry
         new CheckCommand(),
         new RedactCommand(),
         new ToCommentCommand(),
+        new ExtractCommand(),
         new ApplyCommand(),
         new BurnCommand(),
         new BurnedCommand(),
