@@ -7,11 +7,12 @@ Milestone 0.4 (GitHub milestone "0.4"), which ships B3 and B4 together. The seco
 included | B3 | after B3"), split on 2026-12-07 (controller): **B4a** (`docs/briefs/b4a-json-fill.md`) is the JSON fill
 engine; **B4b**, this brief, is extract on JSON.
 
-**Base. Implemented after B3a and B4a merge** (B3a: `brief/b3`, frozen at 76a0269, itself after B6, frozen at 9786b3e;
-B4a: `docs/briefs/b4a-json-fill.md`). The implementer merges `origin/main` into `brief/b4b` first and checks B3a's and
-B4a's interfaces as built against "What B4b consumes" below; a difference is a stop and report. Citations of existing
-code are at main cb6bc68; citations of B3a, B4a and B6 are to their briefs (`B3a D7`, `B4a D3`, `B6 D6`). If a citation
-no longer holds after the merge, the merged code wins; say so in the task's commit message.
+**Base: `origin/main` at 25792a4**, where B3a (PR #530, `docs/briefs/b3-extract-yaml.md`) and B4a (PR #529,
+`docs/briefs/b4a-json-fill.md`) have merged, B6 before them. Every citation of code is at 25792a4 and was checked there
+on 2026-12-08; decisions of B3a, B4a and B6 are cited by their briefs (`B3a D7`, `B4a D3`, `B6 D6`), and where a brief
+and its code differ, "What B4b consumes" names what was built. If `origin/main` has moved on when you start, merge it
+first; a citation that no longer holds is then the merged code's, said in the task's commit message, and a difference
+in an interface listed under "What B4b consumes" is a stop and report.
 
 Read first, in this order:
 
@@ -19,17 +20,22 @@ Read first, in this order:
 - the design: "Inputs", "Parsing" (the JSON paragraph), "The marker vocabulary" (the JSON marker), "`plain-type`", the
   refusal table's JSON rows, "The rewrite", "Tests" ("The same invariant for JSON (B4)") and the Briefs table;
 - issue #518 (amended 2026-12-07: "strict JSON" is one JSON text as `JsonScalarReader` reads it, JSONC allowed);
-- **B3a's frozen brief** (`git show origin/brief/b3:docs/briefs/b3-extract-yaml.md`), all of it: B4b adds JSON beside
-  every B3a interface and restates none of B3a's rules;
-- **B4a's brief**, all of it (the fill, its texts, `Utf8Offsets`);
-- B6's frozen brief (`git show 9786b3e:docs/briefs/b6-check-plaintext.md`), D2, D3 and D6 (JSON decoding, offsets,
-  undecodable strings) and D11 (`RedactName`);
-- the code: `TswapCore/Extract/JsonScalarReader.cs` (all of it), `TswapCore/Extract/ExtractInputs.cs` (`ReadFile`
-  `:288-358`, `ConfigExtensions` `:411-415`, `FormatOf` `:429-434`), `TswapCore/Extract/Detection.cs` (`Outcome`
-  `:155-178`), `TswapCore/Extract/Exclusions.cs` (`JsonMarker` `:29-30`, `:57-59`), `TswapCore/Markers/YamlTypes.cs`,
-  `TswapCore/Markers/MarkerSyntax.cs` (`Format`), B4a's `TswapCore/Markers/JsonMarkerFill.cs`;
+- **B3a's brief** (`docs/briefs/b3-extract-yaml.md`), all of it: B4b adds JSON beside every B3a interface and restates
+  none of B3a's rules;
+- **B4a's brief** (`docs/briefs/b4a-json-fill.md`), all of it (the fill, its texts, `Utf8Offsets`);
+- B6's brief (`docs/briefs/b6-check-plaintext.md`), D2, D3 and D6 (JSON decoding, offsets, undecodable strings) and D11
+  (`RedactName`);
+- the code: `TswapCore/Extract/JsonScalarReader.cs` (all of it), `TswapCore/Extract/ExtractInputs.cs` (`InputEntry`
+  `:60-78`, `ReadFile` `:314-387`, `ConfigExtensions` `:470-474`, `FormatOf` `:488-493`), `TswapCore/Extract/Detection.cs`
+  (`Outcome` `:167-189`), `TswapCore/Extract/Exclusions.cs` (`JsonMarker` `:29-30`, `:57-59`), `TswapCore/Markers/YamlTypes.cs`,
+  `TswapCore/Markers/MarkerSyntax.cs` (`Format`); B3a's `TswapCore/Extract/ExtractPlan.cs`, `ElsewhereScan.cs`,
+  `ExtractFields.cs`, `ExtractScan.cs` (`Run`), `TswapCli/Commands/ExtractCommand.cs` (`LineOf`), `TswapCli/ExtractWrite.cs`,
+  `TswapCli/ExtractReportTemplates.cs` and `TswapCore/Markers/MarkerFill.cs` (`FillInserted`, `MarkerStyleException`);
+  B4a's `TswapCore/Markers/JsonMarkerFill.cs` and `TswapCore/Utf8Offsets.cs`;
 - the tests: `TswapTests/Markers/Legacy033MarkerTests.cs` (`Classify` `:70`), `TswapTests/Extract/JsonScalarReaderTests.cs`,
-  `TswapTests/Extract/DetectionTests.cs:300-330`, and B3a's and B4a's test files as merged.
+  `TswapTests/Extract/DetectionTests.cs:300-330`; B3a's `TswapTests/Extract/ExtractPlanTests.cs`, `ElsewhereTests.cs`,
+  `ExtractRealRunTests.cs`, `ExtractRealRunInvariantTests.cs` and `StderrTemplatesTests.cs`; B4a's
+  `TswapTests/Markers/JsonMarkerFillTests.cs` and `JsonMarkerCommandTests.cs`.
 
 The standard rules hold:
 
@@ -64,33 +70,56 @@ character written `U+XXXX` outside a JSON string is that character, UTF-8 encode
 After T73, T72b, B3a and B4a, a JSON file can be scanned and its markers filled, but extract stores none of its values
 and changes nothing in it:
 
-- **A real run refuses JSON.** B3a D1.8 refuses a real run in which any read input is JSON (`JsonNotInThisVersion`), and
-  B3a's `ExtractPlan` and `ElsewhereScan` handle YAML files only (B3a D7, D8: "B4 adds JSON beside it").
-- **The JSON text isn't kept.** `ExtractInputs.ReadFile` keeps the decoded text of a YAML file (`InputEntry.YamlText`,
-  `ExtractInputs.cs:339-342`) but hands a JSON file's bytes to the reader and zeroes them (`:344-352`), so nothing can
-  plan a rewrite of one.
+- **A real run refuses JSON.** B3a D1.8: `ExtractScan.Run` throws `ExtractScan.JsonNotInThisVersion(count)`
+  (`ExtractScan.cs:150-152`) when a real run has read any JSON input (`:181-183`). Behind it, everything is YAML only:
+  `ExtractPlan.IsCandidate` takes YAML items (`ExtractPlan.cs:72-74`) and `Build` plans over `YamlText` (`:88`), with
+  YAML markers (`MarkerOf`, `:63-69`) and a YAML verification (`Verify`, `:178-297`); `ElsewhereScan.Run` scans YAML
+  entries only (`ElsewhereScan.cs:32`); `ExtractFields.IsPlain` knows YAML plain scalars only (`ExtractFields.cs:79-81`).
+- **The JSON text isn't kept.** `ExtractInputs.ReadFile` decodes every file strictly (`ExtractInputs.cs:361`) but keeps
+  the text only for YAML (`InputEntry.YamlText`, `:367-371`); a JSON file's bytes go to the reader and are zeroed
+  (`:372-381`) and its decoded text is dropped, so nothing can plan a rewrite of one.
 - **JSON offsets are bytes.** `JsonScalarReader` gives `Start`/`End` as byte offsets of the input, BOM included
   (`ScannedModel.cs:76-77`, `JsonScalarReader.cs:28`, `:198`, `:222`), while B3a's plan edits text by character offset
   (B4a's `Utf8Offsets` maps them).
   For a value token, `[TokenStartIndex, BytesConsumed)` is exactly the token, quotes included (checked on .NET 11 with
   `{"k" : "v" , "n": 12 ,"a":[1, "x" ,],}`: `String start=7 consumed=10`, `Number start=18 consumed=20`).
+- **A real run's report counts lines in the YAML text.** `ExtractCommand.LineOf` (`ExtractCommand.cs:391-404`) counts
+  the line breaks of `file.Entry.YamlText ?? ""` up to each edit's `Start` (`Breaks`, `:407-416`). For a JSON rewrite
+  that string is empty and the count indexes past its end, so with D1.8 gone alone a JSON real run would stop in T72b's
+  internal error (exit 1, nothing written).
 
 
 A user whose secrets sit in `appsettings.json` or a JSON values file still has no safe path in.
 
-## What B4b consumes (B3a and B4a as built; checked after the merge)
+## What B4b consumes (B3a and B4a as built at 25792a4)
 
-`IExtractVault`, `ExtractRequest.Vault`/`RealRun` (B3a D2); dedupe and names (D3); F and redaction by stored values (D4);
-`k8s-data` decoding (D5); fields, including the `plain` occurrence's `plain-type` and the caps (D6); `ExtractPlan`,
-`PlannedRecord`, `PlannedEdit(Start, End, MarkerStart, Marker)` with `Removed`, `PlannedRewrite`, `PlannedLookup`,
-`MarkerFill.FillInserted`, `MarkerStyleException`, the whole-first bounded trial and `TooLongSentence` (D7); `ElsewhereScan`
-with B6's `SecretMatcher.Matches` (D8); verification, `VerifyFailed`, the vault write and `IExtractVaultWriter` (D9);
-`InputEntry.ReadDigest`, `DirectoryOwnerMatcher.ReplaceUserFile` and its outcomes (D10); the report and the held vault
-lines (D1, D11); exit codes (D12); the agent rule's text (D13). Each is format-agnostic except where this brief says.
+From B3a: `IExtractVault` (`Matcher`, `Index`, `Find`, `WriteStamp`), `ExtractRequest.Vault`/`RealRun` (B3a D2); dedupe
+and names (D3); F and redaction by stored values (D4); `k8s-data` decoding (D5); fields, `ExtractFields.Plan`, `Carries`
+and `IsPlain` (`ExtractFields.cs:74-81`), including the `plain` occurrence's `plain-type` and the caps (D6);
+`ExtractPlan.Build(items, records, vault)` (`ExtractPlan.cs:81`), `IsCandidate`, `MarkerOf`, `PlannedRecord`,
+`PlannedEdit(Start, End, MarkerStart, Marker)` with `Removed` and `BreaksRemoved`, `PlannedRewrite` (with `Items`),
+`ExtractPlan.PlannedLookup`, the whole-first bounded trial, `ExtractPlan.TooLongSentence` and `ExtractItem.TooLong` (D7);
+`MarkerFill.FillInserted(content, markerStarts, lookup)` (`internal`, `MarkerFill.cs:88-89`) and `MarkerStyleException`
+(`public sealed`, `MarkerFill.cs:426`); `ElsewhereScan.Run(items, entries, files, vault, planned, redaction)`
+(`ElsewhereScan.cs:26-27`) with B6's `SecretMatcher.Matches` and `ValueShapes.Copies` (D8); verification,
+`ExtractPlan.VerifyFailed`/`VerifyFailedText`, the vault write (`ExtractWrite.WriteVault`) and `IExtractVaultWriter`
+(D9); `InputEntry.Digest` (a `ReadDigest`, `ExtractInputs.cs:69`), `ExtractInputs.Reread`, `ExtractWrite.WriteFiles` and
+`DirectoryOwnerMatcher.ReplaceUserFile` with its outcomes (D10); the report, `ExtractCommand.LineOf` and the held vault
+lines (D1, D11); exit codes (D12); the agent rule's text (D13). The test seams B4b's rows use are B3a's:
+`ExtractPlan.FillForTests`, `EditsForTests`, `RewrittenForTests` and `LookupForTests` (`ExtractPlan.cs:47-57`; one seam
+each, for both formats), `ExtractCommand.ResultObserverForTests`, `ExtractInputs.BufferObserverForTests`,
+`ExtractWrite.BeforeRereadForTests`, `WriteObserverForTests` and `WriterForTests`, and
+`DirectoryOwnerMatcher.ReplaceCallsForTests`. Each is format-agnostic except where this brief says.
 
-From B4a: `JsonMarkerFill.Fill`, its internal core `Run(content, db, warnings, fileName, only)`,
-`JsonFillStyleException`, the refusal texts (J1-J5, JW, JK, JM, JsonPlainRefusal, JsonStringRefusal) and
-`TswapCore/Utf8Offsets.ToChars` (B4a D2, D3).
+From B4a: `JsonMarkerFill` (`internal static`), its `Fill(content, db, warnings, fileName)` and its internal core
+`Run(string content, ISecretLookup db, TextWriter warnings, string fileName, IReadOnlySet<int>? only)`
+(`JsonMarkerFill.cs:53-165`), which with `only` set judges only the listed tokens and throws
+`InvalidOperationException` for an offset that isn't a string token holding marker text (`:220-232`);
+`JsonFillStyleException` (`internal sealed`, a `TswapException`, `:545`), thrown for the plain refusal, the string
+refusal and the structure refusal only (`PlainRefusal`, `StringRefusal`, `:28-34`, and step 5, `:142-150`); the refusal
+texts B4a D3 names (J1-J5, JW, JK, JM; in the code `JK` and `JM` are private helpers, `:22-26`, the rest inline); and
+`Utf8Offsets.ToChars(string text, IReadOnlyList<int> sortedByteOffsets) -> int[]` (`internal`,
+`TswapCore/Utf8Offsets.cs:16`; B4a D2).
 
 ## Design decisions
 
@@ -99,8 +128,8 @@ Decisions the design left open, or that tighten it toward fail-closed, are marke
 ### D1. Which files
 
 - **extract reads and rewrites `.json` and `.jsonc`**, ignoring case, and nothing else of the JSON family (design,
-  "Inputs"; `ExtractInputs.FormatOf`, `:429-434`, unchanged). `.json5`, `.jsonl`, `.ndjson` and `.json-seq` stay
-  config-like files, not read, exit 2 (`:411-415`, unchanged): JSON5 isn't what `Utf8JsonReader` reads, and a file of
+  "Inputs"; `ExtractInputs.FormatOf`, `:488-493`, unchanged). `.json5`, `.jsonl`, `.ndjson` and `.json-seq` stay
+  config-like files, not read, exit 2 (`ConfigExtensions`, `:470-474`, unchanged): JSON5 isn't what `Utf8JsonReader` reads, and a file of
   several JSON texts is one parse error for it (`{"a":1} {"b":2}` throws, checked on .NET 11). A `.json` file that holds
   JSON Lines is `parse-error`, not read, exit 2, as today.
 - **The fill** takes the whole JSON family by name (B4a D1); B4b doesn't change that.
@@ -111,20 +140,23 @@ Decisions the design left open, or that tighten it toward fail-closed, are marke
 
 - **Which tokens convert.** A converted value item whose scalar is a JSON `String` gets the marker words `["json"]`; a
   JSON `Number` gets `["json", "plain"]` (design: "a JSON string; a JSON number | converted, `json`; `json:plain`").
+  `ExtractPlan.MarkerOf` (`ExtractPlan.cs:63-69`) picks a YAML item's words by `Style`; a JSON item's `Style` is null
+  (`ScannedModel.cs:14-19`), so it picks a JSON item's words by `JsonType` instead.
   `True`, `False` and `Null` are value exclusions and never items (`Exclusions.cs:47`). A property name is never
   converted (a key item, design "Key scalars").
 - **The tail** is `MarkerSyntax.Format(name, suffix, words)` with B3a D7's suffix rule (`previous` for a `Previous`
   reuse), so the four forms are `NAME:json`, `NAME:json:plain`, `NAME:previous:json` and `NAME:previous:json:plain`.
 - **The edit.** The scalar's span, the whole token (quotes and escapes of a string included), becomes the placeholder
   `"# tswap: <tail>"`: one space after the colon, no other text. Nothing is inserted anywhere else, so a minified line
-  holding many converted values stays one line. A name is `[a-zA-Z0-9_-]` (`Validation.cs:130`; a new name is lower case, B3a D3, a reused one
+  holding many converted values stays one line. A name is `[a-zA-Z0-9_-]` (`Validation.cs:131`; a new name is lower case, B3a D3, a reused one
   is the vault's), so the tail is ASCII and the placeholder needs no JSON escaping; the plan asserts that every
   placeholder character is in `[ #:A-Za-z0-9_-]` and treats anything else as `VerifyFailed`.
 - **Where.** Any value position: an object member, an array element (its key path ends in `[n]`, and K judges the last
-  named key, `KeyWords.LastKey`, `KeyWords.cs:68-76`), or the document root. JSON has no position, flow or block refusal
-  (`Detection.Outcome`'s YAML rows don't match `ScalarPosition.Json`).
+  named key, `KeyWords.LastKey`, `KeyWords.cs:74-83`), or the document root. JSON has no position, flow or block refusal
+  (`Detection.Outcome`'s YAML rows, `Detection.cs:179-188`, don't match `ScalarPosition.Json`).
 - `PlannedEdit.MarkerStart` for JSON is the character offset of the placeholder's opening quote in the rewritten text
-  **(B4b)**; it is what `JsonMarkerFill.FillInserted` takes.
+  **(B4b)**; it is what `JsonMarkerFill.FillInserted` takes (a YAML edit's `MarkerStart` is its comment's `#`,
+  `ExtractPlan.cs:143`).
 - **What older versions do with it** (design table "Colon-joined words"): every form carries `json`, which v0.3.3's
   `apply` refuses as `Unknown marker`. B4a D5 pins the four forms; Task 4 runs the frozen copy over every file it
   writes (I8).
@@ -132,14 +164,20 @@ Decisions the design left open, or that tighten it toward fail-closed, are marke
 ### D3. Bytes, characters and the kept text
 
 - **`InputEntry` gains `public string? JsonText { get; init; }`** **(B4b)**: the strictly decoded text of a JSON file
-  that was read, set by `ReadFile` beside the reader's call (the string is a parser-side string, never zeroed, like
-  `YamlText`; the byte arrays are still zeroed as today). `ToString` is unchanged. The text keeps a leading U+FEFF:
-  `UTF8Encoding.GetString` drops no preamble, so `Encoding.UTF8.GetBytes(JsonText)` gives back exactly the bytes read.
+  that was read. `ReadFile` already decodes every file strictly before its reader (`text`, `ExtractInputs.cs:361`);
+  the JSON branch (`:372-381`) keeps that same string on the entry it returns for a completed read, with no second
+  decode (the string is a parser-side string, never zeroed, like `YamlText`; the byte arrays are still zeroed as today).
+  `YamlText` stays null for JSON, so its YAML-only readers (`ScalarContext`, `ExtractScan.cs:353`; `SettingShapes.cs:293`)
+  are unchanged. `ToString` is unchanged. The text keeps a leading U+FEFF: `UTF8Encoding.GetString` drops no preamble,
+  so `Encoding.UTF8.GetBytes(JsonText)` gives back exactly the bytes read.
 - Byte offsets become character offsets through B4a's `TswapCore/Utf8Offsets.ToChars` (B4a D2).
 - Every JSON scalar and comment span B4b uses (the plan, verification, `elsewhere`) is converted once per file through
   `ToChars`. **Lines** stay the reader's (`ScannedScalar.Line`, LF only, `JsonScalarReader.cs:37-41`), as T72b reports
   JSON items today: a CR-only JSON file reports every item at line 1 (stated residual, unchanged). A JSON edit never
-  adds or removes a line break, so a real run's line numbers equal the dry run's (B3a D11's rule gives the same numbers).
+  adds or removes a line break (a JSON string or number token holds no raw CR or LF, so `PlannedEdit.BreaksRemoved` is
+  0), so a real run's line numbers equal the dry run's. **`ExtractCommand.LineOf`** (`ExtractCommand.cs:391-404`) reads
+  the entry's `YamlText ?? JsonText` instead of `YamlText ?? ""`, so B3a D11's rule runs over the text the edits index
+  and gives the dry run's numbers.
 
 ### D4. `JsonMarkerFill.FillInserted`
 
@@ -148,22 +186,30 @@ B4b adds, in `TswapCore/Markers/JsonMarkerFill.cs`, B3a D7's restricted fill for
 ```csharp
 /// <summary>Brief B4b: Fill restricted to the marker tokens whose opening quote is at a character offset in markerStarts
 /// (B3a D7's FillInserted for JSON). Style refusals throw MarkerStyleException.</summary>
-public static string FillInserted(string content, IReadOnlySet<int> markerStarts, ISecretLookup lookup);
+internal static string FillInserted(string content, IReadOnlySet<int> markerStarts, ISecretLookup lookup);
 ```
 
-It calls B4a's `Run(content, lookup, TextWriter.Null, "<extract plan>.json", markerStarts)` and returns its content; a
-`JsonFillStyleException` is rethrown as B3a's `MarkerStyleException` with the same text (or `JsonFillStyleException`
-is made a subclass of it, whichever keeps B4a's tests unchanged); every other exception passes through, so B3a D7's
-trial reads it as a planning bug. What the fill writes (the value in the relaxed encoder's spelling, never the original
-escapes) is B4a D3's rule.
+`internal`, as `JsonMarkerFill` and `MarkerFill.FillInserted` are. It calls B4a's `Run(content, lookup, TextWriter.Null,
+"<extract plan>.json", markerStarts)` and returns its content. A `JsonFillStyleException` is caught and rethrown as
+`new MarkerStyleException(ex.Message)`, the same text: `MarkerStyleException` is `public sealed` (`MarkerFill.cs:426`),
+so making `JsonFillStyleException` a subclass of it isn't open, and B4a's tests, which expect
+`JsonFillStyleException` from `Fill`, stay unchanged. Every other exception passes through (B4a's `Run` throws
+`InvalidOperationException` for a listed offset that isn't a marker string token, a plain `Exception` for a name the
+lookup doesn't hold), so B3a D7's trial reads it as a planning bug. What the fill writes (the value in the relaxed
+encoder's spelling, never the original escapes) is B4a D3's rule.
+
+`ExtractPlan`'s one fill call (`Fill`, `ExtractPlan.cs:152-153`) chooses by the file's format: the `FillForTests` seam
+when set (as now, for both formats), else `MarkerFill.FillInserted` for YAML and `JsonMarkerFill.FillInserted` for
+JSON.
 
 ### D5. Numbers and `plain-type`
 
 - A JSON number's stored value is its **token text** exactly (`1.50`, `1E5`, `-0` stay as written); it is a `plain`
   occurrence for B3a D6, with `plain-type` = `YamlTypes.PlainTypeOf(text)` **(B4b: B3a D6 recognises a JSON `Number` as
-  `plain`)**.
+  `plain`)**: `ExtractFields.IsPlain` (`ExtractFields.cs:79-81`), today a converted YAML `Plain` value, also takes a
+  converted JSON value whose `JsonType` is `Number`.
 - Every JSON number resolves to `int` or `float` under YAML 1.2 (its grammar is inside 1.2's int and float patterns,
-  `YamlTypes.cs:21-23`) and to `int`, `float` or `str` under 1.1, so it is always recordable: B3a D6's "not recordable"
+  `YamlTypes.cs:23-24`) and to `int`, `float` or `str` under 1.1, so it is always recordable: B3a D6's "not recordable"
   case doesn't arise. Pinned pairs: `1234` `int/int`, `-5` `int/int`, `-0` `int/int`, `0` `int/int`, `1.5`
   `float/float`, `0.0` `float/float`, `1.0e+5` `float/float`, `1e5` `float/str`, `1E+5` `float/str`, `0.5e5` `float/str`,
   `1E400` `float/str`.
@@ -174,16 +220,25 @@ escapes) is B4a D3's rule.
 
 ### D6. The plan, trial and verification for JSON (B3a D7, D9)
 
-`ExtractPlan` handles a read JSON file with at least one converted item beside the YAML branch, over `JsonText`:
+`ExtractPlan.Build` handles a read JSON file with at least one converted item beside the YAML branch, over `JsonText`:
+`IsCandidate` (`ExtractPlan.cs:72-74`) takes a converted JSON value item too, so the candidates, the report's
+`byScalar` map (`ExtractScan.cs:292`) and `PlannedRewrite.Items` include JSON items; candidates are still ordered by
+`Scalar.Start` (byte order is character order).
 
-- **Edits:** D2's placeholder over each converted item's character span (D3); `Removed` is the span's text.
-- **The trial** is B3a D7's, unchanged in shape (the size bound with `TooLongSentence` when the rewrite is longer than
-  `MarkerFill.MaxLength`, then the whole `FillInserted`, then each candidate alone, then once more without the culprits,
-  `VerifyFailed` for anything but `MarkerStyleException`), with `JsonMarkerFill.FillInserted` and B3a's `PlannedLookup`.
-- **Verification** (design, "The rewrite" 3; B3a D9 for JSON):
+- **Edits:** D2's placeholder over each converted item's character span (D3); `Removed` is the span's text. B3a's
+  `Rewrite` (`:132-150`) inserts YAML's `""` and gap; the JSON branch has its own rewrite, with `MarkerStart` as D2 says.
+- **The trial** is B3a D7's, unchanged in shape (`Build`'s steps 1-4, `:92-116`: the size bound with `TooLongSentence`
+  and `ExtractItem.TooLong` when the rewrite is longer than `MarkerFill.MaxLength`, then the whole fill, then each
+  candidate alone, then once more without the culprits, `VerifyFailed` for anything but `MarkerStyleException`), with
+  `JsonMarkerFill.FillInserted` (D4) and B3a's `PlannedLookup`. The seams `EditsForTests`, `RewrittenForTests` and
+  `LookupForTests` apply to the JSON branch at the same points as to YAML's (`:119-121`).
+- **Verification** (design, "The rewrite" 3; B3a D9 for JSON). B3a's `Verify` (`:178-189`) is YAML's: its (a) looks for
+  YAML's inserted text at `MarkerStart - 4` (`:199`), its (b) and (c) read with `YamlScalarReader`. The JSON branch
+  calls a JSON verification beside it, false on any exception as B3a's is:
   - **(a) by bytes** (design: "JSON by bytes"): undoing every edit gives `JsonText` exactly, and its
-    `Encoding.UTF8.GetBytes` has `ReadDigest`'s length and SHA-256 (B3a D10.1), so the bytes outside the edited spans
-    are the bytes read, BOM, CRLF, comments, trailing commas and white space included;
+    `Encoding.UTF8.GetBytes` has the length and SHA-256 of `InputEntry.Digest` (a `ReadDigest`, B3a D10.1;
+    `ReadDigest.SameAs`), so the bytes outside the edited spans are the bytes read, BOM, CRLF, comments, trailing commas
+    and white space included;
   - **(b)** `JsonScalarReader` reads the rewritten bytes; its scalars pair one to one, in order, with the original's,
     with equal `Document`, `Path`, `IsKey` and `DuplicateKey`; every unconverted scalar has the same `JsonType` and
     `Value`; every converted one is a `String` whose `Value` is `# tswap: ` plus its tail; the comments pair one to one
@@ -212,6 +267,8 @@ escapes) is B4a D3's rule.
   token at line 1, key path `(root)`). **(B4b)** B3a's skip of a marker's own span becomes, in JSON, the skip of every
   string token that is a whole marker (`Exclusions.JsonMarker` with `json`, the value exclusion that already silences
   it), so a marker whose name spells a value is no `elsewhere` item. Skips, one item per span, naming and exit 3 are B3a's.
+  The handled spans (`ElsewhereScan.cs:43-48`) are the items' `Scalar` spans, which for JSON are bytes: they are
+  converted with the tokens', once per file.
 - So an escaped spelling elsewhere (`"note": "hunter2\u002dlong-value"` beside `"password": "HL"`, `\/` in a URL) is
   found through the decoded scalar.
 - **Undecodable strings** **(B4b, fail-closed; B6 D6's reason)**: a string scalar (key or value) whose `Value` is null
@@ -220,14 +277,17 @@ escapes) is B4a D3's rule.
   scalar has no item after judgement and the `elsewhere` scan (a K hit already makes it `not-storable`, T72b; a raw
   `elsewhere` hit gives it an `elsewhere` item), it gets a **suspicious** item (`?`, exit 2, T72b's suspicious line and
   `--json` `action: suspicious`), at the token's line and key path (a key: `[key]`, T72b's undecodable-key redaction).
+  The item is added in `ElsewhereScan.Run`'s JSON branch after its `elsewhere` items, as an `ExtractItem` whose
+  `Judgement` has `ItemAction.Suspicious`, `TableCell.Suspicious` and `RuleHits.None` (the shape of `Detection`'s
+  suspicious rows, `Detection.cs:219`), `Value` null and `Scalar` the token's scalar.
   This changes a dry run's outcome for such a file from exit 0 to 2; no existing test has one (`grep -n 'ud800\|uD800'`
-  in `TswapTests/Extract/` finds them only under K keys or at reader level: `DetectionTests.cs:362`, `:450`,
-  `ExtractCommandTests.cs:189`, `ExtractInvariantTests.cs:298`, `JsonScalarReaderTests.cs:126`).
+  in `TswapTests/Extract/` finds them only under K keys or at reader or detection level: `DetectionTests.cs:362`, `:450`,
+  `ExtractCommandTests.cs:187`, `ExtractInvariantTests.cs:298`, `JsonScalarReaderTests.cs:126`).
 
 ### D8. Encoding, size and the remaining shapes
 
 - **UTF-8 BOM:** kept (D3); B4a's fill reads past it (`JsonScalarReader.cs:28`). **UTF-16 and UTF-32** files fail strict
-  UTF-8 decoding and are `not-utf8`, not read, exit 2 (`ExtractInputs.cs:331-338`, unchanged). `apply` and `run` decode
+  UTF-8 decoding and are `not-utf8`, not read, exit 2 (`ExtractInputs.cs:358-366`, unchanged). `apply` and `run` decode
   them with `File.ReadAllText` and fill the text; `run` writes its copy as UTF-8 without a BOM, as it does for YAML (T73
   D4; the BOM drop is #527, out of scope here).
 - **CRLF** sits only outside tokens and is untouched.
@@ -237,33 +297,46 @@ escapes) is B4a D3's rule.
 - **Duplicate keys:** each value is judged and converted under its own name (design, "Parsing"; T72b), so the file
   means the same whichever duplicate its reader takes. Verification pairs scalars by order.
 - **Kubernetes Secrets written as JSON** (`{"kind": "Secret", "data": {...}}`) are judged by T72b's
-  `SecretDocuments` (`Detection.cs:258-260`), so `k8s-data` and B3a D5's decoding apply unchanged.
+  `SecretDocuments` (`Detection.cs:273-275`), so `k8s-data` and B3a D5's decoding apply unchanged.
 
 ### D9. The real run on JSON, and what stays
 
-- B3a D1.8 is removed: `JsonNotInThisVersion`, its step in `ExtractScan.Run` and its `ReportTemplates.ExceptionLines`
-  entry. A real run plans, verifies, stores and writes JSON files exactly as B3a does YAML files (D9-D12 there): the
-  rewritten text's UTF-8 bytes go through `ReplaceUserFile`, BOM kept.
-- **B3a D1.6 stays** (a real run with applied `attach_settings` entries refuses) until B3b lifts it.
+- B3a D1.8 is removed, all of it in three places: `ExtractScan.JsonNotInThisVersion(int count)`
+  (`TswapCore/Extract/ExtractScan.cs:150-152`), its step in `ExtractScan.Run` (`:181-183`), and its entry in
+  `ReportTemplates.ExceptionLines` (`BuildExceptions`, `TswapCli/ExtractReportTemplates.cs:312`). `ExtractCommand` holds
+  no part of it. A real run plans, verifies, stores and writes JSON files exactly as B3a does YAML files (D9-D12 there):
+  `ExtractWrite.WriteFiles` re-reads the file against `InputEntry.Digest` and passes the rewritten text's UTF-8 bytes,
+  BOM kept, to `DirectoryOwnerMatcher.ReplaceUserFile` (`WriteOne`, `ExtractWrite.cs:205-233`), with `LineOf` reading `JsonText`
+  (D3).
+- **B3a D1.6 stays** (a real run with applied `attach_settings` entries refuses: `ExtractScan.AttachNotInThisVersion`,
+  `ExtractScan.cs:146-148`, its check `:163-165`) until B3b lifts it.
 - **Attach for JSON is B3b's** **(B4b)**. The design's B4 row includes operator-attached settings in JSON; B3a's split
   table puts B4 after B3b; the controller builds B4b after B3a and B4a (2026-12-07). Attaching works on items and
   their key paths, never on the file text (an attached value stays in place), so it is format-agnostic. B4b adds nothing for it; **whichever of
   B3b and B4b merges second** adds the JSON rows (controller, 2026-12-07): an `attach_settings` entry at a JSON location (`<real path>/app.json#auth.token_url@1`)
   attaches past every check, and gives `value-changed` for another value.
-- **The report:** no new template. JSON items already have T72b's advice in JSON form (`ReportTemplates.EditJson`,
-  `ExtractScan.cs:283-284`).
-- **The agent rule** (B3a D13): `stores the secrets in YAML files` becomes `stores the secrets in YAML and JSON files`.
+- **The report:** no new template and no new `--json` member. JSON items already have T72b's advice in JSON form
+  (`ReportTemplates.EditJson`, `TswapCli/ExtractReportTemplates.cs:106`, chosen by format at `ExtractCommand.cs:575`;
+  the key quoted as a JSON string by `ExtractScan.Advice`, `ExtractScan.cs:489-503`), and the `--json` report's members
+  (`ExtractReport`, `ExtractItemJson`, `TswapCli/CliJson.cs:61-88`) are format-agnostic.
+- **The agent rule** (B3a D13, `TswapCore/Prompt.cs:164`): `stores the secrets in YAML files` becomes `stores the
+  secrets in YAML and JSON files`. The rest of the rule already names `.json` and `.jsonc` among the files the agent may
+  read after a real run that exits 0.
 
 ## Tasks
 
 ### Task 1: `FillInserted`, and the JSON plan, trial and verification in extract
 
-Files: `TswapCore/Markers/JsonMarkerFill.cs` (`FillInserted`, D4), `TswapCore/Extract/ExtractInputs.cs` (`JsonText`), `TswapCore/Extract/ExtractPlan.cs` (the JSON branch),
-`TswapCore/Extract/ExtractFields.cs` (B3a's D6 file: a JSON `Number` is a `plain` occurrence); tests
-`TswapTests/Extract/ExtractJsonPlanTests.cs` (new).
+Files: `TswapCore/Markers/JsonMarkerFill.cs` (`FillInserted`, D4), `TswapCore/Extract/ExtractInputs.cs` (`JsonText`, D3),
+`TswapCore/Extract/ExtractPlan.cs` (`IsCandidate`, `MarkerOf`, the format choice in `Fill`, the JSON branch of `Build`
+and its verification), `TswapCore/Extract/ExtractFields.cs` (`IsPlain`: a JSON `Number` is a `plain` occurrence, D5);
+tests `TswapTests/Extract/ExtractJsonPlanTests.cs` (new).
 
-Write the tests, run them and quote the failures, then write the code (D2-D6). Pure tests on text and the
-planned records, as B3a's `ExtractPlanTests`; `N` is the planned name.
+Write the tests, run them and quote the failures, then write the code (D2-D6). The plan rows are dry runs on a
+`ScanFixture` whose plan is read through `ExtractCommand.ResultObserverForTests`, as B3a's `ExtractPlanTests` are
+(`ExtractPlanTests.cs:20-36`); the `FillInserted_*` rows call `JsonMarkerFill.FillInserted` directly, as B3a's
+`TswapTests/Markers/FillInsertedTests.cs` calls `MarkerFill.FillInserted`. `N` is the planned name. Each seam a row sets
+is reset in a `finally`, as B3a's rows do.
 
 | Test | Original (file text) | Rewritten / outcome |
 |---|---|---|
@@ -288,16 +361,16 @@ planned records, as B3a's `ExtractPlanTests`; `N` is the planned name.
 | `KeyItem` | `{"GHP": 1}` | `key`, span unchanged |
 | `NotStorable` | `{"password": "\ud800"}` | `not-storable`, span unchanged, nothing stored |
 | `TrialTooLong` | a file under 4 MiB whose rewrite exceeds `MarkerFill.MaxLength` (many short numbers under K keys) | every candidate `style-not-exact`, stored, `TooLongSentence` |
-| `Trial_NonStyleException` | a `FillInserted` seam throwing `Exception` | `VerifyFailed` |
-| `Verify_A_Fails` | a seam corrupting one byte outside the edits (a CR dropped) | `VerifyFailed` |
-| `Verify_B_Fails` | a seam changing an untouched number token's text | `VerifyFailed` |
-| `Verify_C_Fails` | a planned lookup returning another value | `VerifyFailed` |
-| `PlaceholderAscii` | a seam giving a name with a character outside `[A-Za-z0-9_-]` | `VerifyFailed` |
+| `Trial_NonStyleException` | `ExtractPlan.FillForTests` throwing `Exception` | `VerifyFailed` |
+| `Verify_A_Fails` | a CRLF file; `ExtractPlan.RewrittenForTests` drops one CR outside the edits | `VerifyFailed` |
+| `Verify_B_Fails` | `ExtractPlan.RewrittenForTests` changes an untouched number token's text (`1` to `1.0`) | `VerifyFailed` |
+| `Verify_C_Fails` | `ExtractPlan.LookupForTests` wraps the planned lookup to return another value | `VerifyFailed` |
+| `PlaceholderAscii` | `ExtractPlan.EditsForTests` sets one edit's `Marker` to a name with `"` in it, and `RewrittenForTests` writes the same text into that placeholder | `VerifyFailed` |
 | `YamlAndJsonSameValue` | `a.yaml` `pin: 1234` and `b.json` `{"pin": 1234}` | one record, `int/int`, two `consumers` lines |
 | `YamlPlainJsonString` | `a.yaml` `pin: 1234` and `b.json` `{"pin": "1234"}` | one record; `b.json` converted with `:json` only |
 | `TypeConflict_Json` | vault `pin-a` = `1234` with `str/str`; `{"pin": 1234}` | `type-conflict`, stored already, span unchanged |
 | `FillInserted_OnlyItsMarkers` | `{"a": "# tswap: old:json:bogus", "n": "see # tswap: x", "p": "# tswap: pw:json"}`, `markerStarts` = `p`'s quote | `p` filled; the rest unchanged; no refusal |
-| `FillInserted_StyleIsTyped` | `markerStarts` on a `pin:json:plain` whose value is `1_000`, `str/int` | `MarkerStyleException`, with JsonPlainRefusal's text |
+| `FillInserted_StyleIsTyped` | `markerStarts` on a `pin:json:plain` whose value is `1_000`, `str/int` | `MarkerStyleException`, with B4a's plain refusal text (`JsonMarkerFill.PlainRefusal`, `:28-30`) |
 | `FillInserted_OtherIsNotStyle` | a lookup whose `Contains` is false for the marker | the "not found" exception, not `MarkerStyleException` |
 | `Kubernetes_Json` | `{"kind": "Secret", "data": {"k": "aHVudGVyMg=="}}` | `k8s-data`, decoded stored (B3a D5) |
 
@@ -312,7 +385,8 @@ Windows and macOS: all three; fixtures are byte arrays (`File.WriteAllBytes`) or
 Files: `TswapCore/Extract/ElsewhereScan.cs` (the JSON branch, D7); tests `TswapTests/Extract/ElsewhereJsonTests.cs`
 (new).
 
-Write the tests, run them and quote the failures, then write the code (D7).
+Write the tests, run them and quote the failures, then write the code (D7). Dry runs on a `ScanFixture`, as B3a's
+`ElsewhereTests`; `HL` is stored or planned as the row says.
 
 | Test | Input | Expected |
 |---|---|---|
@@ -340,12 +414,14 @@ Windows and macOS: all three.
 
 ### Task 3: the real run on JSON
 
-Files: `TswapCli/Commands/ExtractCommand.cs` and `TswapCore/Extract/ExtractScan.cs` (D1.8 removed),
-`TswapCli/ExtractReportTemplates.cs` (`JsonNotInThisVersion` removed); tests `TswapTests/Extract/ExtractJsonRealRunTests.cs`
-(new) and the sanctioned changes under "Existing tests".
+Files: `TswapCore/Extract/ExtractScan.cs` (`JsonNotInThisVersion` and its step removed, D9),
+`TswapCli/ExtractReportTemplates.cs` (its `ExceptionLines` entry removed), `TswapCli/Commands/ExtractCommand.cs`
+(`LineOf` reads `JsonText`, D3); tests `TswapTests/Extract/ExtractJsonRealRunTests.cs` (new) and the changes under
+"Existing tests".
 
 Write the tests, run them and quote the failures, then write the code (D9). Each row runs the real command on a
-`FleetMachine` vault through B3a's fixture.
+`FleetMachine` vault through B3a's fixture (`ScanFixture`, `ExtractCommandTests.cs:25`), resetting every seam it sets as
+`ExtractRealRunTests.Dispose` does (`ExtractRealRunTests.cs:20-31`).
 
 | Test | Setup | Expected |
 |---|---|---|
@@ -355,17 +431,18 @@ Write the tests, run them and quote the failures, then write the code (D9). Each
 | `Bytes_Exact` | `<BOM>// head\r\n{\r\n\t"password": "x", /* c */\r\n  "list": [1,],\r\n}\r\n` as `app.jsonc` | the written file equals the original with exactly the one token replaced, byte for byte |
 | `MixedFolder` | `a.yaml` and `b.json` holding one value | one secret, two `consumers` lines in file order, both files converted |
 | `RunToken_AfterExtract` | then `run mytool -f {{@config/app.json}}` | the child gets every original value back (decoded equality) |
-| `ChangedDuringRun_Json` | `BufferObserverForTests` rewrites `b.json` after its read | `changed`, exit 3, vault written (B3a D10.1) |
+| `ChangedDuringRun_Json` | `ExtractWrite.BeforeRereadForTests` appends a space to `b.json` before its re-read (as B3a's `ChangedDuringRun`) | `changed`, exit 3, vault written (B3a D10.1) |
 | `JsonFamily_NotRead` | `a.json5`, `a.jsonl`, `a.ndjson` beside `b.json` | each listed as not read, reason `config-like`, exit 2, bytes unchanged; `b.json` converted |
 | `Utf16_NotRead` | `b.json` as UTF-16LE with its BOM (FF FE) | `not-utf8`, exit 2, bytes unchanged |
 | `JsonLinesInDotJson` | `b.json` holding `{"a":1}\n{"b":2}\n` | `parse-error`, not read, exit 2 |
 | `UpperCaseExtension` | `App.JSON` | read and converted |
-| `AttachEntries_StillRefused` | applied rules with an `attach_settings` entry and a JSON input | B3a's `AttachNotInThisVersion`, exit 1, nothing written |
+| `AttachEntries_StillRefused` | applied rules with an `attach_settings` entry and a JSON input (as B3a's `AttachEntries_Refused`) | `ExtractScan.AttachNotInThisVersion`, exit 1, nothing written |
 | `DryRun_SameExit` | every row's dry run | the real run's exit (but B3a D10's two) and nothing written |
 | `NoValueInOutput` | every row | I4 over stdout, stderr and `--json` |
-| `Json_Report` | `--json` real run | `dryRun: false`; items of `b.json` with `reused` and lines as read |
+| `Json_Report` | `--json` real run on a pretty-printed `b.json` whose converted items sit on lines 2, 3 and 5 | `dryRun: false`; items of `b.json` with `reused`, at lines 2, 3 and 5 (D3: as read) |
 
-Break-it-once: put D1.8 back -> `Converts_AndFillsBack` exits 1; write `JsonText` without its BOM -> `Bytes_Exact` fails.
+Break-it-once: put D1.8 back -> `Converts_AndFillsBack` exits 1; write `JsonText` without its BOM -> `Bytes_Exact` fails;
+let `LineOf` read `YamlText ?? ""` again -> `Json_Report` exits 1 with the internal error.
 
 Windows and macOS: all three (`ReplaceUserFile`'s per-OS paths are B3a's and already tested); paths through
 `ExtractFileFacts.Instance.RealPath`; no two files differing only in case.
@@ -426,20 +503,22 @@ Windows and macOS: all three; every file written with `File.WriteAllBytes`.
 
 ### Task 5: docs and the agent rule (last)
 
-Files: `docs/commands.md` (the `extract` section and "Finding secrets in config files"; B4a owns the marker-word
-sections), `docs/security-model.md` (B3a's extract paragraphs, where they say YAML
-only), `TswapCore/Prompt.cs` (B3a D13's sentence, and the `{{@file}}` preference at `:167-169`), `AGENTS.md` (where B3a's text says extract rewrites YAML only),
+Files: `docs/commands.md` (the `extract` section and "Finding secrets in config files", `:1254-1265` today: "rewrites
+each YAML file" and the "In this version" paragraph; B4a owns the marker-word sections), `docs/security-model.md`
+("What `extract` writes", `:550`: "rewrites the YAML file"), `TswapCore/Prompt.cs` (B3a D13's sentence, `:164`, and the
+`{{@file}}` preference, `:174-176`), `AGENTS.md` (`:119`: "rewrites YAML files with markers, JSON from B4"; `:338-340`:
+"`ExtractPlan`, over `MarkerFill.FillInserted`" gains `JsonMarkerFill.FillInserted`),
 `TswapTests/Docs/us-spellings-allowed.txt` if a new word needs it.
 
 Write the test, run it and quote the failure, then write the text.
 
 | Test | Expected |
 |---|---|
-| `Prompt_HasTheAgentRule` (B3a's, sanctioned change) | the sentence says `YAML and JSON files` |
-| `PromptTests.cs:311` (sanctioned change) | the `{{@file}}` preference names the real JSON form (below) |
+| `PromptTests.Prompt_HasTheAgentRule` (B3a's, `PromptTests.cs:22-38`; sanctioned change) | the sentence says `YAML and JSON files` |
+| `PromptTests.Template_PassingSecretsToCommands_PrefersFileThenEnvThenArgument` (`PromptTests.cs:329`; sanctioned change) | the `{{@file}}` preference names the real JSON form (below) |
 | the existing doc-link and spelling tests | pass |
 
-**The skill's `{{@file}}` preference** (`Prompt.cs:167-169`, owner-sanctioned 2026-12-07). Today it says a config file
+**The skill's `{{@file}}` preference** (`Prompt.cs:174-176`, owner-sanctioned 2026-12-07). Today it says a config file
 "can carry the secret on a `# tswap:` line (YAML, INI, TOML, JSONC; not strict JSON)", which is wrong since T73 (a `#`
 line in a JSON-family file is refused, J1). It becomes: a config file that can carry the secret as a marker, a
 `# tswap: NAME` comment line in YAML, INI or TOML, or in JSON and JSONC a whole string value `"key": "# tswap:
@@ -457,17 +536,39 @@ then refuses (D6), and reports an undecodable string as suspicious (D7). The "th
 **Owner-sanctioned (owner decision, 2026-12-07).** The commit that makes each change names it as "owner-sanctioned
 2026-12-07":
 
-1. B3a's `ExtractRealRunTests.JsonInput_Refused` is deleted: the refusal it pins is B3a's interim D1.8, which the
-   design's B4 row removes. `ExtractJsonRealRunTests.Converts_AndFillsBack` (Task 3) replaces it.
-2. B3a's `Prompt_HasTheAgentRule`: its expected sentence gains `and JSON` (D9). `prompt-hash` changes with it.
-3. `PromptTests.cs:311` (owner-sanctioned 2026-12-07): its expected `{{@file}}` preference changes from "(YAML, INI,
-   TOML, JSONC; not strict JSON)" to Task 5's JSON marker form. `prompt-hash` changes with it (the same change as 2).
+1. B3a's `ExtractRealRunTests.JsonInput_Refused` (`ExtractRealRunTests.cs:123-138`) is deleted: the refusal it pins
+   (`ExtractScan.JsonNotInThisVersion`) is B3a's interim D1.8, which the design's B4 row removes.
+   `ExtractJsonRealRunTests.Converts_AndFillsBack` (Task 3) replaces it.
+2. B3a's `PromptTests.Prompt_HasTheAgentRule` (`PromptTests.cs:22-38`): its expected sentence (`:29`) gains `and JSON`
+   (D9). `prompt-hash` changes with it; no test pins a hash value (`PromptHash_OutputsHash`, `CommandTests.cs:783`,
+   checks its form only).
+3. `PromptTests.Template_PassingSecretsToCommands_PrefersFileThenEnvThenArgument`, the assertion at `PromptTests.cs:329`
+   (cited as `PromptTests.cs:311` when it was sanctioned; tests added above it since moved it; owner-sanctioned
+   2026-12-07): its expected
+   `{{@file}}` preference changes from "(YAML, INI, TOML, JSONC; not strict JSON)" to Task 5's JSON marker form.
+   `prompt-hash` changes with it (the same change as 2).
 
-**Input only (controller, 2026-12-07):** B3a's `StderrTemplatesTests.ExceptionLines_EachProduced_NoneExtra` loses the
-`JsonNotInThisVersion` producer; its assertion (every template produced, none extra) is unchanged.
+**Already made by B4a** (owner-sanctioned 2026-12-07, in B4a Task 1, 06561f9; B4b changes neither):
+`MarkerFillTests.Json_J6` and its `J6` helper are deleted (their inputs moved to `JsonMarkerFillTests`, `:198`), and
+`RunMarkerWordTests.RunFileToken_WordRefusals_WriteNothing`'s `v.json` row is the JM row (`RunMarkerWordTests.cs:55`).
+
+**Input only (controller, 2026-12-07):** B3a's `StderrTemplatesTests.ExceptionLines_EachProduced_NoneExtra`
+(`StderrTemplatesTests.cs:108`) loses the `JsonNotInThisVersion` producer, the two lines `f.Write("b.json", "{}");` and
+`Add(Dispatch("b.json")!.Message);` (`:164-165`): after B4b that dispatch returns no exception. Its assertion (every
+template produced, none extra) is unchanged, since `ExceptionLines` loses the template in the same commit.
+
+**Expected unchanged, checked by reading (a change is a stop and report):** after B4b a dry run of a JSON file also
+runs the JSON plan, the JSON `elsewhere` scan and D7's undecodable rule, so three existing tests over JSON dry runs
+see new code. T72b's `ExtractInvariantTests.TheCorpus_HoldsEveryInvariant` (half its 441 files are JSON;
+`ExtractInvariantTests.cs:117-319`): no planted value is repeated outside a span its own item handles, every planted
+JSON item's `Value` is decodable except `pw_password`'s lone surrogate (`:298`), which is under a K key
+(`not-storable`), so I1's "exactly the planted items" should hold as it is. `ExtractCommandTests`' shared fixture with
+`b.json` `{"password": "\ud800"}` (`ExtractCommandTests.cs:187`): under a K key, `not-storable` only.
+`ExtractCommandTests.Names_CollisionsAndReuse` (`:489-497`): every value is converted, so `elsewhere` skips each span.
 
 No other assertion changes: `MarkerFill.Fill` and every T73 YAML test, every T72b test, `CheckMarkerWordTests`,
-`Legacy033MarkerTests`, every B4a test and B3a's YAML tests stay as they are. Any other that would change is a stop and report.
+`Legacy033MarkerTests`, every B4a test (`JsonMarkerFillTests` and `JsonMarkerCommandTests` included) and B3a's YAML
+tests (`FillInsertedTests` and `ExtractPlanTests` included) stay as they are. Any other that would change is a stop and report.
 
 ## Platforms
 
@@ -486,18 +587,19 @@ or `[WindowsFact]` row (its file writes go through B3a's `ReplaceUserFile`, whos
 
 ## File ownership
 
-B4b is implemented after B3a and B4a merge (and after B6, which B3a follows).
+B4b builds on `origin/main` at 25792a4, where B3a, B4a and B6 have merged.
 
 | File | B4b |
 |---|---|
 | `TswapCore/Markers/JsonMarkerFill.cs` (B4a's) | adds `FillInserted` only (D4) |
-| `TswapCore/Extract/ExtractInputs.cs` | `JsonText` |
-| `TswapCore/Extract/ExtractPlan.cs`, `ElsewhereScan.cs`, `ExtractFields.cs` (B3a's) | JSON branches |
-| `TswapCore/Extract/ExtractScan.cs`, `TswapCli/Commands/ExtractCommand.cs`, `TswapCli/ExtractReportTemplates.cs` (B3a's) | D1.8 removed |
-| `TswapCore/Prompt.cs` (D13's sentence and `:167-169`), `docs/commands.md` (extract sections), `docs/security-model.md`, `AGENTS.md` | Task 5 |
-| `TswapTests/PromptTests.cs` | the `:311` assertion (Existing tests 3) |
+| `TswapCore/Extract/ExtractInputs.cs` | `JsonText` (D3) |
+| `TswapCore/Extract/ExtractPlan.cs`, `ElsewhereScan.cs`, `ExtractFields.cs` (B3a's) | JSON branches (D4-D7) |
+| `TswapCore/Extract/ExtractScan.cs`, `TswapCli/ExtractReportTemplates.cs` (B3a's) | D1.8 removed (D9) |
+| `TswapCli/Commands/ExtractCommand.cs` (B3a's) | `LineOf` reads `JsonText` (D3) |
+| `TswapCore/Prompt.cs` (`:164` and `:174-176`), `docs/commands.md` (extract sections), `docs/security-model.md`, `AGENTS.md` | Task 5 |
+| `TswapTests/PromptTests.cs` | the `:29` and `:329` assertions (Existing tests 2 and 3) |
 | `TswapTests/Extract/ExtractJsonPlanTests.cs`, `ElsewhereJsonTests.cs`, `ExtractJsonRealRunTests.cs`, `ExtractJsonRealRunInvariantTests.cs` | new |
-| B3a's `ExtractRealRunTests.cs`, `StderrTemplatesTests.cs` and prompt test | as named under "Existing tests" |
+| B3a's `ExtractRealRunTests.cs` and `StderrTemplatesTests.cs` | as named under "Existing tests" |
 
 Nothing else changes. B3b, if it is in flight, edits `ExtractScan.cs`, `ExtractCommand.cs` and
 `ExtractReportTemplates.cs` too: the later of the two merges `origin/main` first and resolves there; neither changes the
@@ -545,3 +647,16 @@ Each was accepted by the controller on 2026-12-07 as stated.
   input only; attach for JSON stays with whichever of B3b and B4b merges second.
 - 2026-12-07: the skill's `{{@file}}` preference (`Prompt.cs:167-169`) corrected to the JSON marker form, with the
   `PromptTests.cs:311` change (owner-sanctioned); #518 amended and #527 cited.
+- 2026-12-08: refreshed against `origin/main` at 25792a4, after B3a (PR #530) and B4a (PR #529) merged. Base and
+  read-first list now name main; every code citation re-checked and its line numbers updated (`ExtractInputs`,
+  `KeyWords`, `Detection`, `Validation`, `YamlTypes`, `Prompt.cs:174-176`, `PromptTests.cs:329`). "What B4b consumes"
+  lists the types, signatures and seams as built (`InputEntry.Digest`, not `ReadDigest`; `ExtractPlan`'s four seams;
+  `JsonMarkerFill` and `Utf8Offsets` internal). Fitted to the code: `JsonText` keeps the text `ReadFile` already decodes;
+  `FillInserted` is `internal` and rethrows `JsonFillStyleException` as `MarkerStyleException` (that type is sealed, so
+  the subclass option is gone); `MarkerOf`, `IsCandidate`, `IsPlain` and `ExtractPlan.Fill` named as the places JSON is
+  added; B3a's `Verify` named as YAML-only; D1.8 located (`ExtractScan.cs` and `ExtractReportTemplates.cs`, not
+  `ExtractCommand.cs`); the advice template located in `ExtractCommand.cs`. Found and added: `ExtractCommand.LineOf`
+  reads `YamlText ?? ""`, which would fail every JSON real run, so it reads `JsonText` too (D3, Task 3, a break-it-once).
+  Test rows name their seams (`ChangedDuringRun_Json` uses `BeforeRereadForTests`, as B3a's row does). "Existing tests"
+  names each test as it is on main, records that B4a already made the `Json_J6` and `v.json` changes, places the input
+  change in `StderrTemplatesTests` and lists three tests over JSON dry runs expected unchanged.
