@@ -161,8 +161,6 @@ public class StderrTemplatesTests
                 // Brief B3a (input only, controller 2026-12-07): DryRunOnly is gone; one producer per new exception text, each
                 // through a seam.
                 f.Write("p.yaml", "password: Zq9-producer\n");
-                f.Write("b.json", "{}");
-                Add(Dispatch("b.json")!.Message);
                 TswapCore.Extract.ExtractPlan.FillForTests = (_, _, _) => throw new InvalidOperationException("x");
                 try
                 {
