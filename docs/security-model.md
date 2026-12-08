@@ -547,7 +547,8 @@ never prints that MAC.
 
 ### What `extract` writes
 
-A real `extract` stores each secret it converts and rewrites the YAML file with markers, without ever printing a value
+A real `extract` stores each secret it converts and rewrites the YAML or JSON file with markers (a JSON file keeps
+every byte outside the replaced tokens), without ever printing a value
 (a name or key holding a stored value is redacted). It writes the vault first and the files after: a failure before
 the vault commit writes nothing (exit 1); after it, the run exits 3 and says how far it got. Each file is replaced
 only if it is unchanged since it was read, through a temporary file beside it that keeps the file's mode and group

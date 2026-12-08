@@ -147,10 +147,6 @@ public static class ExtractScan
     public const string AttachNotInThisVersion =
         "'tswap extract' can't honour attach-setting entries in this version, so it won't convert their locations. Run it with --dry-run, or remove each entry with sudo tswap extract rule remove attach-setting <location> (tswap extract rule list shows them).";
 
-    /// <summary>D1.8's interim refusal (B3a, until B4), with the count of JSON files read.</summary>
-    public static string JsonNotInThisVersion(int count) =>
-        $"'tswap extract' rewrites YAML files only in this version; run it on YAML files, or with --dry-run to see what it would do to {count} JSON file(s).";
-
     public static ExtractScanResult Run(ExtractRequest request)
     {
         // D2 (GLM r2 M9): a real run's exit 0 depends on the vault being wired.
@@ -178,9 +174,6 @@ public static class ExtractScan
         var inputs = new ExtractInputs(request.Facts, request.Yaml, request.Json);
         var resolved = inputs.Resolve(request.Paths, request.CurrentDirectory);
         var collected = inputs.Collect(resolved, request.CurrentDirectory, rules.ExcludePaths);
-        // D1.8 (B3a): a real run rewrites YAML only, until B4.
-        if (request.RealRun && collected.Entries.Count(e => e.Read && e.Format is InputFormat.Json) is > 0 and var json)
-            throw new TswapException(JsonNotInThisVersion(json));
 
         var repositoryWords = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
         var judged = new List<FileJudgement>();
@@ -488,11 +481,14 @@ public static class ExtractScan
     /// <summary>
     /// D11's <c>&lt;k&gt;</c>: the last key's raw text, in YAML as written when it is a simple key, else double-quoted; in JSON
     /// a JSON string. Null (the move-it-out advice) for a key item, a <c>k8s-data</c> item, an index as the last segment, the
-    /// root, a key outside printable ASCII, or one D7's output rule matches.
+    /// root, a key outside printable ASCII, one D7's output rule matches, or (brief B4b, D9) a JSON number: a JSON string
+    /// marker would fill it back as a string and change the setting's type.
     /// </summary>
     private static RedactedText? Advice(OutputRedaction redaction, RawItem r)
     {
         if (r.Source is not ItemSource.Value || r.Judgement.Reason is ItemReasons.K8sData or ItemReasons.Key)
+            return null;
+        if (r.Entry.Format is InputFormat.Json && r.Scalar?.JsonType is System.Text.Json.JsonTokenType.Number)
             return null;
         if (r.Path.Segment is not { Text: { } key } || key.Any(c => c is < ' ' or > '~'))
             return null;

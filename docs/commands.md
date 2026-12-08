@@ -1254,15 +1254,28 @@ limits.
 ## Finding secrets in config files (extract)
 
 `tswap extract [--dry-run] [--json] [--prefix P] <file-or-folder ...>` reads YAML and JSON files, finds the secrets in
-them and names each one. A **real run** stores each secret in the vault and rewrites each YAML file, replacing every
-value it converts with `""` and a `# tswap:` marker (`key: ""  # tswap: NAME:plain`), so the file fills back exactly
-with `tswap run … {{@file}}`. `--dry-run` reports what a real run would do and changes nothing. Both open the vault
-first, metadata only (a dry run now unlocks it too, and refuses a vault whose records have no fingerprints yet,
-pointing to `sudo tswap vault reindex`). It runs as the vault user and refuses sudo and elevation.
+them and names each one. A **real run** stores each secret in the vault and rewrites each file: in YAML it replaces
+every value it converts with `""` and a `# tswap:` marker (`key: ""  # tswap: NAME:plain`); in JSON and JSONC it
+replaces the value's whole token with a marker string (`"key": "# tswap: NAME:json"`, `NAME:json:plain` for a
+number). Either way the file fills back exactly with `tswap run … {{@file}}`. `--dry-run` reports what a real run
+would do and changes nothing. Both open the vault first, metadata only (a dry run now unlocks it too, and refuses a
+vault whose records have no fingerprints yet, pointing to `sudo tswap vault reindex`). It runs as the vault user and
+refuses sudo and elevation.
 
-**In this version**, a real run rewrites YAML only: one that names a JSON file refuses (exit 1, nothing written; JSON
-comes with a later version), and one where the operator's rules hold an `attach-setting` entry refuses too (run it
-with `--dry-run`, or remove the entry with `sudo tswap extract rule remove attach-setting <location>`).
+**In this version**, a real run where the operator's rules hold an `attach-setting` entry refuses (run it with
+`--dry-run`, or remove the entry with `sudo tswap extract rule remove attach-setting <location>`).
+
+**JSON files.** A real run rewrites `.json` and `.jsonc` files (in any letter case); `.json5`, `.jsonl`, `.ndjson`
+and `.json-seq` files are listed as not read (another kind of config file), and a `.json` file holding several JSON
+texts (JSON Lines) isn't valid JSON, so it isn't read either. Only the replaced tokens change: every other byte stays
+as it was, comments, trailing commas, a byte order mark and CRLF line ends included, and a minified line stays one
+line. A JSON number is stored as its text exactly (`1.50`, `1e5`) with its `plain-type`, so it fills back as the same
+number. A string or comment holding `# tswap:` text that isn't a whole marker string doesn't stop the conversion
+beside it, but `tswap run … {{@file}}` then refuses the file until that text is edited. A JSON string tswap can't
+decode (an unpaired surrogate escape such as `\ud800`) and that nothing else reports is listed as **suspicious**: a
+stored value spelled with escapes inside it couldn't be found there. A JSON number left in place is advised to be
+moved out by hand (a string marker would fill it back as a string), and a Kubernetes `data` value stored decoded is
+advised to move to `stringData` with a JSON marker (`"key": "# tswap: NAME:json"`).
 
 **Reuse.** A value already in the vault keeps its secret's name: `-> NAME (already in the vault)`, or
 `-> NAME:previous (already in the vault as the value before NAME's last rotation)` for the value a rotation replaced,

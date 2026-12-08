@@ -100,6 +100,9 @@ internal static class ReportTemplates
     // Brief B3a (#171), D5: the advice of a k8s-data item, by how its value was stored.
     public const string K8sDecoded =
         "Move this key to stringData: and write a marker there by hand (key: \"\"  # tswap: NAME); tswap stored the decoded value.";
+    /// <summary>Brief B4b (#171), D9: <see cref="K8sDecoded"/> for a JSON file (a JSON string marker; never <c>:plain</c>).</summary>
+    public const string K8sDecodedJson =
+        "Move this key to stringData and write a marker there by hand (\"key\": \"# tswap: NAME:json\"); tswap stored the decoded value.";
     public const string K8sAsWritten =
         "Its stored value is the base64 text, not the secret itself: keep it under data:, and don't fill it into stringData:. Move it out by hand.";
     public const string EditYaml = "Edit that value to a marker by hand (<x>: \"\"  # tswap: <x>) or move it out, before anything else reads this file.";
@@ -200,7 +203,7 @@ internal static class ReportTemplates
         foreach (var (reason, sentence) in ReasonSentences)
         {
             var todos = MovesOut(reason) ? [MoveOut]
-                : reason is ItemReasons.K8sData ? [K8sDecoded, K8sAsWritten]
+                : reason is ItemReasons.K8sData ? [K8sDecoded, K8sDecodedJson, K8sAsWritten]
                 : new[] { MoveOut, EditYaml, EditJson };
             foreach (var todo in todos)
                 lines.Add(string.Format(LeftStored, sentence, todo));
@@ -309,7 +312,7 @@ internal static class ReportTemplates
         {
             Commands.ExtractCommand.PrivilegeRefusal, Commands.ExtractCommand.PrefixEmpty, ScanUsage,
             // Brief B3a (#171), D11: the real run's texts; DryRunOnly is gone.
-            ExtractScan.AttachNotInThisVersion, ExtractScan.JsonNotInThisVersion(0), string.Format(ExtractPlan.VerifyFailedFormat, "<x>"),
+            ExtractScan.AttachNotInThisVersion, string.Format(ExtractPlan.VerifyFailedFormat, "<x>"),
             "The vault changed while extract ran ('<x>'); nothing was written. Run extract again.", ExtractWrite.VaultStageFailed,
             ExtractWrite.VaultWriteFailed,
             "Usage: tswap extract rule list | sudo tswap extract rule <add|remove> <key-word|value-prefix|exclude-key|exclude-path> <text> | sudo tswap extract rule remove attach-setting <location>\n"

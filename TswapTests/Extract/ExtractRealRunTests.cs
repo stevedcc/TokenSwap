@@ -120,23 +120,6 @@ public sealed class ExtractRealRunTests : IDisposable
         Assert.Equal(markers, File.ReadAllBytes(path));
     }
 
-    [Fact]
-    public void JsonInput_Refused()
-    {
-        using var f = new ScanFixture();
-        var yaml = f.Write("a.yaml", "password: " + Pw + "\n");
-        f.Write("b.json", "{\"password\": \"x-Zq9\"}");
-        var records = Records(f);
-
-        var run = f.Run("a.yaml", "b.json");
-
-        Assert.Equal((1, ""), (run.Exit, run.Out));
-        Assert.Contains(ExtractScan.JsonNotInThisVersion(1), run.Err);
-        Assert.Equal("password: " + Pw + "\n", File.ReadAllText(yaml));
-        Assert.Equal(records, Records(f));
-        NoValue(run, "json", "x-Zq9");
-    }
-
     private static void AttachRules(ScanFixture f) =>
         f.Rules.WithFile($"{{\"attach_settings\": [{{\"id\": \"0123456789abcdef\", \"location\": \"{f.Root}/a.yaml#token_url@1\", " +
             $"\"value_mac\": \"{new string('a', 64)}\"}}]}}");
