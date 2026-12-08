@@ -291,6 +291,9 @@ public class EndToEndTests : IClassFixture<TswapBinaryFixture>, IDisposable
                 "password: e2e-keyline-Q7\ntoken: &a e2e-anchored-Q7\nsecret: |\n  e2e-literal-Q7\nflow: {pwd: e2e-flow-Q7}\n" +
                 "env:\n  - name: DB_PASSWORD\n    value: e2e-pair-Q7\nalerts: https://ntfy.sh/e2e-topic-Q7\n");
             File.WriteAllText(Path.Combine(dir.FullName, "b.json"), "{\"api_key\": \"e2e-json-Q7\"}");
+            // Brief B3a (setup only): a dry run opens the vault's metadata, so the test's config folder gets a vault first.
+            if (!Environment.IsPrivilegedProcess)
+                RunTswap("init", "--yubikey", "--no-recovery");
             var (exit, stdout, stderr) = RunTswapIn(dir, "extract", "--dry-run", "--json", ".");
             if (Environment.IsPrivilegedProcess)
             {
