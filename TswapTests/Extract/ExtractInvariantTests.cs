@@ -402,6 +402,9 @@ public sealed class ExtractInvariantTests
         "hard-link", "not-owner", "read-only", "too-large", "not-utf8", "parse-error", "too-deep", "internal-error",
         // Brief B3a (owner-sanctioned 2026-12-07): what a dry run can now print.
         "vault", "previous", "style-not-exact", "type-conflict", "elsewhere", "consumers-skipped",
+        // Brief B3a (owner-sanctioned 2026-12-07, round 5): the outcome notes' codes and their copies' keys.
+        "backup-left", "original-at-backup", "replace-unknown", "temporary-left", "group-not-kept", "mode-not-kept",
+        "target", "temporary", "backup",
     ];
 
     private static readonly Dictionary<string, string[]> Properties = new()
@@ -410,7 +413,8 @@ public sealed class ExtractInvariantTests
         ["files"] = ["path", "status", "reason", "line", "column"],
         ["items"] = ["path", "line", "column", "keyPath", "document", "duplicate", "action", "cause", "name", "reused", "reason", "field"],
         // Brief B3a (owner-sanctioned 2026-12-07, round 2): name, carried by consumers-skipped.
-        ["notes"] = ["code", "path", "line", "keyPath", "document", "duplicate", "reason", "name"],
+        // Brief B3a (owner-sanctioned 2026-12-07, round 5): copies, carried by the outcome notes.
+        ["notes"] = ["code", "path", "line", "keyPath", "document", "duplicate", "reason", "name", "copies"],
         ["possiblySettings"] = ["path", "line", "keyPath", "document", "duplicate", "name", "shape", "rule", "ruleNote"],
         ["summary"] = ["converted", "new", "reused", "leftInPlace", "notStored", "suspicious", "filesRead", "filesNotRead", "otherFilesNotRead"],
     };
