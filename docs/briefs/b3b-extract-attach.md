@@ -15,6 +15,9 @@ has moved on when you start, merge it first; a citation that no longer holds is 
 task's commit message, and a difference in an interface listed under "What B3b consumes" is a stop and report. B4b
 (`brief/b4b`, extract on JSON) is being implemented in parallel: see "JSON: what the second to merge adds".
 
+**Invariant names.** B3a's real-run invariant stops at I7, and B4b's JSON invariant already uses I8 for its frozen-copy
+check. The design's attach invariant (design "Tests", its I8) is called **IA** in this brief, in YAML and in JSON.
+
 **Which source wins.** The design (`docs/design/2026-12-171-bootstrap-design.md`, ruled through round 17) wins over B3a's
 outline wherever they differ, unless B3a's brief records a later decision. The differences, and what this brief follows:
 
@@ -22,26 +25,29 @@ outline wherever they differ, unless B3a's brief records a later decision. The d
 |---|---|---|---|
 | Where fill-time attach is decided | not said | "When it acts, at fill time" | before the plan (D3), since an attached value is neither converted nor stored |
 | JSON | B4 after B3b | B4 row: "operator-attached settings included" | the controller's later ruling (B4b brief D9): whichever of B3b and B4b merges second adds the JSON rows |
+| A marker target | "a valid marker's name" | "not a deleted secret (a burned one counts)" (`:1134-1135`) | **stricter** (D2): a marker target counts for attaching only when the vault holds it live (burned included); a deleted **or absent** name doesn't (deliberate deviation, below) |
 
 Read first, in this order:
 
 - AGENTS.md and CLAUDE.md;
 - the design: "Settings beside a secret" whole (from "Settings beside a secret: suggest-only in v1" to "Upgrade path",
   `:690-1264`), "Rule files" (`:1288-1395`), "Threat model" (the attach disclosures, `:1817-1902`), the B3 row of
-  "Briefs", and "Tests" (the `attach_settings` rows and I8, `:2079-2208`);
+  "Briefs", and "Tests" (the `attach_settings` rows and the design's I8, `:2079-2222`);
 - **B3a's brief**, all of it: B3b adds to every B3a interface and restates none of B3a's rules;
-- B4b's brief on `origin/brief/b4b` (`git show origin/brief/b4b:docs/briefs/b4b-extract-json.md`), D9 only;
-- the code: `TswapCore/Extract/SettingShapes.cs` (all), `AttachEntry.cs` (all), `ExtractScan.cs` (`Run`, `RuleF`),
-  `ExtractFields.cs`, `ExtractVault.cs`, `DetectionRulesFile.cs` (`LoadOperator`); `TswapCli/Commands/ExtractCommand.cs`
-  (`Scan`, the report), `TswapCli/ExtractWrite.cs` (`Stage` `:156-176`), `TswapCli/ExtractVaultView.cs`,
-  `TswapCli/ExtractReportTemplates.cs`, `TswapCli/CliJson.cs` (`:61-91`), `TswapCli/FieldWhoSource.cs`;
+- B4b's brief on `origin/brief/b4b` (`git show origin/brief/b4b:docs/briefs/b4b-extract-json.md`, at 07b9522), D9, the
+  Task 3 table and Task 4;
+- the code: `TswapCore/Extract/SettingShapes.cs` (all), `AttachEntry.cs` (all), `ExtractScan.cs` (`Run`, `RuleF`,
+  `Collect`), `ExtractFields.cs`, `ExtractVault.cs`, `ElsewhereScan.cs` (`Run`, `Item`), `ValueShapes.cs` (`Copies`,
+  `:89-93`), `DetectionRulesFile.cs` (`LoadOperator`); `TswapCli/Commands/ExtractCommand.cs` (`Scan`, `Apply`, the
+  report), `TswapCli/ExtractWrite.cs` (`Stage` `:156-176`), `TswapCli/ExtractVaultView.cs`,
+  `TswapCli/ExtractReportTemplates.cs`, `TswapCli/CliJson.cs` (`:61-93`), `TswapCli/FieldWhoSource.cs`;
   `TswapCore/Fields/FieldEdits.cs` (`Apply` `:35`), `FieldRules.cs`, `FieldSecretCheck.cs`, `FieldSet.cs`;
   `TswapCore/VaultWriter.cs` (`SetFields` `:127-136`, `Stage` `:420-424`); `TswapCore/Keyring/RecordKeyDerivation.cs`
   (`:101-141`);
 - the tests: `TswapTests/Extract/ExtractRealRunTests.cs` (`:140-175`), `StderrTemplatesTests.cs` (`:105-200`),
   `SettingShapesTests.cs`, `DetectionRulesFileTests.cs` (`RulesSeams` `:9-28`), `FakeRulesFileSystem.cs`,
-  `ExtractInvariantTests.cs` (`:395-450`), `ExtractRealRunInvariantTests.cs`, `TswapTests/RecordVaultTestSupport.cs`
-  (`VaultKey` `:63`).
+  `ExtractInvariantTests.cs` (`:305-320`, `:365-385`, `:395-450`), `ExtractRealRunInvariantTests.cs`,
+  `TswapTests/FieldSecretCheckTests.cs` (`Stored`, `:40-50`), `TswapTests/RecordVaultTestSupport.cs` (`VaultKey` `:63`).
 
 The standard rules hold:
 
@@ -58,12 +64,13 @@ The standard rules hold:
 - stop and report when the brief can't be built as written;
 - **no existing test's assertion changes** except those named in "Existing tests"; any other is a stop and report;
 - no message, report line, `--json` field, exception text, test failure text or log holds a value from a scanned file,
-  the vault or a typed answer, or any form of one, beyond the design's disclosures; whole-text comparisons use `Assert.True(equal, "<case name>")`, never an
-  assertion that prints both texts;
+  the vault or a typed answer, or any form of one, beyond the design's disclosures; whole-text comparisons use
+  `Assert.True(equal, "<case name>")`, never an assertion that prints both texts;
 - tests use a fixed clock (`FleetMachine.Clock`) and no sleeps;
-- **escapes are written byte-exactly** (brief-writer rule, 2026-12-07): test sources that must hold a BOM or any non-ASCII character are written with C# escapes or a script, never typed raw
-  through an editor tool; before each commit run `git diff --cached -U0 | grep -nP '[^\x00-\x7F]'` and justify every hit
-  in the commit message (the report templates' `✓`, `⚠` and `·` are deliberate).
+- **escapes are written byte-exactly** (brief-writer rule, 2026-12-07): test sources that must hold a BOM or any
+  non-ASCII character are written with C# escapes or a script, never typed raw through an editor tool; before each
+  commit run `git diff --cached -U0 | grep -nP '[^\x00-\x7F]'` and justify every hit in the commit message (the report
+  templates' `✓`, `⚠` and `·` are deliberate).
 
 ## What is wrong (evidence)
 
@@ -71,7 +78,8 @@ After B3a, the operator's `attach_settings` entries can be listed, removed and r
 honours them:
 
 - a real run with an applied entry refuses: `ExtractScan.AttachNotInThisVersion` (`TswapCore/Extract/ExtractScan.cs:147-148`),
-  thrown at `:163-165`, listed in `ReportTemplates.ExceptionLines` (`TswapCli/ExtractReportTemplates.cs:312`);
+  thrown at `:163-165`, listed in `ReportTemplates.ExceptionLines` (`TswapCli/ExtractReportTemplates.cs:312`, one line
+  that also holds `ExtractScan.JsonNotInThisVersion(0)`);
 - nothing derives `K_attach` (`RecordKeyDerivation.cs` has the names, fingerprint and rolling-hash keys only,
   `:101-141`), so no `value_mac` can be checked;
 - `SettingShapes.Attach` (`SettingShapes.cs:328-372`) reports `would-attach` or one `attach-refused` note per entry and
@@ -79,7 +87,11 @@ honours them:
 - field writes carry one `FieldWho` per record write (`FieldEdits.Apply`'s `who`, `FieldEdits.cs:35`; `VaultWriter.Stage`
   refuses a second staged write for a name, `VaultWriter.cs:420-424`), so a record can't take extract's own edits (label
   `extract`) and an attachment (label `extract:<id>`) in one run;
-- the docs say a real run with an `attach-setting` entry refuses (`docs/commands.md:1262-1264`).
+- never-suggest (`SettingShapes.NeverSuggest`, `:214-235`) checks a candidate against stored and planned values through
+  `FieldSecretCheck` (NFC, as given, line-break forms) only, while the `elsewhere` scan also reads each value
+  percent-decoded and format-stripped (`ElsewhereScan.cs:64-83`, `ValueShapes.Copies`, `ValueShapes.cs:89-93`): a value
+  holding a stored secret in an encoded spelling passes never-suggest;
+- the docs say a real run with an `attach-setting` entry refuses (`docs/commands.md:1263-1265`).
 
 ## What B3b consumes (B3a as built at 25792a4)
 
@@ -87,20 +99,23 @@ Each of these is used as it is; a difference after the merge of `origin/main` is
 
 - `ExtractScan.Run(ExtractRequest)` (`ExtractScan.cs:154-306`): the naming loop (`:217-271`) gives every stored item a
   `Name`, `SecretName` and `Reused`; then `PlannedIndex`, `ExtractFields.Plan` (`:273-275`), `ExtractPlan.Build` (`:277`),
-  `ElsewhereScan.Run` (`:279`), and `SettingShapes.Run` last (`:303`).
+  `ElsewhereScan.Run` (`:279`), the sort (`:280-282`), the items re-made with their files (`:283-291`), `byScalar`
+  (`:292-297`), and `SettingShapes.Run` last (`:303`).
 - `ExtractRequest` (`:6-25`): `Vault`, `RealRun`, `Who`, `Facts`, `Paths`, `CurrentDirectory`.
 - `IExtractVault` (`ExtractVault.cs:17-46`): `Find`, `ContainsStored`, `LiveNames`, `Fields`, `WriteStamp`, `Index`,
   `Matcher`; `ExtractVault.Empty`; `ExtractVaultView` (`TswapCli/ExtractVaultView.cs`).
 - `ExtractFields.Plan` (`ExtractFields.cs:87`), `Carries` (`:74`), `Fits` (`:193`); `PlannedRecord(Name, IsNew, Edits)`
-  with `Value` (`:11-17`); `PlannedIndex` (`:24-58`).
+  with `Value` (`:11-17`); `PlannedIndex` (`:24-58`); `ExtractPlan.IsCandidate` (`ExtractPlan.cs:72`).
 - `SettingShapes`: `Run` (`:167`), `CandidateOf` (`:203`), `NeverSuggest` (`:214`), `Targets` (`:260`), `Markers` (`:284`),
   `Attach` (`:328`), `AttachFieldName` (`:140`), `LocationKey` (`:320`), `SamePath`/`Duplicate` (`:374-390`).
+- `ValueShapes.Copies` (`ValueShapes.cs:89`); `ElsewhereScan.Run` (`ElsewhereScan.cs:26`) and its items' `Scalar`
+  (`:160-172`).
 - `AttachEntry.Parse`, `LocationReason`, `ParseKeyPart`, `Print` (`AttachEntry.cs`).
 - `ExtractWrite.WriteVault` and `Stage` (`ExtractWrite.cs:96-176`), `IExtractVaultWriter` (`:13-26`), the planning-window
   text (`:70-71`).
 - `DetectionRulesFile.LoadOperator` (`DetectionRulesFile.cs:192`), `OperatorRules`, `RulesContent.AttachSettings`.
 - `ExtractCommand.Scan`'s unlock, `HeldOutput`, `FingerprintRedaction.Matcher` and `FlushAll` (`ExtractCommand.cs:100-178`,
-  `:296-314`).
+  `:296-314`); `Apply` (`:254-280`).
 - `ExtractNote` (`ExtractScan.cs:97-107`), `WouldAttach` (`:117-120`), `ExtractNoteJson`/`ExtractItemJson` (`CliJson.cs:68-78`).
 
 ## Design decisions
@@ -119,11 +134,14 @@ Decisions the design left open, or that tighten it toward fail-closed, are marke
     `ArgumentException`, so a later change to the id's form can't silently break the framing, design "The value's MAC");
     `value` is normalised with `FieldRules.NormaliseValue` (NFC); the MAC is `HMACSHA256(key, UTF-8(id) || 0x00 ||
     UTF-8(nfc))`, returned as 64 lower-case hex. Every byte array it makes is zeroed;
-  - `bool Matches(AttachMacKey key, AttachEntry entry, string value)`: `Compute`'s bytes against
-    `Convert.FromHexString(entry.ValueMac)` with `CryptographicOperations.FixedTimeEquals`.
-- **Known-answer vectors** (computed with RFC 5869 HKDF-SHA256 and HMAC-SHA256; pinned so the derivation can't drift):
-  with `K_v` = bytes `00 01 02 … 1f` (32 bytes), `K_attach` = `bd4e92e1855e8a6d70c7abfaa02215483442088bf8fc07393bc1d97545a2c7fb`,
-  and with `id` = `0123456789abcdef`:
+  - `bool Matches(AttachMacKey key, AttachEntry entry, string value)`: false at once when `entry.ValueMac` isn't
+    exactly 64 lower-case hex characters **(B3b, defence in depth: `AttachEntry.Parse` already refuses any other form,
+    so no entry that reaches here has one)**; otherwise the 32 bytes of `HMACSHA256` (as `Compute` makes them, before
+    the hex) against `Convert.FromHexString(entry.ValueMac)` with `CryptographicOperations.FixedTimeEquals`. It never
+    throws on an entry's MAC.
+- **Known-answer vectors** (computed with RFC 5869 HKDF-SHA256 and HMAC-SHA256, and recomputed independently by both
+  round-1 reviewers; pinned so the derivation can't drift): with `K_v` = bytes `00 01 02 … 1f` (32 bytes), `K_attach` =
+  `bd4e92e1855e8a6d70c7abfaa02215483442088bf8fc07393bc1d97545a2c7fb`, and with `id` = `0123456789abcdef`:
 
   | value | `value_mac` |
   |---|---|
@@ -137,122 +155,236 @@ Decisions the design left open, or that tighten it toward fail-closed, are marke
 - **Where it lives in a run** **(B3b)**: `IExtractVault` gains `bool AttachMatches(AttachEntry entry, string value)`.
   `ExtractVault.Empty` returns false. `ExtractVaultView` takes an optional `AttachMacKey` (the caller's, as it takes the
   `FingerprintKeys`) and throws `InvalidOperationException` when asked without one. `ExtractCommand.Scan` derives the key
-  right after `FingerprintKeys.Derive(key)` **in a real run only** (the design: a dry run "needs the metadata, never
-  `K_attach`"), and disposes it in the same `finally` as `keys`. So a dry run that ever asked for a MAC is an internal
-  error, never an answer.
+  right after `FingerprintKeys.Derive(key)` (`:120`) **in a real run only** (the design: a dry run "needs the metadata,
+  never `K_attach`"), and disposes it in the same `finally` as `keys` (`:174`). So a dry run that ever asked for a MAC
+  is an internal error, never an answer. The test seam for that: `ExtractScan.VaultForTests` (new, `internal static
+  Action<IExtractVault>?`, invoked in `Run` right after `vault` is assigned, `:158`).
 
 ### D2. Fill-time attach: the verdicts
 
-`SettingShapes` gains `internal static IReadOnlyList<AttachVerdict> Verdicts(IReadOnlyList<ExtractItem> items,
-IReadOnlyList<ScannedFile> files, OperatorRules rules, OutputRedaction redaction, IExtractVault vault)`, which is today's
-`Attach` (`:328-372`) split into a decision and its rendering:
+`SettingShapes` gains:
 
 ```csharp
 /// <summary>One applied entry's outcome at one read file. ToString prints the reason only.</summary>
 internal sealed record AttachVerdict(AttachEntry Entry, ScannedFile File, ExtractItem? Item, ScannedScalar? Scalar,
     IReadOnlyList<Target> Targets, string? Reason);   // Reason null: every condition of "Suggested, exactly" holds
+
+internal static IReadOnlyList<AttachVerdict> Verdicts(IReadOnlyList<ExtractItem> items, IReadOnlyList<ScannedFile> files,
+    OperatorRules rules, OutputRedaction redaction, IExtractVault vault);
+
+/// <summary>A candidate's targets for attaching: Targets, then the live filter and the dedupe below.</summary>
+internal static IReadOnlyList<Target> AttachTargets(ExtractItem item, IReadOnlyList<ExtractItem> items,
+    OutputRedaction redaction, IExtractVault vault);
 ```
+
+`Verdicts` is today's `Attach` (`:328-372`) split into a decision and its rendering:
 
 - Only where the operator rules are `Applied`; empty otherwise (Windows, unverified, ignored, none).
 - Per entry, per read file whose `RealPath` equals the entry's file ordinally (as `:337`): the reasons in the design's
   order (`not-in-file`, `not-a-setting-key`, `never-suggest`, `no-shape`, `no-target`), computed exactly as `Attach`
-  computes them today. `value-changed` is not decided here (D3).
-- **Marker targets must be live** **(B3b; design "The target secret, stated once": "not a deleted secret")**: a target
-  from `Markers` counts only when `vault.LiveNames` holds its raw marker name (burned included, deleted and absent
-  excluded). With `ExtractVault.Empty` (T72b's scan-level tests) the filter is skipped, as B3a skips `containsStored`
-  there (`ExtractScan.cs:210`), so no T72b assertion changes. A dry run applies it too (it has the vault).
+  computes them today, except that `no-target` means `AttachTargets` is empty. `value-changed` is not decided here (D3).
+- **`AttachTargets`** is today's `Targets` (`:260-282`, stem choice included), then two steps **(B3b)**:
+  - **marker targets must be live:** a target from `Markers` stays only when `vault.LiveNames` holds its raw marker name
+    (burned included; deleted **and absent** names dropped). With `ExtractVault.Empty` (T72b's scan-level tests) this
+    filter is skipped, as B3a skips `containsStored` there (`ExtractScan.cs:210`). **A deliberate deviation, stricter than
+    the design** ("not a deleted secret (a burned one counts)", `:1134-1135`, says nothing of an absent one): an absent
+    marker target would become a reused `PlannedRecord` (D5.2) with no record behind it, and B3a D9's planning window
+    (`ExtractWrite.cs:164-166`) would then fail the whole run with "The vault changed while extract ran". So a marker an
+    agent planted naming a bogus secret can't stop a real run; the entry gives `no-target` there instead (fail-closed:
+    nothing is attached);
+  - **one target per secret:** targets are deduplicated by `SecretName` (ordinal), the first in `Targets`' order kept, so
+    two sibling items of one secret (same value, `SettingShapesTests`' "same value earlier in this run") are one target,
+    not a `field-name-collision` with itself.
+- **The live filter and the dedupe live in `AttachTargets` only.** Suggestions keep today's `Targets` unchanged (the
+  design: a suggestion stands while its target is missing, and "it attaches once one is there", `:1023`, `:1217`), so
+  `SettingShapesTests.Targets` (`:160-168`, whose `api-token` marker names no stored secret) stays green unchanged. A dry
+  run applies `AttachTargets` too (it has the vault): its `would attach` lines name only live, distinct targets.
 - `Target` gains `string? SecretName` (the raw name: the item's `SecretName`, or the marker's name) and
   `RedactedText KeyPath` (the target's key path as `redaction.KeyPath` renders it), for D5 and B3c's record line.
+- **Never-suggest reads the decoded copies** **(B3b, controller ruling 2026-12-08, fail-closed)**: `NeverSuggest`'s two
+  containment checks (`FieldSecretCheck.Refusal(vault.Index, …)` and `ContainsAny(others, …)`, `:221` and `:233-235`)
+  run over the value **and** each of its `ValueShapes.Copies` (percent-decoded once and format-stripped, a copy equal to
+  the value skipped), the copies `ElsewhereScan` reads (`ElsewhereScan.cs:64-83`). A candidate any copy of which holds a
+  stored or planned value is never-suggest, for suggestions and verdicts alike. This is stricter than today only for
+  values holding an encoded stored or planned value; no existing fixture has one, so every existing test stays green
+  (a change is a stop and report).
 - **One computation, before the plan** **(B3b)**: `ExtractScan.Run` calls `Verdicts` right after the naming loop
-  (`:271`), before `PlannedIndex` (`:273`), in both runs, and `SettingShapes.Run` (`:303`) takes the verdicts instead of
-  calling `Attach`, rendering `would-attach` items and `attach-refused` notes from them exactly as today. Why the result
-  can't differ from today's end-of-run computation: `NeverSuggest`'s inputs are the item's hits and path, the vault, and
-  the other stored or suspicious **value** items' values (`:233-235`); the plan only turns converted items into stored
-  left-in-place ones (still `Stored`), and `ElsewhereScan` adds items whose `Value` contains a stored or planned value, so
-  a candidate containing such a `Value` already contains that stored or planned value and is never-suggest before the
-  plan; comment and key items are excluded by `i.Source is ItemSource.Value`. `Targets` reads `Stored` and `Name`, which
-  the plan doesn't change. Every existing `SettingShapes*`, `ExtractCommandTests` and invariant test stays green
-  unchanged; a difference is a stop and report.
+  (`:271`), before `PlannedIndex` (`:273`), in both runs. Why the result can't differ from today's end-of-run
+  computation: `NeverSuggest`'s inputs are the item's hits and path, the vault, and the other stored or suspicious
+  **value** items' values (`:233-235`); the plan only turns converted items into stored left-in-place ones (still
+  `Stored`), and `ElsewhereScan` adds items whose `Value` contains a stored or planned value, so a candidate containing
+  such a `Value` already contains that stored or planned value and is never-suggest before the plan; comment and key
+  items are excluded by `i.Source is ItemSource.Value`. `Targets` reads `Stored` and `Name`, which the plan doesn't
+  change.
+- **The rendering** **(B3b)**: `SettingShapes.Run` (`:303`) takes the verdicts (`IReadOnlyList<AttachVerdict>`, new
+  parameter) and `bool realRun` instead of calling `Attach`, after they are re-pointed (D5.11). It renders
+  `attach-refused` notes from every verdict with a reason, as today. It renders `would-attach` items from verdicts with
+  reason null **in a dry run only**; **a real run renders no `would-attach`**: each reason-null verdict there ends
+  attached (D7's lines), `value-changed` (a note), or reverted (D5.6, with its field notes). Every existing
+  `SettingShapes*`, `ExtractCommandTests` and invariant test stays green unchanged: no existing fixture with an entry has
+  a dead marker target or two sibling items of one secret, and the T72b corpus's marker target `old`
+  (`ExtractInvariantTests.cs:314-315`) drops out of `AttachTargets` without any assertion counting it. A difference is a
+  stop and report.
 
 ### D3. Fill-time attach: the real run
 
-In a real run, after D2 and before `PlannedIndex`, `ExtractScan.Run` takes each verdict with `Reason` null:
+In a real run, after D2 and before `PlannedIndex`, `ExtractScan.Run` calls `internal static void
+AttachTentatively(List<ExtractItem> items, List<AttachVerdict> verdicts, IExtractVault vault)` (new, in
+`ExtractScan`), which takes each verdict with `Reason` null:
 
-1. **The MAC** (design "When it acts", reason 6): `vault.AttachMatches(entry, item.Value!)`; false gives the verdict
-   the reason `value-changed`, and the item keeps its ordinary outcome (converted, stored with a marker, and suggested
-   again by the end-of-run suggestions, since it is still a stored candidate).
+1. **The MAC** (design "When it acts", reason 6): `vault.AttachMatches(entry, item.Value!)`; false replaces the verdict
+   with one whose reason is `value-changed`, and the item keeps its ordinary outcome (converted, stored with a marker,
+   and suggested again by the end-of-run suggestions, since it is still a stored candidate).
 2. **Attached, tentatively:** the item becomes `ItemAction.Attached` (new, last member of `ItemAction`), `Stored` false,
    with its provisional name kept aside (`ExtractItem.ProvisionalName`, internal: the name, secret name and `Reused` the
    naming loop gave it) and `Name`, `SecretName` and `Reused` cleared. So it carries no record (`ExtractFields.Carries`
    needs `Stored`), is no planned value, no plan candidate (`ExtractPlan.IsCandidate` needs `Converted`), and its span is
    never edited (I2 holds; I5 doesn't apply).
 3. **One item, several entries:** two entries name the same location only if they are two spellings of one file (the
-   design's case-insensitive Linux folder); `extract` matches only the exact real-path spelling (`:337`), so at most one
-   acts. If two verdicts with reason null ever name the same item, the run stops with `InvalidOperationException`
-   (T72b's internal error, exit 1, nothing written).
+   design's case-insensitive Linux folder); `extract` matches only the exact real-path spelling (`:337`), and the loader
+   refuses a duplicate `location` or `id` (`DetectionRulesFile.cs:412-418`), so at most one acts. If two verdicts with
+   reason null ever name the same item, `AttachTentatively` throws `InvalidOperationException` (T72b's internal error,
+   exit 1, nothing written): unreachable today, kept as defence in depth, pinned by a unit row.
 4. Then D5 (the field plan) decides which attachments survive; an item with **none** left reverts (D5.6).
 
+**A second occurrence in the run** (stated, conservative): the F pass (`ExtractScan.cs:202`) runs before the verdicts,
+so a value that occurs twice in the run is an F hit on both and never-suggest on both; neither is attached.
+
 `ItemAction.Attached` is handled explicitly by every `switch` and pattern over `ItemAction` (grep `ItemAction.` in
-`TswapCore/` and `TswapCli/`; list each site in the commit message): `ExitCode` counts it as neither left in place nor
-suspicious, `Counts` (D7), `ActionText` (`attached`), `ItemLine` (D7). A dry run never makes one.
+`TswapCore/` and `TswapCli/`; list each site in the commit message): `ExitCode` (`ExtractCommand.cs:366-374`) counts it
+as neither left in place nor suspicious (unchanged code: it tests `LeftInPlace` and `Suspicious` only; say so in the
+commit), `Counts` (D7), `ActionText` (`attached`), `ItemLine` (D7). A dry run never makes one.
 
 **B3a's D1.6 is removed:** `ExtractScan.AttachNotInThisVersion` (`ExtractScan.cs:146-148`), its check (`:163-165`) and its
-`ExceptionLines` entry (`ExtractReportTemplates.cs:312`). See "Existing tests" for the tests this touches.
+`ExceptionLines` entry (`ExtractReportTemplates.cs:312`, only that member of the line). See "Existing tests" for the tests
+this touches.
 
-**A file `changed` at write time** (B3a D10.1): its attached items stay `attached` (their span was never edited) and the
-fields are already committed; the value they hold is the one read and MAC-checked. The next run checks again. Stated.
+**A file `changed` at write time** (B3a D10.1): its attached items stay `attached` (their span was never edited, and
+`ExtractCommand.Apply` turns only `ExtractPlan.IsCandidate` items into `changed` ones, `:265-266`) and the fields are
+already committed; the value they hold is the one read and MAC-checked. The next run checks again. Pinned by
+`ChangedAtWrite`.
 
 ### D4. One label per edit: `FieldEdit.Who`
 
 `FieldEdit` (`FieldEdits.cs:7`) gains `public FieldWho? Who { get; init; }`. `FieldEdits.Apply` stamps each changed entry
 and its history with `edit.Who ?? who` (the `who` parameter for every edit without one). A **behaviour-preserving**
-change for every existing caller (none sets it): every `FieldEdits`, `FieldMerge`, `FieldCommand` and vault test stays
-green unchanged. `FieldEdit`'s positional equality is unchanged (the property is not in the primary constructor), and
+change for every existing caller, since **no existing caller sets `Who`**: every `FieldEdits`, `FieldMerge`,
+`FieldCommand` and vault test stays green unchanged. (A record's synthesised `Equals` compares every field, the
+init-only `Who` included, so two edits that differ only in `Who` are unequal; nothing compares edits today.)
 `PlannedRecord.ToString` prints names only. This is how one `SetValue` or `SetFields` (one staged write per name,
 `VaultWriter.cs:420-424`) carries extract's own edits (`--by extract`) and each attachment (`--by extract:<id>`).
 
 ### D5. The field plan (design "Writing an operator-attached field")
 
-`TswapCore/Extract/AttachFields.cs` (new, internal). After `ExtractFields.Plan` (which no longer sees attached items),
-for each tentatively attached item in report order (files in input order, then line, then column; the design's "input
-order"), and for each of its verdict's `Targets` in the order `Targets` gives:
+`TswapCore/Extract/AttachFields.cs` (new):
+
+```csharp
+/// <summary>One surviving attachment. ToString prints "AttachedSetting".</summary>
+public sealed record AttachedSetting(ExtractItem Setting, RedactedText TargetName, RedactedText Field)
+{
+    internal string RecordName { get; init; } = "";   // the target's SecretName
+    internal FieldEdit Edit { get; init; } = null!;    // the edit appended to that record (with its Who)
+}
+
+internal static class AttachFields
+{
+    internal sealed record Result(List<AttachedSetting> Attached, List<ExtractItem> Reverted, List<ExtractNote> Notes);
+
+    /// <summary>D5.1-D5.8 over the tentatively attached items; records is changed in place.</summary>
+    internal static Result Plan(IReadOnlyList<ExtractItem> items, IReadOnlyList<AttachVerdict> verdicts,
+        List<PlannedRecord> records, IExtractVault vault, PlannedIndex planned, FieldWho who,
+        Func<string, FieldWho> attachWho, OutputRedaction redaction);
+
+    /// <summary>D5.10: withdraws every attachment of the given items from records and attached.</summary>
+    internal static void Withdraw(IReadOnlySet<ExtractItem> settings, List<PlannedRecord> records,
+        List<AttachedSetting> attached);
+
+    /// <summary>Test seam: the second pass (D5.6) treats every attachment as field-kept.</summary>
+    internal static bool SecondPassForTests;
+}
+```
+
+`ExtractScanResult` gains `public IReadOnlyList<AttachedSetting> Attached { get; init; } = [];`. `ExtractRequest` gains
+`public Func<string, FieldWho> AttachWho { get; init; }`, default `id => new("", null, false, false, "extract:" + id)`
+(as `Who`'s default, `ExtractScan.cs:21`); the command passes `id => FieldWhoSource.Current(ctx, "extract:" + id)`.
+
+The order in `ExtractScan.Run` (real run): naming loop → `Verdicts` → `AttachTentatively` (D3) → `PlannedIndex` →
+`ExtractFields.Plan` → `AttachFields.Plan` (D5.1-D5.8, with D5.6's second pass) → `ExtractPlan.Build` →
+`ElsewhereScan.Run` → D5.10 → the sort and the re-made items (`:280-291`) → D5.11 → `SettingShapes.Run`.
+
+`AttachFields.Plan` takes each tentatively attached item **in `items`' order at that point**, which is the naming loop's
+(`raw`, built by `Collect`, `ExtractScan.cs:452`: files in input order, then line, then column), not the later sort
+(`:280-282`, which only adds the original index as a last tie-break; for these items the two orders agree). For each
+item, for each of its verdict's `Targets` in the order `AttachTargets` gives:
 
 1. **The attachment:** field name `SettingShapes.AttachFieldName(last key)`; value `FieldRules.NormaliseValue(item.Value)`;
-   who `FieldWhoSource.Current`'s record with label `extract:<id>` (the command passes a factory
-   `Func<string, FieldWho>` on `ExtractRequest`, `AttachWho`, built from `FieldWhoSource.Current(ctx, "extract:" + id)`;
-   its `TswapException` from `ValidateBy` is caught and becomes `field-skipped-label`).
+   who `attachWho(entry.Id)`; a `TswapException` from it (`FieldWhoSource.ValidateBy`) is caught and becomes
+   `field-skipped-label`.
 2. **The record it goes to:** the target's `SecretName`. For an item target, its planned record (new or reused). For a
    marker target with no planned record yet, a new `PlannedRecord(name, IsNew: false, [])` is added (so B3a D9's planning
-   window checks its write stamp like any reused record).
+   window checks its write stamp like any reused record). Such a record also enters `ExtractPlan`'s `PlannedLookup`
+   (`ExtractPlan.cs:320-324`), so its `Contains(name)` is true for a secret no marker of this run names; harmless
+   (stated): the name is a live vault secret, and `Contains` only lets a marker fill.
 3. **Own checks first**, each dropping only this attachment, with its note code: `field-skipped-name`
    (`FieldRules.ValidateName` refuses the name), `field-skipped-value` (`FieldRules.ValidateValue`), `field-skipped-label`
    (the `--by` label refused), `field-skipped-secret` (`FieldSecretCheck.Refusal(vault.Index, planned.Index, name, field,
-   value)`).
+   value)`). **Defence in depth** **(B3b)**: through a real run, the first three can't fire today (a setting key always
+   has words, so `AttachFieldName` gives a valid name; every setting shape is printable ASCII, so `ValidateValue` passes;
+   `extract:<id>` is 24 ASCII characters) and `field-skipped-secret` can't after never-suggest; they stay because
+   `ExtractFields.Fits` treats a rule refusal as an internal error (`ExtractFields.cs:197-199`), and they are pinned by
+   unit rows on `AttachFields.Plan`.
 4. **Ownership,** judged on the record **before this run** (`vault.Fields(name)`; none for a new record), comparing values
    after NFC: a live field of that name with label exactly `extract:<id>` is set to the value (an `Apply` of an equal
    value changes nothing, the steady state); a live field with any other label or none, or a delete marker of any label,
    is kept, note `field-kept` with `label` (the existing entry's `Who.By`, or none); no field: the first attachment in
    this order writes it, every later attachment of that field name to that record gets `field-name-collision`.
 5. **The trial:** the record's own edits (from `ExtractFields.Plan`, already within the caps) plus its surviving
-   attachments, through `ExtractFields.Fits(before, edits, extractWho, name)`. While it fails, the attachments are
-   dropped in reverse order, each with `field-skipped-cap`; the own edits always fit alone. No exception text is kept.
+   attachments, through `ExtractFields.Fits(before, edits, who, name)`. While it fails, the attachments are dropped in
+   reverse order, each with `field-skipped-cap`; the own edits always fit alone. No exception text is kept.
 6. **An item with no surviving attachment reverts** (design "A value whose attachment is dropped … is converted, never
-   left in place"). **An item with at least one surviving attachment stays attached to the surviving targets** (controller
-   ruling, 2026-12-08, fail-closed): the design is written for one target, and converting the value as well as attaching
-   it would put a planned secret value in a visible field, which `FieldSecretCheck` forbids. A reverted item gets back its provisional name and `Converted`; then `PlannedIndex` and
-   `ExtractFields.Plan` run once more, and D5 runs once more over the remaining attached items. A reverted value is a new
-   secret of its own (a reused or planned one would have been an F hit, never-suggest), so its record is new and is no
-   attachment's target, and its value is contained in no other attached value (never-suggest's `ContainsAny`, `:233-235`,
-   ran over every stored value): the second D5 drops nothing more. If it does, the run stops with
-   `InvalidOperationException` (internal error, exit 1, nothing written).
+   left in place"). **An item with at least one surviving attachment stays attached to the surviving targets**
+   (controller ruling, 2026-12-08, fail-closed): the design is written for one target, and converting the value as well
+   as attaching it would put a planned secret value in a visible field, which `FieldSecretCheck` forbids. A reverted
+   item gets back its provisional name and `Converted`. Then, on the items as the first pass left them: the first
+   `PlannedIndex` is disposed, a new `PlannedIndex` and `ExtractFields.Plan` are made (their `Result` replaces the first
+   pass's records and notes, never added to them), and `AttachFields.Plan` runs once more over the remaining attached
+   items. A reverted value is a new secret of its own (a reused or planned one would have been an F hit, never-suggest),
+   so its record is new and is no attachment's target, and its value is contained in no other attached value
+   (never-suggest's `ContainsAny`, `:233-235`, ran over every stored value): the second pass drops nothing more. If it
+   does, the run stops with `InvalidOperationException` (internal error, exit 1, nothing written).
+   `ExtractPlan.Build` runs **after** this settles, so a reverted item is planned and gets its marker like any converted
+   one.
 7. The surviving attachments' `FieldEdit`s (each with its `Who`) are appended to their records' `Edits` after the own
-   edits. `PlannedRecord` gains `internal RedactedText ShownName` and `internal RedactedText ShownPath` (the rendered name
-   and the display path of the file of its first item, or of the setting for a marker-target record), and
-   `ExtractWrite.Stage` uses them for the planning-window and `VerifyFailed` texts instead of `byName[record.Name]`
-   (`ExtractWrite.cs:158-162`, which has no entry for a marker-target record).
-8. Every note is an `ExtractNote` with `Code` the note code, `Name` the target's rendered name, and two new init
-   properties `Field` (the field name, rendered through `redaction.Judged`) and `Label` (for `field-kept`: the label,
-   through the vault matcher's `RedactName` (a `--by` label is free text) then `OutputRedaction`, or null for none).
+   edits, and each is an `AttachedSetting` (`TargetName` the target's rendered name, `Field` the field name through
+   `redaction.Judged`, D5.8). `PlannedRecord` gains `internal RedactedText ShownName` and `internal RedactedText
+   ShownPath` (the rendered name and the display path of the file of its first item, or of the setting for a
+   marker-target record), and `ExtractWrite.Stage` uses them for the planning-window and `VerifyFailed` texts instead of
+   `byName[record.Name]` (`ExtractWrite.cs:158-162`, which has no entry for a marker-target record).
+8. **Every note** is an `ExtractNote` with `Code` the note code, `Reason` the same code (the positional member is
+   non-nullable), `Name` the target's rendered name, and two new init properties `Field` (the field name through
+   `redaction.Judged`, or `OutputRedaction.Generated("[field]")` when that is null) and `Label` (for `field-kept` with a
+   label: the label through the vault matcher's `RedactName` (a `--by` label is free text), then
+   `redaction.Judged`, or `OutputRedaction.Generated("[label]")` when that is null; null for none). `NoteLine`
+   (`ExtractCommand.cs:532-543`) branches on `Code` for the seven field codes **before** it indexes `NoteTexts`, as it
+   does for `consumers-skipped`.
+9. Nothing of D5 runs in a dry run.
+10. **An `elsewhere` hit inside an attached span drops the attachment** **(B3b, controller ruling 2026-12-08,
+    fail-closed)**. An attached span is not a handled span for `ElsewhereScan` (`ElsewhereScan.cs:43`, which skips
+    converted and left-in-place spans only), so a raw-text or cross-token hit there (B3a's stated residual class) gives
+    an `elsewhere` item on the attached scalar. After `ElsewhereScan.Run`, every attached item whose `Scalar` is the
+    `Scalar` (by reference) of an `elsewhere` item is removed from `items` (the `elsewhere` item takes its place, as it
+    replaces a suspicious item) and `AttachFields.Withdraw` removes all its attachments: each edit from its record's
+    `Edits`, and a marker-target record left with no edits is removed. The value is neither stored nor in a field; the
+    span is left in place with its `elsewhere` item (exit 3). Field notes and drops of other attachments made before the
+    withdrawal stand (conservative: a later attachment that lost a field name to a withdrawn one stays dropped with
+    `field-name-collision`).
+11. **Re-pointing** (after the items are re-made at `:291`; GLM r1 I-1): every reference D2-D5 hold to an item is to the
+    item before `ExtractFields.Plan`, `ElsewhereScan` and `:291` replaced it with `with` copies. So, as `byScalar` does
+    (`:292-297`), a lookup over the final `items` by `Scalar` (reference equality; the one item of that scalar that is
+    not an `elsewhere` item, two such items being an internal error) re-points each verdict's `Item` and each
+    `AttachedSetting.Setting` before `SettingShapes.Run` and the result use them. `ExtractCommand.Apply`
+    (`:254-280`) maps `Attached` as it maps `WouldAttach` (`Setting = map[a.Setting]`), so `AfterCommit` never meets a
+    stale reference.
 
 ### D6. Staging
 
@@ -268,15 +400,17 @@ Every new line is a `ReportTemplates` template, listed in `ReportTemplates.Lines
 every hole goes through `OutputRedaction`; vault-derived text (a target name from the vault, a label) through the vault
 matcher's `RedactName` first.
 
-- **An attached item** (real run only), its item line then one line per surviving attachment:
+- **An attached item** (real run only), its item line (`ReportTemplates.Attached`) then one line per surviving
+  attachment (`ReportTemplates.AttachedTo`), from `result.Attached`:
   - `  ✓ line <n>  <x>: kept in place as a setting (an operator rule; not stored)`;
   - `      attached to <x> as field <x>`.
 - **`value-changed`:** an `attach-refused` note with reason `value-changed` and the design's text, `the value, or the
   vault key, differs from the one typed at rule add; if the setting is right, add the location again`, in
   `ReportTemplates.NoteTexts`.
-- **Field notes**, each `  · line <n>  <x>: not attached to <x> as field <x> ({0})` with `{0}`:
-  - `field-kept`: `that field there has another label (<x>) or was deleted, and tswap keeps it` (the hole the label, or
-    `none`);
+- **Field notes**, template `ReportTemplates.FieldNote` = `  · line <n>  <x>: not attached to <x> as field <x> ({0})`,
+  `{0}` from `ReportTemplates.FieldNoteTexts` (keyed by code):
+  - `field-kept`: `that field there has another label (<x>) or was deleted, and tswap keeps it` (the hole the label,
+    or the generated text `none`);
   - `field-name-collision`: `another rule's value took that field first`;
   - `field-skipped-name`: `the key doesn't make a valid field name`;
   - `field-skipped-value`: `the value can't be held in a field`;
@@ -284,29 +418,36 @@ matcher's `RedactName` first.
   - `field-skipped-secret`: `the value holds a stored or planned secret value`;
   - `field-skipped-cap`: `the secret's fields would be over their limits`.
   A note never changes the exit code.
-- **Summary, real run:** `ReportTemplates.RealSummary` gains a `{5}`, after the converted parenthesis: `, <n> kept as
+- **Summary, real run:** `ReportTemplates.RealSummary` gains a `{5}` right after the converted parenthesis
+  (`…same value as earlier in this run{4}){5}, <n> {0} left in place…`): `ReportTemplates.AttachedClause` = `, <n> kept as
   settings` when the count of attached items is above 0, empty otherwise, so every existing summary line is unchanged.
-  The dry-run summary is unchanged (a dry run attaches nothing).
-- **`--json`:** an attached item is one `ExtractItemJson` per surviving attachment with `action` `attached`, `name` the
-  target, `field`, and no `reused`, `reason` or `cause` (design: "one item per target"); its own ordinary item is not
-  printed (the value is neither converted nor left in place). `ExtractNoteJson` gains `Field` and `Label` init properties
-  (omitted when null, `CliJson.cs:93`); `code` takes the seven codes above; `reason` takes `value-changed`. No new summary
-  member **(B3b)**: the attached count is the number of distinct attached locations among `items`; a new member would
-  change `ExtractInvariantTests.Properties["summary"]`.
-- Nothing changes in a dry run's text or `--json`, except that a marker target the vault doesn't hold is no longer
-  listed (D2).
+  The count is inserted in `numbers` (`ExtractCommand.cs:517-519`) right after the converted parenthesis's numbers
+  (after `Run`, or after `Vault` when `c.Vault > 0`), only when the clause is printed. `BuildLines`
+  (`ExtractReportTemplates.cs:223-231`) passes `RealSummary` a sixth argument from `["", AttachedClause]` (an innermost
+  loop for `RealSummary` only; `Summary` keeps its five), so `string.Format` never meets a missing argument and `Lines`
+  holds both real summaries. The dry-run summary is unchanged (a dry run attaches nothing).
+- **`--json`:** an attached item is one `ExtractItemJson` per `AttachedSetting` with `action` `attached`, `name` the
+  target, `field`, and no `cause`, `reused` or `reason` (design: "one item per target"); its own ordinary item is not
+  printed (the value is neither converted nor left in place). `ExtractNoteJson` gains `Field` and `Label` init
+  properties (omitted when null, `CliJson.cs:93`); `code` takes the seven codes above (their `reason` member is null);
+  `reason` takes `value-changed` on `attach-refused`. No new summary member **(B3b)**: the attached count is the number
+  of distinct attached locations among `items`; a new member would change `ExtractInvariantTests.Properties["summary"]`.
+- Nothing changes in a dry run's text or `--json`, except that `would attach` lines name only live, distinct targets
+  (D2).
 
 ## Tasks
 
 Entries in every test are planted directly in the rules file through `RulesSeams` over `FakeRulesFileSystem`, as B3a's
 tests plant them (`ExtractRealRunTests.cs:140-142`), with a real MAC from `AttachMac.Compute` over the test vault's key
-(`RecordVaultTestSupport.VaultKey`).
+(`RecordVaultTestSupport.VaultKey`). An entry names a POSIX real path, so **every row with an applied entry is
+`[UnixFact]`** (on Windows `AttachEntry.LocationReason`, `AttachEntry.cs:71`, refuses `{f.Root}/a.yaml`, the rules file
+is invalid and the run exits 1); the rest run everywhere.
 
 ### Task 1: `K_attach`, `value_mac`, `IExtractVault.AttachMatches`
 
 Files: `TswapCore/Keyring/RecordKeyDerivation.cs`, `TswapCore/Extract/AttachMac.cs` (new), `ExtractVault.cs`,
-`TswapCli/ExtractVaultView.cs`, `TswapCli/Commands/ExtractCommand.cs` (the derivation); tests
-`TswapTests/Extract/AttachMacTests.cs` (new).
+`ExtractScan.cs` (`VaultForTests` only), `TswapCli/ExtractVaultView.cs`, `TswapCli/Commands/ExtractCommand.cs` (the
+derivation); tests `TswapTests/Extract/AttachMacTests.cs` (new).
 
 Write the tests, run them and quote the failures, then write the code (D1).
 
@@ -318,13 +459,14 @@ Write the tests, run them and quote the failures, then write the code (D1).
 | `Mac_Nfc` | `e` + U+0301 and U+00E9 (C# escapes) | equal MACs |
 | `Mac_IdForm` | `id` `0123456789ABCDEF`, `0123`, 17 hex | `ArgumentException` each |
 | `Matches_FixedTime` | an entry with the right MAC, one with a MAC differing in its last hex digit | true, false |
+| `Matches_MalformedMac` | an `AttachEntry` built directly (bypassing `Parse`) with `ValueMac` of 63 hex, 64 with an upper-case digit, 64 with a `g` | false each, no exception |
 | `EmptyVault_NeverMatches` | `ExtractVault.Empty.AttachMatches` | false |
-| `DryRun_HasNoAttachKey` | a dry run whose scan calls `AttachMatches` (a test seam on `ExtractScan`) | internal error, exit 1 |
+| `DryRun_HasNoAttachKey` [UnixFact] | an applied entry; `ExtractScan.VaultForTests = v => v.AttachMatches(entry, "x")`; `--dry-run` | internal error text, exit 1 |
 | `KeyZeroed` | `AttachMacKey` after `Dispose` (an internal accessor) | all zero |
 | `NoValueInRulesFile` | an entry made by `Compute` for `bearer` | the JSON holds no `bearer`, no SHA-256 of it in hex or base64 |
 
 Break-it-once: change the info label to `tswap-extract-attach-v2` → `AttachKey_KnownAnswer` fails; drop the `0x00` →
-`Mac_KnownAnswers` fails.
+`Mac_KnownAnswers` fails; drop the length check in `Matches` → `Matches_MalformedMac` throws.
 
 ### Task 2: per-edit `Who`
 
@@ -340,15 +482,24 @@ Write the tests, run them and quote the failures, then write the code (D4).
 
 Break-it-once: use `who` for every edit → `EditWho_Wins` fails.
 
-### Task 3: fill-time attach (verdicts, MAC, `Attached`, D1.6 removed)
+### Task 3: fill-time attach and the field plan (verdicts, MAC, `Attached`, D1.6 removed, D5, D6)
 
-Files: `TswapCore/Extract/SettingShapes.cs`, `ExtractScan.cs`, `Detection.cs` (`ItemAction.Attached`),
-`TswapCli/Commands/ExtractCommand.cs` (the switches), `TswapCli/ExtractReportTemplates.cs` (D1.6's line gone); tests
-`TswapTests/Extract/AttachRunTests.cs` (new). Every row is [Unix] (the operator rules file is POSIX), runs a real
-`extract` on a `FleetMachine` vault with `RulesSeams` over `FakeRulesFileSystem` (platform Linux, and once more Mac where
-marked), entries written with real MACs.
+**Tasks 3 and 4 of the first draft are merged (GLM r1 I-3)**: with the verdicts alone, a commit would set `Attached` and
+write no field, a value neither stored nor in a field (an IA violation), even though the suite stayed green. Merged,
+every commit keeps IA's property. Its commit message names both break-it-once checks.
 
-Write the tests, run them and quote the failures, then write the code (D2, D3).
+Files: `TswapCore/Extract/SettingShapes.cs`, `ExtractScan.cs`, `AttachFields.cs` (new), `ExtractFields.cs`
+(`PlannedRecord` shown name and path), `Detection.cs` (`ItemAction.Attached`), `TswapCli/Commands/ExtractCommand.cs` (the
+switches, `Apply`, `AttachWho`), `TswapCli/ExtractWrite.cs` (`Stage`), `TswapCli/ExtractReportTemplates.cs` (D1.6's
+member of `:312` gone); tests `TswapTests/Extract/AttachRunTests.cs` (new: real `extract` on a `FleetMachine` vault with
+`RulesSeams` over `FakeRulesFileSystem`, platform Linux, and Mac where marked) and `TswapTests/Extract/AttachFieldsTests.cs`
+(new: the same harness, and unit rows calling `AttachFields.Plan` or `ExtractScan.AttachTentatively` directly where
+marked "unit").
+
+Write the tests, run them and quote the failures, then write the code (D2, D3, D5, D6). Every row but the unit ones and
+`Windows_NoAttach` is [UnixFact].
+
+**`AttachRunTests`:**
 
 | Test | File and entry | Expected |
 |---|---|---|
@@ -357,27 +508,27 @@ Write the tests, run them and quote the failures, then write the code (D2, D3).
 | `ValueChanged` | the same, entry MAC of another value | `token_url` converted and stored, suggested with a rule line, note `attach-refused`/`value-changed`, no field |
 | `OtherVaultKey` | entry MAC made under another `K_v` | `value-changed` |
 | `EachRefusal` | one entry per reason: `not-in-file`, `not-a-setting-key` (non-K key, and K under an exclusion), `never-suggest` (V, a stored value, a planned value), `no-shape`, `no-target` | that note; the value's ordinary outcome; no field |
-| `MarkerTarget_Live` | `token: ""  # tswap: s1` beside `token_url` (vault holds `s1`) | attached to `s1` |
+| `NeverSuggest_BlocksEvenWithTheRightMac` | the entry made (right MAC) for `https://auth.example.com/oauth/token`; then that same value stored in the vault as another secret `other` (as if stored after `rule add`); a real run | `never-suggest` note; not attached; the value converted reusing `other` (`reused: vault`); no field |
+| `EncodedSecret_NeverSuggest` | vault holds `deep-hidden-token-77`; two rows: `token_url: https://auth.example.com/deep%2Dhidden%2Dtoken%2D77` (percent-encoded) and the value with U+200B after `deep` (C# escape, format-stripped copy), each with the right MAC | `never-suggest` note each; not attached; no field |
+| `ElsewhereInAttachedSpan_Drops` | vault holds a secret whose value runs from inside the setting's span into the next token (start: `oauth/token  # zz-note-91` against `token_url: https://auth.example.com/oauth/token  # zz-note-91`), right MAC; if B6's matcher reports no hit for that spelling, use another cross-token spelling that it does report and name it in the commit message | no field written, no attachment in `--json`; one `elsewhere` item at `token_url` naming that secret; the span unchanged; the value not stored; exit 3 |
+| `MarkerTarget_Live` | `token: ""  # tswap: s1` beside `token_url` (vault holds `s1`) | attached to `s1`; field written on `s1` |
 | `MarkerTarget_Deleted` | the same, `s1` deleted | `no-target`; dry run lists no `would attach` to `s1` |
+| `MarkerTarget_Absent` | the same, the vault never held `s1` | `no-target`; the run completes (no planning-window refusal), `token_url` converted; the dry run's suggestion for `token_url` still lists its rule line (suggestions keep `Targets`) |
 | `MarkerTarget_Burned` | `s1` burned | attached |
 | `MarkerTarget_Previous` | `# tswap: s1:previous` | not a target |
+| `TwoSiblingsOneSecret` | `a_token: Zq9-same\nb_token: Zq9-same\ntoken_url: https://auth.example.com/t\n`, right MAC | attached once to the one secret; no `field-name-collision` |
 | `DryRun_NeverChecksMac` | wrong MAC, `--dry-run` | `would attach (if …)` as B3a, no `value-changed` |
+| `RealRun_NoWouldAttach` | `Attaches`, text and `--json` | no `would attach` line, no `would-attach` item |
 | `SteadyState` | `Attaches`, then the same run twice more | each run: attached, field unchanged (no new history entry), the span unchanged, exit 0 |
 | `NewTarget_SameValue` | after `Attaches`, a copy of the work tree elsewhere | the copy's entry doesn't match (another real path): no `would attach`, stored |
 | `SwappedAfterRuleAdd` | entry for value A, file holds B | `value-changed` |
-| `Windows_NoAttach` [Windows] | the same file, no rules file | `token_url` stored, rule line `(operator rules aren't applied here: not supported on Windows)` |
+| `ChangedAtWrite` | `Attaches` with `ExtractWrite.BeforeRereadForTests` appending a line to the file | the file `changed` (B3a's text); `token_url` still `attached`; the field committed; exit as B3a's `ChangedDuringRun` gives |
+| `EntryRemoved_NextRunConverts` | `Attaches`, then the entry removed from the rules file, then a real run | `token_url` converted and stored with a marker; the field from the first run unchanged |
+| `Windows_NoAttach` [WindowsFact] | the same file, no rules file | `token_url` stored, rule line `(operator rules aren't applied here: not supported on Windows)` |
 | `VerdictsBeforePlan_Same` | every `SettingShapesTests` and `ExtractCommandTests` fixture with entries | identical dry-run output before and after the move of the verdicts (the suite) |
 | `NoValueInOutput` | every row | I4 over stdout, stderr, `--json` |
 
-Break-it-once: skip `AttachMatches` → `ValueChanged` fails (attached); drop the live filter → `MarkerTarget_Deleted` fails.
-
-### Task 4: the field plan and staging
-
-Files: `TswapCore/Extract/AttachFields.cs` (new), `ExtractFields.cs` (`PlannedRecord` shown name and path),
-`ExtractScan.cs`, `TswapCli/ExtractWrite.cs` (`Stage`), `ExtractRequest.AttachWho`; tests
-`TswapTests/Extract/AttachFieldsTests.cs` (new), [Unix] as Task 3.
-
-Write the tests, run them and quote the failures, then write the code (D5, D6).
+**`AttachFieldsTests`:**
 
 | Test | Setup | Expected |
 |---|---|---|
@@ -388,80 +539,119 @@ Write the tests, run them and quote the failures, then write the code (D5, D6).
 | `Ownership_OtherLabel` | `token_url` by `ops` | kept, note `field-kept` with label `ops`; the value converted when it has no other target |
 | `Ownership_DeleteMarker` | `token_url` unset (a delete marker) | `field-kept`, label none |
 | `Collision` | two entries, two settings with one field name onto one record | first writes, second `field-name-collision` |
-| `Skipped_Each` | a field name that `ValidateName` refuses (a key of 65 `-`), a value with U+200B (C# escape), a label seam that refuses, a value holding a stored value (seam past never-suggest) | `field-skipped-name`, `-value`, `-label`, `-secret` |
+| `Skipped_Each` (unit) | `AttachFields.Plan` over crafted verdicts: a field name `ValidateName` refuses (an item whose last key is 65 `-`: `AttachFieldName` gives the empty name), a value with U+200B (C# escape), an `attachWho` that throws `TswapException`, a value holding a stored value | `field-skipped-name`, `-value`, `-label`, `-secret`; no exception text in any note |
 | `Skipped_Cap` | target at 64 live fields | `field-skipped-cap`; own edits kept |
 | `Cap_ReverseOrder` | two attachments, room for one | the second dropped |
-| `Reverts_WhenAllDropped` | the only attachment `field-kept` | the value converted with its provisional name, stored, `consumers` recorded |
+| `Reverts_WhenAllDropped` | the only attachment `field-kept` | the value converted with its provisional name, stored with a marker, `consumers` recorded |
 | `StaysAttached_WhenOneSurvives` | two targets, one `field-kept` | attached to the other; not stored |
 | `NoExceptionText` | every drop | no `FieldEdits` message in output |
 | `MarkerTargetRecord_Staged` | `MarkerTarget_Live` | `SetFields` on `s1`; planning window: a seam gives `s1` a field after the unlock → the planning-window text naming `s1`, exit 1, nothing written |
 | `OneWrite_TwoLabels` | a new secret with `consumers` and an attachment | one record write; `consumers` by `extract`, the field by `extract:<id>` |
-| `SecondPass_DropsNothing` | a seam that makes the second D5 drop one more | internal error, exit 1, nothing written |
+| `SecondPass_DropsNothing` | `AttachFields.SecondPassForTests = true` over `Reverts_WhenAllDropped` plus one more attached item | internal error, exit 1, nothing written |
+| `TwoVerdictsOneItem` (unit) | `ExtractScan.AttachTentatively` with two reason-null verdicts for one item | `InvalidOperationException` |
+| `RePointed_AfterSort` | `Attaches` with an `elsewhere` item and a converted item earlier in the file (so `:291` re-makes every item) | the run completes without an exception in `AfterCommit` (exit 0, no `PartialLine`), and the attached lines are printed |
 
-Break-it-once: drop the reverse order (drop first) → `Cap_ReverseOrder` fails; skip the revert → `Reverts_WhenAllDropped`
-fails (the value neither stored nor attached: I8).
+Break-it-once: skip `AttachMatches` → `ValueChanged` fails (attached); drop the live filter → `MarkerTarget_Deleted` and
+`MarkerTarget_Absent` fail; scan only the value in `NeverSuggest` → `EncodedSecret_NeverSuggest` fails (attached); skip
+D5.10 → `ElsewhereInAttachedSpan_Drops` fails (field written); drop the reverse order (drop first) → `Cap_ReverseOrder`
+fails; skip the revert → `Reverts_WhenAllDropped` fails (the value neither stored nor attached: IA); skip the re-pointing
+→ `RePointed_AfterSort` fails.
 
-### Task 5: the report
+### Task 4: the report
 
 Files: `TswapCli/ExtractReportTemplates.cs`, `TswapCli/Commands/ExtractCommand.cs`, `TswapCli/CliJson.cs`; tests
-`TswapTests/Extract/AttachReportTests.cs` (new).
+`TswapTests/Extract/AttachReportTests.cs` (new). Every row with an applied entry is [UnixFact];
+`Summary_NoClauseWithoutAttach` and `Templates_Listed` run everywhere.
 
 Write the tests, run them and quote the failures, then write the code (D7).
 
 | Test | Expected |
 |---|---|
-| `Text_Attached` | `Attaches`' exact lines: the item line, `      attached to a-token as field token_url`, the summary with `, 1 kept as settings` |
-| `Text_Notes` | each D7 note's exact line |
-| `Json_Attached` | one `attached` item per target with `name`, `field`; no ordinary item for that location; no `reused` |
-| `Json_Notes` | each code; `field`; `label` only on `field-kept` with one |
+| `Text_Attached` | `Attaches`' exact lines: the item line, `      attached to a-token as field token_url`, the summary with `, 1 kept as settings` in its place and every number after it unchanged |
+| `Text_Notes` | each D7 note's exact line, `field-kept` with and without a label |
+| `Json_Attached` | one `attached` item per target with `name`, `field`; no ordinary item for that location; no `reused`, `cause` or `reason` |
+| `Json_Notes` | each code; `field`; `label` only on `field-kept` with one; `reason` null on the field codes |
 | `Label_Redacted` | a `field-kept` label equal to a stored value | the label redacted |
 | `Summary_NoClauseWithoutAttach` | any B3a fixture | the summary line unchanged |
-| `Templates_Listed` | `ReportTemplates.Lines` and T72b's invariant reader | every new line produced is listed |
+| `Templates_Listed` | `ReportTemplates.Lines` and T72b's invariant reader | every new line produced is listed, both real summaries included |
 
-Break-it-once: print the label raw → `Label_Redacted` fails.
+Break-it-once: print the label raw → `Label_Redacted` fails; insert the count at the end of `numbers` → `Text_Attached`
+fails.
 
-### Task 6: the invariant (I8)
+### Task 5: the invariant (IA)
 
-File: `TswapTests/Extract/ExtractRealRunInvariantTests.cs`. The generator gains, for `i % 20 == 9` (20 cases), a setting
-beside a target with an entry: half with the right MAC (attached), a quarter with a wrong one (`value-changed`), a quarter
-whose target record holds the field under another label (`field-kept`, reverted). Invariants added: **I8** every K hit
-is stored with a marker unless an applied entry attaches it; every attached value's span is byte-identical and the value
-is in no record; no field is written but through an entry; no suggested value meets a never-suggest cause. Floors:
-`attached` ≥ 8, `value-changed` ≥ 4, `field-kept` ≥ 4. Write it, run it, quote the failures. Break-it-once: let an
-attached item also be stored → I8 fails.
+File: `TswapTests/Extract/ExtractRealRunInvariantTests.cs`. The generator gains, for `i % 20 == 9` (20 of 400 cases)
+**and only when `!OperatingSystem.IsWindows()`** (as T72b's corpus guards its entries, `ExtractInvariantTests.cs:373-385`;
+on Windows the case plants nothing extra and the IA floors are not checked), a setting
+`token_url: https://auth.example.com/oauth/token` beside a target `token: Zq9-at-<i>` with an entry: half (`i % 40 == 9`)
+with the right MAC (attached), a quarter (`i % 80 == 29`) with a wrong one (`value-changed`), a quarter (`i % 80 == 69`)
+whose target record holds the field under another label before the run (`field-kept`, reverted). The setting values are
+added to the I4 list (`:266-268`).
 
-### Task 7: docs (last)
+Invariant added, **IA** (the design's I8): every K hit is stored with a marker unless an applied entry attaches it (or
+an `elsewhere` hit withdrew it, D5.10: then it is left in place as `elsewhere`); every attached value's span is
+byte-identical and the value is in no record (`FieldSecretCheck.Holders(index, value)` is empty, the index built from the
+vault as `FieldSecretCheckTests.Stored` builds it, `:40-50`); no field is written but through an entry (every field with a
+label starting `extract:` names an entry's `id`); no suggested value meets a never-suggest cause. Floors (a counter at
+zero fails; Linux and macOS only): `attached` ≥ 8, `value-changed` ≥ 4, `field-kept` ≥ 4 (the plantings give 10, 5 and
+5). Write it, run it, quote the failures. Break-it-once: let an attached item also be stored → IA fails.
+
+### Task 6: docs (last, before the JSON task if there is one)
 
 Files: `docs/commands.md` (the `extract` sections: attach in a real run, the attached lines, `value-changed`, the field
-notes, the summary clause; the "In this version" paragraph, `:1262-1264`, keeps only the JSON refusal while B4b hasn't
+notes, the summary clause; the "In this version" paragraph, `:1263-1265`, keeps only the JSON refusal while B4b hasn't
 merged; `:1338`'s "not in this version" stays until B3c), `docs/security-model.md` (the attach paragraph: the MAC, the
-online test, what a field discloses), `TswapTests/Docs/us-spellings-allowed.txt` if needed. The test: the existing
-doc-link, command-reference and spelling tests pass. No security advisory or CVE id.
+online test, what a field discloses, never-suggest over the decoded copies, and that an `elsewhere` hit in an attached
+span drops the attachment), `TswapTests/Docs/us-spellings-allowed.txt` if needed. **Restate D5.6, not the design's
+single-target sentence** (`:1149-1150`): a value whose attachments are all dropped is converted; one with a surviving
+attachment stays attached to the survivors. The test: the existing doc-link, command-reference and spelling tests pass.
+No security advisory or CVE id.
 
 ## Platforms
 
-CI runs the unit suite on Linux, macOS and Windows. Rows are marked [Unix] or [Windows] as stated; the rest run
+CI runs the unit suite on Linux, macOS and Windows. Rows are marked [UnixFact] or [WindowsFact] as stated; the rest run
 everywhere.
 
 - **Linux:** everything.
 - **macOS:** fill-time attach works (rules are applied on the file checks, design "Platforms"): Task 3's
-  `Attaches_MacOs`.
+  `Attaches_MacOs`; every [UnixFact] row runs.
 - **Windows:** no operator rules file, so no entry applies: a real run stores every setting as a secret and prints the
-  "not applied here" rule line (`Windows_NoAttach`, run in Windows CI). This is the owner's Windows compromise: it works,
-  it is tested, and it attaches nothing.
+  "not applied here" rule line (`Windows_NoAttach`, run in Windows CI). Rows with entries are [UnixFact]; Task 5's
+  plantings and floors are skipped there. This is the owner's Windows compromise: it works, it is tested, and it
+  attaches nothing.
 - Line endings, paths and case rules as B3a's "Platforms" section.
 
 ## JSON: what the second to merge adds
 
 B4b (D9) leaves attach for JSON to whichever of B3b and B4b merges second. Attaching works on items and key paths, never
-on the file text, so the fill-time code is format-agnostic. **If B3b merges second**, B3b's last task (after Task 7,
-before the full run) adds; **if B4b merges second**, B4b adds after merging B3b:
+on the file text, so the fill-time code is format-agnostic (`SettingShapes.Markers` already has its JSON branch,
+`:302-305`). **If B3b merges second**, B3b adds a Task 7 (after Task 6, before the full run) in its own commit; **if B4b
+merges second**, B4b adds it after merging B3b. Either way:
 
-1. **Rows:** `Attaches_Json` (an entry at `<real path>/app.json#auth.token_url@1` with the right MAC: attached, the
-   value's bytes unchanged, the field written), `ValueChanged_Json`, `MarkerTarget_Json` (a `"# tswap: s1:json"`
-   sibling), and the I8 rows in B4b's JSON invariant generator.
-2. **B4b's `AttachEntries_StillRefused`** (B4b's Task 4 table) is deleted, like B3a's `AttachEntries_Refused` below
-   (needs the same sanction).
+1. **Rows** in `TswapTests/Extract/ExtractJsonRealRunTests.cs` (B4b's Task 3 file), each [UnixFact], each with the right
+   MAC unless said:
+   - `Attaches_Json`: `{"auth": {"token": "q9z-secret-1", "token_url": "https://auth.example.com/oauth/token"}}`, entry
+     at `<real path>/app.json#auth.token_url@1`: attached, the file's bytes at that value unchanged, the field written
+     with `--by extract:<id>`;
+   - `ValueChanged_Json`: the same, the MAC of another value: `value-changed`, converted, stored;
+   - `MarkerTarget_Json`: `{"auth": {"token": "# tswap: s1:json", "token_url": "https://auth.example.com/t"}}`, the vault
+     holding `s1`: attached to `s1`;
+   - `AttachedNumber_Json`: `{"db": {"password": "Zq9-db-1", "pool_size": 12}}`, the MAC computed over the token text
+     `12`: attached (the MAC input is the number's token text, `item.Value`), the bytes `12` unchanged, field
+     `pool_size` = `12`;
+   - `EscapedString_Json`: `"token_url": "https:\/\/auth.example.com\/oauth\/token"` (the bytes `\/` written with
+     `File.WriteAllBytes`), the MAC computed over the **decoded** `https://auth.example.com/oauth/token`: attached; the
+     file's bytes unchanged, `\/` included; the field holds the decoded value.
+2. **IA in B4b's JSON generator** (`ExtractJsonRealRunInvariantTests.cs`, B4b's Task 4): the same plantings as Task 5,
+   for `i % 20 == 9` and only when `!OperatingSystem.IsWindows()`: a member `"token_url": "https://auth.example.com/oauth/token"`
+   beside `"token": "Zq9-at-<i>"` in one object, with an entry at its JSON location: half right MAC (attached), a quarter
+   wrong (`value-changed`), a quarter a target with the field under another label (`field-kept`, reverted); and when
+   `i % 80 == 49` (5 of the attached cases) the value written escaped (`\/` for each `/`). The invariant **IA**, word for word as Task 5's;
+   the setting values added to B4b's I4 list. Floors (Linux and macOS only): `attached` ≥ 8, `value-changed` ≥ 4,
+   `field-kept` ≥ 4, an escaped attached value ≥ 2. B4b's own I8 (the frozen-copy check) keeps its name.
+3. **B4b's `AttachEntries_StillRefused`** (B4b's **Task 3** table) is deleted, like B3a's `AttachEntries_Refused` below
+   (needs the same sanction), and B4b's `DryRun_SameExit` loses that row from its named exceptions ("every row's dry run
+   except … `ChangedDuringRun_Json`"): an assertion change, under the same sanction.
 
 Nothing else differs: `Verdicts`, the MAC, the field plan and the report read items, not text. B3c has its own JSON rows
 for `rule add`.
@@ -471,10 +661,12 @@ for `rule add`.
 **Needing the owner's sanction** (B3a's brief removes D1.6 "until B3b" and sanctions no B3b test change; the controller
 is asking the owner; the commit that makes each change names it as "owner-sanctioned <date>"):
 
-1. `ExtractRealRunTests.AttachEntries_Refused` (`:144-158`): deleted; the refusal it pins is removed (D3). Task 3's
+1. `ExtractRealRunTests.AttachEntries_Refused` (`:144-159`): deleted; the refusal it pins is removed (D3). Task 3's
    `Attaches` replaces it.
 2. `ExtractRealRunTests.AttachEntries_DryRunReports` (`:160-175`): its assertion `Assert.DoesNotContain(
-   ExtractScan.AttachNotInThisVersion, run.Err)` is removed (the constant no longer exists); its other assertions stay.
+   ExtractScan.AttachNotInThisVersion, run.Err)` (`:173`) is removed (the constant no longer exists); its other
+   assertions stay. **Option for the owner** (GLM r1): replace it with `Assert.Empty(run.Err)`, which keeps the intent
+   more strongly; not applied unless the owner chooses it.
 
 **Input only (controller ruling requested, as for B3a's `StderrTemplatesTests`):**
 
@@ -482,8 +674,8 @@ is asking the owner; the commit that makes each change names it as "owner-sancti
    (`StderrTemplatesTests.cs:188-195`) removed. Its assertion (every template produced, none extra) is unchanged.
 
 **Unchanged:** `ExtractRuleCommandTests.RuleAddAttachSetting_RefusesInThisVersion` and the `not-in-this-version` rows
-stay green (B3c changes them). **Setup, not assertions:** fixtures that need an attach key get
-`RecordVaultTestSupport.VaultKey`. Any other assertion that would change is a stop and report.
+stay green (B3c changes them); `SettingShapesTests.Targets` (D2). **Setup, not assertions:** fixtures that need an attach
+key get `RecordVaultTestSupport.VaultKey`. Any other assertion that would change is a stop and report.
 
 ## File ownership
 
@@ -494,11 +686,13 @@ stay green (B3c changes them). **Setup, not assertions:** fixtures that need an 
 | `TswapCore/Extract/ExtractVault.cs`, `ExtractScan.cs`, `SettingShapes.cs`, `ExtractFields.cs`, `Detection.cs` (`ItemAction`) | edits |
 | `TswapCore/Fields/FieldEdits.cs` | `FieldEdit.Who` (D4) |
 | `TswapCli/Commands/ExtractCommand.cs`, `ExtractWrite.cs`, `ExtractVaultView.cs`, `ExtractReportTemplates.cs`, `CliJson.cs` | edits |
-| `docs/commands.md`, `docs/security-model.md` | Task 7 |
-| `TswapTests/…` | the new files above; the changes under "Existing tests" |
+| `docs/commands.md`, `docs/security-model.md` | Task 6 |
+| `TswapTests/…` | the new files above; the changes under "Existing tests"; Task 5's generator |
 
-B4b, in flight, edits `ExtractScan.cs`, `ExtractCommand.cs` and `ExtractReportTemplates.cs` too: the later of the two
-merges `origin/main` first and resolves there; neither changes the other's rules.
+B4b, in flight, edits `ExtractScan.cs`, `ExtractCommand.cs`, `ExtractReportTemplates.cs`, `ExtractRealRunTests.cs` and
+`StderrTemplatesTests.cs` too; both briefs edit `ExtractReportTemplates.cs:312`, **one line** holding both
+`AttachNotInThisVersion` and `JsonNotInThisVersion(0)`, so the second to merge removes its own member from that line, not
+the line. The later of the two merges `origin/main` first and resolves there; neither changes the other's rules.
 
 ## Out of scope
 
@@ -517,7 +711,10 @@ Manual, after the build, on the spare test machine (Linux 6.17 or later, outside
 
 ## Questions for the owner
 
-1. **Sanction** for "Existing tests" items 1 and 2 (the controller is asking).
+1. **Sanction** for "Existing tests" items 1 and 2 (the controller is asking), and whether item 2 takes
+   `Assert.Empty(run.Err)` instead of a plain removal.
+2. **Sanction** for the JSON hand-over's B4b changes (`AttachEntries_StillRefused` deleted, `DryRun_SameExit`'s exception
+   list edited), whichever brief makes them.
 
 ## Amendment history
 
@@ -526,3 +723,35 @@ Manual, after the build, on the spare test machine (Linux 6.17 or later, outside
   location read, the write under the lock, the usage) moved to B3c, `docs/briefs/b3c-attach-rule.md`; tasks renumbered.
   Controller ruling recorded in D5.6: a value with a surviving attachment stays attached, never converted into a visible
   field.
+- 2026-12-08, round 1 (GLM `b3b-brief-r1-glm.md`, MiMo `b3b-brief-r1-mimo.md`; controller rulings). Applied:
+  - GLM I-1: D5.11 re-points verdicts and attachments by `Scalar` after `:291`; `Apply` maps `Attached`; row
+    `RePointed_AfterSort`.
+  - GLM I-2: `ExtractScanResult.Attached` (`AttachedSetting`) carries the report; a real run renders no would-attach
+    (D2, row `RealRun_NoWouldAttach`).
+  - GLM I-3: Tasks 3 and 4 merged (chosen over moving assertions: no commit ships an attached value with no field);
+    `ExtractScan.cs` added to Task 1 for `VaultForTests`.
+  - GLM I-4: every row with an entry `[UnixFact]`; Task 5's plantings and floors guarded `!OperatingSystem.IsWindows()`;
+    the JSON rows likewise.
+  - GLM I-5: `AttachFields.Plan`/`Withdraw`/`SecondPassForTests` and `ExtractScan.AttachTentatively` named with
+    signatures; the three unreachable skip codes stated as defence in depth and pinned by unit rows.
+  - GLM I-6: row `NeverSuggest_BlocksEvenWithTheRightMac`.
+  - GLM I-7 and MiMo M5 (ruling, fail-closed): never-suggest scans `ValueShapes.Copies` (D2); an `elsewhere` hit in an
+    attached span withdraws the attachment, the span gets its `elsewhere` item, exit 3 (D5.10); rows
+    `EncodedSecret_NeverSuggest`, `ElsewhereInAttachedSpan_Drops`.
+  - MiMo I1 (ruling): the live filter lives in `AttachTargets` only; suggestions keep `Targets`
+    (`SettingShapesTests.Targets` green); "absent excluded" kept and recorded as a deliberate deviation; row
+    `MarkerTarget_Absent`.
+  - MiMo I2 and GLM M-8 (ruling): the JSON hand-over names its rows, plantings, invariant text, floors and Windows guard;
+    the attach invariant is "IA" in YAML and JSON; rows `AttachedNumber_Json` and `EscapedString_Json`;
+    `AttachEntries_StillRefused` placed in B4b's Task 3 and `DryRun_SameExit`'s exception edit named.
+  - GLM M-1 (ruling): targets deduplicated by `SecretName`; row `TwoSiblingsOneSecret`.
+  - GLM M-2: `[label]` and `[field]` fallbacks. M-3: `AttachWho`'s default. M-4: `PlannedLookup` stated. M-5:
+    `AttachedClause`, the `numbers` insertion and `BuildLines`' sixth argument. M-6: setting values in I4; "in no
+    record" via `FieldSecretCheck.Holders`. M-7: rows `ChangedAtWrite`, `EntryRemoved_NextRunConverts`. M-9: B4b
+    conflict list and the one shared line. M-10: `:1263-1265`. M-11: the order at D5 time. M-12: field notes branch on
+    `Code`, `Reason` = code. M-13: a second occurrence stated. M-14 and MiMo M4: `Matches` never throws; row
+    `Matches_MalformedMac`.
+  - MiMo M1: D4's equality sentence corrected. M2: Task 3 reference fixed. M3: row `TwoVerdictsOneItem`. M6:
+    `ExtractPlan.Build` runs after the settle. M7: Task 6 restates D5.6.
+  - GLM's `Assert.Empty(run.Err)` (ruling): listed as an owner option under "Existing tests" item 2, not applied.
+  - Rejected: none.
