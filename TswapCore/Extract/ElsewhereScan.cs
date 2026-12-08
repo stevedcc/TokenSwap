@@ -1,14 +1,18 @@
+using System.Text.Json;
+
 namespace TswapCore.Extract;
 
 /// <summary>
-/// Brief B3a (#171), D8: the <c>elsewhere</c> scan (YAML files in B3a). After the plan, every stored or planned value is
+/// Brief B3a (#171), D8: the <c>elsewhere</c> scan (YAML files in B3a; JSON files too since brief B4b, D7, over their
+/// character spans). After the plan, every stored or planned value is
 /// looked for through B6's <see cref="SecretMatcher.Matches"/> (short values as whole tokens, overlaps resolved): the
 /// vault's matcher and one over this run's planned values. Where: the raw text, every decoded scalar (keys and values),
 /// every comment's text, each of those again in D4's decoded copies (a copy equal to its source skipped), and each decoded
 /// value holding white space once more without it. A hit inside or overlapping a span the plan handles, or a marker's own
 /// span, is skipped; every other gives one item per token, left in place, reason <c>elsewhere</c>, naming the secret
-/// (<see cref="ExtractItem.SecretName"/>, its suffix removed, is never printed; the rendered name is).
-/// Prints nothing; keeps no text.
+/// (<see cref="ExtractItem.SecretName"/>, its suffix removed, is never printed; the rendered name is). In JSON the skipped
+/// marker spans are the string values that are whole markers with the <c>json</c> word, and a string that can't be
+/// decoded, with no other item, gets a suspicious item (B4b D7). Prints nothing; keeps no text.
 /// </summary>
 public static class ElsewhereScan
 {
@@ -29,22 +33,38 @@ public static class ElsewhereScan
         var plannedNames = items.Where(i => i.SecretName is not null && i.Name is not null)
             .GroupBy(i => i.SecretName!, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().Name!, StringComparer.Ordinal);
         SecretMatcher[] matchers = [vault.Matcher, planned.Matcher];
-        foreach (var entry in entries.Where(e => e.Read && e.Format is InputFormat.Yaml && e.YamlText is not null))
+        foreach (var entry in entries.Where(e => e.Read && ((e.Format is InputFormat.Yaml && e.YamlText is not null)
+                     || (e.Format is InputFormat.Json && e.JsonText is not null))))
         {
-            var text = entry.YamlText!;
+            var json = entry.Format is InputFormat.Json;
+            var text = json ? entry.JsonText! : entry.YamlText!;
             var result = entry.Result!;
             var fileItems = items.Where(i => i.File.Entry == entry).ToList();
+            // B4b D3: a JSON read's byte spans as character spans of its text, converted once per file (YAML's are characters).
+            var chars = json ? ExtractPlan.JsonCharOffsets(text, result) : null;
+            int At(int offset) => chars is null ? offset : chars[offset];
             // A zero-width scalar (an implicit empty value) is no token of the text.
-            var tokens = result.Scalars.Where(s => s.End > s.Start).Select(s => new Token(s.Start, s.End, s, null))
-                .Concat(result.Comments.Select(c => new Token(c.Start, c.End, null, c)))
+            var tokens = result.Scalars.Where(s => s.End > s.Start).Select(s => new Token(At(s.Start), At(s.End), s, null))
+                .Concat(result.Comments.Select(c => new Token(At(c.Start), At(c.End), null, c)))
                 .OrderBy(t => t.Start).ThenBy(t => t.End).ToList();
 
             // Handled spans: every item the plan converts or leaves in place with a reason, and each marker's own span.
             var handled = fileItems.Where(i => i.Action is ItemAction.Converted or ItemAction.LeftInPlace && i.Scalar is not null)
-                .Select(i => (i.Scalar!.Start, i.Scalar.End)).ToList();
-            foreach (var comment in result.Comments)
-                if (Exclusions.YamlMarkerPrefix.Match(comment.Text) is { Success: true } marker)
-                    handled.Add((comment.Start, comment.Start + 1 + marker.Index + marker.Length));
+                .Select(i => (Start: At(i.Scalar!.Start), End: At(i.Scalar.End))).ToList();
+            if (json)
+            {
+                // B4b D7: a string value that is a whole marker with the json word (the value exclusion that silences it).
+                foreach (var token in tokens)
+                    if (token.Scalar is { IsKey: false, JsonType: JsonTokenType.String, Value: { } value }
+                        && Exclusions.JsonMarker.Match(value) is { Success: true } marker && Exclusions.MarkerWords(marker).Contains("json"))
+                        handled.Add((token.Start, token.End));
+            }
+            else
+            {
+                foreach (var comment in result.Comments)
+                    if (Exclusions.YamlMarkerPrefix.Match(comment.Text) is { Success: true } marker)
+                        handled.Add((comment.Start, comment.Start + 1 + marker.Index + marker.Length));
+            }
             bool Overlaps(int start, int end) => handled.Any(h => (start < h.End && end > h.Start) || (start == end && start >= h.Start && start < h.End));
 
             var hits = new List<Hit>();
@@ -130,6 +150,14 @@ public static class ElsewhereScan
                     Name = NameOf(rootNames.First(), plannedNames, vault, redaction),
                     SecretName = rootNames.First(),
                 });
+
+            // B4b D7 (fail-closed, B6 D6's reason): a JSON string (key or value) that can't be decoded hides a value spelled
+            // with escapes inside it from the decoded scan and F; with no item after judgement and this scan, it is suspicious.
+            if (json)
+                foreach (var token in tokens)
+                    if (token.Scalar is { Value: null, JsonType: JsonTokenType.String or JsonTokenType.PropertyName } scalar
+                        && !items.Any(i => i.File.Entry == entry && ReferenceEquals(i.Scalar, scalar)))
+                        items.Add(Item(file, token, result, redaction, null, Undecodable()));
         }
     }
 
@@ -157,17 +185,22 @@ public static class ElsewhereScan
     private static Judgement Judgement() =>
         new(RuleHits.None, TableRow.None, TableCell.ExcludedShape, ItemAction.LeftInPlace, ItemReasons.Elsewhere, false);
 
-    private static ExtractItem Item(ScannedFile file, Token token, ReadResult result, OutputRedaction redaction, RedactedText name)
+    /// <summary>B4b D7: the suspicious item of a JSON string that can't be decoded.</summary>
+    private static Judgement Undecodable() =>
+        new(RuleHits.None, TableRow.None, TableCell.Suspicious, ItemAction.Suspicious, null, false);
+
+    private static ExtractItem Item(ScannedFile file, Token token, ReadResult result, OutputRedaction redaction, RedactedText? name,
+        Judgement? judgement = null)
     {
         if (token.Comment is { } comment)
             return new ExtractItem(file, ItemSource.Comment, comment.Line, comment.Column, KeyPath.Root, OutputRedaction.Generated("(comment)"), 0, 0,
-                Judgement()) { Name = name };
+                judgement ?? Judgement()) { Name = name };
         var scalar = token.Scalar!;
         var canonical = KeyPathText.Canonical(scalar.Path);
         var duplicate = result.Scalars.TakeWhile(s => !ReferenceEquals(s, scalar))
             .Count(s => s.Document == scalar.Document && s.IsKey == scalar.IsKey && KeyPathText.Canonical(s.Path) == canonical) + 1;
         return new ExtractItem(file, scalar.IsKey ? ItemSource.Key : ItemSource.Value, scalar.Line, scalar.Column, scalar.Path,
-            redaction.KeyPath(scalar.Path, keyItem: scalar.IsKey), scalar.Document, duplicate, Judgement())
+            redaction.KeyPath(scalar.Path, keyItem: scalar.IsKey), scalar.Document, duplicate, judgement ?? Judgement())
         { Name = name, Value = scalar.Value, Scalar = scalar };
     }
 }
