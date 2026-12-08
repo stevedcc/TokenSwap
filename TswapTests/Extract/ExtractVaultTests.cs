@@ -21,12 +21,25 @@ public sealed class ExtractVaultTests
     {
         foreach (var v in values)
         {
-            // PR #530 r1: and the value as --json escapes it.
-            foreach (var form in new[] { v, Convert.ToBase64String(Encoding.UTF8.GetBytes(v)), JsonEncodedText.Encode(v).ToString() })
+            // PR #530 r1: and the value as --json escapes it (r2: a value with a lone surrogate has no JSON form; skipped).
+            foreach (var form in new[] { v, Convert.ToBase64String(Encoding.UTF8.GetBytes(v)), JsonForm(v) }.OfType<string>())
             {
                 Assert.True(!run.Out.Contains(form, StringComparison.Ordinal), row + ": stdout holds a value");
                 Assert.True(!run.Err.Contains(form, StringComparison.Ordinal), row + ": stderr holds a value");
             }
+        }
+    }
+
+    /// <summary>The value as --json escapes it, or null for an ill-formed string (a lone surrogate) that has none.</summary>
+    private static string? JsonForm(string value)
+    {
+        try
+        {
+            return JsonEncodedText.Encode(value).ToString();
+        }
+        catch (ArgumentException)
+        {
+            return null;
         }
     }
 
@@ -37,6 +50,14 @@ public sealed class ExtractVaultTests
     {
         NoValue(f.Run(["--dry-run", .. paths]), row, values);
         NoValue(f.Run(["--dry-run", "--json", .. paths]), row + " (json)", values);
+    }
+
+    /// <summary>PR #530 r2 (MiMo): I4's check takes a value with a lone surrogate (no JSON form) without throwing.</summary>
+    [Fact]
+    public void NoValue_TakesALoneSurrogate()
+    {
+        NoValue((0, "clean", "clean"), "lone surrogate", "ab\uD800cdef");
+        Assert.Throws<Xunit.Sdk.TrueException>(() => NoValue((0, "x ab\uD800cdef y", ""), "lone surrogate", "ab\uD800cdef"));
     }
 
     /// <summary>Records the first time each named seam fires, in order.</summary>
@@ -491,12 +512,13 @@ public sealed class ExtractVaultTests
             Assert.Equal(readsAtRender, reads);
             Assert.Equal(before, File.ReadAllBytes(path));
             NoValue(run, "render", "hunter2-long");
-            AllOutputs(f, "render", ["hunter2-long"], "a.yaml");
         }
         finally
         {
             ExtractInputs.BufferObserverForTests = null;
             ReportTemplates.RenderFaultForTests = null;
         }
+        // PR #530 r2 (GLM M4): the other outputs with the fault seam disarmed (the report rendered as usual).
+        AllOutputs(f, "render", ["hunter2-long"], "a.yaml");
     }
 }

@@ -243,13 +243,14 @@ public sealed class ExtractRealRunTests : IDisposable
     }
 
     [SupplementaryGroupFact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public void GroupKept()
     {
-        if (OperatingSystem.IsWindows())
-            return;
         using var f = new ScanFixture();
         var path = f.Write("a.yaml", "password: " + Pw + "\n");
-        var other = SupplementaryGroupFactAttribute.OtherGroup(Stat(path).Gid)!.Value;
+        var found = SupplementaryGroupFactAttribute.OtherGroup(Stat(path).Gid);
+        Assert.True(found is not null, "the fact found a supplementary group, the row must too");
+        var other = found.Value;
         Chgrp(path, other);
 
         Assert.Equal(0, f.Run("a.yaml").Exit);
@@ -257,10 +258,9 @@ public sealed class ExtractRealRunTests : IDisposable
     }
 
     [SetGidFact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public void SetGidModeKept()
     {
-        if (OperatingSystem.IsWindows())
-            return;
         using var f = new ScanFixture();
         var path = f.Write("a.yaml", "password: " + Pw + "\n");
         var mode = UnixFileMode.SetGroup | UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead
@@ -294,9 +294,10 @@ public sealed class ExtractRealRunTests : IDisposable
         using var seam = FakeReplaceCalls.Arm(new FakeReplaceCalls { OnFstat = (_, _) => (4242u, UnixFileMode.UserRead), OnFchown = () => 1 });
 
         var run = f.Run("a.yaml");
-        var (_, raw, err) = f.Run("--json", "a.yaml");
+        var (jsonExit, raw, err) = f.Run("--json", "a.yaml");
         var report = JsonDocument.Parse(raw).RootElement;
-        NoValue((3, raw, err), "group json", "Zq9-groupname");
+        Assert.Equal(3, jsonExit);
+        NoValue((jsonExit, raw, err), "group json", "Zq9-groupname");
 
         Assert.Equal(3, run.Exit);
         Assert.Contains("a.yaml: not rewritten (tswap can't set this file's group back to [REDACTED: grp], so it didn't rewrite it)", run.Out);
@@ -315,7 +316,7 @@ public sealed class ExtractRealRunTests : IDisposable
         using var seam = FakeReplaceCalls.Arm(new FakeReplaceCalls { OnFstat = (stream, n) => n == 1 ? ReplaceCalls.Real.Fstat(stream) : (0u, UnixFileMode.UserRead) });
 
         var run = f.Run("a.yaml");
-        var (_, raw, err) = f.Run("--json", "a.yaml");
+        var (jsonExit, raw, err) = f.Run("--json", "a.yaml");
         var report = JsonDocument.Parse(raw).RootElement;
 
         Assert.Equal(3, run.Exit);
@@ -324,7 +325,8 @@ public sealed class ExtractRealRunTests : IDisposable
         // PR #530 r1 (MiMo I6): mode-not-kept carries no copies, and I4 holds over the JSON.
         Assert.Contains(report.GetProperty("notes").EnumerateArray(), n => n.GetProperty("code").GetString() == "mode-not-kept" && !n.TryGetProperty("copies", out _));
         NoValue(run, "mode");
-        NoValue((3, raw, err), "mode json");
+        Assert.Equal(3, jsonExit);
+        NoValue((jsonExit, raw, err), "mode json");
     }
 
     [UnixFact]
@@ -347,8 +349,9 @@ public sealed class ExtractRealRunTests : IDisposable
         foreach (var tmp in Directory.GetFiles(f.Root, "a.yaml.*"))
             File.Delete(tmp);
         File.WriteAllText(path, "password: Zq9-other-value\n");
-        var (_, raw, err) = f.Run("--json", "a.yaml");
-        NoValue((3, raw, err), "replace-unknown json", "Zq9-other-value");
+        var (jsonExit, raw, err) = f.Run("--json", "a.yaml");
+        Assert.Equal(3, jsonExit);
+        NoValue((jsonExit, raw, err), "replace-unknown json", "Zq9-other-value");
         var note = Assert.Single(JsonDocument.Parse(raw).RootElement.GetProperty("notes").EnumerateArray(), n => n.GetProperty("code").GetString() == "replace-unknown");
         var copies = note.GetProperty("copies");
         Assert.Equal((path, path + ".000000000002.tmp"), (copies.GetProperty("target").GetString(), copies.GetProperty("temporary").GetString()));
@@ -402,8 +405,9 @@ public sealed class ExtractRealRunTests : IDisposable
 
         using (FakeReplaceCalls.Arm(Calls()))
         {
-            var (_, raw, err) = f.Run("--json", "a.yaml");
-            NoValue((3, raw, err), "1177 json");
+            var (jsonExit, raw, err) = f.Run("--json", "a.yaml");
+            Assert.Equal(3, jsonExit);
+            NoValue((jsonExit, raw, err), "1177 json");
             var note = Assert.Single(JsonDocument.Parse(raw).RootElement.GetProperty("notes").EnumerateArray(),
                 n => n.GetProperty("code").GetString() == "original-at-backup");
             var copies = note.GetProperty("copies");
@@ -427,8 +431,9 @@ public sealed class ExtractRealRunTests : IDisposable
         Assert.Contains(", which still holds the original with its secrets: delete it.", run.Out);
         // OutcomeNotes_Json: the backup-left note with the target and the backup; I4 over it.
         File.WriteAllText(Path.Combine(f.Root, "a.yaml"), "password: " + Pw + "\n");
-        var (_, raw, err) = f.Run("--json", "a.yaml");
-        NoValue((3, raw, err), "backup-left json");
+        var (jsonExit, raw, err) = f.Run("--json", "a.yaml");
+        Assert.Equal(3, jsonExit);
+        NoValue((jsonExit, raw, err), "backup-left json");
         var note = Assert.Single(JsonDocument.Parse(raw).RootElement.GetProperty("notes").EnumerateArray(), n => n.GetProperty("code").GetString() == "backup-left");
         Assert.True(note.GetProperty("copies").TryGetProperty("backup", out _) && note.GetProperty("copies").TryGetProperty("target", out _));
     }
@@ -1030,77 +1035,110 @@ public sealed class ExtractRealRunTests : IDisposable
     private static extern bool CreateHardLink(string newName, string existing, nint security);
 }
 
-/// <summary>PR #530 r1 (MiMo M8): a Unix fact that needs a supplementary group of this user; skipped, with the reason, otherwise.</summary>
+/// <summary>
+/// PR #530 r1 (MiMo M8): a Unix fact that needs a supplementary group of this user; skipped, with the reason, otherwise. The
+/// probe runs once (Lazy), and a probe that can't run skips the row with its reason.
+/// </summary>
 public sealed class SupplementaryGroupFactAttribute : FactAttribute
 {
-    public SupplementaryGroupFactAttribute() =>
-        Skip = OperatingSystem.IsWindows() ? "Unix only (groups)" : OtherGroup(PrimaryGroup()) is null ? "this user belongs to no supplementary group" : null;
+    private static readonly Lazy<string?> Reason = new(() =>
+    {
+        if (OperatingSystem.IsWindows())
+            return "Unix only (groups)";
+        var primary = Id("-g");
+        if (primary is not [var gid])
+            return "'id -g' couldn't be read";
+        return OtherGroup(gid) is null ? "this user belongs to no supplementary group" : null;
+    });
 
-    private static uint PrimaryGroup() => Id("-g").FirstOrDefault();
+    public SupplementaryGroupFactAttribute() => Skip = Reason.Value;
 
-    /// <summary>One of this user's groups other than <paramref name="not"/>, or null.</summary>
+    /// <summary>One of this user's groups other than <paramref name="not"/> (gid 0 included), or null when there is none.</summary>
     public static uint? OtherGroup(uint not)
     {
-        var other = Id("-G").FirstOrDefault(g => g != not);
-        return other == 0 ? null : other;
+        foreach (var gid in Id("-G") ?? [])
+            if (gid != not)
+                return gid;
+        return null;
     }
 
-    private static uint[] Id(string flag)
+    private static uint[]? Id(string flag)
     {
         try
         {
-            using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("id", flag) { RedirectStandardOutput = true })!;
+            using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("id", flag) { RedirectStandardOutput = true });
+            if (p is null)
+                return null;
             var text = p.StandardOutput.ReadToEnd();
             p.WaitForExit();
             return [.. text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(t => uint.Parse(t, System.Globalization.CultureInfo.InvariantCulture))];
         }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or FormatException)
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or FormatException or IOException or UnauthorizedAccessException)
         {
-            return [];
+            return null;
         }
     }
 }
 
-/// <summary>PR #530 r1 (MiMo M8): a Unix fact that needs a set-gid bit to stick on a file this user owns; skipped, with the reason, otherwise.</summary>
+/// <summary>
+/// PR #530 r1 (MiMo M8): a Unix fact that needs a set-gid bit to stick on a file this user owns; skipped, with the reason,
+/// otherwise. The probe runs once (Lazy); one that can't run skips with its reason.
+/// </summary>
 public sealed class SetGidFactAttribute : FactAttribute
 {
-    public SetGidFactAttribute() => Skip = OperatingSystem.IsWindows() ? "Unix only (modes)" : Sticks() ? null : "this file system drops set-gid for this user";
+    private static readonly Lazy<string?> Reason = new(Probe);
 
-    private static bool Sticks()
+    public SetGidFactAttribute() => Skip = Reason.Value;
+
+    private static string? Probe()
     {
         if (OperatingSystem.IsWindows())
-            return false;
+            return "Unix only (modes)";
         var path = Path.Combine(Path.GetTempPath(), "tswap-setgid-" + Guid.NewGuid().ToString("N"));
         try
         {
             File.WriteAllText(path, "x");
             var mode = UnixFileMode.SetGroup | UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead;
             File.SetUnixFileMode(path, mode);
-            return File.GetUnixFileMode(path) == mode;
+            return File.GetUnixFileMode(path) == mode ? null : "this file system drops set-gid for this user";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return "the set-gid probe couldn't run: " + ex.GetType().Name;
         }
         finally
         {
-            File.Delete(path);
+            try { File.Delete(path); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
     }
 }
 
-/// <summary>PR #530 r1 (MiMo M8): a fact that needs a case-insensitive temporary folder (Windows' NTFS, macOS's default APFS).</summary>
+/// <summary>
+/// PR #530 r1 (MiMo M8): a fact that needs a case-insensitive temporary folder (Windows' NTFS, macOS's default APFS). The
+/// probe runs once (Lazy); one that can't run skips with its reason.
+/// </summary>
 public sealed class CaseInsensitiveFactAttribute : FactAttribute
 {
-    public CaseInsensitiveFactAttribute() => Skip = CaseInsensitive() ? null : "the temporary folder is case-sensitive";
+    private static readonly Lazy<string?> Reason = new(Probe);
 
-    private static bool CaseInsensitive()
+    public CaseInsensitiveFactAttribute() => Skip = Reason.Value;
+
+    private static string? Probe()
     {
-        var dir = Directory.CreateTempSubdirectory("tswap-case-");
+        DirectoryInfo? dir = null;
         try
         {
+            dir = Directory.CreateTempSubdirectory("tswap-case-");
             File.WriteAllText(Path.Combine(dir.FullName, "a.yaml"), "x");
-            return File.Exists(Path.Combine(dir.FullName, "A.yaml"));
+            return File.Exists(Path.Combine(dir.FullName, "A.yaml")) ? null : "the temporary folder is case-sensitive";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return "the case probe couldn't run: " + ex.GetType().Name;
         }
         finally
         {
-            dir.Delete(true);
+            try { dir?.Delete(true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
     }
 }

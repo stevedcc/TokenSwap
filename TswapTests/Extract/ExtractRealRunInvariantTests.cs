@@ -190,6 +190,8 @@ public sealed class ExtractRealRunInvariantTests
             Assert.True(floors.Reasons.GetValueOrDefault(reason) > 0, $"floor: no {reason} item");
         Assert.True(floors.Reasons.GetValueOrDefault("type-conflict") >= 30, "floor: type-conflict at least 30");
         Assert.True(floors.Reused.GetValueOrDefault("previous") >= 30, "floor: previous at least 30");
+        // PR #530 r2 (GLM M3): the consumers leg checked records that have the field.
+        Assert.True(floors.Reused.GetValueOrDefault("consumers") >= 1000, $"floor: {floors.Reused.GetValueOrDefault("consumers")} records with consumers");
         foreach (var reused in new[] { "new", "run", "vault", "previous" })
             Assert.True(floors.Reused.GetValueOrDefault(reused) > 0, $"floor: no reused {reused}");
         foreach (var style in new[] { "Plain", "SingleQuoted", "DoubleQuoted" })
@@ -291,6 +293,7 @@ public sealed class ExtractRealRunInvariantTests
             var fields = JsonDocument.Parse(f.Machine.Ok("", "field", "show", record.Name, "--json")).RootElement;
             if (!fields.TryGetProperty("consumers", out var consumers))
                 continue;
+            Floors.Add(floors.Reused, "consumers");
             var lines = consumers.GetString()!;
             foreach (var value in values)
                 foreach (var form in Forms(value))
