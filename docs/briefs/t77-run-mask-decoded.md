@@ -130,8 +130,9 @@ decodes `\n`). It never refuses. Its rules, applied left to right from a known s
   **Also an escaped break: `\` followed by NEL (U+0085), LS (U+2028) or PS (U+2029)**, at the start of a run or
   stacked inside one. YAML 1.2.2 does not count them as line breaks, but PyYAML (`yaml/scanner.py`, which tests
   `'\r\n\x85\u2028\u2029'` for a break) and libyaml (`yaml_private.h`, `IS_BREAK`) do: PyYAML 6 here reads
-  `"ab\` LS `cd"` and `"ab\` NEL `  cd"` as `abcd`. Following them can only add masking. Inside a run they count only
-  after a `\`: an empty line must end in CR, LF or CR LF.
+  `"ab\` LS `cd"` and `"ab\` NEL `  cd"` as `abcd`. Inside a run they also end an empty line, as those parsers'
+  `scan_line_break` does: NEL gives an LF unit, LS and PS give themselves (PyYAML 6 here: `"a\` LF NEL `b"` is `a` LF
+  `b`, `"a\` LF LS `b"` is `a` LS `b`). Following the parsers can only add masking.
 - **Everything else** stays as it is: a `\` followed by any other character, by `x`/`u`/`U` without enough hex digits,
   or `\U` above 10FFFF keeps the `\` as itself and decoding resumes at the next character (`\u12\u00e9` gives `\u12`
   then U+00E9).
@@ -156,9 +157,14 @@ then the leftmost, then the earlier report (`:208-241`), so on equal spans (a va
 view is another value `a` LF `b`) the raw match's label wins, and an escaped value can label a run over a shorter
 plain one. A hit is never widened past the raw spans of its own first and last units: the only extra masking is the
 rest of an escape whose unit the hit starts or ends inside (a `\U` pair cut in half). A hit whose first unit began
-before the window (in the carried state, D3) is not reported: in a continuing stream such an occurrence started before
-RedactingPty's hold, so the previous window masked it or holds it; after a `Release`, the part printed before the
-release stays printed and the rest prints as it is (today's input-wait limit on incomplete occurrences).
+before the window (in the carried state, D3) is handled by how the window was reached:
+- **In a continuing stream** (the state came from a candidate after a `PendingFrom`), it is not reported: such an
+  occurrence started before RedactingPty's hold, so the previous window masked it or holds it.
+- **After a `Release` or `Flush`** (the state came from `h = len(P)`), it is reported **clamped to raw 0**:
+  `[0, rawEnd[s + n - 1])`. The part printed before the release stays printed (today's input-wait limit on incomplete
+  occurrences), and the rest of the value is masked. The clamped span covers only units of the hit itself, so it masks
+  only text the view reads as part of a value; on a wrong state (a new stream on a reused thread) it can only add
+  masking.
 
 **D2. Eligibility is today's.** The same values and forms as today (`RunCommand.cs:193-208`, the file forms
 `:222-228`, the fingerprint sets `:344-353`): long values anywhere, short values (`Validation.ShortValueLength`, under
@@ -183,9 +189,10 @@ state `P` was decoded from, its **state codes** (one int per raw index of `P` an
    CR, so an LF that completes a CR LF split across the two windows is not read as an empty line). **`Text` is always
    added** (a fresh start: a new stream on a reused thread, or a candidate set that missed the true `h`). Deduplicated.
    Normally one state.
-3. **Cap.** More than `MaxStartStates` = 16 distinct states (defence in depth: `Text`, two `InRun` and `InEscape` carries
-   of 1 to 9 characters make 12 kinds, and candidates share `W`'s first characters, so natural output stays far
-   below) throws `InvalidOperationException("Too many escape decoding states in one window of output; redaction stopped.")`
+3. **Cap.** More than `MaxStartStates` = 16 distinct states (defence in depth: states differ by their carried string;
+   the carries consistent with one `W` are `\`; `\x`, `\u`, `\U`; then the hex-prefixed ones of lengths 3 to 9, and an
+   `InRun` state can't coexist with a hex prefix, so at most 16 states arise, GLM r3's count, and the cap is unreachable;
+   only row S1's seam exercises it) throws `InvalidOperationException("Too many escape decoding states in one window of output; redaction stopped.")`
    (no output text), the fail-closed path of D8.
 4. **Views.** One view of `W` per distinct start state. `InEscape` decodes the carried characters followed by `W` (the
    completed unit maps to `[0, end)` in `W` and is marked as begun before the window, D1); `InRun` continues the run.
@@ -255,8 +262,12 @@ plus `TokenBoundary.WordHoldLimit`, 256): the most this matcher ever holds. The 
   runs (in that view's own decoding) inside `W[p..]` number more than `R`; or `len(W) - p > H`.
 **The bound.** Without runs, the inner matchers hold at most `m + 512` view units (the quantised caps and the word hold),
 each from at most 10 raw characters; T2 allows at most `R` raw characters of runs on top. So this matcher's own hold
-never passes `H`, and a stream's window is at most `H` plus one chunk (RedactingPty's own plaintext hold is today's,
-and its pull-back moves only to the start of a complete occurrence already inside the window). On a T1 or T2 throw,
+never passes `H`. RedactingPty may pull its hold back to the start of a complete occurrence straddling it (`:97-120`);
+such an occurrence spans at most `10m + R` raw characters (T2 counted its runs while it formed), so a stream's held
+tail stays under `2H` and its window under `2H` plus one chunk. The `len(W) - p > H` clause of T2 is a net that the run
+count already implies; it is pinned only through `HeldTailLimit` (row T4), no row reaches it. Transient work buffers
+(views and state codes, up to 16 per window) scale with the window: with a large value fully escaped and many states,
+crafted output can take hundreds of MB for one window, bounded and freed after it. On a T1 or T2 throw,
 RedactingPty's relay writes `[output truncated: redaction failed]`, writes nothing more, and rethrows after the child
 exits (`RedactionRelay.cs:5-50`); `run` prints the error after the child's warnings, as for any redaction failure
 (`RunVaultRedactionTests.Run_MatcherFailure_WarningsAfterTheChildStillPrinted`).
@@ -264,16 +275,19 @@ exits (`RedactionRelay.cs:5-50`); `run` prints the error after the child's warni
 **What this means for output (stated honestly):**
 - A run of up to 64 KiB, stacked or not, never stops the output: a value split by it is masked, and output without a
   value near it prints unchanged (rows X1, X2, R20).
-- A value split by a run longer than 64 KiB stops the output (row X3): the parsers would read the value, and holding
-  more is what the bound forbids.
+- A value split by a run longer than 64 KiB **across reads** (a window ends inside the run while a possible value
+  prefix is held) stops the output (row X3): the parsers would read the value, and holding more is what the bound
+  forbids. Delivered whole in one window it is masked (row T1b) unless the hit passes `MaxMatchLength` (T1).
 - **The one remaining false truncation:** a `\`, a line break and then more than 64 KiB of white space with no value
-  near it **stops the output when the vault holds a fingerprinted value with white space in it** (a passphrase, a PEM
-  key: the scanner's free class then holds from `max(0, n - 255)` of the view, `FingerprintScanner.cs:425-440`, which
+  near it, arriving across reads, **stops the output when the vault holds a fingerprinted value with white space in it** (a passphrase, a PEM
+  key: the scanner's free class then holds the last `cap - 1` characters of the view, 255 for the fixtures,
+  `FingerprintScanner.cs:425-440`, which
   the scanner can't tell from a value prefix without breaking its quantised, text-only hold). Without such a value it
   prints unchanged (rows X4, X4b). No emitter writes such a run; it is documented as a Limit.
 
 **Residuals (documented, not fixed):** escapes applied twice (#539); YAML's unescaped line folding inside double quotes
-(plain or double-quoted), which stays a documented limit after #526 closes; everything under "Out of scope".
+(plain or double-quoted) and YAML single-quote doubling, which the controller's follow-up issue to #526 covers;
+everything under "Out of scope".
 
 ## Tasks
 
@@ -348,7 +362,8 @@ public static class EscapeView
 | LF `b` from `InRun` with `AfterCr` | `b` | the LF completes the CR LF |
 | LF `b` from `InRun` without `AfterCr` | LF `b` | an empty line |
 | `ab\` NEL `cd`; `ab\` LS `cd`; `ab\` PS SP SP `cd` | `a b c d` | NEL, LS, PS after a `\` are escaped breaks |
-| `a\` LF NEL `b` | `a` NEL `b` | inside a run NEL counts only after a `\` (it is not an empty line's break) |
+| `a\` LF NEL `b`; `a\` LF NEL SP SP `b` | `a` LF `b` | an empty line ending in NEL gives an LF unit, mapped to the NEL |
+| `a\` LF LS `b` | `a` LS `b` | an empty line ending in LS gives LS |
 | `41` from `InEscape("\u00")` | U0041 | `rawStart` -1, `rawEnd` 2 |
 | `zz` from `InEscape("\u00")` | `\ u 0 0 z z` | carried literal units `rawStart` -1, `rawEnd` 0 (D7); `z` `[0,1)` `[1,2)` |
 | `0` from `InEscape("\u0")` | `\ u 0 0` | still incomplete at the end: all literal, the carried three `rawStart` -1 |
@@ -433,10 +448,11 @@ holds a space, MiMo r2's worked leak).
 | C1 | short form `ab` | `FindMatches(P)`, `PendingFrom(P)` = `p`, with `P` = `F + "x \u0020ab "` + `F`; then `W` = `P[h..] + "z"`, `h` = the index of the first `0` of `\u0020` (it is below `p`) | `FindMatches(W)` reports `[4, 6)` labelled `ab` |
 | C2 | form `w` | as C1 with `P` = `F + "q=\"\\u0041-secret-\u00e9\""` + `F`, `h` = the index after the first `\` of `\\` | a match starting at 1 and ending after `\u00e9`, labelled `w`; none starting at 0 |
 | C3 | short form `ab` | `FindMatches(P)` only (a `Release`), `P` = `F + "x\u00"`; then `W` = `"20ab z"` | `FindMatches(W)` reports `[2, 4)` labelled `ab` |
-| C4 | short form `ab` | `FindMatches(P)`, `PendingFrom(P)`, then a `W` that continues no candidate (`"ab z"`, a new stream) | `[0, 2)` reported: a fresh start |
+| C4 | short form `ab` | `FindMatches(P)`, `PendingFrom(P)` with C1's `P`, then a `W` that continues no candidate (`"ab z"`, a new stream) | `[0, 2)` reported: a fresh start |
 | C5 | short form `ab` | three windows, each `FindMatches` only (two `Release`s): `F + "q\u00"`, then `"2"`, then `"eab z"` (the second window holds no `\` but ends inside the escape `\u002e`, a non-word `.`) | the third `FindMatches` reports `[1, 3)` labelled `ab` |
 | C6 | form `v` | `F + "k: \` LF LF + 8,000 SP + `hello world\""` through `new StreamRedactor(forms, [composite])` in 4096-character chunks | output equals the input with `[REDACTED: v]` from the empty line's LF to the `d` |
 | C7 | form `Abcdefgh` | as C1 with `P` = `F + "x \u0041bcdefgh "` + `F`, `h` = the index of the first `4` of `\u0041` | `FindMatches(W)` reports nothing: the hit begins in the carried escape (D1) |
+| C8 | form `Abcdefgh` | `FindMatches(P)` only (a `Release`), `P` = `F + "x \u00"`; then `W` = `"41bcdefgh z"` | `FindMatches(W)` reports `[0, 9)` labelled `Abcdefgh` (clamped, D1) |
 | S1 | short form `ab`, `maxStartStates: 1` | C3's calls (its `W` has two states: `InEscape` and the added `Text`) | `InvalidOperationException` with D3's exact cap message |
 | M1 | form `tok` | `FindMatches` on `tok` spelt as 14 `\U000000NN` escapes | one match, 140 long; `MaxMatchLength` is at least `10*14 + 65536*13` |
 | M2 | form `abcdefgh` | `abcd`, then nine stacked breaks each `\` LF + 253 SP, then `efgh`, through `StreamRedactor` in one chunk | masked, no exception (the run is 2295 long) |
@@ -453,7 +469,7 @@ holds a space, MiMo r2's worked leak).
 Break-it-once (each must fail): compute D4 step 2 over all of `W` instead of `W[..k]` (P1); decode runs as literal text
 (P3); always start from `EscapeState.Start` (C1, C2, C3); treat "no `PendingFrom` since the last `FindMatches`" as no
 candidate (C3); gate on `P`'s text instead of the candidate states (C5, C6); report hits that begin in the carried
-escape (C7); remove the state cap (S1); compute `MaxMatchLength` with `R(m - 1)` left out (M2 then throws); remove the
+escape (C7); drop the clamp after a `Release` (C8); remove the state cap (S1); compute `MaxMatchLength` with `R(m - 1)` left out (M2 then throws); remove the
 T1 check (T1 then throws RedactingPty's message, not D8's); remove the T2 check (T2, T2b); count runs only when `p`
 lies before the run's start, round 1's rule (T2b).
 
@@ -462,8 +478,9 @@ row's output between `F` and `F`, the value's `Redaction.Variants` as forms (bot
 and `RunOutputMatcher.For`'s long forms, as `run` passes them), through `new StreamRedactor(forms, [composite])`:
 (a) in one chunk; (b) cut once at every index inside the row's output and at 5 indices in each `F`; (c) in chunks of
 one character; `Flush` at the end. For each run: `Assert.True` that the concatenated pieces equal the row's expected
-output between the two `F`s; that the pieces before the one that received the row's first character, concatenated,
-are not empty (text before the value was emitted, so the hold was exercised); that the label appears in the pieces before the `Flush` piece (the value was emitted before the end). The
+output between the two `F`s; that the text emitted before the row's first character (every earlier piece plus the
+receiving piece's prefix, concatenated) is not empty, skipped for N rows (text before the value was emitted, so the
+hold was exercised); that the label appears in the pieces before the `Flush` piece (the value was emitted before the end). The
 message names the row, the way (a/b/c) and the cut. Break-it-once: drop the `k` of D4 (step 1 returns `len(W)`); R6 must
 fail at a cut inside `\u00e9`.
 
@@ -525,18 +542,20 @@ U+00A0 `word-99`. `ml` and `v` hold white space, so the vault always has free-cl
 | X4b | X4's output, in a vault holding only `tok` (no value with white space) | unchanged, exit 0 |
 
 Every R row also checks, with `Assert.True`, that the test's own **reference decoder** (written in the test from this
-brief's grammar, not calling `EscapeView`) applied to `run`'s output holds no fixture value. X1 runs with `RecordingPty`,
+brief's grammar, not calling `EscapeView`) applied to `run`'s output holds no fixture value. X3 and X4 run with `RecordingPty`,
 which calls `StreamRedactor` directly, so the exception surfaces from the runner as `run`'s error; the check is that no
 value is printed and the error is D8's. `RecordingPty` drives `StreamRedactor` directly, without RedactingPty's relay,
 so X3 and X4 see the exception, not the `[output truncated: redaction failed]` marker the real runners write
 (`RedactionRelay.cs:5-50`). Every "no fixture value" and reference-decoder check is `Assert.True` with a message naming
 the row and way (`Assert.DoesNotContain` prints the text on failure).
 
-**The split matrix end to end.** For every R and N row and X1, X2, both ways (for R12b, R20, X1 and X2 the cuts are every
+**The split matrix end to end.** For every R and N row and X1, X2, both ways, and R20 a second time through
+`RecordingPty.Onlcr = true` (expected `k: \` CR LF `[REDACTED: v]"`: the empty line's CR LF then splits at some cut; for R12b, R20 and X1, X2 the cuts are every
 index outside the space run and 20 evenly spaced indices inside it; X3, X4 and X4b are not in the matrix): wrap the row's output as `F` + output + `F`, run it
 once through `run` (to get `pty.Replacements` and `pty.Options.Matchers`), then drive a fresh
 `StreamRedactor(pty.Replacements, pty.Options.Matchers)` (a) in one chunk, (b) cut at every index inside the row's
-output and at 5 in each `F`, (c) in one-character chunks, `Flush` at the end, with Task 2's three `Assert.True` checks
+output, at 5 indices of the leading `F` from 260 on (below that the free-class hold keeps all of it, so nothing is
+emitted yet) and at 5 in the trailing `F`, (c) in one-character chunks, `Flush` at the end, with Task 2's three `Assert.True` checks
 and message (for N rows the label check is skipped). (Here the fingerprinted values make the scanner hold the trailing run, so this matrix pins the
 end-to-end outcome; Task 2's empty-index matrix pins `k`.)
 
@@ -575,10 +594,11 @@ decode runs as literal text (R12, R12b, R12c, X1); gate on `P`'s text instead of
   line breaks), for `run`'s own values and every fingerprinted value | yes" with the footnote; the "no" row `:353`
   loses "JSON" (it keeps URL and hex encodings) and gains "escapes applied twice (a JSON string inside a JSON string,
   #539)". Add to "Limits" (`:360`): decoding is once only; a malformed escape is left as it is; an escape cut off at the
-  end of the output or at a prompt release shows as printed, like any incomplete occurrence; YAML's unescaped line
-  folding inside double quotes is not decoded; a value split by an escaped line break whose run of white space and
-  breaks is longer than 64 KiB stops the output (`[output truncated: redaction failed]`, then an error) rather than
-  risk printing it, and so does such a run with no value near it when the vault holds a value with white space in it
+  end of the output shows as printed, like any incomplete occurrence; at a prompt release, the part of a value printed
+  before it stays printed (the rest is masked); YAML's unescaped line folding and single-quote doubling are not decoded;
+  output with escapes crafted to need more than 16 decoding states in one window stops (no emitter writes it); a value
+  split, across reads, by an escaped line break whose run of white space and breaks is longer than 64 KiB stops the output (`[output truncated: redaction failed]`, then an error) rather than
+  risk printing it, and so does such a run with no value near it, across reads, when the vault holds a value with white space in it
   (a passphrase, a PEM key: the one case where ordinary-looking output is cut off; no YAML or JSON emitter writes such a
   run); when a masked span covers two overlapping values, its label is the one whose printed spelling is longer.
 - `docs/security-model.md:465`: "redacts every form it wrote" gains "and, since 0.3.5, any of them JSON- or
@@ -606,15 +626,17 @@ change" (`origin/main:docs/security-model.md:348-358`).
   `TswapTests/Markers/JsonMarkerCommandTests.Run_Json_MasksEachListedSpelling`). The merge adds one sentence to
   `Spellings`' doc comment: "Since T77, run also matches every escaped spelling through the decoded view; this list is
   a fast path." Removing it later is its own change.
-- **#526's YAML lists: none.** T77 closes #526: the decoded view covers `\xNN`, `\uNNNN`, `\UNNNNNNNN` and the rest of
+- **#526's YAML lists: none.** T77 fixes #526's escape cases: the decoded view covers `\xNN`, `\uNNNN`, `\UNNNNNNNN` and the rest of
   YAML's escapes, so nothing is added to `main`'s YAML fill (`origin/main:TswapCore/Markers/MarkerFill.cs`). YAML's
-  unescaped line folding (plain and double-quoted) stays a documented limit; the closing comment on #526 says so.
-- **Docs: two hand-resolved conflicts.** In `docs/security-model.md`, keep B4a's first sentences (the list of
+  unescaped line folding (plain and double-quoted) and single-quote doubling stay documented limits, covered by the
+  follow-up issue the controller files; #526 is not closed outright by T77.
+- **Docs: one hand-resolved conflict.** In `docs/security-model.md`, keep B4a's first sentences (the list of
   re-serialisers, as what the fill reports), replace from "Any other escaping is not masked" to "still not masked in
   those encodings." with: "Since 0.3.5 `run` also decodes JSON and YAML escapes in the output before matching, for its
   own values and every fingerprinted value, so another library's or option's escaping is masked too, except escapes
   applied twice (#539).", and take T77's table rows, keeping `main`'s first-row parenthetical "and, for a JSON file's
-  value, the re-serialiser spellings listed above". `docs/broker-threat-model.md:27` takes T77's text.
+  value, the re-serialiser spellings listed above". `docs/broker-threat-model.md` is identical on `main` and the base, so
+T77's edit to `:27` merges without a conflict.
 - After the merge: the full `./runtests.sh`, with `JsonMarkerCommandTests`, `JsonMarkerFillTests` and T77's tests named
   in the merge report.
 
@@ -691,3 +713,25 @@ None open. Round 1's four were ruled by the controller: the broker, `redact` and
     (`JsonMarkerFill.cs` `:383-411` at 25792a4, `ScanState` `:199-226`), M2 (row C7 for D1's not-reported rule), M3
     (the generator spells a non-BMP code point in `\u` as its surrogate pair).
   - Rejected: none.
+- Round 3 (2026-12-08), GLM r3 (no Critical, 1 Important, 12 Minor) and MiMo r3 (no Critical, 1 Important, 3 Minor),
+  with the controller's rulings. Each finding was checked against the brief and the code; PyYAML 6 was run for NEL and
+  LS after an escaped break.
+  - Important (both): the split matrices' hold check used piece selection and failed in way (a), in trailing-`F` cuts
+    and, end to end, in leading-`F` cuts below 256. Ruled: MiMo's positional wording ("the text emitted before the
+    row's first character, every earlier piece plus the receiving piece's prefix, is not empty", skipped for N rows)
+    in both matrices, and GLM's placement: the end-to-end leading-`F` cuts are at 260 or later.
+  - GLM M9 (after a `Release`, a hit beginning on a carried unit let the rest of the value print): adopted, since it
+    stays simple: such a hit is reported clamped to raw 0, only for states reached through `h = len(P)`; in a
+    continuing stream it is still not reported (C7). It masks only the hit's own units, so it can only add masking.
+    Row C8; break-it-once "drop the clamp".
+  - GLM M10: #526 is no longer closed outright; the controller's follow-up issue covers unescaped folding and
+    single-quote doubling (D8 residuals, merge section, Limits).
+  - Minors accepted: GLM M1 (stale X1 sentence now names X3 and X4), M2 (C4 uses C1's `P`), M3 (the cap's rationale:
+    at most 16 states by construction, so the cap is unreachable and only S1 exercises it), M4 (NEL, LS and PS end an
+    empty line inside a run, as PyYAML does; rows), M5 (T2's `H` clause stated as a net pinned only through T4), M6
+    (R20 again through `Onlcr` in the end-to-end matrix), M7 ("across reads" in D8 and the Limit), M8 (the Limit names
+    the state cap), M11 (one docs conflict, not two), M12 (transient worst-case memory in D8); MiMo M2 (held tail under
+    `2H`, window under `2H` plus one chunk, RedactingPty's pull-back counted), M3 (as GLM M7), M4 (the free-class hold
+    is `cap - 1`, 255 for the fixtures; the release case is folded into the Limit).
+  - Rejected: none.
+  - Frozen after this entry: anything further goes to code review.
