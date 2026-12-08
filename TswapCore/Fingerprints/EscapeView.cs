@@ -81,7 +81,7 @@ public static class EscapeView
     /// that also gives the escaped-break runs (<see cref="Runs"/>) and <see cref="IncompleteFrom"/> from the same pass;
     /// <paramref name="stateCodes"/> may be empty (no codes recorded).
     /// </summary>
-    internal static int Decode(ReadOnlySpan<char> text, EscapeState start, Span<char> view, Span<int> rawStart, Span<int> rawEnd,
+    public static int Decode(ReadOnlySpan<char> text, EscapeState start, Span<char> view, Span<int> rawStart, Span<int> rawEnd,
         Span<int> stateCodes, List<(int Start, int End)>? runs, out int incompleteFrom, out bool allText)
     {
         CheckCapacity(text, start, view, rawStart, rawEnd);

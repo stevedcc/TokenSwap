@@ -1,0 +1,415 @@
+using System.Security.Cryptography;
+using System.Text;
+using RedactingPty;
+using TswapCli;
+using TswapCore;
+using TswapCore.Fingerprints;
+using TswapCore.Keyring;
+using Xunit;
+
+namespace TswapTests;
+
+/// <summary>
+/// Brief T77 (#528), Task 2: <see cref="RunOutputMatcher"/>, <c>run</c>'s one matcher: today's
+/// <see cref="FingerprintStreamMatcher"/> on the raw window plus the decoded views (D1-D8), and
+/// <see cref="PlaintextFormsMatcher"/>. Fixtures with a backslash are C# verbatim strings (the characters the child
+/// prints); non-ASCII characters are built from code points. Assertions over output that could hold a fixture value
+/// use <c>Assert.True</c> with a message naming the row, the way, the cut and the fixture, never the text.
+/// </summary>
+public sealed class RunOutputMatcherTests : IDisposable
+{
+    private const string LF = "\n", CR = "\r";
+    private static readonly string E9 = ((char)0xE9).ToString(), Grin = char.ConvertFromUtf32(0x1F600);
+
+    private const string Tok = @"s3cr""et/va\lue";
+    private static readonly string L2 = "caf" + E9 + "-secret-" + Grin;
+    private static readonly string L3 = "caf" + E9 + "-sec" + LF + "ret-x";
+    private const string V = LF + "hello world";
+    private static readonly string W = "u0041-secret-" + E9;
+
+    /// <summary>300 characters of filler: <c># </c>, then lower-case words and spaces; no backslash, no fixture value.</summary>
+    internal static readonly string F = Filler();
+
+    internal static string Filler()
+    {
+        string[] words = ["lorem", "ipsum", "dolor", "sit", "amet", "consectetur", "adipiscing", "elit", "sed", "do", "eiusmod",
+            "tempor", "incididunt", "labore", "magna", "aliqua", "enim", "minim", "veniam", "quis", "nostrud", "exercitation"];
+        var sb = new StringBuilder("# ");
+        for (var i = 0; sb.Length < 299; i++)
+            sb.Append(words[i % words.Length]).Append(' ');
+        sb.Length = 299;
+        return sb.Append(' ').ToString();
+    }
+
+    private static string Message(string row, string way, string cut, string fixture, string what) =>
+        $"row {row}, way {way}, cut {cut}, fixture {fixture}: {what}";
+
+    private readonly FingerprintKeys _keys = FingerprintKeys.Derive(RandomNumberGenerator.GetBytes(32));
+    private readonly List<IDisposable> _owned = [];
+
+    public void Dispose()
+    {
+        foreach (var d in _owned)
+            d.Dispose();
+        _keys.Dispose();
+    }
+
+    private static string Label(string name) => $"[REDACTED: {name}]";
+
+    private static List<StreamReplacement> Forms(params (string Value, string Name)[] forms) =>
+        [.. forms.Select(f => new StreamReplacement(f.Value, Label(f.Name)))];
+
+    private static List<StreamReplacement> Variants(string value, string name) =>
+        [.. Redaction.Variants(value).OrderByDescending(v => v.Length).Select(v => new StreamReplacement(v, Label(name)))];
+
+    private FingerprintStreamMatcher EmptyIndex(Dictionary<string, string>? shortForms = null) =>
+        FingerprintStreamMatcher.For(new VaultMetadata([], 0, 0, []), _keys, shortForms);
+
+    private FingerprintStreamMatcher Fingerprinted(params (string Name, string Value)[] values) =>
+        FingerprintStreamMatcher.For(new VaultMetadata(
+            [.. values.Select(v => new RecordMetadata(RandomNumberGenerator.GetBytes(32), Stamp.Zero, RecordType.Value, Stamp.Zero,
+                v.Name, 0, [], Fingerprinter.Compute(Encoding.UTF8.GetBytes(v.Value), _keys), null, null, []))], 0, 0, []), _keys);
+
+    private RunOutputMatcher Composite(FingerprintStreamMatcher raw, IReadOnlyList<StreamReplacement> forms, int? maxStartStates = null)
+    {
+        var composite = maxStartStates is { } max ? RunOutputMatcher.For(raw, forms, max) : RunOutputMatcher.For(raw, forms);
+        _owned.Add(composite);
+        return composite;
+    }
+
+    private RunOutputMatcher ShortForm(string text, int? maxStartStates = null) =>
+        Composite(EmptyIndex(new() { [text] = Label(text) }), [], maxStartStates);
+
+    private static List<StreamMatch> Find(IStreamMatcher matcher, string window)
+    {
+        List<StreamMatch> found = [];
+        matcher.FindMatches(window, found);
+        return found;
+    }
+
+    private static List<string> Pieces(StreamRedactor redactor, IEnumerable<string> chunks)
+    {
+        List<string> pieces = [.. chunks.Select(redactor.ProcessChunk)];
+        pieces.Add(redactor.Flush());
+        return pieces;
+    }
+
+    private static IEnumerable<string> Chunks(string text, int size)
+    {
+        for (var i = 0; i < text.Length; i += size)
+            yield return text.Substring(i, Math.Min(size, text.Length - i));
+    }
+
+    private static string U00(string text) => string.Concat(text.Select(c => $@"\U{(int)c:X8}"));
+
+    // -- D4: what PendingFrom holds (empty index) --
+
+    [Fact]
+    public void P1_ValuePrefixBeforeAnIncompleteEscape_HeldFromItsStart()
+    {
+        var m = Composite(EmptyIndex(), Forms((Tok, "tok")));
+        var window = F + @"p=s3cr\""et\/va\\lu\u006";
+        var p = m.PendingFrom(window);
+        Assert.True(p <= F.Length + 2, Message("P1", "-", "-", "tok", $"held from {p}"));
+    }
+
+    [Fact]
+    public void P2_ValuePrefixBeforeAHighSurrogateEscape_Held()
+    {
+        var m = Composite(EmptyIndex(), Forms((L2, "l2")));
+        var p = m.PendingFrom(F + @"p=caf\u00e9-secret-\ud83d");
+        Assert.True(p <= F.Length + 2, Message("P2", "-", "-", "l2", $"held from {p}"));
+    }
+
+    [Fact]
+    public void P3_ValuePrefixEndingInARunsEmptyLine_Held()
+    {
+        var m = Composite(EmptyIndex(), Forms((L3, "l3")));
+        var p = m.PendingFrom(F + @"y: ""caf\xe9-sec\" + LF + LF);
+        Assert.True(p <= F.Length + 4, Message("P3", "-", "-", "l3", $"held from {p}"));
+    }
+
+    [Fact]
+    public void P4_NothingPending()
+    {
+        var m = Composite(EmptyIndex(), Forms((Tok, "tok")));
+        var window = F + "q=x y";
+        Assert.Equal(window.Length, m.PendingFrom(window));
+    }
+
+    // -- D3: the start state from the previous window --
+
+    /// <summary>C1, C2, C7: <c>FindMatches(P)</c>, <c>PendingFrom(P)</c>, then <c>W = P[h..] + "z"</c>.</summary>
+    private static List<StreamMatch> Continue(RunOutputMatcher m, string p, int h, string row)
+    {
+        Find(m, p);
+        var pending = m.PendingFrom(p);
+        Assert.True(h <= pending, $"row {row}: h {h} is after the pending point {pending}");
+        return Find(m, p[h..] + "z");
+    }
+
+    [Fact]
+    public void C1_WindowStartingInsideAnEscape_ShortValueDelimitedInTheView()
+    {
+        var m = ShortForm("ab");
+        var p = F + @"x \u0020ab " + F;
+        var found = Continue(m, p, F.Length + @"x \u".Length, "C1");
+        Assert.Contains(new StreamMatch(4, 2, Label("ab")), found);
+    }
+
+    [Fact]
+    public void C2_WindowStartingAfterTheFirstBackslashOfADoubleBackslash()
+    {
+        var m = Composite(EmptyIndex(), Forms((W, "w")));
+        var p = F + @"q=""\\u0041-secret-\u00e9""" + F;
+        var found = Continue(m, p, F.Length + @"q=""\".Length, "C2");
+        var end = @"\u0041-secret-\u00e9".Length;
+        Assert.Contains(new StreamMatch(1, end - 1, Label("w")), found);
+        Assert.DoesNotContain(found, x => x.Start == 0);
+    }
+
+    [Fact]
+    public void C3_AfterARelease_TheWindowContinuesTheEscape()
+    {
+        var m = ShortForm("ab");
+        Find(m, F + @"x\u00");
+        Assert.Contains(new StreamMatch(2, 2, Label("ab")), Find(m, "20ab z"));
+    }
+
+    [Fact]
+    public void C4_AWindowThatContinuesNoCandidate_FreshStart()
+    {
+        var m = ShortForm("ab");
+        var p = F + @"x \u0020ab " + F;
+        Find(m, p);
+        m.PendingFrom(p);
+        Assert.Contains(new StreamMatch(0, 2, Label("ab")), Find(m, "ab z"));
+    }
+
+    [Fact]
+    public void C5_AWindowWithoutABackslashEndingInsideAnEscape_StillDecoded()
+    {
+        var m = ShortForm("ab");
+        Find(m, F + @"q\u00");
+        Find(m, "2");
+        Assert.Contains(new StreamMatch(1, 2, Label("ab")), Find(m, "eab z"));
+    }
+
+    [Fact]
+    public void C6_ARunsEmptyLineStartsTheValue_AcrossChunks()
+    {
+        var forms = Forms((V, "v"));
+        var m = Composite(EmptyIndex(), forms);
+        var input = F + @"k: \" + LF + LF + new string(' ', 8000) + @"hello world""";
+        var expected = F + @"k: \" + LF + Label("v") + @"""";
+        var output = string.Concat(Pieces(new StreamRedactor(forms, [m]), Chunks(input, 4096)));
+        Assert.True(output == expected, Message("C6", "4096-character chunks", "-", "v", "output differs from the expected masking"));
+    }
+
+    [Fact]
+    public void C7_AHitBeginningInTheCarriedEscape_NotReportedInAContinuingStream()
+    {
+        var m = Composite(EmptyIndex(), Forms(("Abcdefgh", "a8")));
+        var p = F + @"x \u0041bcdefgh " + F;
+        var found = Continue(m, p, F.Length + @"x \u00".Length, "C7");
+        Assert.Empty(found);
+    }
+
+    [Fact]
+    public void C8_AHitBeginningInTheCarriedEscape_AfterARelease_ClampedToZero()
+    {
+        var m = Composite(EmptyIndex(), Forms(("Abcdefgh", "a8")));
+        Find(m, F + @"x \u00");
+        Assert.Contains(new StreamMatch(0, 9, Label("a8")), Find(m, "41bcdefgh z"));
+    }
+
+    [Fact]
+    public void S1_MoreStartStatesThanTheCap_Throws()
+    {
+        var m = ShortForm("ab", maxStartStates: 1);
+        Find(m, F + @"x\u00");
+        var e = Assert.Throws<InvalidOperationException>(() => Find(m, "20ab z"));
+        Assert.Equal("Too many escape decoding states in one window of output; redaction stopped.", e.Message);
+    }
+
+    // -- D5, D8: MaxMatchLength, the throws, the held tail --
+
+    private static string D8Message =>
+        $"Escaped line break longer than {EscapeView.BreakRunLimit} characters inside or after a possible secret value; redaction stopped.";
+
+    [Fact]
+    public void M1_EveryCharacterEscaped_OneMatch_AndTheBound()
+    {
+        var m = Composite(EmptyIndex(), Forms((Tok, "tok")));
+        var found = Find(m, U00(Tok));
+        Assert.Single(found);
+        Assert.Equal(140, found[0].Length);
+        Assert.True(m.MaxMatchLength >= 10 * 14 + 65536 * 13, $"MaxMatchLength {m.MaxMatchLength}");
+    }
+
+    [Fact]
+    public void M2_StackedBreaksInsideAValue_MaskedWithoutAThrow()
+    {
+        var forms = Forms(("abcdefgh", "a8"));
+        var m = Composite(EmptyIndex(), forms);
+        var input = "abcd" + string.Concat(Enumerable.Repeat(@"\" + LF + new string(' ', 253), 9)) + "efgh";
+        var output = string.Concat(Pieces(new StreamRedactor(forms, [m]), [input]));
+        Assert.True(output == Label("a8"), Message("M2", "one chunk", "-", "abcdefgh", "not masked"));
+    }
+
+    [Fact]
+    public void M3_AHugeForm_MaxMatchLengthClamped()
+    {
+        var m = Composite(EmptyIndex(), Forms((new string('a', 8_000_000), "huge")));
+        Assert.Equal(int.MaxValue, m.MaxMatchLength);
+    }
+
+    [Fact]
+    public void T1_AHitOverMaxMatchLength_ThrowsD8()
+    {
+        var forms = Forms(("abcdefgh", "a8"));
+        var m = Composite(EmptyIndex(), forms);
+        Assert.Equal(458_832, m.MaxMatchLength);
+        var input = @"abcd\" + LF + new string(' ', 460_000) + "efgh";
+        var e = Assert.Throws<InvalidOperationException>(() => Pieces(new StreamRedactor(forms, [m]), [input]));
+        Assert.Equal(D8Message, e.Message);
+    }
+
+    [Fact]
+    public void T1b_ARunOver64KiBDeliveredWhole_Masked()
+    {
+        var forms = Forms(("abcdefgh", "a8"));
+        var m = Composite(EmptyIndex(), forms);
+        var input = @"abcd\" + LF + new string(' ', 70_000) + "efgh";
+        var output = string.Concat(Pieces(new StreamRedactor(forms, [m]), [input]));
+        Assert.True(output == Label("a8"), Message("T1b", "one chunk", "-", "abcdefgh", "not masked"));
+    }
+
+    [Fact]
+    public void T2_AHeldValuePrefixBeforeALongRun_ThrowsD8()
+    {
+        var m = Composite(EmptyIndex(), Forms(("abcdefgh", "a8")));
+        var e = Assert.Throws<InvalidOperationException>(() => m.PendingFrom(F + @"x=abcd\" + LF + new string(' ', 70_000)));
+        Assert.Equal(D8Message, e.Message);
+    }
+
+    [Fact]
+    public void T2b_TheHoldInsideALongRun_ThrowsD8()
+    {
+        var m = Composite(EmptyIndex(), Forms((V, "v")));
+        var e = Assert.Throws<InvalidOperationException>(() => m.PendingFrom(F + @"k: \" + LF + LF + new string(' ', 70_000)));
+        Assert.Equal(D8Message, e.Message);
+    }
+
+    [Fact]
+    public void T3_ALongRunWithNothingHeldOrSpanned_NoThrow()
+    {
+        var m = Composite(EmptyIndex(), Forms(("abcdefgh", "a8")));
+        var window = F + @"x=q \" + LF + new string(' ', 70_000);
+        Assert.Equal(window.Length, m.PendingFrom(window));
+        Assert.Empty(Find(m, @"x \" + LF + new string(' ', 70_000) + "y"));
+    }
+
+    [Fact]
+    public void T4_HeldTailLimit() =>
+        Assert.Equal(65536 + 10 * (8 + 512), Composite(EmptyIndex(), Forms(("abcdefgh", "a8"))).HeldTailLimit);
+
+    // -- D6: the gate --
+
+    [Fact]
+    public void G1_NoEscape_ExactlyTheRawMatcher()
+    {
+        var reference = Fingerprinted(("tok", Tok));
+        _owned.Add(reference);
+        var m = Composite(Fingerprinted(("tok", Tok)), Forms((Tok, "tok")));
+        var window = F + "abc def";
+        Assert.Equal(Find(reference, window), Find(m, window));
+        Assert.Equal(reference.PendingFrom(window), m.PendingFrom(window));
+    }
+
+    [Fact]
+    public void G2_PlaintextForms_ExactProperPrefixHold()
+    {
+        var forms = new PlaintextFormsMatcher(Forms(("abcdefgh", "a8")));
+        Assert.Equal((F + "abcd").Length - 4, forms.PendingFrom(F + "abcd"));
+        Assert.Equal((F + "xyz").Length, forms.PendingFrom(F + "xyz"));
+    }
+
+    // -- the split matrix at matcher level (empty index) --
+
+    public static TheoryData<string> MatrixRows => new(SplitRows.Select(r => r.Row));
+
+    private static readonly (string Row, string Fixture, string Input, string Expected)[] SplitRows =
+    [
+        ("R1", "tok", @"p=""s3cr\""et\/va\\lue""", @"p=""[REDACTED: tok]"""),
+        ("R2", "tok", @"p=""s3cr\u0022et/va\\lue""", @"p=""[REDACTED: tok]"""),
+        ("R3", "tok", @"p=""s3cr\u0022et\u002Fva\u005Clue""", @"p=""[REDACTED: tok]"""),
+        ("R4", "tok", @"p=""\u0073\u0033\u0063\u0072\""et/va\\lue""", @"p=""[REDACTED: tok]"""),
+        ("R5", "tok", @"p=""" + U00(Tok) + @"""", @"p=""[REDACTED: tok]"""),
+        ("R6", "l2", @"j=""caf\u00e9-secret-\ud83d\ude00""", @"j=""[REDACTED: l2]"""),
+        ("R7", "l2", @"j=""caf\u00E9-secret-\uD83D\uDE00""", @"j=""[REDACTED: l2]"""),
+        ("R8", "l2", @"j=""caf\u00e9-secret-\uD83d\uDe00""", @"j=""[REDACTED: l2]"""),
+        ("R9", "l2", @"y: ""caf\xe9-secret-\U0001f600""", @"y: ""[REDACTED: l2]"""),
+        ("R10", "l2", @"y: ""caf\xE9-secret-\U0001F600""", @"y: ""[REDACTED: l2]"""),
+        ("R11", "l2", @"y: ""caf\u00e9-secret-\U0001F600""", @"y: ""[REDACTED: l2]"""),
+        ("R12", "l2", @"y: ""caf\xe9-sec\" + LF + "    " + @"ret-\U0001F600""", @"y: ""[REDACTED: l2]"""),
+        ("R12b", "l2", @"y: ""caf\xe9-sec\" + LF + new string(' ', 300) + @"ret-\U0001F600""", @"y: ""[REDACTED: l2]"""),
+        ("R12c", "l2", @"y: ""caf\xe9-sec\" + LF + "  " + @"\" + LF + "  " + @"ret-\U0001F600""", @"y: ""[REDACTED: l2]"""),
+        ("R12d", "l2", @"y: ""caf\xe9-sec\" + CR + LF + "    " + @"ret-\U0001F600""", @"y: ""[REDACTED: l2]"""),
+    ];
+
+    [Theory]
+    [MemberData(nameof(MatrixRows))]
+    public void SplitMatrix_EmptyIndex(string row)
+    {
+        var (_, fixture, input, expected) = SplitRows.Single(r => r.Row == row);
+        var value = fixture == "tok" ? Tok : L2;
+        var forms = Variants(value, fixture);
+        var m = Composite(EmptyIndex(), forms);
+        SplitMatrix.Check(row, fixture, F, input, expected, () => new StreamRedactor(forms, [m]), Label(fixture), checkHold: true,
+            [.. Enumerable.Range(F.Length, input.Length + 1), 1, 60, 120, 200, 290,
+             F.Length + input.Length + 5, F.Length + input.Length + 60, F.Length + input.Length + 150,
+             F.Length + input.Length + 220, F.Length + input.Length + 295]);
+    }
+}
+
+/// <summary>Brief T77: the split matrix shared by the matcher-level and the end-to-end tests.</summary>
+internal static class SplitMatrix
+{
+    /// <summary>
+    /// <c>filler + input + filler</c> through a fresh redactor (a) in one chunk, (b) cut once at each of
+    /// <paramref name="cuts"/>, (c) in one-character chunks, <c>Flush</c> at the end. Checks, with <c>Assert.True</c>: the
+    /// output is <c>filler + expected + filler</c>; text before the row's first character was emitted by then (when
+    /// <paramref name="checkHold"/>); the label appears before the <c>Flush</c> piece (when <paramref name="label"/> is set).
+    /// </summary>
+    public static void Check(string row, string fixture, string filler, string input, string expected, Func<StreamRedactor> redactor,
+        string? label, bool checkHold, IEnumerable<int> cuts, string? way = null)
+    {
+        var text = filler + input + filler;
+        var want = filler + expected + filler;
+        List<(string Way, string Cut, List<string> Chunks)> runs = [("a" + way, "-", [text])];
+        foreach (var cut in cuts.Distinct())
+            runs.Add(("b" + way, cut.ToString(), [text[..cut], text[cut..]]));
+        runs.Add(("c" + way, "-", [.. text.Select(c => c.ToString())]));
+        foreach (var (name, cut, chunks) in runs)
+        {
+            var r = redactor();
+            List<string> pieces = [.. chunks.Select(r.ProcessChunk)];
+            pieces.Add(r.Flush());
+            var where = $"row {row}, way {name}, cut {cut}, fixture {fixture}";
+            Assert.True(string.Concat(pieces) == want, $"{where}: the output is not the expected masking");
+            if (checkHold)
+            {
+                // The ProcessChunk call that received the row's first character, and everything emitted up to it.
+                var receiving = 0;
+                for (var consumed = chunks[0].Length; consumed <= filler.Length; consumed += chunks[++receiving].Length) { }
+                var emitted = string.Concat(pieces.Take(receiving + 1));
+                Assert.True(emitted[..Math.Min(emitted.Length, filler.Length)].Length > 0,
+                    $"{where}: nothing before the row's first character was emitted by then (the hold was not exercised)");
+            }
+            if (label is not null)
+                Assert.True(string.Concat(pieces.Take(pieces.Count - 1)).Contains(label, StringComparison.Ordinal),
+                    $"{where}: the label was not emitted before the Flush");
+        }
+    }
+}

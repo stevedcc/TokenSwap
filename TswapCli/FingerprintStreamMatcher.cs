@@ -93,6 +93,23 @@ internal sealed class FingerprintStreamMatcher : IStreamMatcher, IDisposable
             shortForms);
     }
 
+    private FingerprintStreamMatcher(FingerprintStreamMatcher other)
+    {
+        _scanner = other._scanner;
+        _discarded = other._discarded;
+        _discardedState = _discarded is null ? null : new(() => new(), trackAllValues: true);
+        _shortForms = other._shortForms;
+        _shortHoldWhitespaceFree = other._shortHoldWhitespaceFree;
+        _shortHoldWithWhitespace = other._shortHoldWithWhitespace;
+        MaxMatchLength = other.MaxMatchLength;
+    }
+
+    /// <summary>
+    /// Brief T77 (#528): a new matcher over the same scanners, short forms and holds, with its own per-thread scan states
+    /// (the decoded views' text differs from the raw window's), disposed separately. The scanners are not built again.
+    /// </summary>
+    internal FingerprintStreamMatcher SharingScanners() => new(this);
+
     /// <summary>The scanner's longest raw span (fold slack included) or the longest short form, at least 1.</summary>
     public int MaxMatchLength { get; }
 
