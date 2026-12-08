@@ -276,12 +276,11 @@ public sealed class ExtractRealRunInvariantTests
         // one, so only its secret's presence is checked); an elsewhere item's secret must exist.
         foreach (var item in items.Where(i => i.Action is ItemAction.LeftInPlace && i.Reason is not ItemReasons.NotStorable))
         {
-            Assert.True(item.SecretName is not null || item.Reason is ItemReasons.Elsewhere, $"{label}: a stored item without a name");
-            if (item.SecretName is { } name)
-            {
-                var stored = f.Machine.Get(name);
+            // PR #530 r2 (GLM I1): an elsewhere item names its secret too; its existence is checked (get fails otherwise).
+            Assert.True(item.SecretName is not null, $"{label}: a stored item without a name");
+            var stored = f.Machine.Get(item.SecretName!);
+            if (item.Reason is not ItemReasons.Elsewhere)
                 Assert.True(item.Previous || stored == item.StoredValue!.Trim(), $"{label}: a left-in-place value isn't the vault's value");
-            }
             if (item.Scalar is { } s)
                 Assert.True(written.Contains(original[s.Start..s.End], StringComparison.Ordinal), $"{label}: a left-in-place span changed");
         }

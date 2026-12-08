@@ -6,7 +6,8 @@ namespace TswapCore.Extract;
 /// vault's matcher and one over this run's planned values. Where: the raw text, every decoded scalar (keys and values),
 /// every comment's text, each of those again in D4's decoded copies (a copy equal to its source skipped), and each decoded
 /// value holding white space once more without it. A hit inside or overlapping a span the plan handles, or a marker's own
-/// span, is skipped; every other gives one item per token, left in place, reason <c>elsewhere</c>, naming the secret.
+/// span, is skipped; every other gives one item per token, left in place, reason <c>elsewhere</c>, naming the secret
+/// (<see cref="ExtractItem.SecretName"/>, its suffix removed, is never printed; the rendered name is).
 /// Prints nothing; keeps no text.
 /// </summary>
 public static class ElsewhereScan
@@ -121,12 +122,13 @@ public static class ElsewhereScan
                     && (token.Scalar is not null
                         ? ReferenceEquals(i.Scalar, token.Scalar)
                         : i.Source is ItemSource.Comment && i.Line == token.Comment!.Line && i.Column == token.Comment.Column));
-                items.Add(Item(file, token, result, redaction, NameOf(names.First(), plannedNames, vault, redaction)));
+                items.Add(Item(file, token, result, redaction, NameOf(names.First(), plannedNames, vault, redaction)) with { SecretName = names.First() });
             }
             if (rootNames.Count > 0)
                 items.Add(new ExtractItem(file, ItemSource.Value, 1, 1, KeyPath.Root, OutputRedaction.Generated("(root)"), 1, 1, Judgement())
                 {
                     Name = NameOf(rootNames.First(), plannedNames, vault, redaction),
+                    SecretName = rootNames.First(),
                 });
         }
     }
