@@ -438,24 +438,34 @@ public sealed class ExtractRealRunTests : IDisposable
     {
         using var f = new ScanFixture();
         f.Write("a.yaml", "password: " + Pw + "\n");
-        using var seam = FakeReplaceCalls.Arm(OperatingSystem.IsWindows()
+        // PR #530 r2 (Windows CI): one seam per run, so each run names its copies from 000000000001 (a Windows replace
+        // names two, the temporary and the backup; a Unix one names the temporary only).
+        static FakeReplaceCalls Calls() => OperatingSystem.IsWindows()
             ? new FakeReplaceCalls { OnReplace = (_, _, _) => throw new IOException("x"), OnDelete = p => p.EndsWith(".tmp", StringComparison.Ordinal) ? false : null }
-            : new FakeReplaceCalls { OnRename = () => 5, OnDelete = p => p.EndsWith(".tmp", StringComparison.Ordinal) ? false : null });
-
+            : new FakeReplaceCalls { OnRename = () => 5, OnDelete = p => p.EndsWith(".tmp", StringComparison.Ordinal) ? false : null };
         var path = Path.Combine(f.Root, "a.yaml");
-        var run = f.Run("a.yaml");
-        var (_, raw, err) = f.Run("--json", "a.yaml");
-        var report = JsonDocument.Parse(raw).RootElement;
+        var temp = path + ".000000000001.tmp";
+
+        (int Exit, string Out, string Err) run;
+        using (FakeReplaceCalls.Arm(Calls()))
+            run = f.Run("a.yaml");
 
         Assert.Equal(3, run.Exit);
         // PR #530 r1 (MiMo M7): the write failed (the outcome), and the line names the temporary copy left.
         Assert.Contains("a.yaml: not rewritten (the write failed)\n", run.Out);
-        Assert.Contains($"a.yaml: tswap couldn't delete its temporary copy {path}.000000000001.tmp, which holds this file's values left in place: delete it by hand.\n",
+        Assert.Contains($"a.yaml: tswap couldn't delete its temporary copy {temp}, which holds this file's values left in place: delete it by hand.\n",
             run.Out);
-        Assert.True(File.Exists(path + ".000000000001.tmp"), "the temporary copy is gone");
-        NoValue((3, raw, err), "temporary-left json");
-        var note = Assert.Single(report.GetProperty("notes").EnumerateArray(), n => n.GetProperty("code").GetString() == "temporary-left");
-        Assert.Equal(path + ".000000000002.tmp", note.GetProperty("copies").GetProperty("temporary").GetString());
+        Assert.True(File.Exists(temp), "the temporary copy is gone");
+
+        File.Delete(temp);
+        (int Exit, string Out, string Err) json;
+        using (FakeReplaceCalls.Arm(Calls()))
+            json = f.Run("--json", "a.yaml");
+        Assert.Equal(3, json.Exit);
+        NoValue(json, "temporary-left json");
+        var note = Assert.Single(JsonDocument.Parse(json.Out).RootElement.GetProperty("notes").EnumerateArray(),
+            n => n.GetProperty("code").GetString() == "temporary-left");
+        Assert.Equal(temp, note.GetProperty("copies").GetProperty("temporary").GetString());
     }
 
     [Fact]

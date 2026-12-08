@@ -62,6 +62,13 @@ public sealed class ClassicVaultRefusalTests : IDisposable
         _ => [command],
     };
 
+    private (int Exit, string Out, string Err) RunNotElevated(string[] args)
+    {
+        var console = new FakeConsole("value\n");
+        var exit = CliRunner.Run(_m.Context(console, args) with { ElevationLookup = () => false }, args);
+        return (exit, console.OutText, console.ErrorText);
+    }
+
     [Theory]
     [MemberData(nameof(RefusingCommands))]
     public void ClassicVault_EveryOtherCommandRefuses(string command)
@@ -75,7 +82,12 @@ public sealed class ClassicVaultRefusalTests : IDisposable
         var config = File.ReadAllBytes(_m.ConfigPath);
         var secrets = File.ReadAllBytes(_m.SecretsPath);
 
-        var (exit, stdout, err) = _m.Run(command == "import" ? "pass\n" : "value\n", ArgsFor(command, scratch));
+        // Brief B3a (setup only, PR #530 r2): extract refuses an elevated process before it opens the vault (D1 step 1), and
+        // the Windows runner is elevated, so its row runs with a non-elevated environment (ctx.ElevationLookup), as
+        // ScanFixture's do; the classic-vault refusal is then the one it reaches.
+        var (exit, stdout, err) = command == "extract"
+            ? RunNotElevated(ArgsFor(command, scratch))
+            : _m.Run(command == "import" ? "pass\n" : "value\n", ArgsFor(command, scratch));
 
         Assert.Equal(1, exit);
         // The broker is Unix only: on Windows it refuses before it opens the vault (as the other

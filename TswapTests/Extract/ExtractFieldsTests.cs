@@ -326,11 +326,13 @@ public sealed class ExtractFieldsTests
         using var f = new ScanFixture();
         // A probe secret with the same fields measures the encoding; db-pass's 62nd field then leaves 200 bytes under the cap.
         f.Machine.Ok("Zq9-probe-value", "ingest", "db-probe");
-        Fields(f, "db-probe", 61, 1000);
+        // PR #530 r2 (Windows CI): 950-character fields, so 61 of them stay under the cap where a field's who record is
+        // longer (a DOMAIN\user name, the elevated flag: Windows took 61 x 1000 over 64 KiB).
+        Fields(f, "db-probe", 61, 950);
         Fields(f, "db-probe", 1, 200, from: 61);
         var length = 200 + (FieldRules.MaxEncodedBytes - 200 - EncodedBytes(f, "db-probe"));
         f.Machine.Ok("Zq9-caps-value", "ingest", "db-pass");
-        Fields(f, "db-pass", 61, 1000);
+        Fields(f, "db-pass", 61, 950);
         Fields(f, "db-pass", 1, length, from: 61);
         Assert.InRange(FieldRules.MaxEncodedBytes - EncodedBytes(f, "db-pass"), 150, 250);
         const string Key = "a_rather_long_mapping_key_so_each_consumers_line_takes_room";
