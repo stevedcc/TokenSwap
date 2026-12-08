@@ -1253,10 +1253,31 @@ limits.
 
 ## Finding secrets in config files (extract)
 
-`tswap extract --dry-run [--json] [--prefix P] <file-or-folder ...>` reads YAML and JSON files, finds the secrets in
-them, names each one, and reports what a real run would do. **This version only does a dry run**: without
-`--dry-run` it refuses (exit code 1), and it never opens the vault or changes a file. It runs as the vault user and
-refuses sudo and elevation.
+`tswap extract [--dry-run] [--json] [--prefix P] <file-or-folder ...>` reads YAML and JSON files, finds the secrets in
+them and names each one. A **real run** stores each secret in the vault and rewrites each YAML file, replacing every
+value it converts with `""` and a `# tswap:` marker (`key: ""  # tswap: NAME:plain`), so the file fills back exactly
+with `tswap run … {{@file}}`. `--dry-run` reports what a real run would do and changes nothing. Both open the vault
+first, metadata only (a dry run now unlocks it too, and refuses a vault whose records have no fingerprints yet,
+pointing to `sudo tswap vault reindex`). It runs as the vault user and refuses sudo and elevation.
+
+**In this version**, a real run rewrites YAML only: one that names a JSON file refuses (exit 1, nothing written; JSON
+comes with a later version), and one where the operator's rules hold an `attach-setting` entry refuses too (run it
+with `--dry-run`, or remove the entry with `sudo tswap extract rule remove attach-setting <location>`).
+
+**Reuse.** A value already in the vault keeps its secret's name: `-> NAME (already in the vault)`, or
+`-> NAME:previous (already in the vault as the value before NAME's last rotation)` for the value a rotation replaced,
+with `burned: rotate it` when that secret is burned. A value a merge set aside on a secret is left in place, not
+stored (see `tswap conflicts NAME`). A new name never takes one the vault already holds (`-2`, `-3`, …). A value
+anywhere in the files equal to one the vault holds or the run stores is converted even under a key with no secret
+word, and a key holding one is printed as `[key]`.
+
+**Fields.** Each secret extract writes gets `consumers` (one line per place it was found: `file:<repository>/<path>#<key
+path>`, or `file:<absolute path>#<key path>` outside a git work tree; a line that would hold a stored value, a character
+a field can't hold, or take the field over its cap is skipped with a note), `kind` for a new secret when its shape or
+key says so (`private-key`, `connection-string`, `token`, `password`), and `plain-type` for a value written unquoted
+(`:plain`), so the fill writes it back exactly. Every change carries the label `extract` (`tswap field show NAME
+--history` shows `by extract`). A Kubernetes `data:` value is stored decoded when it is base64 of text, and as written
+otherwise; the report says which and what to do.
 
 **What it reads.** `.yaml`, `.yml`, `.json` and `.jsonc` files, named or found in a folder. A walk reads hidden
 folders too (`.github/`, `.circleci/`), never follows a symbolic link and skips `.git`. It lists, and does not read: a
@@ -1287,7 +1308,26 @@ An exclusion never hides a value with a secret's shape: that is listed, left in 
 place, with the reason: a literal or folded block, a position (a sequence entry, a value with an anchor or tag, a
 value on its own line, a document root), a flow collection, marker-shaped text on its line, a YAML number with a
 leading zero, a Kubernetes `data:` value, or a mapping key. A value tswap can't store exactly (longer than 65,536
-characters, or a JSON string it can't decode) is left in place and not stored.
+characters, or a JSON string it can't decode) is left in place and not stored. A real run adds five reasons:
+`style-not-exact` (its quoting or type can't be written back exactly, or the file written back would be over 4 MiB),
+`type-conflict` (the secret it matches holds a value of another type for unquoted use), `elsewhere` (a stored value
+inside a comment, a key or a larger value, which a marker can't name), `changed` (the file changed while extract ran:
+run it again) and `write-failed` (the file couldn't be rewritten). Each of these values is stored: move it out by
+hand, before anything else reads the file.
+
+**Writing the files.** After the vault write, each file is checked to be unchanged since it was read, then replaced
+through a temporary file beside it, keeping its mode and group (Unix) or its ACL and attributes (Windows). If the
+group can't be set back (you aren't a member) or the mode doesn't stick, the file isn't rewritten and the report says
+so. tswap deletes a copy only when it knows where every copy is; otherwise the report names each one:
+- a **backup** it names (`<file>.<hex>.tmp`, Windows) holds the **original** with its plaintext secrets: rename it back
+  as the report says, or delete it once the file is right;
+- a **temporary** copy it names holds the rewritten text, which still holds every value left in place: delete it by
+  hand;
+- a crash temporary a later walk lists may be either, so check it, then delete it.
+A sync client or a virus scanner holding the file can make a Windows replace fail; run extract again. If extract
+stops after the vault write (`extract stopped after it stored …`), the files it rewrote hold markers and the others
+are as they were; `tswap check --plaintext` finds only values the vault holds, so run extract again to see the full
+picture (suspicious and not-stored values too).
 
 **Names.** `<prefix>-[docN-]<key path>`: the prefix is `--prefix`, or the file's name without its extension (with the
 folder's name in front for a generic name such as `values.yaml`); each part lower-cased with other characters turned
@@ -1295,8 +1335,7 @@ into `-`; over 64 characters a name is shortened with a hash; the same value twi
 
 **Settings beside a secret.** A value such as `token_url`, `auth_host` or `password_length` next to a secret is stored
 as a secret too, and listed under "Possibly settings" with the rule an operator can add to keep it as a field on that
-secret instead (`sudo tswap extract rule add attach-setting '<file>#<key path>@<document>'`, not in this version: it
-needs the vault). Nothing is ever suggested for a value that may be a secret.
+secret instead (`sudo tswap extract rule add attach-setting '<file>#<key path>@<document>'`, not in this version). Nothing is ever suggested for a value that may be a secret.
 
 **No value is printed.** No report line, `--json` field, warning or error holds a detected value, a derived form of
 one or the rule that matched (only `capability-url` is named). A key, path part or name that holds a value with a hit
@@ -1309,13 +1348,19 @@ printed as they are.
 
 **The report and `--json`.** Each file with something to say gets a block (`✓` would convert, `⚠` left in place, `?`
 suspicious), then the summary, a warning when the files are in a git work tree (rewriting them doesn't remove the
-values from history), and `Nothing was changed`. `--json` prints one object: `dryRun`, `gitWorkTree`,
-`operatorRules` (`applied`, `none`, `ignored`, `unverified`, `unsupported`) and its reason, `files`, `items`,
-`notes`, `possiblySettings` and `summary`.
+values from history: treat them as exposed, rotate them, and mark each one burned), and, in a dry run, `Nothing was
+changed`. A real run prints its lines without "would" and gives the line of each item in the file as written. `--json`
+prints one object: `dryRun`, `gitWorkTree`, `operatorRules` (`applied`, `none`, `ignored`, `unverified`,
+`unsupported`) and its reason, `files`, `items`, `notes` (with `consumers-skipped` and, for a file whose copies need
+you, `backup-left`, `original-at-backup`, `replace-unknown`, `temporary-left`, `group-not-kept`, `mode-not-kept`),
+`possiblySettings` and `summary`.
 
-**Exit codes.** 1: a usage error, sudo, no `--dry-run`, a missing path, a rules file that isn't valid, an internal
-error (stdout stays empty). 3: a value would be left in place. 2: otherwise, a suspicious value, a file not read, or
-the operator's rules not applied. 0: otherwise.
+**Exit codes.** 1: a usage error, sudo, a missing path, a rules file that isn't valid, the vault, the two interim
+refusals above, a vault write that failed, or an internal error; nothing is written (stdout stays empty). 3: a value is
+(or would be) left in place, a backup is left beside a file, or a failure after the vault write. 2: otherwise, a
+suspicious value, a file not read, or the operator's rules not applied. 0: otherwise. **For agents:** only a real run
+that exits 0 makes the files it read safe to read; after anything else, check them with `tswap check --plaintext
+--json <path>` first.
 
 **The operator's rules.** `/etc/tswap/detection-rules.json` (root-owned, on Linux and macOS) adds key words, value
 prefixes, key and path exclusions and attach entries for every user's `extract`. tswap reads it only when every

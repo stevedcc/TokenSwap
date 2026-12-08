@@ -1761,21 +1761,31 @@ extract never changes an existing value, so it needs no sudo, like `ingest`.
      fingerprint and reuses them.
    - Two concurrent runs meet in the record store's stale-write guard (`RecordVaultStore.CommitWrites`, `RecordVaultStore.cs:1026`); the loser exits 1
      before writing any file.
-5. **Each file is written atomically** with `DirectoryOwnerMatcher.WriteAtomic(path, bytes, keepMode: true)`
-   (`FileOwnership.cs:159`): a temporary file in the same folder, renamed over the original. That keeps the mode on
-   Unix, and the ACL and attributes on Windows (`File.Replace`, `FileOwnership.cs:172-177`). On Unix the group is
-   kept too: the temporary file gets the original's group before the rename (new work; `WriteAtomic` copies only the
-   mode). This needs the user to be a member of that group. Otherwise the file is `write-failed` with the message
-   `couldn't keep the group <group>; tswap can't rewrite this file while you aren't a member of it` (GLM r3 M21,
-   r4 M6; MiMo r4 N6).
+5. **Each file is replaced** with `DirectoryOwnerMatcher.ReplaceUserFile(path, bytes)` (brief B3a, D10; `WriteAtomic`
+   stays as it is for tswap's own files). The one rule: **the temporary file is deleted only when the target is
+   confirmed present and no backup of it exists, the backup only after a successful replace; tswap deletes nothing
+   whose state is unknown**, and the outcome names every copy.
+   - **Unix:** a temporary file beside the target (`<name>.<12 hex>.tmp`, 0600), written and fsynced; its group set to
+     the original's with `fchown` only when it differs, then its mode with `fchmod` (after the chown, which clears
+     set-id bits), read back with `fstat`; then `rename` over the target and the folder fsynced. If the group can't be
+     set (the user isn't a member) the file is `write-failed` with `tswap can't set this file's group back to <group>,
+     so it didn't rewrite it`; if the mode doesn't stick, `tswap can't keep this file's mode, so it didn't rewrite it`.
+     After a successful rename the file is rewritten whatever the folder fsync does.
+   - **Windows:** the temporary file gets an owner-only, inheritance-protected DACL, and `File.Replace(tmp, target,
+     backup)` always gets a backup name, since `ReplaceFileW`'s errors 1176 (without a backup name) and 1177 leave the
+     target missing. On success the backup is deleted; on failure three-state probes of the target, the temporary and
+     the backup decide: the replace finished (the backup kept and reported), unchanged (the temporary deleted), the
+     original at the backup name (nothing deleted; the report says how to rename it back), or unknown (nothing
+     deleted; the report names every copy). A backup tswap couldn't delete holds the original's plaintext: the run
+     exits at least 3 and says so.
    - Before writing, the original's size and SHA-256 must still match what was read. Otherwise the file stays
      (`changed`, its items left in place, exit 3).
    - A failed write is reported the same way (`write-failed`, exit 3).
-   - **After the first file is written**, any failure (an exception included) is caught: the remaining files are
-     `write-failed`, the report is printed, and the run exits 3, never 1 (GLM r3 I1).
-   - No backup is written. A temporary file left by a crash holds only the rewritten text, which still holds every
-     value left in place. It is in the same folder with the same mode, so there is no new exposure. A later walk lists
-     it as a crash temporary, with advice to delete it (see "Inputs").
+   - **After the vault commit**, any failure (an exception included) is caught: the run exits 3, never 1, with one
+     line saying how many secrets it stored and files it rewrote, and prints the report only when it tells the truth.
+   - No backup is kept on success. A temporary copy or a backup left by a crash is listed by a later walk as a crash
+     temporary that may hold a file's original plaintext secrets, with advice to check it and delete it (see
+     "Inputs").
 6. **A rerun is safe:** converted markers aren't detected again, markers already present are left alone, and
    stored values are found by fingerprint. A test pins it: a file with a valid marker plus a new secret converts the
    new one and keeps the old marker's bytes.

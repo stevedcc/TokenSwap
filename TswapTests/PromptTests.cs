@@ -19,6 +19,24 @@ public class PromptTests
         Assert.True(text.All(c => c < 128), "the prompt is ASCII only");
     }
 
+    /// <summary>Brief B3a (#171), D13: the agent rule for extract (a real run, exit 0, the files it read; anything else keeps the agent away).</summary>
+    [Fact]
+    public void Prompt_HasTheAgentRule()
+    {
+        var text = Prompt.GetText("tswap").ReplaceLineEndings("\n");
+        var section = text[text.IndexOf("## Keeping secrets out of config files:", StringComparison.Ordinal)..];
+        Assert.Contains(
+            "- `tswap extract <files or folders>` stores the secrets in YAML files and rewrites each as a `# tswap:` marker,\n" +
+            "  inside tswap; you see names and line numbers, never a value. After a real run (not `--dry-run`) that exits 0 you\n" +
+            "  may read the `.yaml`, `.yml`, `.json` and `.jsonc` files it read; it says nothing about other files. After any\n" +
+            "  other outcome (exit 1, 2 or 3, or `--dry-run`), don't read any of the files you gave it until the user has checked\n" +
+            "  them: they may still hold plaintext secrets. Check them with `tswap check --plaintext --json <path>`: it has passed\n" +
+            "  only when it exits 0 and its JSON has a `scanned` member. That is necessary before then, not sufficient: it finds\n" +
+            "  only values the vault holds.", section);
+        Assert.Contains("- This allows agents to freely read config files that hold only markers without seeing secret values", section);
+        Assert.True(text.All(c => c < 128), "the prompt is ASCII only");
+    }
+
     [Fact]
     public void GetText_SubstitutesPrefix()
     {

@@ -534,7 +534,7 @@ This replaces `apply` for agents, which now needs sudo. What it does not do:
 
 ### Detection rules for `extract`
 
-`extract` (a dry run in this version) applies extra detection rules only from `/etc/tswap/detection-rules.json`, a file
+`extract` applies extra detection rules only from `/etc/tswap/detection-rules.json`, a file
 root owns: every folder above it and the file itself must be root's and not writable by group or others, it is opened
 without following a symbolic link, and on Linux it is read only when tswap proves, from a pidfd of its own process,
 that it runs in the system's own user and mount namespaces (Linux 6.17 or later). Inside a container, a sandbox or an
@@ -544,6 +544,19 @@ built-in rules. The guarantee is conditional: the harness launches tswap without
 administrators can change one). A repository's `.tswap/detection.json`, which an agent can write, only adds key words:
 it can make `extract` find more, never less. Attach entries hold no value, only a MAC of one, and `extract rule list`
 never prints that MAC.
+
+### What `extract` writes
+
+A real `extract` stores each secret it converts and rewrites the YAML file with markers, without ever printing a value
+(a name or key holding a stored value is redacted). It writes the vault first and the files after: a failure before
+the vault commit writes nothing (exit 1); after it, the run exits 3 and says how far it got. Each file is replaced
+only if it is unchanged since it was read, through a temporary file beside it that keeps the file's mode and group
+(Unix) or its ACL and attributes (Windows, `File.Replace` with a backup name). The temporary copy holds every value left
+in place, and on Windows the backup holds the original's plaintext: tswap deletes either only when it knows where every
+copy is, and otherwise names each one for you to handle. A crash between the replace and the cleanup leaves such a copy
+under the crash-temporary name, which a later walk lists. Rewriting a file doesn't remove its values from git history:
+treat them as exposed and rotate them. An agent may read the files only after a real run that exits 0; the skill text
+says so, and that `check --plaintext` is necessary before then, not sufficient.
 
 ### Design rationale
 
