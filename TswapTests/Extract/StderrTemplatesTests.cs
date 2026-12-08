@@ -65,6 +65,27 @@ public class StderrTemplatesTests
                 using var _ = new RulesSeams(RulesSeams.Fake(fs));
                 DetectionRulesFile.LoadOperator(Add);
             }
+
+            // PR #530 r1 (input only): the withheld line, from a held conflict line and a record that can't be read.
+            using (var f = new ScanFixture())
+            {
+                ExtractVaultTests.SetAsideOn(f, "held-name", aside: "held-aside-value", current: "held-current-value", fold: false);
+                f.Machine.Ok("other-Zq9-value", "ingest", "other");
+                var other = RecordVaultTestSupport.RecordFile(f.Machine, f.VaultKey, "other");
+                File.WriteAllBytes(other, File.ReadAllBytes(other)[..10]);
+                f.Write("a.yaml", "x: 1\n");
+                foreach (var line in f.Run("--dry-run", "a.yaml").Err.Split('\n', StringSplitOptions.RemoveEmptyEntries).Where(l => l.Contains("withheld")))
+                    Add(line);
+            }
+
+            // Brief B3a (input only): the after-commit line, from a writer whose dispose fails after the commit.
+            using (var f = new ScanFixture())
+            using (FakeVaultWriter.Arm(w => new FakeVaultWriter(w) { OnDispose = () => new IOException("x") }))
+            {
+                f.Write("a.yaml", "password: Zq9-partial\n");
+                foreach (var line in f.Run("a.yaml").Err.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                    Add(line);
+            }
         });
         Assert.Equal(Expected(ReportTemplates.StderrLines).Order(), produced.Order());
     }
@@ -137,7 +158,41 @@ public class StderrTemplatesTests
                         return ex;
                     }
                 }
-                Add(Dispatch("a.yaml")!.Message);
+                // Brief B3a (input only, controller 2026-12-07): DryRunOnly is gone; one producer per new exception text, each
+                // through a seam.
+                f.Write("p.yaml", "password: Zq9-producer\n");
+                f.Write("b.json", "{}");
+                Add(Dispatch("b.json")!.Message);
+                TswapCore.Extract.ExtractPlan.FillForTests = (_, _, _) => throw new InvalidOperationException("x");
+                try
+                {
+                    Add(Dispatch("--dry-run", "p.yaml")!.Message);
+                }
+                finally
+                {
+                    TswapCore.Extract.ExtractPlan.FillForTests = null;
+                }
+                using (FakeVaultWriter.Arm(w => new FakeVaultWriter(w) { OnSetValue = () => new IOException("x") }))
+                    Add(Dispatch("p.yaml")!.Message);
+                using (FakeVaultWriter.Arm(w => new FakeVaultWriter(w) { OnCommit = () => new IOException("x") }))
+                    Add(Dispatch("p.yaml")!.Message);
+                ExtractWrite.BeforeOpenForTests = () => f.Machine.Ok("Zq9-appeared", "ingest", "p-password");
+                try
+                {
+                    Add(Dispatch("p.yaml")!.Message);
+                }
+                finally
+                {
+                    ExtractWrite.BeforeOpenForTests = null;
+                }
+                if (!OperatingSystem.IsWindows())
+                {
+                    var rules = f.Rules;
+                    f.Rules = new FakeRulesFileSystem().WithFile(
+                        $"{{\"attach_settings\": [{{\"id\": \"0123456789abcdef\", \"location\": \"{f.Root}/p.yaml#password@1\", \"value_mac\": \"{new string('a', 64)}\"}}]}}");
+                    Add(Dispatch("p.yaml")!.Message);
+                    f.Rules = rules;
+                }
                 Add(Dispatch("--dry-run", "--prefix", "!!", "a.yaml")!.Message);
                 Add(Dispatch("--dry-run")!.Message);
                 Add(Dispatch("--dry-run", "nosuch.yaml")!.Message);

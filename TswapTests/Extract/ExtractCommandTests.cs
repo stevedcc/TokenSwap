@@ -24,7 +24,7 @@ internal static class ExtractTestText
 /// </summary>
 internal sealed class ScanFixture : IDisposable
 {
-    public readonly FleetMachine Machine = new("extract");
+    public readonly FleetMachine Machine = new("extract", SimulatedYubiKeyService.WithKeys(RecordVaultTestSupport.SerialA));
     public readonly string Root;
     public readonly List<string> Hardened = [];
     public FakeRulesFileSystem Rules = new();
@@ -34,8 +34,23 @@ internal sealed class ScanFixture : IDisposable
     public bool WorkTree = true;
     private readonly Action<Action<string>> _harden = ExtractCommand.Harden;
 
-    public ScanFixture()
+    /// <summary>Brief B3a (#171): the fixed time every scan's vault sees (setup, not an assertion).</summary>
+    public static readonly DateTimeOffset Now = new(2026, 12, 7, 12, 0, 0, TimeSpan.Zero);
+
+    /// <summary>Brief B3a: the vault key (null without a vault), for tests that read or plant records.</summary>
+    public readonly byte[] VaultKey = null!;
+
+    /// <param name="vault">Brief B3a: false leaves the machine without a vault (a row that can't unlock).</param>
+    public ScanFixture(bool vault = true)
     {
+        // Brief B3a (#171), D1.4: every scan opens the vault, so the machine has a record vault and a fixed clock.
+        Machine.Clock = () => Now;
+        if (vault)
+        {
+            VaultKey = RecordVaultTestSupport.VaultKey(Machine, RecordVaultTestSupport.InitRecordVault(Machine));
+            // Unlocked once, as a user's vault has been: the first unlock on a machine writes its remembered slots and seen state.
+            Machine.Ok("", "names");
+        }
         Root = ExtractFileFacts.Instance.RealPath(Directory.CreateTempSubdirectory("tswap-scan-").FullName)!;
         Directory.CreateDirectory(Path.Combine(Root, ".git"));
         Machine.CurrentDirectory = () => Root;
@@ -92,23 +107,6 @@ public class ExtractCommandTests
         Assert.Contains(ExtractCommand.PrivilegeRefusal, stderr);
         Assert.Empty(f.Hardened);
         Assert.Empty(f.Rules.Asked);
-    }
-
-    [Fact]
-    public void WithoutDryRun_RefusesInThisVersion()
-    {
-        using var f = new ScanFixture();
-        f.Write("a.yaml", "password: x\n");
-        foreach (string[] args in new[] { new[] { "." }, ["--json", "."] })
-        {
-            var calls = new FakeNamespaceCalls();
-            f.Calls = calls;
-            var (exit, stdout, stderr) = f.Run(args);
-            Assert.Equal((1, ""), (exit, stdout));
-            Assert.Contains(ExtractCommand.DryRunOnly, stderr);
-            Assert.Equal(0, calls.Calls);
-        }
-        Assert.Empty(f.Hardened);
     }
 
     [Theory]
@@ -194,6 +192,11 @@ public class ExtractCommandTests
         f.Write(".git/config.yaml", "password: x\n");
     }
 
+    /// <summary>
+    /// Brief B3a (owner-sanctioned 2026-12-07): every consumers line holds the planned value v (of pass_hunter2) inside
+    /// "values", and D6's check matches stored values at any length, so each carrying item gets a consumers-skipped note.
+    /// Round 2's sanction: the comment on line 10 holds db.note's planned value, so it is an elsewhere item.
+    /// </summary>
     [Fact]
     public void TheFixedFolder_TextReport()
     {
@@ -205,20 +208,26 @@ public class ExtractCommandTests
         Assert.Equal("""
             app/values.yaml:
               ✓ line 2  db.password -> app-values-db-password (new): would convert
+              · line 2  db.password: not recorded in app-values-db-password's consumers field (too long, a character a field can't hold, or a stored value in it)
               ⚠ line 4  db.note -> app-values-db-note: plaintext secret would be left in place (would be stored). A literal or folded block tswap can't write back yet. Edit that value to a marker by hand (note: ""  # tswap: app-values-db-note) or move it out, before anything else reads this file.
+              · line 4  db.note: not recorded in app-values-db-note's consumers field (too long, a character a field can't hold, or a stored value in it)
               ⚠ line 6  db.existingSecret -> app-values-db-existingsecret: plaintext secret would be left in place (would be stored). It has a secret's shape, a stored secret's value or a place in a Kubernetes Secret, but sits where tswap doesn't convert values. Edit that value to a marker by hand (existingSecret: ""  # tswap: app-values-db-existingsecret) or move it out, before anything else reads this file.
+              · line 6  db.existingSecret: not recorded in app-values-db-existingsecret's consumers field (too long, a character a field can't hold, or a stored value in it)
               ✓ line 7  backup_password -> app-values-db-password (same value as earlier in this run): would convert
+              · line 7  backup_password: not recorded in app-values-db-password's consumers field (too long, a character a field can't hold, or a stored value in it)
               ✓ line 8  alerts -> app-values-alerts (new; a capability URL): would convert
+              · line 8  alerts: not recorded in app-values-alerts's consumers field (too long, a character a field can't hold, or a stored value in it)
               ? line 9  note: may be a secret; would not be stored. If it is one, store it with 'tswap ingest' and replace it by hand.
-              ? line 10  (comment): may be a secret; would not be stored. If it is one, store it with 'tswap ingest' and replace it by hand.
+              ⚠ line 10  (comment) -> app-values-db-note: plaintext secret would be left in place (would be stored). It is a stored value inside a comment, a key or a larger value, which a marker can't name. Move it out by hand, before anything else reads this file.
               ✓ line 11  [key] -> app-values-key (new): would convert
+              · line 11  [key]: not recorded in app-values-key's consumers field (too long, a character a field can't hold, or a stored value in it)
             b.json:
               ⚠ line 1  password: plaintext secret would be left in place, not stored: tswap can't store this value exactly. Move it out by hand, before anything else reads this file.
             bad.yaml: not read (not valid YAML, line 2, column 1)
             c.toml: not read (extract reads YAML and JSON only; check it by hand)
             chart/templates/x.tpl: not read (a Helm template)
 
-            Summary (dry run): 4 would be converted (3 new, 1 same value as earlier in this run), 3 plaintext secrets would be left in place (1 not stored), 2 suspicious values would not be stored, 3 files not read, 1 other file not read (extract reads YAML and JSON only).
+            Summary (dry run): 4 would be converted (3 new, 1 same value as earlier in this run), 4 plaintext secrets would be left in place (1 not stored), 1 suspicious value would not be stored, 3 files not read, 1 other file not read (extract reads YAML and JSON only).
             Warning: these files are in a git work tree. Rewriting them doesn't remove the values from git history: treat them as exposed, rotate them, and mark each one with 'tswap burn <name> <reason>'.
             Nothing was changed: these files still hold every value listed.
 
@@ -238,7 +247,8 @@ public class ExtractCommandTests
         Assert.Equal(["app/values.yaml:converted", "b.json:unchanged", "bad.yaml:not-read", "c.toml:not-read", "chart/templates/x.tpl:not-read"],
             report.GetProperty("files").EnumerateArray().Select(x => x.GetProperty("path").GetString() + ":" + x.GetProperty("status").GetString()));
         var items = ScanFixture.Items(report);
-        Assert.Equal(["converted", "left-in-place", "left-in-place", "converted", "converted", "suspicious", "suspicious", "converted", "left-in-place"],
+        // Brief B3a (owner-sanctioned 2026-12-07, round 2): the comment's planned value makes items[6] an elsewhere item.
+        Assert.Equal(["converted", "left-in-place", "left-in-place", "converted", "converted", "suspicious", "left-in-place", "converted", "left-in-place"],
             items.Select(i => i.GetProperty("action").GetString()));
         Assert.Equal("capability-url", items[4].GetProperty("cause").GetString());
         Assert.Equal("run", items[3].GetProperty("reused").GetString());
@@ -246,13 +256,19 @@ public class ExtractCommandTests
         Assert.Equal("not-storable", items[8].GetProperty("reason").GetString());
         Assert.Equal("[key]", items[7].GetProperty("keyPath").GetString());
         Assert.False(items[5].TryGetProperty("reason", out _));
+        Assert.Equal(("elsewhere", "app-values-db-note"), (items[6].GetProperty("reason").GetString(), items[6].GetProperty("name").GetString()));
         var summary = report.GetProperty("summary");
-        Assert.Equal([4, 3, 1, 3, 1, 2, 2, 3, 1], new[] { "converted", "new", "reused", "leftInPlace", "notStored", "suspicious", "filesRead",
+        Assert.Equal([4, 3, 1, 4, 1, 1, 2, 3, 1], new[] { "converted", "new", "reused", "leftInPlace", "notStored", "suspicious", "filesRead",
             "filesNotRead", "otherFilesNotRead" }.Select(p => summary.GetProperty(p).GetInt32()));
         Assert.Equal(3, report.GetProperty("files").EnumerateArray().Count(x => x.GetProperty("status").GetString() == "not-read"));
         Assert.Equal(["parse-error", "config-like", "helm-template"], report.GetProperty("files").EnumerateArray()
             .Where(x => x.TryGetProperty("reason", out _)).Select(x => x.GetProperty("reason").GetString()));
-        Assert.Empty(report.GetProperty("notes").EnumerateArray());
+        // Brief B3a (owner-sanctioned 2026-12-07): D6's consumers-skipped notes (the planned value v is in every line).
+        Assert.Equal(["consumers-skipped:2:db.password:app-values-db-password", "consumers-skipped:4:db.note:app-values-db-note",
+                "consumers-skipped:6:db.existingSecret:app-values-db-existingsecret", "consumers-skipped:7:backup_password:app-values-db-password",
+                "consumers-skipped:8:alerts:app-values-alerts", "consumers-skipped:11:[key]:app-values-key"],
+            report.GetProperty("notes").EnumerateArray().Select(n => $"{n.GetProperty("code").GetString()}:{n.GetProperty("line").GetInt32()}:" +
+                $"{n.GetProperty("keyPath").GetString()}:{n.GetProperty("name").GetString()}"));
         Assert.Empty(report.GetProperty("possiblySettings").EnumerateArray());
         Assert.DoesNotContain("hunter2", report.GetRawText());
     }

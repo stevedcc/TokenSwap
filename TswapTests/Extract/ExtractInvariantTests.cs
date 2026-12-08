@@ -400,6 +400,11 @@ public sealed class ExtractInvariantTests
         "not-in-file", "not-a-setting-key", "never-suggest", "no-shape", "no-target",
         "git-folder", "symlink", "excluded", "unreadable", "crash-temporary", "helm-template", "config-like", "unsupported-type",
         "hard-link", "not-owner", "read-only", "too-large", "not-utf8", "parse-error", "too-deep", "internal-error",
+        // Brief B3a (owner-sanctioned 2026-12-07): what a dry run can now print.
+        "vault", "previous", "style-not-exact", "type-conflict", "elsewhere", "consumers-skipped",
+        // Brief B3a (owner-sanctioned 2026-12-07, round 5): the outcome notes' codes and their copies' keys.
+        "backup-left", "original-at-backup", "replace-unknown", "temporary-left", "group-not-kept", "mode-not-kept",
+        "target", "temporary", "backup",
     ];
 
     private static readonly Dictionary<string, string[]> Properties = new()
@@ -407,12 +412,17 @@ public sealed class ExtractInvariantTests
         ["report"] = ["dryRun", "gitWorkTree", "operatorRules", "operatorRulesReason", "files", "items", "notes", "possiblySettings", "summary"],
         ["files"] = ["path", "status", "reason", "line", "column"],
         ["items"] = ["path", "line", "column", "keyPath", "document", "duplicate", "action", "cause", "name", "reused", "reason", "field"],
-        ["notes"] = ["code", "path", "line", "keyPath", "document", "duplicate", "reason"],
+        // Brief B3a (owner-sanctioned 2026-12-07, round 2): name, carried by consumers-skipped.
+        // Brief B3a (owner-sanctioned 2026-12-07, round 5): copies, carried by the outcome notes.
+        ["notes"] = ["code", "path", "line", "keyPath", "document", "duplicate", "reason", "name", "copies"],
         ["possiblySettings"] = ["path", "line", "keyPath", "document", "duplicate", "name", "shape", "rule", "ruleNote"],
         ["summary"] = ["converted", "new", "reused", "leftInPlace", "notStored", "suspicious", "filesRead", "filesNotRead", "otherFilesNotRead"],
     };
 
     private static readonly string[] Marked = ["path", "keyPath", "name", "field"];
+
+    /// <summary>A note's reason; brief B3a's consumers-skipped note has none (D6), so it is read with TryGetProperty.</summary>
+    private static string? Reason(JsonElement note) => note.TryGetProperty("reason", out var r) ? r.GetString() : null;
 
     private static bool WhollyMarked(string s) => s.Length >= 2 && s[0] == '\u0001' && s[^1] == '\u0002' && s.IndexOf('\u0002') == s.Length - 1;
 
@@ -597,14 +607,14 @@ public sealed class ExtractInvariantTests
             // Every file that isn't in a warning share (1-4) takes the default share, whose operator file holds the entry.
             if (i % 11 is 0 or >= 5 && !OperatingSystem.IsWindows())
                 Assert.True(report.GetProperty("notes").EnumerateArray().Any(n => n.GetProperty("line").GetInt32() == neverLine
-                    && n.GetProperty("reason").GetString() == "never-suggest"), $"{label}: the never-suggest candidate's entry gives no never-suggest note");
+                    && Reason(n) == "never-suggest"), $"{label}: the never-suggest candidate's entry gives no never-suggest note");
             var storedNames = items.Where(x => x.GetProperty("action").GetString() != "would-attach" && x.TryGetProperty("name", out _))
                 .Select(x => x.GetProperty("name").GetString()).ToHashSet();
             var attachNames = items.Where(x => x.GetProperty("action").GetString() == "would-attach").Select(x => x.GetProperty("name").GetString()).ToList();
             Assert.True(attachNames.Distinct().Count() == attachNames.Count, $"{label}: two would-attach items for one target");
             Assert.True(attachNames.All(n => storedNames.Contains(n) || file.MarkerNames.Contains(n!)), $"{label}: a would-attach item names no stored item or valid marker of the file");
             wouldAttach += attachNames.Count;
-            neverSuggestNotes += report.GetProperty("notes").EnumerateArray().Count(n => n.GetProperty("reason").GetString() == "never-suggest");
+            neverSuggestNotes += report.GetProperty("notes").EnumerateArray().Count(n => Reason(n) == "never-suggest");
             suggestions += report.GetProperty("possiblySettings").GetArrayLength();
 
             // I6: the exit code from the counts.

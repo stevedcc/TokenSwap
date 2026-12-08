@@ -12,12 +12,24 @@ public sealed record ExtractRequest(IReadOnlyList<string> Paths, string CurrentD
     /// <summary>The JSON reader seam (null: T72's reader).</summary>
     public Func<byte[], ReadResult>? Json { get; init; }
 
+    /// <summary>Brief B3a (#171), D2: the vault the scan dedupes and names against (the command always passes the real one).</summary>
+    public IExtractVault Vault { get; init; } = ExtractVault.Empty;
+
+    /// <summary>Brief B3a (#171), D1: a real run (not <c>--dry-run</c>).</summary>
+    public bool RealRun { get; init; }
+
+    /// <summary>Brief B3a (#171), D6: who makes the field changes (the command's <c>FieldWhoSource.Current(ctx, "extract")</c>).</summary>
+    public Fields.FieldWho Who { get; init; } = new("", null, false, false, "extract");
+
     public override string ToString() => $"ExtractRequest({Paths.Count} paths)";
 }
 
 /// <summary>An input of the report: its entry, rendered display path and D11's status.</summary>
 public sealed record ScannedFile(InputEntry Entry, RedactedText DisplayPath, string Status)
 {
+    /// <summary>Brief B3a (#171), D10/D11: why a planned file was not rewritten (<c>changed</c> or <c>write-failed</c>).</summary>
+    public string? WriteReason { get; init; }
+
     public bool Read => Entry.Read;
 
     public override string ToString() => $"ScannedFile({Status})";
@@ -42,8 +54,29 @@ public sealed record ExtractItem(ScannedFile File, ItemSource Source, int Line, 
     /// <summary>The stored item's name.</summary>
     public RedactedText? Name { get; internal set; }
 
-    /// <summary><c>new</c> or <c>run</c> for a stored item.</summary>
+    /// <summary><c>new</c>, <c>run</c>, <c>vault</c> or <c>previous</c> for a stored item (B3a D3).</summary>
     public string? Reused { get; internal set; }
+
+    /// <summary>Brief B3a (#171), D3: the stored item's value is its secret's previous value (its marker is <c>NAME:previous</c>).</summary>
+    public bool Previous { get; internal set; }
+
+    /// <summary>Brief B3a (#171), D3: the vault secret it reuses is burned.</summary>
+    public bool Burned { get; internal set; }
+
+    /// <summary>Brief B3a (#171), D3: the secret a merge set this value aside on (a set-aside item), rendered.</summary>
+    public RedactedText? SetAsideOn { get; internal set; }
+
+    /// <summary>Brief B3a (#171): the secret's name as the vault and the plan hold it (never printed; <see cref="Name"/> is printed).</summary>
+    public string? SecretName { get; internal set; }
+
+    /// <summary>Brief B3a (#171), D5: the value stored for this item (the decoded <c>data:</c> value or the scalar's); never printed.</summary>
+    internal string? StoredValue { get; set; }
+
+    /// <summary>Brief B3a (#171), D7.1: left in place because its file, written back with markers, would be over 4 MiB.</summary>
+    public bool TooLong { get; init; }
+
+    /// <summary>Brief B3a (#171), D5: <see cref="StoredValue"/> is a <c>data:</c> value's decoding (its advice says so).</summary>
+    public bool Decoded { get; internal set; }
 
     /// <summary>
     /// The advice's <c>&lt;k&gt;</c>, rendered for the file's format (YAML as written or double-quoted, JSON a JSON string),
@@ -55,7 +88,7 @@ public sealed record ExtractItem(ScannedFile File, ItemSource Source, int Line, 
 
     public string? Reason => Judgement.Reason;
 
-    public bool Stored => Source is ItemSource.Key || Judgement.Stored;
+    public bool Stored => (Source is ItemSource.Key && Judgement.Reason != ItemReasons.NotStorable) || Judgement.Stored;
 
     public override string ToString() => $"ExtractItem({Source}, line {Line} column {Column}, {Judgement})";
 }
@@ -64,6 +97,12 @@ public sealed record ExtractItem(ScannedFile File, ItemSource Source, int Line, 
 public sealed record ExtractNote(ScannedFile File, int? Line, RedactedText KeyPathText, int Document, int Duplicate, string Reason,
     RedactedText? Location)
 {
+    /// <summary>Brief B3a (#171): the note's code (<c>attach-refused</c>, or D6's <c>consumers-skipped</c>).</summary>
+    public string Code { get; init; } = "attach-refused";
+
+    /// <summary>Brief B3a (#171), D6: the record a <c>consumers-skipped</c> note names.</summary>
+    public RedactedText? Name { get; init; }
+
     public override string ToString() => $"ExtractNote({Reason})";
 }
 
@@ -85,6 +124,15 @@ public sealed record ExtractScanResult(OperatorRules OperatorRules, DetectionRul
     IReadOnlyList<ExtractItem> Items, IReadOnlyList<ExtractNote> Notes, IReadOnlyList<ExtractSuggestion> Suggestions,
     IReadOnlyList<WouldAttach> WouldAttach, int OtherFilesNotRead, bool GitWorkTree, OutputRedaction Redaction)
 {
+    /// <summary>Brief B3a (#171), D6/D7: the records this run writes.</summary>
+    public IReadOnlyList<PlannedRecord> Records { get; init; } = [];
+
+    /// <summary>Brief B3a (#171), D7: the rewrite of each file with a converted item.</summary>
+    public IReadOnlyList<PlannedRewrite> Rewrites { get; init; } = [];
+
+    /// <summary>Brief B3a (#171), D7/D8: this run's planned values' index (the caller disposes it after staging).</summary>
+    public PlannedIndex? Planned { get; init; }
+
     public override string ToString() => $"ExtractScanResult({Files.Count} files, {Items.Count} items)";
 }
 
@@ -95,11 +143,26 @@ public sealed record ExtractScanResult(OperatorRules OperatorRules, DetectionRul
 /// </summary>
 public static class ExtractScan
 {
+    /// <summary>D1.6's interim refusal (B3a, until B3b).</summary>
+    public const string AttachNotInThisVersion =
+        "'tswap extract' can't honour attach-setting entries in this version, so it won't convert their locations. Run it with --dry-run, or remove each entry with sudo tswap extract rule remove attach-setting <location> (tswap extract rule list shows them).";
+
+    /// <summary>D1.8's interim refusal (B3a, until B4), with the count of JSON files read.</summary>
+    public static string JsonNotInThisVersion(int count) =>
+        $"'tswap extract' rewrites YAML files only in this version; run it on YAML files, or with --dry-run to see what it would do to {count} JSON file(s).";
+
     public static ExtractScanResult Run(ExtractRequest request)
     {
+        // D2 (GLM r2 M9): a real run's exit 0 depends on the vault being wired.
+        if (request.RealRun && ReferenceEquals(request.Vault, ExtractVault.Empty))
+            throw new InvalidOperationException("A real run needs the vault.");
+        var vault = request.Vault;
         var operatorRules = DetectionRulesFile.LoadOperator(request.Warn);
         if (operatorRules.Invalid is { } invalid)
             throw new TswapException(invalid);
+        // D1.6 (B3a): a real run never converts a location an attach entry names, until B3b honours them.
+        if (request.RealRun && operatorRules.Status is OperatorRulesStatus.Applied && operatorRules.Content.AttachSettings.Count > 0)
+            throw new TswapException(AttachNotInThisVersion);
         var rules = DetectionRules.BuiltIn;
         if (operatorRules.Status is OperatorRulesStatus.Applied)
         {
@@ -115,11 +178,12 @@ public static class ExtractScan
         var inputs = new ExtractInputs(request.Facts, request.Yaml, request.Json);
         var resolved = inputs.Resolve(request.Paths, request.CurrentDirectory);
         var collected = inputs.Collect(resolved, request.CurrentDirectory, rules.ExcludePaths);
+        // D1.8 (B3a): a real run rewrites YAML only, until B4.
+        if (request.RealRun && collected.Entries.Count(e => e.Read && e.Format is InputFormat.Json) is > 0 and var json)
+            throw new TswapException(JsonNotInThisVersion(json));
 
         var repositoryWords = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
-        var s = new List<string>();
-        var n = new List<string>();
-        var raw = new List<RawItem>();
+        var judged = new List<FileJudgement>();
         foreach (var entry in collected.Entries)
         {
             if (!entry.Read)
@@ -132,36 +196,58 @@ public static class ExtractScan
                 if (words.Count > 0)
                     fileRules = rules.WithKeyWords(words);
             }
-            JudgeFile(entry, fileRules, s, n, raw);
+            judged.Add(JudgeFile(entry, fileRules));
         }
+        // D4: the run-wide F pass, after every file's first judgement.
+        RuleF(judged, vault);
 
-        var redaction = new OutputRedaction(s, n);
-        var files = new List<ScannedFile>();
+        var s = new List<string>();
+        var n = new List<string>();
+        var raw = new List<RawItem>();
+        foreach (var file in judged)
+            Collect(file, s, n, raw);
+
+        var redaction = new OutputRedaction(s, n, ReferenceEquals(vault, ExtractVault.Empty) ? null : vault.ContainsStored);
+        var items = new List<ExtractItem>();
+        var names = new Dictionary<string, Named>(StringComparer.Ordinal);
+        var taken = new HashSet<string>(vault.LiveNames, StringComparer.Ordinal);
         var byEntry = new Dictionary<InputEntry, ScannedFile>();
         foreach (var entry in collected.Entries)
-        {
-            var converted = raw.Any(r => r.Entry == entry && r.Judgement.Action is ItemAction.Converted);
-            var file = new ScannedFile(entry, OutputRedaction.Path(entry.DisplayPath),
-                !entry.Read ? "not-read" : converted ? "converted" : "unchanged");
-            files.Add(file);
-            byEntry[entry] = file;
-        }
-
-        var items = new List<ExtractItem>();
-        var names = new Dictionary<string, RedactedText>(StringComparer.Ordinal);
-        var taken = new HashSet<string>(StringComparer.Ordinal);
+            byEntry[entry] = new ScannedFile(entry, OutputRedaction.Path(entry.DisplayPath), "not-read");
         foreach (var r in raw)
         {
-            var file = byEntry[r.Entry];
-            var item = new ExtractItem(file, r.Source, r.Line, r.Column, r.Path,
+            var judgement = r.Judgement;
+            var stored = r.Source is ItemSource.Key || judgement.Stored;
+            VaultMatch? match = null;
+            // D3.2: a value a merge set aside is left in place, not stored (as tocomment), unless this run stores it already.
+            if (stored && r.StoredValue is { } candidate && !names.ContainsKey(candidate) && vault.Find(candidate) is { } found)
+            {
+                match = found;
+                if (found.Kind is VaultMatchKind.SetAside)
+                    judgement = judgement with { Action = ItemAction.LeftInPlace, Reason = ItemReasons.NotStorable, CapabilityUrlCause = false };
+            }
+            var item = new ExtractItem(byEntry[r.Entry], r.Source, r.Line, r.Column, r.Path,
                 r.Source is ItemSource.Comment ? OutputRedaction.Generated("(comment)") : redaction.KeyPath(r.Path, keyItem: r.Source is ItemSource.Key),
-                r.Document, r.Duplicate, r.Judgement) { Value = r.Value, Scalar = r.Scalar };
-            if (item.Stored && r.Value is { } value)
+                r.Document, r.Duplicate, judgement) { Value = r.Value, Scalar = r.Scalar, StoredValue = r.StoredValue, Decoded = r.Decoded };
+            if (match is { Kind: VaultMatchKind.SetAside })
+            {
+                item.SetAsideOn = redaction.VaultName(vault.Matcher.RedactName(match.Name));
+            }
+            else if (item.Stored && r.StoredValue is { } value)
             {
                 if (names.TryGetValue(value, out var reused))
                 {
-                    item.Name = reused;
+                    (item.Name, item.SecretName, item.Previous, item.Burned) = (reused.Name, reused.SecretName, reused.Previous, reused.Burned);
                     item.Reused = "run";
+                }
+                else if (match is { Kind: VaultMatchKind.Current or VaultMatchKind.Previous })
+                {
+                    // D3.2: the vault's name (printed through the vault matcher's RedactName, D11).
+                    var previous = match.Kind is VaultMatchKind.Previous;
+                    var name = redaction.VaultName(vault.Matcher.RedactName(match.Name));
+                    names[value] = new Named(name, match.Name, previous, match.Burned);
+                    (item.Name, item.SecretName, item.Previous, item.Burned) = (name, match.Name, previous, match.Burned);
+                    item.Reused = previous ? "previous" : "vault";
                 }
                 else
                 {
@@ -171,52 +257,171 @@ public static class ExtractScan
                         : redaction.NameParts(r.Path);
                     RedactedText name;
                     var collision = 1;
+                    // D3.3: the collision check starts with the vault's live names.
                     do
                         name = ExtractNaming.Name(prefix, r.Document, keyParts, collision++);
                     while (!taken.Add(Plain(name)));
-                    names[value] = name;
-                    item.Name = name;
+                    names[value] = new Named(name, Plain(name), false, false);
+                    (item.Name, item.SecretName) = (name, Plain(name));
                     item.Reused = "new";
                 }
                 item.AdviceKey = Advice(redaction, r);
             }
             items.Add(item);
         }
+        // D6: the fields, over this run's planned values fingerprinted in process (D8 uses the same index).
+        var planned = new PlannedIndex(items.Where(ExtractFields.Carries).Select(i => (i.SecretName!, i.StoredValue!))
+            .DistinctBy(p => p.Item2, StringComparer.Ordinal));
+        var fields = ExtractFields.Plan(items, vault, request.Who, planned);
+        // D7: the plan, its trial fill and D9's verification.
+        var rewrites = ExtractPlan.Build(items, fields.Records, vault);
+        // D8: a stored or planned value elsewhere in a YAML file; then the items in report order (file, line, column).
+        ElsewhereScan.Run(items, collected.Entries, byEntry, vault, planned, redaction);
+        var fileOrder = collected.Entries.Select((e, i) => (e, i)).ToDictionary(x => x.e, x => x.i);
+        items = [.. items.Select((item, index) => (item, index)).OrderBy(x => fileOrder[x.item.File.Entry]).ThenBy(x => x.item.Line)
+            .ThenBy(x => x.item.Column).ThenBy(x => x.index).Select(x => x.item)];
+        var files = new List<ScannedFile>();
+        foreach (var entry in collected.Entries)
+        {
+            var converted = items.Any(i => i.File.Entry == entry && i.Action is ItemAction.Converted);
+            var file = byEntry[entry] with { Status = !entry.Read ? "not-read" : converted ? "converted" : "unchanged" };
+            files.Add(file);
+            byEntry[entry] = file;
+        }
+        items = [.. items.Select(i => i with { File = byEntry[i.File.Entry] })];
+        var byScalar = items.Where(i => i.Scalar is not null && ExtractPlan.IsCandidate(i)).ToDictionary(i => (object)i.Scalar!, ReferenceEqualityComparer.Instance);
+        rewrites = [.. rewrites.Select(r => r with
+        {
+            File = byEntry[r.File.Entry],
+            Items = [.. r.Items.Select(i => (ExtractItem)byScalar[i.Scalar!])],
+        })];
+        // In report order: files as listed, then by line.
+        var entryOrder = collected.Entries.Select((e, i) => (e, i)).ToDictionary(x => x.e, x => x.i);
+        var notes = fields.Notes.OrderBy(n => entryOrder[n.File.Entry]).ThenBy(n => n.Line)
+            .Select(n => n with { File = byEntry[n.File.Entry] }).ToList();
         var git = items.Any(i => i.Stored && i.File.Entry.WorkTreeRoot is not null);
-        var settings = SettingShapes.Run(items, redaction, operatorRules, DetectionRulesFile.Current.Platform, files);
-        return new ExtractScanResult(operatorRules, rules, files, items, settings.Notes, settings.Suggestions, settings.WouldAttach,
-            collected.OtherFilesNotRead, git, redaction);
+        var settings = SettingShapes.Run(items, redaction, operatorRules, DetectionRulesFile.Current.Platform, files, vault);
+        return new ExtractScanResult(operatorRules, rules, files, items, [.. settings.Notes, .. notes], settings.Suggestions,
+            settings.WouldAttach, collected.OtherFilesNotRead, git, redaction) { Records = fields.Records, Planned = planned, Rewrites = rewrites };
     }
+
+    /// <summary>A name a value got in this run: rendered, as the plan holds it, whether it names a previous value, and burned.</summary>
+    private sealed record Named(RedactedText Name, string SecretName, bool Previous, bool Burned);
 
     /// <summary>A name's text without test marks (collisions compare rendered names).</summary>
     private static string Plain(RedactedText text) => string.Concat(text.Parts.Select(p => p.Text));
 
     private sealed record RawItem(InputEntry Entry, ItemSource Source, int Line, int Column, KeyPath Path, int Document, int Duplicate,
-        Judgement Judgement, string? Value, ScannedScalar? Scalar, int Start);
+        Judgement Judgement, string? Value, ScannedScalar? Scalar, int Start)
+    {
+        /// <summary>D5: the value stored for the item (a <c>k8s-data</c> value decoded when it can be).</summary>
+        public string? StoredValue { get; init; }
 
-    /// <summary>Judges one read file's scalars, keys and comments, and collects the run's S and N members.</summary>
-    private static void JudgeFile(InputEntry entry, DetectionRules rules, List<string> s, List<string> n, List<RawItem> raw)
+        /// <summary>D5: <see cref="StoredValue"/> is a <c>data:</c> value's decoding.</summary>
+        public bool Decoded { get; init; }
+    }
+
+    /// <summary>One scalar's first judgement (and, after the F pass, its final one).</summary>
+    private sealed class ScalarJudgement(ScannedScalar scalar, ScalarContext? context, DetectionRules rules, Judgement judgement)
+    {
+        public ScannedScalar Scalar { get; } = scalar;
+        public ScalarContext? Context { get; } = context;
+        public DetectionRules Rules { get; } = rules;
+        public Judgement Judgement { get; set; } = judgement;
+        public int Duplicate { get; init; }
+    }
+
+    /// <summary>A read file's judgements: its scalars (keys and values) in file order, and its suspicious comments.</summary>
+    private sealed record FileJudgement(InputEntry Entry, List<ScalarJudgement> Scalars, List<(ScannedComment Comment, CommentJudgement Judged)> Comments);
+
+    /// <summary>Judges one read file's scalars, keys and comments (the first judgement, before the run-wide F pass).</summary>
+    private static FileJudgement JudgeFile(InputEntry entry, DetectionRules rules)
     {
         var result = entry.Result!;
         var secrets = Detection.SecretDocuments(result);
         var counts = new Dictionary<(int, string), int>();
-        var fileItems = new List<RawItem>();
+        var scalars = new List<ScalarJudgement>();
         foreach (var scalar in result.Scalars)
         {
             var key = (scalar.Document, KeyPathText.Canonical(scalar.Path) + (scalar.IsKey ? ".[key]" : ""));
             var duplicate = counts[key] = counts.GetValueOrDefault(key) + 1;
             if (scalar.IsKey)
             {
-                var judged = Detection.JudgeKey(scalar, rules);
-                if (judged.Hits is not RuleHits.None && scalar.Value is { Length: > 0 } text)
-                    s.Add(text);
-                if (judged.IsItem)
-                    fileItems.Add(new(entry, ItemSource.Key, scalar.Line, scalar.Column, scalar.Path, scalar.Document, duplicate, judged,
-                        scalar.Value, scalar, scalar.Start));
+                scalars.Add(new ScalarJudgement(scalar, null, rules, Detection.JudgeKey(scalar, rules)) { Duplicate = duplicate });
                 continue;
             }
             var context = new ScalarContext(entry.Format!.Value, secrets.Contains(scalar.Document), entry.YamlText);
-            var judgement = Detection.Judge(scalar, context, rules);
+            scalars.Add(new ScalarJudgement(scalar, context, rules, Detection.Judge(scalar, context, rules)) { Duplicate = duplicate });
+        }
+        var comments = new List<(ScannedComment, CommentJudgement)>();
+        foreach (var comment in result.Comments)
+        {
+            var judged = Detection.JudgeComment(comment, rules);
+            if (judged.Suspicious)
+                comments.Add((comment, judged));
+        }
+        return new FileJudgement(entry, scalars, comments);
+    }
+
+    /// <summary>
+    /// D4: the run-wide F pass. A value scalar whose whole stored value (D5) is a current or previous vault value, or a
+    /// value this run stores, gets F and is judged again; a key the same. One pass: an F hit adds no new value.
+    /// </summary>
+    private static void RuleF(List<FileJudgement> files, IExtractVault vault)
+    {
+        // The values this run stores (each stored item's stored value), counted, so a scalar is never F by its own value.
+        var planned = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var file in files)
+            foreach (var j in file.Scalars)
+                if (StoredBy(j) is { } value)
+                    planned[value] = planned.GetValueOrDefault(value) + 1;
+        bool IsF(string value, bool own) =>
+            value.Length > 0
+            && (planned.GetValueOrDefault(value) - (own ? 1 : 0) > 0
+                || vault.Find(value) is { Kind: VaultMatchKind.Current or VaultMatchKind.Previous });
+        foreach (var file in files)
+        {
+            foreach (var j in file.Scalars)
+            {
+                var own = StoredBy(j);
+                if (j.Scalar.IsKey)
+                {
+                    if (j.Scalar.Value is { } text && IsF(text, own is not null))
+                        j.Judgement = Detection.JudgeKey(j.Scalar, j.Rules, f: true);
+                    continue;
+                }
+                if (StoredValueOf(j.Scalar, j.Context!) is { } value && IsF(value, own is not null))
+                    j.Judgement = Detection.Judge(j.Scalar, j.Context!, j.Rules, f: true);
+            }
+        }
+    }
+
+    /// <summary>The value a scalar's first judgement stores, or null: a stored value item's stored value (D5), a key item's text.</summary>
+    private static string? StoredBy(ScalarJudgement j)
+    {
+        if (j.Scalar.IsKey)
+            return j.Judgement.IsItem && j.Judgement.Action is ItemAction.LeftInPlace ? j.Scalar.Value : null;
+        return j.Judgement.Stored ? StoredValueOf(j.Scalar, j.Context!) : null;
+    }
+
+    /// <summary>The run's raw items and S and N members from one file's judgements.</summary>
+    private static void Collect(FileJudgement file, List<string> s, List<string> n, List<RawItem> raw)
+    {
+        var entry = file.Entry;
+        var fileItems = new List<RawItem>();
+        foreach (var j in file.Scalars)
+        {
+            var scalar = j.Scalar;
+            var judgement = j.Judgement;
+            if (scalar.IsKey)
+            {
+                if (judgement.Hits is not RuleHits.None && scalar.Value is { Length: > 0 } text)
+                    s.Add(text);
+                if (judgement.IsItem)
+                    fileItems.Add(new(entry, ItemSource.Key, scalar.Line, scalar.Column, scalar.Path, scalar.Document, j.Duplicate, judgement,
+                        scalar.Value, scalar, scalar.Start) { StoredValue = scalar.Value });
+                continue;
+            }
             if (scalar.Value is { Length: > 0 } value)
             {
                 if (judgement.Hits is not RuleHits.None)
@@ -235,19 +440,33 @@ public static class ExtractScan
                 }
             }
             if (judgement.IsItem)
-                fileItems.Add(new(entry, ItemSource.Value, scalar.Line, scalar.Column, scalar.Path, scalar.Document, duplicate, judgement,
-                    scalar.Value, scalar, scalar.Start));
+                fileItems.Add(new(entry, ItemSource.Value, scalar.Line, scalar.Column, scalar.Path, scalar.Document, j.Duplicate, judgement,
+                    scalar.Value, scalar, scalar.Start) { StoredValue = StoredValueOf(scalar, j.Context!), Decoded = DecodedData(scalar, j.Context!) is not null });
         }
-        foreach (var comment in result.Comments)
+        foreach (var (comment, judged) in file.Comments)
         {
-            var judged = Detection.JudgeComment(comment, rules);
-            if (!judged.Suspicious)
-                continue;
             s.AddRange(judged.MatchTexts);
             fileItems.Add(new(entry, ItemSource.Comment, comment.Line, comment.Column, KeyPath.Root, 0, 0,
                 new Judgement(RuleHits.V, TableRow.None, TableCell.Suspicious, ItemAction.Suspicious, null, false), null, null, comment.Start));
         }
         raw.AddRange(fileItems.OrderBy(i => i.Line).ThenBy(i => i.Column));
+    }
+
+    /// <summary>
+    /// D5: the value a value scalar's item stores: for a <c>data:</c> value of a Kubernetes Secret its strict base64
+    /// decoding when that is text the vault accepts (non-empty, at most <see cref="Validation.MaxIngestedLength"/>
+    /// characters, no U+0000: B3a's fail-closed addition of import's NUL rule), otherwise the scalar's value as written.
+    /// </summary>
+    internal static string? StoredValueOf(ScannedScalar scalar, ScalarContext context) =>
+        DecodedData(scalar, context) ?? scalar.Value;
+
+    /// <summary>D5's decoded value of a <c>data:</c> scalar, or null when it is stored as written (or isn't one).</summary>
+    internal static string? DecodedData(ScannedScalar scalar, ScalarContext context)
+    {
+        if (!context.KubernetesSecret || !Detection.IsKubernetesDataPath(scalar.Path, out var underData) || !underData
+            || scalar.Value is not { } value)
+            return null;
+        return StrictBase64Utf8(value) is { Length: > 0 and <= Validation.MaxIngestedLength } decoded && !decoded.Contains('\0') ? decoded : null;
     }
 
     /// <summary>A <c>data:</c> value's strict base64 decoding (RFC 4648 with padding, no white space), when valid UTF-8.</summary>

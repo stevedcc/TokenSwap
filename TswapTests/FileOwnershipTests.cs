@@ -503,3 +503,364 @@ public class FileOwnershipTests : IDisposable
         Assert.Equal(TightenResult.Unchanged, matcher.Tighten(P("missing")));
     }
 }
+
+/// <summary>Brief B3a (#171), D10: a <see cref="ReplaceCalls"/> whose every call can be replaced; counts fchown calls.</summary>
+public sealed class FakeReplaceCalls : ReplaceCalls
+{
+    public bool? WindowsPath { get; init; }
+    public Func<string, (uint Gid, UnixFileMode Mode)?>? OnStat { get; init; }
+    public Func<FileStream, int, (uint Gid, UnixFileMode Mode)?>? OnFstat { get; init; }
+    public Func<int>? OnFchown { get; init; }
+    public Func<int>? OnRename { get; init; }
+    public Action? OnFsync { get; init; }
+    public Action<string, string, string>? OnReplace { get; init; }
+    public Func<string, bool>? AttributesThrow { get; init; }
+    public Func<string, bool?>? OnDelete { get; init; }
+    public Action<string>? AfterCreate { get; init; }
+    public int Fchowns { get; private set; }
+    private int _fstats;
+    private int _names;
+
+    /// <summary>PR #530 r1: deterministic copy names (000000000001, 000000000002, ...), so a test can name each path.</summary>
+    public override string RandomHex() => (++_names).ToString("D12", System.Globalization.CultureInfo.InvariantCulture);
+
+    public override bool? Windows => WindowsPath;
+
+    public override (uint Gid, UnixFileMode Mode)? Stat(string path) => OnStat is { } f ? f(path) : base.Stat(path);
+
+    public override (uint Gid, UnixFileMode Mode)? Fstat(FileStream stream) => OnFstat is { } f ? f(stream, ++_fstats) : base.Fstat(stream);
+
+    public override int Fchown(FileStream stream, uint gid)
+    {
+        Fchowns++;
+        return OnFchown is { } f ? f() : base.Fchown(stream, gid);
+    }
+
+    public override int Rename(string source, string target) => OnRename is { } f ? f() : base.Rename(source, target);
+
+    public override void FsyncFolder(string folder)
+    {
+        if (OnFsync is { } f)
+            f();
+        else
+            base.FsyncFolder(folder);
+    }
+
+    public override void Replace(string source, string target, string backup)
+    {
+        if (OnReplace is { } f)
+            f(source, target, backup);
+        else
+            base.Replace(source, target, backup);
+    }
+
+    public override FileStream CreateTemporary(string path, bool windows)
+    {
+        var stream = base.CreateTemporary(path, windows);
+        AfterCreate?.Invoke(path);
+        return stream;
+    }
+
+    protected override void Attributes(string path)
+    {
+        if (AttributesThrow?.Invoke(path) == true)
+            throw new UnauthorizedAccessException("probe");
+        base.Attributes(path);
+    }
+
+    public override bool TryDelete(string path) => OnDelete?.Invoke(path) ?? base.TryDelete(path);
+
+    /// <summary>Installs <paramref name="calls"/> for the scope.</summary>
+    public static IDisposable Arm(ReplaceCalls calls)
+    {
+        DirectoryOwnerMatcher.ReplaceCallsForTests = calls;
+        return new Undo();
+    }
+
+    private sealed class Undo : IDisposable
+    {
+        public void Dispose() => DirectoryOwnerMatcher.ReplaceCallsForTests = null;
+    }
+}
+
+/// <summary>
+/// Brief B3a (#171), D10: <see cref="DirectoryOwnerMatcher.ReplaceUserFile"/>'s outcome table, through
+/// <see cref="FakeReplaceCalls"/>. The Windows rows drive the Windows path on every OS (its system calls are the seam's);
+/// the rows that need the real Windows file system are [WindowsFact].
+/// </summary>
+[Collection(StaticSeamCollection.Name)]
+public sealed class ReplaceUserFileTests : IDisposable
+{
+    private readonly string _dir = Directory.CreateTempSubdirectory("tswap-replace-").FullName;
+    private readonly string _target;
+    private static readonly byte[] Original = "original: Zq9-plaintext\n"u8.ToArray();
+    private static readonly byte[] Rewritten = "original: \"\"  # tswap: x\n"u8.ToArray();
+
+    public ReplaceUserFileTests()
+    {
+        _target = Path.Combine(_dir, "values.yaml");
+        File.WriteAllBytes(_target, Original);
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(_target, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead);
+    }
+
+    public void Dispose()
+    {
+        DirectoryOwnerMatcher.ReplaceCallsForTests = null;
+        Directory.Delete(_dir, true);
+    }
+
+    private string[] Names() => [.. Directory.GetFiles(_dir).Select(Path.GetFileName).Order(StringComparer.Ordinal)!];
+
+    private ReplaceOutcome Replace(FakeReplaceCalls calls)
+    {
+        using var _ = FakeReplaceCalls.Arm(calls);
+        return DirectoryOwnerMatcher.ReplaceUserFile(_target, Rewritten);
+    }
+
+    private static IOException Win32(int code) => new($"Win32 {code}", unchecked((int)0x80070000) | code);
+
+    [Fact]
+    public void Unix_Replaced_KeepsModeAndRewrites()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        var outcome = Replace(new FakeReplaceCalls { WindowsPath = false });
+        Assert.Equal(ReplaceStatus.Replaced, outcome.Status);
+        Assert.Equal(Rewritten, File.ReadAllBytes(_target));
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead, File.GetUnixFileMode(_target));
+        Assert.Equal(["values.yaml"], Names());
+    }
+
+    [Fact]
+    public void GroupNotMember_EpermIsUnchanged_TemporaryGone()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        var calls = new FakeReplaceCalls
+        {
+            WindowsPath = false,
+            OnFstat = (_, n) => (4242u, UnixFileMode.UserRead | UnixFileMode.UserWrite),
+            OnFchown = () => 1,
+        };
+        var outcome = Replace(calls);
+        Assert.Equal((ReplaceStatus.Unchanged, UnchangedCause.Group), (outcome.Status, outcome.Cause));
+        Assert.Equal(1, calls.Fchowns);
+        Assert.Equal(Original, File.ReadAllBytes(_target));
+        Assert.Equal(["values.yaml"], Names());
+    }
+
+    [Fact]
+    public void GroupAlreadyRight_NoFchown()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        var calls = new FakeReplaceCalls { WindowsPath = false };
+        var outcome = Replace(calls);
+        Assert.Equal(ReplaceStatus.Replaced, outcome.Status);
+        Assert.Equal(0, calls.Fchowns);
+    }
+
+    [Fact]
+    public void ModeDidntStick_IsUnchanged()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        var outcome = Replace(new FakeReplaceCalls
+        {
+            WindowsPath = false,
+            // The second fstat (after the chmod) reports the mode without its set-gid bit.
+            OnStat = _ => (0u, UnixFileMode.SetGroup | UnixFileMode.UserRead | UnixFileMode.UserWrite),
+            OnFstat = (s, n) => n == 1 ? (0u, UnixFileMode.UserRead) : (0u, UnixFileMode.UserRead | UnixFileMode.UserWrite),
+        });
+        Assert.Equal((ReplaceStatus.Unchanged, UnchangedCause.Mode), (outcome.Status, outcome.Cause));
+        Assert.Equal(Original, File.ReadAllBytes(_target));
+        Assert.Equal(["values.yaml"], Names());
+    }
+
+    [Fact]
+    public void RenameFails_TargetPresent_TemporaryDeleted()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        var outcome = Replace(new FakeReplaceCalls { WindowsPath = false, OnRename = () => 5 });
+        Assert.Equal(ReplaceStatus.Unchanged, outcome.Status);
+        Assert.Equal(Original, File.ReadAllBytes(_target));
+        Assert.Equal(["values.yaml"], Names());
+    }
+
+    [Fact]
+    public void RenameFails_TargetGone_NothingDeleted()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        // The rename fails and the target is then gone (lstat finds nothing there).
+        var outcome = Replace(new FakeReplaceCalls
+        {
+            WindowsPath = false,
+            OnRename = () =>
+            {
+                File.Move(_target, _target + ".elsewhere");
+                return 5;
+            },
+        });
+        Assert.Equal(ReplaceStatus.Unknown, outcome.Status);
+        Assert.True(File.Exists(outcome.Temporary), "the temporary file was deleted");
+        Assert.Null(outcome.Backup);
+    }
+
+    [Fact]
+    public void RenameThenFsyncFails_IsReplaced()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        var outcome = Replace(new FakeReplaceCalls { WindowsPath = false, OnFsync = () => throw new IOException("fsync") });
+        Assert.Equal(ReplaceStatus.Replaced, outcome.Status);
+        Assert.Equal(Rewritten, File.ReadAllBytes(_target));
+    }
+
+    [Fact]
+    public void TemporaryNotDeleted_IsReported()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        var outcome = Replace(new FakeReplaceCalls
+        {
+            WindowsPath = false,
+            OnRename = () => 5,
+            OnDelete = p => p.EndsWith(".tmp", StringComparison.Ordinal) ? false : null,
+        });
+        Assert.Equal(ReplaceStatus.Unchanged, outcome.Status);
+        Assert.True(outcome.TemporaryLeft);
+        Assert.True(File.Exists(outcome.Temporary));
+    }
+
+    // ── the Windows path (File.Replace with a backup name; ReplaceFileW's table), on every OS through the seam ──
+
+    [Fact]
+    public void Replace_1175_BothKeepTheirNames_Unchanged()
+    {
+        var outcome = Replace(new FakeReplaceCalls { WindowsPath = true, OnReplace = (_, _, _) => throw Win32(1175) });
+        Assert.Equal(ReplaceStatus.Unchanged, outcome.Status);
+        Assert.Equal(Original, File.ReadAllBytes(_target));
+        Assert.Equal(["values.yaml"], Names());
+    }
+
+    [Fact]
+    public void Replace_1176_WithABackupName_Unchanged()
+    {
+        var outcome = Replace(new FakeReplaceCalls { WindowsPath = true, OnReplace = (_, _, _) => throw Win32(1176) });
+        Assert.Equal(ReplaceStatus.Unchanged, outcome.Status);
+        Assert.Equal(Original, File.ReadAllBytes(_target));
+        Assert.Equal(["values.yaml"], Names());
+    }
+
+    [Fact]
+    public void Replace_1177_OriginalAtBackup_NothingDeleted()
+    {
+        var outcome = Replace(new FakeReplaceCalls
+        {
+            WindowsPath = true,
+            OnReplace = (_, target, backup) =>
+            {
+                File.Move(target, backup);
+                throw Win32(1177);
+            },
+        });
+        Assert.Equal(ReplaceStatus.OriginalAtBackup, outcome.Status);
+        Assert.Equal(Original, File.ReadAllBytes(outcome.Backup!));
+        Assert.Equal(Rewritten, File.ReadAllBytes(outcome.Temporary));
+        Assert.False(File.Exists(_target));
+    }
+
+    [Fact]
+    public void Replace_OtherError_Unchanged()
+    {
+        var outcome = Replace(new FakeReplaceCalls { WindowsPath = true, OnReplace = (_, _, _) => throw Win32(87) });
+        Assert.Equal(ReplaceStatus.Unchanged, outcome.Status);
+        Assert.Equal(Original, File.ReadAllBytes(_target));
+        Assert.Equal(["values.yaml"], Names());
+    }
+
+    [Fact]
+    public void Replace_ProbeThrows_Unknown_NothingDeleted()
+    {
+        var outcome = Replace(new FakeReplaceCalls
+        {
+            WindowsPath = true,
+            OnReplace = (_, _, _) => throw Win32(87),
+            AttributesThrow = p => p.EndsWith("values.yaml", StringComparison.Ordinal),
+        });
+        Assert.Equal(ReplaceStatus.Unknown, outcome.Status);
+        Assert.True(File.Exists(outcome.Temporary), "the temporary file was deleted");
+        Assert.Equal(Original, File.ReadAllBytes(_target));
+    }
+
+    [Fact]
+    public void Replace_BackupLeft_IsReplaced_WithTheBackup()
+    {
+        var outcome = Replace(new FakeReplaceCalls { WindowsPath = true, OnDelete = p => p.EndsWith(".tmp", StringComparison.Ordinal) ? false : null });
+        Assert.Equal(ReplaceStatus.Replaced, outcome.Status);
+        Assert.True(outcome.BackupLeft);
+        Assert.Equal(Original, File.ReadAllBytes(outcome.Backup!));
+        Assert.Equal(Rewritten, File.ReadAllBytes(_target));
+    }
+
+    [Fact]
+    public void Replace_RealBackupDeleted()
+    {
+        var outcome = Replace(new FakeReplaceCalls { WindowsPath = true });
+        Assert.Equal((ReplaceStatus.Replaced, false), (outcome.Status, outcome.BackupLeft));
+        Assert.Equal(["values.yaml"], Names());
+        Assert.Equal(Rewritten, File.ReadAllBytes(_target));
+    }
+
+    [Fact]
+    public void Replace_FinishedDespiteError_BackupKept()
+    {
+        var outcome = Replace(new FakeReplaceCalls
+        {
+            WindowsPath = true,
+            OnReplace = (source, target, backup) =>
+            {
+                File.Replace(source, target, backup);
+                throw Win32(87);
+            },
+        });
+        Assert.Equal((ReplaceStatus.Replaced, true), (outcome.Status, outcome.BackupLeft));
+        Assert.Equal(Original, File.ReadAllBytes(outcome.Backup!));
+    }
+
+    [WindowsFact]
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public void WindowsTempAcl_IsCurrentUserOnly()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+        var seen = new List<bool>();
+        Replace(new FakeReplaceCalls
+        {
+            AfterCreate = path =>
+            {
+                var security = new FileInfo(path).GetAccessControl();
+                var user = System.Security.Principal.WindowsIdentity.GetCurrent().User!;
+                var rules = security.GetAccessRules(true, true, typeof(System.Security.Principal.SecurityIdentifier));
+                seen.Add(security.AreAccessRulesProtected && rules.Count > 0
+                    && rules.Cast<System.Security.AccessControl.FileSystemAccessRule>().All(r =>
+                        r.AccessControlType == System.Security.AccessControl.AccessControlType.Allow && user.Equals(r.IdentityReference)));
+            },
+        });
+        Assert.Equal([true], seen);
+    }
+
+    [WindowsFact]
+    public void WindowsAttributes_HiddenKept()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+        File.SetAttributes(_target, File.GetAttributes(_target) | FileAttributes.Hidden);
+        var outcome = Replace(new FakeReplaceCalls());
+        Assert.Equal(ReplaceStatus.Replaced, outcome.Status);
+        Assert.True(File.GetAttributes(_target).HasFlag(FileAttributes.Hidden));
+    }
+}

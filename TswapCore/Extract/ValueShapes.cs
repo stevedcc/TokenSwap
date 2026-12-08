@@ -157,6 +157,30 @@ public static class ValueShapes
 
     // ------------------------------------------------------------------ V
 
+    private static readonly Regex ConnectionPassword =
+        new(@"(?:\A|;)[ \t]*(?:password|pwd|accountkey|sharedaccesskey)[ \t]*=", Options | RegexOptions.IgnoreCase);
+
+    /// <summary>
+    /// Brief B3a (#171), D6: a new secret's built-in <c>kind</c> from its value, the first that applies: <c>private-key</c>
+    /// (PEM), <c>connection-string</c> (a <c>;</c>-separated connection string with a password, or a URL with a password in
+    /// its user info), <c>token</c> (a JWT or a built-in vendor prefix); null for none. An operator prefix never sets it.
+    /// </summary>
+    public static string? BuiltInKind(string value)
+    {
+        var shapes = new List<ShapeMatch>();
+        Pem(value, shapes);
+        if (shapes.Count > 0)
+            return "private-key";
+        UrlPasswords(value, shapes);
+        if (shapes.Count > 0 || (value.Contains(';') && ConnectionPassword.IsMatch(value)))
+            return "connection-string";
+        BoundaryPrefix(value, "sk-", shapes);
+        BoundaryPrefix(value, "hf_", shapes);
+        if (shapes.Count > 0 || Jwt.IsMatch(value) || BuiltInVendor.IsMatch(value) || Aws.IsMatch(value))
+            return "token";
+        return null;
+    }
+
     /// <summary>V over D4's three copies of <paramref name="value"/>.</summary>
     public static bool Hits(string value, IReadOnlyList<string> operatorPrefixes) =>
         Copies(value).Any(c => Matches(c.Text, operatorPrefixes).Count > 0);

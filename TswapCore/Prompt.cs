@@ -160,7 +160,14 @@ Rules for fields:
   names the word (or, after `{{name}}` values are substituted, the token); rename the file, or pass a single secret with a plain `{{name}}` token instead
 - Alternatively, scan for `# tswap:` comments and construct `%CMD% run` commands
   with `--set` flags using `{{token}}` substitution
-- This allows agents to freely read config files without seeing secret values
+- This allows agents to freely read config files that hold only markers without seeing secret values
+- `%CMD% extract <files or folders>` stores the secrets in YAML files and rewrites each as a `# tswap:` marker,
+  inside tswap; you see names and line numbers, never a value. After a real run (not `--dry-run`) that exits 0 you
+  may read the `.yaml`, `.yml`, `.json` and `.jsonc` files it read; it says nothing about other files. After any
+  other outcome (exit 1, 2 or 3, or `--dry-run`), don't read any of the files you gave it until the user has checked
+  them: they may still hold plaintext secrets. Check them with `%CMD% check --plaintext --json <path>`: it has passed
+  only when it exits 0 and its JSON has a `scanned` member. That is necessary before then, not sufficient: it finds
+  only values the vault holds.
 
 ## Passing secrets to commands:
 Keep secret values out of a command's arguments where you can. In order of preference:

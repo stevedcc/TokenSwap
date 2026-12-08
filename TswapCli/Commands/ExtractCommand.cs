@@ -1,6 +1,7 @@
 using TswapCore;
 using TswapCore.Agent;
 using TswapCore.Extract;
+using TswapCore.Fingerprints;
 
 namespace TswapCli.Commands;
 
@@ -20,11 +21,17 @@ internal sealed class ExtractCommand : ICliCommand
 
     public bool RequiresSudo => false;
 
-    /// <summary>T72b opens no vault, and the <c>rule</c> commands must never resolve the user's config folder (B3: true).</summary>
-    public bool NeedsVault => false;
+    /// <summary>
+    /// Brief B3a (#171), D1: every scan opens the vault (metadata only); the <c>rule</c> commands never touch
+    /// <c>ctx.Storage</c>, so they still resolve no config folder.
+    /// </summary>
+    public bool NeedsVault => true;
 
     /// <summary>D8: hardening, replaced by in-process tests (the test host must stay dumpable).</summary>
     internal static Action<Action<string>> Harden = ProcessHardening.HardenExtract;
+
+    /// <summary>Test seam (B3a): handed each scan's result (the planned values and records are internal to the tests).</summary>
+    internal static Action<ExtractScanResult>? ResultObserverForTests;
 
     /// <summary>The file facts (null: the real ones; tests set it in <c>StaticSeamCollection</c> and reset it in <c>finally</c>).</summary>
     internal static IExtractFileFacts? FileFactsForTests;
@@ -49,7 +56,6 @@ internal sealed class ExtractCommand : ICliCommand
 
     public const string PrivilegeRefusal = "extract runs as the vault user, without sudo or elevation (an operator mode isn't built yet).";
 
-    public const string DryRunOnly = "'tswap extract' can only do a dry run in this version; run it with --dry-run.";
 
     /// <summary>D12's internal-error text: the exception's type name only, never its message.</summary>
     public static string InternalError(Exception ex) => $"extract stopped on an internal error ({ex.GetType().Name}); nothing was changed.";
@@ -86,26 +92,230 @@ internal sealed class ExtractCommand : ICliCommand
 
     public const string PrefixEmpty = "--prefix leaves nothing once it is made a name part ([a-z0-9_-]).";
 
+    /// <summary>
+    /// Brief B3a (#171), D1: privilege, options, the vault (metadata only, its own lines held until the matcher exists),
+    /// hardening after the unlock, the scan, the report rendered whole; a real run then writes the vault (D9) and the
+    /// files (D10) and renders the report again with the outcomes; the held lines are flushed before stdout.
+    /// </summary>
     private int Scan(CommandContext ctx, string[] args)
     {
         if (ctx.ElevationLookup?.Invoke() ?? Environment.IsPrivilegedProcess)
             throw new TswapException(PrivilegeRefusal);
         var (dryRun, json, prefix, paths) = Options(ctx, args);
-        if (!dryRun)
-            throw new TswapException(DryRunOnly);
-        Harden(line => ctx.Console.Error.WriteLine(line));
-        var request = new ExtractRequest(paths, ctx.Env.CurrentDirectory(), prefix, FileFactsForTests ?? ExtractFileFacts.Instance,
-            line => ctx.Console.Error.WriteLine(line));
-        var result = ExtractScan.Run(request);
-        var exit = ExitCode(result);
-        if (json)
-            ctx.Console.Out.WriteLine(System.Text.Json.JsonSerializer.Serialize(Json(result), CliJsonContext.Default.ExtractReport));
-        else
-            // Rendered whole before the first write, so a failure while rendering leaves stdout empty (exit 1 means empty).
-            foreach (var line in TextReport(result).ToList())
-                ctx.Console.Out.WriteLine(line);
-        return exit;
+        var store = ctx.Storage as RecordVaultStore ?? throw new TswapException("This command needs a record vault.");
+        // D1 (GLM r5 C-1): the vault's own lines are held from before the unlock and through the vault write, as B6's D8a.
+        var held = new HeldOutput();
+        var scope = store.HoldWarnings(held, held.Hold);
+        VaultView? view = null;
+        FingerprintKeys? keys = null;
+        SecretMatcher? matcher = null;
+        PlannedIndex? planned = null;
+        var flushed = false;
+        try
+        {
+            // D1.4: the run's only agent or broker connection; a refusal of the vault comes before any rules-file access.
+            var config = ctx.Storage.LoadConfig();
+            var key = ctx.Unlock(config);
+            view = ctx.OpenVault(key, held);
+            keys = FingerprintKeys.Derive(key);
+            matcher = FingerprintRedaction.Matcher(ctx, view, keys, "extract", changesFile: !dryRun);
+            try
+            {
+                // D1.5: hardening right after the unlock, before any input is read.
+                Harden(line => ctx.Console.Error.WriteLine(line));
+                var vault = new ExtractVaultView(view, keys, matcher);
+                var who = FieldWhoSource.Current(ctx, "extract");
+                var request = new ExtractRequest(paths, ctx.Env.CurrentDirectory(), prefix, Facts, line => ctx.Console.Error.WriteLine(line))
+                    { Vault = vault, RealRun = !dryRun, Who = who };
+                var result = ExtractScan.Run(request);
+                planned = result.Planned;
+                ResultObserverForTests?.Invoke(result);
+                // D1.10: the whole report rendered before anything is written: as a real run prints it if every write succeeds.
+                var report = Render(result, json, new Rendering(!dryRun, null), 1);
+                if (dryRun)
+                {
+                    flushed = true;
+                    FlushAll(ctx, held, view, matcher);
+                    foreach (var line in report)
+                        ctx.Console.Out.WriteLine(line);
+                    return ExitCode(result);
+                }
+                // D9: the vault write; any failure before Commit() returns is exit 1, no file written.
+                var writer = ExtractWrite.WriteVault(ctx, store, key, held, result, vault, who, matcher);
+                flushed = true;
+                return AfterCommit(ctx, writer, result, json, report, held, ref view, ref planned, matcher);
+            }
+            catch (TswapException ex)
+            {
+                // B6's post-matcher rule: a message is printed only through the vault matcher's RedactName.
+                throw new TswapException(matcher.RedactName(ex.Message), ex.ExitCode, ex);
+            }
+        }
+        finally
+        {
+            try
+            {
+                if (!flushed)
+                {
+                    try
+                    {
+                        FlushAll(ctx, held, view, matcher);
+                    }
+                    catch (Exception e) when (matcher is not null && e is not OperationCanceledException)
+                    {
+                        // An error is in flight; this one can't be redacted into it, so it is dropped.
+                    }
+                }
+            }
+            finally
+            {
+                scope.Dispose();
+                planned?.Dispose();
+                keys?.Dispose();
+                view?.Dispose();
+            }
+        }
     }
+
+    private static IExtractFileFacts Facts => FileFactsForTests ?? ExtractFileFacts.Instance;
+
+    /// <summary>
+    /// D1, after the vault commit (GLM C1, MiMo F3, controller ruling on MiMo r4 F1): the writer and the view disposed, the
+    /// files written (D10), the held lines flushed, the report rendered again and printed. Any exception from here is
+    /// caught here, never by T72b's wrapper: exit 3 and <see cref="ExtractWrite.PartialLine"/> on stderr, then step 10's
+    /// report only when nothing was printed, the failure was not in writing stdout, and every planned file was rewritten.
+    /// </summary>
+    private static int AfterCommit(CommandContext ctx, IExtractVaultWriter writer, ExtractScanResult result, bool json, List<string> first,
+        HeldOutput held, ref VaultView? view, ref PlannedIndex? planned, SecretMatcher matcher)
+    {
+        var writes = new List<FileWrite>();
+        var printing = false;
+        try
+        {
+            try
+            {
+                writer.Dispose();
+            }
+            finally
+            {
+                // The planned key is zeroed after staging, never before (GLM r2 M11); the view's scope closes inside this catch.
+                planned?.Dispose();
+                planned = null;
+                var opened = view;
+                view = null;
+                try
+                {
+                    FlushAll(ctx, held, opened, matcher);
+                }
+                finally
+                {
+                    opened?.Dispose();
+                }
+            }
+            ExtractWrite.WriteFiles(result.Rewrites, Facts, writes);
+            var final = Apply(result, writes);
+            var report = Render(final, json, new Rendering(true, writes.ToDictionary(w => w.Rewrite.File.Entry)) { RedactName = matcher.RedactName }, 2);
+            printing = true;
+            foreach (var line in report)
+                ctx.Console.Out.WriteLine(line);
+            // D10.4: a kept backup holds the original's plaintext beside the rewritten file: at least 3.
+            return writes.Any(w => w.Replace is { BackupLeft: true }) ? Math.Max(3, ExitCode(final)) : ExitCode(final);
+        }
+        catch (Exception)
+        {
+            var stored = result.Records.Count(r => r.IsNew);
+            var rewritten = writes.Count(w => w.Kind is FileWriteKind.Rewritten);
+            try
+            {
+                ctx.Console.Error.WriteLine(ExtractWrite.PartialLine(stored, rewritten, result.Rewrites.Count));
+            }
+            catch (Exception)
+            {
+                // Best effort.
+            }
+            // Strict reading (controller ruling on MiMo r3 I-1): step 10's report only if it tells the truth.
+            if (!printing && writes.Count == result.Rewrites.Count && writes.All(w => w.Kind is FileWriteKind.Rewritten))
+            {
+                try
+                {
+                    foreach (var line in first)
+                        ctx.Console.Out.WriteLine(line);
+                }
+                catch (Exception)
+                {
+                    // Best effort.
+                }
+            }
+            return 3;
+        }
+    }
+
+    /// <summary>D10/D11: the scan's result with each file's write outcome: a file not rewritten keeps its items in place.</summary>
+    private static ExtractScanResult Apply(ExtractScanResult result, List<FileWrite> writes)
+    {
+        var reasons = writes.Where(w => w.Kind is not FileWriteKind.Rewritten).ToDictionary(w => w.Rewrite.File.Entry,
+            w => w.Kind is FileWriteKind.Changed ? ItemReasons.Changed : ItemReasons.WriteFailed);
+        var files = result.Files.ToDictionary(f => f.Entry, f => reasons.TryGetValue(f.Entry, out var reason)
+            ? f with { Status = "unchanged", WriteReason = reason }
+            : f);
+        var map = new Dictionary<ExtractItem, ExtractItem>(ReferenceEqualityComparer.Instance);
+        foreach (var i in result.Items)
+        {
+            var item = i with { File = files[i.File.Entry] };
+            if (reasons.TryGetValue(i.File.Entry, out var reason) && ExtractPlan.IsCandidate(i))
+                item = item with { Judgement = item.Judgement with { Action = ItemAction.LeftInPlace, Reason = reason, CapabilityUrlCause = false } };
+            map[i] = item;
+        }
+        return result with
+        {
+            Files = [.. result.Files.Select(f => files[f.Entry])],
+            Items = [.. result.Items.Select(i => map[i])],
+            Notes = [.. result.Notes.Select(n => n with { File = files[n.File.Entry] })],
+            Suggestions = [.. result.Suggestions.Select(x => x with { Item = map[x.Item] })],
+            WouldAttach = [.. result.WouldAttach.Select(w => w with { Setting = map[w.Setting] })],
+        };
+    }
+
+    /// <summary>How a report is rendered: a real run's texts, and (the second rendering) each file's write.</summary>
+    private sealed record Rendering(bool Real, IReadOnlyDictionary<InputEntry, FileWrite>? Writes)
+    {
+        /// <summary>D10.4 (MiMo r5 I-2): a group name goes through the vault matcher's RedactName.</summary>
+        public Func<string, string> RedactName { get; init; } = static n => n;
+    }
+
+    /// <summary>The report as lines: the text report, or the one JSON document.</summary>
+    private static List<string> Render(ExtractScanResult result, bool json, Rendering rendering, int pass)
+    {
+        ReportTemplates.RenderFaultForTests?.Invoke(pass);
+        return json
+            ? [System.Text.Json.JsonSerializer.Serialize(Json(result, rendering), CliJsonContext.Default.ExtractReport)]
+            : TextReport(result, rendering).ToList();
+    }
+
+    /// <summary>B6's flush: the format 2 warning, the held lines redacted, then the conflict summary; without a matcher, one fixed line.</summary>
+    private static void FlushAll(CommandContext ctx, HeldOutput held, VaultView? view, SecretMatcher? matcher)
+    {
+        if (view is not null)
+            FingerprintTexts.WarnFormatTwo(ctx.Console.Error, ctx.Prefix, view.FormatTwoDecoded, FormatTwoUse.Read);
+        if (matcher is null || view is null)
+        {
+            if (held.Count > 0)
+                ctx.Console.Error.WriteLine(WithheldLine(ctx.Prefix, held.Count));
+            return;
+        }
+        foreach (var item in held.Items)
+        {
+            if (item.Record is { } record)
+                ConflictWarnings.ForSecret(ctx, record, matcher.RedactName);
+            else
+                ctx.Console.Error.WriteLine(Validation.TerminalSafeLine(matcher.RedactName(item.Text!)));
+        }
+        ConflictWarnings.Summary(ctx, view.LoadAll(FormatTwoRecords.Skip).Records, matcher.RedactName);
+    }
+
+    /// <summary>B6's withheld line, for extract: the held lines' count, and where to see them.</summary>
+    public static string WithheldLine(string prefix, int count) =>
+        $"⚠ {count} vault notice(s) withheld: tswap couldn't check them for stored values. Run '{prefix} conflicts' to see them.";
 
     /// <summary>D1.3: <c>--dry-run</c>, <c>--json</c> and <c>--prefix P</c>, strictly, anywhere before <c>--</c>.</summary>
     private (bool DryRun, bool Json, string? Prefix, List<string> Paths) Options(CommandContext ctx, string[] args)
@@ -178,7 +388,83 @@ internal sealed class ExtractCommand : ICliCommand
         _ => "suspicious",
     };
 
-    private static IEnumerable<string> TextReport(ExtractScanResult result)
+    /// <summary>D11: an item's line, in a real run at its line in the file as written (earlier collapsed scalars' breaks removed).</summary>
+    private static int LineOf(ExtractScanResult result, Rendering rendering, ScannedFile file, int line)
+    {
+        if (!rendering.Real || result.Rewrites.FirstOrDefault(r => r.File.Entry == file.Entry) is not { } rewrite)
+            return line;
+        if (rendering.Writes is { } writes && (!writes.TryGetValue(file.Entry, out var write) || write.Kind is not FileWriteKind.Rewritten))
+            return line;
+        var text = file.Entry.YamlText ?? "";
+        var shift = 0;
+        foreach (var edit in rewrite.Edits)
+            if (Breaks(text, 0, edit.Start) + 1 < line)
+                shift += edit.BreaksRemoved;
+        return line - shift;
+    }
+
+    /// <summary>The line breaks in a span (CRLF counts once, as YAML counts them).</summary>
+    private static int Breaks(string text, int start, int end)
+    {
+        var n = 0;
+        for (var i = start; i < end; i++)
+        {
+            if (text[i] == '\n' || (text[i] == '\r' && (i + 1 >= text.Length || text[i + 1] != '\n')))
+                n++;
+        }
+        return n;
+    }
+
+    private static RedactedText P(string path) => OutputRedaction.Path(path);
+
+    /// <summary>D10.4 and D11: a planned file's lines in the second rendering, before its items.</summary>
+    private static IEnumerable<string> FileLines(ScannedFile file, FileWrite write, Rendering rendering)
+    {
+        var path = file.DisplayPath;
+        if (write.Kind is FileWriteKind.Changed)
+        {
+            yield return ReportTemplates.Fill(ReportTemplates.FileChanged, path);
+            yield break;
+        }
+        if (write.Replace is not { } outcome)
+        {
+            yield return ReportTemplates.Fill(string.Format(ReportTemplates.FileNotRewritten, ReportTemplates.WriteFailedText), path);
+            yield break;
+        }
+        switch (outcome.Status)
+        {
+            case ReplaceStatus.Replaced when outcome.BackupLeft:
+                yield return ReportTemplates.Fill(ReportTemplates.BackupLeftLine, path, P(outcome.Backup!));
+                break;
+            case ReplaceStatus.Unchanged when outcome.Cause is UnchangedCause.Group:
+                var gid = outcome.Gid ?? 0;
+                var name = UnixGroups.Name(gid) is { } n ? rendering.RedactName(n) : gid.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                yield return ReportTemplates.Fill(string.Format(ReportTemplates.FileNotRewritten, ReportTemplates.GroupText), path, P(name));
+                break;
+            case ReplaceStatus.Unchanged when outcome.Cause is UnchangedCause.Mode:
+                yield return ReportTemplates.Fill(string.Format(ReportTemplates.FileNotRewritten, ReportTemplates.ModeText), path);
+                break;
+            case ReplaceStatus.Unchanged:
+                yield return ReportTemplates.Fill(string.Format(ReportTemplates.FileNotRewritten, ReportTemplates.WriteFailedText), path);
+                break;
+            case ReplaceStatus.OriginalAtBackup:
+                yield return ReportTemplates.Fill(string.Format(ReportTemplates.FileNotRewritten, ReportTemplates.OriginalAtBackupText), path,
+                    P(outcome.Backup!), P(outcome.Temporary), P(outcome.Backup!), P(outcome.Target));
+                break;
+            case ReplaceStatus.Unknown when outcome.Backup is { } backup:
+                yield return ReportTemplates.Fill(string.Format(ReportTemplates.FileNotRewritten, ReportTemplates.UnknownText), path,
+                    P(outcome.Target), P(outcome.Temporary), P(backup));
+                break;
+            case ReplaceStatus.Unknown:
+                yield return ReportTemplates.Fill(string.Format(ReportTemplates.FileNotRewritten, ReportTemplates.UnknownTextUnix), path,
+                    P(outcome.Target), P(outcome.Temporary));
+                break;
+        }
+        if (outcome.TemporaryLeft)
+            yield return ReportTemplates.Fill(ReportTemplates.TemporaryLeftLine, path, P(outcome.Temporary));
+    }
+
+    private static IEnumerable<string> TextReport(ExtractScanResult result, Rendering rendering)
     {
         foreach (var file in result.Files)
         {
@@ -195,13 +481,18 @@ internal sealed class ExtractCommand : ICliCommand
             }
             var items = result.Items.Where(i => i.File == file).ToList();
             var notes = result.Notes.Where(n => n.File == file).ToList();
-            if (items.Count == 0 && notes.Count == 0)
+            var fileLines = rendering.Writes is { } writes && writes.TryGetValue(entry, out var write) ? FileLines(file, write, rendering).ToList() : [];
+            if (items.Count == 0 && notes.Count == 0 && fileLines.Count == 0)
                 continue;
+            // GLM r5 M-1: a file's own lines come before its items.
+            foreach (var line in fileLines)
+                yield return line;
             yield return ReportTemplates.Fill(ReportTemplates.FileHeader, file.DisplayPath);
             var lines = items.Select(i => (Line: i.Line, Column: i.Column, Text: (IEnumerable<string>)
-                    [ItemLine(i), .. result.WouldAttach.Where(w => w.Setting == i).Select(w =>
+                    [ItemLine(i, rendering.Real, LineOf(result, rendering, file, i.Line)), .. result.WouldAttach.Where(w => w.Setting == i).Select(w =>
                         ReportTemplates.Fill(ReportTemplates.WouldAttach, w.TargetName, w.Field))]))
-                .Concat(notes.Where(n => n.Line is not null).Select(n => (Line: n.Line!.Value, Column: int.MaxValue, Text: (IEnumerable<string>)[NoteLine(n)])))
+                .Concat(notes.Where(n => n.Line is not null).Select(n => (Line: n.Line!.Value, Column: int.MaxValue, Text: (IEnumerable<string>)
+                    [NoteLine(n, LineOf(result, rendering, file, n.Line!.Value))])))
                 .OrderBy(l => l.Line).ThenBy(l => l.Column);
             foreach (var line in lines.SelectMany(l => l.Text))
                 yield return line;
@@ -215,7 +506,7 @@ internal sealed class ExtractCommand : ICliCommand
             foreach (var suggestion in result.Suggestions)
             {
                 yield return ReportTemplates.Fill(string.Format(ReportTemplates.SettingLine, suggestion.Shape), suggestion.Item.File.DisplayPath,
-                    suggestion.Item.Line, suggestion.LocationKey, suggestion.Item.Name!);
+                    LineOf(result, rendering, suggestion.Item.File, suggestion.Item.Line), suggestion.LocationKey, suggestion.Item.Name!);
                 yield return suggestion.RuleEntry is { } entry
                     ? ReportTemplates.Fill(ReportTemplates.RuleLine, entry)
                     : string.Format(ReportTemplates.RuleNoteLine, suggestion.RuleNote);
@@ -223,86 +514,153 @@ internal sealed class ExtractCommand : ICliCommand
         }
         var c = Counts(result);
         yield return "";
-        yield return ReportTemplates.Fill(string.Format(ReportTemplates.Summary,
+        object[] numbers = c.Vault > 0
+            ? [c.Converted, c.New, c.Run, c.Vault, c.LeftInPlace, c.NotStored, c.Suspicious, c.FilesNotRead, c.Other]
+            : [c.Converted, c.New, c.Run, c.LeftInPlace, c.NotStored, c.Suspicious, c.FilesNotRead, c.Other];
+        yield return ReportTemplates.Fill(string.Format(rendering.Real ? ReportTemplates.RealSummary : ReportTemplates.Summary,
                 c.LeftInPlace == 1 ? "plaintext secret" : "plaintext secrets", c.Suspicious == 1 ? "suspicious value" : "suspicious values",
-                c.FilesNotRead == 1 ? "file" : "files", c.Other == 1 ? "file" : "files"),
-            c.Converted, c.New, c.Reused, c.LeftInPlace, c.NotStored, c.Suspicious, c.FilesNotRead, c.Other);
+                c.FilesNotRead == 1 ? "file" : "files", c.Other == 1 ? "file" : "files", c.Vault > 0 ? ReportTemplates.VaultClause : ""),
+            numbers);
         if (result.GitWorkTree)
             yield return ReportTemplates.GitWarning;
-        yield return ReportTemplates.DryRunLine;
+        if (!rendering.Real)
+            yield return ReportTemplates.DryRunLine;
         if (RulesLine(result.OperatorRules) is { } rulesLine)
             yield return rulesLine;
     }
 
-    private static string NoteLine(ExtractNote note)
+    private static string NoteLine(ExtractNote note, int line)
     {
+        if (note.Code == ExtractFields.ConsumersSkipped)
+            return ReportTemplates.Fill(ReportTemplates.ConsumersSkipped, line, note.KeyPathText, note.Name!);
         var text = note.Reason == "never-suggest"
             ? note.Location is null ? ReportTemplates.NeverSuggestNoteUnprintable : ReportTemplates.NeverSuggestNote
             : ReportTemplates.NoteTexts[note.Reason];
         var template = string.Format(ReportTemplates.Note, text);
         return note.Reason == "never-suggest" && note.Location is { } location
-            ? ReportTemplates.Fill(template, note.Line!.Value, note.KeyPathText, location)
-            : ReportTemplates.Fill(template, note.Line!.Value, note.KeyPathText);
+            ? ReportTemplates.Fill(template, line, note.KeyPathText, location)
+            : ReportTemplates.Fill(template, line, note.KeyPathText);
     }
 
-    private static string ItemLine(ExtractItem item)
+    private static string ItemLine(ExtractItem item, bool real, int line)
     {
+        string T(string template) => real ? ReportTemplates.Real(template) : template;
         switch (item.Action)
         {
+            case ItemAction.Converted when item.Reused is "previous":
+                return ReportTemplates.Fill(T(item.Burned ? ReportTemplates.ConvertedPreviousBurned : ReportTemplates.ConvertedPrevious),
+                    line, item.KeyPathText, item.Name!, item.Name!);
             case ItemAction.Converted:
                 var template = item.Reused == "run" ? ReportTemplates.ConvertedRun
+                    : item.Reused == "vault" ? item.Burned ? ReportTemplates.ConvertedVaultBurned : ReportTemplates.ConvertedVault
                     : item.Judgement.CapabilityUrlCause ? ReportTemplates.ConvertedCapability
                     : ReportTemplates.ConvertedNew;
-                return ReportTemplates.Fill(template, item.Line, item.KeyPathText, item.Name!);
+                return ReportTemplates.Fill(T(template), line, item.KeyPathText, item.Name!);
+            case ItemAction.LeftInPlace when item.SetAsideOn is { } secret:
+                return ReportTemplates.Fill(T(ReportTemplates.SetAside), line, item.KeyPathText, secret, secret);
             case ItemAction.LeftInPlace when item.Reason == ItemReasons.NotStorable:
-                return ReportTemplates.Fill(ReportTemplates.NotStored, item.Line, item.KeyPathText);
+                return ReportTemplates.Fill(T(ReportTemplates.NotStored), line, item.KeyPathText);
+            case ItemAction.LeftInPlace when item.Reason == ItemReasons.Changed:
+                // D11: a changed file's item has no advice (run extract again).
+                return ReportTemplates.Fill(string.Format(T(ReportTemplates.LeftStoredNoAdvice), ReportTemplates.ChangedSentence), line, item.KeyPathText,
+                    item.Name!);
             case ItemAction.LeftInPlace:
-                var sentence = ReportTemplates.ReasonSentences[item.Reason!];
-                if (item.AdviceKey is { } k)
+                var sentence = item.TooLong ? ExtractPlan.TooLongSentence : ReportTemplates.ReasonSentences[item.Reason!];
+                // D11 (GLM r2 M5): these reasons, and excluded-shape under a Kubernetes data: key, are moved out by hand.
+                var movesOut = ReportTemplates.MovesOut(item.Reason!)
+                    || (item.Reason == ItemReasons.ExcludedShape && item.Judgement.Hits.HasFlag(RuleHits.Kubernetes)
+                        && Detection.IsKubernetesDataPath(item.Path, out var underData) && underData);
+                if (item.AdviceKey is { } k && !movesOut)
                 {
                     var edit = item.File.Entry.Format is InputFormat.Json ? ReportTemplates.EditJson : ReportTemplates.EditYaml;
-                    return ReportTemplates.Fill(string.Format(ReportTemplates.LeftStored, sentence, edit), item.Line, item.KeyPathText, item.Name!, k, item.Name!);
+                    return ReportTemplates.Fill(string.Format(T(ReportTemplates.LeftStored), sentence, edit), line, item.KeyPathText, item.Name!, k, item.Name!);
                 }
-                return ReportTemplates.Fill(string.Format(ReportTemplates.LeftStored, sentence, ReportTemplates.MoveOut), item.Line, item.KeyPathText, item.Name!);
+                var advice = item.Reason == ItemReasons.K8sData
+                    ? item.Decoded ? ReportTemplates.K8sDecoded : ReportTemplates.K8sAsWritten
+                    : ReportTemplates.MoveOut;
+                return ReportTemplates.Fill(string.Format(T(ReportTemplates.LeftStored), sentence, advice), line, item.KeyPathText, item.Name!);
             default:
-                return ReportTemplates.Fill(ReportTemplates.Suspicious, item.Line, item.KeyPathText);
+                return ReportTemplates.Fill(T(ReportTemplates.Suspicious), line, item.KeyPathText);
         }
     }
 
-    private sealed record SummaryCounts(int Converted, int New, int Reused, int LeftInPlace, int NotStored, int Suspicious, int FilesRead,
-        int FilesNotRead, int Other);
+    /// <summary>D11 (B3a): <see cref="Run"/> counts <c>reused: run</c>, <see cref="Vault"/> <c>vault</c> and <c>previous</c>.</summary>
+    private sealed record SummaryCounts(int Converted, int New, int Run, int Vault, int LeftInPlace, int NotStored, int Suspicious, int FilesRead,
+        int FilesNotRead, int Other)
+    {
+        public int Reused => Run + Vault;
+    }
 
     private static SummaryCounts Counts(ExtractScanResult result)
     {
         var converted = result.Items.Where(i => i.Action is ItemAction.Converted).ToList();
-        return new(converted.Count, converted.Count(i => i.Reused != "run"), converted.Count(i => i.Reused == "run"),
+        return new(converted.Count, converted.Count(i => i.Reused == "new"), converted.Count(i => i.Reused == "run"),
+            converted.Count(i => i.Reused is "vault" or "previous"),
             result.Items.Count(i => i.Action is ItemAction.LeftInPlace),
             result.Items.Count(i => i.Action is ItemAction.LeftInPlace && i.Reason == ItemReasons.NotStorable),
             result.Items.Count(i => i.Action is ItemAction.Suspicious),
             result.Files.Count(f => f.Read), result.Files.Count(f => !f.Read), result.OtherFilesNotRead);
     }
 
-    private static ExtractReport Json(ExtractScanResult result)
+    /// <summary>D10.4's --json notes for one write (none for a plain Replaced or Unchanged).</summary>
+    private static IEnumerable<ExtractNoteJson> OutcomeNotes(ScannedFile file, FileWrite write)
+    {
+        if (write.Replace is not { } o)
+            yield break;
+        static string S(string path) => Validation.TerminalSafeLine(path);
+        ExtractNoteJson Note(string code, ExtractCopiesJson? copies) =>
+            new(code, file.DisplayPath.Text, null, null, null, null, null) { Copies = copies };
+        switch (o.Status)
+        {
+            case ReplaceStatus.Replaced when o.BackupLeft:
+                yield return Note("backup-left", new ExtractCopiesJson(S(o.Target), null, S(o.Backup!)));
+                break;
+            case ReplaceStatus.Unchanged when o.Cause is UnchangedCause.Group:
+                yield return Note("group-not-kept", null);
+                break;
+            case ReplaceStatus.Unchanged when o.Cause is UnchangedCause.Mode:
+                yield return Note("mode-not-kept", null);
+                break;
+            case ReplaceStatus.OriginalAtBackup:
+                yield return Note("original-at-backup", new ExtractCopiesJson(S(o.Target), S(o.Temporary), S(o.Backup!)));
+                break;
+            case ReplaceStatus.Unknown:
+                yield return Note("replace-unknown", new ExtractCopiesJson(S(o.Target), S(o.Temporary), o.Backup is { } b ? S(b) : null));
+                break;
+        }
+        if (o.TemporaryLeft)
+            yield return Note("temporary-left", new ExtractCopiesJson(null, S(o.Temporary), null));
+    }
+
+    private static ExtractReport Json(ExtractScanResult result, Rendering rendering)
     {
         var c = Counts(result);
         var files = result.Files.Select(f => new ExtractFileJson(f.DisplayPath.Text, f.Status,
-            f.Read ? null : f.Entry.Reason, f.Read ? null : f.Entry.Line, f.Read ? null : f.Entry.Column)).ToList();
+            f.Read ? f.WriteReason : f.Entry.Reason, f.Read ? null : f.Entry.Line, f.Read ? null : f.Entry.Column)).ToList();
         var items = new List<ExtractItemJson>();
         foreach (var i in result.Items)
         {
-            items.Add(new ExtractItemJson(i.File.DisplayPath.Text, i.Line, i.Column, i.KeyPathText.Text,
-                i.Document, i.Duplicate, ActionText(i.Action), i.Judgement.CapabilityUrlCause ? "capability-url" : null, i.Name?.Text,
-                i.Name is null ? null : i.Reused, i.Action is ItemAction.LeftInPlace ? i.Reason : null, null));
+            var line = LineOf(result, rendering, i.File, i.Line);
+            items.Add(new ExtractItemJson(i.File.DisplayPath.Text, line, i.Column, i.KeyPathText.Text,
+                i.Document, i.Duplicate, ActionText(i.Action), i.Judgement.CapabilityUrlCause ? "capability-url" : null, (i.Name ?? i.SetAsideOn)?.Text,
+                i.Name is null || i.Reason is ItemReasons.Elsewhere ? null : i.Reused, i.Action is ItemAction.LeftInPlace ? i.Reason : null, null));
             foreach (var w in result.WouldAttach.Where(w => w.Setting == i))
-                items.Add(new ExtractItemJson(i.File.DisplayPath.Text, i.Line, i.Column, i.KeyPathText.Text, i.Document, i.Duplicate,
+                items.Add(new ExtractItemJson(i.File.DisplayPath.Text, line, i.Column, i.KeyPathText.Text, i.Document, i.Duplicate,
                     "would-attach", null, w.TargetName.Text, null, null, w.Field.Text));
         }
-        var notes = result.Notes.Select(n => new ExtractNoteJson("attach-refused", n.File.DisplayPath.Text, n.Line, n.KeyPathText.Text,
-            n.Document, n.Duplicate, n.Reason)).ToList();
-        var settings = result.Suggestions.Select(x => new ExtractSettingJson(x.Item.File.DisplayPath.Text, x.Item.Line,
-            x.Item.KeyPathText.Text, x.Item.Document, x.Item.Duplicate, x.Item.Name!.Text, x.Shape, x.Rule, x.RuleNote)).ToList();
-        return new ExtractReport(true, result.GitWorkTree, result.OperatorRules.StatusText, result.OperatorRules.Reason, files, items, notes, settings,
-            new ExtractSummaryJson(c.Converted, c.New, c.Reused, c.LeftInPlace, c.NotStored, c.Suspicious, c.FilesRead, c.FilesNotRead, c.Other));
+        var notes = result.Notes.Select(n => n.Code == ExtractFields.ConsumersSkipped
+            ? new ExtractNoteJson(n.Code, n.File.DisplayPath.Text, LineOf(result, rendering, n.File, n.Line!.Value), n.KeyPathText.Text, n.Document,
+                n.Duplicate, null, n.Name!.Text)
+            : new ExtractNoteJson(n.Code, n.File.DisplayPath.Text, n.Line, n.KeyPathText.Text, n.Document, n.Duplicate, n.Reason)).ToList();
+        if (rendering.Writes is { } writes)
+            foreach (var file in result.Files)
+                if (writes.TryGetValue(file.Entry, out var write))
+                    notes.AddRange(OutcomeNotes(file, write));
+        var settings = result.Suggestions.Select(x => new ExtractSettingJson(x.Item.File.DisplayPath.Text,
+            LineOf(result, rendering, x.Item.File, x.Item.Line), x.Item.KeyPathText.Text, x.Item.Document, x.Item.Duplicate, x.Item.Name!.Text, x.Shape,
+            x.Rule, x.RuleNote)).ToList();
+        return new ExtractReport(!rendering.Real, result.GitWorkTree, result.OperatorRules.StatusText, result.OperatorRules.Reason, files, items, notes,
+            settings, new ExtractSummaryJson(c.Converted, c.New, c.Reused, c.LeftInPlace, c.NotStored, c.Suspicious, c.FilesRead, c.FilesNotRead, c.Other));
     }
 
     // ------------------------------------------------------------------ extract rule

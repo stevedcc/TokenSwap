@@ -58,7 +58,9 @@ public class SettingShapesTests
         { "auth_host: 127.1", null },
         { "auth_host: 10.1", null },
         { "auth_host: 127.0.1", null },
-        { "auth_host: 0x7f.1", null },
+        // Brief B3a (controller ruling 2026-12-07, input only): quoted, so the item still converts; plain, this number-shaped
+        // str/str value is style-not-exact under B3a's trial fill (ExtractPlanTests.NumberShapedStr pins that).
+        { "auth_host: \"0x7f.1\"", null },
     };
 
     [Theory]
@@ -135,11 +137,15 @@ public class SettingShapesTests
         Assert.Equal(["token_issuer"], settings.Select(s => s.GetProperty("keyPath").GetString()));
     }
 
+    /// <summary>
+    /// Changed by brief B3a (owner-sanctioned 2026-12-07): each value equals the other's, a value this run stores, so both
+    /// get rule F (D4), and an F hit is a never-suggest cause.
+    /// </summary>
     [Fact]
-    public void TwoSettingsBothTwelve_BothSuggested()
+    public void TwoSettingsBothTwelve_NeitherSuggested_FromEachOthersPlannedValue()
     {
         using var f = new ScanFixture();
-        Assert.Equal(2, Settings(f, "token: q9z\ntoken_length: 12\npassword_length: 12\n").Count);
+        Assert.Empty(Settings(f, "token: q9z\ntoken_length: 12\npassword_length: 12\n"));
     }
 
     [Fact]

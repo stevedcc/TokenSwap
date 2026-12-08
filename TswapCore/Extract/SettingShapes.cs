@@ -165,8 +165,9 @@ public static class SettingShapes
 
     /// <summary>D10 over a scan's items.</summary>
     public static Settings Run(IReadOnlyList<ExtractItem> items, OutputRedaction redaction, OperatorRules operatorRules,
-        ProcessHardening.Platform platform, IReadOnlyList<ScannedFile> files)
+        ProcessHardening.Platform platform, IReadOnlyList<ScannedFile> files, IExtractVault? vault = null)
     {
+        vault ??= ExtractVault.Empty;
         var settings = new Settings([], [], []);
         var values = items.Where(i => i.Source is ItemSource.Value && i.Scalar is not null).ToList();
         var candidates = new Dictionary<ExtractItem, Candidate>();
@@ -176,7 +177,7 @@ public static class SettingShapes
         var suggested = new Dictionary<ExtractItem, IReadOnlyList<Target>>();
         foreach (var (item, candidate) in candidates)
         {
-            if (NeverSuggest(item, items, redaction))
+            if (NeverSuggest(item, items, redaction, vault))
                 continue;
             var targets = Targets(item, candidate, values, candidates, redaction);
             if (targets.Count == 0)
@@ -195,7 +196,7 @@ public static class SettingShapes
                 entry is null ? null : $"sudo tswap extract rule add attach-setting '{entry.Text}'", entry, note));
         }
         if (operatorRules.Status is OperatorRulesStatus.Applied)
-            Attach(items, files, operatorRules.Content.AttachSettings, candidates, suggested, redaction, settings);
+            Attach(items, files, operatorRules.Content.AttachSettings, candidates, suggested, redaction, settings, vault);
         return settings;
     }
 
@@ -209,13 +210,15 @@ public static class SettingShapes
         return IsSettingKey(words) && Shape(value, words) is { } shape ? new Candidate(item, shape, words) : null;
     }
 
-    /// <summary>D10's never-suggest causes (vault-free).</summary>
-    internal static bool NeverSuggest(ExtractItem item, IReadOnlyList<ExtractItem> all, OutputRedaction redaction)
+    /// <summary>D10's never-suggest causes; from B3a (D4) also an F hit and a value holding a stored value.</summary>
+    internal static bool NeverSuggest(ExtractItem item, IReadOnlyList<ExtractItem> all, OutputRedaction redaction, IExtractVault? vault = null)
     {
         var j = item.Judgement;
-        if ((j.Hits & (RuleHits.V | RuleHits.Entropy | RuleHits.Kubernetes | RuleHits.CapabilityUrl | RuleHits.CapabilityWord)) != 0)
+        if ((j.Hits & (RuleHits.V | RuleHits.Entropy | RuleHits.Kubernetes | RuleHits.CapabilityUrl | RuleHits.CapabilityWord | RuleHits.F)) != 0)
             return true;
         if (j.Row is not TableRow.None || item.Value is not { } value || FieldSecretCheck.LooksRandom(value))
+            return true;
+        if (vault is not null && FieldSecretCheck.Refusal(vault.Index, null, "x", "x", value) is not null)
             return true;
         var segments = item.Path.Segments();
         if (segments.Any(s => s.Text is { } t && KeyWords.Words(t).Any(w => PinWords.Any(w.StartsWith))))
@@ -324,7 +327,7 @@ public static class SettingShapes
     /// <summary>The applied file's attach entries for the inputs read: would-attach items, or one attach-refused note each.</summary>
     private static void Attach(IReadOnlyList<ExtractItem> items, IReadOnlyList<ScannedFile> files, IReadOnlyList<AttachEntry> entries,
         Dictionary<ExtractItem, Candidate> candidates, Dictionary<ExtractItem, IReadOnlyList<Target>> suggested, OutputRedaction redaction,
-        Settings settings)
+        Settings settings, IExtractVault vault)
     {
         foreach (var entry in entries)
         {
@@ -358,7 +361,7 @@ public static class SettingShapes
                 var words = lastKey is null ? [] : KeyWords.Words(lastKey);
                 var reason = item is null || !item.Judgement.Hits.HasFlag(RuleHits.K) || item.Judgement.Row is not TableRow.None || !IsSettingKey(words)
                         ? "not-a-setting-key"
-                    : NeverSuggest(item, items, redaction) ? "never-suggest"
+                    : NeverSuggest(item, items, redaction, vault) ? "never-suggest"
                     : !candidates.ContainsKey(item) ? "no-shape"
                     : "no-target";
                 var printable = AttachEntry.LocationReason(entry.Location) is null && !redaction.Matches(entry.KeyPart);
