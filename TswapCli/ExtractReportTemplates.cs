@@ -74,7 +74,7 @@ internal static class ReportTemplates
 
     /// <summary>Brief B3a (#171), D11: a real run's summary.</summary>
     public const string RealSummary =
-        "Summary: <n> converted (<n> new, <n> same value as earlier in this run{4}), <n> {0} left in place (<n> not stored), <n> {1} not stored, <n> {2} not read, <n> other {3} not read (extract reads YAML and JSON only).";
+        "Summary: <n> converted (<n> new, <n> same value as earlier in this run{4}){5}, <n> {0} left in place (<n> not stored), <n> {1} not stored, <n> {2} not read, <n> other {3} not read (extract reads YAML and JSON only).";
 
     /// <summary>
     /// Brief B3a (#171), D11: an item template as a real run prints it: without <c>: would convert</c>, "would be left in
@@ -107,6 +107,9 @@ internal static class ReportTemplates
 
     /// <summary>D11 (B3a): the summary's <c>{4}</c> when a converted item reuses a vault value.</summary>
     public const string VaultClause = ", <n> already in the vault";
+
+    /// <summary>Brief B3b (#171), D7: the real summary's <c>{5}</c> when a run attached any setting (empty otherwise).</summary>
+    public const string AttachedClause = ", <n> kept as settings";
 
     /// <summary>Test seam (B3a, D1.10): called before each rendering of the report (1: before any write; 2: after them).</summary>
     internal static Action<int>? RenderFaultForTests;
@@ -256,7 +259,9 @@ internal static class ReportTemplates
                         foreach (var e in new[] { "", VaultClause })
                         {
                             lines.Add(string.Format(Summary, a, b, c, d, e));
-                            lines.Add(string.Format(RealSummary, a, b, c, d, e));
+                            // Brief B3b (#171), D7: a real summary with and without the attached clause.
+                            foreach (var attached in new[] { "", AttachedClause })
+                                lines.Add(string.Format(RealSummary, a, b, c, d, e, attached));
                         }
         // Brief B3a (#171), D11: every item line as a real run prints it, and the file lines of D10.4.
         lines.AddRange(lines.Where(l => l.StartsWith("  ", StringComparison.Ordinal)).Select(Real).ToList());

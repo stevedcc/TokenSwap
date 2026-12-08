@@ -530,12 +530,17 @@ internal sealed class ExtractCommand : ICliCommand
         }
         var c = Counts(result);
         yield return "";
-        object[] numbers = c.Vault > 0
-            ? [c.Converted, c.New, c.Run, c.Vault, c.LeftInPlace, c.NotStored, c.Suspicious, c.FilesNotRead, c.Other]
-            : [c.Converted, c.New, c.Run, c.LeftInPlace, c.NotStored, c.Suspicious, c.FilesNotRead, c.Other];
+        // Brief B3b (#171), D7: the attached count right after the converted parenthesis's numbers, only when printed.
+        var attachedClause = rendering.Real && c.Attached > 0;
+        object[] numbers =
+        [
+            c.Converted, c.New, c.Run, .. c.Vault > 0 ? new object[] { c.Vault } : [], .. attachedClause ? new object[] { c.Attached } : [],
+            c.LeftInPlace, c.NotStored, c.Suspicious, c.FilesNotRead, c.Other,
+        ];
         yield return ReportTemplates.Fill(string.Format(rendering.Real ? ReportTemplates.RealSummary : ReportTemplates.Summary,
                 c.LeftInPlace == 1 ? "plaintext secret" : "plaintext secrets", c.Suspicious == 1 ? "suspicious value" : "suspicious values",
-                c.FilesNotRead == 1 ? "file" : "files", c.Other == 1 ? "file" : "files", c.Vault > 0 ? ReportTemplates.VaultClause : ""),
+                c.FilesNotRead == 1 ? "file" : "files", c.Other == 1 ? "file" : "files", c.Vault > 0 ? ReportTemplates.VaultClause : "",
+                attachedClause ? ReportTemplates.AttachedClause : ""),
             numbers);
         if (result.GitWorkTree)
             yield return ReportTemplates.GitWarning;
@@ -618,6 +623,9 @@ internal sealed class ExtractCommand : ICliCommand
     private sealed record SummaryCounts(int Converted, int New, int Run, int Vault, int LeftInPlace, int NotStored, int Suspicious, int FilesRead,
         int FilesNotRead, int Other)
     {
+        /// <summary>Brief B3b (#171), D7: the attached locations (each attached item is one).</summary>
+        public int Attached { get; init; }
+
         public int Reused => Run + Vault;
     }
 
@@ -629,7 +637,8 @@ internal sealed class ExtractCommand : ICliCommand
             result.Items.Count(i => i.Action is ItemAction.LeftInPlace),
             result.Items.Count(i => i.Action is ItemAction.LeftInPlace && i.Reason == ItemReasons.NotStorable),
             result.Items.Count(i => i.Action is ItemAction.Suspicious),
-            result.Files.Count(f => f.Read), result.Files.Count(f => !f.Read), result.OtherFilesNotRead);
+            result.Files.Count(f => f.Read), result.Files.Count(f => !f.Read), result.OtherFilesNotRead)
+            { Attached = result.Items.Count(i => i.Action is ItemAction.Attached) };
     }
 
     /// <summary>D10.4's --json notes for one write (none for a plain Replaced or Unchanged).</summary>
@@ -671,6 +680,14 @@ internal sealed class ExtractCommand : ICliCommand
         foreach (var i in result.Items)
         {
             var line = LineOf(result, rendering, i.File, i.Line);
+            // Brief B3b (#171), D7: an attached item is one item per surviving attachment; its own item isn't printed.
+            if (i.Action is ItemAction.Attached)
+            {
+                foreach (var a in result.Attached.Where(a => ReferenceEquals(a.Setting, i)))
+                    items.Add(new ExtractItemJson(i.File.DisplayPath.Text, line, i.Column, i.KeyPathText.Text, i.Document, i.Duplicate,
+                        "attached", null, a.TargetName.Text, null, null, a.Field.Text));
+                continue;
+            }
             items.Add(new ExtractItemJson(i.File.DisplayPath.Text, line, i.Column, i.KeyPathText.Text,
                 i.Document, i.Duplicate, ActionText(i.Action), i.Judgement.CapabilityUrlCause ? "capability-url" : null, (i.Name ?? i.SetAsideOn)?.Text,
                 i.Name is null || i.Reason is ItemReasons.Elsewhere ? null : i.Reused, i.Action is ItemAction.LeftInPlace ? i.Reason : null, null));
@@ -681,6 +698,10 @@ internal sealed class ExtractCommand : ICliCommand
         var notes = result.Notes.Select(n => n.Code == ExtractFields.ConsumersSkipped
             ? new ExtractNoteJson(n.Code, n.File.DisplayPath.Text, LineOf(result, rendering, n.File, n.Line!.Value), n.KeyPathText.Text, n.Document,
                 n.Duplicate, null, n.Name!.Text)
+            : ReportTemplates.FieldNoteTexts.ContainsKey(n.Code)
+                // Brief B3b (#171), D7: a field note names its target, field and (field-kept) label; no reason.
+                ? new ExtractNoteJson(n.Code, n.File.DisplayPath.Text, LineOf(result, rendering, n.File, n.Line!.Value), n.KeyPathText.Text,
+                    n.Document, n.Duplicate, null, n.Name!.Text) { Field = n.Field!.Text, Label = n.Label?.Text }
             : new ExtractNoteJson(n.Code, n.File.DisplayPath.Text, n.Line, n.KeyPathText.Text, n.Document, n.Duplicate, n.Reason)).ToList();
         if (rendering.Writes is { } writes)
             foreach (var file in result.Files)
