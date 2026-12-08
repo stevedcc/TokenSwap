@@ -1354,7 +1354,9 @@ storing it. This happens only when every condition of a suggestion still holds a
 `would attach (if the value is the one typed at rule add) to NAME as field FIELD`. A real run prints the value as
 `✓ line N  KEY: kept in place as a setting (an operator rule; not stored)`, then `attached to NAME as field FIELD` for
 each secret it went to. The field is labelled `extract:<id>` (the entry's id; `tswap field show NAME --history` shows
-it). The file's text at that value is not changed, and a run with the same value later changes nothing. Values that
+it). The file's text at that value is not changed, and a run with the same value later changes nothing. Attaching works in JSON
+and JSONC files too: the MAC is over the decoded string (for a number, its text as written), and the file's bytes at
+that value, escapes included, are not changed. Values that
 don't attach:
 - a value that differs from the one typed at `rule add` (or a vault key that changed) gets the note `the value, or the
   vault key, differs from the one typed at rule add; if the setting is right, add the location again`, and is stored
