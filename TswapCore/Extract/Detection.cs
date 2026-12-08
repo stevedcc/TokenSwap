@@ -40,6 +40,13 @@ public static class ItemReasons
     public const string Position = "position";
     public const string Block = "block";
     public const string Key = "key";
+
+    // Brief B3a (#171), D11's five new reasons.
+    public const string StyleNotExact = "style-not-exact";
+    public const string TypeConflict = "type-conflict";
+    public const string Elsewhere = "elsewhere";
+    public const string Changed = "changed";
+    public const string WriteFailed = "write-failed";
 }
 
 /// <summary>

@@ -209,6 +209,10 @@ public class ExtractCommandTests
         f.Write(".git/config.yaml", "password: x\n");
     }
 
+    /// <summary>
+    /// Brief B3a (owner-sanctioned 2026-12-07): every consumers line holds the planned value v (of pass_hunter2) inside
+    /// "values", and D6's check matches stored values at any length, so each carrying item gets a consumers-skipped note.
+    /// </summary>
     [Fact]
     public void TheFixedFolder_TextReport()
     {
@@ -220,13 +224,19 @@ public class ExtractCommandTests
         Assert.Equal("""
             app/values.yaml:
               ✓ line 2  db.password -> app-values-db-password (new): would convert
+              · line 2  db.password: not recorded in app-values-db-password's consumers field (too long, a character a field can't hold, or a stored value in it)
               ⚠ line 4  db.note -> app-values-db-note: plaintext secret would be left in place (would be stored). A literal or folded block tswap can't write back yet. Edit that value to a marker by hand (note: ""  # tswap: app-values-db-note) or move it out, before anything else reads this file.
+              · line 4  db.note: not recorded in app-values-db-note's consumers field (too long, a character a field can't hold, or a stored value in it)
               ⚠ line 6  db.existingSecret -> app-values-db-existingsecret: plaintext secret would be left in place (would be stored). It has a secret's shape, a stored secret's value or a place in a Kubernetes Secret, but sits where tswap doesn't convert values. Edit that value to a marker by hand (existingSecret: ""  # tswap: app-values-db-existingsecret) or move it out, before anything else reads this file.
+              · line 6  db.existingSecret: not recorded in app-values-db-existingsecret's consumers field (too long, a character a field can't hold, or a stored value in it)
               ✓ line 7  backup_password -> app-values-db-password (same value as earlier in this run): would convert
+              · line 7  backup_password: not recorded in app-values-db-password's consumers field (too long, a character a field can't hold, or a stored value in it)
               ✓ line 8  alerts -> app-values-alerts (new; a capability URL): would convert
+              · line 8  alerts: not recorded in app-values-alerts's consumers field (too long, a character a field can't hold, or a stored value in it)
               ? line 9  note: may be a secret; would not be stored. If it is one, store it with 'tswap ingest' and replace it by hand.
               ? line 10  (comment): may be a secret; would not be stored. If it is one, store it with 'tswap ingest' and replace it by hand.
               ✓ line 11  [key] -> app-values-key (new): would convert
+              · line 11  [key]: not recorded in app-values-key's consumers field (too long, a character a field can't hold, or a stored value in it)
             b.json:
               ⚠ line 1  password: plaintext secret would be left in place, not stored: tswap can't store this value exactly. Move it out by hand, before anything else reads this file.
             bad.yaml: not read (not valid YAML, line 2, column 1)
@@ -267,7 +277,12 @@ public class ExtractCommandTests
         Assert.Equal(3, report.GetProperty("files").EnumerateArray().Count(x => x.GetProperty("status").GetString() == "not-read"));
         Assert.Equal(["parse-error", "config-like", "helm-template"], report.GetProperty("files").EnumerateArray()
             .Where(x => x.TryGetProperty("reason", out _)).Select(x => x.GetProperty("reason").GetString()));
-        Assert.Empty(report.GetProperty("notes").EnumerateArray());
+        // Brief B3a (owner-sanctioned 2026-12-07): D6's consumers-skipped notes (the planned value v is in every line).
+        Assert.Equal(["consumers-skipped:2:db.password:app-values-db-password", "consumers-skipped:4:db.note:app-values-db-note",
+                "consumers-skipped:6:db.existingSecret:app-values-db-existingsecret", "consumers-skipped:7:backup_password:app-values-db-password",
+                "consumers-skipped:8:alerts:app-values-alerts", "consumers-skipped:11:[key]:app-values-key"],
+            report.GetProperty("notes").EnumerateArray().Select(n => $"{n.GetProperty("code").GetString()}:{n.GetProperty("line").GetInt32()}:" +
+                $"{n.GetProperty("keyPath").GetString()}:{n.GetProperty("name").GetString()}"));
         Assert.Empty(report.GetProperty("possiblySettings").EnumerateArray());
         Assert.DoesNotContain("hunter2", report.GetRawText());
     }

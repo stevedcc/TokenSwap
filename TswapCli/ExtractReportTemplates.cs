@@ -36,6 +36,9 @@ internal static class ReportTemplates
     public const string Suspicious =
         "  ? line <n>  <x>: may be a secret; would not be stored. If it is one, store it with 'tswap ingest' and replace it by hand.";
     public const string Note = "  · line <n>  <x>: the attach rule for this location does nothing ({0})";
+    /// <summary>B3a D6: a <c>consumers</c> line not recorded (the key path and the record's name, never the line).</summary>
+    public const string ConsumersSkipped =
+        "  · line <n>  <x>: not recorded in <x>'s consumers field (too long, a character a field can't hold, or a stored value in it)";
     public const string NoteNotInFile = "  · <x>: the attach rule for this location does nothing (no value at this location in the file)";
     public const string NotRead = "<x>: not read ({0})";
     public const string NotReadLine = "<x>: not read ({0}, line <n>)";
@@ -80,7 +83,16 @@ internal static class ReportTemplates
         [ItemReasons.K8sData] = "It is base64 under data: in a Kubernetes Secret.",
         [ItemReasons.ExcludedShape] = "It has a secret's shape, a stored secret's value or a place in a Kubernetes Secret, but sits where tswap doesn't convert values.",
         [ItemReasons.Key] = "It is a mapping key, which a marker can't replace.",
+        // Brief B3a (#171), D11.
+        [ItemReasons.StyleNotExact] = "Its quoting or type can't be written back exactly.",
+        [ItemReasons.TypeConflict] = "The secret it matches holds a value of another type for unquoted use.",
+        [ItemReasons.Elsewhere] = "It is a stored value inside a comment, a key or a larger value, which a marker can't name.",
+        [ItemReasons.WriteFailed] = "The file couldn't be rewritten.",
     };
+
+    /// <summary>D11 (GLM r2 M5): the reasons whose advice is always <see cref="MoveOut"/> (a hand-written marker would be wrong).</summary>
+    public static bool MovesOut(string reason) =>
+        reason is ItemReasons.Key or ItemReasons.StyleNotExact or ItemReasons.TypeConflict or ItemReasons.Elsewhere or ItemReasons.WriteFailed;
 
     /// <summary>D11's file reason texts (parse errors by format).</summary>
     public static string FileReason(string reason, InputFormat? format) => reason switch
@@ -148,14 +160,16 @@ internal static class ReportTemplates
         var lines = new List<string>
         {
             FileHeader, ConvertedNew, ConvertedRun, ConvertedCapability, ConvertedVault, ConvertedVaultBurned, ConvertedPrevious,
-            ConvertedPreviousBurned, SetAside, WouldAttach, NotStored, Suspicious, NoteNotInFile,
+            ConvertedPreviousBurned, SetAside, ConsumersSkipped, WouldAttach, NotStored, Suspicious, NoteNotInFile,
             SettingsHeading, RuleLine, GitWarning, DryRunLine, "",
         };
         foreach (var (reason, sentence) in ReasonSentences)
         {
-            var todos = reason is ItemReasons.Key ? [MoveOut]
+            var todos = MovesOut(reason) ? [MoveOut]
                 : reason is ItemReasons.K8sData ? [K8sDecoded, K8sAsWritten]
                 : new[] { MoveOut, EditYaml, EditJson };
+            if (reason is ItemReasons.WriteFailed or ItemReasons.Elsewhere)
+                continue;
             foreach (var todo in todos)
                 lines.Add(string.Format(LeftStored, sentence, todo));
         }

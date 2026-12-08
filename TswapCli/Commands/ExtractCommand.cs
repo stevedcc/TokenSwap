@@ -111,6 +111,7 @@ internal sealed class ExtractCommand : ICliCommand
         VaultView? view = null;
         FingerprintKeys? keys = null;
         SecretMatcher? matcher = null;
+        PlannedIndex? planned = null;
         var flushed = false;
         try
         {
@@ -128,6 +129,7 @@ internal sealed class ExtractCommand : ICliCommand
                 var request = new ExtractRequest(paths, ctx.Env.CurrentDirectory(), prefix, FileFactsForTests ?? ExtractFileFacts.Instance,
                     line => ctx.Console.Error.WriteLine(line)) { Vault = vault, RealRun = !dryRun };
                 var result = ExtractScan.Run(request);
+                planned = result.Planned;
                 ResultObserverForTests?.Invoke(result);
                 var exit = ExitCode(result);
                 // D1.10: the whole report rendered before anything is written or printed.
@@ -163,6 +165,7 @@ internal sealed class ExtractCommand : ICliCommand
             finally
             {
                 scope.Dispose();
+                planned?.Dispose();
                 keys?.Dispose();
                 view?.Dispose();
             }
@@ -335,6 +338,8 @@ internal sealed class ExtractCommand : ICliCommand
 
     private static string NoteLine(ExtractNote note)
     {
+        if (note.Code == ExtractFields.ConsumersSkipped)
+            return ReportTemplates.Fill(ReportTemplates.ConsumersSkipped, note.Line!.Value, note.KeyPathText, note.Name!);
         var text = note.Reason == "never-suggest"
             ? note.Location is null ? ReportTemplates.NeverSuggestNoteUnprintable : ReportTemplates.NeverSuggestNote
             : ReportTemplates.NoteTexts[note.Reason];
@@ -363,7 +368,11 @@ internal sealed class ExtractCommand : ICliCommand
                 return ReportTemplates.Fill(ReportTemplates.NotStored, item.Line, item.KeyPathText);
             case ItemAction.LeftInPlace:
                 var sentence = ReportTemplates.ReasonSentences[item.Reason!];
-                if (item.AdviceKey is { } k)
+                // D11 (GLM r2 M5): these reasons, and excluded-shape under a Kubernetes data: key, are moved out by hand.
+                var movesOut = ReportTemplates.MovesOut(item.Reason!)
+                    || (item.Reason == ItemReasons.ExcludedShape && item.Judgement.Hits.HasFlag(RuleHits.Kubernetes)
+                        && Detection.IsKubernetesDataPath(item.Path, out var underData) && underData);
+                if (item.AdviceKey is { } k && !movesOut)
                 {
                     var edit = item.File.Entry.Format is InputFormat.Json ? ReportTemplates.EditJson : ReportTemplates.EditYaml;
                     return ReportTemplates.Fill(string.Format(ReportTemplates.LeftStored, sentence, edit), item.Line, item.KeyPathText, item.Name!, k, item.Name!);
@@ -410,8 +419,9 @@ internal sealed class ExtractCommand : ICliCommand
                 items.Add(new ExtractItemJson(i.File.DisplayPath.Text, i.Line, i.Column, i.KeyPathText.Text, i.Document, i.Duplicate,
                     "would-attach", null, w.TargetName.Text, null, null, w.Field.Text));
         }
-        var notes = result.Notes.Select(n => new ExtractNoteJson("attach-refused", n.File.DisplayPath.Text, n.Line, n.KeyPathText.Text,
-            n.Document, n.Duplicate, n.Reason)).ToList();
+        var notes = result.Notes.Select(n => n.Code == ExtractFields.ConsumersSkipped
+            ? new ExtractNoteJson(n.Code, n.File.DisplayPath.Text, n.Line, n.KeyPathText.Text, n.Document, n.Duplicate, null, n.Name!.Text)
+            : new ExtractNoteJson(n.Code, n.File.DisplayPath.Text, n.Line, n.KeyPathText.Text, n.Document, n.Duplicate, n.Reason)).ToList();
         var settings = result.Suggestions.Select(x => new ExtractSettingJson(x.Item.File.DisplayPath.Text, x.Item.Line,
             x.Item.KeyPathText.Text, x.Item.Document, x.Item.Duplicate, x.Item.Name!.Text, x.Shape, x.Rule, x.RuleNote)).ToList();
         return new ExtractReport(true, result.GitWorkTree, result.OperatorRules.StatusText, result.OperatorRules.Reason, files, items, notes, settings,

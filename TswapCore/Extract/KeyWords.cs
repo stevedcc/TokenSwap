@@ -19,6 +19,12 @@ public static class KeyWords
         "recovery code", "recovery codes", "backup code", "backup codes", "mfa code", "sms code", "security code",
     ];
 
+    /// <summary>Brief B3a (#171), D6: the built-in words that make a new secret's <c>kind</c> <c>password</c>.</summary>
+    private static readonly string[] PasswordWords = ["password", "passwd", "pwd", "pass", "passphrase", "passcode"];
+
+    /// <summary>Brief B3a (#171), D6: the last key's words hold a built-in password word (a pair name never counts).</summary>
+    public static bool IsPasswordWord(IReadOnlyList<string> lastKeyWords) => lastKeyWords.Any(w => PasswordWords.Contains(w));
+
     /// <summary>
     /// D3's words: split at every character that is not a letter or digit, and inside a run at lower-to-upper, at an
     /// upper-case letter followed by a lower-case one after an upper-case one, and at letter-digit changes; each word

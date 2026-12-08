@@ -69,8 +69,9 @@ public sealed record ExtractFileJson(string Path, string Status, string? Reason,
 public sealed record ExtractItemJson(string Path, int Line, int Column, string KeyPath, int Document, int Duplicate, string Action,
     string? Cause, string? Name, string? Reused, string? Reason, string? Field);
 
-/// <param name="Code">Always <c>attach-refused</c> in this version.</param>
-public sealed record ExtractNoteJson(string Code, string Path, int? Line, string KeyPath, int Document, int Duplicate, string Reason);
+/// <param name="Code"><c>attach-refused</c>, or B3a's <c>consumers-skipped</c> (with <paramref name="Name"/>, no reason).</param>
+public sealed record ExtractNoteJson(string Code, string Path, int? Line, string KeyPath, int Document, int Duplicate, string? Reason,
+    string? Name = null);
 
 /// <param name="Rule">The rule line's command, or null with <paramref name="RuleNote"/> holding the text that replaced it.</param>
 public sealed record ExtractSettingJson(string Path, int Line, string KeyPath, int Document, int Duplicate, string Name, string Shape,

@@ -18,6 +18,9 @@ public sealed record ExtractRequest(IReadOnlyList<string> Paths, string CurrentD
     /// <summary>Brief B3a (#171), D1: a real run (not <c>--dry-run</c>).</summary>
     public bool RealRun { get; init; }
 
+    /// <summary>Brief B3a (#171), D6: who makes the field changes (the command's <c>FieldWhoSource.Current(ctx, "extract")</c>).</summary>
+    public Fields.FieldWho Who { get; init; } = new("", null, false, false, "extract");
+
     public override string ToString() => $"ExtractRequest({Paths.Count} paths)";
 }
 
@@ -88,6 +91,12 @@ public sealed record ExtractItem(ScannedFile File, ItemSource Source, int Line, 
 public sealed record ExtractNote(ScannedFile File, int? Line, RedactedText KeyPathText, int Document, int Duplicate, string Reason,
     RedactedText? Location)
 {
+    /// <summary>Brief B3a (#171): the note's code (<c>attach-refused</c>, or D6's <c>consumers-skipped</c>).</summary>
+    public string Code { get; init; } = "attach-refused";
+
+    /// <summary>Brief B3a (#171), D6: the record a <c>consumers-skipped</c> note names.</summary>
+    public RedactedText? Name { get; init; }
+
     public override string ToString() => $"ExtractNote({Reason})";
 }
 
@@ -109,6 +118,12 @@ public sealed record ExtractScanResult(OperatorRules OperatorRules, DetectionRul
     IReadOnlyList<ExtractItem> Items, IReadOnlyList<ExtractNote> Notes, IReadOnlyList<ExtractSuggestion> Suggestions,
     IReadOnlyList<WouldAttach> WouldAttach, int OtherFilesNotRead, bool GitWorkTree, OutputRedaction Redaction)
 {
+    /// <summary>Brief B3a (#171), D6/D7: the records this run writes.</summary>
+    public IReadOnlyList<PlannedRecord> Records { get; init; } = [];
+
+    /// <summary>Brief B3a (#171), D7/D8: this run's planned values' index (the caller disposes it after staging).</summary>
+    public PlannedIndex? Planned { get; init; }
+
     public override string ToString() => $"ExtractScanResult({Files.Count} files, {Items.Count} items)";
 }
 
@@ -245,6 +260,10 @@ public static class ExtractScan
             }
             items.Add(item);
         }
+        // D6: the fields, over this run's planned values fingerprinted in process (D8 uses the same index).
+        var planned = new PlannedIndex(items.Where(ExtractFields.Carries).Select(i => (i.SecretName!, i.StoredValue!))
+            .DistinctBy(p => p.Item2, StringComparer.Ordinal));
+        var fields = ExtractFields.Plan(items, vault, request.Who, planned);
         var files = new List<ScannedFile>();
         foreach (var entry in collected.Entries)
         {
@@ -254,10 +273,14 @@ public static class ExtractScan
             byEntry[entry] = file;
         }
         items = [.. items.Select(i => i with { File = byEntry[i.File.Entry] })];
+        // In report order: files as listed, then by line.
+        var entryOrder = collected.Entries.Select((e, i) => (e, i)).ToDictionary(x => x.e, x => x.i);
+        var notes = fields.Notes.OrderBy(n => entryOrder[n.File.Entry]).ThenBy(n => n.Line)
+            .Select(n => n with { File = byEntry[n.File.Entry] }).ToList();
         var git = items.Any(i => i.Stored && i.File.Entry.WorkTreeRoot is not null);
         var settings = SettingShapes.Run(items, redaction, operatorRules, DetectionRulesFile.Current.Platform, files, vault);
-        return new ExtractScanResult(operatorRules, rules, files, items, settings.Notes, settings.Suggestions, settings.WouldAttach,
-            collected.OtherFilesNotRead, git, redaction);
+        return new ExtractScanResult(operatorRules, rules, files, items, [.. settings.Notes, .. notes], settings.Suggestions,
+            settings.WouldAttach, collected.OtherFilesNotRead, git, redaction) { Records = fields.Records, Planned = planned };
     }
 
     /// <summary>A name a value got in this run: rendered, as the plan holds it, whether it names a previous value, and burned.</summary>
