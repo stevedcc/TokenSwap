@@ -147,12 +147,16 @@ public static class ExtractScan
     public const string AttachNotInThisVersion =
         "'tswap extract' can't honour attach-setting entries in this version, so it won't convert their locations. Run it with --dry-run, or remove each entry with sudo tswap extract rule remove attach-setting <location> (tswap extract rule list shows them).";
 
+    /// <summary>Brief B3b (#171), D1: test seam, invoked with the run's vault right after it is assigned.</summary>
+    internal static Action<IExtractVault>? VaultForTests;
+
     public static ExtractScanResult Run(ExtractRequest request)
     {
         // D2 (GLM r2 M9): a real run's exit 0 depends on the vault being wired.
         if (request.RealRun && ReferenceEquals(request.Vault, ExtractVault.Empty))
             throw new InvalidOperationException("A real run needs the vault.");
         var vault = request.Vault;
+        VaultForTests?.Invoke(vault);
         var operatorRules = DetectionRulesFile.LoadOperator(request.Warn);
         if (operatorRules.Invalid is { } invalid)
             throw new TswapException(invalid);

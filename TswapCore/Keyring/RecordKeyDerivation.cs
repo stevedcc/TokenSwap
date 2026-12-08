@@ -112,6 +112,19 @@ public static class RecordKeyDerivation
         return HKDF.DeriveKey(HashAlgorithmName.SHA256, vaultKey, FilenameHasher.KeyLength, salt: null, info: NamesInfo);
     }
 
+    private static readonly byte[] AttachInfo = Encoding.UTF8.GetBytes("tswap-extract-attach-v1");
+
+    /// <summary>
+    /// Brief B3b (#171), D1: <c>K_attach = HKDF(K_v, info = "tswap-extract-attach-v1")</c> (no salt), the key of an
+    /// <c>attach_settings</c> entry's <c>value_mac</c>. Derived in a real extract run only.
+    /// </summary>
+    public static byte[] DeriveAttachKey(byte[] vaultKey)
+    {
+        if (vaultKey.Length != KeyLength)
+            throw new ArgumentException($"vaultKey must be {KeyLength} bytes", nameof(vaultKey));
+        return HKDF.DeriveKey(HashAlgorithmName.SHA256, vaultKey, KeyLength, salt: null, info: AttachInfo);
+    }
+
     private static readonly byte[] FingerprintInfo = Encoding.UTF8.GetBytes("tswap-fingerprint-v1");
     private static readonly byte[] RollingHashInfo = Encoding.UTF8.GetBytes("tswap-rollhash-v1");
 

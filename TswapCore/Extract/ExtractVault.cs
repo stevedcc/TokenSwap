@@ -39,6 +39,12 @@ public interface IExtractVault
 
     /// <summary>The vault's matcher (FingerprintRedaction.Matcher's), for the elsewhere scan through B6's Matches.</summary>
     SecretMatcher Matcher { get; }
+
+    /// <summary>
+    /// Brief B3b (#171), D1: true when <paramref name="value"/> gives <paramref name="entry"/>'s <c>value_mac</c> under
+    /// <c>K_attach</c>. A real run only: a view without the key throws InvalidOperationException.
+    /// </summary>
+    bool AttachMatches(AttachEntry entry, string value);
 }
 
 /// <summary>Brief B3a (#171), D2.</summary>
@@ -89,6 +95,8 @@ public static class ExtractVault
         public FingerprintIndex Index { get; } = FingerprintIndex.Build([], Keys);
 
         public SecretMatcher Matcher => field ??= new SecretMatcher(Index, new HashSet<string>(StringComparer.Ordinal));
+
+        public bool AttachMatches(AttachEntry entry, string value) => false;
 
         public override string ToString() => "ExtractVault.Empty";
     }

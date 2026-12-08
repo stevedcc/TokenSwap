@@ -108,6 +108,7 @@ internal sealed class ExtractCommand : ICliCommand
         var scope = store.HoldWarnings(held, held.Hold);
         VaultView? view = null;
         FingerprintKeys? keys = null;
+        AttachMacKey? attachKey = null;
         SecretMatcher? matcher = null;
         PlannedIndex? planned = null;
         var flushed = false;
@@ -118,12 +119,15 @@ internal sealed class ExtractCommand : ICliCommand
             var key = ctx.Unlock(config);
             view = ctx.OpenVault(key, held);
             keys = FingerprintKeys.Derive(key);
+            // B3b D1: K_attach in a real run only; a dry run needs the entries' metadata, never the key.
+            if (!dryRun)
+                attachKey = AttachMacKey.Derive(key);
             matcher = FingerprintRedaction.Matcher(ctx, view, keys, "extract", changesFile: !dryRun);
             try
             {
                 // D1.5: hardening right after the unlock, before any input is read.
                 Harden(line => ctx.Console.Error.WriteLine(line));
-                var vault = new ExtractVaultView(view, keys, matcher);
+                var vault = new ExtractVaultView(view, keys, matcher, attachKey);
                 var who = FieldWhoSource.Current(ctx, "extract");
                 var request = new ExtractRequest(paths, ctx.Env.CurrentDirectory(), prefix, Facts, line => ctx.Console.Error.WriteLine(line))
                     { Vault = vault, RealRun = !dryRun, Who = who };
@@ -172,6 +176,7 @@ internal sealed class ExtractCommand : ICliCommand
                 scope.Dispose();
                 planned?.Dispose();
                 keys?.Dispose();
+                attachKey?.Dispose();
                 view?.Dispose();
             }
         }
