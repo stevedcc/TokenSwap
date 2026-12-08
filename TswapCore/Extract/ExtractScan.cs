@@ -27,6 +27,9 @@ public sealed record ExtractRequest(IReadOnlyList<string> Paths, string CurrentD
 /// <summary>An input of the report: its entry, rendered display path and D11's status.</summary>
 public sealed record ScannedFile(InputEntry Entry, RedactedText DisplayPath, string Status)
 {
+    /// <summary>Brief B3a (#171), D10/D11: why a planned file was not rewritten (<c>changed</c> or <c>write-failed</c>).</summary>
+    public string? WriteReason { get; init; }
+
     public bool Read => Entry.Read;
 
     public override string ToString() => $"ScannedFile({Status})";
@@ -64,7 +67,7 @@ public sealed record ExtractItem(ScannedFile File, ItemSource Source, int Line, 
     public RedactedText? SetAsideOn { get; internal set; }
 
     /// <summary>Brief B3a (#171): the secret's name as the vault and the plan hold it (never printed; <see cref="Name"/> is printed).</summary>
-    internal string? SecretName { get; set; }
+    public string? SecretName { get; internal set; }
 
     /// <summary>Brief B3a (#171), D5: the value stored for this item (the decoded <c>data:</c> value or the scalar's); never printed.</summary>
     internal string? StoredValue { get; set; }

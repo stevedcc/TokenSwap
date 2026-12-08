@@ -109,23 +109,6 @@ public class ExtractCommandTests
         Assert.Empty(f.Rules.Asked);
     }
 
-    [Fact]
-    public void WithoutDryRun_RefusesInThisVersion()
-    {
-        using var f = new ScanFixture();
-        f.Write("a.yaml", "password: x\n");
-        foreach (string[] args in new[] { new[] { "." }, ["--json", "."] })
-        {
-            var calls = new FakeNamespaceCalls();
-            f.Calls = calls;
-            var (exit, stdout, stderr) = f.Run(args);
-            Assert.Equal((1, ""), (exit, stdout));
-            Assert.Contains(ExtractCommand.DryRunOnly, stderr);
-            Assert.Equal(0, calls.Calls);
-        }
-        Assert.Empty(f.Hardened);
-    }
-
     [Theory]
     [InlineData("--dry-run")]
     [InlineData("--dry-run", "--dry-run", "a.yaml")]

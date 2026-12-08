@@ -9,6 +9,9 @@ public sealed record PlannedEdit(int Start, int End, int MarkerStart, string Mar
     /// <summary>The span's original text (never printed).</summary>
     internal string Removed { get; init; } = "";
 
+    /// <summary>D11: the line breaks the span held (a collapsed multi-line scalar), which a real run's later lines lose.</summary>
+    public int BreaksRemoved => Removed.Count(c => c == '\n') + Removed.Replace("\r\n", "\n").Count(c => c == '\r');
+
     public override string ToString() => $"PlannedEdit([{Start},{End}) marker at {MarkerStart})";
 }
 
@@ -28,8 +31,14 @@ public sealed record PlannedRewrite(ScannedFile File, string Rewritten, IReadOnl
 public static class ExtractPlan
 {
     /// <summary>D9: a plan that didn't verify (a tswap bug); the path is terminal-safe.</summary>
-    public static string VerifyFailed(string displayPath) =>
-        $"extract's plan for {Validation.TerminalSafeLine(displayPath)} didn't verify, so nothing was written (a tswap bug). Please report it " +
+    public static string VerifyFailed(string displayPath) => VerifyFailedText(OutputRedaction.Path(displayPath));
+
+    /// <summary>D9's text for a rendered display path (already terminal-safe, a path: T72b's exempt class).</summary>
+    public static string VerifyFailedText(RedactedText displayPath) => string.Format(VerifyFailedFormat, displayPath.Text);
+
+    /// <summary>D9's text with <c>{0}</c> for the path.</summary>
+    public const string VerifyFailedFormat =
+        "extract's plan for {0} didn't verify, so nothing was written (a tswap bug). Please report it " +
         "at https://github.com/stevedcc/TokenSwap/issues without the file: it holds secrets.";
 
     /// <summary>D7.1 (MiMo r4 F2): the sentence of a candidate left in place because its file would be too long.</summary>
@@ -60,7 +69,7 @@ public static class ExtractPlan
         });
 
     /// <summary>A converted YAML value item (the plan's candidates).</summary>
-    internal static bool IsCandidate(ExtractItem item) =>
+    public static bool IsCandidate(ExtractItem item) =>
         item.Action is ItemAction.Converted && item.Source is ItemSource.Value && item.File.Entry.Format is InputFormat.Yaml
         && item.Scalar is not null && item.SecretName is not null;
 
@@ -77,7 +86,7 @@ public static class ExtractPlan
         {
             var entry = group.Key;
             var text = entry.YamlText!;
-            var display = items[group.First()].File.DisplayPath.Text;
+            var display = items[group.First()].File.DisplayPath;
             var candidates = group.OrderBy(i => items[i].Scalar!.Start).ToList();
 
             // 1. Bounded: a rewrite over MarkerFill.MaxLength leaves every candidate in place.
@@ -95,10 +104,10 @@ public static class ExtractPlan
                     if (!Trial(text, [items[i]], lookup, display))
                         culprits.Add(i);
                 if (culprits.Count == 0)
-                    throw new TswapException(VerifyFailed(display));
+                    throw new TswapException(VerifyFailedText(display));
                 var kept = candidates.Where(i => !culprits.Contains(i)).Select(i => items[i]).ToList();
                 if (kept.Count > 0 && !Trial(text, kept, lookup, display))
-                    throw new TswapException(VerifyFailed(display));
+                    throw new TswapException(VerifyFailedText(display));
             }
             foreach (var i in culprits)
                 items[i] = StyleNotExact(items[i]);
@@ -110,7 +119,7 @@ public static class ExtractPlan
             EditsForTests?.Invoke(edits);
             var rewritten = RewrittenForTests?.Invoke(plan.Text) ?? plan.Text;
             if (!Verify(text, rewritten, edits, LookupForTests?.Invoke(lookup) ?? lookup))
-                throw new TswapException(VerifyFailed(display));
+                throw new TswapException(VerifyFailedText(display));
             rewrites.Add(new PlannedRewrite(items[left[0]].File, rewritten, edits) { Items = [.. left.Select(i => items[i])] });
         }
         return rewrites;
@@ -144,7 +153,7 @@ public static class ExtractPlan
         FillForTests is { } seam ? seam(text, starts, lookup) : MarkerFill.FillInserted(text, starts, lookup);
 
     /// <summary>One trial fill: true when it passes, false on a style refusal; anything else is <c>VerifyFailed</c>.</summary>
-    private static bool Trial(string text, IReadOnlyList<ExtractItem> converted, ISecretLookup lookup, string display)
+    private static bool Trial(string text, IReadOnlyList<ExtractItem> converted, ISecretLookup lookup, RedactedText display)
     {
         var (rewritten, edits) = Rewrite(text, converted);
         try
@@ -159,7 +168,7 @@ public static class ExtractPlan
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // GLM I2: a refusal other than a style one is a planning bug, never a quoting problem. No text is kept.
-            throw new TswapException(VerifyFailed(display));
+            throw new TswapException(VerifyFailedText(display));
         }
     }
 

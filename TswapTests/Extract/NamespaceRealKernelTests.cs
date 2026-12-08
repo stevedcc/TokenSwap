@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Diagnostics;
 using System.Text.Json;
 using TswapCli.Commands;
@@ -56,6 +57,21 @@ public sealed class NamespaceRealKernelTests(TswapBinaryFixture binary) : IClass
         {
             var file = Path.Combine(dir.FullName, "a.yaml");
             File.WriteAllText(file, "password: q9z\n");
+            // Brief B3a (setup only, controller 2026-12-07): a dry run opens the vault, so each row gets a throwaway vault in
+            // test mode (the simulated TPM), never the real config folder.
+            var config = Path.Combine(dir.FullName, "config");
+            var testKey = Environment.GetEnvironmentVariable("TSWAP_TEST_KEY") is { Length: > 0 } k ? k : Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+            var init = new ProcessStartInfo(binary.BinaryPath) { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = dir.FullName };
+            foreach (var a in new[] { "init", "--tpm", "--no-password", "--no-recovery" })
+                init.ArgumentList.Add(a);
+            init.Environment["TSWAP_TEST_KEY"] = testKey;
+            init.Environment["TSWAP_CONFIG_DIR"] = config;
+            using (var i = Process.Start(init)!)
+            {
+                var initOut = i.StandardOutput.ReadToEnd() + i.StandardError.ReadToEnd();
+                i.WaitForExit();
+                Required(i.ExitCode == 0, "the throwaway vault's init must succeed: " + initOut);
+            }
             var trace = Path.Combine(dir.FullName, "trace");
             var strace = Which("strace");
             Required(strace is not null, "strace must be installed");
@@ -64,6 +80,8 @@ public sealed class NamespaceRealKernelTests(TswapBinaryFixture binary) : IClass
                 psi.ArgumentList.Add(a);
             psi.Environment["TSWAP"] = binary.BinaryPath;
             psi.Environment["FILE"] = file;
+            psi.Environment["TSWAP_TEST_KEY"] = testKey;
+            psi.Environment["TSWAP_CONFIG_DIR"] = config;
             using var p = Process.Start(psi)!;
             var stdout = p.StandardOutput.ReadToEnd();
             var stderr = p.StandardError.ReadToEnd();

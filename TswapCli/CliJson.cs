@@ -70,8 +70,15 @@ public sealed record ExtractItemJson(string Path, int Line, int Column, string K
     string? Cause, string? Name, string? Reused, string? Reason, string? Field);
 
 /// <param name="Code"><c>attach-refused</c>, or B3a's <c>consumers-skipped</c> (with <paramref name="Name"/>, no reason).</param>
-public sealed record ExtractNoteJson(string Code, string Path, int? Line, string KeyPath, int Document, int Duplicate, string? Reason,
-    string? Name = null);
+public sealed record ExtractNoteJson(string Code, string Path, int? Line, string? KeyPath, int? Document, int? Duplicate, string? Reason,
+    string? Name = null)
+{
+    /// <summary>Brief B3a (#171), D10.4: a replace outcome's copies (paths), for the outcome codes that have them.</summary>
+    public ExtractCopiesJson? Copies { get; init; }
+}
+
+/// <summary>Brief B3a (#171), D10.4: where each copy of a file is (paths, terminal-safe); a member only where it applies.</summary>
+public sealed record ExtractCopiesJson(string? Target, string? Temporary, string? Backup);
 
 /// <param name="Rule">The rule line's command, or null with <paramref name="RuleNote"/> holding the text that replaced it.</param>
 public sealed record ExtractSettingJson(string Path, int Line, string KeyPath, int Document, int Duplicate, string Name, string Shape,

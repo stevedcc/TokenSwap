@@ -14,13 +14,20 @@ public enum ExtractEntryType { Missing, Regular, Directory, Symlink, Other }
 
 /// <summary>
 /// D2: the file facts extract reads, a seam so tests can fake an owner, a link count or a stream whose length lies.
-/// TswapCli implements it as <c>ExtractFileFacts</c>. On Windows <see cref="LinkCount"/>, <see cref="Owner"/> and
-/// <see cref="Mode"/> are never asked (D2's Unix rows follow the real OS).
+/// TswapCli implements it as <c>ExtractFileFacts</c>. On Windows <see cref="Owner"/> and <see cref="Mode"/> are never
+/// asked (D2's Unix rows follow the real OS); brief B3a asks <see cref="LinkCount"/> on every OS.
 /// </summary>
 public interface IExtractFileFacts
 {
-    /// <summary>The hard-link count of the path itself; null when it can't be read.</summary>
+    /// <summary>The hard-link count of the path itself (Windows: <c>nNumberOfLinks</c>, a reparse point not followed); null when it can't be read.</summary>
     long? LinkCount(string path);
+
+    /// <summary>
+    /// Brief B3a (#171): the file's identity (Unix: <c>st_dev</c> and <c>st_ino</c> from <c>lstat</c>; Windows: the volume
+    /// serial number and the file index); null when unknown. Two inputs are one only when their IDs and real paths
+    /// (ignoring case) are equal.
+    /// </summary>
+    (ulong Volume, ulong Index)? FileId(string path) => null;
 
     /// <summary>The owner uid of the path itself (not following a link); null when it can't be read.</summary>
     uint? Owner(string path);
@@ -58,6 +65,9 @@ public enum InputFormat { Yaml, Json }
 public sealed record InputEntry(string FullPath, string DisplayPath, string? RealPath, string? WorkTreeRoot, bool IsFolder,
     string? Reason, int? Line, int? Column, InputFormat? Format, ReadResult? Result, string? YamlText)
 {
+    /// <summary>Brief B3a (#171), D10.1: the length and SHA-256 of the bytes read, taken before they were zeroed.</summary>
+    public ReadDigest? Digest { get; init; }
+
     /// <summary>Whether this entry's display path is inside its work tree or the current folder (exclude_paths can match it).</summary>
     public bool IsRelative { get; init; }
 
@@ -65,6 +75,15 @@ public sealed record InputEntry(string FullPath, string DisplayPath, string? Rea
 
     public override string ToString() =>
         $"InputEntry({(IsFolder ? "folder" : "file")}, {Reason ?? (Result?.Failure is { } f ? f.ToString() : "read")})";
+}
+
+/// <summary>Brief B3a (#171), D10.1: a read's length and SHA-256 (no value). ToString prints the length only.</summary>
+public sealed record ReadDigest(long Length, byte[] Sha256)
+{
+    public bool SameAs(ReadDigest other) =>
+        Length == other.Length && CryptographicOperations.FixedTimeEquals(Sha256, other.Sha256);
+
+    public override string ToString() => $"ReadDigest({Length} bytes)";
 }
 
 /// <summary>D2's reason codes for a file or folder not read.</summary>
@@ -99,6 +118,7 @@ public sealed class ExtractInputs
     private readonly IExtractFileFacts _facts;
     private readonly Func<string, ReadResult> _yaml;
     private readonly Func<byte[], ReadResult> _json;
+    private readonly Dictionary<(ulong, ulong, string), bool> _ids = [];
 
     /// <summary>Test seam: handed every byte buffer a file is read into, so a test can check it is zeroed after judging.</summary>
     internal static Action<byte[]>? BufferObserverForTests;
@@ -255,13 +275,19 @@ public sealed class ExtractInputs
             return NotRead(InputReasons.Unreadable);
         if (!seen.Add(realPath))
             return null;
+        // Brief B3a (GLM r4 M-6, r5 M-7): one file named in two spellings (a case-insensitive file system) is one input,
+        // when its file ID and its real path ignoring case are both equal; the ID alone never merges two files.
+        if (Safe(() => _facts.FileId(c.FullPath)) is { } id
+            && !_ids.TryAdd((id.Volume, id.Index, realPath.ToUpperInvariant()), true))
+            return null;
+        // Brief B3a (GLM r2 M8): the link count on every OS, so no other link keeps the plaintext a rewrite replaced.
+        var links = Safe(() => _facts.LinkCount(c.FullPath));
+        if (links is null)
+            return NotRead(InputReasons.Unreadable, realPath);
+        if (links > 1)
+            return NotRead(InputReasons.HardLink, realPath);
         if (!OperatingSystem.IsWindows())
         {
-            var links = Safe(() => _facts.LinkCount(c.FullPath));
-            if (links is null)
-                return NotRead(InputReasons.Unreadable, realPath);
-            if (links > 1)
-                return NotRead(InputReasons.HardLink, realPath);
             var owner = Safe(() => _facts.Owner(c.FullPath));
             if (owner is null)
                 return NotRead(InputReasons.Unreadable, realPath);
@@ -287,8 +313,9 @@ public sealed class ExtractInputs
     /// <summary>The size cap before the parser, the strict decode, the reader, and the zeroing.</summary>
     private InputEntry ReadFile(Candidate c, string display, bool relative, string? workTree, string realPath, InputFormat format)
     {
+        ReadDigest? digest = null;
         InputEntry Entry(string? reason, ReadResult? result = null, string? text = null, int? line = null, int? column = null) =>
-            new(c.FullPath, display, realPath, workTree, false, reason, line, column, format, result, text) { IsRelative = relative };
+            new(c.FullPath, display, realPath, workTree, false, reason, line, column, format, result, text) { IsRelative = relative, Digest = digest };
 
         byte[]? buffer = null;
         try
@@ -327,6 +354,7 @@ public sealed class ExtractInputs
             }
             if (count > MaxFileBytes)
                 return Entry(InputReasons.TooLarge);
+            digest = new ReadDigest(count, SHA256.HashData(buffer.AsSpan(0, count)));
             string text;
             try
             {
@@ -359,6 +387,34 @@ public sealed class ExtractInputs
         }
     }
 
+    /// <summary>
+    /// Brief B3a (#171), D10.1: the file read again through the same facts, at most <see cref="MaxFileBytes"/> + 1 bytes as
+    /// the first read; its digest (the buffer zeroed after it). A larger file gives a length over the cap. Exceptions other
+    /// than <see cref="OperationCanceledException"/> propagate (the caller makes them <c>write-failed</c>).
+    /// </summary>
+    public static ReadDigest Reread(IExtractFileFacts facts, string path)
+    {
+        var buffer = new byte[MaxFileBytes + 1];
+        try
+        {
+            BufferObserverForTests?.Invoke(buffer);
+            using var stream = facts.OpenRead(path);
+            var count = 0;
+            while (count < buffer.Length)
+            {
+                var n = stream.Read(buffer, count, buffer.Length - count);
+                if (n == 0)
+                    break;
+                count += n;
+            }
+            return new ReadDigest(count, SHA256.HashData(buffer.AsSpan(0, count)));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(buffer);
+        }
+    }
+
     // ------------------------------------------------------------------ rows
 
     /// <summary>A path named on the command line inside, or being, a `.git` folder (any segment, ignoring case).</summary>
@@ -368,7 +424,10 @@ public sealed class ExtractInputs
         return segments.Any(s => s.Equals(".git", StringComparison.OrdinalIgnoreCase));
     }
 
-    /// <summary><c>&lt;name&gt;.&lt;12 of [0-9A-F]&gt;.tmp</c> whose name has a YAML or JSON extension (a WriteAtomic temporary).</summary>
+    /// <summary>
+    /// <c>&lt;name&gt;.&lt;12 of [0-9A-F]&gt;.tmp</c> whose name has a YAML or JSON extension (a WriteAtomic temporary, and from
+    /// B3a a <c>ReplaceUserFile</c> temporary or backup, which may hold a file's original plaintext).
+    /// </summary>
     internal static bool IsCrashTemporary(string name)
     {
         if (!name.EndsWith(".tmp", StringComparison.Ordinal) || name.Length < 18)
@@ -498,6 +557,12 @@ public sealed class ExtractInputs
     private string? SafeRealPath(string path)
     {
         try { return _facts.RealPath(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private static (ulong Volume, ulong Index)? Safe(Func<(ulong Volume, ulong Index)?> call)
+    {
+        try { return call(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 

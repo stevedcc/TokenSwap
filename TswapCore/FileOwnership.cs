@@ -452,6 +452,114 @@ public sealed class DirectoryOwnerMatcher(IUnixOwnership? ownership = null, Time
     /// <summary>Single-quotes <paramref name="value"/> for a POSIX shell.</summary>
     private static string ShellQuote(string value) => "'" + value.Replace("'", "'\\''") + "'";
 
+    /// <summary>Test seam (brief B3a): the system calls of <see cref="ReplaceUserFile"/> (null: the real ones).</summary>
+    public static ReplaceCalls? ReplaceCallsForTests { get; set; }
+
+    /// <summary>
+    /// Brief B3a (#171), D10: replaces a user's file <paramref name="path"/> (a real path) with <paramref name="bytes"/>,
+    /// keeping its mode and group (Unix) or its ACL and attributes (Windows, <c>File.Replace</c> with a backup name). The one
+    /// rule: the temporary file is deleted only when the target is confirmed present and no backup of it exists, and the
+    /// backup only after a successful replace; otherwise nothing is deleted and the outcome says where every copy is. Never
+    /// throws for a failed replace (every step's exception becomes an outcome); <see cref="OperationCanceledException"/>
+    /// is not caught. <paramref name="windows"/> picks the platform's path (tests drive both through
+    /// <see cref="ReplaceCallsForTests"/>).
+    /// </summary>
+    public static ReplaceOutcome ReplaceUserFile(string path, byte[] bytes, bool? windows = null)
+    {
+        var calls = ReplaceCallsForTests ?? ReplaceCalls.Real;
+        var temporary = TemporaryName(path, calls);
+        return windows ?? calls.Windows ?? OperatingSystem.IsWindows()
+            ? ReplaceWindows(path, bytes, temporary, TemporaryName(path, calls), calls)
+            : ReplaceUnix(path, bytes, temporary, calls);
+    }
+
+    /// <summary><c>&lt;name&gt;.&lt;12 upper-case hex&gt;.tmp</c> beside the target (a crash temporary the walk names).</summary>
+    private static string TemporaryName(string path, ReplaceCalls calls) => $"{path}.{calls.RandomHex()}.tmp";
+
+    private static ReplaceOutcome ReplaceUnix(string path, byte[] bytes, string temporary, ReplaceCalls calls)
+    {
+        var cause = UnchangedCause.Failed;
+        uint? gid = null;
+        try
+        {
+            var original = calls.Stat(path) ?? throw new IOException("the target can't be examined");
+            using (var stream = calls.CreateTemporary(temporary, windows: false))
+            {
+                stream.Write(bytes);
+                stream.Flush(flushToDisk: true);
+                var own = calls.Fstat(stream) ?? throw new IOException("the temporary file can't be examined");
+                // MiMo r3 M-4: chown only when the group differs; then chmod (a chown clears set-id bits); then read it back.
+                if (own.Gid != original.Gid && calls.Fchown(stream, original.Gid) != 0)
+                {
+                    (cause, gid) = (UnchangedCause.Group, original.Gid);
+                    return Unchanged(path, temporary, calls, cause, gid);
+                }
+                if (calls.Fchmod(stream, original.Mode) != 0 || calls.Fstat(stream) is not { } after || after.Mode != original.Mode)
+                {
+                    cause = UnchangedCause.Mode;
+                    return Unchanged(path, temporary, calls, cause, gid);
+                }
+            }
+            if (calls.Rename(temporary, path) != 0)
+                return Unchanged(path, temporary, calls, cause, gid);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return Unchanged(path, temporary, calls, cause, gid);
+        }
+        // GLM r5 M-3: after a successful rename the file is replaced whatever the folder fsync does.
+        try
+        {
+            calls.FsyncFolder(Path.GetDirectoryName(path)!);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The data was fsynced before the rename.
+        }
+        return new ReplaceOutcome(ReplaceStatus.Replaced, path, temporary, null);
+    }
+
+    /// <summary>A failure before the rename: the temporary file is deleted only once the target is confirmed present.</summary>
+    private static ReplaceOutcome Unchanged(string path, string temporary, ReplaceCalls calls, UnchangedCause cause, uint? gid)
+    {
+        if (calls.Probe(path) is not ProbeResult.Present)
+            return new ReplaceOutcome(ReplaceStatus.Unknown, path, temporary, null);
+        var left = calls.Probe(temporary) is not ProbeResult.Absent && !calls.TryDelete(temporary);
+        return new ReplaceOutcome(ReplaceStatus.Unchanged, path, temporary, null) { Cause = cause, Gid = gid, TemporaryLeft = left };
+    }
+
+    private static ReplaceOutcome ReplaceWindows(string path, byte[] bytes, string temporary, string backup, ReplaceCalls calls)
+    {
+        try
+        {
+            using (var stream = calls.CreateTemporary(temporary, windows: true))
+            {
+                stream.Write(bytes);
+                stream.Flush(flushToDisk: true);
+            }
+            calls.Replace(temporary, path, backup);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // GLM r5 M-2: three-state probes; Win32 ReplaceFileW's 1175-1177 table decides which copy is where.
+            var (target, temp, back) = (calls.Probe(path), calls.Probe(temporary), calls.Probe(backup));
+            if (target is ProbeResult.Unknown || temp is ProbeResult.Unknown || back is ProbeResult.Unknown)
+                return new ReplaceOutcome(ReplaceStatus.Unknown, path, temporary, backup);
+            // GLM r5 M-11: the replace finished despite the error; the backup (the original's plaintext) is kept and reported.
+            if (target is ProbeResult.Present && temp is ProbeResult.Absent && back is ProbeResult.Present)
+                return new ReplaceOutcome(ReplaceStatus.Replaced, path, temporary, backup) { BackupLeft = true };
+            if (target is ProbeResult.Present && back is ProbeResult.Absent)
+            {
+                var left = temp is ProbeResult.Present && !calls.TryDelete(temporary);
+                return new ReplaceOutcome(ReplaceStatus.Unchanged, path, temporary, backup) { TemporaryLeft = left };
+            }
+            if (target is ProbeResult.Absent && back is ProbeResult.Present)
+                return new ReplaceOutcome(ReplaceStatus.OriginalAtBackup, path, temporary, backup);
+            return new ReplaceOutcome(ReplaceStatus.Unknown, path, temporary, backup);
+        }
+        return new ReplaceOutcome(ReplaceStatus.Replaced, path, temporary, backup) { BackupLeft = !calls.TryDelete(backup) };
+    }
+
     private static FileStream CreateNew(string path, FileOptions fileOptions = FileOptions.None)
     {
         var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None, Options = fileOptions };
@@ -637,4 +745,255 @@ public static class FileBackup
             }
         }
     }
+}
+
+/// <summary>Brief B3a (#171), D10: how <see cref="DirectoryOwnerMatcher.ReplaceUserFile"/> ended.</summary>
+public enum ReplaceStatus { Replaced, Unchanged, OriginalAtBackup, Unknown }
+
+/// <summary>Brief B3a (#171), D10: why an <see cref="ReplaceStatus.Unchanged"/> file wasn't rewritten.</summary>
+public enum UnchangedCause { Failed, Group, Mode }
+
+/// <summary>A three-state probe of a path: present, absent, or unknown (anything else went wrong).</summary>
+public enum ProbeResult { Present, Absent, Unknown }
+
+/// <summary>
+/// Brief B3a (#171), D10: a replace's outcome with every copy's path. <see cref="BackupLeft"/>: a <see cref="ReplaceStatus.Replaced"/>
+/// file whose backup (the original's plaintext) couldn't be deleted. <see cref="TemporaryLeft"/>: a temporary copy that
+/// could have been deleted but wasn't. <see cref="Gid"/>: the group that couldn't be set (<see cref="UnchangedCause.Group"/>).
+/// </summary>
+public sealed record ReplaceOutcome(ReplaceStatus Status, string Target, string Temporary, string? Backup)
+{
+    public UnchangedCause Cause { get; init; } = UnchangedCause.Failed;
+    public uint? Gid { get; init; }
+    public bool TemporaryLeft { get; init; }
+    public bool BackupLeft { get; init; }
+
+    public override string ToString() => $"ReplaceOutcome({Status}, {Cause}{(TemporaryLeft ? ", temporary left" : "")}{(BackupLeft ? ", backup left" : "")})";
+}
+
+/// <summary>
+/// Brief B3a (#171), D10: the system calls of <see cref="DirectoryOwnerMatcher.ReplaceUserFile"/>, each virtual so a test can
+/// force every outcome. Unix: <c>lstat</c>/<c>fstat</c> (the gid and the full mode, set-id bits included), <c>fchown</c>,
+/// <c>fchmod</c>, <c>rename</c>, the folder's <c>fsync</c>. Windows: <c>File.Replace</c> with a backup name, and the
+/// temporary file created with an owner-only, inheritance-protected DACL.
+/// </summary>
+public partial class ReplaceCalls
+{
+    public static ReplaceCalls Real { get; } = new();
+
+    /// <summary>Test seam: the platform path to take (null: this OS's).</summary>
+    public virtual bool? Windows => null;
+
+    public virtual string RandomHex() => Convert.ToHexString(RandomNumberGenerator.GetBytes(6));
+
+    /// <summary>The path's gid and mode bits (lstat, not following a link); null when it can't be examined.</summary>
+    public virtual (uint Gid, UnixFileMode Mode)? Stat(string path) => UnixStat.Of(path);
+
+    /// <summary>The open file's gid and mode bits; null when they can't be read.</summary>
+    public virtual (uint Gid, UnixFileMode Mode)? Fstat(FileStream stream) => UnixStat.Of(stream);
+
+    /// <summary><c>fchown(fd, -1, gid)</c>: 0, or the errno.</summary>
+    public virtual int Fchown(FileStream stream, uint gid) => UnixStat.Fchown(stream, gid);
+
+    /// <summary><c>fchmod(fd, mode)</c>: 0, or the errno.</summary>
+    public virtual int Fchmod(FileStream stream, UnixFileMode mode) => UnixStat.Fchmod(stream, mode);
+
+    /// <summary><c>rename(source, target)</c>: 0, or the errno.</summary>
+    public virtual int Rename(string source, string target)
+    {
+        try
+        {
+            File.Move(source, target, overwrite: true);
+            return 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return ex.HResult == 0 ? -1 : ex.HResult;
+        }
+    }
+
+    public virtual void FsyncFolder(string folder) => Keyring.UnixDirectoryFsync.TryFsync(folder);
+
+    /// <summary>The temporary file, created exclusive: 0600 on Unix, an owner-only protected DACL on Windows.</summary>
+    public virtual FileStream CreateTemporary(string path, bool windows)
+    {
+        if (windows && OperatingSystem.IsWindows())
+            return WindowsOwnerOnly(path);
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
+        if (!OperatingSystem.IsWindows())
+            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        return new FileStream(path, options);
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static FileStream WindowsOwnerOnly(string path)
+    {
+        var user = System.Security.Principal.WindowsIdentity.GetCurrent().User
+            ?? throw new IOException("the current user's SID can't be read");
+        var security = new System.Security.AccessControl.FileSecurity();
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        security.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(user,
+            System.Security.AccessControl.FileSystemRights.FullControl, System.Security.AccessControl.AccessControlType.Allow));
+        return new FileInfo(path).Create(FileMode.CreateNew, System.Security.AccessControl.FileSystemRights.FullControl, FileShare.None, 4096,
+            FileOptions.None, security);
+    }
+
+    /// <summary><c>File.Replace(source, target, backup)</c> (flags 0: <c>ReplaceFileW</c>'s 1175-1177 apply).</summary>
+    public virtual void Replace(string source, string target, string backup) => File.Replace(source, target, backup);
+
+    /// <summary>A three-state probe: <c>File.GetAttributes</c> returning is present; not found is absent; anything else unknown.</summary>
+    public ProbeResult Probe(string path)
+    {
+        try
+        {
+            Attributes(path);
+            return ProbeResult.Present;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return ProbeResult.Absent;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return ProbeResult.Unknown;
+        }
+    }
+
+    /// <summary>
+    /// The probe's call: <c>File.GetAttributes</c> on Windows (throws not-found for an absent path); <c>lstat</c> on Unix,
+    /// which throws <see cref="FileNotFoundException"/> for ENOENT/ENOTDIR and <see cref="IOException"/> otherwise.
+    /// </summary>
+    protected virtual void Attributes(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            File.GetAttributes(path);
+            return;
+        }
+        switch (UnixStat.Exists(path))
+        {
+            case ProbeResult.Absent:
+                throw new FileNotFoundException("absent");
+            case ProbeResult.Unknown:
+                throw new IOException("unknown");
+        }
+    }
+
+    /// <summary>Deletes <paramref name="path"/>; false when that failed.</summary>
+    public virtual bool TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return false;
+        }
+    }
+}
+
+/// <summary>
+/// Brief B3a (#171), D10: <c>lstat</c>/<c>fstat</c> (gid and the full mode) and <c>fchown</c>/<c>fchmod</c>, with the
+/// entry points and layouts <see cref="UnixOwnership"/> uses: <c>statx</c> on Linux (stx_gid at 24, stx_mode at 28), the
+/// 64-bit-inode <c>struct stat</c> on macOS (st_mode at 4, st_gid at 20).
+/// </summary>
+internal static partial class UnixStat
+{
+    private const int AtFdCwd = -100;
+    private const int AtSymlinkNoFollow = 0x100;
+    private const int AtEmptyPath = 0x1000;
+    private const uint StatxMode = 0x2, StatxGid = 0x10;
+
+    public static unsafe (uint Gid, UnixFileMode Mode)? Of(string path)
+    {
+        if (OperatingSystem.IsWindows())
+            return null;
+        var buffer = stackalloc byte[256];
+        new Span<byte>(buffer, 256).Clear();
+        if (OperatingSystem.IsLinux())
+            return statx(AtFdCwd, path, AtSymlinkNoFollow, StatxMode | StatxGid, buffer) == 0
+                ? (*(uint*)(buffer + 24), (UnixFileMode)(*(ushort*)(buffer + 28) & 0xFFF)) : null;
+        var result = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? lstat_arm64(path, buffer) : lstat_inode64(path, buffer);
+        return result == 0 ? (*(uint*)(buffer + 20), (UnixFileMode)(*(ushort*)(buffer + 4) & 0xFFF)) : null;
+    }
+
+    public static unsafe (uint Gid, UnixFileMode Mode)? Of(FileStream stream)
+    {
+        if (OperatingSystem.IsWindows())
+            return null;
+        var fd = (int)stream.SafeFileHandle.DangerousGetHandle();
+        var buffer = stackalloc byte[256];
+        new Span<byte>(buffer, 256).Clear();
+        if (OperatingSystem.IsLinux())
+            return statx(fd, "", AtEmptyPath, StatxMode | StatxGid, buffer) == 0
+                ? (*(uint*)(buffer + 24), (UnixFileMode)(*(ushort*)(buffer + 28) & 0xFFF)) : null;
+        var result = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? fstat_arm64(fd, buffer) : fstat_inode64(fd, buffer);
+        return result == 0 ? (*(uint*)(buffer + 20), (UnixFileMode)(*(ushort*)(buffer + 4) & 0xFFF)) : null;
+    }
+
+    public static ProbeResult Exists(string path)
+    {
+        if (Of(path) is not null)
+            return ProbeResult.Present;
+        const int Enoent = 2, Enotdir = 20;
+        return Marshal.GetLastPInvokeError() is Enoent or Enotdir ? ProbeResult.Absent : ProbeResult.Unknown;
+    }
+
+    public static int Fchown(FileStream stream, uint gid) =>
+        fchown((int)stream.SafeFileHandle.DangerousGetHandle(), uint.MaxValue, gid) == 0 ? 0 : Marshal.GetLastPInvokeError();
+
+    public static int Fchmod(FileStream stream, UnixFileMode mode) =>
+        fchmod((int)stream.SafeFileHandle.DangerousGetHandle(), (uint)mode) == 0 ? 0 : Marshal.GetLastPInvokeError();
+
+    [LibraryImport("libc", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    private static unsafe partial int statx(int dirfd, string path, int flags, uint mask, byte* buffer);
+
+    [LibraryImport("libc", EntryPoint = "lstat", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    private static unsafe partial int lstat_arm64(string path, byte* buffer);
+
+    [LibraryImport("libc", EntryPoint = "lstat$INODE64", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    private static unsafe partial int lstat_inode64(string path, byte* buffer);
+
+    [LibraryImport("libc", EntryPoint = "fstat", SetLastError = true)]
+    private static unsafe partial int fstat_arm64(int fd, byte* buffer);
+
+    [LibraryImport("libc", EntryPoint = "fstat$INODE64", SetLastError = true)]
+    private static unsafe partial int fstat_inode64(int fd, byte* buffer);
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial int fchown(int fd, uint owner, uint group);
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial int fchmod(int fd, uint mode);
+}
+
+/// <summary>Brief B3a (#171), D10.4: a group's name from the group database (<c>getgrgid_r</c>), or null.</summary>
+public static partial class UnixGroups
+{
+    /// <summary>Test seam: the name lookup (null: <c>getgrgid_r</c>).</summary>
+    public static Func<uint, string?>? NameForTests { get; set; }
+
+    public static unsafe string? Name(uint gid)
+    {
+        if (NameForTests is { } seam)
+            return seam(gid);
+        if (OperatingSystem.IsWindows())
+            return null;
+        // struct group { char *gr_name; char *gr_passwd; gid_t gr_gid; char **gr_mem; }: 32 bytes; 64 leaves room.
+        var entry = stackalloc byte[64];
+        var buffer = new byte[16384];
+        nint result;
+        fixed (byte* b = buffer)
+        {
+            if (getgrgid_r(gid, entry, b, (nuint)buffer.Length, &result) != 0 || result == 0)
+                return null;
+            var name = *(nint*)entry;
+            return name == 0 ? null : Marshal.PtrToStringUTF8(name);
+        }
+    }
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static unsafe partial int getgrgid_r(uint gid, byte* group, byte* buffer, nuint size, nint* result);
 }

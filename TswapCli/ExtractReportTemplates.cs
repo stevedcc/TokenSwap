@@ -53,6 +53,39 @@ internal static class ReportTemplates
     public const string Summary =
         "Summary (dry run): <n> would be converted (<n> new, <n> same value as earlier in this run{4}), <n> {0} would be left in place (<n> not stored), <n> {1} would not be stored, <n> {2} not read, <n> other {3} not read (extract reads YAML and JSON only).";
 
+    /// <summary>Brief B3a (#171), D11: a real run's summary.</summary>
+    public const string RealSummary =
+        "Summary: <n> converted (<n> new, <n> same value as earlier in this run{4}), <n> {0} left in place (<n> not stored), <n> {1} not stored, <n> {2} not read, <n> other {3} not read (extract reads YAML and JSON only).";
+
+    /// <summary>
+    /// Brief B3a (#171), D11: an item template as a real run prints it: without <c>: would convert</c>, "would be left in
+    /// place" and "would be stored".
+    /// </summary>
+    public static string Real(string template) => template
+        .Replace(": would convert", "", StringComparison.Ordinal)
+        .Replace("plaintext secret would be left in place (would be stored)", "plaintext secret left in place (stored)", StringComparison.Ordinal)
+        .Replace("plaintext secret would be left in place", "plaintext secret left in place", StringComparison.Ordinal)
+        .Replace("may be a secret; would not be stored.", "may be a secret; not stored.", StringComparison.Ordinal);
+
+    /// <summary>D11: a left-in-place line with no advice (a <c>changed</c> item: run extract again).</summary>
+    public const string LeftStoredNoAdvice = "  ⚠ line <n>  <x> -> <x>: plaintext secret would be left in place (would be stored). {0}";
+
+    public const string ChangedSentence = "The file changed while extract ran, so it wasn't rewritten; run extract again.";
+
+    // D10.4 and D11: a planned file's lines, before its items.
+    public const string FileChanged = "<x>: not rewritten (it changed while extract ran)";
+    public const string FileNotRewritten = "<x>: not rewritten ({0})";
+    public const string WriteFailedText = "the write failed";
+    public const string GroupText = "tswap can't set this file's group back to <x>, so it didn't rewrite it";
+    public const string ModeText = "tswap can't keep this file's mode, so it didn't rewrite it";
+    public const string OriginalAtBackupText =
+        "Windows couldn't finish replacing it: the original is now <x> and the rewritten copy <x>. Rename <x> back to <x>; tswap deleted neither.";
+    public const string UnknownText = "the replace failed and tswap couldn't tell which copy is where; it deleted nothing. Check <x>, <x> and <x>.";
+    public const string UnknownTextUnix = "the replace failed and tswap couldn't tell which copy is where; it deleted nothing. Check <x> and <x>.";
+    public const string BackupLeftLine = "<x>: rewritten, but tswap couldn't delete <x>, which still holds the original with its secrets: delete it.";
+    public const string TemporaryLeftLine =
+        "<x>: tswap couldn't delete its temporary copy <x>, which holds this file's values left in place: delete it by hand.";
+
     /// <summary>D11 (B3a): the summary's <c>{4}</c> when a converted item reuses a vault value.</summary>
     public const string VaultClause = ", <n> already in the vault";
 
@@ -100,7 +133,8 @@ internal static class ReportTemplates
         InputReasons.GitFolder => "inside a .git folder",
         InputReasons.Symlink => "a symbolic link; name its target instead",
         InputReasons.Excluded => "excluded by the operator's detection rules",
-        InputReasons.CrashTemporary => "a temporary file a crashed tswap write left; check it, then delete it",
+        // Brief B3a (MiMo r5 I-1): a crash temporary may be a replace's backup or temporary copy.
+        InputReasons.CrashTemporary => "a temporary file a crashed tswap write left; it may hold a file's original plaintext secrets: check it, then delete it by hand",
         InputReasons.HelmTemplate => "a Helm template",
         InputReasons.ConfigLike or InputReasons.UnsupportedType => "extract reads YAML and JSON only; check it by hand",
         InputReasons.HardLink => "it has more than one hard link",
@@ -168,8 +202,6 @@ internal static class ReportTemplates
             var todos = MovesOut(reason) ? [MoveOut]
                 : reason is ItemReasons.K8sData ? [K8sDecoded, K8sAsWritten]
                 : new[] { MoveOut, EditYaml, EditJson };
-            if (reason is ItemReasons.WriteFailed)
-                continue;
             foreach (var todo in todos)
                 lines.Add(string.Format(LeftStored, sentence, todo));
         }
@@ -193,7 +225,18 @@ internal static class ReportTemplates
                 foreach (var c in new[] { "file", "files" })
                     foreach (var d in new[] { "file", "files" })
                         foreach (var e in new[] { "", VaultClause })
+                        {
                             lines.Add(string.Format(Summary, a, b, c, d, e));
+                            lines.Add(string.Format(RealSummary, a, b, c, d, e));
+                        }
+        // Brief B3a (#171), D11: every item line as a real run prints it, and the file lines of D10.4.
+        lines.AddRange(lines.Where(l => l.StartsWith("  ", StringComparison.Ordinal)).Select(Real).ToList());
+        lines.Add(Real(string.Format(LeftStoredNoAdvice, ChangedSentence)));
+        lines.Add(FileChanged);
+        foreach (var text in new[] { WriteFailedText, GroupText, ModeText, OriginalAtBackupText, UnknownText, UnknownTextUnix })
+            lines.Add(string.Format(FileNotRewritten, text));
+        lines.Add(BackupLeftLine);
+        lines.Add(TemporaryLeftLine);
         lines.AddRange(ProbeReasons().Select(DetectionRulesFile.NotAppliedWarningTemplate));
         lines.AddRange(TrustReasons().Select(DetectionRulesFile.IgnoredWarningTemplate));
         return lines;
@@ -220,6 +263,8 @@ internal static class ReportTemplates
             "Warning: tswap can't prove this is the system's own mount namespace (Linux 6.17 or later, outside any container). The rules file seen here may not be the host's, and extract applies it only where it can prove both.",
             "Warning: <x>: '<k>'[<n>] repeats '<k>'[<n>]; it counts once.",
             "Warning: <x>: 'key_words'[<n>] is built in already.",
+            // Brief B3a (#171), D1: the after-commit line.
+            ExtractWrite.PartialLine(0, 0, 0),
         };
         string[] probe =
         [
@@ -260,7 +305,11 @@ internal static class ReportTemplates
         const string ScanUsage = "Usage: tswap extract [--dry-run] [--json] [--prefix P] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text>";
         var lines = new List<string>
         {
-            Commands.ExtractCommand.PrivilegeRefusal, Commands.ExtractCommand.DryRunOnly, Commands.ExtractCommand.PrefixEmpty, ScanUsage,
+            Commands.ExtractCommand.PrivilegeRefusal, Commands.ExtractCommand.PrefixEmpty, ScanUsage,
+            // Brief B3a (#171), D11: the real run's texts; DryRunOnly is gone.
+            ExtractScan.AttachNotInThisVersion, ExtractScan.JsonNotInThisVersion(0), string.Format(ExtractPlan.VerifyFailedFormat, "<x>"),
+            "The vault changed while extract ran ('<x>'); nothing was written. Run extract again.", ExtractWrite.VaultStageFailed,
+            ExtractWrite.VaultWriteFailed,
             "Usage: tswap extract rule list | sudo tswap extract rule <add|remove> <key-word|value-prefix|exclude-key|exclude-path> <text> | sudo tswap extract rule remove attach-setting <location>\n"
                 + Commands.ExtractCommand.HelpSentence,
             Commands.ExtractCommand.NotInThisVersion, Commands.ExtractCommand.WindowsRefusal, Commands.ExtractCommand.ForeignNamespaceRefusal,

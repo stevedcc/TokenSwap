@@ -11,7 +11,7 @@ namespace TswapCore.Extract;
 public sealed record PlannedRecord(string Name, bool IsNew, IReadOnlyList<FieldEdit> Edits)
 {
     /// <summary>The value a new record stores (never printed).</summary>
-    internal string? Value { get; init; }
+    public string? Value { get; internal init; }
 
     public override string ToString() => $"PlannedRecord({Name}, {(IsNew ? "new" : "reused")}, [{string.Join(", ", Edits.Select(e => e.Name))}])";
 }
@@ -190,7 +190,7 @@ public static class ExtractFields
     /// D6's caps trial: <see cref="FieldEdits.Apply"/>, pure, caps on; a cap refusal is false (its text dropped). A field
     /// rule refusal can't happen after D6's own checks, so it is an internal error.
     /// </summary>
-    internal static bool Fits(FieldSet before, IReadOnlyList<FieldEdit> edits, FieldWho who, string name)
+    public static bool Fits(FieldSet before, IReadOnlyList<FieldEdit> edits, FieldWho who, string name)
     {
         if (edits.Count == 0)
             return true;
