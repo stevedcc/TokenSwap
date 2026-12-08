@@ -266,6 +266,8 @@ public static class ExtractScan
             }
             items.Add(item);
         }
+        // B3b D2: the attach verdicts, once, before the plan, in both runs (byEntry's files, in the inputs' order).
+        var verdicts = SettingShapes.Verdicts(items, [.. collected.Entries.Select(e => byEntry[e])], operatorRules, redaction, vault);
         // D6: the fields, over this run's planned values fingerprinted in process (D8 uses the same index).
         var planned = new PlannedIndex(items.Where(ExtractFields.Carries).Select(i => (i.SecretName!, i.StoredValue!))
             .DistinctBy(p => p.Item2, StringComparer.Ordinal));
@@ -297,9 +299,40 @@ public static class ExtractScan
         var notes = fields.Notes.OrderBy(n => entryOrder[n.File.Entry]).ThenBy(n => n.Line)
             .Select(n => n with { File = byEntry[n.File.Entry] }).ToList();
         var git = items.Any(i => i.Stored && i.File.Entry.WorkTreeRoot is not null);
-        var settings = SettingShapes.Run(items, redaction, operatorRules, DetectionRulesFile.Current.Platform, files, vault);
+        verdicts = RePoint(verdicts, items, byEntry);
+        var settings = SettingShapes.Run(items, redaction, operatorRules, DetectionRulesFile.Current.Platform, files, vault, verdicts,
+            request.RealRun);
         return new ExtractScanResult(operatorRules, rules, files, items, [.. settings.Notes, .. notes], settings.Suggestions,
             settings.WouldAttach, collected.OtherFilesNotRead, git, redaction) { Records = fields.Records, Planned = planned, Rewrites = rewrites };
+    }
+
+    /// <summary>
+    /// B3b D5.11: the verdicts' items, their targets' items and their files re-pointed to the final ones, by scalar
+    /// (reference equality): the one item of that scalar that isn't an <c>elsewhere</c> item, else the <c>elsewhere</c> item
+    /// that replaced it (the verdict keeps its reason). Two non-<c>elsewhere</c> items of one scalar are an internal error.
+    /// </summary>
+    private static IReadOnlyList<SettingShapes.AttachVerdict> RePoint(IReadOnlyList<SettingShapes.AttachVerdict> verdicts,
+        IReadOnlyList<ExtractItem> items, Dictionary<InputEntry, ScannedFile> byEntry)
+    {
+        if (verdicts.Count == 0)
+            return verdicts;
+        var byScalar = items.Where(i => i.Scalar is not null).GroupBy(i => (object)i.Scalar!, ReferenceEqualityComparer.Instance)
+            .ToDictionary(g => g.Key, g => g.ToList(), ReferenceEqualityComparer.Instance);
+        ExtractItem? Final(ExtractItem? old)
+        {
+            if (old?.Scalar is not { } scalar || !byScalar.TryGetValue(scalar, out var group))
+                return old;
+            var own = group.Where(i => i.Reason is not ItemReasons.Elsewhere).ToList();
+            if (own.Count > 1)
+                throw new InvalidOperationException("Two items of one scalar.");
+            return own.Count == 1 ? own[0] : group[0];
+        }
+        return [.. verdicts.Select(v => v with
+        {
+            File = byEntry[v.File.Entry],
+            Item = Final(v.Item),
+            Targets = [.. v.Targets.Select(t => t with { Item = Final(t.Item) })],
+        })];
     }
 
     /// <summary>A name a value got in this run: rendered, as the plan holds it, whether it names a previous value, and burned.</summary>
