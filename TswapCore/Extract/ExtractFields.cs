@@ -75,10 +75,14 @@ public static class ExtractFields
         item.SecretName is not null && item.Stored && item.Action is ItemAction.Converted or ItemAction.LeftInPlace
         && item.Reason is not ItemReasons.Elsewhere;
 
-    /// <summary>A plain YAML value occurrence that a marker would fill with <c>:plain</c> (D7).</summary>
+    /// <summary>
+    /// A value occurrence that a marker would fill with <c>:plain</c> (D7): a plain YAML value, or (B4b D5) a JSON number,
+    /// whose stored value is its token text.
+    /// </summary>
     internal static bool IsPlain(ExtractItem item) =>
-        item.Action is ItemAction.Converted && item.Source is ItemSource.Value && item.File.Entry.Format is InputFormat.Yaml
-        && item.Scalar?.Style is ScannedStyle.Plain;
+        item.Action is ItemAction.Converted && item.Source is ItemSource.Value
+        && ((item.File.Entry.Format is InputFormat.Yaml && item.Scalar?.Style is ScannedStyle.Plain)
+            || (item.File.Entry.Format is InputFormat.Json && item.Scalar?.JsonType is System.Text.Json.JsonTokenType.Number));
 
     /// <summary>
     /// D6 over the named items. <paramref name="items"/> is changed in place where an occurrence is left in place
