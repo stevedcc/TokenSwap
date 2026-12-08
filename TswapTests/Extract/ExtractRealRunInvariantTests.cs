@@ -67,7 +67,7 @@ public sealed class ExtractRealRunInvariantTests
         L($"existing_note: Zq9-new-{i}");
         L($"skipme: {values[3]}");
         L($"# note Zq9-new-{i}");
-        L($"note_esc: \"Zq9-new\\u002D{i}\"".Replace("Zq9-new\\u002D", "Zq9-new\\u002D"));
+        L($"note_esc: \"Zq9-new\\u002D{i}\"");
         L("pin3: 77");
         L("# 77");
         switch (i % 5)

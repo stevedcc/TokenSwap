@@ -134,7 +134,6 @@ public static class ExtractFields
 
             // consumers (D6): the existing lines, then this run's, each checked on its own.
             var lines = before.Get(Consumers) is { Deleted: false, Value: { } c } ? c.Split('\n').ToList() : [];
-            var existingCount = lines.Count;
             var added = new List<(string Line, int Item)>();
             foreach (var i in indexes)
             {
@@ -182,7 +181,6 @@ public static class ExtractFields
                     break;
                 }
             }
-            _ = existingCount;
             records.Add(new PlannedRecord(name, isNew, Edits()) { Value = isNew ? first.StoredValue : null });
         }
         return new Result(records, notes);

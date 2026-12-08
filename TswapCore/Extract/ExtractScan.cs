@@ -289,7 +289,7 @@ public static class ExtractScan
             byEntry[entry] = file;
         }
         items = [.. items.Select(i => i with { File = byEntry[i.File.Entry] })];
-        var byScalar = items.Where(i => i.Scalar is not null && ExtractPlan.IsCandidate(i)).ToDictionary(i => i.Scalar!, ReferenceEqualityComparer.Instance);
+        var byScalar = items.Where(i => i.Scalar is not null && ExtractPlan.IsCandidate(i)).ToDictionary(i => (object)i.Scalar!, ReferenceEqualityComparer.Instance);
         rewrites = [.. rewrites.Select(r => r with
         {
             File = byEntry[r.File.Entry],

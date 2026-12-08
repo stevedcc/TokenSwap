@@ -85,7 +85,7 @@ internal static class MarkerFill
     /// net runs only on those markers' lines, and no warning is written. The three style refusals throw
     /// <see cref="MarkerStyleException"/>; every other failure throws what <see cref="Fill"/> throws.
     /// </summary>
-    public static string FillInserted(string content, IReadOnlySet<int> markerStarts, ISecretLookup lookup) =>
+    internal static string FillInserted(string content, IReadOnlySet<int> markerStarts, ISecretLookup lookup) =>
         Core(content, lookup, TextWriter.Null, markerStarts).Content;
 
     /// <summary>The one engine of <see cref="Fill"/> (<paramref name="only"/> null) and <see cref="FillInserted"/>.</summary>

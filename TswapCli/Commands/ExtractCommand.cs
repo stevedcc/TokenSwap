@@ -190,7 +190,6 @@ internal sealed class ExtractCommand : ICliCommand
     {
         var writes = new List<FileWrite>();
         var printing = false;
-        var flushedHere = false;
         try
         {
             try
@@ -206,7 +205,6 @@ internal sealed class ExtractCommand : ICliCommand
                 view = null;
                 try
                 {
-                    flushedHere = true;
                     FlushAll(ctx, held, opened, matcher);
                 }
                 finally
@@ -225,7 +223,6 @@ internal sealed class ExtractCommand : ICliCommand
         }
         catch (Exception)
         {
-            _ = flushedHere;
             var stored = result.Records.Count(r => r.IsNew);
             var rewritten = writes.Count(w => w.Kind is FileWriteKind.Rewritten);
             try
