@@ -161,7 +161,7 @@ Rules for fields:
 - Alternatively, scan for `# tswap:` comments and construct `%CMD% run` commands
   with `--set` flags using `{{token}}` substitution
 - This allows agents to freely read config files that hold only markers without seeing secret values
-- `%CMD% extract <files or folders>` stores the secrets in YAML files and rewrites each as a `# tswap:` marker,
+- `%CMD% extract <files or folders>` stores the secrets in YAML and JSON files and rewrites each as a `# tswap:` marker,
   inside tswap; you see names and line numbers, never a value. After a real run (not `--dry-run`) that exits 0 you
   may read the `.yaml`, `.yml`, `.json` and `.jsonc` files it read; it says nothing about other files. After any
   other outcome (exit 1, 2 or 3, or `--dry-run`), don't read any of the files you gave it until the user has checked
@@ -171,9 +171,10 @@ Rules for fields:
 
 ## Passing secrets to commands:
 Keep secret values out of a command's arguments where you can. In order of preference:
-1. When the tool takes a config file that can carry the secret on a `# tswap:` line (YAML, INI, TOML, JSONC;
-   not strict JSON), such as Helm values: give it the file with `{{@file}}`. Only the private copy's path is in
-   the command's arguments
+1. When the tool takes a config file that can carry the secret as a marker, such as Helm values: give it the file
+   with `{{@file}}`. Only the private copy's path is in the command's arguments. The marker: in YAML an empty value
+   followed by its marker on the value's line (`key: """"  # tswap: NAME`); in INI or TOML a `# tswap:` line; in JSON
+   and JSONC a whole string value (`""key"": ""# tswap: NAME:json""`, or `NAME:json:plain` for a number)
 2. When the tool reads its secret from an environment variable: `--env VAR={{name}}`, e.g.
    `%CMD% run --env PGPASSWORD={{db-pw}} -- psql -h db -U app`. The value is exactly one `{{name}}` token: a literal is
    refused, so set non-secret variables in the shell before `%CMD% run`

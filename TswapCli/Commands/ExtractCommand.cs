@@ -388,9 +388,14 @@ internal sealed class ExtractCommand : ICliCommand
         _ => "suspicious",
     };
 
-    /// <summary>D11: an item's line, in a real run at its line in the file as written (earlier collapsed scalars' breaks removed).</summary>
+    /// <summary>
+    /// D11: an item's line, in a real run at its line in the file as written (earlier collapsed scalars' breaks removed).
+    /// Brief B4b (#171), D3: a JSON edit never adds or removes a line break, so a JSON file's line is the line as read.
+    /// </summary>
     private static int LineOf(ExtractScanResult result, Rendering rendering, ScannedFile file, int line)
     {
+        if (file.Entry.Format is InputFormat.Json)
+            return line;
         if (!rendering.Real || result.Rewrites.FirstOrDefault(r => r.File.Entry == file.Entry) is not { } rewrite)
             return line;
         if (rendering.Writes is { } writes && (!writes.TryGetValue(file.Entry, out var write) || write.Kind is not FileWriteKind.Rewritten))
@@ -575,8 +580,11 @@ internal sealed class ExtractCommand : ICliCommand
                     var edit = item.File.Entry.Format is InputFormat.Json ? ReportTemplates.EditJson : ReportTemplates.EditYaml;
                     return ReportTemplates.Fill(string.Format(T(ReportTemplates.LeftStored), sentence, edit), line, item.KeyPathText, item.Name!, k, item.Name!);
                 }
+                // Brief B4b (#171), D9: a decoded JSON data value is advised a JSON string marker under stringData.
                 var advice = item.Reason == ItemReasons.K8sData
-                    ? item.Decoded ? ReportTemplates.K8sDecoded : ReportTemplates.K8sAsWritten
+                    ? item.Decoded
+                        ? item.File.Entry.Format is InputFormat.Json ? ReportTemplates.K8sDecodedJson : ReportTemplates.K8sDecoded
+                        : ReportTemplates.K8sAsWritten
                     : ReportTemplates.MoveOut;
                 return ReportTemplates.Fill(string.Format(T(ReportTemplates.LeftStored), sentence, advice), line, item.KeyPathText, item.Name!);
             default:
