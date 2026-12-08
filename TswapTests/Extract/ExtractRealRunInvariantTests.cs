@@ -4,6 +4,9 @@ using TswapCli;
 using TswapCli.Commands;
 using TswapCore;
 using TswapCore.Extract;
+using TswapCore.Fields;
+using TswapCore.Fingerprints;
+using TswapCore.Keyring;
 using TswapCore.Markers;
 using Xunit;
 
@@ -30,6 +33,12 @@ public sealed class ExtractRealRunInvariantTests
         public required string[] Values { get; init; }
         public List<string> Secrets { get; } = [];
         public bool Malformed { get; set; }
+
+        /// <summary>Brief B3b (#171), Task 5: the attach planting's kind (right, wrong, kept), or null for none.</summary>
+        public string? Attach { get; set; }
+
+        /// <summary>The attach document's number (its entry's <c>@d</c>).</summary>
+        public int AttachDocument { get; set; }
         public string Label => $"case {I}";
     }
 
@@ -101,6 +110,13 @@ public sealed class ExtractRealRunInvariantTests
             L($"---\nkind: Secret\ndata:\n  k: {Convert.ToBase64String(Encoding.UTF8.GetBytes($"Zq9-k8s-{i}"))}\nstringData:\n  s: Zq9-sd-{i}");
         if (i % 9 == 4)
             L($"---\npassword: Zq9-doc2-{i}\n---\ntoken: Zq9-doc3-{i}");
+        // Brief B3b (#171), Task 5: a document of its own, appended last, holding a token and a setting beside it.
+        if (i % 20 == 9 && !OperatingSystem.IsWindows())
+        {
+            L($"---\ntoken: Zq9-at-{i}\ntoken_url: {AttachUrl}");
+            c.Attach = i % 40 == 9 ? "right" : i % 80 == 29 ? "wrong" : "kept";
+            c.AttachDocument = 2 + (i % 8 == 1 ? 1 : 0) + (i % 9 == 4 ? 2 : 0);
+        }
         var text = b.ToString();
         if (i % 4 == 2)
             text = text.Replace("\n", "\r\n");
@@ -130,7 +146,26 @@ public sealed class ExtractRealRunInvariantTests
         }
         if (i % 25 == 5)
             ExtractVaultTests.SetAsideOn(f, "planted-aside", aside: c.Values[3], current: $"Zq9-aside-current-{i}");
+        // Brief B3b (#171), Task 5: the attach entry; a kept case's target exists already, its field set by another label.
+        var rules = "\"exclude_keys\": [\"skipme\"]";
+        if (c.Attach is { } attach)
+        {
+            using var key = AttachMacKey.Derive(f.VaultKey);
+            var mac = AttachMac.Compute(key, AttachId, attach == "wrong" ? "https://auth.example.com/other" : AttachUrl);
+            rules += $", \"attach_settings\": [{{\"id\": \"{AttachId}\", \"location\": \"{f.Root}/a.yaml#token_url@{c.AttachDocument}\", " +
+                $"\"value_mac\": \"{mac}\"}}]";
+            if (attach == "kept")
+            {
+                f.Machine.Ok($"Zq9-at-{i}", "ingest", "at-target");
+                f.Machine.Ok("", "field", "set", "at-target", "token_url=" + OldUrl, "--by", "ops");
+            }
+        }
+        f.Rules.WithFile("{" + rules + "}");
     }
+
+    private const string AttachId = "0123456789abcdef";
+    private const string AttachUrl = "https://auth.example.com/oauth/token";
+    private const string OldUrl = "https://old.example.com/x";
 
     private static IEnumerable<string> Forms(string value)
     {
@@ -147,6 +182,9 @@ public sealed class ExtractRealRunInvariantTests
         public readonly Dictionary<string, int> Reused = [];
         public readonly Dictionary<string, int> Styles = [];
         public readonly Dictionary<string, int> Positions = [];
+
+        /// <summary>Brief B3b (#171), IA: attached, value-changed and field-kept outcomes.</summary>
+        public readonly Dictionary<string, int> Attach = [];
 
         public static void Add(Dictionary<string, int> d, string key) => d[key] = d.GetValueOrDefault(key) + 1;
     }
@@ -166,12 +204,19 @@ public sealed class ExtractRealRunInvariantTests
             if (i % 25 == 5) planted[3]++;
             if (i % 25 == 15) planted[4]++;
             using var f = new ScanFixture();
-            f.Rules.WithFile("{\"exclude_keys\": [\"skipme\"]}");
             Plant(f, c);
             var path = Path.Combine(f.Root, "a.yaml");
             File.WriteAllBytes(path, Encoding.UTF8.GetBytes(c.Text));
             ExtractScanResult? result = null;
-            ExtractCommand.ResultObserverForTests = r => result = r;
+            // IA's last leg runs while the run's vault is open: no suggested value meets a never-suggest cause.
+            IExtractVault? vault = null;
+            var suggestionsClean = false;
+            ExtractScan.VaultForTests = v => vault = v;
+            ExtractCommand.ResultObserverForTests = r =>
+            {
+                result = r;
+                suggestionsClean = r.Suggestions.All(s => !SettingShapes.NeverSuggest(s.Item, r.Items, r.Redaction, vault));
+            };
             (int Exit, string Out, string Err) run;
             try
             {
@@ -180,7 +225,9 @@ public sealed class ExtractRealRunInvariantTests
             finally
             {
                 ExtractCommand.ResultObserverForTests = null;
+                ExtractScan.VaultForTests = null;
             }
+            Assert.True(suggestionsClean, $"{c.Label}: a suggestion meets a never-suggest cause");
             // Decoded as written, a BOM kept (File.ReadAllText would drop it).
             Check(f, c, run, result!, new UTF8Encoding(false).GetString(File.ReadAllBytes(path)), floors);
         }
@@ -198,6 +245,13 @@ public sealed class ExtractRealRunInvariantTests
             Assert.True(floors.Styles.GetValueOrDefault(style) >= 5, $"floor: style {style}");
         foreach (var position in new[] { "KeyLine", "SequenceEntry", "Properties", "Flow" })
             Assert.True(floors.Positions.GetValueOrDefault(position) >= 5, $"floor: position {position}");
+        // Brief B3b (#171), IA's floors (Linux and macOS: Windows plants no entry).
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.True(floors.Attach.GetValueOrDefault("attached") >= 8, $"floor: {floors.Attach.GetValueOrDefault("attached")} attached");
+            Assert.True(floors.Attach.GetValueOrDefault("value-changed") >= 4, $"floor: {floors.Attach.GetValueOrDefault("value-changed")} value-changed");
+            Assert.True(floors.Attach.GetValueOrDefault("field-kept") >= 4, $"floor: {floors.Attach.GetValueOrDefault("field-kept")} field-kept");
+        }
     }
 
     private static void Check(ScanFixture f, Case c, (int Exit, string Out, string Err) run, ExtractScanResult result, string written, Floors floors)
@@ -265,7 +319,7 @@ public sealed class ExtractRealRunInvariantTests
         // I4 (and I7: values held in keys): no form of any value in stdout, stderr or --json; no rule name but capability-url.
         string[] values = [.. c.Values, $"Zq9-new-{c.I}", $"Zq9-flow-{c.I}", $"Zq9-pos-{c.I}", $"Zq9-seq-{c.I}", $"Zq9-block-{c.I}", $"Zq9-mt-{c.I}",
             $"Zq9-key-{c.I}", $"Zq9-dup-{c.I}", $"Zq9-sd-{c.I}", $"Zq9-k8s-{c.I}", $"Zq9-doc2-{c.I}", $"Zq9-doc3-{c.I}", "Zq9-other-secret-value",
-            "ghp_abcdefghijklmnopqrstuvwxyz0123456789"];
+            "ghp_abcdefghijklmnopqrstuvwxyz0123456789", $"Zq9-at-{c.I}", AttachUrl, OldUrl, "https://auth.example.com/other"];
         foreach (var value in values)
             foreach (var form in Forms(value))
                 Assert.True(!run.Out.Contains(form, StringComparison.OrdinalIgnoreCase) && !run.Err.Contains(form, StringComparison.OrdinalIgnoreCase),
@@ -300,10 +354,52 @@ public sealed class ExtractRealRunInvariantTests
                     Assert.True(!lines.Contains(form, StringComparison.OrdinalIgnoreCase), $"{label}: a consumers line holds a form of a value");
         }
 
+        // IA (B3b, the design's I8): every K hit is stored unless an applied entry attaches it (or an elsewhere hit withdrew
+        // it); an attached value's span is byte-identical and the value is in no record; no field is written but through
+        // an entry; no suggested value meets a never-suggest cause.
+        foreach (var item in items.Where(i => i.Judgement.Hits.HasFlag(RuleHits.K) && i.Judgement.Row is TableRow.None))
+        {
+            if (item.Action is ItemAction.Attached)
+                continue;
+            Assert.True(item.Stored || item.Reason is ItemReasons.Elsewhere or ItemReasons.NotStorable, $"{label}: a K hit neither stored nor attached");
+        }
+        var attached = items.Where(i => i.Action is ItemAction.Attached).ToList();
+        foreach (var item in attached)
+        {
+            Assert.True(c.Attach == "right" && item.Document == c.AttachDocument && item.KeyPathText.Text == "token_url", $"{label}: an item attached without its entry");
+            var s = item.Scalar!;
+            Assert.True(written.Contains(original[s.Start..s.End], StringComparison.Ordinal), $"{label}: an attached span changed");
+            Assert.True(InNoRecord(f, item.Value!), $"{label}: an attached value is in a record");
+            Floors.Add(floors.Attach, "attached");
+        }
+        Assert.True((c.Attach == "right") == (attached.Count == 1), $"{label}: the right MAC didn't attach once");
+        foreach (var name in f.Machine.Ok("", "names").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(l => l.Split(' ')[0]))
+        {
+            var report = JsonDocument.Parse(f.Machine.Ok("", "field", "show", name, "--history", "--json")).RootElement;
+            if (!report.TryGetProperty("history", out var history))
+                continue;
+            foreach (var field in history.EnumerateObject())
+                foreach (var state in field.Value.EnumerateArray())
+                    if (state.TryGetProperty("by", out var by) && by.GetString() is { } text && text.StartsWith("extract:", StringComparison.Ordinal))
+                        Assert.True(c.Attach == "right" && text == "extract:" + AttachId, $"{label}: a field written but through an entry");
+        }
+        foreach (var note in result.Notes)
+            if (note.Code == "field-kept" || note.Reason == "value-changed")
+                Floors.Add(floors.Attach, note.Code == "field-kept" ? "field-kept" : "value-changed");
+
         // I6: the exit code follows the counts.
         var expected = items.Any(i => i.Action is ItemAction.LeftInPlace) ? 3
             : items.Any(i => i.Action is ItemAction.Suspicious) || result.Files.Any(x => !x.Read) ? 2 : 0;
         Assert.True(run.Exit == expected, $"{label}: exit {run.Exit}, the counts give {expected}");
+    }
+
+    /// <summary>IA: no record holds <paramref name="value"/> (FieldSecretCheck.Holders over the vault's index, as FieldSecretCheckTests.Stored builds it).</summary>
+    private static bool InNoRecord(ScanFixture f, string value)
+    {
+        using var keys = FingerprintKeys.Derive(f.VaultKey);
+        var store = new RecordVaultStore(f.Machine.Dir, time: new FuncTimeProvider(() => ScanFixture.Now), warnings: TextWriter.Null);
+        using var view = new VaultView(store, f.VaultKey, TextWriter.Null);
+        return FieldSecretCheck.Holders(view.BuildIndex(keys), value).Count == 0;
     }
 
     [Fact]

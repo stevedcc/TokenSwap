@@ -10,17 +10,20 @@ namespace TswapCli;
 /// Brief B3a (#171), D2: <see cref="IExtractVault"/> over the run's <see cref="VaultView"/> (metadata only), its
 /// <see cref="FingerprintKeys"/> and the vault's <see cref="SecretMatcher"/> (D1.4). The index is the matcher's: the same
 /// <see cref="VaultView.BuildIndex(FingerprintKeys, string?)"/> over the same metadata. Decrypts no value. The keys stay
-/// the caller's: they must outlive this view's use.
+/// the caller's: they must outlive this view's use. Brief B3b (#171), D1: so is the optional <see cref="AttachMacKey"/>, which
+/// only a real run passes.
 /// </summary>
 internal sealed class ExtractVaultView : IExtractVault
 {
     private readonly VaultView _view;
     private readonly Dictionary<string, RecordMetadata> _live;
     private readonly HashSet<string> _burned;
+    private readonly AttachMacKey? _attachKey;
 
-    public ExtractVaultView(VaultView view, FingerprintKeys keys, SecretMatcher matcher)
+    public ExtractVaultView(VaultView view, FingerprintKeys keys, SecretMatcher matcher, AttachMacKey? attachKey = null)
     {
         _view = view;
+        _attachKey = attachKey;
         var metadata = view.LoadAll(FormatTwoRecords.Skip);
         _live = metadata.Records.Where(r => r.Type != RecordType.Tombstone).ToDictionary(r => r.Name, StringComparer.Ordinal);
         _burned = metadata.Secrets.Where(s => s.BurnedAt is not null).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
@@ -42,6 +45,9 @@ internal sealed class ExtractVaultView : IExtractVault
     public FingerprintIndex Index { get; }
 
     public SecretMatcher Matcher { get; }
+
+    public bool AttachMatches(AttachEntry entry, string value) =>
+        AttachMac.Matches(_attachKey ?? throw new InvalidOperationException("A dry run has no attach key."), entry, value);
 
     public override string ToString() => $"ExtractVaultView({_live.Count} secrets)";
 }

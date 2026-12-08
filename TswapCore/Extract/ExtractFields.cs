@@ -13,6 +13,18 @@ public sealed record PlannedRecord(string Name, bool IsNew, IReadOnlyList<FieldE
     /// <summary>The value a new record stores (never printed).</summary>
     public string? Value { get; internal init; }
 
+    /// <summary>
+    /// Brief B3b (#171), D5.7: the record's rendered name (its first item's, or the marker target's) for the planning-window
+    /// text. Public to read (TswapCli's staging reads it), set inside TswapCore only (controller ruling 2026-12-08).
+    /// </summary>
+    public RedactedText ShownName { get; internal init; } = OutputRedaction.Generated("[name]");
+
+    /// <summary>Brief B3b (#171), D5.7: the display path of its first item's file (or the setting's) for the VerifyFailed text.</summary>
+    public RedactedText ShownPath { get; internal init; } = OutputRedaction.Generated("[path]");
+
+    /// <summary>Brief B3b (#171), D5.2: a record made only for a live marker target's attachments (D5.10 removes it when empty).</summary>
+    internal bool MarkerTarget { get; init; }
+
     public override string ToString() => $"PlannedRecord({Name}, {(IsNew ? "new" : "reused")}, [{string.Join(", ", Edits.Select(e => e.Name))}])";
 }
 
@@ -185,7 +197,8 @@ public static class ExtractFields
                     break;
                 }
             }
-            records.Add(new PlannedRecord(name, isNew, Edits()) { Value = isNew ? first.StoredValue : null });
+            records.Add(new PlannedRecord(name, isNew, Edits())
+                { Value = isNew ? first.StoredValue : null, ShownName = first.Name!, ShownPath = first.File.DisplayPath });
         }
         return new Result(records, notes);
     }

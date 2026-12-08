@@ -21,6 +21,12 @@ public sealed record ExtractRequest(IReadOnlyList<string> Paths, string CurrentD
     /// <summary>Brief B3a (#171), D6: who makes the field changes (the command's <c>FieldWhoSource.Current(ctx, "extract")</c>).</summary>
     public Fields.FieldWho Who { get; init; } = new("", null, false, false, "extract");
 
+    /// <summary>
+    /// Brief B3b (#171), D5: who writes an attachment of the entry with this id (the command's
+    /// <c>FieldWhoSource.Current(ctx, "extract:" + id)</c>); it may throw a <see cref="TswapException"/> for a refused label.
+    /// </summary>
+    public Func<string, Fields.FieldWho> AttachWho { get; init; } = id => new("", null, false, false, "extract:" + id);
+
     public override string ToString() => $"ExtractRequest({Paths.Count} paths)";
 }
 
@@ -90,7 +96,19 @@ public sealed record ExtractItem(ScannedFile File, ItemSource Source, int Line, 
 
     public bool Stored => (Source is ItemSource.Key && Judgement.Reason != ItemReasons.NotStorable) || Judgement.Stored;
 
+    /// <summary>
+    /// Brief B3b (#171), D3: what the naming loop gave a tentatively attached item (its judgement, name, secret name and
+    /// reuse), for D5.6's revert; null for every other item.
+    /// </summary>
+    internal ProvisionalItem? ProvisionalName { get; init; }
+
     public override string ToString() => $"ExtractItem({Source}, line {Line} column {Column}, {Judgement})";
+}
+
+/// <summary>Brief B3b (#171), D3: an item's naming before it was attached tentatively. ToString prints no name.</summary>
+internal sealed record ProvisionalItem(Judgement Judgement, RedactedText? Name, string? SecretName, string? Reused)
+{
+    public override string ToString() => $"ProvisionalItem({Judgement})";
 }
 
 /// <summary>An <c>attach-refused</c> note (D10; Task 7).</summary>
@@ -100,8 +118,14 @@ public sealed record ExtractNote(ScannedFile File, int? Line, RedactedText KeyPa
     /// <summary>Brief B3a (#171): the note's code (<c>attach-refused</c>, or D6's <c>consumers-skipped</c>).</summary>
     public string Code { get; init; } = "attach-refused";
 
-    /// <summary>Brief B3a (#171), D6: the record a <c>consumers-skipped</c> note names.</summary>
+    /// <summary>Brief B3a (#171), D6: the record a <c>consumers-skipped</c> note names; from B3b also a field note's target.</summary>
     public RedactedText? Name { get; init; }
+
+    /// <summary>Brief B3b (#171), D5.8: a field note's field name (rendered).</summary>
+    public RedactedText? Field { get; init; }
+
+    /// <summary>Brief B3b (#171), D5.8: a <c>field-kept</c> note's existing label (rendered), or null for none.</summary>
+    public RedactedText? Label { get; init; }
 
     public override string ToString() => $"ExtractNote({Reason})";
 }
@@ -133,6 +157,9 @@ public sealed record ExtractScanResult(OperatorRules OperatorRules, DetectionRul
     /// <summary>Brief B3a (#171), D7/D8: this run's planned values' index (the caller disposes it after staging).</summary>
     public PlannedIndex? Planned { get; init; }
 
+    /// <summary>Brief B3b (#171), D5: a real run's surviving attachments (empty in a dry run).</summary>
+    public IReadOnlyList<AttachedSetting> Attached { get; init; } = [];
+
     public override string ToString() => $"ExtractScanResult({Files.Count} files, {Items.Count} items)";
 }
 
@@ -143,9 +170,8 @@ public sealed record ExtractScanResult(OperatorRules OperatorRules, DetectionRul
 /// </summary>
 public static class ExtractScan
 {
-    /// <summary>D1.6's interim refusal (B3a, until B3b).</summary>
-    public const string AttachNotInThisVersion =
-        "'tswap extract' can't honour attach-setting entries in this version, so it won't convert their locations. Run it with --dry-run, or remove each entry with sudo tswap extract rule remove attach-setting <location> (tswap extract rule list shows them).";
+    /// <summary>Brief B3b (#171), D1: test seam, invoked with the run's vault right after it is assigned.</summary>
+    internal static Action<IExtractVault>? VaultForTests;
 
     public static ExtractScanResult Run(ExtractRequest request)
     {
@@ -153,12 +179,10 @@ public static class ExtractScan
         if (request.RealRun && ReferenceEquals(request.Vault, ExtractVault.Empty))
             throw new InvalidOperationException("A real run needs the vault.");
         var vault = request.Vault;
+        VaultForTests?.Invoke(vault);
         var operatorRules = DetectionRulesFile.LoadOperator(request.Warn);
         if (operatorRules.Invalid is { } invalid)
             throw new TswapException(invalid);
-        // D1.6 (B3a): a real run never converts a location an attach entry names, until B3b honours them.
-        if (request.RealRun && operatorRules.Status is OperatorRulesStatus.Applied && operatorRules.Content.AttachSettings.Count > 0)
-            throw new TswapException(AttachNotInThisVersion);
         var rules = DetectionRules.BuiltIn;
         if (operatorRules.Status is OperatorRulesStatus.Applied)
         {
@@ -262,40 +286,162 @@ public static class ExtractScan
             }
             items.Add(item);
         }
+        // B3b D2: the attach verdicts, once, before the plan, in both runs (byEntry's files, in the inputs' order).
+        var verdicts = SettingShapes.Verdicts(items, [.. collected.Entries.Select(e => byEntry[e])], operatorRules, redaction, vault).ToList();
+        // B3b D3: a real run attaches each suggested location tentatively when its value gives the entry's MAC.
+        if (request.RealRun)
+            AttachTentatively(items, verdicts, vault);
         // D6: the fields, over this run's planned values fingerprinted in process (D8 uses the same index).
-        var planned = new PlannedIndex(items.Where(ExtractFields.Carries).Select(i => (i.SecretName!, i.StoredValue!))
-            .DistinctBy(p => p.Item2, StringComparer.Ordinal));
-        var fields = ExtractFields.Plan(items, vault, request.Who, planned);
-        // D7: the plan, its trial fill and D9's verification.
-        var rewrites = ExtractPlan.Build(items, fields.Records, vault);
-        // D8: a stored or planned value elsewhere in a YAML file; then the items in report order (file, line, column).
-        ElsewhereScan.Run(items, collected.Entries, byEntry, vault, planned, redaction);
-        var fileOrder = collected.Entries.Select((e, i) => (e, i)).ToDictionary(x => x.e, x => x.i);
-        items = [.. items.Select((item, index) => (item, index)).OrderBy(x => fileOrder[x.item.File.Entry]).ThenBy(x => x.item.Line)
-            .ThenBy(x => x.item.Column).ThenBy(x => x.index).Select(x => x.item)];
-        var files = new List<ScannedFile>();
-        foreach (var entry in collected.Entries)
+        PlannedIndex? planned = null;
+        try
         {
-            var converted = items.Any(i => i.File.Entry == entry && i.Action is ItemAction.Converted);
-            var file = byEntry[entry] with { Status = !entry.Read ? "not-read" : converted ? "converted" : "unchanged" };
-            files.Add(file);
-            byEntry[entry] = file;
+            planned = Planned(items);
+            var fields = ExtractFields.Plan(items, vault, request.Who, planned);
+            var attach = new AttachFields.Result([], [], []);
+            if (request.RealRun)
+            {
+                // B3b D5.6: the settle, owned here; a revert re-plans the values and fields once.
+                attach = AttachFields.Plan(items, verdicts, fields.Records, vault, planned, request.Who, request.AttachWho, redaction, secondPass: false);
+                if (attach.Reverted.Count > 0)
+                {
+                    // The first pass's notes of the items it reverted say why (the second pass no longer sees them as attached).
+                    var reverted = attach.Reverted;
+                    var whyReverted = attach.Notes.Where(n => reverted.Any(r => r.File.Entry == n.File.Entry && r.Line == n.Line
+                        && r.Document == n.Document && r.Duplicate == n.Duplicate)).ToList();
+                    var first = planned;
+                    planned = null;
+                    first.Dispose();
+                    planned = Planned(items);
+                    fields = ExtractFields.Plan(items, vault, request.Who, planned);
+                    attach = AttachFields.Plan(items, verdicts, fields.Records, vault, planned, request.Who, request.AttachWho, redaction, secondPass: true);
+                    if (attach.Reverted.Count > 0)
+                        throw new InvalidOperationException("A second attach pass dropped an attachment.");
+                    attach.Notes.InsertRange(0, whyReverted);
+                }
+            }
+            // D7: the plan, its trial fill and D9's verification.
+            var rewrites = ExtractPlan.Build(items, fields.Records, vault);
+            // D8: a stored or planned value elsewhere in a YAML file; then the items in report order (file, line, column).
+            ElsewhereScan.Run(items, collected.Entries, byEntry, vault, planned, redaction);
+            // B3b D5.10: an elsewhere item on an attached scalar withdraws that attachment; the elsewhere item stays.
+            var elsewhere = items.Where(i => i.Reason is ItemReasons.Elsewhere && i.Scalar is not null)
+                .Select(i => (object)i.Scalar!).ToHashSet(ReferenceEqualityComparer.Instance);
+            var withdrawn = items.Where(i => i.Action is ItemAction.Attached && elsewhere.Contains(i.Scalar!))
+                .ToHashSet(ReferenceEqualityComparer.Instance as IEqualityComparer<ExtractItem>);
+            if (withdrawn.Count > 0)
+            {
+                items.RemoveAll(withdrawn.Contains);
+                AttachFields.Withdraw(withdrawn, fields.Records, attach.Attached);
+            }
+            var fileOrder = collected.Entries.Select((e, i) => (e, i)).ToDictionary(x => x.e, x => x.i);
+            items = [.. items.Select((item, index) => (item, index)).OrderBy(x => fileOrder[x.item.File.Entry]).ThenBy(x => x.item.Line)
+                .ThenBy(x => x.item.Column).ThenBy(x => x.index).Select(x => x.item)];
+            var files = new List<ScannedFile>();
+            foreach (var entry in collected.Entries)
+            {
+                var converted = items.Any(i => i.File.Entry == entry && i.Action is ItemAction.Converted);
+                var file = byEntry[entry] with { Status = !entry.Read ? "not-read" : converted ? "converted" : "unchanged" };
+                files.Add(file);
+                byEntry[entry] = file;
+            }
+            items = [.. items.Select(i => i with { File = byEntry[i.File.Entry] })];
+            var byScalar = items.Where(i => i.Scalar is not null && ExtractPlan.IsCandidate(i)).ToDictionary(i => (object)i.Scalar!, ReferenceEqualityComparer.Instance);
+            rewrites = [.. rewrites.Select(r => r with
+            {
+                File = byEntry[r.File.Entry],
+                Items = [.. r.Items.Select(i => (ExtractItem)byScalar[i.Scalar!])],
+            })];
+            // In report order: files as listed, then by line (B3b D5.11: the field notes are among them).
+            var entryOrder = collected.Entries.Select((e, i) => (e, i)).ToDictionary(x => x.e, x => x.i);
+            var notes = fields.Notes.Concat(attach.Notes).OrderBy(n => entryOrder[n.File.Entry]).ThenBy(n => n.Line)
+                .Select(n => n with { File = byEntry[n.File.Entry] }).ToList();
+            var git = items.Any(i => i.Stored && i.File.Entry.WorkTreeRoot is not null);
+            // B3b D5.11: the verdicts and the attachments re-pointed to the final items and files.
+            var final = Finals(items);
+            var repointed = RePoint(verdicts, final, byEntry);
+            var attached = attach.Attached.Select(a => a with { Setting = final(a.Setting)! }).ToList();
+            var settings = SettingShapes.Run(items, redaction, operatorRules, DetectionRulesFile.Current.Platform, files, vault, repointed,
+                request.RealRun);
+            return new ExtractScanResult(operatorRules, rules, files, items, [.. settings.Notes, .. notes], settings.Suggestions,
+                settings.WouldAttach, collected.OtherFilesNotRead, git, redaction)
+                { Records = fields.Records, Planned = planned, Rewrites = rewrites, Attached = attached };
         }
-        items = [.. items.Select(i => i with { File = byEntry[i.File.Entry] })];
-        var byScalar = items.Where(i => i.Scalar is not null && ExtractPlan.IsCandidate(i)).ToDictionary(i => (object)i.Scalar!, ReferenceEqualityComparer.Instance);
-        rewrites = [.. rewrites.Select(r => r with
+        catch
         {
-            File = byEntry[r.File.Entry],
-            Items = [.. r.Items.Select(i => (ExtractItem)byScalar[i.Scalar!])],
+            // B3b D5.6 (GLM r3 minor 3): no exception leaves a planned key unzeroed; on success the caller disposes it.
+            planned?.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>B3b D6: this run's planned values (each carried stored value once), fingerprinted in process.</summary>
+    private static PlannedIndex Planned(IReadOnlyList<ExtractItem> items) =>
+        new(items.Where(ExtractFields.Carries).Select(i => (i.SecretName!, i.StoredValue!)).DistinctBy(p => p.Item2, StringComparer.Ordinal));
+
+    /// <summary>
+    /// B3b D5.11: the final item of an earlier item, by scalar (reference equality): the one item of that scalar that isn't
+    /// an <c>elsewhere</c> item, else the <c>elsewhere</c> item that replaced it. Two non-<c>elsewhere</c> items of one scalar
+    /// are an internal error.
+    /// </summary>
+    private static Func<ExtractItem?, ExtractItem?> Finals(IReadOnlyList<ExtractItem> items)
+    {
+        var byScalar = items.Where(i => i.Scalar is not null).GroupBy(i => (object)i.Scalar!, ReferenceEqualityComparer.Instance)
+            .ToDictionary(g => g.Key, g => g.ToList(), ReferenceEqualityComparer.Instance);
+        return old =>
+        {
+            if (old?.Scalar is not { } scalar || !byScalar.TryGetValue(scalar, out var group))
+                return old;
+            var own = group.Where(i => i.Reason is not ItemReasons.Elsewhere).ToList();
+            if (own.Count > 1)
+                throw new InvalidOperationException("Two items of one scalar.");
+            return own.Count == 1 ? own[0] : group[0];
+        };
+    }
+
+    /// <summary>B3b D5.11: the verdicts' items, their targets' items and their files re-pointed to the final ones.</summary>
+    private static IReadOnlyList<SettingShapes.AttachVerdict> RePoint(IReadOnlyList<SettingShapes.AttachVerdict> verdicts,
+        Func<ExtractItem?, ExtractItem?> final, Dictionary<InputEntry, ScannedFile> byEntry) =>
+        [.. verdicts.Select(v => v with
+        {
+            File = byEntry[v.File.Entry],
+            Item = final(v.Item),
+            Targets = [.. v.Targets.Select(t => t with { Item = final(t.Item) })],
         })];
-        // In report order: files as listed, then by line.
-        var entryOrder = collected.Entries.Select((e, i) => (e, i)).ToDictionary(x => x.e, x => x.i);
-        var notes = fields.Notes.OrderBy(n => entryOrder[n.File.Entry]).ThenBy(n => n.Line)
-            .Select(n => n with { File = byEntry[n.File.Entry] }).ToList();
-        var git = items.Any(i => i.Stored && i.File.Entry.WorkTreeRoot is not null);
-        var settings = SettingShapes.Run(items, redaction, operatorRules, DetectionRulesFile.Current.Platform, files, vault);
-        return new ExtractScanResult(operatorRules, rules, files, items, [.. settings.Notes, .. notes], settings.Suggestions,
-            settings.WouldAttach, collected.OtherFilesNotRead, git, redaction) { Records = fields.Records, Planned = planned, Rewrites = rewrites };
+
+    /// <summary>
+    /// B3b D3: each verdict with no reason: the MAC (false: <c>value-changed</c>, the item keeps its outcome), then the item
+    /// attached tentatively: its judgement replaced (Attached, no reason), its naming kept aside and cleared. Two such
+    /// verdicts naming one item are an internal error (unreachable: the loader refuses a duplicate location or id).
+    /// </summary>
+    internal static void AttachTentatively(List<ExtractItem> items, List<SettingShapes.AttachVerdict> verdicts, IExtractVault vault)
+    {
+        var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        foreach (var v in verdicts.Where(v => v.Reason is null))
+            if (!seen.Add(v.Scalar ?? throw new InvalidOperationException("A suggested verdict without its scalar.")))
+                throw new InvalidOperationException("Two attach entries name one item.");
+        for (var k = 0; k < verdicts.Count; k++)
+        {
+            var v = verdicts[k];
+            if (v.Reason is not null)
+                continue;
+            var at = items.FindIndex(i => ReferenceEquals(i.Scalar, v.Scalar));
+            var item = items[at];
+            if (!vault.AttachMatches(v.Entry, item.Value!))
+            {
+                verdicts[k] = v with { Reason = "value-changed" };
+                continue;
+            }
+            var attached = item with
+            {
+                Judgement = item.Judgement with { Action = ItemAction.Attached, Reason = null, CapabilityUrlCause = false },
+                ProvisionalName = new ProvisionalItem(item.Judgement, item.Name, item.SecretName, item.Reused),
+            };
+            attached.Name = null;
+            attached.SecretName = null;
+            attached.Reused = null;
+            items[at] = attached;
+            verdicts[k] = v with { Item = attached };
+        }
     }
 
     /// <summary>A name a value got in this run: rendered, as the plan holds it, whether it names a previous value, and burned.</summary>

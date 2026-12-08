@@ -545,6 +545,44 @@ administrators can change one). A repository's `.tswap/detection.json`, which an
 it can make `extract` find more, never less. Attach entries hold no value, only a MAC of one, and `extract rule list`
 never prints that MAC.
 
+### Settings attached at fill time
+
+An operator's `attach_settings` entry lets a real `extract` keep one setting (a `token_url`, a `password_length`)
+in place and write it as a field on the secret beside it, instead of storing it as a secret. The entry holds the
+location and `value_mac`, `HMAC-SHA256(K_attach, id || 0x00 || NFC(value))`. `K_attach` is derived from the vault
+key (`HKDF`, label `tswap-extract-attach-v1`), and only a real run derives it; a dry run never checks a MAC.
+- **The online test.** Anyone who can run `extract` over a file they write, with the vault unlocked, learns from a
+  real run whether a value they chose gives an entry's MAC (it attaches or it doesn't). That is a test of one guess at
+  a time against a value the operator typed for a setting, which is not a secret. Never-suggest (below) keeps a value
+  that may be a secret from ever attaching.
+- **What a field discloses.** The field is visible metadata: `tswap field show` prints it without sudo. It holds only
+  the value that was in the file in plaintext, under a label `extract:<id>`.
+- **Never-suggest wins over the MAC.** A value that may be a secret never attaches, even with the right MAC. That
+  covers a value holding a stored value, or a value this run stores, as written, once percent-decoded, or with
+  invisible characters removed (the copies the `elsewhere` scan reads), and any value with a secret's shape.
+- **An `elsewhere` hit in an attached value drops the attachment.** A stored value found inside the attached value's
+  span by the `elsewhere` scan withdraws the attachment. The value is then left in place, neither stored nor in a
+  field, and the run exits 3.
+- **A value whose attachments are all dropped is converted.** It is stored and marked like any other. A value with an
+  attachment left stays attached to the secrets that took it: converting it too would put a stored secret's value in a
+  visible field.
+- **A marker target must be live.** A target named by a marker attaches only while the vault holds that secret (a
+  burned one counts). A run before the target exists converts the value and so ends the attach: after taking the value
+  back out of the vault, the operator adds the location again.
+
+Residual risks, stated:
+- a match across tokens that begins before an attached value and ends inside it doesn't withdraw the attachment. The
+  field then holds only the operator-typed value, which is already in the file in plaintext;
+- the decoded copies are not composed (one percent-decoding, and the value without invisible characters), so a stored
+  secret encoded twice (`%2541` for `A`), or both percent-encoded and split by invisible characters, attaches if the
+  operator typed that exact spelling at `rule add`;
+- **a field outlives its entry.** Removing the entry stops future attaching, and the next run converts the value, but
+  the field written earlier keeps it: tswap can't take back what a field has already shown. The field is then a
+  stored secret's value in a visible field until you unset it (`tswap field unset NAME FIELD`). The same follows
+  whenever a later run converts the value while the field stays: after a clone moves without `rule move` (the entry no
+  longer matches), or on a machine where the operator rules aren't applied (Windows, or an unverified or ignored rules
+  file).
+
 ### What `extract` writes
 
 A real `extract` stores each secret it converts and rewrites the YAML or JSON file with markers (a JSON file keeps

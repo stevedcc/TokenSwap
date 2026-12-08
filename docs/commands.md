@@ -1262,9 +1262,6 @@ would do and changes nothing. Both open the vault first, metadata only (a dry ru
 vault whose records have no fingerprints yet, pointing to `sudo tswap vault reindex`). It runs as the vault user and
 refuses sudo and elevation.
 
-**In this version**, a real run where the operator's rules hold an `attach-setting` entry refuses (run it with
-`--dry-run`, or remove the entry with `sudo tswap extract rule remove attach-setting <location>`).
-
 **JSON files.** A real run rewrites `.json` and `.jsonc` files (in any letter case); `.json5`, `.jsonl`, `.ndjson`
 and `.json-seq` files are listed as not read (another kind of config file), and a `.json` file holding several JSON
 texts (JSON Lines) isn't valid JSON, so it isn't read either. Only the replaced tokens change: every other byte stays
@@ -1350,6 +1347,37 @@ into `-`; over 64 characters a name is shortened with a hash; the same value twi
 as a secret too, and listed under "Possibly settings" with the rule an operator can add to keep it as a field on that
 secret instead (`sudo tswap extract rule add attach-setting '<file>#<key path>@<document>'`, not in this version). Nothing is ever suggested for a value that may be a secret.
 
+**Attaching a setting.** Where the operator's rules are applied (Linux and macOS) and hold an `attach_settings` entry
+for a location, a real run keeps that value in place and writes it as a field on the secret beside it, instead of
+storing it. This happens only when every condition of a suggestion still holds and the value gives the entry's
+`value_mac` under a key derived from the vault key. A dry run never checks the MAC and prints
+`would attach (if the value is the one typed at rule add) to NAME as field FIELD`. A real run prints the value as
+`✓ line N  KEY: kept in place as a setting (an operator rule; not stored)`, then `attached to NAME as field FIELD` for
+each secret it went to. The field is labelled `extract:<id>` (the entry's id; `tswap field show NAME --history` shows
+it). The file's text at that value is not changed, and a run with the same value later changes nothing. Attaching works in JSON
+and JSONC files too: the MAC is over the decoded string (for a number, its text as written), and the file's bytes at
+that value, escapes included, are not changed. Values that
+don't attach:
+- a value that differs from the one typed at `rule add` (or a vault key that changed) gets the note `the value, or the
+  vault key, differs from the one typed at rule add; if the setting is right, add the location again`, and is stored
+  and suggested as usual;
+- a value that may be a secret never attaches, whatever its MAC. This includes a value holding a stored or planned
+  value, also once percent-decoded or without invisible characters;
+- a marker target must be a secret the vault holds now (a burned one counts);
+- a field of that name that another label (or none) set, or that was deleted, is kept: `not attached to NAME as field
+  FIELD (that field there has another label (LABEL) or was deleted, and tswap keeps it)`;
+- the other field notes are: another rule's value took that field first, the key doesn't make a valid field name, the
+  value can't be held in a field, the rule's label can't be a field label, the value holds a stored or planned secret
+  value, and the secret's fields would be over their limits.
+
+A value whose attachments were all dropped is converted and stored like any other; one with an attachment left stays
+attached to the secrets that took it. A stored value that begins inside an attached value (a match across tokens)
+withdraws the attachment: the value is left in place as `elsewhere`. The real summary adds `, N kept as settings`
+after the converted count when a setting was attached. In `--json`, each attachment is an item with `action`
+`attached`, `name` the secret and `field`; the value's own item isn't listed. Field notes carry their `code`, `name`,
+`field` and, for `field-kept`, `label`. Removing an entry stops it attaching, but the field it wrote stays until you
+unset it (see [security-model.md](security-model.md#settings-attached-at-fill-time)).
+
 **No value is printed.** No report line, `--json` field, warning or error holds a detected value, a derived form of
 one or the rule that matched (only `capability-url` is named). A key, path part or name that holds a value with a hit
 is printed as `[key]` (a name part as `key`), at any length; a key that holds any other value of the file as a whole
@@ -1366,10 +1394,11 @@ changed`. A real run prints its lines without "would" and gives the line of each
 prints one object: `dryRun`, `gitWorkTree`, `operatorRules` (`applied`, `none`, `ignored`, `unverified`,
 `unsupported`) and its reason, `files`, `items`, `notes` (with `consumers-skipped` and, for a file whose copies need
 you, `backup-left`, `original-at-backup`, `replace-unknown`, `temporary-left`, `group-not-kept`, `mode-not-kept`),
-`possiblySettings` and `summary`.
+`possiblySettings` and `summary`. A real run's `items` may hold `attached` items, and its `notes` the field codes
+(`field-kept`, `field-name-collision`, `field-skipped-name`, `field-skipped-value`, `field-skipped-label`,
+`field-skipped-secret`, `field-skipped-cap`).
 
-**Exit codes.** 1: a usage error, sudo, a missing path, a rules file that isn't valid, the vault, the two interim
-refusals above, a vault write that failed, or an internal error; nothing is written (stdout stays empty). 3: a value is
+**Exit codes.** 1: a usage error, sudo, a missing path, a rules file that isn't valid, the vault, a vault write that failed, or an internal error; nothing is written (stdout stays empty). 3: a value is
 (or would be) left in place, a backup is left beside a file, or a failure after the vault write. 2: otherwise, a
 suspicious value, a file not read, or the operator's rules not applied. 0: otherwise. **For agents:** only a real run
 that exits 0 makes the files it read safe to read; after anything else, check them with `tswap check --plaintext

@@ -274,23 +274,6 @@ public sealed class ExtractJsonRealRunTests : IDisposable
         NoValue(run, "upper case", "Zq9-upper");
     }
 
-    [UnixFact("the operator rules file is POSIX (D9): there is none on Windows")]
-    public void AttachEntries_StillRefused()
-    {
-        using var f = new ScanFixture();
-        f.Rules.WithFile($"{{\"attach_settings\": [{{\"id\": \"0123456789abcdef\", \"location\": \"{f.Root}/a.json#token_url@1\", " +
-            $"\"value_mac\": \"{new string('a', 64)}\"}}]}}");
-        var path = Write(f, "a.json", "{\"token\": \"q9z\", \"token_url\": \"https://auth.example.com/token\"}");
-        var records = Records(f);
-
-        var run = f.Run("a.json");
-
-        Assert.Equal((1, ""), (run.Exit, run.Out));
-        Assert.Contains(ExtractScan.AttachNotInThisVersion, run.Err);
-        Assert.True(File.ReadAllText(path) == "{\"token\": \"q9z\", \"token_url\": \"https://auth.example.com/token\"}", "attach: nothing written");
-        Assert.Equal(records, Records(f));
-    }
-
     /// <summary>Each row's input (DryRun_SameExit and NoValueInOutput): its files, its vault setup, and its values.</summary>
     private sealed record Row(string Name, (string Path, byte[] Bytes)[] Files, Action<ScanFixture>? Setup, string[] Values);
 
@@ -309,6 +292,143 @@ public sealed class ExtractJsonRealRunTests : IDisposable
         yield return new("move out", [T("b.json", MoveOutJson)], f => f.Machine.Ok("5432", "ingest", "db-port"), ["5432"]);
         yield return new("k8s decoded", [T("s.json", "{\"kind\": \"Secret\", \"data\": {\"k\": \"aHVudGVyMg==\"}}")], null, ["aHVudGVyMg==", "hunter2"]);
         yield return new("k8s as written", [T("s.json", "{\"kind\": \"Secret\", \"data\": {\"k\": \"AP8=\"}}")], null, ["AP8="]);
+        // Brief B3b (#171), JSON: the attach rows (the entry planted off Windows; there each row is a plain conversion).
+        yield return new("attaches json", [T("app.json", AttachJson)], f => PlantEntry(f, "auth.token_url@1", AttachRunTests.Url),
+            ["q9z-secret-1", AttachRunTests.Url]);
+        yield return new("value changed json", [T("app.json", AttachJson)], f => PlantEntry(f, "auth.token_url@1", "https://auth.example.com/other"),
+            ["q9z-secret-1", AttachRunTests.Url, "https://auth.example.com/other"]);
+        yield return new("marker target json", [T("app.json", MarkerJson)], f =>
+        {
+            f.Machine.Ok("s1-value-Zq9", "ingest", "s1");
+            PlantEntry(f, "auth.token_url@1", "https://auth.example.com/t");
+        }, ["s1-value-Zq9", "https://auth.example.com/t"]);
+        yield return new("attached number json", [T("app.json", NumberJson)], f => PlantEntry(f, "db.password_pool_size@1", "12"), ["Zq9-db-1"]);
+        yield return new("escaped string json", [T("app.json", EscapedJson)], f => PlantEntry(f, "auth.token_url@1", AttachRunTests.Url),
+            ["q9z-secret-1", AttachRunTests.Url]);
+    }
+
+    // ---- Brief B3b (#171): attach on JSON ----
+
+    private const string AttachJson = "{\"auth\": {\"token\": \"q9z-secret-1\", \"token_url\": \"https://auth.example.com/oauth/token\"}}";
+    private const string MarkerJson = "{\"auth\": {\"token\": \"# tswap: s1:json\", \"token_url\": \"https://auth.example.com/t\"}}";
+    private const string NumberJson = "{\"db\": {\"password\": \"Zq9-db-1\", \"password_pool_size\": 12}}";
+    private const string EscapedJson = "{\"auth\": {\"token\": \"q9z-secret-1\", \"token_url\": \"https:\\/\\/auth.example.com\\/oauth\\/token\"}}";
+
+    /// <summary>Plants one entry at app.json's key part, its MAC over <paramref name="value"/> (off Windows only).</summary>
+    private static void PlantEntry(ScanFixture f, string keyPart, string value)
+    {
+        if (!OperatingSystem.IsWindows())
+            AttachRunTests.Plant(f, value, keyPart, "app.json");
+    }
+
+    [UnixFact(AttachRunTests.Unix)]
+    public void Attaches_Json()
+    {
+        using var f = new ScanFixture();
+        PlantEntry(f, "auth.token_url@1", AttachRunTests.Url);
+        var path = Write(f, "app.json", AttachJson);
+
+        var run = f.Run("app.json");
+
+        Assert.Equal(0, run.Exit);
+        Assert.Contains("  \u2713 line 1  auth.token_url: kept in place as a setting (an operator rule; not stored)\n      attached to app-auth-token as field token_url\n", run.Out);
+        Assert.True(File.ReadAllText(path).EndsWith("\"token_url\": \"https://auth.example.com/oauth/token\"}}", StringComparison.Ordinal), "the value's bytes changed");
+        Assert.True(AttachRunTests.Field(f, "app-auth-token", "token_url") == AttachRunTests.Url, "no field");
+        Assert.Equal(AttachRunTests.Label, Assert.Single(AttachRunTests.History(f, "app-auth-token", "token_url")).GetProperty("by").GetString());
+        NoValue(run, "attaches json", "q9z-secret-1", AttachRunTests.Url);
+    }
+
+    [UnixFact(AttachRunTests.Unix)]
+    public void ValueChanged_Json()
+    {
+        using var f = new ScanFixture();
+        PlantEntry(f, "auth.token_url@1", "https://auth.example.com/other");
+        var path = Write(f, "app.json", AttachJson);
+
+        var run = f.Run("--json", "app.json");
+        var report = Report(run.Out);
+
+        Assert.Contains(("attach-refused", "value-changed"), AttachRunTests.Notes(report));
+        Assert.Equal("converted", Assert.Single(AttachRunTests.ItemsAt(report, "auth.token_url")).GetProperty("action").GetString());
+        Assert.Contains("app-auth-token_url", AttachRunTests.Names(f));
+        Assert.DoesNotContain(AttachRunTests.Url, File.ReadAllText(path));
+        Assert.Null(AttachRunTests.Field(f, "app-auth-token", "token_url"));
+        NoValue(run, "value changed json", "q9z-secret-1", AttachRunTests.Url);
+    }
+
+    [UnixFact(AttachRunTests.Unix)]
+    public void MarkerTarget_Json()
+    {
+        using var f = new ScanFixture();
+        f.Machine.Ok("s1-value-Zq9", "ingest", "s1");
+        PlantEntry(f, "auth.token_url@1", "https://auth.example.com/t");
+        Write(f, "app.json", MarkerJson);
+
+        var run = f.Run("app.json");
+
+        Assert.Equal(0, run.Exit);
+        Assert.Contains("      attached to s1 as field token_url\n", run.Out);
+        Assert.True(AttachRunTests.Field(f, "s1", "token_url") == "https://auth.example.com/t", "no field on s1");
+        NoValue(run, "marker target json", "s1-value-Zq9", "https://auth.example.com/t");
+    }
+
+    [UnixFact(AttachRunTests.Unix)]
+    public void AttachedNumber_Json()
+    {
+        using var f = new ScanFixture();
+        PlantEntry(f, "db.password_pool_size@1", "12");
+        var path = Write(f, "app.json", NumberJson);
+
+        var run = f.Run("app.json");
+
+        Assert.Equal(0, run.Exit);
+        Assert.Contains("  \u2713 line 1  db.password_pool_size: kept in place as a setting (an operator rule; not stored)\n      attached to app-db-password as field password_pool_size\n", run.Out);
+        Assert.True(File.ReadAllText(path).EndsWith("\"password_pool_size\": 12}}", StringComparison.Ordinal), "the number's bytes changed");
+        Assert.True(AttachRunTests.Field(f, "app-db-password", "password_pool_size") == "12", "no field");
+        NoValue(run, "attached number json", "Zq9-db-1");
+    }
+
+    [UnixFact(AttachRunTests.Unix)]
+    public void EscapedString_Json()
+    {
+        using var f = new ScanFixture();
+        PlantEntry(f, "auth.token_url@1", AttachRunTests.Url);
+        var path = WriteBytes(f, "app.json", Encoding.UTF8.GetBytes(EscapedJson));
+
+        var run = f.Run("app.json");
+
+        Assert.Equal(0, run.Exit);
+        Assert.Contains("kept in place as a setting", run.Out);
+        Assert.True(File.ReadAllText(path).EndsWith("\"token_url\": \"https:\\/\\/auth.example.com\\/oauth\\/token\"}}", StringComparison.Ordinal), "the escaped bytes changed");
+        Assert.True(AttachRunTests.Field(f, "app-auth-token", "token_url") == AttachRunTests.Url, "the field doesn't hold the decoded value");
+        NoValue(run, "escaped string json", "q9z-secret-1", AttachRunTests.Url);
+    }
+
+    /// <summary>
+    /// D5.10 on JSON, in the input shape of ElsewhereJsonTests.CrossTokenHit: a stored value that begins inside the attached
+    /// string and runs into the next member. Not in Rows(): its dry run converts the setting (the span is then handled, exit 0).
+    /// </summary>
+    [UnixFact(AttachRunTests.Unix)]
+    public void ElsewhereInAttachedSpan_Drops_Json()
+    {
+        const string Stored = "oauth/token\", \"zz-note";
+        const string Text = "{\"auth\": {\"token\": \"q9z-secret-1\", \"token_url\": \"https://auth.example.com/oauth/token\", \"zz-note\": 1}}";
+        using var f = new ScanFixture();
+        f.Machine.Ok(Stored, "ingest", "cross");
+        PlantEntry(f, "auth.token_url@1", AttachRunTests.Url);
+        var path = Write(f, "app.json", Text);
+
+        var run = f.Run("--json", "app.json");
+        var report = Report(run.Out);
+
+        Assert.Equal(3, run.Exit);
+        Assert.Null(AttachRunTests.Field(f, "app-auth-token", "token_url"));
+        Assert.True(ScanFixture.Items(report).All(i => i.GetProperty("action").GetString() != "attached"), "an attachment in --json");
+        var item = Assert.Single(AttachRunTests.ItemsAt(report, "auth.token_url"));
+        Assert.Equal("elsewhere", item.GetProperty("reason").GetString());
+        Assert.Equal("cross", item.GetProperty("name").GetString());
+        Assert.Contains("\"token_url\": \"https://auth.example.com/oauth/token\", \"zz-note\": 1}}", File.ReadAllText(path));
+        NoValue(run, "elsewhere json", "q9z-secret-1", Stored);
     }
 
     private static string[] Paths(Row row) => [.. row.Files.Select(x => x.Path)];
