@@ -519,6 +519,10 @@ public sealed class FakeReplaceCalls : ReplaceCalls
     public Action<string>? AfterCreate { get; init; }
     public int Fchowns { get; private set; }
     private int _fstats;
+    private int _names;
+
+    /// <summary>PR #530 r1: deterministic copy names (000000000001, 000000000002, ...), so a test can name each path.</summary>
+    public override string RandomHex() => (++_names).ToString("D12", System.Globalization.CultureInfo.InvariantCulture);
 
     public override bool? Windows => WindowsPath;
 
@@ -747,6 +751,7 @@ public sealed class ReplaceUserFileTests : IDisposable
     {
         var outcome = Replace(new FakeReplaceCalls { WindowsPath = true, OnReplace = (_, _, _) => throw Win32(1176) });
         Assert.Equal(ReplaceStatus.Unchanged, outcome.Status);
+        Assert.Equal(Original, File.ReadAllBytes(_target));
         Assert.Equal(["values.yaml"], Names());
     }
 
@@ -773,6 +778,7 @@ public sealed class ReplaceUserFileTests : IDisposable
     {
         var outcome = Replace(new FakeReplaceCalls { WindowsPath = true, OnReplace = (_, _, _) => throw Win32(87) });
         Assert.Equal(ReplaceStatus.Unchanged, outcome.Status);
+        Assert.Equal(Original, File.ReadAllBytes(_target));
         Assert.Equal(["values.yaml"], Names());
     }
 
@@ -787,6 +793,7 @@ public sealed class ReplaceUserFileTests : IDisposable
         });
         Assert.Equal(ReplaceStatus.Unknown, outcome.Status);
         Assert.True(File.Exists(outcome.Temporary), "the temporary file was deleted");
+        Assert.Equal(Original, File.ReadAllBytes(_target));
     }
 
     [Fact]

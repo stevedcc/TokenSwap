@@ -145,7 +145,7 @@ public sealed class RuleFTests
 
         var run = Both(f, out var json, "a.yaml");
 
-        Assert.Contains(("[key].password", "converted", null, "a-key-password", "new"), Items(json));
+        Assert.Equal([("[key]", "left-in-place", "elsewhere", "stored", null), ("[key].password", "converted", null, "a-key-password", "new")], Items(json));
         NoValue(run, "base64 key", key);
     }
 
@@ -176,7 +176,8 @@ public sealed class RuleFTests
 
         Both(f, out var json, "a.yaml");
 
-        Assert.Contains(("client.token_url", "converted", null, "auth-url", "vault"), Items(json));
+        Assert.Equal([("client.token_url", "converted", null, "auth-url", "vault"),
+            ("client.client_secret", "converted", null, "a-client-client_secret", "new")], Items(json));
         Assert.Empty(Suggested(json));
     }
 
@@ -209,7 +210,7 @@ public sealed class RuleFTests
                 .OrderBy(i => i.Item1, StringComparer.Ordinal)];
         Assert.Equal([("a.yaml", "converted", "a-password"), ("b.yaml", "converted", "a-password")], ByFile(ab));
         Assert.Equal(ByFile(ab).Select(i => (i.Item1, i.Item2)), ByFile(ba).Select(i => (i.Item1, i.Item2)));
-        Assert.Equal(1, ByFile(ba).Select(i => i.Item3).Distinct().Count());
+        Assert.Single(ByFile(ba).Select(i => i.Item3).Distinct());
     }
 
     [Fact]

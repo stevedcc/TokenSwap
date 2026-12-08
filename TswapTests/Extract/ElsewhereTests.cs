@@ -32,12 +32,15 @@ public sealed class ElsewhereTests
 
     private static Row Elsewhere(int line, string keyPath, string name) => new(line, keyPath, "left-in-place", ItemReasons.Elsewhere, name);
 
+    /// <summary>The converted item of line 1 (<c>password</c>, or the key given).</summary>
+    private static Row Converted(string key = "password") => new(1, key, "converted", null, "a-" + key);
+
     [Fact]
     public void InComment()
     {
         using var f = new ScanFixture();
         var (items, run) = Scan(f, $"password: {Long}\n# was {Long}\n", Long);
-        Assert.Contains(Elsewhere(2, "(comment)", "a-password"), items);
+        Assert.Equal([Converted(), Elsewhere(2, "(comment)", "a-password")], items);
         Assert.Contains("  ⚠ line 2  (comment) -> a-password: plaintext secret would be left in place (would be stored). It is a stored value " +
             "inside a comment, a key or a larger value, which a marker can't name. Move it out by hand, before anything else reads this file.", run.Out);
     }
@@ -47,7 +50,7 @@ public sealed class ElsewhereTests
     {
         using var f = new ScanFixture();
         var (items, _) = Scan(f, $"password: {Long}\ncmd: \"login {Long} now\"\n", Long);
-        Assert.Contains(Elsewhere(2, "cmd", "a-password"), items);
+        Assert.Equal([Converted(), Elsewhere(2, "cmd", "a-password")], items);
     }
 
     [Fact]
@@ -55,9 +58,7 @@ public sealed class ElsewhereTests
     {
         using var f = new ScanFixture();
         var (items, _) = Scan(f, $"password: {Long}\n{Long}-x: 1\n", Long);
-        var row = Assert.Single(items, i => i.Line == 2);
-        Assert.Equal(("left-in-place", ItemReasons.Elsewhere, "a-password"), (row.Action, row.Reason, row.Name));
-        Assert.Equal("[key]", row.KeyPath);
+        Assert.Equal([Converted(), Elsewhere(2, "[key]", "a-password")], items);
     }
 
     [Fact]
@@ -66,7 +67,7 @@ public sealed class ElsewhereTests
         // Only the decoded scalar holds the value (the file holds -); a whole-value equal would be rule F's.
         using var f = new ScanFixture();
         var (items, _) = Scan(f, $"password: {Long}\nnote: \"see hunter2\\u002Dlong\"\n", Long);
-        Assert.Contains(Elsewhere(2, "note", "a-password"), items);
+        Assert.Equal([Converted(), Elsewhere(2, "note", "a-password")], items);
     }
 
     [Fact]
@@ -74,7 +75,7 @@ public sealed class ElsewhereTests
     {
         using var f = new ScanFixture();
         var (items, _) = Scan(f, "password: \"it's-a-secret!\"\nnote: 'say it''s-a-secret!'\n", "it's-a-secret!");
-        Assert.Contains(Elsewhere(2, "note", "a-password"), items);
+        Assert.Equal([Converted(), Elsewhere(2, "note", "a-password")], items);
     }
 
     [Fact]
@@ -91,8 +92,7 @@ public sealed class ElsewhereTests
     {
         using var f = new ScanFixture();
         var (items, _) = Scan(f, "pin: 1234\nport: 81234\n# 1234\n");
-        Assert.DoesNotContain(items, i => i.Line == 2);
-        Assert.Contains(Elsewhere(3, "(comment)", "a-pin"), items);
+        Assert.Equal([Converted("pin"), Elsewhere(3, "(comment)", "a-pin")], items);
     }
 
     [Fact]
@@ -144,7 +144,7 @@ public sealed class ElsewhereTests
     {
         using var f = new ScanFixture();
         var (items, _) = Scan(f, $"password: {Long}\nnote: hunter2%2Dlong\n", Long);
-        Assert.Contains(Elsewhere(2, "note", "a-password"), items);
+        Assert.Equal([Converted(), Elsewhere(2, "note", "a-password")], items);
     }
 
     [Fact]
@@ -152,7 +152,7 @@ public sealed class ElsewhereTests
     {
         using var f = new ScanFixture();
         var (items, _) = Scan(f, $"password: {Long}\n# was hunter2%2Dlong\n", Long);
-        Assert.Contains(Elsewhere(2, "(comment)", "a-password"), items);
+        Assert.Equal([Converted(), Elsewhere(2, "(comment)", "a-password")], items);
     }
 
     [Fact]
@@ -160,7 +160,7 @@ public sealed class ElsewhereTests
     {
         using var f = new ScanFixture();
         var (items, _) = Scan(f, $"password: {Long}\nhunter2%2Dlong: 1\n", Long);
-        Assert.Contains(Elsewhere(2, "[key]", "a-password"), items);
+        Assert.Equal([Converted(), Elsewhere(2, "[key]", "a-password")], items);
     }
 
     [Fact]
@@ -168,7 +168,7 @@ public sealed class ElsewhereTests
     {
         using var f = new ScanFixture();
         var (items, _) = Scan(f, $"password: {Long}\nnote: \"see hunter2\\u200C-long\"\n", Long);
-        Assert.Contains(Elsewhere(2, "note", "a-password"), items);
+        Assert.Equal([Converted(), Elsewhere(2, "note", "a-password")], items);
     }
 
     [Fact]
@@ -185,7 +185,7 @@ public sealed class ElsewhereTests
     {
         using var f = new ScanFixture();
         var (items, _) = Scan(f, "password: hunter2-long-value\nnote: >\n  hunter2-long\n  -value\n", "hunter2-long-value");
-        Assert.Contains(Elsewhere(2, "note", "a-password"), items);
+        Assert.Equal([Converted(), Elsewhere(2, "note", "a-password")], items);
     }
 
     [Fact]

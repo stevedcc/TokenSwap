@@ -155,8 +155,14 @@ public sealed class ExtractFieldsTests
 
         var scan = Run(f, Path.Combine("folderstored", "a.yaml"));
 
-        Assert.False(HasEdit(Assert.Single(scan.Result.Records), ExtractFields.Consumers));
-        Assert.Single(Notes(scan, "consumers-skipped"));
+        var record = Assert.Single(scan.Result.Records);
+        Assert.False(HasEdit(record, ExtractFields.Consumers));
+        // PR #530 r1 (MiMo M6): the other fields stay, and the note's line and JSON are pinned.
+        Assert.Equal(["kind", "plain-type"], record.Edits.Select(e => e.Name));
+        var note = Assert.Single(Notes(scan, "consumers-skipped"));
+        Assert.Equal(("password", "a-password"), (note.GetProperty("keyPath").GetString(), note.GetProperty("name").GetString()));
+        Assert.Contains("  · line 1  password: not recorded in a-password's consumers field (too long, a character a field can't hold, or a stored value in it)",
+            scan.Run.Out);
         Assert.Equal(0, scan.Run.Exit);
     }
 
@@ -334,9 +340,10 @@ public sealed class ExtractFieldsTests
         var scan = Run(f, "a.yaml", "b.yaml");
 
         var record = Record(scan, "db-pass");
-        Assert.False(HasEdit(record, ExtractFields.Consumers));
-        Assert.Equal("str/str", Edit(record, FieldRules.PlainTypeField));
-        Assert.Equal(2, Notes(scan, "consumers-skipped").Count);
+        // PR #530 r1 (MiMo M6): plain-type alone is written; both consumers lines are dropped, each with its note.
+        Assert.Equal([(FieldRules.PlainTypeField, "str/str")], record.Edits.Select(e => (e.Name, e.Value)));
+        Assert.Equal([("a.yaml", "db-pass"), ("b.yaml", "db-pass")],
+            Notes(scan, "consumers-skipped").Select(n => (n.GetProperty("path").GetString(), n.GetProperty("name").GetString())));
         Assert.Equal(0, scan.Run.Exit);
     }
 
@@ -351,8 +358,9 @@ public sealed class ExtractFieldsTests
         var scan = Run(f, "a.yaml");
 
         var item = Assert.Single(ScanFixture.Items(scan.Json));
-        Assert.Equal(("left-in-place", "style-not-exact", "db-pass"),
-            (item.GetProperty("action").GetString(), item.GetProperty("reason").GetString(), item.GetProperty("name").GetString()));
+        Assert.Equal(("left-in-place", "style-not-exact", "db-pass", "vault"),
+            (item.GetProperty("action").GetString(), item.GetProperty("reason").GetString(), item.GetProperty("name").GetString(),
+                item.GetProperty("reused").GetString()));
         Assert.Empty(Record(scan, "db-pass").Edits);
         Assert.Equal(3, scan.Run.Exit);
         Assert.DoesNotContain("fields", scan.Run.Err);

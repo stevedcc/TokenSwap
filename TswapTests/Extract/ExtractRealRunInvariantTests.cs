@@ -271,15 +271,31 @@ public sealed class ExtractRealRunInvariantTests
         foreach (var rule in new[] { "rule K", "rule V", "rule F", "rule C" })
             Assert.DoesNotContain(rule, run.Out);
 
-        // I5: every value left in place is stored (or not-storable), and its span is unchanged.
-        var names = f.Machine.Ok("", "names");
+        // I5: every value left in place is stored (or not-storable), and its span is unchanged. PR #530 r1 (MiMo I1): the
+        // value is read back through the sudo bypass's get (get prints it trimmed; a previous value is no longer the current
+        // one, so only its secret's presence is checked); an elsewhere item's secret must exist.
         foreach (var item in items.Where(i => i.Action is ItemAction.LeftInPlace && i.Reason is not ItemReasons.NotStorable))
         {
             Assert.True(item.SecretName is not null || item.Reason is ItemReasons.Elsewhere, $"{label}: a stored item without a name");
             if (item.SecretName is { } name)
-                Assert.True(names.Contains(name, StringComparison.Ordinal), $"{label}: a left-in-place value isn't in the vault");
+            {
+                var stored = f.Machine.Get(name);
+                Assert.True(item.Previous || stored == item.StoredValue!.Trim(), $"{label}: a left-in-place value isn't the vault's value");
+            }
             if (item.Scalar is { } s)
                 Assert.True(written.Contains(original[s.Start..s.End], StringComparison.Ordinal), $"{label}: a left-in-place span changed");
+        }
+
+        // I7, the consumers leg (PR #530 r1, MiMo I2): no record's consumers lines hold a form of any value.
+        foreach (var record in result.Records)
+        {
+            var fields = JsonDocument.Parse(f.Machine.Ok("", "field", "show", record.Name, "--json")).RootElement;
+            if (!fields.TryGetProperty("consumers", out var consumers))
+                continue;
+            var lines = consumers.GetString()!;
+            foreach (var value in values)
+                foreach (var form in Forms(value))
+                    Assert.True(!lines.Contains(form, StringComparison.OrdinalIgnoreCase), $"{label}: a consumers line holds a form of a value");
         }
 
         // I6: the exit code follows the counts.

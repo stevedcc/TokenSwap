@@ -21,12 +21,22 @@ public sealed class ExtractVaultTests
     {
         foreach (var v in values)
         {
-            foreach (var form in new[] { v, Convert.ToBase64String(Encoding.UTF8.GetBytes(v)) })
+            // PR #530 r1: and the value as --json escapes it.
+            foreach (var form in new[] { v, Convert.ToBase64String(Encoding.UTF8.GetBytes(v)), JsonEncodedText.Encode(v).ToString() })
             {
                 Assert.True(!run.Out.Contains(form, StringComparison.Ordinal), row + ": stdout holds a value");
                 Assert.True(!run.Err.Contains(form, StringComparison.Ordinal), row + ": stderr holds a value");
             }
         }
+    }
+
+    /// <summary>
+    /// I4 over every output of a row (PR #530 r1, MiMo I3): a dry run's text and its --json, stdout and stderr each.
+    /// </summary>
+    private static void AllOutputs(ScanFixture f, string row, string[] values, params string[] paths)
+    {
+        NoValue(f.Run(["--dry-run", .. paths]), row, values);
+        NoValue(f.Run(["--dry-run", "--json", .. paths]), row + " (json)", values);
     }
 
     /// <summary>Records the first time each named seam fires, in order.</summary>
@@ -95,6 +105,7 @@ public sealed class ExtractVaultTests
             Assert.Equal(0, run.Exit);
             Assert.Equal(["unlock", "harden", "probe", "read"], order.Seen);
             NoValue(run, "order", "hunter2-long");
+            AllOutputs(f, "order", ["hunter2-long"], "a.yaml");
         }
         finally
         {
@@ -115,6 +126,7 @@ public sealed class ExtractVaultTests
 
             Assert.Equal(0, run.Exit);
             Assert.Equal([true], unlockedFirst);
+            AllOutputs(f, "non-dumpable", ["hunter2-long"], "a.yaml");
         }
         finally
         {
@@ -142,6 +154,7 @@ public sealed class ExtractVaultTests
             Assert.DoesNotContain("read", order.Seen);
             Assert.DoesNotContain("harden", order.Seen);
             NoValue(run, "unfingerprinted", "legacy-value-1");
+            AllOutputs(f, "unfingerprinted", ["legacy-value-1"], "a.yaml");
         }
         finally
         {
@@ -163,6 +176,7 @@ public sealed class ExtractVaultTests
             Assert.Equal("", run.Out);
             Assert.DoesNotContain("read", order.Seen);
             NoValue(run, "no vault", "hunter2-long");
+            AllOutputs(f, "no vault", ["hunter2-long"], "a.yaml");
         }
         finally
         {
@@ -192,6 +206,7 @@ public sealed class ExtractVaultTests
         Assert.Contains("  ✓ line 1  password -> db-pass (already in the vault): would convert", run.Out);
         Assert.Equal([("db-pass", "vault", "converted", null)], Named(json));
         NoValue(run, "current", "hunter2");
+        AllOutputs(f, "current", ["hunter2"], "a.yaml");
     }
 
     [Fact]
@@ -209,6 +224,7 @@ public sealed class ExtractVaultTests
         Assert.Contains("  ✓ line 1  password -> db-pass:previous (already in the vault as the value before db-pass's last rotation): would convert", run.Out);
         Assert.Equal([("db-pass", "previous", "converted", null)], Named(json));
         NoValue(run, "previous", "hunter2", "Zq9-the-new-one");
+        AllOutputs(f, "previous", ["hunter2", "Zq9-the-new-one"], "a.yaml");
     }
 
     [Fact]
@@ -224,6 +240,7 @@ public sealed class ExtractVaultTests
         Assert.Equal(0, run.Exit);
         Assert.Contains("  ✓ line 1  password -> db-pass (already in the vault, burned: rotate it): would convert", run.Out);
         NoValue(run, "burned", "hunter2");
+        AllOutputs(f, "burned", ["hunter2"], "a.yaml");
     }
 
     [Fact]
@@ -242,6 +259,7 @@ public sealed class ExtractVaultTests
         // Not stored, so no name of its own and no reuse; the JSON item names the secret it was set aside on (D11).
         Assert.Equal([("db-pass", null, "left-in-place", "not-storable")], Named(json));
         NoValue(run, "set aside", "hunter2-aside", "hunter2-current");
+        AllOutputs(f, "set aside", ["hunter2-aside", "hunter2-current"], "a.yaml");
     }
 
     /// <summary>
@@ -293,6 +311,7 @@ public sealed class ExtractVaultTests
         var json = f.Json("a.yaml");
 
         Assert.Equal([("a-password", "new", "converted", null)], Named(json));
+        AllOutputs(f, "nfc only", [Nfd, Nfc], "a.yaml");
     }
 
     [Fact]
@@ -308,6 +327,7 @@ public sealed class ExtractVaultTests
         Assert.Contains("  ✓ line 1  password -> a-password-2 (new): would convert", run.Out);
         Assert.Equal([("a-password-2", "new", "converted", null)], Named(json));
         NoValue(run, "collision", "other-Zq9-value");
+        AllOutputs(f, "collision", ["other-Zq9-value"], "a.yaml");
     }
 
     [Fact]
@@ -316,11 +336,12 @@ public sealed class ExtractVaultTests
         using var f = new ScanFixture();
         f.Machine.Ok("other-Zq9-value", "ingest", "a-password");
         f.Machine.Ok("", "delete", "a-password");
-        f.Write("a.yaml", "password: x\n");
+        f.Write("a.yaml", "password: Zq9-deleted-free\n");
 
         var json = f.Json("a.yaml");
 
         Assert.Equal([("a-password", "new", "converted", null)], Named(json));
+        AllOutputs(f, "deleted name", ["other-Zq9-value", "Zq9-deleted-free"], "a.yaml");
     }
 
     [Fact]
@@ -336,6 +357,7 @@ public sealed class ExtractVaultTests
         Assert.Equal([("db-pass", "vault", "converted", null), ("db-pass", "run", "converted", null)], Named(json));
         Assert.Contains("  ✓ line 2  token -> db-pass (same value as earlier in this run): would convert", run.Out);
         NoValue(run, "vault then run", "hunter2");
+        AllOutputs(f, "vault then run", ["hunter2"], "a.yaml");
     }
 
     [Fact]
@@ -353,6 +375,7 @@ public sealed class ExtractVaultTests
             with.Out);
         Assert.Contains("Summary (dry run): 1 would be converted (1 new, 0 same value as earlier in this run), 0 plaintext secrets", without.Out);
         NoValue(with, "summary", "hunter2", "Zq9-new-value");
+        AllOutputs(f, "summary", ["hunter2", "Zq9-new-value"], "a.yaml", "b.yaml");
     }
 
     [Fact]
@@ -375,6 +398,7 @@ public sealed class ExtractVaultTests
         var text = json.GetRawText();
         foreach (var v in new[] { "hunter2", "Zq9-old-value", "Zq9-current-value", "Zq9-brand-new" })
             Assert.True(!text.Contains(v, StringComparison.Ordinal), "the JSON holds a value");
+        AllOutputs(f, "json reused", ["hunter2", "Zq9-old-value", "Zq9-current-value", "Zq9-brand-new"], "a.yaml");
     }
 
     [Fact]
@@ -396,6 +420,7 @@ public sealed class ExtractVaultTests
         Assert.True(run.Err.Contains("('[REDACTED: adm]-key') has a Syncthing conflicted copy", StringComparison.Ordinal), "the copy note, redacted");
         Assert.True(!run.Err.Contains("admin", StringComparison.Ordinal), "a name holding the stored value printed");
         NoValue(run, "held", "admin", "token-aside-value", "token-current-value");
+        AllOutputs(f, "held", ["admin", "token-aside-value", "token-current-value"], "a.yaml");
 
         // The matcher is never built: a truncated record makes ThrowIfAnyUnreadable refuse first.
         f.Machine.Ok("other-Zq9-value", "ingest", "other");
@@ -405,11 +430,12 @@ public sealed class ExtractVaultTests
         var refused = f.Run("--dry-run", "a.yaml");
 
         Assert.Equal(1, refused.Exit);
-        var withheld = System.Text.RegularExpressions.Regex.Match(refused.Err, @"⚠ (\d+) vault notice\(s\) withheld: tswap couldn't check them for stored values\. ");
-        Assert.True(withheld.Success, "the withheld line");
+        // PR #530 r1 (MiMo M4): the exact line, its count pinned.
+        Assert.Contains(TswapCli.Commands.ExtractCommand.WithheldLine("tswap", 4) + "\n", refused.Err);
         Assert.True(!refused.Err.Contains("admin", StringComparison.Ordinal), "a name printed without the matcher");
         Assert.True(!refused.Err.Contains("two machines changed", StringComparison.Ordinal), "a held line printed without the matcher");
         NoValue(refused, "withheld", "admin", "token-aside-value", "token-current-value", "other-Zq9-value");
+        AllOutputs(f, "withheld", ["admin", "token-aside-value", "token-current-value", "other-Zq9-value"], "a.yaml");
     }
 
     /// <summary><paramref name="name"/> rotated (burned first), with a stale copy of its older record left beside it.</summary>
@@ -438,6 +464,7 @@ public sealed class ExtractVaultTests
         Assert.Equal(0, run.Exit);
         Assert.Contains("⚠ 1 secret has a value a merge set aside: db-pass. See 'tswap conflicts'.", run.Err);
         NoValue(run, "summary", "hunter2-aside", "hunter2-current");
+        AllOutputs(f, "conflict summary", ["hunter2-aside", "hunter2-current"], "a.yaml");
     }
 
     [Fact]
@@ -464,6 +491,7 @@ public sealed class ExtractVaultTests
             Assert.Equal(readsAtRender, reads);
             Assert.Equal(before, File.ReadAllBytes(path));
             NoValue(run, "render", "hunter2-long");
+            AllOutputs(f, "render", ["hunter2-long"], "a.yaml");
         }
         finally
         {

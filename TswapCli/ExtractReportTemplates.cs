@@ -265,6 +265,8 @@ internal static class ReportTemplates
             "Warning: <x>: 'key_words'[<n>] is built in already.",
             // Brief B3a (#171), D1: the after-commit line.
             ExtractWrite.PartialLine(0, 0, 0),
+            // Brief B3a (#171), D1 (B6's D8a): the vault's held lines withheld when the matcher was never built.
+            Commands.ExtractCommand.WithheldLine("tswap", 0),
         };
         string[] probe =
         [

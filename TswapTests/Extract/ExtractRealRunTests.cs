@@ -141,12 +141,9 @@ public sealed class ExtractRealRunTests : IDisposable
         f.Rules.WithFile($"{{\"attach_settings\": [{{\"id\": \"0123456789abcdef\", \"location\": \"{f.Root}/a.yaml#token_url@1\", " +
             $"\"value_mac\": \"{new string('a', 64)}\"}}]}}");
 
-    [Fact]
+    [UnixFact("the operator rules file is POSIX (D9): there is none on Windows")]
     public void AttachEntries_Refused()
     {
-        // The operator rules file is POSIX (D9): there is none on Windows.
-        if (OperatingSystem.IsWindows())
-            return;
         using var f = new ScanFixture();
         AttachRules(f);
         f.Write("a.yaml", "token: q9z\ntoken_url: https://auth.example.com/token\n");
@@ -160,20 +157,21 @@ public sealed class ExtractRealRunTests : IDisposable
         Assert.Equal(0, reads);
     }
 
-    [Fact]
+    [UnixFact("the operator rules file is POSIX (D9): there is none on Windows")]
     public void AttachEntries_DryRunReports()
     {
-        if (OperatingSystem.IsWindows())
-            return;
         using var f = new ScanFixture();
         AttachRules(f);
         f.Write("a.yaml", "token: q9z\ntoken_url: https://auth.example.com/token\n");
 
         var run = f.Run("--dry-run", "a.yaml");
 
-        Assert.NotEqual(1, run.Exit);
-        Assert.Contains("would attach", run.Out);
+        // PR #530 r1 (MiMo I4): T72b's lines exactly, and the exit the counts give (two converted, nothing else: 0).
+        Assert.Equal(0, run.Exit);
+        Assert.Contains("a.yaml:\n  ✓ line 1  token -> a-token (new): would convert\n  ✓ line 2  token_url -> a-token_url (new): would convert\n" +
+            "      would attach (if the value is the one typed at rule add) to a-token as field token_url\n", run.Out);
         Assert.DoesNotContain(ExtractScan.AttachNotInThisVersion, run.Err);
+        NoValue(run, "attach dry run", "https://auth.example.com/token");
     }
 
     [Fact]
@@ -244,24 +242,21 @@ public sealed class ExtractRealRunTests : IDisposable
         Assert.Equal(0, p.ExitCode);
     }
 
-    [UnixFact]
+    [SupplementaryGroupFact]
     public void GroupKept()
     {
         if (OperatingSystem.IsWindows())
             return;
         using var f = new ScanFixture();
         var path = f.Write("a.yaml", "password: " + Pw + "\n");
-        var groups = Groups();
-        var other = groups.Skip(1).FirstOrDefault(g => g != Stat(path).Gid);
-        if (other == 0)
-            return; // this user belongs to no supplementary group: nothing to keep
+        var other = SupplementaryGroupFactAttribute.OtherGroup(Stat(path).Gid)!.Value;
         Chgrp(path, other);
 
         Assert.Equal(0, f.Run("a.yaml").Exit);
         Assert.Equal(other, Stat(path).Gid);
     }
 
-    [UnixFact]
+    [SetGidFact]
     public void SetGidModeKept()
     {
         if (OperatingSystem.IsWindows())
@@ -272,8 +267,7 @@ public sealed class ExtractRealRunTests : IDisposable
             | UnixFileMode.GroupExecute;
         File.SetUnixFileMode(path, mode);
         var gid = Stat(path).Gid;
-        if (Stat(path).Mode != mode)
-            return; // this file system drops set-gid for an unprivileged user
+        Assert.Equal(mode, Stat(path).Mode);
         Assert.Equal(0, f.Run("a.yaml").Exit);
         Assert.Equal((gid, mode), Stat(path));
     }
@@ -300,7 +294,9 @@ public sealed class ExtractRealRunTests : IDisposable
         using var seam = FakeReplaceCalls.Arm(new FakeReplaceCalls { OnFstat = (_, _) => (4242u, UnixFileMode.UserRead), OnFchown = () => 1 });
 
         var run = f.Run("a.yaml");
-        var report = Json(f, "a.yaml");
+        var (_, raw, err) = f.Run("--json", "a.yaml");
+        var report = JsonDocument.Parse(raw).RootElement;
+        NoValue((3, raw, err), "group json", "Zq9-groupname");
 
         Assert.Equal(3, run.Exit);
         Assert.Contains("a.yaml: not rewritten (tswap can't set this file's group back to [REDACTED: grp], so it didn't rewrite it)", run.Out);
@@ -319,12 +315,16 @@ public sealed class ExtractRealRunTests : IDisposable
         using var seam = FakeReplaceCalls.Arm(new FakeReplaceCalls { OnFstat = (stream, n) => n == 1 ? ReplaceCalls.Real.Fstat(stream) : (0u, UnixFileMode.UserRead) });
 
         var run = f.Run("a.yaml");
-        var report = Json(f, "a.yaml");
+        var (_, raw, err) = f.Run("--json", "a.yaml");
+        var report = JsonDocument.Parse(raw).RootElement;
 
         Assert.Equal(3, run.Exit);
         Assert.Contains("a.yaml: not rewritten (tswap can't keep this file's mode, so it didn't rewrite it)", run.Out);
         Assert.Equal("password: " + Pw + "\n", File.ReadAllText(path));
-        Assert.Contains(report.GetProperty("notes").EnumerateArray(), n => n.GetProperty("code").GetString() == "mode-not-kept");
+        // PR #530 r1 (MiMo I6): mode-not-kept carries no copies, and I4 holds over the JSON.
+        Assert.Contains(report.GetProperty("notes").EnumerateArray(), n => n.GetProperty("code").GetString() == "mode-not-kept" && !n.TryGetProperty("copies", out _));
+        NoValue(run, "mode");
+        NoValue((3, raw, err), "mode json");
     }
 
     [UnixFact]
@@ -332,26 +332,32 @@ public sealed class ExtractRealRunTests : IDisposable
     {
         using var f = new ScanFixture();
         var path = f.Write("a.yaml", "password: " + Pw + "\n");
+        var temp = path + ".000000000001.tmp";
         using var seam = FakeReplaceCalls.Arm(new FakeReplaceCalls { OnRename = () => { File.Move(path, path + ".gone"); return 5; } });
 
         var run = f.Run("a.yaml");
 
         Assert.Equal(3, run.Exit);
-        Assert.Contains("a.yaml: not rewritten (the replace failed and tswap couldn't tell which copy is where; it deleted nothing. Check ", run.Out);
+        // PR #530 r1 (MiMo I5, GLM M7): the whole line, both paths in order.
+        Assert.Contains($"a.yaml: not rewritten (the replace failed and tswap couldn't tell which copy is where; it deleted nothing. Check {path} and {temp}.)\n",
+            run.Out);
+        Assert.True(File.Exists(temp), "the temporary file was deleted");
         Assert.Single(Directory.GetFiles(f.Root, "a.yaml.*.tmp"));
         // OutcomeNotes_Json: replace-unknown with the target and the temporary copy.
         foreach (var tmp in Directory.GetFiles(f.Root, "a.yaml.*"))
             File.Delete(tmp);
         File.WriteAllText(path, "password: Zq9-other-value\n");
-        var note = Assert.Single(Json(f, "a.yaml").GetProperty("notes").EnumerateArray(), n => n.GetProperty("code").GetString() == "replace-unknown");
-        Assert.True(note.GetProperty("copies").TryGetProperty("temporary", out _) && !note.GetProperty("copies").TryGetProperty("backup", out _));
+        var (_, raw, err) = f.Run("--json", "a.yaml");
+        NoValue((3, raw, err), "replace-unknown json", "Zq9-other-value");
+        var note = Assert.Single(JsonDocument.Parse(raw).RootElement.GetProperty("notes").EnumerateArray(), n => n.GetProperty("code").GetString() == "replace-unknown");
+        var copies = note.GetProperty("copies");
+        Assert.Equal((path, path + ".000000000002.tmp"), (copies.GetProperty("target").GetString(), copies.GetProperty("temporary").GetString()));
+        Assert.False(copies.TryGetProperty("backup", out _));
     }
 
-    [Fact]
+    [UnixFact("the Unix rename seam; Windows' File.Replace rows are ReplaceUserFileTests'")]
     public void RenameFails_ThenRerun()
     {
-        if (OperatingSystem.IsWindows())
-            return; // the Unix rename seam; Windows' File.Replace rows are ReplaceUserFileTests'
         using var f = new ScanFixture();
         var path = f.Write("a.yaml", "password: " + Pw + "\n");
         using (FakeReplaceCalls.Arm(new FakeReplaceCalls { OnRename = () => 5 }))
@@ -370,7 +376,7 @@ public sealed class ExtractRealRunTests : IDisposable
     {
         using var f = new ScanFixture();
         var path = f.Write("a.yaml", "password: " + Pw + "\n");
-        using var seam = FakeReplaceCalls.Arm(new FakeReplaceCalls
+        FakeReplaceCalls Calls() => new()
         {
             WindowsPath = true,
             OnReplace = (_, target, backup) =>
@@ -378,15 +384,33 @@ public sealed class ExtractRealRunTests : IDisposable
                 File.Move(target, backup);
                 throw new IOException("1177", unchecked((int)0x80070499));
             },
-        });
+        };
+        var (temp, backup) = (path + ".000000000001.tmp", path + ".000000000002.tmp");
 
-        var report = Json(f, "a.yaml");
+        // PR #530 r1 (MiMo I5, GLM M7): the whole text line, every copy named in order.
+        using (FakeReplaceCalls.Arm(Calls()))
+        {
+            var run = f.Run("a.yaml");
+            Assert.Equal(3, run.Exit);
+            Assert.Contains($"a.yaml: not rewritten (Windows couldn't finish replacing it: the original is now {backup} and the rewritten copy {temp}. " +
+                $"Rename {backup} back to {path}; tswap deleted neither.)\n", run.Out);
+            Assert.True(File.Exists(backup) && File.Exists(temp) && !File.Exists(path), "a copy was deleted");
+            NoValue(run, "1177");
+        }
+        File.Delete(temp);
+        File.Move(backup, path);
 
-        var note = Assert.Single(report.GetProperty("notes").EnumerateArray(), n => n.GetProperty("code").GetString() == "original-at-backup");
-        var copies = note.GetProperty("copies");
-        Assert.True(File.Exists(copies.GetProperty("backup").GetString()));
-        Assert.True(File.Exists(copies.GetProperty("temporary").GetString()));
-        Assert.False(File.Exists(path));
+        using (FakeReplaceCalls.Arm(Calls()))
+        {
+            var (_, raw, err) = f.Run("--json", "a.yaml");
+            NoValue((3, raw, err), "1177 json");
+            var note = Assert.Single(JsonDocument.Parse(raw).RootElement.GetProperty("notes").EnumerateArray(),
+                n => n.GetProperty("code").GetString() == "original-at-backup");
+            var copies = note.GetProperty("copies");
+            Assert.Equal((path, temp, backup), (copies.GetProperty("target").GetString(), copies.GetProperty("temporary").GetString(),
+                copies.GetProperty("backup").GetString()));
+            Assert.True(File.Exists(backup) && File.Exists(temp) && !File.Exists(path), "a copy was deleted");
+        }
     }
 
     [Fact]
@@ -401,9 +425,11 @@ public sealed class ExtractRealRunTests : IDisposable
         Assert.Equal(3, run.Exit);
         Assert.Contains("a.yaml: rewritten, but tswap couldn't delete ", run.Out);
         Assert.Contains(", which still holds the original with its secrets: delete it.", run.Out);
-        // OutcomeNotes_Json: the backup-left note with the target and the backup.
+        // OutcomeNotes_Json: the backup-left note with the target and the backup; I4 over it.
         File.WriteAllText(Path.Combine(f.Root, "a.yaml"), "password: " + Pw + "\n");
-        var note = Assert.Single(Json(f, "a.yaml").GetProperty("notes").EnumerateArray(), n => n.GetProperty("code").GetString() == "backup-left");
+        var (_, raw, err) = f.Run("--json", "a.yaml");
+        NoValue((3, raw, err), "backup-left json");
+        var note = Assert.Single(JsonDocument.Parse(raw).RootElement.GetProperty("notes").EnumerateArray(), n => n.GetProperty("code").GetString() == "backup-left");
         Assert.True(note.GetProperty("copies").TryGetProperty("backup", out _) && note.GetProperty("copies").TryGetProperty("target", out _));
     }
 
@@ -416,13 +442,20 @@ public sealed class ExtractRealRunTests : IDisposable
             ? new FakeReplaceCalls { OnReplace = (_, _, _) => throw new IOException("x"), OnDelete = p => p.EndsWith(".tmp", StringComparison.Ordinal) ? false : null }
             : new FakeReplaceCalls { OnRename = () => 5, OnDelete = p => p.EndsWith(".tmp", StringComparison.Ordinal) ? false : null });
 
+        var path = Path.Combine(f.Root, "a.yaml");
         var run = f.Run("a.yaml");
-        var report = Json(f, "a.yaml");
+        var (_, raw, err) = f.Run("--json", "a.yaml");
+        var report = JsonDocument.Parse(raw).RootElement;
 
         Assert.Equal(3, run.Exit);
-        Assert.Contains("a.yaml: tswap couldn't delete its temporary copy ", run.Out);
+        // PR #530 r1 (MiMo M7): the write failed (the outcome), and the line names the temporary copy left.
+        Assert.Contains("a.yaml: not rewritten (the write failed)\n", run.Out);
+        Assert.Contains($"a.yaml: tswap couldn't delete its temporary copy {path}.000000000001.tmp, which holds this file's values left in place: delete it by hand.\n",
+            run.Out);
+        Assert.True(File.Exists(path + ".000000000001.tmp"), "the temporary copy is gone");
+        NoValue((3, raw, err), "temporary-left json");
         var note = Assert.Single(report.GetProperty("notes").EnumerateArray(), n => n.GetProperty("code").GetString() == "temporary-left");
-        Assert.EndsWith(".tmp", note.GetProperty("copies").GetProperty("temporary").GetString());
+        Assert.Equal(path + ".000000000002.tmp", note.GetProperty("copies").GetProperty("temporary").GetString());
     }
 
     [Fact]
@@ -493,14 +526,12 @@ public sealed class ExtractRealRunTests : IDisposable
         Assert.Equal(2, ScanFixture.Items(report).Count);
     }
 
-    [Fact]
+    [CaseInsensitiveFact]
     public void CaseSpellings_PlannedOnce()
     {
         using var f = new ScanFixture();
         f.Write("values.yaml", "password: " + Pw + "\n");
-        // Only a case-insensitive file system has both spellings (Windows' NTFS, macOS's default APFS).
-        if (!File.Exists(Path.Combine(f.Root, "Values.yaml")))
-            return;
+        Assert.True(File.Exists(Path.Combine(f.Root, "Values.yaml")), "both spellings name the file");
 
         var run = f.Run("values.yaml", "Values.yaml");
 
@@ -686,6 +717,10 @@ public sealed class ExtractRealRunTests : IDisposable
                 var byKey = ScanFixture.Items(report).ToDictionary(i => i.GetProperty("keyPath").GetString()!,
                     i => (i.GetProperty("action").GetString(), i.TryGetProperty("reason", out var r) ? r.GetString() : null));
                 Assert.True(byKey["token"] == ("converted", null), $"swapped {swapped} pass {pass}: token {byKey["token"]}");
+                // PR #530 r1 (MiMo M9): the current value's occurrence names s, with :plain.
+                var token = ScanFixture.Items(report).Single(i => i.GetProperty("keyPath").GetString() == "token");
+                Assert.Equal(("s", "vault"), (token.GetProperty("name").GetString(), token.GetProperty("reused").GetString()));
+                Assert.Contains("token: \"\"  # tswap: s:plain\n", File.ReadAllText(Path.Combine(f.Root, "a.yaml")));
                 Assert.True(byKey["password"] == ("left-in-place", "type-conflict"), $"swapped {swapped} pass {pass}: password {byKey["password"]}");
                 Assert.Contains("str/str", f.Machine.Ok("", "field", "show", "s"));
             }
@@ -983,4 +1018,79 @@ public sealed class ExtractRealRunTests : IDisposable
 
     [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
     private static extern bool CreateHardLink(string newName, string existing, nint security);
+}
+
+/// <summary>PR #530 r1 (MiMo M8): a Unix fact that needs a supplementary group of this user; skipped, with the reason, otherwise.</summary>
+public sealed class SupplementaryGroupFactAttribute : FactAttribute
+{
+    public SupplementaryGroupFactAttribute() =>
+        Skip = OperatingSystem.IsWindows() ? "Unix only (groups)" : OtherGroup(PrimaryGroup()) is null ? "this user belongs to no supplementary group" : null;
+
+    private static uint PrimaryGroup() => Id("-g").FirstOrDefault();
+
+    /// <summary>One of this user's groups other than <paramref name="not"/>, or null.</summary>
+    public static uint? OtherGroup(uint not)
+    {
+        var other = Id("-G").FirstOrDefault(g => g != not);
+        return other == 0 ? null : other;
+    }
+
+    private static uint[] Id(string flag)
+    {
+        try
+        {
+            using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("id", flag) { RedirectStandardOutput = true })!;
+            var text = p.StandardOutput.ReadToEnd();
+            p.WaitForExit();
+            return [.. text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(t => uint.Parse(t, System.Globalization.CultureInfo.InvariantCulture))];
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or FormatException)
+        {
+            return [];
+        }
+    }
+}
+
+/// <summary>PR #530 r1 (MiMo M8): a Unix fact that needs a set-gid bit to stick on a file this user owns; skipped, with the reason, otherwise.</summary>
+public sealed class SetGidFactAttribute : FactAttribute
+{
+    public SetGidFactAttribute() => Skip = OperatingSystem.IsWindows() ? "Unix only (modes)" : Sticks() ? null : "this file system drops set-gid for this user";
+
+    private static bool Sticks()
+    {
+        if (OperatingSystem.IsWindows())
+            return false;
+        var path = Path.Combine(Path.GetTempPath(), "tswap-setgid-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            File.WriteAllText(path, "x");
+            var mode = UnixFileMode.SetGroup | UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead;
+            File.SetUnixFileMode(path, mode);
+            return File.GetUnixFileMode(path) == mode;
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+}
+
+/// <summary>PR #530 r1 (MiMo M8): a fact that needs a case-insensitive temporary folder (Windows' NTFS, macOS's default APFS).</summary>
+public sealed class CaseInsensitiveFactAttribute : FactAttribute
+{
+    public CaseInsensitiveFactAttribute() => Skip = CaseInsensitive() ? null : "the temporary folder is case-sensitive";
+
+    private static bool CaseInsensitive()
+    {
+        var dir = Directory.CreateTempSubdirectory("tswap-case-");
+        try
+        {
+            File.WriteAllText(Path.Combine(dir.FullName, "a.yaml"), "x");
+            return File.Exists(Path.Combine(dir.FullName, "A.yaml"));
+        }
+        finally
+        {
+            dir.Delete(true);
+        }
+    }
 }

@@ -94,7 +94,7 @@ public sealed class ExtractPlanTests
         var plan = Scan(f, "? password\n: Zq9-explicit\n");
         Assert.Equal(0, plan.Run.Exit);
         Assert.Equal([("converted", null)], Items(plan));
-        Assert.NotNull(Rewritten(plan));
+        Assert.Equal("? password\n: \"\"  # tswap: a-password:plain\n", Rewritten(plan));
     }
 
     [Fact]

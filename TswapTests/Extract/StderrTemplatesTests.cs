@@ -66,6 +66,18 @@ public class StderrTemplatesTests
                 DetectionRulesFile.LoadOperator(Add);
             }
 
+            // PR #530 r1 (input only): the withheld line, from a held conflict line and a record that can't be read.
+            using (var f = new ScanFixture())
+            {
+                ExtractVaultTests.SetAsideOn(f, "held-name", aside: "held-aside-value", current: "held-current-value", fold: false);
+                f.Machine.Ok("other-Zq9-value", "ingest", "other");
+                var other = RecordVaultTestSupport.RecordFile(f.Machine, f.VaultKey, "other");
+                File.WriteAllBytes(other, File.ReadAllBytes(other)[..10]);
+                f.Write("a.yaml", "x: 1\n");
+                foreach (var line in f.Run("--dry-run", "a.yaml").Err.Split('\n', StringSplitOptions.RemoveEmptyEntries).Where(l => l.Contains("withheld")))
+                    Add(line);
+            }
+
             // Brief B3a (input only): the after-commit line, from a writer whose dispose fails after the commit.
             using (var f = new ScanFixture())
             using (FakeVaultWriter.Arm(w => new FakeVaultWriter(w) { OnDispose = () => new IOException("x") }))
