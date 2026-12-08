@@ -367,7 +367,7 @@ internal sealed class ExtractCommand : ICliCommand
             case ItemAction.LeftInPlace when item.Reason == ItemReasons.NotStorable:
                 return ReportTemplates.Fill(ReportTemplates.NotStored, item.Line, item.KeyPathText);
             case ItemAction.LeftInPlace:
-                var sentence = ReportTemplates.ReasonSentences[item.Reason!];
+                var sentence = item.TooLong ? ExtractPlan.TooLongSentence : ReportTemplates.ReasonSentences[item.Reason!];
                 // D11 (GLM r2 M5): these reasons, and excluded-shape under a Kubernetes data: key, are moved out by hand.
                 var movesOut = ReportTemplates.MovesOut(item.Reason!)
                     || (item.Reason == ItemReasons.ExcludedShape && item.Judgement.Hits.HasFlag(RuleHits.Kubernetes)

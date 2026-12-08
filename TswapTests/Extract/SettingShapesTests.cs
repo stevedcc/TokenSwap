@@ -58,7 +58,9 @@ public class SettingShapesTests
         { "auth_host: 127.1", null },
         { "auth_host: 10.1", null },
         { "auth_host: 127.0.1", null },
-        { "auth_host: 0x7f.1", null },
+        // Brief B3a (controller ruling 2026-12-07, input only): quoted, so the item still converts; plain, this number-shaped
+        // str/str value is style-not-exact under B3a's trial fill (ExtractPlanTests.NumberShapedStr pins that).
+        { "auth_host: \"0x7f.1\"", null },
     };
 
     [Theory]

@@ -58,15 +58,18 @@ internal static class MarkerFill
     internal static string StructureRefusal(int line, string tail) =>
         $"Line {line}: filling '# tswap: {Validation.Printable(tail)}' changed the file's structure; nothing was filled.";
 
-    private static TswapException PlainRefusal(int line, string tail, string token, string plainType) =>
-        new($"Line {line}: '# tswap: {Validation.Printable(tail)}': the value of '{token}' can't be written exactly as a plain " +
-            $"YAML scalar of its plain-type ({plainType}) in both YAML 1.2 and 1.1, so nothing was filled. Drop ':plain' to " +
-            "fill it quoted ('single' always reads as a string), or store a value of that type.");
+    /// <summary>Brief B3a (#171), D7: the three style refusals, typed when <paramref name="typed"/> (FillInserted), as T73 throws them otherwise.</summary>
+    private static TswapException Style(string message, bool typed) => typed ? new MarkerStyleException(message) : new TswapException(message);
 
-    private static TswapException SingleRefusal(int line, string tail, string token) =>
-        new($"Line {line}: '# tswap: {Validation.Printable(tail)}': the value of '{token}' can't be written exactly as a " +
+    private static TswapException PlainRefusal(int line, string tail, string token, string plainType, bool typed = false) =>
+        Style($"Line {line}: '# tswap: {Validation.Printable(tail)}': the value of '{token}' can't be written exactly as a plain " +
+            $"YAML scalar of its plain-type ({plainType}) in both YAML 1.2 and 1.1, so nothing was filled. Drop ':plain' to " +
+            "fill it quoted ('single' always reads as a string), or store a value of that type.", typed);
+
+    private static TswapException SingleRefusal(int line, string tail, string token, bool typed = false) =>
+        Style($"Line {line}: '# tswap: {Validation.Printable(tail)}': the value of '{token}' can't be written exactly as a " +
             "single-quoted YAML scalar (no line breaks, tabs or control characters), so nothing was filled. Drop ':single' " +
-            "to fill it double-quoted.");
+            "to fill it double-quoted.", typed);
 
     /// <summary>
     /// D4: fills <paramref name="content"/> (decoded text, a BOM kept) and returns it, with the report rows for run's
@@ -74,8 +77,22 @@ internal static class MarkerFill
     /// warnings only once everything passed.
     /// </summary>
     public static (string Content, List<(string Token, string Raw, string Written)> Applied) Fill(
-        string content, ISecretLookup db, TextWriter warnings)
+        string content, ISecretLookup db, TextWriter warnings) => Core(content, db, warnings, null);
+
+    /// <summary>
+    /// Brief B3a (#171), D7: <see cref="Fill"/> restricted to the markers whose comment starts at an offset in
+    /// <paramref name="markerStarts"/> (the markers extract inserted): step 2 skips every other comment, step 3's safety
+    /// net runs only on those markers' lines, and no warning is written. The three style refusals throw
+    /// <see cref="MarkerStyleException"/>; every other failure throws what <see cref="Fill"/> throws.
+    /// </summary>
+    public static string FillInserted(string content, IReadOnlySet<int> markerStarts, ISecretLookup lookup) =>
+        Core(content, lookup, TextWriter.Null, markerStarts).Content;
+
+    /// <summary>The one engine of <see cref="Fill"/> (<paramref name="only"/> null) and <see cref="FillInserted"/>.</summary>
+    private static (string Content, List<(string Token, string Raw, string Written)> Applied) Core(
+        string content, ISecretLookup db, TextWriter warnings, IReadOnlySet<int>? only)
     {
+        var typed = only is not null;
         // 0. Size.
         if (content.Length > MaxLength)
             throw new TswapException(SizeText);
@@ -88,6 +105,8 @@ internal static class MarkerFill
         var markers = new List<Marker>();
         foreach (var c in doc.Comments)
         {
+            if (only is not null && !only.Contains(c.Start))
+                continue;
             var lineStart = Math.Max(LineStart(content, c.Start), bomOffset);
             if (!content.AsSpan(lineStart, c.Start - lineStart).ContainsAnyExcept(" \t"))
                 continue;
@@ -115,6 +134,13 @@ internal static class MarkerFill
         var lineNumber = 1;
         foreach (var line in content.Split('\n'))
         {
+            // B3a: FillInserted checks only the lines of the markers it fills.
+            if (only is not null && !starts.Any(st => st >= at && st <= at + line.Length))
+            {
+                at += line.Length + 1;
+                lineNumber++;
+                continue;
+            }
             foreach (var regex in new[] { MarkerSyntax.AnyMarker, MarkerSyntax.DottedMarker })
                 foreach (Match m in regex.Matches(line))
                     if (!starts.Contains(at + m.Index))
@@ -174,14 +200,14 @@ internal static class MarkerFill
                         $"Line {line}: '# tswap: {Validation.Printable(tail)}': '{parsed.Name}' has the field plain-type '{Fields.FieldRules.Escape(plainType)}', which tswap can't read, so its value can't be written unquoted; nothing was filled. Fix it with 'tswap field set {parsed.Name} plain-type=…'.");
                 value = db.ResolveToken(token, where);
                 if (!YamlTypes.FitsPlain(value, plainType))
-                    throw PlainRefusal(line, tail, token, plainType);
+                    throw PlainRefusal(line, tail, token, plainType, typed);
                 (written, form, style) = (value, value, ScalarStyle.Plain);
             }
             else if (parsed.Words.Contains("single"))
             {
                 value = db.ResolveToken(token, where);
                 if (!SingleSafe(value))
-                    throw SingleRefusal(line, tail, token);
+                    throw SingleRefusal(line, tail, token, typed);
                 form = value.Replace("'", "''");
                 (written, style) = ($"'{form}'", ScalarStyle.SingleQuoted);
             }
@@ -215,10 +241,10 @@ internal static class MarkerFill
         {
             var (line, tail, parsed, _, _) = markers[culprit];
             if (parsed.Words.Contains("plain"))
-                throw PlainRefusal(line, tail, parsed.Token, plainTypes[culprit]!);
+                throw PlainRefusal(line, tail, parsed.Token, plainTypes[culprit]!, typed);
             if (parsed.Words.Contains("single"))
-                throw SingleRefusal(line, tail, parsed.Token);
-            throw new TswapException(StructureRefusal(line, tail));
+                throw SingleRefusal(line, tail, parsed.Token, typed);
+            throw Style(StructureRefusal(line, tail), typed);
         }
 
         // 8. Only then: the warnings, in file order.
@@ -444,3 +470,9 @@ internal static class MarkerFill
         fileName is not null && CommentlessFiles.ByName(fileName)?.Format == "JSON"
                              && content.Split('\n').Any(l => MarkerSyntax.MarkerShaped.IsMatch(l));
 }
+
+/// <summary>
+/// Brief B3a (#171), D7: one of <see cref="MarkerFill"/>'s three style refusals (plain, single, structure) met by
+/// <see cref="MarkerFill.FillInserted"/>: the value can't be written back in its style. Any other failure is not one.
+/// </summary>
+public sealed class MarkerStyleException(string message) : TswapException(message);

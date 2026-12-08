@@ -1,0 +1,337 @@
+using TswapCore.Fields;
+using TswapCore.Markers;
+
+namespace TswapCore.Extract;
+
+/// <summary>One conversion: the span's text (never printed) and the inserted marker's offset in the rewritten text.</summary>
+public sealed record PlannedEdit(int Start, int End, int MarkerStart, string Marker)
+{
+    /// <summary>The span's original text (never printed).</summary>
+    internal string Removed { get; init; } = "";
+
+    public override string ToString() => $"PlannedEdit([{Start},{End}) marker at {MarkerStart})";
+}
+
+/// <summary>A file's rewrite. ToString prints the path's kind and counts only.</summary>
+public sealed record PlannedRewrite(ScannedFile File, string Rewritten, IReadOnlyList<PlannedEdit> Edits)
+{
+    /// <summary>The converted items of this file, in file order (one per edit).</summary>
+    internal IReadOnlyList<ExtractItem> Items { get; init; } = [];
+
+    public override string ToString() => $"PlannedRewrite({Edits.Count} edits, {Rewritten.Length} characters)";
+}
+
+/// <summary>
+/// Brief B3a (#171), D7 and D9's verification: the markers and edits of each YAML file with a converted item, the
+/// bounded trial fill, and checks (a)-(c). YAML only in B3a; B4 adds JSON beside it. Keeps no exception text.
+/// </summary>
+public static class ExtractPlan
+{
+    /// <summary>D9: a plan that didn't verify (a tswap bug); the path is terminal-safe.</summary>
+    public static string VerifyFailed(string displayPath) =>
+        $"extract's plan for {Validation.TerminalSafeLine(displayPath)} didn't verify, so nothing was written (a tswap bug). Please report it " +
+        "at https://github.com/stevedcc/TokenSwap/issues without the file: it holds secrets.";
+
+    /// <summary>D7.1 (MiMo r4 F2): the sentence of a candidate left in place because its file would be too long.</summary>
+    public const string TooLongSentence = "Written back with markers, the file would be over 4 MiB, the largest file tswap fills.";
+
+    /// <summary>Test seam: the trial fill and verification (c) (null: <see cref="MarkerFill.FillInserted"/>).</summary>
+    internal static Func<string, IReadOnlySet<int>, ISecretLookup, string>? FillForTests;
+
+    /// <summary>Test seam: changes a file's edit list before verification.</summary>
+    internal static Action<List<PlannedEdit>>? EditsForTests;
+
+    /// <summary>Test seam: changes a file's rewritten text before verification.</summary>
+    internal static Func<string, string>? RewrittenForTests;
+
+    /// <summary>Test seam: the lookup verification (c) fills with.</summary>
+    internal static Func<ISecretLookup, ISecretLookup>? LookupForTests;
+
+    private const string Placeholder = "\"\"";
+    private const string Gap = "  # tswap: ";
+
+    /// <summary>The marker of a converted item (D7): its name, <c>previous</c> for a previous reuse, and its style's word.</summary>
+    internal static string MarkerOf(ExtractItem item) =>
+        MarkerSyntax.Format(item.SecretName!, item.Previous ? "previous" : null, item.Scalar!.Style switch
+        {
+            ScannedStyle.Plain => ["plain"],
+            ScannedStyle.SingleQuoted => ["single"],
+            _ => [],
+        });
+
+    /// <summary>A converted YAML value item (the plan's candidates).</summary>
+    internal static bool IsCandidate(ExtractItem item) =>
+        item.Action is ItemAction.Converted && item.Source is ItemSource.Value && item.File.Entry.Format is InputFormat.Yaml
+        && item.Scalar is not null && item.SecretName is not null;
+
+    /// <summary>
+    /// D7 over every read YAML file with a candidate: the trial (whole first, then each alone, then once more without
+    /// the culprits), the culprits left in place (<c>style-not-exact</c>), then D9's verification. <paramref name="items"/>
+    /// is changed in place for the culprits.
+    /// </summary>
+    internal static List<PlannedRewrite> Build(List<ExtractItem> items, IReadOnlyList<PlannedRecord> records, IExtractVault vault)
+    {
+        var lookup = new PlannedLookup(items, records, vault);
+        var rewrites = new List<PlannedRewrite>();
+        foreach (var group in Enumerable.Range(0, items.Count).Where(i => IsCandidate(items[i])).GroupBy(i => items[i].File.Entry))
+        {
+            var entry = group.Key;
+            var text = entry.YamlText!;
+            var display = items[group.First()].File.DisplayPath.Text;
+            var candidates = group.OrderBy(i => items[i].Scalar!.Start).ToList();
+
+            // 1. Bounded: a rewrite over MarkerFill.MaxLength leaves every candidate in place.
+            if (Rewrite(text, candidates.Select(i => items[i]).ToList()).Text.Length > MarkerFill.MaxLength)
+            {
+                foreach (var i in candidates)
+                    items[i] = StyleNotExact(items[i]) with { TooLong = true };
+                continue;
+            }
+            // 2-4. The trial.
+            var culprits = new HashSet<int>();
+            if (!Trial(text, candidates.Select(i => items[i]).ToList(), lookup, display))
+            {
+                foreach (var i in candidates)
+                    if (!Trial(text, [items[i]], lookup, display))
+                        culprits.Add(i);
+                if (culprits.Count == 0)
+                    throw new TswapException(VerifyFailed(display));
+                var kept = candidates.Where(i => !culprits.Contains(i)).Select(i => items[i]).ToList();
+                if (kept.Count > 0 && !Trial(text, kept, lookup, display))
+                    throw new TswapException(VerifyFailed(display));
+            }
+            foreach (var i in culprits)
+                items[i] = StyleNotExact(items[i]);
+            var left = candidates.Where(i => !culprits.Contains(i)).ToList();
+            if (left.Count == 0)
+                continue;
+            var plan = Rewrite(text, left.Select(i => items[i]).ToList());
+            var edits = plan.Edits.ToList();
+            EditsForTests?.Invoke(edits);
+            var rewritten = RewrittenForTests?.Invoke(plan.Text) ?? plan.Text;
+            if (!Verify(text, rewritten, edits, LookupForTests?.Invoke(lookup) ?? lookup))
+                throw new TswapException(VerifyFailed(display));
+            rewrites.Add(new PlannedRewrite(items[left[0]].File, rewritten, edits) { Items = [.. left.Select(i => items[i])] });
+        }
+        return rewrites;
+    }
+
+    private static ExtractItem StyleNotExact(ExtractItem item) =>
+        item with { Judgement = item.Judgement with { Action = ItemAction.LeftInPlace, Reason = ItemReasons.StyleNotExact, CapabilityUrlCause = false } };
+
+    /// <summary>The rewrite with <paramref name="converted"/>'s edits (file order), and each edit with its marker's offset.</summary>
+    internal static (string Text, List<PlannedEdit> Edits) Rewrite(string text, IReadOnlyList<ExtractItem> converted)
+    {
+        var builder = new System.Text.StringBuilder(text.Length + converted.Count * 48);
+        var edits = new List<PlannedEdit>();
+        var from = 0;
+        foreach (var item in converted.OrderBy(i => i.Scalar!.Start))
+        {
+            var (start, end) = (item.Scalar!.Start, item.Scalar.End);
+            builder.Append(text, from, start - from);
+            var marker = MarkerOf(item);
+            builder.Append(Placeholder);
+            var markerStart = builder.Length + 2;
+            builder.Append(Gap).Append(marker);
+            edits.Add(new PlannedEdit(start, end, markerStart, marker) { Removed = text[start..end] });
+            from = end;
+        }
+        builder.Append(text, from, text.Length - from);
+        return (builder.ToString(), edits);
+    }
+
+    private static string Fill(string text, IReadOnlySet<int> starts, ISecretLookup lookup) =>
+        FillForTests is { } seam ? seam(text, starts, lookup) : MarkerFill.FillInserted(text, starts, lookup);
+
+    /// <summary>One trial fill: true when it passes, false on a style refusal; anything else is <c>VerifyFailed</c>.</summary>
+    private static bool Trial(string text, IReadOnlyList<ExtractItem> converted, ISecretLookup lookup, string display)
+    {
+        var (rewritten, edits) = Rewrite(text, converted);
+        try
+        {
+            Fill(rewritten, edits.Select(e => e.MarkerStart).ToHashSet(), lookup);
+            return true;
+        }
+        catch (MarkerStyleException)
+        {
+            return false;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // GLM I2: a refusal other than a style one is a planning bug, never a quoting problem. No text is kept.
+            throw new TswapException(VerifyFailed(display));
+        }
+    }
+
+    // ------------------------------------------------------------------ D9's verification
+
+    /// <summary>D9 (a)-(c); false on any failure (a reader or fill exception included).</summary>
+    internal static bool Verify(string original, string rewritten, IReadOnlyList<PlannedEdit> edits, ISecretLookup lookup)
+    {
+        try
+        {
+            return UndoGivesOriginal(original, rewritten, edits) && SameStructure(original, rewritten, edits)
+                && FillGivesOriginal(original, rewritten, edits, lookup);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>(a): the markers removed and the spans put back give the original, character for character.</summary>
+    private static bool UndoGivesOriginal(string original, string rewritten, IReadOnlyList<PlannedEdit> edits)
+    {
+        var builder = new System.Text.StringBuilder(original.Length);
+        var from = 0;
+        foreach (var e in edits.OrderBy(e => e.MarkerStart))
+        {
+            var inserted = Placeholder + Gap + e.Marker;
+            var at = e.MarkerStart - 4;
+            if (at < from || at + inserted.Length > rewritten.Length || string.CompareOrdinal(rewritten, at, inserted, 0, inserted.Length) != 0)
+                return false;
+            builder.Append(rewritten, from, at - from).Append(e.Removed);
+            from = at + inserted.Length;
+        }
+        builder.Append(rewritten, from, rewritten.Length - from);
+        return string.Equals(builder.ToString(), original, StringComparison.Ordinal);
+    }
+
+    private static bool IsBreak(char c) => c is '\n' or '\r';
+
+    private static int LineStart(string text, int index)
+    {
+        while (index > 0 && !IsBreak(text[index - 1]))
+            index--;
+        return index;
+    }
+
+    private static int LineEnd(string text, int index)
+    {
+        while (index < text.Length && !IsBreak(text[index]))
+            index++;
+        return index;
+    }
+
+    /// <summary>(b): the scalars pair one to one; edited lines are exactly as planned; other comments are unchanged.</summary>
+    private static bool SameStructure(string original, string rewritten, IReadOnlyList<PlannedEdit> edits)
+    {
+        var before = YamlScalarReader.Read(original);
+        var after = YamlScalarReader.Read(rewritten);
+        if (before.Failure is not null || after.Failure is not null || before.Scalars.Count != after.Scalars.Count)
+            return false;
+        var converted = edits.Select(e => e.Start).ToHashSet();
+        for (var i = 0; i < before.Scalars.Count; i++)
+        {
+            var (b, a) = (before.Scalars[i], after.Scalars[i]);
+            if (b.Document != a.Document || KeyPathText.Canonical(b.Path) != KeyPathText.Canonical(a.Path)
+                || !SameSegments(b.Path, a.Path) || b.IsKey != a.IsKey || b.Position != a.Position || b.Tag != a.Tag
+                || b.Anchor != a.Anchor || b.DuplicateKey != a.DuplicateKey)
+                return false;
+            if (converted.Contains(b.Start) && !b.IsKey)
+            {
+                if (a.Value != "" || a.Style is not ScannedStyle.DoubleQuoted)
+                    return false;
+            }
+            else if (b.Value != a.Value || b.Style != a.Style)
+            {
+                return false;
+            }
+        }
+        // Edited lines, by text; at most one edit per line.
+        var editedOriginal = new List<(int Start, int End)>();
+        var editedRewritten = new List<(int Start, int End)>();
+        var shift = 0;
+        foreach (var e in edits.OrderBy(e => e.Start))
+        {
+            var lineStart = LineStart(original, e.Start);
+            var lineEnd = LineEnd(original, Math.Max(e.End, e.Start));
+            if (editedOriginal.Any(r => r.End >= lineStart))
+                return false;
+            var expected = original[lineStart..e.Start] + Placeholder + Gap + e.Marker + original[e.End..lineEnd];
+            var rewrittenStart = lineStart + shift;
+            if (rewrittenStart + expected.Length > rewritten.Length
+                || string.CompareOrdinal(rewritten, rewrittenStart, expected, 0, expected.Length) != 0
+                || (rewrittenStart + expected.Length < rewritten.Length && !IsBreak(rewritten[rewrittenStart + expected.Length])))
+                return false;
+            editedOriginal.Add((lineStart, lineEnd));
+            editedRewritten.Add((rewrittenStart, rewrittenStart + expected.Length));
+            shift += (Placeholder.Length + Gap.Length + e.Marker.Length) - (e.End - e.Start);
+        }
+        static bool Outside(int at, List<(int Start, int End)> ranges) => !ranges.Any(r => at >= r.Start && at <= r.End);
+        var oldComments = before.Comments.Where(c => Outside(c.Start, editedOriginal)).Select(c => original[c.Start..c.End]).ToList();
+        var newComments = after.Comments.Where(c => Outside(c.Start, editedRewritten)).Select(c => rewritten[c.Start..c.End]).ToList();
+        return oldComments.SequenceEqual(newComments, StringComparer.Ordinal);
+    }
+
+    private static bool SameSegments(KeyPath a, KeyPath b) =>
+        a.Segments().Select(s => (s.Index, s.Complex, s.Alias, s.Undecodable, s.Text is null))
+            .SequenceEqual(b.Segments().Select(s => (s.Index, s.Complex, s.Alias, s.Undecodable, s.Text is null)));
+
+    /// <summary>(c): the inserted markers filled give the original scalars (value, style, tag, anchor; a plain value's type).</summary>
+    private static bool FillGivesOriginal(string original, string rewritten, IReadOnlyList<PlannedEdit> edits, ISecretLookup lookup)
+    {
+        var filled = Fill(rewritten, edits.Select(e => e.MarkerStart).ToHashSet(), lookup);
+        var before = YamlScalarReader.Read(original);
+        var after = YamlScalarReader.Read(filled);
+        if (before.Failure is not null || after.Failure is not null || before.Scalars.Count != after.Scalars.Count)
+            return false;
+        for (var i = 0; i < before.Scalars.Count; i++)
+        {
+            var (b, a) = (before.Scalars[i], after.Scalars[i]);
+            if (b.Value != a.Value || b.Style != a.Style || b.Tag != a.Tag || b.Anchor != a.Anchor)
+                return false;
+            if (b.Style is ScannedStyle.Plain && b.Value is { } v && a.Value is { } w && YamlTypes.PlainTypeOf(v) != YamlTypes.PlainTypeOf(w))
+                return false;
+        }
+        return true;
+    }
+
+    // ------------------------------------------------------------------ the planned lookup
+
+    /// <summary>
+    /// D7: the values this plan writes markers for, by token (<c>NAME</c>, <c>NAME:previous</c> for a previous reuse), and
+    /// the plain-type each record will hold after this run. Never burned; nothing unreadable.
+    /// </summary>
+    internal sealed class PlannedLookup : ISecretLookup
+    {
+        private readonly Dictionary<string, string> _tokens = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _previous = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, string?> _plainTypes = new(StringComparer.Ordinal);
+
+        public PlannedLookup(IReadOnlyList<ExtractItem> items, IReadOnlyList<PlannedRecord> records, IExtractVault vault)
+        {
+            foreach (var item in items.Where(i => i.SecretName is not null && i.StoredValue is not null && ExtractFields.Carries(i)))
+            {
+                var token = item.Previous ? item.SecretName + ":previous" : item.SecretName!;
+                _tokens.TryAdd(token, item.StoredValue!);
+                if (item.Previous)
+                    _previous.Add(item.SecretName!);
+            }
+            foreach (var record in records)
+            {
+                var edit = record.Edits.FirstOrDefault(e => e.Name == FieldRules.PlainTypeField)?.Value;
+                var existing = record.IsNew ? null : vault.Fields(record.Name)?.Get(FieldRules.PlainTypeField) is { Deleted: false, Value: { } v } ? v : null;
+                _plainTypes[record.Name] = edit ?? existing;
+            }
+        }
+
+        public bool Contains(string name) => _plainTypes.ContainsKey(name);
+
+        public bool HasPreviousValue(string name) => _previous.Contains(name);
+
+        public bool IsBurnedToken(string token) => false;
+
+        public string ResolveToken(string token, string? where = null) =>
+            _tokens.TryGetValue(token, out var value) ? value : throw new TswapException($"Secret '{token}' not found{where}");
+
+        public void ThrowIfUnreadable(string name)
+        {
+        }
+
+        public string? FieldValue(string name, string field) =>
+            field == FieldRules.PlainTypeField && _plainTypes.TryGetValue(name, out var type) ? type : null;
+
+        public override string ToString() => $"PlannedLookup({_tokens.Count} tokens)";
+    }
+}

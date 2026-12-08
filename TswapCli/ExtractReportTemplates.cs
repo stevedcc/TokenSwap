@@ -173,6 +173,7 @@ internal static class ReportTemplates
             foreach (var todo in todos)
                 lines.Add(string.Format(LeftStored, sentence, todo));
         }
+        lines.Add(string.Format(LeftStored, ExtractPlan.TooLongSentence, MoveOut));
         foreach (var note in NoteTexts.Values.Append(NeverSuggestNote).Append(NeverSuggestNoteUnprintable))
             lines.Add(string.Format(Note, note));
         foreach (var reason in FileReasons)

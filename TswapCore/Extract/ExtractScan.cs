@@ -69,6 +69,9 @@ public sealed record ExtractItem(ScannedFile File, ItemSource Source, int Line, 
     /// <summary>Brief B3a (#171), D5: the value stored for this item (the decoded <c>data:</c> value or the scalar's); never printed.</summary>
     internal string? StoredValue { get; set; }
 
+    /// <summary>Brief B3a (#171), D7.1: left in place because its file, written back with markers, would be over 4 MiB.</summary>
+    public bool TooLong { get; init; }
+
     /// <summary>Brief B3a (#171), D5: <see cref="StoredValue"/> is a <c>data:</c> value's decoding (its advice says so).</summary>
     public bool Decoded { get; internal set; }
 
@@ -120,6 +123,9 @@ public sealed record ExtractScanResult(OperatorRules OperatorRules, DetectionRul
 {
     /// <summary>Brief B3a (#171), D6/D7: the records this run writes.</summary>
     public IReadOnlyList<PlannedRecord> Records { get; init; } = [];
+
+    /// <summary>Brief B3a (#171), D7: the rewrite of each file with a converted item.</summary>
+    public IReadOnlyList<PlannedRewrite> Rewrites { get; init; } = [];
 
     /// <summary>Brief B3a (#171), D7/D8: this run's planned values' index (the caller disposes it after staging).</summary>
     public PlannedIndex? Planned { get; init; }
@@ -264,6 +270,8 @@ public static class ExtractScan
         var planned = new PlannedIndex(items.Where(ExtractFields.Carries).Select(i => (i.SecretName!, i.StoredValue!))
             .DistinctBy(p => p.Item2, StringComparer.Ordinal));
         var fields = ExtractFields.Plan(items, vault, request.Who, planned);
+        // D7: the plan, its trial fill and D9's verification.
+        var rewrites = ExtractPlan.Build(items, fields.Records, vault);
         var files = new List<ScannedFile>();
         foreach (var entry in collected.Entries)
         {
@@ -273,6 +281,12 @@ public static class ExtractScan
             byEntry[entry] = file;
         }
         items = [.. items.Select(i => i with { File = byEntry[i.File.Entry] })];
+        var byScalar = items.Where(i => i.Scalar is not null && ExtractPlan.IsCandidate(i)).ToDictionary(i => i.Scalar!, ReferenceEqualityComparer.Instance);
+        rewrites = [.. rewrites.Select(r => r with
+        {
+            File = byEntry[r.File.Entry],
+            Items = [.. r.Items.Select(i => (ExtractItem)byScalar[i.Scalar!])],
+        })];
         // In report order: files as listed, then by line.
         var entryOrder = collected.Entries.Select((e, i) => (e, i)).ToDictionary(x => x.e, x => x.i);
         var notes = fields.Notes.OrderBy(n => entryOrder[n.File.Entry]).ThenBy(n => n.Line)
@@ -280,7 +294,7 @@ public static class ExtractScan
         var git = items.Any(i => i.Stored && i.File.Entry.WorkTreeRoot is not null);
         var settings = SettingShapes.Run(items, redaction, operatorRules, DetectionRulesFile.Current.Platform, files, vault);
         return new ExtractScanResult(operatorRules, rules, files, items, [.. settings.Notes, .. notes], settings.Suggestions,
-            settings.WouldAttach, collected.OtherFilesNotRead, git, redaction) { Records = fields.Records, Planned = planned };
+            settings.WouldAttach, collected.OtherFilesNotRead, git, redaction) { Records = fields.Records, Planned = planned, Rewrites = rewrites };
     }
 
     /// <summary>A name a value got in this run: rendered, as the plan holds it, whether it names a previous value, and burned.</summary>
