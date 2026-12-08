@@ -247,11 +247,15 @@ JSON.
     comments, trailing commas and white space included. The array is zeroed in a `finally`
     (`CryptographicOperations.ZeroMemory`), as `WriteOne` and B4a's `JsonMarkerFill.Read` zero theirs;
   - **(b)** `JsonScalarReader` reads the rewritten bytes; its scalars pair one to one, in order, with the original's,
-    with equal `Document`, `Path`, `IsKey` and `DuplicateKey`; every unconverted scalar has the same `JsonType` and
+    with equal `Document`, `Path` (compared by `Segments()` pairwise, as `JsonMarkerFill.cs:343` and B3a's `SameSegments`,
+    `ExtractPlan.cs:276-278`, do: `KeyPath` has reference identity), `IsKey` and `DuplicateKey`; every unconverted scalar has the same `JsonType` and
     `Value`; every converted one is a `String` whose `Value` is `# tswap: ` plus its tail; the comments pair one to one
     with equal `Text`;
   - **(c)** `JsonMarkerFill.FillInserted` over the rewritten text, with the planned lookup, gives a text whose scalars,
     read again, equal the original's in `JsonType` and `Value` (for a number, the token text).
+
+  Every byte array (b) and (c) read or encode goes through one zeroing helper, as (a)'s does and as B4a's `Read` does
+  (`JsonMarkerFill.cs:170-181`).
 
   Any failure is `VerifyFailed` (B3a D9), exit 1, nothing written.
 - **Markers already in the file** are left as they are, valid or malformed (B3a's rule, design "The rewrite" 3(c)).
@@ -291,10 +295,12 @@ JSON.
   The item is added in `ElsewhereScan.Run`'s JSON branch after its `elsewhere` items, as an `ExtractItem` whose
   `Judgement` is `new Judgement(RuleHits.None, TableRow.None, TableCell.Suspicious, ItemAction.Suspicious, null, false)`
   (the constructor's order as `ElsewhereScan.Judgement()` uses it, `ElsewhereScan.cs:157-158`), `Value` null and
-  `Scalar` the token's scalar.
+  `Scalar` the token's scalar; its other fields (line, column, key path with `[key]` for a key, document, duplicate) are
+  built as `ElsewhereScan.Item` builds a token's item.
   This changes a dry run's outcome for such a file from exit 0 to 2; no existing test has one (`grep -n 'ud800\|uD800'`
   in `TswapTests/Extract/` finds them only under K keys or at reader or detection level: `DetectionTests.cs:362`, `:450`,
-  `ExtractCommandTests.cs:187`, `ExtractInvariantTests.cs:298`, `JsonScalarReaderTests.cs:126`).
+  `ExtractCommandTests.cs:187`, `ExtractInvariantTests.cs:298`, `JsonScalarReaderTests.cs:126`; and `ExtractVaultTests.cs:59-60`,
+  `NoValue`'s self-check).
 
 ### D8. Encoding, size and the remaining shapes
 
@@ -338,7 +344,7 @@ JSON.
     `r.Entry.Format is InputFormat.Json && r.Scalar?.JsonType is JsonTokenType.Number`, beside its other null cases. A
     JSON string item keeps `EditJson`.
   - **A JSON `k8s-data` item stored decoded gets a JSON-shaped advice** **(B4b)**. `K8sDecoded`
-    (`ExtractReportTemplates.cs:100-101`), chosen without regard to format (`ExtractCommand.cs:577-579`), tells the user
+    (`ExtractReportTemplates.cs:101-102`), chosen without regard to format (`ExtractCommand.cs:578-580`), tells the user
     to move the key to `stringData:` and write `key: ""  # tswap: NAME` there, which is YAML. What it asks is right for
     JSON too: under `stringData` Kubernetes takes the plain text, and tswap stored the decoded text (B3a D5 decodes only
     base64 of text), so a JSON string marker there fills exactly that text, and a marker under `data` is never advised.
@@ -346,7 +352,7 @@ JSON.
     "# tswap: NAME:json"); tswap stored the decoded value.`, chosen for a JSON entry where `K8sDecoded` is chosen for
     YAML, and added to `BuildLines`' `k8s-data` advices (`:202-203`) so the template lists know it. It never says
     `:plain`: a decoded value is text. `K8sAsWritten` (keep the base64 under `data`, move it out by hand) has no marker
-    and no YAML in it, so it serves both formats unchanged.
+    and no type hazard; its `data:`/`stringData:` read as key names in a JSON file too, so it serves both formats unchanged.
 - **The agent rule** (B3a D13, `TswapCore/Prompt.cs:164`): `stores the secrets in YAML files` becomes `stores the
   secrets in YAML and JSON files`. The rest of the rule already names `.json` and `.jsonc` among the files the agent may
   read after a real run that exits 0.
@@ -375,7 +381,7 @@ is reset in a `finally`, as B3a's rows do.
 | `PreviousNumber` | a `Previous` reuse of a number | `# tswap: N:previous:json:plain` |
 | `Escaped` | `{"password": "p\u0040ss-word"}` | the whole token replaced; stored value `p@ss-word` |
 | `SurrogatePair` | `{"password": "\ud83d\ude00-x"}` | stored U+1F600 + `-x` |
-| `NonAsciiBefore` | `{"n` U+00E9 `": 1, "e": "x` U+1F600 `", "password": "x"}` (2 bytes for 1 character, then 4 bytes for 2) | the right span replaced (byte and character offsets differ) |
+| `NonAsciiBefore` | `{"n` U+00E9 `": 1, "e": "y` U+1F600 `", "password": "x"}` (distinct values: `x` inside `x` U+1F600 would be a whole token and give an `elsewhere` item) (2 bytes for 1 character, then 4 bytes for 2) | the right span replaced (byte and character offsets differ) |
 | `Bom_CrLf` | `<BOM>{\r\n  "password": "x"\r\n}\r\n` | `<BOM>{\r\n  "password": "# tswap: N:json"\r\n}\r\n` as bytes |
 | `Jsonc` | `// c\n{"password": "x", /* c */ "b": [1,],}\n` as `a.jsonc` | only the token changed |
 | `Minified` | `{"a":{"password":"x","token":"y"},"list":["GHP"]}` | three placeholders, no byte added outside the spans, one line |
@@ -391,7 +397,7 @@ is reset in a `finally`, as B3a's rows do.
 | `TrialTooLong` | `a.jsonc`: a `/* c...c */` block comment as filler, then `{"password": "Zq9-long", "token": "Zq9-long-2"}`, the whole file exactly `MarkerFill.MaxLength` characters, built as B3a's `Trial_TooLong` builds its comment filler (`ExtractPlanTests.cs:193-207`); the markers are longer than the values they replace | both candidates `style-not-exact`, no rewrite, two records, `TooLongSentence` on stdout |
 | `Trial_NonStyleException` | `ExtractPlan.FillForTests` throwing `Exception` | `VerifyFailed` |
 | `Verify_A_Fails` | a CRLF file; `ExtractPlan.RewrittenForTests` drops the CR of the file's last line break, after every edit (so every placeholder stays at its `MarkerStart` and only (a)'s digest differs) | `VerifyFailed` |
-| `Verify_B_Fails` | `ExtractPlan.RewrittenForTests` changes an untouched number token's text (`1` to `1.0`) | `VerifyFailed` |
+| `Verify_B_Fails` | `ExtractPlan.RewrittenForTests` changes an untouched number token's text (`1` to `1.0`) | `VerifyFailed` (pins the outcome only: (a) fails first, so no break-it-once is claimed for (b) here; (b) is pinned jointly with (a) and (c)) |
 | `Verify_C_Fails` | `ExtractPlan.LookupForTests` wraps the planned lookup to return another value | `VerifyFailed` |
 | `PlaceholderAscii` | `ExtractPlan.EditsForTests` sets one edit's `Marker` to a name with `"` in it, and `RewrittenForTests` writes the same text into that placeholder | `VerifyFailed` (pinned jointly with (b) and (c): no break-it-once is claimed for the character check here) |
 | `IsJsonPlaceholder_Refuses` (theory) | `ExtractPlan.IsJsonPlaceholder` on `"# tswap: a-b:json"` with one character of the name replaced by each of `"`, `.`, U+00E9, `\` and U+00A0 (C# escapes in the source) | false for each |
@@ -460,7 +466,7 @@ Write the tests, run them and quote the failures, then write the code (D9). Each
 
 | Test | Setup | Expected |
 |---|---|---|
-| `Converts_AndFillsBack` | `config/app.json`: a K string, a V value, a C URL, a number under `pin`, a nested object, an array under `password`, an escaped string, a JSONC comment | exit 0; the file holds markers and none of the values (`Redaction.Variants` of each, decoded and escaped spellings); `f.Machine.Ok("", "apply", path)` of it gives a text whose `JsonScalarReader` scalars equal the original's (`JsonType` and `Value`), as B3a's `Converts_AndFillsBack` proves its round trip (`ExtractRealRunTests.cs:58-88`) |
+| `Converts_AndFillsBack` | `config/app.json`: a K string, a V value, a C URL, a number under `pin`, a nested object, an array under `password`, an escaped string, a JSONC comment | exit 0; the file holds markers and none of the values (`Redaction.Variants` of each, decoded and escaped spellings); `f.Machine.Ok("", "apply", path)` of it gives a text whose `JsonScalarReader` scalars equal the original's (`JsonType` and `Value`), as B3a's `Converts_AndFillsBack` proves its round trip (`ExtractRealRunTests.cs:59-87`) |
 | `Rerun_IsIdempotent` | run twice | second run exit 0, bytes unchanged, no new record, `consumers` unchanged |
 | `Rerun_AfterACopy` | the original restored from a copy | every value reused (`vault`), the same bytes as the first run's output |
 | `Bytes_Exact` | `<BOM>// head\r\n{\r\n\t"password": "x", /* c */\r\n  "list": [1,],\r\n}\r\n` as `app.jsonc` | the written file equals the original with exactly the one token replaced, byte for byte |
@@ -500,7 +506,8 @@ A deterministic generator (a fixed seed, no clock), 400 cases, case `i` from 0, 
   `\/` for every `/`, a surrogate pair escaped, a mix;
 - **layout:** minified, pretty with spaces, pretty with tabs; LF or CRLF; with or without a BOM; `.json` or `.jsonc`;
   JSONC line and block comments before, between and after members; trailing commas in objects and arrays;
-- **extras:** duplicate keys; a V-shaped key; a value repeated elsewhere in an escaped spelling and in a comment; an
+- **extras:** duplicate keys; a V-shaped key; a value repeated elsewhere in an escaped spelling and in a comment; a
+  marker-shaped JSONC comment on a line of its own (naming a planted value when `i % 7 == 2`: an `elsewhere` item, exit 3); an
   earlier valid marker, with the `json` word (`"# tswap: old:json"`: a wordless one classifies `SkipsPopulated`, not
   `Refused`, in I8); a malformed earlier marker; stray marker text; a wordless marker under a K key; an undecodable string (under a K
   key: `not-storable`; under a plain key: suspicious); a whole file `{"kind": "Secret", "data": {...}, "stringData": {...}}`;
@@ -515,7 +522,11 @@ aside by a merge (`not-storable` and `elsewhere`); `i % 25 == 15` a K value of 6
 
 Each case runs a real `extract` on a fresh `FleetMachine` vault, then asserts:
 
-- **I1** every detected value is converted, or left in place with exactly one reason;
+- **I1** every scalar the generator plants a value in, each repeated occurrence included (the escaped spelling elsewhere
+  and the comment repeat too), shows exactly one outcome at its line: converted, or left in place with exactly one
+  reason; and no item appears where nothing was planted (the T72b corpus's "exactly the planted items, at their lines"
+  shape, `ExtractInvariantTests.cs:549-571`; the generator records each planted occurrence's line as it records the
+  marker texts' lines for I3);
 - **I2** undoing the placeholders gives the original **bytes** (the file's bytes before the run);
 - **I3** the written file filled gives the original scalars (`JsonType`, `Value`; a number's token text), as B3a's I3
   does it (`ExtractRealRunInvariantTests.cs:245-256`): the file's own marker-shaped texts (the earlier valid marker,
@@ -546,8 +557,8 @@ depth cap (65 open collections: not read); the same file named twice and a folde
 
 Write it, run it and quote the failures (fix in the task's code, never by loosening the generator). Break-it-once:
 write `:json:plain` for a string -> I3 fails; let the JSON `elsewhere` scan read only the raw text, not the decoded
-scalars -> I1 fails for the value repeated elsewhere in an escaped spelling (a value converted once and left unreported
-in its other place).
+scalars -> I1 fails for the value repeated elsewhere in an escaped spelling (that occurrence has no outcome: a value
+converted once and left unreported in its other place); Task 2's `EscapedSpelling` fails under the same mutation.
 
 Windows and macOS: all three; every file written with `File.WriteAllBytes`.
 
@@ -755,3 +766,16 @@ Each was accepted by the controller on 2026-12-07 as stated.
   - MiMo M8: for the dry-run tests expected unchanged, a failure caused by the new JSON code is fixed in the code; an
     assertion change is a stop and report.
   - MiMo M9 (a suspicious key item's `Stored`): pre-existing from T72b; not changed (controller).
+- 2026-12-08: round-2 amendments (GLM ready; MiMo not ready on F1 only). Brief frozen after this entry.
+  - MiMo F1: Task 4's I1 is occurrence-level (every planted occurrence, repeats included, shows exactly one outcome, and
+    nothing unplanted has an item), so the decoded-scan break-it-once can fail; `EscapedSpelling` named as a second
+    witness.
+  - MiMo F2, GLM 6: citations `ExtractCommand.cs:578-580`, `ExtractReportTemplates.cs:101-102`,
+    `ExtractRealRunTests.cs:59-87`; the D7 `grep` list adds `ExtractVaultTests.cs:59-60`.
+  - MiMo F3: `K8sAsWritten`'s reason for serving both formats reworded.
+  - GLM 1: `NonAsciiBefore` uses distinct values (`y` U+1F600), so no `elsewhere` item.
+  - GLM 2: (b) compares `Path` by `Segments()`; the suspicious item's other fields are built as `ElsewhereScan.Item`'s.
+  - GLM 3: `Verify_B_Fails` pins the outcome only (no break-it-once claimed for (b)).
+  - GLM 4: the generator plants a marker-shaped JSONC comment, as I3 already set aside.
+  - GLM 5: (b)'s and (c)'s byte arrays are zeroed through one helper, as (a)'s.
+  - GLM (outside B4b): a file's own dangling marker name can collide with a name extract creates; filed separately.
