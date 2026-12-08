@@ -272,6 +272,11 @@ public static class ExtractScan
         var fields = ExtractFields.Plan(items, vault, request.Who, planned);
         // D7: the plan, its trial fill and D9's verification.
         var rewrites = ExtractPlan.Build(items, fields.Records, vault);
+        // D8: a stored or planned value elsewhere in a YAML file; then the items in report order (file, line, column).
+        ElsewhereScan.Run(items, collected.Entries, byEntry, vault, planned, redaction);
+        var fileOrder = collected.Entries.Select((e, i) => (e, i)).ToDictionary(x => x.e, x => x.i);
+        items = [.. items.Select((item, index) => (item, index)).OrderBy(x => fileOrder[x.item.File.Entry]).ThenBy(x => x.item.Line)
+            .ThenBy(x => x.item.Column).ThenBy(x => x.index).Select(x => x.item)];
         var files = new List<ScannedFile>();
         foreach (var entry in collected.Entries)
         {

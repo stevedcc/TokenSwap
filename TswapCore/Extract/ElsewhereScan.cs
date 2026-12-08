@@ -1,0 +1,171 @@
+namespace TswapCore.Extract;
+
+/// <summary>
+/// Brief B3a (#171), D8: the <c>elsewhere</c> scan (YAML files in B3a). After the plan, every stored or planned value is
+/// looked for through B6's <see cref="SecretMatcher.Matches"/> (short values as whole tokens, overlaps resolved): the
+/// vault's matcher and one over this run's planned values. Where: the raw text, every decoded scalar (keys and values),
+/// every comment's text, each of those again in D4's decoded copies (a copy equal to its source skipped), and each decoded
+/// value holding white space once more without it. A hit inside or overlapping a span the plan handles, or a marker's own
+/// span, is skipped; every other gives one item per token, left in place, reason <c>elsewhere</c>, naming the secret.
+/// Prints nothing; keeps no text.
+/// </summary>
+public static class ElsewhereScan
+{
+    /// <summary>Test seam: called before each <see cref="SecretMatcher.Matches"/> call.</summary>
+    internal static Action? MatchesForTests;
+
+    /// <summary>A token of the raw text: a scalar (key or value) or a comment, with its span.</summary>
+    private sealed record Token(int Start, int End, ScannedScalar? Scalar, ScannedComment? Comment);
+
+    /// <summary>One hit: its span in the raw text (null when only its token is known), its token and the secret.</summary>
+    private sealed record Hit(int? RawStart, int? RawEnd, Token? Token, string Name);
+
+    private static readonly char[] WhiteSpace = [' ', '\t', '\r', '\n'];
+
+    internal static void Run(List<ExtractItem> items, IReadOnlyList<InputEntry> entries, IReadOnlyDictionary<InputEntry, ScannedFile> files,
+        IExtractVault vault, PlannedIndex planned, OutputRedaction redaction)
+    {
+        var plannedNames = items.Where(i => i.SecretName is not null && i.Name is not null)
+            .GroupBy(i => i.SecretName!, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().Name!, StringComparer.Ordinal);
+        SecretMatcher[] matchers = [vault.Matcher, planned.Matcher];
+        foreach (var entry in entries.Where(e => e.Read && e.Format is InputFormat.Yaml && e.YamlText is not null))
+        {
+            var text = entry.YamlText!;
+            var result = entry.Result!;
+            var fileItems = items.Where(i => i.File.Entry == entry).ToList();
+            // A zero-width scalar (an implicit empty value) is no token of the text.
+            var tokens = result.Scalars.Where(s => s.End > s.Start).Select(s => new Token(s.Start, s.End, s, null))
+                .Concat(result.Comments.Select(c => new Token(c.Start, c.End, null, c)))
+                .OrderBy(t => t.Start).ThenBy(t => t.End).ToList();
+
+            // Handled spans: every item the plan converts or leaves in place with a reason, and each marker's own span.
+            var handled = fileItems.Where(i => i.Action is ItemAction.Converted or ItemAction.LeftInPlace && i.Scalar is not null)
+                .Select(i => (i.Scalar!.Start, i.Scalar.End)).ToList();
+            foreach (var comment in result.Comments)
+                if (Exclusions.YamlMarkerPrefix.Match(comment.Text) is { Success: true } marker)
+                    handled.Add((comment.Start, comment.Start + 1 + marker.Index + marker.Length));
+            bool Overlaps(int start, int end) => handled.Any(h => (start < h.End && end > h.Start) || (start == end && start >= h.Start && start < h.End));
+
+            var hits = new List<Hit>();
+            IEnumerable<SecretMatcher.MatchedSpan> Matches(string s)
+            {
+                foreach (var matcher in matchers)
+                {
+                    MatchesForTests?.Invoke();
+                    foreach (var span in matcher.Matches(s))
+                        yield return span;
+                }
+            }
+
+            // The raw text and its decoded copies, mapped back to raw offsets.
+            foreach (var span in Matches(text))
+                hits.Add(new Hit(span.Start, span.End, null, span.Token));
+            foreach (var copy in ValueShapes.Copies(text).Skip(1).Where(c => c.Text != text))
+                foreach (var span in Matches(copy.Text))
+                {
+                    var (s, e) = copy.Original(span.Start, span.End);
+                    hits.Add(new Hit(s, e, null, span.Token));
+                }
+            // Each decoded scalar and comment, in its copies too, and a value holding white space without it: its token.
+            foreach (var token in tokens)
+            {
+                var own = token.Scalar?.Value ?? token.Comment?.Text;
+                if (own is null)
+                    continue;
+                var texts = new List<string> { own };
+                texts.AddRange(ValueShapes.Copies(own).Skip(1).Select(c => c.Text).Where(c => c != own));
+                if (token.Scalar is { IsKey: false } && own.IndexOfAny(WhiteSpace) >= 0)
+                    texts.Add(string.Concat(own.Split(WhiteSpace)));
+                foreach (var t in texts.Distinct(StringComparer.Ordinal))
+                    foreach (var span in Matches(t))
+                        hits.Add(new Hit(null, null, token, span.Token));
+            }
+
+            var found = new Dictionary<Token, SortedSet<string>>();
+            var rootNames = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (var hit in hits)
+            {
+                var name = Strip(hit.Name);
+                Token? token;
+                if (hit.Token is { } t)
+                {
+                    if (Overlaps(t.Start, t.End))
+                        continue;
+                    token = t;
+                }
+                else
+                {
+                    if (Overlaps(hit.RawStart!.Value, hit.RawEnd!.Value))
+                        continue;
+                    token = TokenOf(tokens, hit.RawStart!.Value);
+                    if (token is null)
+                    {
+                        rootNames.Add(name);
+                        continue;
+                    }
+                    // GLM r4 M-1: a token whose own item converts this same secret gets nothing more.
+                    if (token.Scalar is not null && fileItems.Any(i => ReferenceEquals(i.Scalar, token.Scalar)
+                            && i.Action is ItemAction.Converted && i.SecretName == name))
+                        continue;
+                }
+                if (!found.TryGetValue(token, out var names))
+                    found[token] = names = new SortedSet<string>(StringComparer.Ordinal);
+                names.Add(name);
+            }
+
+            var file = files[entry];
+            foreach (var (token, names) in found)
+            {
+                // On a token that already has a suspicious item, the elsewhere item replaces it.
+                items.RemoveAll(i => i.File.Entry == entry && i.Action is ItemAction.Suspicious
+                    && (token.Scalar is not null
+                        ? ReferenceEquals(i.Scalar, token.Scalar)
+                        : i.Source is ItemSource.Comment && i.Line == token.Comment!.Line && i.Column == token.Comment.Column));
+                items.Add(Item(file, token, result, redaction, NameOf(names.First(), plannedNames, vault, redaction)));
+            }
+            if (rootNames.Count > 0)
+                items.Add(new ExtractItem(file, ItemSource.Value, 1, 1, KeyPath.Root, OutputRedaction.Generated("(root)"), 1, 1, Judgement())
+                {
+                    Name = NameOf(rootNames.First(), plannedNames, vault, redaction),
+                });
+        }
+    }
+
+    /// <summary>A matched token's name without its <c>:previous</c> or <c>:discarded</c> suffix.</summary>
+    private static string Strip(string token)
+    {
+        foreach (var suffix in new[] { ":previous", SecretsDb.DiscardedSuffix })
+            if (token.EndsWith(suffix, StringComparison.Ordinal))
+                return token[..^suffix.Length];
+        return token;
+    }
+
+    private static RedactedText NameOf(string name, IReadOnlyDictionary<string, RedactedText> planned, IExtractVault vault, OutputRedaction redaction) =>
+        planned.TryGetValue(name, out var rendered) ? rendered : redaction.VaultName(vault.Matcher.RedactName(name));
+
+    /// <summary>
+    /// D8: the token a raw hit at <paramref name="start"/> maps to: the one holding it, else the first after it, else the
+    /// file's last token; null when the file has none.
+    /// </summary>
+    private static Token? TokenOf(List<Token> tokens, int start) =>
+        tokens.FirstOrDefault(t => t.Start <= start && start < t.End)
+        ?? tokens.FirstOrDefault(t => t.Start >= start)
+        ?? tokens.LastOrDefault();
+
+    private static Judgement Judgement() =>
+        new(RuleHits.None, TableRow.None, TableCell.ExcludedShape, ItemAction.LeftInPlace, ItemReasons.Elsewhere, false);
+
+    private static ExtractItem Item(ScannedFile file, Token token, ReadResult result, OutputRedaction redaction, RedactedText name)
+    {
+        if (token.Comment is { } comment)
+            return new ExtractItem(file, ItemSource.Comment, comment.Line, comment.Column, KeyPath.Root, OutputRedaction.Generated("(comment)"), 0, 0,
+                Judgement()) { Name = name };
+        var scalar = token.Scalar!;
+        var canonical = KeyPathText.Canonical(scalar.Path);
+        var duplicate = result.Scalars.TakeWhile(s => !ReferenceEquals(s, scalar))
+            .Count(s => s.Document == scalar.Document && s.IsKey == scalar.IsKey && KeyPathText.Canonical(s.Path) == canonical) + 1;
+        return new ExtractItem(file, scalar.IsKey ? ItemSource.Key : ItemSource.Value, scalar.Line, scalar.Column, scalar.Path,
+            redaction.KeyPath(scalar.Path, keyItem: scalar.IsKey), scalar.Document, duplicate, Judgement())
+        { Name = name, Value = scalar.Value, Scalar = scalar };
+    }
+}

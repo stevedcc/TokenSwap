@@ -212,6 +212,7 @@ public class ExtractCommandTests
     /// <summary>
     /// Brief B3a (owner-sanctioned 2026-12-07): every consumers line holds the planned value v (of pass_hunter2) inside
     /// "values", and D6's check matches stored values at any length, so each carrying item gets a consumers-skipped note.
+    /// Round 2's sanction: the comment on line 10 holds db.note's planned value, so it is an elsewhere item.
     /// </summary>
     [Fact]
     public void TheFixedFolder_TextReport()
@@ -234,7 +235,7 @@ public class ExtractCommandTests
               ✓ line 8  alerts -> app-values-alerts (new; a capability URL): would convert
               · line 8  alerts: not recorded in app-values-alerts's consumers field (too long, a character a field can't hold, or a stored value in it)
               ? line 9  note: may be a secret; would not be stored. If it is one, store it with 'tswap ingest' and replace it by hand.
-              ? line 10  (comment): may be a secret; would not be stored. If it is one, store it with 'tswap ingest' and replace it by hand.
+              ⚠ line 10  (comment) -> app-values-db-note: plaintext secret would be left in place (would be stored). It is a stored value inside a comment, a key or a larger value, which a marker can't name. Move it out by hand, before anything else reads this file.
               ✓ line 11  [key] -> app-values-key (new): would convert
               · line 11  [key]: not recorded in app-values-key's consumers field (too long, a character a field can't hold, or a stored value in it)
             b.json:
@@ -243,7 +244,7 @@ public class ExtractCommandTests
             c.toml: not read (extract reads YAML and JSON only; check it by hand)
             chart/templates/x.tpl: not read (a Helm template)
 
-            Summary (dry run): 4 would be converted (3 new, 1 same value as earlier in this run), 3 plaintext secrets would be left in place (1 not stored), 2 suspicious values would not be stored, 3 files not read, 1 other file not read (extract reads YAML and JSON only).
+            Summary (dry run): 4 would be converted (3 new, 1 same value as earlier in this run), 4 plaintext secrets would be left in place (1 not stored), 1 suspicious value would not be stored, 3 files not read, 1 other file not read (extract reads YAML and JSON only).
             Warning: these files are in a git work tree. Rewriting them doesn't remove the values from git history: treat them as exposed, rotate them, and mark each one with 'tswap burn <name> <reason>'.
             Nothing was changed: these files still hold every value listed.
 
@@ -263,7 +264,8 @@ public class ExtractCommandTests
         Assert.Equal(["app/values.yaml:converted", "b.json:unchanged", "bad.yaml:not-read", "c.toml:not-read", "chart/templates/x.tpl:not-read"],
             report.GetProperty("files").EnumerateArray().Select(x => x.GetProperty("path").GetString() + ":" + x.GetProperty("status").GetString()));
         var items = ScanFixture.Items(report);
-        Assert.Equal(["converted", "left-in-place", "left-in-place", "converted", "converted", "suspicious", "suspicious", "converted", "left-in-place"],
+        // Brief B3a (owner-sanctioned 2026-12-07, round 2): the comment's planned value makes items[6] an elsewhere item.
+        Assert.Equal(["converted", "left-in-place", "left-in-place", "converted", "converted", "suspicious", "left-in-place", "converted", "left-in-place"],
             items.Select(i => i.GetProperty("action").GetString()));
         Assert.Equal("capability-url", items[4].GetProperty("cause").GetString());
         Assert.Equal("run", items[3].GetProperty("reused").GetString());
@@ -271,8 +273,9 @@ public class ExtractCommandTests
         Assert.Equal("not-storable", items[8].GetProperty("reason").GetString());
         Assert.Equal("[key]", items[7].GetProperty("keyPath").GetString());
         Assert.False(items[5].TryGetProperty("reason", out _));
+        Assert.Equal(("elsewhere", "app-values-db-note"), (items[6].GetProperty("reason").GetString(), items[6].GetProperty("name").GetString()));
         var summary = report.GetProperty("summary");
-        Assert.Equal([4, 3, 1, 3, 1, 2, 2, 3, 1], new[] { "converted", "new", "reused", "leftInPlace", "notStored", "suspicious", "filesRead",
+        Assert.Equal([4, 3, 1, 4, 1, 1, 2, 3, 1], new[] { "converted", "new", "reused", "leftInPlace", "notStored", "suspicious", "filesRead",
             "filesNotRead", "otherFilesNotRead" }.Select(p => summary.GetProperty(p).GetInt32()));
         Assert.Equal(3, report.GetProperty("files").EnumerateArray().Count(x => x.GetProperty("status").GetString() == "not-read"));
         Assert.Equal(["parse-error", "config-like", "helm-template"], report.GetProperty("files").EnumerateArray()

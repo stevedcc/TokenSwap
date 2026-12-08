@@ -168,7 +168,7 @@ internal static class ReportTemplates
             var todos = MovesOut(reason) ? [MoveOut]
                 : reason is ItemReasons.K8sData ? [K8sDecoded, K8sAsWritten]
                 : new[] { MoveOut, EditYaml, EditJson };
-            if (reason is ItemReasons.WriteFailed or ItemReasons.Elsewhere)
+            if (reason is ItemReasons.WriteFailed)
                 continue;
             foreach (var todo in todos)
                 lines.Add(string.Format(LeftStored, sentence, todo));

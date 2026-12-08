@@ -117,8 +117,9 @@ public sealed class RuleFTests
 
         var run = Both(f, out var json, "a.yaml");
 
-        Assert.Equal(0, run.Exit);
-        Assert.Empty(Items(json));
+        // No F item: Task 6's elsewhere scan finds it, naming the secret it was set aside on.
+        Assert.Equal(3, run.Exit);
+        Assert.Equal([("note", "left-in-place", "elsewhere", "db-pass", null)], Items(json));
         NoValue(run, "set aside", "abc-set-aside-1", "abc-current-1");
     }
 
@@ -130,7 +131,9 @@ public sealed class RuleFTests
 
         var run = Both(f, out var json, "a.yaml");
 
-        Assert.Equal([("[key].password", "left-in-place", "flow", "a-key-password", "new")], Items(json));
+        // The key holding the stored value is also an elsewhere item (Task 6, D8).
+        Assert.Equal([("[key]", "left-in-place", "elsewhere", "stored", null), ("[key].password", "left-in-place", "flow", "a-key-password", "new")],
+            Items(json));
     }
 
     [Fact]
