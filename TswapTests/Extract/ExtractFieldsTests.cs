@@ -176,6 +176,25 @@ public sealed class ExtractFieldsTests
         Assert.Equal(0, scan.Run.Exit);
     }
 
+    /// <summary>
+    /// PR #530 r1 (GLM M1, controller ruling): a file name with a line feed (legal on Unix) would store the line as two
+    /// lines, and each rerun would add it again until the cap: such a line is skipped with the note.
+    /// </summary>
+    [UnixFact("a line feed in a file name")]
+    public void Consumers_LineFeedInAFileName()
+    {
+        using var f = new ScanFixture();
+        var folder = "a\nb";
+        f.Write(Path.Combine(folder, "a.yaml"), "password: Zq9-lf-value\n");
+
+        var scan = Run(f, Path.Combine(folder, "a.yaml"));
+
+        Assert.False(HasEdit(Assert.Single(scan.Result.Records), ExtractFields.Consumers));
+        Assert.Single(Notes(scan, "consumers-skipped"));
+        Assert.Equal("converted", ScanFixture.Items(scan.Json)[0].GetProperty("action").GetString());
+        Assert.Equal(0, scan.Run.Exit);
+    }
+
     [Fact]
     public void Kind_EachBuiltIn()
     {

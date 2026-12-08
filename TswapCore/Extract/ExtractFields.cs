@@ -142,7 +142,9 @@ public static class ExtractFields
                 if (line is null || lines.Concat(added.Select(a => a.Line)).Any(l => FieldRules.NormaliseValue(l) == FieldRules.NormaliseValue(line)))
                     continue;
                 var joined = string.Join('\n', lines.Concat(added.Select(a => a.Line)).Append(line));
-                if (FieldRules.ValidateValue(joined) is not null || FieldRules.ValidateValue(line) is not null
+                // PR #530 r1 (GLM M1): a line break in a path would make one line two, and a rerun would add it again.
+                if (line.IndexOfAny(['\n', '\r']) >= 0
+                    || FieldRules.ValidateValue(joined) is not null || FieldRules.ValidateValue(line) is not null
                     || FieldSecretCheck.Refusal(vault.Index, planned.Index, name, Consumers, line) is not null)
                 {
                     notes.Add(Skipped(items[i], first));
