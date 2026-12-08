@@ -161,8 +161,6 @@ public class StderrTemplatesTests
                 // Brief B3a (input only, controller 2026-12-07): DryRunOnly is gone; one producer per new exception text, each
                 // through a seam.
                 f.Write("p.yaml", "password: Zq9-producer\n");
-                f.Write("b.json", "{}");
-                Add(Dispatch("b.json")!.Message);
                 TswapCore.Extract.ExtractPlan.FillForTests = (_, _, _) => throw new InvalidOperationException("x");
                 try
                 {
@@ -184,14 +182,6 @@ public class StderrTemplatesTests
                 finally
                 {
                     ExtractWrite.BeforeOpenForTests = null;
-                }
-                if (!OperatingSystem.IsWindows())
-                {
-                    var rules = f.Rules;
-                    f.Rules = new FakeRulesFileSystem().WithFile(
-                        $"{{\"attach_settings\": [{{\"id\": \"0123456789abcdef\", \"location\": \"{f.Root}/p.yaml#password@1\", \"value_mac\": \"{new string('a', 64)}\"}}]}}");
-                    Add(Dispatch("p.yaml")!.Message);
-                    f.Rules = rules;
                 }
                 Add(Dispatch("--dry-run", "--prefix", "!!", "a.yaml")!.Message);
                 Add(Dispatch("--dry-run")!.Message);

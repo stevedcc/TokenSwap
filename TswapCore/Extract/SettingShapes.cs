@@ -152,7 +152,23 @@ public static class SettingShapes
     /// <summary>One target of a candidate: a stored item beside it, or a valid marker's name.</summary>
     public sealed record Target(ExtractItem? Item, RedactedText Name, IReadOnlyList<string> LastKeyWords)
     {
+        /// <summary>Brief B3b (#171), D2: the raw secret name (the item's SecretName, or the marker's name); never printed.</summary>
+        public string? SecretName { get; init; }
+
+        /// <summary>Brief B3b (#171), D2: the target's key path as <see cref="OutputRedaction.KeyPath"/> renders it.</summary>
+        public RedactedText KeyPath { get; init; } = OutputRedaction.Generated("");
+
         public override string ToString() => "Target";
+    }
+
+    /// <summary>
+    /// Brief B3b (#171), D2: one applied entry's outcome at one read file. <see cref="Reason"/> null: every condition of
+    /// "Suggested, exactly" holds (with <see cref="AttachTargets"/>' targets). ToString prints the reason only.
+    /// </summary>
+    public sealed record AttachVerdict(AttachEntry Entry, ScannedFile File, ExtractItem? Item, ScannedScalar? Scalar,
+        IReadOnlyList<Target> Targets, string? Reason)
+    {
+        public override string ToString() => $"AttachVerdict({Reason})";
     }
 
     /// <summary>What D10 adds to a scan.</summary>
@@ -163,9 +179,13 @@ public static class SettingShapes
 
     private sealed record Candidate(ExtractItem Item, string Shape, IReadOnlyList<string> LastKeyWords);
 
-    /// <summary>D10 over a scan's items.</summary>
+    /// <summary>
+    /// D10 over a scan's items. Brief B3b (#171), D2: the attach notes and would-attach items are rendered from
+    /// <paramref name="verdicts"/> (null: none); a real run (<paramref name="realRun"/>) renders no would-attach.
+    /// </summary>
     public static Settings Run(IReadOnlyList<ExtractItem> items, OutputRedaction redaction, OperatorRules operatorRules,
-        ProcessHardening.Platform platform, IReadOnlyList<ScannedFile> files, IExtractVault? vault = null)
+        ProcessHardening.Platform platform, IReadOnlyList<ScannedFile> files, IExtractVault? vault = null,
+        IReadOnlyList<AttachVerdict>? verdicts = null, bool realRun = false)
     {
         vault ??= ExtractVault.Empty;
         var settings = new Settings([], [], []);
@@ -174,7 +194,6 @@ public static class SettingShapes
         foreach (var item in values)
             if (CandidateOf(item) is { } c)
                 candidates[item] = c;
-        var suggested = new Dictionary<ExtractItem, IReadOnlyList<Target>>();
         foreach (var (item, candidate) in candidates)
         {
             if (NeverSuggest(item, items, redaction, vault))
@@ -182,7 +201,6 @@ public static class SettingShapes
             var targets = Targets(item, candidate, values, candidates, redaction);
             if (targets.Count == 0)
                 continue;
-            suggested[item] = targets;
             var location = LocationKey(item, redaction);
             var printed = AttachEntry.Print(item.File.Entry.RealPath ?? "", item.Path, item.Document, item.Duplicate,
                 seg => seg.Text is { } t && redaction.Matches(t));
@@ -195,8 +213,7 @@ public static class SettingShapes
             settings.Suggestions.Add(new ExtractSuggestion(item, candidate.Shape, location,
                 entry is null ? null : $"sudo tswap extract rule add attach-setting '{entry.Text}'", entry, note));
         }
-        if (operatorRules.Status is OperatorRulesStatus.Applied)
-            Attach(items, files, operatorRules.Content.AttachSettings, candidates, suggested, redaction, settings, vault);
+        Render(verdicts ?? [], redaction, settings, realRun);
         return settings;
     }
 
@@ -218,7 +235,9 @@ public static class SettingShapes
             return true;
         if (j.Row is not TableRow.None || item.Value is not { } value || FieldSecretCheck.LooksRandom(value))
             return true;
-        if (vault is not null && FieldSecretCheck.Refusal(vault.Index, null, "x", "x", value) is not null)
+        // B3b D2 (controller ruling 2026-12-08, fail-closed): the value and each copy ElsewhereScan reads.
+        var copies = Copies(value);
+        if (vault is not null && copies.Any(c => FieldSecretCheck.Refusal(vault.Index, null, "x", "x", c) is not null))
             return true;
         var segments = item.Path.Segments();
         if (segments.Any(s => s.Text is { } t && KeyWords.Words(t).Any(w => PinWords.Any(w.StartsWith))))
@@ -229,11 +248,20 @@ public static class SettingShapes
             return true;
         if (KeyWords.LastKey(item.Path) is { } last && redaction.Matches(AttachFieldName(last)))
             return true;
-        // F against the run's other values: planned values and suspicious value scalars', but never its own value.
+        // F against the run's other values: planned values and suspicious value scalars', but never its own value; from B3b
+        // (D2, controller ruling on GLM r3 minor 2) also every stored key item's text and every stored value's decoding.
         var others = all.Where(i => i.Source is ItemSource.Value && i.Value is { Length: > 0 } v && v != value
-            && (i.Stored || i.Action is ItemAction.Suspicious)).Select(i => i.Value!).Distinct().ToList();
-        return others.Count > 0 && ContainsAny(others, value);
+            && (i.Stored || i.Action is ItemAction.Suspicious)).Select(i => i.Value!)
+            .Concat(all.Where(i => i.Source is ItemSource.Key && i.Stored && i.Value is { Length: > 0 } k && k != value).Select(i => i.Value!))
+            .Concat(all.Where(i => i.Source is not ItemSource.Comment && i.Stored && i.StoredValue is { Length: > 0 } d && d != i.Value && d != value)
+                .Select(i => i.StoredValue!))
+            .Distinct(StringComparer.Ordinal).ToList();
+        return others.Count > 0 && copies.Any(c => ContainsAny(others, c));
     }
+
+    /// <summary>B3b D2: the value, then its percent-decoded and format-stripped copies (ValueShapes.Copies), each copy equal to the value skipped.</summary>
+    private static List<string> Copies(string value) =>
+        [value, .. ValueShapes.Copies(value).Skip(1).Select(c => c.Text).Where(t => t.Length > 0 && t != value).Distinct(StringComparer.Ordinal)];
 
     /// <summary><see cref="FieldSecretCheck.Refusal"/> over an index fingerprinted in process under a random key.</summary>
     private static bool ContainsAny(IReadOnlyList<string> values, string candidate)
@@ -269,7 +297,8 @@ public static class SettingShapes
             if (other == item || other.File != item.File || other.Document != item.Document || !ReferenceEquals(other.Path.Parent, parent))
                 continue;
             if (other.Stored && !candidates.ContainsKey(other) && other.Name is { } name)
-                all.Add(new Target(other, name, KeyWords.LastKey(other.Path) is { } k ? KeyWords.Words(k) : []));
+                all.Add(new Target(other, name, KeyWords.LastKey(other.Path) is { } k ? KeyWords.Words(k) : [])
+                    { SecretName = other.SecretName, KeyPath = other.KeyPathText });
         }
         foreach (var marker in Markers(item, redaction))
             all.Add(marker);
@@ -312,7 +341,8 @@ public static class SettingShapes
             var name = marker.Groups["name"].Value;
             if (ValueShapes.Hits(name, []) || ValueShapes.Entropy(name, []) || redaction.Judged(name) is not { } rendered)
                 continue;
-            yield return new Target(null, rendered, KeyWords.LastKey(sibling.Path) is { } k ? KeyWords.Words(k) : []);
+            yield return new Target(null, rendered, KeyWords.LastKey(sibling.Path) is { } k ? KeyWords.Words(k) : [])
+                { SecretName = name, KeyPath = redaction.KeyPath(sibling.Path) };
         }
     }
 
@@ -324,12 +354,52 @@ public static class SettingShapes
     private static bool LocationMatches(ExtractItem item, OutputRedaction redaction) =>
         !LocationKey(item, redaction).Parts.Any(p => p.Kind is RedactedPartKind.File);
 
-    /// <summary>The applied file's attach entries for the inputs read: would-attach items, or one attach-refused note each.</summary>
-    private static void Attach(IReadOnlyList<ExtractItem> items, IReadOnlyList<ScannedFile> files, IReadOnlyList<AttachEntry> entries,
-        Dictionary<ExtractItem, Candidate> candidates, Dictionary<ExtractItem, IReadOnlyList<Target>> suggested, OutputRedaction redaction,
-        Settings settings, IExtractVault vault)
+    /// <summary>
+    /// A candidate's targets for attaching (B3b D2): <see cref="Targets"/>, then a marker target only while the vault holds
+    /// its name live (burned included; deleted and absent dropped; skipped with <see cref="ExtractVault.Empty"/>), named as
+    /// the vault names it, then one target per secret (the first in Targets' order). Empty for a non-candidate.
+    /// </summary>
+    internal static IReadOnlyList<Target> AttachTargets(ExtractItem item, IReadOnlyList<ExtractItem> items, OutputRedaction redaction,
+        IExtractVault vault)
     {
-        foreach (var entry in entries)
+        if (CandidateOf(item) is not { } candidate)
+            return [];
+        var values = items.Where(i => i.Source is ItemSource.Value && i.Scalar is not null).ToList();
+        var candidates = new Dictionary<ExtractItem, Candidate>();
+        foreach (var value in values)
+            if (CandidateOf(value) is { } c)
+                candidates[value] = c;
+        var empty = ReferenceEquals(vault, ExtractVault.Empty);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var result = new List<Target>();
+        foreach (var target in Targets(item, candidate, values, candidates, redaction))
+        {
+            var kept = target;
+            if (target.Item is null && !empty)
+            {
+                if (target.SecretName is not { } name || !vault.LiveNames.Contains(name))
+                    continue;
+                kept = target with { Name = redaction.VaultName(vault.Matcher.RedactName(name)) };
+            }
+            if (target.SecretName is { } secret && !seen.Add(secret))
+                continue;
+            result.Add(kept);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// B3b D2: each applied entry's verdict at each read file whose real path is the entry's file (ordinal): the design's
+    /// reasons in order (<c>not-in-file</c>, <c>not-a-setting-key</c>, <c>never-suggest</c>, <c>no-shape</c>,
+    /// <c>no-target</c>), or none. <c>value-changed</c> is not decided here (D3). Empty unless the rules are applied.
+    /// </summary>
+    internal static IReadOnlyList<AttachVerdict> Verdicts(IReadOnlyList<ExtractItem> items, IReadOnlyList<ScannedFile> files,
+        OperatorRules rules, OutputRedaction redaction, IExtractVault vault)
+    {
+        var verdicts = new List<AttachVerdict>();
+        if (rules.Status is not OperatorRulesStatus.Applied)
+            return verdicts;
+        foreach (var entry in rules.Content.AttachSettings)
         {
             var part = AttachEntry.ParseKeyPart(entry.KeyPart);
             if (part is null)
@@ -338,36 +408,56 @@ public static class SettingShapes
             {
                 var scalar = file.Entry.Result!.Scalars.FirstOrDefault(s => !s.IsKey && s.Document == part.Document && SamePath(s.Path, part)
                     && Duplicate(file, s) == part.Ordinal);
-                var item = scalar is null ? null : items.FirstOrDefault(i => ReferenceEquals(i.Scalar, scalar));
                 if (scalar is null)
                 {
-                    var path = KeyPath.Root;
-                    foreach (var e in part.Elements)
-                        path = path.Append(e.Key is { } k ? new KeySegment(k, null) : new KeySegment(null, e.Index));
-                    settings.Notes.Add(new ExtractNote(file, null, redaction.KeyPath(path), part.Document, part.Ordinal, "not-in-file", null));
+                    verdicts.Add(new AttachVerdict(entry, file, null, null, [], "not-in-file"));
                     continue;
                 }
-                if (item is not null && suggested.TryGetValue(item, out var targets))
-                {
-                    var last = KeyWords.LastKey(item.Path)!;
-                    var field = redaction.Judged(AttachFieldName(last));
-                    if (field is null)
-                        continue;
-                    foreach (var target in targets)
-                        settings.WouldAttach.Add(new WouldAttach(item, target.Item, target.Name, field));
-                    continue;
-                }
+                var item = items.FirstOrDefault(i => ReferenceEquals(i.Scalar, scalar));
                 var lastKey = KeyWords.LastKey(scalar.Path);
                 var words = lastKey is null ? [] : KeyWords.Words(lastKey);
+                IReadOnlyList<Target> targets = [];
                 var reason = item is null || !item.Judgement.Hits.HasFlag(RuleHits.K) || item.Judgement.Row is not TableRow.None || !IsSettingKey(words)
                         ? "not-a-setting-key"
                     : NeverSuggest(item, items, redaction, vault) ? "never-suggest"
-                    : !candidates.ContainsKey(item) ? "no-shape"
-                    : "no-target";
-                var printable = AttachEntry.LocationReason(entry.Location) is null && !redaction.Matches(entry.KeyPart);
-                settings.Notes.Add(new ExtractNote(file, scalar.Line, redaction.KeyPath(scalar.Path), scalar.Document, part.Ordinal, reason,
-                    printable ? OutputRedaction.Entry(entry.Location.Replace("'", "'\\''")) : null));
+                    : CandidateOf(item) is null ? "no-shape"
+                    : (targets = AttachTargets(item, items, redaction, vault)).Count == 0 ? "no-target"
+                    : null;
+                verdicts.Add(new AttachVerdict(entry, file, item, scalar, targets, reason));
             }
+        }
+        return verdicts;
+    }
+
+    /// <summary>B3b D2: attach-refused notes from every verdict with a reason; would-attach items from the others, in a dry run only.</summary>
+    private static void Render(IReadOnlyList<AttachVerdict> verdicts, OutputRedaction redaction, Settings settings, bool realRun)
+    {
+        foreach (var verdict in verdicts)
+        {
+            var part = AttachEntry.ParseKeyPart(verdict.Entry.KeyPart)!;
+            if (verdict.Reason is null)
+            {
+                if (realRun)
+                    continue;
+                var item = verdict.Item!;
+                var field = redaction.Judged(AttachFieldName(KeyWords.LastKey(item.Path)!));
+                if (field is null)
+                    continue;
+                foreach (var target in verdict.Targets)
+                    settings.WouldAttach.Add(new WouldAttach(item, target.Item, target.Name, field));
+                continue;
+            }
+            if (verdict.Scalar is not { } scalar)
+            {
+                var path = KeyPath.Root;
+                foreach (var e in part.Elements)
+                    path = path.Append(e.Key is { } k ? new KeySegment(k, null) : new KeySegment(null, e.Index));
+                settings.Notes.Add(new ExtractNote(verdict.File, null, redaction.KeyPath(path), part.Document, part.Ordinal, verdict.Reason, null));
+                continue;
+            }
+            var printable = AttachEntry.LocationReason(verdict.Entry.Location) is null && !redaction.Matches(verdict.Entry.KeyPart);
+            settings.Notes.Add(new ExtractNote(verdict.File, scalar.Line, redaction.KeyPath(scalar.Path), scalar.Document, part.Ordinal,
+                verdict.Reason, printable ? OutputRedaction.Entry(verdict.Entry.Location.Replace("'", "'\\''")) : null));
         }
     }
 

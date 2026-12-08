@@ -65,16 +65,23 @@ public sealed record ExtractReport(bool DryRun, bool GitWorkTree, string Operato
 /// <param name="Status"><c>converted</c>, <c>unchanged</c> or <c>not-read</c>.</param>
 public sealed record ExtractFileJson(string Path, string Status, string? Reason, int? Line, int? Column);
 
-/// <param name="Action"><c>converted</c>, <c>left-in-place</c>, <c>suspicious</c> or <c>would-attach</c>.</param>
+/// <param name="Action"><c>converted</c>, <c>left-in-place</c>, <c>suspicious</c>, <c>would-attach</c> or (B3b) <c>attached</c>.</param>
 public sealed record ExtractItemJson(string Path, int Line, int Column, string KeyPath, int Document, int Duplicate, string Action,
     string? Cause, string? Name, string? Reused, string? Reason, string? Field);
 
-/// <param name="Code"><c>attach-refused</c>, or B3a's <c>consumers-skipped</c> (with <paramref name="Name"/>, no reason).</param>
+/// <param name="Code"><c>attach-refused</c>, or B3a's <c>consumers-skipped</c> (with <paramref name="Name"/>, no reason), or one of B3b's seven
+/// field codes (with <paramref name="Name"/>, a field and maybe a label, no reason).</param>
 public sealed record ExtractNoteJson(string Code, string Path, int? Line, string? KeyPath, int? Document, int? Duplicate, string? Reason,
     string? Name = null)
 {
     /// <summary>Brief B3a (#171), D10.4: a replace outcome's copies (paths), for the outcome codes that have them.</summary>
     public ExtractCopiesJson? Copies { get; init; }
+
+    /// <summary>Brief B3b (#171), D7: a field note's field name.</summary>
+    public string? Field { get; init; }
+
+    /// <summary>Brief B3b (#171), D7: a <c>field-kept</c> note's existing label (omitted for none).</summary>
+    public string? Label { get; init; }
 }
 
 /// <summary>Brief B3a (#171), D10.4: where each copy of a file is (paths, terminal-safe); a member only where it applies.</summary>

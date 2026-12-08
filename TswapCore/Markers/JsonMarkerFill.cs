@@ -164,6 +164,21 @@ internal static class JsonMarkerFill
         return (filled, reports);
     }
 
+    /// <summary>Brief B4b: Fill restricted to the marker tokens whose opening quote is at a character offset in markerStarts
+    /// (B3a D7's FillInserted for JSON). Style refusals throw MarkerStyleException.</summary>
+    internal static string FillInserted(string content, IReadOnlySet<int> markerStarts, ISecretLookup lookup)
+    {
+        try
+        {
+            return Run(content, lookup, TextWriter.Null, "<extract plan>.json", markerStarts).Content;
+        }
+        catch (JsonFillStyleException ex)
+        {
+            // B4b D4: MarkerStyleException is sealed, so B4a's type is rethrown as it, with the same text and no inner exception.
+            throw new MarkerStyleException(ex.Message);
+        }
+    }
+
     private static string Unreadable(string file) => $"{file} couldn't be read as JSON, so its markers can't be filled.";
 
     /// <summary>The one read: the text's UTF-8 bytes, read, and zeroed in a finally (GLM r1 m7).</summary>

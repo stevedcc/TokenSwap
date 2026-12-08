@@ -155,19 +155,17 @@ internal static class ExtractWrite
 
     private static void Stage(CommandContext ctx, IExtractVaultWriter writer, ExtractScanResult result, IExtractVault vault, FieldWho who)
     {
-        var byName = result.Items.Where(i => i.SecretName is not null && i.Name is not null)
-            .GroupBy(i => i.SecretName!, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         foreach (var record in result.Records)
         {
-            var item = byName[record.Name];
+            // B3b D5.7: the record's own rendered name and path (a marker-target record has no item of its own).
             // D9 (GLM I1, tombstones): a new name must be free; a reused one live and as the view read it.
             if (record.IsNew ? writer.Find(record.Name) is not null
                 : writer.Record(record.Name) is not { Type: not RecordType.Tombstone } live || !live.Write.Equals(vault.WriteStamp(record.Name)))
-                throw new PlanningException(PlanningWindow(item.Name!));
+                throw new PlanningException(PlanningWindow(record.ShownName));
             // The edits again from the writer's fields, through the caps trial: a different outcome is a planning bug.
             var before = (record.IsNew ? null : writer.Fields(record.Name)) ?? new FieldSet(Stamp.Zero, []);
             if (!ExtractFields.Fits(before, record.Edits, who, record.Name))
-                throw new PlanningException(ExtractPlan.VerifyFailedText(item.File.DisplayPath));
+                throw new PlanningException(ExtractPlan.VerifyFailedText(record.ShownPath));
             if (record.IsNew)
                 writer.SetValue(record.Name, record.Value!, ctx.Time.GetUtcNow().UtcDateTime, record.Edits, who);
             else if (record.Edits.Count > 0)

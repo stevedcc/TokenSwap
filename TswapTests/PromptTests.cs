@@ -26,7 +26,7 @@ public class PromptTests
         var text = Prompt.GetText("tswap").ReplaceLineEndings("\n");
         var section = text[text.IndexOf("## Keeping secrets out of config files:", StringComparison.Ordinal)..];
         Assert.Contains(
-            "- `tswap extract <files or folders>` stores the secrets in YAML files and rewrites each as a `# tswap:` marker,\n" +
+            "- `tswap extract <files or folders>` stores the secrets in YAML and JSON files and rewrites each as a `# tswap:` marker,\n" +
             "  inside tswap; you see names and line numbers, never a value. After a real run (not `--dry-run`) that exits 0 you\n" +
             "  may read the `.yaml`, `.yml`, `.json` and `.jsonc` files it read; it says nothing about other files. After any\n" +
             "  other outcome (exit 1, 2 or 3, or `--dry-run`), don't read any of the files you gave it until the user has checked\n" +
@@ -326,7 +326,11 @@ public class PromptTests
         var env = section.IndexOf("--env VAR={{name}}", StringComparison.Ordinal);
         var argument = section.IndexOf("a `{{name}}` in an argument", StringComparison.Ordinal);
         Assert.True(file >= 0 && env > file && argument > env, section);
-        Assert.Contains("a config file that can carry the secret on a `# tswap:` line (YAML, INI, TOML, JSONC; not strict JSON)", section);
+        // Brief B4b (owner-sanctioned 2026-12-07): the marker forms as they are, not "not strict JSON".
+        Assert.Contains("a config file that can carry the secret as a marker", section);
+        Assert.Contains("in YAML an empty value followed by its marker on the value's line (`key: \"\" # tswap: NAME`)", section);
+        Assert.Contains("in JSON and JSONC a whole string value (`\"key\": \"# tswap: NAME:json\"`, or `NAME:json:plain` for a number)", section);
+        Assert.DoesNotContain("not strict JSON", section);
         Assert.Contains("`tswap run --env PGPASSWORD={{db-pw}} -- psql -h db -U app`", section);
         Assert.Contains("a literal is refused", section);
         Assert.Contains("readable by every local user", section);

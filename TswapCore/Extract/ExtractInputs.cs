@@ -68,6 +68,12 @@ public sealed record InputEntry(string FullPath, string DisplayPath, string? Rea
     /// <summary>Brief B3a (#171), D10.1: the length and SHA-256 of the bytes read, taken before they were zeroed.</summary>
     public ReadDigest? Digest { get; init; }
 
+    /// <summary>
+    /// Brief B4b (#171), D3: the strictly decoded text of a JSON file that was read (a leading U+FEFF kept, so its UTF-8
+    /// bytes are the bytes read); null otherwise. A parser-side string, like <see cref="YamlText"/>.
+    /// </summary>
+    public string? JsonText { get; init; }
+
     /// <summary>Whether this entry's display path is inside its work tree or the current folder (exclude_paths can match it).</summary>
     public bool IsRelative { get; init; }
 
@@ -373,7 +379,8 @@ public sealed class ExtractInputs
             try
             {
                 var result = _json(bytes);
-                return result.Failure is { } f ? Entry(f.Reason, line: f.Line, column: f.Column) : Entry(null, result);
+                // B4b D3: the text decoded above is kept for a completed read, with no second decode.
+                return result.Failure is { } f ? Entry(f.Reason, line: f.Line, column: f.Column) : Entry(null, result) with { JsonText = text };
             }
             finally
             {

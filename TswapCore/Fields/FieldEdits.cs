@@ -4,7 +4,14 @@ using TswapCore.Keyring;
 namespace TswapCore.Fields;
 
 /// <summary>One change a field write asks for: set <see cref="Name"/> to <see cref="Value"/>, or remove it (null).</summary>
-public sealed record FieldEdit(string Name, string? Value);
+public sealed record FieldEdit(string Name, string? Value)
+{
+    /// <summary>
+    /// Brief B3b (#171), D4: who makes this edit; null (every caller before B3b) means the write's own
+    /// <c>who</c>. Lets one record write carry extract's edits and each attachment under its own label.
+    /// </summary>
+    public FieldWho? Who { get; init; }
+}
 
 /// <summary>
 /// The one applier of field edits (issue #311, spec "Writes"), shared by both store paths: the
@@ -19,8 +26,8 @@ public static class FieldEdits
     /// history. Every other edit mints one change stamp from <paramref name="nextStamp"/>, pushes the
     /// replaced state (its value, or null for a delete marker, with its stamp and who; nothing for a
     /// field that never existed) onto the field's history, keeps the newest
-    /// <see cref="FieldsCodec.MaxHistory"/>, and stamps the entry with the new stamp and
-    /// <paramref name="who"/>; a removal leaves a delete marker. Values are stored NFC-normalised
+    /// <see cref="FieldsCodec.MaxHistory"/>, and stamps the entry with the new stamp and the edit's own
+    /// <see cref="FieldEdit.Who"/>, or <paramref name="who"/> when it has none (B3b D4); a removal leaves a delete marker. Values are stored NFC-normalised
     /// (<see cref="FieldRules.NormaliseValue"/>). Returns <paramref name="current"/> itself when no
     /// edit changed anything. A write that changes something also drops the delete markers older than
     /// <see cref="FieldSet.Since"/>, as the merge does.
@@ -62,7 +69,7 @@ public static class FieldEdits
             IEnumerable<FieldChange> history = old is null
                 ? []
                 : [new FieldChange(old.Value, old.Changed, old.Who), .. old.History];
-            byName[edit.Name] = new FieldEntry(edit.Name, value, value is null, stamp, who, [.. history
+            byName[edit.Name] = new FieldEntry(edit.Name, value, value is null, stamp, edit.Who ?? who, [.. history
                 // A write never keeps a change of an earlier life of the name (the merge would drop it).
                 .Where(c => c.Changed.CompareTo(current.Since) >= 0)
                 .OrderByDescending(c => c.Changed)

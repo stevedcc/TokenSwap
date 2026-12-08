@@ -26,7 +26,8 @@ public enum TableRow { ValueExclusion, OperatorExclusion, BuiltInExclusion, None
 public enum TableCell { Silent, Suspicious, ExcludedShape, Converted }
 
 /// <summary>What the dry run reports for a scalar.</summary>
-public enum ItemAction { None, Suspicious, LeftInPlace, Converted }
+/// <remarks>Brief B3b (#171), D3: <see cref="Attached"/> is a real run's setting kept in place as a field (never a dry run's).</remarks>
+public enum ItemAction { None, Suspicious, LeftInPlace, Converted, Attached }
 
 /// <summary>D6's reasons for an item left in place, and D4's <c>key</c>.</summary>
 public static class ItemReasons

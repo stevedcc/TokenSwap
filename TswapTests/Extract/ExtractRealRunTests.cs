@@ -120,42 +120,9 @@ public sealed class ExtractRealRunTests : IDisposable
         Assert.Equal(markers, File.ReadAllBytes(path));
     }
 
-    [Fact]
-    public void JsonInput_Refused()
-    {
-        using var f = new ScanFixture();
-        var yaml = f.Write("a.yaml", "password: " + Pw + "\n");
-        f.Write("b.json", "{\"password\": \"x-Zq9\"}");
-        var records = Records(f);
-
-        var run = f.Run("a.yaml", "b.json");
-
-        Assert.Equal((1, ""), (run.Exit, run.Out));
-        Assert.Contains(ExtractScan.JsonNotInThisVersion(1), run.Err);
-        Assert.Equal("password: " + Pw + "\n", File.ReadAllText(yaml));
-        Assert.Equal(records, Records(f));
-        NoValue(run, "json", "x-Zq9");
-    }
-
     private static void AttachRules(ScanFixture f) =>
         f.Rules.WithFile($"{{\"attach_settings\": [{{\"id\": \"0123456789abcdef\", \"location\": \"{f.Root}/a.yaml#token_url@1\", " +
             $"\"value_mac\": \"{new string('a', 64)}\"}}]}}");
-
-    [UnixFact("the operator rules file is POSIX (D9): there is none on Windows")]
-    public void AttachEntries_Refused()
-    {
-        using var f = new ScanFixture();
-        AttachRules(f);
-        f.Write("a.yaml", "token: q9z\ntoken_url: https://auth.example.com/token\n");
-        var reads = 0;
-        ExtractInputs.BufferObserverForTests = _ => reads++;
-
-        var run = f.Run("a.yaml");
-
-        Assert.Equal((1, ""), (run.Exit, run.Out));
-        Assert.Contains(ExtractScan.AttachNotInThisVersion, run.Err);
-        Assert.Equal(0, reads);
-    }
 
     [UnixFact("the operator rules file is POSIX (D9): there is none on Windows")]
     public void AttachEntries_DryRunReports()
@@ -170,7 +137,7 @@ public sealed class ExtractRealRunTests : IDisposable
         Assert.Equal(0, run.Exit);
         Assert.Contains("a.yaml:\n  ✓ line 1  token -> a-token (new): would convert\n  ✓ line 2  token_url -> a-token_url (new): would convert\n" +
             "      would attach (if the value is the one typed at rule add) to a-token as field token_url\n", run.Out);
-        Assert.DoesNotContain(ExtractScan.AttachNotInThisVersion, run.Err);
+        Assert.Empty(run.Err);
         NoValue(run, "attach dry run", "https://auth.example.com/token");
     }
 
