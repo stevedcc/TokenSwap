@@ -130,7 +130,7 @@ internal sealed class ExtractCommand : ICliCommand
                 var vault = new ExtractVaultView(view, keys, matcher, attachKey);
                 var who = FieldWhoSource.Current(ctx, "extract");
                 var request = new ExtractRequest(paths, ctx.Env.CurrentDirectory(), prefix, Facts, line => ctx.Console.Error.WriteLine(line))
-                    { Vault = vault, RealRun = !dryRun, Who = who };
+                    { Vault = vault, RealRun = !dryRun, Who = who, AttachWho = id => FieldWhoSource.Current(ctx, "extract:" + id) };
                 var result = ExtractScan.Run(request);
                 planned = result.Planned;
                 ResultObserverForTests?.Invoke(result);
@@ -278,6 +278,7 @@ internal sealed class ExtractCommand : ICliCommand
             Notes = [.. result.Notes.Select(n => n with { File = files[n.File.Entry] })],
             Suggestions = [.. result.Suggestions.Select(x => x with { Item = map[x.Item] })],
             WouldAttach = [.. result.WouldAttach.Select(w => w with { Setting = map[w.Setting] })],
+            Attached = [.. result.Attached.Select(a => a with { Setting = map[a.Setting] })],
         };
     }
 
@@ -390,6 +391,8 @@ internal sealed class ExtractCommand : ICliCommand
     {
         ItemAction.Converted => "converted",
         ItemAction.LeftInPlace => "left-in-place",
+        // Brief B3b (#171), D7: a real run's setting kept in place as a field.
+        ItemAction.Attached => "attached",
         _ => "suspicious",
     };
 
@@ -500,7 +503,10 @@ internal sealed class ExtractCommand : ICliCommand
             yield return ReportTemplates.Fill(ReportTemplates.FileHeader, file.DisplayPath);
             var lines = items.Select(i => (Line: i.Line, Column: i.Column, Text: (IEnumerable<string>)
                     [ItemLine(i, rendering.Real, LineOf(result, rendering, file, i.Line)), .. result.WouldAttach.Where(w => w.Setting == i).Select(w =>
-                        ReportTemplates.Fill(ReportTemplates.WouldAttach, w.TargetName, w.Field))]))
+                        ReportTemplates.Fill(ReportTemplates.WouldAttach, w.TargetName, w.Field)),
+                        // Brief B3b (#171), D7: an attached item's surviving attachments.
+                        .. result.Attached.Where(a => ReferenceEquals(a.Setting, i)).Select(a =>
+                            ReportTemplates.Fill(ReportTemplates.AttachedTo, a.TargetName, a.Field))]))
                 .Concat(notes.Where(n => n.Line is not null).Select(n => (Line: n.Line!.Value, Column: int.MaxValue, Text: (IEnumerable<string>)
                     [NoteLine(n, LineOf(result, rendering, file, n.Line!.Value))])))
                 .OrderBy(l => l.Line).ThenBy(l => l.Column);
@@ -543,6 +549,14 @@ internal sealed class ExtractCommand : ICliCommand
     {
         if (note.Code == ExtractFields.ConsumersSkipped)
             return ReportTemplates.Fill(ReportTemplates.ConsumersSkipped, line, note.KeyPathText, note.Name!);
+        // Brief B3b (#171), D5.8: the seven field codes, before NoteTexts is indexed.
+        if (ReportTemplates.FieldNoteTexts.TryGetValue(note.Code, out var fieldText))
+        {
+            var fieldTemplate = string.Format(ReportTemplates.FieldNote, fieldText);
+            return note.Code == "field-kept"
+                ? ReportTemplates.Fill(fieldTemplate, line, note.KeyPathText, note.Name!, note.Field!, note.Label ?? OutputRedaction.Generated("none"))
+                : ReportTemplates.Fill(fieldTemplate, line, note.KeyPathText, note.Name!, note.Field!);
+        }
         var text = note.Reason == "never-suggest"
             ? note.Location is null ? ReportTemplates.NeverSuggestNoteUnprintable : ReportTemplates.NeverSuggestNote
             : ReportTemplates.NoteTexts[note.Reason];
@@ -557,6 +571,9 @@ internal sealed class ExtractCommand : ICliCommand
         string T(string template) => real ? ReportTemplates.Real(template) : template;
         switch (item.Action)
         {
+            case ItemAction.Attached:
+                // Brief B3b (#171), D7: a real run only.
+                return ReportTemplates.Fill(ReportTemplates.Attached, line, item.KeyPathText);
             case ItemAction.Converted when item.Reused is "previous":
                 return ReportTemplates.Fill(T(item.Burned ? ReportTemplates.ConvertedPreviousBurned : ReportTemplates.ConvertedPrevious),
                     line, item.KeyPathText, item.Name!, item.Name!);

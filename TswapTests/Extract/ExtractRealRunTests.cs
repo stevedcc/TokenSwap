@@ -125,22 +125,6 @@ public sealed class ExtractRealRunTests : IDisposable
             $"\"value_mac\": \"{new string('a', 64)}\"}}]}}");
 
     [UnixFact("the operator rules file is POSIX (D9): there is none on Windows")]
-    public void AttachEntries_Refused()
-    {
-        using var f = new ScanFixture();
-        AttachRules(f);
-        f.Write("a.yaml", "token: q9z\ntoken_url: https://auth.example.com/token\n");
-        var reads = 0;
-        ExtractInputs.BufferObserverForTests = _ => reads++;
-
-        var run = f.Run("a.yaml");
-
-        Assert.Equal((1, ""), (run.Exit, run.Out));
-        Assert.Contains(ExtractScan.AttachNotInThisVersion, run.Err);
-        Assert.Equal(0, reads);
-    }
-
-    [UnixFact("the operator rules file is POSIX (D9): there is none on Windows")]
     public void AttachEntries_DryRunReports()
     {
         using var f = new ScanFixture();
@@ -153,7 +137,7 @@ public sealed class ExtractRealRunTests : IDisposable
         Assert.Equal(0, run.Exit);
         Assert.Contains("a.yaml:\n  ✓ line 1  token -> a-token (new): would convert\n  ✓ line 2  token_url -> a-token_url (new): would convert\n" +
             "      would attach (if the value is the one typed at rule add) to a-token as field token_url\n", run.Out);
-        Assert.DoesNotContain(ExtractScan.AttachNotInThisVersion, run.Err);
+        Assert.Empty(run.Err);
         NoValue(run, "attach dry run", "https://auth.example.com/token");
     }
 

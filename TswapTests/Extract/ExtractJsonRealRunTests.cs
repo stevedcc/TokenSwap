@@ -274,23 +274,6 @@ public sealed class ExtractJsonRealRunTests : IDisposable
         NoValue(run, "upper case", "Zq9-upper");
     }
 
-    [UnixFact("the operator rules file is POSIX (D9): there is none on Windows")]
-    public void AttachEntries_StillRefused()
-    {
-        using var f = new ScanFixture();
-        f.Rules.WithFile($"{{\"attach_settings\": [{{\"id\": \"0123456789abcdef\", \"location\": \"{f.Root}/a.json#token_url@1\", " +
-            $"\"value_mac\": \"{new string('a', 64)}\"}}]}}");
-        var path = Write(f, "a.json", "{\"token\": \"q9z\", \"token_url\": \"https://auth.example.com/token\"}");
-        var records = Records(f);
-
-        var run = f.Run("a.json");
-
-        Assert.Equal((1, ""), (run.Exit, run.Out));
-        Assert.Contains(ExtractScan.AttachNotInThisVersion, run.Err);
-        Assert.True(File.ReadAllText(path) == "{\"token\": \"q9z\", \"token_url\": \"https://auth.example.com/token\"}", "attach: nothing written");
-        Assert.Equal(records, Records(f));
-    }
-
     /// <summary>Each row's input (DryRun_SameExit and NoValueInOutput): its files, its vault setup, and its values.</summary>
     private sealed record Row(string Name, (string Path, byte[] Bytes)[] Files, Action<ScanFixture>? Setup, string[] Values);
 

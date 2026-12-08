@@ -39,6 +39,25 @@ internal static class ReportTemplates
     /// <summary>B3a D6: a <c>consumers</c> line not recorded (the key path and the record's name, never the line).</summary>
     public const string ConsumersSkipped =
         "  · line <n>  <x>: not recorded in <x>'s consumers field (too long, a character a field can't hold, or a stored value in it)";
+    /// <summary>Brief B3b (#171), D7: a real run's attached item, then one line per surviving attachment.</summary>
+    public const string Attached = "  ✓ line <n>  <x>: kept in place as a setting (an operator rule; not stored)";
+    public const string AttachedTo = "      attached to <x> as field <x>";
+
+    /// <summary>Brief B3b (#171), D7: a field note; <c>{0}</c> from <see cref="FieldNoteTexts"/>.</summary>
+    public const string FieldNote = "  · line <n>  <x>: not attached to <x> as field <x> ({0})";
+
+    /// <summary>Brief B3b (#171), D7: the field notes' texts, by code (<c>field-kept</c>'s hole is the label, or <c>none</c>).</summary>
+    public static readonly IReadOnlyDictionary<string, string> FieldNoteTexts = new Dictionary<string, string>
+    {
+        ["field-kept"] = "that field there has another label (<x>) or was deleted, and tswap keeps it",
+        ["field-name-collision"] = "another rule's value took that field first",
+        ["field-skipped-name"] = "the key doesn't make a valid field name",
+        ["field-skipped-value"] = "the value can't be held in a field",
+        ["field-skipped-label"] = "the rule's label can't be a field label",
+        ["field-skipped-secret"] = "the value holds a stored or planned secret value",
+        ["field-skipped-cap"] = "the secret's fields would be over their limits",
+    };
+
     public const string NoteNotInFile = "  · <x>: the attach rule for this location does nothing (no value at this location in the file)";
     public const string NotRead = "<x>: not read ({0})";
     public const string NotReadLine = "<x>: not read ({0}, line <n>)";
@@ -164,6 +183,8 @@ internal static class ReportTemplates
         ["not-a-setting-key"] = "the value there isn't under a secret word key ending in a setting word",
         ["no-shape"] = "the value there doesn't have a setting's shape",
         ["no-target"] = "no secret sits beside it",
+        // Brief B3b (#171), D7: a real run's MAC check.
+        ["value-changed"] = "the value, or the vault key, differs from the one typed at rule add; if the setting is right, add the location again",
     };
 
     public const string NeverSuggestNote =
@@ -209,6 +230,11 @@ internal static class ReportTemplates
                 lines.Add(string.Format(LeftStored, sentence, todo));
         }
         lines.Add(string.Format(LeftStored, ExtractPlan.TooLongSentence, MoveOut));
+        // Brief B3b (#171), D7: the attached lines and the field notes (a real run's only).
+        lines.Add(Attached);
+        lines.Add(AttachedTo);
+        foreach (var text in FieldNoteTexts.Values)
+            lines.Add(string.Format(FieldNote, text));
         foreach (var note in NoteTexts.Values.Append(NeverSuggestNote).Append(NeverSuggestNoteUnprintable))
             lines.Add(string.Format(Note, note));
         foreach (var reason in FileReasons)
@@ -312,7 +338,7 @@ internal static class ReportTemplates
         {
             Commands.ExtractCommand.PrivilegeRefusal, Commands.ExtractCommand.PrefixEmpty, ScanUsage,
             // Brief B3a (#171), D11: the real run's texts; DryRunOnly is gone.
-            ExtractScan.AttachNotInThisVersion, string.Format(ExtractPlan.VerifyFailedFormat, "<x>"),
+            string.Format(ExtractPlan.VerifyFailedFormat, "<x>"),
             "The vault changed while extract ran ('<x>'); nothing was written. Run extract again.", ExtractWrite.VaultStageFailed,
             ExtractWrite.VaultWriteFailed,
             "Usage: tswap extract rule list | sudo tswap extract rule <add|remove> <key-word|value-prefix|exclude-key|exclude-path> <text> | sudo tswap extract rule remove attach-setting <location>\n"

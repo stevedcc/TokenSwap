@@ -183,14 +183,6 @@ public class StderrTemplatesTests
                 {
                     ExtractWrite.BeforeOpenForTests = null;
                 }
-                if (!OperatingSystem.IsWindows())
-                {
-                    var rules = f.Rules;
-                    f.Rules = new FakeRulesFileSystem().WithFile(
-                        $"{{\"attach_settings\": [{{\"id\": \"0123456789abcdef\", \"location\": \"{f.Root}/p.yaml#password@1\", \"value_mac\": \"{new string('a', 64)}\"}}]}}");
-                    Add(Dispatch("p.yaml")!.Message);
-                    f.Rules = rules;
-                }
                 Add(Dispatch("--dry-run", "--prefix", "!!", "a.yaml")!.Message);
                 Add(Dispatch("--dry-run")!.Message);
                 Add(Dispatch("--dry-run", "nosuch.yaml")!.Message);
