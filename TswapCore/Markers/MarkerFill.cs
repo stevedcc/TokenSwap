@@ -408,58 +408,6 @@ internal static class MarkerFill
         return string.Equals(rebuilt.ToString(), original, StringComparison.Ordinal);
     }
 
-    /// <summary>
-    /// D3: a JSON-family file holding marker-shaped text. Nothing is filled until B4: the most useful refusal is thrown,
-    /// read failure first, then each marker string in file order, then the whole file.
-    /// </summary>
-    public static Exception RefuseJson(string content, string fileName)
-    {
-        var file = Validation.Printable(Path.GetFileName(fileName));
-        var bytes = System.Text.Encoding.UTF8.GetBytes(content);
-        Extract.ReadResult read;
-        try
-        {
-            read = Extract.JsonScalarReader.Read(bytes);
-        }
-        finally
-        {
-            Array.Clear(bytes);
-        }
-        string At(int? line) => line is { } l ? $" (line {l})" : "";
-        switch (read.Failure?.Reason)
-        {
-            case "parse-error":
-                return new TswapException($"{file} isn't valid JSON{At(read.Failure.Line)}, so its markers can't be filled. Make it JSON, or give it an extension tswap fills line by line.");
-            case "too-deep":
-                return new TswapException($"{file} nests deeper than 64 levels{At(read.Failure.Line)}, so its markers can't be filled.");
-            case not null:
-                return new TswapException($"{file} couldn't be read as JSON, so its markers can't be filled.");
-        }
-
-        foreach (var scalar in read.Scalars.OrderBy(s => s.Start))
-        {
-            if (scalar.Value is not { } value || MarkerSyntax.MarkerShaped.Match(value) is not { Success: true, Index: 0 })
-                continue;
-            if (MarkerSyntax.DottedMarker.Match(value) is { Success: true, Index: 0 } dotted)
-                return Apply.DottedRefusal(dotted, scalar.Line);
-            var any = MarkerSyntax.AnyMarker.Match(value);
-            if (!any.Success || any.Index != 0)
-                return new TswapException(MarkerSyntax.Refusal(JsonTailWithoutName(value), scalar.Line, MarkerSyntax.UnknownPartReason));
-            var tail = any.Groups[1].Value;
-            var parsed = MarkerSyntax.Parse(tail, out var problem);
-            if (parsed is null)
-                return new TswapException(MarkerSyntax.Refusal(tail, scalar.Line, problem!));
-            if (!parsed.Words.Contains("json"))
-            {
-                var shown = Validation.Printable(tail);
-                return MarkerSyntax.Parse($"{tail}:json", out _) is null
-                    ? new TswapException($"'# tswap: {shown}' in a JSON file needs the json word (line {scalar.Line}).")
-                    : new TswapException($"'# tswap: {shown}' in a JSON file needs the json word: \"# tswap: {shown}:json\" (line {scalar.Line}).");
-            }
-        }
-        return new TswapException($"{file}: this version of tswap doesn't fill JSON markers yet; nothing was filled.");
-    }
-
     // D3.2: the text after the prefix and its white space, up to the next white space or '#'.
     private static readonly Regex AfterPrefix = new(@"\A#\s*tswap\s*:\s*([^\s#]*)");
 

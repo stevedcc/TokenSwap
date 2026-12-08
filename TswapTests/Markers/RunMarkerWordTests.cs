@@ -52,7 +52,7 @@ public sealed partial class RunFileTokenTests
 
     [Theory]
     [InlineData("values.yaml", "pin: \"\"  # tswap: pin:plain\n", "has no plain-type field")]
-    [InlineData("v.json", "{\"k\": \"# tswap: db-pw:json\"}", "this version of tswap doesn't fill JSON markers yet")]
+    [InlineData("v.json", "{\"k\": \"use # tswap: db-pw:json\"}", "isn't a whole marker string")]
     [InlineData("v.json", "{\"k\": \"# tswap: :plain\"}", "has no '# tswap:' markers, so there is nothing to fill")]
     public void RunFileToken_WordRefusals_WriteNothing(string file, string content, string expected)
     {

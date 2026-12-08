@@ -56,10 +56,15 @@ public static class Apply
             else if (!applied[row].WrittenForms.Contains(written))
                 applied[row].WrittenForms.Add(written);
         }
-        // Brief T73 (D3): which engine fills the file. A JSON-family file holding marker-shaped text is refused until
-        // B4 fills JSON; a file whose markers carry words is filled by the YAML engine; anything else as before.
+        // Brief T73 (D3): which engine fills the file. A JSON-family file holding marker-shaped text is filled by the
+        // JSON engine (brief B4a); a file whose markers carry words is filled by the YAML engine; anything else as before.
         if (MarkerFill.IsJsonPath(content, fileName))
-            throw MarkerFill.RefuseJson(content, fileName!);
+        {
+            var (filled, rows) = JsonMarkerFill.Fill(content, db, warnings, fileName!);
+            foreach (var (token, raw, written) in rows)
+                Report(token, raw, written);
+            return (filled, applied.Select(r => (r.Name, r.Raw, (IReadOnlyList<string>)r.WrittenForms)).ToList());
+        }
         if (MarkerSyntax.UsesWords(content))
         {
             var (filled, rows) = MarkerFill.Fill(content, db, warnings);

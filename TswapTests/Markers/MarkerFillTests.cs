@@ -46,8 +46,6 @@ public class MarkerFillTests
 
     internal static string J5(string tail, int line) => $"'# tswap: {tail}' in a JSON file needs the json word (line {line}).";
 
-    internal static string J6(string file) => $"{file}: this version of tswap doesn't fill JSON markers yet; nothing was filled.";
-
     // ---- the vault ----
 
     internal static Secret S(string value, string? plainType = null, string? previous = null, bool burned = false) =>
@@ -254,17 +252,6 @@ public class MarkerFillTests
     }
 
     // ---- JSON (D3) ----
-
-    [Theory]
-    [InlineData("{\"k\": \"# tswap: pin:json:plain\"}", "v.json")]
-    [InlineData("{\"k\": \"# tswap: pin:json:plain\"}", "V.JSONC")]
-    [InlineData("{\"k\": \"# tswap: pin:previous:json\"}", "v.json")]
-    [InlineData("{\"k\": \"use # tswap: pin:json\"}", "v.json")]
-    [InlineData("{\"k\": \"x\" /* # tswap: pin:json */}", "v.jsonc")]
-    [InlineData("{\"k\": \"# tswap: pin:json\"}", "x.json5")]
-    [InlineData("{\"k\": \"# tswap: pin:json\"}", "x.ndjson")]
-    [InlineData("{\"k\": \"# tswap: pin:json\"}", "x.json-seq")]
-    public void Json_J6(string input, string file) => Refused(input, Pin("1234"), J6(file), file);
 
     [Fact]
     public void Json_Wordless_J4() => Refused("{\"k\": \"# tswap: pin\"}", Pin("1234"), J4("pin", 1), "v.json");

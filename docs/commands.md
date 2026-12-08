@@ -332,12 +332,55 @@ can still see a number where `plain-type` says `str`: `single` is the form that 
 
 A file whose name marks it JSON-family is never filled line by line: any part of the name after the first `.` that is
 `json`, `jsonc`, `json5`, `jsonl`, `ndjson` or `json-seq`, ignoring case, unless the name ends in `.yaml` or `.yml`
-(the rule `tocomment` uses), so `values.json`, `X.JSONC` and `values.json.tmpl` too. In such a file a marker is a JSON
-string whose text starts with `# tswap:` (`"password": "# tswap: db-pw:json"`), and it needs the `json` word. A
-JSON-family file holding `# tswap:` text must be JSON as tswap reads it (comments and trailing commas allowed);
-otherwise it is refused (`… isn't valid JSON …: make it JSON, or give it an extension tswap fills line by line`).
-**This version of tswap fills no JSON markers yet**: `apply` and `run` with `{{@file}}` refuse every JSON-family
-file holding `# tswap:` text, so nothing in it is filled. Use a YAML file, or a `{{name}}` token.
+(the rule `tocomment` uses), so `values.json`, `X.JSONC` and `values.json.tmpl` too. In such a file a marker is a whole
+JSON string value whose text is `# tswap:` and a tail with the `json` word (`"password": "# tswap: db-pw:json"`).
+
+`apply` and `run` with `{{@file}}` fill a JSON-family file holding `# tswap:` text when it is one JSON text as tswap
+reads it, comments and trailing commas allowed under every name of the family: so `x.json5` holding plain JSON fills,
+and an `.ndjson` file with two records is refused (`… isn't valid JSON …: make it JSON, or give it an extension tswap
+fills line by line`). The fill changes only the marker strings; comments, trailing commas, line endings and every
+other character stay as they were.
+
+- **`NAME:json`** writes the value as a JSON string, in .NET's relaxed JSON spelling: `"` and `\` escaped, control
+  characters as `\n`, `\t` or `\u001B`, U+2028 and U+2029 escaped, a character above U+FFFF as an escaped surrogate
+  pair, other characters as they are. It writes the value, never another spelling of it (JSON has no string style for
+  a marker to record): `p@ss` is written `"p@ss"`, never `"p\u0040ss"`. A value JSON can't hold exactly (a lone
+  surrogate) is refused.
+- **`NAME:json:plain`** writes the value raw, as a JSON number, when the secret's `plain-type` field equals the value's
+  own type (read as for `:plain`, below): `"pin": "# tswap: pin:json:plain"` with `1234` and `plain-type=int/int`
+  gives `"pin": 1234`. A value that isn't one JSON number (`0123`, `1_000`, `+1`, `.5`, `NaN`, a string or an array)
+  or doesn't match its `plain-type` is refused (`… Drop ':plain' to fill it as a JSON string.`). The fill promises the
+  token text, not a number's value in a given reader: `1E400` or a 20-digit integer is written as stored, and a reader
+  that parses numbers as IEEE 754 doubles (JavaScript, among others) then sees `Infinity` or a rounded number.
+
+Refused, and nothing in the file is filled until it is edited:
+
+- a marker as a property name (`{"# tswap: pw:json": 1}`): a marker fills a value;
+- any other `# tswap:` text in a JSON string or comment: text before or after the marker in the same string
+  (`"use # tswap: pw:json"`, `"# tswap: pw:json and more"`), a marker in a comment, or one in a string that can't be
+  decoded. A marker is a whole string value, so any other `# tswap:` text is either a mistake or text a later fill
+  could take for a marker; a `settings.json` value holding a shell snippet with `# tswap:` in it stops the fill of that
+  file;
+- a marker without `json`, as before (the message says which word to add).
+
+A value that itself holds `# tswap:` text fills once; the filled file then holds marker-shaped text, so an `apply` or
+`run` of that output is refused, and when the value starts with `# tswap: NAME:json` it is a marker there and a re-fill
+fills that secret. `apply` and `run` never write the source file, so the source is unaffected; filling a filled output
+again is not a supported use.
+
+**What `run` masks for a JSON value.** A program given the filled file may read it and print the value again in its
+own spelling. `run` masks a JSON value as these re-serialisers print it with their default options: .NET's
+`System.Text.Json` (default and relaxed encoders), Python's `json.dumps` (`ensure_ascii` on), Go's `encoding/json` (so
+Helm's `toJson` and kubectl), PHP's `json_encode`, JavaScript's `JSON.stringify`, and tswap's own YAML double-quoted
+spelling. Any other escaping is not masked: another library or non-default options (Go with HTML escaping off is
+covered only when the value holds no `<`, `>` or `&`, where it prints the same; PHP with `JSON_HEX_*` or
+`JSON_UNESCAPED_*` flags; Python with `ensure_ascii=False` and a control character), escaped ASCII letters
+(`\u0061`), or a YAML re-serialiser's escapes (#526). Masking that decodes escape sequences in the output before
+matching is a separate, later change.
+
+Older versions refuse every JSON marker: tswap 0.3.x reads `json` as an unknown marker word (`Unknown marker …`), in
+every form `"key": "# tswap: NAME:json"` takes (`:json:plain`, `:previous:json`, one marker or several on a minified
+line), so a JSON file with markers fails loudly there instead of being filled wrong.
 
 ### What `check` reports about marker words
 
@@ -345,8 +388,8 @@ file holding `# tswap:` text, so nothing in it is filled. Use a YAML file, or a 
 JSON file's marker without `json`, a JSON-family file that isn't JSON) is a `BAD MARKER` line (`"status":
 "bad-marker"` with `"problem"` in `--json`) and counts with the missing ones (exit 1); a worded marker's words are in
 `"words"`. `check` decrypts nothing: it doesn't test a `:plain` secret's `plain-type`, and it doesn't check where a
-marker stands. Until JSON markers are filled, it reports a JSON file's `:json` marker OK although `apply` and `run`
-refuse the file, and it gives no entry for `# tswap:` text in a JSONC comment, which they refuse too.
+marker stands. So `apply` and `run` also refuse a marker in a JSON property name and stray `# tswap:` text in a JSON
+string or comment, which `check` doesn't report.
 
 ### Marker words in older versions
 
