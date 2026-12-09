@@ -14,7 +14,23 @@ public sealed class FakeConsole(string stdin = "") : IConsole
     private readonly StringWriter _err = new();
     private readonly StringReader _in = new(stdin);
 
-    public TextWriter Out => _out;
+    public TextWriter Out => OutThrows ? ThrowingWriter.Instance : _out;
+
+    /// <summary>Brief B3c (#171): every write to stdout throws IOException (a closed pipe), for the post-write failure rows.</summary>
+    public bool OutThrows { get; init; }
+
+    private sealed class ThrowingWriter : TextWriter
+    {
+        public static readonly ThrowingWriter Instance = new();
+
+        public override System.Text.Encoding Encoding => System.Text.Encoding.UTF8;
+
+        public override void Write(char value) => throw new IOException("stdout is closed");
+
+        public override void Write(string? value) => throw new IOException("stdout is closed");
+
+        public override void WriteLine(string? value) => throw new IOException("stdout is closed");
+    }
     public TextWriter Error => Interleaved ? _out : _err;
 
     /// <summary>T7 fix round 1: stdout and stderr into one writer, so a test can check their order.</summary>

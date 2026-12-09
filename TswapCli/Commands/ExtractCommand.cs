@@ -299,7 +299,7 @@ internal sealed class ExtractCommand : ICliCommand
     }
 
     /// <summary>B6's flush: the format 2 warning, the held lines redacted, then the conflict summary; without a matcher, one fixed line.</summary>
-    private static void FlushAll(CommandContext ctx, HeldOutput held, VaultView? view, SecretMatcher? matcher)
+    internal static void FlushAll(CommandContext ctx, HeldOutput held, VaultView? view, SecretMatcher? matcher)
     {
         if (view is not null)
             FingerprintTexts.WarnFormatTwo(ctx.Console.Error, ctx.Prefix, view.FormatTwoDecoded, FormatTwoUse.Read);
@@ -727,8 +727,11 @@ internal sealed class ExtractCommand : ICliCommand
             ctx.Console.Out.WriteLine($"Usage: {RuleUsage(ctx)}");
             return 0;
         }
-        if (args is ["move", ..] or ["add", "attach-setting", ..])
+        if (args is ["move", ..])
             throw new TswapException(NotInThisVersion);
+        // Brief B3c (#171), D1: rule add attach-setting is its own command (the checks, the vault, the terminal).
+        if (args is ["add", "attach-setting", var attachLocation])
+            return ExtractAttachRule.Add(ctx, attachLocation);
         string? list = null;
         bool add = false;
         switch (args)

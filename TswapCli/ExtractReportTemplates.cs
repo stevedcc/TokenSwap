@@ -342,6 +342,33 @@ internal static class ReportTemplates
     /// </summary>
     public static IReadOnlyList<string> ExceptionLines { get; } = BuildExceptions();
 
+    /// <summary>
+    /// Brief B3c (#171), D1: every text rule add|move attach-setting throws or prints on stdout after the vault opens, a
+    /// pinned copy (AttachRuleTemplatesTests produces each through the command). <c>&lt;x&gt;</c> is a location or a path;
+    /// <c>&lt;reason&gt;</c> one of <see cref="FileReason"/>'s texts. <see cref="AttachRuleChecks.ForegroundRefusal"/> is in
+    /// <see cref="ExceptionLines"/> too (GLM r3 M5): the early check gives it before the vault opens, the read after.
+    /// </summary>
+    public static IReadOnlyList<string> AttachRuleLines { get; } =
+    [
+        "cancelled; nothing was recorded.",
+        "the terminal was taken over during the read; nothing was recorded.",
+        "that answer was pasted or held control characters; type the value by hand. Nothing was recorded.",
+        "the value typed doesn't match the value at <x>; nothing was recorded. If you typed it from the file, the file may have been changed: check it against a source the agent can't write.",
+        "'<x>' was recorded in attach_settings, but its confirmation couldn't be shown; check it with tswap extract rule list.",
+        "rule add|move isn't in its terminal's foreground: run it directly from an interactive shell, not in the background (&), not in a pipeline, and not under a wrapper that starts its own process group; nothing was recorded.",
+        "<x>'s file isn't its own real path (a link or a moved file); nothing was read.",
+        "<x> isn't a regular file; nothing was opened.",
+        "<x>'s file isn't one extract reads (<reason>); its entry would never act. Nothing was recorded.",
+        "<x> holds a tswap marker: an earlier run stored this value. Take it back first (see \"Taking a stored value back\").",
+        "<x> can't have an attach entry: there is no value at this location in the file. Nothing was recorded.",
+        "<x> can't have an attach entry: the value there isn't under a secret word key ending in a setting word. Nothing was recorded.",
+        "<x> can't have an attach entry: the value there may be a secret. Nothing was recorded.",
+        "<x> can't have an attach entry: the value there doesn't have a setting's shape. Nothing was recorded.",
+        "<x> can't have an attach entry: the value there can't be held in a field. Nothing was recorded.",
+        "Added '<x>' to attach_settings in <x>.",
+        "'<x>' already holds this value in attach_settings; nothing changed.",
+    ];
+
     /// <summary>The attach-entry reasons, normalised to <c>&lt;r&gt;</c>.</summary>
     public static readonly IReadOnlyList<string> AttachReasons =
     [
@@ -371,6 +398,11 @@ internal static class ReportTemplates
             "A key-word " + DetectionRulesFile.WordsRule, "A exclude-key " + DetectionRulesFile.WordsRule,
             "A value-prefix " + DetectionRulesFile.PrefixRule, "A exclude-path " + DetectionRulesFile.PathRule,
             "The key-word is empty.", "The location isn't valid: it <r>.",
+            // Brief B3c (#171), D1: rule add|move attach-setting's refusals before the vault opens.
+            AttachRuleChecks.MacOsRefusal, AttachRuleChecks.IncompleteRefusal, AttachRuleChecks.MountRefusal, AttachRuleChecks.SudoUserRefusal,
+            AttachRuleChecks.NoInvokingUserRefusal, AttachRuleChecks.TiocstiRefusal, AttachRuleChecks.NoTerminalRefusal,
+            AttachRuleChecks.ForegroundRefusal, AttachRuleChecks.MultiplexerRefusal, AttachRuleChecks.ChainUnreadableRefusal,
+            AttachRuleChecks.ArchitectureRefusal,
         };
         string[] validation =
         [

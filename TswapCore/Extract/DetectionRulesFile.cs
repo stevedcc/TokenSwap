@@ -78,6 +78,15 @@ public sealed record RulesLocation(string Path, IRulesFileSystem FileSystem, Pro
 /// <summary>D11's <c>operatorRules</c> values.</summary>
 public enum OperatorRulesStatus { Applied, None, Ignored, Unverified, Unsupported }
 
+/// <summary>
+/// Brief B3c (#171), D6: what a write's decision gives: <see cref="NewContent"/> null means no change and
+/// <see cref="Line"/> is then the note; otherwise <see cref="Line"/> is the stdout line. ToString prints no line.
+/// </summary>
+public sealed record ContentChange(RulesContent? NewContent, string Line)
+{
+    public override string ToString() => $"ContentChange(change {NewContent is not null})";
+}
+
 /// <summary>A rules file's content after validation.</summary>
 public sealed record RulesContent(
     IReadOnlyList<string> KeyWords, IReadOnlyList<string> ValuePrefixes, IReadOnlyList<string> ExcludeKeys,
@@ -230,7 +239,7 @@ public static class DetectionRulesFile
     }
 
     /// <summary>D9's trust checks in order, then the read: the bytes, or the first failure's reason, or missing.</summary>
-    internal static (byte[]? Bytes, string? RealPath, string? Reason, bool Missing) ReadTrusted(RulesLocation location)
+    public static (byte[]? Bytes, string? RealPath, string? Reason, bool Missing) ReadTrusted(RulesLocation location)
     {
         var fs = location.FileSystem;
         var real = fs.RealPath(location.Path, out var errno);
@@ -494,9 +503,49 @@ public static class DetectionRulesFile
     /// <summary>
     /// <c>rule add|remove</c> under the lock: the folder made or checked, stale temporaries removed, the current file
     /// checked and validated, then the new file written beside it, fsynced, made 0644 and renamed over it. Returns the
-    /// line to print. <paramref name="change"/> takes the current lists and returns the note when nothing changes.
+    /// line to print. Brief B3c (#171), D6: the lock-and-write core is <see cref="ChangeCore"/>; this is its word-list
+    /// edit, unchanged.
     /// </summary>
-    public static string Change(string list, string text, bool add, Action<string> warn)
+    public static string Change(string list, string text, bool add, Action<string> warn) =>
+        ChangeCore(current =>
+        {
+            var lists = new Dictionary<string, List<string>>
+            {
+                [KeyWordsList] = [.. current.KeyWords],
+                [ValuePrefixesList] = [.. current.ValuePrefixes],
+                [ExcludeKeysList] = [.. current.ExcludeKeys],
+                [ExcludePathsList] = [.. current.ExcludePaths],
+            };
+            var attach = current.AttachSettings.ToList();
+            bool present = list == AttachSettingsList ? attach.Any(e => e.Location == text) : lists[list].Contains(text);
+            if (add && present)
+                return new ContentChange(null, $"'{Safe(text)}' is already in {list}; nothing changed.");
+            if (!add && !present)
+                return new ContentChange(null, $"'{Safe(text)}' isn't in {list}; nothing changed.");
+            if (list == AttachSettingsList)
+                attach.RemoveAll(e => e.Location == text);
+            else if (add)
+                lists[list].Add(text);
+            else
+                lists[list].Remove(text);
+            return new ContentChange(
+                new RulesContent(lists[KeyWordsList], lists[ValuePrefixesList], lists[ExcludeKeysList], lists[ExcludePathsList], attach),
+                add
+                    ? $"Added '{Safe(text)}' to {list} in {Safe(Location.Path)}."
+                    : $"Removed '{Safe(text)}' from {list} in {Safe(Location.Path)}.");
+        }, validateOutput: false, warn);
+
+    /// <summary>
+    /// Brief B3c (#171), D6: <c>rule add|move attach-setting</c>'s write. <paramref name="decide"/> gets the whole current
+    /// content under the lock and returns the new content and the stdout line, or no content and the note; a refusal is a
+    /// <see cref="TswapException"/> it throws. The text about to be written must pass <see cref="Validate"/> before the
+    /// rename (an internal error otherwise, nothing renamed).
+    /// </summary>
+    public static string ChangeAttach(Func<RulesContent, ContentChange> decide, Action<string> warn) =>
+        ChangeCore(decide, validateOutput: true, warn);
+
+    /// <summary>The lock-and-write core (what <see cref="Change"/> did before B3c), handing <paramref name="decide"/> the current content.</summary>
+    private static string ChangeCore(Func<RulesContent, ContentChange> decide, bool validateOutput, Action<string> warn)
     {
         var location = Location;
         var fs = location.FileSystem;
@@ -544,29 +593,16 @@ public static class DetectionRulesFile
             current = content!;
         }
 
-        var lists = new Dictionary<string, List<string>>
-        {
-            [KeyWordsList] = [.. current.KeyWords],
-            [ValuePrefixesList] = [.. current.ValuePrefixes],
-            [ExcludeKeysList] = [.. current.ExcludeKeys],
-            [ExcludePathsList] = [.. current.ExcludePaths],
-        };
-        var attach = current.AttachSettings.ToList();
-        bool present = list == AttachSettingsList ? attach.Any(e => e.Location == text) : lists[list].Contains(text);
-        if (add && present)
-            return $"'{Safe(text)}' is already in {list}; nothing changed.";
-        if (!add && !present)
-            return $"'{Safe(text)}' isn't in {list}; nothing changed.";
-        if (list == AttachSettingsList)
-            attach.RemoveAll(e => e.Location == text);
-        else if (add)
-            lists[list].Add(text);
-        else
-            lists[list].Remove(text);
+        var change = decide(current);
+        if (change.NewContent is not { } updated)
+            return change.Line;
 
-        var document = new DetectionRulesDocument(lists[KeyWordsList], lists[ValuePrefixesList], lists[ExcludeKeysList],
-            lists[ExcludePathsList], attach.Select(e => new AttachEntryJson(e.Id, e.Location, e.ValueMac)).ToList());
+        var document = new DetectionRulesDocument([.. updated.KeyWords], [.. updated.ValuePrefixes], [.. updated.ExcludeKeys],
+            [.. updated.ExcludePaths], updated.AttachSettings.Select(e => new AttachEntryJson(e.Id, e.Location, e.ValueMac)).ToList());
         var json = JsonSerializer.SerializeToUtf8Bytes(document, DetectionRulesJsonContext.Default.DetectionRulesDocument);
+        // B3c D6 (GLM r1 minor 8): ChangeAttach's own check; the first validation already printed any warning (GLM r4 M12).
+        if (validateOutput && Validate(json, location.Path, operatorFile: true, _ => { }).Error is not null)
+            throw new InvalidOperationException("The rules file about to be written doesn't validate.");
         var tmp = folder + "/" + ($".{name}.{Convert.ToHexString(RandomNumberGenerator.GetBytes(4)).ToLowerInvariant()}.tmp");
         var renamed = false;
         try
@@ -599,9 +635,7 @@ public static class DetectionRulesFile
             }
         }
         fs.FsyncFolder(folder);
-        return add
-            ? $"Added '{Safe(text)}' to {list} in {Safe(location.Path)}."
-            : $"Removed '{Safe(text)}' from {list} in {Safe(location.Path)}.";
+        return change.Line;
     }
 
     /// <summary>

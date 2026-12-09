@@ -77,7 +77,7 @@ internal sealed class AttachSeams : IDisposable
         AttachRuleChecks.InvokingUid = _ => new UnixOwnership().EffectiveUid;
         AttachRuleChecks.LegacyTiocsti = () => [0x30, 0x0a];
         AttachRuleChecks.Processes = new TableProxy(this);
-        AttachRuleChecks.Architecture = () => Architecture.X64;
+        AttachRuleChecks.Architecture = () => RuntimeInformation.ProcessArchitecture; // the real flags: the location read opens real files
         AttachRuleChecks.Terminal = _ => Terminal;
     }
 

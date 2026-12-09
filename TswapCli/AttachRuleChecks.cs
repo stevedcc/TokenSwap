@@ -249,6 +249,11 @@ internal static class AttachRuleChecks
     internal static IProcessTable Processes = new LinuxProcessTable();
     internal static Func<Architecture> Architecture = DefaultArchitecture;
 
+    /// <summary>D6: a new entry's id, 8 random bytes as 16 lower-case hex (a seam).</summary>
+    internal static Func<string> RandomId = DefaultRandomId;
+
+    private static string DefaultRandomId() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8));
+
     /// <summary>The one place the command gets its terminal.</summary>
     internal static Func<CommandContext, ITerminal?> Terminal = DefaultTerminal;
 
@@ -291,6 +296,8 @@ internal static class AttachRuleChecks
         private readonly Func<Architecture> _architecture = Architecture;
         private readonly Func<CommandContext, ITerminal?> _terminal = Terminal;
         private readonly Action<byte[]>? _zeroed = OperatingSystem.IsWindows() ? null : ControllingTerminal.UnixTty.ZeroedForTests;
+        private readonly Func<string> _randomId = RandomId;
+        private readonly Action? _afterRename = ExtractAttachRule.AfterRename;
         private readonly AttachLocationRead.ILocationCalls _calls = AttachLocationRead.Calls;
         private readonly Func<string, string?> _validate = AttachLocationRead.ValidateValue;
         private readonly Func<IExtractFileFacts, IExtractFileFacts>? _wrap = AttachLocationRead.WrapFactsForTests;
@@ -307,6 +314,8 @@ internal static class AttachRuleChecks
             Terminal = _terminal;
             if (!OperatingSystem.IsWindows())
                 ControllingTerminal.UnixTty.ZeroedForTests = _zeroed;
+            RandomId = _randomId;
+            ExtractAttachRule.AfterRename = _afterRename;
             AttachLocationRead.Calls = _calls;
             AttachLocationRead.ValidateValue = _validate;
             AttachLocationRead.WrapFactsForTests = _wrap;
