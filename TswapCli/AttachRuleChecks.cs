@@ -231,8 +231,29 @@ internal static class AttachRuleChecks
     public const string NoTerminalRefusal =
         "rule add|move attach-setting asks for the value on a terminal, and this process has none. Nothing was read or written.";
 
-    public const string MultiplexerRefusal =
-        "rule add|move attach-setting refuses to run inside a terminal multiplexer, an editor's terminal or a terminal other programs can type into (tmux, screen, zellij, dtach, abduco, VS Code, JetBrains, kitty, WezTerm, Konsole, Neovim, Vim, Emacs): another program can type there. Run it in a plain terminal. Nothing was read or written.";
+    /// <summary>Brief B3d (#171), D4: the rules file's path in a text (a marked hole in the template tests).</summary>
+    private static string RulesPath => OutputRedaction.Path(DetectionRulesFile.Current.Path).Text;
+
+    /// <summary>An operator's list entry in a text (validated printable ASCII without <c>'</c>; a marked hole).</summary>
+    private static string Entry(string entry) => OutputRedaction.Path(entry).Text;
+
+    /// <summary>Brief B3d (#171), D4: a built-in terminal found in a chain, not allowed (replaces B3c's MultiplexerRefusal).</summary>
+    public static string TerminalRefusal(string name) =>
+        $"rule add|move attach-setting refuses to run inside {Shown(name)}: other programs can type into it. Run it in a plain terminal, or, if you accept that, allow it in the operator's rules: sudo tswap extract rule add allow-terminal {name} (the entry '{name}' in attach_allow_terminals in {RulesPath}). Nothing was recorded.";
+
+    /// <summary>Brief B3d (#171), D4: a process matched one of the operator's variables (the entry as listed, never the value found).</summary>
+    public static string VariableRefusal(string entry) =>
+        $"rule add|move attach-setting refuses to run here: a process this terminal runs under matches '{Entry(entry)}', which the operator's rules list in attach_terminal_variables in {RulesPath}. If this terminal is safe, remove it: sudo tswap extract rule remove terminal-variable '{Entry(entry)}'. Nothing was recorded.";
+
+    /// <summary>Brief B3d (#171), D4: a process's name matched one of the operator's program prefixes (the entry, never the comm).</summary>
+    public static string ProgramRefusal(string entry) =>
+        $"rule add|move attach-setting refuses to run here: a process this terminal runs under is named with '{Entry(entry)}', which the operator's rules list in attach_terminal_programs in {RulesPath}. If this terminal is safe, remove it: sudo tswap extract rule remove terminal-program '{Entry(entry)}'. Nothing was recorded.";
+
+    /// <summary>Brief B3d (#171), D4: an allowed terminal found in a chain that otherwise passed.</summary>
+    public static string AllowedWarning(string name) =>
+        $"Warning: this runs inside {Shown(name)}, which the operator's rules allow (attach_allow_terminals); other programs can type into it, so the checks can't show that the value was typed by you.";
+
+    private static string Shown(string name) => (TerminalMarkers.Find(name) ?? throw new ArgumentException("not one of the thirteen", nameof(name))).Shown;
 
     public const string ChainUnreadableRefusal =
         "rule add|move attach-setting couldn't check the processes this terminal runs under. Nothing was read or written.";
@@ -451,7 +472,7 @@ internal static class AttachRuleChecks
             var rules = CurrentRules();
             var warnings = new List<string>();
             Ptrace(rules.Terminals, warnings);
-            Chains(terminal);
+            Chains(terminal, rules.Terminals, warnings);
             if (LinuxFileFlags.OpenFlags(Architecture()) is null)
                 throw new TswapException(ArchitectureRefusal);
             return new Checked(terminal, uid, rules, warnings);
@@ -525,23 +546,26 @@ internal static class AttachRuleChecks
 
     /// <summary>
     /// D3: the own chain (this process's parent up to PID 1) and the session chain (the terminal's session leader up to PID
-    /// 1); <c>/proc/self/stat</c>'s pid must be this process's first, so every pid is in one numbering.
+    /// 1); <c>/proc/self/stat</c>'s pid must be this process's first, so every pid is in one numbering. Brief B3d (#171),
+    /// D4: with the operator's policy; when both walks pass, one warning per allowed terminal found, in first-seen order.
     /// </summary>
-    private static void Chains(ITerminal terminal)
+    private static void Chains(ITerminal terminal, TerminalPolicy policy, List<string> warnings)
     {
         if (Processes.SelfPid() is not { } self || self != Environment.ProcessId)
             throw new TswapException(ChainUnreadableRefusal);
         var facts = Processes.Read(self) ?? throw new TswapException(ChainUnreadableRefusal);
         CryptographicOperations.ZeroMemory(facts.Environ);
-        Walk(facts.ParentPid);
+        var allowed = new List<string>();
+        Walk(facts.ParentPid, policy, allowed);
         var session = terminal.SessionId() ?? throw new TswapException(ChainUnreadableRefusal);
-        Walk(session);
+        Walk(session, policy, allowed);
+        warnings.AddRange(allowed.Select(AllowedWarning));
     }
 
     private const int MaxSteps = 256;
 
     /// <summary>From <paramref name="pid"/> up to PID 1 inclusive; ends at a parent of 0; more than 256 steps is unreadable.</summary>
-    private static void Walk(int pid)
+    private static void Walk(int pid, TerminalPolicy policy, List<string> allowed)
     {
         for (var steps = 1; ; steps++)
         {
@@ -554,8 +578,22 @@ internal static class AttachRuleChecks
                 // it already; this holds for any table).
                 if (facts.Environ.Length == 0)
                     throw new TswapException(ChainUnreadableRefusal);
-                if (Marked(facts))
-                    throw new TswapException(MultiplexerRefusal);
+                // Brief B3d (#171), D4: the first refusing match throws; an allowed built-in is recorded, each name once.
+                foreach (var match in Matches(facts, policy))
+                {
+                    if (match.Kind is MatchKind.Builtin && policy.AllowedTerminals.Contains(match.Text, StringComparer.Ordinal))
+                    {
+                        if (!allowed.Contains(match.Text, StringComparer.Ordinal))
+                            allowed.Add(match.Text);
+                        continue;
+                    }
+                    throw new TswapException(match.Kind switch
+                    {
+                        MatchKind.Builtin => TerminalRefusal(match.Text),
+                        MatchKind.Variable => VariableRefusal(match.Text),
+                        _ => ProgramRefusal(match.Text),
+                    });
+                }
             }
             finally
             {
@@ -567,35 +605,16 @@ internal static class AttachRuleChecks
         }
     }
 
-    // D3's markers, each from the project's own source or documentation (the brief cites them).
+    // D3's markers, each from the project's own source or documentation (the brief cites them); brief B3d (#171), D3: read
+    // from TerminalMarkers, where they are grouped by terminal (the same set, Markers_EqualB3c).
     private static readonly byte[][] MarkerNames =
-    [
-        .. new[]
-        {
-            "TMUX", "STY", "ZELLIJ", "ZELLIJ_SESSION_NAME", "ZELLIJ_SESSION_ID", "ZELLIJ_SOCKET_DIR", "ABDUCO_SESSION", "ABDUCO_SOCKET",
-            "KITTY_WINDOW_ID", "KITTY_PID", "KITTY_LISTEN_ON", "KITTY_PUBLIC_KEY", "WEZTERM_PANE", "WEZTERM_UNIX_SOCKET",
-            "KONSOLE_DBUS_SERVICE", "KONSOLE_DBUS_SESSION", "KONSOLE_DBUS_WINDOW", "KONSOLE_VERSION", "NVIM", "NVIM_LISTEN_ADDRESS",
-            "VIM_TERMINAL", "INSIDE_EMACS",
-        }.Select(System.Text.Encoding.ASCII.GetBytes),
-    ];
+        [.. TerminalMarkers.Groups.SelectMany(g => g.Variables).Select(System.Text.Encoding.ASCII.GetBytes)];
 
     private static readonly (byte[] Name, byte[] Value)[] MarkerValues =
-    [
-        ("TERM_PROGRAM"u8.ToArray(), "vscode"u8.ToArray()),
-        ("TERMINAL_EMULATOR"u8.ToArray(), "JetBrains-JediTerm"u8.ToArray()),
-    ];
+        [.. TerminalMarkers.Groups.SelectMany(g => g.Values).Select(v => (System.Text.Encoding.ASCII.GetBytes(v.Name), System.Text.Encoding.ASCII.GetBytes(v.Value)))];
 
-    // The comm prefixes, ignoring ASCII case (controller ruling 2026-12-08 on the fact check: the rule stands, the names
-    // it meets are): tmux renames itself "tmux: server" or "tmux: client" (compat/setproctitle.c, prctl(PR_SET_NAME));
-    // screen's comm stays "screen" ("SCREEN" is only its rewritten argv[0]); Emacs runs as emacs-<version> from upstream's
-    // make install, as emacs-<variant> or emacs-<version>-<variant> on Fedora (emacs-pgtk; emacs-31.1-gtk+x11 is cut to
-    // 15 bytes) and as emacs-gtk, emacs-nox, emacs-lucid or emacs-pgtk on Debian; Debian's Vim runs as vim.basic or
-    // vim.gtk3. Debian's vi and editor alternatives are not markers (too broad): Vim's :terminal still sets VIM_TERMINAL.
     private static readonly byte[][] MarkerComms =
-    [
-        .. new[] { "tmux", "screen", "zellij", "dtach", "abduco", "kitty", "konsole", "wezterm", "nvim", "vim", "gvim", "emacs" }
-            .Select(System.Text.Encoding.ASCII.GetBytes),
-    ];
+        [.. TerminalMarkers.Groups.SelectMany(g => g.Programs).Select(System.Text.Encoding.ASCII.GetBytes)];
 
     /// <summary>
     /// D3's detection on one process, as bytes, never decoded: an exact marker name (case-sensitive, any value, with or
@@ -629,4 +648,87 @@ internal static class AttachRuleChecks
         }
         return false;
     }
+
+    /// <summary>Brief B3d (#171), D4: what a match is: a built-in terminal (its name), or one of the operator's entries.</summary>
+    internal enum MatchKind { Builtin, Variable, Program }
+
+    /// <summary>One match: the D3 name (built-in) or the operator's entry as listed; never a byte of the process's.</summary>
+    internal sealed record TerminalMatch(MatchKind Kind, string Text);
+
+    /// <summary>
+    /// Brief B3d (#171), D4: every match on one process, in <see cref="Marked"/>'s order: the <c>comm</c> first, then each
+    /// <c>environ</c> entry in order; within the <c>comm</c> and within one entry, the built-in markers before the operator's.
+    /// A name-only variable matches an entry's name (its bytes before the first <c>=</c>, or the whole entry) ordinally; a
+    /// value marker also needs an <c>=</c> and the bytes after the first one equal to its value, ASCII case folded, same
+    /// length; a program matches a <c>comm</c> that starts with it, ignoring ASCII case.
+    /// </summary>
+    internal static IReadOnlyList<TerminalMatch> Matches(ProcessFacts facts, TerminalPolicy policy)
+    {
+        var matches = new List<TerminalMatch>();
+        foreach (var group in TerminalMarkers.Groups)
+            if (group.Programs.Any(p => StartsIgnoringCase(facts.Comm, p)))
+                matches.Add(new(MatchKind.Builtin, group.Name));
+        foreach (var program in policy.Programs)
+            if (StartsIgnoringCase(facts.Comm, program))
+                matches.Add(new(MatchKind.Program, program));
+        var environ = facts.Environ.AsSpan();
+        while (environ.Length > 0)
+        {
+            var end = environ.IndexOf((byte)0);
+            var entry = end < 0 ? environ : environ[..end];
+            environ = end < 0 ? [] : environ[(end + 1)..];
+            if (entry.Length == 0)
+                continue;
+            var equals = entry.IndexOf((byte)'=');
+            var name = equals < 0 ? entry : entry[..equals];
+            ReadOnlySpan<byte> value = equals < 0 ? [] : entry[(equals + 1)..];
+            foreach (var group in TerminalMarkers.Groups)
+            {
+                var found = false;
+                foreach (var marker in group.Variables)
+                    found |= AsciiEquals(name, marker);
+                if (equals >= 0)
+                    foreach (var marker in group.Values)
+                        found |= AsciiEquals(name, marker.Name) && AsciiEqualsIgnoringCase(value, marker.Value);
+                if (found)
+                    matches.Add(new(MatchKind.Builtin, group.Name));
+            }
+            foreach (var variable in policy.Variables)
+            {
+                // D1's split at the first '=': the name, and (a value marker) the value, which may itself hold '='.
+                var split = variable.IndexOf('=', StringComparison.Ordinal);
+                var markerName = split < 0 ? variable : variable[..split];
+                if (AsciiEquals(name, markerName) && (split < 0 || (equals >= 0 && AsciiEqualsIgnoringCase(value, variable[(split + 1)..]))))
+                    matches.Add(new(MatchKind.Variable, variable));
+            }
+        }
+        return matches;
+    }
+
+    private static bool StartsIgnoringCase(byte[] comm, string prefix) =>
+        comm.Length >= prefix.Length && AsciiEqualsIgnoringCase(comm.AsSpan(0, prefix.Length), prefix);
+
+    /// <summary>Bytes equal to an ASCII marker's bytes, ordinally (a byte 80 or above never equals one).</summary>
+    private static bool AsciiEquals(ReadOnlySpan<byte> bytes, string marker)
+    {
+        if (bytes.Length != marker.Length)
+            return false;
+        for (var i = 0; i < bytes.Length; i++)
+            if (bytes[i] != marker[i])
+                return false;
+        return true;
+    }
+
+    /// <summary>Bytes equal to an ASCII marker's after folding 41-5a to 61-7a on both sides; same length; nothing else folded.</summary>
+    private static bool AsciiEqualsIgnoringCase(ReadOnlySpan<byte> bytes, string marker)
+    {
+        if (bytes.Length != marker.Length)
+            return false;
+        for (var i = 0; i < bytes.Length; i++)
+            if (Fold(bytes[i]) != Fold(marker[i]))
+                return false;
+        return true;
+    }
+
+    private static int Fold(int c) => c is >= 0x41 and <= 0x5a ? c + 0x20 : c;
 }

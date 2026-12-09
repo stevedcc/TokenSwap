@@ -123,7 +123,7 @@ public sealed class AttachPolicyTests : IDisposable
         s.Table = FakeProcessTable.Clean().With(900, 1, environ: "TMUX=x\0");
         var (result, error) = Check();
         Assert.Null(result);
-        Assert.Equal(AttachRuleChecks.MultiplexerRefusal, error?.Message);
+        Assert.Equal(AttachRuleChecks.TerminalRefusal("tmux"), error?.Message);
     }
 
     [Fact]
@@ -194,6 +194,223 @@ public sealed class AttachPolicyTests : IDisposable
         }
     }
 #endif
+
+    // ---------------------------------------------------------------- D4: the chain check with the policy
+
+    /// <summary>D3's shown names, written out (so a change in TerminalMarkers shows here).</summary>
+    private static readonly Dictionary<string, string> ShownNames = new(StringComparer.Ordinal)
+    {
+        ["tmux"] = "tmux", ["screen"] = "GNU Screen", ["zellij"] = "Zellij", ["dtach"] = "dtach", ["abduco"] = "abduco",
+        ["vscode"] = "VS Code's terminal", ["jetbrains"] = "a JetBrains IDE's terminal", ["kitty"] = "kitty", ["wezterm"] = "WezTerm",
+        ["konsole"] = "Konsole", ["neovim"] = "Neovim's terminal", ["vim"] = "Vim's terminal", ["emacs"] = "an Emacs terminal or shell",
+    };
+
+    private static string Terminal(string name) =>
+        $"rule add|move attach-setting refuses to run inside {ShownNames[name]}: other programs can type into it. Run it in a plain terminal, or, if you accept that, allow it in the operator's rules: sudo tswap extract rule add allow-terminal {name} (the entry '{name}' in attach_allow_terminals in {P}). Nothing was recorded.";
+
+    private static string Variable(string entry) =>
+        $"rule add|move attach-setting refuses to run here: a process this terminal runs under matches '{entry}', which the operator's rules list in attach_terminal_variables in {P}. If this terminal is safe, remove it: sudo tswap extract rule remove terminal-variable '{entry}'. Nothing was recorded.";
+
+    private static string Program(string entry) =>
+        $"rule add|move attach-setting refuses to run here: a process this terminal runs under is named with '{entry}', which the operator's rules list in attach_terminal_programs in {P}. If this terminal is safe, remove it: sudo tswap extract rule remove terminal-program '{entry}'. Nothing was recorded.";
+
+    private static string Allowed(string name) =>
+        $"Warning: this runs inside {ShownNames[name]}, which the operator's rules allow (attach_allow_terminals); other programs can type into it, so the checks can't show that the value was typed by you.";
+
+    /// <summary>The policy's JSON: each argument a JSON list's inside (null: the key absent).</summary>
+    private static string Policy(string? allow = null, string? variables = null, string? programs = null) =>
+        "{" + string.Join(", ", new[]
+        {
+            allow is null ? null : $"\"attach_allow_terminals\": [{allow}]",
+            variables is null ? null : $"\"attach_terminal_variables\": [{variables}]",
+            programs is null ? null : $"\"attach_terminal_programs\": [{programs}]",
+        }.Where(x => x is not null)) + "}";
+
+    /// <summary>This process under the given ancestors (900, 899, ...), the last under PID 1; the session chain PID 1 alone.</summary>
+    private static FakeProcessTable Ancestors(params (string Comm, string Environ)[] up)
+    {
+        var table = new FakeProcessTable().With(Environment.ProcessId, 900).With(1, 0, "systemd");
+        for (var i = 0; i < up.Length; i++)
+            table.With(900 - i, i == up.Length - 1 ? 1 : 899 - i, up[i].Comm, up[i].Environ);
+        return table;
+    }
+
+    private (AttachRuleChecks.Checked? Result, TswapException? Error) Chain(string json, FakeProcessTable table, int session = 1)
+    {
+        using var s = new AttachSeams(Rules(json));
+        s.Table = table;
+        s.Terminal.Session = session;
+        return Check();
+    }
+
+    [Theory]
+    [MemberData(nameof(AttachRuleChecksTests.Markers), MemberType = typeof(AttachRuleChecksTests))]
+    public void Builtin_EachMarker_Named(string comm, string environ, string name)
+    {
+        var (_, error) = Chain("{}", Ancestors((comm, environ)));
+        Assert.Equal(Terminal(name), error?.Message);
+    }
+
+    [Fact]
+    public void Marked_Unchanged()
+    {
+        var rows = AttachRuleChecksTests.Markers().Select(r => ((string)r[0], (string)r[1]))
+            .Append(("bash", "TERM_PROGRAM=gnome-terminal\0TMUXX=1\0XTMUX=1\0NVIM_APPNAME=x\0KITTY=1\0kitty_window_id=1\0INSIDE_EMACSX=1\0"))
+            .Append(("foot", "ALACRITTY_SOCKET=/run/a\0TERM_PROGRAM=WarpTerminal\0"));
+        foreach (var (comm, environ) in rows)
+        {
+            var facts = new ProcessFacts(900, 1, System.Text.Encoding.ASCII.GetBytes(comm), System.Text.Encoding.UTF8.GetBytes(environ));
+            var builtin = AttachRuleChecks.Matches(facts, TerminalPolicy.Default).Any(m => m.Kind is AttachRuleChecks.MatchKind.Builtin);
+            Assert.True(AttachRuleChecks.Marked(facts) == builtin, $"row {comm}");
+        }
+    }
+
+    [Fact]
+    public void Allowed_Warns()
+    {
+        var (result, error) = Chain(Policy(allow: "\"kitty\""), Ancestors(("bash", "KITTY_WINDOW_ID=1\0"), ("kitty", "PATH=/usr/bin\0")));
+        Assert.Null(error);
+        Assert.Equal([Allowed("kitty")], result!.Warnings);
+    }
+
+    [Fact]
+    public void Warnings_Order()
+    {
+        using var s = new AttachSeams(Rules("{\"attach_ptrace_check\": \"warn\", \"attach_allow_terminals\": [\"kitty\"]}"));
+        AttachRuleChecks.PtraceScope = () => Zero;
+        s.Table = Ancestors(("bash", "KITTY_PID=1\0"));
+        s.Terminal.Session = 1;
+        var (result, error) = Check();
+        Assert.Null(error);
+        Assert.Equal([AttachRuleChecks.PtraceWarning, Allowed("kitty")], result!.Warnings);
+    }
+
+    [Fact]
+    public void Allowed_TwoNames()
+    {
+        var (result, error) = Chain(Policy(allow: "\"kitty\", \"tmux\""), Ancestors(("bash", "TMUX=1\0"), ("bash", "KITTY_PID=1\0")));
+        Assert.Null(error);
+        Assert.Equal([Allowed("tmux"), Allowed("kitty")], result!.Warnings);
+    }
+
+    [Fact]
+    public void Allowed_OtherRefuses()
+    {
+        var (result, error) = Chain(Policy(allow: "\"kitty\""), Ancestors(("bash", "KITTY_PID=1\0"), ("bash", "TMUX=1\0")));
+        Assert.Null(result);
+        Assert.Equal(Terminal("tmux"), error?.Message);
+    }
+
+    [Fact]
+    public void Allowed_OnlyItsGroup()
+    {
+        var (_, error) = Chain(Policy(allow: "\"neovim\""), Ancestors(("bash", "VIM_TERMINAL=901\0")));
+        Assert.Equal(Terminal("vim"), error?.Message);
+    }
+
+    [Fact]
+    public void Allowed_SessionChain()
+    {
+        var table = new FakeProcessTable().With(Environment.ProcessId, 1).With(1, 0, "systemd").With(700, 600)
+            .With(600, 1, "bash", "WEZTERM_PANE=0\0");
+        var (result, error) = Chain(Policy(allow: "\"wezterm\""), table, session: 700);
+        Assert.Null(error);
+        Assert.Equal([Allowed("wezterm")], result!.Warnings);
+    }
+
+    [Fact]
+    public void Added_Variable()
+    {
+        var json = Policy(variables: "\"FOOTERM_SOCKET\"");
+        foreach (var environ in new[] { "FOOTERM_SOCKET=x\0", "FOOTERM_SOCKET=\0", "FOOTERM_SOCKET\0" })
+            Assert.True(Chain(json, Ancestors(("bash", environ))).Error?.Message == Variable("FOOTERM_SOCKET"), $"refuses {environ.Length}");
+        foreach (var environ in new[] { "footerm_socket=x\0", "FOOTERM_SOCKETX=1\0", "XFOOTERM_SOCKET=1\0" })
+            Assert.True(Chain(json, Ancestors(("bash", environ))).Error is null, $"passes {environ.Length}");
+    }
+
+    [Fact]
+    public void Added_Program()
+    {
+        var json = Policy(programs: "\"foot\"");
+        foreach (var comm in new[] { "foot", "FOOT", "footclient" })
+            Assert.True(Chain(json, Ancestors((comm, "PATH=/usr/bin\0"))).Error?.Message == Program("foot"), $"refuses {comm}");
+        foreach (var comm in new[] { "xfoot", "fo" })
+            Assert.True(Chain(json, Ancestors((comm, "PATH=/usr/bin\0"))).Error is null, $"passes {comm}");
+    }
+
+    [Fact]
+    public void Added_ValueMarker()
+    {
+        var json = Policy(variables: "\"TERM_PROGRAM=WarpTerminal\"");
+        string[] refused = ["TERM_PROGRAM=WarpTerminal\0", "TERM_PROGRAM=warpterminal\0", "TERM_PROGRAM=x\0TERM_PROGRAM=WarpTerminal\0"];
+        string[] passed =
+        [
+            "TERM_PROGRAM=WarpTerminal2\0", "TERM_PROGRAM=Warp\0", "TERM_PROGRAM=WarpTerminal \0", "TERM_PROGRAM\0",
+            "term_program=WarpTerminal\0", "TERM_PROGRAM=Warp\u00e9Terminal\0",
+        ];
+        for (var i = 0; i < refused.Length; i++)
+            Assert.True(Chain(json, Ancestors(("bash", refused[i]))).Error?.Message == Variable("TERM_PROGRAM=WarpTerminal"), $"refused row {i}");
+        for (var i = 0; i < passed.Length; i++)
+            Assert.True(Chain(json, Ancestors(("bash", passed[i]))).Error is null, $"passing row {i}");
+    }
+
+    [Fact]
+    public void Added_ValueWithEquals()
+    {
+        var json = Policy(variables: "\"X=a=b\"");
+        foreach (var environ in new[] { "X=a=b\0", "X=A=B\0" })
+            Assert.True(Chain(json, Ancestors(("bash", environ))).Error?.Message == Variable("X=a=b"), $"refuses {environ.Length}");
+        foreach (var environ in new[] { "X=a\0", "X=a=b=c\0" })
+            Assert.True(Chain(json, Ancestors(("bash", environ))).Error is null, $"passes {environ.Length}");
+    }
+
+    [Fact]
+    public void Added_ValueEqualBuiltIn()
+    {
+        var (_, error) = Chain(Policy(allow: "\"vscode\"", variables: "\"TERM_PROGRAM=VSCode\""), Ancestors(("bash", "TERM_PROGRAM=vscode\0")));
+        Assert.Equal(Variable("TERM_PROGRAM=VSCode"), error?.Message);
+    }
+
+    [Fact]
+    public void Added_NotLiftedByAllow()
+    {
+        var (_, error) = Chain(Policy(allow: "\"tmux\"", programs: "\"tm\""), Ancestors(("tmux", "PATH=/usr/bin\0")));
+        Assert.Equal(Program("tm"), error?.Message);
+    }
+
+    [Fact]
+    public void Added_EqualBuiltIn()
+    {
+        Assert.Equal(Variable("TMUX"), Chain(Policy(allow: "\"tmux\"", variables: "\"TMUX\""), Ancestors(("bash", "TMUX=1\0"))).Error?.Message);
+        Assert.Equal(Program("Tmux"), Chain(Policy(allow: "\"tmux\"", programs: "\"Tmux\""), Ancestors(("tmux", "PATH=/usr/bin\0"))).Error?.Message);
+    }
+
+    [Fact]
+    public void Alacritty_Unlisted()
+    {
+        var (result, error) = Chain("{}", Ancestors(("alacritty", "ALACRITTY_SOCKET=/run/a\0")));
+        Assert.Null(error);
+        Assert.Empty(result!.Warnings);
+    }
+
+    [Fact]
+    public void NoProcessBytesInText()
+    {
+        const string Stored = "Zq9-stored-value-in-env";
+        var (_, error) = Chain("{}", Ancestors(("tmux\u001b[31m", $"TMUX={Stored}\0")));
+        Assert.Equal(Terminal("tmux"), error?.Message);
+        TextAssert.Lacks(error!.Message, Stored);
+        TextAssert.Lacks(error.Message, "\u001b");
+    }
+
+    [Fact]
+    public void Unreadable_StillRefuses()
+    {
+        var all = string.Join(", ", ShownNames.Keys.Select(n => $"\"{n}\""));
+        var table = new FakeProcessTable().With(Environment.ProcessId, 900).With(900, 800, "kitty").With(800, 1, environ: null).With(1, 0);
+        var (_, error) = Chain(Policy(allow: all), table);
+        Assert.Equal(AttachRuleChecks.ChainUnreadableRefusal, error?.Message);
+    }
 
     // ---------------------------------------------------------------- D6: the whole command (Linux)
 

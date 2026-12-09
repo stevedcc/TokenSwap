@@ -290,8 +290,9 @@ public class ExtractRuleCommandTests
         new("attach-tiocsti", AttachAdd, f => Attach(f, then: () => AttachRuleChecks.LegacyTiocsti = () => [0x31, 0x0a]), AttachRuleChecks.TiocstiRefusal),
         new("attach-terminal", AttachAdd, f => Attach(f, then: () => AttachRuleChecks.Terminal = _ => null), AttachRuleChecks.NoTerminalRefusal),
         new("attach-foreground", AttachAdd, f => Attach(f, foreground: false), AttachRuleChecks.ForegroundRefusal),
+        // Brief B3d (#171), D4 (owner-sanctioned 2026-12-09): tmux's own refusal, no longer B3c's MultiplexerRefusal.
         new("attach-multiplexer", AttachAdd, f => Attach(f, then: () => AttachRuleChecks.Processes =
-            FakeProcessTable.Clean().With(900, 1, environ: "TMUX=x\0")), AttachRuleChecks.MultiplexerRefusal),
+            FakeProcessTable.Clean().With(900, 1, environ: "TMUX=x\0")), TerminalRow("tmux", "tmux")),
         new("attach-chain", AttachAdd, f => Attach(f, then: () => AttachRuleChecks.Processes =
             FakeProcessTable.Clean().With(900, 1, environ: null)), AttachRuleChecks.ChainUnreadableRefusal),
         new("attach-architecture", AttachAdd, f => Attach(f, then: () => AttachRuleChecks.Architecture = () => Architecture.Wasm),
@@ -343,7 +344,47 @@ public class ExtractRuleCommandTests
             Attach(f, then: () => AttachRuleChecks.PtraceScope = () => null);
             f.WriteRules("{\"attach_ptrace_check\": \"refuse\"}");
         }, AttachRuleChecks.YamaAbsentRefusal),
+        // Brief B3d (#171), D4: one built-in marker per name, nothing allowed; the operator's entries (input only).
+        TerminalChainRow("tmux", "tmux", "bash", "TMUX=x\0"),
+        TerminalChainRow("screen", "GNU Screen", "bash", "STY=x\0"),
+        TerminalChainRow("zellij", "Zellij", "bash", "ZELLIJ=x\0"),
+        TerminalChainRow("dtach", "dtach", "dtach", "PATH=/usr/bin\0"),
+        TerminalChainRow("abduco", "abduco", "bash", "ABDUCO_SESSION=x\0"),
+        TerminalChainRow("vscode", "VS Code's terminal", "bash", "TERM_PROGRAM=vscode\0"),
+        TerminalChainRow("jetbrains", "a JetBrains IDE's terminal", "bash", "TERMINAL_EMULATOR=JetBrains-JediTerm\0"),
+        TerminalChainRow("kitty", "kitty", "bash", "KITTY_WINDOW_ID=x\0"),
+        TerminalChainRow("wezterm", "WezTerm", "bash", "WEZTERM_PANE=x\0"),
+        TerminalChainRow("konsole", "Konsole", "bash", "KONSOLE_DBUS_SERVICE=x\0"),
+        TerminalChainRow("neovim", "Neovim's terminal", "bash", "NVIM=x\0"),
+        TerminalChainRow("vim", "Vim's terminal", "bash", "VIM_TERMINAL=x\0"),
+        TerminalChainRow("emacs", "an Emacs terminal or shell", "bash", "INSIDE_EMACS=x\0"),
+        OperatorRow("operator-variable", "{\"attach_terminal_variables\": [\"FOOTERM_SOCKET\"]}", "bash", "FOOTERM_SOCKET=1\0",
+            OperatorText("matches 'FOOTERM_SOCKET'", "attach_terminal_variables", "terminal-variable 'FOOTERM_SOCKET'")),
+        OperatorRow("operator-variable-value", "{\"attach_terminal_variables\": [\"TERM_PROGRAM=WarpTerminal\"]}", "bash",
+            "TERM_PROGRAM=WarpTerminal\0",
+            OperatorText("matches 'TERM_PROGRAM=WarpTerminal'", "attach_terminal_variables", "terminal-variable 'TERM_PROGRAM=WarpTerminal'")),
+        OperatorRow("operator-program", "{\"attach_terminal_programs\": [\"foot\"]}", "foot", "PATH=/usr/bin\0",
+            OperatorText("is named with 'foot'", "attach_terminal_programs", "terminal-program 'foot'")),
     ];
+
+    // Brief B3d (#171), D4: the chain rows' set-ups and texts. RuleFixture.Normalise writes a path under the fixture's root,
+    // with the characters after it up to the next space, as <x>, so the rules path's ")." and "." go into the hole.
+    private static string TerminalRow(string name, string shown) =>
+        $"rule add|move attach-setting refuses to run inside {shown}: other programs can type into it. Run it in a plain terminal, or, if you accept that, allow it in the operator's rules: sudo tswap extract rule add allow-terminal {name} (the entry '{name}' in attach_allow_terminals in <x> Nothing was recorded.";
+
+    private static ExceptionRow TerminalChainRow(string name, string shown, string comm, string environ) =>
+        new("terminal-" + name, AttachAdd, f => Attach(f, then: () => AttachRuleChecks.Processes =
+            FakeProcessTable.Clean().With(900, 1, comm, environ)), TerminalRow(name, shown));
+
+    private static string OperatorText(string matched, string list, string remove) =>
+        $"rule add|move attach-setting refuses to run here: a process this terminal runs under {matched}, which the operator's rules list in {list} in <x> If this terminal is safe, remove it: sudo tswap extract rule remove {remove}. Nothing was recorded.";
+
+    private static ExceptionRow OperatorRow(string name, string json, string comm, string environ, string template) =>
+        new(name, AttachAdd, f =>
+        {
+            Attach(f, then: () => AttachRuleChecks.Processes = FakeProcessTable.Clean().With(900, 1, comm, environ));
+            f.WriteRules(json);
+        }, template);
 
     /// <summary>
     /// Brief B3c (#171): every check of rule add|move attach-setting passing, inside a <see cref="AttachRuleChecks.Scope"/>
