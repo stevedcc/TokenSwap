@@ -352,6 +352,11 @@ public sealed partial class RunCommand : ICliCommand
                     .ToList();
                 // Brief T77 (#528): the same matcher, plus its decoded views (JSON and YAML escapes) matched by a copy of it
                 // and by the long forms the runner gets.
+                // Review r1 (GLM M2): RunOutputMatcher keeps its escape state per thread (D3) and needs that for correctness,
+                // not only for time: it assumes one stream per thread. That holds on RedactingPty 1.3.0: UnixPty's one read
+                // task (which also calls Release itself), WindowsPty's one read task, and FallbackPty draining each stream in
+                // its own synchronous task. A runner that interleaved two streams on one thread would lose the true start
+                // state; revisit this on any RedactingPty upgrade.
                 matcher = RunOutputMatcher.For(FingerprintStreamMatcher.For(metadata, fingerprintKeys, shortForms, computed), replacements);
                 // Brief T35 (#349): on a Windows console the child's window-title sequences are dropped too.
                 var stdoutMode = ctx.StdoutConsoleMode();
