@@ -1479,9 +1479,9 @@ attach_settings in <rules file>.` (or `Moved … in attach_settings in …`) wit
 with the same value changes nothing (`… already holds this value in attach_settings; nothing changed.`); with another
 value it keeps the entry's `id` and replaces its MAC. If the entry was written but a line couldn't be shown, the exit is
 3 (`… was recorded in attach_settings, but its confirmation couldn't be shown; check it with tswap extract rule list.`).
-Run `sudo -k` before letting an agent work in that terminal and after a `rule add`: while the terminal's sudo ticket is
-live, an agent in the same session can start the command itself and raise the real prompt under a question of its own
-(see below). sudo's I/O logging (`log_input`, `log_output`, `log_ttyin`, `log_ttyout`), where it is on, records the
+If an agent's commands run inside this terminal's session, run `sudo -k` before letting it work there and after a
+`rule add`: while the terminal's sudo ticket is live, such an agent can start the command itself and raise the real
+prompt under a question of its own (see below). sudo's I/O logging (`log_input`, `log_output`, `log_ttyin`, `log_ttyout`), where it is on, records the
 typed value and the record line. These sudo facts are classic sudo's; sudo-rs hasn't been checked.
 
 **After a clone moved.** Before any run at the new place, `rule move` keeps the label and the next run attaches. If you
@@ -1504,10 +1504,12 @@ both:
    agent knows.
 
 Where either fails, an agent can run the command in a pty it controls and type the value it read from the file: every
-check passes there. tswap doesn't defend against that; a sandbox or an MCP layer does. And while the terminal's sudo
-ticket is live, an agent in the same session can start the command itself, take the terminal's foreground and draw a
-question of its own over the real prompt: what you type in answer is compared, and recorded if the agent planted it.
-Run `sudo -k` before letting an agent work in that terminal, and after a `rule add`. The details, and what the
+check passes there. tswap doesn't defend against that; a sandbox or an MCP layer does. And an agent whose commands run
+inside your terminal's own session (sharing its controlling terminal), such as a shell-integrated tool, can raise the
+prompt while sudo's cached ticket is live and draw a question of its own over it: what you type in answer is compared,
+and recorded if the agent planted it. Agents that start their commands in a new session without a controlling terminal
+(Claude Code, for one) cannot: the ticket is bound to your terminal, and `rule add` refuses a process without one. For
+an agent that works in your terminal's session, run `sudo -k` before letting it work there, and after a `rule add`. The details, and what the
 checks can't detect, are in [security-model.md](security-model.md#typing-an-attach-entry-what-rule-add-establishes).
 
 ### Taking a stored value back

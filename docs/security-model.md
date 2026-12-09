@@ -607,13 +607,17 @@ Where either fails, an agent can run `sudo tswap extract rule add attach-setting
 the value it read from the file: every check passes there, since its own processes carry no marker. tswap does not
 defend against that; it is a sandbox's or an MCP layer's job.
 
-**A live sudo ticket on the operator's terminal is a way around the purpose, not the letter.** For several minutes
-after any sudo on that terminal (and `rule add` refreshes it), an agent in the same session can start `sudo tswap
-extract rule add …` itself, put it in the terminal's foreground (a session member that blocks `SIGTTOU` can), and so
-raise the genuine prompt on the operator's terminal. It can also write to that terminal, so it can draw a question of
-its own over the prompt: whatever the operator then types and ends with Enter is compared, and recorded if the agent
-planted that value. The operator did type it, but not as an informed confirmation. Run `sudo -k` before letting an
-agent work in that terminal, and again after a `rule add`, so no ticket is live while the agent works there.
+**A live sudo ticket on the operator's terminal is a way around the purpose, not the letter, for one kind of
+agent.** An agent whose commands run inside your terminal's own session, sharing its controlling terminal (a
+shell-integrated tool, say), can raise the prompt while sudo's cached ticket for that terminal is live (several
+minutes after any sudo there, and `rule add` refreshes it) and draw a question of its own over it. It starts `sudo
+tswap extract rule add …` itself, puts it in the terminal's foreground (a session member that blocks `SIGTTOU` can),
+so the genuine prompt appears on your terminal, and writes its own question over it: whatever you then type and end
+with Enter is compared, and recorded if the agent planted that value. You did type it, but not as an informed
+confirmation. Agents that start each command in a new session without a controlling terminal (as Claude Code does:
+`tty` there says "not a tty") cannot do this: the ticket is bound to your terminal, which their commands don't have,
+and `rule add` refuses a process without a terminal anyway. If an agent works inside your terminal's session, run
+`sudo -k` before letting it work there, and again after a `rule add`, so no ticket is live while it does.
 
 **sudo, as the checks rely on it** (sudo 1.9.17):
 - `use_pty` is on by default from sudo 1.9.14: sudo runs the command in a new pty, under a second sudo process (the
@@ -627,8 +631,8 @@ agent work in that terminal, and again after a `rule add`, so no ticket is live 
   own group the foreground. What keeps another process's input out under `use_pty` is sudo's relay (the command reads
   the operator's terminal through sudo) together with `TIOCSTI` being closed.
 - **The ticket.** The sudo ticket of the operator's terminal is shared by every process of that user in the terminal's
-  session, and `rule add` refreshes it. Run `sudo -k` before letting an agent work in that terminal and after a
-  `rule add` (see above).
+  session, and `rule add` refreshes it. Where an agent's commands run in that session, run `sudo -k` before letting
+  it work there and after a `rule add` (see above).
 - **sudo must lead its own job.** sudo starts the command in the background of its pty whenever sudo itself isn't a
   process-group leader, so `rule add` refuses when sudo is run through a shell function, `env sudo`, `nice sudo` or a
   script: run `sudo tswap extract rule add …` directly at the shell prompt.
