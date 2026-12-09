@@ -11,7 +11,8 @@ already reads as root through B3c's trusted read, so an agent can't change the p
    `warn`.
 2. **B3c's programmable-terminal and multiplexer refusal list** (D3's chain check): still refused by default, but the
    refusal names the terminal and the exact entry that allows it; the operator can allow a listed terminal by name
-   (a one-line warning on each run in it) and add markers of their own.
+   (a one-line warning on each run in it) and add markers of their own: an environment variable name, a
+   `NAME=value` pair (owner, 2026-12-09), or a `comm` prefix.
 
 **Base: after B3c merges.** B3c (`sudo tswap extract rule add|move attach-setting`) is frozen at 42be24c (read it with
 `git show origin/brief/b3c:docs/briefs/b3c-attach-rule.md`; cited below as "B3c :<line>") and is being built on
@@ -116,7 +117,7 @@ Four new top-level keys, **operator file only**, in this order after `attach_set
 |---|---|---|---|
 | `attach_ptrace_check` | string | exactly `off`, `warn` or `refuse` (ordinal, lower-case) | `warn` |
 | `attach_allow_terminals` | list of strings | each one of D3's thirteen names: `tmux`, `screen`, `zellij`, `dtach`, `abduco`, `vscode`, `jetbrains`, `kitty`, `wezterm`, `konsole`, `neovim`, `vim`, `emacs` | none allowed |
-| `attach_terminal_variables` | list of strings | each matches `\A[A-Za-z_][A-Za-z0-9_]{0,127}\z` | none added |
+| `attach_terminal_variables` | list of strings | each a name, `\A[A-Za-z_][A-Za-z0-9_]{0,127}\z`, or a value marker, the name then `=` then a value of 1 to 128 characters from `!`-`~` (`21`-`7e`) without `'` (`27`) | none added |
 | `attach_terminal_programs` | list of strings | each 1 to 15 characters from `A-Z a-z 0-9`, space, `.`, `_`, `+`, `-`, `:`, not starting or ending with a space | none added |
 
 Example:
@@ -126,7 +127,7 @@ Example:
   "key_words": [], "value_prefixes": [], "exclude_keys": [], "exclude_paths": [], "attach_settings": [],
   "attach_ptrace_check": "refuse",
   "attach_allow_terminals": ["kitty"],
-  "attach_terminal_variables": ["ALACRITTY_SOCKET"],
+  "attach_terminal_variables": ["ALACRITTY_SOCKET", "TERM_PROGRAM=WarpTerminal"],
   "attach_terminal_programs": ["foot"]
 }
 ```
@@ -137,8 +138,19 @@ Example:
   byte strings whose name is the bytes before the first `=` (or the whole entry when it has none), compared as bytes,
   case-sensitive (B3c :428-432, :436-437). The regex above is the POSIX portable shape (XBD 8.1: letters, digits and
   underscore, not starting with a digit; lower case accepted, as applications may use it). So an entry can't hold `=`
-  (it can't smuggle a value), NUL, a non-ASCII byte or white space; anything else is refused, not trimmed. The 128 limit
-  is **(B3d)**: no real marker is near it.
+  in the name, NUL, a non-ASCII byte or white space; anything else is refused, not trimmed. The 128 limit is **(B3d)**:
+  no real marker is near it.
+- **A value marker** (owner, 2026-12-09) is the entry split at its **first** `=`: the part before is a name by the rule
+  above, the part after is the value. In `environ` an entry's value is every byte after its first `=` up to the NUL
+  (B3c :431-432), so it may itself hold `=`, and the marker's value may too (`X=a=b` is name `X`, value `a=b`). The value
+  is 1 to 128 characters, each `21`-`7e`: no space, no control byte, no non-ASCII byte, no `'` (so the refusal can quote
+  the entry for a shell, D4). An empty value (`NAME=`) is refused: a name-only entry already matches any value, the
+  empty one included. **Matching is exact, never a prefix** **(B3d)**: the whole value, compared ignoring ASCII case
+  (as B3c compares its own `TERM_PROGRAM=vscode`, B3c :444-446), so `TERM_PROGRAM=WarpTerminal` matches
+  `warpterminal` but not `WarpTerminal2` or `Warp`. A prefix would match more (the fail-closed direction), but a value
+  like `TERM_PROGRAM=W` would then refuse every terminal whose name starts with W, and nothing a terminal sets needs it;
+  an operator who wants several values adds each. Leading or trailing white space in the environment's value is
+  never stripped: such a value doesn't equal the marker (a marker can't hold white space).
 - **A program prefix** is compared with a process's `comm`: at most 15 bytes (the base name of the executed file, B3c
   :450-452, `fs/exec.c` `begin_new_exec`; or what `prctl(PR_SET_NAME)` set, as tmux's `tmux: server`), compared as a
   prefix ignoring ASCII case, as B3c compares its own (B3c :447-449). A longer prefix could never match, so 15 is the
@@ -165,15 +177,18 @@ list-and-index form, `DetectionRulesFile.cs:401-419`):
 | one of the three lists not a list | the existing `'<k>' must be a list.` |
 | an entry not a string, or empty | the existing `'<k>'[<n>] isn't a string.` / `'<k>'[<n>] is empty.` |
 | an `attach_allow_terminals` entry not a name | `'attach_allow_terminals'[<n>] ` + `TerminalNameRule` = `must be one of tmux, screen, zellij, dtach, abduco, vscode, jetbrains, kitty, wezterm, konsole, neovim, vim, emacs.` |
-| an `attach_terminal_variables` entry | `'attach_terminal_variables'[<n>] ` + `VariableRule` = `must be an environment variable name: a letter or underscore, then letters, digits or underscores, at most 128 characters.` |
+| an `attach_terminal_variables` entry | `'attach_terminal_variables'[<n>] ` + `VariableRule` = `must be an environment variable name (a letter or underscore, then letters, digits or underscores, at most 128 characters), alone or followed by = and a value of 1 to 128 printable ASCII characters without spaces or apostrophes.` |
 | an `attach_terminal_programs` entry | `'attach_terminal_programs'[<n>] ` + `ProgramRule` = `must be 1 to 15 characters of letters, digits, spaces and . _ + - :, not starting or ending with a space.` |
 
 **Warnings, loading anyway** (the existing duplicate rule, `:440-448`, extended to the three lists): a repeated entry,
 `Warning: <path>: '<k>'[<n>] repeats '<k>'[<n>]; it counts once.` (the existing text); and **(B3d)** a variable equal
 to a built-in name-only marker, or a program prefix equal (ignoring ASCII case) to a built-in prefix:
-`Warning: <path>: '<k>'[<n>] is built in already.` (the existing `key_words` text, `:446`, now for these two lists
+a value marker whose name equals a built-in value marker's and whose value equals it ignoring ASCII case
+(`TERM_PROGRAM=VSCode`): `Warning: <path>: '<k>'[<n>] is built in already.` (the existing `key_words` text, `:446`, now for these two lists
 too; its pinned template, `ExtractReportTemplates.cs:299`, becomes `'<k>'[<n>]`, a change to template data, not to an
-assertion). Such an entry counts once, **as the built-in** (so an `attach_allow_terminals` entry lifts it).
+assertion). Such an entry counts once, **as the built-in** (so an `attach_allow_terminals` entry lifts it). Two value
+markers that differ only in the value's ASCII case are a repeat (the warning above). A name-only entry and a value
+marker with the same name may both be listed; neither warns (the name-only one already matches every value).
 
 **Where it applies.** `Validate` runs for every load of the operator file: the scan (`LoadOperator`), `rule list`, every
 `rule` change and `rule add|move attach-setting`. So a malformed policy makes every `extract` run exit 1, as any other
@@ -214,9 +229,11 @@ before, so `EachKind_AddedAndRemoved`'s check that the written keys equal `Detec
 `public static readonly IReadOnlyList<string> PolicyKeys` (`attach_ptrace_check`, `attach_allow_terminals`,
 `attach_terminal_variables`, `attach_terminal_programs`), which `Validate`'s `known` (`:394`) also accepts.
 
-**A stated consequence** (owner question 3): a tswap built before B3d refuses a rules file that holds any of the four
-keys (`isn't one of ...`, exit 1, on every `extract` run). A file without them is unchanged, so a downgrade is safe until
-the operator sets one.
+**A stated consequence, accepted** (controller ruling, 2026-12-09): a tswap built before B3d refuses a rules file that
+holds any of the four keys (`isn't one of ...`, exit 1, on every `extract` run and every `rule` command). That is
+accepted: legacy support is low priority, and the failure is loud and fail-closed (the old version applies nothing
+rather than part of the file). A file without the keys is unchanged, so a downgrade is safe until the operator sets
+one. The docs say so (Task 5).
 
 ### D2. The ptrace check
 
@@ -310,7 +327,13 @@ B3c's walk is unchanged (which processes, in which order, what is unreadable, wh
 reads, every **match** is found: each `environ` entry in order, then the `comm`:
 
 - a built-in marker (D3) gives the match `(builtin, <name>)`;
-- an entry whose name equals (as bytes) one of the policy's `Variables` gives `(variable, <entry>)`;
+- an `environ` entry gives `(variable, <entry>)` for each of the policy's `Variables` it matches: a name-only marker
+  when the entry's name (its bytes before the first `=`, or the whole entry without one) equals the marker's ASCII
+  bytes ordinally; a value marker when, in addition, the entry has an `=` and the bytes after its first `=` have the
+  marker value's length and equal it byte for byte after ASCII case folding (`41`-`5a` to `61`-`7a` on both sides;
+  any byte `80` or above, or a control byte, never equals a marker byte, since a marker holds `21`-`7e` only). An entry
+  without `=` never matches a value marker. Every entry is looked at, not only the first of a name (as B3c, B3c
+  :445-446), so `TERM_PROGRAM=x` before `TERM_PROGRAM=WarpTerminal` doesn't hide the second;
 - a `comm` that starts, ignoring ASCII case, with one of the policy's `Programs` gives `(program, <entry>)`.
 
 A match **refuses** when it is a variable or program match (**operator markers are never lifted by an allow entry**),
@@ -333,13 +356,15 @@ through `OutputRedaction.Path(...).Text`, so the template drift tests see a mark
 
 `VariableRefusal(entry)`:
 
-`rule add|move attach-setting refuses to run here: a process this terminal runs under has the variable <entry>, which the operator's rules list in attach_terminal_variables in <rules path>. If this terminal is safe, remove it: sudo tswap extract rule remove terminal-variable <entry>. Nothing was read or written.`
+`rule add|move attach-setting refuses to run here: a process this terminal runs under matches '<entry>', which the operator's rules list in attach_terminal_variables in <rules path>. If this terminal is safe, remove it: sudo tswap extract rule remove terminal-variable '<entry>'. Nothing was read or written.`
+
+(`<entry>` is the operator's entry as listed, `NAME` or `NAME=value`, never the process's value.)
 
 `ProgramRefusal(entry)`:
 
 `rule add|move attach-setting refuses to run here: a process this terminal runs under is named with '<entry>', which the operator's rules list in attach_terminal_programs in <rules path>. If this terminal is safe, remove it: sudo tswap extract rule remove terminal-program '<entry>'. Nothing was read or written.`
 
-(D1 keeps `'` out of a program entry, so the quoting holds; a variable entry needs none.)
+(D1 keeps `'` out of every variable and program entry, so the quoting holds.)
 
 `AllowedWarning(name)`, one line:
 
@@ -362,8 +387,9 @@ still validated on every load (D1). Commands cost little: three are new kinds on
   checked with `DetectionRulesFile.EntryRule(list, text)` (extended with D1's three rules) giving `A <kind> <rule>` as
   today (`:770-773`, e.g. `A allow-terminal must be one of tmux, ...`), then `Change` (its word-list edit extended to
   the three lists; output `Added '<text>' to <list> in <path>.` / `Removed ...` / the existing "already" and "isn't in"
-  notes). A program entry that differs only in case from one present counts as present (the comparison is ASCII
-  case-insensitive), for `add` and `remove` alike.
+  notes). A program entry, or a value marker whose value, that differs only in ASCII case from one present counts as
+  present (the comparisons are ASCII case-insensitive there; a variable name is case-sensitive), for `add` and
+  `remove` alike. `sudo tswap extract rule add terminal-variable 'TERM_PROGRAM=WarpTerminal'` is the value form.
 - **`sudo tswap extract rule set ptrace-check <off|warn|refuse>`**: `["set", "ptrace-check", var v]`; Windows
   `WindowsRefusal`; R5 as `rule add`; `RequireSudo("extract rule set")`; `v` not one of the three ->
   `A ptrace-check must be off, warn or refuse.`; then `DetectionRulesFile.SetPtraceCheck(PtraceCheck value,
@@ -433,17 +459,18 @@ Write the tests, run them and quote the failures, then write the code (D1).
 
 | Test | Input | Expected |
 |---|---|---|
-| new `ValidationRows` rows (input only) | `{"attach_ptrace_check": "Warn"}`, `"warn "`, `null`, `1`, `[]`; `{"attach_allow_terminals": "kitty"}`; `["xterm"]`, `["Kitty"]`, `["kitty "]`; `{"attach_terminal_variables": ["1X"]}`, `["A=B"]`, `["A B"]`, `["A-B"]`, a 129-character name; `{"attach_terminal_programs": ["a/b"]}`, `["a'b"]`, `[" foot"]`, `["foot "]`, a 16-character prefix, `["fo\u00f6t"]` (written as the JSON escape, byte-exactly); `[1]` and `[""]` in each list; each of the four keys in a repository file (`operatorFile` false) | the D1 message each (the repository rows: the existing "isn't allowed here" text) |
-| `Policy_Parsed` | every key with good values, including a JSON escape `"FOO"` in `attach_terminal_variables` | `content.Terminals` holds them (`FOO` decoded), `PtraceSet` true |
+| new `ValidationRows` rows (input only) | `{"attach_ptrace_check": "Warn"}`, `"warn "`, `null`, `1`, `[]`; `{"attach_allow_terminals": "kitty"}`; `["xterm"]`, `["Kitty"]`, `["kitty "]`; `{"attach_terminal_variables": ["1X"]}`, `["A B"]`, `["A-B"]`, a 129-character name; value markers `["A="]`, `["=b"]`, `["1A=b"]`, `["A=b c"]`, `["A=b'c"]`, `["A=b\tc"]` (the JSON escape), `["A=\u00e9"]` (the JSON escape, byte-exactly), a 129-character value; `{"attach_terminal_programs": ["a/b"]}`, `["a'b"]`, `[" foot"]`, `["foot "]`, a 16-character prefix, `["fo\u00f6t"]` (written as the JSON escape, byte-exactly); `[1]` and `[""]` in each list; each of the four keys in a repository file (`operatorFile` false) | the D1 message each (the repository rows: the existing "isn't allowed here" text) |
+| `Policy_Parsed` | every key with good values, including a JSON escape `"\u0046OO"` in `attach_terminal_variables` | `content.Terminals` holds them (`FOO` decoded), `PtraceSet` true |
 | `Policy_Absent` | `{}` and a file without the keys | `TerminalPolicy.Default`: `Warn`, `PtraceSet` false, empty lists |
-| `Policy_Warnings` | `["kitty", "kitty"]` in `attach_allow_terminals`; `["TMUX"]` in variables; `["Tmux"]` in programs | the "repeats ... counts once" and the two "is built in already" warnings, exact; `TMUX` and `Tmux` absent from `Variables`/`Programs` (counted as the built-in); the file loads |
-| `Policy_GoodBoundaries` | a 128-character variable, `_`, `a`; a 15-character program, `tmux: s`, `a.b+c-d:e` | each accepted |
+| `Policy_Warnings` | `["kitty", "kitty"]` in `attach_allow_terminals`; `["TMUX"]`, `["TERM_PROGRAM=VSCode"]` and `["W=Ab", "W=aB"]` in variables; `["Tmux"]` in programs; and `["W", "W=x"]` (no warning) | the "repeats ... counts once" and the two "is built in already" warnings, exact; `TMUX` and `Tmux` absent from `Variables`/`Programs` (counted as the built-in); the file loads |
+| `Policy_GoodBoundaries` | a 128-character variable, `_`, `a`; `TERM_PROGRAM=WarpTerminal`, `X=a=b` (value `a=b`), `A=~`, a 128-character value; a 15-character program, `tmux: s`, `a.b+c-d:e` | each accepted, the value marker split at its first `=` |
 | `Write_KeepsPolicy` [Unix] | a rules file with all four keys; then `rule add key-word zz`, `rule remove key-word zz` and `rule remove attach-setting` of an entry (in process, `RuleFixture`) | after each, the four keys and their values are unchanged in the written file (parsed and compared), in D1's order after `attach_settings` |
 | `Write_NoPolicy_Unchanged` [Unix] | a file without the four keys; `rule add key-word zz` | the written keys equal `DetectionRulesFile.Lists` (no new key appears) |
 | `Markers_EqualB3c` | `TerminalMarkers` against a literal copy of B3c's marker list, written out in the test | equal, as sets of (kind, text) |
 
 Break-it-once: drop `attach_ptrace_check` from the document's members -> `Write_KeepsPolicy` fails; write the empty
-lists -> `Write_NoPolicy_Unchanged` fails; let `VariableRule` accept `=` -> the `A=B` row fails.
+lists -> `Write_NoPolicy_Unchanged` fails; accept an empty value -> the `A=` row fails; split at the last `=` ->
+`Policy_GoodBoundaries`' `X=a=b` row fails.
 
 ### Task 2: the commands
 
@@ -466,6 +493,7 @@ existing `Refusal` text).
 | Test | Input | Expected |
 |---|---|---|
 | `NewKinds_AddedAndRemoved` [Unix] | each of the three kinds with `kitty`, `ALACRITTY_SOCKET`, `foot` (as `EachKind_AddedAndRemoved`) | the added and removed lines; the file holds the list after add and not after remove (the key absent once empty); mode 0644 |
+| `ValueMarker_AddedAndRemoved` [Unix] | `add terminal-variable 'TERM_PROGRAM=WarpTerminal'`, then `add terminal-variable TERM_PROGRAM=warpterminal`, then `remove terminal-variable TERM_PROGRAM=WARPTERMINAL`; and `add terminal-variable 'A=b c'` | added; the "already" note; removed; the last refused with `A terminal-variable ` + `VariableRule` |
 | `Program_CaseInsensitivePresence` [Unix] | `add terminal-program foot`, then `add terminal-program FOOT`, then `remove terminal-program Foot` | second: the "already" note; third: removed |
 | `Set_EachValue` [Unix] | `set ptrace-check off`, `warn`, `refuse` in turn | the set line each; the file holds that value |
 | `Set_Same` [Unix] | `set ptrace-check refuse` twice | second: the "already" note, the file's bytes unchanged |
@@ -513,7 +541,8 @@ the thirteen `TerminalRefusal` texts, written out, and the `VariableRefusal`/`Pr
 holes); tests `AttachPolicyTests.cs`, B3c's `AttachRuleChecksTests` ("Existing tests" item 5), `ExceptionRowList`.
 
 **`ExceptionRowList` rows added** (input only): one per D3 name (`terminal-<name>`, the chain holding one of that
-name's markers, nothing allowed), `operator-variable` and `operator-program`; B3c's `MultiplexerRefusal` row becomes its
+name's markers, nothing allowed), `operator-variable`, `operator-variable-value` (`TERM_PROGRAM=WarpTerminal`) and
+`operator-program`; B3c's `MultiplexerRefusal` row becomes its
 marker's `TerminalRefusal` ("Existing tests" item 6).
 
 Write the tests, run them and quote the failures, then write the code (D4).
@@ -528,6 +557,9 @@ Write the tests, run them and quote the failures, then write the code (D4).
 | `Allowed_SessionChain` | allow `wezterm`; the marker only in the session chain (B3c's `Chain_SessionOnly` shape) | passes with the warning |
 | `Added_Variable` | variables `FOOTERM_SOCKET`; entries `FOOTERM_SOCKET=x`, `FOOTERM_SOCKET=`, `FOOTERM_SOCKET` (no `=`); and `footerm_socket=x`, `FOOTERM_SOCKETX=1`, `XFOOTERM_SOCKET=1` | the first three `VariableRefusal`; the last three pass (case-sensitive, exact name) |
 | `Added_Program` | programs `foot`; `comm` `foot`, `FOOT`, `footclient`; and `xfoot`, `fo` | the first three `ProgramRefusal`; the last two pass |
+| `Added_ValueMarker` | variables `TERM_PROGRAM=WarpTerminal`; one row each: `TERM_PROGRAM=WarpTerminal`, `TERM_PROGRAM=warpterminal`, `TERM_PROGRAM=x` then `TERM_PROGRAM=WarpTerminal` (two entries); and `TERM_PROGRAM=WarpTerminal2`, `TERM_PROGRAM=Warp`, `TERM_PROGRAM=WarpTerminal ` (trailing space), `TERM_PROGRAM` (no `=`), `term_program=WarpTerminal`, `TERM_PROGRAM=Warp` + `c3 a9` + `Terminal` (C# escapes) | the first three `VariableRefusal` for `'TERM_PROGRAM=WarpTerminal'`; the rest pass |
+| `Added_ValueWithEquals` | variables `X=a=b`; `X=a=b`, `X=A=B`; and `X=a`, `X=a=b=c` | the first two refuse; the last two pass |
+| `Added_ValueEqualBuiltIn` | allow `vscode`, variables `TERM_PROGRAM=VSCode` (the load warns, counts as built-in); `TERM_PROGRAM=vscode` | passes with VS Code's warning |
 | `Added_NotLiftedByAllow` | allow `tmux`, programs `tm`; `comm tmux` | `ProgramRefusal` for `tm` |
 | `Added_EqualBuiltIn` | allow `tmux`, variables `TMUX` (the load warns, counts as built-in); `TMUX=1` | passes with tmux's warning |
 | `Alacritty_Unlisted` | nothing set; `ALACRITTY_SOCKET=/run/a`, `comm alacritty` | passes, no warning |
@@ -535,7 +567,8 @@ Write the tests, run them and quote the failures, then write the code (D4).
 | `Unreadable_StillRefuses` | allow every name; one ancestor's `Read` null | `ChainUnreadableRefusal` (B3c's) |
 
 Break-it-once: let an allow entry lift operator markers -> `Added_NotLiftedByAllow` fails; stop the walk at the first
-allowed match -> `Allowed_OtherRefuses` fails (no refusal); compare added variables ignoring case -> `Added_Variable`
+allowed match -> `Allowed_OtherRefuses` fails (no refusal); match a value marker by prefix -> `Added_ValueMarker`'s
+`WarpTerminal2` row fails; compare added variable names ignoring case -> `Added_Variable`
 fails.
 
 ### Task 5: docs (last)
@@ -544,7 +577,11 @@ Files: `docs/commands.md` (the "operator's rules" paragraph, `:1407-1415`, and B
 section: the four keys and the three kinds and `rule set`, with D1's rules; the refusal and how to unlock; the warning;
 the platforms), `docs/security-model.md` (`:535-546`, and B3c's operator's-terminal section: the policy is root's and
 read through the trusted read; what `warn` and `off` give up), `AGENTS.md` (`:127`, the sudo list: `extract rule
-add|remove|set`), `TswapTests/Docs/us-spellings-allowed.txt` if needed. They state:
+add|remove|set`), `docs/design/2026-12-171-bootstrap-design.md` (a note at the precedence bullet, `:1378-1381`: "No
+file removes a built-in rule" holds for key words, prefixes and exclusions; for `rule add|move attach-setting`'s
+terminal markers, the owner's 2026-12-09 decision lets an `attach_allow_terminals` entry lift one, see
+`docs/briefs/b3d-attach-policy.md`; and the "Rule files" table row, `:1295`, gains the four keys and `rule set`),
+`TswapTests/Docs/us-spellings-allowed.txt` if needed. They state:
 
 - the four keys, their values, defaults and validation, with the example of D1, and that the commands are the
   supported way to change them (a hand edit is validated on every load; a bad one stops every `extract` with exit 1);
@@ -554,13 +591,15 @@ add|remove|set`), `TswapTests/Docs/us-spellings-allowed.txt` if needed. They sta
   three settings and the default `warn`; that a missing Yama file counts as 0; that SELinux's `deny_ptrace` and other
   restrictions aren't seen (set `off` if you rely on one); B3c's owner question 1 is now answered by the setting;
 - **the terminal list**: the thirteen names and their markers (D3's table), that each refuses by default with the
-  command that allows it, that an allowed terminal warns on each run, that operator variables and programs refuse and
-  are never lifted by an allow entry, and that allowing a terminal means accepting that other programs can type into it
+  command that allows it, that an allowed terminal warns on each run, that operator variables (a name, or
+  `NAME=value` matched exactly, the value ignoring ASCII case) and programs refuse and are never lifted by an allow
+  entry, and that allowing a terminal means accepting that other programs can type into it
   (B3c's "The guarantee, exactly" then doesn't hold for runs in it);
 - **Alacritty**, a known limit: unlisted; `alacritty msg` can change its live configuration, key bindings included;
   recommend `ipc_socket = false` under `[general]` in `alacritty.toml`, or foot or xterm; an operator may add
   `ALACRITTY_SOCKET` with `sudo tswap extract rule add terminal-variable ALACRITTY_SOCKET`;
-- the platforms (D7) and that a tswap built before this change refuses a rules file holding the new keys.
+- the platforms (D7) and that a tswap built before this change refuses a rules file holding the new keys (exit 1 on
+  every `extract`), accepted as a loud, fail-closed failure (D1).
 
 B3c's docs text that says the list is fixed, that `rule add` doesn't refuse at `ptrace_scope` 0, or names
 `MultiplexerRefusal`'s one text, is replaced, not kept beside. The test: the existing doc-link, command-reference and
@@ -568,9 +607,8 @@ spelling tests pass.
 
 ## Existing tests
 
-Each of these changes **because the owner's 2026-12-09 decision changes the behaviour it pins**; none is a loosening.
-They need the owner's (or controller's) sanction on #171 before the implementer starts (owner question 1); the commit
-that makes each change names it.
+**Owner-sanctioned 2026-12-09** (on #171): each of these changes because the owner's 2026-12-09 decision changes the
+behaviour it pins; none is a loosening. The commit that makes each change names it as "owner-sanctioned 2026-12-09".
 
 On `origin/main`:
 
@@ -605,14 +643,14 @@ would change is a stop and report.
 | `TswapCore/Extract/TerminalPolicy.cs`, `TerminalMarkers.cs` | new |
 | `TswapCore/Extract/DetectionRulesFile.cs`, `DetectionRulesJson.cs` | edits (D1, D5) |
 | `TswapCli/AttachRuleChecks.cs`, `Commands/ExtractAttachRule.cs`, `Commands/ExtractCommand.cs`, `ExtractReportTemplates.cs`, `CliHost.cs` (the Debug switch's `PtraceScope` only) | edits |
-| `docs/commands.md`, `docs/security-model.md`, `AGENTS.md` | Task 5 |
+| `docs/commands.md`, `docs/security-model.md`, `AGENTS.md`, `docs/design/2026-12-171-bootstrap-design.md` (the note and the row only) | Task 5 |
 | `TswapTests/...` | the new files above; the changes under "Existing tests" |
 
 ## Out of scope
 
 - Making B3c's other checks configurable (`legacy_tiocsti`, the foreground, the paste and byte rules, R5, sudo): they
   stay fixed.
-- Value markers an operator adds (`NAME=value`, such as `TERM_PROGRAM=WarpTerminal`): owner question 2.
+- Prefix or pattern matching of a value marker's value (D1: exact only).
 - Detecting what B3c lists as undetectable (B3c Task 6), and listing Alacritty.
 - macOS and Windows: no effect there (D7).
 
@@ -626,22 +664,24 @@ Manual, after the build, on the spare test machine (Linux 6.17 or later, real su
 2. Inside kitty: the kitty refusal, with the command; `sudo tswap extract rule add allow-terminal kitty`; then the
    warning and the prompt; inside tmux in kitty: tmux's refusal.
 3. `sudo tswap extract rule add terminal-variable ALACRITTY_SOCKET`, then `rule add attach-setting` in Alacritty: the
-   variable refusal.
+   variable refusal. In WezTerm with `WEZTERM_PANE` scrubbed but `TERM_PROGRAM=WezTerm` set, after `sudo tswap extract
+   rule add terminal-variable TERM_PROGRAM=WezTerm`: the variable refusal.
 4. `rule list` shows the built-in terminals line and the four policy lines.
 5. A hand edit with `"attach_ptrace_check": "Refuse"`: every `extract` run and `rule list` say the file isn't valid
    (exit 1 for the run).
 
 ## Questions for the owner
 
-1. **Sanction the assertion changes** under "Existing tests" items 1 and 3-6? They follow from the 2026-12-09
-   decision (new keys, new kinds, named refusals, the rules file read before the chains). Without it, the brief would
-   need the unknown-key text and the usage text left wrong.
-2. **Value markers?** The decision says an operator adds "an environment-variable name, or a comm prefix", so B3d
-   accepts names only. Terminals that identify themselves only by a value (`TERM_PROGRAM=WarpTerminal`,
-   `TERM_PROGRAM=WezTerm`) can't be added. Default: names only; a `NAME=value` form could follow in a later brief.
-3. **Downgrades:** a tswap built before B3d exits 1 on a rules file holding the new keys. Default: accepted (legacy
-   support is low priority; a file without them stays readable by older versions).
+None open. Answered 2026-12-09 (owner and controller, on #171): the assertion changes are sanctioned ("Existing
+tests"); operators can add `NAME=value` markers (D1, D4); an older tswap's exit 1 on the new keys is accepted (D1); the
+design conflict is resolved by the owner's decision, for terminal markers only, and Task 5 notes it in the design.
 
 ## Amendment history
 
 - 2026-12-09: first draft, from the owner's decision on #171.
+- 2026-12-09, owner and controller answers (on #171). Applied: the "Existing tests" changes are owner-sanctioned
+  2026-12-09; value markers `NAME=value` added (D1's syntax, validation and parser-first split at the first `=`, exact
+  value match ignoring ASCII case, D4's byte comparison, D5's add and remove, rows in Tasks 1, 2 and 4, controller
+  check 3); the older-tswap exit 1 stated as accepted (controller ruling, D1, Task 5); Task 5 adds a note to the
+  design's "No file removes a built-in rule" and its rules-file row. A `\u0046OO` test escape the file tool had decoded
+  was put back.
