@@ -583,6 +583,136 @@ Residual risks, stated:
   longer matches), or on a machine where the operator rules aren't applied (Windows, or an unverified or ignored rules
   file).
 
+### Typing an attach entry: what `rule add` establishes
+
+`sudo tswap extract rule add|move attach-setting` (Linux only) records an entry only after the value was typed on a
+terminal, in that terminal's foreground, with no bracketed-paste markers seen and printable ASCII only, with `TIOCSTI`
+closed to every process but root's (`dev.tty.legacy_tiocsti` 0), and with no multiplexer, editor terminal or terminal
+other programs can type into detected in the processes the terminal and the command run under. That is not "typed by
+hand": a terminal without bracketed paste, or one a program switched it off in by writing to it, shows no markers.
+Nothing is read from standard input, so a pipe writes nothing whatever else holds.
+
+**The operator typed it only under two conditions, both needed:**
+1. **The operator's terminal isn't agent-driven.** No agent causes input to arrive in it by any means: typing or
+   pasting into it; wrapping the session (an `expect` or `script` it started, a pty it opened itself); a multiplexer's
+   or terminal's remote control; synthetic keys, or keymap or key-binding changes; changing the terminal's line
+   discipline; replies the terminal itself makes to bytes an agent writes to it; or controlling the processes of the
+   operator's session with ptrace. And no agent reads its screen.
+2. **sudo can't be automated by the agent.** No `NOPASSWD` rule that covers this command (or `ALL`), no
+   `!authenticate`; credentials cached per terminal (`timestamp_type` `tty`, the default since sudo 1.8.21, or
+   `kernel`; per-terminal tickets were the default before as `tty_tickets`, since sudo 1.7.4), never `global` or
+   `ppid`; and no password the agent knows.
+
+Where either fails, an agent can run `sudo tswap extract rule add attach-setting …` inside a pty it controls and type
+the value it read from the file: every check passes there, since its own processes carry no marker. tswap does not
+defend against that; it is a sandbox's or an MCP layer's job.
+
+**A live sudo ticket on the operator's terminal is a way around the purpose, not the letter, for one kind of
+agent.** An agent whose commands run inside your terminal's own session, sharing its controlling terminal (a
+shell-integrated tool, say), can raise the prompt while sudo's cached ticket for that terminal is live (several
+minutes after any sudo there, and `rule add` refreshes it) and draw a question of its own over it. It starts `sudo
+tswap extract rule add …` itself, puts it in the terminal's foreground (a session member that blocks `SIGTTOU` can),
+so the genuine prompt appears on your terminal, and writes its own question over it: whatever you then type and end
+with Enter is compared, and recorded if the agent planted that value. You did type it, but not as an informed
+confirmation. Agents that start each command in a new session without a controlling terminal cannot do this (as
+measured with Claude Code on 2026-12-09: its commands run in a new session with no controlling terminal, `tty_nr` 0,
+and `tty` there says "not a tty"): the ticket is bound to your terminal, which their commands don't have,
+and `rule add` refuses a process without a terminal anyway. If an agent works inside your terminal's session, run
+`sudo -k` before letting it work there, and again after a `rule add`, so no ticket is live while it does.
+
+**sudo, as the checks rely on it** (sudo 1.9.17):
+- `use_pty` is on by default from sudo 1.9.14: sudo runs the command in a new pty, under a second sudo process (the
+  monitor) that leads its session and relays the operator's terminal. So the terminal the checks ask about is sudo's
+  pty. `env_reset` clears tswap's own environment, but sudo's and the monitor's still hold what the operator's shell
+  exported, which is where the multiplexer variables are found.
+- A run in the background (`&`) or in a pipeline refuses (sudo starts the command in the background of its pty, so it
+  isn't in the foreground). `sudo timeout 30 tswap …` prompts under `use_pty`; under `Defaults !use_pty` it refuses
+  unless `timeout --foreground`.
+- **The foreground check is not a barrier on its own.** A process of the session that blocks `SIGTTOU` can make its
+  own group the foreground. What keeps another process's input out under `use_pty` is sudo's relay (the command reads
+  the operator's terminal through sudo) together with `TIOCSTI` being closed.
+- **The ticket.** The sudo ticket of the operator's terminal is shared by every process of that user in the terminal's
+  session, and `rule add` refreshes it. Where an agent's commands run in that session, run `sudo -k` before letting
+  it work there and after a `rule add` (see above).
+- **When sudo starts the command in the background.** sudo's `exec_pty.c` backgrounds the command when sudo isn't its
+  job's leader **and** its standard input isn't the terminal; also when sudo itself runs in the background, when its
+  standard input is a pipe or socket, and under `sudo -b`. So `env sudo …`, `nice sudo …`, a shell function or a script
+  run with the terminal on its standard input prompt normally, while `… &`, a pipeline, `sudo -b`, and a wrapper that
+  isn't the leader and feeds standard input from a pipe or a file (`make`, `xargs`, `script.sh < file`) refuse. Running
+  `sudo tswap extract rule add …` at the shell prompt always works.
+- **sudo's I/O logging.** Where `log_input`, `log_output`, `log_ttyin` or `log_ttyout` is set in sudoers, sudo records the session,
+  and with it the typed value and the record line that shows it; tswap can't prevent that. Leave them off for this
+  command, or treat the I/O logs as holding the setting values typed.
+- These facts are classic sudo's (checked against sudo 1.9.17 and its sources). sudo-rs, which some distributions ship
+  as `sudo`, has not been checked: its pty, background and ticket behaviour may differ.
+
+**What the chain check can't detect**, beyond the conditions above:
+- a terminal or editor that accepts input from other programs but sets none of the checked variables and isn't run
+  under a checked name (tswap can't list them all; using one breaks condition 1). Possibly Warp (`TERM_PROGRAM=Warp`),
+  Terminator and Guake, which were not checked. A multiplexer under another name, or one on another machine reached
+  over `ssh`;
+- one of the checked terminals started by a launcher, wrapper or new-window command that removed its variables
+  (`env -u`, or a terminal configuration an agent edited). `/proc/<pid>/environ` is the environment a process
+  started with, so an `unset` in a shell later changes nothing the check sees;
+- Vim on Debian started through its `vi` or `editor` alternative: its process is then named `vi` or `editor`, which
+  are too broad to refuse. Vim's `:terminal` still sets `VIM_TERMINAL`, so the gap is a Vim session whose terminal
+  isn't `:terminal`;
+- synthetic keyboard input through the display server (`xdotool`, `ydotool`, a compositor's virtual keyboard), which
+  reaches every terminal, and a remapped keyboard;
+- the clipboard, and an operator who takes the expected value from the file or the repository, both the agent's to
+  write: the prompt says so.
+
+**ptrace over the operator's session.** A process of the same user with ptrace rights over the operator's shell or
+terminal (`kernel.yama.ptrace_scope` 0, Fedora's default) can rewrite the variables in an ancestor's `environ` or
+change its process name, so the chain check no longer sees them. Condition 1 rules this out; tswap doesn't refuse at
+0. For operators who use `rule add`, set `kernel.yama.ptrace_scope` to 1 or more (`sudo sysctl -w
+kernel.yama.ptrace_scope=1`, kept in a file under `/etc/sysctl.d/`). Without ptrace, a process name can be changed
+only by the process itself and another process's `environ` not at all, so the markers can't be forged.
+
+**Terminal replies.** A terminal answers some bytes written to it with input. The replies that start with ESC (a
+cursor-position report, device attributes, XTVERSION, an OSC 52 clipboard read) are refused by the printable-ASCII
+rule. An ENQ answerback (xterm's `answerBackString`, set from the user's own X resources) can be printable ASCII and
+pass. Condition 1 rules it out; tswap can't.
+
+**Keystroke-transforming settings.** An X11 keymap change and Alacritty's live configuration (`alacritty msg
+config`, key bindings included) can make the operator's keys send other characters. Under `use_pty`, the operator's
+own terminal's line discipline acts before sudo relays the keys. sudo puts that terminal in raw mode with `cfmakeraw`,
+which clears `ISTRIP` and `IEXTEN` (glibc's leaves `IUCLC` set, but Linux's line discipline lower-cases input only
+with `IEXTEN` set), so a setting made before the command, such as `stty iuclc` or `stty istrip`, changes nothing. A
+process that changes the operator's terminal **during** the prompt is the residual: with `stty iexten iuclc` or
+`stty istrip` on that terminal, the keys arrive transformed, the transformed line is what tswap compares, and it is
+recorded if the file holds that transformed value (one an agent could have planted). sudo doesn't watch for the change
+and tswap can't see the operator's terminal behind sudo's pty; condition 1 rules it out. tswap sets its own terminal
+to a known-clean mode for the read; under `!use_pty`, where that terminal is the operator's, a change to it during the
+read refuses as a take-over (checked after the read, so a change made and undone within it isn't seen).
+
+**Files in the user's home.** That `rule add` under real sudo leaves no root-owned file in the vault user's home rests
+on a manual check (`find ~ -newer <marker> -user root` after a run), accepted as such; the automated tests run as the
+test user. The hardware lock is made as the invoking user under sudo.
+
+**Residuals, stated:**
+- between two steps of the process walk, a parent that dies has its children re-parented, and its pid could in theory
+  be reused; every marker sits on the terminal's own shell or above it, and that shell's death ends the read;
+- under `use_pty`, a sudo whose parent is gone before the walk (re-parented to PID 1 or a subreaper): the operator's
+  shell is in neither chain. What it exported is still in sudo's own `environ`, but a process name above the shell
+  (a `screen`, `dtach` or `abduco` server) and anything the shell held without exporting are not seen;
+- a whole line read in the instant between a resume and the resume handler is returned as the answer; it is input
+  that arrived after the prompt, the operator's only under condition 1;
+- the strings made from the typed answer can't be zeroed (the answer's bytes are);
+- after any signal that ends the process without a handler (`SIGKILL`, or `SIGUSR1`, `SIGUSR2`, `SIGALRM` and the like;
+  under real sudo the command runs as root, so a process of the operator's own user can't send these) or a power loss
+  during the prompt, the terminal stays in the prompt's mode with bracketed paste on until `reset`, and nothing is
+  recorded (the PIN prompts have the same exposure). Every other way a read ends early (a resume, a lost foreground, a
+  changed mode, a terminating signal tswap handles, an error) restores the terminal with `TCSAFLUSH`, which discards
+  what the line discipline holds of the typing not yet read (bytes still on their way from the terminal to it in that
+  instant, which a person's typing never is, are not covered); after an unhandled signal nothing is discarded, so under
+  `!use_pty`, where the terminal is the operator's, a part line typed before it reaches the shell (and, if run, its
+  history);
+- under `!use_pty`, any process of the terminal's session can send `SIGCONT` to the command (the kernel allows it within
+  a session whatever the user), forcing the take-over refusal on every run: a denial, never a recorded value;
+- a Linux virtual console's `TIOCLINUX` selection paste needs `CAP_SYS_ADMIN` on the kernels this runs on, so it is no
+  way in.
+
 ### What `extract` writes
 
 A real `extract` stores each secret it converts and rewrites the YAML or JSON file with markers (a JSON file keeps

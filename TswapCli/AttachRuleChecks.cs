@@ -1,0 +1,508 @@
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using TswapCli.Commands;
+using TswapCore;
+using TswapCore.Agent;
+using TswapCore.Extract;
+
+namespace TswapCli;
+
+/// <summary>
+/// Brief B3c (#171), D3: one process's facts for the chain check. ToString prints the pid only; <see cref="Environ"/> is
+/// zeroed by the check once read.
+/// </summary>
+internal sealed record ProcessFacts(int Pid, int ParentPid, byte[] Comm, byte[] Environ)
+{
+    public override string ToString() => $"ProcessFacts({Pid})";
+}
+
+/// <summary>Brief B3c (#171), D3: the process table the chain check reads (a seam).</summary>
+internal interface IProcessTable
+{
+    /// <summary>A process's parent, <c>comm</c> and <c>environ</c>; null when anything can't be read.</summary>
+    ProcessFacts? Read(int pid);
+
+    /// <summary>The pid in <c>/proc/self/stat</c>'s first field; null when it can't be read.</summary>
+    int? SelfPid();
+}
+
+/// <summary>
+/// Brief B3c (#171), D3: the real table on Linux. <c>/proc/&lt;pid&gt;</c> is opened as a directory and <c>stat</c>, <c>comm</c>
+/// and <c>environ</c> are read with <c>openat</c> relative to it, as <c>PeerIdentity</c> pins a peer: a process that has gone
+/// fails the <c>openat</c> or gives an empty <c>environ</c>, never another process's facts.
+/// </summary>
+internal sealed partial class LinuxProcessTable : IProcessTable
+{
+    private const int MaxStatBytes = 4096;
+    private const int MaxCommBytes = 64;
+
+    private readonly Func<int, string, int, byte[]?>? _reader;
+    private readonly Func<Architecture> _architecture;
+
+    /// <param name="reader">A seam: reads one of a process's files (pid, name, at most this many bytes); null for the real /proc.</param>
+    /// <param name="architecture">A seam: the processor whose open flags the real reads use (null: this process's).</param>
+    public LinuxProcessTable(Func<int, string, int, byte[]?>? reader = null, Func<Architecture>? architecture = null) =>
+        (_reader, _architecture) = (reader, architecture ?? (() => RuntimeInformation.ProcessArchitecture));
+
+    public ProcessFacts? Read(int pid)
+    {
+        if (pid <= 0)
+            return null;
+        if (_reader is { } reader)
+            return Facts(pid, reader(pid, "stat", MaxStatBytes), reader(pid, "comm", MaxCommBytes),
+                reader(pid, "environ", (int)ExtractInputs.MaxFileBytes + 1));
+        var flags = DirectoryFlags();
+        var dir = open($"/proc/{pid.ToString(CultureInfo.InvariantCulture)}", flags);
+        if (dir < 0)
+            return null;
+        try
+        {
+            return Facts(pid, ReadAt(dir, "stat", MaxStatBytes), ReadAt(dir, "comm", MaxCommBytes),
+                ReadAt(dir, "environ", (int)ExtractInputs.MaxFileBytes + 1));
+        }
+        finally
+        {
+            close(dir);
+        }
+    }
+
+    public int? SelfPid()
+    {
+        if (_reader is null)
+            DirectoryFlags(); // review r1 (GLM Minor 3): an unknown processor refuses with its own text before any open
+        var stat = _reader is { } reader ? reader(0, "stat", MaxStatBytes) : ReadPath("/proc/self/stat", MaxStatBytes);
+        if (stat is null)
+            return null;
+        var space = Array.IndexOf(stat, (byte)' ');
+        return space > 0 ? Digits(stat.AsSpan(0, space)) : null;
+    }
+
+    /// <summary>The facts from the three files; null when any is missing or malformed (the environ zeroed then).</summary>
+    internal static ProcessFacts? Facts(int pid, byte[]? stat, byte[]? comm, byte[]? environ)
+    {
+        var parent = stat is null ? null : ParseParent(stat);
+        var name = comm is null ? null : ParseComm(comm);
+        // MiMo r1 F5: zero bytes is a process with no user memory yet (or one that exited): unreadable, never "no markers".
+        if (parent is null || name is null || environ is null || environ.Length == 0 || environ.Length > ExtractInputs.MaxFileBytes)
+        {
+            if (environ is not null)
+                CryptographicOperations.ZeroMemory(environ);
+            return null;
+        }
+        return new ProcessFacts(pid, parent.Value, name, environ);
+    }
+
+    /// <summary><c>stat</c>'s parent: the second field after the last <c>)</c> (comm may hold spaces and parentheses), decimal digits only.</summary>
+    internal static int? ParseParent(byte[] stat)
+    {
+        var close = Array.LastIndexOf(stat, (byte)')');
+        if (close < 0 || Array.IndexOf(stat, (byte)'(') is var open && open < 0 || open > close)
+            return null;
+        var text = System.Text.Encoding.ASCII.GetString(stat.AsSpan(close + 1));
+        var parts = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length >= 2 ? Digits(System.Text.Encoding.ASCII.GetBytes(parts[1])) : null;
+    }
+
+    /// <summary><c>comm</c>: one trailing LF removed, at most 16 bytes, else null.</summary>
+    internal static byte[]? ParseComm(byte[] comm)
+    {
+        var length = comm.Length > 0 && comm[^1] == (byte)'\n' ? comm.Length - 1 : comm.Length;
+        return length is > 0 and <= 16 ? comm[..length] : null;
+    }
+
+    private static int? Digits(ReadOnlySpan<byte> text)
+    {
+        if (text.Length is 0 or > 9)
+            return null;
+        var value = 0;
+        foreach (var b in text)
+        {
+            if (b is < (byte)'0' or > (byte)'9')
+                return null;
+            value = value * 10 + (b - '0');
+        }
+        return value;
+    }
+
+    // Linux open(2) flags (v6.17): O_RDONLY 0, O_CLOEXEC 0x80000 (asm-generic/fcntl.h); O_DIRECTORY 0x10000 on x86-64
+    // (asm-generic) and 0x4000 on arm64 and 32-bit arm (arch/arm64 and arch/arm include/uapi/asm/fcntl.h: 040000).
+    // Any other processor's flags aren't checked, so nothing is opened: the check refuses with ArchitectureRefusal, the text
+    // the docs give for it (review r1, GLM Minor 3: it used to read as ChainUnreadableRefusal).
+    private int DirectoryFlags() => _architecture() switch
+    {
+        Architecture.X64 => 0x10000 | LinuxFileFlags.Cloexec,
+        Architecture.Arm64 or Architecture.Arm or Architecture.Armv6 => 0x4000 | LinuxFileFlags.Cloexec,
+        _ => throw new TswapException(AttachRuleChecks.ArchitectureRefusal),
+    };
+
+    private static byte[]? ReadAt(int dir, string name, int max)
+    {
+        var fd = openat(dir, name, LinuxFileFlags.Cloexec);
+        return fd < 0 ? null : ReadAll(fd, max);
+    }
+
+    private static byte[]? ReadPath(string path, int max)
+    {
+        var fd = open(path, LinuxFileFlags.Cloexec);
+        return fd < 0 ? null : ReadAll(fd, max);
+    }
+
+    /// <summary>Reads at most <paramref name="max"/> bytes and closes the fd; null on a read error.</summary>
+    private static unsafe byte[]? ReadAll(int fd, int max)
+    {
+        try
+        {
+            var buffer = new byte[Math.Min(max, 64 * 1024)];
+            var count = 0;
+            while (count < max)
+            {
+                if (count == buffer.Length)
+                {
+                    var bigger = new byte[Math.Min(max, buffer.Length * 2)];
+                    buffer.AsSpan(0, count).CopyTo(bigger);
+                    CryptographicOperations.ZeroMemory(buffer);
+                    buffer = bigger;
+                }
+                nint n;
+                fixed (byte* p = buffer)
+                    n = read(fd, p + count, (nuint)(buffer.Length - count));
+                if (n < 0)
+                {
+                    if (Marshal.GetLastPInvokeError() == 4)
+                        continue; // EINTR
+                    CryptographicOperations.ZeroMemory(buffer);
+                    return null;
+                }
+                if (n == 0)
+                    break;
+                count += (int)n;
+            }
+            var result = buffer[..count];
+            CryptographicOperations.ZeroMemory(buffer);
+            return result;
+        }
+        finally
+        {
+            close(fd);
+        }
+    }
+
+    [LibraryImport("libc", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int open(string path, int flags);
+
+    [LibraryImport("libc", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int openat(int dirfd, string path, int flags);
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static unsafe partial nint read(int fd, byte* buffer, nuint count);
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static partial int close(int fd);
+}
+
+/// <summary>
+/// Brief B3c (#171), D1 step 1 and D3: the checks of <c>rule add|move attach-setting</c> before the rules file, the vault
+/// and the prompt, in the brief's order; every refusal is a <see cref="TswapException"/> (exit 1) with nothing read or
+/// written. Each seam is an internal static field a test sets inside <see cref="Scope"/>.
+/// </summary>
+internal static class AttachRuleChecks
+{
+    public const string MacOsRefusal =
+        "rule add|move attach-setting needs Linux: macOS can't turn off TIOCSTI, so a process started from this terminal could type the answer.";
+
+    public const string IncompleteRefusal =
+        "rule add|move attach-setting need tswap to prove this is the system's own namespaces, and " + NamespaceProbe.CatchAllReason
+        + ". Nothing was read or written.";
+
+    public const string MountRefusal =
+        "rule add|move attach-setting need tswap to prove this is the system's own mount namespace (Linux 6.17 or later, outside any container): the checks it makes read /proc by path. Nothing was read or written.";
+
+    public const string SudoUserRefusal =
+        "rule add|move attach-setting runs under sudo from the vault user's own login: as root without SUDO_USER (a root login, su, or a service) there is no vault user whose key could check the value. Nothing was read or written.";
+
+    public const string NoInvokingUserRefusal =
+        "rule add|move attach-setting couldn't tell which user ran sudo. Nothing was read or written.";
+
+    public const string TiocstiRefusal =
+        "rule add|move attach-setting needs dev.tty.legacy_tiocsti set to 0, so no process but root can type into this terminal: run sudo sysctl -w dev.tty.legacy_tiocsti=0 and keep it in a file under /etc/sysctl.d/. Nothing was read or written.";
+
+    public const string NoTerminalRefusal =
+        "rule add|move attach-setting asks for the value on a terminal, and this process has none. Nothing was read or written.";
+
+    public const string MultiplexerRefusal =
+        "rule add|move attach-setting refuses to run inside a terminal multiplexer, an editor's terminal or a terminal other programs can type into (tmux, screen, zellij, dtach, abduco, VS Code, JetBrains, kitty, WezTerm, Konsole, Neovim, Vim, Emacs): another program can type there. Run it in a plain terminal. Nothing was read or written.";
+
+    public const string ChainUnreadableRefusal =
+        "rule add|move attach-setting couldn't check the processes this terminal runs under. Nothing was read or written.";
+
+    public const string ArchitectureRefusal =
+        "rule add|move attach-setting doesn't know this processor's open flags, so it can't read the location safely. Nothing was read or written.";
+
+    /// <summary>D4's foreground text: the early check's and the read's <see cref="AnswerOutcome.NotForeground"/>.</summary>
+    public const string ForegroundRefusal =
+        "rule add|move isn't in its terminal's foreground: run it directly from an interactive shell, not in the background (&), not in a pipeline, and not under a wrapper that starts its own process group; nothing was recorded.";
+
+    /// <summary>D7: <c>rule move</c> with one location twice, refused before anything is read.</summary>
+    public const string MoveSameRefusal = "rule move needs two different locations; to confirm a location's value again, use rule add.";
+
+    // ------------------------------------------------------------------ seams
+
+    internal static Func<CommandContext, bool> SudoEscalated = DefaultSudoEscalated;
+    internal static Func<CommandContext, uint?> InvokingUid = DefaultInvokingUid;
+    internal static Func<byte[]?> LegacyTiocsti = DefaultLegacyTiocsti;
+    internal static IProcessTable Processes = new LinuxProcessTable();
+    internal static Func<Architecture> Architecture = DefaultArchitecture;
+
+    /// <summary>D6: a new entry's id, 8 random bytes as 16 lower-case hex (a seam).</summary>
+    internal static Func<string> RandomId = DefaultRandomId;
+
+    private static string DefaultRandomId() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8));
+
+    /// <summary>The one place the command gets its terminal.</summary>
+    internal static Func<CommandContext, ITerminal?> Terminal = DefaultTerminal;
+
+    private static bool DefaultSudoEscalated(CommandContext ctx) => ctx.Env.SudoEscalated;
+
+    private static Architecture DefaultArchitecture() => RuntimeInformation.ProcessArchitecture;
+
+    private static ITerminal? DefaultTerminal(CommandContext ctx) => ctx.Terminal?.Invoke();
+
+    /// <summary>The uid <see cref="CliEnvironment.CheckInvokingUser"/> trusts for <c>SUDO_USER</c>/<c>SUDO_UID</c>; null otherwise.</summary>
+    private static uint? DefaultInvokingUid(CommandContext ctx)
+    {
+        if (OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("SUDO_USER") is not { Length: > 0 } user)
+            return null;
+        var entry = CliEnvironment.CheckInvokingUser(user, Environment.GetEnvironmentVariable("SUDO_UID"), name => UnixPasswd.Lookup(name), out _);
+        return entry?.Uid;
+    }
+
+    private static byte[]? DefaultLegacyTiocsti()
+    {
+        try
+        {
+            return File.ReadAllBytes("/proc/sys/dev/tty/legacy_tiocsti");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Saves every seam (these and the location read's, the command's and the terminal's) and puts each back on dispose.</summary>
+    internal static IDisposable Scope() => new SeamScope();
+
+    private sealed class SeamScope : IDisposable
+    {
+        private readonly Func<CommandContext, bool> _escalated = SudoEscalated;
+        private readonly Func<CommandContext, uint?> _invoking = InvokingUid;
+        private readonly Func<byte[]?> _tiocsti = LegacyTiocsti;
+        private readonly IProcessTable _processes = Processes;
+        private readonly Func<Architecture> _architecture = Architecture;
+        private readonly Func<CommandContext, ITerminal?> _terminal = Terminal;
+        private readonly Action<byte[]>? _zeroed = OperatingSystem.IsWindows() ? null : ControllingTerminal.UnixTty.ZeroedForTests;
+        private readonly Func<string> _randomId = RandomId;
+        private readonly Action? _afterRename = ExtractAttachRule.AfterRename;
+        private readonly AttachLocationRead.ILocationCalls _calls = AttachLocationRead.Calls;
+        private readonly Func<string, string?> _validate = AttachLocationRead.ValidateValue;
+        private readonly Func<IExtractFileFacts, IExtractFileFacts>? _wrap = AttachLocationRead.WrapFactsForTests;
+        private readonly Action<ExtractScanResult>? _result = AttachLocationRead.ResultObserverForTests;
+        private readonly Action<byte[]>? _buffer = AttachLocationRead.BufferObserverForTests;
+
+        public void Dispose()
+        {
+            SudoEscalated = _escalated;
+            InvokingUid = _invoking;
+            LegacyTiocsti = _tiocsti;
+            Processes = _processes;
+            Architecture = _architecture;
+            Terminal = _terminal;
+            if (!OperatingSystem.IsWindows())
+                ControllingTerminal.UnixTty.ZeroedForTests = _zeroed;
+            RandomId = _randomId;
+            ExtractAttachRule.AfterRename = _afterRename;
+            AttachLocationRead.Calls = _calls;
+            AttachLocationRead.ValidateValue = _validate;
+            AttachLocationRead.WrapFactsForTests = _wrap;
+            AttachLocationRead.ResultObserverForTests = _result;
+            AttachLocationRead.BufferObserverForTests = _buffer;
+        }
+    }
+
+    // ------------------------------------------------------------------ the checks
+
+    /// <summary>What the checks hand on: the terminal (the caller disposes it) and the invoking user's uid.</summary>
+    internal sealed record Checked(ITerminal Terminal, uint InvokingUid)
+    {
+        public override string ToString() => "Checked";
+    }
+
+    /// <summary>
+    /// D1 step 1 in order: the platform, the locations' grammar (and <c>rule move</c>'s two different locations), both R5
+    /// proofs, sudo (the verb's own name), the escalation and the invoking user, <c>legacy_tiocsti</c>, the terminal, the
+    /// foreground (B3c's early check), the process chains, the open flags.
+    /// </summary>
+    internal static Checked Check(CommandContext ctx, string verb, IReadOnlyList<string> locations)
+    {
+        var platform = DetectionRulesFile.Current.Platform;
+        if (platform is ProcessHardening.Platform.Windows)
+            throw new TswapException(ExtractCommand.WindowsRefusal);
+        if (platform is not ProcessHardening.Platform.Linux)
+            throw new TswapException(MacOsRefusal);
+        foreach (var location in locations)
+            if (AttachEntry.LocationReason(location) is { } reason)
+                throw new TswapException($"The location isn't valid: it {reason}.");
+        if (locations.Count == 2 && string.Equals(locations[0], locations[1], StringComparison.Ordinal))
+            throw new TswapException(MoveSameRefusal);
+        var proof = NamespaceProbe.Probe();
+        switch (proof.Outcome)
+        {
+            case NamespaceOutcome.Proved:
+                break;
+            case NamespaceOutcome.KernelTooOld:
+                throw new TswapException(ExtractCommand.KernelRefusal);
+            case NamespaceOutcome.ForeignUser:
+                throw new TswapException(ExtractCommand.ForeignNamespaceRefusal);
+            case NamespaceOutcome.MountUnproved:
+                throw new TswapException(MountRefusal);
+            default:
+                throw new TswapException(IncompleteRefusal);
+        }
+        ctx.RequireSudo("extract rule " + verb);
+        if (!SudoEscalated(ctx))
+            throw new TswapException(SudoUserRefusal);
+        if (InvokingUid(ctx) is not { } uid)
+            throw new TswapException(NoInvokingUserRefusal);
+        if (!TiocstiClosed(LegacyTiocsti()))
+            throw new TswapException(TiocstiRefusal);
+        var terminal = Terminal(ctx) ?? throw new TswapException(NoTerminalRefusal);
+        try
+        {
+            if (terminal.InForeground() is not true)
+                throw new TswapException(ForegroundRefusal);
+            Chains(terminal);
+            if (LinuxFileFlags.OpenFlags(Architecture()) is null)
+                throw new TswapException(ArchitectureRefusal);
+            return new Checked(terminal, uid);
+        }
+        catch
+        {
+            terminal.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// D3, parser-first: <c>proc_dobool</c> prints the value through <c>proc_put_long</c> and a line feed, so only the
+    /// exact bytes <c>30 0a</c> mean 0; a missing file, <c>"1\n"</c> or any other bytes refuse.
+    /// </summary>
+    internal static bool TiocstiClosed(byte[]? bytes) => bytes is [0x30, 0x0a];
+
+    /// <summary>
+    /// D3: the own chain (this process's parent up to PID 1) and the session chain (the terminal's session leader up to PID
+    /// 1); <c>/proc/self/stat</c>'s pid must be this process's first, so every pid is in one numbering.
+    /// </summary>
+    private static void Chains(ITerminal terminal)
+    {
+        if (Processes.SelfPid() is not { } self || self != Environment.ProcessId)
+            throw new TswapException(ChainUnreadableRefusal);
+        var facts = Processes.Read(self) ?? throw new TswapException(ChainUnreadableRefusal);
+        CryptographicOperations.ZeroMemory(facts.Environ);
+        Walk(facts.ParentPid);
+        var session = terminal.SessionId() ?? throw new TswapException(ChainUnreadableRefusal);
+        Walk(session);
+    }
+
+    private const int MaxSteps = 256;
+
+    /// <summary>From <paramref name="pid"/> up to PID 1 inclusive; ends at a parent of 0; more than 256 steps is unreadable.</summary>
+    private static void Walk(int pid)
+    {
+        for (var steps = 1; ; steps++)
+        {
+            if (steps > MaxSteps)
+                throw new TswapException(ChainUnreadableRefusal);
+            var facts = Processes.Read(pid) ?? throw new TswapException(ChainUnreadableRefusal);
+            try
+            {
+                // MiMo r1 F5: an environ of zero bytes is unreadable, never "no markers" (the real table returns null for
+                // it already; this holds for any table).
+                if (facts.Environ.Length == 0)
+                    throw new TswapException(ChainUnreadableRefusal);
+                if (Marked(facts))
+                    throw new TswapException(MultiplexerRefusal);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(facts.Environ);
+            }
+            if (pid == 1 || facts.ParentPid == 0)
+                return;
+            pid = facts.ParentPid;
+        }
+    }
+
+    // D3's markers, each from the project's own source or documentation (the brief cites them).
+    private static readonly byte[][] MarkerNames =
+    [
+        .. new[]
+        {
+            "TMUX", "STY", "ZELLIJ", "ZELLIJ_SESSION_NAME", "ZELLIJ_SESSION_ID", "ZELLIJ_SOCKET_DIR", "ABDUCO_SESSION", "ABDUCO_SOCKET",
+            "KITTY_WINDOW_ID", "KITTY_PID", "KITTY_LISTEN_ON", "KITTY_PUBLIC_KEY", "WEZTERM_PANE", "WEZTERM_UNIX_SOCKET",
+            "KONSOLE_DBUS_SERVICE", "KONSOLE_DBUS_SESSION", "KONSOLE_DBUS_WINDOW", "KONSOLE_VERSION", "NVIM", "NVIM_LISTEN_ADDRESS",
+            "VIM_TERMINAL", "INSIDE_EMACS",
+        }.Select(System.Text.Encoding.ASCII.GetBytes),
+    ];
+
+    private static readonly (byte[] Name, byte[] Value)[] MarkerValues =
+    [
+        ("TERM_PROGRAM"u8.ToArray(), "vscode"u8.ToArray()),
+        ("TERMINAL_EMULATOR"u8.ToArray(), "JetBrains-JediTerm"u8.ToArray()),
+    ];
+
+    // The comm prefixes, ignoring ASCII case (controller ruling 2026-12-08 on the fact check: the rule stands, the names
+    // it meets are): tmux renames itself "tmux: server" or "tmux: client" (compat/setproctitle.c, prctl(PR_SET_NAME));
+    // screen's comm stays "screen" ("SCREEN" is only its rewritten argv[0]); Emacs runs as emacs-<version> from upstream's
+    // make install, as emacs-<variant> or emacs-<version>-<variant> on Fedora (emacs-pgtk; emacs-31.1-gtk+x11 is cut to
+    // 15 bytes) and as emacs-gtk, emacs-nox, emacs-lucid or emacs-pgtk on Debian; Debian's Vim runs as vim.basic or
+    // vim.gtk3. Debian's vi and editor alternatives are not markers (too broad): Vim's :terminal still sets VIM_TERMINAL.
+    private static readonly byte[][] MarkerComms =
+    [
+        .. new[] { "tmux", "screen", "zellij", "dtach", "abduco", "kitty", "konsole", "wezterm", "nvim", "vim", "gvim", "emacs" }
+            .Select(System.Text.Encoding.ASCII.GetBytes),
+    ];
+
+    /// <summary>
+    /// D3's detection on one process, as bytes, never decoded: an exact marker name (case-sensitive, any value, with or
+    /// without <c>=</c>), a <c>TERM_PROGRAM</c> or <c>TERMINAL_EMULATOR</c> entry whose value matches ignoring ASCII case (every
+    /// such entry looked at), or a <c>comm</c> that starts with a marker name ignoring ASCII case.
+    /// </summary>
+    internal static bool Marked(ProcessFacts facts)
+    {
+        foreach (var comm in MarkerComms)
+            if (facts.Comm.Length >= comm.Length && Ascii.EqualsIgnoreCase(facts.Comm.AsSpan(0, comm.Length), comm))
+                return true;
+        var environ = facts.Environ.AsSpan();
+        while (environ.Length > 0)
+        {
+            var end = environ.IndexOf((byte)0);
+            var entry = end < 0 ? environ : environ[..end];
+            environ = end < 0 ? [] : environ[(end + 1)..];
+            if (entry.Length == 0)
+                continue;
+            var equals = entry.IndexOf((byte)'=');
+            var name = equals < 0 ? entry : entry[..equals];
+            foreach (var marker in MarkerNames)
+                if (name.SequenceEqual(marker))
+                    return true;
+            if (equals < 0)
+                continue;
+            var value = entry[(equals + 1)..];
+            foreach (var (markerName, markerValue) in MarkerValues)
+                if (name.SequenceEqual(markerName) && Ascii.EqualsIgnoreCase(value, markerValue))
+                    return true;
+        }
+        return false;
+    }
+}

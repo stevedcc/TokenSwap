@@ -60,10 +60,14 @@ public sealed class PlannedIndex : IDisposable
 
     public SecretMatcher Matcher { get; }
 
+    /// <summary>Brief B3c (#171), D5.6: test accessor, true once <see cref="Dispose"/> ran.</summary>
+    internal bool Disposed { get; private set; }
+
     public void Dispose()
     {
         _keys.Dispose();
         CryptographicOperations.ZeroMemory(_key);
+        Disposed = true;
     }
 
     public override string ToString() => $"PlannedIndex({Count} values)";

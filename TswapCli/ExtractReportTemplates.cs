@@ -190,6 +190,19 @@ internal static class ReportTemplates
         ["value-changed"] = "the value, or the vault key, differs from the one typed at rule add; if the setting is right, add the location again",
     };
 
+    /// <summary>
+    /// Brief B3c (#171), D5.7: why a location can't have an attach entry, as the <c>&lt;text&gt;</c> of
+    /// <c>AttachLocationRead.CantAttach</c> (GLM r4 M3: the note constants aren't these sentences).
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, string> LocationRefusalTexts = new Dictionary<string, string>
+    {
+        ["not-in-file"] = "there is no value at this location in the file",
+        ["not-a-setting-key"] = NoteTexts["not-a-setting-key"],
+        ["never-suggest"] = "the value there may be a secret",
+        ["no-shape"] = NoteTexts["no-shape"],
+        ["field-value"] = "the value there can't be held in a field",
+    };
+
     public const string NeverSuggestNote =
         "the value there may be a secret; if this value is a secret, remove the entry: sudo tswap extract rule remove attach-setting '<x>'";
     public const string NeverSuggestNoteUnprintable =
@@ -329,6 +342,37 @@ internal static class ReportTemplates
     /// </summary>
     public static IReadOnlyList<string> ExceptionLines { get; } = BuildExceptions();
 
+    /// <summary>
+    /// Brief B3c (#171), D1: every text rule add|move attach-setting throws or prints on stdout after the vault opens, a
+    /// pinned copy (AttachRuleTemplatesTests produces each through the command). <c>&lt;x&gt;</c> is a location or a path;
+    /// <c>&lt;reason&gt;</c> one of <see cref="FileReason"/>'s texts. <see cref="AttachRuleChecks.ForegroundRefusal"/> is in
+    /// <see cref="ExceptionLines"/> too (GLM r3 M5): the early check gives it before the vault opens, the read after.
+    /// </summary>
+    public static IReadOnlyList<string> AttachRuleLines { get; } =
+    [
+        "cancelled; nothing was recorded.",
+        "the terminal was taken over during the read; nothing was recorded.",
+        "that answer was pasted or held control characters; type the value by hand. Nothing was recorded.",
+        "the value typed doesn't match the value at <x>; nothing was recorded. If you typed it from the file, the file may have been changed: check it against a source the agent can't write.",
+        "'<x>' was recorded in attach_settings, but its confirmation couldn't be shown; check it with tswap extract rule list.",
+        "rule add|move isn't in its terminal's foreground: run it directly from an interactive shell, not in the background (&), not in a pipeline, and not under a wrapper that starts its own process group; nothing was recorded.",
+        "<x>'s file isn't its own real path (a link or a moved file); nothing was read.",
+        "<x> isn't a regular file; nothing was opened.",
+        "<x>'s file isn't one extract reads (<reason>); its entry would never act. Nothing was recorded.",
+        "<x> holds a tswap marker: an earlier run stored this value. Take it back first (see \"Taking a stored value back\").",
+        "<x> can't have an attach entry: there is no value at this location in the file. Nothing was recorded.",
+        "<x> can't have an attach entry: the value there isn't under a secret word key ending in a setting word. Nothing was recorded.",
+        "<x> can't have an attach entry: the value there may be a secret. Nothing was recorded.",
+        "<x> can't have an attach entry: the value there doesn't have a setting's shape. Nothing was recorded.",
+        "<x> can't have an attach entry: the value there can't be held in a field. Nothing was recorded.",
+        "Added '<x>' to attach_settings in <x>.",
+        "'<x>' already holds this value in attach_settings; nothing changed.",
+        // Brief B3c (#171), D7: rule move's.
+        "the value typed doesn't match the value recorded for <x>, or the vault key changed; nothing was recorded. Use rule add at the new location.",
+        "the rules changed while rule move ran; nothing was recorded. Run it again.",
+        "Moved '<x>' to '<x>' in attach_settings in <x>.",
+    ];
+
     /// <summary>The attach-entry reasons, normalised to <c>&lt;r&gt;</c>.</summary>
     public static readonly IReadOnlyList<string> AttachReasons =
     [
@@ -338,7 +382,7 @@ internal static class ReportTemplates
 
     private static List<string> BuildExceptions()
     {
-        const string ScanUsage = "Usage: tswap extract [--dry-run] [--json] [--prefix P] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text>";
+        const string ScanUsage = "Usage: tswap extract [--dry-run] [--json] [--prefix P] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text> | extract rule move attach-setting <old> <new>";
         var lines = new List<string>
         {
             Commands.ExtractCommand.PrivilegeRefusal, Commands.ExtractCommand.PrefixEmpty, ScanUsage,
@@ -346,9 +390,9 @@ internal static class ReportTemplates
             string.Format(ExtractPlan.VerifyFailedFormat, "<x>"),
             "The vault changed while extract ran ('<x>'); nothing was written. Run extract again.", ExtractWrite.VaultStageFailed,
             ExtractWrite.VaultWriteFailed,
-            "Usage: tswap extract rule list | sudo tswap extract rule <add|remove> <key-word|value-prefix|exclude-key|exclude-path> <text> | sudo tswap extract rule remove attach-setting <location>\n"
+            "Usage: tswap extract rule list | sudo tswap extract rule <add|remove> <key-word|value-prefix|exclude-key|exclude-path> <text> | sudo tswap extract rule remove attach-setting <location> | sudo tswap extract rule add attach-setting <location> | sudo tswap extract rule move attach-setting <old location> <new location>\n"
                 + Commands.ExtractCommand.HelpSentence,
-            Commands.ExtractCommand.NotInThisVersion, Commands.ExtractCommand.WindowsRefusal, Commands.ExtractCommand.ForeignNamespaceRefusal,
+            Commands.ExtractCommand.WindowsRefusal, Commands.ExtractCommand.ForeignNamespaceRefusal,
             Commands.ExtractCommand.KernelRefusal,
             "The 'extract rule add' command requires sudo.\nRun: sudo tswap extract rule add ...",
             "<x>: no such file or folder; nothing was read.",
@@ -358,6 +402,15 @@ internal static class ReportTemplates
             "A key-word " + DetectionRulesFile.WordsRule, "A exclude-key " + DetectionRulesFile.WordsRule,
             "A value-prefix " + DetectionRulesFile.PrefixRule, "A exclude-path " + DetectionRulesFile.PathRule,
             "The key-word is empty.", "The location isn't valid: it <r>.",
+            // Brief B3c (#171), D1: rule add|move attach-setting's refusals before the vault opens.
+            AttachRuleChecks.MacOsRefusal, AttachRuleChecks.IncompleteRefusal, AttachRuleChecks.MountRefusal, AttachRuleChecks.SudoUserRefusal,
+            AttachRuleChecks.NoInvokingUserRefusal, AttachRuleChecks.TiocstiRefusal, AttachRuleChecks.NoTerminalRefusal,
+            AttachRuleChecks.ForegroundRefusal, AttachRuleChecks.MultiplexerRefusal, AttachRuleChecks.ChainUnreadableRefusal,
+            AttachRuleChecks.ArchitectureRefusal,
+            // Brief B3c (#171), D7: rule move's refusals before the vault opens.
+            AttachRuleChecks.MoveSameRefusal, "<x> has no attach entry; nothing was recorded.",
+            "<x> has an attach entry already; remove it first or use rule add there. Nothing was recorded.",
+            "The 'extract rule move' command requires sudo.\nRun: sudo tswap extract rule move ...",
         };
         string[] validation =
         [

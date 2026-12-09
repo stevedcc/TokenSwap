@@ -953,7 +953,7 @@ Replace inline secrets with # tswap: comments
 ### extract
 
 ```
-tswap extract [--dry-run] [--json] [--prefix P] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text>
+tswap extract [--dry-run] [--json] [--prefix P] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text> | extract rule move attach-setting <old> <new>
 ```
 
 Find secrets in YAML and JSON files (never prints a value)
@@ -1345,7 +1345,7 @@ into `-`; over 64 characters a name is shortened with a hash; the same value twi
 
 **Settings beside a secret.** A value such as `token_url`, `auth_host` or `password_length` next to a secret is stored
 as a secret too, and listed under "Possibly settings" with the rule an operator can add to keep it as a field on that
-secret instead (`sudo tswap extract rule add attach-setting '<file>#<key path>@<document>'`, not in this version). Nothing is ever suggested for a value that may be a secret.
+secret instead (`sudo tswap extract rule add attach-setting '<file>#<key path>@<document>'`, see [Adding an attach entry](#adding-an-attach-entry-rule-add-and-rule-move)). Nothing is ever suggested for a value that may be a secret.
 
 **Attaching a setting.** Where the operator's rules are applied (Linux and macOS) and hold an `attach_settings` entry
 for a location, a real run keeps that value in place and writes it as a field on the secret beside it, instead of
@@ -1410,10 +1410,124 @@ folder above it and the file itself are root's and not writable by group or othe
 prove it runs in the system's own user and mount namespaces (Linux 6.17 or later, on the host, outside any
 container): elsewhere it says so, applies its built-in rules only and exits at least 2. Windows reads no rules file.
 `tswap extract rule list` shows the built-in lists, the operator file (never an attach entry's MAC) and the current
-work tree's file. `sudo tswap extract rule add|remove key-word|value-prefix|exclude-key|exclude-path <text>` and
-`sudo tswap extract rule remove attach-setting <location>` change it. A rule is a word or a short prefix, never a
-whole value: it sits in argv, your shell history and a world-readable file. A repository may hold
-`.tswap/detection.json` at its work tree's root with `key_words` only; anything else in it stops the run.
+work tree's file. `sudo tswap extract rule add|remove key-word|value-prefix|exclude-key|exclude-path <text>`,
+`sudo tswap extract rule remove attach-setting <location>` and `sudo tswap extract rule add|move attach-setting` (below)
+change it. A rule is a word or a short prefix, never a whole value: it sits in argv, your shell history and a
+world-readable file. A repository may hold `.tswap/detection.json` at its work tree's root with `key_words` only;
+anything else in it stops the run.
+
+### Adding an attach entry (rule add and rule move)
+
+`sudo tswap extract rule add attach-setting '<file>#<key path>@<document>'` makes an `attach_settings` entry: you type
+the value you expect at that location, on the terminal, and tswap records its `value_mac` under a key derived from
+your vault key (never the value). `sudo tswap extract rule move attach-setting '<old location>' '<new location>'`
+moves an entry to where its clone moved, keeping its `id` (so the field's label `extract:<id>`); you type the value
+again and it must match the old entry's MAC. Linux only: on macOS both refuse (`rule add|move attach-setting needs
+Linux: macOS can't turn off TIOCSTI, so a process started from this terminal could type the answer.`), on Windows they
+refuse as every `rule add` does. Nothing is read from standard input: `echo … | sudo tswap extract rule add …` writes
+nothing.
+
+**What it checks first, and the remedy for each refusal.** Nothing is read or written before all of these pass, in
+this order:
+- the location's grammar (`The location isn't valid: …`);
+- both namespaces proved (Linux 6.17 or later, on the host, outside any container; inside one, run it on the host);
+- sudo from the vault user's own login: `sudo` (or `sudo -i`) sets `SUDO_USER`, whose vault key checks the value; a
+  root login, `su` or a service refuses, as does a `SUDO_USER` whose `SUDO_UID` doesn't match;
+- `dev.tty.legacy_tiocsti` is `0`, so no process but root can push keystrokes into a terminal: run
+  `sudo sysctl -w dev.tty.legacy_tiocsti=0` and keep it in a file under `/etc/sysctl.d/`;
+- a controlling terminal, and this command in its foreground: run it directly from an interactive shell, not in the
+  background (`&`), not in a pipeline (`… | cat`, `echo … |`), not with `sudo -b`, and not under a wrapper that isn't
+  the job's leader and feeds standard input from a pipe or a file (`make`, `xargs`, `script.sh < file`): sudo starts
+  the command in the background then. `env sudo`, `nice sudo`, a shell function or a script run with the terminal on
+  its standard input prompt normally; running `sudo tswap …` at the prompt itself always works;
+- no terminal multiplexer, editor terminal or terminal that other programs can type into, in the processes this
+  command and its terminal run under (its own parents, and the terminal's session leader and its parents, up to
+  PID 1). Refused: tmux (its processes are named `tmux: server` and `tmux: client`), screen, zellij, dtach, abduco,
+  VS Code (`TERM_PROGRAM=vscode`), JetBrains (`TERMINAL_EMULATOR=JetBrains-JediTerm`), kitty, WezTerm, Konsole,
+  Neovim, Vim and Emacs (as `emacs`, `emacs-<version>` from a source install, `emacs-pgtk`, `emacs-nox` and the other
+  Fedora and Debian names, all starting `emacs`; Debian's Vim as `vim.basic` or `vim.gtk3`). Each sets a variable
+  other programs use to type into it (`TMUX`, `STY`, `ZELLIJ*`, `ABDUCO_*`, `KITTY_*`, `WEZTERM_PANE`,
+  `WEZTERM_UNIX_SOCKET`, `KONSOLE_DBUS_*`, `KONSOLE_VERSION`, `NVIM`, `NVIM_LISTEN_ADDRESS`, `VIM_TERMINAL`,
+  `INSIDE_EMACS`) or owns the shell under its own name. Run it in a plain terminal. A process of either chain that
+  can't be read (one started with `env -i`, say) also refuses: run it without `env -i`;
+- this processor's open flags known (x86-64, arm64, 32-bit arm).
+
+Then it reads the operator rules file (it must be trusted and valid), opens your vault read-only (the same unlock as any
+command; a vault with records that have no fingerprints yet refuses until `sudo tswap vault reindex`), and reads the
+location's file once, as root, without following a link: it must be its own real path, a regular file, and one
+`extract` reads (your own, one hard link, writable, YAML or JSON, not a Helm template or excluded). The value there
+must be one `extract` would suggest as a setting, apart from having a secret beside it: under a secret word key ending
+in a setting word, with a setting's shape, not possibly a secret (not a stored value, not holding one, not equal to
+another value the run would store), and one a field can hold. A value with a tswap marker (an earlier run stored it)
+refuses: see [Taking a stored value back](#taking-a-stored-value-back). The repository's `.tswap/detection.json` is
+never read here (root would be reading a file an agent can write), so a key word only that file adds can't get an
+entry.
+
+**The prompt.** tswap turns on bracketed paste, then asks you to type the value by hand and from memory, without echo:
+if you have to open the file or the repository to find it, cancel, and take it from a source the agent can't write. An
+empty line, or Ctrl+D on an empty line, cancels (`cancelled; nothing was recorded.`). After part of a line, Ctrl+D
+doesn't cancel: those characters are kept, and a second Ctrl+D (or Enter) ends the answer with them, compared like any
+other. A pasted answer, or one holding any character
+outside printable ASCII (an escape sequence a terminal sends in reply to a query included), refuses: type the value by
+hand. A typed value that differs from the file's refuses without saying either one. Ctrl+Z, then `fg`, ends the read
+(`the terminal was taken over during the read; nothing was recorded.`): run it again. A read that ends early discards
+what the terminal holds of the typing not yet read. After a signal that ends the process without a handler (`SIGKILL`, say) or a power loss
+during the prompt, it doesn't: the terminal stays in the prompt's mode with bracketed paste on, nothing is recorded,
+and `reset` puts it right.
+
+**The record line.** Once the entry is written, tswap shows it on the terminal only, never on stdout or stderr:
+`Recorded <location> = <value>, beside <key path>[, <key path>…].` (or `beside no secret yet (it attaches once one is
+there).`); `rule move` shows `Moved <old> to <new> = <value>, beside …`. stdout gets `Added '<location>' to
+attach_settings in <rules file>.` (or `Moved … in attach_settings in …`) without the value. Adding a location again
+with the same value changes nothing (`… already holds this value in attach_settings; nothing changed.`); with another
+value it keeps the entry's `id` and replaces its MAC. If the entry was written but a line couldn't be shown, the exit is
+3 (`… was recorded in attach_settings, but its confirmation couldn't be shown; check it with tswap extract rule list.`).
+If an agent's commands run inside this terminal's session, run `sudo -k` before letting it work there and after a
+`rule add`: while the terminal's sudo ticket is live, such an agent can start the command itself and raise the real
+prompt under a question of its own (see below). sudo's I/O logging (`log_input`, `log_output`, `log_ttyin`, `log_ttyout`), where it is on, records the
+typed value and the record line. These sudo facts are classic sudo's; sudo-rs hasn't been checked.
+
+**After a clone moved.** Before any run at the new place, `rule move` keeps the label and the next run attaches. If you
+`rule add` the new location instead, the field the old entry wrote keeps its label `extract:<old id>` and the run keeps
+it (`field-kept`) and converts the value; to hand the field over first, `tswap field unset NAME FIELD`, then
+`tswap field set NAME FIELD=<value> --by extract:<new id>` (a `field set` of the value the field already holds changes
+nothing, so it doesn't hand the label over on its own). After a run has stored the value at the new place, take it back
+first (below).
+
+**What the checks establish, and what they can't.** An entry is recorded only after its value was typed on a terminal,
+in that terminal's foreground, with no bracketed-paste markers seen and printable ASCII only, with `TIOCSTI` closed to
+every process but root's, and with none of the terminals above detected. That the typing was **yours** holds only when
+both:
+1. **your terminal isn't agent-driven**: nothing causes input to arrive in it by any means (typing or pasting into it,
+   wrapping your session in an `expect`, `script` or pty of its own, a terminal's or multiplexer's remote control,
+   synthetic keys or a changed keymap, changing its line discipline, replies your terminal makes to bytes written to
+   it, or controlling your session's processes with ptrace), and nothing reads its screen; and
+2. **sudo can't be automated by the agent**: no `NOPASSWD` rule that covers this command (or `ALL`), no
+   `!authenticate`, `timestamp_type` `tty` (the default) or `kernel`, never `global` or `ppid`, and no password the
+   agent knows.
+
+Where either fails, an agent can run the command in a pty it controls and type the value it read from the file: every
+check passes there. tswap doesn't defend against that; a sandbox or an MCP layer does. And an agent whose commands run
+inside your terminal's own session (sharing its controlling terminal), such as a shell-integrated tool, can raise the
+prompt while sudo's cached ticket is live and draw a question of its own over it: what you type in answer is compared,
+and recorded if the agent planted it. Agents that start their commands in a new session without a controlling terminal
+cannot (as measured with Claude Code on 2026-12-09: its commands run in a new session with no controlling terminal,
+`tty_nr` 0): the ticket is bound to your terminal, and `rule add` refuses a process without one. For
+an agent that works in your terminal's session, run `sudo -k` before letting it work there, and after a `rule add`. The details, and what the
+checks can't detect, are in [security-model.md](security-model.md#typing-an-attach-entry-what-rule-add-establishes).
+
+### Taking a stored value back
+
+To turn a value that an earlier run stored as secret `S` into a field:
+1. check that `S` holds nothing else: its `consumers` field lists every place `extract` recorded. Deleting `S` breaks
+   every other marker that fills from it, and a value used as a secret elsewhere is not a setting;
+2. read it with `sudo tswap get S` and put it back in the file in place of the marker;
+3. delete `S` with `sudo tswap delete S` (`rule add` and the fill-time check refuse a value the vault holds);
+4. `sudo tswap extract rule add attach-setting '<location>'`, typing the value (or `rule move`, for an entry whose
+   clone moved);
+5. run `extract`.
+
+If `rule add` refuses or you abandon it, nothing is lost: the value is in the file, and the next run stores it again.
 
 ## Environment variables
 

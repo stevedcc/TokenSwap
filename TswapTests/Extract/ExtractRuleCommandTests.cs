@@ -172,7 +172,13 @@ public class ExtractRuleCommandTests
 
     private const string Usage =
         "Usage: tswap extract rule list | sudo tswap extract rule <add|remove> <key-word|value-prefix|exclude-key|exclude-path> <text> | " +
-        "sudo tswap extract rule remove attach-setting <location>\n" + ExtractCommand.HelpSentence;
+        "sudo tswap extract rule remove attach-setting <location> | sudo tswap extract rule add attach-setting <location> | " +
+        "sudo tswap extract rule move attach-setting <old location> <new location>\n" + ExtractCommand.HelpSentence;
+
+    // Brief B3c (#171): declared before ExceptionRowList, which reads it during static initialisation.
+    private static readonly string[] AttachAdd = ["add", "attach-setting", "/srv/a.yaml#token_url@1"];
+    private const string L1 = "/srv/a/a.yaml#token_url@1", L2 = "/srv/b/a.yaml#token_url@1";
+    private static readonly string[] AttachMove = ["move", "attach-setting", L1, L2];
 
     /// <summary>Every refusal the <c>rule</c> commands throw; Task 8's drift test replays them.</summary>
     internal static readonly IReadOnlyList<ExceptionRow> ExceptionRowList =
@@ -182,8 +188,6 @@ public class ExtractRuleCommandTests
         new("usage-missing-text", ["add", "key-word"], null, Usage),
         new("usage-kind", ["add", "nonsense", "x"], null, Usage),
         new("usage-remove-attach", ["remove", "attach-setting"], null, Usage),
-        new("not-in-this-version-add", ["add", "attach-setting", "/a#k@1"], null, ExtractCommand.NotInThisVersion),
-        new("not-in-this-version-move", ["move", "attach-setting", "/a#k@1", "/b#k@1"], null, ExtractCommand.NotInThisVersion),
         new("windows", ["add", "key-word", "zz"], f => f.Platform = ProcessHardening.Platform.Windows, ExtractCommand.WindowsRefusal),
         new("r5-foreign", ["list"], f => f.Calls = FakeNamespaceCalls.ForeignUser(), ExtractCommand.ForeignNamespaceRefusal),
         new("r5-kernel", ["add", "key-word", "zz"], f => f.Calls = new FakeNamespaceCalls { OpenErrno = 38 }, ExtractCommand.KernelRefusal),
@@ -277,10 +281,85 @@ public class ExtractRuleCommandTests
             f.WriteRules("{}");
             Held = UnixLockFile.TryTake(f.LockPath, out _);
         }, DetectionRulesFile.BusyText),
+        // Brief B3c (#171), D1: rule add attach-setting's refusals before the vault opens (input only; each check a seam).
+        new("attach-macos", AttachAdd, f => Attach(f, ProcessHardening.Platform.MacOs), AttachRuleChecks.MacOsRefusal),
+        new("attach-incomplete", AttachAdd, f => Attach(f, calls: new FakeNamespaceCalls { OpenErrno = 1 }), AttachRuleChecks.IncompleteRefusal),
+        new("attach-mount", AttachAdd, f => Attach(f, calls: new FakeNamespaceCalls { MountInode = 0xF0000002 }), AttachRuleChecks.MountRefusal),
+        new("attach-sudo-user", AttachAdd, f => Attach(f, then: () => AttachRuleChecks.SudoEscalated = _ => false), AttachRuleChecks.SudoUserRefusal),
+        new("attach-invoking", AttachAdd, f => Attach(f, then: () => AttachRuleChecks.InvokingUid = _ => null), AttachRuleChecks.NoInvokingUserRefusal),
+        new("attach-tiocsti", AttachAdd, f => Attach(f, then: () => AttachRuleChecks.LegacyTiocsti = () => [0x31, 0x0a]), AttachRuleChecks.TiocstiRefusal),
+        new("attach-terminal", AttachAdd, f => Attach(f, then: () => AttachRuleChecks.Terminal = _ => null), AttachRuleChecks.NoTerminalRefusal),
+        new("attach-foreground", AttachAdd, f => Attach(f, foreground: false), AttachRuleChecks.ForegroundRefusal),
+        new("attach-multiplexer", AttachAdd, f => Attach(f, then: () => AttachRuleChecks.Processes =
+            FakeProcessTable.Clean().With(900, 1, environ: "TMUX=x\0")), AttachRuleChecks.MultiplexerRefusal),
+        new("attach-chain", AttachAdd, f => Attach(f, then: () => AttachRuleChecks.Processes =
+            FakeProcessTable.Clean().With(900, 1, environ: null)), AttachRuleChecks.ChainUnreadableRefusal),
+        new("attach-architecture", AttachAdd, f => Attach(f, then: () => AttachRuleChecks.Architecture = () => Architecture.Wasm),
+            AttachRuleChecks.ArchitectureRefusal),
+        // Brief B3c (#171), D7: rule move's refusals before the vault opens.
+        new("attach-move-same", ["move", "attach-setting", L1, L1], f => Attach(f), AttachRuleChecks.MoveSameRefusal),
+        new("attach-move-no-old", AttachMove, f =>
+        {
+            Attach(f);
+            f.WriteRules("{}");
+        }, L1 + " has no attach entry; nothing was recorded."),
+        new("attach-move-new-taken", AttachMove, f =>
+        {
+            Attach(f);
+            f.WriteRules($$"""{"attach_settings": [{"id": "0123456789abcdef", "location": "{{L1}}", "value_mac": "{{Mac}}"},""" +
+                $$"""{"id": "fedcba9876543210", "location": "{{L2}}", "value_mac": "{{Mac}}"}]}""");
+        }, L2 + " has an attach entry already; remove it first or use rule add there. Nothing was recorded."),
+        new("requires-move", AttachMove, f =>
+        {
+            Attach(f);
+            f.Machine.Sudo = false;
+        }, "The 'extract rule move' command requires sudo.\nRun: sudo tswap extract rule move ...", NeedsUnprivileged: true),
+        new("attach-rules-untrusted", AttachAdd, f =>
+        {
+            Attach(f);
+            f.WriteRules("{}");
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(f.RulesPath, (UnixFileMode)0x1B6);
+        }, DetectionRulesFile.Refusal("<x> is writable by its group or others")),
     ];
 
-    /// <summary>A lock a row holds for its run (the busy row), released after it.</summary>
-    internal static FileStream? Held;
+    /// <summary>
+    /// Brief B3c (#171): every check of rule add|move attach-setting passing, inside a <see cref="AttachRuleChecks.Scope"/>
+    /// held in <see cref="Held"/> (both tests dispose it), then <paramref name="then"/>; the location read throws on any call.
+    /// </summary>
+    internal static void Attach(RuleFixture f, ProcessHardening.Platform platform = ProcessHardening.Platform.Linux,
+        FakeNamespaceCalls? calls = null, bool foreground = true, Action? then = null)
+    {
+        Held = AttachRuleChecks.Scope();
+        f.Platform = platform;
+        if (calls is not null)
+            f.Calls = calls;
+        var terminal = new FakeTerminal { Session = 900, Foreground = foreground };
+        AttachRuleChecks.SudoEscalated = _ => true;
+        AttachRuleChecks.InvokingUid = _ => 1000;
+        AttachRuleChecks.LegacyTiocsti = () => [0x30, 0x0a];
+        AttachRuleChecks.Processes = FakeProcessTable.Clean();
+        AttachRuleChecks.Architecture = () => Architecture.X64;
+        AttachRuleChecks.Terminal = _ => terminal;
+        AttachLocationRead.Calls = new NoLocationCalls();
+        then?.Invoke();
+    }
+
+    /// <summary>Brief B3c (GLM r4 M11): a location read that throws on any call, so "no location read" is proved by a row passing.</summary>
+    private sealed class NoLocationCalls : AttachLocationRead.ILocationCalls
+    {
+        private static Exception Read() => new InvalidOperationException("the location was read");
+        public string? RealPath(string path) => throw Read();
+        public AttachLocationRead.Statx? StatxPath(string path) => throw Read();
+        public int Open(string path, int flags) => throw Read();
+        public AttachLocationRead.Statx? StatxFd(int fd) => throw Read();
+        public string? ReadLink(string path) => throw Read();
+        public int Read(int fd, Span<byte> into) => throw Read();
+        public void Close(int fd) => throw Read();
+    }
+
+    /// <summary>A lock a row holds for its run (the busy row), released after it; from B3c also a row's seam scope.</summary>
+    internal static IDisposable? Held;
 
     public static TheoryData<string> ExceptionRows() => new(ExceptionRowList.Select(r => r.Name));
 
@@ -466,22 +545,6 @@ public class ExtractRuleCommandTests
         using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(f.RulesPath));
         Assert.Equal(["/srv/a.yaml#token_host@1"],
             doc.RootElement.GetProperty("attach_settings").EnumerateArray().Select(e => e.GetProperty("location").GetString()));
-    }
-
-    [Fact]
-    public void RuleAddAttachSetting_RefusesInThisVersion()
-    {
-        var fs = new FakeRulesFileSystem().WithFile("{}");
-        using var m = new FleetMachine("rule-attach");
-        using var _ = new RulesSeams(RulesSeams.Fake(fs));
-        foreach (var args in new[] { new[] { "add", "attach-setting", "/a#k@1" }, ["move", "attach-setting", "/a#k@1", "/b#k@1"] })
-        {
-            var (exit, stdout, stderr) = ExtractTestText.Run(m, ["extract", "rule", .. args]);
-            Assert.Equal(1, exit);
-            Assert.Equal("", stdout);
-            Assert.Contains(ExtractCommand.NotInThisVersion, stderr);
-        }
-        Assert.Empty(fs.Asked);
     }
 
     // ---------------------------------------------------------------- R5

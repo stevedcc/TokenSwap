@@ -1365,6 +1365,11 @@ public class EndToEndTests : IClassFixture<TswapBinaryFixture>, IDisposable
 
         private static int Count(string text, string part) => text.Split(part).Length - 1;
 
+        /// <summary>Brief B3c (#171), review r1: a failed wait doesn't print the terminal's text (it may hold a value).</summary>
+        public bool Quiet { get; init; }
+
+        private string Shown => Quiet ? "(not shown)" : Output;
+
         /// <summary>Reads until <paramref name="text"/> has appeared <paramref name="times"/> times (or tswap exited, or the deadline).</summary>
         public void WaitFor(string text, int times = 1, int seconds = 60)
         {
@@ -1374,10 +1379,10 @@ public class EndToEndTests : IClassFixture<TswapBinaryFixture>, IDisposable
                 if (process.HasExited)
                 {
                     while (Pump(0)) { }
-                    Assert.True(Count(Output, text) >= times, $"'{text}' (x{times}) never appeared before tswap exited; the terminal showed:\n{Output}");
+                    Assert.True(Count(Output, text) >= times, $"'{text}' (x{times}) never appeared before tswap exited; the terminal showed:\n{Shown}");
                     return;
                 }
-                Assert.True(DateTime.UtcNow < deadline, $"'{text}' (x{times}) never appeared; the terminal showed:\n{Output}");
+                Assert.True(DateTime.UtcNow < deadline, $"'{text}' (x{times}) never appeared; the terminal showed:\n{Shown}");
                 Pump(200);
             }
         }
@@ -2985,5 +2990,259 @@ public class EndToEndTests : IClassFixture<TswapBinaryFixture>, IDisposable
         }
         sb.Append('\\', backslashes * 2).Append('"');
         return sb.ToString();
+    }
+
+    // ---------------------------------------------------------------- B3c (#171): rule add attach-setting on a real terminal
+
+    private const string AttachChart = "token: q9z-secret-1\ntoken_url: https://auth.example.com/oauth/token\n";
+    private const string AttachValue = "https://auth.example.com/oauth/token";
+    private const string AttachPrompt = "It isn't echoed; an empty line cancels: ";
+    private const string AttachPasteOn = "\x1b[?2004h";
+    private const string AttachPasteOff = "\x1b[?2004l";
+
+    /// <summary>
+    /// Brief B3c (#171), Task 5: the end-to-end harness. The test opens a pty pair and starts a wrapper script that puts
+    /// its standard streams on the slave and execs <c>/usr/bin/setsid --ctty bash</c> (interactive, job control on, no line
+    /// editing: readline would switch bracketed paste on at every prompt itself). The pty is then that session's
+    /// controlling terminal, so the binary's foreground and session queries answer with the real ioctls; tswap opens it by
+    /// its path (<c>TSWAP_TEST_ATTACH_TERMINAL</c>), never <c>/dev/tty</c>. The other checks pass through the Debug switch
+    /// (<c>TSWAP_TEST_ATTACH_CHECKS=1</c>), and the rules file is the test's (<c>TSWAP_TEST_RULES_PATH</c>).
+    /// </summary>
+    private sealed class AttachOnPty(string tempDir, string binaryPath, string testKeyHex)
+    {
+        public string Home { get; } = Path.Combine(tempDir, "home");
+        public string ConfigDir { get; } = Path.Combine(tempDir, "config");
+        public string RulesPath { get; } = Path.Combine(tempDir, "rules", "tswap", "detection.json");
+        public string File { get; } = Path.Combine(tempDir, "work", "a.yaml");
+        public string Location => File + "#token_url@1";
+
+        public string RulesText => System.IO.File.ReadAllText(RulesPath);
+
+        /// <summary>A test vault, the rules file (folders 0755, file 0644, the test user's), the location's file, the home folder.</summary>
+        public void SetUp()
+        {
+            Assert.True(System.IO.File.Exists("/usr/bin/setsid"), "/usr/bin/setsid (util-linux) is missing: the end-to-end rows need it");
+            foreach (var dir in new[] { Home, ConfigDir, Path.GetDirectoryName(File)!, Path.GetDirectoryName(RulesPath)! })
+                Directory.CreateDirectory(dir);
+            if (OperatingSystem.IsWindows())
+                return; // the callers are [LinuxFact]
+            System.IO.File.SetUnixFileMode(Path.Combine(tempDir, "rules"), (UnixFileMode)0x1ED);
+            System.IO.File.SetUnixFileMode(Path.GetDirectoryName(RulesPath)!, (UnixFileMode)0x1ED);
+            System.IO.File.WriteAllText(RulesPath, "{}");
+            System.IO.File.SetUnixFileMode(RulesPath, (UnixFileMode)0x1A4);
+            System.IO.File.WriteAllText(File, AttachChart);
+            var init = new ProcessStartInfo(binaryPath) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+            foreach (var a in new[] { "init", "--tpm", "--no-password", "--no-recovery" })
+                init.ArgumentList.Add(a);
+            Environment(init.Environment, slavePath: null);
+            using var p = Process.Start(init)!;
+            var stdout = p.StandardOutput.ReadToEndAsync();
+            var stderr = p.StandardError.ReadToEndAsync();
+            Assert.True(p.WaitForExit(TimeSpan.FromSeconds(30)), "init didn't finish within 30 s");
+            p.WaitForExit();
+            Assert.True(p.ExitCode == 0, $"init exited {p.ExitCode}: {stderr.Result}{stdout.Result}");
+        }
+
+        private void Environment(IDictionary<string, string?> env, string? slavePath)
+        {
+            env["TSWAP_TEST_KEY"] = testKeyHex;
+            env["TSWAP_TEST_SUDO_BYPASS"] = "1";
+            env["TSWAP_TEST_ATTACH_CHECKS"] = "1";
+            env["TSWAP_TEST_RULES_PATH"] = RulesPath;
+            env["TSWAP_TEST_YUBIKEY_LOCK"] = "1";
+            env["TSWAP_CONFIG_DIR"] = ConfigDir;
+            env["HOME"] = Home;
+            env["HISTFILE"] = Path.Combine(tempDir, "history"); // bash's own history, outside HOME
+            env["PS1"] = "$ ";
+            env["TSWAP_BIN"] = binaryPath;
+            env["LOC"] = Location;
+            if (slavePath is not null)
+                env["TSWAP_TEST_ATTACH_TERMINAL"] = slavePath;
+            env.Remove("SUDO_USER");
+            env.Remove("TMUX");
+            env.Remove("STY");
+        }
+
+        /// <summary>Runs the session; <paramref name="drive"/> types on the master; the session is killed in a finally.</summary>
+        public (string Output, bool Killed) Run(Action<PtyDriver, Process> drive)
+        {
+            var nameBuf = new byte[256];
+            int masterFd = -1, slaveFd = -1;
+            if (OpenPty(ref masterFd, ref slaveFd, nameBuf) < 0)
+                throw new Exception($"openpty failed (errno {Marshal.GetLastPInvokeError()})");
+            var slavePath = Encoding.ASCII.GetString(nameBuf, 0, Array.IndexOf(nameBuf, (byte)0) is int z and >= 0 ? z : nameBuf.Length);
+            var script = Path.Combine(tempDir, "attach-on-pty.sh");
+            System.IO.File.WriteAllText(script,
+                "#!/bin/bash\n" +
+                $"exec <\"{slavePath}\" >\"{slavePath}\" 2>\"{slavePath}\"\n" +
+                "exec /usr/bin/setsid --ctty bash --norc --noprofile --noediting -i\n");
+            var psi = new ProcessStartInfo("bash") { UseShellExecute = false, CreateNoWindow = true };
+            psi.ArgumentList.Add(script);
+            Environment(psi.Environment, slavePath);
+            Process? process = null;
+            try
+            {
+                process = Process.Start(psi)!;
+                // Review r1 (GLM Minor 9): a failed wait names what it waited for, never the terminal's text (the record line holds the value).
+                var driver = new PtyDriver(masterFd, slaveFd, process) { Quiet = true };
+                drive(driver, process);
+                driver.Type("exit\r");
+                var killed = !driver.WaitForExit(TimeSpan.FromSeconds(60));
+                return (driver.Output, killed);
+            }
+            finally
+            {
+                if (process is not null)
+                {
+                    if (!process.HasExited)
+                    {
+                        process.Kill(entireProcessTree: true);
+                        process.WaitForExit(TimeSpan.FromSeconds(10));
+                    }
+                    process.Dispose();
+                }
+                if (masterFd != -1) PtyClose(masterFd);
+                if (slaveFd != -1) PtyClose(slaveFd);
+            }
+        }
+
+        /// <summary>The descendants of <paramref name="root"/> whose executable is the tswap binary (from /proc, processes the test started).</summary>
+        public int TswapPid(int root)
+        {
+            var parents = new Dictionary<int, int>();
+            foreach (var dir in Directory.EnumerateDirectories("/proc"))
+            {
+                if (!int.TryParse(Path.GetFileName(dir), out var pid))
+                    continue;
+                try
+                {
+                    var stat = System.IO.File.ReadAllText(Path.Combine(dir, "stat"));
+                    var fields = stat[(stat.LastIndexOf(')') + 1)..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    parents[pid] = int.Parse(fields[1]);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException) { }
+            }
+            bool Below(int pid) { for (var p = pid; parents.TryGetValue(p, out var up) && p > 1; p = up) if (up == root) return true; return false; }
+            foreach (var pid in parents.Keys.Where(Below))
+            {
+                try
+                {
+                    if (new FileInfo($"/proc/{pid}/exe").LinkTarget == binaryPath)
+                        return pid;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+            return -1;
+        }
+
+        /// <summary>Every file under the home folder with its bytes' SHA-256 and owner.</summary>
+        public Dictionary<string, (string Hash, uint Uid)> HomeFiles() =>
+            Directory.EnumerateFileSystemEntries(Home, "*", SearchOption.AllDirectories).ToDictionary(p => p,
+                p => (System.IO.File.Exists(p) ? Convert.ToHexString(SHA256.HashData(System.IO.File.ReadAllBytes(p))) : "folder", OwnerOf(p)));
+    }
+
+    [DllImport("libc", EntryPoint = "kill", SetLastError = true)]
+    private static extern int AttachKill(int pid, int signal);
+
+    [DllImport("libc", EntryPoint = "geteuid")]
+    private static extern uint AttachEuid();
+
+    private static uint OwnerOf(string path)
+    {
+        var lstat = TswapCore.Broker.BrokerNative.LStat(path);
+        return lstat?.Uid ?? uint.MaxValue;
+    }
+
+    [LinuxFact]
+    public void AttachRule_Background()
+    {
+        var pty = new AttachOnPty(_tempDir, _binaryPath, _testKeyHex);
+        pty.SetUp();
+        var (output, killed) = pty.Run((t, _) =>
+        {
+            // The typed line splits "exit=" ("e""xit=") so the terminal's echo of it never matches the wait below.
+            t.WaitFor("$ ");
+            t.Type("\"$TSWAP_BIN\" extract rule add attach-setting \"$LOC\" & wait $!; echo \"e\"\"xit=$?\"\r");
+            t.WaitFor("exit=");
+        });
+        Assert.False(killed, "the session didn't end");
+        TextAssert.Has(output, "exit=1");
+        TextAssert.Has(output, TswapCli.AttachRuleChecks.ForegroundRefusal);
+        TextAssert.Lacks(output, AttachPrompt);
+        TextAssert.Lacks(output, AttachPasteOn);
+        Assert.Equal("{}", pty.RulesText);
+    }
+
+    [LinuxFact]
+    public void AttachRule_Foreground_Prompts()
+    {
+        var pty = new AttachOnPty(_tempDir, _binaryPath, _testKeyHex);
+        pty.SetUp();
+        var before = pty.HomeFiles();
+        var (output, killed) = pty.Run((t, _) =>
+        {
+            t.WaitFor("$ ");
+            t.Type("\"$TSWAP_BIN\" extract rule add attach-setting \"$LOC\"; echo \"e\"\"xit=$?\"\r");
+            t.WaitFor(AttachPrompt);
+            t.Type(AttachValue + "\r");
+            t.WaitFor("exit=");
+        });
+        Assert.False(killed, "the session didn't end");
+        TextAssert.Has(output, "exit=0");
+        TextAssert.Has(output, $"Recorded {pty.Location} = {AttachValue}, beside token.");
+        using (var doc = JsonDocument.Parse(pty.RulesText))
+            Assert.Equal(pty.Location, doc.RootElement.GetProperty("attach_settings")[0].GetProperty("location").GetString());
+        var lockPath = TswapCli.CliEnvironment.YubiKeyLockPath(n => n == "HOME" ? pty.Home : null, isPrivileged: false);
+        var after = pty.HomeFiles();
+        var changed = after.Where(kv => !before.TryGetValue(kv.Key, out var b) || b != kv.Value).Select(kv => kv.Key).ToList();
+        Assert.All(changed, p => Assert.True(p == lockPath || lockPath.StartsWith(p + "/", StringComparison.Ordinal),
+            "a file under HOME is new or changed: " + Path.GetRelativePath(pty.Home, p)));
+        Assert.All(changed, p => Assert.Equal(AttachEuid(), after[p].Uid));
+    }
+
+    [LinuxFact]
+    public void AttachRule_Signal_PasteOff()
+    {
+        var pty = new AttachOnPty(_tempDir, _binaryPath, _testKeyHex);
+        pty.SetUp();
+        var (output, killed) = pty.Run((t, session) =>
+        {
+            t.WaitFor("$ ");
+            t.Type("\"$TSWAP_BIN\" extract rule add attach-setting \"$LOC\"; echo \"e\"\"xit=$?\"\r");
+            t.WaitFor(AttachPrompt);
+            var tswap = pty.TswapPid(session.Id);
+            Assert.True(tswap > 0, "tswap's process wasn't found below the session");
+            Assert.Equal(0, AttachKill(tswap, 15)); // SIGTERM
+            t.WaitFor("exit=");
+        });
+        Assert.False(killed, "the session didn't end");
+        TextAssert.Has(output, "exit=143");
+        var on = output.IndexOf(AttachPasteOn, StringComparison.Ordinal);
+        Assert.True(on >= 0 && output.IndexOf(AttachPasteOff, on, StringComparison.Ordinal) > on, "paste off after paste on");
+        Assert.Equal("{}", pty.RulesText);
+    }
+
+    [LinuxFact]
+    public void AttachRule_StopThenCont()
+    {
+        var pty = new AttachOnPty(_tempDir, _binaryPath, _testKeyHex);
+        pty.SetUp();
+        var (output, killed) = pty.Run((t, _) =>
+        {
+            t.WaitFor("$ ");
+            t.Type("\"$TSWAP_BIN\" extract rule add attach-setting \"$LOC\"\r");
+            t.WaitFor(AttachPrompt);
+            t.Type("\x1a"); // Ctrl+Z
+            t.WaitFor("Stopped");
+            t.Type("fg; echo \"e\"\"xit=$?\"\r");
+            t.WaitFor("exit=");
+        });
+        Assert.False(killed, "the session didn't end");
+        TextAssert.Has(output, "exit=1");
+        TextAssert.Has(output, TswapCli.Commands.ExtractAttachRule.TakenOverText);
+        TextAssert.Lacks(output, "(resumed:");
+        var stopped = output.IndexOf("Stopped", StringComparison.Ordinal);
+        Assert.True(output.IndexOf(AttachPasteOff, stopped, StringComparison.Ordinal) > stopped, "paste off after the resume");
+        Assert.Equal("{}", pty.RulesText);
     }
 }

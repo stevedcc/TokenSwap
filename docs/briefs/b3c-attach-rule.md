@@ -7,9 +7,14 @@ Milestone 0.4 (GitHub milestone "0.4"). B3c is the last part of the design's B3 
 entries in a real run; **B3c**, this brief, adds the commands that make them: `sudo tswap extract rule add
 attach-setting <location>` and `rule move attach-setting <old> <new>`, with the terminal and process checks.
 
-**Base: after B3b merges.** Merge `origin/main` (holding B3b) into `brief/b3c` first. Code citations below are at 25792a4
-(checked 2026-12-08) for files B3b doesn't touch; B3b's interfaces are named under "What B3c consumes" and are checked as
-built after the merge: a difference is a stop and report. Until B3c merges, both commands refuse with
+**Base: after B3b merges.** Merge `origin/main` (holding B4b, merged at 07b3d73, and B3b) into `brief/b3c` first. Code
+citations below are at 25792a4 (checked 2026-12-08). **In files B4b or B3b changed** (`ExtractScan.cs`,
+`ExtractCommand.cs`, `ExtractReportTemplates.cs`, `ExtractRealRunTests.cs`, `StderrTemplatesTests.cs`, `SettingShapes.cs`
+and the rest of each brief's file list), **line numbers are expected to have moved** (for example, at 07b3d73
+`LoadRepository`'s call is at `ExtractScan.cs:187-191`, `Collect` at `:171-173`, and `ExtractReportTemplates.cs:312` no
+longer holds `JsonNotInThisVersion(0)`; GLM r3 M3, MiMo r3 M7): re-cite them against the merged code and say so in the
+task's commit message; that is not a stop. B3b's interfaces are named under "What B3c consumes" and are checked as built
+after the merge: **an interface** that differs is a stop and report. Until B3c merges, both commands refuse with
 `ExtractCommand.NotInThisVersion` (`TswapCli/Commands/ExtractCommand.cs:42-43`, thrown at `:679-680`).
 
 **Which source wins.** The design (`docs/design/2026-12-171-bootstrap-design.md`, ruled through round 17) wins over B3a's
@@ -93,15 +98,25 @@ terminal and the command run under (D3's list; the terminals it can't detect are
 
 That the typing was the **operator's** holds only if **both**:
 
-1. **the operator's terminal is not agent-driven**: no agent types into it, reads its screen, or wraps the session (an
-   `expect` or `script` the agent started, or a pty the agent opened itself); and
+1. **the operator's terminal is not agent-driven**: no agent causes input to arrive in that terminal **by any means**
+   (controller ruling 2026-12-08 on MiMo r3 C1 and GLM r3 M1): typing or pasting into it; wrapping the session (an
+   `expect` or `script` it started, or a pty it opened itself); a multiplexer's or terminal's remote control; synthetic
+   keys or keymap or key-binding changes; changing the terminal's line discipline (D2.3); or **replies the terminal
+   itself generates in response to bytes the agent writes to it** (xterm's ENQ answerback, D4, is the ESC-free case);
+   **or controlling the processes of the operator's session** (controller ruling 2026-12-08 on MiMo r4 F1): with
+   ptrace rights over them (`kernel.yama.ptrace_scope` 0, Fedora's default), a same-user agent can rewrite the marker
+   strings in an ancestor's `environ` region or inject `prctl(PR_SET_NAME)` to change its `comm`, so D3's chain check
+   no longer sees the multiplexer or terminal; and no agent reads its screen; and
 2. **sudo can't be automated by the agent**: no `NOPASSWD` rule that covers this command (or `ALL`), no
-   `!authenticate`; credential caching per terminal (`timestamp_type` `tty`, the default since sudo 1.8.21, or `kernel`;
-   `tty_tickets` on releases before that), never `global` or `ppid`; and no password the agent knows.
+   `!authenticate`; credential caching per terminal (per-terminal tickets are the default since sudo 1.7.4 as
+   `tty_tickets`; since 1.8.21 the option is `timestamp_type`, default `tty`, or `kernel`), never `global` or `ppid`;
+   and no password the agent knows.
 
 Where either fails, an agent can run `sudo tswap extract rule add attach-setting …` inside a pty it controls and type
-the value it read from the file: every check passes there (its own processes carry no multiplexer or editor marker;
-`comm` can be written only by the process's own thread group, and another process's `environ` only through ptrace).
+the value it read from the file: every check passes there (its own processes carry no multiplexer or editor marker).
+`comm` can be written only by the process's own thread group and another process's `environ` only through ptrace, so
+**without ptrace** the chain markers can't be forged; **with ptrace** over the operator's session they can, which is
+condition 1's territory, not a barrier tswap provides (Task 6 recommends `kernel.yama.ptrace_scope` 1 or more).
 **tswap does not defend against that**; it is a sandbox's or an MCP layer's job (design "What it can't detect"). So the
 design's sentence "An unattended run can't add or move an entry" (`:1096`) is true only under conditions 1 and 2, and
 **no text this brief adds (code, message, docs) states it, or any equivalent, without them**. What holds without the
@@ -113,9 +128,28 @@ conditions: nothing is read from stdin, so `echo … | sudo …` or a piped `pos
 - `SettingShapes.Verdicts`, `AttachVerdict`, `Target` with `SecretName` and `KeyPath`, and `SettingShapes.AttachTargets`
   (B3b D2); this brief adds `SettingShapes.LocationVerdict`, the part of `Verdicts` before `no-target`, and makes
   `Verdicts` call it. **Visibility** (GLM r2 I1, controller ruling): B3b declares `AttachTargets` `internal`, and
-  TswapCore grants internals to `TswapTests` only (`DetectionRulesFile.cs:136-137`), while `AttachLocationRead` is in
+  TswapCore grants internals to `TswapTests` only (`TswapCore.csproj:18`, `<InternalsVisibleTo Include="TswapTests" />`), while `AttachLocationRead` is in
   TswapCli. So B3c makes `SettingShapes.AttachTargets` **public** when it lands, and declares `LocationVerdict`
-  **public**; nothing else of B3b's changes. `Target` is public already.
+  **public**; nothing else of B3b's changes. `Target` and `AttachVerdict` are public already (B3b round 3).
+- **Every TswapCore member TswapCli calls is public** (controller ruling 2026-12-08 on MiMo r3 I1; **no
+  `InternalsVisibleTo` grant to TswapCli**), each beside its public siblings (`Change`, `Validate`, `Refusal` and
+  `Current` are public today):
+
+  | Member | Today | B3c |
+  |---|---|---|
+  | `SettingShapes.AttachTargets` | internal (B3b) | public |
+  | `SettingShapes.LocationVerdict` (new) | | public |
+  | `DetectionRulesFile.ReadTrusted` (`:222`) | internal | public |
+  | `DetectionRulesFile.ChangeAttach` (new, D6) | | public |
+  | `ContentChange` (new, D6) | | public sealed record |
+  | `RealRulesFileSystem.LinuxX64NoFollow`, `LinuxArmNoFollow`, `LinuxArm64NoFollow`, `LinuxNonBlock`, `LinuxNoCtty`, `LinuxCloexec`, `LinuxOpenFlags` (`:661-666`, `:681-692`) | internal, in an internal class | the values move into a new `public static class LinuxFileFlags` (`X64NoFollow`, `ArmNoFollow`, `Arm64NoFollow`, `NonBlock`, `NoCtty`, `Cloexec`, `OpenFlags(Architecture) → int?`) in `DetectionRulesFile.cs`; **every old name stays** as a forwarding member (`internal const int LinuxNonBlock = LinuxFileFlags.NonBlock;` and so on, `LinuxOpenFlags(a) => LinuxFileFlags.OpenFlags(a)`), so `RulesOpenFlagsTests` (`DetectionRulesFileTests.cs:371-377`, `:395-396`) compiles and passes unchanged (GLM r4 C); the class stays internal; the `Mac*` members are untouched |
+  | `DetectionRulesFile.Location` (`:131`) | internal field | stays internal; the Debug switch uses a new **`public static void UseTestLocation(string path, uint owner)`** that exists **only under `#if DEBUG`** in TswapCore |
+  | `NamespaceProbe.Calls` (`:72`) | internal field | stays internal; the Debug switch uses a new **`public static void UseTestProof()`** (calls that prove both namespaces), **only under `#if DEBUG`** |
+  | `Exclusions.YamlMarker`, `JsonMarker`, `MarkerWords`; `NamespaceProbe.Probe()`, `CatchAllReason`; `AttachEntry.Parse`, `LocationReason`, `ParseKeyPart`; `ExtractInputs.MaxFileBytes`; `RulesContent`; `IRulesFileSystem` | public | unchanged |
+
+  `DebugSwitch_ReleaseHasNone` pins both Debug-only methods absent from Release, as it pins the switch's variables.
+  B3b's frozen brief declares `PlannedRecord.ShownName`/`ShownPath` `internal` while TswapCli's `ExtractWrite.Stage`
+  reads them; B3b's build settles that (by this same rule they would be public); B3c uses neither.
 - `ExtractVaultView` with an optional `AttachMacKey` (B3b D1); `ExtractScan.Run` and `ExtractRequest` (B3a, B3b).
 - The B3a interfaces B3b's brief lists under "What B3b consumes" that this brief names: `AttachEntry.Parse`,
   `LocationReason`, `ParseKeyPart`; `DetectionRulesFile.ReadTrusted`, `Validate`, `Change`, `IRulesFileSystem`,
@@ -139,13 +173,19 @@ a refusal made **before the vault opens** (D1.1's checks and rules-file read, D7
 and macOS (exit 1, stdout empty, nothing written; every check a seam, no location read, no terminal read); every other
 text (after the vault opens: D4, D5, D6, D7's MAC text, `RecordedNotShown` with its exit 3, the cancel) is listed in a
 new `ReportTemplates.AttachRuleLines`, pinned by its own drift test, `AttachRuleTemplatesTests.EachProduced_NoneExtra`
-[Linux] (every template produced through Tasks 4 and 5's harness, none extra). In this order (design "`rule add`", steps 1-7):
+[Linux] (every template produced through Tasks 4 and 5's harness, none extra). **`ForegroundRefusal` is in both lists**
+(GLM r3 M5, MiMo r3 M4): the early check produces it before the vault opens and the read's `NotForeground` after. In this order (design "`rule add`", steps 1-7):
 
-1. **Checks** (D3), in this order: the location's grammar (`AttachEntry.LocationReason`, the existing
-   `The location isn't valid: it <reason>.` text, `ExtractCommand.cs:719-721`); the platform; both R5 proofs;
+1. **Checks** (D3), in this order: the platform (first, as `Rule` checks it today before the grammar, `:699-704`, so
+   Windows always gets `WindowsRefusal`; MiMo r4 F5); the location's grammar (`AttachEntry.LocationReason`, the existing
+   `The location isn't valid: it <reason>.` text, `ExtractCommand.cs:719-721`); both R5 proofs;
    `ctx.RequireSudo(…)` with the verb's own name (`"extract rule add"` or `"extract rule move"`, MiMo r1 F8: its text
    then tells a `rule move` user to run `rule move`); `SudoEscalated`; `legacy_tiocsti`; the controlling terminal
-   (`AttachRuleChecks.Terminal`, D3); the foreground **(B3c, the early check)**; the process chains. Then **the rules
+   (`AttachRuleChecks.Terminal`, D3); the foreground **(B3c, the early check)**; the process chains; the open flags
+   (GLM r3 M6: `LinuxFileFlags.OpenFlags(AttachRuleChecks.Architecture())` null refuses here (`Architecture`, a
+   `Func<Architecture>` seam, default `RuntimeInformation.ProcessArchitecture`), before anything is
+   read, with `ArchitectureRefusal` = `rule add|move attach-setting doesn't know this processor's open flags, so it
+   can't read the location safely. Nothing was read or written.`, listed in `ExceptionLines`). Then **the rules
    file, before the vault and the prompt** (GLM r2 M8): `ReadTrusted` and `Validate` on the current file, as D7 already
    does for `rule move`; an untrusted, ignored or invalid file refuses with its existing text
    (`DetectionRulesFile.Refusal(…)`), so the operator never types a value that can't be written.
@@ -177,7 +217,10 @@ override):
 public enum AnswerOutcome { Line, EndOfInput, NotForeground, TakenOver }
 
 /// <summary>A read's outcome; Line holds the bytes (the caller zeroes them). ToString prints the outcome only.</summary>
-public sealed record TerminalAnswer(AnswerOutcome Outcome, byte[]? Line);
+public sealed record TerminalAnswer(AnswerOutcome Outcome, byte[]? Line)
+{
+    public override string ToString() => $"TerminalAnswer({Outcome})";   // explicit: the synthesised one would print Line (MiMo r3 M5)
+}
 
 TerminalAnswer ReadAnswer(string prompt) => throw new NotSupportedException();
 /// <summary>The terminal's session id (tcgetsid), or null when it can't be read.</summary>
@@ -189,7 +232,9 @@ bool? InForeground() => null;
 `ControllingTerminal.UnixTty.ReadAnswer(prompt)` (Linux and macOS compile it; only Linux calls it: on macOS it throws
 `PlatformNotSupportedException` before any call, since `pipe2` doesn't exist there, MiMo r1 F11), in this order:
 
-1. **Handlers first:** `PosixSignalRegistration` for SIGINT, SIGTERM, SIGQUIT and SIGHUP (each: bracketed paste off,
+1. **`saved` first, then the handlers** (GLM r4 M7, as `ReadSecret` reads it first): `tcgetattr` into `saved` (a
+   failure gives `EndOfInput`, nothing written; `tcgetattr` from a background group sends no SIGTTOU), so no handler can
+   ever restore an unread, all-zero mode. Then `PosixSignalRegistration` for SIGINT, SIGTERM, SIGQUIT and SIGHUP (each: bracketed paste off,
    then the saved terminal settings put back; the default action then ends the process, as `ReadSecret` documents,
    `:160-171`); and SIGCONT (under the same lock-and-finished pattern as `ReadSecret`, `:183-198`): set `stopped`, write
    the paste-off sequence, put back the saved settings with `TCSANOW` (`TcsaNow`, as `ReadSecret`'s `Restore`,
@@ -199,13 +244,36 @@ bool? InForeground() => null;
 2. **Foreground, before anything is written:** `InForeground()`, which is `tcgetpgrp(fd) > 0 && tcgetpgrp(fd) ==
    getpgrp()` (Linux `tiocgpgrp` returns `pid_vnr` of the foreground group, 0 when there is none or it is outside the
    caller's PID namespace, and `-ENOTTY` when the fd isn't the caller's controlling terminal, `drivers/tty/tty_jobctrl.c`
-   at v6.17); false or null gives `NotForeground` and nothing is written. Why first (MiMo r1 F7): `tcsetattr` from a
+   at v6.17). On Linux it is **null** when `tcgetpgrp` or `getpgrp` fails (an error, `-ENOTTY` included) and **false**
+   when they answer and differ or the foreground group is 0 (GLM r3 M7); false or null gives `NotForeground` and
+   nothing is written. Why first (MiMo r1 F7): `tcsetattr` from a
    background process group goes through `__tty_check_change` (`tty_jobctrl.c`), which sends SIGTTOU and stops the
    process unless SIGTTOU is ignored or blocked (then the call proceeds) and returns `-EIO` for an orphaned group; this
    check refuses every one of those cases before any `tcsetattr`, which is stricter than relying on any of them. Don't
    remove it as redundant.
-3. **Settings:** `tcgetattr` and the quiet line mode with `TCSAFLUSH` (`LineMode(saved, echo: false)`, `:231-240`); a
-   failure of either gives `EndOfInput` (fail closed: nothing is read with the echo on), as `ReadSecret` does (`:149-150`).
+3. **Settings: a known-clean mode, never the inherited one** (GLM r3 I1, controller ruling). `AnswerMode(saved)` (new,
+   beside `LineMode`, `:231-240`, which stays as it is for `ReadSecret`), set with `TCSAFLUSH`; a failure gives
+   `EndOfInput` (fail closed: nothing is read with the echo on), as `ReadSecret` does (`:149-150`). `AnswerMode` **starts
+   from `LineMode(saved, echo: false)`** (MiMo r4 F3: so it sets `ICANON | ISIG | ICRNL`, clears `ECHO`, `ECHONL`,
+   `INLCR` and `IGNCR`, as `LineMode` does), then:
+   - clears in `c_iflag` `IGNBRK` (`0x1`), `PARMRK` (`0x8`), `INPCK` (`0x10`), `ISTRIP` (`0x20`), `IUCLC` (`0x200`),
+     `IXON` (`0x400`), `IXANY` (`0x800`), `IXOFF` (`0x1000`), and in `c_lflag` `IEXTEN` (`0x8000`) and `EXTPROC`
+     (`0x10000`; GLM r4 M6: with it set `n_tty` queues raw and CR doesn't end the line);
+   - sets `c_cc` (at offset 17 of `struct termios`) to the defaults: `VINTR` (index 0) `0x03`, `VQUIT` (1) `0x1c`,
+     `VERASE` (2) `0x7f`, `VKILL` (3) `0x15`, `VEOF` (4) `0x04`, `VSUSP` (10) `0x1a`; and to `_POSIX_VDISABLE` (`0` on
+     Linux) `VSTART` (8), `VSTOP` (9), `VEOL` (11), `VREPRINT` (12), `VDISCARD` (13), `VWERASE` (14), `VLNEXT` (15),
+     `VEOL2` (16).
+   The flag values and `c_cc` indices are Linux's `include/uapi/asm-generic/termbits.h` and `termbits-common.h`
+   (x86-64 and arm64 share them); the default `c_cc` values are `INIT_C_CC` in `include/linux/termios_internal.h`, and
+   the disabled value is `__DISABLED_CHAR` (`'\0'`) in `include/linux/tty.h` (MiMo r4 F4: the second group is a
+   deliberate disable, not the kernel's default). Check each against those files at v6.17; a difference is a stop and
+   report, never a guess. Why: the kernel's
+   `n_tty` applies `ISTRIP`, `IUCLC`, `VLNEXT` (with `IEXTEN`), the erase and kill characters and flow control to the
+   input before the line is read (`drivers/tty/n_tty.c` v6.17, `:1265`, `:1364-1370`, `:1578-1581`), and any process
+   of the terminal's session can set them (a background `tcsetattr` with SIGTTOU ignored or blocked proceeds); under
+   default `use_pty`, sudo copies the operator's terminal's input flags and special characters into its pty
+   (`lib/util/term.c`, `sudo_term_copy`). Inherited, they would let a typed line be compared stripped, lower-cased or
+   thinned.
 4. **Bracketed paste on, then the prompt** (GLM r1 minor 11: no unbracketed window between them): `ESC [ ? 2 0 0 4 h`
    (bytes `1b 5b 3f 32 30 30 34 68`) written raw through `Write`'s byte path, never through `TerminalSafeLine`, then the
    prompt; `Write` writes straight to the fd (no buffer), so both are on the terminal before the read starts.
@@ -215,10 +283,23 @@ bool? InForeground() => null;
 6. **Every exit path** (`finally`, exceptions included): `ESC [ ? 2 0 0 4 l` (`1b 5b 3f 32 30 30 34 6c`) raw, the saved
    settings back, `"\n"`, the handlers disposed, both pipe ends closed. A line already read is zeroed on any outcome but
    `Line`.
-7. **After the read:** `stopped` set, or `InForeground()` not true, gives `TakenOver` (the line zeroed). **Residual,
-   stated** (GLM r2 M7): a whole line read in the instant between the resume and the managed SIGCONT handler setting
-   `stopped` is returned as `Line`; it can only be the operator's own line typed before the stop (`TCSAFLUSH` at step 3
-   discarded anything older, and nothing else can type), so it is no approval bypass.
+7. **After the read:** `stopped` set, or `InForeground()` not true, gives `TakenOver` (the line zeroed); and a
+   `tcgetattr` (into a zero-initialised buffer of the length `ITermiosCalls.Get` fills) whose **forced fields** differ
+   from step 3's (MiMo r4 F8, GLM r4 M8: `c_iflag`, `c_lflag` and `c_cc[0..16]`, not the whole buffer, which holds
+   speed bits and unused `c_cc` the kernel or libc may fill differently) gives `TakenOver` too (GLM r3 I1.2: a session member
+   changed the line discipline during the read; this matters under `!use_pty`, where tswap's terminal is the
+   operator's). **Racy, stated:** a change made and undone within the read is not seen. **Residuals, stated** (GLM r2 M7,
+   MiMo r3 C1): a whole line read in the instant between the resume and the managed SIGCONT handler setting `stopped`
+   is returned as `Line` (`TCSAFLUSH` at step 3 discarded anything older); it is input that arrived after the prompt,
+   which is the operator's typing only under condition 1 (a terminal's own reply to bytes an agent wrote is input too,
+   D4).
+
+**The zeroing observer** (GLM r4 M2): `UnixTty.ZeroedForTests` (`internal static Action<byte[]>?`) is called with each
+line buffer just after it is zeroed (`TakenOver_ForegroundAfter`, `TermiosChanged_DuringRead`).
+
+**The handler seam** (GLM r3 M6): `UnixTty.AnswerHandlers(Action<byte[]> write, Action restore)` (internal static)
+returns the `(PosixSignal Signal, Action<PosixSignalContext> Handler)` list step 1 registers, so a unit row can check
+each signal is there and each handler writes the paste-off bytes and restores, without delivering the signal.
 
 **The read seam** (MiMo r2 I1 and minor 3): `UnixTty.OpenPath` gains an optional `IAnswerCalls? answerCalls` beside
 `termios` and `foreground`: `internal interface IAnswerCalls { int Pipe2(Span<int> fds, int flags); int Poll(int fd,
@@ -227,8 +308,8 @@ int pipeReadFd); int Read(int fd, Span<byte> into); int Write(int fd, ReadOnlySp
 `ReadLine` keep their own `ReadBytes`. A test wraps the default to throw from `Read` after the prompt
 (`Exception_PasteOff`) or to record the fds `Pipe2` returns (`SelfPipe_NonBlocking`).
 
-The self-pipe is `pipe2(O_CLOEXEC | O_NONBLOCK)` on Linux (`O_CLOEXEC` = `0x80000`, `RealRulesFileSystem.LinuxCloexec`,
-`DetectionRulesFile.cs:666`; `O_NONBLOCK` = `0x800` on x86-64 and arm64), so the SIGCONT handler's write never blocks
+The self-pipe is `pipe2(O_CLOEXEC | O_NONBLOCK)` on Linux (`LinuxFileFlags.Cloexec` = `0x80000`, `NonBlock` = `0x800`,
+from `include/uapi/asm-generic/fcntl.h`, which x86-64 and arm64 both use), so the SIGCONT handler's write never blocks
 (GLM r1 minor 6); a full pipe (`EAGAIN`) already signals. `SessionId()` is `tcgetsid(fd)` (Linux `tiocgsid`: `-ENOTTY`
 when the fd isn't the caller's controlling terminal or when the tty has no session, MiMo r1 F6); a result of 0 or less,
 or an error, is null. `ReadSecret` and `ReadLine` keep #295's and #296's behaviour, byte for byte.
@@ -249,7 +330,12 @@ answers `-ENOTTY`).
 - **`InvokingUid`** (`Func<CommandContext, uint?>`, default the uid `CliEnvironment.CheckInvokingUser` returns for
   `SUDO_USER`/`SUDO_UID`; null refuses with `NoInvokingUserRefusal` = `rule add|move
   attach-setting couldn't tell which user ran sudo. Nothing was read or written.`);
-- `LegacyTiocsti` (`Func<byte[]?>`), `Processes` (`IProcessTable`, below);
+- `LegacyTiocsti` (`Func<byte[]?>`), `Processes` (`IProcessTable`, below, which also reads `/proc/self/stat`'s pid
+  through `SelfPid()`, so the namespace check is a seam too), `Architecture` (`Func<Architecture>`, D1.1);
+- `AttachLocationRead.Calls` (D5.3) and `AttachLocationRead.ValidateValue` (`Func<string, string?>`, default
+  `FieldRules.ValidateValue`; Task 3's `ValidateValue` row, so no TswapCore change), `ExtractAttachRule.AfterRename`
+  (`Action?`, called inside the post-rename block, D1.7; `RecordedNotShown`'s second case throws from it),
+  `UnixTty.ZeroedForTests` (D2): all reset by `Scope()` too (GLM r4 M2);
 - **`Terminal`** (`Func<CommandContext, ITerminal?>`, default `ctx => ctx.Terminal?.Invoke()`): **the one place the
   command gets its terminal.** In-process tests set it to a `FakeTerminal`, or to a `UnixTty` opened on the slave side
   of a pty the test created (`UnixTty.OpenPath(slavePath, termios, foreground)`);
@@ -262,24 +348,26 @@ and B3c doesn't change it: the test process's real controlling terminal is never
 Debug build only, inside `CliHost`'s existing `#if DEBUG` block (`:64-70`), when `TSWAP_TEST_KEY` is set and
 `TSWAP_TEST_ATTACH_CHECKS=1`, for the end-to-end rows (Task 5):
 
-- `NamespaceProbe.Calls` proved, `SudoEscalated` true, `LegacyTiocsti` `30 0a`, `Processes` a table that answers every pid
+- `NamespaceProbe.UseTestProof()` (Debug-only, above), `SudoEscalated` true, `LegacyTiocsti` `30 0a`, `Processes` a table that answers every pid
   with parent 1, `comm` `bash` and `environ` `PATH=/usr/bin` (clean and readable; no real `/proc` read), `InvokingUid` this process's effective uid;
 - `Terminal` = `_ => ControllingTerminal.UnixTty.OpenPath(getEnv("TSWAP_TEST_ATTACH_TERMINAL"))` when that variable is a
   path, else `_ => null` (so `NoTerminalRefusal`). The path is the slave of a pty the **test** created; the test's helper
   child made it the binary's controlling terminal (Task 5's harness), so `InForeground()` and `SessionId()` answer with
   the real ioctls. `/dev/tty` is never opened;
-- `DetectionRulesFile.Location` = `new RulesLocation(getEnv("TSWAP_TEST_RULES_PATH"), new RealRulesFileSystem(),
-  ProcessHardening.Current, new HashSet<uint> { <effective uid> }, <the folder two levels above the file>)` when that
-  variable is an absolute path, else unchanged (the real `/etc/tswap`, which the test never uses).
+- `DetectionRulesFile.UseTestLocation(getEnv("TSWAP_TEST_RULES_PATH"), <effective uid>)` (Debug-only, above), which
+  sets `Location` to `new RulesLocation(path, new RealRulesFileSystem(), ProcessHardening.Current, new HashSet<uint> {
+  owner }, <the folder two levels above the file>)`, when that variable is an absolute path; else `Location` is
+  unchanged (the real `/etc/tswap`, which the test never uses).
 
-A Release build has no such path (`DebugSwitch_ReleaseHasNone` pins every occurrence of the three variable names).
+A Release build has no such path (`DebugSwitch_ReleaseHasNone` pins every occurrence of the three variable names and of
+`UseTestLocation` and `UseTestProof`, in TswapCli and TswapCore).
 
 | Check | Linux | macOS | Windows |
 |---|---|---|---|
 | platform | runs on | refuses: `rule add|move attach-setting needs Linux: macOS can't turn off TIOCSTI, so a process started from this terminal could type the answer.` (design text; XNU's `ttioctl_locked`, `case TIOCSTI:`, lets a non-root caller push a byte into its controlling terminal open for reading, and no sysctl turns that off) | refuses with `ExtractCommand.WindowsRefusal`, as every `rule add` does (`:699-704`): no operator rules file exists there. Nothing is opened: no terminal, no vault, no file. This is Windows' compromise: entries can't be made or applied there; a real run stores every setting as a secret, and the report's rule line reads `(operator rules aren't applied here: not supported on Windows)` |
 | both R5 proofs | `NamespaceProbe.Probe()`, by outcome (`NamespaceProbe.cs:27`): `KernelTooOld` the existing `KernelRefusal`; `ForeignUser` the existing `ForeignNamespaceRefusal`; `Incomplete` **(B3c, GLM r1 minor 3)** `IncompleteRefusal` = `rule add|move attach-setting need tswap to prove this is the system's own namespaces, and ` + `NamespaceProbe.CatchAllReason` + `. Nothing was read or written.`; `MountUnproved` `MountRefusal` = `rule add|move attach-setting need tswap to prove this is the system's own mount namespace (Linux 6.17 or later, outside any container): the checks it makes read /proc by path. Nothing was read or written.` | not reached | not reached |
-| sudo | `ctx.RequireSudo("extract rule add" \| "extract rule move")` (its existing text, the verb's own name), then `SudoEscalated` true, else `SudoUserRefusal` = `rule add|move attach-setting runs under sudo from the vault user's own login: from a root shell there is no vault user whose key could check the value. Nothing was read or written.`; then `InvokingUid` not null | | |
-| `legacy_tiocsti` | `/proc/sys/dev/tty/legacy_tiocsti` read whole; passes only when its bytes are exactly `30 0a` (`"0\n"`). Parser-first: the entry's handler is `proc_dobool` (`drivers/tty/tty_io.c` at v6.17, `tty_table`), which prints the boolean as `%d` and a line feed; with it 0, `tiocsti()` returns `-EIO` to any caller without `CAP_SYS_ADMIN` in the initial user namespace (`if (!tty_legacy_tiocsti && !capable(CAP_SYS_ADMIN))`). A missing file (before Linux 6.2), an unreadable one, `"1\n"`, or any other bytes (a second line, white space, a sign) refuse: `TiocstiRefusal` = `rule add|move attach-setting needs dev.tty.legacy_tiocsti set to 0, so no process but root can type into this terminal: run sudo sysctl -w dev.tty.legacy_tiocsti=0 and keep it in a file under /etc/sysctl.d/. Nothing was read or written.` | | |
+| sudo | `ctx.RequireSudo("extract rule add" \| "extract rule move")` (its existing text, the verb's own name), then `SudoEscalated` true, else `SudoUserRefusal` = `rule add|move attach-setting runs under sudo from the vault user's own login: as root without SUDO_USER (a root login, su, or a service) there is no vault user whose key could check the value. Nothing was read or written.` (GLM r3 M4: from a `sudo -i` root shell `SUDO_USER` is set, `SudoEscalated` is true, `CliEnvironment.cs:259-263`, #178, and the command runs); then `InvokingUid` not null | | |
+| `legacy_tiocsti` | `/proc/sys/dev/tty/legacy_tiocsti` read whole; passes only when its bytes are exactly `30 0a` (`"0\n"`). Parser-first: the entry's handler is `proc_dobool` (`drivers/tty/tty_io.c` at v6.17, `tty_table`), which prints the value through `proc_dointvec`'s `proc_put_long` (`"%s%lu"`) and a line feed; with it 0, `tiocsti()` returns `-EIO` to any caller without `CAP_SYS_ADMIN` in the initial user namespace (`if (!tty_legacy_tiocsti && !capable(CAP_SYS_ADMIN))`). A missing file (before Linux 6.2), an unreadable one, `"1\n"`, or any other bytes (a second line, white space, a sign) refuse: `TiocstiRefusal` = `rule add|move attach-setting needs dev.tty.legacy_tiocsti set to 0, so no process but root can type into this terminal: run sudo sysctl -w dev.tty.legacy_tiocsti=0 and keep it in a file under /etc/sysctl.d/. Nothing was read or written.` | | |
 | controlling terminal | `AttachRuleChecks.Terminal(ctx)` (the binary's `ControllingTerminal.Open()`, `/dev/tty`); null refuses: `NoTerminalRefusal` = `rule add|move attach-setting asks for the value on a terminal, and this process has none. Nothing was read or written.` | | |
 | foreground (early, B3c) | `InForeground()` not true (false or null) refuses with D4's foreground text | | |
 | process chains | `IProcessTable` (below); a detection refuses with `MultiplexerRefusal` = `rule add|move attach-setting refuses to run inside a terminal multiplexer, an editor's terminal or a terminal other programs can type into (tmux, screen, zellij, dtach, abduco, VS Code, JetBrains, kitty, WezTerm, Konsole, Neovim, Vim, Emacs): another program can type there. Run it in a plain terminal. Nothing was read or written.`; anything unreadable with `ChainUnreadableRefusal` = `rule add|move attach-setting couldn't check the processes this terminal runs under. Nothing was read or written.` | | |
@@ -313,8 +401,11 @@ on Fedora 44, and GLM's reading of sudo main's `src/exec_pty.c` and `src/exec_mo
   needs the password again, unless sudo is configured otherwise (`global`, `ppid`, `NOPASSWD`, `!authenticate`). The
   ticket of the **operator's** terminal is shared by every process of the user in that terminal's session, and
   `rule add` itself refreshes it (GLM r2 M1). What stops an agent process in that session from running `sudo tswap
-  extract rule add …` there is the foreground check (it isn't the foreground group) and, under `use_pty`, sudo's relay
-  (the command's input is the operator's terminal, not the agent's); Task 6 advises `sudo -k` after a `rule add`.
+  extract rule add …` there is, under `use_pty`, **sudo's relay** (the command's input is the operator's terminal,
+  `exec_pty.c:1198-1207`, not the agent's) together with `TIOCSTI` being closed; **not** the foreground check alone
+  (MiMo r4 F2): a session member that blocks SIGTTOU can `tcsetpgrp` its own group to the foreground
+  (`tty_jobctrl.c`, `tiocspgrp` and `is_ignored`, which counts a blocked signal as ignored). Task 6 says so and advises
+  `sudo -k` after a `rule add`.
 - **A re-parented sudo** (GLM r2 design note 2, a residual, stated): under `use_pty`, if sudo's parent is gone before
   the walk (sudo re-parented to PID 1 or a subreaper), the operator's shell is in neither chain. What the shell
   exported is still in sudo's own `environ` (above), so the variable markers still refuse; what is lost is a `comm`
@@ -328,8 +419,9 @@ anything can't be read. The real Linux table:
 - opens `/proc/<pid>` with `O_RDONLY | O_DIRECTORY | O_CLOEXEC` and reads `stat`, `comm` and `environ` with `openat`
   relative to that descriptor, as `PeerIdentity` pins a peer (`PeerIdentity.cs:307`): once the directory is open, the
   inode holds the process's `struct pid`, so a process that has gone never has another process answer for it: once
-  reaped it fails the `openat` (`ENOENT`, or `ESRCH` for `environ`); exited but not yet reaped, it passes the `openat`
-  and reads 0 bytes from `environ`, which the zero-byte rule below makes null (GLM r2 M6); any failure is null;
+  reaped it fails the `openat` (`ENOENT`); exited but not yet reaped (a zombie, no memory map), the open of `environ`
+  fails (`ESRCH`, `environ_open` through `mm_access`), and a read on an `environ` opened before it exited gives 0
+  bytes, which the zero-byte rule below makes null (MiMo r3 M3); any failure is null;
 - `stat`: the parent is the second field after the **last** `)` (`comm` may hold spaces and `)`; as
   `ChildProcesses.cs:105-106`), decimal digits only, else null;
 - `comm`: at most 16 bytes; one trailing LF removed;
@@ -342,11 +434,26 @@ anything can't be read. The real Linux table:
 Detection, refusing when **any** process of either chain has:
 
 - an entry whose name is exactly `TMUX`, `STY` or `ZELLIJ` (any value, empty included, and an entry without `=`); names
-  are case-sensitive on Linux, compared ordinally;
+  are case-sensitive on Linux, compared ordinally; also, by the same rule (MiMo r3 I3, controller ruling; these survive
+  D3's re-parented-sudo residual, where a `comm` marker above the shell is lost):
+  - zellij: `ZELLIJ_SESSION_NAME` and `ZELLIJ_SESSION_ID` (set by `zellij-utils/src/envs.rs`, `set_session_name`,
+    `set_session_id`), and `ZELLIJ_SOCKET_DIR` (read there by `get_socket_dir`; a user sets it, zellij doesn't, so an
+    operator who exports it everywhere must run `rule add` without it: fail-closed);
+  - abduco: `ABDUCO_SESSION` and `ABDUCO_SOCKET` (`abduco.c`, `set_socket_name`, `setenv`; `abduco.1`, ENVIRONMENT);
+  - dtach sets no variable (its sources call no `setenv`), so it stays a `comm` check;
 - an entry whose name is `TERM_PROGRAM` and value `vscode`, or `TERMINAL_EMULATOR` and value `JetBrains-JediTerm`, the
   value compared ignoring ASCII case **(B3c: a tightening)**; every such entry is looked at, not only the first, so a
   second `TERM_PROGRAM` can't hide behind a first;
 - a `comm` that starts, ignoring ASCII case, with `tmux`, `screen`, `zellij`, `dtach` or `abduco` (covers `SCREEN`);
+  and **(B3c, controller ruling on MiMo r4 F1)** with `kitty`, `konsole`, `wezterm` (covers `wezterm-gui` and
+  `wezterm-mux-ser`, the 15-byte form of `wezterm-mux-server`), `nvim`, `vim`, `gvim` or `emacs` (covers a versioned
+  `emacs-29.4`): these own the shell when it runs in them, so they are its ancestors, and a `comm` can't be changed
+  from outside without ptrace. A process's `comm` is the base name of the file it executed, at most 15 bytes
+  (`fs/exec.c` v6.17, `begin_new_exec`: `__set_task_comm(me, kbasename(bprm->filename), true)`); the names are the
+  executables each project installs (kitty: `kitty`; Konsole: `konsole`; WezTerm: `wezterm`, `wezterm-gui`,
+  `wezterm-mux-server`; Neovim: `nvim`; Vim: `vim`, `gvim`; Emacs: `emacs`, and on some distributions a versioned
+  `emacs-<version>` the `emacs` link points at). Check each against the project's build or package file list; a name
+  that differs is a stop and report. Fedora's `vi` (vim-minimal, built without `+terminal`) is not in the list;
 - **a terminal other programs can type into** **(B3c, controller ruling 2026-12-08 on GLM r2 design note 1)**: an
   entry whose name is exactly one of these (any value, empty included, and an entry without `=`), each verified from
   the project's own source or documentation (parser-first: the name the program sets, not a guess):
@@ -354,9 +461,13 @@ Detection, refusing when **any** process of either chain has:
     `KITTY_PUBLIC_KEY` (kitty docs, "Glossary", "Variables that kitty sets when running child programs");
   - WezTerm (`wezterm cli send-text`): `WEZTERM_PANE` (WezTerm docs, `wezterm cli`: "If the $WEZTERM_PANE environment
     variable is set, it will be used"; `ExecDomain`: "WEZTERM_PANE is the pane id that will be used for the newly
-    spawned pane");
-  - Konsole (D-Bus `sendText`): `KONSOLE_DBUS_SERVICE`, `KONSOLE_DBUS_SESSION` (KDE `konsole`,
-    `src/session/Session.cpp`, `addEnvironmentEntry`, under `HAVE_DBUS`);
+    spawned pane") and `WEZTERM_UNIX_SOCKET` (`wezterm-client/src/client.rs`; WezTerm's author, discussion #1017:
+    "Processes spawned by that wezterm have environment variables set that `wezterm cli` can use", listing
+    `WEZTERM_PANE` and `WEZTERM_UNIX_SOCKET`; GLM r3 M2, MiMo r3 I3);
+  - Konsole (D-Bus `sendText`): `KONSOLE_DBUS_SERVICE`, `KONSOLE_DBUS_SESSION` (`src/session/Session.cpp`,
+    `addEnvironmentEntry`, under `HAVE_DBUS`), `KONSOLE_DBUS_WINDOW` (`src/ViewManager.cpp`, `createSession`), and
+    `KONSOLE_VERSION` (`src/session/SessionManager.cpp`, `applyProfile`, KDE review D12621, 2018; set with or without
+    D-Bus; MiMo r3 I2);
   - Neovim's `:terminal` and `jobstart()` (RPC `nvim_chan_send`): `NVIM` (neovim PR #11009, merged 2022-05-03, backported
     to 0.7: "$NVIM is available to all child processes of Nvim started by jobstart() and :terminal"), and
     `NVIM_LISTEN_ADDRESS`, which older Neovim exported to `:terminal` children (neovim issue #6764);
@@ -364,9 +475,8 @@ Detection, refusing when **any** process of either chain has:
     "VIM_TERMINAL v:version");
   - Emacs' `shell`, `term`, `ansi-term`, `vterm` and the like: `INSIDE_EMACS` (GNU Emacs manual, "Interactive Shell":
     "Emacs sets the environment variable INSIDE_EMACS in the subshell"; emacs-libvterm sets `INSIDE_EMACS=vterm`).
-  `KONSOLE_VERSION`, named in the ruling as an example, is **not** in the list: no source for it was found in
-  Konsole's `Session.cpp` (checked 2026-12-08), and the D-Bus pair covers the input path (a Konsole built without D-Bus sets neither and has no D-Bus
-  input either). An operator whose everyday terminal is one of these runs `rule add` in another.
+  An operator whose everyday terminal is one of these runs `rule add` in another. (Round 2 left `KONSOLE_VERSION` out
+  because its setter was looked for in `Session.cpp` only; it is in `SessionManager.cpp`, and it is in the list now.)
 
 The chains: **own**, from this process's parent up to PID 1 inclusive; **session**, from the terminal's session id
 (`SessionId()`) up to PID 1 inclusive. Before either, `/proc/self/stat` is read and its first field must equal
@@ -383,6 +493,12 @@ such a process) refuses; run `rule add` without `env -i`. Nothing read is printe
 from a child's `stat` to opening `/proc/<parent>`. An ancestor that dies in that window has its children re-parented
 (to PID 1 or a subreaper), and its pid could in theory be reused; in practice every marker sits on the terminal's own
 shell or above it, and that shell's death hangs up the terminal and ends the read. Named in Task 6's docs, not closed.
+
+**Keystroke-transforming settings, a residual class** (the design lists X11 keymap remapping): besides the line
+discipline (D2.3 closes tswap's own terminal; the operator's terminal under `use_pty` stays adjustable, Task 6),
+**Alacritty's live configuration** belongs here (controller ruling on GLM r3 M2): `alacritty msg config` changes the
+running terminal's configuration, key bindings included (`extra/man/alacritty-msg.1.scd`), which can rewrite what a
+key sends; it doesn't inject input on its own, so Alacritty gets no marker, and the class falls under condition 1.
 
 What else this can't detect is the design's list ("What it can't detect") and "The guarantee, exactly" above: restated
 in the docs task, not graded here.
@@ -403,7 +519,14 @@ in the docs task, not graded here.
   `TakenOver` refuses with `the terminal was taken over during the read; nothing was recorded.`; a line holding
   `1b 5b 32 30 30 7e` or `1b 5b 32 30 31 7e` (`ESC[200~`, `ESC[201~`) or **any byte outside `20`-`7e`** refuses with
   `that answer was pasted or held control characters; type the value by hand. Nothing was recorded.` (every setting
-  shape is printable ASCII, so the byte rule costs nothing and makes the marker rule a subset). Then
+  shape is printable ASCII, so the byte rule costs nothing and makes the marker rule a subset). **The byte rule also
+  refuses a terminal's replies** (GLM r3 M1, MiMo r3 C1): a reply to a query another process wrote to the terminal
+  arrives as input, and every ESC-led one carries `1b`: the cursor-position report to `CSI 6 n` (`ESC [ r ; c R`), the
+  device-attributes reply to `CSI c` (`ESC [ ? … c`), XTVERSION (`ESC P > | … ESC \`), an OSC 52 clipboard read
+  (`ESC ] 52 ; …`). **One reply class is ESC-free**: a terminal's **answerback** to ENQ (`05`): xterm's
+  `answerBackString` ("the string that xterm sends in response to an ENQ (control/E) character from the host",
+  `xterm(1)`) is settable from the user's own X resources, so it can be printable ASCII and pass this rule. That class
+  is a residual under condition 1, never claimed closed (Task 6). Then
   `ExtractAttachRule.AnswerMatches(byte[] answer, string value)` (internal) decodes the bytes as ASCII, normalises both
   sides to NFC and compares them ordinally; the NFC step is defence in depth (through the command both sides are ASCII,
   so it never changes anything; GLM r2 M4, MiMo r2 minor 5) and is pinned by a unit row on `AnswerMatches`; a difference
@@ -436,8 +559,11 @@ in the docs task, not graded here.
    `stx_size` 40, `stx_dev_major` 136, `stx_dev_minor` 140; the existing `FStat` (`DetectionRulesFile.cs:733`) reads
    mode and uid at the same offsets (`:744-745`). `stx_dev_major`/`_minor` are copied whatever the mask (`fs/stat.c`,
    `cp_statx`, v6.17: verified by both round-1 reviewers).
-3. **Open:** `open(<file>, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC)` with `RealRulesFileSystem`'s
-   per-architecture flags (`LinuxOpenFlags`, `:681-692`; an unknown architecture refuses, as there).
+3. **Open:** `open(<file>, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC)` with
+   `LinuxFileFlags.OpenFlags` (moved from `RealRulesFileSystem.LinuxOpenFlags`, `:681-692`); an unknown architecture
+   never gets here (D1.1's `ArchitectureRefusal`). **The syscall seam** (GLM r3 M6): `AttachLocationRead.Calls`
+   (`internal static ILocationCalls`, reset by `Scope()`): `RealPath`, `StatxPath`, `Open`, `StatxFd`, `ReadLink`,
+   `Read`, `Close`, default libc; `Fifo_NoHang`, `Device_And_Socket` and `ParentSwapped` wrap it ("the `open` seam").
 4. **The descriptor:** `statx(fd, "", AT_EMPTY_PATH (0x1000), same mask)` must give a regular file with the same
    device and inode as step 2, and `readlink("/proc/self/fd/<fd>")` must equal `<file>` byte for byte (a parent swapped
    for a link, or the file deleted and shown with ` (deleted)`, refuses). Refusal text as step 2's.
@@ -453,23 +579,30 @@ in the docs task, not graded here.
    from the one `InputEntry` of step 6's result (`result.Files[0].Entry.Reason`); any not-read reason refuses: `<location>'s file isn't one extract reads (<reason text>);
    its entry would never act. Nothing was recorded.`, the reason text from `ReportTemplates.FileReason`.
 6. **The scan:** `ExtractScan.Run` over that one path with the pinned facts, `Vault` an `ExtractVaultView` over the
-   read-only view (no `AttachMacKey`), `RealRun` false, and `RepositoryWords` false (`ExtractRequest` gains `bool
-   RepositoryWords { get; init; } = true`; false skips `DetectionRulesFile.LoadRepository`, `ExtractScan.cs:192-198`)
-   **(B3c)**: this process is root, and the repository file is agent-writable and would be opened as root. Stated
-   consequence: a location that is a K hit only through the repository's `key_words` can't get an entry
-   (`not-a-setting-key`, the safe direction). The buffer is zeroed after the scan, and the result's `Planned`
+   read-only view (no `AttachMacKey`) and `RealRun` false. **The repository file is never opened as root** (this
+   process is root, and the file is agent-writable): `PinnedFileFacts` answers null for every path but `<file>`, so
+   `ExtractInputs.DisplayFor` and `WorkTreeOf` (`ExtractInputs.cs:513-543`) find no work tree, `entry.WorkTreeRoot` is
+   null, and `LoadRepository` (`ExtractScan.cs:192-198` at 25792a4) is never reached. That is the closure; no flag is
+   added (GLM r4 A: a `RepositoryWords` flag would be dead code). Stated consequence: a location that is a K hit only
+   through the repository's `key_words` can't get an entry (`not-a-setting-key`, the safe direction). The buffer is zeroed after the scan, and the result's `Planned`
    (`PlannedIndex`) is disposed in the same `finally` (GLM r1 minor 10).
 7. **The location's item** (the same lookup as `Verdicts`): with the file's scalar at the key part, in order:
-   - the scalar's line holds a valid tswap marker after it (YAML: `Exclusions.YamlMarker` on a comment of that line, as
-     `Markers` finds one, `:293-301`): `<location> holds a tswap marker: an earlier run stored this value. Take it back
+   - the scalar's line holds a valid tswap marker after it (YAML: `Exclusions.YamlMarker` on a comment of that line,
+     found as `Markers` finds one, `:293-301`, **whatever its words**: a `:previous` or `:discarded` marker, which
+     `Markers` then skips as a target, refuses here too, MiMo r3 M6): `<location> holds a tswap marker: an earlier run stored this value. Take it back
      first (see "Taking a stored value back").` (design text, the docs section's title);
    - no such scalar: `not-in-file`;
    - `not-a-setting-key`, `never-suggest`, `no-shape`: the verdict's own computation, without the target condition
-     (`SettingShapes.LocationVerdict(item, …)`, the part of `Verdicts` before `no-target`, shared so the two can't drift);
+     (`public static string? SettingShapes.LocationVerdict(ExtractItem? item, ScannedScalar scalar,
+     IReadOnlyList<ExtractItem> items, OutputRedaction redaction, IExtractVault vault)`, returning `not-a-setting-key`,
+     `never-suggest`, `no-shape` or null, the part of `Verdicts` before `no-target`, shared so the two can't drift; GLM
+     r3 M6);
    - `FieldRules.ValidateValue(value)` refusing: `field-value`.
-   Each refuses with `<location> can't have an attach entry: <text>. Nothing was recorded.`, `<text>` the `NoteTexts`
-   sentence for the reason (`not-in-file`: `there is no value at this location in the file`; `never-suggest`: `the value
-   there may be a secret`; `field-value`: `the value there can't be held in a field`). The value itself is never shown.
+   Each refuses with `<location> can't have an attach entry: <text>. Nothing was recorded.`, `<text>` from a new
+   `ReportTemplates.LocationRefusalTexts` (GLM r4 M3: the existing note constants don't hold these as sentences):
+   `not-in-file`: `there is no value at this location in the file`; `not-a-setting-key`: `NoteTexts["not-a-setting-key"]`;
+   `never-suggest`: `the value there may be a secret`; `no-shape`: `NoteTexts["no-shape"]`; `field-value`: `the value
+   there can't be held in a field`. All in `AttachRuleLines`. The value itself is never shown.
 8. **The targets for D4's record line** (GLM r1 minor 2): `Verdicts` visits only locations that have an entry, and this
    one may have none yet, so the targets come from `SettingShapes.AttachTargets(item, items, redaction, vault)` (B3b D2:
    the same function `Verdicts` uses, live filter and dedupe included), possibly none.
@@ -479,11 +612,11 @@ in the docs task, not graded here.
 `DetectionRulesFile.Change` (`:488-594`) is split into its lock-and-write core and the list edit (GLM r2 M9):
 `private static string ChangeCore(Func<RulesContent, ContentChange> decide, bool validateOutput, Action<string> warn)`
 does what `Change` does today (folder, lock, stale temporaries, the trusted read and validation, the write), and hands
-`decide` the whole current `RulesContent` (`DetectionRulesFile.cs:82`) **under the lock**. `internal sealed record
+`decide` the whole current `RulesContent` (`DetectionRulesFile.cs:82`) **under the lock**. `public sealed record
 ContentChange(RulesContent? NewContent, string Line)`: `NewContent` null means "no change" and `Line` is then the note;
 otherwise `Line` is the stdout line; a refusal is a `TswapException` thrown from `decide`. `Change(list, text, add,
 warn)` keeps its signature and calls `ChangeCore` with its own word-list edit as `decide` and `validateOutput: false`;
-`internal static string ChangeAttach(Func<RulesContent, ContentChange> decide, Action<string> warn)` calls it with
+`public static string ChangeAttach(Func<RulesContent, ContentChange> decide, Action<string> warn)` calls it with
 `validateOutput: true`. **The split is behaviour-preserving for `Change`**: it keeps its signature and its behaviour, and
 its tests (`DetectionRulesFileTests`, `ExtractRuleCommandTests`) stay green unchanged.
 
@@ -495,7 +628,8 @@ its tests (`DetectionRulesFileTests`, `ExtractRuleCommandTests`) stay green unch
   the new location none, else `the rules changed while rule move ran; nothing was recorded. Run it again.`; only the
   entry's `location` is replaced.
 - **`ChangeAttach` only** (`validateOutput`; new behaviour, not part of the split, GLM r1 minor 8): the text it is about
-  to write must pass `Validate` before the rename; a failure is an internal error, nothing renamed. `Change` doesn't
+  to write must pass `Validate` before the rename, called with a no-op `warn` (GLM r4 M12: the first validation already
+  printed any duplicate or built-in warning); a failure is an internal error, nothing renamed. `Change` doesn't
   gain this check.
 
 ### D7. `extract rule move attach-setting <old> <new>`
@@ -515,16 +649,20 @@ move and D4's lines.
 gains `| extract rule move attach-setting <old> <new>`. **Their pinned copies change in the same commit** (GLM r1 minor
 1): `ReportTemplates.BuildExceptions`' `ScanUsage` constant (`ExtractReportTemplates.cs:307`, `"Usage: tswap " +` the
 help usage) and its rule-usage string (`:315-316`); the drift test (`StderrTemplatesTests.ExceptionLines_EachProduced_NoneExtra`)
-fails otherwise. Both changes belong to Task 4 (GLM r1 minor 7). `ExtractRuleCommandTests.Usage` needs the owner's
-sanction (see "Existing tests"); without it, leave `RuleUsage`, `HelpUsage` and both pinned copies as they are and say so
-in the commit.
+fails otherwise. **All of D8 is Task 5's** (GLM r4 M5: the usage shouldn't advertise `rule move` while it still
+refuses), and the same commit **regenerates `docs/commands.md`'s generated command block** (`:956`), since
+`CommandReferenceTests.CommandReferenceIsCurrent` (a plain `[Fact]`, `TswapTests/Docs/CommandReferenceTests.cs:44-57`)
+compares it with `CommandReference.Generate()`, which embeds `HelpUsage` (GLM r4 B). The `ExtractRuleCommandTests.Usage`
+change is owner-sanctioned ("Existing tests" item 2).
 
 ### Task 1: `ITerminal.ReadAnswer`
 
 Files: `TswapCli/ITerminal.cs`, `TswapCli/ControllingTerminal.cs`; tests `TswapTests/ControllingTerminalAnswerTests.cs`
 (new, [Linux]: pty rows send SIGCONT to the test process as `ReadSecret_Resume_DiscardsWhatWasTypedBeforeTheStop` does,
 `ControllingTerminalPtyTests.cs:91-108`), `TswapTests/FakeTerminal.cs` (a scripted `ReadAnswer`, `SessionId`,
-`InForeground`).
+`InForeground`), and `TswapTests/PtyTestSupport.cs` (new): `ControllingTerminalPtyTests`' private `Pty` and
+`ObservedTermios` move there as `internal` types (GLM r4 M14: a change to existing test code, not to an assertion; the
+existing rows use them unchanged).
 
 Write the tests, run them and quote the failures, then write the code (D2). Each pty row opens its own `openpty` pair,
 opens the slave side with `UnixTty.OpenPath(slavePath, termios, foreground, answerCalls)`, and reads what the code wrote from the
@@ -541,15 +679,18 @@ master. The pty is never the test process's controlling terminal; the `foregroun
 | `SettingsFail` | `tcgetattr` seam fails | `EndOfInput`, nothing read |
 | `Exception_PasteOff` | an `IAnswerCalls` wrapping the default whose `Read` throws `IOException` on its first call (after the paste-on bytes and the prompt are written) | the exception propagates; the master shows the paste-off bytes after the paste-on bytes; settings restored; the pipe's fds closed |
 | `SelfPipe_NonBlocking` | an `IAnswerCalls` wrapping the default that records the fds `Pipe2` returns; type `x\r` | while the read waits, `fcntl(F_GETFL)` on the write end holds `O_NONBLOCK` (`0x800`) and `O_CLOEXEC` on both (`F_GETFD`) |
+| `CleanLineMode` | the test pre-sets the pty to `istrip iuclc iexten ixon erase x kill y lnext z` (through the slave's `tcsetattr`); type `XyzQ\r` | `ObservedTermios` shows step 3's mode (every listed flag cleared, every listed `c_cc` at its default or `0`); `Line` is exactly `XyzQ` |
+| `TermiosChanged_DuringRead` | a `termios` seam whose `Get` after the read returns a mode with `ISTRIP` set | `TakenOver`, the line zeroed |
+| `Handlers_Listed` | `UnixTty.AnswerHandlers` with a recording writer | SIGINT, SIGTERM, SIGQUIT, SIGHUP and SIGCONT listed; each of the first four writes the paste-off bytes and restores |
 | `MacOs_Throws` [macOS] | `ReadAnswer` on any `UnixTty` | `PlatformNotSupportedException`, nothing written |
 | `ReadSecret_Unchanged` | every `ControllingTerminalPtyTests` row | green unchanged |
 
-The SIGINT, SIGQUIT and SIGHUP handlers are pinned by a unit row over the handler list (each registered, each writes the
-paste-off bytes through a recording writer), since those signals end the process. The end-to-end signal rows
+The SIGINT, SIGQUIT and SIGHUP handlers are pinned by `Handlers_Listed` (above), since those signals end the process. The end-to-end signal rows
 (`Signal_PasteOff`, `StopThenCont`) are in Task 5, after the prompt exists.
 
 Break-it-once: write `ResumedText` and resume in the SIGCONT handler → `TakenOver_Cont` fails (the read waits); drop the
-`finally`'s paste-off → `EndOfInput` and `Exception_PasteOff` fail; write the prompt before paste-on → `Line` fails.
+`finally`'s paste-off → `EndOfInput` and `Exception_PasteOff` fail; write the prompt before paste-on → `Line` fails;
+use `LineMode` instead of `AnswerMode` → `CleanLineMode` fails.
 
 ### Task 2: the checks
 
@@ -571,15 +712,17 @@ Write the tests, run them and quote the failures, then write the code (D3).
 | `Tiocsti` | bytes `0a30`, `31 0a`, `30`, `30 0a 30 0a`, `20 30 0a`, null; and `30 0a` | each refuses with `TiocstiRefusal` except `30 0a` |
 | `NoTerminal` | `AttachRuleChecks.Terminal` returns null | `NoTerminalRefusal` |
 | `Background_Early` | `FakeTerminal.InForeground` false; and null | the foreground text each; no process read |
-| `Chain_EachMarker` | own chain `[self → 900 → 1]`, one row each: `TMUX=` (empty), `TMUX` (no `=`), `STY=x`, `ZELLIJ=0`, `TERM_PROGRAM=vscode`, `TERM_PROGRAM=VSCode`, `TERMINAL_EMULATOR=JetBrains-JediTerm`, a second `TERM_PROGRAM=vscode` after `TERM_PROGRAM=x`, comm `tmux: server`, `SCREEN`, `zellij`, `dtach`, `abduco`; and each programmable-terminal name: `KITTY_WINDOW_ID=1`, `KITTY_PID=9`, `KITTY_LISTEN_ON=unix:/tmp/k`, `KITTY_PUBLIC_KEY=x`, `WEZTERM_PANE=0`, `KONSOLE_DBUS_SERVICE=:1.2`, `KONSOLE_DBUS_SESSION=/Sessions/1`, `NVIM=/run/user/1/nvim.1.0`, `NVIM_LISTEN_ADDRESS=/tmp/n`, `VIM_TERMINAL=901`, `INSIDE_EMACS=29.1,comint`, and `NVIM` without `=` | `MultiplexerRefusal` |
+| `Chain_EachMarker` | own chain `[self → 900 → 1]`, one row each: `TMUX=` (empty), `TMUX` (no `=`), `STY=x`, `ZELLIJ=0`, `TERM_PROGRAM=vscode`, `TERM_PROGRAM=VSCode`, `TERMINAL_EMULATOR=JetBrains-JediTerm`, a second `TERM_PROGRAM=vscode` after `TERM_PROGRAM=x`, comm `tmux: server`, `SCREEN`, `zellij`, `dtach`, `abduco`; and each programmable-terminal name: `KITTY_WINDOW_ID=1`, `KITTY_PID=9`, `KITTY_LISTEN_ON=unix:/tmp/k`, `KITTY_PUBLIC_KEY=x`, `WEZTERM_PANE=0`, `KONSOLE_DBUS_SERVICE=:1.2`, `KONSOLE_DBUS_SESSION=/Sessions/1`, `NVIM=/run/user/1/nvim.1.0`, `NVIM_LISTEN_ADDRESS=/tmp/n`, `VIM_TERMINAL=901`, `INSIDE_EMACS=29.1,comint`, `WEZTERM_UNIX_SOCKET=/run/w`, `KONSOLE_VERSION=241202`, `KONSOLE_DBUS_WINDOW=/Windows/1`, `ZELLIJ_SESSION_NAME=s`, `ZELLIJ_SESSION_ID=1`, `ZELLIJ_SOCKET_DIR=/tmp/z`, `ABDUCO_SESSION=a`, `ABDUCO_SOCKET=/tmp/a`, and `NVIM` without `=`; and each terminal or editor comm: `kitty`, `konsole`, `wezterm-gui`, `wezterm-mux-ser`, `nvim`, `vim`, `gvim`, `emacs`, `emacs-29.4`, `Kitty` (case) | `MultiplexerRefusal` |
 | `Chain_SessionOnly` | the marker only in the session chain, the own chain clean (the `!use_pty` case of a tswap re-parented away from the operator's shell: own chain `[self → 1]`, session leader `700 → 600 (TERM_PROGRAM=vscode) → 1`) | refused |
 | `Chain_UsePty_Overlap` | the default-sudo shape: own chain `[self → 820 (monitor) → 810 (sudo) → 800 (shell, TMUX=x) → 1]`, session id 820 | refused once (the shell is in both chains) |
 | `Chain_Clean` | `TERM_PROGRAM=gnome-terminal`, `TMUXX=1`, `XTMUX=1`, `NVIM_APPNAME=x`, `KITTY=1`, `kitty_window_id=1` (names are case-sensitive), `INSIDE_EMACSX=1`, comm `bash` | passes |
 | `Chain_Unreadable` | `Read` null for one ancestor; an ancestor whose `environ` has zero bytes; `SessionId()` null; the session leader's `Read` null (its `/proc` gone); `/proc/self/stat` pid differs from the process id; a loop of 257 | `ChainUnreadableRefusal` each |
 | `Chain_NoValueKept` | a seam environment holding a stored value | not in any output; arrays zeroed after the check |
 | `RealTable_OwnChild` [Linux] | the real table over a `sleep` child the test starts with `TMUX=t` in its environment | `Read(child)` finds the name; its parent is the test process |
+| `Stat_ParentAfterLastParen` | `stat` texts `1234 (a) b (c)) S 77 …` and `1234 (sp ace) S 78 …` through the table's parser (a seam on the reader) | parents 77 and 78 |
+| `Comm_16Bytes` | a `comm` of 16 bytes and LF, and one of 17 | the 16 bytes kept (LF removed); the 17-byte one null |
 | `RealTable_ZeroEnviron` [Linux] | a test-made `ProcessFacts` reader over a file of zero bytes standing for `environ` (a seam on the reader) | null |
-| `DebugSwitch_ReleaseHasNone` | a source test over `TswapCli/*.cs` | every occurrence of `TSWAP_TEST_ATTACH_CHECKS`, `TSWAP_TEST_ATTACH_TERMINAL` and `TSWAP_TEST_RULES_PATH` lies between an `#if DEBUG` and its `#endif` |
+| `DebugSwitch_ReleaseHasNone` | a source test over `TswapCli/**/*.cs` and `TswapCore/**/*.cs` | every occurrence of `TSWAP_TEST_ATTACH_CHECKS`, `TSWAP_TEST_ATTACH_TERMINAL`, `TSWAP_TEST_RULES_PATH`, `UseTestLocation` and `UseTestProof` lies between an `#if DEBUG` and its `#endif` |
 | `TestMode_NoContextTerminal` | `CliHost` with `TSWAP_TEST_KEY` set, with and without `TSWAP_TEST_ATTACH_CHECKS=1` | `ctx.Terminal` null each (CliHost's rule unchanged) |
 
 Break-it-once: compare `TERM_PROGRAM` only on the first entry → the second-entry row fails; drop `KITTY_WINDOW_ID` from
@@ -589,7 +732,7 @@ the list → its `Chain_EachMarker` row fails; skip the session chain →
 ### Task 3: the location read and the suggestion
 
 Files: `TswapCli/AttachLocationRead.cs` (new), `TswapCore/Extract/SettingShapes.cs` (`LocationVerdict`),
-`ExtractScan.cs` (`RepositoryWords`); tests `TswapTests/Extract/AttachLocationReadTests.cs` (new, [Linux]: real files
+tests `TswapTests/Extract/AttachLocationReadTests.cs` (new, [Linux]: real files
 in a temp folder owned by the test user, the `InvokingUid` seam set to that user; no root needed).
 
 Write the tests, run them and quote the failures, then write the code (D5).
@@ -603,6 +746,7 @@ Write the tests, run them and quote the failures, then write the code (D5).
 | `Folder`, `Symlink`, `HardLinked`, `Oversized`, `OtherOwner` (`InvokingUid` seam = another uid) | | each refused with its text |
 | `NotItsRealPath` | `<file>` through a folder link | refused (realpath) |
 | `ParentSwapped` | an `open` seam that swaps a parent folder for a link between `statx` and `open` | refused by the descriptor's real path |
+| `DeletedAfterOpen` | an `open` seam that unlinks the file just after `open` (and puts a new file at the path) | refused: `readlink` shows ` (deleted)` (GLM r4 M10) |
 | `HelmTemplate`, `ConfigLike`, `ExcludedPath` | | refused, naming the reason |
 | `Marker` | `token_url: ""  # tswap: x` | the marker text |
 | `NotInFile`, `NotSettingKey`, `NoShape` | | each text |
@@ -614,14 +758,14 @@ Write the tests, run them and quote the failures, then write the code (D5).
 | `NoValueInText` | every row | no value in any refusal |
 
 Break-it-once: drop the descriptor `readlink` check → `ParentSwapped` fails; allow a second `OpenRead` → `Reads_Once`
-fails; open before the type check → `Device_And_Socket` fails (the `open` seam called); pass `RepositoryWords` true →
-`RepositoryWordsIgnored` (b) fails with the symlink text.
+fails; open before the type check → `Device_And_Socket` fails (the `open` seam called); let `PinnedFileFacts` fall
+through to the real facts for other paths → `RepositoryWordsIgnored` (b) fails with the symlink text (GLM r4 A).
 
 ### Task 4: `rule add attach-setting`
 
-Files: `TswapCli/Commands/ExtractAttachRule.cs` (new), `ExtractCommand.cs` (`Rule` for `add`, `RuleUsage`, `HelpUsage`),
+Files: `TswapCli/Commands/ExtractAttachRule.cs` (new), `ExtractCommand.cs` (`Rule` for `add`),
 `TswapCore/Extract/DetectionRulesFile.cs` (`ChangeCore`, `ChangeAttach`), `TswapCli/ExtractReportTemplates.cs`
-(`ExceptionLines`, `AttachRuleLines`, the two pinned usage copies); tests `TswapTests/Extract/AttachRuleAddTests.cs`
+(`ExceptionLines`, `AttachRuleLines`, `LocationRefusalTexts`); tests `TswapTests/Extract/AttachRuleAddTests.cs`
 (new; in process: `FakeTerminal` through `AttachRuleChecks.Terminal` with scripted `ReadAnswer` outcomes, `RulesSeams`
 over `FakeRulesFileSystem`, every D3 seam passing unless the row says, a `FleetMachine` vault),
 `TswapTests/Extract/AttachRuleTemplatesTests.cs` (new), and new `ExceptionRowList` rows. `rule move` keeps refusing with
@@ -635,10 +779,15 @@ neither D5 nor the prompt (Task 2's `MacOs` and `Windows` rows).
 
 **`ExceptionRowList` rows added** (input only: each passes the two existing tests' unchanged assertions on Linux and
 macOS): one row per pre-vault refusal, its `Setup` putting an `AttachRuleChecks.Scope()` into
-`ExtractRuleCommandTests.Held` (which both tests already dispose) and setting the seams: the macOS text (platform Mac),
+`ExtractRuleCommandTests.Held` (which both tests already dispose; its declared type widens from `FileStream?` to
+`IDisposable?`, `:283`, MiMo r3 M2: a change to existing test code, not to an assertion, and both use sites compile
+unchanged) and setting the seams, the platform seam to Linux for every row past the platform check (macOS CI runs them
+too; GLM r3 section 5): the macOS text (platform Mac),
 `IncompleteRefusal`, `MountRefusal`, `SudoUserRefusal`, `NoInvokingUserRefusal`, `TiocstiRefusal`, `NoTerminalRefusal`,
 `ForegroundRefusal` (the early check, `FakeTerminal.InForeground` false), `MultiplexerRefusal`,
-`ChainUnreadableRefusal`, and an untrusted rules file (D1.1's read, its existing `Refusal` text).
+`ChainUnreadableRefusal`, `ArchitectureRefusal` (the `Architecture` seam answering one with no flags), and an untrusted
+rules file (D1.1's read, its existing `Refusal` text). Each row's `Setup` also sets `AttachLocationRead.Calls` to one
+that throws on any call (GLM r4 M11), so "no location read" is proved by the row passing, not just claimed.
 
 Write the tests, run them and quote the failures, then write the code (D1, D4, D6, D8).
 
@@ -668,7 +817,7 @@ Write the tests, run them and quote the failures, then write the code (D1, D4, D
 | `ThenValueChanged` | `Adds`, then the file's value changed, then a real run | `value-changed`, stored, suggested |
 | `ReKeyed` | `Adds`, then the run against another vault | `value-changed`; `rule add` again keeps the `id` and the run attaches |
 | `TakeBack` | the design's scenario: a run stored the value as `S`; `rule add` refuses (marker); `get`, put back, `delete S`, `rule add`, run | attached; field label `extract:<id>` |
-| `Usage` | `rule --help`, `extract --help` | D8's forms; `ExceptionLines`' pinned copies equal them (the drift test) |
+| `RuleAdd_Json`, `RuleAdd_JsonMarker` | the JSON section's rows (GLM r4 M13) | as stated there |
 | `AttachRuleTemplates_EachProduced_NoneExtra` | every post-vault text of D1, D4, D5 and D6 produced through this table's rows | equal to `ReportTemplates.AttachRuleLines` as far as `rule add` produces it; Task 5 completes it with `rule move`'s |
 
 Break-it-once: drop the NFC step on one side of `AnswerMatches` → `AnswerMatches_Nfc` fails; write before the
@@ -677,8 +826,11 @@ fails.
 
 ### Task 5: `rule move attach-setting`, the end-to-end rows
 
-Files: `TswapCli/Commands/ExtractAttachRule.cs`, `ExtractCommand.cs` (`Rule` for `move`; `NotInThisVersion` removed),
-`TswapCli/ExtractReportTemplates.cs` (its `ExceptionLines` entry, `:317`, removed; `rule move`'s texts added); tests
+Files: `TswapCli/Commands/ExtractAttachRule.cs`, `ExtractCommand.cs` (`Rule` for `move`; `NotInThisVersion` removed;
+`RuleUsage` and `HelpUsage`, D8), `TswapCli/ExtractReportTemplates.cs` (its `ExceptionLines` entry, `:317`, removed;
+`rule move`'s texts added; the two pinned usage copies, D8), `docs/commands.md` (the generated command block only,
+regenerated in this commit; GLM r4 B), `TswapTests/Extract/ExtractRuleCommandTests.cs` (`Usage`, owner-sanctioned);
+tests
 `TswapTests/Extract/AttachRuleMoveTests.cs` (new), `TswapTests/EndToEndTests.cs` (the [Linux, end-to-end] rows below
 and their harness), `AttachRuleTemplatesTests` completed, and `ExceptionRowList`: the `not-in-this-version-move` row
 removed (with `rule add`'s, "Existing tests" item 3) and rows for D7's pre-vault refusals added (`Same`, no old entry,
@@ -687,8 +839,10 @@ new location taken, and the `extract rule move` sudo text with `NeedsUnprivilege
 
 **The end-to-end harness** (GLM r1 Critical, controller ruling): the test opens a pty pair (`openpty`, as `EnrolOnPty`,
 `:1291-1305`) and starts a **helper child**, `/usr/bin/setsid --ctty` (util-linux: `setsid()`, then `ioctl(0,
-TIOCSCTTY, 1)` on its standard input), with standard input, output and error on the slave; it execs `bash` (`set -m`
-where a row needs job control). That pty is then the controlling terminal of the helper's session, so the binary's
+TIOCSCTTY, 1)` on its standard input), with standard input, output and error on the slave. `ProcessStartInfo` can't
+hand a child an fd, so the test starts a small wrapper script (as `EnrolOnPty` does, `:1291-1305`) that redirects
+its standard input, output and error to the slave's path and then `exec`s `/usr/bin/setsid --ctty bash` (`set -m`
+where a row needs job control; GLM r4 M4). That pty is then the controlling terminal of the helper's session, so the binary's
 `InForeground()` and `SessionId()` answer with the real ioctls. tswap is started from that bash with `TSWAP_TEST_KEY`,
 `TSWAP_TEST_SUDO_BYPASS=1`, `TSWAP_TEST_ATTACH_CHECKS=1`, `TSWAP_TEST_ATTACH_TERMINAL=<the slave's path, ptsname>`,
 `TSWAP_TEST_RULES_PATH=<temp>/tswap/detection.json` (folder 0755, file 0644, both the test user's) and a test vault in
@@ -707,8 +861,9 @@ Write the tests, run them and quote the failures, then write the code (D7).
 | `EchoPipe` | stdin `v\n`, terminal cancel | nothing written |
 | `CloneMoved_Scenario` (MiMo r1 F10; design "a clone moved", steps 1-4, one ordered test) | 1. before any run at L2: `rule move` keeps the label and the next run attaches; or `rule add` at L2 plus `field set NAME token_url=<value> --by extract:<new id>` before the run, which then attaches; 2. after a run stored it at L2: `rule add` and `rule move` refuse with the marker text; take-back, then step 1; 3. `rule add` at L2 without the handover (the field held by `extract:<old id>`): the next run gives `field-kept` once and converts the value once, later runs find a marker; 4. `field set` of the value before the take-back: refused by `FieldSecretCheck`; `field unset` instead of the handover: the delete marker is kept, `field-kept` as in 3 | each step as stated |
 | `Background` [Linux, end-to-end] | bash with `set -m`: `tswap extract rule add attach-setting <L> & wait` | exit 1, the foreground text, no prompt text and no paste-on bytes on the master |
-| `Foreground_Prompts` [Linux, end-to-end] | the same in the foreground, a good file, `HOME` a test folder and `TSWAP_TEST_YUBIKEY_LOCK=1` (the existing seam that takes `CliHost.HardwareLock` in test mode); the test types the value after the prompt shows | exit 0, the record line on the master, the rules file at `TSWAP_TEST_RULES_PATH` holds the entry; under `HOME`, no file is new or changed but the hardware lock at the path `CliEnvironment.YubiKeyLockPath` gives, owned by the test user (MiMo r2 minor 7) |
+| `Foreground_Prompts` [Linux, end-to-end] | the same in the foreground, a good file, `HOME` a test folder and `TSWAP_TEST_YUBIKEY_LOCK=1` (the existing seam that takes `CliHost.HardwareLock` in test mode); the test types the value after the prompt shows | exit 0, the record line on the master, the rules file at `TSWAP_TEST_RULES_PATH` holds the entry; under `HOME`, no file is new or changed but the hardware lock at the path `CliEnvironment.YubiKeyLockPath` gives, and **every file and folder under `HOME` new or changed since the run started is owned by the test user** (MiMo r2 minor 7, MiMo r4 F7; under the test's bypass the run isn't root, so the real-sudo case stays controller check 8) |
 | `Signal_PasteOff` [Linux, end-to-end] | `Foreground_Prompts` up to the prompt, then SIGTERM to tswap | the master shows the paste-off bytes after the paste-on bytes; tswap ends by the signal; the rules file unchanged |
+| `Usage` | `rule --help`, `extract --help` | D8's forms; `ExceptionLines`' pinned copies equal them (the drift test); `docs/commands.md`'s block equals `CommandReference.Generate()` (`CommandReferenceIsCurrent` green) |
 | `StopThenCont` [Linux, end-to-end] | at the prompt, type Ctrl+Z (`1a`), wait for bash's stopped line, type `fg\r` | the take-over text, exit 1, no `ResumedText`, the paste-off bytes after the resume, the rules file unchanged |
 
 Break-it-once: drop the early foreground check and the read's before-check → `Background` fails (the prompt appears);
@@ -717,7 +872,7 @@ resume in the SIGCONT handler → `StopThenCont` fails.
 ### Task 6: docs (last)
 
 Files: `docs/commands.md` (`rule add|move attach-setting` with every check and its remedy, what can't be detected, the
-record line, the generated command block; `:1338`'s "not in this version" removed), `docs/security-model.md` (the
+record line; the generated command block is Task 5's; `:1338`'s "not in this version" removed), `docs/security-model.md` (the
 operator's terminal condition and its residuals), `AGENTS.md` (the command list: `extract rule add|move attach-setting`
 under sudo), `TswapTests/Docs/us-spellings-allowed.txt` if needed. They state:
 
@@ -733,12 +888,35 @@ under sudo), `TswapTests/Docs/us-spellings-allowed.txt` if needed. They state:
   terminal without bracketed paste, or one switched off by a program writing to it, shows no markers);
 - the terminals the chain check refuses (D3's list, with the reason: other programs can type into them), and those it
   **can't detect**: a terminal or editor that accepts input from other programs but sets none of D3's variables (tswap
-  can't list them all; using one breaks condition 1), one of D3's terminals whose variables the operator's shell unset
-  without exporting the change before sudo ran, and synthetic keyboard input through the display server (`xdotool`,
-  `ydotool`), which reaches every terminal;
+  can't list them all; using one breaks condition 1), one of D3's terminals started by a launcher, wrapper or new-window
+  command that scrubbed its variables (`env -u`, or a terminal configuration an agent edited; GLM r3 M8: `/proc/<pid>/
+  environ` is the exec-time environment, so a later `unset` in a shell changes nothing it shows), and synthetic
+  keyboard input through the display server (`xdotool`, `ydotool`), which reaches every terminal; possibly also Warp
+  (`TERM_PROGRAM=Warp`), Terminator and Guake, not verified (GLM r4 M15);
+- **ptrace over the operator's session** (MiMo r4 F1, controller ruling): a same-user process with ptrace rights can
+  rewrite an ancestor's `environ` or force its `comm`, hiding D3's markers; condition 1 rules it out. The docs
+  **recommend `kernel.yama.ptrace_scope` 1 or more** (`sysctl kernel.yama.ptrace_scope=1`, kept under
+  `/etc/sysctl.d/`) for operators who use `rule add`; Fedora defaults to 0. tswap doesn't refuse at 0 (an open owner
+  question);
+- **the foreground check is not a barrier on its own** (MiMo r4 F2): a session member that blocks SIGTTOU can make its
+  own group the foreground; under `use_pty` sudo's relay and the closed `TIOCSTI` are what keep its input out;
+- **terminal replies** (MiMo r3 C1, GLM r3 M1): a terminal answers some bytes written to it with input; the ESC-led
+  replies are refused by the byte rule (D4), but an ENQ **answerback** (xterm's `answerBackString`, settable from the
+  user's own X resources) can be printable ASCII and pass; condition 1 rules it out, tswap can't;
+- **keystroke-transforming settings**: X11 keymap remapping (the design's), Alacritty's live configuration
+  (`alacritty msg config`, key bindings included), and, under `use_pty`, the operator's own terminal's line discipline
+  (`stty iuclc`, a changed `erase` or `lnext`): sudo's raw mode (`sudo_term_raw`, which calls `cfmakeraw`) clears
+  `ISTRIP` on the operator's terminal but keeps `IUCLC`, so lower-casing still acts before sudo relays the keys (GLM r3
+  I1.4, GLM r4 M9); tswap's own terminal is set clean (D2.3), and under `!use_pty`, where
+  it is the operator's, a change during the read refuses (racy);
+- **root-owned files**: the evidence that `rule add` leaves none in the user's home under real sudo is manual
+  (controller check 8), **accepted explicitly** (MiMo r4 F7); the automated rows run as the test user (GLM r3 M9). The hardware lock is already made as the invoking user under
+  sudo (`YubiKeyLock.cs:13-15`, `:190-192`);
 - the tickets (D3, GLM r2 M1): the operator's terminal's sudo ticket is shared by every process of the user in that
-  terminal's session, and `rule add` refreshes it; what stops an agent there is the foreground check and sudo's relay,
-  and `sudo -k` after a `rule add` ends the ticket;
+  terminal's session, and `rule add` refreshes it; what stops an agent there is sudo's relay with `TIOCSTI` closed, and
+  `sudo -k` after a `rule add` ends the ticket;
+- an interrupted read: after SIGKILL or a power loss during the prompt, the terminal stays in the answer mode with
+  bracketed paste on until `reset` (MiMo r4 checklist; `ReadSecret` has the same exposure);
 - the residuals: the design's "What it can't detect" list; the walk's step-to-step pid window (D3); a re-parented sudo
   under `use_pty` (D3: a `comm` marker above the operator's shell, and anything not exported, is then not seen); the
   resume race of D2.7 (only the operator's own line); the strings made from the typed answer; and that a real VT's `TIOCLINUX` paste needs `CAP_SYS_ADMIN` on the kernels this command
@@ -771,25 +949,25 @@ never build these rows against an unmerged B4b. With B4b merged, B3c adds:
 
 ## Existing tests
 
-**Needing the owner's sanction** (the controller is asking; the commit that makes each change names it as
-"owner-sanctioned <date>"):
+**Owner-sanctioned** (recorded on #171, 2026-12-08; the commit that makes each change names it as "owner-sanctioned
+2026-12-08"):
 
 1. `ExtractRuleCommandTests.RuleAddAttachSetting_RefusesInThisVersion` (`:471-485`): deleted; Tasks 4 and 5 replace it.
-   **A precondition** (GLM r2 M12): the test asserts the refusal B3c removes, so without this sanction the brief can't
-   start; stop and report.
-2. `ExtractRuleCommandTests.Usage` (`:173-175`), the expected usage text of five refusal rows: gains D8's two forms.
-   Without a sanction, D8's usage changes are dropped instead.
+2. `ExtractRuleCommandTests.Usage` (`:173-175`), the expected usage text of five refusal rows: gains D8's two forms
+   (Task 5).
 
 3. `ExtractRuleCommandTests.ExceptionRowList` (`:178-200`): rows `not-in-this-version-add` and `-move` (`:185-186`)
    removed, with `ExtractCommand.NotInThisVersion` and its `ExceptionLines` entry (`ExtractReportTemplates.cs:317`):
    the two cases `Refusal_IsExact_AndChangesNothing` and `StderrTemplatesTests.ExceptionLines_EachProduced_NoneExtra`
    pin for them go with the behaviour, as item 1 goes (GLM r2 I2: a removal of pinned cases, so under the sanction, not
-   input only). Task 4 removes `-add`, Task 5 `-move`.
+   input only; sanctioned with items 1 and 2). Task 4 removes `-add`, Task 5 `-move`.
 
 **Input only** (redesign, GLM r2 I2; D1): the rows **added** to `ExceptionRowList` are pre-vault refusals only, each
 passing both existing tests' unchanged assertions on Linux and macOS; the post-vault texts, `RecordedNotShown`'s exit 3
 included, go to `ReportTemplates.AttachRuleLines` and their own new drift test, never to these rows. Neither existing
-test's code or attribute changes.
+test's assertions or attributes change. **Test code that changes without an assertion change**: `Held`'s declared type
+(Task 4) and the move of `Pty`/`ObservedTermios` into `PtyTestSupport.cs` (Task 1). `RulesOpenFlagsTests` is unchanged
+(the forwarding names, "What B3c consumes").
 
 Any other assertion that would change is a stop and report.
 
@@ -797,11 +975,11 @@ Any other assertion that would change is a stop and report.
 
 | File | B3c |
 |---|---|
-| `TswapCore/Extract/SettingShapes.cs` (`LocationVerdict`), `ExtractScan.cs` (`RepositoryWords`), `DetectionRulesFile.cs` (`ChangeAttach`) | edits |
+| `TswapCore/Extract/SettingShapes.cs` (`LocationVerdict`), `DetectionRulesFile.cs` (`ReadTrusted` public, `ChangeAttach`, `ContentChange`, `LinuxFileFlags`, `UseTestLocation`), `NamespaceProbe.cs` (`UseTestProof`) | edits |
 | `TswapCli/ITerminal.cs`, `ControllingTerminal.cs` | D2 |
 | `TswapCli/AttachRuleChecks.cs`, `AttachLocationRead.cs`, `Commands/ExtractAttachRule.cs` | new |
 | `TswapCli/Commands/ExtractCommand.cs` (`Rule`, `RuleUsage`, `HelpUsage`), `ExtractReportTemplates.cs`, `CliHost.cs` (the Debug switch only) | edits |
-| `docs/commands.md`, `docs/security-model.md`, `AGENTS.md` | Task 6 |
+| `docs/commands.md` (the generated block: Task 5; the rest: Task 6), `docs/security-model.md`, `AGENTS.md` | Tasks 5, 6 |
 | `TswapTests/…` | the new files above; the changes under "Existing tests" |
 
 ## Out of scope
@@ -829,11 +1007,24 @@ later with its defaults; never the owner's keys):
 7. A successful add, then a real run attaches; a changed value gives `value-changed`; `rule move` after `mv` of the clone.
 8. Before and after a successful `rule add`: `touch <marker>`, then `find ~ -newer <marker> -user root` is empty (no
    root-owned file in the vault user's home, the `slot merge` bug class; MiMo r1 F4).
+9. Terminal replies (GLM r3 M1): at the prompt, from another shell of the same user, `printf '\033[6n' > /dev/pts/N`
+   (the operator's terminal): the pasted-or-control-characters text, nothing recorded. In xterm with an
+   `answerBackString` set, `printf '\005' > /dev/pts/N` shows the residual (the answerback arrives as typed input); the
+   docs say so.
+10. Line discipline (GLM r3 I1.5): `stty istrip iuclc` in the operator's shell, then `sudo tswap extract rule add …`
+    for a value with upper-case letters, typed exactly: refused as a mismatch under default `use_pty` (the operator's
+    terminal lower-cased it before sudo's relay, `IUCLC` surviving `cfmakeraw`: the stated residual), never recorded as another value; with
+    `Defaults !use_pty`, typed correctly: recorded (step 3's clean mode); and `stty iuclc` run from another shell of the
+    session during the prompt under `!use_pty`: the take-over text.
+11. ptrace (MiMo r4 F1): with `kernel.yama.ptrace_scope` 1, a same-user process can't attach to the operator's shell
+    (`gdb -p <shell pid>` refused); at 0 it can, which is the docs' stated residual.
 
 ## Questions for the owner
 
-1. **Sanction** for "Existing tests" items 1, 2 and 3 (item 1 is a precondition; item 2 only if the usage should show
-   the new forms; the controller is asking).
+1. **Refuse `rule add` and `rule move` when `kernel.yama.ptrace_scope` is 0?** Default: **no** (controller,
+   2026-12-08). Refusing would close MiMo r4 F1's ptrace path, but Fedora defaults to 0, so a stock install would
+   refuse; the docs recommend 1 or more instead (Task 6). "Existing tests" items 1-3 were sanctioned on #171 on
+   2026-12-08.
 
 ## Amendment history
 
@@ -898,3 +1089,55 @@ later with its defaults; never the owner's keys):
   - MiMo minors: 4 `IsReadOnlyAttribute`; 6 the guarantee says "no paste markers observed"; 7 the hardware-lock check
     moved to `Foreground_Prompts` with `TSWAP_TEST_YUBIKEY_LOCK=1`.
   - Rejected: none (one ruling example, `KONSOLE_VERSION`, not added for want of a source, as recorded above).
+- 2026-12-08, round 3 (GLM `b3c-brief-r3-glm.md`, MiMo `b3c-brief-r3-mimo.md`; controller rulings). Applied:
+  - MiMo C1 and GLM M1 (ruling): "nothing else can type" removed from D2.7; condition 1 widened to "no agent causes
+    input by any means", terminal replies to bytes an agent writes included; D4 says the byte rule refuses the ESC-led
+    replies (`CSI 6 n`, `CSI c`, XTVERSION, OSC 52) and names the ESC-free ENQ answerback; Task 6 names it as a
+    residual; controller check 9.
+  - MiMo I1 (ruling): every TswapCore member TswapCli calls is public, listed per member in "What B3c consumes"
+    (`ReadTrusted`, `ChangeAttach`, `ContentChange`, the open flags moved into a new public `LinuxFileFlags` since
+    `RealRulesFileSystem` is an internal class); no `InternalsVisibleTo` for TswapCli; the Debug switch sets the rules
+    location and the namespace proof through `UseTestLocation` and `UseTestProof`, public and Debug-only, pinned by
+    `DebugSwitch_ReleaseHasNone` over both assemblies. B3b's `PlannedRecord.ShownName`/`ShownPath` (internal in its
+    frozen brief, read from TswapCli) are noted for B3b's build; B3c uses neither.
+  - MiMo I2, I3 and GLM M2 WezTerm (ruling): `KONSOLE_VERSION` (`SessionManager.cpp`) and `KONSOLE_DBUS_WINDOW`
+    (`ViewManager.cpp`), `ABDUCO_SESSION`/`ABDUCO_SOCKET`, `ZELLIJ_SESSION_NAME`/`ZELLIJ_SESSION_ID`/`ZELLIJ_SOCKET_DIR`
+    (the last read, not set, by zellij: noted), `WEZTERM_UNIX_SOCKET`, each cited; round 2's recorded Konsole reason
+    corrected (its setter is in `SessionManager.cpp`, not `Session.cpp`).
+  - GLM M2 Alacritty (ruling): no marker; Alacritty's live configuration named in the keystroke-transforming residual
+    (D3, Task 6).
+  - GLM I1 (ruling): D2.3 sets a known-clean `AnswerMode` (flags and `c_cc` named with values, to be checked against
+    `termbits.h`); after the read a changed mode refuses (racy, stated); rows `CleanLineMode`,
+    `TermiosChanged_DuringRead`; Task 6 residual; controller check 10.
+  - GLM minors: M3 citations in B4b- and B3b-touched files are re-cited, not a stop; M4 `SudoUserRefusal` text; M5 and
+    MiMo M4 `ForegroundRefusal` in both lists; M6 `LocationVerdict`'s signature, the D5 syscall seam
+    (`AttachLocationRead.Calls`), the handler seam and row, `ArchitectureRefusal` in step 1; M7 `InForeground()`'s null
+    and false; M8 the scrubbed-launcher residual; M9 manual evidence for root-owned files stated, rows
+    `Stat_ParentAfterLastParen` and `Comm_16Bytes`; the `ExceptionRowList` rows set the platform seam to Linux; the
+    1.7.4 `tty_tickets` precision.
+  - MiMo minors: M2 `Held` widened to `IDisposable?`; M3 the `proc_put_long` format and the zombie's `environ` open;
+    M5 `TerminalAnswer.ToString`; M6 any marker, `:previous` and `:discarded` included, refuses at D5.7; M7 (as GLM M3).
+  - Rejected: none.
+- 2026-12-08, round 4 (GLM `b3c-brief-r4-glm.md`, the rerun; MiMo `b3c-brief-r4-mimo.md`; controller rulings).
+  Applied:
+  - MiMo F1 (ruling): ptrace over the operator's session is condition-1 territory, named in "The guarantee, exactly"
+    and in Task 6's residuals; the chain check also refuses the `comm` of kitty, konsole, wezterm (incl. `wezterm-gui`),
+    nvim, vim, gvim and emacs (names from `fs/exec.c`'s `comm` rule and each project's executables); the docs recommend
+    `kernel.yama.ptrace_scope` 1 or more; refusing at 0 is an owner question, default no.
+  - GLM A (ruling): the dead `RepositoryWords` flag dropped; D5.6 names the real closure (`PinnedFileFacts` hides the
+    work tree); the mutation is "pinned facts fall through to the real facts".
+  - GLM B (ruling): the Usage change, the test's deletion and the `ExceptionRowList` row removal are owner-sanctioned
+    (#171, 2026-12-08); D8 and the regenerated `docs/commands.md` block move to Task 5's commit together (also GLM M5).
+  - GLM C (ruling): the old `RealRulesFileSystem.Linux*` names, the three `NoFollow` members included, forward to
+    `LinuxFileFlags`, so `RulesOpenFlagsTests` is unchanged.
+  - GLM minors: 1 the csproj citation; 2 the seams named and reset by `Scope()`; 3 `LocationRefusalTexts`; 4 the
+    harness's wrapper script; 5 D8 in Task 5; 6 `EXTPROC` cleared; 7 `saved` read before the handlers; 8 the compared
+    fields; 9 `cfmakeraw` clears `ISTRIP`, `IUCLC` survives; 10 row `DeletedAfterOpen`; 11 a throwing
+    `AttachLocationRead.Calls` in the `ExceptionRowList` rows; 12 a no-op `warn` for `ChangeAttach`'s second
+    `Validate`; 13 the JSON rows in Task 4; 14 `PtyTestSupport.cs`; 15 Warp, Terminator and Guake in the docs'
+    unverified list.
+  - MiMo F2 the relay, not the foreground check, as the barrier (D3, Task 6); F3 `AnswerMode` starts from `LineMode`; F4
+    `INIT_C_CC` and `__DISABLED_CHAR` cited; F5 the platform check first; F6 as GLM M1; F7 `Foreground_Prompts` checks
+    ownership under `HOME`, and the manual evidence is accepted in the docs; F8 as GLM M8; the interrupted-read line.
+  - Rejected: none.
+  - **Frozen after this entry** (controller, 2026-12-08): remaining issues go to code review.
