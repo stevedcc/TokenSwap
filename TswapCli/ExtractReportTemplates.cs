@@ -190,6 +190,19 @@ internal static class ReportTemplates
         ["value-changed"] = "the value, or the vault key, differs from the one typed at rule add; if the setting is right, add the location again",
     };
 
+    /// <summary>
+    /// Brief B3c (#171), D5.7: why a location can't have an attach entry, as the <c>&lt;text&gt;</c> of
+    /// <c>AttachLocationRead.CantAttach</c> (GLM r4 M3: the note constants aren't these sentences).
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, string> LocationRefusalTexts = new Dictionary<string, string>
+    {
+        ["not-in-file"] = "there is no value at this location in the file",
+        ["not-a-setting-key"] = NoteTexts["not-a-setting-key"],
+        ["never-suggest"] = "the value there may be a secret",
+        ["no-shape"] = NoteTexts["no-shape"],
+        ["field-value"] = "the value there can't be held in a field",
+    };
+
     public const string NeverSuggestNote =
         "the value there may be a secret; if this value is a secret, remove the entry: sudo tswap extract rule remove attach-setting '<x>'";
     public const string NeverSuggestNoteUnprintable =

@@ -318,21 +318,7 @@ public static class SettingShapes
         foreach (var sibling in result.Scalars.Where(s => !s.IsKey && s.Document == item.Document && ReferenceEquals(s.Path.Parent, parent)
                      && !ReferenceEquals(s, item.Scalar)))
         {
-            System.Text.RegularExpressions.Match? marker = null;
-            if (entry.Format is InputFormat.Yaml && entry.YamlText is { } text)
-            {
-                var end = Math.Max(sibling.End - 1, sibling.Start);
-                var lineEnd = text.IndexOfAny(['\n', '\r'], Math.Min(end, text.Length));
-                var line = text[..(lineEnd < 0 ? text.Length : lineEnd)].Count(c => c == '\n') + 1;
-                var comment = result.Comments.FirstOrDefault(c => c.Line == line && c.Start >= sibling.End);
-                if (comment is not null && Exclusions.YamlMarker.Match(comment.Text) is { Success: true } m)
-                    marker = m;
-            }
-            else if (entry.Format is InputFormat.Json && sibling.Value is { } value && Exclusions.JsonMarker.Match(value) is { Success: true } m
-                     && Exclusions.MarkerWords(m).Contains("json"))
-            {
-                marker = m;
-            }
+            var marker = MarkerOf(entry, sibling);
             if (marker is null)
                 continue;
             var words = Exclusions.MarkerWords(marker);
@@ -359,7 +345,7 @@ public static class SettingShapes
     /// its name live (burned included; deleted and absent dropped; skipped with <see cref="ExtractVault.Empty"/>), named as
     /// the vault names it, then one target per secret (the first in Targets' order). Empty for a non-candidate.
     /// </summary>
-    internal static IReadOnlyList<Target> AttachTargets(ExtractItem item, IReadOnlyList<ExtractItem> items, OutputRedaction redaction,
+    public static IReadOnlyList<Target> AttachTargets(ExtractItem item, IReadOnlyList<ExtractItem> items, OutputRedaction redaction,
         IExtractVault vault)
     {
         if (CandidateOf(item) is not { } candidate)
@@ -389,6 +375,59 @@ public static class SettingShapes
     }
 
     /// <summary>
+    /// Brief B3c (#171), D5.7: the part of <see cref="Verdicts"/> before <c>no-target</c>, shared so the two can't drift:
+    /// <c>not-a-setting-key</c>, <c>never-suggest</c>, <c>no-shape</c>, or null when the location's item is a candidate that
+    /// may be suggested.
+    /// </summary>
+    public static string? LocationVerdict(ExtractItem? item, ScannedScalar scalar, IReadOnlyList<ExtractItem> items, OutputRedaction redaction,
+        IExtractVault vault)
+    {
+        var lastKey = KeyWords.LastKey(scalar.Path);
+        var words = lastKey is null ? [] : KeyWords.Words(lastKey);
+        return item is null || !item.Judgement.Hits.HasFlag(RuleHits.K) || item.Judgement.Row is not TableRow.None || !IsSettingKey(words)
+                ? "not-a-setting-key"
+            : NeverSuggest(item, items, redaction, vault) ? "never-suggest"
+            : CandidateOf(item) is null ? "no-shape"
+            : null;
+    }
+
+    /// <summary>
+    /// Brief B3c (#171), D5.7 (controller ruling 2026-12-08): the value scalar a parsed key part names in a read file (its
+    /// path, document and duplicate ordinal), the lookup <see cref="Verdicts"/> makes; null when there is none.
+    /// </summary>
+    public static ScannedScalar? ScalarAt(ScannedFile file, AttachEntry.KeyPartValue part) =>
+        file.Entry.Result!.Scalars.FirstOrDefault(s => !s.IsKey && s.Document == part.Document && SamePath(s.Path, part)
+            && Duplicate(file, s) == part.Ordinal);
+
+    /// <summary>
+    /// Brief B3c (#171), D5.7 (controller ruling 2026-12-08): whether <paramref name="scalar"/>'s line holds a valid tswap
+    /// marker after it, found as <see cref="Markers"/> finds one, whatever its words (<c>:previous</c> and <c>:discarded</c>
+    /// included): YAML, a marker comment on the scalar's last line; JSON, the value a marker string with <c>json</c>.
+    /// </summary>
+    public static bool HoldsMarker(ScannedFile file, ScannedScalar scalar) => MarkerOf(file.Entry, scalar) is not null;
+
+    /// <summary>The marker on <paramref name="scalar"/>'s line (YAML) or in its value (JSON), or null.</summary>
+    private static System.Text.RegularExpressions.Match? MarkerOf(InputEntry entry, ScannedScalar scalar)
+    {
+        var result = entry.Result!;
+        if (entry.Format is InputFormat.Yaml && entry.YamlText is { } text)
+        {
+            var end = Math.Max(scalar.End - 1, scalar.Start);
+            var lineEnd = text.IndexOfAny(['\n', '\r'], Math.Min(end, text.Length));
+            var line = text[..(lineEnd < 0 ? text.Length : lineEnd)].Count(c => c == '\n') + 1;
+            var comment = result.Comments.FirstOrDefault(c => c.Line == line && c.Start >= scalar.End);
+            if (comment is not null && Exclusions.YamlMarker.Match(comment.Text) is { Success: true } m)
+                return m;
+        }
+        else if (entry.Format is InputFormat.Json && scalar.Value is { } value && Exclusions.JsonMarker.Match(value) is { Success: true } m
+                 && Exclusions.MarkerWords(m).Contains("json"))
+        {
+            return m;
+        }
+        return null;
+    }
+
+    /// <summary>
     /// B3b D2: each applied entry's verdict at each read file whose real path is the entry's file (ordinal): the design's
     /// reasons in order (<c>not-in-file</c>, <c>not-a-setting-key</c>, <c>never-suggest</c>, <c>no-shape</c>,
     /// <c>no-target</c>), or none. <c>value-changed</c> is not decided here (D3). Empty unless the rules are applied.
@@ -406,23 +445,16 @@ public static class SettingShapes
                 continue;
             foreach (var file in files.Where(f => f.Read && f.Entry.RealPath == entry.File))
             {
-                var scalar = file.Entry.Result!.Scalars.FirstOrDefault(s => !s.IsKey && s.Document == part.Document && SamePath(s.Path, part)
-                    && Duplicate(file, s) == part.Ordinal);
+                var scalar = ScalarAt(file, part);
                 if (scalar is null)
                 {
                     verdicts.Add(new AttachVerdict(entry, file, null, null, [], "not-in-file"));
                     continue;
                 }
                 var item = items.FirstOrDefault(i => ReferenceEquals(i.Scalar, scalar));
-                var lastKey = KeyWords.LastKey(scalar.Path);
-                var words = lastKey is null ? [] : KeyWords.Words(lastKey);
                 IReadOnlyList<Target> targets = [];
-                var reason = item is null || !item.Judgement.Hits.HasFlag(RuleHits.K) || item.Judgement.Row is not TableRow.None || !IsSettingKey(words)
-                        ? "not-a-setting-key"
-                    : NeverSuggest(item, items, redaction, vault) ? "never-suggest"
-                    : CandidateOf(item) is null ? "no-shape"
-                    : (targets = AttachTargets(item, items, redaction, vault)).Count == 0 ? "no-target"
-                    : null;
+                var reason = LocationVerdict(item, scalar, items, redaction, vault)
+                    ?? ((targets = AttachTargets(item!, items, redaction, vault)).Count == 0 ? "no-target" : null);
                 verdicts.Add(new AttachVerdict(entry, file, item, scalar, targets, reason));
             }
         }

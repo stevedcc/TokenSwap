@@ -291,6 +291,11 @@ internal static class AttachRuleChecks
         private readonly Func<Architecture> _architecture = Architecture;
         private readonly Func<CommandContext, ITerminal?> _terminal = Terminal;
         private readonly Action<byte[]>? _zeroed = OperatingSystem.IsWindows() ? null : ControllingTerminal.UnixTty.ZeroedForTests;
+        private readonly AttachLocationRead.ILocationCalls _calls = AttachLocationRead.Calls;
+        private readonly Func<string, string?> _validate = AttachLocationRead.ValidateValue;
+        private readonly Func<IExtractFileFacts, IExtractFileFacts>? _wrap = AttachLocationRead.WrapFactsForTests;
+        private readonly Action<ExtractScanResult>? _result = AttachLocationRead.ResultObserverForTests;
+        private readonly Action<byte[]>? _buffer = AttachLocationRead.BufferObserverForTests;
 
         public void Dispose()
         {
@@ -302,6 +307,11 @@ internal static class AttachRuleChecks
             Terminal = _terminal;
             if (!OperatingSystem.IsWindows())
                 ControllingTerminal.UnixTty.ZeroedForTests = _zeroed;
+            AttachLocationRead.Calls = _calls;
+            AttachLocationRead.ValidateValue = _validate;
+            AttachLocationRead.WrapFactsForTests = _wrap;
+            AttachLocationRead.ResultObserverForTests = _result;
+            AttachLocationRead.BufferObserverForTests = _buffer;
         }
     }
 
