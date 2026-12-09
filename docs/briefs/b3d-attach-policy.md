@@ -14,7 +14,7 @@ already reads as root through B3c's trusted read, so an agent can't change the p
    (a one-line warning on each run in it) and add markers of their own: an environment variable name, a
    `NAME=value` pair (owner, 2026-12-09), or a `comm` prefix.
 
-**Base: after B3c merges.** B3c (`sudo tswap extract rule add|move attach-setting`) is frozen at 42be24c (read it with
+**Base: `main` after PR #546 (B3c) merges.** B3d is implemented only then. B3c (`sudo tswap extract rule add|move attach-setting`) is frozen at 42be24c (read it with
 `git show origin/brief/b3c:docs/briefs/b3c-attach-rule.md`; cited below as "B3c :<line>") and is being built on
 `brief/b3c`, now PR #546. Merge `origin/main`, which then holds B3c, into `brief/b3d` first. This brief is written
 against B3c's **frozen brief** (its names, seams, refusal texts and chain-check design) and, where it says "as built",
@@ -214,8 +214,9 @@ the next write keeps it. It is an **operator marker** like any other: an `attach
 `rule` change and `rule add|move attach-setting`. So a malformed policy makes every `extract` run exit 1, as any other
 malformed entry does today; that is the existing fail-closed rule, unchanged.
 
-**The content.** `RulesContent` (`DetectionRulesFile.cs:82-90`) gains an init-only property, so `Validate`'s
-constructor call (`:451`) compiles unchanged and sets it with an initialiser:
+**The content.** `RulesContent` (`DetectionRulesFile.cs:82-90`) gains an init-only property, so its constructor
+signature is unchanged; `Validate`'s call (`:451`) **gains an object initialiser**, `{ Terminals = new(...) }`, built
+from the four parsed keys (MiMo r2 F2: left without it, `Terminals` would stay the default and `Policy_Parsed` fails):
 
 ```csharp
 public enum PtraceCheck { Off, Warn, Refuse }
@@ -341,7 +342,9 @@ Fedora 44); a name sorting after `10-` overrides it.
 
 **Not seen, stated (Task 5):** tswap reads Yama only. Other restrictions (SELinux's `deny_ptrace` boolean, a seccomp
 or LSM policy) aren't seen, so an operator who relies on one sets `off`. A scope raised to 1 doesn't stop a process the
-operator's own shell started (a descendant) from attaching to its own children.
+operator's own shell started (a descendant) from attaching to its own children. **Yama decides at attach time** (GLM
+r2 M12): a tracer already attached while the scope was 0 stays attached after it is raised, and the file then reads 1;
+after raising it, restart the terminal and shell (or log in again) before relying on it.
 
 ### D3. The built-in terminal list, named
 
@@ -370,7 +373,9 @@ added or changed is a stop and report.
 unchanged): tmux runs as `tmux: server` or `tmux: client` (`prctl(PR_SET_NAME)`); screen's `comm` stays `screen`
 (`SCREEN` is only its rewritten `argv[0]`); Emacs runs as `emacs-<version>`, or on Fedora and Debian as
 `emacs-<variant>` (`emacs-pgtk`, `emacs-gtk`, `emacs-nox`, `emacs-lucid`) or `emacs-<version>-<variant>`; Debian's Vim
-as `vim.basic` or `vim.gtk3`; zellij sets `ZELLIJ_SOCKET_DIR`. Each falls under its row above by prefix. `nvim`
+as `vim.basic` or `vim.gtk3`. `ZELLIJ_SOCKET_DIR` is read by zellij, not set (B3c :439-441; `zellij-utils/src/envs.rs`,
+`get_socket_dir`): a user sets it, so an operator who exports it everywhere runs `rule add` without it (GLM r2 M10).
+Each falls under its row above by prefix. `nvim`
 doesn't start with `vim`, so the two groups don't overlap; `vimdiff` and `vim.basic` are the `vim` group. The
 grouping is a partition of B3c's `MarkerNames`, `MarkerValues` and `MarkerComms` (`:441-467` at 94535a7): every marker
 in exactly one group (`Markers_EqualB3c`). **Alacritty stays unlisted** (owner): it sets `ALACRITTY_SOCKET` (`alacritty/src/ipc.rs` at v0.15.1, `:19`,
@@ -383,9 +388,15 @@ foot or xterm; an operator may also add `ALACRITTY_SOCKET` as a variable of thei
 
 B3c's walk is unchanged (which processes, in which order, what is unreadable, what refuses with
 `ChainUnreadableRefusal`: `Chains` and `Walk`, `AttachRuleChecks.cs:400-438` at 94535a7). What changes is what a
-process's markers lead to (`Marked`, `:475-501`, becomes a function returning the process's matches). For each process
-the walk reads, every **match** is found in `Marked`'s order: the `comm` first, then each `environ` entry in order,
-and within one entry the built-in markers before the operator's:
+process's markers lead to. **`Marked(ProcessFacts) -> bool` stays as it is** (`:475-501`: true when any built-in
+marker matches; controller ruling on GLM r2 I1, so B3c's `RealTable_OwnChild`, `AttachRuleChecksTests.cs:410`, is
+unchanged). It may read its markers from `TerminalMarkers`, with the same result. A new function, **`internal static
+IReadOnlyList<TerminalMatch> Matches(ProcessFacts facts, TerminalPolicy policy)`** (`TerminalMatch(MatchKind Kind,
+string Text)`, `MatchKind` `Builtin`, `Variable`, `Program`; `Text` is the D3 name or the operator's entry), gives the
+matches, and `Walk` calls it instead of `Marked` (`:433` at 753cf49, B3c's only caller in `TswapCli`; the other is the
+test above). Checked against PR #546 at 753cf49: no other code calls `Marked`. For each process the walk reads, every
+**match** is found in `Marked`'s order: the `comm` first, then each `environ` entry in order; within the `comm`, and
+within one entry, the built-in markers before the operator's (GLM r2 M6):
 
 - a built-in marker (D3) gives the match `(builtin, <name>)`;
 - an `environ` entry gives `(variable, <entry>)` for each of the policy's `Variables` it matches: a name-only marker
@@ -472,8 +483,9 @@ still validated on every load (D1). Commands cost little: three are new kinds on
   green. Both pinned copies in `BuildExceptions` (the `ScanUsage` constant and the rule usage, `ExtractReportTemplates.cs`
   as B3c leaves them) change with them; `ExtractRuleCommandTests.Usage` changes ("Existing tests" item 3).
 - **`rule list`** (`List`, `WriteLists`, `:780-845`; `WriteLists` becomes `internal` for `List_PolicyEntrySafe`, GLM r1
-  M-10): after the `Built-in key exclusions` line, **on Linux only** (the rules location's platform; GLM r1 M-5: on
-  macOS and Windows the command never gets that far),
+  M-10): after the `Built-in key exclusions` line, **on Linux only** (the rules location's platform; GLM r1 M-5:
+  `rule add|move attach-setting` refuses at step 1 on macOS and Windows, so the list it refuses with means nothing
+  there; `rule list` itself still runs on macOS and prints the four policy lines),
   `Built-in terminals rule add attach-setting refuses: tmux, screen, zellij, dtach, abduco, vscode, jetbrains, kitty, wezterm, konsole, neovim, vim, emacs`;
   in the operator block, after the attach entries, four lines: `  attach_ptrace_check: <v>` (with ` (the default)`
   appended when the key is absent), `  attach_allow_terminals: <list or (empty)>`, `  attach_terminal_variables: ...`,
@@ -541,7 +553,7 @@ everywhere** (GLM r1 I-4).
   `Check` returns**, never stderr. `Ptrace_Table`, `Ptrace_Default`, the `Allowed_*` and `Added_*` rows and
   `AttachWarningTemplatesTests` are of this kind.
 - **[Linux] rows run the whole command in process** (B3c's `AddFixture` or `AttachRuleMoveTests`' harness) and read a
-  real location through D5 or reach the prompt; they inspect stderr. `Warnings_BeforeVault`, `Warnings_PrintedOnce`,
+  real location through D5 or reach the prompt; they inspect stderr. `Warnings_BeforeVault`,
   `Move_UsesStep1Read`, `Move_EntryRefusal_NoWarning` and the attach rows of `Write_KeepsPolicy` are of this kind.
 - **[Unix] rows** write a real rules file through `RuleFixture` (the existing `EachKind_AddedAndRemoved` kind).
 
@@ -566,7 +578,7 @@ Write the tests, run them and quote the failures, then write the code (D1).
 | `Policy_Parsed` | every key with good values, including a JSON escape `"\u0046OO"` in `attach_terminal_variables` | `content.Terminals` holds them (`FOO` decoded), `PtraceSet` true |
 | `Policy_Absent` | `{}` and a file without the keys | `TerminalPolicy.Default`: `Warn`, `PtraceSet` false, empty lists |
 | `Policy_Warnings` | one file: `["kitty", "kitty"]` in `attach_allow_terminals`; `["TMUX", "TERM_PROGRAM=VSCode", "W=Ab", "W=aB", "V", "V=x"]` in variables; `["Tmux", "foot", "FOOT"]` in programs | exactly these warnings, in order: `'attach_allow_terminals'[1] repeats '...'[0]`; `'attach_terminal_variables'[0]` and `[1]` built in already; `'attach_terminal_variables'[3] repeats [2]`; `'attach_terminal_programs'[0]` built in already; `'attach_terminal_programs'[2] repeats [1]` (six; none for `V` and `V=x`); `TMUX`, `TERM_PROGRAM=VSCode` and `Tmux` **kept** in `Variables`/`Programs`; the file loads |
-| `Policy_GoodBoundaries` | a 128-character variable, `_`, `a`; `TERM_PROGRAM=WarpTerminal`, `X=a=b` (value `a=b`), `A=~`, a 128-character value; a 15-character program, `tmux: s`, `a.b+c-d:e` | each accepted, the value marker split at its first `=` |
+| `Policy_GoodBoundaries` | a 128-character variable, `_`, `a`; `TERM_PROGRAM=WarpTerminal`, `X=a=b` (value `a=b`), `A=~`, a 128-character value; a 15-character program, `tmux: s`, `a.b+c-d:e` | each accepted |
 | `Write_KeepsPolicy` [Unix] | a rules file with all four keys; then `rule add key-word zz`, `rule remove key-word zz` and `rule remove attach-setting` of an entry (in process, `RuleFixture`) | after each, the four keys and their values are unchanged in the written file (parsed and compared), in D1's order after `attach_settings` |
 | `Write_KeepsPolicy_AttachAdd` [Linux] | B3c's `Adds` (through `AddFixture`) over a rules file with all four keys, the policy allowing the run (`ptrace-check off`, nothing in the chain) | the entry added; the four keys and values unchanged |
 | `Write_KeepsPolicy_AttachMove` [Linux] | B3c's `Moves` (through `AttachRuleMoveTests`' harness) over the same file | the entry moved; the four keys and values unchanged |
@@ -625,12 +637,19 @@ Files: `TswapCli/AttachRuleChecks.cs` (`PtraceScope`, `PtraceScopeValue`, `RealY
 `Checked`'s new members, the moved `CurrentRules()`), `TswapCli/Commands/ExtractAttachRule.cs` (`Checked.Rules`; the
 warnings written after the entry checks), `TswapCli/CliHost.cs` (the Debug switch sets `PtraceScope`),
 `ExtractReportTemplates.cs` (`PtraceRefusal` and `YamaAbsentRefusal` in `ExceptionLines`; a new
-`ReportTemplates.AttachWarningLines` holding `PtraceWarning`, `YamaAbsentWarning` and the thirteen `AllowedWarning`
-texts, written out); tests `TswapTests/TestAssemblyGuards.cs` (new, the module initializer),
-`TswapTests/Extract/AttachPolicyTests.cs` (new), `TswapTests/Extract/AttachWarningTemplatesTests.cs` (new, Task 4
-completes it), B3c's `AttachSeams` and `ExtractRuleCommandTests.Attach` (set `PtraceScope`, input only),
-`DebugSwitch_ReleaseHasNone` (gains `RealYamaReadForbidden` in its list of names: a new input, its assertion
-unchanged), and B3c's `Order` ("Existing tests" item 4).
+`ReportTemplates.AttachWarningLines` holding, **in this task, only** `PtraceWarning` and `YamaAbsentWarning`, written
+out); tests `TswapTests/TestAssemblyGuards.cs` (new, the module initializer, **all of it under `#if DEBUG`**),
+`TswapTests/Extract/AttachPolicyTests.cs` (new), `TswapTests/Extract/AttachWarningTemplatesTests.cs` (new: in this task
+it produces the two ptrace warnings and matches the two lines; Task 4 adds the loop and the thirteen), B3c's
+`AttachSeams` and `ExtractRuleCommandTests.Attach` (set `PtraceScope`, input only), `DebugSwitch_ReleaseHasNone`
+(gains `RealYamaReadForbidden` in its list of names: a new input, its assertion unchanged), and B3c's `Order`
+("Existing tests" item 4: **in this task** its steps gain the rules file and ptrace and its index moves; its `chains`
+step **still expects `MultiplexerRefusal`**, which exists until Task 4; GLM r2 M5).
+
+**The default reader's seam** (GLM r2 M7): the default `PtraceScope` reader checks `RealYamaReadForbidden` **first**
+and only then calls `AttachRuleChecks.YamaFileRead` (`internal static Func<string, byte[]?>`, default the whole-file
+read of D2, reset by `Scope()`) with `/proc/sys/kernel/yama/ptrace_scope`. Every test line that names
+`RealYamaReadForbidden` is under `#if DEBUG`, as the field is.
 
 Write the tests, run them and quote the failures, then write the code (D2, D6).
 
@@ -646,7 +665,7 @@ Write the tests, run them and quote the failures, then write the code (D2, D6).
 | `Order` (B3c's, changed) | each check made to fail in turn | D6's order: the rules file at 10, ptrace at 11, before the chains and the open flags |
 | `RulesFile_Untrusted_NoDefault` | a group-writable rules file holding `attach_ptrace_check: off` and allowing `tmux`; `PtraceScope` `30 0a`, chain `TMUX` | the rules file's refusal; the `PtraceScope` and `Processes` seams never asked |
 | `Scope_ThrowsOnRealRead` | `Scope()` then `PtraceScope()` | `InvalidOperationException` |
-| `Default_ThrowsInTests` | outside any `Scope()`, the default `PtraceScope` reader called directly (Debug build; the module initializer has run) | `InvalidOperationException`, and no file opened |
+| `Default_ThrowsInTests` (under `#if DEBUG`) | outside any `Scope()`, the default `PtraceScope` reader called directly (the module initializer has run), with `YamaFileRead` replaced by a counting function (put back in `finally`) | `InvalidOperationException`; the counter 0 |
 | `Move_UsesStep1Read` [Linux] | `rule move` with a counting rules file system | the operator file read once before the vault (the write's own read under the lock aside) |
 | `Architecture_PresentFile` | a present rules file and a file system without open flags (`Faulty`'s `UnknownFlags`) | `ReadTrusted`'s open-flags refusal at step 10 (D6's consequence) |
 | `ExceptionRowList` rows `ptrace-refuse`, `yama-absent-refuse` (input only) | `refuse`, `PtraceScope` `30 0a`; and null | `PtraceRefusal`; `YamaAbsentRefusal` |
@@ -655,7 +674,7 @@ Break-it-once: treat null as 1 -> `Ptrace_Table`'s null rows fail; read the seam
 (the counter); return warnings when a later check refuses -> `Warnings_OnlyWhenStep1Passes` fails; read the rules
 file after the chains -> `Order` fails; let a group-writable file give the default policy ->
 `RulesFile_Untrusted_NoDefault` fails; drop the throwing reader from `Scope()` -> `Scope_ThrowsOnRealRead` fails;
-skip the `RealYamaReadForbidden` check -> `Default_ThrowsInTests` fails; call `CurrentRules()` again in `Run` ->
+skip the `RealYamaReadForbidden` check, or check it after the read -> `Default_ThrowsInTests` fails (the counter); call `CurrentRules()` again in `Run` ->
 `Move_UsesStep1Read` fails; write the warnings twice (in `Check` and `Run`) -> `Warnings_BeforeVault` fails; write
 them before the entry checks -> `Move_EntryRefusal_NoWarning` fails.
 
@@ -669,9 +688,12 @@ tests" item 5), `ExceptionRowList`.
 
 **`AttachWarningTemplatesTests.EachProduced_NoneExtra`** (GLM r1 I-2), runs everywhere: produces the two ptrace
 warnings through `Check` (`warn` at `30 0a` and at null), then **loops over `TerminalMarkers`' thirteen names**: for
-each, `AttachSeams` with only that name allowed and one of its markers (its first variable marker, or its first
-`comm` prefix for `dtach`) on one ancestor, `Check`, and asserts that name's `AllowedWarning` is in `Warnings` exactly
-once. The set produced must equal `ReportTemplates.AttachWarningLines` (fifteen lines), none extra, none missing.
+each, `AttachSeams` with only that name allowed and one of its markers on one ancestor (the first of its name-only
+variables and value markers, in D3's table order, as an `environ` entry; for a name with neither, `dtach`, its first
+`comm` prefix as the `comm`; GLM r2 M8), `Check`, and asserts that name's `AllowedWarning` is in `Warnings` exactly
+once. Task 4 adds the thirteen `AllowedWarning` lines to `AttachWarningLines`; the set produced must then equal it
+(fifteen lines), none extra, none missing. Task 4 also changes `Order`'s `chains` step to expect tmux's
+`TerminalRefusal` ("Existing tests" item 4).
 
 **`ExceptionRowList` rows added** (input only): one per D3 name (`terminal-<name>`, the chain holding one of that
 name's markers, nothing allowed), `operator-variable`, `operator-variable-value` (`TERM_PROGRAM=WarpTerminal`) and
@@ -683,7 +705,9 @@ Write the tests, run them and quote the failures, then write the code (D4).
 | Test | Policy, chain | Expected |
 |---|---|---|
 | `Builtin_EachMarker_Named` | nothing allowed; one row per B3c marker (every row of B3c's `Chain_EachMarker`, B3c :715) | that marker's group's `TerminalRefusal`, exact |
-| `Allowed_Warns` | allow `kitty`; `KITTY_WINDOW_ID=1` on one ancestor and `comm kitty` on another | passes; stderr holds `AllowedWarning("kitty")` exactly once |
+| `Allowed_Warns` | allow `kitty`; `KITTY_WINDOW_ID=1` on one ancestor and `comm kitty` on another | passes; `Warnings` = [`AllowedWarning("kitty")`] (GLM r2 M2: `Check` writes nothing) |
+| `Warnings_Order` | `warn` at `30 0a`, allow `kitty`, `KITTY_PID=1` on one ancestor | `Warnings` = [`PtraceWarning`, `AllowedWarning("kitty")`] |
+| `Marked_Unchanged` | every row of `Builtin_EachMarker_Named` and `Chain_Clean`'s inputs, through `Marked` | true exactly where `Matches(facts, TerminalPolicy.Default)` holds a `Builtin` match |
 | `Allowed_TwoNames` | allow `tmux` and `kitty`; `TMUX` then `KITTY_PID` up the chain | passes; tmux's warning, then kitty's |
 | `Allowed_OtherRefuses` | allow `kitty`; `KITTY_PID` low in the chain, `TMUX` above it | tmux's refusal; no warning |
 | `Allowed_OnlyItsGroup` | allow `neovim`; `VIM_TERMINAL` | vim's refusal |
@@ -705,7 +729,13 @@ stop the walk at the first allowed match -> `Allowed_OtherRefuses` fails (no ref
 fails; compare added variable names ignoring case -> `Added_Variable` fails; compare program prefixes with case ->
 `Added_Program`'s `FOOT` row fails; print the process's `comm` instead of the list's name -> `NoProcessBytesInText`
 fails; record an allowed name twice -> `Allowed_Warns` fails; skip one name in the drift loop's
-`AttachWarningLines` -> `EachProduced_NoneExtra` fails (extra).
+`AttachWarningLines` -> `EachProduced_NoneExtra` fails (extra); map `KONSOLE_VERSION` to `kitty` in `TerminalMarkers`
+-> `Builtin_EachMarker_Named` fails; record allowed names in a set without order -> `Allowed_TwoNames` fails when
+the order flips; lift every built-in when any name is allowed -> `Allowed_OnlyItsGroup` fails; let an allow entry lift
+a value marker equal to a built-in -> `Added_ValueEqualBuiltIn` fails; add `ALACRITTY_SOCKET` to the built-ins ->
+`Alacritty_Unlisted` fails; skip an unreadable process when every name is allowed -> `Unreadable_StillRefuses` fails;
+put the allowed warnings before the ptrace one -> `Warnings_Order` fails; have `Marked` consult operator entries ->
+`Marked_Unchanged` fails.
 
 ### Task 5: docs (last)
 
@@ -738,6 +768,10 @@ terminal markers, the owner's 2026-12-09 decision lets an `attach_allow_terminal
   wrapper that removed its variables (`env -u`) shows none of them, whoever listed them;
 - an entry equal to a built-in one is kept and is never lifted by an allow entry (D1, D4); an empty list in the file
   reads as absent and is dropped at the next write;
+- **the entries are public** (GLM r2 note 13, MiMo r2 F3): like every rule, an allow, variable or program entry, and
+  a `NAME=value` value above all, sits in argv, the shell history and the world-readable rules file; never use a
+  secret's value as a marker (the help sentence, design `:1357-1358`, extended to the three kinds);
+- **raising the scope** acts on new attaches only: a tracer attached at 0 stays attached (D2);
 - **Alacritty**, a known limit: unlisted; `alacritty msg` can change its live configuration, key bindings included;
   recommend `ipc_socket = false` under `[general]` in `alacritty.toml`, or foot or xterm; an operator may add
   `ALACRITTY_SOCKET` with `sudo tswap extract rule add terminal-variable ALACRITTY_SOCKET`;
@@ -768,8 +802,8 @@ On `origin/main`:
 From B3c, after it merges (names from B3c's brief; their line numbers as merged):
 
 4. `AttachRuleChecksTests.Order` (`AttachRuleChecksTests.cs:139-181` at 94535a7): its steps gain the rules file at
-   10 and ptrace at 11 before `chains`, the `chains` step expects tmux's `TerminalRefusal`, and its "process table not
-   read before the chains" index (`i < 7`) moves with the inserted steps (D6). Task 3.
+   10 and ptrace at 11 before `chains`, and its "process table not read before the chains" index (`i < 7`) moves with
+   the inserted steps (D6): Task 3. Its `chains` step then expects tmux's `TerminalRefusal`: Task 4.
 5. `AttachRuleChecksTests.Chain_EachMarker`, `Chain_SessionOnly` and `Chain_UsePty_Overlap` (`:326-351` at 94535a7): the
    expected `MultiplexerRefusal` becomes the matched name's `TerminalRefusal` (D4). Task 4. (`Builtin_EachMarker_Named`
    is the new, per-name form; B3c's rows may be rewritten to call it, keeping every input row.)
@@ -860,3 +894,20 @@ design conflict is resolved by the owner's decision, for terminal markers only, 
     (tmux, screen, Emacs, Debian Vim, zellij) are recorded; the grouping is a partition of B3c's three marker arrays.
   - Two test escapes the file tool had decoded (`\u0041`, `\u0046`) were put back byte-exactly.
   - Rejected: none.
+- 2026-12-09, round 2 (GLM `b3d-brief-r2-glm.md`, 1 Important and 12 Minor; MiMo `b3d-brief-r2-mimo.md`, ready,
+  3 Minor; controller rulings). Applied:
+  - GLM I1 (ruling, second option): `Marked(ProcessFacts) -> bool` stays unchanged over the built-ins; the new
+    `Matches(ProcessFacts, TerminalPolicy)` gives the matches and `Walk` calls it; `RealTable_OwnChild` is unchanged
+    and needs no sanction; checked at 753cf49 that `Walk` and that test are `Marked`'s only callers; row
+    `Marked_Unchanged`.
+  - GLM minors: M2 `Allowed_Warns` inspects `Warnings`; M3 and MiMo F1 the stray `Warnings_PrintedOnce` removed; M4 the
+    split clause dropped from `Policy_GoodBoundaries`; M5 the Task 3 / Task 4 split stated (`Order`'s `chains` step and
+    the thirteen warning lines move in Task 4); M6 built-in prefixes before the operator's within the `comm`; M7 the
+    default reader checks the flag before `YamaFileRead`, a seam `Default_ThrowsInTests` counts, and the test code is
+    under `#if DEBUG`; M8 the drift loop's marker choice; M9 the `rule list` sentence; M10 the `ZELLIJ_SOCKET_DIR` fact
+    restored to B3c's; M11 break-it-once for the six rows and row `Warnings_Order`; M12 Yama decides at attach time;
+    note 13 the entries are public (Task 5).
+  - MiMo: F2 `Validate`'s call gains the initialiser; F3 as GLM note 13.
+  - Header: the base is `main` after PR #546 merges.
+  - Rejected: none.
+  - **Frozen after this entry** (controller, 2026-12-09): anything left goes to code review.
