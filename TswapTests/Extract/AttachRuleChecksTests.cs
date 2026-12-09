@@ -76,6 +76,7 @@ internal sealed class AttachSeams : IDisposable
         AttachRuleChecks.SudoEscalated = _ => true;
         AttachRuleChecks.InvokingUid = _ => new UnixOwnership().EffectiveUid;
         AttachRuleChecks.LegacyTiocsti = () => [0x30, 0x0a];
+        AttachRuleChecks.PtraceScope = () => [0x31, 0x0a]; // brief B3d (#171), D2: Scope() makes the real read throw
         AttachRuleChecks.Processes = new TableProxy(this);
         AttachRuleChecks.Architecture = () => RuntimeInformation.ProcessArchitecture; // the real flags: the location read opens real files
         AttachRuleChecks.Terminal = _ => Terminal;
@@ -149,6 +150,14 @@ public sealed class AttachRuleChecksTests : IDisposable
             ("tiocsti", _ => AttachRuleChecks.LegacyTiocsti = () => [0x31, 0x0a], AttachRuleChecks.TiocstiRefusal),
             ("terminal", _ => AttachRuleChecks.Terminal = _ => null, AttachRuleChecks.NoTerminalRefusal),
             ("foreground", s => s.Terminal.Foreground = false, AttachRuleChecks.ForegroundRefusal),
+            // Brief B3d (#171), D6 (owner-sanctioned 2026-12-09): the rules file at 10 and ptrace at 11, before the chains.
+            ("rules", _ => DetectionRulesFile.Location = RulesSeams.Fake(new FakeRulesFileSystem().WithFile("[]")),
+                DetectionRulesFile.Refusal($"{FakeRulesFileSystem.RulesPath}: the top level must be a JSON object")),
+            ("ptrace", _ =>
+            {
+                DetectionRulesFile.Location = RulesSeams.Fake(new FakeRulesFileSystem().WithFile("{\"attach_ptrace_check\": \"refuse\"}"));
+                AttachRuleChecks.PtraceScope = () => [0x30, 0x0a];
+            }, AttachRuleChecks.PtraceRefusal),
             ("chains", s => s.Table = FakeProcessTable.Clean().With(900, 1, environ: "TMUX=x\0"), AttachRuleChecks.MultiplexerRefusal),
             ("flags", _ => AttachRuleChecks.Architecture = () => Architecture.Wasm, AttachRuleChecks.ArchitectureRefusal),
         };
@@ -173,7 +182,7 @@ public sealed class AttachRuleChecksTests : IDisposable
             Assert.True(error is not null && error.Message == steps[i].Expected, $"step {steps[i].Name}");
             foreach (var later in steps.Skip(i + 1).Select(x => x.Name).Where(n => n is "tiocsti" or "escalated" or "invoking" or "terminal" or "flags"))
                 Assert.False(asked.Contains(later), $"step {steps[i].Name}: {later} was asked");
-            if (i < 7)
+            if (i < 9)
                 Assert.True(s.Table.Reads == 0 && !s.Table.SelfAsked, $"step {steps[i].Name}: the process table was read");
             if (steps[i].Name is "grammar")
                 Assert.Equal(0, s.Calls.Calls);
@@ -481,7 +490,11 @@ public sealed class AttachRuleChecksTests : IDisposable
     public void DebugSwitch_ReleaseHasNone()
     {
         var root = RepoRoot();
-        string[] names = ["TSWAP_TEST_ATTACH_CHECKS", "TSWAP_TEST_ATTACH_TERMINAL", "TSWAP_TEST_RULES_PATH", "UseTestLocation", "UseTestProof"];
+        string[] names =
+        [
+            "TSWAP_TEST_ATTACH_CHECKS", "TSWAP_TEST_ATTACH_TERMINAL", "TSWAP_TEST_RULES_PATH", "UseTestLocation", "UseTestProof",
+            "RealYamaReadForbidden", // brief B3d (#171), D2 (input only)
+        ];
         var found = new HashSet<string>();
         foreach (var project in new[] { "TswapCli", "TswapCore" })
         {

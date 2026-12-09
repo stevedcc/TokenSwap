@@ -377,6 +377,16 @@ internal static class ReportTemplates
         "Moved '<x>' to '<x>' in attach_settings in <x>.",
     ];
 
+    /// <summary>
+    /// Brief B3d (#171), D2 and D4: every warning rule add|move attach-setting prints before the vault opens, a pinned copy
+    /// (AttachWarningTemplatesTests produces each through the checks' <c>Warnings</c>).
+    /// </summary>
+    public static IReadOnlyList<string> AttachWarningLines { get; } =
+    [
+        "Warning: kernel.yama.ptrace_scope is 0, so any program running as you can attach to your terminal emulator or shell and type into it, and the terminal checks prove nothing. Fix: sudo sysctl -w kernel.yama.ptrace_scope=1, and keep it in a file under /etc/sysctl.d/ (for example kernel.yama.ptrace_scope = 1 in /etc/sysctl.d/90-ptrace.conf). The operator sets this check with sudo tswap extract rule set ptrace-check off|warn|refuse.",
+        "Warning: /proc/sys/kernel/yama/ptrace_scope can't be read, so Yama is probably off in this kernel: any program running as you can attach to your terminal emulator or shell and type into it, and the terminal checks prove nothing. Fix: run a kernel with the Yama security module enabled (yama listed in /sys/kernel/security/lsm), then set kernel.yama.ptrace_scope to 1; or, if you accept this, keep the warning or turn it off with sudo tswap extract rule set ptrace-check off.",
+    ];
+
     /// <summary>The attach-entry reasons, normalised to <c>&lt;r&gt;</c>.</summary>
     public static readonly IReadOnlyList<string> AttachReasons =
     [
@@ -421,6 +431,9 @@ internal static class ReportTemplates
             AttachRuleChecks.MoveSameRefusal, "<x> has no attach entry; nothing was recorded.",
             "<x> has an attach entry already; remove it first or use rule add there. Nothing was recorded.",
             "The 'extract rule move' command requires sudo.\nRun: sudo tswap extract rule move ...",
+            // Brief B3d (#171), D2: the ptrace check under refuse.
+            "rule add|move attach-setting refuses while kernel.yama.ptrace_scope is 0: any program running as you can attach to your terminal emulator or shell and type into it, so the terminal checks would prove nothing. Fix: sudo sysctl -w kernel.yama.ptrace_scope=1, and keep it in a file under /etc/sysctl.d/ (for example kernel.yama.ptrace_scope = 1 in /etc/sysctl.d/90-ptrace.conf). The operator's rules set attach_ptrace_check to refuse; sudo tswap extract rule set ptrace-check warn makes this a warning. Nothing was recorded.",
+            "rule add|move attach-setting refuses: /proc/sys/kernel/yama/ptrace_scope can't be read, so Yama is probably off in this kernel and any program running as you can attach to your terminal emulator or shell and type into it. Fix: run a kernel with the Yama security module enabled (yama listed in /sys/kernel/security/lsm), then set kernel.yama.ptrace_scope to 1; or, if you accept this, sudo tswap extract rule set ptrace-check warn makes this a warning. Nothing was recorded.",
         };
         string[] validation =
         [

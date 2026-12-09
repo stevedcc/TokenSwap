@@ -332,6 +332,17 @@ public class ExtractRuleCommandTests
         new("set-windows", ["set", "ptrace-check", "refuse"], f => f.Platform = ProcessHardening.Platform.Windows, ExtractCommand.WindowsRefusal),
         new("set-current-invalid", ["set", "ptrace-check", "refuse"], f => f.WriteRules("[]"),
             DetectionRulesFile.Refusal("<x>: the top level must be a JSON object")),
+        // Brief B3d (#171), D2: the ptrace check under refuse (input only).
+        new("ptrace-refuse", AttachAdd, f =>
+        {
+            Attach(f, then: () => AttachRuleChecks.PtraceScope = () => [0x30, 0x0a]);
+            f.WriteRules("{\"attach_ptrace_check\": \"refuse\"}");
+        }, AttachRuleChecks.PtraceRefusal),
+        new("yama-absent-refuse", AttachAdd, f =>
+        {
+            Attach(f, then: () => AttachRuleChecks.PtraceScope = () => null);
+            f.WriteRules("{\"attach_ptrace_check\": \"refuse\"}");
+        }, AttachRuleChecks.YamaAbsentRefusal),
     ];
 
     /// <summary>
@@ -349,6 +360,7 @@ public class ExtractRuleCommandTests
         AttachRuleChecks.SudoEscalated = _ => true;
         AttachRuleChecks.InvokingUid = _ => 1000;
         AttachRuleChecks.LegacyTiocsti = () => [0x30, 0x0a];
+        AttachRuleChecks.PtraceScope = () => [0x31, 0x0a]; // brief B3d (#171), D2: Scope() makes the real read throw
         AttachRuleChecks.Processes = FakeProcessTable.Clean();
         AttachRuleChecks.Architecture = () => Architecture.X64;
         AttachRuleChecks.Terminal = _ => terminal;

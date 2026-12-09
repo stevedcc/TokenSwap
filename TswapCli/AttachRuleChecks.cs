@@ -244,6 +244,19 @@ internal static class AttachRuleChecks
     public const string ForegroundRefusal =
         "rule add|move isn't in its terminal's foreground: run it directly from an interactive shell, not in the background (&), not in a pipeline, and not under a wrapper that starts its own process group; nothing was recorded.";
 
+    // Brief B3d (#171), D2: the ptrace check's texts (after step 10's read, so "Nothing was recorded.").
+    public const string PtraceWarning =
+        "Warning: kernel.yama.ptrace_scope is 0, so any program running as you can attach to your terminal emulator or shell and type into it, and the terminal checks prove nothing. Fix: sudo sysctl -w kernel.yama.ptrace_scope=1, and keep it in a file under /etc/sysctl.d/ (for example kernel.yama.ptrace_scope = 1 in /etc/sysctl.d/90-ptrace.conf). The operator sets this check with sudo tswap extract rule set ptrace-check off|warn|refuse.";
+
+    public const string PtraceRefusal =
+        "rule add|move attach-setting refuses while kernel.yama.ptrace_scope is 0: any program running as you can attach to your terminal emulator or shell and type into it, so the terminal checks would prove nothing. Fix: sudo sysctl -w kernel.yama.ptrace_scope=1, and keep it in a file under /etc/sysctl.d/ (for example kernel.yama.ptrace_scope = 1 in /etc/sysctl.d/90-ptrace.conf). The operator's rules set attach_ptrace_check to refuse; sudo tswap extract rule set ptrace-check warn makes this a warning. Nothing was recorded.";
+
+    public const string YamaAbsentWarning =
+        "Warning: /proc/sys/kernel/yama/ptrace_scope can't be read, so Yama is probably off in this kernel: any program running as you can attach to your terminal emulator or shell and type into it, and the terminal checks prove nothing. Fix: run a kernel with the Yama security module enabled (yama listed in /sys/kernel/security/lsm), then set kernel.yama.ptrace_scope to 1; or, if you accept this, keep the warning or turn it off with sudo tswap extract rule set ptrace-check off.";
+
+    public const string YamaAbsentRefusal =
+        "rule add|move attach-setting refuses: /proc/sys/kernel/yama/ptrace_scope can't be read, so Yama is probably off in this kernel and any program running as you can attach to your terminal emulator or shell and type into it. Fix: run a kernel with the Yama security module enabled (yama listed in /sys/kernel/security/lsm), then set kernel.yama.ptrace_scope to 1; or, if you accept this, sudo tswap extract rule set ptrace-check warn makes this a warning. Nothing was recorded.";
+
     /// <summary>D7: <c>rule move</c> with one location twice, refused before anything is read.</summary>
     public const string MoveSameRefusal = "rule move needs two different locations; to confirm a location's value again, use rule add.";
 
@@ -254,6 +267,48 @@ internal static class AttachRuleChecks
     internal static Func<byte[]?> LegacyTiocsti = DefaultLegacyTiocsti;
     internal static IProcessTable Processes = new LinuxProcessTable();
     internal static Func<Architecture> Architecture = DefaultArchitecture;
+
+    /// <summary>Brief B3d (#171), D2: <c>/proc/sys/kernel/yama/ptrace_scope</c>'s bytes (at most 16), null when it can't be read.</summary>
+    internal static Func<byte[]?> PtraceScope = DefaultPtraceScope;
+
+    /// <summary>Brief B3d (#171), D2: the default reader's whole-file read of a path (a seam, so a test can count it).</summary>
+    internal static Func<string, byte[]?> YamaFileRead = DefaultYamaFileRead;
+
+    private const string YamaPath = "/proc/sys/kernel/yama/ptrace_scope";
+
+#if DEBUG
+    /// <summary>Brief B3d (#171), D2: set by the test assembly's module initialiser, so no in-process test reads the real file.</summary>
+    internal static bool RealYamaReadForbidden;
+#endif
+
+    /// <summary>The default <see cref="PtraceScope"/>: refused first in a test assembly (Debug builds), then the read.</summary>
+    internal static byte[]? DefaultPtraceScope()
+    {
+#if DEBUG
+        if (RealYamaReadForbidden)
+            throw new InvalidOperationException("the real Yama file in a test");
+#endif
+        return YamaFileRead(YamaPath);
+    }
+
+    /// <summary>The whole file, at most 16 bytes (more is null); null on any failure (missing, unreadable).</summary>
+    private static byte[]? DefaultYamaFileRead(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var buffer = new byte[17];
+            var count = 0;
+            int n;
+            while (count < buffer.Length && (n = stream.Read(buffer, count, buffer.Length - count)) > 0)
+                count += n;
+            return count > 16 ? null : buffer[..count];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>D6: a new entry's id, 8 random bytes as 16 lower-case hex (a seam).</summary>
     internal static Func<string> RandomId = DefaultRandomId;
@@ -300,6 +355,8 @@ internal static class AttachRuleChecks
         private readonly Func<byte[]?> _tiocsti = LegacyTiocsti;
         private readonly IProcessTable _processes = Processes;
         private readonly Func<Architecture> _architecture = Architecture;
+        private readonly Func<byte[]?> _ptrace = PtraceScope;
+        private readonly Func<string, byte[]?> _yama = YamaFileRead;
         private readonly Func<CommandContext, ITerminal?> _terminal = Terminal;
         private readonly Action<byte[]>? _zeroed = OperatingSystem.IsWindows() ? null : ControllingTerminal.UnixTty.ZeroedForTests;
         private readonly Func<string> _randomId = RandomId;
@@ -310,6 +367,9 @@ internal static class AttachRuleChecks
         private readonly Action<ExtractScanResult>? _result = AttachLocationRead.ResultObserverForTests;
         private readonly Action<byte[]>? _buffer = AttachLocationRead.BufferObserverForTests;
 
+        // Brief B3d (#171), D2: inside a scope the real Yama file is never read; a test that reaches the check sets the seam.
+        public SeamScope() => PtraceScope = static () => throw new InvalidOperationException("the real Yama file in a test");
+
         public void Dispose()
         {
             SudoEscalated = _escalated;
@@ -317,6 +377,8 @@ internal static class AttachRuleChecks
             LegacyTiocsti = _tiocsti;
             Processes = _processes;
             Architecture = _architecture;
+            PtraceScope = _ptrace;
+            YamaFileRead = _yama;
             Terminal = _terminal;
             if (!OperatingSystem.IsWindows())
                 ControllingTerminal.UnixTty.ZeroedForTests = _zeroed;
@@ -332,8 +394,11 @@ internal static class AttachRuleChecks
 
     // ------------------------------------------------------------------ the checks
 
-    /// <summary>What the checks hand on: the terminal (the caller disposes it) and the invoking user's uid.</summary>
-    internal sealed record Checked(ITerminal Terminal, uint InvokingUid)
+    /// <summary>
+    /// What the checks hand on: the terminal (the caller disposes it), the invoking user's uid, and (brief B3d, D6) the rules
+    /// file read at step 10 and the warnings to print before the vault opens (the ptrace one, then the allowed terminals').
+    /// </summary>
+    internal sealed record Checked(ITerminal Terminal, uint InvokingUid, RulesContent Rules, IReadOnlyList<string> Warnings)
     {
         public override string ToString() => "Checked";
     }
@@ -341,7 +406,8 @@ internal static class AttachRuleChecks
     /// <summary>
     /// D1 step 1 in order: the platform, the locations' grammar (and <c>rule move</c>'s two different locations), both R5
     /// proofs, sudo (the verb's own name), the escalation and the invoking user, <c>legacy_tiocsti</c>, the terminal, the
-    /// foreground (B3c's early check), the process chains, the open flags.
+    /// foreground (B3c's early check), then (brief B3d, D6) the rules file and the ptrace check, the process chains, the
+    /// open flags.
     /// </summary>
     internal static Checked Check(CommandContext ctx, string verb, IReadOnlyList<string> locations)
     {
@@ -381,10 +447,14 @@ internal static class AttachRuleChecks
         {
             if (terminal.InForeground() is not true)
                 throw new TswapException(ForegroundRefusal);
+            // Brief B3d (#171), D6: the rules file before the ptrace and chain checks, so its policy steers them.
+            var rules = CurrentRules();
+            var warnings = new List<string>();
+            Ptrace(rules.Terminals, warnings);
             Chains(terminal);
             if (LinuxFileFlags.OpenFlags(Architecture()) is null)
                 throw new TswapException(ArchitectureRefusal);
-            return new Checked(terminal, uid);
+            return new Checked(terminal, uid, rules, warnings);
         }
         catch
         {
@@ -398,6 +468,60 @@ internal static class AttachRuleChecks
     /// exact bytes <c>30 0a</c> mean 0; a missing file, <c>"1\n"</c> or any other bytes refuse.
     /// </summary>
     internal static bool TiocstiClosed(byte[]? bytes) => bytes is [0x30, 0x0a];
+
+    /// <summary>
+    /// B3c D1.1, moved here by brief B3d (#171), D6 (step 10): the current rules file, trusted and valid, read before the
+    /// vault and the prompt; missing is empty (the default policy). Its load warnings aren't printed (a no-op warn).
+    /// </summary>
+    private static RulesContent CurrentRules()
+    {
+        var location = DetectionRulesFile.Current;
+        var (bytes, _, reason, missing) = DetectionRulesFile.ReadTrusted(location);
+        if (missing)
+            return RulesContent.Empty;
+        if (reason is not null)
+            throw new TswapException(DetectionRulesFile.Refusal(reason));
+        try
+        {
+            var (content, error) = DetectionRulesFile.Validate(bytes!, location.Path, operatorFile: true, _ => { });
+            if (error is not null)
+                throw new TswapException(DetectionRulesFile.Refusal(error.TrimEnd('.')));
+            return content!;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+        }
+    }
+
+    /// <summary>
+    /// Brief B3d (#171), D2 (step 11): <c>off</c> never reads the seam; at 1-3 nothing; at 0 (or with the file unreadable)
+    /// <c>warn</c> adds its warning and <c>refuse</c> throws.
+    /// </summary>
+    private static void Ptrace(TerminalPolicy policy, List<string> warnings)
+    {
+        if (policy.Ptrace is PtraceCheck.Off)
+            return;
+        var scope = PtraceScopeValue(PtraceScope());
+        if (scope is > 0)
+            return;
+        if (policy.Ptrace is PtraceCheck.Refuse)
+            throw new TswapException(scope is null ? YamaAbsentRefusal : PtraceRefusal);
+        warnings.Add(scope is null ? YamaAbsentWarning : PtraceWarning);
+    }
+
+    /// <summary>
+    /// Brief B3d (#171), D2, parser-first: Yama's handler prints the value (0-3) and a line feed, so only <c>31 0a</c>,
+    /// <c>32 0a</c> and <c>33 0a</c> are 1, 2 and 3; null bytes (the file missing or unreadable) are null; anything else is 0.
+    /// </summary>
+    internal static int? PtraceScopeValue(byte[]? bytes) => bytes switch
+    {
+        null => null,
+        [0x31, 0x0a] => 1,
+        [0x32, 0x0a] => 2,
+        [0x33, 0x0a] => 3,
+        _ => 0,
+    };
 
     /// <summary>
     /// D3: the own chain (this process's parent up to PID 1) and the session chain (the terminal's session leader up to PID

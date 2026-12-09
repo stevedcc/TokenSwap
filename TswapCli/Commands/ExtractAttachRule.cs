@@ -58,9 +58,9 @@ internal static class ExtractAttachRule
     private static int Run(CommandContext ctx, string verb, string location, string? oldLocation)
     {
         // 1. The checks, then the rules file before the vault and the prompt.
-        var (terminal, invokingUid) = AttachRuleChecks.Check(ctx, verb, oldLocation is null ? [location] : [oldLocation, location]);
+        // Brief B3d (#171), D6: the rules file is read in the checks (step 10), once.
+        var (terminal, invokingUid, current, warnings) = AttachRuleChecks.Check(ctx, verb, oldLocation is null ? [location] : [oldLocation, location]);
         using var _ = terminal;
-        var current = CurrentRules();
         AttachEntry? oldEntry = null;
         if (oldLocation is not null)
         {
@@ -69,6 +69,9 @@ internal static class ExtractAttachRule
             if (current.AttachSettings.Any(e => e.Location == location))
                 throw new TswapException(NewTaken(location));
         }
+        // Brief B3d (#171), D6: step 1's warnings, after the entry checks and immediately before the vault opens.
+        foreach (var warning in warnings)
+            ctx.Console.Error.WriteLine(warning);
 
         // 2. The vault, read-only (no writer); its own lines held until the matcher exists.
         var store = ctx.Storage as RecordVaultStore ?? throw new TswapException("This command needs a record vault.");
@@ -160,28 +163,6 @@ internal static class ExtractAttachRule
         catch (Exception e) when (!recorded && matcher is not null && e is not OperationCanceledException)
         {
             // An error is in flight, or nothing was written; this one can't be redacted into it, so it is dropped.
-        }
-    }
-
-    /// <summary>D1.1: the current rules file (trusted and valid), read before the vault and the prompt; missing is empty.</summary>
-    private static RulesContent CurrentRules()
-    {
-        var location = DetectionRulesFile.Current;
-        var (bytes, _, reason, missing) = DetectionRulesFile.ReadTrusted(location);
-        if (missing)
-            return RulesContent.Empty;
-        if (reason is not null)
-            throw new TswapException(DetectionRulesFile.Refusal(reason));
-        try
-        {
-            var (content, error) = DetectionRulesFile.Validate(bytes!, location.Path, operatorFile: true, _ => { });
-            if (error is not null)
-                throw new TswapException(DetectionRulesFile.Refusal(error.TrimEnd('.')));
-            return content!;
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(bytes);
         }
     }
 
