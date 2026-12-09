@@ -170,7 +170,7 @@ public sealed class AttachRuleChecksTests : IDisposable
             AttachRuleChecks.Terminal = c => { asked.Add("terminal"); return term2(c); };
             AttachRuleChecks.Architecture = () => { asked.Add("flags"); return a2(); };
             var error = steps[i].Name == "grammar" ? Check("add", "nope") : Check();
-            Assert.True(error is not null && error.Message == steps[i].Expected, $"step {steps[i].Name}: {error?.Message}");
+            Assert.True(error is not null && error.Message == steps[i].Expected, $"step {steps[i].Name}");
             foreach (var later in steps.Skip(i + 1).Select(x => x.Name).Where(n => n is "tiocsti" or "escalated" or "invoking" or "terminal" or "flags"))
                 Assert.False(asked.Contains(later), $"step {steps[i].Name}: {later} was asked");
             if (i < 7)
@@ -244,11 +244,9 @@ public sealed class AttachRuleChecksTests : IDisposable
         Assert.Equal(AttachRuleChecks.NoInvokingUserRefusal, Check()!.Message);
     }
 
-    [Fact]
+    [UnixNonRootFact("RequireSudo lets root through, so its refusal can only be seen as a user")]
     public void RequireSudo_VerbName()
     {
-        if (Environment.IsPrivilegedProcess)
-            return;
         using var s = new AttachSeams(Location());
         _machine.Sudo = false;
         var add = Check("add")!.Message;
@@ -378,7 +376,7 @@ public sealed class AttachRuleChecksTests : IDisposable
             using var s = new AttachSeams(Location());
             setup(s);
             var error = Check();
-            Assert.True(error?.Message == AttachRuleChecks.ChainUnreadableRefusal, $"{name}: {error?.Message}");
+            Assert.True(error?.Message == AttachRuleChecks.ChainUnreadableRefusal, name);
         }
     }
 
@@ -393,7 +391,7 @@ public sealed class AttachRuleChecksTests : IDisposable
                 .With(900, 1, "bash", $"SECRET={Stored}\0" + (marked ? "TMUX=1\0" : "")).With(1, 0);
             var error = Check();
             Assert.True(error is null != marked, $"marked {marked}");
-            Assert.DoesNotContain(Stored, error?.Message ?? "");
+            TextAssert.Lacks(error?.Message ?? "", Stored);
             Assert.True(s.Table.Handed.Count > 0 && s.Table.Handed.All(f => f.Environ.All(b => b == 0)), $"marked {marked}: environ zeroed");
         }
     }
@@ -422,6 +420,17 @@ public sealed class AttachRuleChecksTests : IDisposable
     public void RealTable_SelfPid()
     {
         Assert.Equal(Environment.ProcessId, new LinuxProcessTable().SelfPid());
+    }
+
+    [Fact]
+    public void RealTable_UnknownProcessor_RefusesWithArchitectureText()
+    {
+        // Review r1 (GLM Minor 3): the real table opens nothing on a processor whose flags aren't known, and the command says
+        // why (ArchitectureRefusal, as the docs give it), not that the processes couldn't be read.
+        using var s = new AttachSeams(Location());
+        s.Table = new FakeProcessTable();
+        AttachRuleChecks.Processes = new LinuxProcessTable(architecture: () => Architecture.RiscV64);
+        Assert.Equal(AttachRuleChecks.ArchitectureRefusal, Check()!.Message);
     }
 
     [Fact]

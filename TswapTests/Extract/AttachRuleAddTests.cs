@@ -124,7 +124,7 @@ public sealed class AttachRuleAddTests : IDisposable
     {
         Assert.True(run.Exit == 1, $"{row}: exit {run.Exit}");
         Assert.True(run.Out == "", $"{row}: stdout not empty");
-        Assert.True(run.Err.Contains(expected, StringComparison.Ordinal), $"{row}: {run.Err}");
+        Assert.True(run.Err.Contains(expected, StringComparison.Ordinal), $"{row}: the refusal text is missing");
         NoValue(run, row);
     }
 
@@ -139,8 +139,8 @@ public sealed class AttachRuleAddTests : IDisposable
 
         var run = f.Add(f.Location());
 
-        Assert.True(run.Exit == 0, run.Err);
-        Assert.Equal(Added(f.Location()), run.Out);
+        Assert.True(run.Exit == 0, $"exit {run.Exit}");
+        TextAssert.Same(run.Out, Added(f.Location()));
         NoValue(run, "adds");
         var entry = Assert.Single(f.Entries());
         Assert.Equal(f.Location(), entry.Location);
@@ -150,7 +150,7 @@ public sealed class AttachRuleAddTests : IDisposable
         var sha = SHA256.HashData(Encoding.UTF8.GetBytes(Url));
         foreach (var form in new[] { Url, Convert.ToHexStringLower(sha), Convert.ToHexString(sha), Convert.ToBase64String(sha) })
             Assert.False(text.Contains(form, StringComparison.Ordinal), "the rules file holds the value or its unkeyed SHA-256");
-        Assert.Contains($"Recorded {f.Location()} = {Url}, beside token.\n", f.Terminal.Text, StringComparison.Ordinal);
+        TextAssert.Has(f.Terminal.Text, $"Recorded {f.Location()} = {Url}, beside token.\n");
     }
 
     [LinuxFact]
@@ -162,7 +162,7 @@ public sealed class AttachRuleAddTests : IDisposable
         f.Add(f.Location());
         var (_, prompt) = Assert.Single(f.Terminal.Reads);
         Assert.True(prompt == PasteOn + Prompt(f.Location()), "the paste-on bytes, then the five prompt lines, before the read");
-        Assert.DoesNotContain(Url, prompt, StringComparison.Ordinal);
+        TextAssert.Lacks(prompt, Url);
     }
 
     [LinuxTheory]
@@ -209,7 +209,7 @@ public sealed class AttachRuleAddTests : IDisposable
             f.Terminal.Answer(Url);
             var run = f.Add(f.Location());
             Refused(run, ExtractAttachRule.Mismatch(f.Location()), "planted");
-            Assert.DoesNotContain("evil", run.Err, StringComparison.Ordinal);
+            TextAssert.Lacks(run.Err, "evil");
             Assert.Null(f.RulesBytes);
         }
     }
@@ -263,9 +263,9 @@ public sealed class AttachRuleAddTests : IDisposable
         var run = f.Add(f.Location());
 
         Assert.Equal(0, run.Exit);
-        Assert.Equal($"'{f.Location()}' already holds this value in attach_settings; nothing changed.\n", run.Out);
+        TextAssert.Same(run.Out, $"'{f.Location()}' already holds this value in attach_settings; nothing changed.\n");
         Assert.Equal(bytes, f.RulesBytes);
-        Assert.DoesNotContain("Recorded ", f.Terminal.Text[before..], StringComparison.Ordinal);
+        TextAssert.Lacks(f.Terminal.Text[before..], "Recorded ");
     }
 
     [LinuxFact]
@@ -340,8 +340,7 @@ public sealed class AttachRuleAddTests : IDisposable
         f.Write("a.yaml", "token_url: " + Url + "\n");
         f.Terminal.Answer(Url);
         Assert.Equal(0, f.Add(f.Location()).Exit);
-        Assert.Contains($"Recorded {f.Location()} = {Url}, beside no secret yet (it attaches once one is there).\n", f.Terminal.Text,
-            StringComparison.Ordinal);
+        TextAssert.Has(f.Terminal.Text, $"Recorded {f.Location()} = {Url}, beside no secret yet (it attaches once one is there).\n");
     }
 
     [LinuxFact]
@@ -352,8 +351,7 @@ public sealed class AttachRuleAddTests : IDisposable
         f.Terminal.Answer(Url);
         Assert.Equal(0, f.Add(f.Location()).Exit);
         var recorded = f.Terminal.Text.Split('\n').Single(l => l.StartsWith("Recorded ", StringComparison.Ordinal));
-        Assert.DoesNotContain('\x1b', recorded);
-        Assert.EndsWith(".", recorded, StringComparison.Ordinal);
+        Assert.True(!recorded.Contains('\x1b') && recorded.EndsWith('.'), "the record line is one escaped line");
     }
 
     [Fact]
@@ -365,7 +363,7 @@ public sealed class AttachRuleAddTests : IDisposable
         f.Terminal.Answer(Url);
         var run = f.Add("/srv/a.yaml#token_url@1");
         Assert.Equal(1, run.Exit);
-        Assert.Contains("'extract rule add' recognises secrets by their fingerprints", run.Err, StringComparison.Ordinal);
+        TextAssert.Has(run.Err, "'extract rule add' recognises secrets by their fingerprints");
         Assert.Equal(0, f.Terminal.AnswerReads);
     }
 
@@ -394,8 +392,8 @@ public sealed class AttachRuleAddTests : IDisposable
             var console = new FakeConsole("") { OutThrows = true };
             var exit = CliRunner.Run(f.Scan.Machine.Context(console, full), full);
             Assert.Equal(3, exit);
-            Assert.Contains(ExtractAttachRule.RecordedNotShown(f.Location()), console.ErrorText, StringComparison.Ordinal);
-            Assert.DoesNotContain("internal error", console.ErrorText, StringComparison.Ordinal);
+            TextAssert.Has(console.ErrorText, ExtractAttachRule.RecordedNotShown(f.Location()));
+            TextAssert.Lacks(console.ErrorText, "internal error");
             Assert.Single(f.Entries());
         }
         // a failure inside the post-rename block (where the held vault lines are flushed in the finally)
@@ -406,8 +404,8 @@ public sealed class AttachRuleAddTests : IDisposable
             ExtractAttachRule.AfterRename = () => throw new IOException("flush failed");
             var run = f.Add(f.Location());
             Assert.Equal(3, run.Exit);
-            Assert.Contains(ExtractAttachRule.RecordedNotShown(f.Location()), run.Err, StringComparison.Ordinal);
-            Assert.DoesNotContain("internal error", run.Err, StringComparison.Ordinal);
+            TextAssert.Has(run.Err, ExtractAttachRule.RecordedNotShown(f.Location()));
+            TextAssert.Lacks(run.Err, "internal error");
             Assert.Single(f.Entries());
         }
     }
@@ -421,8 +419,8 @@ public sealed class AttachRuleAddTests : IDisposable
         f.Write("a.yaml", Chart);
         var run = f.Add(f.Location("a.yaml", "zq9storedvalue@1"));
         Assert.Equal(1, run.Exit);
-        Assert.Contains("can't have an attach entry", run.Err, StringComparison.Ordinal);
-        Assert.DoesNotContain("zq9storedvalue", run.Err, StringComparison.Ordinal);
+        TextAssert.Has(run.Err, "can't have an attach entry");
+        TextAssert.Lacks(run.Err, "zq9storedvalue");
     }
 
     [LinuxFact]
@@ -455,8 +453,8 @@ public sealed class AttachRuleAddTests : IDisposable
         var run = f.Scan.Run("a.yaml");
 
         Assert.Equal(0, run.Exit);
-        Assert.Contains(AttachRunTests.AttachedLine, run.Out, StringComparison.Ordinal);
-        Assert.Equal(Url, AttachRunTests.Field(f.Scan, "a-token", "token_url"));
+        TextAssert.Has(run.Out, AttachRunTests.AttachedLine);
+        Assert.True(AttachRunTests.Field(f.Scan, "a-token", "token_url") == Url, "the field holds the value");
         Assert.Equal("extract:" + id, Assert.Single(AttachRunTests.History(f.Scan, "a-token", "token_url")).GetProperty("by").GetString());
     }
 
@@ -471,9 +469,9 @@ public sealed class AttachRuleAddTests : IDisposable
 
         var run = f.Scan.Run("a.yaml");
 
-        Assert.Contains(ReportTemplates.NoteTexts["value-changed"], run.Out, StringComparison.Ordinal);
+        TextAssert.Has(run.Out, ReportTemplates.NoteTexts["value-changed"]);
         Assert.Contains("a-token_url", AttachRunTests.Names(f.Scan));
-        Assert.Contains($"    sudo tswap extract rule add attach-setting '{f.Location()}'\n", run.Out, StringComparison.Ordinal);
+        TextAssert.Has(run.Out, $"    sudo tswap extract rule add attach-setting '{f.Location()}'\n");
     }
 
     [LinuxFact]
@@ -493,7 +491,7 @@ public sealed class AttachRuleAddTests : IDisposable
         other.Rules.WithFile(Encoding.UTF8.GetString(rules));
         // A real run (the MAC check needs K_attach): another vault's key gives value-changed, and the value is stored.
         var run = other.Scan.Run(file);
-        Assert.Contains(ReportTemplates.NoteTexts["value-changed"], run.Out, StringComparison.Ordinal);
+        TextAssert.Has(run.Out, ReportTemplates.NoteTexts["value-changed"]);
         Assert.Contains("a-token_url", AttachRunTests.Names(other.Scan));
         // Taken back (the file as it was, the stored setting deleted), then rule add again under this vault's key.
         first.Write("a.yaml", Chart);
@@ -502,7 +500,7 @@ public sealed class AttachRuleAddTests : IDisposable
         other.Terminal.Answer(Url);
         Assert.Equal(0, other.Add(first.Location()).Exit);
         Assert.Equal(id, Assert.Single(other.Entries()).Id);
-        Assert.Contains(AttachRunTests.AttachedLine, other.Scan.Run(file).Out, StringComparison.Ordinal);
+        TextAssert.Has(other.Scan.Run(file).Out, AttachRunTests.AttachedLine);
     }
 
     [LinuxFact]
@@ -527,7 +525,7 @@ public sealed class AttachRuleAddTests : IDisposable
 
         var run = f.Scan.Run("a.yaml");
 
-        Assert.Contains(AttachRunTests.AttachedLine, run.Out, StringComparison.Ordinal);
+        TextAssert.Has(run.Out, AttachRunTests.AttachedLine);
         Assert.Equal("extract:" + id, Assert.Single(AttachRunTests.History(f.Scan, "a-token", "token_url")).GetProperty("by").GetString());
     }
 
@@ -543,9 +541,9 @@ public sealed class AttachRuleAddTests : IDisposable
 
         var run = f.Add(location);
 
-        Assert.True(run.Exit == 0, run.Err);
+        Assert.True(run.Exit == 0, $"exit {run.Exit}");
         Assert.Equal(location, Assert.Single(f.Entries()).Location);
-        Assert.Contains($"Recorded {location} = {Url}, beside token.\n", f.Terminal.Text, StringComparison.Ordinal);
+        TextAssert.Has(f.Terminal.Text, $"Recorded {location} = {Url}, beside token.\n");
     }
 
     [LinuxFact]

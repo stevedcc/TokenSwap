@@ -39,9 +39,12 @@ internal sealed partial class LinuxProcessTable : IProcessTable
     private const int MaxCommBytes = 64;
 
     private readonly Func<int, string, int, byte[]?>? _reader;
+    private readonly Func<Architecture> _architecture;
 
     /// <param name="reader">A seam: reads one of a process's files (pid, name, at most this many bytes); null for the real /proc.</param>
-    public LinuxProcessTable(Func<int, string, int, byte[]?>? reader = null) => _reader = reader;
+    /// <param name="architecture">A seam: the processor whose open flags the real reads use (null: this process's).</param>
+    public LinuxProcessTable(Func<int, string, int, byte[]?>? reader = null, Func<Architecture>? architecture = null) =>
+        (_reader, _architecture) = (reader, architecture ?? (() => RuntimeInformation.ProcessArchitecture));
 
     public ProcessFacts? Read(int pid)
     {
@@ -50,8 +53,7 @@ internal sealed partial class LinuxProcessTable : IProcessTable
         if (_reader is { } reader)
             return Facts(pid, reader(pid, "stat", MaxStatBytes), reader(pid, "comm", MaxCommBytes),
                 reader(pid, "environ", (int)ExtractInputs.MaxFileBytes + 1));
-        if (DirectoryFlags() is not { } flags)
-            return null;
+        var flags = DirectoryFlags();
         var dir = open($"/proc/{pid.ToString(CultureInfo.InvariantCulture)}", flags);
         if (dir < 0)
             return null;
@@ -68,6 +70,8 @@ internal sealed partial class LinuxProcessTable : IProcessTable
 
     public int? SelfPid()
     {
+        if (_reader is null)
+            DirectoryFlags(); // review r1 (GLM Minor 3): an unknown processor refuses with its own text before any open
         var stat = _reader is { } reader ? reader(0, "stat", MaxStatBytes) : ReadPath("/proc/self/stat", MaxStatBytes);
         if (stat is null)
             return null;
@@ -124,11 +128,13 @@ internal sealed partial class LinuxProcessTable : IProcessTable
 
     // Linux open(2) flags (v6.17): O_RDONLY 0, O_CLOEXEC 0x80000 (asm-generic/fcntl.h); O_DIRECTORY 0x10000 on x86-64
     // (asm-generic) and 0x4000 on arm64 and 32-bit arm (arch/arm64 and arch/arm include/uapi/asm/fcntl.h: 040000).
-    private static int? DirectoryFlags() => RuntimeInformation.ProcessArchitecture switch
+    // Any other processor's flags aren't checked, so nothing is opened: the check refuses with ArchitectureRefusal, the text
+    // the docs give for it (review r1, GLM Minor 3: it used to read as ChainUnreadableRefusal).
+    private int DirectoryFlags() => _architecture() switch
     {
         Architecture.X64 => 0x10000 | LinuxFileFlags.Cloexec,
         Architecture.Arm64 or Architecture.Arm or Architecture.Armv6 => 0x4000 | LinuxFileFlags.Cloexec,
-        _ => null,
+        _ => throw new TswapException(AttachRuleChecks.ArchitectureRefusal),
     };
 
     private static byte[]? ReadAt(int dir, string name, int max)

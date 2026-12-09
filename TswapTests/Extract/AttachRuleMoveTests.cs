@@ -29,7 +29,7 @@ public sealed class AttachRuleMoveTests
     private static void Refused((int Exit, string Out, string Err) run, string expected, string row)
     {
         Assert.True(run.Exit == 1 && run.Out == "", $"{row}: exit {run.Exit}");
-        Assert.True(run.Err.Contains(expected, StringComparison.Ordinal), $"{row}: {run.Err}");
+        Assert.True(run.Err.Contains(expected, StringComparison.Ordinal), $"{row}: the refusal text is missing");
         AttachRuleAddTests.NoValue(run, row);
     }
 
@@ -43,14 +43,14 @@ public sealed class AttachRuleMoveTests
 
         var run = f.Move(l1, l2);
 
-        Assert.True(run.Exit == 0, run.Err);
-        Assert.Equal($"Moved '{l1}' to '{l2}' in attach_settings in {FakeRulesFileSystem.RulesPath}.\n", run.Out);
+        Assert.True(run.Exit == 0, $"exit {run.Exit}");
+        TextAssert.Same(run.Out, $"Moved '{l1}' to '{l2}' in attach_settings in {FakeRulesFileSystem.RulesPath}.\n");
         AttachRuleAddTests.NoValue(run, "moves");
         var moved = Assert.Single(f.Entries());
         Assert.Equal((entry.Id, entry.ValueMac, l2), (moved.Id, moved.ValueMac, moved.Location));
-        Assert.Contains($"Moved {l1} to {l2} = {Url}, beside token.\n", f.Terminal.Text, StringComparison.Ordinal);
+        TextAssert.Has(f.Terminal.Text, $"Moved {l1} to {l2} = {Url}, beside token.\n");
         var next = f.Scan.Run(f.Root + "/b/a.yaml");
-        Assert.Contains(AttachRunTests.AttachedLine, next.Out, StringComparison.Ordinal);
+        TextAssert.Has(next.Out, AttachRunTests.AttachedLine);
         Assert.All(AttachRunTests.History(f.Scan, "a-token", "token_url"), h => Assert.Equal("extract:" + entry.Id, h.GetProperty("by").GetString()));
     }
 
@@ -94,7 +94,7 @@ public sealed class AttachRuleMoveTests
         var run = f.Move(l1, l2);
 
         Refused(run, ExtractAttachRule.MacMismatch(l1), "mac");
-        Assert.DoesNotContain(Changed, run.Err, StringComparison.Ordinal);
+        TextAssert.Lacks(run.Err, Changed);
         Assert.Equal(before, f.RulesBytes);
     }
 
@@ -119,7 +119,7 @@ public sealed class AttachRuleMoveTests
         var console = new FakeConsole("v\n");
         var exit = CliRunner.Run(f.Scan.Machine.Context(console, full), full);
         Assert.Equal(1, exit);
-        Assert.Contains(ExtractAttachRule.CancelText, console.ErrorText, StringComparison.Ordinal);
+        TextAssert.Has(console.ErrorText, ExtractAttachRule.CancelText);
         Assert.Equal(0, console.Reads);
         Assert.Equal(before, f.RulesBytes);
     }
@@ -138,7 +138,7 @@ public sealed class AttachRuleMoveTests
             Assert.Equal(0, f.Scan.Run(f.Root + "/a/a.yaml").Exit);
             f.Terminal.Answer(Url);
             Assert.Equal(0, f.Move(l1, l2).Exit);
-            Assert.Contains(AttachRunTests.AttachedLine, f.Scan.Run(f.Root + "/b/a.yaml").Out, StringComparison.Ordinal);
+            TextAssert.Has(f.Scan.Run(f.Root + "/b/a.yaml").Out, AttachRunTests.AttachedLine);
             Assert.All(AttachRunTests.History(f.Scan, "a-token", "token_url"), h => Assert.Equal("extract:" + entry.Id, h.GetProperty("by").GetString()));
         }
         // 1, the other way: rule add at L2 plus the field handed over to extract:<new id> before the run, which attaches. The
@@ -155,8 +155,8 @@ public sealed class AttachRuleMoveTests
             f.Scan.Machine.Ok("", "field", "unset", "a-token", "token_url");
             f.Scan.Machine.Ok("", "field", "set", "a-token", "token_url=" + Url, "--by", "extract:" + newId);
             var run = f.Scan.Run(f.Root + "/b/a.yaml");
-            Assert.Contains(AttachRunTests.AttachedLine, run.Out, StringComparison.Ordinal);
-            Assert.DoesNotContain("tswap keeps it", run.Out, StringComparison.Ordinal);
+            TextAssert.Has(run.Out, AttachRunTests.AttachedLine);
+            TextAssert.Lacks(run.Out, "tswap keeps it");
         }
         // 2. After a run stored the value at L2: rule add and rule move refuse with the marker text; take-back, then step 1.
         using (var f = new AddFixture())
@@ -174,7 +174,7 @@ public sealed class AttachRuleMoveTests
             TakeBack(f, "b/a.yaml");
             f.Terminal.Answer(Url);
             Assert.Equal(0, f.Move(l1, l2).Exit);
-            Assert.Contains(AttachRunTests.AttachedLine, f.Scan.Run(f.Root + "/b/a.yaml").Out, StringComparison.Ordinal);
+            TextAssert.Has(f.Scan.Run(f.Root + "/b/a.yaml").Out, AttachRunTests.AttachedLine);
         }
         // 3. rule add at L2 without the handover (the field held by extract:<old id>): the next run gives field-kept once and
         // converts the value once; later runs find a marker.
@@ -189,7 +189,7 @@ public sealed class AttachRuleMoveTests
             Assert.Contains("a-token_url", AttachRunTests.Names(f.Scan));
             var later = f.Scan.Run(f.Root + "/b/a.yaml");
             Assert.Equal(0, Count(later.Out, "tswap keeps it"));
-            Assert.DoesNotContain("a-token_url (new)", later.Out, StringComparison.Ordinal);
+            TextAssert.Lacks(later.Out, "a-token_url (new)");
         }
         // 4, second half: field unset instead of the handover: the delete marker is kept, field-kept as in 3.
         using (var f = new AddFixture())

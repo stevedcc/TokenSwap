@@ -72,7 +72,7 @@ public sealed class AttachLocationReadTests
     private static void Refused((AttachLocationRead.LocationRead? Read, TswapException? Error) r, string expected, string row, params string[] values)
     {
         Assert.True(r.Error is not null, $"{row}: not refused");
-        Assert.True(r.Error!.Message == expected, $"{row}: {r.Error.Message}");
+        Assert.True(r.Error!.Message == expected, $"{row}: another text");
         Assert.Equal(1, r.Error.ExitCode);
         foreach (var value in values.Append(Url))
             Assert.False(r.Error.Message.Contains(value, StringComparison.Ordinal), $"{row}: a value in the text");
@@ -88,9 +88,9 @@ public sealed class AttachLocationReadTests
         f.Write("a.yaml", Chart);
         var (read, error) = f.Read(f.Location("a.yaml"));
         Assert.Null(error);
-        Assert.Equal(Url, read!.Value);
+        Assert.True(read!.Value == Url, "the value read");
         Assert.Equal("token", Assert.Single(read.Targets).KeyPath.Text);
-        Assert.DoesNotContain(Url, read.ToString(), StringComparison.Ordinal);
+        TextAssert.Lacks(read.ToString(), Url);
     }
 
     [LinuxFact]
@@ -331,7 +331,7 @@ public sealed class AttachLocationReadTests
             var r = f.Read(f.Location("a.yaml", keyPart));
             Assert.True(r.Error is not null, $"{name}: not refused");
             Assert.True(r.Error!.Message.EndsWith(": " + ReportTemplates.LocationRefusalTexts["never-suggest"] + ". Nothing was recorded.",
-                StringComparison.Ordinal), $"{name}: {r.Error.Message}");
+                StringComparison.Ordinal), $"{name}: another text");
         }
     }
 
@@ -365,7 +365,7 @@ public sealed class AttachLocationReadTests
         }
         f.Write("a.yaml", File1);
         var r = f.Read(f.Location("a.yaml", "zzword_url@1"));
-        Assert.DoesNotContain("is a symlink", r.Error?.Message ?? "", StringComparison.Ordinal);
+        TextAssert.Lacks(r.Error?.Message ?? "", "is a symlink");
         Refused(r, CantAttach(f.Location("a.yaml", "zzword_url@1"), "not-a-setting-key"), symlinked ? "symlink" : "regular");
     }
 

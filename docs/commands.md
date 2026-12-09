@@ -1465,8 +1465,9 @@ if you have to open the file or the repository to find it, cancel, and take it f
 empty line or Ctrl+D cancels (`cancelled; nothing was recorded.`). A pasted answer, or one holding any character
 outside printable ASCII (an escape sequence a terminal sends in reply to a query included), refuses: type the value by
 hand. A typed value that differs from the file's refuses without saying either one. Ctrl+Z, then `fg`, ends the read
-(`the terminal was taken over during the read; nothing was recorded.`): run it again. After a `SIGKILL` or a power loss
-during the prompt the terminal stays in the prompt's mode with bracketed paste on; `reset` puts it right.
+(`the terminal was taken over during the read; nothing was recorded.`): run it again. After any signal that ends the
+process without a handler (`SIGKILL`, and also `SIGUSR1`, `SIGALRM` and the like) or a power loss during the prompt, the
+terminal stays in the prompt's mode with bracketed paste on and nothing is recorded; `reset` puts it right.
 
 **The record line.** Once the entry is written, tswap shows it on the terminal only, never on stdout or stderr:
 `Recorded <location> = <value>, beside <key path>[, <key path>…].` (or `beside no secret yet (it attaches once one is
@@ -1475,7 +1476,8 @@ attach_settings in <rules file>.` (or `Moved … in attach_settings in …`) wit
 with the same value changes nothing (`… already holds this value in attach_settings; nothing changed.`); with another
 value it keeps the entry's `id` and replaces its MAC. If the entry was written but a line couldn't be shown, the exit is
 3 (`… was recorded in attach_settings, but its confirmation couldn't be shown; check it with tswap extract rule list.`).
-Afterwards, `sudo -k` ends the terminal's sudo ticket.
+Afterwards, `sudo -k` ends the terminal's sudo ticket. sudo's I/O logging (`log_input`, `log_output`, `log_tty`), where
+it is on, records the typed value and the record line. These sudo facts are classic sudo's; sudo-rs hasn't been checked.
 
 **After a clone moved.** Before any run at the new place, `rule move` keeps the label and the next run attaches. If you
 `rule add` the new location instead, the field the old entry wrote keeps its label `extract:<old id>` and the run keeps

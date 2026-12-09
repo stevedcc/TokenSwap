@@ -51,14 +51,14 @@ public sealed class ControllingTerminalAnswerTests : IDisposable
         var read = Task.Run(() => tty.ReadAnswer(Prompt));
         Assert.True(calls.FirstSet.Wait(Wait), "the read never set its terminal mode");
         var during = Terminal.Attr();
-        Assert.Contains(Prompt, Terminal.Shown(Wait, Prompt));
+        TextAssert.Has(Terminal.Shown(Wait, Prompt), Prompt);
         Terminal.Type("bearer\r");
 
         var answer = await read.WaitAsync(Wait);
         Assert.Equal(AnswerOutcome.Line, answer.Outcome);
-        Assert.Equal("bearer", Encoding.ASCII.GetString(answer.Line!));
+        Assert.True(Encoding.ASCII.GetString(answer.Line!) == "bearer", "the line read");
         var shown = Terminal.Shown(Wait, PasteOff);
-        Assert.StartsWith(PasteOn + Prompt, shown, StringComparison.Ordinal);
+        Assert.True(shown.StartsWith(PasteOn + Prompt, StringComparison.Ordinal), "the text starts otherwise");
         Assert.True(shown.IndexOf(PasteOff, StringComparison.Ordinal) > shown.IndexOf(Prompt, StringComparison.Ordinal), "paste off after the prompt");
         Assert.Equal(0u, Flag(during, 12) & (Echo | EchoNl));
         Assert.True(Flag(before, 0) == Flag(Terminal.Attr(), 0) && Flag(before, 12) == Flag(Terminal.Attr(), 12), "flags put back");
@@ -76,7 +76,8 @@ public sealed class ControllingTerminalAnswerTests : IDisposable
 
         var answer = await read.WaitAsync(Wait);
         Assert.Equal(AnswerOutcome.Line, answer.Outcome);
-        Assert.Equal<byte>([0x1b, 0x5b, 0x32, 0x30, 0x30, 0x7e, (byte)'x', 0x1b, 0x5b, 0x32, 0x30, 0x31, 0x7e], answer.Line!);
+        Assert.True(answer.Line!.SequenceEqual<byte>([0x1b, 0x5b, 0x32, 0x30, 0x30, 0x7e, (byte)'x', 0x1b, 0x5b, 0x32, 0x30, 0x31, 0x7e]),
+            "the line read, markers included");
     }
 
     [LinuxFact]
@@ -92,7 +93,7 @@ public sealed class ControllingTerminalAnswerTests : IDisposable
         var answer = await read.WaitAsync(Wait);
         Assert.Equal(AnswerOutcome.EndOfInput, answer.Outcome);
         Assert.Null(answer.Line);
-        Assert.Contains(PasteOff, Terminal.Shown(Wait, PasteOff), StringComparison.Ordinal);
+        TextAssert.Has(Terminal.Shown(Wait, PasteOff), PasteOff);
     }
 
     [LinuxTheory]
@@ -125,8 +126,8 @@ public sealed class ControllingTerminalAnswerTests : IDisposable
         Assert.Equal(AnswerOutcome.TakenOver, answer.Outcome);
         Assert.Null(answer.Line);
         var shown = Terminal.Shown(Wait, PasteOff);
-        Assert.Contains(PasteOff, shown, StringComparison.Ordinal);
-        Assert.DoesNotContain(ControllingTerminal.UnixTty.ResumedText, shown);
+        TextAssert.Has(shown, PasteOff);
+        TextAssert.Lacks(shown, ControllingTerminal.UnixTty.ResumedText);
         Assert.True(Flag(before, 0) == Flag(Terminal.Attr(), 0) && Flag(before, 12) == Flag(Terminal.Attr(), 12), "flags put back");
     }
 
@@ -229,7 +230,7 @@ public sealed class ControllingTerminalAnswerTests : IDisposable
         int[] forced = [0, 1, 2, 3, 4, 8, 9, 10, 11, 12, 13, 14, 15, 16];
         Assert.All(forced, i => Assert.Equal(expected[i], mode[CcOffset + i]));
         Assert.Equal(AnswerOutcome.Line, answer.Outcome);
-        Assert.Equal("XyzQ", Encoding.ASCII.GetString(answer.Line!));
+        Assert.True(Encoding.ASCII.GetString(answer.Line!) == "XyzQ", "the line read");
     }
 
     [LinuxFact]

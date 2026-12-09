@@ -1365,6 +1365,11 @@ public class EndToEndTests : IClassFixture<TswapBinaryFixture>, IDisposable
 
         private static int Count(string text, string part) => text.Split(part).Length - 1;
 
+        /// <summary>Brief B3c (#171), review r1: a failed wait doesn't print the terminal's text (it may hold a value).</summary>
+        public bool Quiet { get; init; }
+
+        private string Shown => Quiet ? "(not shown)" : Output;
+
         /// <summary>Reads until <paramref name="text"/> has appeared <paramref name="times"/> times (or tswap exited, or the deadline).</summary>
         public void WaitFor(string text, int times = 1, int seconds = 60)
         {
@@ -1374,10 +1379,10 @@ public class EndToEndTests : IClassFixture<TswapBinaryFixture>, IDisposable
                 if (process.HasExited)
                 {
                     while (Pump(0)) { }
-                    Assert.True(Count(Output, text) >= times, $"'{text}' (x{times}) never appeared before tswap exited; the terminal showed:\n{Output}");
+                    Assert.True(Count(Output, text) >= times, $"'{text}' (x{times}) never appeared before tswap exited; the terminal showed:\n{Shown}");
                     return;
                 }
-                Assert.True(DateTime.UtcNow < deadline, $"'{text}' (x{times}) never appeared; the terminal showed:\n{Output}");
+                Assert.True(DateTime.UtcNow < deadline, $"'{text}' (x{times}) never appeared; the terminal showed:\n{Shown}");
                 Pump(200);
             }
         }
@@ -3078,7 +3083,8 @@ public class EndToEndTests : IClassFixture<TswapBinaryFixture>, IDisposable
             try
             {
                 process = Process.Start(psi)!;
-                var driver = new PtyDriver(masterFd, slaveFd, process);
+                // Review r1 (GLM Minor 9): a failed wait names what it waited for, never the terminal's text (the record line holds the value).
+                var driver = new PtyDriver(masterFd, slaveFd, process) { Quiet = true };
                 drive(driver, process);
                 driver.Type("exit\r");
                 var killed = !driver.WaitForExit(TimeSpan.FromSeconds(60));
@@ -3159,11 +3165,11 @@ public class EndToEndTests : IClassFixture<TswapBinaryFixture>, IDisposable
             t.Type("\"$TSWAP_BIN\" extract rule add attach-setting \"$LOC\" & wait $!; echo \"e\"\"xit=$?\"\r");
             t.WaitFor("exit=");
         });
-        Assert.False(killed, "the session didn't end; the terminal showed:\n" + output);
-        Assert.Contains("exit=1", output, StringComparison.Ordinal);
-        Assert.Contains(TswapCli.AttachRuleChecks.ForegroundRefusal, output, StringComparison.Ordinal);
-        Assert.DoesNotContain(AttachPrompt, output, StringComparison.Ordinal);
-        Assert.DoesNotContain(AttachPasteOn, output, StringComparison.Ordinal);
+        Assert.False(killed, "the session didn't end");
+        TextAssert.Has(output, "exit=1");
+        TextAssert.Has(output, TswapCli.AttachRuleChecks.ForegroundRefusal);
+        TextAssert.Lacks(output, AttachPrompt);
+        TextAssert.Lacks(output, AttachPasteOn);
         Assert.Equal("{}", pty.RulesText);
     }
 
@@ -3181,9 +3187,9 @@ public class EndToEndTests : IClassFixture<TswapBinaryFixture>, IDisposable
             t.Type(AttachValue + "\r");
             t.WaitFor("exit=");
         });
-        Assert.False(killed, "the session didn't end; the terminal showed:\n" + output);
-        Assert.Contains("exit=0", output, StringComparison.Ordinal);
-        Assert.Contains($"Recorded {pty.Location} = {AttachValue}, beside token.", output, StringComparison.Ordinal);
+        Assert.False(killed, "the session didn't end");
+        TextAssert.Has(output, "exit=0");
+        TextAssert.Has(output, $"Recorded {pty.Location} = {AttachValue}, beside token.");
         using (var doc = JsonDocument.Parse(pty.RulesText))
             Assert.Equal(pty.Location, doc.RootElement.GetProperty("attach_settings")[0].GetProperty("location").GetString());
         var lockPath = TswapCli.CliEnvironment.YubiKeyLockPath(n => n == "HOME" ? pty.Home : null, isPrivileged: false);
@@ -3209,8 +3215,8 @@ public class EndToEndTests : IClassFixture<TswapBinaryFixture>, IDisposable
             Assert.Equal(0, AttachKill(tswap, 15)); // SIGTERM
             t.WaitFor("exit=");
         });
-        Assert.False(killed, "the session didn't end; the terminal showed:\n" + output);
-        Assert.Contains("exit=143", output, StringComparison.Ordinal);
+        Assert.False(killed, "the session didn't end");
+        TextAssert.Has(output, "exit=143");
         var on = output.IndexOf(AttachPasteOn, StringComparison.Ordinal);
         Assert.True(on >= 0 && output.IndexOf(AttachPasteOff, on, StringComparison.Ordinal) > on, "paste off after paste on");
         Assert.Equal("{}", pty.RulesText);
@@ -3231,10 +3237,10 @@ public class EndToEndTests : IClassFixture<TswapBinaryFixture>, IDisposable
             t.Type("fg; echo \"e\"\"xit=$?\"\r");
             t.WaitFor("exit=");
         });
-        Assert.False(killed, "the session didn't end; the terminal showed:\n" + output);
-        Assert.Contains("exit=1", output, StringComparison.Ordinal);
-        Assert.Contains(TswapCli.Commands.ExtractAttachRule.TakenOverText, output, StringComparison.Ordinal);
-        Assert.DoesNotContain("(resumed:", output, StringComparison.Ordinal);
+        Assert.False(killed, "the session didn't end");
+        TextAssert.Has(output, "exit=1");
+        TextAssert.Has(output, TswapCli.Commands.ExtractAttachRule.TakenOverText);
+        TextAssert.Lacks(output, "(resumed:");
         var stopped = output.IndexOf("Stopped", StringComparison.Ordinal);
         Assert.True(output.IndexOf(AttachPasteOff, stopped, StringComparison.Ordinal) > stopped, "paste off after the resume");
         Assert.Equal("{}", pty.RulesText);

@@ -620,6 +620,11 @@ defend against that; it is a sandbox's or an MCP layer's job.
   the operator's terminal through sudo) together with `TIOCSTI` being closed.
 - **The ticket.** The sudo ticket of the operator's terminal is shared by every process of that user in the terminal's
   session, and `rule add` refreshes it. Run `sudo -k` afterwards to end it.
+- **sudo's I/O logging.** Where `log_input`, `log_output` or `log_tty` is set in sudoers, sudo records the session,
+  and with it the typed value and the record line that shows it; tswap can't prevent that. Leave them off for this
+  command, or treat the I/O logs as holding the setting values typed.
+- These facts are classic sudo's (checked against sudo 1.9.17 and its sources). sudo-rs, which some distributions ship
+  as `sudo`, has not been checked: its pty, background and ticket behaviour may differ.
 
 **What the chain check can't detect**, beyond the conditions above:
 - a terminal or editor that accepts input from other programs but sets none of the checked variables and isn't run
@@ -651,11 +656,15 @@ pass. Condition 1 rules it out; tswap can't.
 
 **Keystroke-transforming settings.** An X11 keymap change and Alacritty's live configuration (`alacritty msg
 config`, key bindings included) can make the operator's keys send other characters. Under `use_pty`, the operator's
-own terminal's line discipline acts before sudo relays the keys: sudo's raw mode clears `ISTRIP` there but keeps
-`IUCLC`, so `stty iuclc` still lower-cases the typing (a mismatch, never a different value recorded). tswap sets its
-own terminal to a known-clean mode for the read; under `!use_pty`, where that terminal is the operator's, a change to
-it during the read refuses as a take-over (checked after the read, so a change made and undone within it isn't
-seen).
+own terminal's line discipline acts before sudo relays the keys. sudo puts that terminal in raw mode with `cfmakeraw`,
+which clears `ISTRIP` and `IEXTEN` (glibc's leaves `IUCLC` set, but Linux's line discipline lower-cases input only
+with `IEXTEN` set), so a setting made before the command, such as `stty iuclc` or `stty istrip`, changes nothing. A
+process that changes the operator's terminal **during** the prompt is the residual: with `stty iexten iuclc` or
+`stty istrip` on that terminal, the keys arrive transformed, the transformed line is what tswap compares, and it is
+recorded if the file holds that transformed value (one an agent could have planted). sudo doesn't watch for the change
+and tswap can't see the operator's terminal behind sudo's pty; condition 1 rules it out. tswap sets its own terminal
+to a known-clean mode for the read; under `!use_pty`, where that terminal is the operator's, a change to it during the
+read refuses as a take-over (checked after the read, so a change made and undone within it isn't seen).
 
 **Files in the user's home.** That `rule add` under real sudo leaves no root-owned file in the vault user's home rests
 on a manual check (`find ~ -newer <marker> -user root` after a run), accepted as such; the automated tests run as the
@@ -670,8 +679,9 @@ test user. The hardware lock is made as the invoking user under sudo.
 - a whole line read in the instant between a resume and the resume handler is returned as the answer; it is input
   that arrived after the prompt, the operator's only under condition 1;
 - the strings made from the typed answer can't be zeroed (the answer's bytes are);
-- after a `SIGKILL` or a power loss during the prompt, the terminal stays in the prompt's mode with bracketed paste on
-  until `reset` (the PIN prompts have the same exposure);
+- after any signal that ends the process without a handler (`SIGKILL`, and also `SIGUSR1`, `SIGUSR2`, `SIGALRM` and
+  the like, which any process of the same user can send) or a power loss during the prompt, the terminal stays in the
+  prompt's mode with bracketed paste on until `reset`; nothing is recorded (the PIN prompts have the same exposure);
 - a Linux virtual console's `TIOCLINUX` selection paste needs `CAP_SYS_ADMIN` on the kernels this runs on, so it is no
   way in.
 
