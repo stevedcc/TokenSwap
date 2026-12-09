@@ -71,6 +71,35 @@ public static class NamespaceProbe
     /// <summary>The calls (real by default; tests set a fake in <c>StaticSeamCollection</c> and reset it in <c>finally</c>).</summary>
     internal static INamespaceCalls Calls = new RealNamespaceCalls();
 
+#if DEBUG
+    /// <summary>Brief B3c (#171), D3: the Debug switch's probe: calls that prove both namespaces. Debug builds only.</summary>
+    public static void UseTestProof() => Calls = new ProvedCalls();
+
+    private sealed class ProvedCalls : INamespaceCalls
+    {
+        private const int Pidfd = 10, UserFd = 11, MountFd = 12;
+
+        public (int Fd, int Errno) PidfdOpenSelf() => (Pidfd, 0);
+
+        public (int Result, int Errno) Ioctl(int fd, uint request) => (fd, request) switch
+        {
+            (Pidfd, PidfdGetUserNamespace) => (UserFd, 0),
+            (Pidfd, PidfdGetMountNamespace) => (MountFd, 0),
+            (UserFd, NsGetNsType) => (CloneNewUser, 0),
+            (MountFd, NsGetNsType) => (CloneNewNs, 0),
+            _ => (-1, Enotty),
+        };
+
+        public (long Magic, int Errno) FsMagic(int fd) => (NsfsMagic, 0);
+
+        public (ulong Inode, int Errno) Inode(int fd) => fd == UserFd ? (InitialUserInode, 0) : (InitialMountInode, 0);
+
+        public void Close(int fd)
+        {
+        }
+    }
+#endif
+
     /// <summary>Runs the probe (Linux).</summary>
     public static NamespaceResult Probe() => Probe(Calls);
 

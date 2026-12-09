@@ -78,6 +78,15 @@ public sealed record RulesLocation(string Path, IRulesFileSystem FileSystem, Pro
 /// <summary>D11's <c>operatorRules</c> values.</summary>
 public enum OperatorRulesStatus { Applied, None, Ignored, Unverified, Unsupported }
 
+/// <summary>
+/// Brief B3c (#171), D6: what a write's decision gives: <see cref="NewContent"/> null means no change and
+/// <see cref="Line"/> is then the note; otherwise <see cref="Line"/> is the stdout line. ToString prints no line.
+/// </summary>
+public sealed record ContentChange(RulesContent? NewContent, string Line)
+{
+    public override string ToString() => $"ContentChange(change {NewContent is not null})";
+}
+
 /// <summary>A rules file's content after validation.</summary>
 public sealed record RulesContent(
     IReadOnlyList<string> KeyWords, IReadOnlyList<string> ValuePrefixes, IReadOnlyList<string> ExcludeKeys,
@@ -132,6 +141,17 @@ public static class DetectionRulesFile
 
     public static RulesLocation Default() =>
         new(DefaultPath, new RealRulesFileSystem(), ProcessHardening.Current, new HashSet<uint> { 0 }, "/");
+
+#if DEBUG
+    /// <summary>
+    /// Brief B3c (#171), D3: the Debug switch's rules location (TSWAP_TEST_RULES_PATH): the real file system at
+    /// <paramref name="path"/>, <paramref name="owner"/> trusted, the trust walk stopping two folders above the file.
+    /// Debug builds only (DebugSwitch_ReleaseHasNone).
+    /// </summary>
+    public static void UseTestLocation(string path, uint owner) =>
+        Location = new RulesLocation(path, new RealRulesFileSystem(), ProcessHardening.Current, new HashSet<uint> { owner },
+            PosixDirectory(PosixDirectory(path) ?? "/") ?? "/");
+#endif
 
     /// <summary>The current location (read by TswapCli, which can't see the internal field).</summary>
     public static RulesLocation Current => Location;
@@ -219,7 +239,7 @@ public static class DetectionRulesFile
     }
 
     /// <summary>D9's trust checks in order, then the read: the bytes, or the first failure's reason, or missing.</summary>
-    internal static (byte[]? Bytes, string? RealPath, string? Reason, bool Missing) ReadTrusted(RulesLocation location)
+    public static (byte[]? Bytes, string? RealPath, string? Reason, bool Missing) ReadTrusted(RulesLocation location)
     {
         var fs = location.FileSystem;
         var real = fs.RealPath(location.Path, out var errno);
@@ -483,9 +503,49 @@ public static class DetectionRulesFile
     /// <summary>
     /// <c>rule add|remove</c> under the lock: the folder made or checked, stale temporaries removed, the current file
     /// checked and validated, then the new file written beside it, fsynced, made 0644 and renamed over it. Returns the
-    /// line to print. <paramref name="change"/> takes the current lists and returns the note when nothing changes.
+    /// line to print. Brief B3c (#171), D6: the lock-and-write core is <see cref="ChangeCore"/>; this is its word-list
+    /// edit, unchanged.
     /// </summary>
-    public static string Change(string list, string text, bool add, Action<string> warn)
+    public static string Change(string list, string text, bool add, Action<string> warn) =>
+        ChangeCore(current =>
+        {
+            var lists = new Dictionary<string, List<string>>
+            {
+                [KeyWordsList] = [.. current.KeyWords],
+                [ValuePrefixesList] = [.. current.ValuePrefixes],
+                [ExcludeKeysList] = [.. current.ExcludeKeys],
+                [ExcludePathsList] = [.. current.ExcludePaths],
+            };
+            var attach = current.AttachSettings.ToList();
+            bool present = list == AttachSettingsList ? attach.Any(e => e.Location == text) : lists[list].Contains(text);
+            if (add && present)
+                return new ContentChange(null, $"'{Safe(text)}' is already in {list}; nothing changed.");
+            if (!add && !present)
+                return new ContentChange(null, $"'{Safe(text)}' isn't in {list}; nothing changed.");
+            if (list == AttachSettingsList)
+                attach.RemoveAll(e => e.Location == text);
+            else if (add)
+                lists[list].Add(text);
+            else
+                lists[list].Remove(text);
+            return new ContentChange(
+                new RulesContent(lists[KeyWordsList], lists[ValuePrefixesList], lists[ExcludeKeysList], lists[ExcludePathsList], attach),
+                add
+                    ? $"Added '{Safe(text)}' to {list} in {Safe(Location.Path)}."
+                    : $"Removed '{Safe(text)}' from {list} in {Safe(Location.Path)}.");
+        }, validateOutput: false, warn);
+
+    /// <summary>
+    /// Brief B3c (#171), D6: <c>rule add|move attach-setting</c>'s write. <paramref name="decide"/> gets the whole current
+    /// content under the lock and returns the new content and the stdout line, or no content and the note; a refusal is a
+    /// <see cref="TswapException"/> it throws. The text about to be written must pass <see cref="Validate"/> before the
+    /// rename (an internal error otherwise, nothing renamed).
+    /// </summary>
+    public static string ChangeAttach(Func<RulesContent, ContentChange> decide, Action<string> warn) =>
+        ChangeCore(decide, validateOutput: true, warn);
+
+    /// <summary>The lock-and-write core (what <see cref="Change"/> did before B3c), handing <paramref name="decide"/> the current content.</summary>
+    private static string ChangeCore(Func<RulesContent, ContentChange> decide, bool validateOutput, Action<string> warn)
     {
         var location = Location;
         var fs = location.FileSystem;
@@ -533,29 +593,16 @@ public static class DetectionRulesFile
             current = content!;
         }
 
-        var lists = new Dictionary<string, List<string>>
-        {
-            [KeyWordsList] = [.. current.KeyWords],
-            [ValuePrefixesList] = [.. current.ValuePrefixes],
-            [ExcludeKeysList] = [.. current.ExcludeKeys],
-            [ExcludePathsList] = [.. current.ExcludePaths],
-        };
-        var attach = current.AttachSettings.ToList();
-        bool present = list == AttachSettingsList ? attach.Any(e => e.Location == text) : lists[list].Contains(text);
-        if (add && present)
-            return $"'{Safe(text)}' is already in {list}; nothing changed.";
-        if (!add && !present)
-            return $"'{Safe(text)}' isn't in {list}; nothing changed.";
-        if (list == AttachSettingsList)
-            attach.RemoveAll(e => e.Location == text);
-        else if (add)
-            lists[list].Add(text);
-        else
-            lists[list].Remove(text);
+        var change = decide(current);
+        if (change.NewContent is not { } updated)
+            return change.Line;
 
-        var document = new DetectionRulesDocument(lists[KeyWordsList], lists[ValuePrefixesList], lists[ExcludeKeysList],
-            lists[ExcludePathsList], attach.Select(e => new AttachEntryJson(e.Id, e.Location, e.ValueMac)).ToList());
+        var document = new DetectionRulesDocument([.. updated.KeyWords], [.. updated.ValuePrefixes], [.. updated.ExcludeKeys],
+            [.. updated.ExcludePaths], updated.AttachSettings.Select(e => new AttachEntryJson(e.Id, e.Location, e.ValueMac)).ToList());
         var json = JsonSerializer.SerializeToUtf8Bytes(document, DetectionRulesJsonContext.Default.DetectionRulesDocument);
+        // B3c D6 (GLM r1 minor 8): ChangeAttach's own check; the first validation already printed any warning (GLM r4 M12).
+        if (validateOutput && Validate(json, location.Path, operatorFile: true, _ => { }).Error is not null)
+            throw new InvalidOperationException("The rules file about to be written doesn't validate.");
         var tmp = folder + "/" + ($".{name}.{Convert.ToHexString(RandomNumberGenerator.GetBytes(4)).ToLowerInvariant()}.tmp");
         var renamed = false;
         try
@@ -588,9 +635,7 @@ public static class DetectionRulesFile
             }
         }
         fs.FsyncFolder(folder);
-        return add
-            ? $"Added '{Safe(text)}' to {list} in {Safe(location.Path)}."
-            : $"Removed '{Safe(text)}' from {list} in {Safe(location.Path)}.";
+        return change.Line;
     }
 
     /// <summary>
@@ -619,6 +664,38 @@ public static class DetectionRulesFile
         const UnixFileMode Mode0700 = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
         if ((made || stat?.Mode == Mode0700) && fs.Chmod(folder, Mode0755) != 0)
             throw new TswapException(Refusal($"{Safe(folder)} can't be made 0755"));
+    }
+}
+
+/// <summary>
+/// Brief B3c (#171): Linux open(2) flags (v6.17). x86-64 uses include/uapi/asm-generic/fcntl.h (O_NOFOLLOW 00400000); arm64
+/// (arch/arm64/include/uapi/asm/fcntl.h) and 32-bit arm (arch/arm/include/uapi/asm/fcntl.h) both override four of them
+/// (O_DIRECTORY 040000, O_NOFOLLOW 0100000, O_DIRECT 0200000, O_LARGEFILE 0400000). Any other architecture is refused
+/// (fail closed) until its header is checked. RulesOpenFlagsTests pins these through RealRulesFileSystem's forwarding names.
+/// </summary>
+public static class LinuxFileFlags
+{
+    public const int X64NoFollow = 0x20000;
+    public const int ArmNoFollow = 0x8000;
+    public const int Arm64NoFollow = 0x8000;
+    public const int NonBlock = 0x800;
+    public const int NoCtty = 0x100;
+    public const int Cloexec = 0x80000;
+
+    /// <summary>
+    /// O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC on Linux for <paramref name="architecture"/>; null for an
+    /// architecture whose header hasn't been checked.
+    /// </summary>
+    public static int? OpenFlags(Architecture architecture)
+    {
+        int? noFollow = architecture switch
+        {
+            Architecture.X64 => X64NoFollow,
+            Architecture.Arm64 => Arm64NoFollow,
+            Architecture.Arm or Architecture.Armv6 => ArmNoFollow,
+            _ => null,
+        };
+        return noFollow is { } n ? n | NonBlock | NoCtty | Cloexec : null;
     }
 }
 
@@ -658,12 +735,13 @@ internal sealed partial class RealRulesFileSystem : IRulesFileSystem
     // (O_DIRECTORY 040000, O_NOFOLLOW 0100000, O_DIRECT 0200000, O_LARGEFILE 0400000). Any other architecture is refused
     // (fail closed: the file "can't be opened", so the operator's rules are ignored) until its header is checked.
     // RulesOpenFlagsTests pins these.
-    internal const int LinuxX64NoFollow = 0x20000;
-    internal const int LinuxArmNoFollow = 0x8000;
-    internal const int LinuxArm64NoFollow = 0x8000;
-    internal const int LinuxNonBlock = 0x800;
-    internal const int LinuxNoCtty = 0x100;
-    internal const int LinuxCloexec = 0x80000;
+    // Brief B3c (#171): the values live in LinuxFileFlags (public: TswapCli opens a location with them); these names forward.
+    internal const int LinuxX64NoFollow = LinuxFileFlags.X64NoFollow;
+    internal const int LinuxArmNoFollow = LinuxFileFlags.ArmNoFollow;
+    internal const int LinuxArm64NoFollow = LinuxFileFlags.Arm64NoFollow;
+    internal const int LinuxNonBlock = LinuxFileFlags.NonBlock;
+    internal const int LinuxNoCtty = LinuxFileFlags.NoCtty;
+    internal const int LinuxCloexec = LinuxFileFlags.Cloexec;
 
     // macOS (xnu bsd/sys/fcntl.h): O_NOFOLLOW 0x00000100, O_NONBLOCK 0x00000004, O_NOCTTY 0x00020000, O_CLOEXEC 0x01000000.
     internal const int MacNoFollow = 0x100;
@@ -678,17 +756,7 @@ internal sealed partial class RealRulesFileSystem : IRulesFileSystem
     /// O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC on Linux for <paramref name="architecture"/>; null for an
     /// architecture whose header hasn't been checked.
     /// </summary>
-    internal static int? LinuxOpenFlags(Architecture architecture)
-    {
-        int? noFollow = architecture switch
-        {
-            Architecture.X64 => LinuxX64NoFollow,
-            Architecture.Arm64 => LinuxArm64NoFollow,
-            Architecture.Arm or Architecture.Armv6 => LinuxArmNoFollow,
-            _ => null,
-        };
-        return noFollow is { } n ? n | LinuxNonBlock | LinuxNoCtty | LinuxCloexec : null;
-    }
+    internal static int? LinuxOpenFlags(Architecture architecture) => LinuxFileFlags.OpenFlags(architecture);
 
     /// <summary>The same flags on macOS.</summary>
     internal const int MacOpenFlags = MacNoFollow | MacNonBlock | MacNoCtty | MacCloexec;

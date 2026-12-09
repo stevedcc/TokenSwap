@@ -81,17 +81,370 @@ internal static partial class ControllingTerminal
             }
         }
 
+        /// <summary>
+        /// Brief B3c (#171), D2: the calls <see cref="ReadAnswer"/>'s steps 4-6 make (a seam: a test throws from a read or
+        /// records the self-pipe's fds). <see cref="Poll"/> waits on both fds with no timeout: -1 with errno on failure,
+        /// else bit 1 when the terminal is readable (or hung up) and bit 2 when the pipe is.
+        /// </summary>
+        internal interface IAnswerCalls
+        {
+            int Pipe2(Span<int> fds, int flags);
+
+            int Poll(int fd, int pipeReadFd);
+
+            int Read(int fd, Span<byte> into);
+
+            int Write(int fd, ReadOnlySpan<byte> bytes);
+        }
+
+        /// <summary>libc's <c>pipe2</c>, <c>poll</c>, <c>read</c> and <c>write</c>.</summary>
+        internal sealed unsafe class LibcAnswerCalls : IAnswerCalls
+        {
+            public static readonly LibcAnswerCalls Instance = new();
+
+            public int Pipe2(Span<int> fds, int flags)
+            {
+                fixed (int* p = fds)
+                    return pipe2(p, flags);
+            }
+
+            public int Poll(int fd, int pipeReadFd)
+            {
+                var fds = stackalloc PollFd[2];
+                fds[0] = new PollFd { Fd = fd, Events = PollIn };
+                fds[1] = new PollFd { Fd = pipeReadFd, Events = PollIn };
+                var n = poll(fds, 2, -1);
+                if (n < 0)
+                    return -1;
+                return (fds[0].Revents != 0 ? 1 : 0) | (fds[1].Revents != 0 ? 2 : 0);
+            }
+
+            public int Read(int fd, Span<byte> into)
+            {
+                fixed (byte* p = into)
+                    return (int)read(fd, p, (nuint)into.Length);
+            }
+
+            public int Write(int fd, ReadOnlySpan<byte> bytes)
+            {
+                fixed (byte* p = bytes)
+                    return (int)write(fd, p, (nuint)bytes.Length);
+            }
+        }
+
+        private const short PollIn = 1;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PollFd
+        {
+            public int Fd;
+            public short Events;
+            public short Revents;
+        }
+
+        /// <summary>Brief B3c (#171), D2: test seam, handed each line buffer <see cref="ReadAnswer"/> zeroes, just after it is zeroed.</summary>
+        internal static Action<byte[]>? ZeroedForTests;
+
         private readonly int _fd;
         private readonly ITermiosCalls _termios;
+        private readonly Func<bool?>? _foreground;
+        private readonly IAnswerCalls _answer;
 
-        private UnixTty(int fd, ITermiosCalls termios) => (_fd, _termios) = (fd, termios);
+        private UnixTty(int fd, ITermiosCalls termios, Func<bool?>? foreground, IAnswerCalls answer) =>
+            (_fd, _termios, _foreground, _answer) = (fd, termios, foreground, answer);
 
-        /// <summary><paramref name="path"/> opened for reading and writing (<c>/dev/tty</c>; a test opens a plain file), or null.</summary>
-        internal static UnixTty? OpenPath(string path, ITermiosCalls? termios = null)
+        /// <summary>
+        /// <paramref name="path"/> opened for reading and writing (<c>/dev/tty</c>; a test opens a plain file or a pty's
+        /// terminal side), or null. Brief B3c (#171): <paramref name="foreground"/> replaces <see cref="InForeground"/>'s
+        /// query (a pty a test opened isn't its controlling terminal), <paramref name="answerCalls"/> the read's calls.
+        /// </summary>
+        internal static UnixTty? OpenPath(string path, ITermiosCalls? termios = null, Func<bool?>? foreground = null,
+            IAnswerCalls? answerCalls = null)
         {
             var flags = ORdWr | (OperatingSystem.IsMacOS() ? 0x1000000 : 0x80000); // O_CLOEXEC
             var fd = open(path, flags);
-            return fd < 0 ? null : new UnixTty(fd, termios ?? LibcTermios.Instance);
+            return fd < 0 ? null : new UnixTty(fd, termios ?? LibcTermios.Instance, foreground, answerCalls ?? LibcAnswerCalls.Instance);
+        }
+
+        /// <summary>Bracketed paste on (<c>ESC [ ? 2 0 0 4 h</c>) and off (<c>ESC [ ? 2 0 0 4 l</c>), written raw.</summary>
+        internal static ReadOnlySpan<byte> PasteOn => [0x1b, 0x5b, 0x3f, 0x32, 0x30, 0x30, 0x34, 0x68];
+
+        internal static ReadOnlySpan<byte> PasteOff => [0x1b, 0x5b, 0x3f, 0x32, 0x30, 0x30, 0x34, 0x6c];
+
+        /// <summary>
+        /// Brief B3c (#171), D2 step 1: the handlers <see cref="ReadAnswer"/> registers (a seam: a test checks each). SIGINT,
+        /// SIGTERM, SIGQUIT and SIGHUP write the paste-off bytes and put the saved settings back; their default action then
+        /// ends the process. SIGCONT does the same, then <paramref name="resumed"/> (the read's take-over: under its lock, a
+        /// flag and the self-pipe's byte), and cancels .NET's own resume handling, which would put back the settings .NET
+        /// holds. SIGTSTP is not intercepted: a handler would swallow the stop.
+        /// </summary>
+        internal static List<(PosixSignal Signal, Action<PosixSignalContext> Handler)> AnswerHandlers(Action<byte[]> write, Action restore,
+            Action? resumed = null)
+        {
+            void Off()
+            {
+                write(PasteOff.ToArray());
+                restore();
+            }
+
+            return
+            [
+                (PosixSignal.SIGINT, _ => Off()),
+                (PosixSignal.SIGTERM, _ => Off()),
+                (PosixSignal.SIGQUIT, _ => Off()),
+                (PosixSignal.SIGHUP, _ => Off()),
+                (PosixSignal.SIGCONT, context =>
+                {
+                    if (resumed is not null)
+                        resumed();
+                    else
+                        Off();
+                    context.Cancel = true;
+                }),
+            ];
+        }
+
+        /// <summary>Brief B3c (#171), D2: <c>tcgetsid</c> of the terminal; null for an error or a result of 0 or less.</summary>
+        public int? SessionId()
+        {
+            var sid = tcgetsid(_fd);
+            return sid > 0 ? sid : null;
+        }
+
+        /// <summary>
+        /// Brief B3c (#171), D2 step 2: <c>tcgetpgrp(fd) &gt; 0 &amp;&amp; tcgetpgrp(fd) == getpgrp()</c>; null when <c>tcgetpgrp</c>
+        /// fails (<c>-ENOTTY</c>: not this process's controlling terminal), false when there is no foreground group (0) or
+        /// it is another group. The <c>foreground</c> seam of <see cref="OpenPath"/> replaces the query.
+        /// </summary>
+        public bool? InForeground()
+        {
+            if (_foreground is not null)
+                return _foreground();
+            var group = tcgetpgrp(_fd);
+            if (group < 0)
+                return null;
+            var own = getpgrp();
+            if (own < 0)
+                return null;
+            return group > 0 && group == own;
+        }
+
+        // Brief B3c (#171), D2 step 3 (Linux include/uapi/asm-generic/termbits.h and termbits-common.h at v6.17; x86-64 and
+        // arm64 share them): c_iflag and c_lflag bits cleared, and c_cc (offset 17) set to INIT_C_CC's defaults
+        // (include/linux/termios_internal.h) or disabled (__DISABLED_CHAR, '\0', include/linux/tty.h).
+        private const uint AnswerIflagCleared = 0x1 | 0x8 | 0x10 | 0x20 | 0x200 | 0x400 | 0x800 | 0x1000; // IGNBRK PARMRK INPCK ISTRIP IUCLC IXON IXANY IXOFF
+        private const uint AnswerLflagCleared = 0x8000 | 0x10000; // IEXTEN EXTPROC
+        private const int CcOffset = 17;
+        private const int CcForced = 17; // c_cc[0..16]
+
+        private static readonly (int Index, byte Value)[] AnswerCc =
+        [
+            (0, 0x03), (1, 0x1c), (2, 0x7f), (3, 0x15), (4, 0x04), (10, 0x1a), // VINTR VQUIT VERASE VKILL VEOF VSUSP
+            (8, 0), (9, 0), (11, 0), (12, 0), (13, 0), (14, 0), (15, 0), (16, 0), // VSTART VSTOP VEOL VREPRINT VDISCARD VWERASE VLNEXT VEOL2
+        ];
+
+        /// <summary>
+        /// Brief B3c (#171), D2 step 3: a known-clean mode, never the inherited one: <see cref="LineMode"/> without echo, then
+        /// the input transforms, flow control, <c>IEXTEN</c> and <c>EXTPROC</c> cleared and the special characters set to the
+        /// kernel's defaults or disabled. Linux only (the only platform that reads an answer).
+        /// </summary>
+        internal static byte[] AnswerMode(byte[] saved)
+        {
+            var mode = LineMode(saved, echo: false);
+            WriteFlag(mode, IflagOffset, ReadFlag(mode, IflagOffset) & ~(ulong)AnswerIflagCleared);
+            WriteFlag(mode, LflagOffset, ReadFlag(mode, LflagOffset) & ~(ulong)AnswerLflagCleared);
+            foreach (var (index, value) in AnswerCc)
+                mode[CcOffset + index] = value;
+            return mode;
+        }
+
+        /// <summary>The fields step 3 forces: c_iflag, c_lflag and c_cc[0..16].</summary>
+        private static bool SameForcedFields(byte[] a, byte[] b) =>
+            ReadFlag(a, IflagOffset) == ReadFlag(b, IflagOffset) && ReadFlag(a, LflagOffset) == ReadFlag(b, LflagOffset)
+            && a.AsSpan(CcOffset, CcForced).SequenceEqual(b.AsSpan(CcOffset, CcForced));
+
+        private void WriteRaw(ReadOnlySpan<byte> bytes)
+        {
+            var done = 0;
+            while (done < bytes.Length)
+            {
+                var n = _answer.Write(_fd, bytes[done..]);
+                if (n < 0 && Marshal.GetLastPInvokeError() == EIntr)
+                    continue;
+                if (n <= 0)
+                    return; // the terminal went away: nothing more can be shown
+                done += n;
+            }
+        }
+
+        private static void Zero(byte[] line)
+        {
+            CryptographicOperations.ZeroMemory(line);
+            ZeroedForTests?.Invoke(line);
+        }
+
+        /// <summary>
+        /// Brief B3c (#171), D2: the answer's read, in the brief's order. Linux only: macOS throws before any call
+        /// (<c>pipe2</c> doesn't exist there, and rule add refuses on macOS anyway).
+        /// </summary>
+        public TerminalAnswer ReadAnswer(string prompt)
+        {
+            if (!OperatingSystem.IsLinux())
+                throw new PlatformNotSupportedException("The answer read needs Linux.");
+            // Step 1: the saved settings before any handler, so no handler can restore an unread, all-zero mode.
+            var saved = new byte[TermiosBufferSize];
+            if (_termios.Get(_fd, saved) != 0)
+                return new(AnswerOutcome.EndOfInput, null);
+            Span<int> pipe = stackalloc int[2];
+            const int PipeFlags = 0x80000 | 0x800; // O_CLOEXEC | O_NONBLOCK (include/uapi/asm-generic/fcntl.h)
+            if (_answer.Pipe2(pipe, PipeFlags) != 0)
+                return new(AnswerOutcome.EndOfInput, null); // fail closed: no resume could be seen
+            var (pipeRead, pipeWrite) = (pipe[0], pipe[1]);
+            var gate = new Lock();
+            var finished = false;
+            var stopped = 0;
+
+            // Review r2 (MiMo F1; controller ruling 2026-12-09, a deliberate fail-closed change from the brief's TCSANOW,
+            // as #295's ReadSecret resume): every abnormal restore (a fatal signal's handler, the resume's take-over)
+            // flushes, so a part line typed before it never reaches what reads the terminal next (under sudo's !use_pty,
+            // the operator's shell and its history).
+            void Restore() => _termios.Set(_fd, TcsaFlush, saved);
+
+            void Resumed()
+            {
+                lock (gate)
+                {
+                    if (finished)
+                        return; // the read is over
+                    Volatile.Write(ref stopped, 1);
+                    WriteRaw(PasteOff);
+                    Restore();
+                    ReadOnlySpan<byte> one = [1];
+                    _answer.Write(pipeWrite, one); // non-blocking: a full pipe (EAGAIN) already signals
+                }
+            }
+
+            var registrations = new List<PosixSignalRegistration>();
+            try
+            {
+                foreach (var (signal, handler) in AnswerHandlers(b => WriteRaw(b), Restore, Resumed))
+                    registrations.Add(PosixSignalRegistration.Create(signal, handler));
+                // Step 2: the foreground, before anything is written or set (a background tcsetattr would stop us).
+                if (InForeground() is not true)
+                    return new(AnswerOutcome.NotForeground, null);
+                return ReadInMode(prompt, saved, ref stopped, pipeRead, gate, ref finished);
+            }
+            finally
+            {
+                foreach (var registration in registrations)
+                    registration.Dispose();
+                close(pipeRead);
+                close(pipeWrite);
+            }
+        }
+
+        /// <summary>D2 steps 3 to 7, with step 6's restore on every path.</summary>
+        private TerminalAnswer ReadInMode(string prompt, byte[] saved, ref int stopped, int pipeRead, Lock gate, ref bool finished)
+        {
+            var mode = AnswerMode(saved);
+            var completed = false;
+            try
+            {
+                // Step 3: TCSAFLUSH drops anything typed before the prompt; a failure is a cancel (nothing read with echo on).
+                if (_termios.Set(_fd, TcsaFlush, mode) != 0)
+                    return new(AnswerOutcome.EndOfInput, null);
+                // Step 4: paste on, then the prompt, both written straight to the fd before the read starts.
+                WriteRaw(PasteOn);
+                WriteRaw(Encoding.UTF8.GetBytes(prompt));
+                // Step 5.
+                var line = ReadAnswerLine(ref stopped, pipeRead);
+                if (line is null)
+                    return new(AnswerOutcome.EndOfInput, null);
+                if (line.Outcome is not AnswerOutcome.Line)
+                    return line;
+                // Step 7, before the settings go back: a stop, a lost foreground, or a changed line discipline is a take-over.
+                var after = new byte[TermiosBufferSize];
+                if (Volatile.Read(ref stopped) != 0 || InForeground() is not true || _termios.Get(_fd, after) != 0
+                    || !SameForcedFields(after, mode))
+                {
+                    Zero(line.Line!);
+                    return new(AnswerOutcome.TakenOver, null);
+                }
+                completed = true;
+                return line;
+            }
+            finally
+            {
+                // Step 6, every exit path: paste off, the saved settings, the Enter the terminal didn't echo. Review r2
+                // (MiMo F1): TCSANOW only after a line read normally; every other exit flushes what was typed.
+                lock (gate)
+                {
+                    finished = true;
+                    WriteRaw(PasteOff);
+                    _termios.Set(_fd, completed ? TcsaNow : TcsaFlush, saved);
+                    WriteRaw("\n"u8);
+                }
+            }
+        }
+
+        /// <summary>D2 step 5: poll the terminal and the self-pipe; one byte per read; LF ends the line, a trailing CR dropped.</summary>
+        private TerminalAnswer? ReadAnswerLine(ref int stopped, int pipeRead)
+        {
+            var buffer = new byte[64];
+            var length = 0;
+            Span<byte> one = stackalloc byte[1];
+            var returned = false;
+            try
+            {
+                while (true)
+                {
+                    var ready = _answer.Poll(_fd, pipeRead);
+                    if (ready < 0)
+                    {
+                        if (Marshal.GetLastPInvokeError() == EIntr)
+                            continue;
+                        return null;
+                    }
+                    if ((ready & 2) != 0 || Volatile.Read(ref stopped) != 0)
+                        return new(AnswerOutcome.TakenOver, null);
+                    if ((ready & 1) == 0)
+                        continue;
+                    var n = _answer.Read(_fd, one);
+                    if (n < 0 && Marshal.GetLastPInvokeError() == EIntr)
+                        continue;
+                    if (n <= 0)
+                    {
+                        if (length == 0)
+                            return null;
+                        break;
+                    }
+                    if (one[0] == (byte)'\n')
+                        break;
+                    if (length == buffer.Length)
+                    {
+                        var bigger = new byte[(int)Math.Min((long)buffer.Length * 2, TswapCore.Extract.ExtractInputs.MaxFileBytes + 1)];
+                        buffer.CopyTo(bigger, 0);
+                        CryptographicOperations.ZeroMemory(buffer);
+                        buffer = bigger;
+                    }
+                    buffer[length++] = one[0];
+                    // Review r2 (GLM M5): no answer is longer than a file extract reads; past that, a cancel.
+                    if (length > TswapCore.Extract.ExtractInputs.MaxFileBytes)
+                        return null;
+                }
+                if (length > 0 && buffer[length - 1] == (byte)'\r')
+                    length--;
+                var line = buffer[..length];
+                returned = true;
+                return new(AnswerOutcome.Line, line);
+            }
+            finally
+            {
+                one.Clear();
+                CryptographicOperations.ZeroMemory(buffer);
+                if (!returned && length > 0)
+                    ZeroedForTests?.Invoke(buffer);
+            }
         }
 
         public void Write(string text)
@@ -316,6 +669,21 @@ internal static partial class ControllingTerminal
 
         [LibraryImport("libc", SetLastError = true)]
         private static partial int close(int fd);
+
+        [LibraryImport("libc", SetLastError = true)]
+        private static unsafe partial int pipe2(int* fds, int flags);
+
+        [LibraryImport("libc", SetLastError = true)]
+        private static partial int tcgetsid(int fd);
+
+        [LibraryImport("libc", SetLastError = true)]
+        private static partial int tcgetpgrp(int fd);
+
+        [LibraryImport("libc", SetLastError = true)]
+        private static partial int getpgrp();
+
+        [LibraryImport("libc", SetLastError = true)]
+        private static unsafe partial int poll(PollFd* fds, nuint count, int timeout);
 
         [LibraryImport("libc", SetLastError = true)]
         private static unsafe partial int tcgetattr(int fd, byte* termios);

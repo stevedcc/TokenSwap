@@ -36,6 +36,11 @@ internal static class CliHost
         => Run(args, console, getEnv, isPrivileged, processPath, new DirectoryOwnerMatcher(time: timeForTests), timeForTests);
 #endif
 
+#if DEBUG
+    /// <summary>Brief B3c (#171): test seam, handed each run's context just before the command runs (Debug builds only).</summary>
+    internal static Action<CommandContext>? ContextObserverForTests;
+#endif
+
     /// <param name="owner">The file layer (null: <see cref="DirectoryOwnerMatcher.Default"/>); Debug test seam only.</param>
     /// <param name="time">The one clock of this run (<see cref="TimeProvider.System"/> outside the Debug test seam).</param>
     private static int Run(string[] args, IConsole console, Func<string, string?> getEnv, bool isPrivileged, string? processPath, DirectoryOwnerMatcher? owner, TimeProvider time)
@@ -101,6 +106,14 @@ internal static class CliHost
                 // end-to-end Git Bash tests start the real binary.
                 MsysProbe = MsysTarget.Probe.ForThisProcess,
             };
+#if DEBUG
+            // Brief B3c (#171), D3: the end-to-end rows' switch. Every check but the terminal's answers as passing; the
+            // terminal is the slave of a pty the test made this process's controlling terminal (never /dev/tty), and the
+            // rules file is the test's. CliHost's rule above stays: the context itself has no terminal in test mode.
+            if (testKey is not null && getEnv("TSWAP_TEST_ATTACH_CHECKS") == "1")
+                UseAttachTestSwitch(getEnv);
+            ContextObserverForTests?.Invoke(ctx);
+#endif
             return CliRunner.Run(ctx, env.CommandArgs);
         }
         // CliRunner maps command errors; these catches cover composition failures only
@@ -116,6 +129,31 @@ internal static class CliHost
             return 1;
         }
     }
+
+#if DEBUG
+    private static void UseAttachTestSwitch(Func<string, string?> getEnv)
+    {
+        var euid = new UnixOwnership().EffectiveUid;
+        TswapCore.Extract.NamespaceProbe.UseTestProof();
+        AttachRuleChecks.SudoEscalated = _ => true;
+        AttachRuleChecks.LegacyTiocsti = () => [0x30, 0x0a];
+        AttachRuleChecks.Processes = new TestSwitchProcesses();
+        AttachRuleChecks.InvokingUid = _ => euid;
+        AttachRuleChecks.Terminal = getEnv("TSWAP_TEST_ATTACH_TERMINAL") is { Length: > 0 } path
+            ? _ => OperatingSystem.IsWindows() ? null : ControllingTerminal.UnixTty.OpenPath(path)
+            : _ => null;
+        if (getEnv("TSWAP_TEST_RULES_PATH") is { } rules && rules.StartsWith('/'))
+            TswapCore.Extract.DetectionRulesFile.UseTestLocation(rules, euid);
+    }
+
+    /// <summary>The switch's process table: every pid a clean, readable bash under PID 1; no real /proc read.</summary>
+    private sealed class TestSwitchProcesses : IProcessTable
+    {
+        public ProcessFacts? Read(int pid) => new(pid, pid == 1 ? 0 : 1, "bash"u8.ToArray(), "PATH=/usr/bin\0"u8.ToArray());
+
+        public int? SelfPid() => Environment.ProcessId;
+    }
+#endif
 
     /// <summary>
     /// Brief T29: this process's one YubiKey lock (for the YubiKey service and the FIDO2 device layer alike), or none
