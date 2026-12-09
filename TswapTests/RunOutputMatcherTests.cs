@@ -232,6 +232,22 @@ public sealed class RunOutputMatcherTests : IDisposable
         Assert.Equal("Too many escape decoding states in one window of output; redaction stopped.", e.Message);
     }
 
+    /// <summary>
+    /// Review r1 (GLM M5): D1's order. The raw matcher's matches are reported first, so on equal spans its label wins: a
+    /// value printed raw (a literal backslash and n) whose decoded view is another value (a line feed there).
+    /// </summary>
+    [Fact]
+    public void D1_EqualSpans_TheRawMatchLabelsTheRun()
+    {
+        var printed = "abcd" + (char)92 + "nefgh";
+        var m = Composite(Fingerprinted(("printed", printed)), Forms(("abcd" + LF + "efgh", "viewed")));
+        var found = Find(m, printed);
+        Assert.Equal(new StreamMatch(0, 10, Label("printed")), found[0]);
+        Assert.Contains(new StreamMatch(0, 10, Label("viewed")), found);
+        var output = string.Concat(Pieces(new StreamRedactor([], [m]), [printed]));
+        Assert.True(output == Label("printed"), Message("D1 tie-break", "one chunk", "-", "printed", "not labelled by the raw match"));
+    }
+
     // -- D5, D8: MaxMatchLength, the throws, the held tail --
 
     private static string D8Message =>
