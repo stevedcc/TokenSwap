@@ -250,7 +250,7 @@ public sealed partial class RunCommand : ICliCommand
 
             FilledFiles? files = null;
             FingerprintKeys? fingerprintKeys = null;
-            FingerprintStreamMatcher? matcher = null;
+            RunOutputMatcher? matcher = null;
             var childStarted = false;
             try
             {
@@ -350,7 +350,9 @@ public sealed partial class RunCommand : ICliCommand
                     .Where(c => c.Set is not null)
                     .Select(c => (c.Name, false, c.Set!))
                     .ToList();
-                matcher = FingerprintStreamMatcher.For(metadata, fingerprintKeys, shortForms, computed);
+                // Brief T77 (#528): the same matcher, plus its decoded views (JSON and YAML escapes) matched by a copy of it
+                // and by the long forms the runner gets.
+                matcher = RunOutputMatcher.For(FingerprintStreamMatcher.For(metadata, fingerprintKeys, shortForms, computed), replacements);
                 // Brief T35 (#349): on a Windows console the child's window-title sequences are dropped too.
                 var stdoutMode = ctx.StdoutConsoleMode();
                 var options = new RedactionOptions
