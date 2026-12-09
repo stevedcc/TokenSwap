@@ -175,10 +175,15 @@ public sealed class RunRedactionThroughputTests(ITestOutputHelper output)
         return sb.ToString();
     }
 
-    /// <summary>Brief T77: about 4 MB of A repeated, a line break every 200 escapes (D3's worst natural case).</summary>
+    /// <summary>
+    /// Brief T77: about 4 MB of one JSON escape of the letter A (six characters: a backslash, u, 0, 0, 4, 1) repeated, a
+    /// line break every 200 escapes (D3's worst natural case: every window starts inside an escape). Review r1 (GLM I2,
+    /// MiMo F1): the escape is built from character codes, so no file tool can decode it into a plain A.
+    /// </summary>
     private static string PeriodicEscapes()
     {
-        var line = string.Concat(Enumerable.Repeat(@"A", 200)) + "\n";
+        var escape = new string([(char)92, 'u', '0', '0', '4', '1']);
+        var line = string.Concat(Enumerable.Repeat(escape, 200)) + "\n";
         var sb = new StringBuilder();
         while (sb.Length < 4_000_000)
             sb.Append(line);
