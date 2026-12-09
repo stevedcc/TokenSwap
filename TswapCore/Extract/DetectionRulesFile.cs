@@ -133,6 +133,17 @@ public static class DetectionRulesFile
     public static RulesLocation Default() =>
         new(DefaultPath, new RealRulesFileSystem(), ProcessHardening.Current, new HashSet<uint> { 0 }, "/");
 
+#if DEBUG
+    /// <summary>
+    /// Brief B3c (#171), D3: the Debug switch's rules location (TSWAP_TEST_RULES_PATH): the real file system at
+    /// <paramref name="path"/>, <paramref name="owner"/> trusted, the trust walk stopping two folders above the file.
+    /// Debug builds only (DebugSwitch_ReleaseHasNone).
+    /// </summary>
+    public static void UseTestLocation(string path, uint owner) =>
+        Location = new RulesLocation(path, new RealRulesFileSystem(), ProcessHardening.Current, new HashSet<uint> { owner },
+            PosixDirectory(PosixDirectory(path) ?? "/") ?? "/");
+#endif
+
     /// <summary>The current location (read by TswapCli, which can't see the internal field).</summary>
     public static RulesLocation Current => Location;
 
@@ -622,6 +633,38 @@ public static class DetectionRulesFile
     }
 }
 
+/// <summary>
+/// Brief B3c (#171): Linux open(2) flags (v6.17). x86-64 uses include/uapi/asm-generic/fcntl.h (O_NOFOLLOW 00400000); arm64
+/// (arch/arm64/include/uapi/asm/fcntl.h) and 32-bit arm (arch/arm/include/uapi/asm/fcntl.h) both override four of them
+/// (O_DIRECTORY 040000, O_NOFOLLOW 0100000, O_DIRECT 0200000, O_LARGEFILE 0400000). Any other architecture is refused
+/// (fail closed) until its header is checked. RulesOpenFlagsTests pins these through RealRulesFileSystem's forwarding names.
+/// </summary>
+public static class LinuxFileFlags
+{
+    public const int X64NoFollow = 0x20000;
+    public const int ArmNoFollow = 0x8000;
+    public const int Arm64NoFollow = 0x8000;
+    public const int NonBlock = 0x800;
+    public const int NoCtty = 0x100;
+    public const int Cloexec = 0x80000;
+
+    /// <summary>
+    /// O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC on Linux for <paramref name="architecture"/>; null for an
+    /// architecture whose header hasn't been checked.
+    /// </summary>
+    public static int? OpenFlags(Architecture architecture)
+    {
+        int? noFollow = architecture switch
+        {
+            Architecture.X64 => X64NoFollow,
+            Architecture.Arm64 => Arm64NoFollow,
+            Architecture.Arm or Architecture.Armv6 => ArmNoFollow,
+            _ => null,
+        };
+        return noFollow is { } n ? n | NonBlock | NoCtty | Cloexec : null;
+    }
+}
+
 /// <summary>The real <see cref="IRulesFileSystem"/> over libc (Linux, macOS).</summary>
 internal sealed partial class RealRulesFileSystem : IRulesFileSystem
 {
@@ -658,12 +701,13 @@ internal sealed partial class RealRulesFileSystem : IRulesFileSystem
     // (O_DIRECTORY 040000, O_NOFOLLOW 0100000, O_DIRECT 0200000, O_LARGEFILE 0400000). Any other architecture is refused
     // (fail closed: the file "can't be opened", so the operator's rules are ignored) until its header is checked.
     // RulesOpenFlagsTests pins these.
-    internal const int LinuxX64NoFollow = 0x20000;
-    internal const int LinuxArmNoFollow = 0x8000;
-    internal const int LinuxArm64NoFollow = 0x8000;
-    internal const int LinuxNonBlock = 0x800;
-    internal const int LinuxNoCtty = 0x100;
-    internal const int LinuxCloexec = 0x80000;
+    // Brief B3c (#171): the values live in LinuxFileFlags (public: TswapCli opens a location with them); these names forward.
+    internal const int LinuxX64NoFollow = LinuxFileFlags.X64NoFollow;
+    internal const int LinuxArmNoFollow = LinuxFileFlags.ArmNoFollow;
+    internal const int LinuxArm64NoFollow = LinuxFileFlags.Arm64NoFollow;
+    internal const int LinuxNonBlock = LinuxFileFlags.NonBlock;
+    internal const int LinuxNoCtty = LinuxFileFlags.NoCtty;
+    internal const int LinuxCloexec = LinuxFileFlags.Cloexec;
 
     // macOS (xnu bsd/sys/fcntl.h): O_NOFOLLOW 0x00000100, O_NONBLOCK 0x00000004, O_NOCTTY 0x00020000, O_CLOEXEC 0x01000000.
     internal const int MacNoFollow = 0x100;
@@ -678,17 +722,7 @@ internal sealed partial class RealRulesFileSystem : IRulesFileSystem
     /// O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC on Linux for <paramref name="architecture"/>; null for an
     /// architecture whose header hasn't been checked.
     /// </summary>
-    internal static int? LinuxOpenFlags(Architecture architecture)
-    {
-        int? noFollow = architecture switch
-        {
-            Architecture.X64 => LinuxX64NoFollow,
-            Architecture.Arm64 => LinuxArm64NoFollow,
-            Architecture.Arm or Architecture.Armv6 => LinuxArmNoFollow,
-            _ => null,
-        };
-        return noFollow is { } n ? n | LinuxNonBlock | LinuxNoCtty | LinuxCloexec : null;
-    }
+    internal static int? LinuxOpenFlags(Architecture architecture) => LinuxFileFlags.OpenFlags(architecture);
 
     /// <summary>The same flags on macOS.</summary>
     internal const int MacOpenFlags = MacNoFollow | MacNonBlock | MacNoCtty | MacCloexec;
