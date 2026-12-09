@@ -1436,9 +1436,10 @@ this order:
 - `dev.tty.legacy_tiocsti` is `0`, so no process but root can push keystrokes into a terminal: run
   `sudo sysctl -w dev.tty.legacy_tiocsti=0` and keep it in a file under `/etc/sysctl.d/`;
 - a controlling terminal, and this command in its foreground: run it directly from an interactive shell, not in the
-  background (`&`), not in a pipeline (`… | cat`, `echo … |`), and not under a wrapper that starts its own process group;
-  sudo must be the job's leader, so run `sudo tswap …` at the prompt itself, not through a shell function, `env sudo`,
-  `nice sudo` or a script;
+  background (`&`), not in a pipeline (`… | cat`, `echo … |`), not with `sudo -b`, and not under a wrapper that isn't
+  the job's leader and feeds standard input from a pipe or a file (`make`, `xargs`, `script.sh < file`): sudo starts
+  the command in the background then. `env sudo`, `nice sudo`, a shell function or a script run with the terminal on
+  its standard input prompt normally; running `sudo tswap …` at the prompt itself always works;
 - no terminal multiplexer, editor terminal or terminal that other programs can type into, in the processes this
   command and its terminal run under (its own parents, and the terminal's session leader and its parents, up to
   PID 1). Refused: tmux (its processes are named `tmux: server` and `tmux: client`), screen, zellij, dtach, abduco,
@@ -1464,11 +1465,13 @@ entry.
 
 **The prompt.** tswap turns on bracketed paste, then asks you to type the value by hand and from memory, without echo:
 if you have to open the file or the repository to find it, cancel, and take it from a source the agent can't write. An
-empty line or Ctrl+D cancels (`cancelled; nothing was recorded.`). A pasted answer, or one holding any character
+empty line, or Ctrl+D on an empty line, cancels (`cancelled; nothing was recorded.`). After part of a line, Ctrl+D
+doesn't cancel: those characters are kept, and a second Ctrl+D (or Enter) ends the answer with them, compared like any
+other. A pasted answer, or one holding any character
 outside printable ASCII (an escape sequence a terminal sends in reply to a query included), refuses: type the value by
 hand. A typed value that differs from the file's refuses without saying either one. Ctrl+Z, then `fg`, ends the read
 (`the terminal was taken over during the read; nothing was recorded.`): run it again. A read that ends early discards
-what was typed and not yet read. After a signal that ends the process without a handler (`SIGKILL`, say) or a power loss
+what the terminal holds of the typing not yet read. After a signal that ends the process without a handler (`SIGKILL`, say) or a power loss
 during the prompt, it doesn't: the terminal stays in the prompt's mode with bracketed paste on, nothing is recorded,
 and `reset` puts it right.
 
@@ -1508,7 +1511,8 @@ check passes there. tswap doesn't defend against that; a sandbox or an MCP layer
 inside your terminal's own session (sharing its controlling terminal), such as a shell-integrated tool, can raise the
 prompt while sudo's cached ticket is live and draw a question of its own over it: what you type in answer is compared,
 and recorded if the agent planted it. Agents that start their commands in a new session without a controlling terminal
-(Claude Code, for one) cannot: the ticket is bound to your terminal, and `rule add` refuses a process without one. For
+cannot (as measured with Claude Code on 2026-12-09: its commands run in a new session with no controlling terminal,
+`tty_nr` 0): the ticket is bound to your terminal, and `rule add` refuses a process without one. For
 an agent that works in your terminal's session, run `sudo -k` before letting it work there, and after a `rule add`. The details, and what the
 checks can't detect, are in [security-model.md](security-model.md#typing-an-attach-entry-what-rule-add-establishes).
 

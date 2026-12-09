@@ -614,8 +614,9 @@ minutes after any sudo there, and `rule add` refreshes it) and draw a question o
 tswap extract rule add …` itself, puts it in the terminal's foreground (a session member that blocks `SIGTTOU` can),
 so the genuine prompt appears on your terminal, and writes its own question over it: whatever you then type and end
 with Enter is compared, and recorded if the agent planted that value. You did type it, but not as an informed
-confirmation. Agents that start each command in a new session without a controlling terminal (as Claude Code does:
-`tty` there says "not a tty") cannot do this: the ticket is bound to your terminal, which their commands don't have,
+confirmation. Agents that start each command in a new session without a controlling terminal cannot do this (as
+measured with Claude Code on 2026-12-09: its commands run in a new session with no controlling terminal, `tty_nr` 0,
+and `tty` there says "not a tty"): the ticket is bound to your terminal, which their commands don't have,
 and `rule add` refuses a process without a terminal anyway. If an agent works inside your terminal's session, run
 `sudo -k` before letting it work there, and again after a `rule add`, so no ticket is live while it does.
 
@@ -633,9 +634,12 @@ and `rule add` refuses a process without a terminal anyway. If an agent works in
 - **The ticket.** The sudo ticket of the operator's terminal is shared by every process of that user in the terminal's
   session, and `rule add` refreshes it. Where an agent's commands run in that session, run `sudo -k` before letting
   it work there and after a `rule add` (see above).
-- **sudo must lead its own job.** sudo starts the command in the background of its pty whenever sudo itself isn't a
-  process-group leader, so `rule add` refuses when sudo is run through a shell function, `env sudo`, `nice sudo` or a
-  script: run `sudo tswap extract rule add …` directly at the shell prompt.
+- **When sudo starts the command in the background.** sudo's `exec_pty.c` backgrounds the command when sudo isn't its
+  job's leader **and** its standard input isn't the terminal; also when sudo itself runs in the background, when its
+  standard input is a pipe or socket, and under `sudo -b`. So `env sudo …`, `nice sudo …`, a shell function or a script
+  run with the terminal on its standard input prompt normally, while `… &`, a pipeline, `sudo -b`, and a wrapper that
+  isn't the leader and feeds standard input from a pipe or a file (`make`, `xargs`, `script.sh < file`) refuse. Running
+  `sudo tswap extract rule add …` at the shell prompt always works.
 - **sudo's I/O logging.** Where `log_input`, `log_output`, `log_ttyin` or `log_ttyout` is set in sudoers, sudo records the session,
   and with it the typed value and the record line that shows it; tswap can't prevent that. Leave them off for this
   command, or treat the I/O logs as holding the setting values typed.
@@ -699,9 +703,11 @@ test user. The hardware lock is made as the invoking user under sudo.
   under real sudo the command runs as root, so a process of the operator's own user can't send these) or a power loss
   during the prompt, the terminal stays in the prompt's mode with bracketed paste on until `reset`, and nothing is
   recorded (the PIN prompts have the same exposure). Every other way a read ends early (a resume, a lost foreground, a
-  changed mode, a terminating signal tswap handles, an error) discards what was typed and not yet read; after such a
-  signal it is not discarded, so under `!use_pty`, where the terminal is the operator's, a part line typed before it
-  reaches the shell (and, if run, its history);
+  changed mode, a terminating signal tswap handles, an error) restores the terminal with `TCSAFLUSH`, which discards
+  what the line discipline holds of the typing not yet read (bytes still on their way from the terminal to it in that
+  instant, which a person's typing never is, are not covered); after an unhandled signal nothing is discarded, so under
+  `!use_pty`, where the terminal is the operator's, a part line typed before it reaches the shell (and, if run, its
+  history);
 - under `!use_pty`, any process of the terminal's session can send `SIGCONT` to the command (the kernel allows it within
   a session whatever the user), forcing the take-over refusal on every run: a denial, never a recorded value;
 - a Linux virtual console's `TIOCLINUX` selection paste needs `CAP_SYS_ADMIN` on the kernels this runs on, so it is no
