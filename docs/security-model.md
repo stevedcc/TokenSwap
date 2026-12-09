@@ -407,7 +407,8 @@ Limits:
   malformed or unknown escape is left as it is. An escape cut off at the end of the output shows as printed, like
   any incomplete occurrence. A prompt release splits a value like any input wait: the part printed before it stays
   printed and so does the rest, with one exception: when the release falls inside the escape that spells the value's
-  first character and the rest completes that escape, the rest is masked. A release just after a backslash the value
+  first character and the rest completes that escape, the rest is masked if it arrives in one read (across further
+  reads it shows, like any value split at a pause). A release just after a backslash the value
   holds as a plain character (a Windows path, say) is not that case: the rest is printed. YAML's unescaped line folding
   (a raw line break inside a double-quoted or plain scalar read as a space)
   and single-quote doubling are not decoded. Output with escapes crafted to need more than 16 decoding states in
