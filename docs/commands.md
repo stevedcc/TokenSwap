@@ -953,7 +953,7 @@ Replace inline secrets with # tswap: comments
 ### extract
 
 ```
-tswap extract [--dry-run] [--json] [--prefix P] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text> | extract rule move attach-setting <old> <new>
+tswap extract [--dry-run] [--json] [--prefix P] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text> | extract rule set ptrace-check <setting> | extract rule move attach-setting <old> <new>
 ```
 
 Find secrets in YAML and JSON files (never prints a value)

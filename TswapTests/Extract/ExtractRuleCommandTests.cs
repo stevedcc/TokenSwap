@@ -171,8 +171,8 @@ public class ExtractRuleCommandTests
     internal sealed record ExceptionRow(string Name, string[] Args, Action<RuleFixture>? Setup, string Template, bool NeedsUnprivileged = false);
 
     private const string Usage =
-        "Usage: tswap extract rule list | sudo tswap extract rule <add|remove> <key-word|value-prefix|exclude-key|exclude-path> <text> | " +
-        "sudo tswap extract rule remove attach-setting <location> | sudo tswap extract rule add attach-setting <location> | " +
+        "Usage: tswap extract rule list | sudo tswap extract rule <add|remove> <key-word|value-prefix|exclude-key|exclude-path|allow-terminal|terminal-variable|terminal-program> <text> | " +
+        "sudo tswap extract rule set ptrace-check <off|warn|refuse> | sudo tswap extract rule remove attach-setting <location> | sudo tswap extract rule add attach-setting <location> | " +
         "sudo tswap extract rule move attach-setting <old location> <new location>\n" + ExtractCommand.HelpSentence;
 
     // Brief B3c (#171): declared before ExceptionRowList, which reads it during static initialisation.
@@ -321,6 +321,17 @@ public class ExtractRuleCommandTests
             if (!OperatingSystem.IsWindows())
                 File.SetUnixFileMode(f.RulesPath, (UnixFileMode)0x1B6);
         }, DetectionRulesFile.Refusal("<x> is writable by its group or others")),
+        // Brief B3d (#171), D5: the policy commands' refusals (input only).
+        new("invalid-allow-terminal", ["add", "allow-terminal", "xterm"], null, "A allow-terminal " + DetectionRulesFile.TerminalNameRule),
+        new("invalid-terminal-variable", ["add", "terminal-variable", "1X"], null, "A terminal-variable " + DetectionRulesFile.VariableRule),
+        new("invalid-terminal-program", ["add", "terminal-program", "a/b"], null, "A terminal-program " + DetectionRulesFile.ProgramRule),
+        new("invalid-ptrace-check", ["set", "ptrace-check", "WARN"], null, "A ptrace-check " + DetectionRulesFile.PtraceCheckRule),
+        new("usage-set", ["set", "nope", "x"], null, Usage),
+        new("set-requires", ["set", "ptrace-check", "refuse"], f => f.Machine.Sudo = false,
+            "The 'extract rule set' command requires sudo.\nRun: sudo tswap extract rule set ...", NeedsUnprivileged: true),
+        new("set-windows", ["set", "ptrace-check", "refuse"], f => f.Platform = ProcessHardening.Platform.Windows, ExtractCommand.WindowsRefusal),
+        new("set-current-invalid", ["set", "ptrace-check", "refuse"], f => f.WriteRules("[]"),
+            DetectionRulesFile.Refusal("<x>: the top level must be a JSON object")),
     ];
 
     /// <summary>
@@ -584,6 +595,177 @@ public class ExtractRuleCommandTests
         Assert.Equal(0, f.Run("add", "key-word", "zz").Exit);
         using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(f.RulesPath));
         Assert.Equal(DetectionRulesFile.Lists, doc.RootElement.EnumerateObject().Select(p => p.Name));
+    }
+
+    // ---------------------------------------------------------------- brief B3d (#171), D5: the policy commands
+
+    /// <summary>A JSON element in one canonical form (compact), to compare a key's value before and after a write.</summary>
+    private static string Canonical(System.Text.Json.JsonElement element) => System.Text.Json.JsonSerializer.Serialize(element);
+
+    private static System.Text.Json.JsonDocument Rules(RuleFixture f) => System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(f.RulesPath));
+
+    [UnixTheory]
+    [InlineData("allow-terminal", "kitty", "attach_allow_terminals")]
+    [InlineData("terminal-variable", "ALACRITTY_SOCKET", "attach_terminal_variables")]
+    [InlineData("terminal-program", "foot", "attach_terminal_programs")]
+    public void NewKinds_AddedAndRemoved(string kind, string text, string list)
+    {
+        using var f = new RuleFixture();
+        var add = f.Run("add", kind, text);
+        Assert.True(add.Exit == 0, $"add: exit {add.Exit}");
+        Assert.Equal($"Added '{text}' to {list} in {f.RulesPath}.\n", add.Out);
+        using (var doc = Rules(f))
+            Assert.Equal([text], doc.RootElement.GetProperty(list).EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(Mode0644, File.GetUnixFileMode(f.RulesPath));
+
+        var remove = f.Run("remove", kind, text);
+        Assert.Equal($"Removed '{text}' from {list} in {f.RulesPath}.\n", remove.Out);
+        using var after = Rules(f);
+        Assert.False(after.RootElement.TryGetProperty(list, out _), "the empty list was written");
+    }
+
+    [UnixFact]
+    public void ValueMarker_AddedAndRemoved()
+    {
+        using var f = new RuleFixture();
+        const string List = "attach_terminal_variables";
+        Assert.Equal($"Added 'TERM_PROGRAM=WarpTerminal' to {List} in {f.RulesPath}.\n", f.Run("add", "terminal-variable", "TERM_PROGRAM=WarpTerminal").Out);
+        var again = f.Run("add", "terminal-variable", "TERM_PROGRAM=warpterminal");
+        Assert.Equal((0, $"'TERM_PROGRAM=warpterminal' is already in {List}; nothing changed.\n"), (again.Exit, again.Out));
+        var remove = f.Run("remove", "terminal-variable", "TERM_PROGRAM=WARPTERMINAL");
+        Assert.Equal($"Removed 'TERM_PROGRAM=WARPTERMINAL' from {List} in {f.RulesPath}.\n", remove.Out);
+        using (var doc = Rules(f))
+            Assert.False(doc.RootElement.TryGetProperty(List, out _), "the entry is still there");
+        var spaced = f.Run("add", "terminal-variable", "A=b c");
+        Assert.Equal((1, ""), (spaced.Exit, spaced.Out));
+        Assert.Contains("A terminal-variable " + DetectionRulesFile.VariableRule, spaced.Err);
+    }
+
+    [UnixFact]
+    public void Program_CaseInsensitivePresence()
+    {
+        using var f = new RuleFixture();
+        const string List = "attach_terminal_programs";
+        Assert.Equal(0, f.Run("add", "terminal-program", "foot").Exit);
+        Assert.Equal($"'FOOT' is already in {List}; nothing changed.\n", f.Run("add", "terminal-program", "FOOT").Out);
+        Assert.Equal($"Removed 'Foot' from {List} in {f.RulesPath}.\n", f.Run("remove", "terminal-program", "Foot").Out);
+        using var doc = Rules(f);
+        Assert.False(doc.RootElement.TryGetProperty(List, out _), "the entry is still there");
+    }
+
+    [UnixFact]
+    public void EqualBuiltIn_RemoveAndList()
+    {
+        foreach (var (kind, text, list) in new[] { ("terminal-variable", "TMUX", "attach_terminal_variables"), ("terminal-program", "Tmux", "attach_terminal_programs") })
+        {
+            using var f = new RuleFixture();
+            Assert.Equal($"Added '{text}' to {list} in {f.RulesPath}.\n", f.Run("add", kind, text).Out);
+            var listed = f.Run("list");
+            Assert.Contains($"\n  {list}: {text}\n", listed.Out);
+            Assert.Contains($"'{list}'[0] is built in already.", listed.Err);
+            Assert.Equal($"Removed '{text}' from {list} in {f.RulesPath}.\n", f.Run("remove", kind, text).Out);
+            Assert.Contains($"\n  {list}: (empty)\n", f.Run("list").Out);
+            using var doc = Rules(f);
+            Assert.False(doc.RootElement.TryGetProperty(list, out _), $"{kind}: the file still holds it");
+        }
+    }
+
+    [UnixFact]
+    public void Set_EachValue()
+    {
+        using var f = new RuleFixture();
+        foreach (var value in new[] { "off", "warn", "refuse" })
+        {
+            var run = f.Run("set", "ptrace-check", value);
+            Assert.Equal((0, $"Set attach_ptrace_check to {value} in {f.RulesPath}.\n"), (run.Exit, run.Out));
+            using var doc = Rules(f);
+            Assert.Equal(value, doc.RootElement.GetProperty("attach_ptrace_check").GetString());
+        }
+    }
+
+    [UnixFact]
+    public void Set_Same()
+    {
+        using var f = new RuleFixture();
+        Assert.Equal(0, f.Run("set", "ptrace-check", "refuse").Exit);
+        var bytes = File.ReadAllBytes(f.RulesPath);
+        var again = f.Run("set", "ptrace-check", "refuse");
+        Assert.Equal((0, "attach_ptrace_check is already refuse; nothing changed.\n"), (again.Exit, again.Out));
+        Assert.Equal(bytes, File.ReadAllBytes(f.RulesPath));
+    }
+
+    [UnixFact]
+    public void Set_KeepsLists()
+    {
+        using var f = new RuleFixture();
+        f.WriteRules(PolicyFile.Json($$"""[{"id": "0123456789abcdef", "location": "/srv/a.yaml#token_url@1", "value_mac": "{{Mac}}"}]""")
+            .Replace("\"key_words\": []", "\"key_words\": [\"zz\"]", StringComparison.Ordinal)
+            .Replace("\"value_prefixes\": []", "\"value_prefixes\": [\"acme_\"]", StringComparison.Ordinal)
+            .Replace("\"exclude_keys\": []", "\"exclude_keys\": [\"legacy\"]", StringComparison.Ordinal)
+            .Replace("\"exclude_paths\": []", "\"exclude_paths\": [\"vendor/**\"]", StringComparison.Ordinal));
+        Dictionary<string, string> Others()
+        {
+            using var doc = Rules(f);
+            return doc.RootElement.EnumerateObject().Where(p => p.Name != "attach_ptrace_check").ToDictionary(p => p.Name, p => Canonical(p.Value));
+        }
+        var before = Others();
+        Assert.Equal(0, f.Run("set", "ptrace-check", "refuse").Exit);
+        Assert.Equal(before, Others());
+        using var after = Rules(f);
+        Assert.Equal("refuse", after.RootElement.GetProperty("attach_ptrace_check").GetString());
+    }
+
+    [Fact]
+    public void List_ShowsPolicy()
+    {
+        using var m = new FleetMachine("rule-policy");
+        m.CurrentDirectory = () => m.Dir;
+        string ListWith(FakeRulesFileSystem fs, ProcessHardening.Platform platform)
+        {
+            using var _ = new RulesSeams(RulesSeams.Fake(fs, platform));
+            var (exit, stdout, _) = ExtractTestText.Run(m, "extract", "rule", "list");
+            Assert.Equal(0, exit);
+            return stdout;
+        }
+        const string Terminals =
+            "Built-in key exclusions: a last key with the word 'existing', or whose last word is name, ref, file or path\n" +
+            "Built-in terminals rule add attach-setting refuses: tmux, screen, zellij, dtach, abduco, vscode, jetbrains, kitty, wezterm, konsole, neovim, vim, emacs\n";
+        const string Set =
+            "  attach_settings: (empty)\n  attach_ptrace_check: off\n  attach_allow_terminals: kitty, tmux\n" +
+            "  attach_terminal_variables: ALACRITTY_SOCKET, TERM_PROGRAM=WarpTerminal\n  attach_terminal_programs: foot\n";
+        var linux = ListWith(new FakeRulesFileSystem().WithFile(PolicyFile.Json()), ProcessHardening.Platform.Linux);
+        Assert.Contains(Terminals, linux);
+        Assert.Contains(Set, linux);
+        var none = ListWith(new FakeRulesFileSystem().WithFile("{}"), ProcessHardening.Platform.Linux);
+        Assert.Contains(Terminals, none);
+        Assert.Contains("  attach_settings: (empty)\n  attach_ptrace_check: warn (the default)\n  attach_allow_terminals: (empty)\n" +
+            "  attach_terminal_variables: (empty)\n  attach_terminal_programs: (empty)\n", none);
+        var mac = ListWith(new FakeRulesFileSystem().WithFile(PolicyFile.Json()), ProcessHardening.Platform.MacOs);
+        Assert.DoesNotContain("Built-in terminals", mac);
+        Assert.Contains(Set, mac);
+    }
+
+    [Fact]
+    public void List_PolicyEntrySafe()
+    {
+        var content = RulesContent.Empty with { Terminals = TerminalPolicy.Default with { Variables = ["A\nB"], Programs = ["c\rd"] } };
+        var writer = new StringWriter { NewLine = "\n" };
+        ExtractCommand.WriteLists(writer, content, operatorFile: true);
+        var lines = writer.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Single(lines, l => l.StartsWith("  attach_terminal_variables: ", StringComparison.Ordinal));
+        Assert.Single(lines, l => l.StartsWith("  attach_terminal_programs: ", StringComparison.Ordinal));
+        Assert.True(lines.All(l => l.StartsWith("  ", StringComparison.Ordinal) && !l.Contains('\r')), "an entry broke a line");
+    }
+
+    [Fact]
+    public void Usage_HelpHasSet()
+    {
+        using var m = new FleetMachine("rule-help-set");
+        using var _ = new RulesSeams(RulesSeams.Fake(new FakeRulesFileSystem()));
+        var (exit, stdout, _) = ExtractTestText.Run(m, "extract", "--help");
+        Assert.Equal(0, exit);
+        Assert.Contains($"Usage: tswap {new ExtractCommand().HelpUsage}\n", stdout);
+        Assert.Contains("| extract rule set ptrace-check <setting>", new ExtractCommand().HelpUsage);
     }
 
     // ---------------------------------------------------------------- R5

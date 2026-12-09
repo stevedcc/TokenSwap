@@ -386,7 +386,7 @@ internal static class ReportTemplates
 
     private static List<string> BuildExceptions()
     {
-        const string ScanUsage = "Usage: tswap extract [--dry-run] [--json] [--prefix P] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text> | extract rule move attach-setting <old> <new>";
+        const string ScanUsage = "Usage: tswap extract [--dry-run] [--json] [--prefix P] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text> | extract rule set ptrace-check <setting> | extract rule move attach-setting <old> <new>";
         var lines = new List<string>
         {
             Commands.ExtractCommand.PrivilegeRefusal, Commands.ExtractCommand.PrefixEmpty, ScanUsage,
@@ -394,7 +394,7 @@ internal static class ReportTemplates
             string.Format(ExtractPlan.VerifyFailedFormat, "<x>"),
             "The vault changed while extract ran ('<x>'); nothing was written. Run extract again.", ExtractWrite.VaultStageFailed,
             ExtractWrite.VaultWriteFailed,
-            "Usage: tswap extract rule list | sudo tswap extract rule <add|remove> <key-word|value-prefix|exclude-key|exclude-path> <text> | sudo tswap extract rule remove attach-setting <location> | sudo tswap extract rule add attach-setting <location> | sudo tswap extract rule move attach-setting <old location> <new location>\n"
+            "Usage: tswap extract rule list | sudo tswap extract rule <add|remove> <key-word|value-prefix|exclude-key|exclude-path|allow-terminal|terminal-variable|terminal-program> <text> | sudo tswap extract rule set ptrace-check <off|warn|refuse> | sudo tswap extract rule remove attach-setting <location> | sudo tswap extract rule add attach-setting <location> | sudo tswap extract rule move attach-setting <old location> <new location>\n"
                 + Commands.ExtractCommand.HelpSentence,
             Commands.ExtractCommand.WindowsRefusal, Commands.ExtractCommand.ForeignNamespaceRefusal,
             Commands.ExtractCommand.KernelRefusal,
@@ -406,6 +406,12 @@ internal static class ReportTemplates
             "A key-word " + DetectionRulesFile.WordsRule, "A exclude-key " + DetectionRulesFile.WordsRule,
             "A value-prefix " + DetectionRulesFile.PrefixRule, "A exclude-path " + DetectionRulesFile.PathRule,
             "The key-word is empty.", "The location isn't valid: it <r>.",
+            // Brief B3d (#171), D5: the policy commands.
+            "A allow-terminal must be one of tmux, screen, zellij, dtach, abduco, vscode, jetbrains, kitty, wezterm, konsole, neovim, vim, emacs.",
+            "A terminal-variable must be an environment variable name (a letter or underscore, then letters, digits or underscores, at most 128 characters), alone or followed by = and a value of 1 to 128 printable ASCII characters without spaces or apostrophes.",
+            "A terminal-program must be 1 to 15 characters of letters, digits, spaces and . _ + - :, not starting or ending with a space.",
+            "A ptrace-check must be off, warn or refuse.",
+            "The 'extract rule set' command requires sudo.\nRun: sudo tswap extract rule set ...",
             // Brief B3c (#171), D1: rule add|move attach-setting's refusals before the vault opens.
             AttachRuleChecks.MacOsRefusal, AttachRuleChecks.IncompleteRefusal, AttachRuleChecks.MountRefusal, AttachRuleChecks.SudoUserRefusal,
             AttachRuleChecks.NoInvokingUserRefusal, AttachRuleChecks.TiocstiRefusal, AttachRuleChecks.NoTerminalRefusal,

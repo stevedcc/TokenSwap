@@ -619,30 +619,54 @@ public static class DetectionRulesFile
                 [ValuePrefixesList] = [.. current.ValuePrefixes],
                 [ExcludeKeysList] = [.. current.ExcludeKeys],
                 [ExcludePathsList] = [.. current.ExcludePaths],
+                // Brief B3d (#171), D5: the policy's three lists, edited the same way.
+                [AttachAllowTerminalsList] = [.. current.Terminals.AllowedTerminals],
+                [AttachTerminalVariablesList] = [.. current.Terminals.Variables],
+                [AttachTerminalProgramsList] = [.. current.Terminals.Programs],
             };
             var attach = current.AttachSettings.ToList();
-            bool present = list == AttachSettingsList ? attach.Any(e => e.Location == text) : lists[list].Contains(text);
+            // D5: present as the entries match (a program, or a value marker's value, ignoring ASCII case); removed as in the file.
+            var index = list == AttachSettingsList ? attach.FindIndex(e => e.Location == text) : lists[list].FindIndex(x => SameEntry(list, x, text));
+            var present = index >= 0;
             if (add && present)
                 return new ContentChange(null, $"'{Safe(text)}' is already in {list}; nothing changed.");
             if (!add && !present)
                 return new ContentChange(null, $"'{Safe(text)}' isn't in {list}; nothing changed.");
             if (list == AttachSettingsList)
-                attach.RemoveAll(e => e.Location == text);
+                attach.RemoveAt(index);
             else if (add)
                 lists[list].Add(text);
             else
-                lists[list].Remove(text);
+                lists[list].RemoveAt(index);
             // Brief B3d (#171), D1: the current content with the lists replaced, so the policy (Terminals) is carried.
             return new ContentChange(
                 current with
                 {
                     KeyWords = lists[KeyWordsList], ValuePrefixes = lists[ValuePrefixesList], ExcludeKeys = lists[ExcludeKeysList],
                     ExcludePaths = lists[ExcludePathsList], AttachSettings = attach,
+                    Terminals = current.Terminals with
+                    {
+                        AllowedTerminals = lists[AttachAllowTerminalsList], Variables = lists[AttachTerminalVariablesList],
+                        Programs = lists[AttachTerminalProgramsList],
+                    },
                 },
                 add
                     ? $"Added '{Safe(text)}' to {list} in {Safe(Location.Path)}."
                     : $"Removed '{Safe(text)}' from {list} in {Safe(Location.Path)}.");
         }, validateOutput: false, warn);
+
+    /// <summary>
+    /// Brief B3d (#171), D5: <c>sudo tswap extract rule set ptrace-check &lt;off|warn|refuse&gt;</c>'s write: no change (the
+    /// note) when the key is present with that value; otherwise the key set, every other key kept. Returns the line to print.
+    /// </summary>
+    public static string SetPtraceCheck(PtraceCheck value, Action<string> warn)
+    {
+        var word = TerminalPolicy.Word(value);
+        return ChangeCore(current => current.Terminals is { PtraceSet: true } t && t.Ptrace == value
+            ? new ContentChange(null, $"attach_ptrace_check is already {word}; nothing changed.")
+            : new ContentChange(current with { Terminals = current.Terminals with { Ptrace = value, PtraceSet = true } },
+                $"Set attach_ptrace_check to {word} in {Safe(Location.Path)}."), validateOutput: true, warn);
+    }
 
     /// <summary>
     /// Brief B3c (#171), D6: <c>rule add|move attach-setting</c>'s write. <paramref name="decide"/> gets the whole current
