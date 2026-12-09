@@ -151,6 +151,9 @@ public sealed class RunRedactionThroughputTests(ITestOutputHelper output)
         // random numbers are unchanged. Log and base64 text hold no backslash, so they take D6's gate (today's path plus
         // the gate); only the JSON text and the periodic escapes exercise the views, D3's candidates and the state codes.
         var wrapped = RunOutputMatcher.For(Matcher(Values(rng, 200, 16, 64, 10), keys), plaintext);
+        // Review r2 (GLM minor 3): the same vault unwrapped on the JSON and periodic texts too, so T77's own share of the
+        // cost on escape-dense output is visible (the existing scanner's cost on those texts is in the unwrapped line).
+        var unwrapped = Matcher(Values(new Random(20261208), 200, 16, 64, 10), keys);
         var json = JsonText(rng);
         var periodic = PeriodicEscapes();
         IReadOnlyList<IStreamMatcher> run = [wrapped];
@@ -159,7 +162,13 @@ public sealed class RunRedactionThroughputTests(ITestOutputHelper output)
             var (rate, held) = Measure(plaintext, run, block);
             output.WriteLine($"T77 run matcher (A wrapped): MaxMatchLength {wrapped.MaxMatchLength}; {textName} {rate:0.00} Mchars/s (mean held {held:0.0})");
         }
+        foreach (var (textName, block) in new[] { ("JSON", json), ("periodic escapes", periodic) })
+        {
+            var (rate, held) = Measure(plaintext, [unwrapped], block);
+            output.WriteLine($"T77 baseline (A-shaped vault, unwrapped): {textName} {rate:0.00} Mchars/s (mean held {held:0.0})");
+        }
         wrapped.Dispose();
+        unwrapped.Dispose();
     }
 
     /// <summary>Brief T77: about 4 MB of JSON log lines, each message holding \", \n, \/ and a \u00XX escape.</summary>
