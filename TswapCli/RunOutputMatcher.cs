@@ -146,8 +146,8 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
                 finally
                 {
                     ArrayPool<char>.Shared.Return(view, clearArray: true);
-                    ArrayPool<int>.Shared.Return(rawStart);
-                    ArrayPool<int>.Shared.Return(rawEnd);
+                    ArrayPool<int>.Shared.Return(rawStart, clearArray: true);
+                    ArrayPool<int>.Shared.Return(rawEnd, clearArray: true);
                 }
             }
             context.Replace(window, recorded, allText, gated: false);
@@ -158,7 +158,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
             if (!kept)
             {
                 foreach (var (_, codes) in recorded)
-                    ArrayPool<int>.Shared.Return(codes);
+                    ArrayPool<int>.Shared.Return(codes, clearArray: true);
                 context.Clear();
             }
         }
@@ -201,8 +201,8 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
             finally
             {
                 ArrayPool<char>.Shared.Return(view, clearArray: true);
-                ArrayPool<int>.Shared.Return(rawStart);
-                ArrayPool<int>.Shared.Return(rawEnd);
+                ArrayPool<int>.Shared.Return(rawStart, clearArray: true);
+                ArrayPool<int>.Shared.Return(rawEnd, clearArray: true);
             }
         }
 
@@ -296,7 +296,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         }
         finally
         {
-            ArrayPool<int>.Shared.Return(table);
+            ArrayPool<int>.Shared.Return(table, clearArray: true);
         }
         return result;
     }
