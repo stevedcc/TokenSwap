@@ -51,6 +51,45 @@ internal sealed class FakeTerminal(params string[] lines) : ITerminal
         ? line.StartsWith(RawPrefix, StringComparison.Ordinal) ? Convert.FromHexString(line[RawPrefix.Length..]) : Encoding.UTF8.GetBytes(line)
         : null;
 
+    /// <summary>Brief B3c (#171): the scripted answers <see cref="ReadAnswer"/> gives, in order; none left is the end of input.</summary>
+    public Queue<TerminalAnswer> Answers { get; } = new();
+
+    /// <summary>Brief B3c (#171): queues a typed line (its ASCII bytes) as the next answer.</summary>
+    public void Answer(string line) => Answers.Enqueue(new TerminalAnswer(AnswerOutcome.Line, Encoding.ASCII.GetBytes(line)));
+
+    /// <summary>Brief B3c (#171): queues an answer of these exact bytes.</summary>
+    public void AnswerBytes(params byte[] line) => Answers.Enqueue(new TerminalAnswer(AnswerOutcome.Line, line));
+
+    /// <summary>Brief B3c (#171): how many times <see cref="ReadAnswer"/> was called.</summary>
+    public int AnswerReads { get; private set; }
+
+    /// <summary>Brief B3c (#171): what <see cref="SessionId"/> answers (null: it can't be read).</summary>
+    public int? Session { get; set; } = 4242;
+
+    /// <summary>Brief B3c (#171): what <see cref="InForeground"/> answers.</summary>
+    public bool? Foreground { get; set; } = true;
+
+    /// <summary>
+    /// Brief B3c (#171): as the real read writes it, bracketed paste on, the prompt, then (after the scripted answer)
+    /// bracketed paste off and a line feed.
+    /// </summary>
+    public TerminalAnswer ReadAnswer(string prompt)
+    {
+        AnswerReads++;
+        _text.Append("\x1b[?2004h").Append(prompt);
+        OnRead?.Invoke();
+        Reads.Add((true, _text.ToString(_promptStart, _text.Length - _promptStart)));
+        _promptStart = _text.Length;
+        var answer = Answers.TryDequeue(out var next) ? next : new TerminalAnswer(AnswerOutcome.EndOfInput, null);
+        _text.Append("\x1b[?2004l\n");
+        _promptStart = _text.Length;
+        return answer.Line is { } line ? answer with { Line = (byte[])line.Clone() } : answer;
+    }
+
+    public int? SessionId() => Session;
+
+    public bool? InForeground() => Foreground;
+
     /// <summary>Brief T54: a scripted line that <see cref="ReadSecret"/> answers with these exact bytes (any, UTF-8 or not).</summary>
     public static string Raw(params byte[] bytes) => RawPrefix + Convert.ToHexString(bytes);
 
