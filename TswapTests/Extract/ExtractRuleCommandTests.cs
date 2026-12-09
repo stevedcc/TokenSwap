@@ -547,6 +547,45 @@ public class ExtractRuleCommandTests
             doc.RootElement.GetProperty("attach_settings").EnumerateArray().Select(e => e.GetProperty("location").GetString()));
     }
 
+    // ---------------------------------------------------------------- brief B3d (#171), D1: the write keeps the policy
+
+    [UnixFact]
+    public void Write_KeepsPolicy()
+    {
+        using var f = new RuleFixture();
+        f.WriteRules(PolicyFile.Json($$"""[{"id": "0123456789abcdef", "location": "/srv/a.yaml#token_url@1", "value_mac": "{{Mac}}"}]"""));
+        foreach (var args in new[]
+                 {
+                     new[] { "add", "key-word", "zz" }, ["remove", "key-word", "zz"], ["remove", "attach-setting", "/srv/a.yaml#token_url@1"],
+                 })
+        {
+            var run = f.Run(args);
+            Assert.True(run.Exit == 0, $"{string.Join(' ', args)}: exit {run.Exit}");
+            PolicyFile.Kept(File.ReadAllBytes(f.RulesPath), string.Join(' ', args));
+        }
+    }
+
+    [UnixFact]
+    public void Write_EmptyListDropped()
+    {
+        using var f = new RuleFixture();
+        f.WriteRules("""{"attach_ptrace_check": "off", "attach_allow_terminals": []}""");
+        Assert.Equal(0, f.Run("add", "key-word", "zz").Exit);
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(f.RulesPath));
+        Assert.False(doc.RootElement.TryGetProperty("attach_allow_terminals", out _), "the empty list was written");
+        Assert.Equal("off", doc.RootElement.GetProperty("attach_ptrace_check").GetString());
+    }
+
+    [UnixFact]
+    public void Write_NoPolicy_Unchanged()
+    {
+        using var f = new RuleFixture();
+        f.WriteRules("""{"key_words": ["yy"], "exclude_keys": ["legacy"]}""");
+        Assert.Equal(0, f.Run("add", "key-word", "zz").Exit);
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(f.RulesPath));
+        Assert.Equal(DetectionRulesFile.Lists, doc.RootElement.EnumerateObject().Select(p => p.Name));
+    }
+
     // ---------------------------------------------------------------- R5
 
     [Fact]

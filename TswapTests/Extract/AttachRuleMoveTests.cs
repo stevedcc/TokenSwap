@@ -54,6 +54,21 @@ public sealed class AttachRuleMoveTests
         Assert.All(AttachRunTests.History(f.Scan, "a-token", "token_url"), h => Assert.Equal("extract:" + entry.Id, h.GetProperty("by").GetString()));
     }
 
+    /// <summary>Brief B3d (#171), D1: rule move attach-setting's write keeps the operator's policy keys.</summary>
+    [LinuxFact]
+    public void Write_KeepsPolicy_AttachMove()
+    {
+        using var f = new AddFixture();
+        f.Rules.WithFile(PolicyFile.Json());
+        var (l1, l2, entry) = Clone(f);
+        f.Terminal.Answer(Url);
+        var run = f.Move(l1, l2);
+        Assert.True(run.Exit == 0, $"exit {run.Exit}");
+        var moved = Assert.Single(f.Entries());
+        Assert.Equal((entry.Id, l2), (moved.Id, moved.Location));
+        PolicyFile.Kept(f.RulesBytes!, "move");
+    }
+
     [LinuxFact]
     public void Same()
     {

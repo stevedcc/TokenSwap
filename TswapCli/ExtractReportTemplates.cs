@@ -291,7 +291,11 @@ internal static class ReportTemplates
 
     /// <summary>The list names a rules-file message quotes (or <c>property &lt;n&gt;</c>), normalised to <c>'&lt;k&gt;'</c>.</summary>
     public static readonly IReadOnlyList<string> QuotedKeys =
-        ["key_words", "value_prefixes", "exclude_keys", "exclude_paths", "attach_settings", "property <n>"];
+        [
+            "key_words", "value_prefixes", "exclude_keys", "exclude_paths", "attach_settings",
+            // Brief B3d (#171), D1: the policy keys.
+            "attach_ptrace_check", "attach_allow_terminals", "attach_terminal_variables", "attach_terminal_programs", "property <n>",
+        ];
 
     /// <summary>
     /// Every template of a stderr line extract writes itself (Task 8): a pinned copy, since TswapCore writes some of them
@@ -417,11 +421,16 @@ internal static class ReportTemplates
             "<x>: larger than 64 KiB.", "<x>: not valid JSON (line <n>).", "<x>: not valid JSON.", "<x>: the top level must be a JSON object.",
             "<x>: '<k>' appears twice.",
             "<x>: '<k>' isn't allowed here; value prefixes and exclusions go in tswap's own rules (sudo tswap extract rule add …).",
-            "<x>: '<k>' isn't one of key_words, value_prefixes, exclude_keys, exclude_paths, attach_settings.",
+            "<x>: '<k>' isn't one of key_words, value_prefixes, exclude_keys, exclude_paths, attach_settings, attach_ptrace_check, attach_allow_terminals, attach_terminal_variables, attach_terminal_programs.",
             "<x>: '<k>' must be a list.", "<x>: '<k>'[<n>] isn't a string.", "<x>: '<k>'[<n>] is empty.",
             "<x>: '<k>'[<n>] " + DetectionRulesFile.WordsRule, "<x>: '<k>'[<n>] " + DetectionRulesFile.PrefixRule,
             "<x>: '<k>'[<n>] " + DetectionRulesFile.PathRule, "<x>: '<k>'[<n>] <r>.",
             "<x>: '<k>'[<n>] repeats the location of [<n>].", "<x>: '<k>'[<n>] repeats the id of [<n>].",
+            // Brief B3d (#171), D1: the policy's rules.
+            "<x>: '<k>' must be off, warn or refuse.",
+            "<x>: '<k>'[<n>] must be one of tmux, screen, zellij, dtach, abduco, vscode, jetbrains, kitty, wezterm, konsole, neovim, vim, emacs.",
+            "<x>: '<k>'[<n>] must be an environment variable name (a letter or underscore, then letters, digits or underscores, at most 128 characters), alone or followed by = and a value of 1 to 128 printable ASCII characters without spaces or apostrophes.",
+            "<x>: '<k>'[<n>] must be 1 to 15 characters of letters, digits, spaces and . _ + - :, not starting or ending with a space.",
         ];
         lines.AddRange(validation);
         foreach (var reason in new[]
