@@ -24,6 +24,8 @@ public readonly record struct EscapeState(EscapeStateKind Kind, string Carried, 
 /// starts a <em>run</em>: spaces and tabs (dropped), empty lines (one LF unit each, mapped to that break; an empty line
 /// ending in LS or PS gives that character) and further escaped breaks, up to the first other character. A run gives
 /// no other unit, whatever its length;</item>
+/// <item>inside a run, a CR straight after a CR and followed by LF is part of that line break (review r1: a child's CR LF
+/// printed through a PTY's ONLCR); a CR after a CR at the text's end counts as incomplete for <see cref="IncompleteFrom"/>;</item>
 /// <item>anything else stays as it is: an unknown escape, too few hex digits, or <c>\U</c> above 10FFFF keeps the
 /// backslash and the characters after it as themselves;</item>
 /// <item>once: a decoded backslash never starts another escape.</item>
@@ -112,8 +114,9 @@ public static class EscapeView
     /// <summary>
     /// D4 step 1: the start of a trailing incomplete escape (a backslash followed to the end by nothing, or by
     /// <c>x</c>, <c>u</c> or <c>U</c> and too few hex digits; or a complete <c>\u</c> or <c>\U</c> escape of a high
-    /// surrogate ending exactly at the end), 0 when it began in <c>start.Carried</c>; otherwise <c>text.Length</c>.
-    /// A trailing run is never incomplete.
+    /// surrogate ending exactly at the end), 0 when it began in <c>start.Carried</c>; or, in a run, a CR after a CR at
+    /// the end (it may be the start of a CR CR LF); otherwise <c>text.Length</c>. A trailing run is otherwise never
+    /// incomplete.
     /// </summary>
     public static int IncompleteFrom(ReadOnlySpan<char> text, EscapeState start)
     {
@@ -171,6 +174,7 @@ public static class EscapeView
         var carried = 0;     // how many of esc's characters came from start.Carried
         var runStart = -1;   // the current run's first raw index (0 for a run continued from start)
         var stackedRun = -1; // a run's start while a backslash inside it waits for its next character
+        var trailingCrAfterCr = -1; // a CR after a CR in a run, at the text's end (review r1, GLM I1)
         if (kind == EscapeStateKind.InEscape)
         {
             start.Carried.AsSpan().CopyTo(esc);
@@ -219,8 +223,18 @@ public static class EscapeView
                 case EscapeStateKind.InRun:
                     if ((afterCr && c == '\n') || c is ' ' or '\t')
                         afterCr = false; // the LF of a CR LF, or the indent: dropped
+                    else if (afterCr && c == '\r' && i + 1 < n && text[i + 1] == '\n')
+                    {
+                        // Review r1 (GLM I1): a child's CR LF behind a PTY prints as CR CR LF (ONLCR); a CR straight
+                        // after a CR, followed by LF, is the same line break. AfterCr stays set, so the LF is dropped
+                        // next. Only adds masking: no emitter writes a bare CR before a CR LF.
+                    }
                     else if (c == '\r')
                     {
+                        // A CR after a CR at the window's end may be the first half of such a CR CR LF: incomplete
+                        // (the stream holds it until the next character decides).
+                        if (afterCr && i + 1 == n)
+                            trailingCrAfterCr = i;
                         // An empty line: one LF, mapped to its whole break.
                         sink.Put('\n', i, i + 1 < n && text[i + 1] == '\n' ? i + 2 : i + 1);
                         afterCr = true;
@@ -327,7 +341,11 @@ public static class EscapeView
 
         incompleteFrom = n;
         if (kind == EscapeStateKind.InRun)
+        {
             runs?.Add((runStart, n));
+            if (trailingCrAfterCr >= 0)
+                incompleteFrom = trailingCrAfterCr;
+        }
         else if (kind == EscapeStateKind.InEscape)
         {
             if (stackedRun >= 0)

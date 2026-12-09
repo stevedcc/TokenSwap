@@ -191,10 +191,22 @@ public sealed class RunEscapedOutputTests : IDisposable
         RunRow("X2", [], @"x \" + LF, 10_000, "y", @"x \" + LF + Spaces(10_000) + "y", IsN: true),
     ];
 
+    /// <summary>
+    /// Review r1 (GLM I1): the child writes its escaped break (R12e) or its empty line too (R13e) with CR LF, and the PTY's
+    /// ONLCR prints each as CR CR LF. Built from R12 and R13d, so no escape is typed again.
+    /// </summary>
+    private static readonly Row[] CrLfRows =
+    [
+        Rows.Single(r => r.Name == "R12") with { Name = "R12e", Input = Rows.Single(r => r.Name == "R12").Input.Replace(LF, CR + LF), Onlcr = true },
+        Rows.Single(r => r.Name == "R13d") with { Name = "R13e", Input = Rows.Single(r => r.Name == "R13d").Input.Replace(LF, CR + LF), Onlcr = true },
+    ];
+
+    private static readonly Row[] AllRows = [.. Rows, .. CrLfRows];
+
     public static TheoryData<string, string> RowsAndWays()
     {
         var data = new TheoryData<string, string>();
-        foreach (var row in Rows)
+        foreach (var row in AllRows)
             foreach (var way in new[] { "token", "vault" })
                 data.Add(row.Name, way);
         return data;
@@ -211,7 +223,7 @@ public sealed class RunEscapedOutputTests : IDisposable
     [MemberData(nameof(RowsAndWays))]
     public void Run_EscapedRow_Masked(string name, string way)
     {
-        var row = Rows.Single(r => r.Name == name);
+        var row = AllRows.Single(r => r.Name == name);
         Vault(Fixtures.Keys);
         _pty.Onlcr = row.Onlcr;
         _pty.Child = _ => row.Input;

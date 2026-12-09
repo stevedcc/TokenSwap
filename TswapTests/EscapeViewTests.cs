@@ -312,4 +312,29 @@ public sealed class EscapeViewTests
         foreach (var text in new[] { "abc", @"C:\q", @"a\zb" })
             Assert.False(EscapeView.HoldsEscape(text), text);
     }
+
+    // -- review r1 (GLM I1): a child's CR LF behind a PTY --
+
+    [Fact]
+    public void Decode_CrCrLfAfterTheBackslash_OneLineBreak() =>
+        Spans(@"ab\" + CR + CR + LF + "  cd", "abcd", (0, 1), (1, 2), (8, 9), (9, 10));
+
+    [Fact]
+    public void Decode_CrCrLfEmptyLine_OneLineFeed() =>
+        Spans(@"a\" + CR + CR + LF + CR + CR + LF + "b", "a\nb", (0, 1), (5, 6), (8, 9));
+
+    [Fact]
+    public void Decode_CrCrWithoutLf_StillAnEmptyLine() =>
+        Spans(@"a\" + CR + CR + "b", "a\nb", (0, 1), (3, 4), (4, 5));
+
+    [Fact]
+    public void Decode_FromInRunAfterCr_CrLfIsTheSameBreak() =>
+        SpansFrom(CR + LF + "b", InRun(true), "b", (2, 3));
+
+    [Fact]
+    public void IncompleteFrom_ACrAfterACrAtTheEnd_HeldFromIt()
+    {
+        Assert.Equal(4, EscapeView.IncompleteFrom(@"ab\" + CR + CR, EscapeState.Start));
+        Assert.Equal(6, EscapeView.IncompleteFrom(@"ab\" + CR + CR + LF, EscapeState.Start));
+    }
 }

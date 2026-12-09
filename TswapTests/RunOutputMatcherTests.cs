@@ -337,7 +337,7 @@ public sealed class RunOutputMatcherTests : IDisposable
 
     // -- the split matrix at matcher level (empty index) --
 
-    public static TheoryData<string> MatrixRows => new(SplitRows.Select(r => r.Row));
+    public static TheoryData<string> MatrixRows => new(AllSplitRows.Select(r => r.Row));
 
     private static readonly (string Row, string Fixture, string Input, string Expected)[] SplitRows =
     [
@@ -358,11 +358,18 @@ public sealed class RunOutputMatcherTests : IDisposable
         ("R12d", "l2", @"y: ""caf\xe9-sec\" + CR + LF + "    " + @"ret-\U0001F600""", @"y: ""[REDACTED: l2]"""),
     ];
 
+    /// <summary>Review r1 (GLM I1): R12 as a PTY prints a child's CR LF escaped break, CR CR LF (built from R12's input).</summary>
+    private static readonly (string Row, string Fixture, string Input, string Expected)[] AllSplitRows =
+    [
+        .. SplitRows,
+        ("R12e", "l2", SplitRows.Single(r => r.Row == "R12").Input.Replace(LF, CR + CR + LF), SplitRows.Single(r => r.Row == "R12").Expected),
+    ];
+
     [Theory]
     [MemberData(nameof(MatrixRows))]
     public void SplitMatrix_EmptyIndex(string row)
     {
-        var (_, fixture, input, expected) = SplitRows.Single(r => r.Row == row);
+        var (_, fixture, input, expected) = AllSplitRows.Single(r => r.Row == row);
         var value = fixture == "tok" ? Tok : L2;
         var forms = Variants(value, fixture);
         var m = Composite(EmptyIndex(), forms);
