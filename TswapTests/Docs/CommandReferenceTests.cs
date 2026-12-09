@@ -479,6 +479,7 @@ internal static class SudoTableDrive
         {
             results["extract rule add"] = R(x.Run("", "extract", "rule", "add", "key-word", "zz"));
             results["extract rule remove"] = R(x.Run("", "extract", "rule", "remove", "key-word", "zz"));
+            results["extract rule set"] = R(x.Run("", "extract", "rule", "set", "ptrace-check", "refuse")); // brief B3d (#171), D5
             var list = x.Run("", "extract", "rule", "list");
             results["extract rule list"] = R(list, list.Exit == 0 && list.Out.Contains("Operator rules file: (none)", StringComparison.Ordinal));
         }

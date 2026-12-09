@@ -1292,7 +1292,7 @@ snake_case JSON, as `broker.json` uses. There are exactly two:
 
 | File | May hold | Trust |
 |---|---|---|
-| **operator rules file** `/etc/tswap/detection-rules.json` (Linux, macOS) | `key_words`, `value_prefixes`, `exclude_keys`, `exclude_paths`, `attach_settings` (see "Settings beside a secret") | root-owned, written only by `sudo tswap extract rule add|remove|move`; in the proved initial user and mount namespaces (R5) the agent can't write, delete or replay it (brief decision 1, ruling R4) |
+| **operator rules file** `/etc/tswap/detection-rules.json` (Linux, macOS) | `key_words`, `value_prefixes`, `exclude_keys`, `exclude_paths`, `attach_settings` (see "Settings beside a secret"); since brief B3d, `attach_ptrace_check`, `attach_allow_terminals`, `attach_terminal_variables`, `attach_terminal_programs` (`rule add|move attach-setting`'s policy) | root-owned, written only by `sudo tswap extract rule add|remove|move|set`; in the proved initial user and mount namespaces (R5) the agent can't write, delete or replay it (brief decision 1, ruling R4) |
 | **repository file** `.tswap/detection.json` at the root of the input's git work tree (none outside one) | `key_words` only | widen-only, agent-writable; any other key is exit 1: `.tswap/detection.json: '<key>' isn't allowed here; value prefixes and exclusions go in tswap's own rules (sudo tswap extract rule add …).` |
 
 The name `detection-rules.json` keeps the root file distinct from the repository's `detection.json` and says what it
@@ -1378,7 +1378,9 @@ can write may hold one.
 - **Precedence.** Words and prefixes are the union of the built-in lists, the operator file's and the repository
   file's. Exclusions are X plus the operator file's, applied as the precedence table says (they never silence a V or
   F hit; GLM r6 I4). No file removes a built-in
-  rule (as in T68b).
+  rule (as in T68b). (Brief B3d: that holds for key words, prefixes and exclusions; for `rule add|move
+  attach-setting`'s terminal markers, the owner's 2026-12-09 decision lets an `attach_allow_terminals` entry lift one,
+  see `docs/briefs/b3d-attach-policy.md`.)
 - **Validation fails closed** (exit 1, naming the file, the list and the index):
   - a malformed file or an unknown key;
   - an empty or non-printable entry;
