@@ -1437,6 +1437,8 @@ this order:
   `sudo sysctl -w dev.tty.legacy_tiocsti=0` and keep it in a file under `/etc/sysctl.d/`;
 - a controlling terminal, and this command in its foreground: run it directly from an interactive shell, not in the
   background (`&`), not in a pipeline (`… | cat`, `echo … |`), and not under a wrapper that starts its own process group;
+  sudo must be the job's leader, so run `sudo tswap …` at the prompt itself, not through a shell function, `env sudo`,
+  `nice sudo` or a script;
 - no terminal multiplexer, editor terminal or terminal that other programs can type into, in the processes this
   command and its terminal run under (its own parents, and the terminal's session leader and its parents, up to
   PID 1). Refused: tmux (its processes are named `tmux: server` and `tmux: client`), screen, zellij, dtach, abduco,
@@ -1465,9 +1467,10 @@ if you have to open the file or the repository to find it, cancel, and take it f
 empty line or Ctrl+D cancels (`cancelled; nothing was recorded.`). A pasted answer, or one holding any character
 outside printable ASCII (an escape sequence a terminal sends in reply to a query included), refuses: type the value by
 hand. A typed value that differs from the file's refuses without saying either one. Ctrl+Z, then `fg`, ends the read
-(`the terminal was taken over during the read; nothing was recorded.`): run it again. After any signal that ends the
-process without a handler (`SIGKILL`, and also `SIGUSR1`, `SIGALRM` and the like) or a power loss during the prompt, the
-terminal stays in the prompt's mode with bracketed paste on and nothing is recorded; `reset` puts it right.
+(`the terminal was taken over during the read; nothing was recorded.`): run it again. A read that ends early discards
+what was typed and not yet read. After a signal that ends the process without a handler (`SIGKILL`, say) or a power loss
+during the prompt, it doesn't: the terminal stays in the prompt's mode with bracketed paste on, nothing is recorded,
+and `reset` puts it right.
 
 **The record line.** Once the entry is written, tswap shows it on the terminal only, never on stdout or stderr:
 `Recorded <location> = <value>, beside <key path>[, <key path>…].` (or `beside no secret yet (it attaches once one is
@@ -1476,8 +1479,10 @@ attach_settings in <rules file>.` (or `Moved … in attach_settings in …`) wit
 with the same value changes nothing (`… already holds this value in attach_settings; nothing changed.`); with another
 value it keeps the entry's `id` and replaces its MAC. If the entry was written but a line couldn't be shown, the exit is
 3 (`… was recorded in attach_settings, but its confirmation couldn't be shown; check it with tswap extract rule list.`).
-Afterwards, `sudo -k` ends the terminal's sudo ticket. sudo's I/O logging (`log_input`, `log_output`, `log_tty`), where
-it is on, records the typed value and the record line. These sudo facts are classic sudo's; sudo-rs hasn't been checked.
+Run `sudo -k` before letting an agent work in that terminal and after a `rule add`: while the terminal's sudo ticket is
+live, an agent in the same session can start the command itself and raise the real prompt under a question of its own
+(see below). sudo's I/O logging (`log_input`, `log_output`, `log_ttyin`, `log_ttyout`), where it is on, records the
+typed value and the record line. These sudo facts are classic sudo's; sudo-rs hasn't been checked.
 
 **After a clone moved.** Before any run at the new place, `rule move` keeps the label and the next run attaches. If you
 `rule add` the new location instead, the field the old entry wrote keeps its label `extract:<old id>` and the run keeps
@@ -1499,7 +1504,10 @@ both:
    agent knows.
 
 Where either fails, an agent can run the command in a pty it controls and type the value it read from the file: every
-check passes there. tswap doesn't defend against that; a sandbox or an MCP layer does. The details, and what the
+check passes there. tswap doesn't defend against that; a sandbox or an MCP layer does. And while the terminal's sudo
+ticket is live, an agent in the same session can start the command itself, take the terminal's foreground and draw a
+question of its own over the real prompt: what you type in answer is compared, and recorded if the agent planted it.
+Run `sudo -k` before letting an agent work in that terminal, and after a `rule add`. The details, and what the
 checks can't detect, are in [security-model.md](security-model.md#typing-an-attach-entry-what-rule-add-establishes).
 
 ### Taking a stored value back

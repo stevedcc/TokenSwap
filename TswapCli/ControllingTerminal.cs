@@ -304,7 +304,11 @@ internal static partial class ControllingTerminal
             var finished = false;
             var stopped = 0;
 
-            void Restore() => _termios.Set(_fd, TcsaNow, saved);
+            // Review r2 (MiMo F1; controller ruling 2026-12-09, a deliberate fail-closed change from the brief's TCSANOW,
+            // as #295's ReadSecret resume): every abnormal restore (a fatal signal's handler, the resume's take-over)
+            // flushes, so a part line typed before it never reaches what reads the terminal next (under sudo's !use_pty,
+            // the operator's shell and its history).
+            void Restore() => _termios.Set(_fd, TcsaFlush, saved);
 
             void Resumed()
             {
@@ -343,6 +347,7 @@ internal static partial class ControllingTerminal
         private TerminalAnswer ReadInMode(string prompt, byte[] saved, ref int stopped, int pipeRead, Lock gate, ref bool finished)
         {
             var mode = AnswerMode(saved);
+            var completed = false;
             try
             {
                 // Step 3: TCSAFLUSH drops anything typed before the prompt; a failure is a cancel (nothing read with echo on).
@@ -365,16 +370,18 @@ internal static partial class ControllingTerminal
                     Zero(line.Line!);
                     return new(AnswerOutcome.TakenOver, null);
                 }
+                completed = true;
                 return line;
             }
             finally
             {
-                // Step 6, every exit path: paste off, the saved settings, the Enter the terminal didn't echo.
+                // Step 6, every exit path: paste off, the saved settings, the Enter the terminal didn't echo. Review r2
+                // (MiMo F1): TCSANOW only after a line read normally; every other exit flushes what was typed.
                 lock (gate)
                 {
                     finished = true;
                     WriteRaw(PasteOff);
-                    _termios.Set(_fd, TcsaNow, saved);
+                    _termios.Set(_fd, completed ? TcsaNow : TcsaFlush, saved);
                     WriteRaw("\n"u8);
                 }
             }
@@ -415,12 +422,15 @@ internal static partial class ControllingTerminal
                         break;
                     if (length == buffer.Length)
                     {
-                        var bigger = new byte[buffer.Length * 2];
+                        var bigger = new byte[(int)Math.Min((long)buffer.Length * 2, TswapCore.Extract.ExtractInputs.MaxFileBytes + 1)];
                         buffer.CopyTo(bigger, 0);
                         CryptographicOperations.ZeroMemory(buffer);
                         buffer = bigger;
                     }
                     buffer[length++] = one[0];
+                    // Review r2 (GLM M5): no answer is longer than a file extract reads; past that, a cancel.
+                    if (length > TswapCore.Extract.ExtractInputs.MaxFileBytes)
+                        return null;
                 }
                 if (length > 0 && buffer[length - 1] == (byte)'\r')
                     length--;

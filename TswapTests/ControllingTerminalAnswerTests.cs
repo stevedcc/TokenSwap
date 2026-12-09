@@ -131,6 +131,61 @@ public sealed class ControllingTerminalAnswerTests : IDisposable
         Assert.True(Flag(before, 0) == Flag(Terminal.Attr(), 0) && Flag(before, 12) == Flag(Terminal.Attr(), 12), "flags put back");
     }
 
+    /// <summary>
+    /// Review r2 (MiMo F1; controller ruling 2026-12-09): a read that doesn't end normally restores the terminal with
+    /// TCSAFLUSH, so a part line typed before it ends never reaches whatever reads the terminal next (under sudo's
+    /// !use_pty, the operator's shell and its history).
+    /// </summary>
+    [LinuxTheory]
+    [InlineData("cont")]
+    [InlineData("exception")]
+    public async Task Interrupted_FlushesTypedInput(string how)
+    {
+        // The read's poll is held, so a typed line stays unread; the test waits until the line discipline holds it (a pty
+        // hands typed bytes over asynchronously, so acting at once could flush before they arrive) and then ends the read.
+        var termios = new ObservedTermios();
+        var calls = new RecordingCalls { GatedPoll = true, PollThrowsOnRelease = how == "exception" };
+        using var tty = ControllingTerminal.UnixTty.OpenPath(Terminal.TerminalPath, termios, foreground: () => true, answerCalls: calls)!;
+
+        var read = Task.Run(() => tty.ReadAnswer(Prompt));
+        Assert.True(termios.FirstSet.Wait(Wait), "the read never set its terminal mode");
+        Terminal.Type("typed\n");
+        var until = DateTime.UtcNow + Wait;
+        while (Terminal.InputQueued() == 0)
+            Assert.True(DateTime.UtcNow < until, "the typed line never reached the terminal side");
+        if (how == "cont")
+        {
+            Assert.Equal(0, kill(Environment.ProcessId, SigCont));
+            Assert.True(termios.SecondSet.Wait(Wait), "the resume handler never restored the settings");
+            calls.PollThrows.Set(); // the poll then answers "the pipe is readable", as the handler's byte makes it
+            Assert.Equal(AnswerOutcome.TakenOver, (await read.WaitAsync(Wait)).Outcome);
+            // The mode, the resume handler's restore and the finally's restore: every one flushes.
+            Assert.True(termios.Whens.Count >= 3 && termios.Whens.All(w => w == 2), "a restore didn't flush");
+        }
+        else
+        {
+            calls.PollThrows.Set();
+            await Assert.ThrowsAsync<IOException>(() => read.WaitAsync(Wait));
+        }
+        Terminal.Type("\n"); // ends whatever line is queued on the terminal side
+        var next = Terminal.ReadTerminalLine(Wait);
+        Assert.True(next == "\n", $"{how}: the typed line survived the read");
+    }
+
+    [LinuxFact]
+    public async Task LongLine_Cancels()
+    {
+        var calls = new EndlessCalls();
+        var termios = new ObservedTermios();
+        using var tty = ControllingTerminal.UnixTty.OpenPath(Terminal.TerminalPath, termios, foreground: () => true, answerCalls: calls)!;
+
+        var answer = await Task.Run(() => tty.ReadAnswer(Prompt)).WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.Equal(AnswerOutcome.EndOfInput, answer.Outcome);
+        Assert.Null(answer.Line);
+        Assert.True(calls.Reads <= TswapCore.Extract.ExtractInputs.MaxFileBytes + 1, "the read stopped at the cap");
+    }
+
     [LinuxTheory]
     [InlineData(false)]
     [InlineData(null)]
@@ -360,6 +415,26 @@ public sealed class ControllingTerminalAnswerTests : IDisposable
         public int Set(int fd, int when, ReadOnlySpan<byte> termios) => inner.Set(fd, when, termios);
     }
 
+    /// <summary>Review r2 (GLM M5): a terminal that answers 'x' for ever, with no line end.</summary>
+    private sealed class EndlessCalls : ControllingTerminal.UnixTty.IAnswerCalls
+    {
+        private readonly ControllingTerminal.UnixTty.IAnswerCalls _inner = ControllingTerminal.UnixTty.LibcAnswerCalls.Instance;
+        public long Reads;
+
+        public int Pipe2(Span<int> fds, int flags) => _inner.Pipe2(fds, flags);
+
+        public int Poll(int fd, int pipeReadFd) => 1;
+
+        public int Read(int fd, Span<byte> into)
+        {
+            Reads++;
+            into[0] = (byte)'x';
+            return 1;
+        }
+
+        public int Write(int fd, ReadOnlySpan<byte> bytes) => _inner.Write(fd, bytes);
+    }
+
     /// <summary>The default calls, recording the self-pipe's fds; optionally the first read throws.</summary>
     private sealed class RecordingCalls : ControllingTerminal.UnixTty.IAnswerCalls
     {
@@ -375,7 +450,20 @@ public sealed class ControllingTerminalAnswerTests : IDisposable
             return result;
         }
 
-        public int Poll(int fd, int pipeReadFd) => _inner.Poll(fd, pipeReadFd);
+        /// <summary>
+        /// With <see cref="GatedPoll"/>, the poll waits for <see cref="PollThrows"/>, then throws (an exception mid-read)
+        /// when <see cref="PollThrowsOnRelease"/>, or else answers that the self-pipe is readable (a take-over).
+        /// </summary>
+        public bool GatedPoll, PollThrowsOnRelease;
+        public ManualResetEventSlim PollThrows { get; } = new();
+
+        public int Poll(int fd, int pipeReadFd)
+        {
+            if (!GatedPoll)
+                return _inner.Poll(fd, pipeReadFd);
+            Assert.True(PollThrows.Wait(Wait), "the test never released the poll");
+            return PollThrowsOnRelease ? throw new IOException("poll failed") : 2;
+        }
 
         public int Read(int fd, Span<byte> into) => ThrowOnRead ? throw new IOException("read failed") : _inner.Read(fd, into);
 

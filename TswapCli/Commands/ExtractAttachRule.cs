@@ -142,9 +142,10 @@ internal static class ExtractAttachRule
                 }
             }
         }
-        catch (Exception ex) when (recorded && ex is not OperationCanceledException)
+        catch (Exception ex) when (recorded)
         {
-            // D1.7 (GLM r2 M3): after the rename, any failure is this exit 3, never the catch-all's "nothing was changed".
+            // D1.7 (GLM r2 M3): after the rename, any failure is this exit 3, never the catch-all's "nothing was changed"; a
+            // cancellation too (review r2, MiMo F3: the entry is written whatever ended the command).
             throw new TswapException(recordedNotShown, 3, ex);
         }
     }

@@ -153,6 +153,20 @@ public sealed class AttachRuleAddTests : IDisposable
         TextAssert.Has(f.Terminal.Text, $"Recorded {f.Location()} = {Url}, beside token.\n");
     }
 
+    /// <summary>Review r2 (GLM M4): the command zeroes the typed answer's bytes, on success and on a refusal.</summary>
+    [LinuxFact]
+    public void Answer_Zeroed()
+    {
+        using var f = new AddFixture();
+        f.Write("a.yaml", Chart);
+        f.Terminal.Answer(Url);
+        Assert.Equal(0, f.Add(f.Location()).Exit);
+        f.Terminal.Answer(Url + "x");
+        Assert.Equal(1, f.Add(f.Location()).Exit);
+        Assert.True(f.Terminal.Handed.Count == 2 && f.Terminal.Handed.All(b => b.Length > 0 && b.All(x => x == 0)),
+            "the typed answers were zeroed");
+    }
+
     [LinuxFact]
     public void Prompt_Exact()
     {
@@ -182,6 +196,8 @@ public sealed class AttachRuleAddTests : IDisposable
     [InlineData("1b5b3230307e")]
     [InlineData("09")]
     [InlineData("7f")]
+    [InlineData("80")]
+    [InlineData("ff")]
     public void Pasted(string hex)
     {
         using var f = new AddFixture();
@@ -406,6 +422,17 @@ public sealed class AttachRuleAddTests : IDisposable
             Assert.Equal(3, run.Exit);
             TextAssert.Has(run.Err, ExtractAttachRule.RecordedNotShown(f.Location()));
             TextAssert.Lacks(run.Err, "internal error");
+            Assert.Single(f.Entries());
+        }
+        // review r2 (MiMo F3): an OperationCanceledException after the rename is RecordedNotShown too (D1.7: any exception)
+        using (var f = new AddFixture())
+        {
+            f.Write("a.yaml", Chart);
+            f.Terminal.Answer(Url);
+            ExtractAttachRule.AfterRename = () => throw new OperationCanceledException();
+            var run = f.Add(f.Location());
+            Assert.Equal(3, run.Exit);
+            TextAssert.Has(run.Err, ExtractAttachRule.RecordedNotShown(f.Location()));
             Assert.Single(f.Entries());
         }
     }

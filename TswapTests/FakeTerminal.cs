@@ -63,6 +63,9 @@ internal sealed class FakeTerminal(params string[] lines) : ITerminal
     /// <summary>Brief B3c (#171): how many times <see cref="ReadAnswer"/> was called.</summary>
     public int AnswerReads { get; private set; }
 
+    /// <summary>Brief B3c (#171), review r2: every line buffer <see cref="ReadAnswer"/> handed out (the caller zeroes them).</summary>
+    public List<byte[]> Handed { get; } = [];
+
     /// <summary>Brief B3c (#171): what <see cref="SessionId"/> answers (null: it can't be read).</summary>
     public int? Session { get; set; } = 4242;
 
@@ -83,7 +86,11 @@ internal sealed class FakeTerminal(params string[] lines) : ITerminal
         var answer = Answers.TryDequeue(out var next) ? next : new TerminalAnswer(AnswerOutcome.EndOfInput, null);
         _text.Append("\x1b[?2004l\n");
         _promptStart = _text.Length;
-        return answer.Line is { } line ? answer with { Line = (byte[])line.Clone() } : answer;
+        if (answer.Line is not { } line)
+            return answer;
+        var handed = (byte[])line.Clone();
+        Handed.Add(handed);
+        return answer with { Line = handed };
     }
 
     public int? SessionId() => Session;

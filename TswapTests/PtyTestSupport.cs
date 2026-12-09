@@ -21,8 +21,12 @@ internal sealed class ObservedTermios : ControllingTerminal.UnixTty.ITermiosCall
 
     public int Get(int fd, Span<byte> termios) => Pty.GetAttr(fd, termios);
 
+    /// <summary>Brief B3c (#171), review r2: each tcsetattr's optional action, in order (0 TCSANOW, 2 TCSAFLUSH).</summary>
+    public System.Collections.Concurrent.ConcurrentQueue<int> Whens { get; } = new();
+
     public int Set(int fd, int when, ReadOnlySpan<byte> termios)
     {
+        Whens.Enqueue(when);
         var result = Pty.SetAttr(fd, when, termios);
         switch (Interlocked.Increment(ref _sets))
         {
@@ -115,6 +119,32 @@ internal sealed class Pty : IDisposable
 
     /// <summary>Brief B3c (#171): sets the terminal side's termios buffer (TCSANOW).</summary>
     public void SetAttr(byte[] t) => Assert.Equal(0, SetAttr(_terminal, TcsaNow, t));
+
+    /// <summary>
+    /// Brief B3c (#171), review r2: one line read on the terminal side (what a shell would read next), within
+    /// <paramref name="wait"/>; null when none arrived. The caller types the line end that completes it.
+    /// </summary>
+    public string? ReadTerminalLine(TimeSpan wait)
+    {
+        PollFd[] fds = [new() { Fd = _terminal, Events = 1 }]; // POLLIN
+        if (poll(fds, 1, (int)wait.TotalMilliseconds) <= 0)
+            return null;
+        var buffer = new byte[4096];
+        var n = (int)read(_terminal, buffer, (nuint)buffer.Length);
+        return n <= 0 ? null : Encoding.UTF8.GetString(buffer, 0, n);
+    }
+
+    /// <summary>
+    /// Brief B3c (#171), review r2: the bytes of complete lines queued on the terminal side (TIOCINQ), so a test waits on a
+    /// typed line reaching the line discipline (a pty hands it over asynchronously) before it acts on it.
+    /// </summary>
+    public int InputQueued()
+    {
+        Assert.Equal(0, ioctl(_terminal, 0x541B, out var count)); // TIOCINQ (asm-generic/ioctls.h: FIONREAD)
+        return count;
+    }
+
+    [DllImport("libc", SetLastError = true)] private static extern int ioctl(int fd, nuint request, out int value);
 
     /// <summary>Brief B3c (#171): writes raw bytes on the controller side, as typed.</summary>
     public void TypeBytes(params byte[] bytes) => Assert.Equal(bytes.Length, (int)write(_controller, bytes, (nuint)bytes.Length));
