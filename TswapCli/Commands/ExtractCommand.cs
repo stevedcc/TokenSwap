@@ -15,7 +15,7 @@ internal sealed class ExtractCommand : ICliCommand
     public string Name => "extract";
 
     public string HelpUsage =>
-        "extract [--dry-run] [--json] [--prefix P] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text>";
+        "extract [--dry-run] [--json] [--prefix P] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text> | extract rule move attach-setting <old> <new>";
 
     public string Description => "Find secrets in YAML and JSON files (never prints a value)";
 
@@ -38,9 +38,6 @@ internal sealed class ExtractCommand : ICliCommand
 
     public const string HelpSentence =
         "A rule is a word or a short prefix, never a whole value: it sits in argv, your shell history and a world-readable file.";
-
-    public const string NotInThisVersion =
-        "'tswap extract rule add attach-setting' and 'rule move' aren't in this version: they need the vault. Nothing was read or written.";
 
     public const string WindowsRefusal =
         "extract's operator rules aren't supported on Windows: tswap can't yet check that a file there can be changed only by administrators.";
@@ -718,7 +715,8 @@ internal sealed class ExtractCommand : ICliCommand
 
     private string RuleUsage(CommandContext ctx) =>
         $"{ctx.Prefix} extract rule list | sudo {ctx.Prefix} extract rule <add|remove> <key-word|value-prefix|exclude-key|exclude-path> <text> | " +
-        $"sudo {ctx.Prefix} extract rule remove attach-setting <location>\n{HelpSentence}";
+        $"sudo {ctx.Prefix} extract rule remove attach-setting <location> | sudo {ctx.Prefix} extract rule add attach-setting <location> | " +
+        $"sudo {ctx.Prefix} extract rule move attach-setting <old location> <new location>\n{HelpSentence}";
 
     private int Rule(CommandContext ctx, string[] args)
     {
@@ -727,11 +725,11 @@ internal sealed class ExtractCommand : ICliCommand
             ctx.Console.Out.WriteLine($"Usage: {RuleUsage(ctx)}");
             return 0;
         }
-        if (args is ["move", ..])
-            throw new TswapException(NotInThisVersion);
-        // Brief B3c (#171), D1: rule add attach-setting is its own command (the checks, the vault, the terminal).
+        // Brief B3c (#171), D1 and D7: rule add|move attach-setting are their own command (the checks, the vault, the terminal).
         if (args is ["add", "attach-setting", var attachLocation])
             return ExtractAttachRule.Add(ctx, attachLocation);
+        if (args is ["move", "attach-setting", var oldLocation, var newLocation])
+            return ExtractAttachRule.Move(ctx, oldLocation, newLocation);
         string? list = null;
         bool add = false;
         switch (args)

@@ -101,8 +101,37 @@ public sealed class AttachRuleTemplatesTests
         });
     }
 
-    /// <summary>Task 5 adds rule move's producers here.</summary>
-    internal static IEnumerable<(string Name, Func<AddFixture, (TswapException? Error, string Out)> Run)> MoveProducers() => [];
+    /// <summary>rule move's producers (Task 5): an entry at L1, the clone at L2.</summary>
+    internal static IEnumerable<(string Name, Func<AddFixture, (TswapException? Error, string Out)> Run)> MoveProducers()
+    {
+        static (string L1, string L2) Clone(AddFixture f, string second = Chart)
+        {
+            f.Write("a/a.yaml", Chart);
+            f.Write("b/a.yaml", second);
+            f.Terminal.Answer(Url);
+            Assert.Null(f.Dispatch("add", "attach-setting", f.Location("a/a.yaml")).Error);
+            return (f.Location("a/a.yaml"), f.Location("b/a.yaml"));
+        }
+        yield return ("moved", f =>
+        {
+            var (l1, l2) = Clone(f);
+            f.Terminal.Answer(Url);
+            return f.Dispatch("move", "attach-setting", l1, l2);
+        });
+        yield return ("mac-mismatch", f =>
+        {
+            var (l1, l2) = Clone(f, Chart.Replace(Url, "https://auth.example.com/oauth/other", StringComparison.Ordinal));
+            f.Terminal.Answer("https://auth.example.com/oauth/other");
+            return f.Dispatch("move", "attach-setting", l1, l2);
+        });
+        yield return ("rules-changed", f =>
+        {
+            var (l1, l2) = Clone(f);
+            f.Terminal.OnRead = () => f.Rules.WithFile("{}");
+            f.Terminal.Answer(Url);
+            return f.Dispatch("move", "attach-setting", l1, l2);
+        });
+    }
 
     [LinuxFact]
     public void EachProduced_NoneExtra()

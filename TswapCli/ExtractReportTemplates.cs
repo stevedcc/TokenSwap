@@ -367,6 +367,10 @@ internal static class ReportTemplates
         "<x> can't have an attach entry: the value there can't be held in a field. Nothing was recorded.",
         "Added '<x>' to attach_settings in <x>.",
         "'<x>' already holds this value in attach_settings; nothing changed.",
+        // Brief B3c (#171), D7: rule move's.
+        "the value typed doesn't match the value recorded for <x>, or the vault key changed; nothing was recorded. Use rule add at the new location.",
+        "the rules changed while rule move ran; nothing was recorded. Run it again.",
+        "Moved '<x>' to '<x>' in attach_settings in <x>.",
     ];
 
     /// <summary>The attach-entry reasons, normalised to <c>&lt;r&gt;</c>.</summary>
@@ -378,7 +382,7 @@ internal static class ReportTemplates
 
     private static List<string> BuildExceptions()
     {
-        const string ScanUsage = "Usage: tswap extract [--dry-run] [--json] [--prefix P] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text>";
+        const string ScanUsage = "Usage: tswap extract [--dry-run] [--json] [--prefix P] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text> | extract rule move attach-setting <old> <new>";
         var lines = new List<string>
         {
             Commands.ExtractCommand.PrivilegeRefusal, Commands.ExtractCommand.PrefixEmpty, ScanUsage,
@@ -386,9 +390,9 @@ internal static class ReportTemplates
             string.Format(ExtractPlan.VerifyFailedFormat, "<x>"),
             "The vault changed while extract ran ('<x>'); nothing was written. Run extract again.", ExtractWrite.VaultStageFailed,
             ExtractWrite.VaultWriteFailed,
-            "Usage: tswap extract rule list | sudo tswap extract rule <add|remove> <key-word|value-prefix|exclude-key|exclude-path> <text> | sudo tswap extract rule remove attach-setting <location>\n"
+            "Usage: tswap extract rule list | sudo tswap extract rule <add|remove> <key-word|value-prefix|exclude-key|exclude-path> <text> | sudo tswap extract rule remove attach-setting <location> | sudo tswap extract rule add attach-setting <location> | sudo tswap extract rule move attach-setting <old location> <new location>\n"
                 + Commands.ExtractCommand.HelpSentence,
-            Commands.ExtractCommand.NotInThisVersion, Commands.ExtractCommand.WindowsRefusal, Commands.ExtractCommand.ForeignNamespaceRefusal,
+            Commands.ExtractCommand.WindowsRefusal, Commands.ExtractCommand.ForeignNamespaceRefusal,
             Commands.ExtractCommand.KernelRefusal,
             "The 'extract rule add' command requires sudo.\nRun: sudo tswap extract rule add ...",
             "<x>: no such file or folder; nothing was read.",
@@ -403,6 +407,10 @@ internal static class ReportTemplates
             AttachRuleChecks.NoInvokingUserRefusal, AttachRuleChecks.TiocstiRefusal, AttachRuleChecks.NoTerminalRefusal,
             AttachRuleChecks.ForegroundRefusal, AttachRuleChecks.MultiplexerRefusal, AttachRuleChecks.ChainUnreadableRefusal,
             AttachRuleChecks.ArchitectureRefusal,
+            // Brief B3c (#171), D7: rule move's refusals before the vault opens.
+            AttachRuleChecks.MoveSameRefusal, "<x> has no attach entry; nothing was recorded.",
+            "<x> has an attach entry already; remove it first or use rule add there. Nothing was recorded.",
+            "The 'extract rule move' command requires sudo.\nRun: sudo tswap extract rule move ...",
         };
         string[] validation =
         [

@@ -172,10 +172,13 @@ public class ExtractRuleCommandTests
 
     private const string Usage =
         "Usage: tswap extract rule list | sudo tswap extract rule <add|remove> <key-word|value-prefix|exclude-key|exclude-path> <text> | " +
-        "sudo tswap extract rule remove attach-setting <location>\n" + ExtractCommand.HelpSentence;
+        "sudo tswap extract rule remove attach-setting <location> | sudo tswap extract rule add attach-setting <location> | " +
+        "sudo tswap extract rule move attach-setting <old location> <new location>\n" + ExtractCommand.HelpSentence;
 
     // Brief B3c (#171): declared before ExceptionRowList, which reads it during static initialisation.
     private static readonly string[] AttachAdd = ["add", "attach-setting", "/srv/a.yaml#token_url@1"];
+    private const string L1 = "/srv/a/a.yaml#token_url@1", L2 = "/srv/b/a.yaml#token_url@1";
+    private static readonly string[] AttachMove = ["move", "attach-setting", L1, L2];
 
     /// <summary>Every refusal the <c>rule</c> commands throw; Task 8's drift test replays them.</summary>
     internal static readonly IReadOnlyList<ExceptionRow> ExceptionRowList =
@@ -185,7 +188,6 @@ public class ExtractRuleCommandTests
         new("usage-missing-text", ["add", "key-word"], null, Usage),
         new("usage-kind", ["add", "nonsense", "x"], null, Usage),
         new("usage-remove-attach", ["remove", "attach-setting"], null, Usage),
-        new("not-in-this-version-move", ["move", "attach-setting", "/a#k@1", "/b#k@1"], null, ExtractCommand.NotInThisVersion),
         new("windows", ["add", "key-word", "zz"], f => f.Platform = ProcessHardening.Platform.Windows, ExtractCommand.WindowsRefusal),
         new("r5-foreign", ["list"], f => f.Calls = FakeNamespaceCalls.ForeignUser(), ExtractCommand.ForeignNamespaceRefusal),
         new("r5-kernel", ["add", "key-word", "zz"], f => f.Calls = new FakeNamespaceCalls { OpenErrno = 38 }, ExtractCommand.KernelRefusal),
@@ -294,6 +296,24 @@ public class ExtractRuleCommandTests
             FakeProcessTable.Clean().With(900, 1, environ: null)), AttachRuleChecks.ChainUnreadableRefusal),
         new("attach-architecture", AttachAdd, f => Attach(f, then: () => AttachRuleChecks.Architecture = () => Architecture.Wasm),
             AttachRuleChecks.ArchitectureRefusal),
+        // Brief B3c (#171), D7: rule move's refusals before the vault opens.
+        new("attach-move-same", ["move", "attach-setting", L1, L1], f => Attach(f), AttachRuleChecks.MoveSameRefusal),
+        new("attach-move-no-old", AttachMove, f =>
+        {
+            Attach(f);
+            f.WriteRules("{}");
+        }, L1 + " has no attach entry; nothing was recorded."),
+        new("attach-move-new-taken", AttachMove, f =>
+        {
+            Attach(f);
+            f.WriteRules($$"""{"attach_settings": [{"id": "0123456789abcdef", "location": "{{L1}}", "value_mac": "{{Mac}}"},""" +
+                $$"""{"id": "fedcba9876543210", "location": "{{L2}}", "value_mac": "{{Mac}}"}]}""");
+        }, L2 + " has an attach entry already; remove it first or use rule add there. Nothing was recorded."),
+        new("requires-move", AttachMove, f =>
+        {
+            Attach(f);
+            f.Machine.Sudo = false;
+        }, "The 'extract rule move' command requires sudo.\nRun: sudo tswap extract rule move ...", NeedsUnprivileged: true),
         new("attach-rules-untrusted", AttachAdd, f =>
         {
             Attach(f);
