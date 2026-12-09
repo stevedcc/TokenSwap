@@ -312,29 +312,79 @@ public sealed class EscapeViewTests
         foreach (var text in new[] { "abc", @"C:\q", @"a\zb" })
             Assert.False(EscapeView.HoldsEscape(text), text);
     }
+    // -- review r1 (GLM I1) and r2 (MiMo F1, F2): CR CR LF inside a run, read both ways --
 
-    // -- review r1 (GLM I1): a child's CR LF behind a PTY --
-
-    [Fact]
-    public void Decode_CrCrLfAfterTheBackslash_OneLineBreak() =>
-        Spans(@"ab\" + CR + CR + LF + "  cd", "abcd", (0, 1), (1, 2), (8, 9), (9, 10));
-
-    [Fact]
-    public void Decode_CrCrLfEmptyLine_OneLineFeed() =>
-        Spans(@"a\" + CR + CR + LF + CR + CR + LF + "b", "a\nb", (0, 1), (5, 6), (8, 9));
-
-    [Fact]
-    public void Decode_CrCrWithoutLf_StillAnEmptyLine() =>
-        Spans(@"a\" + CR + CR + "b", "a\nb", (0, 1), (3, 4), (4, 5));
-
-    [Fact]
-    public void Decode_FromInRunAfterCr_CrLfIsTheSameBreak() =>
-        SpansFrom(CR + LF + "b", InRun(true), "b", (2, 3));
-
-    [Fact]
-    public void IncompleteFrom_ACrAfterACrAtTheEnd_HeldFromIt()
+    private static void MergedSpansFrom(string text, EscapeState from, string expectedView, params (int Start, int End)[] spans)
     {
-        Assert.Equal(4, EscapeView.IncompleteFrom(@"ab\" + CR + CR, EscapeState.Start));
-        Assert.Equal(6, EscapeView.IncompleteFrom(@"ab\" + CR + CR + LF, EscapeState.Start));
+        var capacity = from.Carried.Length + text.Length;
+        var view = new char[capacity];
+        var rawStart = new int[capacity];
+        var rawEnd = new int[capacity];
+        var n = EscapeView.Decode(text, from, view, rawStart, rawEnd, new int[text.Length + 1], null, out _, out _, mergeCrCrLf: true);
+        Assert.Equal(expectedView, new string(view, 0, n));
+        Assert.Equal(spans.Length, n);
+        for (var i = 0; i < spans.Length; i++)
+            Assert.True(spans[i] == (rawStart[i], rawEnd[i]), $"unit {i}: expected {spans[i]}, got ({rawStart[i]}, {rawEnd[i]})");
+    }
+
+    private static void MergedSpans(string text, string expectedView, params (int Start, int End)[] spans) =>
+        MergedSpansFrom(text, EscapeState.Start, expectedView, spans);
+
+    [Fact]
+    public void Decode_CrCrLfAfterTheBackslash_Merged_OneLineBreak() =>
+        MergedSpans(@"ab\" + CR + CR + LF + "  cd", "abcd", (0, 1), (1, 2), (8, 9), (9, 10));
+
+    [Fact]
+    public void Decode_CrCrLfAfterTheBackslash_Strict_TwoLineBreaks() =>
+        Spans(@"ab\" + CR + CR + LF + "  cd", "ab\ncd", (0, 1), (1, 2), (4, 6), (8, 9), (9, 10));
+
+    /// <summary>Review r2 (MiMo F2): the empty line's LF unit maps to the whole merged break, CR and CR LF.</summary>
+    [Fact]
+    public void Decode_CrCrLfEmptyLine_Merged_OneLineFeedOverTheWholeBreak() =>
+        MergedSpans(@"a\" + CR + CR + LF + CR + CR + LF + "b", "a\nb", (0, 1), (5, 8), (8, 9));
+
+    [Fact]
+    public void Decode_CrCrLfEmptyLine_Strict_EveryBreakCounts() =>
+        Spans(@"a\" + CR + CR + LF + CR + CR + LF + "b", "a\n\n\nb", (0, 1), (3, 5), (5, 6), (6, 8), (8, 9));
+
+    /// <summary>Review r2 (MiMo F1): the pipe spelling of a value with two line breaks (CR break, then a CR LF empty line).</summary>
+    [Fact]
+    public void Decode_LoneCrBreakThenCrLfEmptyLine_StrictKeepsTheEmptyLine()
+    {
+        var text = @"x\" + CR + CR + LF + CR + LF + "y";
+        Spans(text, "x\n\ny", (0, 1), (3, 5), (5, 7), (7, 8));
+        MergedSpans(text, "x\ny", (0, 1), (5, 7), (7, 8));
+    }
+
+    [Fact]
+    public void Decode_CrCrWithoutLf_AnEmptyLineEitherWay()
+    {
+        Spans(@"a\" + CR + CR + "b", "a\nb", (0, 1), (3, 4), (4, 5));
+        MergedSpans(@"a\" + CR + CR + "b", "a\nb", (0, 1), (3, 4), (4, 5));
+    }
+
+    [Fact]
+    public void Decode_FromInRunAfterCr_CrLf_MergedSameBreak_StrictAnEmptyLine()
+    {
+        MergedSpansFrom(CR + LF + "b", InRun(true), "b", (2, 3));
+        SpansFrom(CR + LF + "b", InRun(true), "\nb", (0, 2), (2, 3));
+    }
+
+    [Fact]
+    public void IncompleteFrom_ACrAfterACrAtTheEnd_HeldOnlyInTheMergedReading()
+    {
+        Assert.Equal(4, EscapeView.IncompleteFrom(@"ab\" + CR + CR, EscapeState.Start, mergeCrCrLf: true));
+        Assert.Equal(6, EscapeView.IncompleteFrom(@"ab\" + CR + CR + LF, EscapeState.Start, mergeCrCrLf: true));
+        Assert.Equal(5, EscapeView.IncompleteFrom(@"ab\" + CR + CR, EscapeState.Start));
+    }
+
+    /// <summary>Review r2 (MiMo F3): the one-pass overload checks a non-empty stateCodes' length, as the other does.</summary>
+    [Fact]
+    public void Decode_OnePass_ShortStateCodes_Throws()
+    {
+        var buffer = new char[3];
+        var ints = new int[3];
+        Assert.Throws<ArgumentException>(() => EscapeView.Decode("abc", EscapeState.Start, buffer, ints, new int[3], new int[2], null, out _, out _));
+        Assert.Equal(3, EscapeView.Decode("abc", EscapeState.Start, buffer, ints, new int[3], [], null, out _, out _));
     }
 }

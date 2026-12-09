@@ -24,8 +24,11 @@ public readonly record struct EscapeState(EscapeStateKind Kind, string Carried, 
 /// starts a <em>run</em>: spaces and tabs (dropped), empty lines (one LF unit each, mapped to that break; an empty line
 /// ending in LS or PS gives that character) and further escaped breaks, up to the first other character. A run gives
 /// no other unit, whatever its length;</item>
-/// <item>inside a run, a CR straight after a CR and followed by LF is part of that line break (review r1: a child's CR LF
-/// printed through a PTY's ONLCR); a CR after a CR at the text's end counts as incomplete for <see cref="IncompleteFrom"/>;</item>
+/// <item>two readings of CR CR LF inside a run (review r1, GLM I1; r2, MiMo F1). The strict reading (the default, the
+/// brief's grammar) reads it as two line breaks, as a pipe carries a lone-CR break and a CR LF. The merged reading
+/// (<c>mergeCrCrLf</c>) reads a CR straight after a CR, followed by LF, as part of that break, as a PTY's ONLCR prints a
+/// child's CR LF; there a CR after a CR at the text's end counts as incomplete for <see cref="IncompleteFrom"/>. The text
+/// cannot tell which applies, so <c>run</c>'s matcher decodes both;</item>
 /// <item>anything else stays as it is: an unknown escape, too few hex digits, or <c>\U</c> above 10FFFF keeps the
 /// backslash and the characters after it as themselves;</item>
 /// <item>once: a decoded backslash never starts another escape.</item>
@@ -70,12 +73,12 @@ public static class EscapeView
     /// at raw index e, -1 InEscape continuing <c>start.Carried</c>. <paramref name="allText"/>: whether every code is 0.
     /// </summary>
     public static int Decode(ReadOnlySpan<char> text, EscapeState start, Span<char> view, Span<int> rawStart, Span<int> rawEnd,
-        Span<int> stateCodes, out bool allText)
+        Span<int> stateCodes, out bool allText, bool mergeCrCrLf = false)
     {
         CheckCapacity(text, start, view, rawStart, rawEnd);
         if (stateCodes.Length < text.Length + 1)
             throw new ArgumentException("stateCodes must hold text.Length + 1 codes.", nameof(stateCodes));
-        return Core(text, start, new Sink(view, rawStart, rawEnd, write: true), stateCodes, null, out _, out allText);
+        return Core(text, start, new Sink(view, rawStart, rawEnd, write: true), stateCodes, null, out _, out allText, mergeCrCrLf);
     }
 
     /// <summary>
@@ -84,10 +87,12 @@ public static class EscapeView
     /// <paramref name="stateCodes"/> may be empty (no codes recorded).
     /// </summary>
     public static int Decode(ReadOnlySpan<char> text, EscapeState start, Span<char> view, Span<int> rawStart, Span<int> rawEnd,
-        Span<int> stateCodes, List<(int Start, int End)>? runs, out int incompleteFrom, out bool allText)
+        Span<int> stateCodes, List<(int Start, int End)>? runs, out int incompleteFrom, out bool allText, bool mergeCrCrLf = false)
     {
         CheckCapacity(text, start, view, rawStart, rawEnd);
-        return Core(text, start, new Sink(view, rawStart, rawEnd, write: true), stateCodes, runs, out incompleteFrom, out allText);
+        if (!stateCodes.IsEmpty && stateCodes.Length < text.Length + 1)
+            throw new ArgumentException("stateCodes must be empty or hold text.Length + 1 codes.", nameof(stateCodes));
+        return Core(text, start, new Sink(view, rawStart, rawEnd, write: true), stateCodes, runs, out incompleteFrom, out allText, mergeCrCrLf);
     }
 
     /// <summary>The state a code from <see cref="Decode(ReadOnlySpan{char}, EscapeState, Span{char}, Span{int}, Span{int}, Span{int}, out bool)"/> stands for at <paramref name="index"/>.</summary>
@@ -102,33 +107,33 @@ public static class EscapeView
     };
 
     /// <summary>Convenience for tests: the decoder's state before raw index <paramref name="index"/> (O(len(text))).</summary>
-    public static EscapeState StateAt(ReadOnlySpan<char> text, EscapeState start, int index)
+    public static EscapeState StateAt(ReadOnlySpan<char> text, EscapeState start, int index, bool mergeCrCrLf = false)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(index);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(index, text.Length);
         var codes = new int[text.Length + 1];
-        Core(text, start, default, codes, null, out _, out _);
+        Core(text, start, default, codes, null, out _, out _, mergeCrCrLf);
         return StateFromCode(text, start, index, codes[index]);
     }
 
     /// <summary>
     /// D4 step 1: the start of a trailing incomplete escape (a backslash followed to the end by nothing, or by
     /// <c>x</c>, <c>u</c> or <c>U</c> and too few hex digits; or a complete <c>\u</c> or <c>\U</c> escape of a high
-    /// surrogate ending exactly at the end), 0 when it began in <c>start.Carried</c>; or, in a run, a CR after a CR at
-    /// the end (it may be the start of a CR CR LF); otherwise <c>text.Length</c>. A trailing run is otherwise never
+    /// surrogate ending exactly at the end), 0 when it began in <c>start.Carried</c>; or, in the merged reading, a CR after a CR in a
+    /// run at the end (it may be the start of a CR CR LF); otherwise <c>text.Length</c>. A trailing run is otherwise never
     /// incomplete.
     /// </summary>
-    public static int IncompleteFrom(ReadOnlySpan<char> text, EscapeState start)
+    public static int IncompleteFrom(ReadOnlySpan<char> text, EscapeState start, bool mergeCrCrLf = false)
     {
-        Core(text, start, default, [], null, out var incompleteFrom, out _);
+        Core(text, start, default, [], null, out var incompleteFrom, out _, mergeCrCrLf);
         return incompleteFrom;
     }
 
     /// <summary>The raw <c>[start, end)</c> of every escaped-break run in <paramref name="text"/> (a run continued from <paramref name="start"/> begins at 0).</summary>
-    public static void Runs(ReadOnlySpan<char> text, EscapeState start, List<(int Start, int End)> runs)
+    public static void Runs(ReadOnlySpan<char> text, EscapeState start, List<(int Start, int End)> runs, bool mergeCrCrLf = false)
     {
         ArgumentNullException.ThrowIfNull(runs);
-        Core(text, start, default, [], runs, out _, out _);
+        Core(text, start, default, [], runs, out _, out _, mergeCrCrLf);
     }
 
     // -- the decoder --
@@ -153,6 +158,12 @@ public static class EscapeView
             HighEnd = -1;
         }
 
+        public readonly void SetLastEnd(int end)
+        {
+            if (write)
+                _rawEnd[Count - 1] = end;
+        }
+
         public void PutHigh(char c, int start, int end)
         {
             Put(c, start, end);
@@ -162,7 +173,7 @@ public static class EscapeView
     }
 
     private static int Core(ReadOnlySpan<char> text, EscapeState start, Sink sink, Span<int> stateCodes,
-        List<(int Start, int End)>? runs, out int incompleteFrom, out bool allText)
+        List<(int Start, int End)>? runs, out int incompleteFrom, out bool allText, bool mergeCrCrLf)
     {
         CheckStart(start);
         var n = text.Length;
@@ -174,7 +185,8 @@ public static class EscapeView
         var carried = 0;     // how many of esc's characters came from start.Carried
         var runStart = -1;   // the current run's first raw index (0 for a run continued from start)
         var stackedRun = -1; // a run's start while a backslash inside it waits for its next character
-        var trailingCrAfterCr = -1; // a CR after a CR in a run, at the text's end (review r1, GLM I1)
+        var trailingCrAfterCr = -1; // merged reading: a CR after a CR in a run, at the text's end (review r1, GLM I1)
+        var lastCrGaveUnit = false; // the last character was a CR in a run that gave an empty line's LF unit
         if (kind == EscapeStateKind.InEscape)
         {
             start.Carried.AsSpan().CopyTo(esc);
@@ -221,23 +233,31 @@ public static class EscapeView
                     break;
 
                 case EscapeStateKind.InRun:
+                {
+                    var previousCrGaveUnit = lastCrGaveUnit;
+                    lastCrGaveUnit = false;
                     if ((afterCr && c == '\n') || c is ' ' or '\t')
                         afterCr = false; // the LF of a CR LF, or the indent: dropped
-                    else if (afterCr && c == '\r' && i + 1 < n && text[i + 1] == '\n')
+                    else if (mergeCrCrLf && afterCr && c == '\r' && i + 1 < n && text[i + 1] == '\n')
                     {
-                        // Review r1 (GLM I1): a child's CR LF behind a PTY prints as CR CR LF (ONLCR); a CR straight
-                        // after a CR, followed by LF, is the same line break. AfterCr stays set, so the LF is dropped
-                        // next. Only adds masking: no emitter writes a bare CR before a CR LF.
+                        // The merged reading (review r1, GLM I1; r2, MiMo F1): a child's CR LF behind a PTY prints as
+                        // CR CR LF (ONLCR), so a CR straight after a CR, followed by LF, is the same line break. AfterCr
+                        // stays set, so the LF is dropped next. Without ONLCR the same text is two breaks (the strict
+                        // reading), so a caller decodes both. An empty line's LF unit then maps to the whole merged
+                        // break (review r2, MiMo F2).
+                        if (previousCrGaveUnit)
+                            sink.SetLastEnd(i + 2);
                     }
                     else if (c == '\r')
                     {
-                        // A CR after a CR at the window's end may be the first half of such a CR CR LF: incomplete
-                        // (the stream holds it until the next character decides).
-                        if (afterCr && i + 1 == n)
+                        // Merged reading: a CR after a CR at the window's end may be the first half of such a CR CR LF:
+                        // incomplete (the stream holds it until the next character decides).
+                        if (mergeCrCrLf && afterCr && i + 1 == n)
                             trailingCrAfterCr = i;
                         // An empty line: one LF, mapped to its whole break.
                         sink.Put('\n', i, i + 1 < n && text[i + 1] == '\n' ? i + 2 : i + 1);
                         afterCr = true;
+                        lastCrGaveUnit = true;
                     }
                     else if (c is '\n' or Nel)
                     {
@@ -269,6 +289,7 @@ public static class EscapeView
                     }
                     i++;
                     break;
+                }
 
                 default: // InEscape
                     if (escLen == 1)

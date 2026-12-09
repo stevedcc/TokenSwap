@@ -32,6 +32,7 @@ public sealed class RunEscapedOutputTests : IDisposable
         ["ov2"] = "fgh-1-ijklmn",
         ["v"] = LF + "hello world",
         ["nb"] = "pass" + (char)0xA0 + "word-99",
+        ["ml2"] = "line-one" + LF + LF + "line-two",
     };
 
     private readonly FleetMachine _m = new("run-escaped", SimulatedYubiKeyService.WithKeys(SerialA));
@@ -199,6 +200,12 @@ public sealed class RunEscapedOutputTests : IDisposable
     [
         Rows.Single(r => r.Name == "R12") with { Name = "R12e", Input = Rows.Single(r => r.Name == "R12").Input.Replace(LF, CR + LF), Onlcr = true },
         Rows.Single(r => r.Name == "R13d") with { Name = "R13e", Input = Rows.Single(r => r.Name == "R13d").Input.Replace(LF, CR + LF), Onlcr = true },
+        // Review r2 (MiMo F1): ml2 (two line breaks) written as an escaped lone-CR break and a CR LF empty line. Through the
+        // pipe (R13f) only the strict reading masks it; the same child bytes through ONLCR (R13g) only the merged one.
+        Rows.Single(r => r.Name == "R13d") with { Name = "R13f", Fixtures = ["ml2"], Expected = @"m=""[REDACTED: ml2]""",
+            Input = Rows.Single(r => r.Name == "R13d").Input.Replace(LF + LF, CR + CR + LF + CR + LF) },
+        Rows.Single(r => r.Name == "R13d") with { Name = "R13g", Fixtures = ["ml2"], Expected = @"m=""[REDACTED: ml2]""",
+            Input = Rows.Single(r => r.Name == "R13d").Input.Replace(LF + LF, CR + CR + LF + CR + LF), Onlcr = true },
     ];
 
     private static readonly Row[] AllRows = [.. Rows, .. CrLfRows];

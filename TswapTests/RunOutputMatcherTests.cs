@@ -379,14 +379,22 @@ public sealed class RunOutputMatcherTests : IDisposable
     [
         .. SplitRows,
         ("R12e", "l2", SplitRows.Single(r => r.Row == "R12").Input.Replace(LF, CR + CR + LF), SplitRows.Single(r => r.Row == "R12").Expected),
+        // Review r2 (MiMo F1): a value with two line breaks, printed through a pipe as a lone-CR escaped break and a CR LF
+        // empty line (R13f: only the strict reading masks it), and the same child bytes through ONLCR (R13g: only the
+        // merged reading does).
+        ("R13f", "ml2", R13f, @"m=""[REDACTED: ml2]"""),
+        ("R13g", "ml2", R13f.Replace(LF, CR + LF), @"m=""[REDACTED: ml2]"""),
     ];
+
+    private static readonly string Ml2 = "line-one" + LF + LF + "line-two";
+    private const string R13f = @"m=""line-one\" + CR + CR + LF + CR + LF + @"line-two""";
 
     [Theory]
     [MemberData(nameof(MatrixRows))]
     public void SplitMatrix_EmptyIndex(string row)
     {
         var (_, fixture, input, expected) = AllSplitRows.Single(r => r.Row == row);
-        var value = fixture == "tok" ? Tok : L2;
+        var value = fixture switch { "tok" => Tok, "ml2" => Ml2, _ => L2 };
         var forms = Variants(value, fixture);
         var m = Composite(EmptyIndex(), forms);
         SplitMatrix.Check(row, fixture, F, input, expected, () => new StreamRedactor(forms, [m]), Label(fixture), checkHold: true,
