@@ -406,10 +406,9 @@ Limits:
   Decoding is once only: escapes applied twice (a JSON string inside a JSON string) are not decoded (#539). A
   malformed or unknown escape is left as it is. An escape cut off at the end of the output shows as printed, like
   any incomplete occurrence. A prompt release splits a value like any input wait: the part printed before it stays
-  printed and so does the rest, with one exception: when the release falls inside the escape that spells the value's
-  first character and the rest completes that escape, the rest is masked if it arrives in one read (across further
-  reads it shows, like any value split at a pause). A release just after a backslash the value
-  holds as a plain character (a Windows path, say) is not that case: the rest is printed. YAML's unescaped line folding
+  printed, and the rest may show too. When the release falls inside the escape that spells the value's first character,
+  the rest is sometimes masked, depending on how much output the redactor holds back at that moment; it can't be
+  relied on (#555). YAML's unescaped line folding
   (a raw line break inside a double-quoted or plain scalar read as a space)
   and single-quote doubling are not decoded. Output with escapes crafted to need more than 16 decoding states in
   one window stops (no emitter writes it). A value split, across reads, by an escaped line break whose run of
@@ -484,7 +483,8 @@ only your account can open (`0700`, in `$XDG_RUNTIME_DIR` when that is a folder 
 symlink and not writable by others, else the temporary folder; on Windows an access list for the current user only). tswap
 redacts every form it wrote (plain, quoted, base64 and base64url, and for a multi-line value its
 `\r\n`, `\n` and lone-`\r` forms and the form a terminal prints), and, since 0.3.5, any of them JSON- or
-YAML-escaped as a program re-serialising the file prints it, from the output, overwrites the copy with zeros and deletes the folder when the
+YAML-escaped as a program re-serialising the file prints it (escapes applied twice and YAML line folding excepted,
+#539, #543), from the output, overwrites the copy with zeros and deletes the folder when the
 command ends, also after Ctrl+C, and removes stale folders of crashed runs at the next `run` with a
 file token. Before anything is written, `run` refuses a command with a printer, encoder, copier,
 shell or interpreter as any word (`cat`, `cp`, `base64`, `sh`, `python`, … see the blocklist in
