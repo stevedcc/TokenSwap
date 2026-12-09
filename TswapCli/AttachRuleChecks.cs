@@ -231,8 +231,29 @@ internal static class AttachRuleChecks
     public const string NoTerminalRefusal =
         "rule add|move attach-setting asks for the value on a terminal, and this process has none. Nothing was read or written.";
 
-    public const string MultiplexerRefusal =
-        "rule add|move attach-setting refuses to run inside a terminal multiplexer, an editor's terminal or a terminal other programs can type into (tmux, screen, zellij, dtach, abduco, VS Code, JetBrains, kitty, WezTerm, Konsole, Neovim, Vim, Emacs): another program can type there. Run it in a plain terminal. Nothing was read or written.";
+    /// <summary>Brief B3d (#171), D4: the rules file's path in a text (a marked hole in the template tests).</summary>
+    private static string RulesPath => OutputRedaction.Path(DetectionRulesFile.Current.Path).Text;
+
+    /// <summary>An operator's list entry in a text (validated printable ASCII without <c>'</c>; a marked hole).</summary>
+    private static string Entry(string entry) => OutputRedaction.Path(entry).Text;
+
+    /// <summary>Brief B3d (#171), D4: a built-in terminal found in a chain, not allowed (replaces B3c's MultiplexerRefusal).</summary>
+    public static string TerminalRefusal(string name) =>
+        $"rule add|move attach-setting refuses to run inside {Shown(name)}: other programs can type into it. Run it in a plain terminal, or, if you accept that, allow it in the operator's rules: sudo tswap extract rule add allow-terminal {name} (the entry '{name}' in attach_allow_terminals in {RulesPath}). Nothing was recorded.";
+
+    /// <summary>Brief B3d (#171), D4: a process matched one of the operator's variables (the entry as listed, never the value found).</summary>
+    public static string VariableRefusal(string entry) =>
+        $"rule add|move attach-setting refuses to run here: a process this terminal runs under matches '{Entry(entry)}', which the operator's rules list in attach_terminal_variables in {RulesPath}. If this terminal is safe, remove it: sudo tswap extract rule remove terminal-variable '{Entry(entry)}'. Nothing was recorded.";
+
+    /// <summary>Brief B3d (#171), D4: a process's name matched one of the operator's program prefixes (the entry, never the comm).</summary>
+    public static string ProgramRefusal(string entry) =>
+        $"rule add|move attach-setting refuses to run here: a process this terminal runs under is named with '{Entry(entry)}', which the operator's rules list in attach_terminal_programs in {RulesPath}. If this terminal is safe, remove it: sudo tswap extract rule remove terminal-program '{Entry(entry)}'. Nothing was recorded.";
+
+    /// <summary>Brief B3d (#171), D4: an allowed terminal found in a chain that otherwise passed.</summary>
+    public static string AllowedWarning(string name) =>
+        $"Warning: this runs inside {Shown(name)}, which the operator's rules allow (attach_allow_terminals); other programs can type into it, so the checks can't show that the value was typed by you.";
+
+    private static string Shown(string name) => (TerminalMarkers.Find(name) ?? throw new ArgumentException("not one of the thirteen", nameof(name))).Shown;
 
     public const string ChainUnreadableRefusal =
         "rule add|move attach-setting couldn't check the processes this terminal runs under. Nothing was read or written.";
@@ -244,6 +265,19 @@ internal static class AttachRuleChecks
     public const string ForegroundRefusal =
         "rule add|move isn't in its terminal's foreground: run it directly from an interactive shell, not in the background (&), not in a pipeline, and not under a wrapper that starts its own process group; nothing was recorded.";
 
+    // Brief B3d (#171), D2: the ptrace check's texts (after step 10's read, so "Nothing was recorded.").
+    public const string PtraceWarning =
+        "Warning: kernel.yama.ptrace_scope is 0, so any program running as you can attach to your terminal emulator or shell and type into it, and the terminal checks prove nothing. Fix: sudo sysctl -w kernel.yama.ptrace_scope=1, and keep it in a file under /etc/sysctl.d/ (for example kernel.yama.ptrace_scope = 1 in /etc/sysctl.d/90-ptrace.conf). The operator sets this check with sudo tswap extract rule set ptrace-check off|warn|refuse.";
+
+    public const string PtraceRefusal =
+        "rule add|move attach-setting refuses while kernel.yama.ptrace_scope is 0: any program running as you can attach to your terminal emulator or shell and type into it, so the terminal checks would prove nothing. Fix: sudo sysctl -w kernel.yama.ptrace_scope=1, and keep it in a file under /etc/sysctl.d/ (for example kernel.yama.ptrace_scope = 1 in /etc/sysctl.d/90-ptrace.conf). The operator's rules set attach_ptrace_check to refuse; sudo tswap extract rule set ptrace-check warn makes this a warning. Nothing was recorded.";
+
+    public const string YamaAbsentWarning =
+        "Warning: /proc/sys/kernel/yama/ptrace_scope can't be read, so Yama is probably off in this kernel: any program running as you can attach to your terminal emulator or shell and type into it, and the terminal checks prove nothing. Fix: run a kernel with the Yama security module enabled (yama listed in /sys/kernel/security/lsm), then set kernel.yama.ptrace_scope to 1; or, if you accept this, keep the warning or turn it off with sudo tswap extract rule set ptrace-check off.";
+
+    public const string YamaAbsentRefusal =
+        "rule add|move attach-setting refuses: /proc/sys/kernel/yama/ptrace_scope can't be read, so Yama is probably off in this kernel and any program running as you can attach to your terminal emulator or shell and type into it. Fix: run a kernel with the Yama security module enabled (yama listed in /sys/kernel/security/lsm), then set kernel.yama.ptrace_scope to 1; or, if you accept this, sudo tswap extract rule set ptrace-check warn makes this a warning. Nothing was recorded.";
+
     /// <summary>D7: <c>rule move</c> with one location twice, refused before anything is read.</summary>
     public const string MoveSameRefusal = "rule move needs two different locations; to confirm a location's value again, use rule add.";
 
@@ -254,6 +288,48 @@ internal static class AttachRuleChecks
     internal static Func<byte[]?> LegacyTiocsti = DefaultLegacyTiocsti;
     internal static IProcessTable Processes = new LinuxProcessTable();
     internal static Func<Architecture> Architecture = DefaultArchitecture;
+
+    /// <summary>Brief B3d (#171), D2: <c>/proc/sys/kernel/yama/ptrace_scope</c>'s bytes (at most 16), null when it can't be read.</summary>
+    internal static Func<byte[]?> PtraceScope = DefaultPtraceScope;
+
+    /// <summary>Brief B3d (#171), D2: the default reader's whole-file read of a path (a seam, so a test can count it).</summary>
+    internal static Func<string, byte[]?> YamaFileRead = DefaultYamaFileRead;
+
+    private const string YamaPath = "/proc/sys/kernel/yama/ptrace_scope";
+
+#if DEBUG
+    /// <summary>Brief B3d (#171), D2: set by the test assembly's module initialiser, so no in-process test reads the real file.</summary>
+    internal static bool RealYamaReadForbidden;
+#endif
+
+    /// <summary>The default <see cref="PtraceScope"/>: refused first in a test assembly (Debug builds), then the read.</summary>
+    internal static byte[]? DefaultPtraceScope()
+    {
+#if DEBUG
+        if (RealYamaReadForbidden)
+            throw new InvalidOperationException("the real Yama file in a test");
+#endif
+        return YamaFileRead(YamaPath);
+    }
+
+    /// <summary>The whole file, at most 16 bytes (more is null); null on any failure (missing, unreadable).</summary>
+    private static byte[]? DefaultYamaFileRead(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var buffer = new byte[17];
+            var count = 0;
+            int n;
+            while (count < buffer.Length && (n = stream.Read(buffer, count, buffer.Length - count)) > 0)
+                count += n;
+            return count > 16 ? null : buffer[..count];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>D6: a new entry's id, 8 random bytes as 16 lower-case hex (a seam).</summary>
     internal static Func<string> RandomId = DefaultRandomId;
@@ -300,6 +376,8 @@ internal static class AttachRuleChecks
         private readonly Func<byte[]?> _tiocsti = LegacyTiocsti;
         private readonly IProcessTable _processes = Processes;
         private readonly Func<Architecture> _architecture = Architecture;
+        private readonly Func<byte[]?> _ptrace = PtraceScope;
+        private readonly Func<string, byte[]?> _yama = YamaFileRead;
         private readonly Func<CommandContext, ITerminal?> _terminal = Terminal;
         private readonly Action<byte[]>? _zeroed = OperatingSystem.IsWindows() ? null : ControllingTerminal.UnixTty.ZeroedForTests;
         private readonly Func<string> _randomId = RandomId;
@@ -310,6 +388,9 @@ internal static class AttachRuleChecks
         private readonly Action<ExtractScanResult>? _result = AttachLocationRead.ResultObserverForTests;
         private readonly Action<byte[]>? _buffer = AttachLocationRead.BufferObserverForTests;
 
+        // Brief B3d (#171), D2: inside a scope the real Yama file is never read; a test that reaches the check sets the seam.
+        public SeamScope() => PtraceScope = static () => throw new InvalidOperationException("the real Yama file in a test");
+
         public void Dispose()
         {
             SudoEscalated = _escalated;
@@ -317,6 +398,8 @@ internal static class AttachRuleChecks
             LegacyTiocsti = _tiocsti;
             Processes = _processes;
             Architecture = _architecture;
+            PtraceScope = _ptrace;
+            YamaFileRead = _yama;
             Terminal = _terminal;
             if (!OperatingSystem.IsWindows())
                 ControllingTerminal.UnixTty.ZeroedForTests = _zeroed;
@@ -332,8 +415,11 @@ internal static class AttachRuleChecks
 
     // ------------------------------------------------------------------ the checks
 
-    /// <summary>What the checks hand on: the terminal (the caller disposes it) and the invoking user's uid.</summary>
-    internal sealed record Checked(ITerminal Terminal, uint InvokingUid)
+    /// <summary>
+    /// What the checks hand on: the terminal (the caller disposes it), the invoking user's uid, and (brief B3d, D6) the rules
+    /// file read at step 10 and the warnings to print before the vault opens (the ptrace one, then the allowed terminals').
+    /// </summary>
+    internal sealed record Checked(ITerminal Terminal, uint InvokingUid, RulesContent Rules, IReadOnlyList<string> Warnings)
     {
         public override string ToString() => "Checked";
     }
@@ -341,7 +427,8 @@ internal static class AttachRuleChecks
     /// <summary>
     /// D1 step 1 in order: the platform, the locations' grammar (and <c>rule move</c>'s two different locations), both R5
     /// proofs, sudo (the verb's own name), the escalation and the invoking user, <c>legacy_tiocsti</c>, the terminal, the
-    /// foreground (B3c's early check), the process chains, the open flags.
+    /// foreground (B3c's early check), then (brief B3d, D6) the rules file and the ptrace check, the process chains, the
+    /// open flags.
     /// </summary>
     internal static Checked Check(CommandContext ctx, string verb, IReadOnlyList<string> locations)
     {
@@ -381,10 +468,14 @@ internal static class AttachRuleChecks
         {
             if (terminal.InForeground() is not true)
                 throw new TswapException(ForegroundRefusal);
-            Chains(terminal);
+            // Brief B3d (#171), D6: the rules file before the ptrace and chain checks, so its policy steers them.
+            var rules = CurrentRules();
+            var warnings = new List<string>();
+            Ptrace(rules.Terminals, warnings);
+            Chains(terminal, rules.Terminals, warnings);
             if (LinuxFileFlags.OpenFlags(Architecture()) is null)
                 throw new TswapException(ArchitectureRefusal);
-            return new Checked(terminal, uid);
+            return new Checked(terminal, uid, rules, warnings);
         }
         catch
         {
@@ -400,24 +491,81 @@ internal static class AttachRuleChecks
     internal static bool TiocstiClosed(byte[]? bytes) => bytes is [0x30, 0x0a];
 
     /// <summary>
-    /// D3: the own chain (this process's parent up to PID 1) and the session chain (the terminal's session leader up to PID
-    /// 1); <c>/proc/self/stat</c>'s pid must be this process's first, so every pid is in one numbering.
+    /// B3c D1.1, moved here by brief B3d (#171), D6 (step 10): the current rules file, trusted and valid, read before the
+    /// vault and the prompt; missing is empty (the default policy). Its load warnings aren't printed (a no-op warn).
     /// </summary>
-    private static void Chains(ITerminal terminal)
+    private static RulesContent CurrentRules()
+    {
+        var location = DetectionRulesFile.Current;
+        var (bytes, _, reason, missing) = DetectionRulesFile.ReadTrusted(location);
+        if (missing)
+            return RulesContent.Empty;
+        if (reason is not null)
+            throw new TswapException(DetectionRulesFile.Refusal(reason));
+        try
+        {
+            var (content, error) = DetectionRulesFile.Validate(bytes!, location.Path, operatorFile: true, _ => { });
+            if (error is not null)
+                throw new TswapException(DetectionRulesFile.Refusal(error.TrimEnd('.')));
+            return content!;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+        }
+    }
+
+    /// <summary>
+    /// Brief B3d (#171), D2 (step 11): <c>off</c> never reads the seam; at 1-3 nothing; at 0 (or with the file unreadable)
+    /// <c>warn</c> adds its warning and <c>refuse</c> throws.
+    /// </summary>
+    private static void Ptrace(TerminalPolicy policy, List<string> warnings)
+    {
+        if (policy.Ptrace is PtraceCheck.Off)
+            return;
+        var scope = PtraceScopeValue(PtraceScope());
+        if (scope is > 0)
+            return;
+        if (policy.Ptrace is PtraceCheck.Refuse)
+            throw new TswapException(scope is null ? YamaAbsentRefusal : PtraceRefusal);
+        warnings.Add(scope is null ? YamaAbsentWarning : PtraceWarning);
+    }
+
+    /// <summary>
+    /// Brief B3d (#171), D2, parser-first: Yama's handler prints the value (0-3) and a line feed, so only <c>31 0a</c>,
+    /// <c>32 0a</c> and <c>33 0a</c> are 1, 2 and 3; null bytes (the file missing or unreadable) are null; anything else is 0.
+    /// </summary>
+    internal static int? PtraceScopeValue(byte[]? bytes) => bytes switch
+    {
+        null => null,
+        [0x31, 0x0a] => 1,
+        [0x32, 0x0a] => 2,
+        [0x33, 0x0a] => 3,
+        _ => 0,
+    };
+
+    /// <summary>
+    /// D3: the own chain (this process's parent up to PID 1) and the session chain (the terminal's session leader up to PID
+    /// 1); <c>/proc/self/stat</c>'s pid must be this process's first, so every pid is in one numbering. Brief B3d (#171),
+    /// D4: with the operator's policy; when both walks pass, one warning per allowed terminal found, in first-seen order.
+    /// </summary>
+    private static void Chains(ITerminal terminal, TerminalPolicy policy, List<string> warnings)
     {
         if (Processes.SelfPid() is not { } self || self != Environment.ProcessId)
             throw new TswapException(ChainUnreadableRefusal);
         var facts = Processes.Read(self) ?? throw new TswapException(ChainUnreadableRefusal);
         CryptographicOperations.ZeroMemory(facts.Environ);
-        Walk(facts.ParentPid);
+        var allowed = new List<string>();
+        Walk(facts.ParentPid, policy, allowed);
         var session = terminal.SessionId() ?? throw new TswapException(ChainUnreadableRefusal);
-        Walk(session);
+        Walk(session, policy, allowed);
+        warnings.AddRange(allowed.Select(AllowedWarning));
     }
 
     private const int MaxSteps = 256;
 
     /// <summary>From <paramref name="pid"/> up to PID 1 inclusive; ends at a parent of 0; more than 256 steps is unreadable.</summary>
-    private static void Walk(int pid)
+    private static void Walk(int pid, TerminalPolicy policy, List<string> allowed)
     {
         for (var steps = 1; ; steps++)
         {
@@ -430,8 +578,22 @@ internal static class AttachRuleChecks
                 // it already; this holds for any table).
                 if (facts.Environ.Length == 0)
                     throw new TswapException(ChainUnreadableRefusal);
-                if (Marked(facts))
-                    throw new TswapException(MultiplexerRefusal);
+                // Brief B3d (#171), D4: the first refusing match throws; an allowed built-in is recorded, each name once.
+                foreach (var match in Matches(facts, policy))
+                {
+                    if (match.Kind is MatchKind.Builtin && policy.AllowedTerminals.Contains(match.Text, StringComparer.Ordinal))
+                    {
+                        if (!allowed.Contains(match.Text, StringComparer.Ordinal))
+                            allowed.Add(match.Text);
+                        continue;
+                    }
+                    throw new TswapException(match.Kind switch
+                    {
+                        MatchKind.Builtin => TerminalRefusal(match.Text),
+                        MatchKind.Variable => VariableRefusal(match.Text),
+                        _ => ProgramRefusal(match.Text),
+                    });
+                }
             }
             finally
             {
@@ -443,35 +605,16 @@ internal static class AttachRuleChecks
         }
     }
 
-    // D3's markers, each from the project's own source or documentation (the brief cites them).
+    // D3's markers, each from the project's own source or documentation (the brief cites them); brief B3d (#171), D3: read
+    // from TerminalMarkers, where they are grouped by terminal (the same set, Markers_EqualB3c).
     private static readonly byte[][] MarkerNames =
-    [
-        .. new[]
-        {
-            "TMUX", "STY", "ZELLIJ", "ZELLIJ_SESSION_NAME", "ZELLIJ_SESSION_ID", "ZELLIJ_SOCKET_DIR", "ABDUCO_SESSION", "ABDUCO_SOCKET",
-            "KITTY_WINDOW_ID", "KITTY_PID", "KITTY_LISTEN_ON", "KITTY_PUBLIC_KEY", "WEZTERM_PANE", "WEZTERM_UNIX_SOCKET",
-            "KONSOLE_DBUS_SERVICE", "KONSOLE_DBUS_SESSION", "KONSOLE_DBUS_WINDOW", "KONSOLE_VERSION", "NVIM", "NVIM_LISTEN_ADDRESS",
-            "VIM_TERMINAL", "INSIDE_EMACS",
-        }.Select(System.Text.Encoding.ASCII.GetBytes),
-    ];
+        [.. TerminalMarkers.Groups.SelectMany(g => g.Variables).Select(System.Text.Encoding.ASCII.GetBytes)];
 
     private static readonly (byte[] Name, byte[] Value)[] MarkerValues =
-    [
-        ("TERM_PROGRAM"u8.ToArray(), "vscode"u8.ToArray()),
-        ("TERMINAL_EMULATOR"u8.ToArray(), "JetBrains-JediTerm"u8.ToArray()),
-    ];
+        [.. TerminalMarkers.Groups.SelectMany(g => g.Values).Select(v => (System.Text.Encoding.ASCII.GetBytes(v.Name), System.Text.Encoding.ASCII.GetBytes(v.Value)))];
 
-    // The comm prefixes, ignoring ASCII case (controller ruling 2026-12-08 on the fact check: the rule stands, the names
-    // it meets are): tmux renames itself "tmux: server" or "tmux: client" (compat/setproctitle.c, prctl(PR_SET_NAME));
-    // screen's comm stays "screen" ("SCREEN" is only its rewritten argv[0]); Emacs runs as emacs-<version> from upstream's
-    // make install, as emacs-<variant> or emacs-<version>-<variant> on Fedora (emacs-pgtk; emacs-31.1-gtk+x11 is cut to
-    // 15 bytes) and as emacs-gtk, emacs-nox, emacs-lucid or emacs-pgtk on Debian; Debian's Vim runs as vim.basic or
-    // vim.gtk3. Debian's vi and editor alternatives are not markers (too broad): Vim's :terminal still sets VIM_TERMINAL.
     private static readonly byte[][] MarkerComms =
-    [
-        .. new[] { "tmux", "screen", "zellij", "dtach", "abduco", "kitty", "konsole", "wezterm", "nvim", "vim", "gvim", "emacs" }
-            .Select(System.Text.Encoding.ASCII.GetBytes),
-    ];
+        [.. TerminalMarkers.Groups.SelectMany(g => g.Programs).Select(System.Text.Encoding.ASCII.GetBytes)];
 
     /// <summary>
     /// D3's detection on one process, as bytes, never decoded: an exact marker name (case-sensitive, any value, with or
@@ -505,4 +648,87 @@ internal static class AttachRuleChecks
         }
         return false;
     }
+
+    /// <summary>Brief B3d (#171), D4: what a match is: a built-in terminal (its name), or one of the operator's entries.</summary>
+    internal enum MatchKind { Builtin, Variable, Program }
+
+    /// <summary>One match: the D3 name (built-in) or the operator's entry as listed; never a byte of the process's.</summary>
+    internal sealed record TerminalMatch(MatchKind Kind, string Text);
+
+    /// <summary>
+    /// Brief B3d (#171), D4: every match on one process, in <see cref="Marked"/>'s order: the <c>comm</c> first, then each
+    /// <c>environ</c> entry in order; within the <c>comm</c> and within one entry, the built-in markers before the operator's.
+    /// A name-only variable matches an entry's name (its bytes before the first <c>=</c>, or the whole entry) ordinally; a
+    /// value marker also needs an <c>=</c> and the bytes after the first one equal to its value, ASCII case folded, same
+    /// length; a program matches a <c>comm</c> that starts with it, ignoring ASCII case.
+    /// </summary>
+    internal static IReadOnlyList<TerminalMatch> Matches(ProcessFacts facts, TerminalPolicy policy)
+    {
+        var matches = new List<TerminalMatch>();
+        foreach (var group in TerminalMarkers.Groups)
+            if (group.Programs.Any(p => StartsIgnoringCase(facts.Comm, p)))
+                matches.Add(new(MatchKind.Builtin, group.Name));
+        foreach (var program in policy.Programs)
+            if (StartsIgnoringCase(facts.Comm, program))
+                matches.Add(new(MatchKind.Program, program));
+        var environ = facts.Environ.AsSpan();
+        while (environ.Length > 0)
+        {
+            var end = environ.IndexOf((byte)0);
+            var entry = end < 0 ? environ : environ[..end];
+            environ = end < 0 ? [] : environ[(end + 1)..];
+            if (entry.Length == 0)
+                continue;
+            var equals = entry.IndexOf((byte)'=');
+            var name = equals < 0 ? entry : entry[..equals];
+            ReadOnlySpan<byte> value = equals < 0 ? [] : entry[(equals + 1)..];
+            foreach (var group in TerminalMarkers.Groups)
+            {
+                var found = false;
+                foreach (var marker in group.Variables)
+                    found |= AsciiEquals(name, marker);
+                if (equals >= 0)
+                    foreach (var marker in group.Values)
+                        found |= AsciiEquals(name, marker.Name) && AsciiEqualsIgnoringCase(value, marker.Value);
+                if (found)
+                    matches.Add(new(MatchKind.Builtin, group.Name));
+            }
+            foreach (var variable in policy.Variables)
+            {
+                // D1's split at the first '=': the name, and (a value marker) the value, which may itself hold '='.
+                var split = variable.IndexOf('=', StringComparison.Ordinal);
+                var markerName = split < 0 ? variable : variable[..split];
+                if (AsciiEquals(name, markerName) && (split < 0 || (equals >= 0 && AsciiEqualsIgnoringCase(value, variable[(split + 1)..]))))
+                    matches.Add(new(MatchKind.Variable, variable));
+            }
+        }
+        return matches;
+    }
+
+    private static bool StartsIgnoringCase(byte[] comm, string prefix) =>
+        comm.Length >= prefix.Length && AsciiEqualsIgnoringCase(comm.AsSpan(0, prefix.Length), prefix);
+
+    /// <summary>Bytes equal to an ASCII marker's bytes, ordinally (a byte 80 or above never equals one).</summary>
+    private static bool AsciiEquals(ReadOnlySpan<byte> bytes, string marker)
+    {
+        if (bytes.Length != marker.Length)
+            return false;
+        for (var i = 0; i < bytes.Length; i++)
+            if (bytes[i] != marker[i])
+                return false;
+        return true;
+    }
+
+    /// <summary>Bytes equal to an ASCII marker's after folding 41-5a to 61-7a on both sides; same length; nothing else folded.</summary>
+    private static bool AsciiEqualsIgnoringCase(ReadOnlySpan<byte> bytes, string marker)
+    {
+        if (bytes.Length != marker.Length)
+            return false;
+        for (var i = 0; i < bytes.Length; i++)
+            if (Fold(bytes[i]) != Fold(marker[i]))
+                return false;
+        return true;
+    }
+
+    private static int Fold(int c) => c is >= 0x41 and <= 0x5a ? c + 0x20 : c;
 }

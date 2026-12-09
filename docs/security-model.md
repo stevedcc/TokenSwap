@@ -543,7 +543,11 @@ built-in rules. The guarantee is conditional: the harness launches tswap without
 `ptrace_scope` is at least 1 or the agent is another user. Windows has no rules file yet (tswap can't check that only
 administrators can change one). A repository's `.tswap/detection.json`, which an agent can write, only adds key words:
 it can make `extract` find more, never less. Attach entries hold no value, only a MAC of one, and `extract rule list`
-never prints that MAC.
+never prints that MAC. The same file holds the operator's policy for `rule add|move attach-setting`
+(`attach_ptrace_check` and the three terminal lists, see below): only root sets it, it is read through the same
+trusted read, and an untrusted, ignored or invalid file refuses the command rather than giving a default policy; a
+missing file gives the default (`warn`, nothing allowed, nothing added), which only root can bring about. No
+environment variable or argument sets any part of it, and the repository file can't hold it.
 
 ### Settings attached at fill time
 
@@ -587,10 +591,11 @@ Residual risks, stated:
 
 `sudo tswap extract rule add|move attach-setting` (Linux only) records an entry only after the value was typed on a
 terminal, in that terminal's foreground, with no bracketed-paste markers seen and printable ASCII only, with `TIOCSTI`
-closed to every process but root's (`dev.tty.legacy_tiocsti` 0), and with no multiplexer, editor terminal or terminal
-other programs can type into detected in the processes the terminal and the command run under. That is not "typed by
-hand": a terminal without bracketed paste, or one a program switched it off in by writing to it, shows no markers.
-Nothing is read from standard input, so a pipe writes nothing whatever else holds.
+closed to every process but root's (`dev.tty.legacy_tiocsti` 0), and with no terminal the operator's rules refuse (by
+default a multiplexer, an editor terminal or a terminal other programs can type into) detected in the processes the
+terminal and the command run under. That is not "typed by hand": a terminal without bracketed paste, or one a program
+switched it off in by writing to it, shows no markers. Nothing is read from standard input, so a pipe writes nothing
+whatever else holds.
 
 **The operator typed it only under two conditions, both needed:**
 1. **The operator's terminal isn't agent-driven.** No agent causes input to arrive in it by any means: typing or
@@ -664,10 +669,23 @@ and `rule add` refuses a process without a terminal anyway. If an agent works in
 
 **ptrace over the operator's session.** A process of the same user with ptrace rights over the operator's shell or
 terminal (`kernel.yama.ptrace_scope` 0, Fedora's default) can rewrite the variables in an ancestor's `environ` or
-change its process name, so the chain check no longer sees them. Condition 1 rules this out; tswap doesn't refuse at
-0. For operators who use `rule add`, set `kernel.yama.ptrace_scope` to 1 or more (`sudo sysctl -w
-kernel.yama.ptrace_scope=1`, kept in a file under `/etc/sysctl.d/`). Without ptrace, a process name can be changed
-only by the process itself and another process's `environ` not at all, so the markers can't be forged.
+change its process name, so the chain check no longer sees them. Condition 1 rules this out. The operator's
+`attach_ptrace_check` decides what `rule add` does at 0 (or with `/proc/sys/kernel/yama/ptrace_scope` missing, which
+counts as 0): `warn`, the default, prints a warning and goes on; `refuse` stops; `off` doesn't look. `warn` and `off`
+give the check up: at 0 the chain check proves nothing, and only condition 1 stands. tswap reads Yama only; SELinux's
+`deny_ptrace` or another policy isn't seen (an operator who relies on one sets `off`). Set `kernel.yama.ptrace_scope`
+to 1 or more (`sudo sysctl -w kernel.yama.ptrace_scope=1`, kept in a file under `/etc/sysctl.d/` that sorts after
+Fedora's `10-default-yama-scope.conf`). Yama decides at attach time: a tracer attached while the scope was 0 stays
+attached after it is raised, so restart the terminal and shell after raising it. Without ptrace, a process name can be
+changed only by the process itself and another process's `environ` not at all, so the markers can't be forged.
+
+**An allowed terminal gives the guarantee up for runs in it.** The operator may allow one of the thirteen built-in
+terminals by name (`attach_allow_terminals`); each run inside it then warns, and goes on. Other programs can type into
+an allowed terminal, so condition 1 can't hold there, and an entry recorded in it doesn't show that the operator typed
+the value. An allow entry lifts only that terminal's own markers; the operator's own markers
+(`attach_terminal_variables`, `attach_terminal_programs`) always refuse, and share the scrubbed-launcher limit above.
+Alacritty is not listed: `alacritty msg` can change its live configuration, key bindings included (see below); turn its
+IPC off (`ipc_socket = false` under `[general]`) or list `ALACRITTY_SOCKET` as an operator variable.
 
 **Terminal replies.** A terminal answers some bytes written to it with input. The replies that start with ESC (a
 cursor-position report, device attributes, XTVERSION, an OSC 52 clipboard read) are refused by the printable-ASCII

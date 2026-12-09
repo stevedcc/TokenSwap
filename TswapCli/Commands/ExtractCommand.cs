@@ -15,7 +15,7 @@ internal sealed class ExtractCommand : ICliCommand
     public string Name => "extract";
 
     public string HelpUsage =>
-        "extract [--dry-run] [--json] [--prefix P] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text> | extract rule move attach-setting <old> <new>";
+        "extract [--dry-run] [--json] [--prefix P] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text> | extract rule set ptrace-check <setting> | extract rule move attach-setting <old> <new>";
 
     public string Description => "Find secrets in YAML and JSON files (never prints a value)";
 
@@ -63,6 +63,10 @@ internal sealed class ExtractCommand : ICliCommand
         ["value-prefix"] = DetectionRulesFile.ValuePrefixesList,
         ["exclude-key"] = DetectionRulesFile.ExcludeKeysList,
         ["exclude-path"] = DetectionRulesFile.ExcludePathsList,
+        // Brief B3d (#171), D5: the operator's attach policy lists.
+        ["allow-terminal"] = DetectionRulesFile.AttachAllowTerminalsList,
+        ["terminal-variable"] = DetectionRulesFile.AttachTerminalVariablesList,
+        ["terminal-program"] = DetectionRulesFile.AttachTerminalProgramsList,
     };
 
     public int Execute(CommandContext ctx, string[] args)
@@ -714,8 +718,8 @@ internal sealed class ExtractCommand : ICliCommand
     // ------------------------------------------------------------------ extract rule
 
     private string RuleUsage(CommandContext ctx) =>
-        $"{ctx.Prefix} extract rule list | sudo {ctx.Prefix} extract rule <add|remove> <key-word|value-prefix|exclude-key|exclude-path> <text> | " +
-        $"sudo {ctx.Prefix} extract rule remove attach-setting <location> | sudo {ctx.Prefix} extract rule add attach-setting <location> | " +
+        $"{ctx.Prefix} extract rule list | sudo {ctx.Prefix} extract rule <add|remove> <key-word|value-prefix|exclude-key|exclude-path|allow-terminal|terminal-variable|terminal-program> <text> | " +
+        $"sudo {ctx.Prefix} extract rule set ptrace-check <off|warn|refuse> | sudo {ctx.Prefix} extract rule remove attach-setting <location> | sudo {ctx.Prefix} extract rule add attach-setting <location> | " +
         $"sudo {ctx.Prefix} extract rule move attach-setting <old location> <new location>\n{HelpSentence}";
 
     private int Rule(CommandContext ctx, string[] args)
@@ -732,9 +736,14 @@ internal sealed class ExtractCommand : ICliCommand
             return ExtractAttachRule.Move(ctx, oldLocation, newLocation);
         string? list = null;
         bool add = false;
+        var set = false;
         switch (args)
         {
             case ["list"]:
+                break;
+            // Brief B3d (#171), D5: the operator's ptrace check.
+            case ["set", "ptrace-check", _]:
+                set = true;
                 break;
             case ["add" or "remove", var kind, _] when Kinds.TryGetValue(kind, out var named):
                 list = named;
@@ -750,7 +759,7 @@ internal sealed class ExtractCommand : ICliCommand
         var location = DetectionRulesFile.Current;
         if (location.Platform is ProcessHardening.Platform.Windows)
         {
-            if (list is not null)
+            if (list is not null || set)
                 throw new TswapException(WindowsRefusal);
             return List(ctx, location);
         }
@@ -761,6 +770,13 @@ internal sealed class ExtractCommand : ICliCommand
                 throw new TswapException(proof.Outcome is NamespaceOutcome.KernelTooOld ? KernelRefusal : ForeignNamespaceRefusal);
             if (!proof.Proved)
                 ctx.Console.Error.WriteLine(MountWarning);
+        }
+        if (set)
+        {
+            ctx.RequireSudo("extract rule set");
+            var check = TerminalPolicy.Parse(args[2]) ?? throw new TswapException("A ptrace-check " + DetectionRulesFile.PtraceCheckRule);
+            ctx.Console.Out.WriteLine(DetectionRulesFile.SetPtraceCheck(check, ctx.Console.Error.WriteLine));
+            return 0;
         }
         if (list is null)
             return List(ctx, location);
@@ -787,6 +803,9 @@ internal sealed class ExtractCommand : ICliCommand
         o.WriteLine($"Built-in key word pairs: {Join(KeyWords.BuiltInPairs)}");
         o.WriteLine($"Built-in value prefixes: {Join(ValueShapes.VendorPrefixes)}, sk- and hf_ (not after a letter or digit), AKIA and ASIA (then 16 of 0-9 and A-Z)");
         o.WriteLine("Built-in key exclusions: a last key with the word 'existing', or whose last word is name, ref, file or path");
+        // Brief B3d (#171), D5: rule add|move attach-setting runs on Linux only, so its list means nothing elsewhere.
+        if (location.Platform is ProcessHardening.Platform.Linux)
+            o.WriteLine($"Built-in terminals rule add attach-setting refuses: {string.Join(", ", TerminalMarkers.Names)}");
         if (location.Platform is ProcessHardening.Platform.Windows)
         {
             o.WriteLine("Operator rules file: (not supported on Windows)");
@@ -830,7 +849,7 @@ internal sealed class ExtractCommand : ICliCommand
         return 0;
     }
 
-    private static void WriteLists(TextWriter o, RulesContent content, bool operatorFile)
+    internal static void WriteLists(TextWriter o, RulesContent content, bool operatorFile)
     {
         static string S(string text) => Validation.TerminalSafeLine(text);
         static string Join(IEnumerable<string> items) => items.Any() ? string.Join(", ", items.Select(S)) : "(empty)";
@@ -843,5 +862,11 @@ internal sealed class ExtractCommand : ICliCommand
         o.WriteLine(content.AttachSettings.Count == 0 ? "  attach_settings: (empty)" : "  attach_settings:");
         foreach (var entry in content.AttachSettings)
             o.WriteLine($"    {S(entry.Id)}  {S(entry.Location)}");
+        // Brief B3d (#171), D5: the operator's attach policy.
+        var policy = content.Terminals;
+        o.WriteLine($"  attach_ptrace_check: {TerminalPolicy.Word(policy.Ptrace)}{(policy.PtraceSet ? "" : " (the default)")}");
+        o.WriteLine($"  attach_allow_terminals: {Join(policy.AllowedTerminals)}");
+        o.WriteLine($"  attach_terminal_variables: {Join(policy.Variables)}");
+        o.WriteLine($"  attach_terminal_programs: {Join(policy.Programs)}");
     }
 }

@@ -76,6 +76,7 @@ internal sealed class AttachSeams : IDisposable
         AttachRuleChecks.SudoEscalated = _ => true;
         AttachRuleChecks.InvokingUid = _ => new UnixOwnership().EffectiveUid;
         AttachRuleChecks.LegacyTiocsti = () => [0x30, 0x0a];
+        AttachRuleChecks.PtraceScope = () => [0x31, 0x0a]; // brief B3d (#171), D2: Scope() makes the real read throw
         AttachRuleChecks.Processes = new TableProxy(this);
         AttachRuleChecks.Architecture = () => RuntimeInformation.ProcessArchitecture; // the real flags: the location read opens real files
         AttachRuleChecks.Terminal = _ => Terminal;
@@ -149,7 +150,16 @@ public sealed class AttachRuleChecksTests : IDisposable
             ("tiocsti", _ => AttachRuleChecks.LegacyTiocsti = () => [0x31, 0x0a], AttachRuleChecks.TiocstiRefusal),
             ("terminal", _ => AttachRuleChecks.Terminal = _ => null, AttachRuleChecks.NoTerminalRefusal),
             ("foreground", s => s.Terminal.Foreground = false, AttachRuleChecks.ForegroundRefusal),
-            ("chains", s => s.Table = FakeProcessTable.Clean().With(900, 1, environ: "TMUX=x\0"), AttachRuleChecks.MultiplexerRefusal),
+            // Brief B3d (#171), D6 (owner-sanctioned 2026-12-09): the rules file at 10 and ptrace at 11, before the chains.
+            ("rules", _ => DetectionRulesFile.Location = RulesSeams.Fake(new FakeRulesFileSystem().WithFile("[]")),
+                DetectionRulesFile.Refusal($"{FakeRulesFileSystem.RulesPath}: the top level must be a JSON object")),
+            ("ptrace", _ =>
+            {
+                DetectionRulesFile.Location = RulesSeams.Fake(new FakeRulesFileSystem().WithFile("{\"attach_ptrace_check\": \"refuse\"}"));
+                AttachRuleChecks.PtraceScope = () => [0x30, 0x0a];
+            }, AttachRuleChecks.PtraceRefusal),
+            // Brief B3d (#171), D4 (owner-sanctioned 2026-12-09): the matched terminal's own refusal.
+            ("chains", s => s.Table = FakeProcessTable.Clean().With(900, 1, environ: "TMUX=x\0"), AttachRuleChecks.TerminalRefusal("tmux")),
             ("flags", _ => AttachRuleChecks.Architecture = () => Architecture.Wasm, AttachRuleChecks.ArchitectureRefusal),
         };
         for (var i = 0; i < steps.Length; i++)
@@ -173,7 +183,7 @@ public sealed class AttachRuleChecksTests : IDisposable
             Assert.True(error is not null && error.Message == steps[i].Expected, $"step {steps[i].Name}");
             foreach (var later in steps.Skip(i + 1).Select(x => x.Name).Where(n => n is "tiocsti" or "escalated" or "invoking" or "terminal" or "flags"))
                 Assert.False(asked.Contains(later), $"step {steps[i].Name}: {later} was asked");
-            if (i < 7)
+            if (i < 9)
                 Assert.True(s.Table.Reads == 0 && !s.Table.SelfAsked, $"step {steps[i].Name}: the process table was read");
             if (steps[i].Name is "grammar")
                 Assert.Equal(0, s.Calls.Calls);
@@ -294,39 +304,45 @@ public sealed class AttachRuleChecksTests : IDisposable
         Assert.Equal(1, s.Terminal.Disposals); // the terminal is closed on a refusal
     }
 
-    public static TheoryData<string, string> Markers()
+    /// <summary>B3c's rows (every input kept); brief B3d (#171), D4: each with the D3 name whose refusal it gives.</summary>
+    public static TheoryData<string, string, string> Markers()
     {
-        var data = new TheoryData<string, string>();
-        foreach (var environ in new[]
+        var data = new TheoryData<string, string, string>();
+        foreach (var (environ, name) in new[]
                  {
-                     "TMUX=\0", "TMUX\0", "STY=x\0", "ZELLIJ=0\0", "TERM_PROGRAM=vscode\0", "TERM_PROGRAM=VSCode\0",
-                     "TERMINAL_EMULATOR=JetBrains-JediTerm\0", "TERM_PROGRAM=x\0TERM_PROGRAM=vscode\0",
-                     "KITTY_WINDOW_ID=1\0", "KITTY_PID=9\0", "KITTY_LISTEN_ON=unix:/tmp/k\0", "KITTY_PUBLIC_KEY=x\0", "WEZTERM_PANE=0\0",
-                     "KONSOLE_DBUS_SERVICE=:1.2\0", "KONSOLE_DBUS_SESSION=/Sessions/1\0", "NVIM=/run/user/1/nvim.1.0\0",
-                     "NVIM_LISTEN_ADDRESS=/tmp/n\0", "VIM_TERMINAL=901\0", "INSIDE_EMACS=29.1,comint\0", "WEZTERM_UNIX_SOCKET=/run/w\0",
-                     "KONSOLE_VERSION=241202\0", "KONSOLE_DBUS_WINDOW=/Windows/1\0", "ZELLIJ_SESSION_NAME=s\0", "ZELLIJ_SESSION_ID=1\0",
-                     "ZELLIJ_SOCKET_DIR=/tmp/z\0", "ABDUCO_SESSION=a\0", "ABDUCO_SOCKET=/tmp/a\0", "NVIM\0",
+                     ("TMUX=\0", "tmux"), ("TMUX\0", "tmux"), ("STY=x\0", "screen"), ("ZELLIJ=0\0", "zellij"), ("TERM_PROGRAM=vscode\0", "vscode"),
+                     ("TERM_PROGRAM=VSCode\0", "vscode"), ("TERMINAL_EMULATOR=JetBrains-JediTerm\0", "jetbrains"),
+                     ("TERM_PROGRAM=x\0TERM_PROGRAM=vscode\0", "vscode"), ("KITTY_WINDOW_ID=1\0", "kitty"), ("KITTY_PID=9\0", "kitty"),
+                     ("KITTY_LISTEN_ON=unix:/tmp/k\0", "kitty"), ("KITTY_PUBLIC_KEY=x\0", "kitty"), ("WEZTERM_PANE=0\0", "wezterm"),
+                     ("KONSOLE_DBUS_SERVICE=:1.2\0", "konsole"), ("KONSOLE_DBUS_SESSION=/Sessions/1\0", "konsole"),
+                     ("NVIM=/run/user/1/nvim.1.0\0", "neovim"), ("NVIM_LISTEN_ADDRESS=/tmp/n\0", "neovim"), ("VIM_TERMINAL=901\0", "vim"),
+                     ("INSIDE_EMACS=29.1,comint\0", "emacs"), ("WEZTERM_UNIX_SOCKET=/run/w\0", "wezterm"), ("KONSOLE_VERSION=241202\0", "konsole"),
+                     ("KONSOLE_DBUS_WINDOW=/Windows/1\0", "konsole"), ("ZELLIJ_SESSION_NAME=s\0", "zellij"), ("ZELLIJ_SESSION_ID=1\0", "zellij"),
+                     ("ZELLIJ_SOCKET_DIR=/tmp/z\0", "zellij"), ("ABDUCO_SESSION=a\0", "abduco"), ("ABDUCO_SOCKET=/tmp/a\0", "abduco"),
+                     ("NVIM\0", "neovim"),
                  })
-            data.Add("bash", "PATH=/usr/bin\0" + environ);
-        foreach (var comm in new[]
+            data.Add("bash", "PATH=/usr/bin\0" + environ, name);
+        foreach (var (comm, name) in new[]
                  {
-                     "tmux: server", "SCREEN", "zellij", "dtach", "abduco", "kitty", "konsole", "wezterm-gui", "wezterm-mux-ser", "nvim", "vim",
-                     "gvim", "emacs", "emacs-29.4", "Kitty",
+                     ("tmux: server", "tmux"), ("SCREEN", "screen"), ("zellij", "zellij"), ("dtach", "dtach"), ("abduco", "abduco"), ("kitty", "kitty"),
+                     ("konsole", "konsole"), ("wezterm-gui", "wezterm"), ("wezterm-mux-ser", "wezterm"), ("nvim", "neovim"), ("vim", "vim"),
+                     ("gvim", "vim"), ("emacs", "emacs"), ("emacs-29.4", "emacs"), ("Kitty", "kitty"),
                      // Controller ruling 2026-12-08 on the fact check: the names these programs really run under.
-                     "tmux: client", "screen", "emacs-pgtk", "emacs-31.1-gtk+", "emacs-nox", "emacs-gtk", "vim.basic", "vim.gtk3",
+                     ("tmux: client", "tmux"), ("screen", "screen"), ("emacs-pgtk", "emacs"), ("emacs-31.1-gtk+", "emacs"), ("emacs-nox", "emacs"),
+                     ("emacs-gtk", "emacs"), ("vim.basic", "vim"), ("vim.gtk3", "vim"),
                  })
-            data.Add(comm, "PATH=/usr/bin\0");
+            data.Add(comm, "PATH=/usr/bin\0", name);
         return data;
     }
 
     [Theory]
     [MemberData(nameof(Markers))]
-    public void Chain_EachMarker(string comm, string environ)
+    public void Chain_EachMarker(string comm, string environ, string name)
     {
         using var s = new AttachSeams(Location());
         s.Table = new FakeProcessTable().With(Environment.ProcessId, 900).With(900, 1, comm, environ).With(1, 0, "systemd");
         s.Terminal.Session = 1; // the session chain is PID 1 alone: only the own chain can see the marker
-        Assert.Equal(AttachRuleChecks.MultiplexerRefusal, Check()!.Message);
+        Assert.Equal(AttachRuleChecks.TerminalRefusal(name), Check()!.Message); // brief B3d (#171), D4: owner-sanctioned 2026-12-09
     }
 
     [Fact]
@@ -335,7 +351,7 @@ public sealed class AttachRuleChecksTests : IDisposable
         using var s = new AttachSeams(Location());
         s.Table = new FakeProcessTable().With(Environment.ProcessId, 1).With(1, 0, "systemd").With(700, 600).With(600, 1, "bash", "TERM_PROGRAM=vscode\0");
         s.Terminal.Session = 700;
-        Assert.Equal(AttachRuleChecks.MultiplexerRefusal, Check()!.Message);
+        Assert.Equal(AttachRuleChecks.TerminalRefusal("vscode"), Check()!.Message); // brief B3d (#171), D4: owner-sanctioned 2026-12-09
     }
 
     [Fact]
@@ -345,7 +361,7 @@ public sealed class AttachRuleChecksTests : IDisposable
         s.Table = new FakeProcessTable().With(Environment.ProcessId, 820).With(820, 810, "sudo").With(810, 800, "sudo")
             .With(800, 1, "bash", "TMUX=x\0").With(1, 0, "systemd");
         s.Terminal.Session = 820;
-        Assert.Equal(AttachRuleChecks.MultiplexerRefusal, Check()!.Message);
+        Assert.Equal(AttachRuleChecks.TerminalRefusal("tmux"), Check()!.Message); // brief B3d (#171), D4: owner-sanctioned 2026-12-09
     }
 
     [Fact]
@@ -481,7 +497,11 @@ public sealed class AttachRuleChecksTests : IDisposable
     public void DebugSwitch_ReleaseHasNone()
     {
         var root = RepoRoot();
-        string[] names = ["TSWAP_TEST_ATTACH_CHECKS", "TSWAP_TEST_ATTACH_TERMINAL", "TSWAP_TEST_RULES_PATH", "UseTestLocation", "UseTestProof"];
+        string[] names =
+        [
+            "TSWAP_TEST_ATTACH_CHECKS", "TSWAP_TEST_ATTACH_TERMINAL", "TSWAP_TEST_RULES_PATH", "UseTestLocation", "UseTestProof",
+            "RealYamaReadForbidden", // brief B3d (#171), D2 (input only)
+        ];
         var found = new HashSet<string>();
         foreach (var project in new[] { "TswapCli", "TswapCore" })
         {

@@ -153,6 +153,20 @@ public sealed class AttachRuleAddTests : IDisposable
         TextAssert.Has(f.Terminal.Text, $"Recorded {f.Location()} = {Url}, beside token.\n");
     }
 
+    /// <summary>Brief B3d (#171), D1: rule add attach-setting's write keeps the operator's policy keys.</summary>
+    [LinuxFact]
+    public void Write_KeepsPolicy_AttachAdd()
+    {
+        using var f = new AddFixture();
+        f.Rules.WithFile(PolicyFile.Json());
+        f.Write("a.yaml", Chart);
+        f.Terminal.Answer(Url);
+        var run = f.Add(f.Location());
+        Assert.True(run.Exit == 0, $"exit {run.Exit}");
+        Assert.Equal(f.Location(), Assert.Single(f.Entries()).Location);
+        PolicyFile.Kept(f.RulesBytes!, "add");
+    }
+
     /// <summary>Review r2 (GLM M4): the command zeroes the typed answer's bytes, on success and on a refusal.</summary>
     [LinuxFact]
     public void Answer_Zeroed()

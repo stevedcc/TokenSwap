@@ -137,6 +137,7 @@ internal static class CliHost
         TswapCore.Extract.NamespaceProbe.UseTestProof();
         AttachRuleChecks.SudoEscalated = _ => true;
         AttachRuleChecks.LegacyTiocsti = () => [0x30, 0x0a];
+        AttachRuleChecks.PtraceScope = () => [0x31, 0x0a]; // brief B3d (#171), D2: never the real Yama file
         AttachRuleChecks.Processes = new TestSwitchProcesses();
         AttachRuleChecks.InvokingUid = _ => euid;
         AttachRuleChecks.Terminal = getEnv("TSWAP_TEST_ATTACH_TERMINAL") is { Length: > 0 } path

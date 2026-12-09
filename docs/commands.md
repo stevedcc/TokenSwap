@@ -20,7 +20,7 @@ A command whose usage line below starts with `sudo` needs sudo. Six commands mix
 - `conflicts` is marked without `sudo`: listing values a merge set aside and `--ack` need none; only `--clear`, which
   drops such a value for good, needs it.
 - `extract` is marked without `sudo`: a scan refuses sudo and elevation, and `extract rule list` needs none; only
-  `extract rule add` and `extract rule remove`, which change the operator's rules file, need it.
+  `extract rule add`, `extract rule remove` and `extract rule set`, which change the operator's rules file, need it.
 
 This table lists each of their subcommands. "sudo" means it refuses to run without sudo.
 
@@ -60,6 +60,7 @@ This table lists each of their subcommands. "sudo" means it refuses to run witho
 | `conflicts --clear` | sudo | Drops a value a merge set aside, for good: the only way back to it is an older file put back from before the clear |
 | `extract rule add` | sudo | Changes `/etc/tswap/detection-rules.json`, the operator's rules every user's `extract` applies |
 | `extract rule remove` | sudo | Changes `/etc/tswap/detection-rules.json`, as above |
+| `extract rule set` | sudo | Sets `attach_ptrace_check` in `/etc/tswap/detection-rules.json`, as above |
 | `extract rule list` | no | Lists the rules and changes nothing; it never prints an attach entry's MAC |
 
 A FIDO2 slot, on a YubiKey or a security key of another brand, needs tswap 0.3.0 or newer on every
@@ -953,7 +954,7 @@ Replace inline secrets with # tswap: comments
 ### extract
 
 ```
-tswap extract [--dry-run] [--json] [--prefix P] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text> | extract rule move attach-setting <old> <new>
+tswap extract [--dry-run] [--json] [--prefix P] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text> | extract rule set ptrace-check <setting> | extract rule move attach-setting <old> <new>
 ```
 
 Find secrets in YAML and JSON files (never prints a value)
@@ -1405,16 +1406,19 @@ that exits 0 makes the files it read safe to read; after anything else, check th
 --json <path>` first.
 
 **The operator's rules.** `/etc/tswap/detection-rules.json` (root-owned, on Linux and macOS) adds key words, value
-prefixes, key and path exclusions and attach entries for every user's `extract`. tswap reads it only when every
-folder above it and the file itself are root's and not writable by group or others, and on Linux only when it can
-prove it runs in the system's own user and mount namespaces (Linux 6.17 or later, on the host, outside any
-container): elsewhere it says so, applies its built-in rules only and exits at least 2. Windows reads no rules file.
-`tswap extract rule list` shows the built-in lists, the operator file (never an attach entry's MAC) and the current
-work tree's file. `sudo tswap extract rule add|remove key-word|value-prefix|exclude-key|exclude-path <text>`,
-`sudo tswap extract rule remove attach-setting <location>` and `sudo tswap extract rule add|move attach-setting` (below)
-change it. A rule is a word or a short prefix, never a whole value: it sits in argv, your shell history and a
-world-readable file. A repository may hold `.tswap/detection.json` at its work tree's root with `key_words` only;
-anything else in it stops the run.
+prefixes, key and path exclusions and attach entries for every user's `extract`, and holds the policy of `rule
+add|move attach-setting` (see [The operator's attach policy](#the-operators-attach-policy-ptrace-and-terminals)).
+tswap reads it only when every folder above it and the file itself are root's and not writable by group or others,
+and on Linux only when it can prove it runs in the system's own user and mount namespaces (Linux 6.17 or later, on
+the host, outside any container): elsewhere it says so, applies its built-in rules only and exits at least 2. Windows
+reads no rules file. `tswap extract rule list` shows the built-in lists, the operator file (never an attach entry's
+MAC) and the current work tree's file. `sudo tswap extract rule add|remove
+key-word|value-prefix|exclude-key|exclude-path <text>`, `sudo tswap extract rule add|remove
+allow-terminal|terminal-variable|terminal-program <text>`, `sudo tswap extract rule set ptrace-check
+off|warn|refuse`, `sudo tswap extract rule remove attach-setting <location>` and `sudo tswap extract rule add|move
+attach-setting` (below) change it. A rule is a word or a short prefix, never a whole value: it sits in argv, your
+shell history and a world-readable file. A repository may hold `.tswap/detection.json` at its work tree's root with
+`key_words` only; anything else in it stops the run.
 
 ### Adding an attach entry (rule add and rule move)
 
@@ -1427,8 +1431,8 @@ Linux: macOS can't turn off TIOCSTI, so a process started from this terminal cou
 refuse as every `rule add` does. Nothing is read from standard input: `echo … | sudo tswap extract rule add …` writes
 nothing.
 
-**What it checks first, and the remedy for each refusal.** Nothing is read or written before all of these pass, in
-this order:
+**What it checks first, and the remedy for each refusal.** The vault isn't opened and nothing is written before all of
+these pass, in this order:
 - the location's grammar (`The location isn't valid: …`);
 - both namespaces proved (Linux 6.17 or later, on the host, outside any container; inside one, run it on the host);
 - sudo from the vault user's own login: `sudo` (or `sudo -i`) sets `SUDO_USER`, whose vault key checks the value; a
@@ -1440,20 +1444,25 @@ this order:
   the job's leader and feeds standard input from a pipe or a file (`make`, `xargs`, `script.sh < file`): sudo starts
   the command in the background then. `env sudo`, `nice sudo`, a shell function or a script run with the terminal on
   its standard input prompt normally; running `sudo tswap …` at the prompt itself always works;
-- no terminal multiplexer, editor terminal or terminal that other programs can type into, in the processes this
-  command and its terminal run under (its own parents, and the terminal's session leader and its parents, up to
-  PID 1). Refused: tmux (its processes are named `tmux: server` and `tmux: client`), screen, zellij, dtach, abduco,
-  VS Code (`TERM_PROGRAM=vscode`), JetBrains (`TERMINAL_EMULATOR=JetBrains-JediTerm`), kitty, WezTerm, Konsole,
-  Neovim, Vim and Emacs (as `emacs`, `emacs-<version>` from a source install, `emacs-pgtk`, `emacs-nox` and the other
-  Fedora and Debian names, all starting `emacs`; Debian's Vim as `vim.basic` or `vim.gtk3`). Each sets a variable
-  other programs use to type into it (`TMUX`, `STY`, `ZELLIJ*`, `ABDUCO_*`, `KITTY_*`, `WEZTERM_PANE`,
-  `WEZTERM_UNIX_SOCKET`, `KONSOLE_DBUS_*`, `KONSOLE_VERSION`, `NVIM`, `NVIM_LISTEN_ADDRESS`, `VIM_TERMINAL`,
-  `INSIDE_EMACS`) or owns the shell under its own name. Run it in a plain terminal. A process of either chain that
-  can't be read (one started with `env -i`, say) also refuses: run it without `env -i`;
+- the operator rules file, read now (it must be trusted and valid): it holds the policy of the next two checks (see
+  [The operator's attach policy](#the-operators-attach-policy-ptrace-and-terminals));
+- `kernel.yama.ptrace_scope` 1 or more: at 0 (or with Yama off) the operator's `attach_ptrace_check` decides; by
+  default it warns and goes on, `refuse` stops with the fix (`sudo sysctl -w kernel.yama.ptrace_scope=1`, kept in a
+  file under `/etc/sysctl.d/`);
+- no terminal the operator's rules refuse, in the processes this command and its terminal run under (its own parents,
+  and the terminal's session leader and its parents, up to PID 1). By default: tmux (its processes are named
+  `tmux: server` and `tmux: client`), screen, zellij, dtach, abduco, VS Code (`TERM_PROGRAM=vscode`), JetBrains
+  (`TERMINAL_EMULATOR=JetBrains-JediTerm`), kitty, WezTerm, Konsole, Neovim, Vim and Emacs (as `emacs`,
+  `emacs-<version>` from a source install, `emacs-pgtk`, `emacs-nox` and the other Fedora and Debian names, all
+  starting `emacs`; Debian's Vim as `vim.basic` or `vim.gtk3`). Each sets a variable other programs use to type into
+  it or owns the shell under its own name. Run it in a plain terminal; the refusal names the terminal and the command
+  that allows it, and the operator may add markers of their own. A process of either chain that can't be read (one
+  started with `env -i`, say) also refuses: run it without `env -i`;
 - this processor's open flags known (x86-64, arm64, 32-bit arm).
 
-Then it reads the operator rules file (it must be trusted and valid), opens your vault read-only (the same unlock as any
-command; a vault with records that have no fingerprints yet refuses until `sudo tswap vault reindex`), and reads the
+Then it prints the warnings of those checks (`ptrace_scope` 0 under `warn`, an allowed terminal), opens your vault
+read-only (the same unlock as any command; a vault with records that have no fingerprints yet refuses until `sudo
+tswap vault reindex`), and reads the
 location's file once, as root, without following a link: it must be its own real path, a regular file, and one
 `extract` reads (your own, one hard link, writable, YAML or JSON, not a Helm template or excluded). The value there
 must be one `extract` would suggest as a setting, apart from having a secret beside it: under a secret word key ending
@@ -1515,6 +1524,102 @@ cannot (as measured with Claude Code on 2026-12-09: its commands run in a new se
 `tty_nr` 0): the ticket is bound to your terminal, and `rule add` refuses a process without one. For
 an agent that works in your terminal's session, run `sudo -k` before letting it work there, and after a `rule add`. The details, and what the
 checks can't detect, are in [security-model.md](security-model.md#typing-an-attach-entry-what-rule-add-establishes).
+
+### The operator's attach policy (ptrace and terminals)
+
+`rule add|move attach-setting` takes two of its checks from the operator rules file, so an agent can't change them:
+the file is root's and read through the same trusted read as every rule (an untrusted, ignored or invalid file refuses;
+it never falls back to a default). Four keys, after `attach_settings`, in the operator file only (a repository's
+`.tswap/detection.json` can't hold them):
+
+| Key | Values | When absent |
+|---|---|---|
+| `attach_ptrace_check` | `off`, `warn` or `refuse`, exactly (lower case) | `warn` |
+| `attach_allow_terminals` | names from the table below | none allowed |
+| `attach_terminal_variables` | an environment variable name (a letter or `_`, then letters, digits or `_`, at most 128 characters), or `NAME=value` with a value of 1 to 128 printable ASCII characters without spaces or `'` | none added |
+| `attach_terminal_programs` | a process-name prefix of 1 to 15 characters: letters, digits, spaces and `. _ + - :`, not starting or ending with a space | none added |
+
+```json
+{
+  "key_words": [], "value_prefixes": [], "exclude_keys": [], "exclude_paths": [], "attach_settings": [],
+  "attach_ptrace_check": "refuse",
+  "attach_allow_terminals": ["kitty"],
+  "attach_terminal_variables": ["ALACRITTY_SOCKET", "TERM_PROGRAM=WarpTerminal"],
+  "attach_terminal_programs": ["foot"]
+}
+```
+
+The commands are the supported way to change them; they take the lock and check the current file as every `rule add`
+does: `sudo tswap extract rule set ptrace-check off|warn|refuse`, and `sudo tswap extract rule add|remove` with
+`allow-terminal <name>`, `terminal-variable <NAME or NAME=value>` or `terminal-program <prefix>`. `tswap extract rule
+list` shows the four settings (`warn (the default)` when the key is absent) and, on Linux, the built-in terminal names.
+A hand edit is validated on every load like any other entry: a malformed one stops every `extract` run with exit 1. A
+repeated entry, or one equal to a built-in marker, loads with a warning; an entry equal to a built-in marker is kept,
+and an allow entry never lifts it. An empty list reads as absent and is dropped at the next write. A tswap built before
+these keys refuses a rules file that holds any of them (exit 1 on every `extract` and every `rule` command): a loud,
+fail-closed failure. A file without them is unchanged, so going back to an older tswap is safe until one is set.
+
+The entries are public, like every rule: an allow, variable or program entry, and a `NAME=value` value above all, sits
+in argv, your shell history and the world-readable rules file. Never use a secret's value as a marker.
+
+The settings act on Linux only. On macOS `rule add|move attach-setting` refuses before it reads the file; the keys are
+still validated there (every `extract` reads the file), the commands write them and `rule list` shows them. Windows
+has no rules file: the commands refuse there as every rule change does.
+
+**ptrace (`attach_ptrace_check`).** With `kernel.yama.ptrace_scope` 0, any program running as you can attach to your
+terminal emulator or shell and type into it, or rewrite the variables and the process names the terminal check looks
+for, so the chain and terminal checks prove nothing (condition 1 under "What the checks establish" fails). `warn`, the
+default, prints one warning line before the vault opens and goes on; `refuse` stops with the fix; `off` doesn't look.
+At 1 or more nothing is printed. The fix: `sudo sysctl -w kernel.yama.ptrace_scope=1`, kept in a file under
+`/etc/sysctl.d/` whose name sorts after Fedora's `/usr/lib/sysctl.d/10-default-yama-scope.conf` (which sets 0), for
+example `kernel.yama.ptrace_scope = 1` in `/etc/sysctl.d/90-ptrace.conf`. A missing or unreadable
+`/proc/sys/kernel/yama/ptrace_scope` counts as 0 (Yama is probably not in the kernel); its text says to run a kernel
+with the Yama module enabled (`yama` listed in `/sys/kernel/security/lsm`). tswap reads Yama only: SELinux's
+`deny_ptrace` boolean, a seccomp filter or another LSM's policy aren't seen, so an operator who relies on one sets
+`off`. Raising the scope acts on new attaches only: a tracer attached while it was 0 stays attached, so restart the
+terminal and the shell (or log in again) after raising it. At 1, a process your own shell started can still attach to
+its own children. Whether `rule add` should refuse at 0 is now the operator's setting.
+
+**Terminals.** By default the chain check refuses these thirteen, found by these markers in the processes the command
+and its terminal run under:
+
+| Name | Refused as | Variables (any value) | Variable = value | Process names starting with |
+|---|---|---|---|---|
+| `tmux` | tmux | `TMUX` | | `tmux` (`tmux: server`, `tmux: client`) |
+| `screen` | GNU Screen | `STY` | | `screen` |
+| `zellij` | Zellij | `ZELLIJ`, `ZELLIJ_SESSION_NAME`, `ZELLIJ_SESSION_ID`, `ZELLIJ_SOCKET_DIR` | | `zellij` |
+| `dtach` | dtach | | | `dtach` |
+| `abduco` | abduco | `ABDUCO_SESSION`, `ABDUCO_SOCKET` | | `abduco` |
+| `vscode` | VS Code's terminal | | `TERM_PROGRAM=vscode` | |
+| `jetbrains` | a JetBrains IDE's terminal | | `TERMINAL_EMULATOR=JetBrains-JediTerm` | |
+| `kitty` | kitty | `KITTY_WINDOW_ID`, `KITTY_PID`, `KITTY_LISTEN_ON`, `KITTY_PUBLIC_KEY` | | `kitty` |
+| `wezterm` | WezTerm | `WEZTERM_PANE`, `WEZTERM_UNIX_SOCKET` | | `wezterm` |
+| `konsole` | Konsole | `KONSOLE_DBUS_SERVICE`, `KONSOLE_DBUS_SESSION`, `KONSOLE_DBUS_WINDOW`, `KONSOLE_VERSION` | | `konsole` |
+| `neovim` | Neovim's terminal | `NVIM`, `NVIM_LISTEN_ADDRESS` | | `nvim` |
+| `vim` | Vim's terminal | `VIM_TERMINAL` | | `vim`, `gvim` (`vim.basic`, `vim.gtk3`) |
+| `emacs` | an Emacs terminal or shell | `INSIDE_EMACS` | | `emacs` (`emacs-<version>`, `emacs-pgtk`, `emacs-nox`, ...) |
+
+A variable name matches exactly (case-sensitive); a value marker matches the whole value ignoring ASCII case; a process
+name matches by prefix ignoring ASCII case. `ZELLIJ_SOCKET_DIR` is one a user may set: if you export it everywhere,
+run `rule add` without it. Each refusal names the terminal and the command that allows it (`sudo tswap extract rule
+add allow-terminal kitty`). An allowed terminal prints a one-line warning on each run in it. **Allowing a terminal
+means accepting that other programs can type into it**: for a run inside it, the two conditions under "What the checks
+establish" can't be met, and the entry no longer shows that you typed the value. An allow entry lifts only its own
+terminal's markers: kitty allowed, a run in tmux inside kitty still refuses with tmux's text.
+
+Your own markers add to the list. `attach_terminal_variables` holds a variable name (matched exactly, case-sensitive,
+any value or none) or `NAME=value` (the name exactly and the whole value ignoring ASCII case, never a prefix:
+`TERM_PROGRAM=WarpTerminal` matches `warpterminal`, not `WarpTerminal2` or `Warp`). A value marker matches one value
+only: where a terminal's value carries a version, a pid or a socket suffix, add the name alone. `attach_terminal_programs`
+holds a process-name prefix (ignoring ASCII case). Each match refuses, naming the entry and the command that removes
+it. No allow entry lifts one of your own markers, even one equal to a built-in marker: an operator who added `TMUX` and
+allows `tmux` is refused by their own entry. Your markers share the built-in ones' limit: a terminal started by a
+launcher or wrapper that removed its variables (`env -u`) shows none of them, whoever listed them.
+
+**Alacritty** is not listed, a known limit: it sets `ALACRITTY_SOCKET`, and `alacritty msg` can change its live
+configuration, key bindings included, though it sends no input. Turn that off (`ipc_socket = false` under `[general]`
+in `alacritty.toml`), use foot or xterm, or refuse it yourself: `sudo tswap extract rule add terminal-variable
+ALACRITTY_SOCKET`.
 
 ### Taking a stored value back
 

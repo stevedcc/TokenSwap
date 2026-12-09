@@ -291,7 +291,11 @@ internal static class ReportTemplates
 
     /// <summary>The list names a rules-file message quotes (or <c>property &lt;n&gt;</c>), normalised to <c>'&lt;k&gt;'</c>.</summary>
     public static readonly IReadOnlyList<string> QuotedKeys =
-        ["key_words", "value_prefixes", "exclude_keys", "exclude_paths", "attach_settings", "property <n>"];
+        [
+            "key_words", "value_prefixes", "exclude_keys", "exclude_paths", "attach_settings",
+            // Brief B3d (#171), D1: the policy keys.
+            "attach_ptrace_check", "attach_allow_terminals", "attach_terminal_variables", "attach_terminal_programs", "property <n>",
+        ];
 
     /// <summary>
     /// Every template of a stderr line extract writes itself (Task 8): a pinned copy, since TswapCore writes some of them
@@ -373,6 +377,30 @@ internal static class ReportTemplates
         "Moved '<x>' to '<x>' in attach_settings in <x>.",
     ];
 
+    /// <summary>
+    /// Brief B3d (#171), D2 and D4: every warning rule add|move attach-setting prints before the vault opens, a pinned copy
+    /// (AttachWarningTemplatesTests produces each through the checks' <c>Warnings</c>).
+    /// </summary>
+    public static IReadOnlyList<string> AttachWarningLines { get; } =
+    [
+        "Warning: kernel.yama.ptrace_scope is 0, so any program running as you can attach to your terminal emulator or shell and type into it, and the terminal checks prove nothing. Fix: sudo sysctl -w kernel.yama.ptrace_scope=1, and keep it in a file under /etc/sysctl.d/ (for example kernel.yama.ptrace_scope = 1 in /etc/sysctl.d/90-ptrace.conf). The operator sets this check with sudo tswap extract rule set ptrace-check off|warn|refuse.",
+        "Warning: /proc/sys/kernel/yama/ptrace_scope can't be read, so Yama is probably off in this kernel: any program running as you can attach to your terminal emulator or shell and type into it, and the terminal checks prove nothing. Fix: run a kernel with the Yama security module enabled (yama listed in /sys/kernel/security/lsm), then set kernel.yama.ptrace_scope to 1; or, if you accept this, keep the warning or turn it off with sudo tswap extract rule set ptrace-check off.",
+        // Brief B3d (#171), D4: an allowed terminal, one per name.
+        "Warning: this runs inside tmux, which the operator's rules allow (attach_allow_terminals); other programs can type into it, so the checks can't show that the value was typed by you.",
+        "Warning: this runs inside GNU Screen, which the operator's rules allow (attach_allow_terminals); other programs can type into it, so the checks can't show that the value was typed by you.",
+        "Warning: this runs inside Zellij, which the operator's rules allow (attach_allow_terminals); other programs can type into it, so the checks can't show that the value was typed by you.",
+        "Warning: this runs inside dtach, which the operator's rules allow (attach_allow_terminals); other programs can type into it, so the checks can't show that the value was typed by you.",
+        "Warning: this runs inside abduco, which the operator's rules allow (attach_allow_terminals); other programs can type into it, so the checks can't show that the value was typed by you.",
+        "Warning: this runs inside VS Code's terminal, which the operator's rules allow (attach_allow_terminals); other programs can type into it, so the checks can't show that the value was typed by you.",
+        "Warning: this runs inside a JetBrains IDE's terminal, which the operator's rules allow (attach_allow_terminals); other programs can type into it, so the checks can't show that the value was typed by you.",
+        "Warning: this runs inside kitty, which the operator's rules allow (attach_allow_terminals); other programs can type into it, so the checks can't show that the value was typed by you.",
+        "Warning: this runs inside WezTerm, which the operator's rules allow (attach_allow_terminals); other programs can type into it, so the checks can't show that the value was typed by you.",
+        "Warning: this runs inside Konsole, which the operator's rules allow (attach_allow_terminals); other programs can type into it, so the checks can't show that the value was typed by you.",
+        "Warning: this runs inside Neovim's terminal, which the operator's rules allow (attach_allow_terminals); other programs can type into it, so the checks can't show that the value was typed by you.",
+        "Warning: this runs inside Vim's terminal, which the operator's rules allow (attach_allow_terminals); other programs can type into it, so the checks can't show that the value was typed by you.",
+        "Warning: this runs inside an Emacs terminal or shell, which the operator's rules allow (attach_allow_terminals); other programs can type into it, so the checks can't show that the value was typed by you.",
+    ];
+
     /// <summary>The attach-entry reasons, normalised to <c>&lt;r&gt;</c>.</summary>
     public static readonly IReadOnlyList<string> AttachReasons =
     [
@@ -382,7 +410,7 @@ internal static class ReportTemplates
 
     private static List<string> BuildExceptions()
     {
-        const string ScanUsage = "Usage: tswap extract [--dry-run] [--json] [--prefix P] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text> | extract rule move attach-setting <old> <new>";
+        const string ScanUsage = "Usage: tswap extract [--dry-run] [--json] [--prefix P] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text> | extract rule set ptrace-check <setting> | extract rule move attach-setting <old> <new>";
         var lines = new List<string>
         {
             Commands.ExtractCommand.PrivilegeRefusal, Commands.ExtractCommand.PrefixEmpty, ScanUsage,
@@ -390,7 +418,7 @@ internal static class ReportTemplates
             string.Format(ExtractPlan.VerifyFailedFormat, "<x>"),
             "The vault changed while extract ran ('<x>'); nothing was written. Run extract again.", ExtractWrite.VaultStageFailed,
             ExtractWrite.VaultWriteFailed,
-            "Usage: tswap extract rule list | sudo tswap extract rule <add|remove> <key-word|value-prefix|exclude-key|exclude-path> <text> | sudo tswap extract rule remove attach-setting <location> | sudo tswap extract rule add attach-setting <location> | sudo tswap extract rule move attach-setting <old location> <new location>\n"
+            "Usage: tswap extract rule list | sudo tswap extract rule <add|remove> <key-word|value-prefix|exclude-key|exclude-path|allow-terminal|terminal-variable|terminal-program> <text> | sudo tswap extract rule set ptrace-check <off|warn|refuse> | sudo tswap extract rule remove attach-setting <location> | sudo tswap extract rule add attach-setting <location> | sudo tswap extract rule move attach-setting <old location> <new location>\n"
                 + Commands.ExtractCommand.HelpSentence,
             Commands.ExtractCommand.WindowsRefusal, Commands.ExtractCommand.ForeignNamespaceRefusal,
             Commands.ExtractCommand.KernelRefusal,
@@ -402,26 +430,56 @@ internal static class ReportTemplates
             "A key-word " + DetectionRulesFile.WordsRule, "A exclude-key " + DetectionRulesFile.WordsRule,
             "A value-prefix " + DetectionRulesFile.PrefixRule, "A exclude-path " + DetectionRulesFile.PathRule,
             "The key-word is empty.", "The location isn't valid: it <r>.",
+            // Brief B3d (#171), D5: the policy commands.
+            "A allow-terminal must be one of tmux, screen, zellij, dtach, abduco, vscode, jetbrains, kitty, wezterm, konsole, neovim, vim, emacs.",
+            "A terminal-variable must be an environment variable name (a letter or underscore, then letters, digits or underscores, at most 128 characters), alone or followed by = and a value of 1 to 128 printable ASCII characters without spaces or apostrophes.",
+            "A terminal-program must be 1 to 15 characters of letters, digits, spaces and . _ + - :, not starting or ending with a space.",
+            "A ptrace-check must be off, warn or refuse.",
+            "The 'extract rule set' command requires sudo.\nRun: sudo tswap extract rule set ...",
             // Brief B3c (#171), D1: rule add|move attach-setting's refusals before the vault opens.
             AttachRuleChecks.MacOsRefusal, AttachRuleChecks.IncompleteRefusal, AttachRuleChecks.MountRefusal, AttachRuleChecks.SudoUserRefusal,
             AttachRuleChecks.NoInvokingUserRefusal, AttachRuleChecks.TiocstiRefusal, AttachRuleChecks.NoTerminalRefusal,
-            AttachRuleChecks.ForegroundRefusal, AttachRuleChecks.MultiplexerRefusal, AttachRuleChecks.ChainUnreadableRefusal,
+            AttachRuleChecks.ForegroundRefusal, AttachRuleChecks.ChainUnreadableRefusal,
             AttachRuleChecks.ArchitectureRefusal,
             // Brief B3c (#171), D7: rule move's refusals before the vault opens.
             AttachRuleChecks.MoveSameRefusal, "<x> has no attach entry; nothing was recorded.",
             "<x> has an attach entry already; remove it first or use rule add there. Nothing was recorded.",
             "The 'extract rule move' command requires sudo.\nRun: sudo tswap extract rule move ...",
+            // Brief B3d (#171), D2: the ptrace check under refuse.
+            "rule add|move attach-setting refuses while kernel.yama.ptrace_scope is 0: any program running as you can attach to your terminal emulator or shell and type into it, so the terminal checks would prove nothing. Fix: sudo sysctl -w kernel.yama.ptrace_scope=1, and keep it in a file under /etc/sysctl.d/ (for example kernel.yama.ptrace_scope = 1 in /etc/sysctl.d/90-ptrace.conf). The operator's rules set attach_ptrace_check to refuse; sudo tswap extract rule set ptrace-check warn makes this a warning. Nothing was recorded.",
+            // Brief B3d (#171), D4: the chain check with the policy (B3c's MultiplexerRefusal replaced by one text per terminal).
+            "rule add|move attach-setting refuses to run inside tmux: other programs can type into it. Run it in a plain terminal, or, if you accept that, allow it in the operator's rules: sudo tswap extract rule add allow-terminal tmux (the entry 'tmux' in attach_allow_terminals in <x>). Nothing was recorded.",
+            "rule add|move attach-setting refuses to run inside GNU Screen: other programs can type into it. Run it in a plain terminal, or, if you accept that, allow it in the operator's rules: sudo tswap extract rule add allow-terminal screen (the entry 'screen' in attach_allow_terminals in <x>). Nothing was recorded.",
+            "rule add|move attach-setting refuses to run inside Zellij: other programs can type into it. Run it in a plain terminal, or, if you accept that, allow it in the operator's rules: sudo tswap extract rule add allow-terminal zellij (the entry 'zellij' in attach_allow_terminals in <x>). Nothing was recorded.",
+            "rule add|move attach-setting refuses to run inside dtach: other programs can type into it. Run it in a plain terminal, or, if you accept that, allow it in the operator's rules: sudo tswap extract rule add allow-terminal dtach (the entry 'dtach' in attach_allow_terminals in <x>). Nothing was recorded.",
+            "rule add|move attach-setting refuses to run inside abduco: other programs can type into it. Run it in a plain terminal, or, if you accept that, allow it in the operator's rules: sudo tswap extract rule add allow-terminal abduco (the entry 'abduco' in attach_allow_terminals in <x>). Nothing was recorded.",
+            "rule add|move attach-setting refuses to run inside VS Code's terminal: other programs can type into it. Run it in a plain terminal, or, if you accept that, allow it in the operator's rules: sudo tswap extract rule add allow-terminal vscode (the entry 'vscode' in attach_allow_terminals in <x>). Nothing was recorded.",
+            "rule add|move attach-setting refuses to run inside a JetBrains IDE's terminal: other programs can type into it. Run it in a plain terminal, or, if you accept that, allow it in the operator's rules: sudo tswap extract rule add allow-terminal jetbrains (the entry 'jetbrains' in attach_allow_terminals in <x>). Nothing was recorded.",
+            "rule add|move attach-setting refuses to run inside kitty: other programs can type into it. Run it in a plain terminal, or, if you accept that, allow it in the operator's rules: sudo tswap extract rule add allow-terminal kitty (the entry 'kitty' in attach_allow_terminals in <x>). Nothing was recorded.",
+            "rule add|move attach-setting refuses to run inside WezTerm: other programs can type into it. Run it in a plain terminal, or, if you accept that, allow it in the operator's rules: sudo tswap extract rule add allow-terminal wezterm (the entry 'wezterm' in attach_allow_terminals in <x>). Nothing was recorded.",
+            "rule add|move attach-setting refuses to run inside Konsole: other programs can type into it. Run it in a plain terminal, or, if you accept that, allow it in the operator's rules: sudo tswap extract rule add allow-terminal konsole (the entry 'konsole' in attach_allow_terminals in <x>). Nothing was recorded.",
+            "rule add|move attach-setting refuses to run inside Neovim's terminal: other programs can type into it. Run it in a plain terminal, or, if you accept that, allow it in the operator's rules: sudo tswap extract rule add allow-terminal neovim (the entry 'neovim' in attach_allow_terminals in <x>). Nothing was recorded.",
+            "rule add|move attach-setting refuses to run inside Vim's terminal: other programs can type into it. Run it in a plain terminal, or, if you accept that, allow it in the operator's rules: sudo tswap extract rule add allow-terminal vim (the entry 'vim' in attach_allow_terminals in <x>). Nothing was recorded.",
+            "rule add|move attach-setting refuses to run inside an Emacs terminal or shell: other programs can type into it. Run it in a plain terminal, or, if you accept that, allow it in the operator's rules: sudo tswap extract rule add allow-terminal emacs (the entry 'emacs' in attach_allow_terminals in <x>). Nothing was recorded.",
+            "rule add|move attach-setting refuses to run here: a process this terminal runs under matches '<x>', which the operator's rules list in attach_terminal_variables in <x>. If this terminal is safe, remove it: sudo tswap extract rule remove terminal-variable '<x>'. Nothing was recorded.",
+            "rule add|move attach-setting refuses to run here: a process this terminal runs under is named with '<x>', which the operator's rules list in attach_terminal_programs in <x>. If this terminal is safe, remove it: sudo tswap extract rule remove terminal-program '<x>'. Nothing was recorded.",
+            "rule add|move attach-setting refuses: /proc/sys/kernel/yama/ptrace_scope can't be read, so Yama is probably off in this kernel and any program running as you can attach to your terminal emulator or shell and type into it. Fix: run a kernel with the Yama security module enabled (yama listed in /sys/kernel/security/lsm), then set kernel.yama.ptrace_scope to 1; or, if you accept this, sudo tswap extract rule set ptrace-check warn makes this a warning. Nothing was recorded.",
         };
         string[] validation =
         [
             "<x>: larger than 64 KiB.", "<x>: not valid JSON (line <n>).", "<x>: not valid JSON.", "<x>: the top level must be a JSON object.",
             "<x>: '<k>' appears twice.",
             "<x>: '<k>' isn't allowed here; value prefixes and exclusions go in tswap's own rules (sudo tswap extract rule add …).",
-            "<x>: '<k>' isn't one of key_words, value_prefixes, exclude_keys, exclude_paths, attach_settings.",
+            "<x>: '<k>' isn't one of key_words, value_prefixes, exclude_keys, exclude_paths, attach_settings, attach_ptrace_check, attach_allow_terminals, attach_terminal_variables, attach_terminal_programs.",
             "<x>: '<k>' must be a list.", "<x>: '<k>'[<n>] isn't a string.", "<x>: '<k>'[<n>] is empty.",
             "<x>: '<k>'[<n>] " + DetectionRulesFile.WordsRule, "<x>: '<k>'[<n>] " + DetectionRulesFile.PrefixRule,
             "<x>: '<k>'[<n>] " + DetectionRulesFile.PathRule, "<x>: '<k>'[<n>] <r>.",
             "<x>: '<k>'[<n>] repeats the location of [<n>].", "<x>: '<k>'[<n>] repeats the id of [<n>].",
+            // Brief B3d (#171), D1: the policy's rules.
+            "<x>: '<k>' must be off, warn or refuse.",
+            "<x>: '<k>'[<n>] must be one of tmux, screen, zellij, dtach, abduco, vscode, jetbrains, kitty, wezterm, konsole, neovim, vim, emacs.",
+            "<x>: '<k>'[<n>] must be an environment variable name (a letter or underscore, then letters, digits or underscores, at most 128 characters), alone or followed by = and a value of 1 to 128 printable ASCII characters without spaces or apostrophes.",
+            "<x>: '<k>'[<n>] must be 1 to 15 characters of letters, digits, spaces and . _ + - :, not starting or ending with a space.",
         ];
         lines.AddRange(validation);
         foreach (var reason in new[]

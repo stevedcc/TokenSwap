@@ -94,6 +94,9 @@ public sealed record RulesContent(
 {
     public static RulesContent Empty { get; } = new([], [], [], [], []);
 
+    /// <summary>Brief B3d (#171), D1: the operator's attach policy (the four policy keys); the default when they are absent.</summary>
+    public TerminalPolicy Terminals { get; init; } = TerminalPolicy.Default;
+
     public override string ToString() =>
         $"RulesContent({KeyWords.Count}, {ValuePrefixes.Count}, {ExcludeKeys.Count}, {ExcludePaths.Count}, {AttachSettings.Count})";
 }
@@ -135,6 +138,16 @@ public static class DetectionRulesFile
 
     /// <summary>The five lists, in the table's order.</summary>
     public static readonly IReadOnlyList<string> Lists = [KeyWordsList, ValuePrefixesList, ExcludeKeysList, ExcludePathsList, AttachSettingsList];
+
+    // Brief B3d (#171), D1: the operator's attach policy, operator file only, after attach_settings.
+    public const string AttachPtraceCheckKey = "attach_ptrace_check";
+    public const string AttachAllowTerminalsList = "attach_allow_terminals";
+    public const string AttachTerminalVariablesList = "attach_terminal_variables";
+    public const string AttachTerminalProgramsList = "attach_terminal_programs";
+
+    /// <summary>Brief B3d (#171), D1: the four policy keys, in D1's order (written after <see cref="Lists"/>, each only when set).</summary>
+    public static readonly IReadOnlyList<string> PolicyKeys =
+        [AttachPtraceCheckKey, AttachAllowTerminalsList, AttachTerminalVariablesList, AttachTerminalProgramsList];
 
     /// <summary>The seam (tests set it in <c>StaticSeamCollection</c> and reset it in <c>finally</c>).</summary>
     internal static RulesLocation Location = Default();
@@ -366,9 +379,26 @@ public static class DetectionRulesFile
     private static readonly Regex Words = new(@"\A(?:[a-z]+|[0-9]+)(?: (?:[a-z]+|[0-9]+))?\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex Prefix = new(@"\A[!-~]{3,32}\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
+    // Brief B3d (#171), D1, parser-first: a POSIX portable name (XBD 8.1), alone or with = and a value of 21-7e without '.
+    private static readonly Regex Variable = new(@"\A[A-Za-z_][A-Za-z0-9_]{0,127}(?:=[!-&(-~]{1,128})?\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    // Brief B3d (#171), D1: at most comm's 15 bytes, a fail-closed subset of what a comm can hold, no space at either end.
+    private static readonly Regex ProgramPrefix = new(@"\A[A-Za-z0-9._+:-](?:[A-Za-z0-9 ._+:-]{0,13}[A-Za-z0-9._+:-])?\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
     public const string WordsRule = "must be one or two words, each all lower-case letters or all digits, separated by one space.";
     public const string PrefixRule = "must be 3 to 32 printable ASCII characters without spaces.";
     public const string PathRule = "must be a relative path with '/' between folders, optionally ending in '/**'.";
+
+    // Brief B3d (#171), D1: the policy's rules.
+    public const string PtraceCheckRule = "must be off, warn or refuse.";
+    public const string TerminalNameRule =
+        "must be one of tmux, screen, zellij, dtach, abduco, vscode, jetbrains, kitty, wezterm, konsole, neovim, vim, emacs.";
+    public const string VariableRule =
+        "must be an environment variable name (a letter or underscore, then letters, digits or underscores, at most 128 characters), alone or followed by = and a value of 1 to 128 printable ASCII characters without spaces or apostrophes.";
+    public const string ProgramRule =
+        "must be 1 to 15 characters of letters, digits, spaces and . _ + - :, not starting or ending with a space.";
 
     /// <summary>
     /// D9's validation, both files, fail closed: the content, or the first message (with <paramref name="path"/>). A
@@ -406,19 +436,28 @@ public static class DetectionRulesFile
                 return (null, $"{p}: the top level must be a JSON object.");
             var lists = new Dictionary<string, List<string>>(StringComparer.Ordinal);
             var attach = new List<AttachEntry>();
+            PtraceCheck? ptrace = null;
             var seen = new HashSet<string>(StringComparer.Ordinal);
             var n = 0;
             foreach (var property in document.RootElement.EnumerateObject())
             {
                 n++;
-                var known = Lists.Contains(property.Name);
+                var known = Lists.Contains(property.Name) || PolicyKeys.Contains(property.Name);
                 var key = known ? property.Name : $"property {n}";
                 if (!seen.Add(property.Name))
                     return (null, $"{p}: '{key}' appears twice.");
                 if (!operatorFile && property.Name != KeyWordsList)
                     return (null, $"{p}: '{key}' isn't allowed here; value prefixes and exclusions go in tswap's own rules (sudo tswap extract rule add …).");
                 if (!known)
-                    return (null, $"{p}: '{key}' isn't one of key_words, value_prefixes, exclude_keys, exclude_paths, attach_settings.");
+                    return (null, $"{p}: '{key}' isn't one of key_words, value_prefixes, exclude_keys, exclude_paths, attach_settings, attach_ptrace_check, attach_allow_terminals, attach_terminal_variables, attach_terminal_programs.");
+                if (key == AttachPtraceCheckKey)
+                {
+                    // Brief B3d (#171), D1: a JSON string equal to one of the three words, nothing else.
+                    if (property.Value.ValueKind is not JsonValueKind.String || TerminalPolicy.Parse(property.Value.GetString()!) is not { } check)
+                        return (null, $"{p}: '{key}' {PtraceCheckRule}");
+                    ptrace = check;
+                    continue;
+                }
                 if (property.Value.ValueKind is not JsonValueKind.Array)
                     return (null, $"{p}: '{key}' must be a list.");
                 var i = 0;
@@ -460,15 +499,29 @@ public static class DetectionRulesFile
             {
                 for (var i = 0; i < list.Count; i++)
                 {
-                    var first = list.IndexOf(list[i]);
+                    var entry = list[i];
+                    var first = list.FindIndex(x => SameEntry(key, x, entry));
                     if (first < i)
                         warn($"Warning: {p}: '{key}'[{i}] repeats '{key}'[{first}]; it counts once.");
-                    else if (key == KeyWordsList && (KeyWords.BuiltInWords.Contains(list[i]) || KeyWords.BuiltInPairs.Contains(list[i])))
-                        warn($"Warning: {p}: 'key_words'[{i}] is built in already.");
+                    else if (BuiltIn(key, entry))
+                        warn($"Warning: {p}: '{key}'[{i}] is built in already.");
                 }
             }
-            IReadOnlyList<string> Get(string key) => lists.TryGetValue(key, out var l) ? l.Distinct().ToList() : [];
-            return (new RulesContent(Get(KeyWordsList), Get(ValuePrefixesList), Get(ExcludeKeysList), Get(ExcludePathsList), attach), null);
+            // Each entry once, the first spelling kept (brief B3d, D1: the policy lists compare as they match).
+            IReadOnlyList<string> Get(string key)
+            {
+                if (!lists.TryGetValue(key, out var l))
+                    return [];
+                var kept = new List<string>();
+                foreach (var x in l)
+                    if (!kept.Exists(k => SameEntry(key, k, x)))
+                        kept.Add(x);
+                return kept;
+            }
+            var policy = new TerminalPolicy(ptrace ?? TerminalPolicy.Default.Ptrace, ptrace is not null, Get(AttachAllowTerminalsList),
+                Get(AttachTerminalVariablesList), Get(AttachTerminalProgramsList));
+            return (new RulesContent(Get(KeyWordsList), Get(ValuePrefixesList), Get(ExcludeKeysList), Get(ExcludePathsList), attach)
+                { Terminals = policy }, null);
         }
     }
 
@@ -478,8 +531,59 @@ public static class DetectionRulesFile
         KeyWordsList or ExcludeKeysList => Words.IsMatch(text) ? null : WordsRule,
         ValuePrefixesList => Prefix.IsMatch(text) ? null : PrefixRule,
         ExcludePathsList => IsExcludePath(text) ? null : PathRule,
+        AttachAllowTerminalsList => TerminalMarkers.Find(text) is null ? TerminalNameRule : null,
+        AttachTerminalVariablesList => Variable.IsMatch(text) ? null : VariableRule,
+        AttachTerminalProgramsList => ProgramPrefix.IsMatch(text) ? null : ProgramRule,
         _ => null,
     };
+
+    /// <summary>
+    /// Brief B3d (#171), D1: whether two entries of <paramref name="list"/> are the same rule, as they match: a program
+    /// prefix ignoring ASCII case; a variable by its name (ordinal) and, for a value marker, its value ignoring ASCII case
+    /// (a name alone and a value marker of that name differ); every other list ordinally.
+    /// </summary>
+    internal static bool SameEntry(string list, string a, string b)
+    {
+        switch (list)
+        {
+            case AttachTerminalProgramsList:
+                return Ascii.EqualsIgnoreCase(a, b);
+            case AttachTerminalVariablesList:
+                var (nameA, valueA) = SplitVariable(a);
+                var (nameB, valueB) = SplitVariable(b);
+                return string.Equals(nameA, nameB, StringComparison.Ordinal)
+                    && (valueA is null ? valueB is null : valueB is not null && Ascii.EqualsIgnoreCase(valueA, valueB));
+            default:
+                return string.Equals(a, b, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>A variable entry split at its first <c>=</c>: the name, and the value (null for a name alone).</summary>
+    internal static (string Name, string? Value) SplitVariable(string entry)
+    {
+        var equals = entry.IndexOf('=', StringComparison.Ordinal);
+        return equals < 0 ? (entry, null) : (entry[..equals], entry[(equals + 1)..]);
+    }
+
+    /// <summary>Whether an entry is a built-in rule already: a built-in key word, or (brief B3d, D1) a built-in terminal marker.</summary>
+    private static bool BuiltIn(string list, string entry)
+    {
+        switch (list)
+        {
+            case KeyWordsList:
+                return KeyWords.BuiltInWords.Contains(entry) || KeyWords.BuiltInPairs.Contains(entry);
+            case AttachTerminalVariablesList:
+                var (name, value) = SplitVariable(entry);
+                return value is null
+                    ? TerminalMarkers.Groups.Any(g => g.Variables.Contains(name, StringComparer.Ordinal))
+                    : TerminalMarkers.Groups.Any(g => g.Values.Any(v => string.Equals(v.Name, name, StringComparison.Ordinal)
+                        && Ascii.EqualsIgnoreCase(v.Value, value)));
+            case AttachTerminalProgramsList:
+                return TerminalMarkers.Groups.Any(g => g.Programs.Any(c => Ascii.EqualsIgnoreCase(c, entry)));
+            default:
+                return false;
+        }
+    }
 
     private static bool IsExcludePath(string text)
     {
@@ -515,25 +619,54 @@ public static class DetectionRulesFile
                 [ValuePrefixesList] = [.. current.ValuePrefixes],
                 [ExcludeKeysList] = [.. current.ExcludeKeys],
                 [ExcludePathsList] = [.. current.ExcludePaths],
+                // Brief B3d (#171), D5: the policy's three lists, edited the same way.
+                [AttachAllowTerminalsList] = [.. current.Terminals.AllowedTerminals],
+                [AttachTerminalVariablesList] = [.. current.Terminals.Variables],
+                [AttachTerminalProgramsList] = [.. current.Terminals.Programs],
             };
             var attach = current.AttachSettings.ToList();
-            bool present = list == AttachSettingsList ? attach.Any(e => e.Location == text) : lists[list].Contains(text);
+            // D5: present as the entries match (a program, or a value marker's value, ignoring ASCII case); removed as in the file.
+            var index = list == AttachSettingsList ? attach.FindIndex(e => e.Location == text) : lists[list].FindIndex(x => SameEntry(list, x, text));
+            var present = index >= 0;
             if (add && present)
                 return new ContentChange(null, $"'{Safe(text)}' is already in {list}; nothing changed.");
             if (!add && !present)
                 return new ContentChange(null, $"'{Safe(text)}' isn't in {list}; nothing changed.");
             if (list == AttachSettingsList)
-                attach.RemoveAll(e => e.Location == text);
+                attach.RemoveAt(index);
             else if (add)
                 lists[list].Add(text);
             else
-                lists[list].Remove(text);
+                lists[list].RemoveAt(index);
+            // Brief B3d (#171), D1: the current content with the lists replaced, so the policy (Terminals) is carried.
             return new ContentChange(
-                new RulesContent(lists[KeyWordsList], lists[ValuePrefixesList], lists[ExcludeKeysList], lists[ExcludePathsList], attach),
+                current with
+                {
+                    KeyWords = lists[KeyWordsList], ValuePrefixes = lists[ValuePrefixesList], ExcludeKeys = lists[ExcludeKeysList],
+                    ExcludePaths = lists[ExcludePathsList], AttachSettings = attach,
+                    Terminals = current.Terminals with
+                    {
+                        AllowedTerminals = lists[AttachAllowTerminalsList], Variables = lists[AttachTerminalVariablesList],
+                        Programs = lists[AttachTerminalProgramsList],
+                    },
+                },
                 add
                     ? $"Added '{Safe(text)}' to {list} in {Safe(Location.Path)}."
                     : $"Removed '{Safe(text)}' from {list} in {Safe(Location.Path)}.");
         }, validateOutput: false, warn);
+
+    /// <summary>
+    /// Brief B3d (#171), D5: <c>sudo tswap extract rule set ptrace-check &lt;off|warn|refuse&gt;</c>'s write: no change (the
+    /// note) when the key is present with that value; otherwise the key set, every other key kept. Returns the line to print.
+    /// </summary>
+    public static string SetPtraceCheck(PtraceCheck value, Action<string> warn)
+    {
+        var word = TerminalPolicy.Word(value);
+        return ChangeCore(current => current.Terminals is { PtraceSet: true } t && t.Ptrace == value
+            ? new ContentChange(null, $"attach_ptrace_check is already {word}; nothing changed.")
+            : new ContentChange(current with { Terminals = current.Terminals with { Ptrace = value, PtraceSet = true } },
+                $"Set attach_ptrace_check to {word} in {Safe(Location.Path)}."), validateOutput: true, warn);
+    }
 
     /// <summary>
     /// Brief B3c (#171), D6: <c>rule add|move attach-setting</c>'s write. <paramref name="decide"/> gets the whole current
@@ -597,8 +730,14 @@ public static class DetectionRulesFile
         if (change.NewContent is not { } updated)
             return change.Line;
 
+        // Brief B3d (#171), D1: the policy keys after the lists, each only when set (a list only when non-empty).
+        var terminals = updated.Terminals;
         var document = new DetectionRulesDocument([.. updated.KeyWords], [.. updated.ValuePrefixes], [.. updated.ExcludeKeys],
-            [.. updated.ExcludePaths], updated.AttachSettings.Select(e => new AttachEntryJson(e.Id, e.Location, e.ValueMac)).ToList());
+            [.. updated.ExcludePaths], updated.AttachSettings.Select(e => new AttachEntryJson(e.Id, e.Location, e.ValueMac)).ToList(),
+            terminals.PtraceSet ? TerminalPolicy.Word(terminals.Ptrace) : null,
+            terminals.AllowedTerminals.Count > 0 ? [.. terminals.AllowedTerminals] : null,
+            terminals.Variables.Count > 0 ? [.. terminals.Variables] : null,
+            terminals.Programs.Count > 0 ? [.. terminals.Programs] : null);
         var json = JsonSerializer.SerializeToUtf8Bytes(document, DetectionRulesJsonContext.Default.DetectionRulesDocument);
         // B3c D6 (GLM r1 minor 8): ChangeAttach's own check; the first validation already printed any warning (GLM r4 M12).
         if (validateOutput && Validate(json, location.Path, operatorFile: true, _ => { }).Error is not null)
