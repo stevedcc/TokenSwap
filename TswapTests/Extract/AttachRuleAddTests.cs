@@ -217,8 +217,8 @@ public sealed class AttachRuleAddTests : IDisposable
     [Fact]
     public void AnswerMatches_Nfc()
     {
-        Assert.True(ExtractAttachRule.AnswerMatches(Encoding.UTF8.GetBytes("é"), "é"));
-        Assert.True(ExtractAttachRule.AnswerMatches(Encoding.UTF8.GetBytes("é"), "é"));
+        Assert.True(ExtractAttachRule.AnswerMatches(Encoding.UTF8.GetBytes("e\u0301"), "\u00e9"));
+        Assert.True(ExtractAttachRule.AnswerMatches(Encoding.UTF8.GetBytes("\u00e9"), "e\u0301"));
         Assert.False(ExtractAttachRule.AnswerMatches(Encoding.UTF8.GetBytes("ab"), "ac"));
     }
 
