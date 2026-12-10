@@ -402,7 +402,8 @@ internal static class JsonMarkerFill
     /// lower-cased; 5 and 6 Python's ensure_ascii form, lower- and upper-case hex; 7 tswap's YAML double-quoted spelling;
     /// 8 Go's encoding/json (1.22 and later); 9 Go before 1.22; 10 PHP's json_encode, default flags; 11 JavaScript's
     /// JSON.stringify. Every spelling is the inside of the string, without its quotes. The value holds no lone surrogate
-    /// (the fill refuses one first).
+    /// (the fill refuses one first). Since T77 (0.3.5), run also matches every escaped spelling through the decoded
+    /// view; this list is a fast path.
     /// </summary>
     internal static IReadOnlyList<string> Spellings(string value)
     {

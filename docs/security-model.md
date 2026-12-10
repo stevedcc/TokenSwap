@@ -349,20 +349,18 @@ A value `run` substitutes into a JSON file (`{{@file}}` with `"key": "# tswap: N
 in the spellings a program that reads the file and prints it again would use: `run` masks a JSON value as these
 re-serialisers print it with their default options: .NET's `System.Text.Json` (default and relaxed encoders),
 Python's `json.dumps` (`ensure_ascii` on), Go's `encoding/json` (so Helm's `toJson` and kubectl), PHP's `json_encode`,
-JavaScript's `JSON.stringify`, and tswap's own YAML double-quoted spelling. Any other escaping is not masked: another
-library or non-default options (Go with HTML escaping off is covered only when the value holds no `<`, `>` or `&`,
-where it prints the same; PHP with `JSON_HEX_*` or `JSON_UNESCAPED_*` flags; Python with `ensure_ascii=False` and a
-control character), escaped ASCII letters (`\u0061`), or a YAML re-serialiser's escapes (#526). Masking that decodes
-escape sequences in the output before matching is a separate, later change. These spellings are for `run`'s own
-substituted values; the table's row on other vault values' "JSON, URL or hex encodings" is about the values matched
-by their fingerprints, which are still not masked in those encodings.
+JavaScript's `JSON.stringify`, and tswap's own YAML double-quoted spelling. Since 0.3.5 `run` also decodes JSON and
+YAML escapes in the output before matching, for its own values and every fingerprinted value, so another library's
+or option's escaping is masked too, except escapes applied twice (#539) and YAML's line folding and single-quote
+doubling (#543); see Limits, "Escaped output". The spellings above stay as a fast path.
 
 | Output contains | Masked |
 |---|---|
 | A substituted value's forms (raw, escaped in a file, base64/base64url padded and unpadded, the `\r\n`, `\n`, lone-`\r` and PTY-printed forms of a multi-line value and their encodings, and, for a JSON file's value, the re-serialiser spellings listed above) | yes¹ |
 | Any other vault value, current or previous, burned included, and since 0.3.3 a value a merge set aside (labelled `x:discarded`; one another secret also holds is labelled with that secret): verbatim, whitespace-stripped, base64 padded, base64url unpadded | yes¹ (a value made only of whitespace: when it arrives in one read, see below) |
 | … base64url with padding | the unpadded core¹; the `=` stay visible |
-| … base64 with its padding removed; wrapped base64; a re-indented PEM (YAML block); JSON, URL or hex encodings; inside a larger base64 blob | no (a later variant-set version) |
+| … JSON- or YAML-escaped (any mix of JSON's and YAML's double-quoted escapes, either hex case, surrogate pairs, YAML's escaped line breaks), for `run`'s own values and every fingerprinted value | yes¹ |
+| … base64 with its padding removed; wrapped base64; a re-indented PEM (YAML block); URL or hex encodings; escapes applied twice (a JSON string inside a JSON string, #539); inside a larger base64 blob | no (a later variant-set version) |
 | … multi-line, through a pipe (line breaks as stored, or all written as `\n`, `\r\n` or a lone `\r`; a value whose own breaks are all one kind is found whatever the output's mix) or a PTY (`\n` printed as `\r\n`), except a value made only of whitespace (see Limits) | yes¹ |
 | Records not fully fingerprinted, or unreadable | no; warned before and after the child |
 | A secret added while the child runs | no (the matcher is built at the start) |
@@ -410,6 +408,24 @@ Limits:
   split by a read with a short value at the split, output held for a long value's prefix, output
   released at a prompt in mid-word) a short value inside a word is masked anyway: extra masks, never
   fewer.
+- **Escaped output** (since 0.3.5, brief T77, #528). `run` decodes JSON (RFC 8259) and YAML double-quoted escapes
+  in the output, and YAML's escaped line breaks, before matching, for its own values and every fingerprinted value.
+  Inside an escaped line break, a CR followed by a CR LF is read both ways: as two line breaks (a pipe), and as one
+  (a terminal prints a program's CR LF that way); a value found in either reading is masked.
+  Decoding is once only: escapes applied twice (a JSON string inside a JSON string) are not decoded (#539). A
+  malformed or unknown escape is left as it is. An escape cut off at the end of the output shows as printed, like
+  any incomplete occurrence. A prompt release splits a value like any input wait: the part printed before it stays
+  printed, and the rest may show too. When the release falls inside the escape that spells the value's first character,
+  the rest is sometimes masked, depending on how much output the redactor holds back at that moment; it can't be
+  relied on (#555). YAML's unescaped line folding
+  (a raw line break inside a double-quoted or plain scalar read as a space)
+  and single-quote doubling are not decoded. Output with escapes crafted to need more than 16 decoding states in
+  one window stops (no emitter writes it). A value split, across reads, by an escaped line break whose run of
+  white space and breaks is longer than 64 KiB stops the output (`[output truncated: redaction failed]`, then an
+  error) rather than risk printing it, and so does such a run with no value near it, across reads, when the vault
+  holds a value with white space in it (a passphrase, a PEM key: the one case where ordinary-looking output is cut
+  off; no YAML or JSON emitter writes such a run). When a masked span covers two overlapping values, its label is
+  the one whose printed spelling is longer.
 - **A secret split between stdout and stderr** is not recognised when output is redirected
   (RedactingPty's pipe runner redacts each stream on its own).
 - **Held output at a prompt.** To catch a value split across reads, the redactor holds back the end
@@ -475,7 +491,9 @@ markers into a private copy and runs the command with the copy's path. The copy 
 only your account can open (`0700`, in `$XDG_RUNTIME_DIR` when that is a folder of yours, not a
 symlink and not writable by others, else the temporary folder; on Windows an access list for the current user only). tswap
 redacts every form it wrote (plain, quoted, base64 and base64url, and for a multi-line value its
-`\r\n`, `\n` and lone-`\r` forms and the form a terminal prints) from the output, overwrites the copy with zeros and deletes the folder when the
+`\r\n`, `\n` and lone-`\r` forms and the form a terminal prints), and, since 0.3.5, any of them JSON- or
+YAML-escaped as a program re-serialising the file prints it (escapes applied twice and YAML line folding excepted,
+#539, #543), from the output, overwrites the copy with zeros and deletes the folder when the
 command ends, also after Ctrl+C, and removes stale folders of crashed runs at the next `run` with a
 file token. Before anything is written, `run` refuses a command with a printer, encoder, copier,
 shell or interpreter as any word (`cat`, `cp`, `base64`, `sh`, `python`, … see the blocklist in
