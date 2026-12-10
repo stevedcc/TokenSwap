@@ -24,7 +24,7 @@ value past any window (reverse it, split it over two responses, encode it some o
 **The forms redacted**, each replaced by `[REDACTED]` (matches are leftmost, longest form
 first):
 
-- the raw value (this is also what `tswap run`'s output redaction covers);
+- the raw value (`tswap run` also masks it raw and JSON- or YAML-escaped);
 - base64 with padding, without padding, and base64url (with and without padding);
 - the value's base64 at the two other byte alignments (as found inside a longer base64 stream),
   when that core is 8 characters or more;

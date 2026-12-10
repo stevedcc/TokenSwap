@@ -20,6 +20,8 @@ internal sealed class RecordingPty : IPtyRunner
     public int Starts { get; private set; }
     public string[]? Argv { get; private set; }
     public RedactionOptions? Options { get; private set; }
+    /// <summary>Brief T77: the replacements <c>run</c> passed, so a test can drive a fresh redactor with them and <see cref="Options"/>.</summary>
+    public IReadOnlyList<StreamReplacement>? Replacements { get; private set; }
     public StringBuilder Output { get; } = new();
     /// <summary>Each <c>ProcessChunk</c> result in order, then the <c>Flush</c> result (brief T39).</summary>
     public List<string> Pieces { get; } = [];
@@ -32,6 +34,7 @@ internal sealed class RecordingPty : IPtyRunner
         Starts++;
         Argv = argv;
         Options = options;
+        Replacements = replacements;
         During?.Invoke();
         var raw = Child(argv);
         if (Onlcr)

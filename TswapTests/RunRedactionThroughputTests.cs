@@ -146,6 +146,57 @@ public sealed class RunRedactionThroughputTests(ITestOutputHelper output)
             output.WriteLine($"{name}: MaxMatchLength {(matcher?.MaxMatchLength.ToString() ?? "-")}; " +
                              $"log {logRate:0.00} Mchars/s (mean held {logHeld:0.0}); base64 {b64Rate:0.00} Mchars/s (mean held {b64Held:0.0})");
         }
+
+        // Brief T77 (#528): run's matcher, case A's shape wrapped in RunOutputMatcher, drawn after the cases above so their
+        // random numbers are unchanged. Log and base64 text hold no backslash, so they take D6's gate (today's path plus
+        // the gate); only the JSON text and the periodic escapes exercise the views, D3's candidates and the state codes.
+        var wrapped = RunOutputMatcher.For(Matcher(Values(rng, 200, 16, 64, 10), keys), plaintext);
+        // Review r2 (GLM minor 3): the same vault unwrapped on the JSON and periodic texts too, so T77's own share of the
+        // cost on escape-dense output is visible (the existing scanner's cost on those texts is in the unwrapped line).
+        var unwrapped = Matcher(Values(new Random(20261208), 200, 16, 64, 10), keys);
+        var json = JsonText(rng);
+        var periodic = PeriodicEscapes();
+        IReadOnlyList<IStreamMatcher> run = [wrapped];
+        foreach (var (textName, block) in new[] { ("log", log), ("base64", base64), ("JSON", json), ("periodic escapes", periodic) })
+        {
+            var (rate, held) = Measure(plaintext, run, block);
+            output.WriteLine($"T77 run matcher (A wrapped): MaxMatchLength {wrapped.MaxMatchLength}; {textName} {rate:0.00} Mchars/s (mean held {held:0.0})");
+        }
+        foreach (var (textName, block) in new[] { ("JSON", json), ("periodic escapes", periodic) })
+        {
+            var (rate, held) = Measure(plaintext, [unwrapped], block);
+            output.WriteLine($"T77 baseline (A-shaped vault, unwrapped): {textName} {rate:0.00} Mchars/s (mean held {held:0.0})");
+        }
+        wrapped.Dispose();
+        unwrapped.Dispose();
+    }
+
+    /// <summary>Brief T77: about 4 MB of JSON log lines, each message holding \", \n, \/ and a \u00XX escape.</summary>
+    private static string JsonText(Random rng)
+    {
+        string[] levels = ["info", "warn", "debug", "error"];
+        var sb = new StringBuilder();
+        while (sb.Length < 4_000_000)
+            sb.Append($@"{{""ts"":""2026-12-08T12:{rng.Next(60):00}:{rng.Next(60):00}Z"",""level"":""{levels[rng.Next(4)]}"",")
+              .Append($@"""msg"":""user \""{RandomString(rng, rng.Next(4, 10), Word).ToLowerInvariant()}\"" fetched \/api\/v1\/items\/{rng.Next(10000)}\n")
+              .Append($@"took {rng.Next(1, 500)} ms caf\u00{rng.Next(0xC0, 0x100):x2}"",""id"":""{RandomString(rng, 8, Word)}""}}")
+              .Append('\n');
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// Brief T77: about 4 MB of one JSON escape of the letter A (six characters: a backslash, u, 0, 0, 4, 1) repeated, a
+    /// line break every 200 escapes (D3's worst natural case: every window starts inside an escape). Review r1 (GLM I2,
+    /// MiMo F1): the escape is built from character codes, so no file tool can decode it into a plain A.
+    /// </summary>
+    private static string PeriodicEscapes()
+    {
+        var escape = new string([(char)92, 'u', '0', '0', '4', '1']);
+        var line = string.Concat(Enumerable.Repeat(escape, 200)) + "\n";
+        var sb = new StringBuilder();
+        while (sb.Length < 4_000_000)
+            sb.Append(line);
+        return sb.ToString();
     }
 
     /// <summary>Startup for vault B (unlock excluded): today's full decryption vs metadata, keys and the scanner.</summary>
