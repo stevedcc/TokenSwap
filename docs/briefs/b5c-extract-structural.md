@@ -19,7 +19,9 @@ citation is at cbcc4e2. If `origin/main` has moved when you start, merge it firs
 then the merged code's; say so in the task's commit message. A merged change from B5a or B5b to a file this brief only
 *reads* (below, "File ownership") is expected: build on it and don't edit it.
 
-**Merge order: B5b, then B5a, then B5c.** This brief lands last. Each time B5b or B5a lands on `origin/main`, run
+**Merge order: B5b, then B5a, then B5c, then B5d.** Of the three detection briefs this one lands last; B5d (stable
+suggestion IDs, `--convert` and the terminal prompt, split out of B5b) lands after it. B5c depends on nothing in B5d.
+Each time B5b or B5a lands on `origin/main`, run
 `git fetch origin` and `git merge --no-edit origin/main` into this branch (never rebase: accept needs your commits
 unchanged), run the full `./runtests.sh` again, and report the merge in your notes. B5c's lines are chosen so those
 merges are mechanical (see "File ownership"); a conflict on a line this brief doesn't own is a stop and report.
@@ -35,20 +37,23 @@ Read first, in this order:
 - the code, all at cbcc4e2:
   - `TswapCore/Markers/MarkerSyntax.cs`: all of it. `Words` is at `:13`, `Conflicts` at `:19`, `UsesWords` at `:114`;
   - `TswapCore/Markers/MarkerFill.cs`: all of it. `Core` steps 2 to 7 are at `:110-260`: targets `:153-166`, values
-    `:168-235`, `IsPlaceholder` `:263-276`, `Verify` and `Holds` `:307-406`;
+    `:168-235`, `IsPlaceholder` `:263-276`, `Verify` and `Holds` `:307-409`;
   - `TswapCore/Extract/YamlScalarReader.cs`: positions `:263-270`, `FinishMapping` (the `name`/`value` pair) `:323-348`;
   - `TswapCore/Extract/ScannedModel.cs`: `ScalarPosition` `:12`, `ScannedScalar` `:79-89`;
   - `TswapCore/Extract/ExtractScan.cs`: the pipeline in `Run` (`JudgeFile` calls `:216`, `RuleF` `:219`, `Collect` and the
-    redaction `:221-227`, `ElsewhereScan.Run` `:325`), `ScalarJudgement` `:465-472`, `JudgeFile` `:477-503`, `RuleF`
-    `:509-536`, `Collect` `:547-590`, `StoredValueOf` `:598`, `Advice` `:628-652`;
+    redaction `:221-227`, `ElsewhereScan.Run` `:325`), `ScalarJudgement` `:464-471`, `JudgeFile` `:477-503`, `RuleF`
+    `:509-536`, `Collect` `:547-592`, `StoredValueOf` `:599`, `Advice` `:633-651`;
   - `TswapCore/Extract/ExtractFields.cs`: `IsPlain` `:98-101` and its callers in `Plan` (`:132-144`, `:193-198`);
-  - `TswapCore/Extract/ExtractPlan.cs`: `Placeholder`/`Gap` `:66-67`, `MarkerOf` `:93-105`, `Build` `:118-170`, `Rewrite`
+  - `TswapCore/Extract/ExtractPlan.cs`: `Placeholder`/`Gap` `:66-67`, `SameStructure` `:313` (private today), `MarkerOf` `:93-105`, `Build` `:118-170`, `Rewrite`
     `:176-193`, `Verify` and its three checks `:265-387`;
   - **read only (B5b's files):** `TswapCore/Extract/Detection.cs` (`Judge` `:93-115`, `HitsOf` `:118-137`, the table
-    `:150-165`, `Outcome` `:168-191`, `JudgeKey` `:209-222`, `IsItem` `:63`, `SecretDocuments` `:274-277`),
+    `:150-165`, `Outcome` `:168-191`, `JudgeKey` `:210-222`, `IsItem` `:63`, `SecretDocuments` `:274-277`),
     `ValueShapes.cs` (the assignment rule `:270-322`: a name directly before `=`, `AssignmentNames` `:77-84`),
     `Exclusions.cs` (`IsValueExclusion` `:43-61`, `IsBuiltInKeyExclusion` `:66-67`, `IsOperatorKeyExclusion` `:70-71`),
-    `ElsewhereScan.cs` (the suspicious-item replacement `:138-146`), `SettingShapes.cs` (`ScalarAt` `:398`);
+    `ElsewhereScan.cs` (the suspicious-item replacement `:138-146`), `Exclusions.DollarBrace` `:14` (private: D5 copies
+    its pattern);
+  - **`SettingShapes.cs` (B5b's file):** read `ScalarAt` `:398` and the suggestion note `:207-211`. B5c edits it only in
+    Task 7, after B5b is on `origin/main` (see "File ownership");
   - `TswapCli/Commands/ExtractCommand.cs`: the item line `:575-620` (its `default` arm `:618`), the JSON items `:690-695`;
   - `TswapCli/ExtractReportTemplates.cs`: `Suspicious` `:36-37`, `Real` `:83-87`, `BuildLines` `:233-289`
     (`lines.Add(Attached)` `:250`);
@@ -83,7 +88,7 @@ success and on failure:
 
 - **The `env` marker and its fill** (D1, D2). No refusal, warning, note, exception text or `--json` field holds the value
   being filled, any part of it, or any escaped form of it. A refusal names the line, the marker's tail, the token and
-  the style only, as T73's refusals do (`MarkerFill.cs:58-68`).
+  the style only, as T73's refusals do (`MarkerFill.cs:58-72`).
 - **The extract report for env entries** (D3, D4). Items print the file, line, column, key path and secret name, as
   today. The env variable's name (`DB_PASSWORD`) is a key, so it may appear in the key path, but only when `JudgeKey`
   finds nothing in it; a name that hits V or entropy keeps the entry whole and never becomes a path segment (D3, "Kept
@@ -211,11 +216,14 @@ the placeholder's whole span `[Start, End)`, keeping its raw text up to the clos
 - **Plain:** `raw + value`. A pre-filter refuses before writing when the value is empty, or holds a line break, a
   control character, U+FEFF or a lone surrogate. It also refuses when the value ends in white space or `:`, holds
   `" #"` or `": "`, or, in a flow sequence, holds any of `,[]{}`. The re-parse (Verify) decides the rest.
+  The empty-value refusal isn't needed for exactness (`raw + ""` reads back exactly). It is kept so a filled entry and
+  an unfilled placeholder are never the same text. It can't come from extract: an entry with an empty value is a value
+  exclusion (`IsValueExclusion`, `s.Empty`), so it is silent and never converted (MiMo r1 M3e).
 - **SingleQuoted:** `raw[..^1] + value.Replace("'", "''") + "'"`. `SingleSafe(value)` must hold.
 - **DoubleQuoted:** `raw[..^1] + Apply.EscapeForDoubleQuotes(value) + "\""`.
 
 The `FillTarget` has `Value = decodedPlaceholder + value` (the whole entry's value) and `Style` equal to the
-placeholder's style. So `Verify` and `Holds` (`MarkerFill.cs:307-406`) run unchanged: the event structure, every other
+placeholder's style. So `Verify` and `Holds` (`MarkerFill.cs:307-409`) run unchanged: the event structure, every other
 scalar, the comments and the untouched text are all compared. The report row for `run`'s masking is
 `(token, value, form)`, where `form` is the value as written without the prefix (the escaped or doubled form for
 quoted entries).
@@ -235,13 +243,15 @@ A Verify failure on an env target throws the unquoted or single text by the plac
 
 ### D3. Env entries in the scan (`ExtractScan.cs`, new `TswapCore/Extract/EnvEntries.cs`)
 
-The judgement and plan of a list entry must match the mapping form's, **without ever being quieter than cbcc4e2 is
-today and without ever printing a name that may be a value** (GLM r1 C1, C6). The reader is untouched:
+The judgement and plan of a list entry must match the mapping form's, **without ever printing a name that may be a
+value** (GLM r1 C1), and **without dropping a V hit that cbcc4e2 reports on the whole entry** (GLM r1 C6). Parity with
+the mapping form wins over cbcc4e2 in one place, stated under "Kept whole" rule 2: an entry whose whole text is an item
+only by entropy, or whose split form is silenced by an exclusion, becomes as quiet as the mapping form (MiMo r1 I3). The reader is untouched:
 `check --plaintext` (`TswapCore/PlaintextScan.cs:491`) and every other caller still see raw scalars.
 
 **Where.** In `JudgeFile`'s scalar loop (`ExtractScan.cs:483-494`), each value scalar of a YAML file goes through
 `EnvEntries.Judge(ScannedScalar s, ScalarContext context, DetectionRules rules) → (ScannedScalar Scalar, Judgement Judgement)`
-(internal) **before** the duplicate key is counted at `:484`. So two `- DB_PASSWORD=…` entries in one list get duplicates
+(internal) **before** the duplicate key is counted at `:485-486`. So two `- DB_PASSWORD=…` entries in one list get duplicates
 1 and 2 under `….environment.DB_PASSWORD`, as two mapping keys would. The returned scalar and judgement replace `scalar`
 and `Detection.Judge(…)` in the `ScalarJudgement` (`:493`). B5c's edits stay inside the loop body (`:485-493`), so the
 loop's closing brace `:494` stays unchanged between them and B5b's comment loop (`:495-501`). For a scalar that doesn't qualify, or that is kept whole
@@ -268,14 +278,35 @@ loop's closing brace `:494` stays unchanged between them and B5b's comment loop 
    (`Detection.cs:210-222`). The whole entry is then judged as today (V or entropy over `NAME=value`), its value is a
    hit value, so it joins S in `Collect` and the report redacts it. The name never becomes a path segment. Calling
    `JudgeKey` (rather than copying its rules) keeps parity with whatever B5b changes there.
-2. **Splitting would make it quieter than today** (GLM r1 C6). Let `whole = Detection.Judge(s, context, rules)` and
-   `split = Detection.Judge(splitScalar, context, rules)`. When `split.Hits == RuleHits.None` **and** `whole.IsItem`,
-   the entry is kept whole with `whole`. Examples at cbcc4e2: `- ACCOUNT_KEY=hunter2key`, `- ACCOUNTKEY=hunter2key`,
-   `- SIG=hunter2sig` and `- KEY=abcdefghijklmnopqrst` hit V's assignment rule on the whole text
-   (`ValueShapes.AssignmentNames`), and their names hold no K word, so the split form has no hit at all; they stay left in
-   place, `position`, as today. A split form that **has** a hit but is silenced by an exclusion is used: that is the
-   mapping form's deliberate rule. So `- API_TOKEN=${TOKEN}` (K, then the `${VAR}` value exclusion) and
-   `- POSTGRES_PASSWORD_FILE=/run/secrets/db` (K, then the `file` key exclusion) are silent, as in a mapping.
+2. **Splitting would drop a V hit on a name that isn't a key word** (GLM r1 C6; r3: controller ruling on GLM r2 C1
+   and MiMo r1 I1). Let `whole = Detection.Judge(s, context, rules)`, `split = Detection.Judge(splitScalar, context,
+   rules)` and `words = KeyWords.Words(name)`. The entry is kept whole with `whole` when **all** of these hold:
+   - `whole.Hits.HasFlag(RuleHits.V)`;
+   - `split.Action is ItemAction.None or ItemAction.Suspicious`;
+   - `!KeyWords.Hits(words, rules.KeyWords)`;
+   - `!Exclusions.IsValueExclusion(splitScalar)`.
+
+   Examples at cbcc4e2: `- ACCOUNT_KEY=hunter2key`, `- ACCOUNTKEY=hunter2key` and `- SIG=hunter2sig` hit V's assignment
+   rule on the whole text (`ValueShapes.AssignmentNames` `:77-84`), and `- KEY=abcdefghijklmnopqrst` hits it through
+   `AssignmentNameMatches`' `key` arm (a value of 20 or more characters, `ValueShapes.cs:312-321`). Their names hold no K
+   word and the split form has no hit, so they stay left in place, `position`, as today.
+
+   **What this rule deliberately doesn't keep whole** (parity with the mapping form wins):
+   - **A whole-entry entropy hit alone.** `- SERVICE_NAME=web-app-v2` is suspicious at cbcc4e2 only because the whole
+     text `SERVICE_NAME=web-app-v2` has 20 or more characters and high entropy; `SERVICE_NAME: web-app-v2` is silent.
+     The split value is still judged by entropy on its own, so a value that is itself random (20 or more characters,
+     letters and digits) stays suspicious. The entry is split and silent, as the mapping form is.
+   - **A split form silenced by an exclusion or a K-only silencer.** `- API_TOKEN=${TOKEN}` (K, then the `${VAR}` value
+     exclusion), `- POSTGRES_PASSWORD_FILE=/run/secrets/db` and `- DB_PASSWORD_FILE=p@ss1` (K, then the `file` key
+     exclusion) are silent, as in a mapping. Their names hit K (and `AssignmentNameMatches` gives the whole entry V
+     through the last part of the name), so the third check fails and the entry is split. After B5b lands, the same
+     holds for its K-only silencers (placeholders, configuration words, references: `- DB_PASSWORD=changeme`,
+     `- AUTH=none`) and its `ItemAction.Setting` outcome (`- PASSWORD_EXPIRES=3600`,
+     `- TOKEN_URL=https://auth.example.com/token`). The second check reads `split.Action`, not `split.Hits`, so B5b's
+     Setting (an item with Hits None) is never taken for silent (MiMo r1 I1).
+
+   `*_FILE`, `*_PATH` and `existing…` keys whose value isn't a reference become silent, as the mapping form is. That is
+   B5b's exclusion design (#557 findings 10 and 11), recorded under "Out of scope".
 
 Otherwise the split scalar is returned with `split`. The split scalar is `s with`:
 
@@ -302,7 +333,8 @@ handled span (`ElsewhereScan.cs:53`) and `TouchesMarkerText` all cover the whole
   is just after the last `,`, `]` or `}` found, or `End` when there is none (the last entry of a multi-line flow
   sequence with no trailing comma). A `]` inside a trailing comment is never reached, because the scan stops at `#`
   (GLM r1 I12). Any other flow entry keeps `Flow`, `InsertAt` null, and is left in place with reason `flow`, as today.
-  That includes several entries on one flow line, because B3a allows one edit per line (`ExtractPlan.cs:345`).
+  On a flow line with several entries, every entry but the last on the line keeps `Flow`, because B3a allows one edit
+  per line (`ExtractPlan.cs:345`); the last one can be rewritten (MiMo r1 M3a).
 
 **Judgement.** `Detection.Judge` sees a split entry exactly as it sees `DB_PASSWORD: value` under a mapping:
 - K by the last key, with operator key words included;
@@ -322,7 +354,7 @@ Two known differences from Compose's own reading remain, listed rather than fixe
 `ExtractNaming` unchanged (`OutputRedaction.NameForm` keeps `_`). How key words in a name are printed is B5a's finding 1.
 B5c asserts no exact name, only that the name doesn't end in a positional `-0`.
 
-**Advice for a split entry left in place** (GLM r1 I8). `ExtractScan.Advice` (`:628-652`) returns null (the move-it-out
+**Advice for a split entry left in place** (GLM r1 I8). `ExtractScan.Advice` (`:633-651`) returns null (the move-it-out
 advice) when `r.Scalar?.Env is not null`. A mapping-style edit (`DB_PASSWORD: ""  # tswap: …`) is invalid inside a
 Compose list. One line at the top of `Advice`.
 
@@ -337,8 +369,21 @@ and pinned by a test.
 don't see the `environment.NAME` form. B5c makes no change there. A test pins that `rule add attach-setting` at
 `<file>#services.app.environment.DB_PASSWORD@1` of a list-form file is refused as a location that isn't in the file,
 before any prompt (Linux only, `[LinuxFact]`), and a cross-platform unit test pins that `SettingShapes.ScalarAt` finds
-no scalar there. That fails safe. B5b's `SettingShapes` may still suggest a split entry as a setting; the printed rule
-line for it would then be refused safely. Suppressing it is B5b's file: see "Cross-brief" (GLM r1 I8).
+no scalar there. That fails safe. After B5b lands, its `SettingShapes` may suggest a split entry as a setting; Task 7
+then makes that suggestion print the "no rule can be printed for this location" note instead of a `rule add` line
+(controller decision; GLM r2 C3, MiMo r1 C1).
+
+**A stored value inside an env name** (GLM r2 I1). A split entry's handled span covers the whole entry
+(`ElsewhereScan.cs:53`), so the elsewhere scan never looks inside its name. In the mapping form the key has its own
+token, and the elsewhere scan finds a stored value inside it (exit 3). To keep that parity, `RuleF` gets a check at the
+top of its inner loop, just after the member-only skip (D5). For a value judgement whose `Scalar.Env is not null`, let
+`name = Scalar.Path.Segment.Text`. When `vault.ContainsStored(name)` holds, or a value this run stores (a key of
+`planned`) is one of the name's parts between `_`, `.` and `-`, or has 4 or more characters and is contained in the
+name (ordinal), the judgement becomes `j.Judgement with { Action = ItemAction.LeftInPlace, Reason =
+ItemReasons.Position, CapabilityUrlCause = false }`. The entry is then left in place, reason `position`, as at cbcc4e2,
+and the run exits 3. Its key path is printed through `OutputRedaction`, which redacts a segment holding a stored value
+(`containsStored`) or a planned one (S), so nothing of the value shows. Values under 4 characters match only as a whole
+part, as the elsewhere scan matches short values only as whole tokens.
 
 ### D4. The plan and verification for env edits (`ExtractPlan.cs`)
 
@@ -354,7 +399,10 @@ today. Only a split scalar with `InsertAt` set is ever `Converted` (a `Flow` one
 
 `PlannedEdit` gains two init-only properties:
 - `internal string Inserted { get; init; }`, which defaults to `Placeholder + Gap + Marker` for B3a's edits;
-- `internal int ScalarStart { get; init; }`, which defaults to `Start`. For env edits it is the scalar's `Start`.
+- `internal int ScalarStart { get; init; }`, which defaults to `Start`. For env edits it is the scalar's `Start`;
+- `internal bool IsEnv { get; init; }`, false by default and true for env edits. `SameStructure` branches on it, never on
+  offsets: Task 4's (b) case has `Start == ScalarStart` for an env edit (GLM r2 I2; MiMo withdrew its
+  `e.ScalarStart != e.Start` alternative in the cross-examination).
 
 `ToString` is unchanged.
 
@@ -374,7 +422,8 @@ environment: ["REDIS_PASSWORD=fake"]⏎  ->  environment: ["REDIS_PASSWORD="]  #
   Worked through: B3a's `""  # tswap: m` gives `MarkerStart - 4`, as today; a plain env edit (`  # tswap: m`) gives
   `MarkerStart - 2`; a double-quoted one (`"  # tswap: m`) `MarkerStart - 3`; a flow `"]` one `MarkerStart - 4`
   (GLM r1 C2).
-- **(b) `SameStructure`:** the converted set is keyed by `e.ScalarStart`. For a converted env scalar, `a.Value` must
+- **(b) `SameStructure`** (`ExtractPlan.cs:313`, widened from `private` to `internal` for Task 4's test): the converted
+  set is keyed by `e.ScalarStart`. For an edit with `e.IsEnv`, `a.Value` must
   equal `b.Value[..(b.Value.IndexOf('=') + 1)]`, and `a.Style` must equal `b.Style`. Other converted scalars keep
   `""`/DoubleQuoted. The expected line is `original[lineStart..e.Start] + e.Inserted + original[e.End..lineEnd]`, and
   the shift is `e.Inserted.Length - (e.End - e.Start)`. The one-edit-per-line rule stays.
@@ -402,7 +451,15 @@ today (GLM r1 C4). Changing that is B5b's file; it is recorded under "Out of sco
 **The text judged.** The block's **content lines as written**: the raw span `yamlText[block.Start..block.End]` after its
 header line (the `|` or `>` line), with the common leading indentation removed, joined with `\n`. For a literal block
 this is its value; for a folded block it keeps the lines that folding joins, so `extra: >⏎  password: v⏎  other: x` is
-judged as two lines, not as `password: v other: x` (GLM r1 I11). The text must have **at least two non-blank lines**.
+judged as two lines, not as `password: v other: x` (GLM r1 I11). Exactly (GLM r2 I4):
+- the raw span is taken after the header line, and `\r\n` and `\r` are normalised to `\n` before splitting;
+- the common leading indentation is the smallest count of leading spaces over the **non-blank** lines only;
+- a blank or white-space-only line becomes `""`; every other line loses that many leading spaces.
+
+There is no line floor for pass 1: a one-line block that parses as YAML with a K-word key (`extraConfig: |⏎  password:
+hunter2`) is flagged (MiMo r1 C2; r3, controller ruling). The floor of two non-blank lines applies to pass 2 only
+(below). The known cost: a one-line block that parses as a mapping with a key word, such as `note: |⏎  Password: see
+below`, is flagged too. That is the fail-closed side of finding 5.
 
 **How it is judged**, in `EmbeddedConfig.Judge(ScannedScalar block, string yamlText, DetectionRules rules) →
 (bool Flag, IReadOnlyList<string> InnerValues)`. It prints and keeps no text beyond the returned values. Two passes:
@@ -412,10 +469,15 @@ judged as two lines, not as `password: v other: x` (GLM r1 I11). The text must h
    `Detection.Judge(inner, new ScalarContext(InputFormat.Yaml, Detection.SecretDocuments(innerResult).Contains(inner.Document), text), rules)`
    (GLM r1 M1). That is the full rule set, the `name`/`value` pair included, so the Keycloak entry is a K hit through its
    `name:` (`YamlScalarReader.cs:323-348`), and an embedded Kubernetes Secret's `data`/`stringData` values count. An
-   inner scalar **counts** when its judgement `IsItem` and its value doesn't contain `{{` (a Go template is a reference,
-   not a secret).
+   inner scalar **counts** when its judgement satisfies `IsItem && Action is not ItemAction.Setting` and its value
+   doesn't contain `{{` (a Go template is a reference, not a secret). `ItemAction.Setting` exists only once B5b
+   (`brief/b5b` 3a31445) is merged, which comes first in the merge order: write the predicate as `IsItem` if you reach
+   D5 before the merge, and change it to the full predicate right after merging B5b, in the same task. A setting-shaped
+   inner value (`token_url: https://…`, `token_ttl: 300`) is then no reason to flag the block, and it is not added to S
+   (GLM r2 C2; coordinator, from B5b r3).
 2. **Lines**, only when the parse fails or yields only a document-root scalar (INI, properties, templated text), and only
    when the text is **config-shaped** (GLM r1 C9):
+   - **The floor.** The text must have at least two non-blank lines; otherwise pass 2 doesn't run.
    - **The gate.** Count the non-blank lines that aren't comments (a comment line starts, after spaces and tabs, with
      `#`, `;` or `//`) and aren't template-only lines (`\A[ \t]*\{\{.*\}\}[ \t]*\z`). At least two of them, and at least
      half of them, must be config lines: `\A[ \t]*(?:-[ \t]+)?[A-Za-z_][A-Za-z0-9_.-]*[ \t]*[:=]` or a section header
@@ -426,11 +488,16 @@ judged as two lines, not as `password: v other: x` (GLM r1 I11). The text must h
      (`CultureInvariant | NonBacktracking`; anchored, so a comment line never matches), and all of these hold:
      - `KeyWords.Hits(words, rules.KeyWords)`, `!Exclusions.IsBuiltInKeyExclusion(words)` and
        `!Exclusions.IsOperatorKeyExclusion(words, rules.ExcludeKeys)`, where `words = KeyWords.Words(k)`;
-     - `v` with one pair of matching outer `"` or `'` removed (call it `u`) is not empty, doesn't contain `{{`, and isn't
-       `${…}` only;
+     - `v` with one pair of matching outer `"` or `'` removed (call it `u`; unwrap only when `v.Length >= 2`) is not
+       empty, doesn't contain `{{`, and doesn't match `\A\$\{[A-Za-z_][A-Za-z0-9_.-]*\}\z`, the pattern of
+       `Exclusions.DollarBrace` (`Exclusions.cs:14`, private, so `EmbeddedConfig` holds a copy with the same options).
+       So `password = ${PASSWORD:-real-secret}` still counts, as `DetectionTests.cs:316` pins for the mapping form (GLM
+       r2 I3);
      - when `v` was unquoted, `!PlainScalarTypes.IsNullOrBool(u)`.
    - A line `name: <n>` whose `<n>` passes the key checks above, followed by a next non-empty line `value: <v>` whose
-     `<v>` passes the value checks, also counts.
+     `<v>` passes the value checks, also counts. Both lines match through the line regex above (a leading `- ` allowed,
+     as in `- name: X_TOKEN`), and the keys `name` and `value` compare ignoring case (GLM r2 M1).
+   - An inline `#` comment on a line is not stripped (`password: "" # empty` counts): the fail-closed side.
 
    Why this narrowing and not dropping the pass: Bitnami's templated `extraEnv: |` blocks fail the YAML parse (the
    `{{- if }}` lines), and they are finding 5's main case; the gate and the anchors keep prose and comments out, and the
@@ -447,15 +514,17 @@ invariant "a K hit with no exclusion row is stored" (`Detection.cs:163`, `Extrac
 keeps holding (GLM r1 M2). The block's value then goes to N in `Collect`, which is harmless.
 
 **The inner values join S** (the report's containment redaction) without editing `Collect` or the `Run` lines B5a owns:
-- `ScalarJudgement` (`ExtractScan.cs:465-472`) gains `public bool MemberOnly { get; init; }`;
+- `ScalarJudgement` (`ExtractScan.cs:464-471`) gains `public bool MemberOnly { get; init; }`;
 - for each `InnerValues` entry, `JudgeFile` appends a member-only judgement, inside the scalar loop directly after the
   block's own `scalars.Add` (`:493`), never after the loop (B5b owns `:495-501`):
   `new ScalarJudgement(block with { IsKey = true, Value = inner }, null, rules, new Judgement(RuleHits.V, TableRow.None,
-  TableCell.Silent, ItemAction.None, null, false)) { MemberOnly = true }`. `Collect`'s key branch (`:557-558`) adds a key
+  TableCell.Silent, ItemAction.None, null, false)) { MemberOnly = true }`, plus one more for each distinct non-empty
+  text of `ValueShapes.Copies(inner)` other than `inner` itself (percent-decoded once, format characters removed),
+  because `Collect`'s key branch adds only the text, not its copies (GLM r2 C4). `Collect`'s key branch (`:557-558`) adds a key
   whose `Hits` isn't None to S and makes no item for it (`IsItem` is false). B5a's revised `Collect` keeps that for keys
   with a V hit (B5a D2), which is why the member uses V;
 - `RuleF` (`:509-536`) skips member-only judgements: one `if (j.MemberOnly) continue;` as the first line of its inner
-  loop (`:525`, before `var own = StoredBy(j);`).
+  loop (`:525`, before `var own = StoredBy(j);`), followed by D3's env-name check.
 
 So a key segment elsewhere in the run that holds an inner value is redacted as for any hit value. The block is never
 stored, so no elsewhere cascade follows.
@@ -517,11 +586,14 @@ test lookup:
   - a plain flow value with `,`;
   - a single-quoted value holding a tab (`'a<TAB>b'` decoded): YAML carries it, so only `SingleSafe` refuses it (GLM r1
     I4);
-  - a single-quoted value holding a line break (YAML folds it, so Verify refuses it with the same single text).
+  - a single-quoted value holding a line break: `SingleSafe` refuses it before Verify, with the same single text
+    (MiMo r1 M3b).
 
   Each refusal is checked by its exact text (`Assert.Equal` on the message is allowed: it holds no value), and the file
-  is unchanged. The two-markers row expects step 3's safety-net text (`MarkerFill.cs:146-148`, "'# tswap:' text that
-  isn't a marker comment after a value …"), not D2's placeholder refusal; every other row names the D2 text it expects;
+  is unchanged. The two-markers row **and the comment-only-line row** expect step 3's safety-net text
+  (`MarkerFill.cs:146-148`, "'# tswap:' text that isn't a marker comment after a value … or a comment on its own line"),
+  not D2's placeholder refusal: step 2 skips a marker on a comment-only line (`MarkerFill.cs:111`), so step 4 never
+  sees it (MiMo r1 I2). Every other row names the D2 text it expects;
 - **No value printed**: every refusal above, run through `apply` with the fixture value `B5C-VAL-<hex>`, has neither
   the value nor its escaped form in stdout or stderr;
 - `FillInserted` throws `MarkerStyleException` for the two style refusals;
@@ -548,10 +620,23 @@ D3. Tests in a new `TswapTests/Extract/EnvEntriesTests.cs`:
   - `spring.datasource.password=<v>` (its key path prints with escaped dots, `….environment.spring\.datasource\.password`);
   - an operator key word, set through the rules test seam with `"key_words"` (and one row with `"exclude_keys"`).
 
-  The table states the flow rows that stay `flow` (not last on their line);
-- **Never quieter than today** (GLM r1 C6). `- ACCOUNT_KEY=hunter2key`, `- ACCOUNTKEY=hunter2key`, `- SIG=hunter2sig`
-  and `- KEY=abcdefghijklmnopqrst`: each gives the same action, reason and key path as at cbcc4e2 (left in place,
-  `position`, path `environment[i]`). Assert this against a fixed expectation, not against a run of the old code;
+  The table states the flow rows that stay `flow` (not last on their line). Three more rows pin rule 2 (r3):
+  - `- API_TOKEN=${TOKEN}`: silent, as the mapping form;
+  - `- SERVICE_NAME=web-app-v2`: silent, as the mapping form (suspicious at cbcc4e2 through whole-entry entropy only);
+  - `- SERVICE_NAME=<24 random letters and digits>`: suspicious, as the mapping form (the split value's own entropy);
+- **After B5b is on `origin/main`** (merge it first; if it hasn't landed when you reach this point, write these rows
+  last in Task 3 after the merge, or stop and report): `- PASSWORD_EXPIRES=3600` and
+  `- TOKEN_URL=https://auth.example.com/token` beside `- TOKEN=<marker value>` give B5b's `setting` outcome, equal to the
+  mapping form, and `- DB_PASSWORD=changeme` and `- AUTH=none` are silent, equal to the mapping form (GLM r2 C1, MiMo r1
+  I1);
+- **A V hit on a non-K name is kept** (GLM r1 C6). `- ACCOUNT_KEY=hunter2key`, `- ACCOUNTKEY=hunter2key`,
+  `- SIG=hunter2sig` and `- KEY=abcdefghijklmnopqrstuv`: each gives the same action, reason and key path as at cbcc4e2
+  (left in place, `position`, path `environment[i]`). Assert this against a fixed expectation, not against a run of the
+  old code;
+- **Stored value in a name** (GLM r2 I1). With a test vault holding `Zq9Sec123`: `- Zq9Sec123_PASSWORD=other` is left in
+  place, reason `position`, exit 3, nothing converted; the same with a planned value (another entry `- OTHER_TOKEN=Zq9`
+  plus `- Zq9_PASSWORD=other`, whole-part match); and `Zq9Sec123` appears in none of stdout, stderr or `--json`
+  (`Assert.True`). Its mapping-form twin `Zq9Sec123_PASSWORD: other` also exits 3 (the elsewhere item), pinning parity;
 - **A name that may be a value** (GLM r1 C1). `- <ghp fixture>_TOKEN=other`, `- AKIA<16 fixture characters>_PASSWORD=other`
   and `- <20-character mixed letters and digits fixture>=other` are kept whole: their outcome equals cbcc4e2's (V or
   entropy over the whole entry), their key path ends in an index, and the name appears in none of stdout, stderr,
@@ -586,6 +671,9 @@ Break-it-once:
 - append the index segment instead of the name, and the parity table's key-path assertions must fail;
 - stop setting `EnvEntry` for block entries, and the `DB_PASSWORD` row must fail (`position`);
 - drop "kept whole" rule 2, and the `ACCOUNT_KEY` row must fail (silent);
+- drop rule 2's `whole.Hits.HasFlag(RuleHits.V)` check (keep whole on any whole item), and the
+  `- SERVICE_NAME=web-app-v2` row must fail (suspicious);
+- drop the env-name check from `RuleF`, and the "Stored value in a name" row must fail (exit 0);
 - drop "kept whole" rule 1, and the `_TOKEN=other` row's no-name-printed assertion must fail.
 
 ### Task 4: the plan, verification and the real run (`ExtractPlan.cs`, `ExtractFields.cs`)
@@ -597,9 +685,10 @@ D4. Tests in `ExtractPlanTests.cs` (plan level) and a new `TswapTests/Extract/Ex
 - **Verify**, each leg on its own (GLM r1 I2):
   - (a) `UndoGivesOriginal`: `RewrittenForTests` changes a byte of the kept closing quote, and in a second case a byte of
     the marker's text; the run stops with `VerifyFailed` and the file is unchanged;
-  - (b) `SameStructure`: call it directly (it is `internal`) with an original, a rewritten text and an edit list for which
-    (a) holds, but whose rewritten entry has a different style from the original (`- "A_PASSWORD="` for an original
-    `- A_PASSWORD=v`); it returns false;
+  - (b) `SameStructure`: widen it from `private` to `internal` (`ExtractPlan.cs:313`) and call it directly with an
+    original, a rewritten text and an edit list (`IsEnv = true`) for which (a) holds, but whose rewritten entry has a
+    different style from the original (`- "A_PASSWORD="` for an original `- A_PASSWORD=v`); it returns false (GLM r2
+    I2);
   - (c) `FillGivesOriginal`: `LookupForTests` returns a different value for the env secret, as `Verify_C_Fails`
     (`ExtractPlanTests.cs:287-301`) does; `VerifyFailed`, file unchanged;
 - **Real run round trip:** a compose file with block, quoted and flow entries, a mapping-form env and a non-secret
@@ -635,13 +724,16 @@ absence) and the exit code:
 
 - **Flagged (exit 2, one item at the block's line, reason `embedded`):**
   - the Keycloak `extraEnv: |` example;
+  - a one-line block `extraConfig: |⏎  password: hunter2` (pass 1 has no floor; MiMo r1 C2);
+  - the Keycloak example with CRLF line endings (GLM r2 I4);
+  - an INI block `[db]⏎password = ${PASSWORD:-real-secret}` (not the `${…}` exclusion; GLM r2 I3);
   - a Prometheus-style `alertmanager.yml: |` block with `smtp_auth_password: v`;
   - an INI block `[database]⏎password = v` (spaces around `=`, so V's assignment rule doesn't take it);
   - a properties block `spring.datasource.password = v⏎other = x`;
   - a folded `>` block holding `password: v⏎other: x` at one indentation (judged as two lines);
   - a templated block whose parse fails, holding `{{- if .Values.x }}⏎- name: X_TOKEN⏎  value: v⏎{{- end }}`;
   - an embedded Kubernetes Secret (`kind: Secret⏎stringData:⏎  url: v`), counted through `SecretDocuments` (GLM r1 M1);
-- **Not flagged (no item):**
+- **Not flagged as `embedded`** (GLM r2 M2: two rows below are items of their own, `block`):
   - the Keycloak block with `value: "{{ .Values.x | quote }}"` (quoted, so it is a string scalar that hits K in pass 1
     and is dropped by the `{{` rule) (GLM r1 I3);
   - the templated block above with `value: {{ .Values.x | quote }}` (pass 2's `{{` rule);
@@ -650,7 +742,12 @@ absence) and the exit code:
   - prose: `description: |⏎  This chart sets up a database.⏎  See the docs.`, and a paragraph of three sentences with
     one `Password: see below` line (fails the gate);
   - a comment line `# Set password: see docs` inside an otherwise non-secret config block;
-  - a one-line block;
+  - a one-line block that isn't config: `note: |⏎  see the docs` (it reads as a document-root scalar, so pass 2 runs,
+    and its floor stops it);
+  - an INI block with `password = "` (a one-character quoted value): no exception, and not counted (GLM r2 I3);
+  - after B5b is on `origin/main`: a block holding only `token_url: https://auth.example.com/token`, and one holding
+    `token_url: https://auth.example.com/token⏎token_ttl: 300` (B5b's `Setting`, not counted; neither value reaches S;
+    GLM r2 C2). If B5b hasn't landed, write these rows after the merge, or stop and report;
   - a block under `password: |` (already an item, `block`, unchanged);
   - a properties block `spring.datasource.password=v` (V hits the outer block: left in place, `block`, as today; pinned
     so the C4 boundary is visible);
@@ -661,7 +758,8 @@ absence) and the exit code:
   block are each in `ReportTemplates.Lines` after `TemplateForm.Template`, the way `AttachFieldsTests.Templates_Listed_Text`
   (`:550-584`) checks attach lines;
 - **Redaction:** a file with a flagged block whose inner value is `B5C-VAL-<hex>` and, elsewhere, a key segment holding
-  that same text: the segment is printed redacted (the member-only S entry);
+  that same text: the segment is printed redacted (the member-only S entry). A second case: the inner value is
+  `B5C%2DVAL-<hex>` and the key segment holds the decoded `B5C-VAL-<hex>`: also redacted (the copies; GLM r2 C4);
 - **No text printed:** for every flagged case, neither the inner value (`B5C-VAL-<hex>`) nor the inner key
   (`KC_SPI_TRUSTSTORE_PASSWORD`, `smtp_auth_password`, …) nor any inner line appears in stdout, stderr or the JSON
   (`Assert.True`).
@@ -670,6 +768,10 @@ Break-it-once:
 - skip the `{{` value rule, and the quoted `"{{ .Values.x | quote }}"` row must fail;
 - drop the line pass, and the INI row must fail;
 - drop the gate, and the prose-with-`Password:` row must fail;
+- apply the two-line floor to pass 1 too, and the one-line `extraConfig` row must fail;
+- after B5b: drop `&& Action is not ItemAction.Setting` from pass 1's predicate, and the `token_url`-only row must fail
+  (flagged);
+- add only `inner` (not its copies) as member-only judgements, and the percent-escaped redaction row must fail;
 - judge the decoded folded value instead of the content lines, and the folded row must fail;
 - drop the member-only judgements, and the redaction row must fail;
 - make the item's key path include the inner key, and the no-text test must fail.
@@ -695,6 +797,23 @@ Break-it-once:
 - `docs/security-model.md:518` gains `# tswap: NAME:env`.
 - The agent prompt (`tswap prompt`): only if its extract or marker text lists the marker words. If so, add `env`.
   Change nothing else there.
+
+### Task 7: no-rule note for env-entry settings (`SettingShapes.cs`, after B5b is on `origin/main`)
+
+Controller decision, 2026-12-12 (GLM r2 C3, MiMo r1 C1). B5b, merged before this task, may suggest a split env entry as
+a setting. Attach doesn't support env-entry locations (D3, "Attach rules and settings"), so the suggestion must not print
+a `rule add attach-setting` line that `AttachEntry` would refuse.
+
+- **The change:** one condition in `SettingShapes.cs`'s suggestion note (at cbcc4e2 the `note` expression `:207-211`, its
+  arm `printed is null || LocationMatches(item, redaction)` at `:210`): that arm also holds when
+  `item.Scalar?.Env is not null`, so the note is "(no rule can be printed for this location)" and `entry` is null.
+  B5b rewrites `SettingShapes.cs`, so name the merged line in the commit message. Nothing else in the file changes.
+- **When:** last, after `git merge --no-edit origin/main` brings B5b in. If B5b isn't on `origin/main` when you reach
+  this task, stop and report (the task can't be built before it).
+- **Tests** (in `EnvEntriesTests.cs`): an env-list setting `- TOKEN_URL=https://auth.example.com/token` beside
+  `- TOKEN=<marker value>`: the text report and `--json` show the note and no `rule add` line, and the marker value
+  appears in none of stdout, stderr or the JSON (`Assert.True`).
+- **Break-it-once:** drop the condition, and the `rule add` line comes back (the test fails).
 
 ## Existing tests
 
@@ -722,13 +841,16 @@ B5c edits only these, and in the shared files only the lines named:
 - `TswapCore/Extract/ScannedModel.cs` (the `ScalarPosition` member, `ScannedScalar.Env`, `EnvEntrySpan`), the new
   `EnvEntries.cs` and `EmbeddedConfig.cs`, and `ExtractPlan.cs`;
 - `TswapCore/Extract/ExtractFields.cs`: `IsPlain` `:98-101` only;
+- `TswapCore/Extract/SettingShapes.cs`: **only** Task 7's one condition in the suggestion note (`:210` at cbcc4e2; the
+  merged line after B5b), and only after B5b is on `origin/main`;
 - `TswapCore/Extract/ExtractScan.cs`, only:
-  - `ScalarJudgement` `:465-472` (`MemberOnly`);
+  - `ScalarJudgement` `:464-471` (`MemberOnly`);
   - `JudgeFile`'s scalar loop body `:485-493` (the `EnvEntries.Judge` call, the embedded judgement and its member-only
     judgements), leaving `:494` unchanged;
-  - one line in `RuleF` at `:525`;
+  - `RuleF`'s inner loop top at `:525`: the member-only skip (D5) and the env-name check (D3), a few lines inserted
+    before `var own = StoredBy(j);`;
   - new lines directly after `ElsewhereScan.Run` at `:325` (the split-entry deduplication);
-  - `Advice` `:628-652` (one line at its top);
+  - `Advice` `:633-651` (one line at its top);
 - `TswapCli/Commands/ExtractCommand.cs`: the new arm directly before `default:` at `:618`, and the reason expression at
   `:694`;
 - `TswapCli/ExtractReportTemplates.cs`: the new constant after `:37`, one line in `Real` `:83-87`, and one line after
@@ -737,8 +859,8 @@ B5c edits only these, and in the shared files only the lines named:
   if Task 6 applies.
 
 It **must not** edit:
-- `Detection.cs`, `CapabilityUrls.cs`, `ValueShapes.cs`, `Exclusions.cs`, `KeyWords.cs`, `ElsewhereScan.cs` or
-  `SettingShapes.cs` (B5b);
+- `Detection.cs`, `CapabilityUrls.cs`, `ValueShapes.cs`, `Exclusions.cs`, `KeyWords.cs` or `ElsewhereScan.cs` (B5b), nor
+  any line of `SettingShapes.cs` (B5b) but Task 7's condition;
 - `ExtractNaming.cs`, `KeyPathText.cs` or `OutputRedaction.cs` (B5a);
 - `YamlScalarReader.cs` or `JsonScalarReader.cs`.
 
@@ -746,7 +868,9 @@ Lines the other briefs own, which B5c stays off:
 - B5b in `ExtractScan.cs`: `:6-30`, `:134-138`, a new line after `:219`, a new method after `RuleF` (after `:537`),
   `:363-364`, `:495-501`. In `ExtractCommand.cs`: `:17-18`, `:127-150`, `:328-370`, `:496`, `:519-530`, `:681-683`,
   `:711-713`. In `ExtractReportTemplates.cs`: `:66-70` and constants beside them, `:183-205`, appends to `:237`.
-- B5a in `ExtractScan.cs`: `Collect` `:547-590`, `:221-227`, `:273-279`.
+- B5a in `ExtractScan.cs`: `Collect` `:547-592` (its signature `:547`, body `:564-579`), `:221-227`, `:273-274`, `:279`.
+- B5d (after B5c): command option parsing, the prompt, the report's and JSON's `id` field, held output. B5c touches none
+  of these.
 
 B5c's nearest lines to those are `:485-493` (one unchanged line, `:494`, before B5b's `:495-501`), `:525` in `RuleF` (B5b's new method goes after `RuleF` ends), and
 `ExtractCommand.cs:694` (B5b's `:681-683` is ten lines above). A change that seems to need any other line in a shared
@@ -764,6 +888,9 @@ everywhere. The CRLF and BOM rows matter on Windows. No file-system or permissio
   `extraEnv: |`-style blocks.
 - **Attach rules at `environment.NAME` locations.** A follow-up issue: `rule add|move attach-setting` and attach
   matching on list-form env entries.
+- `*_FILE`, `*_PATH` and `existing…` list entries whose value isn't a reference, and entries whose whole text was an
+  item only through entropy: split and as quiet as the mapping form (D3 rule 2). Narrowing those exclusions is B5b's
+  work (#557 findings 10 and 11).
 - Leading-zero and `IsNullOrBool` plain values in list entries (D3's two differences). These are B5b's file, recorded
   as a follow-up.
 - A block whose text V already matches (`password=v` properties): left in place, `block`, and stored, as today. Judging
@@ -789,29 +916,27 @@ everywhere. The CRLF and BOM rows matter on Windows. No file-system or permissio
 2. **Flow lines with several secrets:** one is converted and the others stay `flow`. The layout is not changed, as
    drafted.
 3. **D5's line pass:** keep it. It is fail-closed, and the public-chart rerun decides whether it needs narrowing.
-4. **`ExtractScan.cs`:** B5c must not edit the lines B5a or B5b own (above). Merge order is B5b, B5a, B5c: B5c merges
-   `origin/main` into its branch after each lands (never rebase) and verifies again.
+4. **`ExtractScan.cs`:** B5c must not edit the lines B5a or B5b own (above). Merge order is B5b, B5a, B5c, then B5d:
+   B5c merges `origin/main` into its branch after each of B5b and B5a lands (never rebase) and verifies again.
+5. **D3 rule 2 (r3, controller ruling on GLM r2 C1 vs MiMo r1 I1 and I3):** GLM's predicate. An entry is kept whole only
+   when the whole entry has a V hit, the split form is None or Suspicious, the name has no K hit and the split value is
+   not a value exclusion. A whole-entry entropy hit alone doesn't keep it whole; the split value is still judged by
+   entropy on its own.
+6. **D5's floor (r3, controller ruling on MiMo r1 C2):** the floor of two non-blank lines applies to pass 2 only. Pass 1
+   flags a one-line block that parses as YAML with a K-word key.
+7. **`SettingShapes.cs` (controller, 2026-12-12):** Task 7, after B5b lands.
 
 ## Cross-brief (for the controller)
 
-- **B5b, settings on split entries** (GLM r1 I8). After B5b lands, `SettingShapes` may suggest a split env entry as a
-  setting and print a `rule add attach-setting` line that `AttachEntry` refuses (the reader doesn't see
-  `environment.NAME`). Ask B5b to print its "no rule can be printed for this location" note when
-  `item.Scalar?.Env is not null`, or accept the refused line until attach supports env entries (follow-up).
 - **B5b's `ElsewhereScan` replacement** matches by `ReferenceEquals` (`:141-145`). B5c works around it after
   `ElsewhereScan.Run`; matching by span there would make that unnecessary.
 - **B5a's D2** must keep adding a key with a V hit to S (`Collect` `:557-558` today): D5's member-only judgements rely on
   it.
-- **Stale cross-descriptions:** `brief/b5a` and `brief/b5b` describe B5c as owning `YamlScalarReader.cs` (and B5b
-  mentions `ExtractWrite.cs`). B5c edits neither.
-
-- **Settings on split env entries (controller, 2026-12-12).** B5b's `SettingShapes` (merged before B5c) may suggest a
-  split env entry. Attach does not support env-entry locations yet, so B5c, merging last, adds one condition in
-  `SettingShapes.cs`: when the item's `Scalar.Env` is set, print the note "(no rule can be printed for this location)"
-  with no `rule add` line, in both the text report and `--json`. Do this only after B5b is on `origin/main`, and name the
-  exact line once merged. Test it with an env-list setting (`- TOKEN_URL=https://auth.example.com/token` beside
-  `- TOKEN=<marker value>`): no `rule add` line, the note shown, and no value printed. Break-it-once: drop the condition,
-  and the `rule add` line comes back.
+- **Stale cross-descriptions** (GLM r2 M4, MiMo r1 M3d): `brief/b5a` and `brief/b5b` describe B5c as owning
+  `YamlScalarReader.cs` (and B5b mentions `ExtractWrite.cs` and B5c appending at `ExtractReportTemplates.cs:237`); B5c
+  edits neither, and registers its template after `:250`. `brief/b5a` still notes B5c at `ExtractScan.cs:224-226`; B5c
+  moved off it (member-only judgements in `JudgeFile`).
+- **B5b, `SettingShapes.cs`:** B5c changes one condition there in Task 7, after B5b lands (see "File ownership").
 
 ## Amendment history
 
@@ -826,3 +951,12 @@ everywhere. The CRLF and BOM rows matter on Windows. No file-system or permissio
   only on config-shaped text (the gate), keeping finding 5's templated case. I1-I13 and M1-M5 as marked in the body;
   M2: the embedded item's `Hits` is None, and inner values reach S through member-only key judgements instead of
   `Collect`. Merge order B5b, B5a, B5c written in.
+- 2026-12-12, r3: GLM r2, MiMo r1 and their cross-examination folded. Agreed or undisputed: GLM r2 C2 (pass 1 counts
+  `IsItem && Action is not ItemAction.Setting`, the coordinator's exact predicate from B5b r3), C3 and MiMo C1 (Task 7 owns the `SettingShapes.cs` condition; the
+  contradictions at the read list, D3, ownership and cross-brief removed), C4 (member-only copies), I1 (env-name check
+  in `RuleF`), I2 (`SameStructure` internal, `PlannedEdit.IsEnv`; MiMo withdrew its offset discriminator), I3
+  (`DollarBrace` pattern copied, `v.Length >= 2`), I4 (CRLF, non-blank indentation), M1 to M4; MiMo I2 (comment-only
+  row expects step 3's text), M1 (citations), M3 (wording, `SingleSafe` order, `AssignmentNameMatches`, empty-value
+  justification). Disputes ruled by the controller: D3 rule 2 takes GLM's predicate (MiMo I1 and I3 answered by the
+  `Action` check and the stated parity rule); D5's floor applies to pass 2 only (MiMo C2). Merge order B5b, B5a, B5c,
+  B5d written in; B5c depends on nothing in B5d.
