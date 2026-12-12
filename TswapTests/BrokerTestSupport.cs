@@ -311,11 +311,26 @@ public sealed class BrokerHarness : IAsyncDisposable
     public static uint MyUid => new UnixOwnership().EffectiveUid;
 
     /// <summary>
-    /// Root's uid as this process sees it: the owner of <c>/</c>. On a host that is 0. Inside a user namespace that
-    /// doesn't map root (an unprivileged bubblewrap sandbox, such as the agent sandbox's verify), files and processes
-    /// owned by root show as the overflow uid (65534), so a test that checks for root ownership compares with this.
+    /// Root's uid as this process sees it (Linux). On a host, or in a user namespace that maps uid 0, it is 0. In a user
+    /// namespace that doesn't map root (an unprivileged bubblewrap sandbox, such as the agent sandbox's verify), files and
+    /// processes owned by root show as the kernel's overflow uid (<c>/proc/sys/kernel/overflowuid</c>, normally 65534),
+    /// so a test that checks for root ownership compares with this. Read from <c>/proc/self/uid_map</c>, not from a
+    /// path's owner: inside bubblewrap <c>/</c> is a tmpfs owned by the sandbox user (PR #562 review, GLM).
     /// </summary>
-    public static uint VisibleRootUid => BrokerNative.LStat("/")!.Value.Uid;
+    public static uint VisibleRootUid
+    {
+        get
+        {
+            foreach (var line in File.ReadAllLines("/proc/self/uid_map"))
+            {
+                var f = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (f.Length == 3 && ulong.TryParse(f[0], out var inside) && ulong.TryParse(f[2], out var count)
+                    && inside == 0 && count > 0)
+                    return 0;
+            }
+            return uint.Parse(File.ReadAllText("/proc/sys/kernel/overflowuid").Trim(), System.Globalization.CultureInfo.InvariantCulture);
+        }
+    }
 
     public BrokerHarness()
     {
