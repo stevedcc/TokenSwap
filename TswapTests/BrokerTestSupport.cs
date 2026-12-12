@@ -310,6 +310,13 @@ public sealed class BrokerHarness : IAsyncDisposable
 
     public static uint MyUid => new UnixOwnership().EffectiveUid;
 
+    /// <summary>
+    /// Root's uid as this process sees it: the owner of <c>/</c>. On a host that is 0. Inside a user namespace that
+    /// doesn't map root (an unprivileged bubblewrap sandbox, such as the agent sandbox's verify), files and processes
+    /// owned by root show as the overflow uid (65534), so a test that checks for root ownership compares with this.
+    /// </summary>
+    public static uint VisibleRootUid => BrokerNative.LStat("/")!.Value.Uid;
+
     public BrokerHarness()
     {
         var root = Path.Combine(Path.GetTempPath(), "tswap-bk-" + Guid.NewGuid().ToString("N")[..8]);
