@@ -167,7 +167,7 @@ public class BrokerServeEndToEndTests : IClassFixture<TswapBinaryFixture>, IDisp
         await WaitForLineAsync(serveLines, "event started");
 
         // Decision 1: PR_SET_DUMPABLE 0 makes /proc/<pid> root's.
-        Assert.Equal(0u, BrokerNative.LStat($"/proc/{serve.Id}/environ")!.Value.Uid);
+        Assert.Equal(BrokerHarness.VisibleRootUid, BrokerNative.LStat($"/proc/{serve.Id}/environ")!.Value.Uid);
         Assert.Equal((UnixFileMode)0b110_110_110, BrokerNative.LStat(SocketPath)!.Value.Mode);
 
         Assert.Equal(404, await StatusOverSocketAsync(SocketPath, "/nope/x"));
@@ -252,7 +252,7 @@ public class BrokerServeEndToEndTests : IClassFixture<TswapBinaryFixture>, IDisp
         Assert.True(unlock.Exit == 0, unlock.Err);
         Assert.Contains("The broker is unlocked", unlock.Out);
         Assert.Contains("The broker keeps your stretched vault password in memory", unlock.Err);
-        Assert.Equal(0u, ProcOwner(serve));
+        Assert.Equal(BrokerHarness.VisibleRootUid, ProcOwner(serve));
         Assert.Equal(502, await StatusOverSocketAsync(SocketPath, "/api/x"));
         var served = await WaitForLineAsync(serveLines, "reason=upstream-error");
         Assert.Contains("unlocks=1", served);
