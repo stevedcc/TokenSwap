@@ -96,7 +96,7 @@ The residuals this adds, documented in Task 4 (today's stay as listed at `docs/c
 1. **An ordinary key that spells a value tswap doesn't treat as secret.** The value is either undetected (no hit), or
    has a hit that is silenced (a value exclusion such as `${VAR}`, or a built-in or operator key exclusion: the quiet
    list). The value is made only of ASCII letters, with single `.`, `_` or `-` between runs, at most 40 characters,
-   and a key's raw text **or its name form** (`NameForm`) spells it: it appears as a whole key segment
+   and a key's raw text **or its name form** (`NameForm`) spells it: it appears as a whole token inside a key segment
    (`grafana.ini` beside `nameOverride: grafana`), or the key's name form equals it (`DB.Password`, whose name form is
    `db-password`, beside `note: db-password`). That key is then printed as itself in the key path, and its name form
    in the secret's name: the second example's name is `r-db-password-password`, where today it is `r-key-password`.
