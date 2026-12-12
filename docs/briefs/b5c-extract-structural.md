@@ -377,15 +377,18 @@ then makes that suggestion print the "no rule can be printed for this location" 
 
 **A stored value inside an env name** (GLM r2 I1). A split entry's handled span covers the whole entry
 (`ElsewhereScan.cs:53`), so the elsewhere scan never looks inside its name. In the mapping form the key has its own
-token, and the elsewhere scan finds a stored value inside it (exit 3). To keep that parity, `RuleF` gets a check at the
-**end** of its inner loop: inserted after the F re-judge at `:532-533`, before the inner loop's closing `}` at `:534`, so
-the re-judge can never overwrite it (GLM r3 C1, MiMo r3 N2). It applies only to a value judgement with
-`Scalar.Env is not null && Judgement.Action is ItemAction.Converted` (converted before `RuleF`, or just promoted by the F
-re-judge). A `None`, `Setting` or `Suspicious` entry is not in the elsewhere scan's handled set (`ElsewhereScan.cs:52-53`),
+token, and the elsewhere scan finds a stored value inside it (exit 3). To keep that parity, B5c adds a pass,
+`EnvEntries.CheckNames(judged, vault)`, called once **after every step that can still turn a judgement into Converted**:
+on its own line directly after B5b's `DemoteSettings` call (the line B5b adds after `:219`, itself after `RuleF`). So
+neither `RuleF`'s F re-judge (`:532-533`; GLM r3 C1, MiMo r3 N2) nor B5b's demotion, which turns a `Setting` back into its
+stored outcome (MiMo r4 O1: `- Zq9Sec123_TOKEN_URL=https://…`), can overwrite or bypass it. B5c merges after B5b, so
+that line exists; if it doesn't when the implementer gets there, stop and report. The pass applies only to a value judgement with
+`Scalar.Env is not null && Judgement.Action is ItemAction.Converted` (converted by the scan, promoted by the F re-judge,
+or reverted by demotion). A `None`, `Setting` or `Suspicious` entry is not in the elsewhere scan's handled set (`ElsewhereScan.cs:52-53`),
 so that scan already finds a stored value in its raw text (`elsewhere`, exit 3), and the check must not touch it: making it
 `LeftInPlace` would set `Stored` (`Detection.cs:61`) and store a non-secret value such as `other`, or `""`. For such a
 judgement, let `name = Scalar.Path.Segment.Text`. When `vault.ContainsStored(name)` holds, or a value this run stores (a key of
-`planned`) is one of the name's parts between `_`, `.` and `-`, or has 4 or more characters and is contained in the
+`planned`: here, the value of every judgement whose `Stored` is true after demotion) is one of the name's parts between `_`, `.` and `-`, or has 4 or more characters and is contained in the
 name (ordinal), the judgement becomes `j.Judgement with { Action = ItemAction.LeftInPlace, Reason =
 ItemReasons.Position, CapabilityUrlCause = false }`. The entry is then left in place, reason `position`, as at cbcc4e2,
 and the run exits 3. Its key path is printed through `OutputRedaction`, which redacts a segment holding a stored value
@@ -533,8 +536,8 @@ keeps holding (GLM r1 M2). The block's value then goes to N in `Collect`, which 
   whose `Hits` isn't None to S and makes no item for it (`IsItem` is false). B5a's revised `Collect` keeps that for keys
   with a V hit (B5a D2), which is why the member uses V;
 - `RuleF` (`:509-536`) skips member-only judgements: one `if (j.MemberOnly) continue;` as the first line of its inner
-  loop (`:525`, before `var own = StoredBy(j);`). D3's env-name check is separate, at the end of the same loop (after
-  `:533`).
+  loop (`:525`, before `var own = StoredBy(j);`). D3's env-name check is separate: `EnvEntries.CheckNames`, after B5b's
+  demotion.
 
 So a key segment elsewhere in the run that holds an inner value is redacted as for any hit value. The block is never
 stored, so no elsewhere cascade follows.
@@ -654,6 +657,11 @@ D3. Tests in a new `TswapTests/Extract/EnvEntriesTests.cs`:
 - **Only converted entries are demoted** (GLM r3 C1). With the vault holding `Zq9Sec123`: `- Zq9Sec123_MODE=other`
   gives an `elsewhere` item (exit 3), and the vault gains no secret (`other` is not stored: the fake vault writer's
   stored values hold no `other`);
+- **Setting-shaped name** (MiMo r4 O1; after B5b is on `origin/main`). With the vault holding `Zq9Sec123`:
+  `- Zq9Sec123_TOKEN_URL=https://auth.example.com/token` beside `- TOKEN=<marker value>`. B5b makes the entry a
+  `Setting`, then its demotion turns it back to Converted because a key-path segment holds a stored value; `CheckNames`
+  then leaves it in place, reason `position`, exit 3. The file is not rewritten at that entry, and `Zq9Sec123` appears
+  in no output;
 - **A name that may be a value** (GLM r1 C1). `- <ghp fixture>_TOKEN=other`, `- AKIA<16 fixture characters>_PASSWORD=other`
   and `- <20-character mixed letters and digits fixture>=other` are kept whole: their outcome equals cbcc4e2's (V or
   entropy over the whole entry), their key path ends in an index, and the name appears in none of stdout, stderr,
@@ -690,9 +698,9 @@ Break-it-once:
 - drop "kept whole" rule 2, and the `ACCOUNT_KEY` row must fail (silent);
 - drop rule 2's `whole.Hits.HasFlag(RuleHits.V)` check (keep whole on any whole item), and the
   `- SERVICE_NAME=web-app-v2` row must fail (suspicious);
-- drop the env-name check from `RuleF`, and the "Stored value in a name" row must fail (exit 0);
-- move the env-name check back to the top of the loop (before the F re-judge), and the "F re-judge does not undo it" row
-  must fail (exit 0);
+- drop the `CheckNames` call, and the "Stored value in a name" row must fail (exit 0);
+- call `CheckNames` before `RuleF` instead, and the "F re-judge does not undo it" row must fail (exit 0);
+- call `CheckNames` after `RuleF` but before `DemoteSettings`, and the "Setting-shaped name" row must fail (exit 0);
 - drop the check's `Action is ItemAction.Converted` gate, and the "Only converted entries are demoted" row must fail
   (`other` stored);
 - drop "kept whole" rule 1, and the `_TOKEN=other` row's no-name-printed assertion must fail.
@@ -768,7 +776,7 @@ absence) and the exit code:
   - a one-line block that isn't config: `note: |⏎  see the docs` (it reads as a document-root scalar, so pass 2 runs,
     and its floor stops it);
   - an INI block `[db]⏎user = app⏎password = ""` (a two-character quoted empty value; two config lines, so pass 2's
-    floor and gate are passed and the guard is reached): it unwraps to `""`, so it is not counted, and no exception (GLM
+    floor and gate are passed and the guard is reached): it unwraps to the empty string, so `u` is empty and it is not counted, and no exception (GLM
     r2 I3; r3: GLM I1, MiMo N1);
   - after B5b is on `origin/main`: a block holding only `token_url: https://auth.example.com/token`, and one holding
     `token_url: https://auth.example.com/token⏎token_ttl: 300` (B5b's `Setting`, not counted; neither value reaches S;
@@ -872,8 +880,8 @@ B5c edits only these, and in the shared files only the lines named:
   - `ScalarJudgement` `:464-471` (`MemberOnly`);
   - `JudgeFile`'s scalar loop body `:485-493` (the `EnvEntries.Judge` call, the embedded judgement and its member-only
     judgements), leaving `:494` unchanged;
-  - `RuleF`'s inner loop: the member-only skip (D5) inserted at its top, `:525`, before `var own = StoredBy(j);`; and the
-    env-name check (D3) inserted at its end, after the F re-judge `:532-533` and before the inner `}` at `:534`;
+  - `RuleF`'s inner loop: the member-only skip (D5) inserted at its top, `:525`, before `var own = StoredBy(j);`;
+  - one new line directly after B5b's `DemoteSettings` call (after `:219`): `EnvEntries.CheckNames(judged, vault);` (D3);
   - new lines directly after `ElsewhereScan.Run` at `:325` (the split-entry deduplication);
   - `Advice` `:633-651` (one line at its top);
 - `TswapCli/Commands/ExtractCommand.cs`: the new arm directly before `default:` at `:618`, and the reason expression at
@@ -966,6 +974,8 @@ everywhere. The CRLF and BOM rows matter on Windows. No file-system or permissio
 - **B5b, `SettingShapes.cs`:** B5c changes one condition there in Task 7, after B5b lands (see "File ownership").
 
 ## Amendment history
+
+- 2026-12-12 r4b: MiMo r4 O1: the env-name check moves out of `RuleF` into `EnvEntries.CheckNames`, called after B5b's `DemoteSettings`, with a setting-shaped-name row and break-it-once; MiMo r4 O2 wording.
 
 - 2026-12-12: first draft (B5c fork of the controller session).
 - 2026-12-12: owner decisions folded in; the `Collect` overlap with B5a resolved.
