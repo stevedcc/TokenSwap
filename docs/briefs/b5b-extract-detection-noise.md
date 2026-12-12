@@ -25,6 +25,8 @@ each lands (never rebase) and verify again. Their lines, for reference:
   - in `ExtractCommand.cs`, a new arm before `:618`, and `:694`;
   - in `ExtractReportTemplates.cs`, a constant after `:37`, one line in `Real`, and one line after `:250`;
   - in `SettingShapes.cs`, one condition on the `:210` arm of the note at `:207-211` (B5c Task 7, after B5b lands).
+  - in `ExtractScan.cs`, one new line directly after B5b's `DemoteSettings` call: `EnvEntries.CheckNames(judged, vault);`
+    (B5c D3, after B5b lands). Keep `DemoteSettings` a single call on its own line so that line can follow it.
 
 ## File ownership
 
@@ -349,8 +351,10 @@ elsewhere matcher sees a spelling the containment check did not), the token is r
   - `auth_host: <the value of a planned secret in the same file>` → converted (F);
   - fixed point (MiMo r3 N2, GLM r3 I1: one setting can be demoted only by the other's demotion):
     `password: secretword2`, `auth:\n  secretword2_token_url: https://idp.example.com/zzz` and
-    `mirror_token_url: https://idp.example.com/zzz` → all three converted (the two URLs share one secret), no
-    suggestion, exit 0. Worked through the rules:
+    `mirror_token_url: https://idp.example.com/zzz` → all three values converted (the two URLs share one secret) and
+    no suggestion. The key token `secretword2_token_url` itself holds the stored `secretword2` (and is high-entropy),
+    so it gets one `elsewhere` item and the run exits 3; the row asserts exactly that item and that exit code (MiMo r4
+    N4). Worked through the rules:
     - both URL keys have a K word (`token`), the setting word `url` last, and a `url`-shaped value, so both start as
       `Setting` (MiMo's `secretword2_url` and `mirror_url` have no K word and would never be settings);
     - pass 1: `secretword2_token_url` is demoted by the key-path rule (its segment holds the stored `secretword2`);
@@ -363,7 +367,10 @@ elsewhere matcher sees a spelling the containment check did not), the token is r
   `field-skipped-secret` case (`:240-262`): the tentatively attached item's value holds a planned value
   (`PlannedIndex` with it), **and** its provisional judgement, the one `AttachFields.Revert` (`:177-185`) restores, is
   `ItemAction.Setting` → `AttachFields.Plan` throws `InvalidOperationException`. The existing `field-skipped-secret`
-  case (provisional judgement not `Setting`) still gives its note: it pins that the throw is only for `Setting`.
+  row of `Skipped_Each` (`AttachFieldsTests.cs:241`) scans `Chart`, whose `token_url` is now a `Setting`, so its
+  provisional judgement is `Setting` too and it would throw. Change that row's `Change` lambda to also set a non-`Setting`
+  provisional judgement, `ProvisionalName = i.ProvisionalName! with { Judgement = i.ProvisionalName!.Judgement.StoredOutcome! }`.
+  It then still gives the `field-skipped-secret` note, and pins that the throw is only for `Setting` (GLM r4 I1).
 - **Would-attach:** a dry run with an attach entry at `token_url` → the text report shows the `would attach` line under
   the suggestion, and `--json` `items` holds one `would-attach` item for it.
 - **Real run:**
@@ -376,7 +383,8 @@ elsewhere matcher sees a spelling the containment check did not), the token is r
 **Break-it-once:**
 - drop the `Setting` branch in `Judge`; the `token_url` row must fail (converted);
 - drop the vault containment check from demotion; the `secretword` row must fail;
-- make demotion a single pass; the fixed-point row must fail: `mirror_token_url` is not converted (it stays a
+- make demotion a single pass; the fixed-point row must fail on `mirror_token_url`'s own outcome (not the exit code,
+  which is 3 either way): it is not converted (it stays a
   `Setting`, and `ElsewhereScan` then finds the planned value on it, so it becomes an `elsewhere` item, exit 3);
 - drop the `Setting` arm in the JSON loop; the would-attach row must fail.
 
@@ -402,6 +410,9 @@ elsewhere matcher sees a spelling the containment check did not), the token is r
    - converted counts and summary numbers that counted it;
    - the settings heading text, `SettingLine`'s shape, and the position of `would attach` lines (now under the
      suggestion).
+
+   - `AttachFieldsTests.cs:241` (`Skipped_Each`, the `field-skipped-secret` row): the `Change` lambda also sets a
+     non-`Setting` provisional judgement, as in item 1's internal-error bullet. Its expected note is unchanged.
 
    Attached outcomes themselves must not change.
 3. `ExtractInvariantTests.cs`:
@@ -769,6 +780,8 @@ Quote the counts and say which items moved which count since item 0's baseline.
 - `secret_pw` stays converted (item 5); say if it should not be.
 
 ## Amendment history
+
+- 2026-12-12 r4b: MiMo r4 N4, the fixed-point row expects the key token's `elsewhere` item and exit 3, and its break-it-once tells the cases apart by `mirror_token_url`'s outcome; B5c's post-demotion line added to the parallel list. GLM r4 I1, the `Skipped_Each` `field-skipped-secret` row gets a non-`Setting` provisional judgement, listed under changed assertions.
 
 - 2026-12-12: written from #557's findings 4, 6, 7, 9 to 13 and the owner's goals on #557.
 - 2026-12-12, r2: folded GLM review r1 and three owner decisions.
