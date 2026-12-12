@@ -46,7 +46,7 @@ Read AGENTS.md and CLAUDE.md first, then (in the merged tree):
 - `TswapTests/Extract/ExtractRealRunTests.cs:76-85` (cbcc4e2: the round-trip comparison through reader scalars);
 - `TswapTests/Extract/ExtractInvariantTests.cs:19-28` (cbcc4e2: `TemplateForm.Of`, which turns digits into `<n>` before
   it replaces `AttachReasons` with `<r>`);
-- `TswapCore/Markers/MarkerFill.cs` (the in-process fill; it keeps the inserted `# tswap:` comments, `:293-298` at
+- `TswapCore/Markers/MarkerFill.cs` (the in-process fill; it keeps the inserted `# tswap:` comments, `:294-300` at
   cbcc4e2, so a filled file never equals the original bytes);
 - tests: `ExtractCommandTests.cs` (`ScanFixture`), `StderrTemplatesTests.cs` (`ExceptionLines_EachProduced_NoneExtra`),
   `ExtractInvariantTests.cs` (`Properties`, `FixedValues`, `CheckJson`), `AttachRunTests.cs` (`NoValue`).
@@ -150,15 +150,16 @@ B5d runs alone after the other three, so it may edit:
 - **A full location is taken whole** (GLM I4, MiMo F1). An argument whose text, with leading and trailing white space
   trimmed, starts with `/` is one full location: it is not split on commas, spaces or tabs, because a file path may hold
   any of them (`AttachEntry.LocationReason` allows any printable ASCII in the file part). To give several locations,
-  repeat `--convert`.
+  repeat `--convert`. `Options` checks each such argument with `AttachEntry.LocationReason` and throws the malformed-location
+  error before the vault opens, as it does for `--prefix` (GLM r2 N3).
 - Any other argument is split on commas and runs of spaces or tabs; empty pieces are ignored. An argument that is empty
   after splitting is a usage error.
 - Each piece is one of:
   - **`all`**: every suggestion of this run. `all` given more than once is the same as once. `all` together with any ID
     or location is a usage error;
   - **an ID**, when it matches the ID pattern;
-  - anything else is the "not an ID, `all` or a location" error below. (A piece from a split argument never starts with
-    `/` there: such an argument was taken whole.)
+  - anything else is the "not an ID, `all` or a location" error below. That includes a piece that starts with `/` after
+    a split (`--convert "s-aaaa,/a.yaml#k@1"`): a full location must be its own `--convert` argument (GLM r2 N3).
 - The same ID or location twice is ignored; the first one's position is kept.
 - `ExtractRequest` gains `IReadOnlyList<ConvertArg> Convert`, with
   `public sealed record ConvertArg(string Value, int Position, ConvertKind Kind)` (`ConvertKind`: `All`, `Id`,
@@ -183,8 +184,12 @@ B5d runs alone after the other three, so it may edit:
     `<file>#services.app.environment[0]@1` finds the reader's scalar but no judgement, and
     `<file>#services.app.environment.NAME@1` finds no scalar. Both are refused with the env-entry error below: when
     `ScalarAt` finds a scalar that has no judgement of its own but a judged scalar in the same entry and document has
-    `Env` set and the same `Start` and `End`; or when `ScalarAt` finds nothing and a judged scalar with `Env` set has that
-    key path (`KeyPathText.Canonical`) and document. Such an entry is converted by its ID, which the map holds.
+    `Env` set and the same `Start` and `End`; or when `ScalarAt` finds nothing and a judged value scalar matches the location
+    exactly: `!j.Scalar.IsKey && j.Scalar.Env is not null && j.Scalar.Document == part.Document &&
+    SettingShapes.SamePath(j.Scalar.Path, part) && j.Duplicate == part.Ordinal` (`SamePath`, `SettingShapes.cs:496-497`
+    at cbcc4e2, the matcher `ScalarAt` itself uses, becomes `internal`). A location with an ordinal no entry has
+    (`…environment.TOKEN_URL@1~2` when there is one) is then the "names no value" error, not the env-entry error (GLM r2
+    N2). Add that row. Such an entry is converted by its ID, which the map holds.
 - A full location is effectively POSIX-only: on Windows no `RealPath` starts with `/`, so it names no value. Its tests
   are `[UnixFact]`.
 
@@ -212,7 +217,9 @@ Each gets a producer in `StderrTemplatesTests`; the malformed-location producer 
   (as `Judge` sets whenever K hits, `Detection.cs:112` at cbcc4e2; GLM M3), and the action and reason from `Outcome` (so a
   flow or block position is still left in place, stored, exit 3).
 
-Both get the new init flag `Judgement.Forced = true`. **Then run B5b's demotion again** to its fixed point (R2-C5): a
+Both get the new init flag `Judgement.Forced = true`: `--convert` sets it on the resulting judgement in every case,
+including the already-stored `current` that `ForceConvert` returns unchanged, so `LocationVerdict`'s `Forced` check sees
+it and the `<ghp fixture>` attach row's break-it-once can fail (MiMo r2). **Then run B5b's demotion again** to its fixed point (R2-C5): a
 `Setting` holding a value that `--convert` just stored is demoted too, so no token ends up both a suggestion and an
 `elsewhere` item.
 
@@ -253,16 +260,19 @@ exits 0):
   style and plain type, never printing either text. Not byte equality: the fill keeps the `# tswap:` comments (GLM C5).
 - **Full location** (`[UnixFact]`):
   - `--convert '<file>#image@1'` (a silent value) → converted;
-  - in a second chart that holds `topic: my-private-topic` (suspicious, so that run exits 2 before the option, GLM C5):
-    `--convert '<file>#topic@1'` → converted, and that run's exit code is 0;
+  - in a second chart that holds `topic: my-private-topic` (suspicious: a dry run without the option exits 2, GLM C5):
+    `--convert '<file>#topic@1'` → converted, and the run with the option exits 0;
   - a file under a folder whose name holds a space and a comma (`my dir,x/a.yaml`):
     `--convert '<that file>#image@1'` → converted (one argument, not split).
 - **Values extract never stores** (`[UnixFact]`): a JSON file `{"on": true, "empty": ""}`; `--convert '<file>#on@1'` and
   `--convert '<file>#empty@1'` → each the never-stores error, exit 1, the file's SHA-256 and the vault unchanged.
 - **List-form env entry** (`[UnixFact]`, needs B5c): a compose file with
-  `environment: ["TOKEN_URL=https://auth.example.com/token", "TOKEN=<m2>"]`:
+  `services:\n  app:\n    environment:\n      - TOKEN_URL=https://auth.example.com/token\n      - TOKEN=<m2>\n` (a block
+  list: in a one-line flow sequence only the last entry gets `EnvEntry` under B5c D3, so `TOKEN_URL` would stay `flow`;
+  GLM r2 N1, MiMo r2):
   - `--convert '<file>#services.app.environment[0]@1'` and `--convert '<file>#services.app.environment.TOKEN_URL@1'` →
     each the env-entry error, exit 1, nothing written;
+  - `--convert '<file>#services.app.environment.TOKEN_URL@1~2'` (no second such entry) → the "names no value" error;
   - `--convert <TOKEN_URL's id>` → converted with B5c's `:env` marker.
 - **Re-demotion:** `token_url` in `a.yaml` and the same value at `token_url` in `b.yaml`; `--convert <a's id>` → both
   converted, no suggestion, no `elsewhere` item.
@@ -305,7 +315,7 @@ An agent or a pipe never sees the prompt.
 `Render` and the vault write (`:139`, `:149`).
 1. **Don't flush held output** (R2-C3, R2-I5). `HeldOutput` has no drain, and the held vault lines are flushed once
    later, as today. The prompt writes only its own lines.
-2. Write the settings block (the same lines the report prints for suggestions, IDs included) to **stderr**, so stdout
+2. Write the settings block (the same line templates the report uses for suggestions, IDs included) to **stderr**, so stdout
    stays the report. Render it as the dry run does (`new Rendering(false, null)`), so its line numbers are the lines on
    disk now, before any rewrite (GLM M4).
 3. Write the question to stderr: `Convert any of these to secrets? IDs separated by spaces, 'all', or Enter for none: `.
@@ -385,6 +395,8 @@ Any other changed assertion is a stop-and-report.
 - Windows support for the full-location form.
 
 ## Amendment history
+
+- 2026-12-12 r3: round 2 folded. GLM N1 = MiMo 1 (env fixture is a block list); GLM N2 (`SamePath`, ordinal, value scalar); MiMo 2 (`Forced` set on the already-stored judgement too); GLM N3 (split `/` pieces; `Options` checks `/` arguments with `LocationReason`); GLM N4 (`MarkerFill.Write` `:294-300`); MiMo 3 (wording).
 
 - 2026-12-12: split from B5b r2's items 10 and 11 (owner decision). Folded GLM r2 R2-C1 (never echo typed input),
   R2-C4 (`@<document>`, POSIX-only full locations), R2-I3 (in-process fill), R2-I5 (no second warnings, the exception,
