@@ -32,7 +32,7 @@ Read AGENTS.md and CLAUDE.md first, then:
 - `TswapCore/Extract/ExtractScan.cs`:
   - `Run`'s redaction and naming, `:220-286`: the S, N and raw lists `:221-223`, the `Collect` loop `:224-225`, the
     constructor call `:227`, `NameParts` `:272-274`, `Name` `:277-280`;
-  - `Collect` `:547-590` (signature `:547`; how S and N are filled, `:564-579`);
+  - `Collect` `:547-592` (signature `:547`; how S and N are filled, `:564-580`);
   - `RawItem` `:453-461`;
 - `TswapCore/Fingerprints/TokenBoundary.cs:36-40` (`IsWordChar`: letters, digits, `_` and `-` are word characters;
   `.` and `Break` are not);
@@ -95,14 +95,21 @@ This brief changes what extract prints, so these rules bind every task. A review
 The residuals this adds, documented in Task 4 (today's stay as listed at `docs/commands.md:1383-1387`):
 1. **An ordinary key that spells a value tswap doesn't treat as secret.** The value is either undetected (no hit), or
    has a hit that is silenced (a value exclusion such as `${VAR}`, or a built-in or operator key exclusion: the quiet
-   list). The value is made only of ASCII letters, with single `.`, `_` or `-` between runs, at most 40 characters, and
-   also appears as a whole key segment. That key is printed as itself.
+   list). The value is made only of ASCII letters, with single `.`, `_` or `-` between runs, at most 40 characters,
+   and a key's raw text **or its name form** (`NameForm`) spells it: it appears as a whole key segment
+   (`grafana.ini` beside `nameOverride: grafana`), or the key's name form equals it (`DB.Password`, whose name form is
+   `db-password`, beside `note: db-password`). That key is then printed as itself in the key path, and its name form
+   in the secret's name: the second example's name is `r-db-password-password`, where today it is `r-key-password`.
 2. **A pair name (D3)** is a `name:` or `key:` sibling, up to 64 characters of letters and digits with `.`, `_` or `-`
    between. When it is itself an undetected secret, it is printed in the secret's name. An example is a 19-character
    password with digits: below entropy's 20-character minimum, with no key word, beside a `value:` that is detected.
-3. **A plain value spanning a non-ordinary and an ordinary segment.** D2's plain pass masks ordinary segments, so an
-   undetected value such as `hunter2.password`, beside keys `hunter2` and `password`, is no longer caught by the whole
-   re-check. `hunter2` is printed, where today the path is `[key]`.
+3. **A plain value spelled across two or more segments, where the span includes an ordinary segment.** D2's plain
+   pass masks ordinary segments and the separators beside them, and doesn't run at all when every segment is ordinary.
+   So the whole re-check no longer catches:
+   - a mixed span: an undetected value such as `hunter2.password`, beside keys `hunter2` and `password`. `hunter2` is
+     printed, where today the path is `[key]`;
+   - an all-ordinary span: an undetected `db.pass` (or `db-pass`) beside keys `db` and `pass`. The path prints
+     `db.pass` and the name holds `db-pass`, the value's text, where today they are `[key]` and `key`.
 
 Each is an undetected or silenced value; none involves a value this run stores, flags or leaves in place, or a stored
 vault value.
@@ -180,8 +187,11 @@ The members split in two:
     exclusions such as `${VAR}`, built-in and operator key exclusions). These are matched by containment, as S matches
     them today.
 
-`Collect` decides on `Hits` first, as today. A value with a hit and its copies go into S when `judgement.IsItem`, and
-into the new quiet list otherwise. A value with no hit goes into N, as today, whatever its action.
+`Collect` decides on `Hits` first, as today. A value with a hit goes into S when `judgement.IsItem`, and into the new
+quiet list otherwise, **together with the same additions S takes today** (`:568-574`): its `ValueShapes.Copies`, and
+its decoded `data:` value when it has a Kubernetes hit under `data`. That case is reachable on a Silent scalar at
+cbcc4e2: a plain `TRUE` under a Secret's `data` is a value exclusion (`PlainScalarTypes.IsNullOrBool`) whose strict
+base64 decodes to valid UTF-8, so `Matches` would change if the quiet side dropped it. A value with no hit goes into N, as today, whatever its action.
 - The constructor gains a fourth parameter, `IEnumerable<string>? quiet = null` (after `containsStored`, `:101`), and
   keeps S's meaning: secret members, matched by containment.
 - Every member's forms (`Forms`, `NameForm`) are built as today. A form in both classes counts as secret.
@@ -300,7 +310,9 @@ Otherwise, when `K` holds at least one non-index part:
 4. The name is `P' + "-" + H + "-" + T + C`. `P'` is `P` when step 2 didn't run.
 
 When `K` is empty, or holds only index parts (a long `--prefix`; a root-level sequence or array):
-- the name is `P[..(64 - 9 - |C|)]`, with a trailing `-` trimmed, then `"-" + H + C`.
+- the name is `P[..min(|P|, 64 - 9 - |C|)]`, with a trailing `-` trimmed, then `"-" + H + C`. The `min` matters:
+  with only index parts, `P` can be short while the whole name is over 64 (a deep root-level sequence), and
+  `P[..(64 - 9 - |C|)]` alone would throw `ArgumentOutOfRangeException`.
 
 `Name` gains a fifth parameter, `OutputRedaction? redaction = null` (null means `OutputRedaction.Empty`), for rule 3.
 `ExtractScan.cs:279` passes `redaction`.
@@ -309,7 +321,8 @@ Part kinds when shortened:
 - `P'` is one `Path` part, `-docN` included. Unshortened, `-docN` is `Fixed` plus `Generated`. As one `Path` part it is
   printed as it is, which is safe: `docN` is text tswap generates.
 - `H` is `Generated`.
-- The parts of `T` keep their kinds.
+- The parts of `T` keep their kinds, except rule 3's `key` and `x` replacements, which are `Generated` (as
+  `NameParts` writes them, `OutputRedaction.cs:351`, `:356`).
 
 The arithmetic, one example per rule:
 - **Rule 1.** `grafana/values.yaml`,
@@ -332,21 +345,32 @@ The arithmetic, one example per rule:
   - The whole name is `db-` + 61 `b` + `-2`, 66 characters. The budget is 64 - 2 - 10 - 2 = 50 < 61, and `P'` is `db`.
   - The name is `db-<H>-` + the last 50 `b` + `-2`, 2 + 1 + 8 + 1 + 50 + 2 = 64 characters, with `H` over the
     66-character whole.
-- **A trailing index (rule 2 with `K'`).** `--prefix` of 60 `p`, path `db[0]`, so `K` = `db`, `0`:
+- **A trailing index (rule 2 with `K'`).** `--prefix` of 60 `p`, path `db[0]`, so `K` = `db`, `0`, with the
+  redaction `n: ["db"]` (an ordinary key, so `NameParts` keeps `db`; the member makes rule 3's full re-check bite under
+  the break-it-once):
   - The whole name is 60 + 1 + 2 + 1 + 1 = 65 characters. Step 1's budget is 64 - 60 - 10 = -6, so `T` is empty.
   - `L` is `db` and `K'` is `db`. `P'` is the first min(60, max(12, 64 - 10 - 0 - 2 = 52)) = 52 `p`.
   - Step 1 again, budget 64 - 52 - 10 = 2: `db` fits. The name is 52 `p` + `-<H>-db`, 52 + 1 + 8 + 1 + 2 = 64
     characters. In r1 this case came to 65 and threw in `Validation.ValidateName`.
+  - Why `n: ["db"]`: with the index parts kept after `L` (Task 3's break-it-once), step 1 can't fit `db-0`, so rule 3
+    cuts `L` = `db` and re-checks it with `Matches`. With no members the cut passes and the name is the same 64
+    characters, so the mutation would go unseen. With `n: ["db"]` the cut becomes `key`: 52 `p` + `-<H>-key`, 65
+    characters, and `ValidateName` throws.
 - **Only index parts.** `--prefix` of 63 `p`, a root-level sequence, so `K` = `0`:
   - The whole name is 63 + 1 + 1 = 65 characters.
   - The name is the first 55 `p` + `-<H>`, 55 + 1 + 8 = 64 characters.
+- **Only index parts, short prefix.** `db.yaml` holding 32 nested root-level sequences (`[[[…]]]`, within `MaxDepth`
+  64), whose innermost scalar is an item, so `K` is 32 index parts `0`:
+  - The whole name is `db` + 32 × `-0`, 2 + 64 = 66 characters.
+  - The name is `db[..min(2, 55)]` + `-<H>` = `db-<H>`, 2 + 1 + 8 = 11 characters. Without the `min`, `"db"[..55]`
+    throws.
 
 ## Tasks
 
 ### Task 1: ordinary keys and the two member classes (D1, D2)
 
 Code: `OutputRedaction.cs` (`IsOrdinaryKey`, the member classes, `KeyPath`, `NameParts`, the two-pass re-check) and
-`ExtractScan.cs` `:221-227` and `Collect` (`:547`, `:564-579`): the quiet list.
+`ExtractScan.cs` `:221-227` and `Collect` (`:547`, `:564-580`): the quiet list.
 
 Tests, unit (`ExtractNamingTests.cs`, over `OutputRedaction` directly):
 - **`IsOrdinaryKey`, a table:** every D1 example, both columns, including the 40-letter row (ordinary) and the
@@ -372,6 +396,17 @@ Tests, unit (`ExtractNamingTests.cs`, over `OutputRedaction` directly):
     over such a path sees only `Break`. It has no break-it-once of its own.
   - Break-it-once: leave every separator visible **and** run the plain pass for all-ordinary paths; the `n: ["-"]` and
     `n: ["."]` rows fail. This is r1's design, which is the regression these rows pin.
+- **The stated residuals, pinned (D2, residuals 1 and 3):**
+  - with `n: ["db.pass"]`, `KeyPath(P("db", "pass"))` is `db.pass` (at cbcc4e2 `[key]`); with `n: ["db-pass"]`, the
+    name parts of `P("db", "pass")` are `db-pass` (at cbcc4e2 `key`). Residual 3, all-ordinary span;
+  - with `n: ["db-password"]`, the name parts of `P("DB.Password", "password")` are `db-password-password` (at
+    cbcc4e2 `key-password`). Residual 1, the name-form case.
+  - Break-it-once for the residual-3 rows: build the plain pass over `masked` (today's whole re-check, every segment
+    and separator visible) and run it for every path. Both rows fail (`[key]`, `key`). Removing only the
+    all-ordinary skip is **not** enough: the plain pass would then run over an all-`Break` text and still pass.
+  - Break-it-once for the residual-1 row: leave `NameParts`' second check on the part's `NameForm` (`:354`)
+    unrelaxed. The row fails (`key-password`). (That mutation also fails the `n: ["db-x"]` row below, which is why the
+    relaxation is needed.)
 - **Still redacted (the safety tests), each with `Assert.True`:**
   - `n: ["hunter2"]`, `P("hunter2", "password")` gives `[key].password`, and the name parts are `key-password`;
   - `n: ["zq9fakeTok"]`, `P("zq9fakeTok")` gives `[key]`;
@@ -433,8 +468,11 @@ Code: `ExtractNaming.Name` and `Shorten`, and `ExtractScan.cs:279`.
 Tests (`ExtractNamingTests.cs`): every D4 example, with exact names (`H` computed in the test as `Over64…` does
 today), each asserting length ≤ 64 and `Validation.ValidateName`.
 - Break-it-once: drop the leading-index trim; the rule 1 example fails (`…-0-securejsondata-…`).
-- Break-it-once: in rule 2, keep the index parts after `L`; the trailing-index example fails (65 characters, or a
-  `ValidateName` throw).
+- The trailing-index row runs with `n: ["db"]`, as in D4.
+- Break-it-once: in rule 2, keep the index parts after `L`; the trailing-index row fails (65 characters,
+  `52 p + "-<H>-key"`, and `ValidateName` throws). Without `n: ["db"]` it would not fail; see D4.
+- **The short-prefix only-index row** (`db.yaml`, 32 nested sequences) gives `db-<H>` (11 characters).
+  - Break-it-once: drop the `min(|P|, …)`; the row throws `ArgumentOutOfRangeException`.
 - Break-it-once: send only-index `K` down the not-empty branch; the only-index example fails.
 - **Safety:** a rule 3 cut whose result is a whole-token N member gives `T = key`.
   - Under `db.yaml`, `n: ["secretword"]`, one key of 20 `x`, then 42 `_`, then `secretword` (72 characters, not
@@ -456,9 +494,15 @@ today), each asserting length ≤ 64 and `Validation.ValidateName`.
     secret (one it stores, leaves in place or flags, or a stored vault value)".
   - The "any other value of the file as a whole word" sentence gains the D1 exemption: "unless the key is an ordinary
     key name: at most 40 ASCII letters with single `.`, `_` or `-` between, such as `grafana.ini`".
-  - Add the three residuals from "No value is ever printed" to the "What can still show" list, in one sentence each:
-    the ordinary-key residual (undetected or silenced values), the pair-name residual, and the cross-segment plain
-    value.
+  - Add the three residuals from "No value is ever printed" to the "What can still show" list, one sentence each,
+    written from their full wording, not their labels:
+    - the ordinary-key residual: an undetected or silenced value that a key's raw text or name form spells is
+      printed as that key in the path and in the name;
+    - the pair-name residual;
+    - the cross-segment residual: a plain value spelled across segments, mixed or all ordinary (`db.pass` beside `db`
+      and `pass`), is printed in the path and name.
+  - B5b lands first and documents `--convert` and the setting outcome in the same section. If `:1381`'s text has
+    moved or changed after merging `origin/main`, adapt the edit to the merged text and say so in the commit message.
 - Nothing else. The design doc (`docs/design/2026-12-171-bootstrap-design.md`) is a record and isn't edited.
 
 ### Task 5: setting values never redact a key (after B5b is on `origin/main`)
@@ -487,11 +531,14 @@ commit that makes each change names it. **Any other existing test that fails is 
 Assertions that change:
 1. `ExtractCommandTests.OutputRule_KeyPaths`, the row `note: db-password\nDB.Password:` (`:426`): the expected value
    becomes `DB\.Password.password` (D1: `DB.Password` is an ordinary key, and `db-password` is a plain member).
+   The row asserts `.KeyPath` only (`:449`); its secret's name, not asserted there, becomes `r-db-password-password`
+   (was `r-key-password`). That is residual 1's name-form case, pinned by Task 1's unit row; it needs the relaxed
+   `NameForm` check at `:354` that D2 specifies.
 2. `ExtractNamingTests.Over64_IsShortened_WithTheHash` (`:44-52`): the expected value becomes D4's rule 3 example.
 3. `ExtractNamingTests.A64CharacterBase_PlusACollision_IsShortenedAgain` (`:55-63`): `EndsWith("-" + hash)` becomes
    D4's collision example (ends `-2`, `H` after the prefix).
-4. `ExtractCommandTests.OutputRule_TheShorteningHash_IsNeverJudged` (`:519-521`): the two assertions become
-   `Assert.Equal("r-1a2b3c4d-password", name)` and `Assert.True(name!.Length <= 64)`.
+4. `ExtractCommandTests.OutputRule_TheShorteningHash_IsNeverJudged` (`:519-521`): the two assertions become one,
+   `Assert.Equal("r-1a2b3c4d-password", name)`. A length check beside it would be implied by the equality.
    - The key `segment` × 10 is 70 characters, over the cap, so it is not ordinary. It matches no member and stays
      whole.
    - D4 rule 1 keeps `password` after the hash. The test still proves that the hash `1a2b3c4d` is never judged against
@@ -509,7 +556,9 @@ Inputs that change, with assertions unchanged (they keep pinning a plain member 
    oracle change is dropped.
 
 Expected unchanged, checked by reading: every other row of `OutputRule_KeyPaths`. Each is a non-ordinary segment
-(digits, non-ASCII, `%`, base64 forms) or a secret-member case (`password: auth` with `auth:`, `pin: äöü`). Also
+(digits, non-ASCII, `%`, base64 forms), a secret-member case (`password: auth` with `auth:`, `pin: \u00E4\u00F6\u00FC`),
+or an ordinary segment whose plain member is only glued inside it, never a whole token (`client_secret.password` with
+`Secret`, `mysql_root_password.password` with `root`, `:422-423`). Also
 `TheFixedFolder_TextReport`, whose line 11 is `pass_hunter2`, holding the stored value `hunter2`, and
 `Names_CollisionsAndReuse`. If any of them would change, stop and report.
 
@@ -526,12 +575,12 @@ run `git diff --cached -U0 | grep -nP '[^\x00-\x7F]'`; the expected result is no
 | `TswapCore/Extract/OutputRedaction.cs` | D1, D2, D3 (`NameParts`) |
 | `TswapCore/Extract/ExtractNaming.cs` | D4 |
 | `TswapCore/Extract/KeyPathText.cs` | unchanged (listed because B5a owns it) |
-| `TswapCore/Extract/ExtractScan.cs` (shared) | only `:221-227` (the quiet list declared, passed to `Collect` and to the constructor), `Collect`'s signature `:547` and body `:564-579` (the quiet list), `:273-274` (pass `PairName`), `:279` (pass `redaction`) |
+| `TswapCore/Extract/ExtractScan.cs` (shared) | only `:221-227` (the quiet list declared, passed to `Collect` and to the constructor), `Collect`'s signature `:547` and body `:564-580` (the quiet list), `:273-274` (pass `PairName`), `:279` (pass `redaction`) |
 | `TswapTests/Extract/ExtractNamingTests.cs` | new tests; Existing tests 2 and 3 |
 | `TswapTests/Extract/ExtractNamingShapesTests.cs` | new |
 | `TswapTests/Extract/ExtractCommandTests.cs` | Existing tests 1, 4, 5 and 6 only |
 | `TswapTests/Extract/ExtractInvariantTests.cs` | Existing tests 7 only (`:232`) |
-| `docs/commands.md` | the paragraphs in Task 4 |
+| `docs/commands.md` | the paragraphs in Task 4 (`:1341-1343`, `:1380-1387`). B5b edits other paragraphs of the extract section and B5c `:1253-1340`; after B5b lands, adapt `:1381` to the merged text |
 
 Shared `ExtractScan.cs` lines, as the three briefs state them at cbcc4e2:
 - **B5b:** `:6-30`, `:134-138`, one new line after `:219`, a new method after `:537`, `:363-364`, `:495-501`. B5b's
@@ -600,3 +649,15 @@ stop and report.
   - D2 decides on `Hits` first, so a Setting (`Hits` `None`) lands in N and is never a secret member, with no code
     reference needed.
   - The new Task 5 pins it once B5b is on `origin/main`.
+- 2026-12-12, r3: GLM r2, MiMo r1 and their cross-examination folded. Neither withdrew a finding; every agreed or
+  undisputed one is fixed, and the controller settled the rest.
+  - GLM R2-C1: the only-index branch clamps `P[..min(|P|, 64 - 9 - |C|)]`, with a short-prefix row and break-it-once.
+  - GLM R2-I1: the trailing-index example and row carry `n: ["db"]`, so its break-it-once fails (65 characters).
+  - GLM R2-M1: rule 3's `key` and `x` are `Generated`. R2-M2: `Collect` cited `:547-592`, its S/N block `:564-580`.
+  - MiMo F1: residual 3 covers all-ordinary spans (`db.pass`, `db-pass`), with pinning rows. Its break-it-once is
+    "plain pass over `masked`, always run", because removing only the skip doesn't fail (GLM's cross-examination).
+  - MiMo F2: residual 1 covers the name-form case; Existing test 1 states `r-db-password-password`; a pinning row.
+  - MiMo F3: the quiet list takes S's copies and decoded `data:` value (GLM showed `TRUE` reaches it at cbcc4e2).
+  - MiMo F4: `docs/commands.md` overlap with B5b noted, with the adapt-after-merge rule. F5: test 4's length
+    assertion dropped; the unchanged-row reasons corrected for `:422-423`.
+  - Task 4's docs text follows the full residual wording.
