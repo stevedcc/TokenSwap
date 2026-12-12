@@ -378,7 +378,7 @@ then makes that suggestion print the "no rule can be printed for this location" 
 **A stored value inside an env name** (GLM r2 I1). A split entry's handled span covers the whole entry
 (`ElsewhereScan.cs:53`), so the elsewhere scan never looks inside its name. In the mapping form the key has its own
 token, and the elsewhere scan finds a stored value inside it (exit 3). To keep that parity, B5c adds a pass,
-`EnvEntries.CheckNames(judged, vault)`, called once **after every step that can still turn a judgement into Converted**:
+`EnvEntries.CheckNames(judged.SelectMany(f => f.Scalars), vault)`, called once **after every step that can still turn a judgement into Converted**:
 on its own line directly after B5b's `DemoteSettings` call (the line B5b adds after `:219`, itself after `RuleF`). So
 neither `RuleF`'s F re-judge (`:532-533`; GLM r3 C1, MiMo r3 N2) nor B5b's demotion, which turns a `Setting` back into its
 stored outcome (MiMo r4 O1: `- Zq9Sec123_TOKEN_URL=https://…`), can overwrite or bypass it. B5c merges after B5b, so
@@ -877,11 +877,11 @@ B5c edits only these, and in the shared files only the lines named:
 - `TswapCore/Extract/SettingShapes.cs`: **only** Task 7's one condition in the suggestion note (`:210` at cbcc4e2; the
   merged line after B5b), and only after B5b is on `origin/main`;
 - `TswapCore/Extract/ExtractScan.cs`, only:
-  - `ScalarJudgement` `:464-471` (`MemberOnly`);
+  - `ScalarJudgement` `:464-471` (`MemberOnly`, and `private` → `internal` for `CheckNames`);
   - `JudgeFile`'s scalar loop body `:485-493` (the `EnvEntries.Judge` call, the embedded judgement and its member-only
     judgements), leaving `:494` unchanged;
   - `RuleF`'s inner loop: the member-only skip (D5) inserted at its top, `:525`, before `var own = StoredBy(j);`;
-  - one new line directly after B5b's `DemoteSettings` call (after `:219`): `EnvEntries.CheckNames(judged, vault);` (D3);
+  - one new line directly after B5b's `DemoteSettings` call (after `:219`): `EnvEntries.CheckNames(judged.SelectMany(f => f.Scalars), vault);` (D3). It takes the flattened scalar judgements, so only `ScalarJudgement` (owned, `:464-471`) needs to become `internal`; `FileJudgement` `:474` stays private (MiMo r5 P2);
   - new lines directly after `ElsewhereScan.Run` at `:325` (the split-entry deduplication);
   - `Advice` `:633-651` (one line at its top);
 - `TswapCli/Commands/ExtractCommand.cs`: the new arm directly before `default:` at `:618`, and the reason expression at
@@ -907,7 +907,7 @@ Lines the other briefs own, which B5c stays off:
   prompt, not B5d's terminal prompt), and only if that text lists marker words; B5d, landing later, merges over it
   (MiMo r3 N4).
 
-B5c's nearest lines to those are `:485-493` (one unchanged line, `:494`, before B5b's `:495-501`), `:525` and `:534` in `RuleF` (B5b's new method goes after `RuleF` ends), and
+B5c's nearest lines to those are `:485-493` (one unchanged line, `:494`, before B5b's `:495-501`), `:525` in `RuleF` (B5b's new method goes after `RuleF` ends), the `CheckNames` call on its own line directly after B5b's `DemoteSettings` line (after `:219`), and
 `ExtractCommand.cs:694` (B5b's `:681-683` is ten lines above). A change that seems to need any other line in a shared
 file, or any of the forbidden files, is a stop and report.
 
@@ -974,6 +974,8 @@ everywhere. The CRLF and BOM rows matter on Windows. No file-system or permissio
 - **B5b, `SettingShapes.cs`:** B5c changes one condition there in Task 7, after B5b lands (see "File ownership").
 
 ## Amendment history
+
+- 2026-12-12 r5b: MiMo r5 P1 (nearest-lines sentence) and P2 (`CheckNames` takes flattened scalars; `ScalarJudgement` internal). Both reviewers: ready.
 
 - 2026-12-12 r4b: MiMo r4 O1: the env-name check moves out of `RuleF` into `EnvEntries.CheckNames`, called after B5b's `DemoteSettings`, with a setting-shaped-name row and break-it-once; MiMo r4 O2 wording.
 
