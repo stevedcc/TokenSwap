@@ -298,8 +298,10 @@ loop's closing brace `:494` stays unchanged between them and B5b's comment loop 
      letters and digits) stays suspicious. The entry is split and silent, as the mapping form is.
    - **A split form silenced by an exclusion or a K-only silencer.** `- API_TOKEN=${TOKEN}` (K, then the `${VAR}` value
      exclusion), `- POSTGRES_PASSWORD_FILE=/run/secrets/db` and `- DB_PASSWORD_FILE=p@ss1` (K, then the `file` key
-     exclusion) are silent, as in a mapping. Their names hit K (and `AssignmentNameMatches` gives the whole entry V
-     through the last part of the name), so the third check fails and the entry is split. After B5b lands, the same
+     exclusion) are silent, as in a mapping. Their names hit K, so the third check fails and the entry is split. (`AssignmentNameMatches`
+     `ValueShapes.cs:312-321` gives the whole entry V through the name's last part only when that part is a built-in word,
+     as `token` in `API_TOKEN`; `file` in `POSTGRES_PASSWORD_FILE` is not, so those whole texts get entropy at most. The
+     outcome is the same: split and silent; MiMo r3 N3.) After B5b lands, the same
      holds for its K-only silencers (placeholders, configuration words, references: `- DB_PASSWORD=changeme`,
      `- AUTH=none`) and its `ItemAction.Setting` outcome (`- PASSWORD_EXPIRES=3600`,
      `- TOKEN_URL=https://auth.example.com/token`). The second check reads `split.Action`, not `split.Hits`, so B5b's
@@ -376,8 +378,13 @@ then makes that suggestion print the "no rule can be printed for this location" 
 **A stored value inside an env name** (GLM r2 I1). A split entry's handled span covers the whole entry
 (`ElsewhereScan.cs:53`), so the elsewhere scan never looks inside its name. In the mapping form the key has its own
 token, and the elsewhere scan finds a stored value inside it (exit 3). To keep that parity, `RuleF` gets a check at the
-top of its inner loop, just after the member-only skip (D5). For a value judgement whose `Scalar.Env is not null`, let
-`name = Scalar.Path.Segment.Text`. When `vault.ContainsStored(name)` holds, or a value this run stores (a key of
+**end** of its inner loop: inserted after the F re-judge at `:532-533`, before the inner loop's closing `}` at `:534`, so
+the re-judge can never overwrite it (GLM r3 C1, MiMo r3 N2). It applies only to a value judgement with
+`Scalar.Env is not null && Judgement.Action is ItemAction.Converted` (converted before `RuleF`, or just promoted by the F
+re-judge). A `None`, `Setting` or `Suspicious` entry is not in the elsewhere scan's handled set (`ElsewhereScan.cs:52-53`),
+so that scan already finds a stored value in its raw text (`elsewhere`, exit 3), and the check must not touch it: making it
+`LeftInPlace` would set `Stored` (`Detection.cs:61`) and store a non-secret value such as `other`, or `""`. For such a
+judgement, let `name = Scalar.Path.Segment.Text`. When `vault.ContainsStored(name)` holds, or a value this run stores (a key of
 `planned`) is one of the name's parts between `_`, `.` and `-`, or has 4 or more characters and is contained in the
 name (ordinal), the judgement becomes `j.Judgement with { Action = ItemAction.LeftInPlace, Reason =
 ItemReasons.Position, CapabilityUrlCause = false }`. The entry is then left in place, reason `position`, as at cbcc4e2,
@@ -397,7 +404,7 @@ today. Only a split scalar with `InsertAt` set is ever `Converted` (a `Flow` one
   adds `  # tswap: <marker>`;
 - `MarkerStart` is the offset of the `#` in the rewritten text.
 
-`PlannedEdit` gains two init-only properties:
+`PlannedEdit` gains three init-only properties:
 - `internal string Inserted { get; init; }`, which defaults to `Placeholder + Gap + Marker` for B3a's edits;
 - `internal int ScalarStart { get; init; }`, which defaults to `Start`. For env edits it is the scalar's `Start`;
 - `internal bool IsEnv { get; init; }`, false by default and true for env edits. `SameStructure` branches on it, never on
@@ -453,7 +460,9 @@ header line (the `|` or `>` line), with the common leading indentation removed, 
 this is its value; for a folded block it keeps the lines that folding joins, so `extra: >⏎  password: v⏎  other: x` is
 judged as two lines, not as `password: v other: x` (GLM r1 I11). Exactly (GLM r2 I4):
 - the raw span is taken after the header line, and `\r\n` and `\r` are normalised to `\n` before splitting;
-- the common leading indentation is the smallest count of leading spaces over the **non-blank** lines only;
+- the common leading indentation is the smallest count of leading spaces over the **non-blank** lines only. A block with
+  no non-blank content line (`k: |⏎`) returns `(false, [])` before this step, so the minimum is never taken over an empty
+  sequence (GLM r3 M1);
 - a blank or white-space-only line becomes `""`; every other line loses that many leading spaces.
 
 There is no line floor for pass 1: a one-line block that parses as YAML with a K-word key (`extraConfig: |⏎  password:
@@ -524,7 +533,8 @@ keeps holding (GLM r1 M2). The block's value then goes to N in `Collect`, which 
   whose `Hits` isn't None to S and makes no item for it (`IsItem` is false). B5a's revised `Collect` keeps that for keys
   with a V hit (B5a D2), which is why the member uses V;
 - `RuleF` (`:509-536`) skips member-only judgements: one `if (j.MemberOnly) continue;` as the first line of its inner
-  loop (`:525`, before `var own = StoredBy(j);`), followed by D3's env-name check.
+  loop (`:525`, before `var own = StoredBy(j);`). D3's env-name check is separate, at the end of the same loop (after
+  `:533`).
 
 So a key segment elsewhere in the run that holds an inner value is redacted as for any hit value. The block is never
 stored, so no elsewhere cascade follows.
@@ -634,9 +644,16 @@ D3. Tests in a new `TswapTests/Extract/EnvEntriesTests.cs`:
   (left in place, `position`, path `environment[i]`). Assert this against a fixed expectation, not against a run of the
   old code;
 - **Stored value in a name** (GLM r2 I1). With a test vault holding `Zq9Sec123`: `- Zq9Sec123_PASSWORD=other` is left in
-  place, reason `position`, exit 3, nothing converted; the same with a planned value (another entry `- OTHER_TOKEN=Zq9`
-  plus `- Zq9_PASSWORD=other`, whole-part match); and `Zq9Sec123` appears in none of stdout, stderr or `--json`
+  place, reason `position`, exit 3, and nothing is converted; the same with a planned value (another entry
+  `- OTHER_TOKEN=Zq9` plus `- Zq9_PASSWORD=other`, whole-part match), where `OTHER_TOKEN=Zq9` is converted and
+  `Zq9_PASSWORD=other` is left in place, reason `position`, exit 3; and `Zq9Sec123` appears in none of stdout, stderr or `--json`
   (`Assert.True`). Its mapping-form twin `Zq9Sec123_PASSWORD: other` also exits 3 (the elsewhere item), pinning parity;
+- **The F re-judge does not undo it** (GLM r3 C1, MiMo r3 N2). With the vault holding `Zq9Sec123`:
+  `- Zq9Sec123_PASSWORD=shared` beside `- OTHER_PASSWORD=shared` (the shared value planned twice, so F promotes it): the
+  first entry is still left in place, reason `position`, exit 3, and `Zq9Sec123` appears in no output;
+- **Only converted entries are demoted** (GLM r3 C1). With the vault holding `Zq9Sec123`: `- Zq9Sec123_MODE=other`
+  gives an `elsewhere` item (exit 3), and the vault gains no secret (`other` is not stored: the fake vault writer's
+  stored values hold no `other`);
 - **A name that may be a value** (GLM r1 C1). `- <ghp fixture>_TOKEN=other`, `- AKIA<16 fixture characters>_PASSWORD=other`
   and `- <20-character mixed letters and digits fixture>=other` are kept whole: their outcome equals cbcc4e2's (V or
   entropy over the whole entry), their key path ends in an index, and the name appears in none of stdout, stderr,
@@ -674,6 +691,10 @@ Break-it-once:
 - drop rule 2's `whole.Hits.HasFlag(RuleHits.V)` check (keep whole on any whole item), and the
   `- SERVICE_NAME=web-app-v2` row must fail (suspicious);
 - drop the env-name check from `RuleF`, and the "Stored value in a name" row must fail (exit 0);
+- move the env-name check back to the top of the loop (before the F re-judge), and the "F re-judge does not undo it" row
+  must fail (exit 0);
+- drop the check's `Action is ItemAction.Converted` gate, and the "Only converted entries are demoted" row must fail
+  (`other` stored);
 - drop "kept whole" rule 1, and the `_TOKEN=other` row's no-name-printed assertion must fail.
 
 ### Task 4: the plan, verification and the real run (`ExtractPlan.cs`, `ExtractFields.cs`)
@@ -733,6 +754,8 @@ absence) and the exit code:
   - a folded `>` block holding `password: v⏎other: x` at one indentation (judged as two lines);
   - a templated block whose parse fails, holding `{{- if .Values.x }}⏎- name: X_TOKEN⏎  value: v⏎{{- end }}`;
   - an embedded Kubernetes Secret (`kind: Secret⏎stringData:⏎  url: v`), counted through `SecretDocuments` (GLM r1 M1);
+  - an INI block `[db]⏎user = app⏎password = "` (a one-character value: `v.Length` is 1, so it is not unwrapped, and the
+    literal `"` counts; fail-closed, no exception; r3: GLM I1, MiMo N1);
 - **Not flagged as `embedded`** (GLM r2 M2: two rows below are items of their own, `block`):
   - the Keycloak block with `value: "{{ .Values.x | quote }}"` (quoted, so it is a string scalar that hits K in pass 1
     and is dropped by the `{{` rule) (GLM r1 I3);
@@ -744,7 +767,9 @@ absence) and the exit code:
   - a comment line `# Set password: see docs` inside an otherwise non-secret config block;
   - a one-line block that isn't config: `note: |⏎  see the docs` (it reads as a document-root scalar, so pass 2 runs,
     and its floor stops it);
-  - an INI block with `password = "` (a one-character quoted value): no exception, and not counted (GLM r2 I3);
+  - an INI block `[db]⏎user = app⏎password = ""` (a two-character quoted empty value; two config lines, so pass 2's
+    floor and gate are passed and the guard is reached): it unwraps to `""`, so it is not counted, and no exception (GLM
+    r2 I3; r3: GLM I1, MiMo N1);
   - after B5b is on `origin/main`: a block holding only `token_url: https://auth.example.com/token`, and one holding
     `token_url: https://auth.example.com/token⏎token_ttl: 300` (B5b's `Setting`, not counted; neither value reaches S;
     GLM r2 C2). If B5b hasn't landed, write these rows after the merge, or stop and report;
@@ -847,8 +872,8 @@ B5c edits only these, and in the shared files only the lines named:
   - `ScalarJudgement` `:464-471` (`MemberOnly`);
   - `JudgeFile`'s scalar loop body `:485-493` (the `EnvEntries.Judge` call, the embedded judgement and its member-only
     judgements), leaving `:494` unchanged;
-  - `RuleF`'s inner loop top at `:525`: the member-only skip (D5) and the env-name check (D3), a few lines inserted
-    before `var own = StoredBy(j);`;
+  - `RuleF`'s inner loop: the member-only skip (D5) inserted at its top, `:525`, before `var own = StoredBy(j);`; and the
+    env-name check (D3) inserted at its end, after the F re-judge `:532-533` and before the inner `}` at `:534`;
   - new lines directly after `ElsewhereScan.Run` at `:325` (the split-entry deduplication);
   - `Advice` `:633-651` (one line at its top);
 - `TswapCli/Commands/ExtractCommand.cs`: the new arm directly before `default:` at `:618`, and the reason expression at
@@ -869,10 +894,12 @@ Lines the other briefs own, which B5c stays off:
   `:363-364`, `:495-501`. In `ExtractCommand.cs`: `:17-18`, `:127-150`, `:328-370`, `:496`, `:519-530`, `:681-683`,
   `:711-713`. In `ExtractReportTemplates.cs`: `:66-70` and constants beside them, `:183-205`, appends to `:237`.
 - B5a in `ExtractScan.cs`: `Collect` `:547-592` (its signature `:547`, body `:564-579`), `:221-227`, `:273-274`, `:279`.
-- B5d (after B5c): command option parsing, the prompt, the report's and JSON's `id` field, held output. B5c touches none
-  of these.
+- B5d (after B5c): command option parsing, the terminal prompt, the report's and JSON's `id` field, held output. B5c
+  touches none of these. The one place near them: Task 6 may add the `env` marker word to `tswap prompt`'s text (the agent
+  prompt, not B5d's terminal prompt), and only if that text lists marker words; B5d, landing later, merges over it
+  (MiMo r3 N4).
 
-B5c's nearest lines to those are `:485-493` (one unchanged line, `:494`, before B5b's `:495-501`), `:525` in `RuleF` (B5b's new method goes after `RuleF` ends), and
+B5c's nearest lines to those are `:485-493` (one unchanged line, `:494`, before B5b's `:495-501`), `:525` and `:534` in `RuleF` (B5b's new method goes after `RuleF` ends), and
 `ExtractCommand.cs:694` (B5b's `:681-683` is ten lines above). A change that seems to need any other line in a shared
 file, or any of the forbidden files, is a stop and report.
 
@@ -960,3 +987,13 @@ everywhere. The CRLF and BOM rows matter on Windows. No file-system or permissio
   justification). Disputes ruled by the controller: D3 rule 2 takes GLM's predicate (MiMo I1 and I3 answered by the
   `Action` check and the stated parity rule); D5's floor applies to pass 2 only (MiMo C2). Merge order B5b, B5a, B5c,
   B5d written in; B5c depends on nothing in B5d.
+- 2026-12-12, r4: round-3 findings folded (GLM r3, MiMo r3; they agree). GLM C1 = MiMo N2: D3's env-name check moved to
+  the end of `RuleF`'s inner loop (after the F re-judge `:532-533`, before `:534`) and gated on `Action is Converted`;
+  rows for the F overlap (`Zq9Sec123_PASSWORD=shared` beside `OTHER_PASSWORD=shared`) and for a non-converted entry
+  (`Zq9Sec123_MODE=other`: `elsewhere`, `other` not stored), each with a break-it-once; ownership names `:525` and
+  `:534`. GLM I1 = MiMo N1: `password = ""` is the not-counted guard row, `password = "` is flagged (fail-closed), both
+  in three-line INI blocks so pass 2 reaches the guard. GLM M1: "three" init-only properties; the empty-block early
+  return before the indentation minimum; the planned-value sub-case reworded. MiMo N3: the `AssignmentNameMatches`
+  parenthetical corrected for `_FILE` names. MiMo N4: the B5d note now names Task 6's possible `tswap prompt` edit.
+  MiMo N5 not applied: `AssignmentNames` is `ValueShapes.cs:77-84` at cbcc4e2 (declaration `:77`, last entry `:83`,
+  `};` `:84`), so the citation stands.
