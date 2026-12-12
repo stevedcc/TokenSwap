@@ -805,6 +805,14 @@ everywhere. The CRLF and BOM rows matter on Windows. No file-system or permissio
 - **Stale cross-descriptions:** `brief/b5a` and `brief/b5b` describe B5c as owning `YamlScalarReader.cs` (and B5b
   mentions `ExtractWrite.cs`). B5c edits neither.
 
+- **Settings on split env entries (controller, 2026-12-12).** B5b's `SettingShapes` (merged before B5c) may suggest a
+  split env entry. Attach does not support env-entry locations yet, so B5c, merging last, adds one condition in
+  `SettingShapes.cs`: when the item's `Scalar.Env` is set, print the note "(no rule can be printed for this location)"
+  with no `rule add` line, in both the text report and `--json`. Do this only after B5b is on `origin/main`, and name the
+  exact line once merged. Test it with an env-list setting (`- TOKEN_URL=https://auth.example.com/token` beside
+  `- TOKEN=<marker value>`): no `rule add` line, the note shown, and no value printed. Break-it-once: drop the condition,
+  and the `rule add` line comes back.
+
 ## Amendment history
 
 - 2026-12-12: first draft (B5c fork of the controller session).
