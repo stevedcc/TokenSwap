@@ -195,7 +195,7 @@ B5d runs alone after the other three, so it may edit:
 
 **Errors.** `TswapException`, exit 1, thrown before anything is written (the vault write comes after the scan). Each
 names the argument by its position only, in plain text (no backticks):
-- `--convert: the value at position <n> is not a suggestion ID (s-...), 'all', or a full location`;
+- `--convert: the value at position <n> is not a suggestion ID (s-...), 'all', or a full location given as its own --convert value`;
 - `--convert: the value at position <n> is not an ID from this run (an ID changes when the file or key path changes, or when a suggestion that shared its short form appears or goes; run extract --dry-run to see the current IDs)`;
 - `--convert: the value at position <n> names no value in the files read`;
 - `--convert: the value at position <n> names a location that holds a tswap marker already`;
@@ -395,6 +395,8 @@ Any other changed assertion is a stop-and-report.
 - Windows support for the full-location form.
 
 ## Amendment history
+
+- 2026-12-12 r3b: MiMo r3 Minor, the generic --convert error names a full location "given as its own --convert value". Both reviewers: ready.
 
 - 2026-12-12 r3: round 2 folded. GLM N1 = MiMo 1 (env fixture is a block list); GLM N2 (`SamePath`, ordinal, value scalar); MiMo 2 (`Forced` set on the already-stored judgement too); GLM N3 (split `/` pieces; `Options` checks `/` arguments with `LocationReason`); GLM N4 (`MarkerFill.Write` `:294-300`); MiMo 3 (wording).
 
