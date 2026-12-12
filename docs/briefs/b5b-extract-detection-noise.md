@@ -23,13 +23,15 @@ each lands (never rebase) and verify again. Their lines, for reference:
     `EmbeddedConfig.cs`;
   - in `ExtractScan.cs`, `:465-472`, `:485-493`, `:525`, new lines after `:325`, and `Advice` `:628-652`;
   - in `ExtractCommand.cs`, a new arm before `:618`, and `:694`;
-  - in `ExtractReportTemplates.cs`, a constant after `:37`, one line in `Real`, and one line after `:250`.
+  - in `ExtractReportTemplates.cs`, a constant after `:37`, one line in `Real`, and one line after `:250`;
+  - in `SettingShapes.cs`, one condition on the `:210` arm of the note at `:207-211` (B5c Task 7, after B5b lands).
 
 ## File ownership
 
 You may edit only the files and lines below:
 - `TswapCore/Extract/Detection.cs`, `CapabilityUrls.cs`, `ValueShapes.cs`, `Exclusions.cs`, `KeyWords.cs`,
-  `ElsewhereScan.cs` and `SettingShapes.cs`, all of each.
+  `ElsewhereScan.cs` and `SettingShapes.cs`, all of each (B5c later changes one line of `SettingShapes.cs`, after
+  B5b has merged).
 - `TswapCore/Extract/AttachFields.cs`, only the `FieldSkippedSecret` branch `:100-104` (item 1's internal error).
   Nobody else edits this file.
 - In `TswapCore/Extract/ExtractScan.cs`, these lines only (B5a and B5c own the rest):
@@ -44,10 +46,11 @@ You may edit only the files and lines below:
     `continue`). B5c's `:694` is untouched;
   - the settings JSON `:711-713`.
 - In `TswapCli/ExtractReportTemplates.cs`, these lines only:
-  - `SettingsHeading` and `SettingLine` `:66-68`, plus one new constant `NoTargetLine` beside them;
+  - `SettingsHeading` and `SettingLine` `:66-68`, plus two new constants `NoTargetNote` and `NoTargetLine` beside
+    them;
   - `Shapes` `:217` (`"kubernetes-type"`);
   - the `BuildLines` list `:236-238`: add `NoTargetLine` after `RuleLine` on `:238`.
-- `TswapCli/CliJson.cs`: `ExtractSettingJson` `:91-92` (`Name` nullable).
+- `TswapCli/CliJson.cs`: `ExtractSettingJson` `:91-92` (`Name` nullable, always written).
 - Tests:
   - new test files under `TswapTests/Extract/`;
   - in existing test files, only the assertions and plants that "Existing assertions that change" (item 1) lists;
@@ -297,7 +300,8 @@ elsewhere matcher sees a spelling the containment check did not), the token is r
 - **A `FieldSkippedSecret` note on a `Setting` item is an internal error** (`AttachFields.cs:100-104`): throw
   `InvalidOperationException("A setting holding a secret value reached attach.")` before `Note`. The run stops before
   any write. Demotion uses the same vault and planned checks, so it is unreachable. Pin it with a test that forces it
-  through a seam (`SettingShapes.DemoteForTests = false`).
+  with a direct unit call to `AttachFields.Plan` (below). The seam `SettingShapes.DemoteForTests = false` stays only
+  for the `elsewhere`-beats-`Setting` row.
 
 **The report.**
 - **Text** (`ExtractReportTemplates.cs:66-68`, `ExtractCommand.cs:496`, `:523-530`):
@@ -307,7 +311,9 @@ elsewhere matcher sees a spelling the containment check did not), the token is r
   - Each suggestion prints, in this order:
     1. `SettingLine`;
     2. the rule line, or one note: `RuleNoteLine` with the rule note, `NoRuleNote`, or the new
-       `NoTargetLine` = `"    (no secret beside it to attach to)"`;
+       `NoTargetLine`. Two constants, as `NoRuleNote` and `RuleNoteLine` work today (GLM r3 M1):
+       `NoTargetNote = "(no secret beside it to attach to)"` is the JSON `ruleNote` and the `RuleNotes` entry, and
+       `NoTargetLine = "    " + NoTargetNote` is the text line;
     3. in a dry run, each `WouldAttach` line for that item (`result.WouldAttach.Where(w => w.Setting == item)`), using
        today's `ReportTemplates.WouldAttach` template.
   - `Setting` items are not item lines: `:496` leaves them out of `items`. Their `would-attach` lines therefore move
@@ -316,7 +322,10 @@ elsewhere matcher sees a spelling the containment check did not), the token is r
   - for `i.Action is ItemAction.Setting`, add its `would-attach` items exactly as `:695-697` does, then `continue`.
     The `Setting` item itself is not in `items`. The `would-attach` items stay, so `ExtractInvariantTests.cs:648`'s floor
     holds (R2-C2);
-  - `ExtractSettingJson.Name` becomes `string?`: the suggestion's `TargetName`, or null.
+  - `ExtractSettingJson.Name` becomes `string?`: the suggestion's `TargetName`, or null. Give it
+    `[property: JsonIgnore(Condition = JsonIgnoreCondition.Never)]`, as `Rule` has, so it is always written:
+    `"name": null` when there is no target (GLM r3 M2; `CliJson.cs:100` would otherwise omit it). The no-target test
+    row asserts `name` is present with JSON `null`.
 - The summary is unchanged.
 
 **Tests** (new `SettingNotStoredTests.cs`; `ScanFixture`, dry run, `--json`):
@@ -338,12 +347,23 @@ elsewhere matcher sees a spelling the containment check did not), the token is r
 - **Demotion:**
   - a vault holding value `secretword`, and `token_url: https://idp.example.com/secretword` → converted;
   - `auth_host: <the value of a planned secret in the same file>` → converted (F);
-  - fixed point: `password: secretword2`, `token_url: https://idp.example.com/secretword2` and
-    `auth_url: https://idp.example.com/secretword2` → all three converted, no suggestion.
+  - fixed point (MiMo r3 N2, GLM r3 I1: one setting can be demoted only by the other's demotion):
+    `password: secretword2`, `auth:\n  secretword2_token_url: https://idp.example.com/zzz` and
+    `mirror_token_url: https://idp.example.com/zzz` → all three converted (the two URLs share one secret), no
+    suggestion, exit 0. Worked through the rules:
+    - both URL keys have a K word (`token`), the setting word `url` last, and a `url`-shaped value, so both start as
+      `Setting` (MiMo's `secretword2_url` and `mirror_url` have no K word and would never be settings);
+    - pass 1: `secretword2_token_url` is demoted by the key-path rule (its segment holds the stored `secretword2`);
+      `mirror_token_url` is not (its value and path hold no stored value yet);
+    - pass 2: `mirror_token_url`'s value equals the demoted setting's stored value, so it is demoted too.
 - **`elsewhere` beats `Setting`:** through a seam that skips demotion, a `Setting` token that the planned matcher hits →
   one `elsewhere` item, no suggestion for it.
-- **Internal error:** `DemoteForTests = false`, `password: <m>`, `token_url: https://x.example/<m>`, and an attach entry
-  at `token_url` whose MAC matches → `InvalidOperationException`, nothing written.
+- **Internal error** (MiMo r3 N1: through the scan it can't be reached, because `LocationVerdict` keeps `never-suggest`
+  and `AttachTentatively` then never attaches): a unit row in `AttachFieldsTests.cs`, built like the existing
+  `field-skipped-secret` case (`:240-262`): the tentatively attached item's value holds a planned value
+  (`PlannedIndex` with it), **and** its provisional judgement, the one `AttachFields.Revert` (`:177-185`) restores, is
+  `ItemAction.Setting` → `AttachFields.Plan` throws `InvalidOperationException`. The existing `field-skipped-secret`
+  case (provisional judgement not `Setting`) still gives its note: it pins that the throw is only for `Setting`.
 - **Would-attach:** a dry run with an attach entry at `token_url` → the text report shows the `would attach` line under
   the suggestion, and `--json` `items` holds one `would-attach` item for it.
 - **Real run:**
@@ -356,7 +376,8 @@ elsewhere matcher sees a spelling the containment check did not), the token is r
 **Break-it-once:**
 - drop the `Setting` branch in `Judge`; the `token_url` row must fail (converted);
 - drop the vault containment check from demotion; the `secretword` row must fail;
-- make demotion a single pass; the fixed-point row must fail (`auth_url` stays a suggestion);
+- make demotion a single pass; the fixed-point row must fail: `mirror_token_url` is not converted (it stays a
+  `Setting`, and `ElsewhereScan` then finds the planned value on it, so it becomes an `elsewhere` item, exit 3);
 - drop the `Setting` arm in the JSON loop; the would-attach row must fail.
 
 **Existing assertions that change** (item 1). List each in the commit, old → new:
@@ -388,7 +409,7 @@ elsewhere matcher sees a spelling the containment check did not), the token is r
      `possiblySettings` entry at this key path, or attached when its entry attaches it", extend it to (it is the same
      file's test helper);
    - `FixedValues` `:395-408`: add `"kubernetes-type"`;
-   - `RuleNotes` `:486-487`: add `NoTargetLine`'s template;
+   - `RuleNotes` `:486-487`: add `NoTargetNote` (no leading spaces; `CheckJson` `:444-445` compares it to `ruleNote`);
    - `CheckJson`: `possiblySettings[].name` may be null.
 
    `ExtractRealRunInvariantTests.cs`: the converted floors `:237-247` and counters `:274-281`, and
@@ -457,17 +478,26 @@ elsewhere matcher sees a spelling the containment check did not), the token is r
 - drop the "word before `secret`" list; `minioSecretKey: minio-secret-123` must fail;
 - drop the `type`/`kind` gate on `kubernetes-type`; `password_url: Opaque` must fail.
 
+**Design doc** (MiMo r3 M4/N3(a)): in X (`:494-500`), the key-exclusion bullet (`:499`) gains `method`, `scheme`,
+`provider` and `prefix`, and the strong and weak reference suffixes are added as K-only silencers with
+`IsReferenceShaped`; in the precedence table, the built-in key exclusion row (`:637`) lists the four new last words; in
+the settings section (`:690` on), the `kubernetes-type` shape is added under `type`/`kind` last keys.
+
 ## Item 3: the C fallback looks at the last key, and at a capability path with a generic last key (finding 12)
 
 **Design.**
 - `CapabilityUrls.FallbackWords`, compared as whole words of the **last key** (D3's `Words`), each also with one `s`
   added: `hook`, `webhook`, `callback`, `topic`, `invite`, `share`, `presign`, `presigned`, `signature`, `capability`.
-- **`CapabilityUrls.GenericLastWords`**: `key`, `keys`, `value`, `data`, `cred`, `creds`, `secret` (owner decision
-  2026-12-12 on MiMo r1 I4).
+- **`CapabilityUrls.GenericLastWords`**: `key`, `keys`, `value`, `data`, `cred`, `creds` (owner decision
+  2026-12-12 on MiMo r1 I4; `secret` dropped in r4, see below).
 - The fallback fires for a string scalar (`IsStringScalar`) holding no white space, when **either**:
   1. the last key has a `FallbackWords` word; or
   2. some key on the path **above** the last key has a word that starts with a `CapabilityStems` stem (as
-     `HasCapabilityWord` does, but over the ancestors only), **and** the last key has a `GenericLastWords` word.
+     `HasCapabilityWord` does, but over the ancestors only), **and** the last key has a `GenericLastWords` word,
+     **and** the scalar has no K hit (neither its last key nor its pair name). Branch 2 exists for keys K can't see
+     (`signing.key`); a K-worded key is already judged by K, and adding `Fallback` to it would undo K's exclusions and
+     item 2's silencers (GLM r3 I2: `notifications.existingSecret: my-secret` would turn suspicious, and
+     `sharding.privateKeySecret: my-secret` converted, because `key` is a generic word too).
 
   So `signing.key: hunter2`, `trigger.value: hunter2` and `callback.data: hunter2` stay suspicious, while
   `capabilities.drop: ["ALL"]`, `notifications.logFormat: text` and a bare `value: x` are silent.
@@ -476,7 +506,7 @@ elsewhere matcher sees a spelling the containment check did not), the token is r
 - **`CellOf` is unchanged.** `(BuiltInExclusion, Fallback)` stays suspicious, so `webhook_path: /services/T000/B000/XXX`
   (last word `path`) stays suspicious (GLM r1 C2).
 - Residual, stated in the design doc: a bare word under a capability path whose last key is neither a fallback word nor
-  a generic word (`signing.passphrase_hint: hunter2`, which has no K word) is silent where rc.1 reported it suspicious.
+  a generic word (`signing.hint: hunter2`, which has no K word) is silent where rc.1 reported it suspicious.
   This reverses the design's "never silent" call (`design:566-570`) for that class, by owner decision.
 
 **Tests** (`CapabilityUrlTests.cs`, new theory `Fallback_Narrowed`):
@@ -488,7 +518,9 @@ elsewhere matcher sees a spelling the containment check did not), the token is r
   - `signing:\n  enabled: yes-please\n`;
   - `trigger: on_push\n`;
   - `value: plain-word\n` (no capability ancestor);
-  - `helm.sh/hook: post-install, pre-upgrade\n` (white space).
+  - `helm.sh/hook: post-install, pre-upgrade\n` (white space);
+  - `notifications:\n  existingSecret: my-secret\n` and `sharding:\n  privateKeySecret: my-secret\n` (K hit, so no
+    branch 2; the built-in exclusion and item 2's weak suffix keep them silent).
 - **Suspicious:**
   - `topic: my-private-topic\n`;
   - `webhook_path: /services/T000/B000/XXX\n`;
@@ -503,7 +535,8 @@ elsewhere matcher sees a spelling the containment check did not), the token is r
 **Break-it-once:**
 - go back to `HasCapabilityWord(s.Path)` for the fallback; the `capabilities.drop` and `notifications.logFormat` rows
   must fail;
-- drop branch 2; the `signing.key` row must fail.
+- drop branch 2; the `signing.key` row must fail;
+- drop branch 2's "no K hit" condition; the `sharding.privateKeySecret` row must fail.
 
 **Design doc:** in `:556-612`, the fallback paragraph (both branches and the residual), the capability-words bullet
 (trigger 3 keeps its list) and the cost bullet `:603-605`. In the precedence table, `(BuiltInExclusion, C fallback)`
@@ -673,7 +706,7 @@ Kubernetes Secret's data (GLM r1 I11). Nothing to build here; item 7 pins the F 
     (GLM r1 C3).
 - **YAML.**
   - A comment is **own-line** when every character of `yamlText` from its line's start to `comment.Start` is a space or
-    a tab. On line 1, a leading `﻿` at index 0 is skipped (R2-M1: spans include the BOM, `ScannedModel.cs:76-77`).
+    a tab. On line 1, a leading `U+FEFF` (`\uFEFF`) at index 0 is skipped (R2-M1: spans include the BOM, `ScannedModel.cs:76-77`).
     `ScannedComment` has no inline flag; this is how to tell.
   - A **block** is a run of own-line comments on consecutive lines.
   - A comment whose matches, V and C trigger 1 together, are only a PEM private-key header (I8) is suspicious only if
@@ -801,3 +834,21 @@ Quote the counts and say which items moved which count since item 0's baseline.
     - **MiMo M1:** `secret_pw` stays converted, recorded for the owner. **MiMo M3:** ownership states line ranges only.
       **MiMo M5b:** the base64 alphabet rule defined. **Citation drift:** `HitsOf :118-137`, `Run :176-375`,
       `AttachTentatively :416-445`, `RuleF :509-536`, `Collect :547-592`.
+- 2026-12-12, r4: folded GLM review r3 and MiMo review r3 (both agreed on the two Importants).
+  - **GLM R3-I1 / MiMo N2:** the fixed-point row now needs a second pass (`auth.secretword2_token_url` demoted by its
+    key path, then `mirror_token_url` by the first's stored value). MiMo's fixture had no K word on either URL key, so
+    neither would have been a setting; `token` was added to both keys. The single-pass break-it-once now fails
+    (`mirror_token_url` becomes `elsewhere`, not converted).
+  - **GLM R3-I2 / MiMo N3(c), controller refinement of the owner's I4 ruling** (same intent, catching non-K generic
+    keys under a capability path): `secret` dropped from `GenericLastWords` (a `secret` last key always gets K), and
+    branch 2 now needs the scalar to have no K hit. Dropping `secret` alone was not enough: `key` is a generic word, so
+    `sharding.privateKeySecret: my-secret` would still have got `Fallback` and lost item 2's weak-suffix silencer.
+    Rows and a break-it-once added.
+  - **MiMo N1:** the internal error is pinned by a direct `AttachFields.Plan` unit row (provisional judgement
+    `Setting`), since through the scan `LocationVerdict`'s `never-suggest` stops attach first.
+  - **MiMo M4 / N3(a):** item 2's design-doc bullet added.
+  - **GLM R3-M1:** `NoTargetNote` (JSON and `RuleNotes`) and `NoTargetLine` (text). **R3-M2:** `Name` is always
+    written, `null` with no target. **R3-M3:** the BOM is written `U+FEFF`.
+  - **MiMo N3(b):** B5c's reserved `SettingShapes.cs` line is in the parallel list and the ownership note.
+  - Also: item 3's residual example was `signing.passphrase_hint`, which has a K word (`passphrase`); now
+    `signing.hint`.
