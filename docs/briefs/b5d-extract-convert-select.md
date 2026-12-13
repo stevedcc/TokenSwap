@@ -61,11 +61,12 @@ plain-member redaction) and B5c (list-form env entries and its env-name check). 
    marker or `--json`.
 5. **An attach entry at the same location:** for a suggestion, `--convert` (by ID, location or `all`) wins for that run:
    the value is converted, no field is written, and the report and `--json` give a note with reason `convert-option`
-   where attach notes go today. But for a secret-shaped value under an attach entry (B5b's `never-suggest` case),
+   where attach notes go today, in place of the note the entry would otherwise give there (`value-changed`, `no-target`
+   or any other: a suggestion with no secret beside it is still a suggestion). But for a secret-shaped value under an attach entry (B5b's `never-suggest` case),
    B5b's "remove the entry" warning comes first: everything happens exactly as without `--convert` (the value's fate,
    the field, the exit code), only that warning is shown. For any other value that is not a suggestion, named by full
-   location under an attach entry (today's `not-a-setting-key`, `no-shape` or `no-target` cases), the value is
-   converted and the entry's note stays as today.
+   location under an attach entry (today's `not-a-setting-key` or `no-shape` cases), the value is converted and the
+   entry's note stays as today.
 6. **The prompt** appears only in a real run on a terminal (stdin and stdout both not redirected), without `--json` or
    `--convert`, when there is at least one suggestion. An agent, a pipe or a script never sees it. It lists the
    suggestions with their IDs on stderr (stdout stays the report) and asks for IDs separated by spaces, `all`, or Enter
@@ -98,7 +99,7 @@ plain-member redaction) and B5c (list-form env entries and its env-name check). 
 
 - A test's "nothing is printed" check must cover stdout, stderr and `--json`, for every secret in the fixture **and**
   for a unique marker string typed where an ID or location is expected.
-- The ID map must be built once per run, after demotion and before conversion and attach, or IDs drift between a dry
+- The ID map must be built once per scan, after demotion and before conversion and attach, or IDs drift between a dry
   run and a real run.
 - After the prompt, the scan runs again with the chosen IDs: dispose the first result exactly once, and don't print
   rule warnings or held vault lines twice.
@@ -174,3 +175,5 @@ for full locations.
   longer forbids `elsewhere` items for repeats elsewhere (MiMo 1, GLM 3); a relative path's error class (GLM 1, MiMo 2);
   non-suggestions under an attach entry (MiMo 4); the ID map per scan (MiMo 5); acceptance rows for a full-location
   flow value, an undecodable value, an `elsewhere` repeat and an env entry by ID (GLM 2, MiMo 3).
+- 2026-12-13 r4: round 3 (GLM: one Important, MiMo: ready with Minors; both the same point): `no-target` is a
+  suggestion's case, so `convert-option` replaces it, as it does `value-changed`; the trap says once per scan.
