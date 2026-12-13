@@ -39,13 +39,23 @@ public sealed class SettingNotStoredTests : IDisposable
         return new Scan(json, text, JsonDocument.Parse(json.Out).RootElement.Clone());
     }
 
+    /// <summary>
+    /// GLM final review I3: a row's own value (after <c>key: </c>), for the no-value check; a value under 8 characters
+    /// (<c>6</c>, <c>300</c>, <c>bearer</c>) is left out, as such a text can occur in any output.
+    /// </summary>
+    private static string[] Checked(string row)
+    {
+        var value = row[(row.IndexOf(": ", StringComparison.Ordinal) + 2)..];
+        return value.Length >= 8 ? [value] : [];
+    }
+
     // ---------------------------------------------------------------- not stored, one suggestion each
 
     [Fact]
     public void ATokenUrlBesideASecret_IsSuggestedNotStored()
     {
         using var f = new ScanFixture();
-        var s = DryRun(f, $"client_secret: {M1}\ntoken_url: {IdpToken}\n", "token_url", M1);
+        var s = DryRun(f, $"client_secret: {M1}\ntoken_url: {IdpToken}\n", "token_url", M1, IdpToken);
 
         var item = Assert.Single(s.Items);
         Assert.True(item.GetProperty("line").GetInt32() == 1 && s.Action(1) == "converted", "client_secret is not the one converted item");
@@ -64,7 +74,7 @@ public sealed class SettingNotStoredTests : IDisposable
     public void EachShape_IsSuggestedNotStored(string row, string shape)
     {
         using var f = new ScanFixture();
-        var s = DryRun(f, $"token: {M2}\n{row}\n", row, M2);
+        var s = DryRun(f, $"token: {M2}\n{row}\n", row, [M2, .. Checked(row)]);
 
         Assert.True(Assert.Single(s.Items).GetProperty("line").GetInt32() == 1, row + ": the setting is an item");
         var setting = Assert.Single(s.Settings);
@@ -77,7 +87,7 @@ public sealed class SettingNotStoredTests : IDisposable
     public void ATokenUriAlone_IsSuggestedWithNoTarget()
     {
         using var f = new ScanFixture();
-        var s = DryRun(f, "token_uri: https://oauth2.googleapis.com/token\n", "token_uri alone");
+        var s = DryRun(f, "token_uri: https://oauth2.googleapis.com/token\n", "token_uri alone", "https://oauth2.googleapis.com/token");
 
         Assert.Empty(s.Items);
         var setting = Assert.Single(s.Settings);
@@ -93,12 +103,29 @@ public sealed class SettingNotStoredTests : IDisposable
     public void TheText_HeadingAndLines()
     {
         using var f = new ScanFixture();
-        var s = DryRun(f, $"client_secret: {M1}\ntoken_url: {IdpToken}\n", "text", M1);
+        var s = DryRun(f, $"client_secret: {M1}\ntoken_url: {IdpToken}\n", "text", M1, IdpToken);
 
         Assert.True(s.Text.Out.Contains("\nPossibly settings (left in the file, not stored as secrets; the rule shown lets the operator keep one as a field on the secret beside it):\n",
             StringComparison.Ordinal), "heading");
         Assert.True(s.Text.Out.Contains("\n  a.yaml line 2: token_url@1 (url)\n", StringComparison.Ordinal), "setting line");
         Assert.True(!s.Text.Out.Contains("line 2  token_url", StringComparison.Ordinal), "the setting has an item line");
+    }
+
+    /// <summary>
+    /// GLM final review I3: a setting that is never-suggest only by a redacted path segment (<c>zq9seg</c> is a no-hit value
+    /// elsewhere, so an N member) is still suggested, with no rule and the no-rule note.
+    /// </summary>
+    [Fact]
+    public void ANeverSuggestSetting_IsSuggestedWithTheNoRuleNote()
+    {
+        using var f = new ScanFixture();
+        var s = DryRun(f, $"token: {M2}\nplain: zq9seg\nzq9seg:\n  token_url: {IdpToken}\n", "no rule", M2, "zq9seg", IdpToken);
+
+        var setting = Assert.Single(s.Settings);
+        Assert.True(setting.GetProperty("line").GetInt32() == 4, "another line");
+        Assert.True(setting.GetProperty("rule").ValueKind is JsonValueKind.Null, "a rule");
+        Assert.True(setting.GetProperty("ruleNote").GetString() == "(no rule can be printed for this location)", "rule note");
+        Assert.True(s.Items.All(i => i.GetProperty("line").GetInt32() != 4), "the setting is an item");
     }
 
     // ---------------------------------------------------------------- stored as today
@@ -113,7 +140,7 @@ public sealed class SettingNotStoredTests : IDisposable
     public void StoredAsToday(string row)
     {
         using var f = new ScanFixture();
-        var s = DryRun(f, $"token: {M2}\n{row}\n", row, M2);
+        var s = DryRun(f, $"token: {M2}\n{row}\n", row, [M2, .. Checked(row)]);
 
         Assert.True(s.Action(2) == "converted", row + ": not converted");
         Assert.Empty(s.Settings);
@@ -126,7 +153,7 @@ public sealed class SettingNotStoredTests : IDisposable
     {
         using var f = new ScanFixture();
         f.Machine.Ok("secretword", "ingest", "held");
-        var s = DryRun(f, "token_url: https://idp.example.com/secretword\n", "vault value", "secretword");
+        var s = DryRun(f, "token_url: https://idp.example.com/secretword\n", "vault value", "secretword", "https://idp.example.com/secretword");
 
         Assert.True(s.Action(1) == "converted", "not converted");
         Assert.Empty(s.Settings);
@@ -170,7 +197,7 @@ public sealed class SettingNotStoredTests : IDisposable
     {
         SettingShapes.DemoteForTests = false;
         using var f = new ScanFixture();
-        var s = DryRun(f, "password: secretwordthree\ntoken_url: https://idp.example.com/secretwordthree\n", "elsewhere beats setting", "secretwordthree");
+        var s = DryRun(f, "password: secretwordthree\ntoken_url: https://idp.example.com/secretwordthree\n", "elsewhere beats setting", "secretwordthree", "https://idp.example.com/secretwordthree");
 
         var item = Assert.Single(s.Items, i => i.GetProperty("line").GetInt32() == 2);
         Assert.True(item.GetProperty("action").GetString() == "left-in-place" && item.GetProperty("reason").GetString() == "elsewhere", "not elsewhere");
@@ -205,7 +232,7 @@ public sealed class SettingNotStoredTests : IDisposable
     public void AMarkerTextLine_IsStoredNotSuggested()
     {
         using var f = new ScanFixture();
-        var s = DryRun(f, $"token: {M2}\ntoken_url: https://a.example  # tswap: x\n", "marker text", M2);
+        var s = DryRun(f, $"token: {M2}\ntoken_url: https://a.example  # tswap: x\n", "marker text", M2, "https://a.example");
 
         Assert.True(s.Action(2) == "left-in-place" && s.At(2).GetProperty("reason").GetString() == "marker-text", "not left in place (marker-text)");
         Assert.Empty(s.Settings);
@@ -224,7 +251,7 @@ public sealed class SettingNotStoredTests : IDisposable
         Assert.True(Assert.Single(ItemsAt(report, "token_url")).GetProperty("action").GetString() == "attached", "not attached");
         Assert.True(Field(f, "a-token", "token_url") == "https://a.example", "no field");
         Assert.Empty(report.GetProperty("possiblySettings").EnumerateArray());
-        ExtractVaultTests.NoValue(run, "marker text attaches", M2);
+        ExtractVaultTests.NoValue(run, "marker text attaches", M2, "https://a.example");
     }
 
     // ---------------------------------------------------------------- GLM final review C2: never-suggest agrees with the demotion
@@ -313,7 +340,7 @@ public sealed class SettingNotStoredTests : IDisposable
         Assert.True(Field(f, "a-token", "token_url") == Url, "not attached");
         Assert.True(Text(f).EndsWith("\ntoken_url: " + Url + "\n", StringComparison.Ordinal), "token_url changed");
         Assert.True(!Names(f).Contains("a-token_url"), "stored");
-        NoValue(run, "attached", "q9z-secret-1");
+        NoValue(run, "attached", "q9z-secret-1", Url);
     }
 
     [UnixFact(Unix)]
@@ -329,6 +356,6 @@ public sealed class SettingNotStoredTests : IDisposable
         Assert.True(Text(f).EndsWith("\ntoken_url: " + Url + "\n", StringComparison.Ordinal), "token_url changed");
         Assert.True(!Names(f).Contains("a-token_url"), "stored");
         Assert.Null(Field(f, "a-token", "token_url"));
-        NoValue(run, "value changed", "q9z-secret-1");
+        NoValue(run, "value changed", "q9z-secret-1", Url);
     }
 }
