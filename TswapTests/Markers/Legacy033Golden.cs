@@ -24,7 +24,8 @@ namespace TswapTests.Markers;
 ///
 /// An outcome is read from the exit code and the .err file only: exit 1 with "Unknown marker" or the dotted text is
 /// Refused; exit 0 with "appears already populated" is SkipsPopulated; exit 0 with no warning is Filled.
-/// Never edit a row by hand: re-record it.
+/// Never edit a row by hand: re-record it. Rows 102 to 129 (brief B5c, the 'env' word) were recorded on 2026-12-13 with
+/// the same commands, the earlier rows kept as they were.
 /// </summary>
 internal static class Legacy033Golden
 {
@@ -131,5 +132,34 @@ internal static class Legacy033Golden
         ("k: \"\"  # tswap: db-pw", Legacy033Outcome.Filled),
         ("k: \"\"  # tswap: db-pw:bogus", Legacy033Outcome.Refused),
         ("\"k\": \"# tswap: db-pw\"", Legacy033Outcome.SkipsPopulated),
+        // Brief B5c Task 1 (2026-12-13): the env word's rows, recorded with the same commands as rows 102 to 129.
+        ("k: \"\"  # tswap: db-pw:env", Legacy033Outcome.Refused),
+        ("k: ''  # tswap: db-pw:env", Legacy033Outcome.Refused),
+        ("k: \"\"  #tswap:db-pw:env", Legacy033Outcome.Refused),
+        ("k: \"\"  # tswap : db-pw:env", Legacy033Outcome.Refused),
+        ("\"k\": \"# tswap: db-pw:env\"", Legacy033Outcome.Refused),
+        ("\"k\": \"# tswap: db-pw:env\",", Legacy033Outcome.Refused),
+        ("k: \"x\"  # tswap: db-pw:env", Legacy033Outcome.Refused),
+        ("k: \"\"  # tswap: db-pw:previous:env", Legacy033Outcome.Refused),
+        ("k: ''  # tswap: db-pw:previous:env", Legacy033Outcome.Refused),
+        ("k: \"\"  #tswap:db-pw:previous:env", Legacy033Outcome.Refused),
+        ("k: \"\"  # tswap : db-pw:previous:env", Legacy033Outcome.Refused),
+        ("\"k\": \"# tswap: db-pw:previous:env\"", Legacy033Outcome.Refused),
+        ("\"k\": \"# tswap: db-pw:previous:env\",", Legacy033Outcome.Refused),
+        ("k: \"x\"  # tswap: db-pw:previous:env", Legacy033Outcome.Refused),
+        ("k: \"\"  # tswap: db-pw:totp:env", Legacy033Outcome.Refused),
+        ("k: ''  # tswap: db-pw:totp:env", Legacy033Outcome.Refused),
+        ("k: \"\"  #tswap:db-pw:totp:env", Legacy033Outcome.Refused),
+        ("k: \"\"  # tswap : db-pw:totp:env", Legacy033Outcome.Refused),
+        ("\"k\": \"# tswap: db-pw:totp:env\"", Legacy033Outcome.Refused),
+        ("\"k\": \"# tswap: db-pw:totp:env\",", Legacy033Outcome.Refused),
+        ("k: \"x\"  # tswap: db-pw:totp:env", Legacy033Outcome.Refused),
+        ("k: \"\"  # tswap: db-pw:discarded:env", Legacy033Outcome.Refused),
+        ("k: ''  # tswap: db-pw:discarded:env", Legacy033Outcome.Refused),
+        ("k: \"\"  #tswap:db-pw:discarded:env", Legacy033Outcome.Refused),
+        ("k: \"\"  # tswap : db-pw:discarded:env", Legacy033Outcome.Refused),
+        ("\"k\": \"# tswap: db-pw:discarded:env\"", Legacy033Outcome.Refused),
+        ("\"k\": \"# tswap: db-pw:discarded:env\",", Legacy033Outcome.Refused),
+        ("k: \"x\"  # tswap: db-pw:discarded:env", Legacy033Outcome.Refused),
     ];
 }

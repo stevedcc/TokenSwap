@@ -10,13 +10,13 @@ namespace TswapCore.Markers;
 public static class MarkerSyntax
 {
     /// <summary>The marker words, in the design table's order (<see cref="Format"/> writes them in this order).</summary>
-    public static readonly IReadOnlyList<string> Words = ["json", "plain", "single"];
+    public static readonly IReadOnlyList<string> Words = ["json", "plain", "single", "env"];
 
     /// <summary>The suffixes, each naming another value of the secret.</summary>
     public static readonly IReadOnlyList<string> Suffixes = ["previous", "totp", "discarded"];
 
     /// <summary>The pairs that can't be combined, in table order; the first that a tail holds is named.</summary>
-    private static readonly (string A, string B)[] Conflicts = [("plain", "single"), ("json", "single"), ("totp", "plain")];
+    private static readonly (string A, string B)[] Conflicts = [("plain", "single"), ("json", "single"), ("totp", "plain"), ("env", "plain"), ("env", "single"), ("env", "json")];
 
     /// <summary>A tail <see cref="Parse"/> accepted. <see cref="Token"/> is the name plus its suffix (what is resolved).</summary>
     public sealed record ParsedMarker(string Name, string? Suffix, IReadOnlyList<string> Words)
