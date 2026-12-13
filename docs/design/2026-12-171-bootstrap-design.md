@@ -745,6 +745,12 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
    - These are the spike's numbers; #9 names Shannon entropy but gives none.
    - Comments are judged by V and by C's capability-host list only; a hit there is suspicious, at the comment's line. Only the marker's own span
      (`# tswap: NAME[:words]`) in a comment is skipped, and the rest of the comment is judged (GLM r4 M1).
+   - **An own-line PEM header with no body** (brief B5b, #557, item 8; `Detection.JudgeComments`, once per file). In
+     YAML, an own-line comment (only spaces and tabs before it on its line; a BOM at the start of line 1 is skipped)
+     whose matches, V and C's list together, are only a PEM private-key header is suspicious only if its block (own-line
+     comments on consecutive lines) holds a body line: a comment whose text, leading `#`s removed and trimmed, is 40 or
+     more characters of `[A-Za-z0-9+/=]`. An inline comment (`k: v # -----BEGIN RSA PRIVATE KEY-----`), a header with
+     another match, and every JSON(C) comment are judged as before.
    - (my call) Entropy hits are never stored, so a false positive from entropy can't fill the vault. Every other
      detected hit (K, V, F, Kubernetes, C, `excluded-shape`) is stored from B3 on (GLM r6 M6, MiMo r11 M12).
 6. **Settings beside a secret:** suggested and not stored (owner decision, 2026-12-05; brief B5b, #557). See below.
@@ -2479,6 +2485,7 @@ from the v1 suggestion data (which suggestions operators actually accept).
   - Item 5: placeholders, configuration words and counts are K-only silencers.
   - Item 6: `key data` is a built-in K pair, and V has a base64 PEM view for value scalars.
   - Item 7: no change to `elsewhere`; a test pins that common words no longer cascade (item 2's reference rule).
+  - Item 8: an own-line PEM private-key header in a YAML comment is suspicious only with a body line in its block.
 
 - **2026-12-05, review round 16** (MiMo: 0 Critical, 2 Important, 4 Minor; GLM: 0 Critical, 2 Important, 12 Minor).
   - **SIGTSTP left alone** (GLM I-1): `ControllingTerminal.cs:160-167` and .NET's `pal_signal.c` rule out a SIGTSTP

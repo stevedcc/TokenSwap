@@ -497,9 +497,9 @@ public static class ExtractScan
             scalars.Add(new ScalarJudgement(scalar, context, rules, Detection.Judge(scalar, context, rules)) { Duplicate = duplicate });
         }
         var comments = new List<(ScannedComment, CommentJudgement)>();
-        foreach (var comment in result.Comments)
+        // Brief B5b (#557), item 8: the file's comments judged together (an own-line PEM header needs a body in its block).
+        foreach (var (comment, judged) in result.Comments.Zip(Detection.JudgeComments(result.Comments, entry.YamlText, rules)))
         {
-            var judged = Detection.JudgeComment(comment, rules);
             if (judged.Suspicious)
                 comments.Add((comment, judged));
         }

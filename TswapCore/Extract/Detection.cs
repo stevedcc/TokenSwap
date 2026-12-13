@@ -285,6 +285,72 @@ public static class Detection
     /// D4, comments: judged by V and rule C's trigger 1 only, in D4's three copies, after a leading marker is cut off;
     /// the marker's name is judged by V too. The matches are in the raw comment text.
     /// </summary>
+    /// <summary>
+    /// Brief B5b (#557), item 8: the judgements of a file's comments, in order. For JSON(C) (<paramref name="yamlText"/>
+    /// null) each is <see cref="JudgeComment"/>'s. In YAML an own-line comment whose only matches are a PEM private-key
+    /// header is suspicious only if its block (own-line comments on consecutive lines) holds a body line; every other
+    /// judgement is <see cref="JudgeComment"/>'s.
+    /// </summary>
+    public static IReadOnlyList<CommentJudgement> JudgeComments(IReadOnlyList<ScannedComment> comments, string? yamlText, DetectionRules rules)
+    {
+        var judged = comments.Select(c => JudgeComment(c, rules)).ToList();
+        if (yamlText is null)
+            return judged;
+        var ownLine = comments.Select(c => IsOwnLine(c, yamlText)).ToList();
+        for (var i = 0; i < comments.Count; i++)
+        {
+            if (!judged[i].Suspicious || !ownLine[i] || !OnlyAPemHeader(comments[i], rules))
+                continue;
+            var first = i;
+            while (first > 0 && ownLine[first - 1] && comments[first - 1].Line == comments[first].Line - 1)
+                first--;
+            var last = i;
+            while (last + 1 < comments.Count && ownLine[last + 1] && comments[last + 1].Line == comments[last].Line + 1)
+                last++;
+            var body = false;
+            for (var j = first; j <= last && !body; j++)
+                body = IsBodyLine(comments[j]);
+            if (!body)
+                judged[i] = new CommentJudgement(false, []) { MatchTexts = [] };
+        }
+        return judged;
+    }
+
+    /// <summary>Every character from the comment's line start to the comment is a space or a tab (a BOM at index 0 skipped).</summary>
+    private static bool IsOwnLine(ScannedComment comment, string yamlText)
+    {
+        var start = comment.Start > 0 ? yamlText.LastIndexOf('\n', comment.Start - 1) + 1 : 0;
+        if (start == 0 && yamlText.Length > 0 && yamlText[0] == '\uFEFF')
+            start = 1;
+        for (var k = start; k < comment.Start; k++)
+            if (yamlText[k] is not (' ' or '\t'))
+                return false;
+        return true;
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex BodyLine = new(@"\A[A-Za-z0-9+/=]{40,}\z",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.NonBacktracking);
+
+    /// <summary>The comment's text, its leading <c>#</c>s removed and trimmed, is 40 or more of <c>[A-Za-z0-9+/=]</c>.</summary>
+    private static bool IsBodyLine(ScannedComment comment) => BodyLine.IsMatch(comment.Text.TrimStart('#').Trim());
+
+    /// <summary>
+    /// The comment holds a PEM private-key header (<c>-----BEGIN </c>, a label holding <c>PRIVATE KEY</c>, <c>-----</c>)
+    /// and, with that header removed, judges not suspicious: its matches (V and C trigger 1) are only that header.
+    /// </summary>
+    private static bool OnlyAPemHeader(ScannedComment comment, DetectionRules rules)
+    {
+        var text = comment.Text;
+        var begin = text.IndexOf("-----BEGIN ", StringComparison.Ordinal);
+        if (begin < 0)
+            return false;
+        var close = text.IndexOf("-----", begin + 11, StringComparison.Ordinal);
+        if (close < 0 || !text[(begin + 11)..close].Contains("PRIVATE KEY", StringComparison.Ordinal))
+            return false;
+        var rest = text[..begin] + " " + text[(close + 5)..];
+        return !JudgeComment(comment with { Text = rest }, rules).Suspicious;
+    }
+
     public static CommentJudgement JudgeComment(ScannedComment comment, DetectionRules rules)
     {
         var text = comment.Text;
