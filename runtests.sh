@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Run the tswap test suite.
 #
-#   ./runtests.sh                  all tests except hardware-gated and Perf (in-process + E2E; ~40 s)
-#   ./runtests.sh --unit           in-process tests only (~5 s, no subprocess spawning; no Perf)
+#   ./runtests.sh                  all tests except hardware-gated and Perf (in-process + E2E; longer than --unit)
+#   ./runtests.sh --unit           in-process tests only (13-15 min on an idle machine; no subprocess spawning; no Perf)
 #   ./runtests.sh --e2e            end-to-end tests only (spawn the built tswap binary;
 #                                  set TSWAP_E2E_BINARY to test a pre-built/AOT binary)
 #   ./runtests.sh --secure-enclave Secure Enclave backend tests (macOS + real hardware only;
