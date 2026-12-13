@@ -229,10 +229,15 @@ public static class ValueShapes
     }
 
     /// <summary>Every V match in one text, in order of start.</summary>
-    public static IReadOnlyList<ShapeMatch> Matches(string text, IReadOnlyList<string> operatorPrefixes)
+    /// <remarks>
+    /// Brief B5b (#557), GLM final review C1: <paramref name="includePem"/> false leaves out the PEM private-key matcher
+    /// only, so a caller can tell whether anything else matches.
+    /// </remarks>
+    public static IReadOnlyList<ShapeMatch> Matches(string text, IReadOnlyList<string> operatorPrefixes, bool includePem = true)
     {
         var matches = new List<ShapeMatch>();
-        Pem(text, matches);
+        if (includePem)
+            Pem(text, matches);
         foreach (Match m in Jwt.Matches(text))
             matches.Add(new ShapeMatch(m.Index, m.Index + m.Length, m.Index, m.Index + m.Length));
         foreach (Match m in Vendor(operatorPrefixes).Matches(text))

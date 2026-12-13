@@ -335,23 +335,16 @@ public static class Detection
     private static bool IsBodyLine(ScannedComment comment) => BodyLine.IsMatch(comment.Text.TrimStart('#').Trim());
 
     /// <summary>
-    /// The comment holds a PEM private-key header (<c>-----BEGIN </c>, a label holding <c>PRIVATE KEY</c>, <c>-----</c>)
-    /// and, with that header removed, judges not suspicious: its matches (V and C trigger 1) are only that header.
+    /// A suspicious comment's matches (V and C trigger 1) are only the PEM private-key matcher's: judged with that matcher
+    /// left out (in every copy, and the marker's name), nothing matches. GLM final review C1: nothing is cut out of the
+    /// text, so a secret inside the header's dashes still counts (fails closed).
     /// </summary>
-    private static bool OnlyAPemHeader(ScannedComment comment, DetectionRules rules)
-    {
-        var text = comment.Text;
-        var begin = text.IndexOf("-----BEGIN ", StringComparison.Ordinal);
-        if (begin < 0)
-            return false;
-        var close = text.IndexOf("-----", begin + 11, StringComparison.Ordinal);
-        if (close < 0 || !text[(begin + 11)..close].Contains("PRIVATE KEY", StringComparison.Ordinal))
-            return false;
-        var rest = text[..begin] + " " + text[(close + 5)..];
-        return !JudgeComment(comment with { Text = rest }, rules).Suspicious;
-    }
+    private static bool OnlyAPemHeader(ScannedComment comment, DetectionRules rules) =>
+        !JudgeComment(comment, rules, includePem: false).Suspicious;
 
-    public static CommentJudgement JudgeComment(ScannedComment comment, DetectionRules rules)
+    public static CommentJudgement JudgeComment(ScannedComment comment, DetectionRules rules) => JudgeComment(comment, rules, includePem: true);
+
+    private static CommentJudgement JudgeComment(ScannedComment comment, DetectionRules rules, bool includePem)
     {
         var text = comment.Text;
         var matches = new List<(int, int)>();
@@ -373,7 +366,7 @@ public static class Detection
         {
             var name = marker.Groups["name"];
             foreach (var copy in ValueShapes.Copies(name.Value))
-                foreach (var m in ValueShapes.Matches(copy.Text, rules.ValuePrefixes))
+                foreach (var m in ValueShapes.Matches(copy.Text, rules.ValuePrefixes, includePem))
                 {
                     Add(copy, name.Index, m.Start, m.End);
                     Add(copy, name.Index, m.SecretStart, m.SecretEnd);
@@ -382,7 +375,7 @@ public static class Detection
         }
         foreach (var copy in ValueShapes.Copies(text[from..]))
         {
-            foreach (var m in ValueShapes.Matches(copy.Text, rules.ValuePrefixes))
+            foreach (var m in ValueShapes.Matches(copy.Text, rules.ValuePrefixes, includePem))
             {
                 Add(copy, from, m.Start, m.End);
                 Add(copy, from, m.SecretStart, m.SecretEnd);

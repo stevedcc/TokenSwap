@@ -80,6 +80,18 @@ public sealed class PemCommentTests
     [Fact]
     public void AHeaderWithAListedHost_IsSuspicious() => Assert.Equal([1], SuspiciousComments($"# {Header} https://ntfy.sh/topic\nk: v\n"));
 
+    /// <summary>
+    /// GLM final review C1 (orchestrator ruling): no comment is silenced when any V or C trigger-1 match other than the PEM
+    /// header fires on it, a match inside the header's own dashes included.
+    /// </summary>
+    [Theory]
+    [InlineData("# -----BEGIN RSA PRIVATE KEY ghp_abcdefghijklmnopqrstuvwxyzABCDEFGHIJ-----\nk: v\n")]
+    [InlineData("# -----BEGIN RSA PRIVATE KEY https://ntfy.sh/my-secret-topic -----\nk: v\n")]
+    [InlineData("# -----BEGIN RSA PRIVATE KEY password=supersecret -----\nk: v\n")]
+    [InlineData("# -----BEGIN RSA PRIVATE KEY eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl-----\nk: v\n")]
+    [InlineData("# -----BEGIN RSA PRIVATE KEY----- ghp_abcdefghijklmnopqrstuvwxyzABCDEFGHIJ\nk: v\n")]
+    public void AnotherMatch_InOrBesideTheHeader_StaysSuspicious(string yaml) => Assert.Equal([1], SuspiciousComments(yaml));
+
     [Fact]
     public void AJsoncBlockComment_IsUnchanged() =>
         Assert.Equal([1], SuspiciousComments($"/* {Header}\n{Body[0]}\n{Footer} */\n{{\"k\": \"v\"}}\n", "a.jsonc"));
