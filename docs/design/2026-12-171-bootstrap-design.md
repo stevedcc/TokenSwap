@@ -464,6 +464,8 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
    - built-in pairs: `api key`, `access key`, `secret key`, `private key`, `client secret`, `connection string`,
      and the code pairs `verification code`, `recovery code`, `recovery codes`, `backup code`, `backup codes`,
      `mfa code`, `sms code`, `security code` (GLM r10 I9, MiMo r10 M6). Bare `code` stays out (`country_code`);
+     and `key data` (brief B5b, #557, item 6: kubeconfig's `client-key-data`; `public-key-data` hits too, accepted,
+     fail-closed);
    - plus the operator rules file's `key_words` and the repository's `key_words`.
    - **Labels and qualified annotations** (brief B5b, #557, item 4; owner decision 2026-12-12): K is not applied (by
      neither the last key nor the pair name), and neither is rule C's fallback, to a **label entry** (the scalar's own
@@ -475,6 +477,13 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
      {db-password: hunter2}`) is judged as before.
 2. **V, value shapes, whatever the key:**
    - a PEM private key;
+   - **a base64 PEM private key** (brief B5b, #557, item 6), for value scalars only: not in comments, not in keys, and
+     not in the copies. The whole value is 40 or more characters of standard or URL-safe base64 (`[A-Za-z0-9+/_-]`,
+     optional `=` padding), refused when it holds both a `+` or `/` and a `-` or `_`, when present padding is wrong,
+     or its length is 1 modulo 4; it decodes, without throwing, to valid UTF-8 in which a PEM private key is found.
+     The match is the whole value, and its kind is `private-key`. `client-certificate-data` and
+     `certificate-authority-data` get no hit from it (no K pair, and a CERTIFICATE label): as before, an encoding
+     holding `/` is silent and one without may be suspicious by entropy (residual, stated);
    - a JWT;
    - a built-in vendor prefix (`ghp_`, `gho_`, `github_pat_`, `glpat-`, `sk-`, `sk_live_`, `xoxb-`, `xoxp-`, `AKIA`
      plus 16 of `[0-9A-Z]`, `AIza`), or an operator prefix from the operator rules file;
@@ -2468,6 +2477,7 @@ from the v1 suggestion data (which suggestions operators actually accept).
     (`GenericLastWords`) under a capability-word key with no K hit; the residual is stated.
   - Item 4: label entries and qualified annotation entries get neither K nor rule C's fallback.
   - Item 5: placeholders, configuration words and counts are K-only silencers.
+  - Item 6: `key data` is a built-in K pair, and V has a base64 PEM view for value scalars.
 
 - **2026-12-05, review round 16** (MiMo: 0 Critical, 2 Important, 4 Minor; GLM: 0 Critical, 2 Important, 12 Minor).
   - **SIGTSTP left alone** (GLM I-1): `ControllingTerminal.cs:160-167` and .NET's `pal_signal.c` rule out a SIGTSTP

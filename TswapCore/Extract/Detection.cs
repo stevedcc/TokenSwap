@@ -156,7 +156,8 @@ public static class Detection
             hits |= RuleHits.K;
         if (s.Value is { } value)
         {
-            if (ValueShapes.Hits(value, rules.ValuePrefixes))
+            // Brief B5b (#557), item 6: a value scalar also gets the base64 PEM view.
+            if (ValueShapes.HitsValue(value, rules.ValuePrefixes))
                 hits |= RuleHits.V;
             if (ValueShapes.Entropy(value, lastKeyWords))
                 hits |= RuleHits.Entropy;

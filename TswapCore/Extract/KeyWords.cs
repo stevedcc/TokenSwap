@@ -17,6 +17,8 @@ public static class KeyWords
     [
         "api key", "access key", "secret key", "private key", "client secret", "connection string", "verification code",
         "recovery code", "recovery codes", "backup code", "backup codes", "mfa code", "sms code", "security code",
+        // Brief B5b (#557), item 6: kubeconfig's client-key-data (public-key-data hits too, accepted, fail-closed).
+        "key data",
     ];
 
     /// <summary>Brief B3a (#171), D6: the built-in words that make a new secret's <c>kind</c> <c>password</c>.</summary>
