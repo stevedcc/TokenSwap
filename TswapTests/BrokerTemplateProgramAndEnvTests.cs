@@ -159,6 +159,12 @@ public class BrokerTemplateProgramAndEnvTests : IDisposable
     public void ABindOverUsr_WithTheProgramInIt_AsksForANarrowerFolder()
     {
         // A real file under /usr, resolved here (26.04: /usr/bin/true -> gnutrue); a test can't make one there without root.
+        if (BrokerNative.Identify("/usr", follow: false) is not { Uid: 0 })
+        {
+            _output.WriteLine("SKIPPED: /usr doesn't show as root-owned here (a user namespace that doesn't map root), so it can't be a bind");
+            return;
+        }
+
         var program = BrokerNative.RealPath("/usr/bin/true")!;
         Assert.StartsWith("/usr/", program);
         Assert.Equal(InsideBind(program, "/usr") + "; bind /usr covers system programs; bind a narrower folder",
