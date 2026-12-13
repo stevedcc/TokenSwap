@@ -145,8 +145,10 @@ public static class Detection
         var lastKey = KeyWords.LastKey(s.Path);
         lastKeyWords = lastKey is null ? [] : KeyWords.Words(lastKey);
         var hits = RuleHits.None;
-        if ((lastKey is not null && KeyWords.Hits(lastKeyWords, rules.KeyWords))
-            || (s.PairName is { } pair && KeyWords.Hits(KeyWords.Words(pair), rules.KeyWords)))
+        // Brief B5b (#557), item 4: a label entry or a qualified annotation entry gets neither K nor the C fallback.
+        var keyed = !IsLabelOrQualifiedAnnotation(s.Path);
+        if (keyed && ((lastKey is not null && KeyWords.Hits(lastKeyWords, rules.KeyWords))
+            || (s.PairName is { } pair && KeyWords.Hits(KeyWords.Words(pair), rules.KeyWords))))
             hits |= RuleHits.K;
         if (s.Value is { } value)
         {
@@ -157,8 +159,36 @@ public static class Detection
         }
         if (context.KubernetesSecret && IsKubernetesDataPath(s.Path, out _))
             hits |= RuleHits.Kubernetes;
-        hits |= CapabilityUrls.Judge(s, context, hits.HasFlag(RuleHits.K));
+        var c = CapabilityUrls.Judge(s, context, hits.HasFlag(RuleHits.K));
+        hits |= keyed ? c : c & ~RuleHits.Fallback;
         return hits;
+    }
+
+    /// <summary>
+    /// Brief B5b (#557), item 4 (owner decision 2026-12-12): the scalar's own key (the one <see cref="KeyWords.LastKey"/>
+    /// returns) sits under a parent key (index segments skipped) whose last word is <c>labels</c>; or whose last word is
+    /// <c>annotations</c> and the own key is qualified (a <c>/</c> with a character before and after the first one). A
+    /// parent key that is missing, complex, an alias or undecodable never counts.
+    /// </summary>
+    public static bool IsLabelOrQualifiedAnnotation(KeyPath path)
+    {
+        var own = path;
+        while (own.Segment is { Index: not null })
+            own = own.Parent!;
+        if (own.Segment is not { } ownSegment)
+            return false;
+        var parent = own.Parent!;
+        while (parent.Segment is { Index: not null })
+            parent = parent.Parent!;
+        if (parent.Segment is not { Text: { } parentText })
+            return false;
+        var parentWords = KeyWords.Words(parentText);
+        if (parentWords.Count == 0)
+            return false;
+        if (parentWords[^1] == "labels")
+            return true;
+        return parentWords[^1] == "annotations" && ownSegment.Text is { } ownText
+            && ownText.IndexOf('/') is var slash && slash > 0 && slash < ownText.Length - 1;
     }
 
     /// <summary>A key path <c>data.&lt;text&gt;</c> or <c>stringData.&lt;text&gt;</c>.</summary>

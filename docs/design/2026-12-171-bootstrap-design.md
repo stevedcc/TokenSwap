@@ -465,6 +465,14 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
      and the code pairs `verification code`, `recovery code`, `recovery codes`, `backup code`, `backup codes`,
      `mfa code`, `sms code`, `security code` (GLM r10 I9, MiMo r10 M6). Bare `code` stays out (`country_code`);
    - plus the operator rules file's `key_words` and the repository's `key_words`.
+   - **Labels and qualified annotations** (brief B5b, #557, item 4; owner decision 2026-12-12): K is not applied (by
+     neither the last key nor the pair name), and neither is rule C's fallback, to a **label entry** (the scalar's own
+     key, index segments skipped, sits under a parent key whose last word is `labels`: `metadata.labels.app`,
+     `podLabels.x`) or a **qualified annotation entry** (the parent key's last word is `annotations` and the own key
+     holds a `/` with a character before and after the first one: `nginx.ingress.kubernetes.io/auth-url`,
+     `helm.sh/hook`). A parent key that is missing, complex, an alias or undecodable never counts. V, F, entropy, the
+     Kubernetes data rule and C triggers 1 to 3 still apply. An unqualified annotation key (`annotations:
+     {db-password: hunter2}`) is judged as before.
 2. **V, value shapes, whatever the key:**
    - a PEM private key;
    - a JWT;
@@ -2441,6 +2449,7 @@ from the v1 suggestion data (which suggestions operators actually accept).
     setting shape under `type` and `kind` keys.
   - Item 3: rule C's fallback looks at the last key's words (`FallbackWords`), and at a generic last key
     (`GenericLastWords`) under a capability-word key with no K hit; the residual is stated.
+  - Item 4: label entries and qualified annotation entries get neither K nor rule C's fallback.
 
 - **2026-12-05, review round 16** (MiMo: 0 Critical, 2 Important, 4 Minor; GLM: 0 Critical, 2 Important, 12 Minor).
   - **SIGTSTP left alone** (GLM I-1): `ControllingTerminal.cs:160-167` and .NET's `pal_signal.c` rule out a SIGTSTP
