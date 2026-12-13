@@ -157,7 +157,7 @@ public static class Detection
         }
         if (context.KubernetesSecret && IsKubernetesDataPath(s.Path, out _))
             hits |= RuleHits.Kubernetes;
-        hits |= CapabilityUrls.Judge(s, context);
+        hits |= CapabilityUrls.Judge(s, context, hits.HasFlag(RuleHits.K));
         return hits;
     }
 

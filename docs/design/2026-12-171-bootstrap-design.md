@@ -576,11 +576,22 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
        3. under a **key path** that holds a capability word: a value holding a URL, a bare listed host or a
           host-looking token (`webhook: ntfy.internal/private-topic`; GLM r11 I1).
 
-          **The fallback.** Any other non-empty **string** scalar under such a key path, sequence entries included
-          (`topic: my-private-topic`, `webhook_path: /services/T000/B000/XXX`), is reported as suspicious, `?`,
-          exit 2.
+          **The fallback** (narrowed by brief B5b, #557, item 3). Any other non-empty **string** scalar holding no
+          white space, sequence entries included, is reported as suspicious, `?`, exit 2, when either:
+          1. the **last key** has a word (D3's `Words`) of `CapabilityUrls.FallbackWords`, each also with one `s`
+             added: `hook`, `webhook`, `callback`, `topic`, `invite`, `share`, `presign`, `presigned`, `signature`,
+             `capability` (`topic: my-private-topic`, `webhook_path: /services/T000/B000/XXX`,
+             `alerts.topics: [team-alerts-7f3a]`); or
+          2. a key **above** the last key has a capability word (below), the last key has a word of
+             `CapabilityUrls.GenericLastWords` (`key`, `keys`, `value`, `data`, `cred`, `creds`; owner decision
+             2026-12-12), and K hits neither the last key nor the pair name (`signing.key: hunter2`). A K-worded key
+             is judged by K, so its exclusions and the reference silencers still hold
+             (`notifications.existingSecret: my-secret` stays silent).
           - It is not stored: a bare word under `trigger`, `share` or `sign` is too often a plain setting
-            (`trigger: on_push`) to store fail-closed, but it is never silent (my call).
+            (`trigger: on_push`) to store fail-closed.
+          - **The residual** (owner decision, reversing v1's "never silent" call for this class): a bare word under a
+            capability path whose last key is neither a fallback word nor a generic word (`signing.hint: hunter2`,
+            `capabilities.drop: [ALL]`, `notifications.logFormat: text`) is silent where rc.1 reported it suspicious.
           - A typed number or boolean (`sign: true`) is not a string and is not reported.
           - The fallback is not a C hit. What silences it is its own column of the precedence table, and nothing
             else (MiMo r13 M-1).
@@ -594,7 +605,9 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
          `burpcollaborator.net`.
      - **Capability words:** a word of the key **path** (any key on it; GLM r9 I5) that starts with one of `hook`,
        `webhook`, `callback`, `catch`, `trigger`, `notif`, `notify`, `topic`, `invite`, `shar`, `sign`, `presign` or
-       `capab`. So `webhooks_url`, `shared_url`, `notifications.url` and `signature_url` all count.
+       `capab`. So `webhooks_url`, `shared_url`, `notifications.url` and `signature_url` all count. Trigger 3 keeps
+       this path-wide list (it needs a URL-shaped value, the fail-closed side); the fallback's second branch uses it
+       over the keys above the last key only (brief B5b, #557, item 3).
      - **What is stored:** the whole value, as for every other hit (#171 decision 5), under the usual derived name.
        It is converted with a marker, and never suggested as a setting.
      - **What keeps it from being converted** (MiMo r10 I4, GLM r10 I6, GLM r12 I1, MiMo r12 F-2). This is stated
@@ -613,9 +626,11 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
        - Trigger 2 stores documentation URLs with a hook word in the path.
        - Trigger 3 stores public callback and notification URLs too. Their repeats then meet F and `elsewhere`.
        - A comment linking a listed host (`docs.ntfy.sh`) is reported `?` on every run until it is edited.
-       - The trigger-3 fallback reports every plain string under a capability-word key path, every run
-         (`triggers: [push]`, `topics: […]`, `signature_algorithm`). The remedy is `exclude_keys`, which also
-         silences trigger-3-only URLs under that word (GLM r12 M5).
+       - The fallback reports every plain string with no white space under a last key with a fallback word, and
+         under a generic last key below a capability-word key, every run (`topics: […]`, `signing.key: x`). The
+         remedy is `exclude_keys`, which also silences trigger-3-only URLs under that word (GLM r12 M5). Since brief
+         B5b (#557), item 3, other keys under a capability path (`triggers: [push]`, `notifications.logFormat`) are
+         not reported.
        - A host-looking token also matches a file-path-shaped value under a capability-word key
          (`callback_path: /var/log/hooks.txt/archive`), which is converted (MiMo r12 F-K).
        - A K-word setting key with a capability word is stored and never suggested, so no rule reaches it.
@@ -2424,6 +2439,8 @@ from the v1 suggestion data (which suggestions operators actually accept).
   - Item 2: references to Secrets and their keys are not stored (the strong and weak reference suffixes,
     `IsReferenceShaped`); `method`, `scheme`, `provider` and `prefix` are built-in last words; the `kubernetes-type`
     setting shape under `type` and `kind` keys.
+  - Item 3: rule C's fallback looks at the last key's words (`FallbackWords`), and at a generic last key
+    (`GenericLastWords`) under a capability-word key with no K hit; the residual is stated.
 
 - **2026-12-05, review round 16** (MiMo: 0 Critical, 2 Important, 4 Minor; GLM: 0 Critical, 2 Important, 12 Minor).
   - **SIGTSTP left alone** (GLM I-1): `ControllingTerminal.cs:160-167` and .NET's `pal_signal.c` rule out a SIGTSTP
