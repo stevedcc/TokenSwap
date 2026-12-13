@@ -192,7 +192,7 @@ public static class ValueShapes
     public static bool HitsValue(string value, IReadOnlyList<string> operatorPrefixes) =>
         Hits(value, operatorPrefixes) || IsBase64Pem(value);
 
-    private static readonly Regex Base64View = new(@"\A[A-Za-z0-9+/_-]{40,}={0,2}\z", Options);
+    private static readonly Regex Base64View = new(@"\A[A-Za-z0-9+/_-]+={0,2}\z", Options);
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     /// <summary>
@@ -202,7 +202,8 @@ public static class ValueShapes
     /// </summary>
     public static bool IsBase64Pem(string value)
     {
-        if (!Base64View.IsMatch(value))
+        // GLM final review I2: 40 characters or more, the padding included.
+        if (value.Length < 40 || !Base64View.IsMatch(value))
             return false;
         var body = value.TrimEnd('=');
         if ((body.Contains('+') || body.Contains('/')) && (body.Contains('-') || body.Contains('_')))
