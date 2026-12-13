@@ -1,3 +1,4 @@
+using TswapCli;
 using System.Text.Json;
 using TswapCore.Extract;
 using Xunit;
@@ -224,6 +225,65 @@ public sealed class SettingNotStoredTests : IDisposable
         Assert.True(Field(f, "a-token", "token_url") == "https://a.example", "no field");
         Assert.Empty(report.GetProperty("possiblySettings").EnumerateArray());
         ExtractVaultTests.NoValue(run, "marker text attaches", M2);
+    }
+
+    // ---------------------------------------------------------------- GLM final review C2: never-suggest agrees with the demotion
+
+    /// <summary><c>auth_host</c> equals the suspicious <c>webhook_name</c>'s value, so it is demoted (stored, K only).</summary>
+    private const string BesideSuspicious = "token: q9z-secret-1\nwebhook_name: idp.example.com\nauth_host: idp.example.com\n";
+
+    /// <summary><c>mirror_token_url</c> is demoted on pass 2 by the value the pass-1 demoted setting stores.</summary>
+    private const string FixedPoint = "password: secretword2\nauth:\n  secretword2_token_url: https://idp.example.com/zzz\nmirror_token_url: https://idp.example.com/zzz\n";
+
+    [UnixTheory(Unix)]
+    [InlineData("beside a suspicious value", BesideSuspicious, "idp.example.com", "auth_host@1", "auth_host")]
+    [InlineData("demoted on pass 2", FixedPoint, "https://idp.example.com/zzz", "mirror_token_url@1", "mirror_token_url")]
+    public void ADemotedSetting_IsNeverSuggest_AndNeverWouldAttach(string row, string yaml, string value, string keyPart, string key)
+    {
+        using var f = new ScanFixture();
+        Plant(f, value, keyPart);
+        var s = DryRun(f, yaml, row, "q9z-secret-1", "secretword2", value);
+
+        Assert.True(Notes(s.Report).Contains(("attach-refused", "never-suggest")), row + ": no never-suggest note");
+        Assert.True(s.Items.All(i => i.GetProperty("action").GetString() != "would-attach"), row + ": would attach");
+        Assert.True(ItemsAt(s.Report, key).Any(i => i.GetProperty("action").GetString() == "converted"), row + ": not converted");
+        Assert.True(WouldAttachLines(s.Text.Out) == 0, row + ": a would-attach line");
+    }
+
+    [LinuxFact]
+    public void ADemotedSetting_RuleAddRefuses()
+    {
+        foreach (var (row, yaml, keyPart) in new[] { ("beside a suspicious value", BesideSuspicious, "auth_host@1"), ("demoted on pass 2", FixedPoint, "mirror_token_url@1") })
+        {
+            using var f = new LocationFixture();
+            f.Write("a.yaml", yaml);
+            var r = f.Read(f.Location("a.yaml", keyPart));
+            Assert.True(r.Error is not null, row + ": not refused");
+            Assert.True(r.Error!.Message.EndsWith(": " + ReportTemplates.LocationRefusalTexts["never-suggest"] + ". Nothing was recorded.",
+                StringComparison.Ordinal), row + ": another text");
+        }
+    }
+
+    /// <summary>
+    /// The real run GLM verified: with a matching entry at <c>auth_host</c>, no field holds the value and nothing is attached;
+    /// the demoted setting gets its stored outcome (converted, as every never-suggest refusal of a stored item does).
+    /// </summary>
+    [UnixFact(Unix)]
+    public void ADemotedSetting_RealRun_NeverAttaches()
+    {
+        using var f = new ScanFixture();
+        Plant(f, "idp.example.com", "auth_host@1");
+        f.Write("a.yaml", BesideSuspicious);
+
+        var run = f.Run("--json", "a.yaml");
+        var report = JsonDocument.Parse(run.Out).RootElement;
+
+        Assert.True(Notes(report).Contains(("attach-refused", "never-suggest")), "no never-suggest note");
+        Assert.True(ScanFixture.Items(report).All(i => i.GetProperty("action").GetString() != "attached"), "attached");
+        Assert.True(Field(f, "a-token", "auth_host") is null, "a field holds the value");
+        Assert.True(!Text(f).Contains("auth_host: idp.example.com\n", StringComparison.Ordinal), "the value is left in the file, not stored");
+        Assert.Contains("a-auth_host", Names(f));
+        ExtractVaultTests.NoValue(run, "demoted real run", "q9z-secret-1", "idp.example.com");
     }
 
     [Fact]

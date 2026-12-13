@@ -305,12 +305,15 @@ public static class SettingShapes
             return true;
         if (KeyWords.LastKey(item.Path) is { } last && redaction.Matches(AttachFieldName(last)))
             return true;
-        // F against the run's other values: planned values and suspicious value scalars', but never its own value; from B3b
+        // F against the run's other values: planned values and suspicious value scalars', but never the item's own; from B3b
         // (D2, controller ruling on GLM r3 minor 2) also every stored key item's text and every stored value's decoding.
-        var others = all.Where(i => i.Source is ItemSource.Value && i.Value is { Length: > 0 } v && v != value
+        // Brief B5b (#557), GLM final review C2: only the item itself is left out (reference identity), as DemoteSettings
+        // does, so another item holding the same value (a suspicious one, or a setting demoted by it) still counts.
+        var others = all.Where(i => !ReferenceEquals(i, item) && i.Source is ItemSource.Value && i.Value is { Length: > 0 }
             && (i.Stored || i.Action is ItemAction.Suspicious)).Select(i => i.Value!)
-            .Concat(all.Where(i => i.Source is ItemSource.Key && i.Stored && i.Value is { Length: > 0 } k && k != value).Select(i => i.Value!))
-            .Concat(all.Where(i => i.Source is not ItemSource.Comment && i.Stored && i.StoredValue is { Length: > 0 } d && d != i.Value && d != value)
+            .Concat(all.Where(i => !ReferenceEquals(i, item) && i.Source is ItemSource.Key && i.Stored && i.Value is { Length: > 0 }).Select(i => i.Value!))
+            .Concat(all.Where(i => !ReferenceEquals(i, item) && i.Source is not ItemSource.Comment && i.Stored
+                    && i.StoredValue is { Length: > 0 } d && d != i.Value)
                 .Select(i => i.StoredValue!))
             .Distinct(StringComparer.Ordinal).ToList();
         return HoldsKnownValue(value, item.Path, others, vault);
