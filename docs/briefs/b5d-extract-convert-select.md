@@ -27,15 +27,16 @@ plain-member redaction) and B5c (list-form env entries and its env-name check). 
 
 1. **IDs.** Every suggestion gets an ID: `s-` and lower-case hex, 4 characters, a hash of its *location* (real file
    path, key path, document, duplicate ordinal), never of its value, line, column or length. When suggestions of one
-   run collide on 4, every member of that collision group widens to 8 (then 16). The ID map is made once per run,
-   after demotion and before any conversion or attach: so IDs are the same in a dry run and a real run over unchanged
+   run collide on 4, every member of that collision group widens to 8 (then 16). The ID map is made once per scan
+   (the prompt's second scan makes its own, at the same point), after demotion and before any conversion or attach: so IDs are the same in a dry run and a real run over unchanged
    files, and converting or attaching one suggestion does not change any other ID in that run (a widened pair stays
    widened). The report shows each suggestion's ID and the exact option that would store it; in `--json` each
    `possiblySettings[]` item gains `id` (`"s-3f9a"`) and `convert` (`"--convert s-3f9a"`).
 2. **`--convert`**, repeatable. An argument whose text, trimmed, starts with `/` is one **full location** and is never
    split (file paths can hold commas and spaces); a full location is always its own `--convert` argument. Its form is
    exactly the attach entries' one, `<absolute real path>#<key path>@<document>[~<ordinal>]` with their escapes, and a
-   malformed one (a relative path included) is refused. Any other argument is split on commas and white space into
+   malformed one is refused with the malformed-location error. A relative path does not start with `/`, so it is not a
+   location: it is refused as "not an ID, `all`, or a full location given as its own --convert value". Any other argument is split on commas and white space into
    pieces, each an ID or `all`; a piece starting with `/` is refused as "a full location must be its own --convert
    value". `all` means every ID of this run's map, including a suggestion an attach entry consumed (decision 5); `all`
    with any ID or location is a usage error, `all` twice is `all`. The same ID or location twice counts once. IDs and
@@ -53,13 +54,18 @@ plain-member redaction) and B5c (list-form env entries and its env-name check). 
    today. Key exclusions and key-only silencers do not stop a conversion; detection hits the value already has are
    kept. Conversion happens in the same step as demotion, before values are collected for redaction: so a converted
    value is redacted as a secret member (containment, ordinary keys included, with its decoded copies; B5a), B5b's
-   demotion runs again over the result, and B5c's env-name check runs after it. No value that is now stored is also a
-   suggestion or an `elsewhere` item, and none appears in a key path, a secret name, a marker or `--json`.
+   demotion runs again over the result, and B5c's env-name check runs after it. The converted item itself, and any
+   suggestion demoted because it holds a value now stored, are each reported once (as converted or left in place),
+   never also as a suggestion or an `elsewhere` item; repeats of the value at *other* locations (a silent key, a
+   comment) are still `elsewhere` items, as B5b requires. No converted value appears in a key path, a secret name, a
+   marker or `--json`.
 5. **An attach entry at the same location:** for a suggestion, `--convert` (by ID, location or `all`) wins for that run:
    the value is converted, no field is written, and the report and `--json` give a note with reason `convert-option`
    where attach notes go today. But for a secret-shaped value under an attach entry (B5b's `never-suggest` case),
    B5b's "remove the entry" warning comes first: everything happens exactly as without `--convert` (the value's fate,
-   the field, the exit code), only that warning is shown.
+   the field, the exit code), only that warning is shown. For any other value that is not a suggestion, named by full
+   location under an attach entry (today's `not-a-setting-key`, `no-shape` or `no-target` cases), the value is
+   converted and the entry's note stays as today.
 6. **The prompt** appears only in a real run on a terminal (stdin and stdout both not redirected), without `--json` or
    `--convert`, when there is at least one suggestion. An agent, a pipe or a script never sees it. It lists the
    suggestions with their IDs on stderr (stdout stays the report) and asks for IDs separated by spaces, `all`, or Enter
@@ -117,11 +123,13 @@ Write tests for at least these; each is something a user would see. Use the exis
 4. Full locations: a silent value and a suspicious value are converted (the suspicious run then exits 0); a file under
    `my dir,x/` is converted from one argument; the second of two same-path scalars is converted by `~2`; refused, each
    with its own error: a JSON `true` and `""`, a YAML unquoted `true` and `null`, `${VAR}`, `{{ .Values.x }}`, a B5c env
-   entry named by index and by name (the error names the ID way), a location naming nothing, a marker, a relative path,
-   and one with no `#`.
+   entry named by index and by name (the error names the ID way), a location naming nothing, a marker, a relative path
+   (the "not an ID" error), one with no `#` (the malformed-location error), and an undecodable JSON string
+   (`"\ud800"`). A suggested B5c env entry converts by its ID, with B5c's `:env` marker.
 4b. Safety of a conversion: a silent value converted by full location whose text an ordinary key elsewhere spells (and
-   another key contains) → redacted in both key paths; a suggestion in a flow mapping converted by ID → stored, left in
-   place, exit 3, no crash; converting a suggestion whose value appears in a B5c env entry's variable name → that entry
+   another key contains) → redacted in both key paths; a suggestion in a flow mapping converted by ID, and a silent
+   value in a flow mapping converted by full location → each stored, left in place, exit 3, no crash; the same value
+   also in a comment elsewhere → that comment is still an `elsewhere` item; converting a suggestion whose value appears in a B5c env entry's variable name → that entry
    left in place (exit 3), and the value in no output, marker or secret name.
 5. `token_url` with the same value in two files: `--convert` one → both stored, no suggestion, no `elsewhere` item.
 6. Errors, each exit 1, files and vault unchanged, the typed marker in no output: an unknown ID, a stale ID, a bad
@@ -162,3 +170,7 @@ for full locations.
   full-location grammar, unrewritable conversions, the attach case's value fate and stale IDs). Decisions 1 to 5,
   the prompt's separators, stale IDs and acceptance tests 1, 3, 4, 4b and 7 extended. Lesson for the experiment: some
   of the detailed brief's "implementation detail" was safety in disguise; it is now stated as outcomes.
+- 2026-12-13 r3: round 2 (GLM: ready, three Minors; MiMo: not ready, one Important). Decision 4's last sentence no
+  longer forbids `elsewhere` items for repeats elsewhere (MiMo 1, GLM 3); a relative path's error class (GLM 1, MiMo 2);
+  non-suggestions under an attach entry (MiMo 4); the ID map per scan (MiMo 5); acceptance rows for a full-location
+  flow value, an undecodable value, an `elsewhere` repeat and an env entry by ID (GLM 2, MiMo 3).
