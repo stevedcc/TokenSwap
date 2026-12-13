@@ -2478,6 +2478,7 @@ from the v1 suggestion data (which suggestions operators actually accept).
   - Item 4: label entries and qualified annotation entries get neither K nor rule C's fallback.
   - Item 5: placeholders, configuration words and counts are K-only silencers.
   - Item 6: `key data` is a built-in K pair, and V has a base64 PEM view for value scalars.
+  - Item 7: no change to `elsewhere`; a test pins that common words no longer cascade (item 2's reference rule).
 
 - **2026-12-05, review round 16** (MiMo: 0 Critical, 2 Important, 4 Minor; GLM: 0 Critical, 2 Important, 12 Minor).
   - **SIGTSTP left alone** (GLM I-1): `ControllingTerminal.cs:160-167` and .NET's `pal_signal.c` rule out a SIGTSTP
