@@ -2486,6 +2486,8 @@ from the v1 suggestion data (which suggestions operators actually accept).
   - Item 6: `key data` is a built-in K pair, and V has a base64 PEM view for value scalars.
   - Item 7: no change to `elsewhere`; a test pins that common words no longer cascade (item 2's reference rule).
   - Item 8: an own-line PEM private-key header in a YAML comment is suspicious only with a body line in its block.
+  - Item 9: the in-suite chart corpus (`ChartShapesTests`) is green: five converted, three settings suggested, nothing
+    else, exit 0.
 
 - **2026-12-05, review round 16** (MiMo: 0 Critical, 2 Important, 4 Minor; GLM: 0 Critical, 2 Important, 12 Minor).
   - **SIGTSTP left alone** (GLM I-1): `ControllingTerminal.cs:160-167` and .NET's `pal_signal.c` rule out a SIGTSTP

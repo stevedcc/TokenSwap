@@ -324,7 +324,7 @@ public class ChartShapesTests
         Assert.True(Mark5.Length == 40, "the ghp_ fixture is not 4 + 36 characters");
     }
 
-    [Fact(Skip = "B5b: green after item 9")]
+    [Fact]
     public void TheCorpus_FiveSecretsThreeSettingsNothingElse()
     {
         using var f = new ScanFixture();
