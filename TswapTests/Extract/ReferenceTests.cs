@@ -28,9 +28,15 @@ public sealed class ReferenceTests
         Assert.True(j.Hits is RuleHits.None && j.Action is ItemAction.None, $"{yaml}: {j}");
     }
 
-    /// <summary>The four new built-in last words: the built-in row silences the K hit, as for <c>name</c> and <c>ref</c>.</summary>
+    /// <summary>
+    /// The four new built-in last words: the built-in row silences the K hit, as for <c>name</c> and <c>ref</c>. Item 5:
+    /// <c>md5</c> is a configuration word, silent before the row is reached, so the method row is <c>authMethod: scram-x</c>.
+    /// </summary>
+    [Fact]
+    public void AuthMethodMd5_IsSilent() => Assert.True(Judge("authMethod: md5\n").Action is ItemAction.None, Judge("authMethod: md5\n").ToString());
+
     [Theory]
-    [InlineData("authMethod: md5")]
+    [InlineData("authMethod: scram-x")]
     [InlineData("tokenProvider: vault")]
     [InlineData("secretPrefix: myapp")]
     [InlineData("passwordScheme: sha512-crypt")]

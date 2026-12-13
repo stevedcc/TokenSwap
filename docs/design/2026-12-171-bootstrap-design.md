@@ -518,6 +518,23 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
        with it (`client secret` stays K), and the value is reference-shaped with at least two parts, the last one of
        `secret`, `secrets`, `tls`, `cert`, `certs`, `creds` or `credentials` (`tlsSecret: web-tls`; `secret: app-key`
        is still converted).
+   - **Placeholders, configuration words and counts** (brief B5b, #557, item 5). K-only silencers too, after the
+     reference suffixes, and not value exclusions: V, entropy, the Kubernetes data rule and C still fire on such a value.
+     - **Placeholders:** the whole value, untrimmed, is one character of `X`, `x`, `*`, `.`, `#`, `?`, `-` repeated at
+       least 4 times (ASCII only; `XXxx` doesn't match); or `<` + an ASCII letter + 0 to 60 of `[A-Za-z _-]` + `>`; or at
+       most 64 characters of `[A-Za-z _-]` starting `your`, `Your` or `YOUR` and then `-`, `_` or a space, or `your` or
+       `Your` and then an upper-case letter (`YourPingdomApiToken`; not `YOURPASSWORD` or `yourock`); or, ignoring case
+       once `-`, `_` and spaces are removed, `changeme`, `changeit`, `replaceme`, `todo`, `tbd`, `fixme`, `placeholder`,
+       `redacted` or `notset`.
+     - **Configuration words:** the whole value, ignoring case, is `none`, `required`, `optional`, `disabled`,
+       `enabled`, `plain`, `basic`, `bearer`, `digest`, `oauth`, `oauth2`, `oidc`, `ldap`, `saml`, `kerberos`, `ntlm`,
+       `jwt`, `md5`, `scram-sha-256`, `scram-sha-1`, `trust`, `peer`, `ident`, `cert`, `tls`, `ssl`, `mtls`,
+       `anonymous`, `internal`, `external`, `default`, `auto`, `local`, `any` or `all`. Under a setting key these are
+       settings first (`token_type: bearer`).
+     - **Counts:** a JSON number, or a YAML plain scalar typed as a number, under a last key whose last word is not a
+       setting word and that has one of `num`, `number`, `max`, `min`, `size`, `limit`, `length`, `len`, `age`,
+       `retries`, `attempts`, `bits`, `rounds`, `iterations`, `cost`, `workers`, `threads`, `capacity`
+       (`maxTokens: 4096`; `pin: 1234` is still converted).
    - **Well-formed references** (MiMo r6 I2). Only these count, so wrapping a payload in placeholder syntax can't
      silence it:
      - the whole value is `${NAME}`, where `NAME` matches `[A-Za-z_][A-Za-z0-9_.-]*`;
@@ -2450,6 +2467,7 @@ from the v1 suggestion data (which suggestions operators actually accept).
   - Item 3: rule C's fallback looks at the last key's words (`FallbackWords`), and at a generic last key
     (`GenericLastWords`) under a capability-word key with no K hit; the residual is stated.
   - Item 4: label entries and qualified annotation entries get neither K nor rule C's fallback.
+  - Item 5: placeholders, configuration words and counts are K-only silencers.
 
 - **2026-12-05, review round 16** (MiMo: 0 Critical, 2 Important, 4 Minor; GLM: 0 Critical, 2 Important, 12 Minor).
   - **SIGTSTP left alone** (GLM I-1): `ControllingTerminal.cs:160-167` and .NET's `pal_signal.c` rule out a SIGTSTP

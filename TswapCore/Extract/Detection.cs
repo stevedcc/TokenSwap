@@ -130,6 +130,10 @@ public static class Detection
         // Brief B5b (#557), item 2: a K-only reference to a Secret or a key in one is silent (Hits None: the value goes to N).
         if (hits == RuleHits.K && s.Value is { } reference && Exclusions.IsSecretReference(lastKeyWords, reference))
             return Judgement.Nothing;
+        // Brief B5b (#557), item 5: K-only placeholders, configuration words and counts are silent (not value exclusions).
+        if (hits == RuleHits.K && s.Value is { } word
+            && (Exclusions.IsPlaceholder(word) || Exclusions.IsConfigurationWord(word) || Exclusions.IsCount(s, lastKeyWords)))
+            return Judgement.Nothing;
         return judgement;
     }
 

@@ -97,6 +97,61 @@ public static class Exclusions
         return parts.Length >= 2 && WeakLastParts.Contains(parts[^1]);
     }
 
+    private static readonly Regex RepeatedPlaceholder = new(@"\A(?:X{4,}|x{4,}|\*{4,}|\.{4,}|#{4,}|\?{4,}|-{4,})\z", Options);
+    private static readonly Regex AngledPlaceholder = new(@"\A<[A-Za-z][A-Za-z _-]{0,60}>\z", Options);
+    private static readonly Regex YourPlaceholder = new(@"\A(?:(?:your|Your|YOUR)[-_ ]|(?:your|Your)[A-Z])", Options);
+
+    private static readonly string[] PlaceholderWords =
+        ["changeme", "changeit", "replaceme", "todo", "tbd", "fixme", "placeholder", "redacted", "notset"];
+
+    private static readonly string[] ConfigurationWords =
+    [
+        "none", "required", "optional", "disabled", "enabled", "plain",
+        "basic", "bearer", "digest", "oauth", "oauth2", "oidc", "ldap", "saml", "kerberos", "ntlm", "jwt", "md5", "scram-sha-256",
+        "scram-sha-1", "trust", "peer", "ident", "cert", "tls", "ssl", "mtls", "anonymous",
+        "internal", "external", "default", "auto", "local", "any", "all",
+    ];
+
+    private static readonly string[] QuantityWords =
+    [
+        "num", "number", "max", "min", "size", "limit", "length", "len", "age", "retries", "attempts", "bits", "rounds", "iterations",
+        "cost", "workers", "threads", "capacity",
+    ];
+
+    /// <summary>
+    /// Brief B5b (#557), item 5: the whole value, untrimmed, is a placeholder: one of <c>X x * . # ? -</c> repeated at least
+    /// four times; <c>&lt;</c> a letter and up to 60 of <c>[A-Za-z _-]</c> <c>&gt;</c>; at most 64 of <c>[A-Za-z _-]</c>
+    /// starting <c>your</c>/<c>Your</c>/<c>YOUR</c> and <c>-</c>, <c>_</c> or a space, or <c>your</c>/<c>Your</c> and an
+    /// upper-case letter; or a placeholder word, ignoring case once <c>-</c>, <c>_</c> and spaces are removed.
+    /// </summary>
+    public static bool IsPlaceholder(string value)
+    {
+        if (RepeatedPlaceholder.IsMatch(value) || AngledPlaceholder.IsMatch(value))
+            return true;
+        if (value.Length <= 64 && value.All(c => char.IsAsciiLetter(c) || c is ' ' or '_' or '-') && YourPlaceholder.IsMatch(value))
+            return true;
+        var bare = value.Replace("-", "").Replace("_", "").Replace(" ", "");
+        return PlaceholderWords.Any(w => w.Equals(bare, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Brief B5b (#557), item 5: the whole value, ignoring case, is a configuration word.</summary>
+    public static bool IsConfigurationWord(string value) =>
+        ConfigurationWords.Any(w => w.Equals(value, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Brief B5b (#557), item 5: a count: a JSON number or a YAML plain scalar typed as a number, under a last key whose
+    /// last word is not a setting word (those are item 1's) and that has a quantity word.
+    /// </summary>
+    public static bool IsCount(ScannedScalar s, IReadOnlyList<string> lastKeyWords)
+    {
+        if (s.Value is not { } value || lastKeyWords.Count == 0 || SettingShapes.IsSettingKey(lastKeyWords)
+            || !lastKeyWords.Any(QuantityWords.Contains))
+            return false;
+        if (s.JsonType is { } type)
+            return type is JsonTokenType.Number;
+        return s.Style is ScannedStyle.Plain && PlainScalarTypes.IsTyped(value) && !PlainScalarTypes.IsNullOrBool(value);
+    }
+
     private static readonly string[] BuiltInLastWords = ["name", "ref", "file", "path", "method", "scheme", "provider", "prefix"];
 
     /// <summary>
