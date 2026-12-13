@@ -47,7 +47,8 @@ equal); `dotnet restore -r <rid>` replaces that list and fails a locked restore,
 never regenerate the lock file to make it pass.
 
 Tests live in `TswapTests/`. On Linux/macOS use
-`./runtests.sh` (`--unit` for in-process tests, ~5 s; `--e2e` for the end-to-end smoke
+`./runtests.sh` (`--unit` for in-process tests, about 13,400 of them: 13 to 15 minutes; run a filtered
+`dotnet test --filter` while working and the whole suite once per task; `--e2e` for the end-to-end smoke
 tests that spawn the built binary; no flag runs both). `--perf` runs `Category=Perf`, the wall-clock
 budgets (the Argon2 KDFs; the redaction throughput also needs `TSWAP_PERF=1`), which every default
 and CI run leaves out (#300): run it on the owner's machines before a release and after any change
