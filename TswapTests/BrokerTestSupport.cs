@@ -311,11 +311,15 @@ public sealed class BrokerHarness : IAsyncDisposable
     public static uint MyUid => new UnixOwnership().EffectiveUid;
 
     /// <summary>
-    /// Root's uid as this process sees it (Linux). On a host, or in a user namespace that maps uid 0, it is 0. In a user
-    /// namespace that doesn't map root (an unprivileged bubblewrap sandbox, such as the agent sandbox's verify), files and
-    /// processes owned by root show as the kernel's overflow uid (<c>/proc/sys/kernel/overflowuid</c>, normally 65534),
-    /// so a test that checks for root ownership compares with this. Read from <c>/proc/self/uid_map</c>, not from a
-    /// path's owner: inside bubblewrap <c>/</c> is a tmpfs owned by the sandbox user (PR #562 review, GLM).
+    /// The uid that root-owned files and processes show as here (Linux), for tests that check for root ownership. It
+    /// returns 0 when this namespace maps some uid to uid 0 inside it, and the kernel's overflow uid
+    /// (<c>/proc/sys/kernel/overflowuid</c>, normally 65534) otherwise. That matches root ownership in the two places
+    /// these tests run: on a host (0), and in a user namespace without uid 0, such as the agent sandbox's unprivileged
+    /// bubblewrap (root-owned entries show as the overflow uid). In a namespace that maps uid 0 to a non-root user
+    /// (rootless podman, <c>uid_map</c> line <c>0 &lt;the user's uid&gt; 1</c>) it returns 0, yet root-owned entries
+    /// still show as the overflow uid there, because real root isn't mapped: tests that use it are not meant for that
+    /// environment. Read from <c>/proc/self/uid_map</c>, not from a path's owner: inside bubblewrap <c>/</c> is a tmpfs
+    /// owned by the sandbox user (PR #562 review, GLM).
     /// </summary>
     public static uint VisibleRootUid
     {
