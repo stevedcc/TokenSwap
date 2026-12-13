@@ -220,11 +220,12 @@ public static class ExtractScan
 
         var s = new List<string>();
         var n = new List<string>();
+        var quiet = new List<string>();
         var raw = new List<RawItem>();
         foreach (var file in judged)
-            Collect(file, s, n, raw);
+            Collect(file, s, n, quiet, raw);
 
-        var redaction = new OutputRedaction(s, n, ReferenceEquals(vault, ExtractVault.Empty) ? null : vault.ContainsStored);
+        var redaction = new OutputRedaction(s, n, ReferenceEquals(vault, ExtractVault.Empty) ? null : vault.ContainsStored, quiet);
         var items = new List<ExtractItem>();
         var names = new Dictionary<string, Named>(StringComparer.Ordinal);
         var taken = new HashSet<string>(vault.LiveNames, StringComparer.Ordinal);
@@ -543,8 +544,11 @@ public static class ExtractScan
         return j.Judgement.Stored ? StoredValueOf(j.Scalar, j.Context!) : null;
     }
 
-    /// <summary>The run's raw items and S and N members from one file's judgements.</summary>
-    private static void Collect(FileJudgement file, List<string> s, List<string> n, List<RawItem> raw)
+    /// <summary>
+    /// The run's raw items and S, N and quiet members from one file's judgements (brief B5a, D2: a value with a hit goes
+    /// into S when its judgement is an item, into the quiet list otherwise, each with the same additions).
+    /// </summary>
+    private static void Collect(FileJudgement file, List<string> s, List<string> n, List<string> quiet, List<RawItem> raw)
     {
         var entry = file.Entry;
         var fileItems = new List<RawItem>();
@@ -565,13 +569,14 @@ public static class ExtractScan
             {
                 if (judgement.Hits is not RuleHits.None)
                 {
-                    s.Add(value);
+                    var members = judgement.IsItem ? s : quiet;
+                    members.Add(value);
                     foreach (var copy in ValueShapes.Copies(value).Skip(1))
                         if (copy.Text != value && copy.Text.Length > 0)
-                            s.Add(copy.Text);
+                            members.Add(copy.Text);
                     if (judgement.Hits.HasFlag(RuleHits.Kubernetes) && Detection.IsKubernetesDataPath(scalar.Path, out var underData) && underData
                         && StrictBase64Utf8(value) is { Length: > 0 } decoded)
-                        s.Add(decoded);
+                        members.Add(decoded);
                 }
                 else
                 {

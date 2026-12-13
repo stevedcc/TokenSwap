@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Text;
+using System.Text.RegularExpressions;
 using TswapCore.Fingerprints;
 
 namespace TswapCore.Extract;
@@ -71,6 +72,11 @@ public sealed class RedactedText
 /// <see cref="NameForm"/>. A component is compared raw and in <see cref="NameForm"/>, in D4's percent-decoded and
 /// format-free copies too ("D7's comparisons"). Each key segment and name part is judged on its own, then the rendered
 /// component is re-checked with every replacement, generated text and path read as a break.
+/// Brief B5a (#557), D1 and D2: the members are secret (S: what this run stores, leaves in place or flags, plus stored
+/// values) or plain (N, and the quiet list: hit values that are no item). <see cref="Matches(string)"/> counts both; in
+/// <see cref="KeyPath"/> and <see cref="NameParts"/> an ordinary key segment (<see cref="IsOrdinaryKey"/>) is judged
+/// against secret members only, and the whole re-check runs secret members over every segment and plain members over
+/// the non-ordinary segments.
 /// </summary>
 public sealed class OutputRedaction
 {
@@ -83,44 +89,102 @@ public sealed class OutputRedaction
     /// <summary>The break a mask is read as in a raw re-check: <see cref="TokenBoundary.IsDelimited"/> reads it as a non-word neighbour.</summary>
     private const char Break = '￿';
 
-    private readonly Dictionary<string, bool> _raw = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, bool> _named = new(StringComparer.Ordinal);
-    private readonly SearchValues<string>? _rawSearch;
-    private readonly SearchValues<string>? _namedSearch;
+    private readonly MemberSet _all = new();
+    private readonly MemberSet _secret = new();
+    private readonly MemberSet _plain = new();
     private readonly Func<string, bool>? _containsStored;
 
     /// <summary>A run with no members: nothing matches (paths, fixed text).</summary>
     public static OutputRedaction Empty { get; } = new([], []);
 
-    /// <param name="s">S: hit values (and the other S members), matched by containment.</param>
-    /// <param name="n">N: no-hit values, matched only as a whole token.</param>
+    /// <summary>
+    /// Brief B5a (#557), D1: an ordinary key, at most 40 ASCII letters with single <c>.</c>, <c>_</c> or <c>-</c> between runs
+    /// (checked on the segment's raw text).
+    /// </summary>
+    private static readonly Regex OrdinaryKeyPattern = new(@"\A[A-Za-z]+(?:[._-][A-Za-z]+)*\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    /// <summary>D1's cap: a longer letters-only key is judged as today.</summary>
+    public const int OrdinaryKeyMaxLength = 40;
+
+    /// <param name="s">S: secret members (hit values that are items, keys with a hit, comment matches), matched by containment.</param>
+    /// <param name="n">N: no-hit values, plain members matched only as a whole token.</param>
     /// <param name="containsStored">
     /// Brief B3a (#171), D4: whether a text holds a stored value (the vault's <see cref="IExtractVault.ContainsStored"/>),
     /// asked of a component's raw text and of D4's decoded copies; null: none.
     /// </param>
-    public OutputRedaction(IEnumerable<string> s, IEnumerable<string> n, Func<string, bool>? containsStored = null)
+    /// <param name="quiet">
+    /// Brief B5a (#557), D2: hit values whose judgement is no item (a Silent cell), plain members matched by containment.
+    /// </param>
+    public OutputRedaction(IEnumerable<string> s, IEnumerable<string> n, Func<string, bool>? containsStored = null, IEnumerable<string>? quiet = null)
     {
         _containsStored = containsStored;
         foreach (var member in s.Where(m => m.Length > 0))
-            Add(member, contained: true);
+        {
+            Add(_all, member, contained: true);
+            Add(_secret, member, contained: true);
+        }
+        foreach (var member in (quiet ?? []).Where(m => m.Length > 0))
+        {
+            Add(_all, member, contained: true);
+            Add(_plain, member, contained: true);
+        }
         foreach (var member in n.Where(m => m.Length > 0))
-            Add(member, contained: false);
-        if (_raw.Count > 0)
-            _rawSearch = SearchValues.Create(_raw.Keys.ToArray(), StringComparison.OrdinalIgnoreCase);
-        if (_named.Count > 0)
-            _namedSearch = SearchValues.Create(_named.Keys.ToArray(), StringComparison.OrdinalIgnoreCase);
+        {
+            Add(_all, member, contained: false);
+            Add(_plain, member, contained: false);
+        }
+        // D2: a form in both classes counts as secret (the secret pass sees more of the text than the plain pass).
+        _plain.RemoveAll(_secret);
+        _all.Seal();
+        _secret.Seal();
+        _plain.Seal();
     }
 
-    private void Add(string member, bool contained)
+    private static void Add(MemberSet set, string member, bool contained)
     {
         foreach (var form in Forms(member))
         {
-            _raw[form] = contained || (_raw.TryGetValue(form, out var c) && c);
+            set.Raw[form] = contained || (set.Raw.TryGetValue(form, out var c) && c);
             var named = NameForm(form);
             if (named.Length > 0)
-                _named[named] = contained || (_named.TryGetValue(named, out var d) && d);
+                set.Named[named] = contained || (set.Named.TryGetValue(named, out var d) && d);
         }
     }
+
+    /// <summary>One class of members: each form raw (ignoring case) and in <see cref="NameForm"/>, with whether it is matched by containment.</summary>
+    private sealed class MemberSet
+    {
+        public readonly Dictionary<string, bool> Raw = new(StringComparer.OrdinalIgnoreCase);
+        public readonly Dictionary<string, bool> Named = new(StringComparer.Ordinal);
+        public SearchValues<string>? RawSearch { get; private set; }
+        public SearchValues<string>? NamedSearch { get; private set; }
+        public bool IsEmpty => RawSearch is null && NamedSearch is null;
+
+        public void RemoveAll(MemberSet other)
+        {
+            foreach (var form in other.Raw.Keys)
+                Raw.Remove(form);
+            foreach (var form in other.Named.Keys)
+                Named.Remove(form);
+        }
+
+        public void Seal()
+        {
+            if (Raw.Count > 0)
+                RawSearch = SearchValues.Create(Raw.Keys.ToArray(), StringComparison.OrdinalIgnoreCase);
+            if (Named.Count > 0)
+                NamedSearch = SearchValues.Create(Named.Keys.ToArray(), StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    /// <summary>
+    /// Brief B5a (#557), D1: whether <paramref name="segmentText"/> is an ordinary key: ASCII letters with single <c>.</c>,
+    /// <c>_</c> or <c>-</c> between runs, at most <see cref="OrdinaryKeyMaxLength"/> characters. Such a key segment is
+    /// judged in <see cref="KeyPath"/> and <see cref="NameParts"/> against secret members and stored values only.
+    /// </summary>
+    public static bool IsOrdinaryKey(string segmentText) =>
+        segmentText.Length <= OrdinaryKeyMaxLength && OrdinaryKeyPattern.IsMatch(segmentText);
 
     /// <summary>A member's forms: itself, its NFC and NFD forms, and <see cref="SecretVariants.For"/>'s texts.</summary>
     internal static IEnumerable<string> Forms(string member)
@@ -151,45 +215,60 @@ public sealed class OutputRedaction
 
     /// <summary>
     /// Whether D7's comparisons find a member in <paramref name="component"/> (raw and NameForm, in each of D4's copies),
-    /// or, from B3a (D4), the vault finds a stored value in it or in either decoded copy.
+    /// or, from B3a (D4), the vault finds a stored value in it or in either decoded copy. Every member class counts.
     /// </summary>
-    public bool Matches(string component)
+    public bool Matches(string component) => Matches(component, _all);
+
+    /// <summary>Brief B5a (#557), D2: <see cref="Matches(string)"/> over secret members and stored values only.</summary>
+    private bool MatchesSecret(string component) => Matches(component, _secret);
+
+    /// <summary>D2: an ordinary key segment is judged against secret members only, any other with <see cref="Matches(string)"/>.</summary>
+    private bool MatchesSegment(string text, bool ordinary) => ordinary ? MatchesSecret(text) : Matches(text);
+
+    private bool Matches(string component, MemberSet set)
     {
-        if (component.Length == 0 || (_rawSearch is null && _namedSearch is null && _containsStored is null))
+        if (component.Length == 0 || (set.IsEmpty && _containsStored is null))
             return false;
         foreach (var copy in ValueShapes.Copies(component))
         {
             if (_containsStored is not null && _containsStored(copy.Text))
                 return true;
-            if (Find(copy.Text, _raw, _rawSearch))
+            if (Find(copy.Text, set.Raw, set.RawSearch))
                 return true;
-            if (Find(NameForm(copy.Text), _named, _namedSearch))
+            if (Find(NameForm(copy.Text), set.Named, set.NamedSearch))
                 return true;
         }
         return false;
     }
 
-    /// <summary>The whole re-check: <paramref name="masked"/> holds <see cref="Break"/> where generated text or a path stands.</summary>
-    private bool MatchesMasked(string masked)
+    /// <summary>
+    /// The whole re-check, D2's two passes: secret members and stored values over <paramref name="masked"/> (every segment
+    /// visible), then, when <paramref name="runPlain"/>, plain members over <paramref name="plainMasked"/> (ordinary
+    /// segments and the separators beside them masked). Each holds <see cref="Break"/> where generated text or a path stands.
+    /// </summary>
+    private bool MatchesWhole(string masked, string plainMasked, bool runPlain) =>
+        MatchesMasked(masked, _secret, _containsStored) || (runPlain && MatchesMasked(plainMasked, _plain, null));
+
+    private static bool MatchesMasked(string masked, MemberSet set, Func<string, bool>? containsStored)
     {
-        if (_rawSearch is null && _namedSearch is null && _containsStored is null)
+        if (set.IsEmpty && containsStored is null)
             return false;
         foreach (var copy in ValueShapes.Copies(masked))
         {
             // B3a (D4, fail-closed): a stored value across two segments of the rendered text, per unmasked run.
-            if (_containsStored is not null && copy.Text.Split(Break).Any(run => run.Length > 0 && _containsStored(run)))
+            if (containsStored is not null && copy.Text.Split(Break).Any(run => run.Length > 0 && containsStored(run)))
                 return true;
-            if (Find(copy.Text, _raw, _rawSearch))
+            if (Find(copy.Text, set.Raw, set.RawSearch))
                 return true;
             // NameForm per unmasked run, so a mask can't bridge two runs.
             foreach (var run in copy.Text.Split(Break))
-                if (Find(NameForm(run), _named, _namedSearch))
+                if (Find(NameForm(run), set.Named, set.NamedSearch))
                     return true;
         }
         return false;
     }
 
-    /// <summary>Every occurrence a search finds: S (contained) matches at once, N only where delimited.</summary>
+    /// <summary>Every occurrence a search finds: contained forms match at once, the others only where delimited.</summary>
     private static bool Find(string text, Dictionary<string, bool> forms, SearchValues<string>? search)
     {
         if (search is null || text.Length == 0)
@@ -250,70 +329,95 @@ public sealed class OutputRedaction
     private const string KeyEscapes = "\\.#[]~@";
 
     /// <summary>
+    /// Brief B5a (#557), D2: how a key segment or name part was rendered, for the plain pass's mask: an index, a text
+    /// segment printed as itself that is not an ordinary key (<see cref="Plain"/>) or is one (<see cref="Ordinary"/>), or a
+    /// replacement.
+    /// </summary>
+    private enum SegmentState { Index, Plain, Ordinary, Replaced }
+
+    /// <summary>
     /// D7's key-path text: text segments joined by <c>.</c>, indices <c>[n]</c>, escapes in a key's text; a matching or
     /// undecodable segment <c>[key]</c>, a complex one <c>[complex]</c>, an alias <c>[alias]</c>; the empty path
     /// <c>(root)</c>. <paramref name="keyItem"/> appends a key item's <c>[key]</c>. <paramref name="suffix"/> adds a
-    /// location key's <c>@document</c> and <c>~N</c> (generated).
+    /// location key's <c>@document</c> and <c>~N</c> (generated). Brief B5a, D1 and D2: an ordinary key segment is judged
+    /// against secret members only.
     /// </summary>
     public RedactedText KeyPath(KeyPath path, bool keyItem = false, string? suffix = null)
     {
         var parts = new List<RedactedPart>();
         var masked = new StringBuilder();
+        var plainMasked = new StringBuilder();
         var segments = path.Segments();
         if (segments.Count == 0 && !keyItem)
         {
             parts.Add(new(RedactedPartKind.Generated, "(root)"));
-            return Finish(parts, masked, suffix, "[key]");
+            return Finish(parts, masked, plainMasked, false, suffix, "[key]");
+        }
+        var states = new SegmentState[segments.Count];
+        for (var i = 0; i < segments.Count; i++)
+        {
+            var segment = segments[i];
+            states[i] = segment.Index is not null ? SegmentState.Index
+                : segment.Text is { } text && IsOrdinaryKey(text) is var ordinary && !MatchesSegment(text, ordinary)
+                    ? ordinary ? SegmentState.Ordinary : SegmentState.Plain
+                    : SegmentState.Replaced;
         }
         var first = true;
-        foreach (var segment in segments)
+        for (var i = 0; i < segments.Count; i++)
         {
+            var segment = segments[i];
             if (segment.Index is { } index)
             {
-                Add(parts, masked, RedactedPartKind.Generated, $"[{index}]");
+                Add(parts, masked, plainMasked, RedactedPartKind.Generated, $"[{index}]", false);
                 first = false;
                 continue;
             }
+            // D2: a separator is visible to the plain pass only between two non-ordinary segments printed as themselves.
             if (!first)
-                Add(parts, masked, RedactedPartKind.Fixed, ".");
+                Add(parts, masked, plainMasked, RedactedPartKind.Fixed, ".", states[i - 1] is SegmentState.Plain && states[i] is SegmentState.Plain);
             first = false;
-            if (segment.Text is { } text && !Matches(text))
+            if (states[i] is SegmentState.Plain or SegmentState.Ordinary)
             {
-                foreach (var ch in text)
+                var visible = states[i] is SegmentState.Plain;
+                foreach (var ch in segment.Text!)
                 {
                     if (KeyEscapes.Contains(ch))
-                        Add(parts, masked, RedactedPartKind.Fixed, "\\");
-                    Add(parts, masked, RedactedPartKind.File, ch.ToString());
+                        Add(parts, masked, plainMasked, RedactedPartKind.Fixed, "\\", visible);
+                    Add(parts, masked, plainMasked, RedactedPartKind.File, ch.ToString(), visible);
                 }
             }
             else
             {
                 var replacement = segment.Complex ? "[complex]" : segment.Alias ? "[alias]" : "[key]";
-                Add(parts, masked, RedactedPartKind.Generated, replacement);
+                Add(parts, masked, plainMasked, RedactedPartKind.Generated, replacement, false);
             }
         }
         if (keyItem)
         {
             if (!first)
-                Add(parts, masked, RedactedPartKind.Fixed, ".");
-            Add(parts, masked, RedactedPartKind.Generated, "[key]");
+                Add(parts, masked, plainMasked, RedactedPartKind.Fixed, ".", false);
+            Add(parts, masked, plainMasked, RedactedPartKind.Generated, "[key]", false);
         }
-        return Finish(parts, masked, suffix, "[key]");
+        return Finish(parts, masked, plainMasked, states.Contains(SegmentState.Plain), suffix, "[key]");
     }
 
-    private static void Add(List<RedactedPart> parts, StringBuilder masked, RedactedPartKind kind, string text)
+    private static void Add(List<RedactedPart> parts, StringBuilder masked, StringBuilder plainMasked, RedactedPartKind kind, string text,
+        bool plainVisible)
     {
         if (kind is RedactedPartKind.File && parts.Count > 0 && parts[^1].Kind is RedactedPartKind.File)
             parts[^1] = parts[^1] with { Text = parts[^1].Text + text };
         else
             parts.Add(new(kind, text));
-        masked.Append(kind is RedactedPartKind.File or RedactedPartKind.Fixed ? text : Break.ToString());
+        var shown = kind is RedactedPartKind.File or RedactedPartKind.Fixed;
+        masked.Append(shown ? text : Break.ToString());
+        plainMasked.Append(shown && plainVisible ? text : Break.ToString());
     }
 
-    /// <summary>The whole re-check, then <see cref="Validation.TerminalSafeLine"/> per part.</summary>
-    private RedactedText Finish(List<RedactedPart> parts, StringBuilder masked, string? suffix, string whole)
+    /// <summary>The whole re-check (D2's two passes), then <see cref="Validation.TerminalSafeLine"/> per part.</summary>
+    private RedactedText Finish(List<RedactedPart> parts, StringBuilder masked, StringBuilder plainMasked, bool runPlain, string? suffix,
+        string whole)
     {
-        if (parts.Any(p => p.Kind is RedactedPartKind.File) && MatchesMasked(masked.ToString()))
+        if (parts.Any(p => p.Kind is RedactedPartKind.File) && MatchesWhole(masked.ToString(), plainMasked.ToString(), runPlain))
             parts = [new(RedactedPartKind.Generated, whole)];
         var safe = parts.Select(p => p.Kind is RedactedPartKind.File ? p with { Text = Safe(p.Text) } : p).ToList();
         if (suffix is not null)
@@ -324,50 +428,61 @@ public sealed class OutputRedaction
     /// <summary>
     /// D7's name parts (a key path's segments as name parts, <c>key</c> for a redacted or unprintable segment, an index's
     /// number), each judged, then the whole key-derived part re-checked; a surviving form makes it one <c>key</c>.
-    /// Returns the rendered parts (not yet joined to the stem).
+    /// Returns the rendered parts (not yet joined to the stem). Brief B5a, D1 and D2: an ordinary key segment (and its
+    /// name form) is judged against secret members only.
     /// </summary>
-    public IReadOnlyList<RedactedPart> NameParts(KeyPath path)
+    public IReadOnlyList<RedactedPart> NameParts(KeyPath path) =>
+        Assemble(NameUnits(path.Segments())) ?? [new(RedactedPartKind.Generated, "key")];
+
+    /// <summary>Each segment's name part and how it was rendered.</summary>
+    private List<(RedactedPart Part, SegmentState State)> NameUnits(IEnumerable<KeySegment> segments)
     {
-        var parts = new List<RedactedPart>();
-        var masked = new StringBuilder();
-        foreach (var segment in path.Segments())
+        var units = new List<(RedactedPart, SegmentState)>();
+        foreach (var segment in segments)
         {
-            if (parts.Count > 0)
-            {
-                parts.Add(new(RedactedPartKind.Fixed, "-"));
-                masked.Append('-');
-            }
             if (segment.Index is { } index)
             {
-                parts.Add(new(RedactedPartKind.Generated, index.ToString(System.Globalization.CultureInfo.InvariantCulture)));
-                masked.Append(Break);
+                units.Add((new(RedactedPartKind.Generated, index.ToString(System.Globalization.CultureInfo.InvariantCulture)), SegmentState.Index));
                 continue;
             }
-            if (segment.Text is { } text && !Matches(text))
+            if (segment.Text is { } text && IsOrdinaryKey(text) is var ordinary && !MatchesSegment(text, ordinary))
             {
                 var part = NamePart(text);
                 if (part.Length == 0)
-                {
-                    parts.Add(new(RedactedPartKind.Generated, "x"));
-                    masked.Append(Break);
-                }
-                else if (Matches(part))
-                {
-                    parts.Add(new(RedactedPartKind.Generated, "key"));
-                    masked.Append(Break);
-                }
+                    units.Add((new(RedactedPartKind.Generated, "x"), SegmentState.Replaced));
+                else if (MatchesSegment(part, ordinary))
+                    units.Add((new(RedactedPartKind.Generated, "key"), SegmentState.Replaced));
                 else
-                {
-                    parts.Add(new(RedactedPartKind.File, part));
-                    masked.Append(part);
-                }
+                    units.Add((new(RedactedPartKind.File, part), ordinary ? SegmentState.Ordinary : SegmentState.Plain));
                 continue;
             }
-            parts.Add(new(RedactedPartKind.Generated, "key"));
-            masked.Append(Break);
+            units.Add((new(RedactedPartKind.Generated, "key"), SegmentState.Replaced));
         }
-        if (parts.Any(p => p.Kind is RedactedPartKind.File) && MatchesMasked(masked.ToString()))
-            return [new(RedactedPartKind.Generated, "key")];
+        return units;
+    }
+
+    /// <summary>The units joined by <c>-</c>, or null when the whole re-check (D2's two passes) finds a member.</summary>
+    private List<RedactedPart>? Assemble(List<(RedactedPart Part, SegmentState State)> units)
+    {
+        var parts = new List<RedactedPart>();
+        var masked = new StringBuilder();
+        var plainMasked = new StringBuilder();
+        for (var i = 0; i < units.Count; i++)
+        {
+            var (part, state) = units[i];
+            if (i > 0)
+            {
+                parts.Add(new(RedactedPartKind.Fixed, "-"));
+                masked.Append('-');
+                plainMasked.Append(units[i - 1].State is SegmentState.Plain && state is SegmentState.Plain ? '-' : Break);
+            }
+            parts.Add(part);
+            masked.Append(part.Kind is RedactedPartKind.File ? part.Text : Break.ToString());
+            plainMasked.Append(state is SegmentState.Plain ? part.Text : Break.ToString());
+        }
+        if (parts.Any(p => p.Kind is RedactedPartKind.File)
+            && MatchesWhole(masked.ToString(), plainMasked.ToString(), units.Any(u => u.State is SegmentState.Plain)))
+            return null;
         return parts;
     }
 
