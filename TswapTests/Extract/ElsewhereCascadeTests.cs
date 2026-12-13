@@ -1,7 +1,6 @@
 using TswapCli;
 using TswapCore.Extract;
 using Xunit;
-using static TswapTests.Extract.AttachRunTests;
 
 namespace TswapTests.Extract;
 
@@ -25,7 +24,7 @@ public sealed class ElsewhereCascadeTests
         return text;
     }
 
-    [UnixFact(Unix)]
+    [Fact]
     public void TheCascade_HasGone()
     {
         using var f = new ScanFixture();

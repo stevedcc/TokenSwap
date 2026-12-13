@@ -282,10 +282,6 @@ public static class Detection
     }
 
     /// <summary>
-    /// D4, comments: judged by V and rule C's trigger 1 only, in D4's three copies, after a leading marker is cut off;
-    /// the marker's name is judged by V too. The matches are in the raw comment text.
-    /// </summary>
-    /// <summary>
     /// Brief B5b (#557), item 8: the judgements of a file's comments, in order. For JSON(C) (<paramref name="yamlText"/>
     /// null) each is <see cref="JudgeComment"/>'s. In YAML an own-line comment whose only matches are a PEM private-key
     /// header is suspicious only if its block (own-line comments on consecutive lines) holds a body line; every other
@@ -319,7 +315,7 @@ public static class Detection
     /// <summary>Every character from the comment's line start to the comment is a space or a tab (a BOM at index 0 skipped).</summary>
     private static bool IsOwnLine(ScannedComment comment, string yamlText)
     {
-        var start = comment.Start > 0 ? yamlText.LastIndexOf('\n', comment.Start - 1) + 1 : 0;
+        var start = comment.Start > 0 ? yamlText.LastIndexOfAny(['\n', '\r'], comment.Start - 1) + 1 : 0;
         if (start == 0 && yamlText.Length > 0 && yamlText[0] == '\uFEFF')
             start = 1;
         for (var k = start; k < comment.Start; k++)
@@ -342,6 +338,10 @@ public static class Detection
     private static bool OnlyAPemHeader(ScannedComment comment, DetectionRules rules) =>
         !JudgeComment(comment, rules, includePem: false).Suspicious;
 
+    /// <summary>
+    /// D4, comments: judged by V and rule C's trigger 1 only, in D4's three copies, after a leading marker is cut off;
+    /// the marker's name is judged by V too. The matches are in the raw comment text.
+    /// </summary>
     public static CommentJudgement JudgeComment(ScannedComment comment, DetectionRules rules) => JudgeComment(comment, rules, includePem: true);
 
     private static CommentJudgement JudgeComment(ScannedComment comment, DetectionRules rules, bool includePem)
