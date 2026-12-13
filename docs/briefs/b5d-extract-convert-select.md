@@ -10,9 +10,10 @@ only: do not follow it. If something here is ambiguous or can't be built as writ
 ## Before you start
 
 B5d starts after B5b, B5a and B5c have merged into `main`. `git fetch origin`, `git merge --no-edit origin/main` (never
-rebase). Read B5b's brief (`docs/briefs/b5b-extract-detection-noise.md`): item 1 (the `Setting` outcome: a
-setting-shaped value is suggested, not stored), its demotion, and "No value is ever printed". If the `Setting` outcome
-is not on `main`, stop and report.
+rebase). Read the three briefs it builds on: B5b (`docs/briefs/b5b-extract-detection-noise.md`: the `Setting` outcome,
+a setting-shaped value is suggested, not stored; its demotion; "No value is ever printed"), B5a (secret-member versus
+plain-member redaction) and B5c (list-form env entries and its env-name check). If the `Setting` outcome is not on
+`main`, stop and report.
 
 ## The owner's goals
 
@@ -24,31 +25,48 @@ is not on `main`, stop and report.
 
 ## Decisions already made (not open)
 
-1. **IDs.** Every suggestion gets a short ID such as `s-3f9a`: a hash of its *location* (real file path, key path,
-   document, duplicate ordinal), never of its value, line, column or length. Four hex characters; when two suggestions
-   of one run collide, every member of that collision group widens to 8 (then 16). IDs are the same in a dry run and a
-   real run over unchanged files, and converting one suggestion does not change the others' IDs in that run. The
-   report shows each suggestion's ID and the exact option that would store it (`--convert s-3f9a`); `--json` carries
-   both too.
-2. **`--convert`**, repeatable, takes: IDs (one or several in one argument, separated by commas or white space),
-   `all` (every suggestion of this run; not mixed with IDs), or one **full location** (`<file>#<key path>@<document>`,
-   the form attach entries use) per `--convert` argument. A full location is taken whole, never split: file paths can
-   hold commas and spaces.
+1. **IDs.** Every suggestion gets an ID: `s-` and lower-case hex, 4 characters, a hash of its *location* (real file
+   path, key path, document, duplicate ordinal), never of its value, line, column or length. When suggestions of one
+   run collide on 4, every member of that collision group widens to 8 (then 16). The ID map is made once per run,
+   after demotion and before any conversion or attach: so IDs are the same in a dry run and a real run over unchanged
+   files, and converting or attaching one suggestion does not change any other ID in that run (a widened pair stays
+   widened). The report shows each suggestion's ID and the exact option that would store it; in `--json` each
+   `possiblySettings[]` item gains `id` (`"s-3f9a"`) and `convert` (`"--convert s-3f9a"`).
+2. **`--convert`**, repeatable. An argument whose text, trimmed, starts with `/` is one **full location** and is never
+   split (file paths can hold commas and spaces); a full location is always its own `--convert` argument. Its form is
+   exactly the attach entries' one, `<absolute real path>#<key path>@<document>[~<ordinal>]` with their escapes, and a
+   malformed one (a relative path included) is refused. Any other argument is split on commas and white space into
+   pieces, each an ID or `all`; a piece starting with `/` is refused as "a full location must be its own --convert
+   value". `all` means every ID of this run's map, including a suggestion an attach entry consumed (decision 5); `all`
+   with any ID or location is a usage error, `all` twice is `all`. The same ID or location twice counts once. IDs and
+   `all` are lower case only.
 3. A full location may name any value scalar the scan read that holds no marker (adding protection is the safe
-   direction), **except**: a value extract never stores (empty, null, a boolean, a reference or template: storing it
-   would store `""` or `true` while the file stays unchanged), and a B5c list-form env entry (convert those by ID).
-   Both are refused with an error that says how to proceed.
-4. A converted value is stored and marked as any converted secret is, under its usual derived name. After converting,
-   the demotion of B5b runs again, so a value that is now stored is never also a suggestion or an `elsewhere` item.
-5. **An attach entry at the same location:** `--convert` wins for that run and no field is written, with a note saying
-   so. But a secret-shaped value under an attach entry keeps B5b's "remove the entry" warning instead (that check comes
-   first).
+   direction), **except**, each refused with an error that says how to proceed: a value extract never stores (empty, a
+   null, a boolean, a reference or template, in JSON or YAML form: storing it would store `""` or `true` while the
+   file stays unchanged); a value extract cannot store (too long, or not decodable); and a B5c list-form env entry,
+   named by index or by name (the error says to use the entry's ID when it has one; an env entry that is not a
+   suggestion has none, and the error says full locations cannot name env entries).
+4. **A converted value is a secret, from the moment of conversion, for every purpose:** it is stored under its usual
+   derived name and goes through extract's normal outcome rules. Where its position can carry a marker it is marked in
+   place; where it cannot (flow, block, position, ambiguous-number, marker-text, Kubernetes `data:`, a B5c env entry
+   with no insert point) it is stored and left in place with its usual reason, exit 3, as any converted value there is
+   today. Key exclusions and key-only silencers do not stop a conversion; detection hits the value already has are
+   kept. Conversion happens in the same step as demotion, before values are collected for redaction: so a converted
+   value is redacted as a secret member (containment, ordinary keys included, with its decoded copies; B5a), B5b's
+   demotion runs again over the result, and B5c's env-name check runs after it. No value that is now stored is also a
+   suggestion or an `elsewhere` item, and none appears in a key path, a secret name, a marker or `--json`.
+5. **An attach entry at the same location:** for a suggestion, `--convert` (by ID, location or `all`) wins for that run:
+   the value is converted, no field is written, and the report and `--json` give a note with reason `convert-option`
+   where attach notes go today. But for a secret-shaped value under an attach entry (B5b's `never-suggest` case),
+   B5b's "remove the entry" warning comes first: everything happens exactly as without `--convert` (the value's fate,
+   the field, the exit code), only that warning is shown.
 6. **The prompt** appears only in a real run on a terminal (stdin and stdout both not redirected), without `--json` or
    `--convert`, when there is at least one suggestion. An agent, a pipe or a script never sees it. It lists the
    suggestions with their IDs on stderr (stdout stays the report) and asks for IDs separated by spaces, `all`, or Enter
    for none. `all` means the suggestions *shown*: a setting an attach entry consumed was not shown and is not chosen.
-   A bad answer is asked once more; a second bad answer stops the run with nothing written. End of input means none.
-   Do not change the console classes, and do not flush held output before the prompt.
+   IDs are separated by spaces or tabs; anything else, or an ID not shown, is a bad answer. A bad answer is asked once
+   more; a second bad answer stops the run with nothing written. End of input means none. Do not change the console
+   classes, and do not flush held output before the prompt.
 7. `--dry-run --convert …` shows what would be converted.
 
 ## Constraints
@@ -57,10 +75,13 @@ is not on `main`, stop and report.
   `--convert` or at the prompt. An error names *which* `--convert` argument by its position as a plain number ("the
   value at position 2"; no ordinal suffixes), never its text. The only IDs ever printed are ones this run generated.
 - **An error writes nothing.** Every `--convert` or prompt error happens before any file or the vault is written; the
-  files' bytes and the vault are unchanged, exit 1. A stale ID (a file changed since the dry run, or between the prompt
-  and the write) is an error that says what to do, not a silent no-op; its wording must make sense for the prompt too,
-  where the user typed no `--convert`.
-- New stderr message templates go where the existing ones are registered, so the template tests cover them; the usage
+  files' bytes and the vault are unchanged, exit 1.
+- **Stale IDs.** An ID this run does not generate is an error that says to run `extract --dry-run` for the current IDs
+  (an ID also changes when a suggestion it shared a short form with appears or goes). At the prompt, a chosen ID the
+  second scan does not generate is its own error ("a file changed while you were choosing"), not a `--convert` one.
+  When only the value at a chosen location changed, the ID still resolves and the value now on disk is converted.
+- New report lines, stderr lines and error messages go where their kind is registered today, so the template tests
+  cover them; the usage
   line and `docs/commands.md` (its generated command block is regenerated, see `CommandReferenceIsCurrent`) document
   the IDs, `--convert`, the prompt and the errors.
 - Full locations are POSIX paths; their tests may be Unix-only.
@@ -84,21 +105,30 @@ is not on `main`, stop and report.
 Write tests for at least these; each is something a user would see. Use the existing extract test fixtures.
 
 1. A chart with one secret and three settings (`token_url`, `token_ttl`, `token_type`): the dry run and the real run
-   print the same IDs, in text and `--json`; renaming a key changes its ID, inserting a comment above it does not; two
-   suggestions forced to collide (a test seam) both get 8 hex characters while the third keeps 4.
+   print the same IDs, in text and `--json`; renaming a key changes its ID, inserting a comment above it does not, and
+   changing a suggestion's value (and its length) does not; two suggestions forced to collide (a test seam) both get 8
+   hex characters while the third keeps 4, and keep 8 when one of them is converted or attached; a forced 8-character
+   collision widens to 16.
 2. `--convert <id>` in a dry run → that setting would be converted, the rest stay suggestions, exit 0. The same for
    `all`, for two IDs in one argument (comma or spaces), for two `--convert` arguments, and for `all` twice.
    `--convert all` with no suggestions → nothing converted, exit 0.
-3. A real run with `--convert <id>` → stored under its derived name, a marker written, the written file reads back to
-   the same scalars.
+3. A real run with `--convert <id>` → stored under its derived name, a marker written; after an in-process fill, the
+   written file's parsed scalars equal the original's.
 4. Full locations: a silent value and a suspicious value are converted (the suspicious run then exits 0); a file under
-   `my dir,x/` is converted from one argument; a JSON `true` and `""` are refused; a B5c env entry named by index or by
-   name is refused, and converts by its ID; a location naming nothing, a marker, or malformed (no `#`) is refused.
+   `my dir,x/` is converted from one argument; the second of two same-path scalars is converted by `~2`; refused, each
+   with its own error: a JSON `true` and `""`, a YAML unquoted `true` and `null`, `${VAR}`, `{{ .Values.x }}`, a B5c env
+   entry named by index and by name (the error names the ID way), a location naming nothing, a marker, a relative path,
+   and one with no `#`.
+4b. Safety of a conversion: a silent value converted by full location whose text an ordinary key elsewhere spells (and
+   another key contains) → redacted in both key paths; a suggestion in a flow mapping converted by ID → stored, left in
+   place, exit 3, no crash; converting a suggestion whose value appears in a B5c env entry's variable name → that entry
+   left in place (exit 3), and the value in no output, marker or secret name.
 5. `token_url` with the same value in two files: `--convert` one → both stored, no suggestion, no `elsewhere` item.
 6. Errors, each exit 1, files and vault unchanged, the typed marker in no output: an unknown ID, a stale ID, a bad
    second `--convert` (the message says position 2), `all` mixed with an ID, `--convert` with no value.
-7. Attach: an attach entry at `token_url` plus `--convert <its id>` → converted, the note, no field written; with a
-   secret-shaped value under the entry → B5b's warning, not the convert note.
+7. Attach: an attach entry at `token_url` plus `--convert <its id>`, and again with `--convert all` → converted, the
+   `convert-option` note, no field written; a `ghp_…` fixture under an entry plus `--convert <its full location>` →
+   B5b's warning, not the convert note, and the value, field and exit code exactly as without `--convert`.
 8. The prompt (a scripted console that reports a terminal): `s-aaaa  s-bbbb` with extra spaces and a tab → both
    converted; `all` → the shown ones only (an attached setting stays attached, and its ID is refused at the prompt);
    Enter or end of input → none; a typed marker then a valid ID → converted after one re-ask, the marker nowhere in
@@ -111,8 +141,9 @@ Write tests for at least these; each is something a user would see. Use the exis
 Break-it-once for the key tests: revert the piece of code a test exists for and show it fails (for example: the ID
 hashed from the value; no widening; no unknown-ID check; the typed text echoed in an error; a full location split on
 commas; the value-exclusion or env-entry refusal dropped; the attach-order swapped; no re-demotion; the prompt shown
-with stdin redirected; no re-ask limit; a literal `all` passed to the second scan). Say in each commit what you
-reverted and what failed.
+with stdin redirected; no re-ask limit; a literal `all` passed to the second scan; a converted value redacted as a
+plain member; the env-name check not run after conversion; an unrewritable conversion forced to be marked in place).
+Say in each commit what you reverted and what failed.
 
 ## How to report
 
@@ -124,3 +155,10 @@ anything in this brief you found ambiguous or had to interpret (say how you deci
 
 Detection, demotion and the `Setting` outcome themselves (B5b); a prompt in `--dry-run` or `--json`; Windows support
 for full locations.
+
+## Amendment history
+
+- 2026-12-13 r2: folded GLM and MiMo round 1 (both: not ready; both found the redaction and env-name ordering, the
+  full-location grammar, unrewritable conversions, the attach case's value fate and stale IDs). Decisions 1 to 5,
+  the prompt's separators, stale IDs and acceptance tests 1, 3, 4, 4b and 7 extended. Lesson for the experiment: some
+  of the detailed brief's "implementation detail" was safety in disguise; it is now stated as outcomes.
