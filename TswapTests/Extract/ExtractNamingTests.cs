@@ -66,7 +66,7 @@ public class ExtractNamingTests
 
     private static string KP(OutputRedaction r, KeyPath p) => r.KeyPath(p).Text;
 
-    private static string NP(OutputRedaction r, KeyPath p) => string.Concat(r.NameParts(p).Select(x => x.Text));
+    private static string NP(OutputRedaction r, KeyPath p, string? pairName = null) => string.Concat(r.NameParts(p, pairName).Select(x => x.Text));
 
     public static TheoryData<string, bool> OrdinaryKeyRows() => new()
     {
@@ -155,6 +155,14 @@ public class ExtractNamingTests
             _ => new OutputRedaction([member], []),
         };
         Assert.Equal(expected, r.Matches("grafana.ini"));
+    }
+
+    /// <summary>Brief B5a, Task 2, D3 rule 3 on its own: the raw pair name is asked of the (case-sensitive) vault check.</summary>
+    [Fact]
+    public void PairName_HoldingAStoredValue_GivesThePositionalName()
+    {
+        var r = new OutputRedaction([], ["MySec999_TOKEN"], t => t.Contains("MySec999", StringComparison.Ordinal));
+        Assert.True("env-0-value" == NP(r, P("env", 0, "value"), "MySec999_TOKEN"), "MySec999");
     }
 
     [Fact]

@@ -272,7 +272,7 @@ public static class ExtractScan
                     var prefix = ExtractNaming.Part(ExtractNaming.PrefixSource(request.Prefix, r.Entry.RealPath ?? r.Entry.FullPath));
                     var keyParts = r.Source is ItemSource.Key
                         ? redaction.NameParts(r.Path.Append(new KeySegment(null, null, Undecodable: true)))
-                        : redaction.NameParts(r.Path);
+                        : redaction.NameParts(r.Path, r.Scalar?.PairName);
                     RedactedText name;
                     var collision = 1;
                     // D3.3: the collision check starts with the vault's live names.

@@ -57,4 +57,33 @@ public class ExtractNamingShapesTests
     [Fact]
     public void ANonOrdinaryKeySpellingAValue_StaysRedacted() =>
         Expect("r.yaml", "note: hunter2\nhunter2:\n  password: zq9\n", 3, "[key].password", null, "hunter2");
+
+    // ---------------------------------------------------------------- Task 2: names from the sibling name: or key: (D3)
+
+    private const string DeployYaml = "spec:\n  template:\n    spec:\n      containers:\n        - env:\n            - name: DATABASE_URL\n"
+        + "              value: postgres://app:zq9fakeC3@db:5432/app\n";
+
+    private const string DeployJson = "{\"spec\": {\"template\": {\"spec\": {\"containers\": [{\"env\": [{\n"
+        + "\"name\": \"DATABASE_URL\",\n\"value\": \"postgres://app:zq9fakeC3@db:5432/app\"\n}]}]}}}}\n";
+
+    [Theory]
+    [InlineData("deploy yaml", "deploy.yaml", DeployYaml, 7, "spec.template.spec.containers[0].env[0].value",
+        "deploy-spec-template-spec-containers-0-env-database_url")]
+    [InlineData("deploy json", "deploy.json", DeployJson, 3, "spec.template.spec.containers[0].env[0].value",
+        "deploy-spec-template-spec-containers-0-env-database_url")]
+    [InlineData("extraEnvVars", "app/values.yaml", "extraEnvVars:\n  - name: SMTP_PASSWORD\n    value: zq9-fake-D4\n", 3,
+        "extraEnvVars[0].value", "app-values-extraenvvars-smtp_password")]
+    [InlineData("settings key", "svc.yaml", "settings:\n  - first\n  - key: api_token\n    value: zq9-fake-E5\n", 4,
+        "settings[1].value", "svc-settings-api_token")]
+    [InlineData("no index", "svc.yaml", "x:\n  name: OAUTH2_SECRET\n  value: zq9-fake-G7\n", 3, "x.value", "svc-x-oauth2_secret")]
+    [InlineData("root mapping", "svc.yaml", "name: API_TOKEN\nvalue: zq9-fake-N3\n", 2, "value", "svc-api_token")]
+    // Safety: the positional name.
+    [InlineData("stored pair name (rule 3)", "svc.yaml", "password: OAUTH_TOKEN_X\nenv:\n  - name: OAUTH_TOKEN_X\n    value: zq9-fake-H8\n", 4,
+        "env[0].value", "svc-env-0-value")]
+    [InlineData("entropy pair name (rule 3)", "svc.yaml", "env:\n  - name: token_aB3dE6gH9jK2mN5pQ8rS\n    value: zq9-fake-J9\n", 3,
+        "env[0].value", "svc-env-0-value")]
+    [InlineData("pair name with a space (rule 2)", "svc.yaml", "env:\n  - name: \"db pass\"\n    value: postgres://app:zq9fakeK1@db:5432/app\n", 3,
+        "env[0].value", "svc-env-0-value")]
+    public void PairName_NamesTheValue(string caseName, string file, string text, int line, string keyPath, string name) =>
+        Expect(file, text, line, keyPath, name, caseName);
 }

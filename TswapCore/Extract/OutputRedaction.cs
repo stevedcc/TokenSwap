@@ -425,14 +425,47 @@ public sealed class OutputRedaction
         return RedactedText.Factory.Make(safe);
     }
 
+    /// <summary>Brief B5a (#557), D3 rule 2: a pair name that may name a value (a variable's name: digits allowed).</summary>
+    private static readonly Regex PairNamePattern = new(@"\A[A-Za-z][A-Za-z0-9]*(?:[._-][A-Za-z0-9]+)*\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    /// <summary>D3 rule 2's cap.</summary>
+    public const int PairNameMaxLength = 64;
+
     /// <summary>
     /// D7's name parts (a key path's segments as name parts, <c>key</c> for a redacted or unprintable segment, an index's
     /// number), each judged, then the whole key-derived part re-checked; a surviving form makes it one <c>key</c>.
     /// Returns the rendered parts (not yet joined to the stem). Brief B5a, D1 and D2: an ordinary key segment (and its
-    /// name form) is judged against secret members only.
+    /// name form) is judged against secret members only. D3: a <c>value</c> with a sibling <c>name:</c> or <c>key:</c>
+    /// (<paramref name="pairName"/>) is named after it, in place of its position, when the pair name is shaped like a
+    /// variable's name and holds no secret member or stored value, and the whole re-check passes.
     /// </summary>
-    public IReadOnlyList<RedactedPart> NameParts(KeyPath path) =>
-        Assemble(NameUnits(path.Segments())) ?? [new(RedactedPartKind.Generated, "key")];
+    public IReadOnlyList<RedactedPart> NameParts(KeyPath path, string? pairName = null)
+    {
+        var segments = path.Segments();
+        if (pairName is not null && UsablePairName(segments, pairName))
+        {
+            // The path without its last segment (value), and without the index before that.
+            var count = segments.Count - 1;
+            if (count > 0 && segments[count - 1].Index is not null)
+                count--;
+            var units = NameUnits(segments.Take(count));
+            units.Add((new(RedactedPartKind.File, NameForm(pairName)), SegmentState.Ordinary));
+            if (Assemble(units) is { } named)
+                return named;
+        }
+        return Assemble(NameUnits(segments)) ?? [new(RedactedPartKind.Generated, "key")];
+    }
+
+    /// <summary>
+    /// D3's rules 1 to 3: the last segment is <c>value</c>; the pair name matches <see cref="PairNamePattern"/> within
+    /// <see cref="PairNameMaxLength"/>; no secret member and no stored value matches it, raw or in its name form (plain
+    /// members are not asked: the pair name's own scalar is normally one).
+    /// </summary>
+    private bool UsablePairName(IReadOnlyList<KeySegment> segments, string pairName) =>
+        segments.Count > 0 && segments[^1].Text is { } last && last.Equals("value", StringComparison.OrdinalIgnoreCase)
+        && pairName.Length <= PairNameMaxLength && PairNamePattern.IsMatch(pairName)
+        && !MatchesSecret(pairName) && !MatchesSecret(NameForm(pairName));
 
     /// <summary>Each segment's name part and how it was rendered.</summary>
     private List<(RedactedPart Part, SegmentState State)> NameUnits(IEnumerable<KeySegment> segments)
