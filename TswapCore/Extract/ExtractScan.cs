@@ -134,6 +134,9 @@ public sealed record ExtractNote(ScannedFile File, int? Line, RedactedText KeyPa
 public sealed record ExtractSuggestion(ExtractItem Item, string Shape, RedactedText LocationKey, string? Rule, RedactedText? RuleEntry,
     string? RuleNote)
 {
+    /// <summary>Brief B5b (#557), item 1: the first target's name (the secret beside the setting), or null for none.</summary>
+    public RedactedText? TargetName { get; init; }
+
     public override string ToString() => $"ExtractSuggestion({Shape})";
 }
 
@@ -217,6 +220,7 @@ public static class ExtractScan
         }
         // D4: the run-wide F pass, after every file's first judgement.
         RuleF(judged, vault);
+        DemoteSettings(judged, vault);
 
         var s = new List<string>();
         var n = new List<string>();
@@ -532,6 +536,35 @@ public static class ExtractScan
                 if (StoredValueOf(j.Scalar, j.Context!) is { } value && IsF(value, own is not null))
                     j.Judgement = Detection.Judge(j.Scalar, j.Context!, j.Rules, f: true);
             }
+        }
+    }
+
+    /// <summary>
+    /// Brief B5b (#557), item 1: the fail-closed demotion, a fixed point. A setting whose value, copies, key path or field
+    /// name holds a stored vault value, or a value this run stores or flags (every stored judgement's stored value, a
+    /// demoted setting's included, and every suspicious value), gets its stored outcome back; repeated until a pass demotes
+    /// nothing (at most one pass per setting). A demoted value feeds no F pass: ElsewhereScan finds its repeats.
+    /// </summary>
+    private static void DemoteSettings(List<FileJudgement> files, IExtractVault vault)
+    {
+        if (!SettingShapes.DemoteForTests)
+            return;
+        var all = files.SelectMany(f => f.Scalars).ToList();
+        var settings = all.Where(j => j.Judgement.Action is ItemAction.Setting).ToList();
+        for (var pass = 0; pass < settings.Count; pass++)
+        {
+            var known = all.Select(j => StoredBy(j) ?? (j.Judgement.Action is ItemAction.Suspicious ? j.Scalar.Value : null))
+                .OfType<string>().Where(v => v.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+            var demoted = false;
+            foreach (var j in settings.Where(j => j.Judgement.Action is ItemAction.Setting))
+            {
+                if (!SettingShapes.HoldsKnownValue(j.Scalar.Value!, j.Scalar.Path, known, vault))
+                    continue;
+                j.Judgement = j.Judgement.StoredOutcome!;
+                demoted = true;
+            }
+            if (!demoted)
+                break;
         }
     }
 

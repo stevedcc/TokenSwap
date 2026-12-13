@@ -133,9 +133,11 @@ public sealed class ExtractRealRunTests : IDisposable
 
         var run = f.Run("--dry-run", "a.yaml");
 
-        // PR #530 r1 (MiMo I4): T72b's lines exactly, and the exit the counts give (two converted, nothing else: 0).
+        // PR #530 r1 (MiMo I4): T72b's lines exactly, and the exit the counts give (one converted, nothing else: 0). Brief
+        // B5b (#557), item 1: token_url is a setting, printed under its suggestion with its would-attach line.
         Assert.Equal(0, run.Exit);
-        Assert.Contains("a.yaml:\n  ✓ line 1  token -> a-token (new): would convert\n  ✓ line 2  token_url -> a-token_url (new): would convert\n" +
+        Assert.Contains("a.yaml:\n  ✓ line 1  token -> a-token (new): would convert\n", run.Out);
+        Assert.Contains("  a.yaml line 2: token_url@1 (url)\n    sudo tswap extract rule add attach-setting '" + f.Root + "/a.yaml#token_url@1'\n" +
             "      would attach (if the value is the one typed at rule add) to a-token as field token_url\n", run.Out);
         Assert.Empty(run.Err);
         NoValue(run, "attach dry run", "https://auth.example.com/token");

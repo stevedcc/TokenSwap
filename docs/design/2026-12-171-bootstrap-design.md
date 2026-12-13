@@ -685,9 +685,40 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
      (`# tswap: NAME[:words]`) in a comment is skipped, and the rest of the comment is judged (GLM r4 M1).
    - (my call) Entropy hits are never stored, so a false positive from entropy can't fill the vault. Every other
      detected hit (K, V, F, Kubernetes, C, `excluded-shape`) is stored from B3 on (GLM r6 M6, MiMo r11 M12).
-6. **Settings beside a secret:** suggest-only in v1 (owner decision, 2026-12-05). See below.
+6. **Settings beside a secret:** suggested and not stored (owner decision, 2026-12-05; brief B5b, #557). See below.
 
-### Settings beside a secret: suggest-only in v1 (owner decision, 2026-12-05)
+### Settings beside a secret: suggested and not stored (owner decision, 2026-12-05; brief B5b, #557)
+
+**Brief B5b (#557), item 1: a setting is suggested and not stored** (owner decision on GLM r1 C1, 2026-12-12). It
+replaces the "stored and also suggested" rule below wherever the two differ.
+
+- **`ItemAction.Setting`.** In `Detection.Judge`, after F and the outcome: a value whose hits are exactly K, row None,
+  outcome converted or left in place for `flow`, `position`, `block` or `ambiguous-number`, under a setting key, of a
+  setting shape, not `LooksRandom`, with no PIN word and no capability word on its path, is a setting. It is an item,
+  never stored (no name, no planned value, no marker), in no summary count and no exit code. Its hits are None, so its
+  value is redacted as a whole token (N), not by containment. `Judgement.StoredOutcome` keeps the judgement it would
+  have had; `SettingShapes.Effective` reads hits and row from it.
+- **Demotion, a fixed point (fail-closed).** After the F pass, a setting whose value (or one of its copies), a segment
+  of its key path, or its last key's field name holds a stored vault value, or a value this run stores or flags (every
+  stored judgement's stored value, a demoted setting's included, and every suspicious value), gets its stored outcome
+  back. Passes repeat until one demotes nothing, so a setting holding another demoted setting's value is demoted too.
+  `SettingShapes.HoldsKnownValue` holds the predicates, shared with the never-suggest causes.
+- **`elsewhere` beats a setting.** An `elsewhere` item replaces a setting's item on the same token: reported once, left
+  in place, no longer a suggestion.
+- **Every setting is suggested**, so nothing extract leaves unstored under a key word is hidden. A never-suggest cause
+  replaces the rule line with `(no rule can be printed for this location)`; no target, with `(no secret beside it to
+  attach to)` (`name` is `null` in `--json`).
+- **Attach** (ruled by the orchestrator, 2026-12-13): an attach entry's candidate is a setting or, as before, a stored
+  K-hit item with row None, a setting key and a setting shape (a setting on a marker-text line), so attached outcomes
+  don't change. Suggestions are settings only. A setting attached and then reverted (no surviving attachment, or
+  `value-changed`) stays in the file, not stored. A `field-skipped-secret` on a setting is an internal error (the
+  demotion makes it unreachable).
+- **The report.** The heading is `Possibly settings (left in the file, not stored as secrets; the rule shown lets the
+  operator keep one as a field on the secret beside it):`; each suggestion prints `<path> line <L>: <location key>
+  (<shape>)`, then the rule line or one note, then (dry run) its `would attach` lines. A setting is no item line and no
+  `--json` item; its `would-attach` items stay in `items`.
+
+The text below is v1's, from before brief B5b.
 
 Config often keeps a secret's settings beside it: `token` with `token_url`, `password` with `password_policy`. The
 owner wants such settings kept as **metadata on the secret** (fields, #311), not as secrets.
@@ -2372,6 +2403,10 @@ from the v1 suggestion data (which suggestions operators actually accept).
   vocabulary.
 
 ## Amendment history
+
+- **2026-12-13, brief B5b (#557): extract's first report on real configs is low-noise.**
+  - Item 1: settings are suggested and not stored (`ItemAction.Setting`, the fixed-point demotion, `elsewhere` beats a
+    setting, the report lines); attach candidates keep the stored rule too (ruled by the orchestrator, 2026-12-13).
 
 - **2026-12-05, review round 16** (MiMo: 0 Critical, 2 Important, 4 Minor; GLM: 0 Critical, 2 Important, 12 Minor).
   - **SIGTSTP left alone** (GLM I-1): `ControllingTerminal.cs:160-167` and .NET's `pal_signal.c` rule out a SIGTSTP

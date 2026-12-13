@@ -1342,9 +1342,15 @@ picture (suspicious and not-stored values too).
 folder's name in front for a generic name such as `values.yaml`); each part lower-cased with other characters turned
 into `-`; over 64 characters a name is shortened with a hash; the same value twice gets one name.
 
-**Settings beside a secret.** A value such as `token_url`, `auth_host` or `password_length` next to a secret is stored
-as a secret too, and listed under "Possibly settings" with the rule an operator can add to keep it as a field on that
-secret instead (`sudo tswap extract rule add attach-setting '<file>#<key path>@<document>'`, see [Adding an attach entry](#adding-an-attach-entry-rule-add-and-rule-move)). Nothing is ever suggested for a value that may be a secret.
+**Settings beside a secret.** A setting-shaped value under a key word, such as `token_url: https://idp.example.com/token`,
+`auth_host: idp.example.com`, `token_ttl: 300` or `token_type: bearer`, is left in the file and not stored, and listed
+under "Possibly settings (left in the file, not stored as secrets; …)" as `<path> line <L>: <location key> (<shape>)`,
+with the rule an operator can add to keep it as a field on the secret beside it (`sudo tswap extract rule add
+attach-setting '<file>#<key path>@<document>'`, see [Adding an attach entry](#adding-an-attach-entry-rule-add-and-rule-move)).
+It is no item and in no count; in `--json` it is a `possiblySettings` entry whose `name` is the secret beside it, or
+`null` with the note `(no secret beside it to attach to)`. A value that holds a stored, planned or suspicious value (in
+itself, its key path or its field name) is stored as a secret instead, and so is one that looks random, sits under a
+PIN or capability word, or has a query, fragment or user info.
 
 **Attaching a setting.** Where the operator's rules are applied (Linux and macOS) and hold an `attach_settings` entry
 for a location, a real run keeps that value in place and writes it as a field on the secret beside it, instead of
@@ -1358,8 +1364,8 @@ and JSONC files too: the MAC is over the decoded string (for a number, its text 
 that value, escapes included, are not changed. Values that
 don't attach:
 - a value that differs from the one typed at `rule add` (or a vault key that changed) gets the note `the value, or the
-  vault key, differs from the one typed at rule add; if the setting is right, add the location again`, and is stored
-  and suggested as usual;
+  vault key, differs from the one typed at rule add; if the setting is right, add the location again`, and stays in
+  the file, suggested as usual;
 - a value that may be a secret never attaches, whatever its MAC. This includes a value holding a stored or planned
   value, also once percent-decoded or without invisible characters;
 - a marker target must be a secret the vault holds now (a burned one counts);
@@ -1369,7 +1375,8 @@ don't attach:
   value can't be held in a field, the rule's label can't be a field label, the value holds a stored or planned secret
   value, and the secret's fields would be over their limits.
 
-A value whose attachments were all dropped is converted and stored like any other; one with an attachment left stays
+A setting whose attachments were all dropped stays in the file, suggested, not stored (a stored value, such as one on a
+marker-text line, keeps its stored outcome); one with an attachment left stays
 attached to the secrets that took it. A stored value that begins inside an attached value (a match across tokens)
 withdraws the attachment: the value is left in place as `elsewhere`. The real summary adds `, N kept as settings`
 after the converted count when a setting was attached. In `--json`, each attachment is an item with `action`

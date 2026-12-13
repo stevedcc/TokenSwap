@@ -26,8 +26,12 @@ public enum TableRow { ValueExclusion, OperatorExclusion, BuiltInExclusion, None
 public enum TableCell { Silent, Suspicious, ExcludedShape, Converted }
 
 /// <summary>What the dry run reports for a scalar.</summary>
-/// <remarks>Brief B3b (#171), D3: <see cref="Attached"/> is a real run's setting kept in place as a field (never a dry run's).</remarks>
-public enum ItemAction { None, Suspicious, LeftInPlace, Converted, Attached }
+/// <remarks>
+/// Brief B3b (#171), D3: <see cref="Attached"/> is a real run's setting kept in place as a field (never a dry run's).
+/// Brief B5b (#557), item 1: <see cref="Setting"/> is a value kept in place because it is a setting: an item, never stored,
+/// and in no summary count.
+/// </remarks>
+public enum ItemAction { None, Suspicious, LeftInPlace, Converted, Attached, Setting }
 
 /// <summary>D6's reasons for an item left in place, and D4's <c>key</c>.</summary>
 public static class ItemReasons
@@ -61,6 +65,12 @@ public sealed record Judgement(RuleHits Hits, TableRow Row, TableCell Cell, Item
     public bool Stored => Action is ItemAction.Converted || (Action is ItemAction.LeftInPlace && Reason != ItemReasons.NotStorable);
 
     public bool IsItem => Action is not ItemAction.None;
+
+    /// <summary>
+    /// Brief B5b (#557), item 1: for a <see cref="ItemAction.Setting"/> judgement, the judgement the scalar would have had
+    /// without the setting rule (what a demotion restores); null for every other judgement.
+    /// </summary>
+    public Judgement? StoredOutcome { get; init; }
 
     public override string ToString() =>
         $"Judgement({Hits}, {Row}, {Cell}, {Action}{(Reason is null ? "" : ", " + Reason)}{(CapabilityUrlCause ? ", capability-url" : "")})";
@@ -111,8 +121,20 @@ public static class Detection
         // B3a D4 (GLM M1): a stored or planned value prints no capability-url cause.
         cause = cause && (hits & (RuleHits.K | RuleHits.V | RuleHits.Kubernetes | RuleHits.F)) == 0;
         var (action, reason) = Outcome(s, context, cell, hits);
-        return new Judgement(hits, row, cell, action, reason, cause && action is ItemAction.Converted);
+        var judgement = new Judgement(hits, row, cell, action, reason, cause && action is ItemAction.Converted);
+        // Brief B5b (#557), item 1: a K-only value of a setting shape under a setting key is a setting, not stored. Hits
+        // None on purpose: its value goes to N (whole-token redaction), not S.
+        if (hits == RuleHits.K && row is TableRow.None && IsSettingOutcome(action, reason) && s.Value is { } value
+            && SettingShapes.IsSetting(value, s.Path, lastKeyWords))
+            return new Judgement(RuleHits.None, TableRow.None, TableCell.Silent, ItemAction.Setting, null, false) { StoredOutcome = judgement };
+        return judgement;
     }
+
+    /// <summary>Brief B5b (#557), item 1: the outcomes a setting replaces: converted, or left in place for its position or style.</summary>
+    private static bool IsSettingOutcome(ItemAction action, string? reason) =>
+        action is ItemAction.Converted
+        || (action is ItemAction.LeftInPlace
+            && reason is ItemReasons.Flow or ItemReasons.Position or ItemReasons.Block or ItemReasons.AmbiguousNumber);
 
     /// <summary>Every rule that hits a value scalar, whatever its row.</summary>
     public static RuleHits HitsOf(ScannedScalar s, ScalarContext context, DetectionRules rules, out IReadOnlyList<string> lastKeyWords)
