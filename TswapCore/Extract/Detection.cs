@@ -127,6 +127,9 @@ public static class Detection
         if (hits == RuleHits.K && row is TableRow.None && IsSettingOutcome(action, reason) && s.Value is { } value
             && SettingShapes.IsSetting(value, s.Path, lastKeyWords))
             return new Judgement(RuleHits.None, TableRow.None, TableCell.Silent, ItemAction.Setting, null, false) { StoredOutcome = judgement };
+        // Brief B5b (#557), item 2: a K-only reference to a Secret or a key in one is silent (Hits None: the value goes to N).
+        if (hits == RuleHits.K && s.Value is { } reference && Exclusions.IsSecretReference(lastKeyWords, reference))
+            return Judgement.Nothing;
         return judgement;
     }
 

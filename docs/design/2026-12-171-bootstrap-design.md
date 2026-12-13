@@ -496,7 +496,20 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
    - Empty values.
    - A plain value resolving to null or bool under YAML 1.2 **or** 1.1 (`plain-type`, below), a `!!null` or `!!bool`
      tag, and JSON `true`, `false` and `null`.
-   - Keys with `existing` as any word, or whose last word is `name`, `ref`, `file` or `path`.
+   - Keys with `existing` as any word, or whose last word is `name`, `ref`, `file` or `path`, or (brief B5b, #557,
+     item 2; owner decision 2026-12-12) `method`, `scheme`, `provider` or `prefix`, with no value gate.
+   - **References to Secrets and their keys** (brief B5b, #557, item 2). K-only silencers, applied after F and after the
+     setting rule: any V, F, Kubernetes, C or entropy hit keeps its outcome; the value goes to N. A value is
+     *reference-shaped* (`Exclusions.IsReferenceShaped`) when it matches `\A[a-z0-9](?:[a-z0-9._-]{0,251}[a-z0-9])?\z`,
+     each part between `-`, `.` and `_` is all ASCII letters or all ASCII digits, and no part is over 24 characters.
+     - **Strong suffix:** the last key ends in `password key`, `passwd key`, `pwd key`, `pass key`, `passphrase key` or
+       `token key`, or in `secret key` after `password`, `passwd`, `pwd`, `pass`, `passphrase`, `token` or `id`
+       (`adminPasswordKey`, `hostedGrafanaIdSecretKey`; not `secretKey`, `minioSecretKey` or `jwtSecretKey`), and the
+       value is reference-shaped.
+     - **Weak suffix:** the last key is `secret`, or ends in `secret` after a word that doesn't make a built-in pair
+       with it (`client secret` stays K), and the value is reference-shaped with at least two parts, the last one of
+       `secret`, `secrets`, `tls`, `cert`, `certs`, `creds` or `credentials` (`tlsSecret: web-tls`; `secret: app-key`
+       is still converted).
    - **Well-formed references** (MiMo r6 I2). Only these count, so wrapping a payload in placeholder syntax can't
      silence it:
      - the whole value is `${NAME}`, where `NAME` matches `[A-Za-z_][A-Za-z0-9_.-]*`;
@@ -634,7 +647,7 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
    |---|---|---|---|---|---|---|---|---|
    | value exclusions (empty, null/bool, or the whole value one well-formed `${NAME}`, `{{ <path> }}`, `${{ <path> }}`, `vault:`/`ref+` reference or marker) | silent | `excluded-shape` | `excluded-shape` | silent | converted | converted | silent | silent |
    | the operator's `exclude_keys` | silent | `excluded-shape` | `excluded-shape` | `excluded-shape` | suspicious | silent | silent | suspicious |
-   | built-in key exclusions (`existing` as any word; last word `name`, `ref`, `file`, `path`) | silent | `excluded-shape` | `excluded-shape` | `excluded-shape` | converted | converted | suspicious | suspicious |
+   | built-in key exclusions (`existing` as any word; last word `name`, `ref`, `file`, `path`, `method`, `scheme`, `provider`, `prefix`) | silent | `excluded-shape` | `excluded-shape` | `excluded-shape` | converted | converted | suspicious | suspicious |
    | none of the above | converted | converted | converted | converted | converted | converted | suspicious | suspicious |
 
    The fallback and entropy have their own columns because neither is stored: with no exclusion they are suspicious,
@@ -798,6 +811,7 @@ hit is vault-free and always in the set.
 | `number` | under a final word that takes one (`port`, the six time words, `count`, `length`, `size`, `min`, `max`, `version`): `[0-9]{1,5}`, a decimal `[0-9]{1,5}\.[0-9]{1,3}`, or, under the six time words only, `[0-9]{1,5}` plus `ms`, `s`, `m`, `h` or `d` in any case (`m` is minutes). Five digits cover every port and a day in seconds, and keep a longer number from being suggested (MiMo r9 C4) |
 | `boolean` | the string `true` or `false`, in any case. A typed YAML or JSON boolean is a value exclusion and never reaches this (GLM r9 minor 5) |
 | `identifier` | one of the closed list: `bearer`, `basic`, `digest`, `jwt`, `oauth`, `oauth2`, `oidc`, `saml`, `hs256`, `hs384`, `hs512`, `rs256`, `rs384`, `rs512`, `es256`, `es384`, `es512`, `ps256`, `eddsa`, `sha1`, `sha256`, `sha512`, `aes-128-gcm`, `aes-256-gcm`, `pbkdf2`, `argon2id`, `bcrypt`, `scrypt`, `none`, `strict`, `lax`, `required`, `optional`, ignoring case |
+| `kubernetes-type` | brief B5b (#557), item 2 (R2-M2): only when the last key's last word is `type` or `kind`: `\Akubernetes\.io/[a-z0-9]+(?:[-.][a-z0-9]+)*\z`, or `Opaque` (`secretType: kubernetes.io/tls` is a setting; `password_url: Opaque` is not) |
 
 **The host rule** (GLM r9 minor 2, MiMo r9 I3). The host string is `Uri.Host` (lower-cased by .NET), used once for
 both checks below. It passes when all of these hold:
@@ -2407,6 +2421,9 @@ from the v1 suggestion data (which suggestions operators actually accept).
 - **2026-12-13, brief B5b (#557): extract's first report on real configs is low-noise.**
   - Item 1: settings are suggested and not stored (`ItemAction.Setting`, the fixed-point demotion, `elsewhere` beats a
     setting, the report lines); attach candidates keep the stored rule too (ruled by the orchestrator, 2026-12-13).
+  - Item 2: references to Secrets and their keys are not stored (the strong and weak reference suffixes,
+    `IsReferenceShaped`); `method`, `scheme`, `provider` and `prefix` are built-in last words; the `kubernetes-type`
+    setting shape under `type` and `kind` keys.
 
 - **2026-12-05, review round 16** (MiMo: 0 Critical, 2 Important, 4 Minor; GLM: 0 Critical, 2 Important, 12 Minor).
   - **SIGTSTP left alone** (GLM I-1): `ControllingTerminal.cs:160-167` and .NET's `pal_signal.c` rule out a SIGTSTP

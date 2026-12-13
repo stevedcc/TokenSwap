@@ -1310,7 +1310,11 @@ long random-looking mapping key is reported as **suspicious**: it is listed but 
 with a secret's shape (`ghp_…: x`) is listed as left in place: it would be stored, but a marker can't replace a key.
 
 **What exclusions do.** A reference (`${VAR}`, `{{ .Values.x }}`, `vault:…`, `ref+…://…`), an empty value, a YAML
-null or boolean, and a key ending in `name`, `ref`, `file` or `path` or holding the word `existing` are not converted.
+null or boolean, and a key ending in `name`, `ref`, `file`, `path`, `method`, `scheme`, `provider` or `prefix` or holding
+the word `existing` are not converted. Nor is a reference to a Secret or a key in one: a lower-case name such as
+`postgres-password` under a key ending in `passwordKey` (or `tokenKey`, `idSecretKey` and the like), or a name ending in
+`-secret`, `-tls`, `-certs` or `-credentials` (and the like) under a key ending in `secret` (`tlsSecret: web-tls`). A
+Kubernetes Secret type under a `type` or `kind` key (`secretType: kubernetes.io/tls`) is a setting.
 An exclusion never hides a value with a secret's shape: that is listed, left in place.
 
 **What stays in place, and why.** A value that would be stored but can't be written back yet is listed as left in

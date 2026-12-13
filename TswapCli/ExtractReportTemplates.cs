@@ -219,7 +219,7 @@ internal static class ReportTemplates
     public const string NoRuleNote = "(no rule can be printed for this location)";
 
     /// <summary>D10's shapes (Task 7).</summary>
-    public static readonly IReadOnlyList<string> Shapes = ["url", "number", "boolean", "identifier", "host"];
+    public static readonly IReadOnlyList<string> Shapes = ["url", "number", "boolean", "identifier", "host", "kubernetes-type"];
 
     /// <summary>D8's reasons an operator rules file is not applied.</summary>
     public static IEnumerable<string> ProbeReasons() =>

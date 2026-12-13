@@ -49,6 +49,7 @@ public static class SettingShapes
     private static readonly Regex Duration = new(@"\A[0-9]{1,5}(?:[mM][sS]|[sSmMhHdD])\z", Options);
     private static readonly Regex Word = new(@"\A\.?[a-z]+(?:[-_.][a-z]+)*\z", Options);
     private static readonly Regex Version = new(@"\Av[0-9]{1,2}(?:\.[0-9]{1,2})?\z", Options);
+    private static readonly Regex KubernetesType = new(@"\Akubernetes\.io/[a-z0-9]+(?:[-.][a-z0-9]+)*\z", Options);
     private static readonly Regex DottedQuad = new(@"\A[0-9]{1,3}(?:\.[0-9]{1,3}){3}\z", Options);
 
     /// <summary>The last key's last word is a setting word.</summary>
@@ -87,6 +88,9 @@ public static class SettingShapes
             return "identifier";
         if (IsHost(value))
             return "host";
+        // Brief B5b (#557), item 2 (R2-M2): a Kubernetes Secret type, only under a type or kind key.
+        if (last is "type" or "kind" && (value == "Opaque" || KubernetesType.IsMatch(value)))
+            return "kubernetes-type";
         return null;
     }
 
