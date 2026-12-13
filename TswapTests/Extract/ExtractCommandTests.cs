@@ -517,8 +517,7 @@ public class ExtractCommandTests
         {
             var key = string.Concat(Enumerable.Repeat("segment", 10));
             var (_, name) = Row($"pin: 1a2b\n{key}:\n  password: x\n", 3);
-            Assert.EndsWith("-1a2b3c4d", name);
-            Assert.Equal(64, name!.Length);
+            Assert.Equal("r-1a2b3c4d-password", name);
         }
         finally
         {

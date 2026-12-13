@@ -277,7 +277,7 @@ public static class ExtractScan
                     var collision = 1;
                     // D3.3: the collision check starts with the vault's live names.
                     do
-                        name = ExtractNaming.Name(prefix, r.Document, keyParts, collision++);
+                        name = ExtractNaming.Name(prefix, r.Document, keyParts, collision++, redaction);
                     while (!taken.Add(Plain(name)));
                     names[value] = new Named(name, Plain(name), false, false);
                     (item.Name, item.SecretName) = (name, Plain(name));

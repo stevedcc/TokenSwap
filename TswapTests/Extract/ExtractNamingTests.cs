@@ -20,10 +20,15 @@ public class ExtractNamingTests
     {
         var r = redaction ?? OutputRedaction.Empty;
         var text = string.Concat(ExtractNaming.Name(ExtractNaming.Part(ExtractNaming.PrefixSource(prefix, realPath)), document,
-            r.NameParts(path), collision).Parts.Select(p => p.Text));
+            r.NameParts(path), collision, r).Parts.Select(p => p.Text));
+        Assert.True(text.Length <= ExtractNaming.MaxLength, "at most 64 characters");
         Validation.ValidateName(text);
         return text;
     }
+
+    /// <summary>The shortening hash of a whole name, computed here.</summary>
+    private static string H(string whole) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(whole)))[..8].ToLowerInvariant();
 
     [Fact]
     public void Names()
@@ -40,6 +45,7 @@ public class ExtractNamingTests
         Assert.Equal("db-key", Name(null, "/r/db.yaml", P("hunter2"), redaction: new OutputRedaction(["hunter2"], [])));
     }
 
+    /// <summary>Brief B5a, D4 rule 3 (Existing tests 2): one key of 100 <c>a</c> keeps its last 52 characters after the hash.</summary>
     [Fact]
     public void Over64_IsShortened_WithTheHash()
     {
@@ -47,10 +53,10 @@ public class ExtractNamingTests
         var whole = "db-" + key;
         var name = Name(null, "/r/db.yaml", P(key));
         Assert.Equal(64, name.Length);
-        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(whole)))[..8].ToLowerInvariant();
-        Assert.Equal(whole[..55] + "-" + hash, name);
+        Assert.Equal("db-" + H(whole) + "-" + new string('a', 52), name);
     }
 
+    /// <summary>Brief B5a, D4's collision example (Existing tests 3): the hash after the prefix, the suffix last.</summary>
     [Fact]
     public void A64CharacterBase_PlusACollision_IsShortenedAgain()
     {
@@ -58,8 +64,80 @@ public class ExtractNamingTests
         Assert.Equal(64, Name(null, "/r/db.yaml", P(key)).Length);
         var second = Name(null, "/r/db.yaml", P(key), collision: 2);
         Assert.Equal(64, second.Length);
-        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("db-" + key + "-2")))[..8].ToLowerInvariant();
-        Assert.EndsWith("-" + hash, second);
+        Assert.Equal("db-" + H("db-" + key + "-2") + "-" + new string('b', 50) + "-2", second);
+    }
+
+    // ---------------------------------------------------------------- brief B5a, Task 3: shortening keeps the last key (D4)
+
+    [Fact]
+    public void Shortening_Rule1_KeepsTheLastWholeParts_WithoutALeadingIndex()
+    {
+        var path = P("datasources", "datasources.yaml", "datasources", 0, "secureJsonData", "basicAuthPassword");
+        var whole = "grafana-values-datasources-datasources-yaml-datasources-0-securejsondata-basicauthpassword";
+        Assert.Equal(90, whole.Length);
+        var name = Name(null, "/r/grafana/values.yaml", path);
+        Assert.Equal("grafana-values-" + H(whole) + "-securejsondata-basicauthpassword", name);
+        Assert.Equal(56, name.Length);
+    }
+
+    [Fact]
+    public void Shortening_Rule2_CutsThePrefix()
+    {
+        var prefix = new string('p', 60);
+        var name = Name(prefix, "/r/db.yaml", P("password"));
+        Assert.Equal(new string('p', 46) + "-" + H(prefix + "-password") + "-password", name);
+        Assert.Equal(64, name.Length);
+    }
+
+    [Fact]
+    public void Shortening_Rule2_DropsTheIndexPartsAfterTheLastKey()
+    {
+        var prefix = new string('p', 60);
+        var name = Name(prefix, "/r/db.yaml", P("db", 0), redaction: new OutputRedaction([], ["db"]));
+        Assert.Equal(new string('p', 52) + "-" + H(prefix + "-db-0") + "-db", name);
+        Assert.Equal(64, name.Length);
+    }
+
+    [Fact]
+    public void Shortening_OnlyIndexParts_ThePrefixAndTheHash()
+    {
+        var prefix = new string('p', 63);
+        var name = Name(prefix, "/r/db.yaml", P(0));
+        Assert.Equal(new string('p', 55) + "-" + H(prefix + "-0"), name);
+        Assert.Equal(64, name.Length);
+    }
+
+    [Fact]
+    public void Shortening_OnlyIndexParts_ShortPrefix()
+    {
+        var path = P([.. Enumerable.Repeat<object>(0, 32)]);
+        var whole = "db" + string.Concat(Enumerable.Repeat("-0", 32));
+        Assert.Equal(66, whole.Length);
+        var name = Name(null, "/r/db.yaml", path);
+        Assert.Equal("db-" + H(whole), name);
+        Assert.Equal(11, name.Length);
+    }
+
+    /// <summary>Safety: a last key cut by rule 3 is re-checked; a cut that leaves a whole-token N member becomes <c>key</c>.</summary>
+    [Fact]
+    public void Shortening_Rule3_ReChecksTheCut()
+    {
+        var key = new string('x', 20) + new string('_', 42) + "secretword";
+        Assert.Equal(72, key.Length);
+        var r = new OutputRedaction([], ["secretword"]);
+        Assert.True(OutputRedaction.NameForm(key) == string.Concat(r.NameParts(P(key)).Select(p => p.Text)), "NameParts keeps the key whole");
+        var name = Name(null, "/r/db.yaml", P(key), redaction: r);
+        Assert.True("db-" + H("db-" + key) + "-key" == name, "the cut is key");
+    }
+
+    [Fact]
+    public void Shortening_TwoLongPathsEndingInTheSameKey_GetDifferentNames()
+    {
+        var first = Name(null, "/r/db.yaml", P(new string('a', 60), "password"));
+        var second = Name(null, "/r/db.yaml", P(new string('c', 60), "password"));
+        Assert.EndsWith("-password", first);
+        Assert.EndsWith("-password", second);
+        Assert.NotEqual(first, second);
     }
 
     // ---------------------------------------------------------------- brief B5a, Task 1: ordinary keys (D1), the member classes (D2)
