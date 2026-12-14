@@ -177,7 +177,10 @@ public sealed class AttachRuleMoveTests
         using (var f = new AddFixture())
         {
             var (l1, l2, entry) = Clone(f);
-            Assert.Equal(0, f.Scan.Run(f.Root + "/b/a.yaml").Exit); // no entry at L2: stored as a-token_url
+            // Before brief B5b (#557) a run with no entry at L2 stored the value as a-token_url; a vault holding it under that
+            // name (what such a run left) gives that state now (rule F).
+            f.Scan.Machine.Ok(Url, "ingest", "a-token_url");
+            Assert.Equal(0, f.Scan.Run(f.Root + "/b/a.yaml").Exit); // stored as a-token_url
             Assert.Contains("a-token_url", AttachRunTests.Names(f.Scan));
             f.Terminal.Answer(Url);
             Refused(f.Add(l2), AttachLocationRead.MarkerRefusal(l2), "step 2 add");
@@ -191,8 +194,8 @@ public sealed class AttachRuleMoveTests
             Assert.Equal(0, f.Move(l1, l2).Exit);
             TextAssert.Has(f.Scan.Run(f.Root + "/b/a.yaml").Out, AttachRunTests.AttachedLine);
         }
-        // 3. rule add at L2 without the handover (the field held by extract:<old id>): the next run gives field-kept once and
-        // converts the value once; later runs find a marker.
+        // 3. rule add at L2 without the handover (the field held by extract:<old id>): the next run gives field-kept once.
+        // Brief B5b (#557), item 1: the reverted setting stays in the file, not stored, so a later run gives field-kept again.
         using (var f = new AddFixture())
         {
             var (_, l2, entry) = Clone(f);
@@ -201,9 +204,9 @@ public sealed class AttachRuleMoveTests
             Assert.Equal(0, f.Add(l2).Exit);
             var first = f.Scan.Run(f.Root + "/b/a.yaml");
             Assert.Equal(1, Count(first.Out, $"another label (extract:{entry.Id})"));
-            Assert.Contains("a-token_url", AttachRunTests.Names(f.Scan));
+            Assert.DoesNotContain("a-token_url", AttachRunTests.Names(f.Scan));
             var later = f.Scan.Run(f.Root + "/b/a.yaml");
-            Assert.Equal(0, Count(later.Out, "tswap keeps it"));
+            Assert.Equal(1, Count(later.Out, "tswap keeps it"));
             TextAssert.Lacks(later.Out, "a-token_url (new)");
         }
         // 4, second half: field unset instead of the handover: the delete marker is kept, field-kept as in 3.

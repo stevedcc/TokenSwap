@@ -99,6 +99,10 @@ internal static class AttachFields
                 }
                 if (FieldSecretCheck.Refusal(vault.Index, planned.Index, recordName, fieldName, value) is not null)
                 {
+                    // Brief B5b (#557), item 1: a setting reverts unstored, so a secret value in one would stay in the file;
+                    // the demotion's vault and planned checks make this unreachable.
+                    if (item.ProvisionalName?.Judgement.Action is ItemAction.Setting)
+                        throw new InvalidOperationException("A setting holding a secret value reached attach.");
                     Note(FieldSkippedSecret);
                     continue;
                 }

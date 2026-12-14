@@ -63,9 +63,14 @@ internal static class ReportTemplates
     public const string NotReadLine = "<x>: not read ({0}, line <n>)";
     public const string NotReadLineColumn = "<x>: not read ({0}, line <n>, column <n>)";
 
+    /// <summary>Brief B5b (#557), item 1: settings are left in the file, not stored; a setting line names no secret.</summary>
     public const string SettingsHeading =
-        "Possibly settings (stored as secrets; the rule shown lets the operator keep each one as a field on its secret instead):";
-    public const string SettingLine = "  <x> line <n>: <x> -> <x> ({0})";
+        "Possibly settings (left in the file, not stored as secrets; the rule shown lets the operator keep one as a field on the secret beside it):";
+    public const string SettingLine = "  <x> line <n>: <x> ({0})";
+
+    /// <summary>Brief B5b (#557), item 1: a setting with no target: the JSON <c>ruleNote</c>, and (indented) the text line.</summary>
+    public const string NoTargetNote = SettingShapes.NoTargetNote;
+    public const string NoTargetLine = "    " + NoTargetNote;
     public const string RuleLine = "    sudo tswap extract rule add attach-setting '<x>'";
     public const string RuleNoteLine = "    {0}";
 
@@ -214,7 +219,7 @@ internal static class ReportTemplates
     public const string NoRuleNote = "(no rule can be printed for this location)";
 
     /// <summary>D10's shapes (Task 7).</summary>
-    public static readonly IReadOnlyList<string> Shapes = ["url", "number", "boolean", "identifier", "host"];
+    public static readonly IReadOnlyList<string> Shapes = ["url", "number", "boolean", "identifier", "host", "kubernetes-type"];
 
     /// <summary>D8's reasons an operator rules file is not applied.</summary>
     public static IEnumerable<string> ProbeReasons() =>
@@ -235,7 +240,7 @@ internal static class ReportTemplates
         {
             FileHeader, ConvertedNew, ConvertedRun, ConvertedCapability, ConvertedVault, ConvertedVaultBurned, ConvertedPrevious,
             ConvertedPreviousBurned, SetAside, ConsumersSkipped, WouldAttach, NotStored, Suspicious, NoteNotInFile,
-            SettingsHeading, RuleLine, GitWarning, DryRunLine, "",
+            SettingsHeading, RuleLine, NoTargetLine, GitWarning, DryRunLine, "",
         };
         foreach (var (reason, sentence) in ReasonSentences)
         {

@@ -163,8 +163,9 @@ public sealed class AttachFieldsTests : IDisposable
         Assert.Equal(0, run.Exit);
         Assert.Contains(FieldNote("token_url", "a-token", "token_url", "that field there has another label (ops) or was deleted, and tswap keeps it"), run.Out);
         Assert.True(Field(f, "a-token", "token_url") == "https://old.example.com/x", "the field was overwritten");
-        Assert.Contains("  \u2713 line 2  token_url -> a-token_url (new)\n", run.Out);
-        Assert.Contains("a-token_url", Names(f));
+        // Brief B5b (#557), item 1: the reverted setting stays in the file, not stored.
+        Assert.True(Text(f).EndsWith("\ntoken_url: " + Url + "\n", StringComparison.Ordinal), "token_url left the file");
+        Assert.DoesNotContain("a-token_url", Names(f));
         NoValue(run, "other label", "q9z-secret-1", "https://old.example.com/x");
     }
 
@@ -182,7 +183,9 @@ public sealed class AttachFieldsTests : IDisposable
 
         Assert.Contains(FieldNote("token_url", "a-token", "token_url", "that field there has another label (none) or was deleted, and tswap keeps it"), run.Out);
         Assert.Null(Field(f, "a-token", "token_url"));
-        Assert.Contains("a-token_url", Names(f));
+        // Brief B5b (#557), item 1: the reverted setting stays in the file, not stored.
+        Assert.DoesNotContain("a-token_url", Names(f));
+        Assert.True(Text(f).EndsWith("\ntoken_url: " + Url + "\n", StringComparison.Ordinal), "token_url left the file");
         NoValue(run, "delete marker", "q9z-secret-1", "https://old.example.com/x");
     }
 
@@ -197,7 +200,9 @@ public sealed class AttachFieldsTests : IDisposable
 
         Assert.True(Field(f, "a-a-token", "token_url") == "https://a.example/x", "the first didn't write");
         Assert.Contains(FieldNote("b.token_url", "a-a-token", "token_url", "another rule's value took that field first", 6), run.Out);
-        Assert.Contains("a-b-token_url", Names(f));
+        // Brief B5b (#557), item 1: the reverted setting stays in the file, not stored.
+        Assert.DoesNotContain("a-b-token_url", Names(f));
+        Assert.True(Text(f).EndsWith("\n  token_url: https://b.example/y\n", StringComparison.Ordinal), "b.token_url left the file");
         NoValue(run, "collision", "Zq9-same2", "https://a.example/x", "https://b.example/y");
     }
 
@@ -238,7 +243,13 @@ public sealed class AttachFieldsTests : IDisposable
             ("field-skipped-name", i => i with { Path = KeyPath.Root.Append(new KeySegment(new string('-', 65), null)) }, false, null),
             ("field-skipped-value", i => i with { Value = "https://auth.example.com/x\u200by" }, false, null),
             ("field-skipped-label", i => i, true, null),
-            ("field-skipped-secret", i => i with { Value = "https://auth.example.com/zq9-planned-1234" }, false, "zq9-planned-1234"),
+            // Brief B5b (#557), item 1 (GLM r4 I1): Chart's token_url is a setting now, so its provisional judgement is too; a
+            // non-setting one (its stored outcome) still gives the note: the internal error is for a setting only.
+            ("field-skipped-secret", i => i with
+            {
+                Value = "https://auth.example.com/zq9-planned-1234",
+                ProvisionalName = i.ProvisionalName! with { Judgement = i.ProvisionalName!.Judgement.StoredOutcome! },
+            }, false, "zq9-planned-1234"),
         };
         foreach (var c in cases)
         {
@@ -261,6 +272,28 @@ public sealed class AttachFieldsTests : IDisposable
             Assert.True(new[] { note.Name?.Text, note.Field?.Text, note.Label?.Text, note.ToString() }
                 .All(t => t is null || !t.Contains(Thrown, StringComparison.Ordinal) && !t.Contains("Refused", StringComparison.Ordinal)), c.Code + ": exception text");
         }
+    }
+
+    /// <summary>
+    /// Brief B5b (#557), item 1 (MiMo r3 N1): a tentatively attached setting whose value holds a planned value is an
+    /// internal error, before any note (through the scan the demotion and never-suggest make it unreachable).
+    /// </summary>
+    [UnixFact(Unix)]
+    public void ASettingHoldingASecret_IsAnInternalError()
+    {
+        using var f = new ScanFixture();
+        Plant(f, Url);
+        var (items, verdicts, result) = Scan(f, Chart);
+        var at = items.FindIndex(i => i.Action is ItemAction.Attached);
+        Assert.True(at >= 0, "nothing attached tentatively");
+        Assert.True(items[at].ProvisionalName!.Judgement.Action is ItemAction.Setting, "the provisional judgement is not a setting");
+        items[at] = items[at] with { Value = "https://auth.example.com/zq9-planned-1234" };
+        using var planned = new PlannedIndex([("p", "zq9-planned-1234")]);
+        var records = result.Records.ToList();
+
+        var thrown = Assert.Throws<InvalidOperationException>(() => AttachFields.Plan(items, verdicts, records, new MatchingVault(), planned,
+            new FieldWho("", null, false, false, "extract"), _ => new FieldWho("", null, false, false, Label), result.Redaction, secondPass: false));
+        Assert.True(thrown.Message == "A setting holding a secret value reached attach.", "another message");
     }
 
     [UnixFact(Unix)]
@@ -302,7 +335,9 @@ public sealed class AttachFieldsTests : IDisposable
         Assert.Contains(FieldNote("token_url", "a-token", "token_url", "the secret's fields would be over their limits"), run.Out);
         Assert.NotNull(Field(f, "a-token", "consumers"));
         Assert.Null(Field(f, "a-token", "token_url"));
-        Assert.Contains("a-token_url", Names(f));
+        // Brief B5b (#557), item 1: the reverted setting stays in the file, not stored.
+        Assert.DoesNotContain("a-token_url", Names(f));
+        Assert.True(Text(f).EndsWith("\ntoken_url: " + Url + "\n", StringComparison.Ordinal), "token_url left the file");
         NoExceptionText(run, "cap");
         NoValue(run, "cap", "q9z-secret-1");
     }
@@ -340,9 +375,10 @@ public sealed class AttachFieldsTests : IDisposable
         var run = f.Run("a.yaml");
 
         Assert.Equal(0, run.Exit);
-        Assert.Contains("  \u2713 line 2  token_url -> a-token_url (new)\n", run.Out);
-        Assert.Contains("token_url: \"\"  # tswap: a-token_url", File.ReadAllText(path));
-        Assert.NotNull(Field(f, "a-token_url", "consumers"));
+        // Brief B5b (#557), item 1: reverted to its setting: suggested, left in the file, not stored.
+        Assert.True(run.Out.Contains("  a.yaml line 2: token_url@1 (url)\n", StringComparison.Ordinal), "no suggestion");
+        Assert.True(File.ReadAllText(path).EndsWith("\ntoken_url: " + Url + "\n", StringComparison.Ordinal), "token_url left the file");
+        Assert.DoesNotContain("a-token_url", Names(f));
         NoValue(run, "reverts", "q9z-secret-1", "https://old.example.com/x");
     }
 
