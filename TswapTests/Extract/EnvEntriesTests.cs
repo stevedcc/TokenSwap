@@ -407,6 +407,26 @@ public sealed class EnvEntriesTests
         Assert.True(f.Terminal.Reads.Count == 0, "before any prompt");
     }
 
+    /// <summary>
+    /// Brief B5c Task 7: B5b suggests a split env entry as a setting, but attach doesn't support env-entry locations, so
+    /// the suggestion carries the no-rule note and no <c>rule add</c> line (which <c>AttachEntry</c> would refuse).
+    /// </summary>
+    [LinuxFact]
+    public void AnEnvEntrySetting_HasTheNoRuleNote_AndNoRuleLine()
+    {
+        const string url = "https://auth.example.com/token";
+        using var f = new ScanFixture();
+        var s = DryRun(f, $"services:\n  app:\n    environment:\n      - TOKEN={Pw}\n      - TOKEN_URL={url}\n", "env setting", Pw, url);
+        var setting = Assert.Single(s.Settings);
+        Assert.True(setting.GetProperty("line").GetInt32() == 5, "the setting's line");
+        Assert.True(setting.GetProperty("rule").ValueKind is JsonValueKind.Null, "a rule");
+        Assert.True(S(setting, "ruleNote") == ReportTemplates.NoRuleNote, "the no-rule note");
+        foreach (var run in new[] { s.Json, s.Text })
+            Assert.True(!run.Out.Contains("rule add", StringComparison.Ordinal) && !run.Err.Contains("rule add", StringComparison.Ordinal),
+                "a rule add line");
+        Assert.True(s.Text.Out.Contains("    " + ReportTemplates.NoRuleNote + "\n", StringComparison.Ordinal), "the text's note");
+    }
+
     /// <summary>Records each value set (never printed).</summary>
     private sealed class RecordingWriter(IExtractVaultWriter inner, List<string> values) : IExtractVaultWriter
     {
