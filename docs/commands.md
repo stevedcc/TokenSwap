@@ -1332,7 +1332,8 @@ long random-looking mapping key is reported as **suspicious**: it is listed but 
 or folded block that reads as configuration (YAML, INI, properties, an embedded manifest) and holds a key that may
 name a secret, such as an `extraEnv: |` block with a `- name: …_PASSWORD` entry: one item at the block's line, named
 by the outer key only. Nothing in it is stored, and its text (inner keys and values) is never printed; move its
-secrets out by hand and run extract again. A block whose text a value rule already matches (`password=v`) is left in
+secrets out by hand and run extract again. Its inner values are redacted wherever they appear in a key path or name,
+even a short one, so a very short value can redact more than itself (an inner value `x` redacts `extraConfig`). A block whose text a value rule already matches (`password=v`) is left in
 place, `block`, as before. A mapping key
 with a secret's shape (`ghp_…: x`) is listed as left in place: it would be stored, but a marker can't replace a key.
 

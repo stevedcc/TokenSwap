@@ -169,14 +169,15 @@ public sealed class EmbeddedConfigTests
     }
 
     /// <summary>
-    /// Owner decision 2026-12-14 (MiMo I1): a counted inner value shorter than 4 characters, and its copies, stay out of S,
-    /// so its short encoded forms (base64 of '"' is "Ig") no longer redact unrelated text: the block keeps its key path
-    /// <c>configuration</c>, and an env entry <c>DIGEST_PASSWORD</c> elsewhere is named for it, not <c>-key</c>. The short
-    /// value is still never printed (the block's text never is; '"' itself can't be checked as text in JSON output, so
-    /// the block also holds the short <c>Q7z</c>).
+    /// Brief B5e (#557) item 1, the owner's decision of 2026-12-14 (after MiMo I1 and M1 on B5c): every inner value joins S
+    /// as its raw text, whatever its length, but a member shorter than 4 characters is matched without its
+    /// whitespace-stripped, base64 and base64url forms, so those short encoded forms (base64 of '"' is "Ig") still redact
+    /// no unrelated text: the block keeps its key path <c>configuration</c>, and an env entry <c>DIGEST_PASSWORD</c>
+    /// elsewhere is named for it, not <c>-key</c>. The short value is still never printed (the block's text never is; '"'
+    /// itself can't be checked as text in JSON output, so the block also holds the short <c>Q7z</c>).
     /// </summary>
     [Fact]
-    public void AShortInnerValue_StaysOutOfS()
+    public void AShortInnerValue_JoinsSWithoutItsEncodedForms()
     {
         using var f = new ScanFixture();
         var yaml = "configuration: |\n  [db]\n  user = app\n  password = \"\n  token = Q7z\n" +
@@ -190,6 +191,27 @@ public sealed class EmbeddedConfigTests
         Assert.True(EnvEntriesTests.S(entry, "keyPath") == "environment.DIGEST_PASSWORD", "the env entry's key path");
         Assert.True(EnvEntriesTests.S(entry, "name") is { } name && name.EndsWith("-environment-digest_password", StringComparison.Ordinal)
             && !name.EndsWith("-key", StringComparison.Ordinal), "named for DIGEST_PASSWORD");
+    }
+
+    /// <summary>
+    /// Brief B5e (#557) item 1 (MiMo M1 on B5c): a 3-character inner value is redacted wherever a key path or name holds
+    /// it. Before, <c>other.my_Q7z_token</c> printed and the item was named <c>…-other-my_q7z_token</c>.
+    /// </summary>
+    [Fact]
+    public void AShortInnerValue_IsRedactedInKeyPathsAndNames()
+    {
+        using var f = new ScanFixture();
+        var yaml = $"configuration: |\n  [db]\n  user = app\n  password = Q7z\nother:\n  my_Q7z_token: {V}\n";
+        var scan = DryRun(f, yaml, "Q7z", V, "Q7z", "q7z");
+        var block = scan.Items.Single(i => i.GetProperty("line").GetInt32() == 1);
+        Assert.True(EnvEntriesTests.S(block, "reason") == EmbeddedConfig.Reason, "the embedded item");
+        var item = scan.Items.Single(i => i.GetProperty("line").GetInt32() == 6);
+        Assert.True(EnvEntriesTests.S(item, "action") == "converted", "the value is converted");
+        Assert.True(EnvEntriesTests.S(item, "keyPath") == "other.[key]", "the key path is redacted");
+        Assert.True(EnvEntriesTests.S(item, "name") is { } name && !name.Contains("q7z", StringComparison.OrdinalIgnoreCase), "the name is redacted");
+        var real = f.Run("--json", "values.yaml");
+        ExtractVaultTests.NoValue(real, "Q7z, real run", V, "Q7z", "q7z");
+        Assert.True(f.Machine.Ok("", "names").IndexOf("q7z", StringComparison.OrdinalIgnoreCase) < 0, "no stored name holds the value");
     }
 
     [Theory]

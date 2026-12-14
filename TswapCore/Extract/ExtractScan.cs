@@ -246,12 +246,13 @@ public static class ExtractScan
 
         var s = new List<string>();
         var n = new List<string>();
+        var shortS = new List<string>();
         var quiet = new List<string>();
         var raw = new List<RawItem>();
         foreach (var file in judged)
-            Collect(file, s, n, quiet, raw);
+            Collect(file, s, shortS, n, quiet, raw);
 
-        var redaction = new OutputRedaction(s, n, ReferenceEquals(vault, ExtractVault.Empty) ? null : vault.ContainsStored, quiet);
+        var redaction = new OutputRedaction(s, n, ReferenceEquals(vault, ExtractVault.Empty) ? null : vault.ContainsStored, quiet, shortS);
         var items = new List<ExtractItem>();
         var names = new Dictionary<string, Named>(StringComparer.Ordinal);
         var taken = new HashSet<string>(vault.LiveNames, StringComparer.Ordinal);
@@ -560,10 +561,10 @@ public static class ExtractScan
             }
             scalars.Add(new ScalarJudgement(judged, context, rules, judgement) { Duplicate = duplicate });
             var member = new Judgement(RuleHits.V, TableRow.None, TableCell.Silent, ItemAction.None, null, false);
-            // Owner decision 2026-12-14 (MiMo I1): a value or copy shorter than 4 characters stays out of S, so its short
-            // encoded forms (base64 of '"' is "Ig") can't redact unrelated key segments and names.
-            foreach (var text in inner.Where(v => v.Length >= 4).SelectMany(v => ValueShapes.Copies(v).Select(c => c.Text))
-                         .Where(t => t.Length >= 4).Distinct(StringComparer.Ordinal))
+            // Brief B5e (#557) item 1, the owner's decision of 2026-12-14: every inner value and copy joins S, whatever its
+            // length; Collect hands one shorter than 4 characters to OutputRedaction without its encoded forms.
+            foreach (var text in inner.SelectMany(v => ValueShapes.Copies(v).Select(c => c.Text))
+                         .Where(t => t.Length > 0).Distinct(StringComparer.Ordinal))
                 scalars.Add(new ScalarJudgement(judged with { IsKey = true, Value = text }, null, rules, member) { MemberOnly = true });
         }
         var comments = new List<(ScannedComment, CommentJudgement)>();
@@ -651,7 +652,7 @@ public static class ExtractScan
     /// The run's raw items and S, N and quiet members from one file's judgements (brief B5a, D2: a value with a hit goes
     /// into S when its judgement is an item, into the quiet list otherwise, each with the same additions).
     /// </summary>
-    private static void Collect(FileJudgement file, List<string> s, List<string> n, List<string> quiet, List<RawItem> raw)
+    private static void Collect(FileJudgement file, List<string> s, List<string> shortS, List<string> n, List<string> quiet, List<RawItem> raw)
     {
         var entry = file.Entry;
         var fileItems = new List<RawItem>();
@@ -661,8 +662,9 @@ public static class ExtractScan
             var judgement = j.Judgement;
             if (scalar.IsKey)
             {
+                // Brief B5e (#557) item 1: an embedded block's member text shorter than 4 characters goes to the short list.
                 if (judgement.Hits is not RuleHits.None && scalar.Value is { Length: > 0 } text)
-                    s.Add(text);
+                    (j.MemberOnly && text.Length < OutputRedaction.ShortMemberLength ? shortS : s).Add(text);
                 if (judgement.IsItem)
                     fileItems.Add(new(entry, ItemSource.Key, scalar.Line, scalar.Column, scalar.Path, scalar.Document, j.Duplicate, judgement,
                         scalar.Value, scalar, scalar.Start) { StoredValue = scalar.Value });
