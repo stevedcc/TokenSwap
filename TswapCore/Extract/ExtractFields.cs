@@ -93,11 +93,12 @@ public static class ExtractFields
 
     /// <summary>
     /// A value occurrence that a marker would fill with <c>:plain</c> (D7): a plain YAML value, or (B4b D5) a JSON number,
-    /// whose stored value is its token text.
+    /// whose stored value is its token text. Brief B5c D4 (GLM r1 C3): not a split Compose list entry (its env marker
+    /// writes the value as text after '=', so it records no plain-type).
     /// </summary>
     internal static bool IsPlain(ExtractItem item) =>
         item.Action is ItemAction.Converted && item.Source is ItemSource.Value
-        && ((item.File.Entry.Format is InputFormat.Yaml && item.Scalar?.Style is ScannedStyle.Plain)
+        && ((item.File.Entry.Format is InputFormat.Yaml && item.Scalar?.Style is ScannedStyle.Plain && item.Scalar?.Env is null)
             || (item.File.Entry.Format is InputFormat.Json && item.Scalar?.JsonType is System.Text.Json.JsonTokenType.Number));
 
     /// <summary>
