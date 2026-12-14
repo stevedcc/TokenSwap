@@ -1346,7 +1346,9 @@ picture (suspicious and not-stored values too).
 
 **Names.** `<prefix>-[docN-]<key path>`: the prefix is `--prefix`, or the file's name without its extension (with the
 folder's name in front for a generic name such as `values.yaml`); each part lower-cased with other characters turned
-into `-`; over 64 characters a name is shortened with a hash; the same value twice gets one name.
+into `-`; a `value` with a sibling `name:` or `key:` is named after that sibling instead of its position (in
+`deploy.yaml`, `env: [{name: DATABASE_URL, value: ...}]` gives `deploy-env-database_url`); over 64 characters a name
+keeps the prefix and the last keys, with an 8-hex hash between them; the same value twice gets one name.
 
 **Settings beside a secret.** A setting-shaped value under a key word, such as `token_url: https://idp.example.com/token`,
 `auth_host: idp.example.com`, `token_ttl: 300` or `token_type: bearer`, is left in the file and not stored, and listed
@@ -1391,13 +1393,21 @@ after the converted count when a setting was attached. In `--json`, each attachm
 unset it (see [security-model.md](security-model.md#settings-attached-at-fill-time)).
 
 **No value is printed.** No report line, `--json` field, warning or error holds a detected value, a derived form of
-one or the rule that matched (only `capability-url` is named). A key, path part or name that holds a value with a hit
-is printed as `[key]` (a name part as `key`), at any length; a key that holds any other value of the file as a whole
-word is printed that way too. What can still show, by design: an undetected secret glued inside a longer key word
-(`xhunter2y` beside `note: hunter2`); a value that spans a position or generated text (`items3` across `items[3]`);
-text tswap writes itself (a line number, a count, a fixed word or a name's hash) that happens to spell a value; a key
-holding a value in an encoding no form covers (hex, base32, wrapped base64); and file and folder names, which are
-printed as they are.
+one or the rule that matched (only `capability-url` is named). A key, path part or name that holds a value this run
+treats as secret (one it stores, leaves in place or flags, or a stored vault value) is printed as `[key]` (a name part
+as `key`), at any length; a key that holds any other value of the file as a whole word is printed that way too, unless
+the key is an ordinary key name: at most 40 ASCII letters with single `.`, `_` or `-` between, such as `grafana.ini`.
+What can still show, by design: an undetected secret glued inside a longer key word (`xhunter2y` beside
+`note: hunter2`); a value that spans a position or generated text (`items3` across `items[3]`); text tswap writes
+itself (a line number, a count, a fixed word or a name's hash) that happens to spell a value; a key holding a value in
+an encoding no form covers (hex, base32, wrapped base64); a value tswap doesn't treat as secret (undetected, or
+silenced such as `${VAR}`), made only of ASCII letters with single `.`, `_` or `-` between and at most 40 characters,
+that an ordinary key's text or name form spells (`grafana.ini` beside `nameOverride: grafana`, `DB.Password` beside
+`note: db-password`), which is printed as that key in the path and in the name; a sibling `name:` or `key:` of up to
+64 letters and digits with `.`, `_` or `-` between that is itself an undetected secret, which is printed in the name
+of the `value` beside it; an undetected or silenced value spelled across two or more key segments of which at least
+one is an ordinary key, mixed or all ordinary (`db.pass` beside keys `db` and `pass`), which is printed in the path and
+the name; and file and folder names, which are printed as they are.
 
 **The report and `--json`.** Each file with something to say gets a block (`✓` would convert, `⚠` left in place, `?`
 suspicious), then the summary, a warning when the files are in a git work tree (rewriting them doesn't remove the

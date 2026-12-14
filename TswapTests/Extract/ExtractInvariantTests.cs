@@ -232,7 +232,7 @@ public sealed class ExtractInvariantTests
         f.S.Add(t1);
         f.HeldKeys.Add($"h{p}z_token");
         f.Plants.Add(new(Member($"h{p}z_token", Quote(t1)), "converted", null, Column: Col($"h{p}z_token"), K: true));
-        var w = "w" + Random(r, "jkqxz", 4);
+        var w = "w9" + Random(r, "jkqxz", 3);
         f.N.Add(w);
         Member("remark", Quote(w));
         var t2 = "zt" + Random(r, "jkx", 5);
