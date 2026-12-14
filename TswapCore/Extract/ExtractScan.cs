@@ -478,6 +478,12 @@ public static class ExtractScan
         public DetectionRules Rules { get; } = rules;
         public Judgement Judgement { get; set; } = judgement;
         public int Duplicate { get; init; }
+
+        /// <summary>
+        /// Brief B5c D5: a judgement that only adds an embedded block's inner value to S (a key with a V hit, no item);
+        /// the F pass skips it.
+        /// </summary>
+        public bool MemberOnly { get; init; }
     }
 
     /// <summary>A read file's judgements: its scalars (keys and values) in file order, and its suspicious comments.</summary>
@@ -497,7 +503,19 @@ public static class ExtractScan
             var (judged, judgement) = scalar.IsKey ? (scalar, Detection.JudgeKey(scalar, rules)) : EnvEntries.Judge(scalar, context!, rules);
             var key = (judged.Document, KeyPathText.Canonical(judged.Path) + (judged.IsKey ? ".[key]" : ""));
             var duplicate = counts[key] = counts.GetValueOrDefault(key) + 1;
+            // Brief B5c (#557 finding 5), D5: a literal or folded block that reads as configuration with a secret-named key
+            // is one suspicious item; its inner values join S through member-only key judgements (and their copies).
+            var inner = (IReadOnlyList<string>)[];
+            if (!judged.IsKey && entry.Format is InputFormat.Yaml && entry.YamlText is { } yamlText && judgement.Action is ItemAction.None
+                && judged.Style is ScannedStyle.Literal or ScannedStyle.Folded && EmbeddedConfig.Judge(judged, yamlText, rules) is (true, var values))
+            {
+                judgement = new Judgement(RuleHits.None, TableRow.None, TableCell.Suspicious, ItemAction.Suspicious, EmbeddedConfig.Reason, false);
+                inner = values;
+            }
             scalars.Add(new ScalarJudgement(judged, context, rules, judgement) { Duplicate = duplicate });
+            var member = new Judgement(RuleHits.V, TableRow.None, TableCell.Silent, ItemAction.None, null, false);
+            foreach (var text in inner.SelectMany(v => ValueShapes.Copies(v).Select(c => c.Text)).Where(t => t.Length > 0).Distinct(StringComparer.Ordinal))
+                scalars.Add(new ScalarJudgement(judged with { IsKey = true, Value = text }, null, rules, member) { MemberOnly = true });
         }
         var comments = new List<(ScannedComment, CommentJudgement)>();
         // Brief B5b (#557), item 8: the file's comments judged together (an own-line PEM header needs a body in its block).
@@ -529,6 +547,7 @@ public static class ExtractScan
         {
             foreach (var j in file.Scalars)
             {
+                if (j.MemberOnly) continue;
                 var own = StoredBy(j);
                 if (j.Scalar.IsKey)
                 {

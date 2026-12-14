@@ -35,6 +35,9 @@ internal static class ReportTemplates
         "  ⚠ line <n>  <x>: plaintext secret would be left in place, not stored: tswap can't store this value exactly. Move it out by hand, before anything else reads this file.";
     public const string Suspicious =
         "  ? line <n>  <x>: may be a secret; would not be stored. If it is one, store it with 'tswap ingest' and replace it by hand.";
+    /// <summary>Brief B5c (#557 finding 5), D5: a text block that reads as configuration (never its text).</summary>
+    public const string SuspiciousEmbedded =
+        "  ? line <n>  <x>: a text block that reads as configuration holds a key that may name a secret; nothing in it would be stored. Move its secrets out by hand (tswap ingest) and run extract again.";
     public const string Note = "  · line <n>  <x>: the attach rule for this location does nothing ({0})";
     /// <summary>B3a D6: a <c>consumers</c> line not recorded (the key path and the record's name, never the line).</summary>
     public const string ConsumersSkipped =
@@ -89,7 +92,8 @@ internal static class ReportTemplates
         .Replace(": would convert", "", StringComparison.Ordinal)
         .Replace("plaintext secret would be left in place (would be stored)", "plaintext secret left in place (stored)", StringComparison.Ordinal)
         .Replace("plaintext secret would be left in place", "plaintext secret left in place", StringComparison.Ordinal)
-        .Replace("may be a secret; would not be stored.", "may be a secret; not stored.", StringComparison.Ordinal);
+        .Replace("may be a secret; would not be stored.", "may be a secret; not stored.", StringComparison.Ordinal)
+        .Replace("nothing in it would be stored.", "nothing in it was stored.", StringComparison.Ordinal);
 
     /// <summary>D11: a left-in-place line with no advice (a <c>changed</c> item: run extract again).</summary>
     public const string LeftStoredNoAdvice = "  ⚠ line <n>  <x> -> <x>: plaintext secret would be left in place (would be stored). {0}";
@@ -253,6 +257,7 @@ internal static class ReportTemplates
         lines.Add(string.Format(LeftStored, ExtractPlan.TooLongSentence, MoveOut));
         // Brief B3b (#171), D7: the attached lines and the field notes (a real run's only).
         lines.Add(Attached);
+        lines.Add(SuspiciousEmbedded);
         lines.Add(AttachedTo);
         foreach (var text in FieldNoteTexts.Values)
             lines.Add(string.Format(FieldNote, text));
