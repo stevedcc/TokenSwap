@@ -1349,9 +1349,9 @@ An exclusion never hides a value with a secret's shape: that is listed, left in 
 **What stays in place, and why.** A value that would be stored but can't be written back yet is listed as left in
 place, with the reason: a literal or folded block, a position (a sequence entry, a value with an anchor or tag, a
 value on its own line, a document root), a flow collection, marker-shaped text on its line (an `environment` or
-`build.args` entry keeps `position` or `flow` only when it can't take an `env` marker: an entry in a flow list that
-isn't the last on its line), a YAML number with a
-leading zero, a Kubernetes `data:` value, or a mapping key. A value tswap can't store exactly (longer than 65,536
+`build.args` entry keeps `position` or `flow` when it can't take an `env` marker: an entry in a flow list that isn't
+the last on its line, an entry kept whole because its name may itself be a value or splitting it would hide a match
+on the whole entry, and an entry whose name holds a stored or planned value), a YAML number with a leading zero, a Kubernetes `data:` value, or a mapping key. A value tswap can't store exactly (longer than 65,536
 characters, or a JSON string it can't decode) is left in place and not stored. A real run adds five reasons:
 `style-not-exact` (its quoting or type can't be written back exactly, or the file written back would be over 4 MiB),
 `type-conflict` (the secret it matches holds a value of another type for unquoted use), `elsewhere` (a stored value
