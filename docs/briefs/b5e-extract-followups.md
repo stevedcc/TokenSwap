@@ -24,89 +24,129 @@ Also read the #557 comments that record these findings:
 - **Once the user has said a value is a secret, it is never stored as readable data.**
 - Keep keyword over-breadth down, but never at the cost of the two goals above.
 
-## Item 1: a short inner value stays redacted; only its short encoded copies are dropped
+## Item 1: a short inner value stays redacted; only its derived forms are dropped
 
 **Now.** B5c owner decision 1 (`TswapCore/Extract/ExtractScan.cs:565-566`) leaves inner values shorter than 4
 characters out of the redaction set S, together with their copies. Take a flagged block (D5) holding `password = Q7z`
 and another key `my_Q7z_token`. That key prints as `other.my_Q7z_token` and is named `…-other-my_q7z_token`: the block's
 secret appears in stdout (MiMo M1 on B5c). With a value of 6 characters, the same shape prints `other.[key]`.
 
-**Decision (the owner's, 2026-12-14).**
-- An inner value's **raw text** always joins S, whatever its length.
-- Only its **encoded copies** (`ValueShapes.Copies`) shorter than 4 characters stay out.
-- The over-redaction decision 1 removed came from a short copy: the base64 `Ig` of `"`, which redacted
-  `configuration`. The raw `"` never redacts a key segment.
+Decision 1 was made because of an over-redaction. The base64url form `Ig` of `"` redacted `configuration` and
+`digest_password` (any text containing `ig`). That form is not one of `ValueShapes.Copies`. It is one of the forms
+`OutputRedaction` derives from every S member: whitespace-stripped, base64, base64url, NFC/NFD
+(`OutputRedaction.cs:144-153, 190-200`, via `SecretVariants.For`).
+
+**Decision (the owner's, 2026-12-14; scope settled from the brief review).**
+- An embedded block's inner value always joins S as its **raw text**, whatever its length, as do its
+  `ValueShapes.Copies`.
+- For an inner value **shorter than 4 characters**, `OutputRedaction` matches only that raw text and those copies. It
+  matches **none of the derived forms** (whitespace-stripped, base64, base64url, NFC/NFD).
+  - The rule is keyed on the **source value's length**, not the form's: `Ig==` is 4 characters but comes from a
+    1-character value.
+- **Scope: embedded inner values only.** A stored secret's forms, and B5a's other member classes (N, quiet), are
+  matched exactly as today, whatever their length. `OutputRedaction` is B5a's shared class; change only what this
+  scope needs.
+- **Accepted cost (goal 3 yields to goal 1).** S members match by containment, so a 1- or 2-character inner value
+  redacts every key path and name containing it: an inner value `x` redacts `extraConfig`. The docs state this.
 
 **Tests.**
-- The `Q7z` shape above prints neither `Q7z` nor `q7z` in stdout, text or `--json`, nor in any generated name.
-- B5c's `AShortInnerValue_StaysOutOfS` fixture keeps the key path `configuration` and the name
-  `…-environment-digest_password`.
-  - Update the test's name and comments to the new rule.
-  - Keep its no-value check.
+- The `Q7z` shape above: neither `Q7z` nor `q7z` appears in stdout, text or `--json`, nor in any generated name.
+- These must keep passing unchanged: B5c's `AShortInnerValue_StaysOutOfS` (key path `configuration`, name
+  `…-environment-digest_password`) and `Flagged_OneSuspiciousItem_NoTextPrinted` row "ini, one quote" (the outer key
+  path only).
+  - Rename `AShortInnerValue_StaysOutOfS` and update its comments to the new rule. Its assertions stay.
 - **Break-it-once:**
   - Filter the raw value by length again, and the `Q7z` row must fail.
-  - Drop the copy filter, and the `configuration` row must fail.
-- Add one docs line in `docs/commands.md`, where B5c described short values, stating the rule.
+  - Let a short inner value's derived forms match again, and both `configuration` rows must fail.
+- **Docs:** one sentence in `docs/commands.md`'s embedded-block paragraph (`:1331-1335`, "Nothing in it is stored,
+  and its text … is never printed"). It says that an inner value is redacted wherever it appears in a key path or
+  name, even a short one, so a very short value can redact more than itself.
 
-## Item 2: `--convert` wins over an attach entry where no marker fits
+## Item 2: a value named by `--convert` is never stored as a field
 
-**Now.** Take a setting-shaped value on a line where no marker fits (for example `marker-text`,
-`Detection.cs:260-261`), under an attach entry with a matching MAC. B5d's round-1 rule, "where no marker fits, today's
-outcome stays" (`TswapCore/Extract/ExtractConversion.cs:50-80`), keeps today's outcome. So with or without `--convert`,
-the value is attached as a plain, readable field (GLM M2 on B5d).
+**Now.** Take a setting-shaped value on a line that holds marker-shaped text which is not a valid marker, for example
+`token_url: https://a.example  # tswap: see docs`. It is left in place for `marker-text` (`Detection.cs:260-261`).
+Under a would-attach entry, a run with `--convert <its full location>` attaches it as a readable field, exactly as a
+run without `--convert` does (GLM M2 on B5d).
 
-**Decision (the owner's, 2026-12-14).** An explicit `--convert` wins over the entry there too:
-- the value is stored as a secret (encrypted), under the name extract gives any secret;
-- it is left in place, because no marker fits, with its usual left-in-place reason;
-- no field is written;
-- the note is `convert-option`.
+- Such a value is not a suggestion (`Detection.IsSettingOutcome` leaves out `marker-text`; B5b ruling A), so it has
+  no ID. Only a full location names it.
+- A line with a *valid* marker is refused by B5d decision 3 before this point. That stays.
 
-Everywhere else, B5d's outcomes stay as they are:
-- a converted value where a marker fits;
-- an excluded shape;
-- a value under a `never-suggest` or `not-a-setting-key` entry;
-- a run without `--convert`.
+**Decision (the owner's, 2026-12-14).** Once the user names a value with `--convert`, the run never stores it as a
+field. One rule, in dry and real runs alike:
 
-Once stored, `tswap redact` masks the value by fingerprint. A field would not be masked.
+| The named value's position | Outcome with `--convert` |
+|---|---|
+| a marker fits | converted, marker written (B5d, unchanged) |
+| no marker fits | stored as a secret under its usual name, left in place with its usual reason, **no field** |
+
+The attach entry's note, by today's verdict at that location:
+
+| Today's entry note | With `--convert` |
+|---|---|
+| would-attach (no note today; the field would be written) | `convert-option` (this item's change) |
+| `never-suggest`, `no-shape`, `no-target`, `value-changed`, `not-a-setting-key` | unchanged, as B5d decided |
+
+- **The MAC check is not part of the rule.** It is consulted only in a real run, and the dry run must agree.
+- Every other B5d outcome stays as it is: for example, a value already converted, an excluded shape, and a run
+  without `--convert`.
+- Once stored, `tswap redact` masks the value by fingerprint. A field would not be masked.
 
 **Tests.**
-- GLM's shape:
-  - `--convert <id>` and `--convert <full location>` → stored, left in place, no field, note `convert-option`, the
-    exit code for a stored left-in-place value.
-  - Without `--convert` → attached as a field, exactly as today.
-- Dry run and real run agree.
-- A fill afterwards gives the same file bytes. The value is still in the file, so nothing changes.
-- **Break-it-once:** restore today's rule for this case. The `--convert` row must fail on "field written".
+- The `# tswap: see docs` shape under a would-attach entry, with `--convert <full location>`:
+  - stored;
+  - left in place, `marker-text`;
+  - no field;
+  - note `convert-option`;
+  - exit 3;
+  - dry run and real run agree.
+  Without `--convert`, a real run attaches the field, as today.
+- **Break-it-once:** restore today's rule. This row must fail on "field written".
+- **Docs:** update the `--convert` paragraphs in `docs/commands.md` (`:1405-1419`: "where it can't, it stays left in
+  place as without `--convert`", and the attach-entry sentence) to the rule above.
 
-## Item 3: pin the guards B5d could not reach
+## Item 3: pin the guards B5d left unpinned
 
-B5d's step 1 break-it-once says "drop the never-suggest guard: nothing fails" (`ExtractConversion.cs:68-79`: that
-guard, and the `InvalidOperationException` guard). Both are unreachable through a scan today (both reviews agree).
+B5d's step 1 break-it-once says "drop the never-suggest guard: nothing fails". The guards in
+`TswapCore/Extract/ExtractConversion.cs` are:
+- the clause `underEntry && !IsNotASettingKey(…)` at `:63`;
+- the `InvalidOperationException` at `:67-71`.
 
-- Pin each with a direct unit call on a hand-built judgement. B5b did the same for `AttachFields.Plain`'s internal
-  error.
-- Add a row to B5d's `ANonSuggestionUnderAnEntry_ConvertedByLocation_KeepsTodaysNote` theory (or a neighbour) for a
-  value under an entry whose note is `never-suggest`, e.g. a `k8s-data` value or a random-looking K-only value in a flow
-  mapping. Its outcome must be identical with and without `--convert`.
-  - If item 2 changes this outcome, the row asserts item 2's outcome instead. Say which in the commit.
-- Reword the comment at `ExtractConversion.cs:61-62`. The clause covers `never-suggest`, `no-shape` and would-attach,
-  not only `never-suggest`.
-- **Break-it-once:** remove each guard; its pin must fail.
+The throw is unreachable through a scan; the clause is reached, though dropping it changes nothing today. After item 2,
+the clause carries item 2's rule.
+
+- **The throw:** pin it with a direct unit call on a hand-built judgement. B5b did the same for
+  `AttachFieldsTests.ASettingHoldingASecret_IsAnInternalError`.
+- **The clause:** a scan row under an entry whose note is `never-suggest`, e.g. a `k8s-data` value or a random-looking
+  K-only value in a flow mapping. Its outcome is identical with and without `--convert`: stored, left in place, note
+  `never-suggest`. That follows from item 2's second table.
+  - A hand-built judgement used here must carry a real never-suggest cause (a PIN word on its path, a random-looking
+    value, a Kubernetes hit). Without one it is item 2's would-attach case.
+- Reword the comment at `ExtractConversion.cs:59-62`. The clause covers `never-suggest`, `no-shape`, `no-target` and
+  would-attach.
+- **Break-it-once:** remove each guard, and its pin must fail.
 
 ## Item 4: pass 2's setting rule judges an inner key at the inner path
 
 **Now.** `TswapCore/Extract/EmbeddedConfig.cs:127-129` applies `SettingShapes.IsSetting` at
-`block.Path.Append(inner key)`. Pass 1 judges an inner scalar at the inner document's own path. So a PIN or capability
-word on the **outer** key turns off the setting silence in pass 2 only: a block under such a key holding
-`TOKEN_TTL: 300` is flagged by pass 2, but would be silent under pass 1's rule (MiMo M2 on B5c). The direction is
+`block.Path.Append(inner key)`. Pass 1 judges an inner scalar at the inner document's own path. So a PIN or
+capability word on the **outer** key turns off the setting silence in pass 2 only (MiMo M2 on B5c). The direction is
 fail-closed.
 
 **Decision.** Pass 2 judges at the same path pass 1 uses for that inner scalar.
 
-**Tests.**
-- A row in `EmbeddedConfigTests`: a block under an outer key whose word is a PIN or capability word (find one in
-  `SettingShapes`), holding `TOKEN_TTL: 300` and nothing else. It is not flagged.
-- The same block plus a real secret line is still flagged.
+**Tests.** Each row must be judged by D5's **second pass**, so it must have:
+- at least two config lines that are not YAML, using template lines or an INI section header as B5c's
+  `templated, TOKEN_TTL: 300` row does;
+- an outer key whose word is a PIN or capability word that is **not itself a key-word hit**. A K-hit block is left in
+  place, `block`, and D5 never runs. The brief review verified that `signing_defaults` (capability) and
+  `code_settings` (PIN) work, and that `pin`, `passcode` and `otp` do not.
+
+The rows:
+- Such a block whose only value line is `TOKEN_TTL: 300`: today flagged; after the fix not flagged (no `embedded`
+  item and no other item).
+- The same block family plus a real secret line: still flagged.
 - **Break-it-once:** restore `block.Path.Append(…)`, and the first row must fail.
 
 ## Constraints
@@ -118,6 +158,7 @@ fail-closed.
 - **Every new test checks that no value appears** in stdout, stderr and `--json`: plain, base64 and JSON forms (`NoValue`).
 - **Platform tests:** before reporting, grep `[WindowsFact]`, `[MacFact]` and runtime platform early-outs for tests
   that assert an outcome you changed. CI runs those on Windows and macOS; they never run on Linux.
+- **Existing tests:** an existing assertion that must change and is not named in this brief is a stop and report.
 - Never rebase. At the end, run the one full `./runtests.sh`, quote its summary line in an empty final commit, and report.
 
 ## Out of scope
