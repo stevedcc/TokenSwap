@@ -169,7 +169,7 @@ public static class ValueShapes
     {
         var shapes = new List<ShapeMatch>();
         Pem(value, shapes);
-        if (shapes.Count > 0)
+        if (shapes.Count > 0 || IsBase64Pem(value))
             return "private-key";
         UrlPasswords(value, shapes);
         if (shapes.Count > 0 || (value.Contains(';') && ConnectionPassword.IsMatch(value)))
@@ -185,11 +185,60 @@ public static class ValueShapes
     public static bool Hits(string value, IReadOnlyList<string> operatorPrefixes) =>
         Copies(value).Any(c => Matches(c.Text, operatorPrefixes).Count > 0);
 
-    /// <summary>Every V match in one text, in order of start.</summary>
-    public static IReadOnlyList<ShapeMatch> Matches(string text, IReadOnlyList<string> operatorPrefixes)
+    /// <summary>
+    /// Brief B5b (#557), item 6: V of a value scalar: <see cref="Hits"/>, or the base64 PEM view (<see cref="IsBase64Pem"/>),
+    /// which comments and keys don't get.
+    /// </summary>
+    public static bool HitsValue(string value, IReadOnlyList<string> operatorPrefixes) =>
+        Hits(value, operatorPrefixes) || IsBase64Pem(value);
+
+    private static readonly Regex Base64View = new(@"\A[A-Za-z0-9+/_-]+={0,2}\z", Options);
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    /// <summary>
+    /// Brief B5b (#557), item 6: the whole value is 40 or more characters of standard or URL-safe base64 (not both: a
+    /// <c>+</c> or <c>/</c> with a <c>-</c> or <c>_</c> is refused), padding optional but correct when present, no length
+    /// of 1 modulo 4, and it decodes to valid UTF-8 in which a PEM private key is found.
+    /// </summary>
+    public static bool IsBase64Pem(string value)
     {
+        // GLM final review I2: 40 characters or more, the padding included.
+        if (value.Length < 40 || !Base64View.IsMatch(value))
+            return false;
+        var body = value.TrimEnd('=');
+        if ((body.Contains('+') || body.Contains('/')) && (body.Contains('-') || body.Contains('_')))
+            return false;
+        if (body.Length % 4 == 1 || (body.Length < value.Length && value.Length % 4 != 0))
+            return false;
+        var standard = body.Replace('-', '+').Replace('_', '/');
+        standard = standard.PadRight(standard.Length + (4 - standard.Length % 4) % 4, '=');
+        var bytes = new byte[standard.Length / 4 * 3];
+        if (!Convert.TryFromBase64String(standard, bytes, out var written))
+            return false;
+        string text;
+        try
+        {
+            text = StrictUtf8.GetString(bytes, 0, written);
+        }
+        catch (DecoderFallbackException)
+        {
+            return false;
+        }
         var matches = new List<ShapeMatch>();
         Pem(text, matches);
+        return matches.Count > 0;
+    }
+
+    /// <summary>Every V match in one text, in order of start.</summary>
+    /// <remarks>
+    /// Brief B5b (#557), GLM final review C1: <paramref name="includePem"/> false leaves out the PEM private-key matcher
+    /// only, so a caller can tell whether anything else matches.
+    /// </remarks>
+    public static IReadOnlyList<ShapeMatch> Matches(string text, IReadOnlyList<string> operatorPrefixes, bool includePem = true)
+    {
+        var matches = new List<ShapeMatch>();
+        if (includePem)
+            Pem(text, matches);
         foreach (Match m in Jwt.Matches(text))
             matches.Add(new ShapeMatch(m.Index, m.Index + m.Length, m.Index, m.Index + m.Length));
         foreach (Match m in Vendor(operatorPrefixes).Matches(text))

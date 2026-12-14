@@ -120,12 +120,13 @@ public sealed class AttachRunTests : IDisposable
         var run = f.Run("a.yaml");
 
         Assert.Equal(0, run.Exit);
-        Assert.Contains("  \u2713 line 2  token_url -> a-token_url (new)\n", run.Out);
+        // Brief B5b (#557), item 1: a setting no entry attaches stays in the file, not stored, and is suggested.
+        Assert.True(run.Out.Contains("  a.yaml line 2: token_url@1 (url)\n", StringComparison.Ordinal), "no suggestion");
         Assert.Contains("  \u00b7 line 2  token_url: the attach rule for this location does nothing (the value, or the vault key, differs from the one typed at rule add; if the setting is right, add the location again)\n", run.Out);
         Assert.Contains($"    sudo tswap extract rule add attach-setting '{f.Root}/a.yaml#token_url@1'\n", run.Out);
-        Assert.Contains("a-token_url", Names(f));
+        Assert.DoesNotContain("a-token_url", Names(f));
         Assert.Null(Field(f, "a-token", "token_url"));
-        Assert.DoesNotContain(Url, Text(f));
+        Assert.True(Text(f).EndsWith("\ntoken_url: " + Url + "\n", StringComparison.Ordinal), "token_url left the file");
         NoValue(run, "value changed", "q9z-secret-1");
     }
 
@@ -143,7 +144,9 @@ public sealed class AttachRunTests : IDisposable
 
         Assert.Contains(("attach-refused", "value-changed"), Notes(report));
         Assert.Null(Field(f, "a-token", "token_url"));
-        Assert.Equal("converted", Assert.Single(ItemsAt(report, "token_url")).GetProperty("action").GetString());
+        // Brief B5b (#557), item 1: not stored; a suggestion, no item.
+        Assert.Empty(ItemsAt(report, "token_url"));
+        Assert.True(report.GetProperty("possiblySettings").EnumerateArray().Single().GetProperty("keyPath").GetString() == "token_url", "no suggestion");
         NoValue(run, "other vault key", "q9z-secret-1");
     }
 
@@ -176,7 +179,8 @@ public sealed class AttachRunTests : IDisposable
             ("a planned value", "password: zq9-planned-66\ntoken: q9z-secret-1\ntoken_url: https://auth.example.com/zq9-planned-66\n",
                 "token_url", "never-suggest", "converted", "", ""),
             ("no-shape", "token: q9z-secret-1\ntoken_url: notaurl\n", "token_url", "no-shape", "converted", "", ""),
-            ("no-target", "token_url: " + Url + "\n", "token_url", "no-target", "converted", "", ""),
+            // Brief B5b (#557), item 1: a setting with no target stays in the file (no item).
+            ("no-target", "token_url: " + Url + "\n", "token_url", "no-target", null, "", ""),
         };
         foreach (var c in cases)
         {
@@ -345,8 +349,9 @@ public sealed class AttachRunTests : IDisposable
         Assert.Equal(0, run.Exit);
         Assert.Contains(NoTarget, run.Out);
         Assert.DoesNotContain("The vault changed while extract ran", run.Err);
-        Assert.Contains("  \u2713 line 2  token_url -> a-token_url (new)\n", run.Out);
-        Assert.Contains("a-token_url", Names(f));
+        // Brief B5b (#557), item 1: not attached, so left in the file, not stored.
+        Assert.DoesNotContain("a-token_url", Names(f));
+        Assert.True(Text(f).EndsWith("\ntoken_url: " + Url + "\n", StringComparison.Ordinal), "token_url left the file");
         NoValue(dry, "marker absent");
         NoValue(run, "marker absent (real)");
     }
@@ -485,7 +490,9 @@ public sealed class AttachRunTests : IDisposable
 
         Assert.Equal(0, WouldAttachLines(dry.Out));
         Assert.DoesNotContain("kept in place as a setting", run.Out);
-        Assert.DoesNotContain(Url, Text(f, Path.Combine("copy", "a.yaml")));
+        // Brief B5b (#557), item 1: no entry there, so the setting stays in the file, not stored.
+        Assert.True(Text(f, Path.Combine("copy", "a.yaml")).EndsWith("\ntoken_url: " + Url + "\n", StringComparison.Ordinal), "token_url left the file");
+        Assert.DoesNotContain(Names(f), n => n.EndsWith("token_url", StringComparison.Ordinal));
         NoValue(dry, "new target", "q9z-secret-9");
         NoValue(run, "new target (real)", "q9z-secret-9");
     }
@@ -520,9 +527,10 @@ public sealed class AttachRunTests : IDisposable
         var run = f.Run("a.yaml");
 
         Assert.Equal(0, run.Exit);
-        Assert.Contains("  \u2713 line 2  token_url -> a-token_url (new)\n", run.Out);
-        Assert.DoesNotContain(Url, File.ReadAllText(path));
-        Assert.Contains("a-token_url", Names(f));
+        // Brief B5b (#557), item 1: without its entry the setting is suggested and stays in the file, not stored.
+        Assert.True(run.Out.Contains("  a.yaml line 2: token_url@1 (url)\n", StringComparison.Ordinal), "no suggestion");
+        Assert.True(File.ReadAllText(path).EndsWith("\ntoken_url: " + Url + "\n", StringComparison.Ordinal), "token_url left the file");
+        Assert.DoesNotContain("a-token_url", Names(f));
         Assert.True(Field(f, "a-token", "token_url") == Url, "the earlier field changed");
         NoValue(run, "entry removed");
     }
@@ -559,17 +567,18 @@ public sealed class AttachRunTests : IDisposable
     [UnixFact(Unix)]
     public void AttachedWithReason_Cleared()
     {
-        foreach (var (row, text, key, value) in new[]
+        // Brief B5b (#557), item 1: the ambiguous-number setting is a setting in the dry run (its would-attach item only).
+        foreach (var (row, text, key, value, dryAction) in new[]
                  {
-                     ("ambiguous-number", "token: q9z-secret-3\ntoken_ttl: 0123\n", "token_ttl", "0123"),
-                     ("marker-text", "token: q9z-secret-4\ntoken_url: https://a.example  # tswap: x\n", "token_url", "https://a.example"),
+                     ("ambiguous-number", "token: q9z-secret-3\ntoken_ttl: 0123\n", "token_ttl", "0123", "would-attach"),
+                     ("marker-text", "token: q9z-secret-4\ntoken_url: https://a.example  # tswap: x\n", "token_url", "https://a.example", "left-in-place"),
                  })
         {
             using var f = new ScanFixture();
             Plant(f, value, key + "@1");
             var path = f.Write("a.yaml", text);
             var dry = Json(f, "--dry-run", "a.yaml");
-            Assert.True(ItemsAt(dry, key).Any(i => i.GetProperty("action").GetString() == "left-in-place"), row + ": not left in place in the dry run");
+            Assert.True(ItemsAt(dry, key).Any(i => i.GetProperty("action").GetString() == dryAction), row + ": not " + dryAction + " in the dry run");
 
             ExtractScanResult? result = null;
             ExtractCommand.ResultObserverForTests = r => result = r;
@@ -632,9 +641,15 @@ public sealed class AttachRunTests : IDisposable
         var run = f.Run("a.yaml");
 
         Assert.Equal(0, run.Exit);
-        Assert.Contains("  \u2713 line 2  token_url -> a-token_url (new)\n", run.Out);
-        Assert.Contains("    (operator rules aren't applied here: not supported on Windows)\n", run.Out);
-        Assert.Contains("a-token_url", Names(f));
-        NoValue(run, "windows", "q9z-secret-1");
+        // Brief B5b (#557), item 1: token_url is a setting: suggested (its line, then the operator-rules note in place of a
+        // rule line), left in the file, not stored; only token is converted.
+        Assert.True(run.Out.Contains("  a.yaml line 2: token_url@1 (url)\n    (operator rules aren't applied here: not supported on Windows)\n",
+            StringComparison.Ordinal), "no suggestion with the operator-rules note");
+        Assert.True(run.Out.Contains("  \u2713 line 1  token -> a-token (new)\n", StringComparison.Ordinal), "token not converted");
+        Assert.True(!run.Out.Contains("line 2  token_url", StringComparison.Ordinal), "token_url has an item line");
+        Assert.True(Names(f).SequenceEqual(["a-token"]), "the vault holds another record");
+        Assert.Null(Field(f, "a-token", "token_url"));
+        Assert.True(Text(f).EndsWith("\ntoken_url: " + Url + "\n", StringComparison.Ordinal), "token_url left the file");
+        NoValue(run, "windows", "q9z-secret-1", Url);
     }
 }

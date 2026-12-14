@@ -349,9 +349,10 @@ public sealed class ExtractJsonRealRunTests : IDisposable
         var report = Report(run.Out);
 
         Assert.Contains(("attach-refused", "value-changed"), AttachRunTests.Notes(report));
-        Assert.Equal("converted", Assert.Single(AttachRunTests.ItemsAt(report, "auth.token_url")).GetProperty("action").GetString());
-        Assert.Contains("app-auth-token_url", AttachRunTests.Names(f));
-        Assert.DoesNotContain(AttachRunTests.Url, File.ReadAllText(path));
+        // Brief B5b (#557), item 1: value-changed leaves the setting in the file, not stored.
+        Assert.Empty(AttachRunTests.ItemsAt(report, "auth.token_url"));
+        Assert.DoesNotContain("app-auth-token_url", AttachRunTests.Names(f));
+        Assert.Contains(AttachRunTests.Url, File.ReadAllText(path));
         Assert.Null(AttachRunTests.Field(f, "app-auth-token", "token_url"));
         NoValue(run, "value changed json", "q9z-secret-1", AttachRunTests.Url);
     }

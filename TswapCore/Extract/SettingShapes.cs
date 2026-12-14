@@ -8,14 +8,18 @@ using TswapCore.Fingerprints;
 namespace TswapCore.Extract;
 
 /// <summary>
-/// Brief T72b (#171), D10: settings beside a secret, suggest-only and vault-free. A candidate is a stored value with a K
-/// hit that survives D6's table, a setting key and a setting shape; it is suggested when no never-suggest cause holds
-/// and it has a target. Nothing here changes what is stored.
+/// Brief T72b (#171), D10: settings beside a secret. Brief B5b (#557), item 1: a candidate is a
+/// <see cref="ItemAction.Setting"/> item (a K-only value of a setting shape under a setting key, suggested and not
+/// stored); every candidate is suggested, its rule line replaced by a note when a never-suggest cause holds or it has no
+/// target. The demotion predicates (<see cref="HoldsKnownValue"/>) are shared with <see cref="NeverSuggest"/>.
 /// </summary>
 public static class SettingShapes
 {
     /// <summary>Test seam: false switches off the redacted-segment cause, so the field gate can be seen on its own.</summary>
     internal static bool RedactedSegmentCauseForTests = true;
+
+    /// <summary>Brief B5b (#557), item 1: test seam, false skips the demotion of settings (the elsewhere-beats-setting row only).</summary>
+    internal static bool DemoteForTests = true;
 
     public static readonly IReadOnlyList<string> SettingWords =
     [
@@ -45,10 +49,30 @@ public static class SettingShapes
     private static readonly Regex Duration = new(@"\A[0-9]{1,5}(?:[mM][sS]|[sSmMhHdD])\z", Options);
     private static readonly Regex Word = new(@"\A\.?[a-z]+(?:[-_.][a-z]+)*\z", Options);
     private static readonly Regex Version = new(@"\Av[0-9]{1,2}(?:\.[0-9]{1,2})?\z", Options);
+    private static readonly Regex KubernetesType = new(@"\Akubernetes\.io/[a-z0-9]+(?:[-.][a-z0-9]+)*\z", Options);
     private static readonly Regex DottedQuad = new(@"\A[0-9]{1,3}(?:\.[0-9]{1,3}){3}\z", Options);
 
     /// <summary>The last key's last word is a setting word.</summary>
     public static bool IsSettingKey(IReadOnlyList<string> lastKeyWords) => lastKeyWords.Count > 0 && SettingWords.Contains(lastKeyWords[^1]);
+
+    /// <summary>
+    /// Brief B5b (#557), item 1: a K-only value that is a setting: a setting key, a setting shape, and none of the
+    /// item-local never-suggest causes (random-looking, a PIN word on the path, a capability word on the path).
+    /// </summary>
+    public static bool IsSetting(string value, KeyPath path, IReadOnlyList<string> lastKeyWords) =>
+        IsSettingKey(lastKeyWords) && Shape(value, lastKeyWords) is not null && !FieldSecretCheck.LooksRandom(value)
+        && !HasPinWord(path) && !CapabilityUrls.HasCapabilityWord(path);
+
+    private static bool HasPinWord(KeyPath path) =>
+        path.Segments().Any(s => s.Text is { } t && KeyWords.Words(t).Any(w => PinWords.Any(w.StartsWith)));
+
+    /// <summary>Brief B5b (#557), item 1: the judgement a setting would have had (its stored outcome), else the item's own.</summary>
+    public static Judgement Effective(ExtractItem item) => item.Judgement.StoredOutcome ?? item.Judgement;
+
+    /// <summary>Brief B5b (#557), item 1: the note in place of the rule line of a setting with no target.</summary>
+    public const string NoTargetNote = "(no secret beside it to attach to)";
+
+    private const string NoRuleNote = "(no rule can be printed for this location)";
 
     /// <summary>D10's shape of a value under a key whose last key has <paramref name="lastKeyWords"/>, the first that matches; null for none.</summary>
     public static string? Shape(string value, IReadOnlyList<string> lastKeyWords)
@@ -64,6 +88,9 @@ public static class SettingShapes
             return "identifier";
         if (IsHost(value))
             return "host";
+        // Brief B5b (#557), item 2 (R2-M2): a Kubernetes Secret type, only under a type or kind key.
+        if (last is "type" or "kind" && (value == "Opaque" || KubernetesType.IsMatch(value)))
+            return "kubernetes-type";
         return null;
     }
 
@@ -194,31 +221,52 @@ public static class SettingShapes
         foreach (var item in values)
             if (CandidateOf(item) is { } c)
                 candidates[item] = c;
+        // Brief B5b (#557), item 1: every setting is suggested, so nothing left unstored under a key word is hidden; a
+        // never-suggest cause or a missing target replaces its rule line with a note.
+        var notTargets = AttachCandidates(values);
         foreach (var (item, candidate) in candidates)
         {
-            if (NeverSuggest(item, items, redaction, vault))
-                continue;
-            var targets = Targets(item, candidate, values, candidates, redaction);
-            if (targets.Count == 0)
-                continue;
+            var never = NeverSuggest(item, items, redaction, vault);
+            var targets = Targets(item, candidate, values, notTargets, redaction);
             var location = LocationKey(item, redaction);
             var printed = AttachEntry.Print(item.File.Entry.RealPath ?? "", item.Path, item.Document, item.Duplicate,
                 seg => seg.Text is { } t && redaction.Matches(t));
-            string? note = operatorRules.Status is OperatorRulesStatus.Unverified or OperatorRulesStatus.Ignored or OperatorRulesStatus.Unsupported
+            string? note = never ? NoRuleNote
+                : targets.Count == 0 ? NoTargetNote
+                : operatorRules.Status is OperatorRulesStatus.Unverified or OperatorRulesStatus.Ignored or OperatorRulesStatus.Unsupported
                 ? $"(operator rules aren't applied here: {operatorRules.Reason})"
                 : platform is ProcessHardening.Platform.MacOs ? "(attach entries can't be made on macOS: rule add attach-setting needs Linux)"
-                : printed is null || LocationMatches(item, redaction) ? "(no rule can be printed for this location)"
+                : printed is null || LocationMatches(item, redaction) ? NoRuleNote
                 : null;
             var entry = note is null ? OutputRedaction.Entry(printed!.Replace("'", "'\\''")) : null;
             settings.Suggestions.Add(new ExtractSuggestion(item, candidate.Shape, location,
-                entry is null ? null : $"sudo tswap extract rule add attach-setting '{entry.Text}'", entry, note));
+                entry is null ? null : $"sudo tswap extract rule add attach-setting '{entry.Text}'", entry, note)
+                { TargetName = targets.FirstOrDefault()?.Name });
         }
         Render(verdicts ?? [], redaction, settings, realRun);
         return settings;
     }
 
+    /// <summary>Brief B5b (#557), item 1: only a <see cref="ItemAction.Setting"/> item, judged on its stored outcome's hits and row.</summary>
     private static Candidate? CandidateOf(ExtractItem item)
     {
+        var j = Effective(item);
+        if (item.Action is not ItemAction.Setting || !j.Hits.HasFlag(RuleHits.K) || j.Row is not TableRow.None || item.Value is not { } value)
+            return null;
+        var last = KeyWords.LastKey(item.Path);
+        var words = last is null ? [] : KeyWords.Words(last);
+        return IsSettingKey(words) && Shape(value, words) is { } shape ? new Candidate(item, shape, words) : null;
+    }
+
+    /// <summary>
+    /// Brief B5b (#557), item 1, ruled by the orchestrator 2026-12-13 (ruling A): an attach entry's candidate is a setting,
+    /// or (today's rule, so attached outcomes don't change) a stored item with a K hit, row None, a setting key and a setting
+    /// shape, such as a setting on a marker-text line. Suggestions take <see cref="CandidateOf"/> only.
+    /// </summary>
+    private static Candidate? AttachCandidateOf(ExtractItem item)
+    {
+        if (CandidateOf(item) is { } setting)
+            return setting;
         var j = item.Judgement;
         if (!item.Stored || !j.Hits.HasFlag(RuleHits.K) || j.Row is not TableRow.None || item.Value is not { } value)
             return null;
@@ -227,20 +275,29 @@ public static class SettingShapes
         return IsSettingKey(words) && Shape(value, words) is { } shape ? new Candidate(item, shape, words) : null;
     }
 
-    /// <summary>D10's never-suggest causes; from B3a (D4) also an F hit and a value holding a stored value.</summary>
+    /// <summary>Every attach candidate among <paramref name="values"/>: none of them is a target (a setting is no secret).</summary>
+    private static Dictionary<ExtractItem, Candidate> AttachCandidates(IReadOnlyList<ExtractItem> values)
+    {
+        var candidates = new Dictionary<ExtractItem, Candidate>();
+        foreach (var value in values)
+            if (AttachCandidateOf(value) is { } c)
+                candidates[value] = c;
+        return candidates;
+    }
+
+    /// <summary>
+    /// D10's never-suggest causes; from B3a (D4) also an F hit and a value holding a stored value. Brief B5b (#557), item 1:
+    /// hits and row from <see cref="Effective"/>, and the stored and run values through <see cref="HoldsKnownValue"/>.
+    /// </summary>
     internal static bool NeverSuggest(ExtractItem item, IReadOnlyList<ExtractItem> all, OutputRedaction redaction, IExtractVault? vault = null)
     {
-        var j = item.Judgement;
+        var j = Effective(item);
         if ((j.Hits & (RuleHits.V | RuleHits.Entropy | RuleHits.Kubernetes | RuleHits.CapabilityUrl | RuleHits.CapabilityWord | RuleHits.F)) != 0)
             return true;
         if (j.Row is not TableRow.None || item.Value is not { } value || FieldSecretCheck.LooksRandom(value))
             return true;
-        // B3b D2 (controller ruling 2026-12-08, fail-closed): the value and each copy ElsewhereScan reads.
-        var copies = Copies(value);
-        if (vault is not null && copies.Any(c => FieldSecretCheck.Refusal(vault.Index, null, "x", "x", c) is not null))
-            return true;
         var segments = item.Path.Segments();
-        if (segments.Any(s => s.Text is { } t && KeyWords.Words(t).Any(w => PinWords.Any(w.StartsWith))))
+        if (HasPinWord(item.Path))
             return true;
         if (CapabilityUrls.HasCapabilityWord(item.Path))
             return true;
@@ -248,23 +305,43 @@ public static class SettingShapes
             return true;
         if (KeyWords.LastKey(item.Path) is { } last && redaction.Matches(AttachFieldName(last)))
             return true;
-        // F against the run's other values: planned values and suspicious value scalars', but never its own value; from B3b
+        // F against the run's other values: planned values and suspicious value scalars', but never the item's own; from B3b
         // (D2, controller ruling on GLM r3 minor 2) also every stored key item's text and every stored value's decoding.
-        var others = all.Where(i => i.Source is ItemSource.Value && i.Value is { Length: > 0 } v && v != value
+        // Brief B5b (#557), GLM final review C2: only the item itself is left out (reference identity), as DemoteSettings
+        // does, so another item holding the same value (a suspicious one, or a setting demoted by it) still counts.
+        var others = all.Where(i => !ReferenceEquals(i, item) && i.Source is ItemSource.Value && i.Value is { Length: > 0 }
             && (i.Stored || i.Action is ItemAction.Suspicious)).Select(i => i.Value!)
-            .Concat(all.Where(i => i.Source is ItemSource.Key && i.Stored && i.Value is { Length: > 0 } k && k != value).Select(i => i.Value!))
-            .Concat(all.Where(i => i.Source is not ItemSource.Comment && i.Stored && i.StoredValue is { Length: > 0 } d && d != i.Value && d != value)
+            .Concat(all.Where(i => !ReferenceEquals(i, item) && i.Source is ItemSource.Key && i.Stored && i.Value is { Length: > 0 }).Select(i => i.Value!))
+            .Concat(all.Where(i => !ReferenceEquals(i, item) && i.Source is not ItemSource.Comment && i.Stored
+                    && i.StoredValue is { Length: > 0 } d && d != i.Value)
                 .Select(i => i.StoredValue!))
             .Distinct(StringComparer.Ordinal).ToList();
-        return others.Count > 0 && copies.Any(c => ContainsAny(others, c));
+        return HoldsKnownValue(value, item.Path, others, vault);
+    }
+
+    /// <summary>
+    /// Brief B5b (#557), item 1: the predicates a setting's demotion and <see cref="NeverSuggest"/> share. True when the
+    /// value or one of its copies (B3b D2, controller ruling 2026-12-08: each copy ElsewhereScan reads), or a segment of
+    /// its key path, or its last key's field name, holds a stored vault value (<paramref name="vault"/>'s index) or one
+    /// of <paramref name="others"/> (this run's stored and flagged values), each matched by fingerprint in process.
+    /// </summary>
+    internal static bool HoldsKnownValue(string value, KeyPath path, IReadOnlyList<string> others, IExtractVault? vault)
+    {
+        var texts = Copies(value);
+        texts.AddRange(path.Segments().Where(s => s.Text is { Length: > 0 }).Select(s => s.Text!));
+        if (KeyWords.LastKey(path) is { } last)
+            texts.Add(AttachFieldName(last));
+        if (vault is not null && texts.Any(c => FieldSecretCheck.Refusal(vault.Index, null, "x", "x", c) is not null))
+            return true;
+        return others.Count > 0 && ContainsAny(others, texts);
     }
 
     /// <summary>B3b D2: the value, then its percent-decoded and format-stripped copies (ValueShapes.Copies), each copy equal to the value skipped.</summary>
     private static List<string> Copies(string value) =>
         [value, .. ValueShapes.Copies(value).Skip(1).Select(c => c.Text).Where(t => t.Length > 0 && t != value).Distinct(StringComparer.Ordinal)];
 
-    /// <summary><see cref="FieldSecretCheck.Refusal"/> over an index fingerprinted in process under a random key.</summary>
-    private static bool ContainsAny(IReadOnlyList<string> values, string candidate)
+    /// <summary><see cref="FieldSecretCheck.Refusal"/> over an index fingerprinted in process under a random key, for any candidate.</summary>
+    private static bool ContainsAny(IReadOnlyList<string> values, IReadOnlyList<string> candidates)
     {
         var key = RandomNumberGenerator.GetBytes(32);
         try
@@ -276,7 +353,8 @@ public static class SettingShapes
                 try { return ($"v{i}", false, Fingerprinter.Compute(bytes, keys)); }
                 finally { CryptographicOperations.ZeroMemory(bytes); }
             }).ToList();
-            return FieldSecretCheck.Refusal(FingerprintIndex.Build(sets, keys), null, "x", "x", candidate) is not null;
+            var index = FingerprintIndex.Build(sets, keys);
+            return candidates.Any(c => FieldSecretCheck.Refusal(index, null, "x", "x", c) is not null);
         }
         finally
         {
@@ -348,13 +426,10 @@ public static class SettingShapes
     public static IReadOnlyList<Target> AttachTargets(ExtractItem item, IReadOnlyList<ExtractItem> items, OutputRedaction redaction,
         IExtractVault vault)
     {
-        if (CandidateOf(item) is not { } candidate)
+        if (AttachCandidateOf(item) is not { } candidate)
             return [];
         var values = items.Where(i => i.Source is ItemSource.Value && i.Scalar is not null).ToList();
-        var candidates = new Dictionary<ExtractItem, Candidate>();
-        foreach (var value in values)
-            if (CandidateOf(value) is { } c)
-                candidates[value] = c;
+        var candidates = AttachCandidates(values);
         var empty = ReferenceEquals(vault, ExtractVault.Empty);
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var result = new List<Target>();
@@ -384,10 +459,12 @@ public static class SettingShapes
     {
         var lastKey = KeyWords.LastKey(scalar.Path);
         var words = lastKey is null ? [] : KeyWords.Words(lastKey);
-        return item is null || !item.Judgement.Hits.HasFlag(RuleHits.K) || item.Judgement.Row is not TableRow.None || !IsSettingKey(words)
+        // Brief B5b (#557), item 1 (R2-I2): a setting is judged on its stored outcome's hits and row.
+        var j = item is null ? null : Effective(item);
+        return item is null || !j!.Hits.HasFlag(RuleHits.K) || j.Row is not TableRow.None || !IsSettingKey(words)
                 ? "not-a-setting-key"
             : NeverSuggest(item, items, redaction, vault) ? "never-suggest"
-            : CandidateOf(item) is null ? "no-shape"
+            : AttachCandidateOf(item) is null ? "no-shape"
             : null;
     }
 

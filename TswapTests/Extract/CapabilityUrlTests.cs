@@ -62,6 +62,32 @@ public class CapabilityUrlTests
         Assert.Equal("suspicious", Y("webhook_path: /services/T000/B000/XXX\n"));
     }
 
+    /// <summary>
+    /// Brief B5b (#557), item 3: the fallback looks at the last key's words (a fallback word, or one with an <c>s</c>
+    /// added), or, under a capability ancestor, at a generic last word on a scalar with no K hit.
+    /// </summary>
+    [Theory]
+    [InlineData("securityContext:\n  capabilities:\n    drop: [\"ALL\"]\n", "silent")]
+    [InlineData("notifications:\n  logFormat: text\n", "silent")]
+    [InlineData("sharding:\n  mode: replicaset\n", "silent")]
+    [InlineData("webhook:\n  replicas: x2\n", "silent")]
+    [InlineData("signing:\n  enabled: yes-please\n", "silent")]
+    [InlineData("trigger: on_push\n", "silent")]
+    [InlineData("value: plain-word\n", "silent")]
+    [InlineData("helm.sh/hook: post-install, pre-upgrade\n", "silent")]
+    [InlineData("notifications:\n  existingSecret: my-secret\n", "silent")]
+    [InlineData("sharding:\n  privateKeySecret: my-secret\n", "silent")]
+    [InlineData("topic: my-private-topic\n", "suspicious")]
+    [InlineData("webhook_path: /services/T000/B000/XXX\n", "suspicious")]
+    [InlineData("webhook_name: my-hook\n", "suspicious")]
+    [InlineData("slackWebhook: T000B000XXXX\n", "suspicious")]
+    [InlineData("invite_code: a1b2c3d4\n", "suspicious")]
+    [InlineData("alerts:\n  topics:\n    - team-alerts-7f3a\n", "suspicious")]
+    [InlineData("signing:\n  key: hunter2\n", "suspicious")]
+    [InlineData("trigger:\n  value: hunter2\n", "suspicious")]
+    [InlineData("callback:\n  data: hunter2\n", "suspicious")]
+    public void Fallback_Narrowed(string yaml, string expected) => Assert.True(Y(yaml) == expected, $"{yaml}: {Y(yaml)}");
+
     [Fact]
     public void TypedValues_NoItem()
     {

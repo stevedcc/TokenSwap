@@ -464,9 +464,26 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
    - built-in pairs: `api key`, `access key`, `secret key`, `private key`, `client secret`, `connection string`,
      and the code pairs `verification code`, `recovery code`, `recovery codes`, `backup code`, `backup codes`,
      `mfa code`, `sms code`, `security code` (GLM r10 I9, MiMo r10 M6). Bare `code` stays out (`country_code`);
+     and `key data` (brief B5b, #557, item 6: kubeconfig's `client-key-data`; `public-key-data` hits too, accepted,
+     fail-closed);
    - plus the operator rules file's `key_words` and the repository's `key_words`.
+   - **Labels and qualified annotations** (brief B5b, #557, item 4; owner decision 2026-12-12): K is not applied (by
+     neither the last key nor the pair name), and neither is rule C's fallback, to a **label entry** (the scalar's own
+     key, index segments skipped, sits under a parent key whose last word is `labels`: `metadata.labels.app`,
+     `podLabels.x`) or a **qualified annotation entry** (the parent key's last word is `annotations` and the own key
+     holds a `/` with a character before and after the first one: `nginx.ingress.kubernetes.io/auth-url`,
+     `helm.sh/hook`). A parent key that is missing, complex, an alias or undecodable never counts. V, F, entropy, the
+     Kubernetes data rule and C triggers 1 to 3 still apply. An unqualified annotation key (`annotations:
+     {db-password: hunter2}`) is judged as before.
 2. **V, value shapes, whatever the key:**
    - a PEM private key;
+   - **a base64 PEM private key** (brief B5b, #557, item 6), for value scalars only: not in comments, not in keys, and
+     not in the copies. The whole value is 40 or more characters of standard or URL-safe base64 (`[A-Za-z0-9+/_-]`,
+     optional `=` padding), refused when it holds both a `+` or `/` and a `-` or `_`, when present padding is wrong,
+     or its length is 1 modulo 4; it decodes, without throwing, to valid UTF-8 in which a PEM private key is found.
+     The match is the whole value, and its kind is `private-key`. `client-certificate-data` and
+     `certificate-authority-data` get no hit from it (no K pair, and a CERTIFICATE label): as before, an encoding
+     holding `/` is silent and one without may be suspicious by entropy (residual, stated);
    - a JWT;
    - a built-in vendor prefix (`ghp_`, `gho_`, `github_pat_`, `glpat-`, `sk-`, `sk_live_`, `xoxb-`, `xoxp-`, `AKIA`
      plus 16 of `[0-9A-Z]`, `AIza`), or an operator prefix from the operator rules file;
@@ -496,7 +513,37 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
    - Empty values.
    - A plain value resolving to null or bool under YAML 1.2 **or** 1.1 (`plain-type`, below), a `!!null` or `!!bool`
      tag, and JSON `true`, `false` and `null`.
-   - Keys with `existing` as any word, or whose last word is `name`, `ref`, `file` or `path`.
+   - Keys with `existing` as any word, or whose last word is `name`, `ref`, `file` or `path`, or (brief B5b, #557,
+     item 2; owner decision 2026-12-12) `method`, `scheme`, `provider` or `prefix`, with no value gate.
+   - **References to Secrets and their keys** (brief B5b, #557, item 2). K-only silencers, applied after F and after the
+     setting rule: any V, F, Kubernetes, C or entropy hit keeps its outcome; the value goes to N. A value is
+     *reference-shaped* (`Exclusions.IsReferenceShaped`) when it matches `\A[a-z0-9](?:[a-z0-9._-]{0,251}[a-z0-9])?\z`,
+     each part between `-`, `.` and `_` is all ASCII letters or all ASCII digits, and no part is over 24 characters.
+     - **Strong suffix:** the last key ends in `password key`, `passwd key`, `pwd key`, `pass key`, `passphrase key` or
+       `token key`, or in `secret key` after `password`, `passwd`, `pwd`, `pass`, `passphrase`, `token` or `id`
+       (`adminPasswordKey`, `hostedGrafanaIdSecretKey`; not `secretKey`, `minioSecretKey` or `jwtSecretKey`), and the
+       value is reference-shaped.
+     - **Weak suffix:** the last key is `secret`, or ends in `secret` after a word that doesn't make a built-in pair
+       with it (`client secret` stays K), and the value is reference-shaped with at least two parts, the last one of
+       `secret`, `secrets`, `tls`, `cert`, `certs`, `creds` or `credentials` (`tlsSecret: web-tls`; `secret: app-key`
+       is still converted).
+   - **Placeholders, configuration words and counts** (brief B5b, #557, item 5). K-only silencers too, after the
+     reference suffixes, and not value exclusions: V, entropy, the Kubernetes data rule and C still fire on such a value.
+     - **Placeholders:** the whole value, untrimmed, is one character of `X`, `x`, `*`, `.`, `#`, `?`, `-` repeated at
+       least 4 times (ASCII only; `XXxx` doesn't match); or `<` + an ASCII letter + 0 to 60 of `[A-Za-z _-]` + `>`; or at
+       most 64 characters of `[A-Za-z _-]` starting `your`, `Your` or `YOUR` and then `-`, `_` or a space, or `your` or
+       `Your` and then an upper-case letter (`YourPingdomApiToken`; not `YOURPASSWORD` or `yourock`); or, ignoring case
+       once `-`, `_` and spaces are removed, `changeme`, `changeit`, `replaceme`, `todo`, `tbd`, `fixme`, `placeholder`,
+       `redacted` or `notset`.
+     - **Configuration words:** the whole value, ignoring case, is `none`, `required`, `optional`, `disabled`,
+       `enabled`, `plain`, `basic`, `bearer`, `digest`, `oauth`, `oauth2`, `oidc`, `ldap`, `saml`, `kerberos`, `ntlm`,
+       `jwt`, `md5`, `scram-sha-256`, `scram-sha-1`, `trust`, `peer`, `ident`, `cert`, `tls`, `ssl`, `mtls`,
+       `anonymous`, `internal`, `external`, `default`, `auto`, `local`, `any` or `all`. Under a setting key these are
+       settings first (`token_type: bearer`).
+     - **Counts:** a JSON number, or a YAML plain scalar typed as a number, under a last key whose last word is not a
+       setting word and that has one of `num`, `number`, `max`, `min`, `size`, `limit`, `length`, `len`, `age`,
+       `retries`, `attempts`, `bits`, `rounds`, `iterations`, `cost`, `workers`, `threads`, `capacity`
+       (`maxTokens: 4096`; `pin: 1234` is still converted).
    - **Well-formed references** (MiMo r6 I2). Only these count, so wrapping a payload in placeholder syntax can't
      silence it:
      - the whole value is `${NAME}`, where `NAME` matches `[A-Za-z_][A-Za-z0-9_.-]*`;
@@ -563,11 +610,22 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
        3. under a **key path** that holds a capability word: a value holding a URL, a bare listed host or a
           host-looking token (`webhook: ntfy.internal/private-topic`; GLM r11 I1).
 
-          **The fallback.** Any other non-empty **string** scalar under such a key path, sequence entries included
-          (`topic: my-private-topic`, `webhook_path: /services/T000/B000/XXX`), is reported as suspicious, `?`,
-          exit 2.
+          **The fallback** (narrowed by brief B5b, #557, item 3). Any other non-empty **string** scalar holding no
+          white space, sequence entries included, is reported as suspicious, `?`, exit 2, when either:
+          1. the **last key** has a word (D3's `Words`) of `CapabilityUrls.FallbackWords`, each also with one `s`
+             added: `hook`, `webhook`, `callback`, `topic`, `invite`, `share`, `presign`, `presigned`, `signature`,
+             `capability` (`topic: my-private-topic`, `webhook_path: /services/T000/B000/XXX`,
+             `alerts.topics: [team-alerts-7f3a]`); or
+          2. a key **above** the last key has a capability word (below), the last key has a word of
+             `CapabilityUrls.GenericLastWords` (`key`, `keys`, `value`, `data`, `cred`, `creds`; owner decision
+             2026-12-12), and K hits neither the last key nor the pair name (`signing.key: hunter2`). A K-worded key
+             is judged by K, so its exclusions and the reference silencers still hold
+             (`notifications.existingSecret: my-secret` stays silent).
           - It is not stored: a bare word under `trigger`, `share` or `sign` is too often a plain setting
-            (`trigger: on_push`) to store fail-closed, but it is never silent (my call).
+            (`trigger: on_push`) to store fail-closed.
+          - **The residual** (owner decision, reversing v1's "never silent" call for this class): a bare word under a
+            capability path whose last key is neither a fallback word nor a generic word (`signing.hint: hunter2`,
+            `capabilities.drop: [ALL]`, `notifications.logFormat: text`) is silent where rc.1 reported it suspicious.
           - A typed number or boolean (`sign: true`) is not a string and is not reported.
           - The fallback is not a C hit. What silences it is its own column of the precedence table, and nothing
             else (MiMo r13 M-1).
@@ -581,7 +639,9 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
          `burpcollaborator.net`.
      - **Capability words:** a word of the key **path** (any key on it; GLM r9 I5) that starts with one of `hook`,
        `webhook`, `callback`, `catch`, `trigger`, `notif`, `notify`, `topic`, `invite`, `shar`, `sign`, `presign` or
-       `capab`. So `webhooks_url`, `shared_url`, `notifications.url` and `signature_url` all count.
+       `capab`. So `webhooks_url`, `shared_url`, `notifications.url` and `signature_url` all count. Trigger 3 keeps
+       this path-wide list (it needs a URL-shaped value, the fail-closed side); the fallback's second branch uses it
+       over the keys above the last key only (brief B5b, #557, item 3).
      - **What is stored:** the whole value, as for every other hit (#171 decision 5), under the usual derived name.
        It is converted with a marker, and never suggested as a setting.
      - **What keeps it from being converted** (MiMo r10 I4, GLM r10 I6, GLM r12 I1, MiMo r12 F-2). This is stated
@@ -600,9 +660,11 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
        - Trigger 2 stores documentation URLs with a hook word in the path.
        - Trigger 3 stores public callback and notification URLs too. Their repeats then meet F and `elsewhere`.
        - A comment linking a listed host (`docs.ntfy.sh`) is reported `?` on every run until it is edited.
-       - The trigger-3 fallback reports every plain string under a capability-word key path, every run
-         (`triggers: [push]`, `topics: […]`, `signature_algorithm`). The remedy is `exclude_keys`, which also
-         silences trigger-3-only URLs under that word (GLM r12 M5).
+       - The fallback reports every plain string with no white space under a last key with a fallback word, and
+         under a generic last key below a capability-word key, every run (`topics: […]`, `signing.key: x`). The
+         remedy is `exclude_keys`, which also silences trigger-3-only URLs under that word (GLM r12 M5). Since brief
+         B5b (#557), item 3, other keys under a capability path (`triggers: [push]`, `notifications.logFormat`) are
+         not reported.
        - A host-looking token also matches a file-path-shaped value under a capability-word key
          (`callback_path: /var/log/hooks.txt/archive`), which is converted (MiMo r12 F-K).
        - A K-word setting key with a capability word is stored and never suggested, so no rule reaches it.
@@ -634,7 +696,7 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
    |---|---|---|---|---|---|---|---|---|
    | value exclusions (empty, null/bool, or the whole value one well-formed `${NAME}`, `{{ <path> }}`, `${{ <path> }}`, `vault:`/`ref+` reference or marker) | silent | `excluded-shape` | `excluded-shape` | silent | converted | converted | silent | silent |
    | the operator's `exclude_keys` | silent | `excluded-shape` | `excluded-shape` | `excluded-shape` | suspicious | silent | silent | suspicious |
-   | built-in key exclusions (`existing` as any word; last word `name`, `ref`, `file`, `path`) | silent | `excluded-shape` | `excluded-shape` | `excluded-shape` | converted | converted | suspicious | suspicious |
+   | built-in key exclusions (`existing` as any word; last word `name`, `ref`, `file`, `path`, `method`, `scheme`, `provider`, `prefix`) | silent | `excluded-shape` | `excluded-shape` | `excluded-shape` | converted | converted | suspicious | suspicious |
    | none of the above | converted | converted | converted | converted | converted | converted | suspicious | suspicious |
 
    The fallback and entropy have their own columns because neither is stored: with no exclusion they are suspicious,
@@ -683,11 +745,48 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
    - These are the spike's numbers; #9 names Shannon entropy but gives none.
    - Comments are judged by V and by C's capability-host list only; a hit there is suspicious, at the comment's line. Only the marker's own span
      (`# tswap: NAME[:words]`) in a comment is skipped, and the rest of the comment is judged (GLM r4 M1).
+   - **An own-line PEM header with no body** (brief B5b, #557, item 8; `Detection.JudgeComments`, once per file). In
+     YAML, an own-line comment (only spaces and tabs before it on its line; a BOM at the start of line 1 is skipped)
+     whose matches, V and C's list together, are only a PEM private-key header is suspicious only if its block (own-line
+     comments on consecutive lines) holds a body line: a comment whose text, leading `#`s removed and trimmed, is 40 or
+     more characters of `[A-Za-z0-9+/=]`. An inline comment (`k: v # -----BEGIN RSA PRIVATE KEY-----`), a header with
+     another match, and every JSON(C) comment are judged as before.
    - (my call) Entropy hits are never stored, so a false positive from entropy can't fill the vault. Every other
      detected hit (K, V, F, Kubernetes, C, `excluded-shape`) is stored from B3 on (GLM r6 M6, MiMo r11 M12).
-6. **Settings beside a secret:** suggest-only in v1 (owner decision, 2026-12-05). See below.
+6. **Settings beside a secret:** suggested and not stored (owner decision, 2026-12-05; brief B5b, #557). See below.
 
-### Settings beside a secret: suggest-only in v1 (owner decision, 2026-12-05)
+### Settings beside a secret: suggested and not stored (owner decision, 2026-12-05; brief B5b, #557)
+
+**Brief B5b (#557), item 1: a setting is suggested and not stored** (owner decision on GLM r1 C1, 2026-12-12). It
+replaces the "stored and also suggested" rule below wherever the two differ.
+
+- **`ItemAction.Setting`.** In `Detection.Judge`, after F and the outcome: a value whose hits are exactly K, row None,
+  outcome converted or left in place for `flow`, `position`, `block` or `ambiguous-number`, under a setting key, of a
+  setting shape, not `LooksRandom`, with no PIN word and no capability word on its path, is a setting. It is an item,
+  never stored (no name, no planned value, no marker), in no summary count and no exit code. Its hits are None, so its
+  value is redacted as a whole token (N), not by containment. `Judgement.StoredOutcome` keeps the judgement it would
+  have had; `SettingShapes.Effective` reads hits and row from it.
+- **Demotion, a fixed point (fail-closed).** After the F pass, a setting whose value (or one of its copies), a segment
+  of its key path, or its last key's field name holds a stored vault value, or a value this run stores or flags (every
+  stored judgement's stored value, a demoted setting's included, and every suspicious value), gets its stored outcome
+  back. Passes repeat until one demotes nothing, so a setting holding another demoted setting's value is demoted too.
+  `SettingShapes.HoldsKnownValue` holds the predicates, shared with the never-suggest causes.
+- **`elsewhere` beats a setting.** An `elsewhere` item replaces a setting's item on the same token: reported once, left
+  in place, no longer a suggestion.
+- **Every setting is suggested**, so nothing extract leaves unstored under a key word is hidden. A never-suggest cause
+  replaces the rule line with `(no rule can be printed for this location)`; no target, with `(no secret beside it to
+  attach to)` (`name` is `null` in `--json`).
+- **Attach** (ruled by the orchestrator, 2026-12-13): an attach entry's candidate is a setting or, as before, a stored
+  K-hit item with row None, a setting key and a setting shape (a setting on a marker-text line), so attached outcomes
+  don't change. Suggestions are settings only. A setting attached and then reverted (no surviving attachment, or
+  `value-changed`) stays in the file, not stored. A `field-skipped-secret` on a setting is an internal error (the
+  demotion makes it unreachable).
+- **The report.** The heading is `Possibly settings (left in the file, not stored as secrets; the rule shown lets the
+  operator keep one as a field on the secret beside it):`; each suggestion prints `<path> line <L>: <location key>
+  (<shape>)`, then the rule line or one note, then (dry run) its `would attach` lines. A setting is no item line and no
+  `--json` item; its `would-attach` items stay in `items`.
+
+The text below is v1's, from before brief B5b.
 
 Config often keeps a secret's settings beside it: `token` with `token_url`, `password` with `password_policy`. The
 owner wants such settings kept as **metadata on the secret** (fields, #311), not as secrets.
@@ -767,6 +866,7 @@ hit is vault-free and always in the set.
 | `number` | under a final word that takes one (`port`, the six time words, `count`, `length`, `size`, `min`, `max`, `version`): `[0-9]{1,5}`, a decimal `[0-9]{1,5}\.[0-9]{1,3}`, or, under the six time words only, `[0-9]{1,5}` plus `ms`, `s`, `m`, `h` or `d` in any case (`m` is minutes). Five digits cover every port and a day in seconds, and keep a longer number from being suggested (MiMo r9 C4) |
 | `boolean` | the string `true` or `false`, in any case. A typed YAML or JSON boolean is a value exclusion and never reaches this (GLM r9 minor 5) |
 | `identifier` | one of the closed list: `bearer`, `basic`, `digest`, `jwt`, `oauth`, `oauth2`, `oidc`, `saml`, `hs256`, `hs384`, `hs512`, `rs256`, `rs384`, `rs512`, `es256`, `es384`, `es512`, `ps256`, `eddsa`, `sha1`, `sha256`, `sha512`, `aes-128-gcm`, `aes-256-gcm`, `pbkdf2`, `argon2id`, `bcrypt`, `scrypt`, `none`, `strict`, `lax`, `required`, `optional`, ignoring case |
+| `kubernetes-type` | brief B5b (#557), item 2 (R2-M2): only when the last key's last word is `type` or `kind`: `\Akubernetes\.io/[a-z0-9]+(?:[-.][a-z0-9]+)*\z`, or `Opaque` (`secretType: kubernetes.io/tls` is a setting; `password_url: Opaque` is not) |
 
 **The host rule** (GLM r9 minor 2, MiMo r9 I3). The host string is `Uri.Host` (lower-cased by .NET), used once for
 both checks below. It passes when all of these hold:
@@ -2372,6 +2472,22 @@ from the v1 suggestion data (which suggestions operators actually accept).
   vocabulary.
 
 ## Amendment history
+
+- **2026-12-13, brief B5b (#557): extract's first report on real configs is low-noise.**
+  - Item 1: settings are suggested and not stored (`ItemAction.Setting`, the fixed-point demotion, `elsewhere` beats a
+    setting, the report lines); attach candidates keep the stored rule too (ruled by the orchestrator, 2026-12-13).
+  - Item 2: references to Secrets and their keys are not stored (the strong and weak reference suffixes,
+    `IsReferenceShaped`); `method`, `scheme`, `provider` and `prefix` are built-in last words; the `kubernetes-type`
+    setting shape under `type` and `kind` keys.
+  - Item 3: rule C's fallback looks at the last key's words (`FallbackWords`), and at a generic last key
+    (`GenericLastWords`) under a capability-word key with no K hit; the residual is stated.
+  - Item 4: label entries and qualified annotation entries get neither K nor rule C's fallback.
+  - Item 5: placeholders, configuration words and counts are K-only silencers.
+  - Item 6: `key data` is a built-in K pair, and V has a base64 PEM view for value scalars.
+  - Item 7: no change to `elsewhere`; a test pins that common words no longer cascade (item 2's reference rule).
+  - Item 8: an own-line PEM private-key header in a YAML comment is suspicious only with a body line in its block.
+  - Item 9: the in-suite chart corpus (`ChartShapesTests`) is green: five converted, three settings suggested, nothing
+    else, exit 0.
 
 - **2026-12-05, review round 16** (MiMo: 0 Critical, 2 Important, 4 Minor; GLM: 0 Critical, 2 Important, 12 Minor).
   - **SIGTSTP left alone** (GLM I-1): `ControllingTerminal.cs:160-167` and .NET's `pal_signal.c` rule out a SIGTSTP
