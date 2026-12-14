@@ -402,6 +402,8 @@ public sealed class ExtractInvariantTests
         "applied", "none", "ignored", "unverified", "unsupported", "url", "number", "boolean", "identifier", "host", "kubernetes-type",
         "not-storable", "excluded-shape", "k8s-data", "marker-text", "ambiguous-number", "flow", "position", "block", "key",
         "not-in-file", "not-a-setting-key", "never-suggest", "no-shape", "no-target",
+        // Brief B5d (#557), decision 5: an attach entry at a suggestion --convert stores.
+        "convert-option",
         "git-folder", "symlink", "excluded", "unreadable", "crash-temporary", "helm-template", "config-like", "unsupported-type",
         "hard-link", "not-owner", "read-only", "too-large", "not-utf8", "parse-error", "too-deep", "internal-error",
         // Brief B3a (owner-sanctioned 2026-12-07): what a dry run can now print.

@@ -333,6 +333,11 @@ internal static class ReportTemplates
             ExtractWrite.PartialLine(0, 0, 0),
             // Brief B3a (#171), D1 (B6's D8a): the vault's held lines withheld when the matcher was never built.
             Commands.ExtractCommand.WithheldLine("tswap", 0),
+            // Brief B5d (#557), decision 6: the prompt's lines.
+            "Possibly settings, left in the files and not stored unless you choose them:",
+            "  <x>  <x> line <n>: <x>",
+            "Store any as secrets? Type their IDs separated by spaces, 'all' for every one listed, or press Enter for none:",
+            "That isn't IDs from the list separated by spaces, 'all', or nothing; one more try.",
         };
         string[] probe =
         [
@@ -435,6 +440,8 @@ internal static class ReportTemplates
             // Brief B5d (#557), decision 3: a full location's refusals (an env entry's ID a generated hole).
             ConvertRequest.NamesNothing(0), ConvertRequest.HoldsMarker(0), ConvertRequest.NeverStores(0), ConvertRequest.CantStore(0),
             ConvertRequest.EnvEntryWithId(0, X), ConvertRequest.EnvEntryNoId(0),
+            // Brief B5d (#557), decision 6: the prompt's errors.
+            ExtractConvertPrompt.TwoBadAnswers, ConvertRequest.ChangedWhileChoosing,
             // Brief B3a (#171), D11: the real run's texts; DryRunOnly is gone.
             string.Format(ExtractPlan.VerifyFailedFormat, "<x>"),
             "The vault changed while extract ran ('<x>'); nothing was written. Run extract again.", ExtractWrite.VaultStageFailed,

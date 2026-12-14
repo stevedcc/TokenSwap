@@ -33,6 +33,9 @@ internal sealed class ExtractCommand : ICliCommand
     /// <summary>Test seam (B3a): handed each scan's result (the planned values and records are internal to the tests).</summary>
     internal static Action<ExtractScanResult>? ResultObserverForTests;
 
+    /// <summary>Brief B5d (#557), decision 6: test seam, called after the prompt's answer and before the second scan.</summary>
+    internal static Action? AfterPromptForTests;
+
     /// <summary>The file facts (null: the real ones; tests set it in <c>StaticSeamCollection</c> and reset it in <c>finally</c>).</summary>
     internal static IExtractFileFacts? FileFactsForTests;
 
@@ -134,6 +137,18 @@ internal sealed class ExtractCommand : ICliCommand
                     { Vault = vault, RealRun = !dryRun, Who = who, AttachWho = id => FieldWhoSource.Current(ctx, "extract:" + id), Convert = convert };
                 var result = ExtractScan.Run(request);
                 planned = result.Planned;
+                // Brief B5d (#557), decision 6: on a terminal, the suggestions may be chosen; the scan then runs again with
+                // the chosen IDs (its own ID map; rule warnings once: the first scan printed them). Nothing was printed yet.
+                if (ExtractConvertPrompt.Asks(ctx.Console, dryRun, json, convert, result)
+                    && ExtractConvertPrompt.Ask(ctx.Console, result) is { Count: > 0 } chosen)
+                {
+                    AfterPromptForTests?.Invoke();
+                    planned = null;
+                    result.Planned?.Dispose();
+                    var targets = chosen.Select(id => new ConvertTarget(0, id, null)).ToList();
+                    result = ExtractScan.Run(request with { Warn = static _ => { }, Convert = new ConvertRequest(false, targets) { FromPrompt = true } });
+                    planned = result.Planned;
+                }
                 ResultObserverForTests?.Invoke(result);
                 // D1.10: the whole report rendered before anything is written: as a real run prints it if every write succeeds.
                 var report = Render(result, json, new Rendering(!dryRun, null), 1);

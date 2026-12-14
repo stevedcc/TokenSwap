@@ -78,6 +78,15 @@ public class StderrTemplatesTests
                     Add(line);
             }
 
+            // Brief B5d (#557), decision 6: the prompt's lines, from a terminal that answers badly once, then nothing.
+            using (var f = new ScanFixture())
+            {
+                f.Write("a.yaml", ConvertTests.Chart);
+                foreach (var line in f.RunOn(new FakeConsole("x\n\n") { IsInputRedirected = false }, "a.yaml").Err
+                             .Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                    Add(line);
+            }
+
             // Brief B3a (input only): the after-commit line, from a writer whose dispose fails after the commit.
             using (var f = new ScanFixture())
             using (FakeVaultWriter.Arm(w => new FakeVaultWriter(w) { OnDispose = () => new IOException("x") }))
@@ -144,13 +153,14 @@ public class StderrTemplatesTests
             using (var f = new ScanFixture())
             {
                 f.Write("a.yaml", "k: v\n");
-                TswapException? Dispatch(params string[] args)
+                TswapException? Dispatch(params string[] args) => DispatchOn(new FakeConsole(""), args);
+                TswapException? DispatchOn(FakeConsole console, params string[] args)
                 {
                     using var _ = new RulesSeams(RulesSeams.Fake(f.Rules), f.Calls);
                     string[] full = ["extract", .. args];
                     try
                     {
-                        CommandRegistry.Dispatch(f.Machine.Context(new FakeConsole(""), full) with { ElevationLookup = () => f.Privileged }, full);
+                        CommandRegistry.Dispatch(f.Machine.Context(console, full) with { ElevationLookup = () => f.Privileged }, full);
                         return null;
                     }
                     catch (TswapException ex)
@@ -200,6 +210,18 @@ public class StderrTemplatesTests
                     ("c.yaml", "services.app.environment[1]@1"), ("c.yaml", "services.app.environment[2]@1"),
                 })
                     Add(Dispatch("--dry-run", "--convert", f.Root + "/" + file + "#" + part, file)!.Message);
+                // Brief B5d (#557), decision 6: the prompt's errors (two bad answers; a file changed while choosing).
+                f.Write("s.yaml", ConvertTests.Chart);
+                Add(DispatchOn(new FakeConsole("x\ny\n") { IsInputRedirected = false }, "s.yaml")!.Message);
+                ExtractCommand.AfterPromptForTests = () => File.WriteAllText(Path.Combine(f.Root, "s.yaml"), "mode: fast\n");
+                try
+                {
+                    Add(DispatchOn(new FakeConsole("all\n") { IsInputRedirected = false }, "s.yaml")!.Message);
+                }
+                finally
+                {
+                    ExtractCommand.AfterPromptForTests = null;
+                }
                 Add(Dispatch("--dry-run")!.Message);
                 Add(Dispatch("--dry-run", "nosuch.yaml")!.Message);
                 ExtractCommand.FileFactsForTests = new ThrowingFacts();
