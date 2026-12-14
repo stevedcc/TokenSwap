@@ -14,7 +14,9 @@ public sealed record PlannedEdit(int Start, int End, int MarkerStart, string Mar
 
     /// <summary>
     /// Brief B5c D4: the text written over the span: B3a's placeholder and marker comment, or for an env edit the kept
-    /// closing quote and flow indicators and the marker comment.
+    /// closing quote and flow indicators and the marker comment. Read only by the YAML verification
+    /// (<see cref="Verify"/>: UndoGivesOriginal and SameStructure); a JSON edit never reads it, so its YAML default is
+    /// unused there (VerifyJson checks JSON edits by their own text).
     /// </summary>
     internal string Inserted { get; init; } = "\"\"  # tswap: " + Marker;
 
