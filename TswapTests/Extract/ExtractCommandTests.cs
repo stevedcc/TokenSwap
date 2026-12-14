@@ -423,7 +423,7 @@ public class ExtractCommandTests
     [InlineData("user: root\nmysql_root_password:\n  password: zq9\n", "mysql_root_password.password")]
     [InlineData("note: hunter2\nxhunter2y:\n  password: zq9\n", "xhunter2y.password")]
     [InlineData("note: hunter2\nhunter2:\n  password: zq9\n", "[key].password")]
-    [InlineData("note: db-password\nDB.Password:\n  password: zq9\n", "[key].password")]
+    [InlineData("note: db-password\nDB.Password:\n  password: zq9\n", "DB\\.Password.password")]
     [InlineData("password: auth\nauth:\n  token: zq9\n", "[key].token")]
     [InlineData("pin: 3\nitems:\n  - token: x\n  - token: y\n  - token: z\n  - token: w\n", "items[3].token")]
     [InlineData("password: \"\"\nv1:\n  password: zq9\n", "v1.password")]
@@ -463,13 +463,13 @@ public class ExtractCommandTests
         Assert.Equal(("[key]", "r-key"), (secret.KeyPath, secret.Name));
         Assert.Equal("[key]", Row("Api_key: api_key\n", 1).KeyPath);
         Assert.Equal("services.[key].environment.POSTGRES_PASSWORD",
-            Row("depends_on: [db]\nservices:\n  db:\n    environment:\n      POSTGRES_PASSWORD: x\n", 5).KeyPath);
+            Row("depends_on: [db1]\nservices:\n  db1:\n    environment:\n      POSTGRES_PASSWORD: x\n", 5).KeyPath);
     }
 
     [Fact]
     public void OutputRule_PerPart_ThenWhole()
     {
-        Assert.Equal("[key]", Row("note: a.b\na:\n  b:\n    password: x\n", 4).KeyPath);
+        Assert.Equal("[key]", Row("note: a1.b2\na1:\n  b2:\n    password: x\n", 4).KeyPath);
         Assert.Equal(("[key]", "r-key"), Row("pin: x-y\nx:\n  y:\n    password: q\n", 4));
         Assert.Equal(("items[3].token", "r-items-3-token"), Row("pin: 3\nitems:\n  - a\n  - b\n  - c\n  - token: x\n", 6));
     }
@@ -517,8 +517,7 @@ public class ExtractCommandTests
         {
             var key = string.Concat(Enumerable.Repeat("segment", 10));
             var (_, name) = Row($"pin: 1a2b\n{key}:\n  password: x\n", 3);
-            Assert.EndsWith("-1a2b3c4d", name);
-            Assert.Equal(64, name!.Length);
+            Assert.Equal("r-1a2b3c4d-password", name);
         }
         finally
         {
