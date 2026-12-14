@@ -370,4 +370,240 @@ public sealed class ConvertTests : IDisposable
         NoValue(dry, "convert-option dry");
         NoValue(run, "convert-option");
     }
+
+    // ---------------------------------------------------------------- decision 3: full locations
+
+    private static string Loc(ScanFixture f, string file, string keyPart) => f.Root + "/" + file + "#" + keyPart;
+
+    [UnixTheory("full locations are POSIX paths")]
+    [InlineData("silent", "mode: zqsilent01\n", "zqsilent01", 0)]
+    [InlineData("suspicious", "blob: aB3dE6gH9jK2mN5pQ8rStU7vWxYz12\n", "aB3dE6gH9jK2mN5pQ8rStU7vWxYz12", 2)]
+    public void AFullLocation_ConvertsASilentOrSuspiciousValue(string row, string line, string value, int exitBefore)
+    {
+        using var f = new ScanFixture();
+        var key = line[..line.IndexOf(':')];
+        var path = f.Write("a.yaml", "client_secret: " + Secret + "\n" + line);
+        var before = f.Run("--dry-run", "--json", "a.yaml");
+        Assert.True(before.Exit == exitBefore, row + ": exit without --convert");
+
+        var dry = f.Run("--dry-run", "--json", "--convert", Loc(f, "a.yaml", key + "@1"), "a.yaml");
+        Assert.True(dry.Exit == 0, row + ": dry exit");
+        Assert.True(ActionAt(Report(dry), key) == "converted", row + ": not converted");
+
+        var run = f.Run("--convert", Loc(f, "a.yaml", key + "@1"), "a.yaml");
+        Assert.True(run.Exit == 0, row + ": exit");
+        Assert.Contains("a-" + key, AttachRunTests.Names(f));
+        Assert.True(!File.ReadAllText(path).Contains(value, StringComparison.Ordinal), row + ": the value is still in the file");
+        foreach (var r in new[] { before, dry, run })
+            NoValue(r, row, value);
+    }
+
+    [UnixFact("full locations are POSIX paths")]
+    public void AFullLocation_WithACommaAndASpaceInItsPath_IsOneValue()
+    {
+        using var f = new ScanFixture();
+        var path = f.Write("my dir,x/c.yaml", "client_secret: " + Secret + "\nmode: zqsilent02\n");
+
+        var run = f.Run("--json", "--convert", Loc(f, "my dir,x/c.yaml", "mode@1"), "my dir,x/c.yaml");
+
+        Assert.True(run.Exit == 0, "exit");
+        Assert.True(ActionAt(Report(run), "mode") == "converted", "not converted");
+        Assert.True(!File.ReadAllText(path).Contains("zqsilent02", StringComparison.Ordinal), "the value is still in the file");
+        NoValue(run, "comma path", "zqsilent02");
+    }
+
+    [UnixFact("full locations are POSIX paths")]
+    public void AFullLocation_NamesTheSecondOfTwoByItsOrdinal()
+    {
+        using var f = new ScanFixture();
+        f.Write("a.yaml", "client_secret: " + Secret + "\nmode: zqdup0001\nmode: zqdup0002\n");
+
+        var run = f.Run("--dry-run", "--json", "--convert", Loc(f, "a.yaml", "mode@1~2"), "a.yaml");
+
+        var item = Assert.Single(ItemsAt(Report(run), "mode"));
+        Assert.True(item.GetProperty("line").GetInt32() == 3 && item.GetProperty("action").GetString() == "converted", "not the second one converted");
+        Assert.True(item.GetProperty("duplicate").GetInt32() == 2, "duplicate");
+        NoValue(run, "ordinal", "zqdup0001", "zqdup0002");
+    }
+
+    /// <summary>Each refused full location: its file, text, the location's key part (or a whole value), and the message's start.</summary>
+    public static TheoryData<string, string, string, string, string> RefusedRows() => new()
+    {
+        { "json true", "a.json", "{\"client_secret\": \"S1-zq-json\", \"enabled\": true}", "enabled@1", "names a value extract never stores" },
+        { "json empty", "a.json", "{\"client_secret\": \"S1-zq-json\", \"note\": \"\"}", "note@1", "names a value extract never stores" },
+        { "yaml true", "a.yaml", "flag: true\n", "flag@1", "names a value extract never stores" },
+        { "yaml null", "a.yaml", "flag: null\n", "flag@1", "names a value extract never stores" },
+        { "dollar brace", "a.yaml", "x: ${VAR}\n", "x@1", "names a value extract never stores" },
+        { "template", "a.yaml", "x: \"{{ .Values.x }}\"\n", "x@1", "names a value extract never stores" },
+        { "env by index", "c.yaml", EnvChart, "services.app.environment[1]@1", "names a Compose list entry: a full location can't name one; convert it by its ID instead: --convert s-" },
+        { "env by name", "c.yaml", EnvChart, "services.app.environment.TOKEN_URL@1", "names a Compose list entry: a full location can't name one; convert it by its ID instead: --convert s-" },
+        { "env, no ID", "c.yaml", EnvChart, "services.app.environment[2]@1", "names a Compose list entry, and a full location can't name one; it isn't a suggestion" },
+        { "nothing", "a.yaml", "mode: fast\n", "nosuch@1", "names no value extract read" },
+        { "typed key", "a.yaml", "mode: fast\n", Typed + "@1", "names no value extract read" },
+        { "a file not read", "a.yaml", "mode: fast\n", "/" + Typed + "/a.yaml#mode@1", "names no value extract read" },
+        { "a marker", "a.yaml", "token: \"\"  # tswap: s1\n", "token@1", "names a value that holds a tswap marker" },
+        { "relative", "a.yaml", "mode: fast\n", Typed + "/a.yaml#mode@1", "isn't a suggestion ID (s- and lower-case hex), 'all', or a full location given as its own --convert value" },
+        { "no hash", "a.yaml", "mode: fast\n", "/" + Typed + "/a.yaml", "isn't a well-formed full location: it has a location without '#'" },
+        { "undecodable", "a.json", "{\"note\": \"\\ud800\"}", "note@1", "names a value extract can't store" },
+    };
+
+    internal const string EnvChart = "services:\n  app:\n    environment:\n      - DB_PASSWORD=B5D-MARK-env-01\n      - TOKEN_URL=" + Url + "\n" +
+        "      - MODE=batch\n";
+
+    [UnixTheory("full locations are POSIX paths")]
+    [MemberData(nameof(RefusedRows))]
+    public void AFullLocation_Refused(string row, string file, string text, string keyPart, string message)
+    {
+        using var f = new ScanFixture();
+        f.Write(file, text);
+        var location = keyPart.Contains('#') || !keyPart.Contains('@') ? keyPart : Loc(f, file, keyPart);
+
+        var err = Refused(f, row, "--convert", location, file).Err;
+
+        Assert.True(err.Contains("--convert's value at position 1 " + message, StringComparison.Ordinal), row + ": the message");
+        NoValue((1, "", err), row, "S1-zq-json", "B5D-MARK-env-01");
+    }
+
+    [UnixFact("full locations are POSIX paths")]
+    public void ASuggestedEnvEntry_ConvertsByItsId_WithTheEnvMarker()
+    {
+        using var f = new ScanFixture();
+        var path = f.Write("c.yaml", EnvChart);
+        var ids = Ids(Report(f.Run("--dry-run", "--json", "c.yaml")));
+        var id = ids["services.app.environment.TOKEN_URL"];
+
+        var run = f.Run("--json", "--convert", id, "c.yaml");
+
+        Assert.True(run.Exit == 0, "exit");
+        Assert.True(ActionAt(Report(run), "services.app.environment.TOKEN_URL") == "converted", "not converted");
+        var written = File.ReadAllText(path).Split('\n');
+        Assert.True(Regex.IsMatch(written[4], @"\A      - TOKEN_URL=  # tswap: [a-z0-9_-]+:env\z"), "not B5c's env marker");
+        Assert.True(written[5] == "      - MODE=batch", "MODE changed");
+        NoValue(run, "env by id", "B5D-MARK-env-01");
+    }
+
+    // ---------------------------------------------------------------- 4b: a conversion is safe
+
+    [UnixFact("full locations are POSIX paths")]
+    public void AConvertedSilentValue_IsRedactedInEveryKeyPath_ThatSpellsOrHoldsIt()
+    {
+        using var f = new ScanFixture();
+        // The value is a key (spelled), and inside another key with no delimiter (held): each above a secret's item.
+        f.Write("a.yaml", "client_secret: " + Secret + "\nnote: zqspelled9\nzqspelled9:\n  password: B5D-MARK-3a\n" +
+            "xzqspelled9y:\n  password: B5D-MARK-3b\n");
+        string[] args = ["--convert", Loc(f, "a.yaml", "note@1"), "a.yaml"];
+
+        var dry = f.Run(["--dry-run", "--json", .. args]);
+        var dryText = f.Run(["--dry-run", .. args]);
+        var run = f.Run(["--json", .. args]);
+
+        Assert.True(ActionAt(Report(dry), "note") == "converted", "not converted");
+        Assert.True(ScanFixture.Items(Report(dry)).Count(i => i.GetProperty("line").GetInt32() is 4 or 6
+            && i.GetProperty("action").GetString() == "converted") == 2, "the two passwords aren't converted");
+        foreach (var r in new[] { dry, dryText, run })
+            NoValue(r, "containment", "zqspelled9", "B5D-MARK-3a", "B5D-MARK-3b");
+        Assert.True(AttachRunTests.Names(f).All(n => !n.Contains("zqspelled9", StringComparison.Ordinal)), "a secret name holds the value");
+    }
+
+    [Fact]
+    public void ASuggestionInAFlowMapping_ConvertedById_IsStoredLeftInPlace()
+    {
+        using var f = new ScanFixture();
+        const string Yaml = "client_secret: " + Secret + "\nauth: {token_url: " + Url + "}\n";
+        var path = f.Write("a.yaml", Yaml);
+        var id = Ids(Report(f.Run("--dry-run", "--json", "a.yaml")))["auth.token_url"];
+
+        var run = f.Run("--json", "--convert", id, "a.yaml");
+
+        var item = Assert.Single(ItemsAt(Report(run), "auth.token_url"));
+        Assert.True(item.GetProperty("action").GetString() == "left-in-place" && item.GetProperty("reason").GetString() == "flow", "not left in place, flow");
+        Assert.True(run.Exit == 3, "exit");
+        Assert.Contains("a-auth-token_url", AttachRunTests.Names(f));
+        Assert.True(File.ReadAllText(path).Contains("auth: {token_url: " + Url + "}\n", StringComparison.Ordinal), "the flow mapping changed");
+        NoValue(run, "flow by id");
+    }
+
+    [UnixFact("full locations are POSIX paths")]
+    public void ASilentValueInAFlowMapping_ConvertedByLocation_IsStoredLeftInPlace()
+    {
+        using var f = new ScanFixture();
+        var path = f.Write("a.yaml", "client_secret: " + Secret + "\ncfg: {mode: zqflow0001}\n");
+
+        var run = f.Run("--json", "--convert", Loc(f, "a.yaml", "cfg.mode@1"), "a.yaml");
+
+        var item = Assert.Single(ItemsAt(Report(run), "cfg.mode"));
+        Assert.True(item.GetProperty("action").GetString() == "left-in-place" && item.GetProperty("reason").GetString() == "flow", "not left in place, flow");
+        Assert.True(run.Exit == 3, "exit");
+        Assert.Contains("a-cfg-mode", AttachRunTests.Names(f));
+        Assert.True(File.ReadAllText(path).Contains("cfg: {mode: zqflow0001}", StringComparison.Ordinal), "the flow mapping changed");
+        NoValue(run, "flow by location", "zqflow0001");
+    }
+
+    [UnixFact("full locations are POSIX paths")]
+    public void TheSameValueInACommentElsewhere_IsStillAnElsewhereItem()
+    {
+        using var f = new ScanFixture();
+        f.Write("a.yaml", "client_secret: " + Secret + "\nnote: zqcomment9\n# was zqcomment9 before\n");
+
+        var run = f.Run("--dry-run", "--json", "--convert", Loc(f, "a.yaml", "note@1"), "a.yaml");
+
+        var report = Report(run);
+        Assert.True(ActionAt(report, "note") == "converted", "not converted");
+        Assert.True(ScanFixture.Items(report).Any(i => i.GetProperty("keyPath").GetString() == "(comment)"
+            && i.TryGetProperty("reason", out var r) && r.GetString() == "elsewhere"), "the comment isn't an elsewhere item");
+        Assert.True(run.Exit == 3, "exit");
+        NoValue(run, "comment", "zqcomment9");
+    }
+
+    [Fact]
+    public void ConvertingASuggestion_WhoseValueAnEnvEntrysNameHolds_LeavesThatEntryInPlace()
+    {
+        using var f = new ScanFixture();
+        const string Yaml = "client_secret: " + Secret + "\nauth_host: zqhost.example.com\nservices:\n  app:\n    environment:\n" +
+            "      - zqhost.example.com_TOKEN=B5D-MARK-env-02\n";
+        var path = f.Write("a.yaml", Yaml);
+        var dry = Report(f.Run("--dry-run", "--json", "a.yaml"));
+        Assert.True(Ids(dry).ContainsKey("auth_host"), "auth_host isn't a suggestion");
+        Assert.True(ScanFixture.Items(dry).Any(i => i.GetProperty("line").GetInt32() == 6 && i.GetProperty("action").GetString() == "converted"),
+            "the env entry isn't converted without --convert");
+
+        var run = f.Run("--json", "--convert", Ids(dry)["auth_host"], "a.yaml");
+
+        var report = Report(run);
+        var env = Assert.Single(ScanFixture.Items(report), i => i.GetProperty("line").GetInt32() == 6);
+        Assert.True(env.GetProperty("action").GetString() == "left-in-place" && env.GetProperty("reason").GetString() == "position", "the entry isn't left in place");
+        Assert.True(run.Exit == 3, "exit");
+        Assert.True(File.ReadAllText(path).Split('\n')[5] == "      - zqhost.example.com_TOKEN=B5D-MARK-env-02", "the entry changed");
+        Assert.True(AttachRunTests.Names(f).All(n => !n.Contains("zqhost", StringComparison.Ordinal)), "a secret name holds the value");
+        NoValue(run, "env name", "zqhost.example.com", "zqhost", "B5D-MARK-env-02");
+    }
+
+    // ---------------------------------------------------------------- decision 5: a secret-shaped value under an attach entry
+
+    [UnixFact(AttachRunTests.Unix)]
+    public void ASecretShapedValueUnderAnEntry_TheWarningComesFirst_AsWithoutConvert()
+    {
+        var chart = "client_secret: " + Secret + "\ntoken_url: " + DetectionTests.Ghp + "\n";
+        (int Exit, string Out, string Text, List<string> Names, string? Field) Real(bool convert)
+        {
+            using var f = new ScanFixture();
+            f.Write("a.yaml", chart);
+            AttachRunTests.Plant(f, DetectionTests.Ghp);
+            var run = f.Run(convert ? ["--json", "--convert", Loc(f, "a.yaml", "token_url@1"), "a.yaml"] : ["--json", "a.yaml"]);
+            NoValue(run, "ghp, convert " + convert, DetectionTests.Ghp);
+            var notes = AttachRunTests.Notes(Report(run));
+            Assert.Contains(("attach-refused", (string?)"never-suggest"), notes);
+            Assert.DoesNotContain(("attach-refused", (string?)"convert-option"), notes);
+            return (run.Exit, run.Out, AttachRunTests.Text(f), AttachRunTests.Names(f), AttachRunTests.Field(f, "a-client_secret", "token_url"));
+        }
+
+        var without = Real(false);
+        var with = Real(true);
+
+        Assert.True(with.Exit == without.Exit, "the exit code differs");
+        Assert.True(with.Out == without.Out, "the report differs");
+        Assert.True(with.Text == without.Text, "the file differs");
+        Assert.True(with.Names.SequenceEqual(without.Names), "the vault's names differ");
+        Assert.True(with.Field is null && without.Field is null, "a field was written");
+    }
 }

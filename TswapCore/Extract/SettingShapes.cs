@@ -475,9 +475,16 @@ public static class SettingShapes
     /// Brief B3c (#171), D5.7 (controller ruling 2026-12-08): the value scalar a parsed key part names in a read file (its
     /// path, document and duplicate ordinal), the lookup <see cref="Verdicts"/> makes; null when there is none.
     /// </summary>
-    public static ScannedScalar? ScalarAt(ScannedFile file, AttachEntry.KeyPartValue part) =>
-        file.Entry.Result!.Scalars.FirstOrDefault(s => !s.IsKey && s.Document == part.Document && SamePath(s.Path, part)
-            && Duplicate(file, s) == part.Ordinal);
+    public static ScannedScalar? ScalarAt(ScannedFile file, AttachEntry.KeyPartValue part) => ScalarAt(file.Entry, part);
+
+    /// <summary>Brief B5d (#557), decision 3: <see cref="ScalarAt(ScannedFile, AttachEntry.KeyPartValue)"/> over a read entry.</summary>
+    internal static ScannedScalar? ScalarAt(InputEntry entry, AttachEntry.KeyPartValue part) =>
+        entry.Result!.Scalars.FirstOrDefault(s => !s.IsKey && s.Document == part.Document && SamePath(s.Path, part)
+            && Duplicate(entry, s) == part.Ordinal);
+
+    /// <summary>Brief B5d (#557), decision 3: the path's elements equal the key part's (a split env entry's path too).</summary>
+    internal static bool SamePath(KeyPath path, AttachEntry.KeyPartValue part) =>
+        path.Segments().Select(s => new AttachEntry.Element(s.Text, s.Index)).SequenceEqual(part.Elements);
 
     /// <summary>
     /// Brief B3c (#171), D5.7 (controller ruling 2026-12-08): whether <paramref name="scalar"/>'s line holds a valid tswap
@@ -485,6 +492,9 @@ public static class SettingShapes
     /// included): YAML, a marker comment on the scalar's last line; JSON, the value a marker string with <c>json</c>.
     /// </summary>
     public static bool HoldsMarker(ScannedFile file, ScannedScalar scalar) => MarkerOf(file.Entry, scalar) is not null;
+
+    /// <summary>Brief B5d (#557), decision 3: <see cref="HoldsMarker(ScannedFile, ScannedScalar)"/> over a read entry.</summary>
+    internal static bool HoldsMarker(InputEntry entry, ScannedScalar scalar) => MarkerOf(entry, scalar) is not null;
 
     /// <summary>The marker on <paramref name="scalar"/>'s line (YAML) or in its value (JSON), or null.</summary>
     private static System.Text.RegularExpressions.Match? MarkerOf(InputEntry entry, ScannedScalar scalar)
@@ -579,14 +589,11 @@ public static class SettingShapes
         }
     }
 
-    private static bool SamePath(KeyPath path, AttachEntry.KeyPartValue part) =>
-        path.Segments().Select(s => new AttachEntry.Element(s.Text, s.Index)).SequenceEqual(part.Elements);
-
-    private static int Duplicate(ScannedFile file, ScannedScalar scalar)
+    private static int Duplicate(InputEntry entry, ScannedScalar scalar)
     {
         var text = KeyPathText.Canonical(scalar.Path);
         var n = 0;
-        foreach (var s in file.Entry.Result!.Scalars)
+        foreach (var s in entry.Result!.Scalars)
         {
             if (s.IsKey || s.Document != scalar.Document || KeyPathText.Canonical(s.Path) != text)
                 continue;

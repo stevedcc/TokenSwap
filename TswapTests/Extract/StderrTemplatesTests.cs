@@ -190,6 +190,16 @@ public class StderrTemplatesTests
                 Add(Dispatch("--dry-run", "--convert", "/x", "a.yaml")!.Message);
                 Add(Dispatch("--dry-run", "--convert", "all", "--convert", "s-aaaa", "a.yaml")!.Message);
                 Add(Dispatch("--dry-run", "--convert", "s-aaaa", "a.yaml")!.Message);
+                // Brief B5d (#557), decision 3: a full location's refusals.
+                f.Write("r.yaml", "flag: true\ntoken: \"\"  # tswap: s1\n");
+                f.Write("r.json", "{\"note\": \"\\ud800\"}");
+                f.Write("c.yaml", ConvertTests.EnvChart);
+                foreach (var (file, part) in new[]
+                {
+                    ("r.yaml", "nosuch@1"), ("r.yaml", "token@1"), ("r.yaml", "flag@1"), ("r.json", "note@1"),
+                    ("c.yaml", "services.app.environment[1]@1"), ("c.yaml", "services.app.environment[2]@1"),
+                })
+                    Add(Dispatch("--dry-run", "--convert", f.Root + "/" + file + "#" + part, file)!.Message);
                 Add(Dispatch("--dry-run")!.Message);
                 Add(Dispatch("--dry-run", "nosuch.yaml")!.Message);
                 ExtractCommand.FileFactsForTests = new ThrowingFacts();

@@ -42,6 +42,25 @@ public sealed record ConvertRequest(bool All, IReadOnlyList<ConvertTarget> Targe
     public static string UnknownId(int position) =>
         $"{At(position)} is an ID this run doesn't have: run extract --dry-run for the current IDs (an ID also changes when a suggestion that shared its short form appears or goes). Nothing was changed.";
 
+    public static string NamesNothing(int position) =>
+        $"{At(position)} names no value extract read: no file read in this run has that real path, or nothing there has that key path, document and ordinal. Nothing was changed.";
+
+    public static string HoldsMarker(int position) =>
+        $"{At(position)} names a value that holds a tswap marker: it is stored already. Nothing was changed.";
+
+    public static string NeverStores(int position) =>
+        $"{At(position)} names a value extract never stores (empty, a null, a boolean, a reference or a template): storing it would store that text while the file stays unchanged. Edit the file by hand instead. Nothing was changed.";
+
+    public static string CantStore(int position) =>
+        $"{At(position)} names a value extract can't store (too long, or a JSON string it can't decode): move it out by hand. Nothing was changed.";
+
+    /// <summary>A Compose list entry that is a suggestion: <paramref name="id"/> is its ID, rendered.</summary>
+    public static string EnvEntryWithId(int position, string id) =>
+        $"{At(position)} names a Compose list entry: a full location can't name one; convert it by its ID instead: --convert {id}. Nothing was changed.";
+
+    public static string EnvEntryNoId(int position) =>
+        $"{At(position)} names a Compose list entry, and a full location can't name one; it isn't a suggestion, so it has no ID either: store its value with tswap ingest and edit the entry by hand. Nothing was changed.";
+
     public const string ChangedWhileChoosing =
         "A file changed while you were choosing: a suggestion you chose is gone or has another ID now. Nothing was written; run extract again.";
 

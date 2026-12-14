@@ -432,6 +432,9 @@ internal static class ReportTemplates
             // Brief B5d (#557), decision 2: --convert's errors (a position, never the typed text).
             ConvertRequest.NotAnId(0), ConvertRequest.LocationNotAlone(0), ConvertRequest.MalformedLocation(0, "<r>"), ConvertRequest.AllMixed,
             ConvertRequest.UnknownId(0),
+            // Brief B5d (#557), decision 3: a full location's refusals (an env entry's ID a generated hole).
+            ConvertRequest.NamesNothing(0), ConvertRequest.HoldsMarker(0), ConvertRequest.NeverStores(0), ConvertRequest.CantStore(0),
+            ConvertRequest.EnvEntryWithId(0, X), ConvertRequest.EnvEntryNoId(0),
             // Brief B3a (#171), D11: the real run's texts; DryRunOnly is gone.
             string.Format(ExtractPlan.VerifyFailedFormat, "<x>"),
             "The vault changed while extract ran ('<x>'); nothing was written. Run extract again.", ExtractWrite.VaultStageFailed,

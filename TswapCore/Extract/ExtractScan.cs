@@ -233,11 +233,12 @@ public static class ExtractScan
                 j.Duplicate))))]);
         // Brief B5d (#557), decision 4: the conversion, in the demotion's step (before any value is collected), then the
         // demotion again over the result; B5c's env-name check after both.
-        var convertedSuggestions = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        IReadOnlyDictionary<object, string> attachReasons = new Dictionary<object, string>();
         if (request.Convert is { } convert)
         {
-            var chosen = ExtractConversion.Resolve(convert, ids, [.. judged.SelectMany(f => f.Scalars)]);
-            convertedSuggestions = chosen.Suggestions;
+            var chosen = ExtractConversion.Resolve(convert, ids, [.. judged.Select(f => new ExtractConversion.FileScalars(f.Entry, f.Scalars))],
+                AttachScalars(operatorRules, collected.Entries));
+            attachReasons = chosen.AttachReasons;
             if (ExtractConversion.Apply(chosen))
                 DemoteSettings(judged, vault);
         }
@@ -313,9 +314,8 @@ public static class ExtractScan
             items.Add(item);
         }
         // B3b D2: the attach verdicts, once, before the plan, in both runs (byEntry's files, in the inputs' order).
-        // Brief B5d (#557), decision 5: --convert wins over an attach entry at a converted suggestion (convert-option).
-        var overrides = convertedSuggestions.ToDictionary(x => x, _ => SettingShapes.ConvertOption, ReferenceEqualityComparer.Instance);
-        var verdicts = SettingShapes.Verdicts(items, [.. collected.Entries.Select(e => byEntry[e])], operatorRules, redaction, vault, overrides).ToList();
+        // Brief B5d (#557), decision 5: an attach entry at a converted value gives the reason the conversion fixed.
+        var verdicts = SettingShapes.Verdicts(items, [.. collected.Entries.Select(e => byEntry[e])], operatorRules, redaction, vault, attachReasons).ToList();
         // B3b D3: a real run attaches each suggested location tentatively when its value gives the entry's MAC.
         if (request.RealRun)
             AttachTentatively(items, verdicts, vault);
@@ -411,6 +411,23 @@ public static class ExtractScan
             planned?.Dispose();
             throw;
         }
+    }
+
+    /// <summary>Brief B5d (#557), decision 5: the value scalars the applied attach entries name in the read files.</summary>
+    private static HashSet<object> AttachScalars(OperatorRules rules, IReadOnlyList<InputEntry> entries)
+    {
+        var scalars = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        if (rules.Status is not OperatorRulesStatus.Applied)
+            return scalars;
+        foreach (var entry in rules.Content.AttachSettings)
+        {
+            if (AttachEntry.ParseKeyPart(entry.KeyPart) is not { } part)
+                continue;
+            foreach (var file in entries.Where(e => e.Read && e.RealPath == entry.File))
+                if (SettingShapes.ScalarAt(file, part) is { } scalar)
+                    scalars.Add(scalar);
+        }
+        return scalars;
     }
 
     /// <summary>B3b D6: this run's planned values (each carried stored value once), fingerprinted in process.</summary>
