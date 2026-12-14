@@ -641,9 +641,15 @@ public sealed class AttachRunTests : IDisposable
         var run = f.Run("a.yaml");
 
         Assert.Equal(0, run.Exit);
-        Assert.Contains("  \u2713 line 2  token_url -> a-token_url (new)\n", run.Out);
-        Assert.Contains("    (operator rules aren't applied here: not supported on Windows)\n", run.Out);
-        Assert.Contains("a-token_url", Names(f));
-        NoValue(run, "windows", "q9z-secret-1");
+        // Brief B5b (#557), item 1: token_url is a setting: suggested (its line, then the operator-rules note in place of a
+        // rule line), left in the file, not stored; only token is converted.
+        Assert.True(run.Out.Contains("  a.yaml line 2: token_url@1 (url)\n    (operator rules aren't applied here: not supported on Windows)\n",
+            StringComparison.Ordinal), "no suggestion with the operator-rules note");
+        Assert.True(run.Out.Contains("  \u2713 line 1  token -> a-token (new)\n", StringComparison.Ordinal), "token not converted");
+        Assert.True(!run.Out.Contains("line 2  token_url", StringComparison.Ordinal), "token_url has an item line");
+        Assert.True(Names(f).SequenceEqual(["a-token"]), "the vault holds another record");
+        Assert.Null(Field(f, "a-token", "token_url"));
+        Assert.True(Text(f).EndsWith("\ntoken_url: " + Url + "\n", StringComparison.Ordinal), "token_url left the file");
+        NoValue(run, "windows", "q9z-secret-1", Url);
     }
 }
