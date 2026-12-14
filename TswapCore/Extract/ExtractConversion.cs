@@ -140,9 +140,13 @@ internal static class ExtractConversion
         return j;
     }
 
+    /// <summary>
+    /// Decision 3's refusal of a Compose list entry: its ID when it is a suggestion; round 1 (GLM M2): that this run stores
+    /// it already when its judgement is stored; else that it has no ID.
+    /// </summary>
     private static TswapException EnvEntry(int position, ExtractScan.ScalarJudgement j, IReadOnlyDictionary<object, string> ids) =>
-        new(ids.TryGetValue(j.Scalar, out var id)
-            ? ConvertRequest.EnvEntryWithId(position, OutputRedaction.Generated(id).Text)
+        new(ids.TryGetValue(j.Scalar, out var id) ? ConvertRequest.EnvEntryWithId(position, OutputRedaction.Generated(id).Text)
+            : j.Judgement.Stored ? ConvertRequest.EnvEntryStored(position)
             : ConvertRequest.EnvEntryNoId(position));
 
     /// <summary>

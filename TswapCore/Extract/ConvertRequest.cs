@@ -36,8 +36,9 @@ public sealed record ConvertRequest(bool All, IReadOnlyList<ConvertTarget> Targe
     public static string MalformedLocation(int position, string reason) =>
         $"{At(position)} isn't a well-formed full location: it {reason}. Nothing was changed.";
 
-    public const string AllMixed =
-        "--convert all can't be given with IDs or full locations: all already means every suggestion. Nothing was changed.";
+    /// <summary>Round 1 (GLM M1): <paramref name="position"/> is the first value naming an ID or a full location.</summary>
+    public static string AllMixed(int position) =>
+        $"{At(position)} names an ID or a full location beside all: all already means every suggestion, so it can't be given with IDs or full locations. Nothing was changed.";
 
     public static string UnknownId(int position) =>
         $"{At(position)} is an ID this run doesn't have: run extract --dry-run for the current IDs (an ID also changes when a suggestion that shared its short form appears or goes). Nothing was changed.";
@@ -58,6 +59,10 @@ public sealed record ConvertRequest(bool All, IReadOnlyList<ConvertTarget> Targe
     public static string EnvEntryWithId(int position, string id) =>
         $"{At(position)} names a Compose list entry: a full location can't name one; convert it by its ID instead: --convert {id}. Nothing was changed.";
 
+    /// <summary>Round 1 (GLM M2): a Compose list entry this run stores itself (with its <c>:env</c> marker).</summary>
+    public static string EnvEntryStored(int position) =>
+        $"{At(position)} names a Compose list entry this run already stores as a secret: drop this --convert value. Nothing was changed.";
+
     public static string EnvEntryNoId(int position) =>
         $"{At(position)} names a Compose list entry, and a full location can't name one; it isn't a suggestion, so it has no ID either: store its value with tswap ingest and edit the entry by hand. Nothing was changed.";
 
@@ -76,6 +81,7 @@ public sealed record ConvertRequest(bool All, IReadOnlyList<ConvertTarget> Targe
         var targets = new List<ConvertTarget>();
         var seenIds = new HashSet<string>(StringComparer.Ordinal);
         var seenLocations = new HashSet<string>(StringComparer.Ordinal);
+        int? firstNamed = null;
         for (var k = 0; k < values.Count; k++)
         {
             var position = k + 1;
@@ -85,6 +91,7 @@ public sealed record ConvertRequest(bool All, IReadOnlyList<ConvertTarget> Targe
             {
                 if (AttachEntry.LocationReason(trimmed) is { } reason)
                     throw new TswapException(MalformedLocation(position, reason));
+                firstNamed ??= position;
                 if (seenLocations.Add(trimmed))
                     targets.Add(new ConvertTarget(position, null, trimmed));
                 continue;
@@ -103,12 +110,13 @@ public sealed record ConvertRequest(bool All, IReadOnlyList<ConvertTarget> Targe
                 }
                 if (!SuggestionIds.Shape.IsMatch(piece))
                     throw new TswapException(NotAnId(position));
+                firstNamed ??= position;
                 if (seenIds.Add(piece))
                     targets.Add(new ConvertTarget(position, piece, null));
             }
         }
-        if (all && targets.Count > 0)
-            throw new TswapException(AllMixed);
+        if (all && firstNamed is { } named)
+            throw new TswapException(AllMixed(named));
         return new ConvertRequest(all, targets);
     }
 

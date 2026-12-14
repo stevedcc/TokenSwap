@@ -208,6 +208,7 @@ public class StderrTemplatesTests
                 {
                     ("r.yaml", "nosuch@1"), ("r.yaml", "token@1"), ("r.yaml", "flag@1"), ("r.json", "note@1"),
                     ("c.yaml", "services.app.environment[1]@1"), ("c.yaml", "services.app.environment[2]@1"),
+                    ("c.yaml", "services.app.environment[0]@1"),
                 })
                     Add(Dispatch("--dry-run", "--convert", f.Root + "/" + file + "#" + part, file)!.Message);
                 // Brief B5d (#557), decision 6: the prompt's errors (two bad answers; a file changed while choosing).

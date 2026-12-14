@@ -328,8 +328,12 @@ public sealed class ConvertTests : IDisposable
         err = Refused(f, "upper case", "--convert", ids["token_url"].ToUpperInvariant(), "a.yaml").Err;
         Assert.True(err.Contains("position 1 isn't a suggestion ID", StringComparison.Ordinal), "upper case: the message");
 
-        err = Refused(f, "all mixed", "--convert", "all", "--convert", ids["token_url"], "a.yaml").Err;
-        Assert.True(err.Contains(ConvertRequest.AllMixed, StringComparison.Ordinal), "all mixed: the message");
+        // Round 1 (GLM M1): the position of the first value that isn't all.
+        const string Mixed = " names an ID or a full location beside all: all already means every suggestion";
+        err = Refused(f, "all mixed", "--convert", "all", "--convert", "all", "--convert", ids["token_url"], "a.yaml").Err;
+        Assert.True(err.Contains("--convert's value at position 3" + Mixed, StringComparison.Ordinal), "all mixed: the message");
+        err = Refused(f, "all mixed, one value", "--convert", ids["token_url"] + ",all", "--convert", ids["token_ttl"], "a.yaml").Err;
+        Assert.True(err.Contains("--convert's value at position 1" + Mixed, StringComparison.Ordinal), "all mixed, one value: the message");
 
         err = Refused(f, "no value", "a.yaml", "--convert").Err;
         Assert.True(err.Contains("Usage: tswap extract", StringComparison.Ordinal), "no value: the usage");
@@ -494,6 +498,9 @@ public sealed class ConvertTests : IDisposable
         { "env by index", "c.yaml", EnvChart, "services.app.environment[1]@1", "names a Compose list entry: a full location can't name one; convert it by its ID instead: --convert s-" },
         { "env by name", "c.yaml", EnvChart, "services.app.environment.TOKEN_URL@1", "names a Compose list entry: a full location can't name one; convert it by its ID instead: --convert s-" },
         { "env, no ID", "c.yaml", EnvChart, "services.app.environment[2]@1", "names a Compose list entry, and a full location can't name one; it isn't a suggestion" },
+        // Round 1 (GLM M2): an entry this run stores itself (DB_PASSWORD) is refused, saying so.
+        { "env, stored, by index", "c.yaml", EnvChart, "services.app.environment[0]@1", "names a Compose list entry this run already stores as a secret: drop this --convert value" },
+        { "env, stored, by name", "c.yaml", EnvChart, "services.app.environment.DB_PASSWORD@1", "names a Compose list entry this run already stores as a secret: drop this --convert value" },
         { "nothing", "a.yaml", "mode: fast\n", "nosuch@1", "names no value extract read" },
         { "typed key", "a.yaml", "mode: fast\n", Typed + "@1", "names no value extract read" },
         { "a file not read", "a.yaml", "mode: fast\n", "/" + Typed + "/a.yaml#mode@1", "names no value extract read" },

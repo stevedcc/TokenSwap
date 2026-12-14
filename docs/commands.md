@@ -1403,7 +1403,8 @@ a marker where its position can take one, left in place with its reason, exit 3,
   form (a path may hold commas and spaces). It names any value the run read that holds no marker, a suggestion or not
   (a silent or suspicious value too), except a value extract never stores (empty, null, a boolean, a reference or
   template: storing it would leave the file unchanged), one it can't store (too long, or a JSON string it can't
-  decode), and a Compose `environment` or `build.args` list entry (convert a suggested entry by its ID). A value the
+  decode), and a Compose `environment` or `build.args` list entry (convert a suggested entry by its ID; the error for one the run
+  stores already says so). A value the
   run would store but leave in place for its shape under an excluded key (`excluded-shape`) is converted too, with a
   marker where its position can take one; where it can't, it stays left in place as without `--convert`. A value the
   run converts anyway is unchanged.
