@@ -175,23 +175,28 @@ public sealed class EnvEntriesTests
 
     // ---------------------------------------------------------------- kept whole, rule 1: a name that may be a value
 
-    public static TheoryData<string, string> ValueShapedNames => new()
+    /// <summary>
+    /// Each row's action and reason as at cbcc4e2 (probed there: a dry run of the same fixture on <c>git archive cbcc4e2</c>,
+    /// exit 3, 3 and 2), since the entry is judged whole as it was then.
+    /// </summary>
+    public static TheoryData<string, string, string, string?> ValueShapedNames => new()
     {
-        { "ghp", DetectionTests.Ghp + "_TOKEN" },
-        { "akia", "AKIA" + "ZQ9X2HS7WM4PT8RV" + "_PASSWORD" },
-        { "mixed", "aB3dE6gH9jK2mN5pQ8rS" },
+        { "ghp", DetectionTests.Ghp + "_TOKEN", "left-in-place", "position" },
+        { "akia", "AKIA" + "ZQ9X2HS7WM4PT8RV" + "_PASSWORD", "left-in-place", "position" },
+        { "mixed", "aB3dE6gH9jK2mN5pQ8rS", "suspicious", null },
     };
 
     [Theory]
     [MemberData(nameof(ValueShapedNames))]
-    public void ANameThatMayBeAValue_IsKeptWhole_AndNeverPrinted(string row, string name)
+    public void ANameThatMayBeAValue_IsKeptWhole_AndNeverPrinted(string row, string name, string action, string? reason)
     {
         var entry = name + "=other";
         using var f = new ScanFixture();
         var scan = DryRun(f, Block(entry), row, name, entry);
         var item = Assert.Single(scan.Items);
         Assert.True(S(item, "keyPath") == "services.app.environment[0]", row + ": the key path ends in an index");
-        Assert.True(S(item, "action") is "left-in-place" or "suspicious", row + ": the whole entry's outcome");
+        Assert.True(S(item, "action") == action && S(item, "reason") == reason, row + ": the whole entry's outcome, as at cbcc4e2");
+        Assert.True(scan.Json.Exit == (action == "suspicious" ? 2 : 3) && scan.Text.Exit == scan.Json.Exit, row + ": the exit code, as at cbcc4e2");
         Assert.True(S(item, "name") is not { } secretName || !secretName.Contains(name, StringComparison.OrdinalIgnoreCase), row + ": no name in the secret's name");
     }
 
@@ -215,7 +220,7 @@ public sealed class EnvEntriesTests
     public void APlannedValueInAName_IsLeftInPlace()
     {
         using var f = new ScanFixture();
-        var scan = DryRun(f, "services:\n  app:\n    environment:\n      - OTHER_TOKEN=Zq9\n      - Zq9_PASSWORD=other\n", "planned", Stored);
+        var scan = DryRun(f, "services:\n  app:\n    environment:\n      - OTHER_TOKEN=Zq9\n      - Zq9_PASSWORD=other\n", "planned", "Zq9", "Zq9_PASSWORD");
         Assert.True(S(scan.At(4), "action") == "converted", "the planned entry is converted");
         Assert.True(scan.Items.Count(i => i.GetProperty("line").GetInt32() == 5) == 1, "one item for the second entry");
         Assert.True(S(scan.At(5), "action") == "left-in-place" && S(scan.At(5), "reason") == "position", "left in place, position");
