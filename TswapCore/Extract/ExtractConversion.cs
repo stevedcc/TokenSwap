@@ -53,19 +53,25 @@ internal static class ExtractConversion
                 reasons[j.Scalar] = SettingShapes.ConvertOption;
                 return;
             }
-            // A value stored already: nothing changes, and an entry's note (B5b's never-suggest warning first) is today's.
+            var underEntry = attachScalars.Contains(j.Scalar);
             if (judgement.Stored)
-                return;
-            if (attachScalars.Contains(j.Scalar))
             {
-                // Decision 5: any other value under an entry is converted, and the entry's note stays as today's. A value
-                // with no K hit, a row or no setting key is not-a-setting-key; a K hit with no row is converted or stored,
-                // so nothing else reaches here.
-                var words = KeyWords.LastKey(j.Scalar.Path) is { } last ? KeyWords.Words(last) : [];
-                if (judgement.IsItem && judgement.Hits.HasFlag(RuleHits.K) && judgement.Row is TableRow.None && SettingShapes.IsSettingKey(words))
-                    throw new InvalidOperationException("A value under an attach entry with no today's reason.");
-                reasons[j.Scalar] = "not-a-setting-key";
+                // Round 1 (GLM I1, the owner's ruling): an explicit --convert wins over a value the run stores but leaves in
+                // place (an excluded shape, as decision 4 says for key exclusions): it is converted where its position
+                // takes a marker; where it can't, or where it is converted already, it keeps today's outcome. Decision 5:
+                // under an applied attach entry whose note today is never-suggest, everything is as without --convert.
+                if (judgement.Action is ItemAction.Converted || (underEntry && !IsNotASettingKey(judgement, j.Scalar))
+                    || Detection.Chosen(j.Scalar, j.Context!, j.Rules, judgement).Action is not ItemAction.Converted)
+                    return;
             }
+            else if (underEntry && !IsNotASettingKey(judgement, j.Scalar))
+            {
+                // A K hit with no row under a setting key is converted, stored or a suggestion, so nothing reaches here.
+                throw new InvalidOperationException("A value under an attach entry with no today's reason.");
+            }
+            // Decision 5: any other value under an entry is converted, and the entry's note stays as today's.
+            if (underEntry)
+                reasons[j.Scalar] = "not-a-setting-key";
             chosen.Add(j);
         }
         if (request.All)
@@ -86,6 +92,17 @@ internal static class ExtractConversion
             Add(AtLocation(target, files, ids));
         }
         return new Resolved(chosen, reasons);
+    }
+
+    /// <summary>
+    /// Decision 5 (round 1, GLM M4): whether an attach entry at a value with this judgement gives <c>not-a-setting-key</c>
+    /// today, as <see cref="SettingShapes.LocationVerdict"/>'s first clause does for a non-suggestion: no item, no K hit,
+    /// a row, or a last key that isn't a setting key.
+    /// </summary>
+    internal static bool IsNotASettingKey(Judgement judgement, ScannedScalar scalar)
+    {
+        var words = KeyWords.LastKey(scalar.Path) is { } last ? KeyWords.Words(last) : [];
+        return !judgement.IsItem || !judgement.Hits.HasFlag(RuleHits.K) || judgement.Row is not TableRow.None || !SettingShapes.IsSettingKey(words);
     }
 
     /// <summary>Decision 3: the judgement of the value scalar a full location names, or a refusal.</summary>

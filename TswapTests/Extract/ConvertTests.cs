@@ -398,6 +398,62 @@ public sealed class ConvertTests : IDisposable
             NoValue(r, row, value);
     }
 
+    /// <summary>
+    /// Round 1 (GLM I1, the owner's ruling): an explicit --convert wins over a key exclusion. A value the run stores but
+    /// leaves in place for its shape under an excluded key is converted where its position takes a marker; where it can't,
+    /// it keeps today's outcome.
+    /// </summary>
+    [UnixFact("full locations are POSIX paths; the operator's rules are applied on Unix only")]
+    public void AnExcludedShape_ConvertedByFullLocation_IsMarked_AndTheFillGivesTheSameScalars()
+    {
+        using var f = new ScanFixture();
+        f.Rules.WithFile("{\"exclude_keys\": [\"password\"]}");
+        var text = "client_secret: " + Secret + "\npassword: " + DetectionTests.Ghp + "\n";
+        var path = f.Write("a.yaml", text);
+        var before = f.Run("--dry-run", "--json", "a.yaml");
+        Assert.True(before.Exit == 3 && ActionAt(Report(before), "password") == "left-in-place", "without --convert: not excluded-shape");
+
+        var dry = f.Run("--dry-run", "--json", "--convert", Loc(f, "a.yaml", "password@1"), "a.yaml");
+        Assert.True(dry.Exit == 0, "dry exit");
+        Assert.True(ActionAt(Report(dry), "password") == "converted", "dry: not converted");
+        Assert.True(File.ReadAllText(path) == text, "the dry run wrote");
+
+        var run = f.Run("--json", "--convert", Loc(f, "a.yaml", "password@1"), "a.yaml");
+        Assert.True(run.Exit == 0, "exit");
+        Assert.True(ActionAt(Report(run), "password") == "converted", "not converted");
+        Assert.Contains("a-password", AttachRunTests.Names(f));
+        var written = File.ReadAllText(path);
+        Assert.True(Regex.IsMatch(written, @"(?m)^password: """"  # tswap: a-password(:plain)?$"), "no marker on password");
+        Assert.True(!written.Contains(DetectionTests.Ghp, StringComparison.Ordinal), "the value is still in the file");
+
+        var filled = f.Machine.Run("", "apply", path);
+        Assert.True(filled.Exit == 0, "the fill");
+        Assert.True(Parsed(filled.Out.ReplaceLineEndings("\n")).SequenceEqual(Parsed(text)), "the filled file's scalars differ from the original's");
+        foreach (var r in new[] { before, dry, run })
+            NoValue(r, "excluded-shape", DetectionTests.Ghp);
+    }
+
+    [UnixFact("full locations are POSIX paths; the operator's rules are applied on Unix only")]
+    public void AnExcludedShape_WhereNoMarkerFits_KeepsTodaysOutcome()
+    {
+        using var f = new ScanFixture();
+        f.Rules.WithFile("{\"exclude_keys\": [\"password\"]}");
+        var text = "client_secret: " + Secret + "\nlogin: {password: " + DetectionTests.Ghp + "}\n";
+        var path = f.Write("a.yaml", text);
+        var before = f.Run("--dry-run", "--json", "a.yaml");
+
+        var run = f.Run("--json", "--convert", Loc(f, "a.yaml", "login.password@1"), "a.yaml");
+
+        Assert.True(run.Exit == before.Exit && run.Exit == 3, "exit");
+        var item = Assert.Single(ItemsAt(Report(run), "login.password"));
+        var was = Assert.Single(ItemsAt(Report(before), "login.password"));
+        Assert.True(item.GetProperty("action").GetString() == "left-in-place"
+            && item.GetProperty("reason").GetString() == was.GetProperty("reason").GetString(), "not today's outcome");
+        Assert.Contains(DetectionTests.Ghp, File.ReadAllText(path), StringComparison.Ordinal);
+        NoValue(before, "flow before", DetectionTests.Ghp);
+        NoValue(run, "flow", DetectionTests.Ghp);
+    }
+
     [UnixFact("full locations are POSIX paths")]
     public void AFullLocation_WithACommaAndASpaceInItsPath_IsOneValue()
     {
@@ -605,5 +661,65 @@ public sealed class ConvertTests : IDisposable
         Assert.True(with.Text == without.Text, "the file differs");
         Assert.True(with.Names.SequenceEqual(without.Names), "the vault's names differ");
         Assert.True(with.Field is null && without.Field is null, "a field was written");
+    }
+
+    /// <summary>
+    /// Round 1 (GLM I1, the owner's ruling) with decision 5: a secret-shaped value under an excluded key and an attach entry
+    /// (today left in place, excluded-shape, with the entry's not-a-setting-key note) is converted by --convert, and the
+    /// entry's note stays as today's.
+    /// </summary>
+    [UnixFact(AttachRunTests.Unix)]
+    public void AnExcludedShapeUnderAnEntry_IsConverted_TheEntrysNoteStays()
+    {
+        using var f = new ScanFixture();
+        var path = f.Write("a.yaml", "client_secret: " + Secret + "\ntoken_url: " + DetectionTests.Ghp + "\n");
+        f.Rules.WithFile($"{{\"attach_settings\": [{AttachRunTests.EntryJson(f, DetectionTests.Ghp)}], \"exclude_keys\": [\"token url\"]}}");
+        var before = f.Run("--dry-run", "--json", "a.yaml");
+        Assert.True(ActionAt(Report(before), "token_url") == "left-in-place", "without --convert: not left in place");
+        Assert.Equal([("attach-refused", (string?)"not-a-setting-key")], AttachRunTests.Notes(Report(before)));
+
+        var run = f.Run("--json", "--convert", Loc(f, "a.yaml", "token_url@1"), "a.yaml");
+
+        Assert.True(run.Exit == 0, "exit");
+        var report = Report(run);
+        Assert.True(ActionAt(report, "token_url") == "converted", "not converted");
+        Assert.Equal([("attach-refused", (string?)"not-a-setting-key")], AttachRunTests.Notes(report));
+        Assert.Null(AttachRunTests.Field(f, "a-client_secret", "token_url"));
+        Assert.True(!File.ReadAllText(path).Contains(DetectionTests.Ghp, StringComparison.Ordinal), "the value is still in the file");
+        NoValue(before, "excluded under an entry, before", DetectionTests.Ghp);
+        NoValue(run, "excluded under an entry", DetectionTests.Ghp);
+    }
+
+    /// <summary>
+    /// Round 1 (GLM M4): every reachable kind of non-suggestion a full location converts under an attach entry, and the
+    /// entry's note today (SettingShapes.LocationVerdict, without --convert): the conversion keeps that note, so a change
+    /// to LocationVerdict that gives these values another reason fails here.
+    /// </summary>
+    [UnixTheory(AttachRunTests.Unix)]
+    [InlineData("silent, no K", "endpoint_mode", "zqsilent77", "", "")]
+    [InlineData("suspicious, no K", "blob", "aB3dE6gH9jK2mN5pQ8rStU7vWxYz12", "", "suspicious")]
+    [InlineData("K, silent under an exclusion", "token_url", "https://auth.example.com/zq-ex-1", ", \"exclude_keys\": [\"token url\"]", "")]
+    [InlineData("K, suspicious under an exclusion", "token_url", "aB3dE6gH9jK2mN5pQ8rStU7vWxYz12", ", \"exclude_keys\": [\"token url\"]", "suspicious")]
+    [InlineData("K, excluded shape (stored)", "token_url", "ghp_abcdefghijklmnopqrstuvwxyz0123456789", ", \"exclude_keys\": [\"token url\"]", "left-in-place")]
+    public void ANonSuggestionUnderAnEntry_ConvertedByLocation_KeepsTodaysNote(string row, string key, string value, string rules, string action)
+    {
+        using var f = new ScanFixture();
+        var path = f.Write("a.yaml", "client_secret: " + Secret + "\n" + key + ": " + value + "\n");
+        f.Rules.WithFile($"{{\"attach_settings\": [{AttachRunTests.EntryJson(f, value, key + "@1")}]{rules}}}");
+        var before = Report(f.Run("--dry-run", "--json", "a.yaml"));
+        var items = ItemsAt(before, key);
+        Assert.True(action.Length == 0 ? items.Count == 0 : Assert.Single(items).GetProperty("action").GetString() == action, row + ": today's outcome");
+        Assert.True(Ids(before).Count == 0, row + ": a suggestion");
+        var today = AttachRunTests.Notes(before);
+        Assert.True(today.SequenceEqual([("attach-refused", (string?)"not-a-setting-key")]), row + ": today's note");
+
+        var run = f.Run("--json", "--convert", Loc(f, "a.yaml", key + "@1"), "a.yaml");
+
+        Assert.True(run.Exit == 0, row + ": exit");
+        var report = Report(run);
+        Assert.True(ActionAt(report, key) == "converted", row + ": not converted");
+        Assert.True(AttachRunTests.Notes(report).SequenceEqual(today), row + ": the note changed");
+        Assert.True(!File.ReadAllText(path).Contains(value, StringComparison.Ordinal), row + ": the value is still in the file");
+        NoValue(run, row, value);
     }
 }
