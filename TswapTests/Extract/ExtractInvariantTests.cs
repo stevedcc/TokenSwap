@@ -451,9 +451,9 @@ public sealed class ExtractInvariantTests
                 else if (p.Name == "ruleNote")
                     Assert.True(RuleNotes.Contains(TemplateForm.Of(s)), $"{label}: ruleNote isn't fixed text");
                 else if (p.Name == "id")
-                    Assert.True(Regex.IsMatch(s, "\\As-(?:[0-9a-f]{4}|[0-9a-f]{8}|[0-9a-f]{16})\\z"), $"{label}: an id isn't a generated ID");
+                    Assert.True(Regex.IsMatch(s, "\\As-(?:[0-9a-f]{4}|[0-9a-f]{8}|[0-9a-f]{16}|[0-9a-f]{64})\\z"), $"{label}: an id isn't a generated ID");
                 else if (p.Name == "convert")
-                    Assert.True(Regex.IsMatch(s, "\\A--convert s-(?:[0-9a-f]{4}|[0-9a-f]{8}|[0-9a-f]{16})\\z"), $"{label}: a convert isn't the option");
+                    Assert.True(Regex.IsMatch(s, "\\A--convert s-(?:[0-9a-f]{4}|[0-9a-f]{8}|[0-9a-f]{16}|[0-9a-f]{64})\\z"), $"{label}: a convert isn't the option");
                 else if (p.Name == "operatorRulesReason")
                     Assert.True(RulesReasons.Contains(TemplateForm.Of(s)), $"{label}: operatorRulesReason isn't fixed text");
                 else
@@ -496,6 +496,31 @@ public sealed class ExtractInvariantTests
 
     private static readonly HashSet<string> RuleNotes = ReportTemplates.RulesReasons().Select(ReportTemplates.NotAppliedHere)
         .Append(ReportTemplates.MacOsNote).Append(ReportTemplates.NoRuleNote).Append(ReportTemplates.NoTargetNote).Select(TemplateForm.Template).ToHashSet();
+
+    /// <summary>
+    /// Round 1 (MiMo M1): IDs widened past 16 (to the whole hash, 64 hex: two suggestions equal in their first 8 bytes)
+    /// pass the --json invariant too.
+    /// </summary>
+    [Fact]
+    public void IdsWidenedTo64_PassTheJsonInvariant()
+    {
+        using var run = new Run();
+        var f = run.Fixture;
+        f.Write("a.yaml", ConvertTests.Chart);
+        SuggestionIds.HashForTests = ConvertTests.Collide([0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89], "token_url", "token_ttl");
+        try
+        {
+            var (_, json, _) = f.Run("--dry-run", "--json", "a.yaml");
+            var report = JsonDocument.Parse(json).RootElement;
+            var ids = report.GetProperty("possiblySettings").EnumerateArray().Select(x => x.GetProperty("id").GetString()!).ToList();
+            Assert.True(ids.Count(id => id.Length == 66) == 2, "not two widened to 64");
+            CheckJson(report, "widened to 64");
+        }
+        finally
+        {
+            SuggestionIds.HashForTests = null;
+        }
+    }
 
     [Fact]
     public void TheCorpus_HoldsEveryInvariant()

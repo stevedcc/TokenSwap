@@ -112,6 +112,22 @@ public sealed class ConvertPromptTests : IDisposable
         NoValue(run.Plain, "none");
     }
 
+    /// <summary>Round 1 (MiMo M2, kept by the owner): repeats of all count once at the prompt, as with --convert.</summary>
+    [Fact]
+    public void AllTwice_IsAll()
+    {
+        using var f = new ScanFixture();
+        f.Write("a.yaml", Chart);
+
+        var run = Terminal(f, "all \tall\n");
+
+        Assert.True(run.Exit == 0 && run.Reads == 1, "exit or reads");
+        Assert.True(Count(run.Err, ExtractConvertPrompt.BadAnswer) == 0, "asked again");
+        Converted(run, "all twice", "token_url", "token_ttl", "token_type");
+        Assert.True(TextIds(run.Out).Count == 0, "a suggestion is left");
+        NoValue(run.Plain, "all twice");
+    }
+
     [Fact]
     public void ATypedMarkerThenAValidId_ConvertedAfterOneReAsk()
     {

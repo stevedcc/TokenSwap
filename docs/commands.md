@@ -1394,11 +1394,13 @@ PIN or capability word, or has a query, fragment or user info.
 `possiblySettings` entry has `id` and `convert` (`"--convert s-3f9a"`). The ID is a hash of the suggestion's location
 (the file's real path, key path, document and duplicate number), never of its value: a comment or a blank line above
 it, or a new value, keeps it; renaming a key changes it. When suggestions of one run share four characters, each of
-them gets eight (then sixteen), so an ID can also change when a suggestion that shared its short form appears or goes.
+them gets eight (then sixteen, and in the rare case that sixteen are shared too, all sixty-four of the hash), so an ID
+can also change when a suggestion that shared its short form appears or goes.
 `--convert`, repeatable, stores what it names as a secret in that run, as extract stores any secret (its usual name,
 a marker where its position can take one, left in place with its reason, exit 3, where it can't):
 - IDs, separated by commas or white space (`--convert s-3f9a,s-07c1`, or one `--convert` each), or `all`, every
-  suggestion of the run (`all` with an ID or a location is refused). IDs and `all` are lower case;
+  suggestion of the run (`all` with an ID or a location is refused; repeats of `all` count once, here as at the prompt,
+  and so does the same ID or location given twice). IDs and `all` are lower case;
 - a **full location**, alone in its own `--convert`: `'<real path>#<key path>@<document>[~<n>]'`, the attach entries'
   form (a path may hold commas and spaces). It names any value the run read that holds no marker, a suggestion or not
   (a silent or suspicious value too), except a value extract never stores (empty, null, a boolean, a reference or
@@ -1422,7 +1424,7 @@ its position (`--convert's value at position 2 …`), never its text; an ID the 
 **Choosing at a prompt.** A real run on a terminal (standard input and output both a terminal), without `--json` or
 `--convert`, that has suggestions lists them with their IDs on standard error (the report stays on standard output) and
 asks which to store: IDs separated by spaces or tabs, `all` (every suggestion listed; a setting an attach entry kept
-isn't listed), or Enter (or the end of input) for none. Any other answer is asked once more; a second stops the run
+isn't listed; `all` given more than once counts once), or Enter (or the end of input) for none. Any other answer is asked once more; a second stops the run
 with nothing written, exit 1. The run then scans again with the IDs chosen; if a file changed meanwhile so that a
 chosen ID is gone, it stops with nothing written (`A file changed while you were choosing …`). The prompt appears only
 when standard input and standard output are both terminals: with either stream redirected, `--json`, `--convert` or
