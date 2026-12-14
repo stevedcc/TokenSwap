@@ -221,6 +221,7 @@ public static class ExtractScan
         // D4: the run-wide F pass, after every file's first judgement.
         RuleF(judged, vault);
         DemoteSettings(judged, vault);
+        EnvEntries.CheckNames(judged.SelectMany(f => f.Scalars), vault);
 
         var s = new List<string>();
         var n = new List<string>();
@@ -327,6 +328,11 @@ public static class ExtractScan
             var rewrites = ExtractPlan.Build(items, fields.Records, vault);
             // D8: a stored or planned value elsewhere in a YAML file; then the items in report order (file, line, column).
             ElsewhereScan.Run(items, collected.Entries, byEntry, vault, planned, redaction);
+            // Brief B5c D3 (GLM r1 I7): an elsewhere item on a split env entry replaces its suspicious value item.
+            var elsewhereSpans = items.Where(i => i.Reason is ItemReasons.Elsewhere && i.Scalar is not null)
+                .Select(i => (i.File.Entry, i.Scalar!.Start, i.Scalar.End)).ToHashSet();
+            items.RemoveAll(i => i.Action is ItemAction.Suspicious && i.Source is ItemSource.Value && i.Scalar?.Env is not null
+                && elsewhereSpans.Contains((i.File.Entry, i.Scalar.Start, i.Scalar.End)));
             // B3b D5.10: an elsewhere item on an attached scalar withdraws that attachment; the elsewhere item stays.
             var elsewhere = items.Where(i => i.Reason is ItemReasons.Elsewhere && i.Scalar is not null)
                 .Select(i => (object)i.Scalar!).ToHashSet(ReferenceEqualityComparer.Instance);
@@ -465,7 +471,7 @@ public static class ExtractScan
     }
 
     /// <summary>One scalar's first judgement (and, after the F pass, its final one).</summary>
-    private sealed class ScalarJudgement(ScannedScalar scalar, ScalarContext? context, DetectionRules rules, Judgement judgement)
+    internal sealed class ScalarJudgement(ScannedScalar scalar, ScalarContext? context, DetectionRules rules, Judgement judgement)
     {
         public ScannedScalar Scalar { get; } = scalar;
         public ScalarContext? Context { get; } = context;
@@ -486,15 +492,12 @@ public static class ExtractScan
         var scalars = new List<ScalarJudgement>();
         foreach (var scalar in result.Scalars)
         {
-            var key = (scalar.Document, KeyPathText.Canonical(scalar.Path) + (scalar.IsKey ? ".[key]" : ""));
+            // Brief B5c (#557 finding 3), D3: a Compose list entry is judged, and its duplicate counted, as its mapping form.
+            var context = scalar.IsKey ? null : new ScalarContext(entry.Format!.Value, secrets.Contains(scalar.Document), entry.YamlText);
+            var (judged, judgement) = scalar.IsKey ? (scalar, Detection.JudgeKey(scalar, rules)) : EnvEntries.Judge(scalar, context!, rules);
+            var key = (judged.Document, KeyPathText.Canonical(judged.Path) + (judged.IsKey ? ".[key]" : ""));
             var duplicate = counts[key] = counts.GetValueOrDefault(key) + 1;
-            if (scalar.IsKey)
-            {
-                scalars.Add(new ScalarJudgement(scalar, null, rules, Detection.JudgeKey(scalar, rules)) { Duplicate = duplicate });
-                continue;
-            }
-            var context = new ScalarContext(entry.Format!.Value, secrets.Contains(scalar.Document), entry.YamlText);
-            scalars.Add(new ScalarJudgement(scalar, context, rules, Detection.Judge(scalar, context, rules)) { Duplicate = duplicate });
+            scalars.Add(new ScalarJudgement(judged, context, rules, judgement) { Duplicate = duplicate });
         }
         var comments = new List<(ScannedComment, CommentJudgement)>();
         // Brief B5b (#557), item 8: the file's comments judged together (an own-line PEM header needs a body in its block).
@@ -665,6 +668,8 @@ public static class ExtractScan
     /// </summary>
     private static RedactedText? Advice(OutputRedaction redaction, RawItem r)
     {
+        if (r.Scalar?.Env is not null)
+            return null; // Brief B5c D3 (GLM r1 I8): a mapping-style edit is invalid inside a Compose list.
         if (r.Source is not ItemSource.Value || r.Judgement.Reason is ItemReasons.K8sData or ItemReasons.Key)
             return null;
         if (r.Entry.Format is InputFormat.Json && r.Scalar?.JsonType is System.Text.Json.JsonTokenType.Number)
