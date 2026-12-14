@@ -44,7 +44,8 @@ public static class CapabilityUrls
     }
 
     /// <summary>The C columns of a value scalar: trigger 1 or 2, trigger 3 only, or the fallback.</summary>
-    public static RuleHits Judge(ScannedScalar s, ScalarContext context)
+    /// <remarks>Brief B5b (#557), item 3: <paramref name="kHit"/> is whether K hits the scalar (its last key or its pair name).</remarks>
+    public static RuleHits Judge(ScannedScalar s, ScalarContext context, bool kHit)
     {
         var capabilityPath = HasCapabilityWord(s.Path);
         if (s.Value is { Length: > 0 } value)
@@ -55,7 +56,50 @@ public static class CapabilityUrls
             if (capabilityPath && any)
                 return RuleHits.CapabilityWord;
         }
-        return capabilityPath && IsStringScalar(s) ? RuleHits.Fallback : RuleHits.None;
+        return Fallback(s, kHit) ? RuleHits.Fallback : RuleHits.None;
+    }
+
+    /// <summary>Brief B5b (#557), item 3: the fallback's words of the last key, each also with one <c>s</c> added.</summary>
+    public static readonly IReadOnlyList<string> FallbackWords =
+        ["hook", "webhook", "callback", "topic", "invite", "share", "presign", "presigned", "signature", "capability"];
+
+    /// <summary>Brief B5b (#557), item 3 (owner decision 2026-12-12): the generic last words of the fallback's second branch.</summary>
+    public static readonly IReadOnlyList<string> GenericLastWords = ["key", "keys", "value", "data", "cred", "creds"];
+
+    /// <summary>
+    /// Brief B5b (#557), item 3: the fallback, for a string scalar with no white space, when the last key has a
+    /// <see cref="FallbackWords"/> word (or one with an <c>s</c> added); or when a key above the last key has a
+    /// capability word, the last key has a <see cref="GenericLastWords"/> word, and K doesn't hit the scalar.
+    /// </summary>
+    private static bool Fallback(ScannedScalar s, bool kHit)
+    {
+        if (!IsStringScalar(s) || s.Value!.Any(char.IsWhiteSpace))
+            return false;
+        var (last, above) = LastKeyAndAbove(s.Path);
+        if (last is null)
+            return false;
+        var words = KeyWords.Words(last);
+        if (words.Any(w => FallbackWords.Contains(w) || (w.Length > 1 && w[^1] == 's' && FallbackWords.Contains(w[..^1]))))
+            return true;
+        return !kHit && words.Any(GenericLastWords.Contains)
+            && above.Any(text => KeyWords.Words(text).Any(w => CapabilityStems.Any(w.StartsWith)));
+    }
+
+    /// <summary>The last key's text (index segments skipped, as <see cref="KeyWords.LastKey"/>), and the keys above it.</summary>
+    private static (string? Last, List<string> Above) LastKeyAndAbove(KeyPath path)
+    {
+        var last = KeyWords.LastKey(path);
+        var above = new List<string>();
+        var found = false;
+        for (var node = path; node.Segment is { } segment; node = node.Parent!)
+        {
+            if (segment.Index is not null)
+                continue;
+            if (found && segment.Text is { } text)
+                above.Add(text);
+            found = true;
+        }
+        return (last, above);
     }
 
     /// <summary>

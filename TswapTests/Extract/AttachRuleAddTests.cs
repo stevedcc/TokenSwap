@@ -511,7 +511,9 @@ public sealed class AttachRuleAddTests : IDisposable
         var run = f.Scan.Run("a.yaml");
 
         TextAssert.Has(run.Out, ReportTemplates.NoteTexts["value-changed"]);
-        Assert.Contains("a-token_url", AttachRunTests.Names(f.Scan));
+        // Brief B5b (#557), item 1: value-changed leaves the setting in the file, not stored.
+        Assert.DoesNotContain("a-token_url", AttachRunTests.Names(f.Scan));
+        Assert.Contains("token_url: https://auth.example.com/oauth/changed", AttachRunTests.Text(f.Scan));
         TextAssert.Has(run.Out, $"    sudo tswap extract rule add attach-setting '{f.Location()}'\n");
     }
 
@@ -530,13 +532,11 @@ public sealed class AttachRuleAddTests : IDisposable
         using var other = new AddFixture();
         other.Rules.Contents[FakeRulesFileSystem.RulesPath] = rules;
         other.Rules.WithFile(Encoding.UTF8.GetString(rules));
-        // A real run (the MAC check needs K_attach): another vault's key gives value-changed, and the value is stored.
+        // A real run (the MAC check needs K_attach): another vault's key gives value-changed. Brief B5b (#557), item 1: the
+        // value stays in the file, not stored, so there is nothing to take back before rule add again under this vault's key.
         var run = other.Scan.Run(file);
         TextAssert.Has(run.Out, ReportTemplates.NoteTexts["value-changed"]);
-        Assert.Contains("a-token_url", AttachRunTests.Names(other.Scan));
-        // Taken back (the file as it was, the stored setting deleted), then rule add again under this vault's key.
-        first.Write("a.yaml", Chart);
-        other.Scan.Machine.Ok("", "delete", "a-token_url");
+        Assert.DoesNotContain("a-token_url", AttachRunTests.Names(other.Scan));
 
         other.Terminal.Answer(Url);
         Assert.Equal(0, other.Add(first.Location()).Exit);
@@ -549,7 +549,9 @@ public sealed class AttachRuleAddTests : IDisposable
     {
         using var f = new AddFixture();
         f.Write("a.yaml", Chart);
-        // A run without an entry stores the value as a secret of its own.
+        // Before brief B5b (#557) a run without an entry stored the value as a secret of its own. A vault holding the value
+        // as a-token_url (what such a run left) gives that state now: rule F stores it under that name.
+        f.Scan.Machine.Ok(Url, "ingest", "a-token_url");
         Assert.Equal(0, f.Scan.Run("a.yaml").Exit);
         Assert.Contains("a-token_url", AttachRunTests.Names(f.Scan));
         f.Terminal.Answer(Url);

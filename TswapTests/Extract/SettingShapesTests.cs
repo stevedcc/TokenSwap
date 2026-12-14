@@ -30,9 +30,17 @@ public class SettingShapesTests
         using var f = new ScanFixture();
         var settings = Settings(f, beside + row + "\n");
         var items = ScanFixture.Items(f.Json("s.yaml"));
-        // Stored with a marker whatever happens: the row's item is converted.
-        Assert.Contains(items, i => i.GetProperty("line").GetInt32() == beside.Count(c => c == '\n') + 1
-            && i.GetProperty("action").GetString() == "converted");
+        var line = beside.Count(c => c == '\n') + 1;
+        // Brief B5b (#557), item 1: a suggested row is a setting, not stored (no item), and names the secret beside it;
+        // any other row is converted.
+        if (settings.Count == 0)
+            Assert.Contains(items, i => i.GetProperty("line").GetInt32() == line && i.GetProperty("action").GetString() == "converted");
+        else
+        {
+            Assert.DoesNotContain(items, i => i.GetProperty("line").GetInt32() == line);
+            Assert.True(settings.Single().GetProperty("name").GetString() == items.Single(i => i.GetProperty("line").GetInt32() == 1)
+                .GetProperty("name").GetString(), "the suggestion doesn't name the secret beside it");
+        }
         return settings.Count == 0 ? null : settings.Single().GetProperty("shape").GetString();
     }
 
@@ -134,18 +142,21 @@ public class SettingShapesTests
     {
         using var f = new ScanFixture();
         var settings = Settings(f, "token: q9z\ntoken_url: https://auth.example.com/oauth/token\ntoken_issuer: https://auth.example.com\n");
-        Assert.Equal(["token_issuer"], settings.Select(s => s.GetProperty("keyPath").GetString()));
+        // Brief B5b (#557), item 1: token_issuer is no longer stored, so token_url no longer holds a stored value.
+        Assert.Equal(["token_url", "token_issuer"], settings.Select(s => s.GetProperty("keyPath").GetString()));
     }
 
     /// <summary>
-    /// Changed by brief B3a (owner-sanctioned 2026-12-07): each value equals the other's, a value this run stores, so both
-    /// get rule F (D4), and an F hit is a never-suggest cause.
+    /// Changed by brief B5b (#557), item 1: neither <c>12</c> is stored (both are settings), so neither gets rule F from the
+    /// other; both are suggested, each beside the one secret, <c>token</c>.
     /// </summary>
     [Fact]
-    public void TwoSettingsBothTwelve_NeitherSuggested_FromEachOthersPlannedValue()
+    public void TwoSettingsBothTwelve_BothSuggested()
     {
         using var f = new ScanFixture();
-        Assert.Empty(Settings(f, "token: q9z\ntoken_length: 12\npassword_length: 12\n"));
+        var settings = Settings(f, "token: q9z\ntoken_length: 12\npassword_length: 12\n");
+        Assert.Equal(["token_length", "password_length"], settings.Select(s => s.GetProperty("keyPath").GetString()));
+        Assert.All(settings, s => Assert.Equal("s-token", s.GetProperty("name").GetString()));
     }
 
     [Fact]
@@ -161,10 +172,17 @@ public class SettingShapesTests
     public void Targets()
     {
         using var f = new ScanFixture();
-        Assert.Empty(Settings(f, "token_url: https://a.example\ntoken_type: bearer\n"));
-        Assert.Empty(Settings(f, "token: q9z\n---\ntoken_url: https://a.example\n"));
+        // Brief B5b (#557), item 1: every setting is suggested; one with no target gets the no-target note.
+        static void NoTarget(List<JsonElement> settings, int count)
+        {
+            Assert.Equal(count, settings.Count);
+            Assert.All(settings, s => Assert.Equal("(no secret beside it to attach to)", s.GetProperty("ruleNote").GetString()));
+            Assert.All(settings, s => Assert.Equal(JsonValueKind.Null, s.GetProperty("name").ValueKind));
+        }
+        NoTarget(Settings(f, "token_url: https://a.example\ntoken_type: bearer\n"), 2);
+        NoTarget(Settings(f, "token: q9z\n---\ntoken_url: https://a.example\n"), 1);
         Assert.Single(Settings(f, "token: \"\"  # tswap: api-token\ntoken_url: https://a.example\n"));
-        Assert.Empty(Settings(f, "token: \"\"  # tswap: x:previous\ntoken_url: https://a.example\n"));
+        NoTarget(Settings(f, "token: \"\"  # tswap: x:previous\ntoken_url: https://a.example\n"), 1);
     }
 
     [UnixFact(AttachIsUnix)]
@@ -190,7 +208,8 @@ public class SettingShapesTests
         using var f = new ScanFixture();
         f.Write("it's/s.yaml", "token: q9z\ntoken_url: https://a.example\n");
         var (_, stdout, _) = f.Run("--dry-run", "it's/s.yaml");
-        Assert.Contains("  it's/s.yaml line 2: token_url@1 -> s-token_url (url)", stdout);
+        // Brief B5b (#557), item 1: a setting line names no secret.
+        Assert.Contains("  it's/s.yaml line 2: token_url@1 (url)", stdout);
     }
 
     [UnixFact(AttachIsUnix)]
@@ -239,7 +258,8 @@ public class SettingShapesTests
         var (_, stdout, _) = f.Run("--dry-run", "s.yaml");
         Assert.Contains("      would attach (if the value is the one typed at rule add) to s-token as field token_url", stdout);
         Assert.DoesNotContain("attached", stdout.Replace("would attach", ""));
-        Assert.Equal(1, f.Json("s.yaml").GetProperty("summary").GetProperty("converted").GetInt32() - 1);
+        // Brief B5b (#557), item 1: token_url is a setting, in no count; only token is converted.
+        Assert.Equal(1, f.Json("s.yaml").GetProperty("summary").GetProperty("converted").GetInt32());
     }
 
     [UnixTheory(AttachIsUnix)]
@@ -333,10 +353,11 @@ public class SettingShapesTests
         var ghp = DetectionTests.Ghp;
         f.Write("s.yaml", $"token: \"\"  # tswap: {ghp}\ntoken_url: https://a.example\n");
         var s = f.Json("s.yaml");
-        Assert.Empty(s.GetProperty("possiblySettings").EnumerateArray());
+        // Brief B5b (#557), item 1: a marker that can't be printed is no target, so the setting gets the no-target note.
+        Assert.Equal(JsonValueKind.Null, s.GetProperty("possiblySettings").EnumerateArray().Single().GetProperty("name").ValueKind);
         Assert.DoesNotContain(ghp, s.GetRawText());
         f.Write("m.yaml", "x: hunter2\ny:\n  token: \"\"  # tswap: hunter2\n  token_url: https://a.example\n");
-        Assert.Empty(f.Json("m.yaml").GetProperty("possiblySettings").EnumerateArray());
+        Assert.Equal(JsonValueKind.Null, f.Json("m.yaml").GetProperty("possiblySettings").EnumerateArray().Single().GetProperty("name").ValueKind);
         f.Write("t.yaml", "token: token\nToken_url: https://a.example\n");
         Assert.Empty(f.Json("t.yaml").GetProperty("possiblySettings").EnumerateArray());
     }
@@ -355,11 +376,12 @@ public class SettingShapesTests
             """);
         f.Write("s.yaml", $"token: \"\"  # tswap: {ghp}\ntoken_url: https://a.example\n");
         var s = f.Json("s.yaml");
-        Assert.Empty(s.GetProperty("possiblySettings").EnumerateArray());
+        // Brief B5b (#557), item 1: a marker that can't be printed is no target, so the setting gets the no-target note.
+        Assert.Equal(JsonValueKind.Null, s.GetProperty("possiblySettings").EnumerateArray().Single().GetProperty("name").ValueKind);
         Assert.DoesNotContain(ghp, s.GetRawText());
 
         f.Write("m.yaml", "x: hunter2\ny:\n  token: \"\"  # tswap: hunter2\n  token_url: https://a.example\n");
-        Assert.Empty(f.Json("m.yaml").GetProperty("possiblySettings").EnumerateArray());
+        Assert.Equal(JsonValueKind.Null, f.Json("m.yaml").GetProperty("possiblySettings").EnumerateArray().Single().GetProperty("name").ValueKind);
 
         f.Write("a.yaml", "password: auth\nauth: {token: q9z, token_url: https://auth.example.com}\n");
         var (_, stdout, _) = f.Run("--dry-run", "a.yaml");
@@ -407,6 +429,7 @@ public class SettingShapesTests
         if (!OperatingSystem.IsWindows())
             Assert.EndsWith("s.yaml#token_url@1'", setting.GetProperty("rule").GetString());
         var (_, stdout, _) = f.Run("--dry-run", "s.yaml");
-        Assert.Contains("  s.yaml line 3: token_url@1 -> s-token_url (url)", stdout);
+        // Brief B5b (#557), item 1: a setting line names no secret.
+        Assert.Contains("  s.yaml line 3: token_url@1 (url)", stdout);
     }
 }
