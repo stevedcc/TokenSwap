@@ -26,8 +26,12 @@ public enum TableRow { ValueExclusion, OperatorExclusion, BuiltInExclusion, None
 public enum TableCell { Silent, Suspicious, ExcludedShape, Converted }
 
 /// <summary>What the dry run reports for a scalar.</summary>
-/// <remarks>Brief B3b (#171), D3: <see cref="Attached"/> is a real run's setting kept in place as a field (never a dry run's).</remarks>
-public enum ItemAction { None, Suspicious, LeftInPlace, Converted, Attached }
+/// <remarks>
+/// Brief B3b (#171), D3: <see cref="Attached"/> is a real run's setting kept in place as a field (never a dry run's).
+/// Brief B5b (#557), item 1: <see cref="Setting"/> is a value kept in place because it is a setting: an item, never stored,
+/// and in no summary count.
+/// </remarks>
+public enum ItemAction { None, Suspicious, LeftInPlace, Converted, Attached, Setting }
 
 /// <summary>D6's reasons for an item left in place, and D4's <c>key</c>.</summary>
 public static class ItemReasons
@@ -61,6 +65,12 @@ public sealed record Judgement(RuleHits Hits, TableRow Row, TableCell Cell, Item
     public bool Stored => Action is ItemAction.Converted || (Action is ItemAction.LeftInPlace && Reason != ItemReasons.NotStorable);
 
     public bool IsItem => Action is not ItemAction.None;
+
+    /// <summary>
+    /// Brief B5b (#557), item 1: for a <see cref="ItemAction.Setting"/> judgement, the judgement the scalar would have had
+    /// without the setting rule (what a demotion restores); null for every other judgement.
+    /// </summary>
+    public Judgement? StoredOutcome { get; init; }
 
     public override string ToString() =>
         $"Judgement({Hits}, {Row}, {Cell}, {Action}{(Reason is null ? "" : ", " + Reason)}{(CapabilityUrlCause ? ", capability-url" : "")})";
@@ -111,8 +121,27 @@ public static class Detection
         // B3a D4 (GLM M1): a stored or planned value prints no capability-url cause.
         cause = cause && (hits & (RuleHits.K | RuleHits.V | RuleHits.Kubernetes | RuleHits.F)) == 0;
         var (action, reason) = Outcome(s, context, cell, hits);
-        return new Judgement(hits, row, cell, action, reason, cause && action is ItemAction.Converted);
+        var judgement = new Judgement(hits, row, cell, action, reason, cause && action is ItemAction.Converted);
+        // Brief B5b (#557), item 1: a K-only value of a setting shape under a setting key is a setting, not stored. Hits
+        // None on purpose: its value goes to N (whole-token redaction), not S.
+        if (hits == RuleHits.K && row is TableRow.None && IsSettingOutcome(action, reason) && s.Value is { } value
+            && SettingShapes.IsSetting(value, s.Path, lastKeyWords))
+            return new Judgement(RuleHits.None, TableRow.None, TableCell.Silent, ItemAction.Setting, null, false) { StoredOutcome = judgement };
+        // Brief B5b (#557), item 2: a K-only reference to a Secret or a key in one is silent (Hits None: the value goes to N).
+        if (hits == RuleHits.K && s.Value is { } reference && Exclusions.IsSecretReference(lastKeyWords, reference))
+            return Judgement.Nothing;
+        // Brief B5b (#557), item 5: K-only placeholders, configuration words and counts are silent (not value exclusions).
+        if (hits == RuleHits.K && s.Value is { } word
+            && (Exclusions.IsPlaceholder(word) || Exclusions.IsConfigurationWord(word) || Exclusions.IsCount(s, lastKeyWords)))
+            return Judgement.Nothing;
+        return judgement;
     }
+
+    /// <summary>Brief B5b (#557), item 1: the outcomes a setting replaces: converted, or left in place for its position or style.</summary>
+    private static bool IsSettingOutcome(ItemAction action, string? reason) =>
+        action is ItemAction.Converted
+        || (action is ItemAction.LeftInPlace
+            && reason is ItemReasons.Flow or ItemReasons.Position or ItemReasons.Block or ItemReasons.AmbiguousNumber);
 
     /// <summary>Every rule that hits a value scalar, whatever its row.</summary>
     public static RuleHits HitsOf(ScannedScalar s, ScalarContext context, DetectionRules rules, out IReadOnlyList<string> lastKeyWords)
@@ -120,20 +149,51 @@ public static class Detection
         var lastKey = KeyWords.LastKey(s.Path);
         lastKeyWords = lastKey is null ? [] : KeyWords.Words(lastKey);
         var hits = RuleHits.None;
-        if ((lastKey is not null && KeyWords.Hits(lastKeyWords, rules.KeyWords))
-            || (s.PairName is { } pair && KeyWords.Hits(KeyWords.Words(pair), rules.KeyWords)))
+        // Brief B5b (#557), item 4: a label entry or a qualified annotation entry gets neither K nor the C fallback.
+        var keyed = !IsLabelOrQualifiedAnnotation(s.Path);
+        if (keyed && ((lastKey is not null && KeyWords.Hits(lastKeyWords, rules.KeyWords))
+            || (s.PairName is { } pair && KeyWords.Hits(KeyWords.Words(pair), rules.KeyWords))))
             hits |= RuleHits.K;
         if (s.Value is { } value)
         {
-            if (ValueShapes.Hits(value, rules.ValuePrefixes))
+            // Brief B5b (#557), item 6: a value scalar also gets the base64 PEM view.
+            if (ValueShapes.HitsValue(value, rules.ValuePrefixes))
                 hits |= RuleHits.V;
             if (ValueShapes.Entropy(value, lastKeyWords))
                 hits |= RuleHits.Entropy;
         }
         if (context.KubernetesSecret && IsKubernetesDataPath(s.Path, out _))
             hits |= RuleHits.Kubernetes;
-        hits |= CapabilityUrls.Judge(s, context);
+        var c = CapabilityUrls.Judge(s, context, hits.HasFlag(RuleHits.K));
+        hits |= keyed ? c : c & ~RuleHits.Fallback;
         return hits;
+    }
+
+    /// <summary>
+    /// Brief B5b (#557), item 4 (owner decision 2026-12-12): the scalar's own key (the one <see cref="KeyWords.LastKey"/>
+    /// returns) sits under a parent key (index segments skipped) whose last word is <c>labels</c>; or whose last word is
+    /// <c>annotations</c> and the own key is qualified (a <c>/</c> with a character before and after the first one). A
+    /// parent key that is missing, complex, an alias or undecodable never counts.
+    /// </summary>
+    public static bool IsLabelOrQualifiedAnnotation(KeyPath path)
+    {
+        var own = path;
+        while (own.Segment is { Index: not null })
+            own = own.Parent!;
+        if (own.Segment is not { } ownSegment)
+            return false;
+        var parent = own.Parent!;
+        while (parent.Segment is { Index: not null })
+            parent = parent.Parent!;
+        if (parent.Segment is not { Text: { } parentText })
+            return false;
+        var parentWords = KeyWords.Words(parentText);
+        if (parentWords.Count == 0)
+            return false;
+        if (parentWords[^1] == "labels")
+            return true;
+        return parentWords[^1] == "annotations" && ownSegment.Text is { } ownText
+            && ownText.IndexOf('/') is var slash && slash > 0 && slash < ownText.Length - 1;
     }
 
     /// <summary>A key path <c>data.&lt;text&gt;</c> or <c>stringData.&lt;text&gt;</c>.</summary>
@@ -222,10 +282,69 @@ public static class Detection
     }
 
     /// <summary>
+    /// Brief B5b (#557), item 8: the judgements of a file's comments, in order. For JSON(C) (<paramref name="yamlText"/>
+    /// null) each is <see cref="JudgeComment"/>'s. In YAML an own-line comment whose only matches are a PEM private-key
+    /// header is suspicious only if its block (own-line comments on consecutive lines) holds a body line; every other
+    /// judgement is <see cref="JudgeComment"/>'s.
+    /// </summary>
+    public static IReadOnlyList<CommentJudgement> JudgeComments(IReadOnlyList<ScannedComment> comments, string? yamlText, DetectionRules rules)
+    {
+        var judged = comments.Select(c => JudgeComment(c, rules)).ToList();
+        if (yamlText is null)
+            return judged;
+        var ownLine = comments.Select(c => IsOwnLine(c, yamlText)).ToList();
+        for (var i = 0; i < comments.Count; i++)
+        {
+            if (!judged[i].Suspicious || !ownLine[i] || !OnlyAPemHeader(comments[i], rules))
+                continue;
+            var first = i;
+            while (first > 0 && ownLine[first - 1] && comments[first - 1].Line == comments[first].Line - 1)
+                first--;
+            var last = i;
+            while (last + 1 < comments.Count && ownLine[last + 1] && comments[last + 1].Line == comments[last].Line + 1)
+                last++;
+            var body = false;
+            for (var j = first; j <= last && !body; j++)
+                body = IsBodyLine(comments[j]);
+            if (!body)
+                judged[i] = new CommentJudgement(false, []) { MatchTexts = [] };
+        }
+        return judged;
+    }
+
+    /// <summary>Every character from the comment's line start to the comment is a space or a tab (a BOM at index 0 skipped).</summary>
+    private static bool IsOwnLine(ScannedComment comment, string yamlText)
+    {
+        var start = comment.Start > 0 ? yamlText.LastIndexOfAny(['\n', '\r'], comment.Start - 1) + 1 : 0;
+        if (start == 0 && yamlText.Length > 0 && yamlText[0] == '\uFEFF')
+            start = 1;
+        for (var k = start; k < comment.Start; k++)
+            if (yamlText[k] is not (' ' or '\t'))
+                return false;
+        return true;
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex BodyLine = new(@"\A[A-Za-z0-9+/=]{40,}\z",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.NonBacktracking);
+
+    /// <summary>The comment's text, its leading <c>#</c>s removed and trimmed, is 40 or more of <c>[A-Za-z0-9+/=]</c>.</summary>
+    private static bool IsBodyLine(ScannedComment comment) => BodyLine.IsMatch(comment.Text.TrimStart('#').Trim());
+
+    /// <summary>
+    /// A suspicious comment's matches (V and C trigger 1) are only the PEM private-key matcher's: judged with that matcher
+    /// left out (in every copy, and the marker's name), nothing matches. GLM final review C1: nothing is cut out of the
+    /// text, so a secret inside the header's dashes still counts (fails closed).
+    /// </summary>
+    private static bool OnlyAPemHeader(ScannedComment comment, DetectionRules rules) =>
+        !JudgeComment(comment, rules, includePem: false).Suspicious;
+
+    /// <summary>
     /// D4, comments: judged by V and rule C's trigger 1 only, in D4's three copies, after a leading marker is cut off;
     /// the marker's name is judged by V too. The matches are in the raw comment text.
     /// </summary>
-    public static CommentJudgement JudgeComment(ScannedComment comment, DetectionRules rules)
+    public static CommentJudgement JudgeComment(ScannedComment comment, DetectionRules rules) => JudgeComment(comment, rules, includePem: true);
+
+    private static CommentJudgement JudgeComment(ScannedComment comment, DetectionRules rules, bool includePem)
     {
         var text = comment.Text;
         var matches = new List<(int, int)>();
@@ -247,7 +366,7 @@ public static class Detection
         {
             var name = marker.Groups["name"];
             foreach (var copy in ValueShapes.Copies(name.Value))
-                foreach (var m in ValueShapes.Matches(copy.Text, rules.ValuePrefixes))
+                foreach (var m in ValueShapes.Matches(copy.Text, rules.ValuePrefixes, includePem))
                 {
                     Add(copy, name.Index, m.Start, m.End);
                     Add(copy, name.Index, m.SecretStart, m.SecretEnd);
@@ -256,7 +375,7 @@ public static class Detection
         }
         foreach (var copy in ValueShapes.Copies(text[from..]))
         {
-            foreach (var m in ValueShapes.Matches(copy.Text, rules.ValuePrefixes))
+            foreach (var m in ValueShapes.Matches(copy.Text, rules.ValuePrefixes, includePem))
             {
                 Add(copy, from, m.Start, m.End);
                 Add(copy, from, m.SecretStart, m.SecretEnd);

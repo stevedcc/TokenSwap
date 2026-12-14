@@ -60,8 +60,11 @@ public sealed class ExtractInvariantTests
     /// writer knows it (a key-line value), whether it is a K plant not silenced (I8), and whether it is a candidate
     /// D10 must never suggest (I8's second half).
     /// </summary>
+    /// <param name="Setting">Brief B5b (#557), item 1: a setting: exactly one possiblySettings entry at its line and no item
+    /// there but its would-attach items (<paramref name="Action"/> is <c>setting</c>, which no item has); or, demoted (its
+    /// value holds a value the file stores, e.g. an evil value <c>x</c>), exactly one converted item and no suggestion.</param>
     private sealed record Plant(int Line, string Action, string? Reason, bool OptionalAttach = false, int? Column = null, bool K = false,
-        bool NeverSuggest = false);
+        bool NeverSuggest = false, bool Setting = false);
 
     private sealed class CorpusFile
     {
@@ -229,7 +232,7 @@ public sealed class ExtractInvariantTests
         f.S.Add(t1);
         f.HeldKeys.Add($"h{p}z_token");
         f.Plants.Add(new(Member($"h{p}z_token", Quote(t1)), "converted", null, Column: Col($"h{p}z_token"), K: true));
-        var w = "w" + Random(r, "jkqxz", 4);
+        var w = "w9" + Random(r, "jkqxz", 3);
         f.N.Add(w);
         Member("remark", Quote(w));
         var t2 = "zt" + Random(r, "jkx", 5);
@@ -254,7 +257,8 @@ public sealed class ExtractInvariantTests
             f.S.Add(marker);
             f.Plants.Add(new(Add(f, $"token: \"\"  # tswap: {marker}"), "suspicious", null));
         }
-        f.Plants.Add(new(Member("token_url", "\"https://a.example\""), "converted", null, OptionalAttach: true, Column: Col("token_url"), K: true));
+        // Brief B5b (#557), item 1: a setting, suggested and not stored.
+        f.Plants.Add(new(Member("token_url", "\"https://a.example\""), "setting", null, OptionalAttach: true, Setting: true));
 
         // ---- PR #521 review (GLM r1 M-3): a silenced hit (existing_pin) and a URL-password secret in a comment, each with
         // a key holding it.
@@ -395,7 +399,7 @@ public sealed class ExtractInvariantTests
     private static readonly HashSet<string> FixedValues =
     [
         "converted", "unchanged", "not-read", "left-in-place", "suspicious", "would-attach", "attach-refused", "capability-url", "new", "run",
-        "applied", "none", "ignored", "unverified", "unsupported", "url", "number", "boolean", "identifier", "host",
+        "applied", "none", "ignored", "unverified", "unsupported", "url", "number", "boolean", "identifier", "host", "kubernetes-type",
         "not-storable", "excluded-shape", "k8s-data", "marker-text", "ambiguous-number", "flow", "position", "block", "key",
         "not-in-file", "not-a-setting-key", "never-suggest", "no-shape", "no-target",
         "git-folder", "symlink", "excluded", "unreadable", "crash-temporary", "helm-template", "config-like", "unsupported-type",
@@ -484,7 +488,7 @@ public sealed class ExtractInvariantTests
     private static readonly HashSet<string> RulesReasons = ReportTemplates.RulesReasons().Select(TemplateForm.Template).ToHashSet();
 
     private static readonly HashSet<string> RuleNotes = ReportTemplates.RulesReasons().Select(ReportTemplates.NotAppliedHere)
-        .Append(ReportTemplates.MacOsNote).Append(ReportTemplates.NoRuleNote).Select(TemplateForm.Template).ToHashSet();
+        .Append(ReportTemplates.MacOsNote).Append(ReportTemplates.NoRuleNote).Append(ReportTemplates.NoTargetNote).Select(TemplateForm.Template).ToHashSet();
 
     [Fact]
     public void TheCorpus_HoldsEveryInvariant()
@@ -558,12 +562,25 @@ public sealed class ExtractInvariantTests
                     Assert.True(file.Plants.Any(p => p.Line == line && p.OptionalAttach), $"{label}: a would-attach item at an unplanted line");
                     continue;
                 }
-                Assert.True(file.Plants.Any(p => p.Line == line && p.Action == action && p.Reason == reason),
+                Assert.True(file.Plants.Any(p => p.Line == line && (p.Action == action || (p.Setting && action == "converted")) && p.Reason == reason),
                     $"{label}: an item at line {line} ({action}, {reason ?? "no reason"}) is no planted outcome");
                 reasons.Add((file.Yaml ? "yaml:" : "json:") + (reason ?? action));
                 actions.Add((file.Yaml ? "yaml:" : "json:") + action);
             }
-            foreach (var plant in file.Plants.Where(p => p.Action != "none"))
+            // Brief B5b (#557), item 1: a setting plant is one suggestion at its line, and no item there but would-attach.
+            var settingLines = report.GetProperty("possiblySettings").EnumerateArray().Select(x => x.GetProperty("line").GetInt32()).ToList();
+            foreach (var plant in file.Plants.Where(p => p.Setting))
+            {
+                var suggested = settingLines.Count(l => l == plant.Line);
+                var demoted = items.Count(x => x.GetProperty("line").GetInt32() == plant.Line && x.GetProperty("action").GetString() == "converted"
+                    && x.TryGetProperty("name", out _));
+                Assert.True((suggested, demoted) is (1, 0) or (0, 1), $"{label}: the setting plant at line {plant.Line} is neither one suggestion nor one demoted item");
+                Assert.DoesNotContain(items, x => x.GetProperty("line").GetInt32() == plant.Line
+                    && x.GetProperty("action").GetString() is not ("would-attach" or "converted"));
+                Assert.True(demoted == 0 || !items.Any(x => x.GetProperty("line").GetInt32() == plant.Line && x.GetProperty("action").GetString() == "would-attach"),
+                    $"{label}: a demoted setting plant at line {plant.Line} has a would-attach item");
+            }
+            foreach (var plant in file.Plants.Where(p => p.Action != "none" && !p.Setting))
                 Assert.True(items.Count(x => x.GetProperty("line").GetInt32() == plant.Line && x.GetProperty("action").GetString() == plant.Action
                     && (x.TryGetProperty("reason", out var r) ? r.GetString() : null) == plant.Reason) == 1,
                     $"{label}: the plant at line {plant.Line} ({plant.Action}) isn't exactly one item");

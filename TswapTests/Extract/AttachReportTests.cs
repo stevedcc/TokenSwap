@@ -49,7 +49,8 @@ public sealed class AttachReportTests
 
         var run = f.Run("a.yaml");
 
-        Assert.Equal("Summary: 2 converted (2 new, 0 same value as earlier in this run), 0 plaintext secrets left in place (0 not stored), " +
+        // Brief B5b (#557), item 1: Chart's token_url is a setting, not stored and in no count.
+        Assert.Equal("Summary: 1 converted (1 new, 0 same value as earlier in this run), 0 plaintext secrets left in place (0 not stored), " +
             "0 suspicious values not stored, 0 files not read, 0 other files not read (extract reads YAML and JSON only).", SummaryOf(run.Out));
     }
 

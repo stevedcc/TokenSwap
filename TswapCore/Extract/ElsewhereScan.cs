@@ -137,8 +137,9 @@ public static class ElsewhereScan
             var file = files[entry];
             foreach (var (token, names) in found)
             {
-                // On a token that already has a suspicious item, the elsewhere item replaces it.
-                items.RemoveAll(i => i.File.Entry == entry && i.Action is ItemAction.Suspicious
+                // On a token that already has a suspicious item, the elsewhere item replaces it; brief B5b (#557), item 1
+                // (R2-C5): a setting's item too (fail-closed: reported once, left in place, no longer a suggestion).
+                items.RemoveAll(i => i.File.Entry == entry && i.Action is ItemAction.Suspicious or ItemAction.Setting
                     && (token.Scalar is not null
                         ? ReferenceEquals(i.Scalar, token.Scalar)
                         : i.Source is ItemSource.Comment && i.Line == token.Comment!.Line && i.Column == token.Comment.Column));

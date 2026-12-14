@@ -35,6 +35,9 @@ internal static class ReportTemplates
         "  ⚠ line <n>  <x>: plaintext secret would be left in place, not stored: tswap can't store this value exactly. Move it out by hand, before anything else reads this file.";
     public const string Suspicious =
         "  ? line <n>  <x>: may be a secret; would not be stored. If it is one, store it with 'tswap ingest' and replace it by hand.";
+    /// <summary>Brief B5c (#557 finding 5), D5: a text block that reads as configuration (never its text).</summary>
+    public const string SuspiciousEmbedded =
+        "  ? line <n>  <x>: a text block that reads as configuration holds a key that may name a secret; nothing in it would be stored. Move its secrets out by hand (tswap ingest) and run extract again.";
     public const string Note = "  · line <n>  <x>: the attach rule for this location does nothing ({0})";
     /// <summary>B3a D6: a <c>consumers</c> line not recorded (the key path and the record's name, never the line).</summary>
     public const string ConsumersSkipped =
@@ -63,9 +66,14 @@ internal static class ReportTemplates
     public const string NotReadLine = "<x>: not read ({0}, line <n>)";
     public const string NotReadLineColumn = "<x>: not read ({0}, line <n>, column <n>)";
 
+    /// <summary>Brief B5b (#557), item 1: settings are left in the file, not stored; a setting line names no secret.</summary>
     public const string SettingsHeading =
-        "Possibly settings (stored as secrets; the rule shown lets the operator keep each one as a field on its secret instead):";
-    public const string SettingLine = "  <x> line <n>: <x> -> <x> ({0})";
+        "Possibly settings (left in the file, not stored as secrets; the rule shown lets the operator keep one as a field on the secret beside it):";
+    public const string SettingLine = "  <x> line <n>: <x> ({0})";
+
+    /// <summary>Brief B5b (#557), item 1: a setting with no target: the JSON <c>ruleNote</c>, and (indented) the text line.</summary>
+    public const string NoTargetNote = SettingShapes.NoTargetNote;
+    public const string NoTargetLine = "    " + NoTargetNote;
     public const string RuleLine = "    sudo tswap extract rule add attach-setting '<x>'";
     public const string RuleNoteLine = "    {0}";
 
@@ -84,7 +92,8 @@ internal static class ReportTemplates
         .Replace(": would convert", "", StringComparison.Ordinal)
         .Replace("plaintext secret would be left in place (would be stored)", "plaintext secret left in place (stored)", StringComparison.Ordinal)
         .Replace("plaintext secret would be left in place", "plaintext secret left in place", StringComparison.Ordinal)
-        .Replace("may be a secret; would not be stored.", "may be a secret; not stored.", StringComparison.Ordinal);
+        .Replace("may be a secret; would not be stored.", "may be a secret; not stored.", StringComparison.Ordinal)
+        .Replace("nothing in it would be stored.", "nothing in it was stored.", StringComparison.Ordinal);
 
     /// <summary>D11: a left-in-place line with no advice (a <c>changed</c> item: run extract again).</summary>
     public const string LeftStoredNoAdvice = "  ⚠ line <n>  <x> -> <x>: plaintext secret would be left in place (would be stored). {0}";
@@ -214,7 +223,7 @@ internal static class ReportTemplates
     public const string NoRuleNote = "(no rule can be printed for this location)";
 
     /// <summary>D10's shapes (Task 7).</summary>
-    public static readonly IReadOnlyList<string> Shapes = ["url", "number", "boolean", "identifier", "host"];
+    public static readonly IReadOnlyList<string> Shapes = ["url", "number", "boolean", "identifier", "host", "kubernetes-type"];
 
     /// <summary>D8's reasons an operator rules file is not applied.</summary>
     public static IEnumerable<string> ProbeReasons() =>
@@ -235,7 +244,7 @@ internal static class ReportTemplates
         {
             FileHeader, ConvertedNew, ConvertedRun, ConvertedCapability, ConvertedVault, ConvertedVaultBurned, ConvertedPrevious,
             ConvertedPreviousBurned, SetAside, ConsumersSkipped, WouldAttach, NotStored, Suspicious, NoteNotInFile,
-            SettingsHeading, RuleLine, GitWarning, DryRunLine, "",
+            SettingsHeading, RuleLine, NoTargetLine, GitWarning, DryRunLine, "",
         };
         foreach (var (reason, sentence) in ReasonSentences)
         {
@@ -248,6 +257,7 @@ internal static class ReportTemplates
         lines.Add(string.Format(LeftStored, ExtractPlan.TooLongSentence, MoveOut));
         // Brief B3b (#171), D7: the attached lines and the field notes (a real run's only).
         lines.Add(Attached);
+        lines.Add(SuspiciousEmbedded);
         lines.Add(AttachedTo);
         foreach (var text in FieldNoteTexts.Values)
             lines.Add(string.Format(FieldNote, text));

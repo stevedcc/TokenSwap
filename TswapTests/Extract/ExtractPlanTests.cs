@@ -318,6 +318,134 @@ public sealed class ExtractPlanTests
             "https://github.com/stevedcc/TokenSwap/issues without the file: it holds secrets.", ExtractPlan.VerifyFailed("a\u001b.yaml"));
     }
 
+    // ---------------------------------------------------------------- Brief B5c Task 4 (#557 finding 3), D4: env edits
+
+    /// <summary>The converted item's secret name (B5a may change naming; the tests never fix a name).</summary>
+    private static string SecretNameOf(Plan plan) => plan.Result!.Items.Single(i => i.Action is ItemAction.Converted).SecretName!;
+
+    public static TheoryData<string, string, string> EnvRewrites => new()
+    {
+        // row, original, expected with {N} for the secret name
+        { "block plain, a comment kept", "environment:\n  - DB_PASSWORD=Zq9-pw-1  # old\n", "environment:\n  - DB_PASSWORD=  # tswap: {N}:env  # old\n" },
+        { "block double, an escape", "environment:\n  - \"API_TOKEN=Zq9\\ttok\"\n", "environment:\n  - \"API_TOKEN=\"  # tswap: {N}:env\n" },
+        { "flow, one entry", "environment: [\"REDIS_PASSWORD=Zq9-rp-3\"]\n", "environment: [\"REDIS_PASSWORD=\"]  # tswap: {N}:env\n" },
+        { "CRLF", "environment:\r\n  - DB_PASSWORD=Zq9-pw-1\r\nmode: x\r\n", "environment:\r\n  - DB_PASSWORD=  # tswap: {N}:env\r\nmode: x\r\n" },
+        { "BOM", "\uFEFFenvironment: [MODE=batch, \"REDIS_PASSWORD=Zq9-rp-3\"]\n", "\uFEFFenvironment: [MODE=batch, \"REDIS_PASSWORD=\"]  # tswap: {N}:env\n" },
+    };
+
+    [Theory]
+    [MemberData(nameof(EnvRewrites))]
+    public void Env_RewriteShape(string row, string original, string expected)
+    {
+        using var f = new ScanFixture();
+        var plan = Scan(f, original);
+        Assert.True(plan.Run.Exit == 0, row + ": exit 0");
+        Assert.True(Rewritten(plan) == expected.Replace("{N}", SecretNameOf(plan), StringComparison.Ordinal), row + ": the rewrite, byte for byte");
+        var edit = Assert.Single(plan.Result!.Rewrites[0].Edits);
+        Assert.True(edit.IsEnv, row + ": an env edit");
+    }
+
+    /// <summary>D4 (a): a byte of the kept closing quote, then of the marker, changed after the plan: VerifyFailed, file unchanged.</summary>
+    [Theory]
+    [InlineData("the kept closing quote", "=\"]", "=']")]
+    [InlineData("the marker's text", ":env", ":enw")]
+    public void Env_VerifyA_Fails(string row, string from, string to)
+    {
+        using var f = new ScanFixture();
+        const string original = "environment: [\"REDIS_PASSWORD=Zq9-rp-3\"]\n";
+        var path = f.Write("a.yaml", original);
+        ExtractPlan.RewrittenForTests = t => t.Replace(from, to, StringComparison.Ordinal);
+        try
+        {
+            var run = f.Run("a.yaml");
+            Assert.True(run.Exit == 1, row + ": refused");
+            Assert.True(run.Err.Contains(ExtractPlan.VerifyFailed("a.yaml"), StringComparison.Ordinal), row + ": VerifyFailed");
+            Assert.True(File.ReadAllText(path) == original, row + ": the file is unchanged");
+        }
+        finally
+        {
+            ExtractPlan.RewrittenForTests = null;
+        }
+    }
+
+    /// <summary>D4 (b), called directly (GLM r2 I2): (a) holds, but the rewritten entry changed its style.</summary>
+    [Fact]
+    public void Env_SameStructure_StyleChanged_IsFalse()
+    {
+        const string original = "e:\n  - A_PASSWORD=v\n";
+        var start = original.IndexOf("A_PASSWORD", StringComparison.Ordinal);
+        var end = start + "A_PASSWORD=v".Length;
+        PlannedEdit Edit(string inserted) => new(start, end, start + inserted.IndexOf('#'), "m:env")
+        {
+            Removed = original[start..end],
+            Inserted = inserted,
+            ScalarStart = start,
+            IsEnv = true,
+        };
+        const string sameStyle = "A_PASSWORD=  # tswap: m:env";
+        const string otherStyle = "\"A_PASSWORD=\"  # tswap: m:env";
+        Assert.True(ExtractPlan.SameStructure(original, "e:\n  - " + sameStyle + "\n", [Edit(sameStyle)]), "the control: same style holds");
+        Assert.False(ExtractPlan.SameStructure(original, "e:\n  - " + otherStyle + "\n", [Edit(otherStyle)]), "another style fails (b)");
+    }
+
+    /// <summary>D4 (c): the env secret filled with another value: VerifyFailed, file unchanged.</summary>
+    [Fact]
+    public void Env_VerifyC_Fails()
+    {
+        using var f = new ScanFixture();
+        const string original = "environment:\n  - DB_PASSWORD=Zq9-verify\n";
+        var path = f.Write("a.yaml", original);
+        ExtractPlan.LookupForTests = lookup => new OtherValue(lookup);
+        try
+        {
+            var run = f.Run("a.yaml");
+            Assert.True(run.Exit == 1, "refused");
+            Assert.True(run.Err.Contains(ExtractPlan.VerifyFailed("a.yaml"), StringComparison.Ordinal), "VerifyFailed");
+            Assert.True(File.ReadAllText(path) == original, "the file is unchanged");
+        }
+        finally
+        {
+            ExtractPlan.LookupForTests = null;
+        }
+    }
+
+    /// <summary>D4, the trial fill (GLM r1 I1): a single-quoted entry whose value holds a tab is style-not-exact, stored.</summary>
+    [Fact]
+    public void Env_SingleWithTab_IsStyleNotExact()
+    {
+        using var f = new ScanFixture();
+        var plan = Scan(f, "environment:\n  - 'DB_PASSWORD=a\tb'\n");
+        Assert.Equal([("left-in-place", ItemReasons.StyleNotExact)], Items(plan));
+        Assert.Empty(plan.Result!.Rewrites);
+        Assert.Single(plan.Result.Records);
+        Assert.Equal(3, plan.Run.Exit);
+    }
+
+    /// <summary>D4 (GLM r1 C3): an env marker records no plain-type, so these convert.</summary>
+    [Theory]
+    [InlineData("environment:\n  - DB_PASSWORD=Zq9-plain-env\n")]
+    [InlineData("environment:\n  - DB_PASSWORD=<<\n")]
+    public void Env_NoPlainType(string text)
+    {
+        using var f = new ScanFixture();
+        var plan = Scan(f, text);
+        Assert.Equal([("converted", (string?)null)], Items(plan));
+        Assert.Null(PlainType(plan, SecretNameOf(plan)));
+        Assert.Equal(0, plan.Run.Exit);
+    }
+
+    [Fact]
+    public void Env_ReusingASecretOfAnotherPlainType_Converts()
+    {
+        using var f = new ScanFixture();
+        f.Machine.Ok("1234", "ingest", "pin-a");
+        f.Machine.Ok("", "field", "set", "pin-a", "plain-type=str/str");
+        var plan = Scan(f, "environment:\n  - DB_PASSWORD=1234\n");
+        Assert.Equal([("converted", (string?)null)], Items(plan));
+        Assert.Equal("pin-a", SecretNameOf(plan));
+        Assert.Equal(0, plan.Run.Exit);
+    }
+
     /// <summary>T72b's resolvers as they were (the oracle): the regexes copied from PlainScalarTypes at T72b.</summary>
     private static class Before
     {

@@ -252,21 +252,23 @@ substitutes and the fingerprinted values, not these. Ask the user to run `sudo t
 decrypted whole, with the warning above after the command's output. Exit codes don't change; a
 redaction failure ends `run` with exit 1 after the command, its output cut off at the failure.
 
-## Marker words: `json`, `plain` and `single`
+## Marker words: `json`, `plain`, `single` and `env`
 
 A `# tswap:` marker can carry **marker words** after the name and its suffix, each joined with `:`:
-`# tswap: NAME[:previous|:totp|:discarded][:word]…`. The words are `json`, `plain` and `single`, lower case; they may
+`# tswap: NAME[:previous|:totp|:discarded][:word]…`. The words are `json`, `plain`, `single` and `env`, lower
+case; they may
 come in any order, each once. The suffix, if any, comes right after the name.
 
 | Marker | Result |
 |---|---|
 | `pin`, `pin:previous`, `pin:totp`, `pin:discarded` | no word: filled as before |
-| `pin:plain`, `pin:single`, `pin:previous:plain`, `pin:totp:single`, `pin:json` | worded |
+| `pin:plain`, `pin:single`, `pin:previous:plain`, `pin:totp:single`, `pin:json`, `pin:env`, `pin:previous:env` | worded |
 | `pin:`, `pin::plain` | refused: every `:` must be followed by a suffix or a word |
 | `pin:plain:previous`, `pin:totp:discarded` | refused: one suffix at most, right after the name |
 | `pin:Plain`, `pin:bogus`, `pin:literal` | refused: an unknown part |
 | `pin:plain:plain` | refused: a repeated word |
 | `pin:plain:single`, `pin:json:single`, `pin:totp:plain` | refused: words that can't be combined |
+| `pin:env:plain`, `pin:env:single`, `pin:env:json` | refused: `env` combines with no other word |
 
 `:totp:plain` is refused every time: a TOTP code starting with `0` (one in ten) is a leading-zero number, which `plain`
 refuses, so the marker would fail at random. `:totp:single` and a wordless `:totp` fill every code.
@@ -281,6 +283,22 @@ without it, and a warning names the colon form (`# tswap: pin:plain`). Other tex
 - **`single`** writes the value single-quoted (`key: 'it''s'`), which every YAML reader takes as a string. A value
   with a line break, a tab or another control character can't be written so and is refused.
 - **`json`** marks a JSON file's marker (below).
+- **`env`** appends the value after the `=` of a list entry (a Compose `environment` or `build.args` entry), in that
+  entry's own quoting. The entry names the variable, the marker names the secret:
+
+  ```yaml
+  environment:
+    - DB_PASSWORD=  # tswap: app-db-password:env
+    - "API_TOKEN="  # tswap: app-api-token:env
+    - 'SMTP_PASS='  # tswap: app-smtp-pass:env
+  worker:
+    environment: ["REDIS_PASSWORD="]  # tswap: worker-redis-password:env
+  ```
+
+  Each entry reads as its variable set to an empty value until it is filled. An unquoted entry refuses a value that
+  is empty, holds a line break or control character, ends in white space or `:`, holds `" #"` or `": "` (or, in a
+  flow list, `,[]{}`); quote the entry to fill such a value double-quoted. A single-quoted entry refuses what
+  `single` refuses. `env` combines with no other word, and a JSON file's marker can't take it.
 
 There is no fallback: a value a word can't write is refused, never written double-quoted instead. Drop the word to
 fill it double-quoted, as a marker without words is.
@@ -292,7 +310,9 @@ included:
   words, since YAML reads it as one plain value;
 - each marker is a comment after an empty quoted value, `""` or `''`, after `key:` on its line (`key: ""  # tswap:
   pin:plain`, also `- key: ""` and `? key` with `: ""` on the next line); an unquoted placeholder, a value that is
-  already filled, a sequence entry, an anchor or tag, or a flow collection is refused;
+  already filled, a sequence entry, an anchor or tag, or a flow collection is refused. An `env` marker's placeholder
+  is instead a list entry ending in `=` on the marker's line, plain or quoted, block or flow (`- NAME=  # tswap:
+  pin:env`); any other target for `env` is refused;
 - marker-shaped text anywhere else (inside a value, on a comment-only line, a second marker in one comment) is
   refused;
 - line endings (CRLF too) and a byte-order mark are kept, and everything outside the placeholders is left as it
@@ -1304,19 +1324,34 @@ Other files met in a walk are only counted.
 key, a JWT, a vendor token such as `ghp_…` or `sk_live_…` even glued inside a longer word, an `AKIA` key, a URL with a
 password, `NAME=value` with a secret name, also once percent-decoded and without invisible characters); a value under
 `data:` or `stringData:` of a Kubernetes Secret; and a capability URL (a webhook, an `ntfy.sh` topic, a tunnel host,
-or any URL under a key such as `webhook_url`). One stated gap: an `sk-` or `hf_` token glued straight after a letter
+or any URL under a key such as `webhook_url`). A Compose `environment` or `build.args` list entry `NAME=value` is
+judged as `NAME: value` would be, with the key path `….environment.NAME`; a real run converts it to `- NAME=  # tswap:
+SECRET:env`, keeping the entry's quoting. One stated gap: an `sk-` or `hf_` token glued straight after a letter
 or digit (`revokedsk-…`) isn't found. A long random-looking value, a secret in a comment, or a
-long random-looking mapping key is reported as **suspicious**: it is listed but would not be stored. A mapping key
+long random-looking mapping key is reported as **suspicious**: it is listed but would not be stored. So is a literal
+or folded block that reads as configuration (YAML, INI, properties, an embedded manifest) and holds a key that may
+name a secret, such as an `extraEnv: |` block with a `- name: …_PASSWORD` entry: one item at the block's line, named
+by the outer key only. Nothing in it is stored, and its text (inner keys and values) is never printed; move its
+secrets out by hand and run extract again. A block whose text a value rule already matches (`password=v`) is left in
+place, `block`, as before. A mapping key
 with a secret's shape (`ghp_…: x`) is listed as left in place: it would be stored, but a marker can't replace a key.
 
 **What exclusions do.** A reference (`${VAR}`, `{{ .Values.x }}`, `vault:…`, `ref+…://…`), an empty value, a YAML
-null or boolean, and a key ending in `name`, `ref`, `file` or `path` or holding the word `existing` are not converted.
+null or boolean, and a key ending in `name`, `ref`, `file`, `path`, `method`, `scheme`, `provider` or `prefix` or holding
+the word `existing` are not converted. Nor is a reference to a Secret or a key in one: a lower-case name such as
+`postgres-password` under a key ending in `passwordKey` (or `tokenKey`, `idSecretKey` and the like), or a name ending in
+`-secret`, `-tls`, `-certs` or `-credentials` (and the like) under a key ending in `secret` (`tlsSecret: web-tls`). A
+Kubernetes Secret type under a `type` or `kind` key (`secretType: kubernetes.io/tls`) is a setting. A placeholder
+(`XXXXXXXX`, `<REQUIRED>`, `your-api-key`, `changeme`), a configuration word (`none`, `plain`, `bearer`, `default`) and a
+count under a key such as `maxTokens` are not converted when only the key name matched.
 An exclusion never hides a value with a secret's shape: that is listed, left in place.
 
 **What stays in place, and why.** A value that would be stored but can't be written back yet is listed as left in
 place, with the reason: a literal or folded block, a position (a sequence entry, a value with an anchor or tag, a
-value on its own line, a document root), a flow collection, marker-shaped text on its line, a YAML number with a
-leading zero, a Kubernetes `data:` value, or a mapping key. A value tswap can't store exactly (longer than 65,536
+value on its own line, a document root), a flow collection, marker-shaped text on its line (an `environment` or
+`build.args` entry keeps `position` or `flow` when it can't take an `env` marker: an entry in a flow list that isn't
+the last on its line, an entry kept whole because its name may itself be a value or splitting it would hide a match
+on the whole entry, and an entry whose name holds a stored or planned value), a YAML number with a leading zero, a Kubernetes `data:` value, or a mapping key. A value tswap can't store exactly (longer than 65,536
 characters, or a JSON string it can't decode) is left in place and not stored. A real run adds five reasons:
 `style-not-exact` (its quoting or type can't be written back exactly, or the file written back would be over 4 MiB),
 `type-conflict` (the secret it matches holds a value of another type for unquoted use), `elsewhere` (a stored value
@@ -1340,11 +1375,19 @@ picture (suspicious and not-stored values too).
 
 **Names.** `<prefix>-[docN-]<key path>`: the prefix is `--prefix`, or the file's name without its extension (with the
 folder's name in front for a generic name such as `values.yaml`); each part lower-cased with other characters turned
-into `-`; over 64 characters a name is shortened with a hash; the same value twice gets one name.
+into `-`; a `value` with a sibling `name:` or `key:` is named after that sibling instead of its position (in
+`deploy.yaml`, `env: [{name: DATABASE_URL, value: ...}]` gives `deploy-env-database_url`); over 64 characters a name
+keeps the prefix and the last keys, with an 8-hex hash between them; the same value twice gets one name.
 
-**Settings beside a secret.** A value such as `token_url`, `auth_host` or `password_length` next to a secret is stored
-as a secret too, and listed under "Possibly settings" with the rule an operator can add to keep it as a field on that
-secret instead (`sudo tswap extract rule add attach-setting '<file>#<key path>@<document>'`, see [Adding an attach entry](#adding-an-attach-entry-rule-add-and-rule-move)). Nothing is ever suggested for a value that may be a secret.
+**Settings beside a secret.** A setting-shaped value under a key word, such as `token_url: https://idp.example.com/token`,
+`auth_host: idp.example.com`, `token_ttl: 300` or `token_type: bearer`, is left in the file and not stored, and listed
+under "Possibly settings (left in the file, not stored as secrets; …)" as `<path> line <L>: <location key> (<shape>)`,
+with the rule an operator can add to keep it as a field on the secret beside it (`sudo tswap extract rule add
+attach-setting '<file>#<key path>@<document>'`, see [Adding an attach entry](#adding-an-attach-entry-rule-add-and-rule-move)).
+It is no item and in no count; in `--json` it is a `possiblySettings` entry whose `name` is the secret beside it, or
+`null` with the note `(no secret beside it to attach to)`. A value that holds a stored, planned or suspicious value (in
+itself, its key path or its field name) is stored as a secret instead, and so is one that looks random, sits under a
+PIN or capability word, or has a query, fragment or user info.
 
 **Attaching a setting.** Where the operator's rules are applied (Linux and macOS) and hold an `attach_settings` entry
 for a location, a real run keeps that value in place and writes it as a field on the secret beside it, instead of
@@ -1358,8 +1401,8 @@ and JSONC files too: the MAC is over the decoded string (for a number, its text 
 that value, escapes included, are not changed. Values that
 don't attach:
 - a value that differs from the one typed at `rule add` (or a vault key that changed) gets the note `the value, or the
-  vault key, differs from the one typed at rule add; if the setting is right, add the location again`, and is stored
-  and suggested as usual;
+  vault key, differs from the one typed at rule add; if the setting is right, add the location again`, and stays in
+  the file, suggested as usual;
 - a value that may be a secret never attaches, whatever its MAC. This includes a value holding a stored or planned
   value, also once percent-decoded or without invisible characters;
 - a marker target must be a secret the vault holds now (a burned one counts);
@@ -1369,7 +1412,8 @@ don't attach:
   value can't be held in a field, the rule's label can't be a field label, the value holds a stored or planned secret
   value, and the secret's fields would be over their limits.
 
-A value whose attachments were all dropped is converted and stored like any other; one with an attachment left stays
+A setting whose attachments were all dropped stays in the file, suggested, not stored (a stored value, such as one on a
+marker-text line, keeps its stored outcome); one with an attachment left stays
 attached to the secrets that took it. A stored value that begins inside an attached value (a match across tokens)
 withdraws the attachment: the value is left in place as `elsewhere`. The real summary adds `, N kept as settings`
 after the converted count when a setting was attached. In `--json`, each attachment is an item with `action`
@@ -1378,13 +1422,21 @@ after the converted count when a setting was attached. In `--json`, each attachm
 unset it (see [security-model.md](security-model.md#settings-attached-at-fill-time)).
 
 **No value is printed.** No report line, `--json` field, warning or error holds a detected value, a derived form of
-one or the rule that matched (only `capability-url` is named). A key, path part or name that holds a value with a hit
-is printed as `[key]` (a name part as `key`), at any length; a key that holds any other value of the file as a whole
-word is printed that way too. What can still show, by design: an undetected secret glued inside a longer key word
-(`xhunter2y` beside `note: hunter2`); a value that spans a position or generated text (`items3` across `items[3]`);
-text tswap writes itself (a line number, a count, a fixed word or a name's hash) that happens to spell a value; a key
-holding a value in an encoding no form covers (hex, base32, wrapped base64); and file and folder names, which are
-printed as they are.
+one or the rule that matched (only `capability-url` is named). A key, path part or name that holds a value this run
+treats as secret (one it stores, leaves in place or flags, or a stored vault value) is printed as `[key]` (a name part
+as `key`), at any length; a key that holds any other value of the file as a whole word is printed that way too, unless
+the key is an ordinary key name: at most 40 ASCII letters with single `.`, `_` or `-` between, such as `grafana.ini`.
+What can still show, by design: an undetected secret glued inside a longer key word (`xhunter2y` beside
+`note: hunter2`); a value that spans a position or generated text (`items3` across `items[3]`); text tswap writes
+itself (a line number, a count, a fixed word or a name's hash) that happens to spell a value; a key holding a value in
+an encoding no form covers (hex, base32, wrapped base64); a value tswap doesn't treat as secret (undetected, or
+silenced such as `${VAR}`), made only of ASCII letters with single `.`, `_` or `-` between and at most 40 characters,
+that an ordinary key's text or name form spells (`grafana.ini` beside `nameOverride: grafana`, `DB.Password` beside
+`note: db-password`), which is printed as that key in the path and in the name; a sibling `name:` or `key:` of up to
+64 letters and digits with `.`, `_` or `-` between that is itself an undetected secret, which is printed in the name
+of the `value` beside it; an undetected or silenced value spelled across two or more key segments of which at least
+one is an ordinary key, mixed or all ordinary (`db.pass` beside keys `db` and `pass`), which is printed in the path and
+the name; and file and folder names, which are printed as they are.
 
 **The report and `--json`.** Each file with something to say gets a block (`✓` would convert, `⚠` left in place, `?`
 suspicious), then the summary, a warning when the files are in a git work tree (rewriting them doesn't remove the

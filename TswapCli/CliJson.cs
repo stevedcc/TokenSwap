@@ -88,7 +88,8 @@ public sealed record ExtractNoteJson(string Code, string Path, int? Line, string
 public sealed record ExtractCopiesJson(string? Target, string? Temporary, string? Backup);
 
 /// <param name="Rule">The rule line's command, or null with <paramref name="RuleNote"/> holding the text that replaced it.</param>
-public sealed record ExtractSettingJson(string Path, int Line, string KeyPath, int Document, int Duplicate, string Name, string Shape,
+public sealed record ExtractSettingJson(string Path, int Line, string KeyPath, int Document, int Duplicate,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? Name, string Shape,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? Rule, string? RuleNote);
 
 public sealed record ExtractSummaryJson(int Converted, int New, int Reused, int LeftInPlace, int NotStored, int Suspicious, int FilesRead,

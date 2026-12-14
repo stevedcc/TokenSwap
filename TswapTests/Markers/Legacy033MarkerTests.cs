@@ -90,9 +90,9 @@ public class Legacy033MarkerTests
     [Fact]
     public void Inputs_AreTheExpectedSet()
     {
-        // No suffix, previous, discarded: json, plain, single, json+plain; totp: json, single.
-        Assert.Equal(4 + 4 + 4 + 2, WordedTails().Count);
-        Assert.Equal(14 * Forms.Length + Anchors.Length, Inputs().Count);
+        // No suffix, previous, discarded: json, plain, single, json+plain, env; totp: json, single, env.
+        Assert.Equal(5 + 5 + 5 + 3, WordedTails().Count);
+        Assert.Equal(18 * Forms.Length + Anchors.Length, Inputs().Count);
     }
 
     [Fact]

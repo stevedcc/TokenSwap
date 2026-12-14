@@ -515,7 +515,7 @@ double-quoted line read back correctly). A shell-sourced file therefore needs si
 (`KEY=''`), and a value containing `'` breaks even that: the `''` a single-quoted line gets for it
 reads back as nothing.
 
-**Marker words** (`# tswap: NAME:plain`, `# tswap: NAME:single`; [commands.md](commands.md#marker-words-json-plain-and-single))
+**Marker words** (`# tswap: NAME:plain`, `# tswap: NAME:single`, `# tswap: NAME:env`; [commands.md](commands.md#marker-words-json-plain-single-and-env))
 change only how a value is written: unquoted, or single-quoted. `run` redacts the form it wrote (the value itself, or
 its single-quoted text with `''` for each `'`), as it does a double-quoted one. A file with marker words is read as YAML,
 and the filled copy is read again and compared with the original: its structure, every other value, every comment and

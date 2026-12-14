@@ -134,6 +134,9 @@ public sealed record ExtractNote(ScannedFile File, int? Line, RedactedText KeyPa
 public sealed record ExtractSuggestion(ExtractItem Item, string Shape, RedactedText LocationKey, string? Rule, RedactedText? RuleEntry,
     string? RuleNote)
 {
+    /// <summary>Brief B5b (#557), item 1: the first target's name (the secret beside the setting), or null for none.</summary>
+    public RedactedText? TargetName { get; init; }
+
     public override string ToString() => $"ExtractSuggestion({Shape})";
 }
 
@@ -217,14 +220,17 @@ public static class ExtractScan
         }
         // D4: the run-wide F pass, after every file's first judgement.
         RuleF(judged, vault);
+        DemoteSettings(judged, vault);
+        EnvEntries.CheckNames(judged.SelectMany(f => f.Scalars), vault);
 
         var s = new List<string>();
         var n = new List<string>();
+        var quiet = new List<string>();
         var raw = new List<RawItem>();
         foreach (var file in judged)
-            Collect(file, s, n, raw);
+            Collect(file, s, n, quiet, raw);
 
-        var redaction = new OutputRedaction(s, n, ReferenceEquals(vault, ExtractVault.Empty) ? null : vault.ContainsStored);
+        var redaction = new OutputRedaction(s, n, ReferenceEquals(vault, ExtractVault.Empty) ? null : vault.ContainsStored, quiet);
         var items = new List<ExtractItem>();
         var names = new Dictionary<string, Named>(StringComparer.Ordinal);
         var taken = new HashSet<string>(vault.LiveNames, StringComparer.Ordinal);
@@ -271,12 +277,12 @@ public static class ExtractScan
                     var prefix = ExtractNaming.Part(ExtractNaming.PrefixSource(request.Prefix, r.Entry.RealPath ?? r.Entry.FullPath));
                     var keyParts = r.Source is ItemSource.Key
                         ? redaction.NameParts(r.Path.Append(new KeySegment(null, null, Undecodable: true)))
-                        : redaction.NameParts(r.Path);
+                        : redaction.NameParts(r.Path, r.Scalar?.PairName);
                     RedactedText name;
                     var collision = 1;
                     // D3.3: the collision check starts with the vault's live names.
                     do
-                        name = ExtractNaming.Name(prefix, r.Document, keyParts, collision++);
+                        name = ExtractNaming.Name(prefix, r.Document, keyParts, collision++, redaction);
                     while (!taken.Add(Plain(name)));
                     names[value] = new Named(name, Plain(name), false, false);
                     (item.Name, item.SecretName) = (name, Plain(name));
@@ -323,6 +329,11 @@ public static class ExtractScan
             var rewrites = ExtractPlan.Build(items, fields.Records, vault);
             // D8: a stored or planned value elsewhere in a YAML file; then the items in report order (file, line, column).
             ElsewhereScan.Run(items, collected.Entries, byEntry, vault, planned, redaction);
+            // Brief B5c D3 (GLM r1 I7): an elsewhere item on a split env entry replaces its suspicious value item.
+            var elsewhereSpans = items.Where(i => i.Reason is ItemReasons.Elsewhere && i.Scalar is not null)
+                .Select(i => (i.File.Entry, i.Scalar!.Start, i.Scalar.End)).ToHashSet();
+            items.RemoveAll(i => i.Action is ItemAction.Suspicious && i.Source is ItemSource.Value && i.Scalar?.Env is not null
+                && elsewhereSpans.Contains((i.File.Entry, i.Scalar.Start, i.Scalar.End)));
             // B3b D5.10: an elsewhere item on an attached scalar withdraws that attachment; the elsewhere item stays.
             var elsewhere = items.Where(i => i.Reason is ItemReasons.Elsewhere && i.Scalar is not null)
                 .Select(i => (object)i.Scalar!).ToHashSet(ReferenceEqualityComparer.Instance);
@@ -461,13 +472,19 @@ public static class ExtractScan
     }
 
     /// <summary>One scalar's first judgement (and, after the F pass, its final one).</summary>
-    private sealed class ScalarJudgement(ScannedScalar scalar, ScalarContext? context, DetectionRules rules, Judgement judgement)
+    internal sealed class ScalarJudgement(ScannedScalar scalar, ScalarContext? context, DetectionRules rules, Judgement judgement)
     {
         public ScannedScalar Scalar { get; } = scalar;
         public ScalarContext? Context { get; } = context;
         public DetectionRules Rules { get; } = rules;
         public Judgement Judgement { get; set; } = judgement;
         public int Duplicate { get; init; }
+
+        /// <summary>
+        /// Brief B5c D5: a judgement that only adds an embedded block's inner value to S (a key with a V hit, no item);
+        /// the F pass skips it.
+        /// </summary>
+        public bool MemberOnly { get; init; }
     }
 
     /// <summary>A read file's judgements: its scalars (keys and values) in file order, and its suspicious comments.</summary>
@@ -482,20 +499,32 @@ public static class ExtractScan
         var scalars = new List<ScalarJudgement>();
         foreach (var scalar in result.Scalars)
         {
-            var key = (scalar.Document, KeyPathText.Canonical(scalar.Path) + (scalar.IsKey ? ".[key]" : ""));
+            // Brief B5c (#557 finding 3), D3: a Compose list entry is judged, and its duplicate counted, as its mapping form.
+            var context = scalar.IsKey ? null : new ScalarContext(entry.Format!.Value, secrets.Contains(scalar.Document), entry.YamlText);
+            var (judged, judgement) = scalar.IsKey ? (scalar, Detection.JudgeKey(scalar, rules)) : EnvEntries.Judge(scalar, context!, rules);
+            var key = (judged.Document, KeyPathText.Canonical(judged.Path) + (judged.IsKey ? ".[key]" : ""));
             var duplicate = counts[key] = counts.GetValueOrDefault(key) + 1;
-            if (scalar.IsKey)
+            // Brief B5c (#557 finding 5), D5: a literal or folded block that reads as configuration with a secret-named key
+            // is one suspicious item; its inner values join S through member-only key judgements (and their copies).
+            var inner = (IReadOnlyList<string>)[];
+            if (!judged.IsKey && entry.Format is InputFormat.Yaml && entry.YamlText is { } yamlText && judgement.Action is ItemAction.None
+                && judged.Style is ScannedStyle.Literal or ScannedStyle.Folded && EmbeddedConfig.Judge(judged, yamlText, rules) is (true, var values))
             {
-                scalars.Add(new ScalarJudgement(scalar, null, rules, Detection.JudgeKey(scalar, rules)) { Duplicate = duplicate });
-                continue;
+                judgement = new Judgement(RuleHits.None, TableRow.None, TableCell.Suspicious, ItemAction.Suspicious, EmbeddedConfig.Reason, false);
+                inner = values;
             }
-            var context = new ScalarContext(entry.Format!.Value, secrets.Contains(scalar.Document), entry.YamlText);
-            scalars.Add(new ScalarJudgement(scalar, context, rules, Detection.Judge(scalar, context, rules)) { Duplicate = duplicate });
+            scalars.Add(new ScalarJudgement(judged, context, rules, judgement) { Duplicate = duplicate });
+            var member = new Judgement(RuleHits.V, TableRow.None, TableCell.Silent, ItemAction.None, null, false);
+            // Owner decision 2026-12-14 (MiMo I1): a value or copy shorter than 4 characters stays out of S, so its short
+            // encoded forms (base64 of '"' is "Ig") can't redact unrelated key segments and names.
+            foreach (var text in inner.Where(v => v.Length >= 4).SelectMany(v => ValueShapes.Copies(v).Select(c => c.Text))
+                         .Where(t => t.Length >= 4).Distinct(StringComparer.Ordinal))
+                scalars.Add(new ScalarJudgement(judged with { IsKey = true, Value = text }, null, rules, member) { MemberOnly = true });
         }
         var comments = new List<(ScannedComment, CommentJudgement)>();
-        foreach (var comment in result.Comments)
+        // Brief B5b (#557), item 8: the file's comments judged together (an own-line PEM header needs a body in its block).
+        foreach (var (comment, judged) in result.Comments.Zip(Detection.JudgeComments(result.Comments, entry.YamlText, rules)))
         {
-            var judged = Detection.JudgeComment(comment, rules);
             if (judged.Suspicious)
                 comments.Add((comment, judged));
         }
@@ -522,6 +551,7 @@ public static class ExtractScan
         {
             foreach (var j in file.Scalars)
             {
+                if (j.MemberOnly) continue;
                 var own = StoredBy(j);
                 if (j.Scalar.IsKey)
                 {
@@ -535,6 +565,35 @@ public static class ExtractScan
         }
     }
 
+    /// <summary>
+    /// Brief B5b (#557), item 1: the fail-closed demotion, a fixed point. A setting whose value, copies, key path or field
+    /// name holds a stored vault value, or a value this run stores or flags (every stored judgement's stored value, a
+    /// demoted setting's included, and every suspicious value), gets its stored outcome back; repeated until a pass demotes
+    /// nothing (at most one pass per setting). A demoted value feeds no F pass: ElsewhereScan finds its repeats.
+    /// </summary>
+    private static void DemoteSettings(List<FileJudgement> files, IExtractVault vault)
+    {
+        if (!SettingShapes.DemoteForTests)
+            return;
+        var all = files.SelectMany(f => f.Scalars).ToList();
+        var settings = all.Where(j => j.Judgement.Action is ItemAction.Setting).ToList();
+        for (var pass = 0; pass < settings.Count; pass++)
+        {
+            var known = all.Select(j => StoredBy(j) ?? (j.Judgement.Action is ItemAction.Suspicious ? j.Scalar.Value : null))
+                .OfType<string>().Where(v => v.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+            var demoted = false;
+            foreach (var j in settings.Where(j => j.Judgement.Action is ItemAction.Setting))
+            {
+                if (!SettingShapes.HoldsKnownValue(j.Scalar.Value!, j.Scalar.Path, known, vault))
+                    continue;
+                j.Judgement = j.Judgement.StoredOutcome!;
+                demoted = true;
+            }
+            if (!demoted)
+                break;
+        }
+    }
+
     /// <summary>The value a scalar's first judgement stores, or null: a stored value item's stored value (D5), a key item's text.</summary>
     private static string? StoredBy(ScalarJudgement j)
     {
@@ -543,8 +602,11 @@ public static class ExtractScan
         return j.Judgement.Stored ? StoredValueOf(j.Scalar, j.Context!) : null;
     }
 
-    /// <summary>The run's raw items and S and N members from one file's judgements.</summary>
-    private static void Collect(FileJudgement file, List<string> s, List<string> n, List<RawItem> raw)
+    /// <summary>
+    /// The run's raw items and S, N and quiet members from one file's judgements (brief B5a, D2: a value with a hit goes
+    /// into S when its judgement is an item, into the quiet list otherwise, each with the same additions).
+    /// </summary>
+    private static void Collect(FileJudgement file, List<string> s, List<string> n, List<string> quiet, List<RawItem> raw)
     {
         var entry = file.Entry;
         var fileItems = new List<RawItem>();
@@ -565,13 +627,14 @@ public static class ExtractScan
             {
                 if (judgement.Hits is not RuleHits.None)
                 {
-                    s.Add(value);
+                    var members = judgement.IsItem ? s : quiet;
+                    members.Add(value);
                     foreach (var copy in ValueShapes.Copies(value).Skip(1))
                         if (copy.Text != value && copy.Text.Length > 0)
-                            s.Add(copy.Text);
+                            members.Add(copy.Text);
                     if (judgement.Hits.HasFlag(RuleHits.Kubernetes) && Detection.IsKubernetesDataPath(scalar.Path, out var underData) && underData
                         && StrictBase64Utf8(value) is { Length: > 0 } decoded)
-                        s.Add(decoded);
+                        members.Add(decoded);
                 }
                 else
                 {
@@ -632,6 +695,8 @@ public static class ExtractScan
     /// </summary>
     private static RedactedText? Advice(OutputRedaction redaction, RawItem r)
     {
+        if (r.Scalar?.Env is not null)
+            return null; // Brief B5c D3 (GLM r1 I8): a mapping-style edit is invalid inside a Compose list.
         if (r.Source is not ItemSource.Value || r.Judgement.Reason is ItemReasons.K8sData or ItemReasons.Key)
             return null;
         if (r.Entry.Format is InputFormat.Json && r.Scalar?.JsonType is System.Text.Json.JsonTokenType.Number)

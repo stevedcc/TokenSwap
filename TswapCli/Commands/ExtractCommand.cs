@@ -493,7 +493,8 @@ internal sealed class ExtractCommand : ICliCommand
                     : ReportTemplates.Fill(string.Format(ReportTemplates.NotRead, reason), file.DisplayPath);
                 continue;
             }
-            var items = result.Items.Where(i => i.File == file).ToList();
+            // Brief B5b (#557), item 1: a setting is no item line; it is printed with its suggestion.
+            var items = result.Items.Where(i => i.File == file && i.Action is not ItemAction.Setting).ToList();
             var notes = result.Notes.Where(n => n.File == file).ToList();
             var fileLines = rendering.Writes is { } writes && writes.TryGetValue(entry, out var write) ? FileLines(file, write, rendering).ToList() : [];
             if (items.Count == 0 && notes.Count == 0 && fileLines.Count == 0)
@@ -522,11 +523,14 @@ internal sealed class ExtractCommand : ICliCommand
             yield return ReportTemplates.SettingsHeading;
             foreach (var suggestion in result.Suggestions)
             {
+                // Brief B5b (#557), item 1: nothing is stored, so no name; the rule line or one note; then its would-attach lines.
                 yield return ReportTemplates.Fill(string.Format(ReportTemplates.SettingLine, suggestion.Shape), suggestion.Item.File.DisplayPath,
-                    LineOf(result, rendering, suggestion.Item.File, suggestion.Item.Line), suggestion.LocationKey, suggestion.Item.Name!);
-                yield return suggestion.RuleEntry is { } entry
-                    ? ReportTemplates.Fill(ReportTemplates.RuleLine, entry)
+                    LineOf(result, rendering, suggestion.Item.File, suggestion.Item.Line), suggestion.LocationKey);
+                yield return suggestion.RuleEntry is { } entry ? ReportTemplates.Fill(ReportTemplates.RuleLine, entry)
+                    : suggestion.RuleNote == ReportTemplates.NoTargetNote ? ReportTemplates.NoTargetLine
                     : string.Format(ReportTemplates.RuleNoteLine, suggestion.RuleNote);
+                foreach (var w in result.WouldAttach.Where(w => w.Setting == suggestion.Item))
+                    yield return ReportTemplates.Fill(ReportTemplates.WouldAttach, w.TargetName, w.Field);
             }
         }
         var c = Counts(result);
@@ -615,6 +619,8 @@ internal sealed class ExtractCommand : ICliCommand
                         : ReportTemplates.K8sAsWritten
                     : ReportTemplates.MoveOut;
                 return ReportTemplates.Fill(string.Format(T(ReportTemplates.LeftStored), sentence, advice), line, item.KeyPathText, item.Name!);
+            case ItemAction.Suspicious when item.Reason == EmbeddedConfig.Reason:
+                return ReportTemplates.Fill(T(ReportTemplates.SuspiciousEmbedded), line, item.KeyPathText);
             default:
                 return ReportTemplates.Fill(T(ReportTemplates.Suspicious), line, item.KeyPathText);
         }
@@ -689,9 +695,17 @@ internal sealed class ExtractCommand : ICliCommand
                         "attached", null, a.TargetName.Text, null, null, a.Field.Text));
                 continue;
             }
+            // Brief B5b (#557), item 1: a setting is no item (it is in possiblySettings); its would-attach items stay.
+            if (i.Action is ItemAction.Setting)
+            {
+                foreach (var w in result.WouldAttach.Where(w => w.Setting == i))
+                    items.Add(new ExtractItemJson(i.File.DisplayPath.Text, line, i.Column, i.KeyPathText.Text, i.Document, i.Duplicate,
+                        "would-attach", null, w.TargetName.Text, null, null, w.Field.Text));
+                continue;
+            }
             items.Add(new ExtractItemJson(i.File.DisplayPath.Text, line, i.Column, i.KeyPathText.Text,
                 i.Document, i.Duplicate, ActionText(i.Action), i.Judgement.CapabilityUrlCause ? "capability-url" : null, (i.Name ?? i.SetAsideOn)?.Text,
-                i.Name is null || i.Reason is ItemReasons.Elsewhere ? null : i.Reused, i.Action is ItemAction.LeftInPlace ? i.Reason : null, null));
+                i.Name is null || i.Reason is ItemReasons.Elsewhere ? null : i.Reused, i.Action is ItemAction.LeftInPlace || i.Reason == EmbeddedConfig.Reason ? i.Reason : null, null));
             foreach (var w in result.WouldAttach.Where(w => w.Setting == i))
                 items.Add(new ExtractItemJson(i.File.DisplayPath.Text, line, i.Column, i.KeyPathText.Text, i.Document, i.Duplicate,
                     "would-attach", null, w.TargetName.Text, null, null, w.Field.Text));
@@ -709,7 +723,7 @@ internal sealed class ExtractCommand : ICliCommand
                 if (writes.TryGetValue(file.Entry, out var write))
                     notes.AddRange(OutcomeNotes(file, write));
         var settings = result.Suggestions.Select(x => new ExtractSettingJson(x.Item.File.DisplayPath.Text,
-            LineOf(result, rendering, x.Item.File, x.Item.Line), x.Item.KeyPathText.Text, x.Item.Document, x.Item.Duplicate, x.Item.Name!.Text, x.Shape,
+            LineOf(result, rendering, x.Item.File, x.Item.Line), x.Item.KeyPathText.Text, x.Item.Document, x.Item.Duplicate, x.TargetName?.Text, x.Shape,
             x.Rule, x.RuleNote)).ToList();
         return new ExtractReport(!rendering.Real, result.GitWorkTree, result.OperatorRules.StatusText, result.OperatorRules.Reason, files, items, notes,
             settings, new ExtractSummaryJson(c.Converted, c.New, c.Reused, c.LeftInPlace, c.NotStored, c.Suspicious, c.FilesRead, c.FilesNotRead, c.Other));

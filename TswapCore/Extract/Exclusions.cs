@@ -60,9 +60,104 @@ public static class Exclusions
         return false;
     }
 
-    private static readonly string[] BuiltInLastWords = ["name", "ref", "file", "path"];
+    private static readonly Regex ReferenceShape = new(@"\A[a-z0-9](?:[a-z0-9._-]{0,251}[a-z0-9])?\z", Options);
 
-    /// <summary>The built-in key exclusion: the last key has the word <c>existing</c>, or its last word is name, ref, file or path.</summary>
+    /// <summary>
+    /// Brief B5b (#557), item 2: a value shaped like the name of a Kubernetes object or of a key in one: lower case letters,
+    /// digits, <c>.</c>, <c>_</c> and <c>-</c>, at most 253 characters, each part between those separators all letters or
+    /// all digits and at most 24 characters long.
+    /// </summary>
+    public static bool IsReferenceShaped(string value) =>
+        ReferenceShape.IsMatch(value) && ReferenceParts(value).All(p => p.Length <= 24 && (p.All(char.IsAsciiLetter) || p.All(char.IsAsciiDigit)));
+
+    private static string[] ReferenceParts(string value) => value.Split(['-', '.', '_']);
+
+    private static readonly string[] StrongWords = ["password", "passwd", "pwd", "pass", "passphrase", "token"];
+    private static readonly string[] SecretKeyWords = [.. StrongWords, "id"];
+    private static readonly string[] WeakLastParts = ["secret", "secrets", "tls", "cert", "certs", "creds", "credentials"];
+
+    /// <summary>
+    /// Brief B5b (#557), item 2: the two reference silencers (K-only hits only; the caller checks). Strong: the last key ends
+    /// in <c>password key</c> (or passwd, pwd, pass, passphrase, token) or in <c>&lt;one of those, or id&gt; secret key</c>,
+    /// and the value is reference-shaped. Weak: the last key is <c>secret</c>, or ends in <c>secret</c> after a word that
+    /// doesn't make a built-in pair with it, and the value is reference-shaped with two parts or more, the last one of
+    /// secret, secrets, tls, cert, certs, creds or credentials.
+    /// </summary>
+    public static bool IsSecretReference(IReadOnlyList<string> lastKeyWords, string value)
+    {
+        var n = lastKeyWords.Count;
+        if (n == 0 || !IsReferenceShaped(value))
+            return false;
+        if (n >= 2 && lastKeyWords[^1] == "key"
+            && (StrongWords.Contains(lastKeyWords[^2]) || (n >= 3 && lastKeyWords[^2] == "secret" && SecretKeyWords.Contains(lastKeyWords[^3]))))
+            return true;
+        if (lastKeyWords[^1] != "secret" || (n >= 2 && KeyWords.BuiltInPairs.Contains(lastKeyWords[^2] + " secret")))
+            return false;
+        var parts = ReferenceParts(value);
+        return parts.Length >= 2 && WeakLastParts.Contains(parts[^1]);
+    }
+
+    private static readonly Regex RepeatedPlaceholder = new(@"\A(?:X{4,}|x{4,}|\*{4,}|\.{4,}|#{4,}|\?{4,}|-{4,})\z", Options);
+    private static readonly Regex AngledPlaceholder = new(@"\A<[A-Za-z][A-Za-z _-]{0,60}>\z", Options);
+    private static readonly Regex YourPlaceholder = new(@"\A(?:(?:your|Your|YOUR)[-_ ]|(?:your|Your)[A-Z])", Options);
+
+    private static readonly string[] PlaceholderWords =
+        ["changeme", "changeit", "replaceme", "todo", "tbd", "fixme", "placeholder", "redacted", "notset"];
+
+    private static readonly string[] ConfigurationWords =
+    [
+        "none", "required", "optional", "disabled", "enabled", "plain",
+        "basic", "bearer", "digest", "oauth", "oauth2", "oidc", "ldap", "saml", "kerberos", "ntlm", "jwt", "md5", "scram-sha-256",
+        "scram-sha-1", "trust", "peer", "ident", "cert", "tls", "ssl", "mtls", "anonymous",
+        "internal", "external", "default", "auto", "local", "any", "all",
+    ];
+
+    private static readonly string[] QuantityWords =
+    [
+        "num", "number", "max", "min", "size", "limit", "length", "len", "age", "retries", "attempts", "bits", "rounds", "iterations",
+        "cost", "workers", "threads", "capacity",
+    ];
+
+    /// <summary>
+    /// Brief B5b (#557), item 5: the whole value, untrimmed, is a placeholder: one of <c>X x * . # ? -</c> repeated at least
+    /// four times; <c>&lt;</c> a letter and up to 60 of <c>[A-Za-z _-]</c> <c>&gt;</c>; at most 64 of <c>[A-Za-z _-]</c>
+    /// starting <c>your</c>/<c>Your</c>/<c>YOUR</c> and <c>-</c>, <c>_</c> or a space, or <c>your</c>/<c>Your</c> and an
+    /// upper-case letter; or a placeholder word, ignoring case once <c>-</c>, <c>_</c> and spaces are removed.
+    /// </summary>
+    public static bool IsPlaceholder(string value)
+    {
+        if (RepeatedPlaceholder.IsMatch(value) || AngledPlaceholder.IsMatch(value))
+            return true;
+        if (value.Length <= 64 && value.All(c => char.IsAsciiLetter(c) || c is ' ' or '_' or '-') && YourPlaceholder.IsMatch(value))
+            return true;
+        var bare = value.Replace("-", "").Replace("_", "").Replace(" ", "");
+        return PlaceholderWords.Any(w => w.Equals(bare, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Brief B5b (#557), item 5: the whole value, ignoring case, is a configuration word.</summary>
+    public static bool IsConfigurationWord(string value) =>
+        ConfigurationWords.Any(w => w.Equals(value, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Brief B5b (#557), item 5: a count: a JSON number or a YAML plain scalar typed as a number, under a last key whose
+    /// last word is not a setting word (those are item 1's) and that has a quantity word.
+    /// </summary>
+    public static bool IsCount(ScannedScalar s, IReadOnlyList<string> lastKeyWords)
+    {
+        if (s.Value is not { } value || lastKeyWords.Count == 0 || SettingShapes.IsSettingKey(lastKeyWords)
+            || !lastKeyWords.Any(QuantityWords.Contains))
+            return false;
+        if (s.JsonType is { } type)
+            return type is JsonTokenType.Number;
+        return s.Style is ScannedStyle.Plain && PlainScalarTypes.IsTyped(value) && !PlainScalarTypes.IsNullOrBool(value);
+    }
+
+    private static readonly string[] BuiltInLastWords = ["name", "ref", "file", "path", "method", "scheme", "provider", "prefix"];
+
+    /// <summary>
+    /// The built-in key exclusion: the last key has the word <c>existing</c>, or its last word is name, ref, file, path, or
+    /// (brief B5b, #557, item 2) method, scheme, provider or prefix.
+    /// </summary>
     public static bool IsBuiltInKeyExclusion(IReadOnlyList<string> lastKeyWords) =>
         lastKeyWords.Contains("existing") || (lastKeyWords.Count > 0 && BuiltInLastWords.Contains(lastKeyWords[^1]));
 
