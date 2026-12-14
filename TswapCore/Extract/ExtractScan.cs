@@ -514,7 +514,10 @@ public static class ExtractScan
             }
             scalars.Add(new ScalarJudgement(judged, context, rules, judgement) { Duplicate = duplicate });
             var member = new Judgement(RuleHits.V, TableRow.None, TableCell.Silent, ItemAction.None, null, false);
-            foreach (var text in inner.SelectMany(v => ValueShapes.Copies(v).Select(c => c.Text)).Where(t => t.Length > 0).Distinct(StringComparer.Ordinal))
+            // Owner decision 2026-12-14 (MiMo I1): a value or copy shorter than 4 characters stays out of S, so its short
+            // encoded forms (base64 of '"' is "Ig") can't redact unrelated key segments and names.
+            foreach (var text in inner.Where(v => v.Length >= 4).SelectMany(v => ValueShapes.Copies(v).Select(c => c.Text))
+                         .Where(t => t.Length >= 4).Distinct(StringComparer.Ordinal))
                 scalars.Add(new ScalarJudgement(judged with { IsKey = true, Value = text }, null, rules, member) { MemberOnly = true });
         }
         var comments = new List<(ScannedComment, CommentJudgement)>();

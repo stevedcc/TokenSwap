@@ -49,9 +49,7 @@ public sealed class EmbeddedConfigTests
         { "folded", $"extra: >\n  password: {V}\n  other: x\n", "extra", [] },
         { "templated", $"extraEnvVars: |\n  {{{{- if .Values.x }}}}\n  - name: X_TOKEN\n    value: {V}\n  {{{{- end }}}}\n", "extraEnvVars", ["X_TOKEN"] },
         { "embedded Secret", $"manifest: |\n  kind: Secret\n  stringData:\n    url: {V}\n", "manifest", [] },
-        // The counted one-character value joins S, and its variants are short enough to match inside a word such as
-        // "configuration" (fail-closed over-redaction), so this row's outer key is one they don't match.
-        { "ini, one quote", "dbsettings: |\n  [db]\n  user = app\n  password = \"\n", "dbsettings", [] },
+        { "ini, one quote", "configuration: |\n  [db]\n  user = app\n  password = \"\n", "configuration", [] },
     };
 
     [Theory]
@@ -157,6 +155,30 @@ public sealed class EmbeddedConfigTests
             foreach (var line in lines)
                 Assert.True(templates.Contains(TemplateForm.Of(line)), $"real {real}: a stdout line is no template");
         }
+    }
+
+    /// <summary>
+    /// Owner decision 2026-12-14 (MiMo I1): a counted inner value shorter than 4 characters, and its copies, stay out of S,
+    /// so its short encoded forms (base64 of '"' is "Ig") no longer redact unrelated text: the block keeps its key path
+    /// <c>configuration</c>, and an env entry <c>DIGEST_PASSWORD</c> elsewhere is named for it, not <c>-key</c>. The short
+    /// value is still never printed (the block's text never is; '"' itself can't be checked as text in JSON output, so
+    /// the block also holds the short <c>Q7z</c>).
+    /// </summary>
+    [Fact]
+    public void AShortInnerValue_StaysOutOfS()
+    {
+        using var f = new ScanFixture();
+        var yaml = "configuration: |\n  [db]\n  user = app\n  password = \"\n  token = Q7z\n" +
+                   $"environment:\n  - DIGEST_PASSWORD={V}\n";
+        var scan = DryRun(f, yaml, "short", V, "Q7z");
+        var block = scan.Items.Single(i => i.GetProperty("line").GetInt32() == 1);
+        Assert.True(EnvEntriesTests.S(block, "reason") == EmbeddedConfig.Reason, "the embedded item");
+        Assert.True(EnvEntriesTests.S(block, "keyPath") == "configuration", "the block's key path");
+        var entry = scan.Items.Single(i => i.GetProperty("line").GetInt32() == 7);
+        Assert.True(EnvEntriesTests.S(entry, "action") == "converted", "the env entry is converted");
+        Assert.True(EnvEntriesTests.S(entry, "keyPath") == "environment.DIGEST_PASSWORD", "the env entry's key path");
+        Assert.True(EnvEntriesTests.S(entry, "name") is { } name && name.EndsWith("-environment-digest_password", StringComparison.Ordinal)
+            && !name.EndsWith("-key", StringComparison.Ordinal), "named for DIGEST_PASSWORD");
     }
 
     [Theory]
