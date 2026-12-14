@@ -1,6 +1,7 @@
 using System.Text.Json;
 using TswapCli;
 using TswapCore;
+using TswapCore.Agent;
 using TswapCore.Extract;
 using TswapCore.Fields;
 using TswapCore.Keyring;
@@ -414,22 +415,30 @@ public sealed class EnvEntriesTests
 
     /// <summary>
     /// Brief B5c Task 7: B5b suggests a split env entry as a setting, but attach doesn't support env-entry locations, so
-    /// the suggestion carries the no-rule note and no <c>rule add</c> line (which <c>AttachEntry</c> would refuse).
+    /// the suggestion carries the no-rule note and no <c>rule add</c> line (which <c>AttachEntry</c> would refuse). Review
+    /// GLM M6 = MiMo M1: on every host, for each platform the scan is told it runs on (<see cref="ScanFixture.Platform"/>):
+    /// Linux gets the no-rule note (<c>SettingShapes.cs:239</c>); earlier arms of the note win elsewhere: Windows has no
+    /// operator rules (<c>DetectionRulesFile.cs:228-229</c>, <c>Unsupported</c>), so the not-applied note (<c>:236-237</c>),
+    /// and macOS the macOS note (<c>:238</c>). None has a rule line.
     /// </summary>
-    [LinuxFact]
-    public void AnEnvEntrySetting_HasTheNoRuleNote_AndNoRuleLine()
+    [Theory]
+    [InlineData(ProcessHardening.Platform.Linux, ReportTemplates.NoRuleNote)]
+    [InlineData(ProcessHardening.Platform.Windows, "(operator rules aren't applied here: not supported on Windows)")]
+    [InlineData(ProcessHardening.Platform.MacOs, ReportTemplates.MacOsNote)]
+    public void AnEnvEntrySetting_HasTheNoRuleNote_AndNoRuleLine(ProcessHardening.Platform platform, string note)
     {
         const string url = "https://auth.example.com/token";
-        using var f = new ScanFixture();
-        var s = DryRun(f, $"services:\n  app:\n    environment:\n      - TOKEN={Pw}\n      - TOKEN_URL={url}\n", "env setting", Pw, url);
+        using var f = new ScanFixture { Platform = platform };
+        var row = $"env setting ({platform})";
+        var s = DryRun(f, $"services:\n  app:\n    environment:\n      - TOKEN={Pw}\n      - TOKEN_URL={url}\n", row, Pw, url);
         var setting = Assert.Single(s.Settings);
-        Assert.True(setting.GetProperty("line").GetInt32() == 5, "the setting's line");
-        Assert.True(setting.GetProperty("rule").ValueKind is JsonValueKind.Null, "a rule");
-        Assert.True(S(setting, "ruleNote") == ReportTemplates.NoRuleNote, "the no-rule note");
+        Assert.True(setting.GetProperty("line").GetInt32() == 5, row + ": the setting's line");
+        Assert.True(setting.GetProperty("rule").ValueKind is JsonValueKind.Null, row + ": a rule");
+        Assert.True(S(setting, "ruleNote") == note, row + ": the note");
         foreach (var run in new[] { s.Json, s.Text })
-            Assert.True(!run.Out.Contains("rule add", StringComparison.Ordinal) && !run.Err.Contains("rule add", StringComparison.Ordinal),
-                "a rule add line");
-        Assert.True(s.Text.Out.Contains("    " + ReportTemplates.NoRuleNote + "\n", StringComparison.Ordinal), "the text's note");
+            Assert.True(!run.Out.Contains("tswap extract rule add", StringComparison.Ordinal) && !run.Err.Contains("tswap extract rule add", StringComparison.Ordinal),
+                row + ": a rule add line");
+        Assert.True(s.Text.Out.Contains("    " + note + "\n", StringComparison.Ordinal), row + ": the text's note");
     }
 
     /// <summary>Records each value set (never printed).</summary>
