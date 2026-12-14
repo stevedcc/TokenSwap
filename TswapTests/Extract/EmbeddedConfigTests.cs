@@ -51,6 +51,8 @@ public sealed class EmbeddedConfigTests
         { "embedded Secret", $"manifest: |\n  kind: Secret\n  stringData:\n    url: {V}\n", "manifest", [] },
         // Owner decision 2026-12-14 (GLM M1): template-only lines count toward pass 2's gate.
         { "templated, one static line", $"extraConfig: |\n  {{{{- if .Values.x }}}}\n  DB_PASSWORD: {V}\n  {{{{- end }}}}\n", "extraConfig", ["DB_PASSWORD"] },
+        // Owner decision 2026-12-14 (GLM M2): pass 2's silencers spare a real secret beside silenced lines.
+        { "ini, silenced lines beside a secret", $"configuration: |\n  [db]\n  auth_mode = saml\n  password = changeme\n  token_ttl = 300\n  max_tokens = 300\n  api_key = {V}\n", "configuration", ["api_key"] },
         { "ini, one quote", "configuration: |\n  [db]\n  user = app\n  password = \"\n", "configuration", [] },
     };
 
@@ -88,6 +90,12 @@ public sealed class EmbeddedConfigTests
         { "a block under password:", $"password: |\n  {V}\n", "left-in-place|block" },
         { "V on the outer block", $"application: |\n  spring.datasource.password={V}\n", "left-in-place|block" },
         { "templated, one non-secret line", "extraConfig: |\n  {{- if .Values.x }}\n  MODE: batch\n  {{- end }}\n", "" },
+        // Owner decision 2026-12-14 (GLM M2): pass 2 applies pass 1's K-only silencers (and B5b's setting rule).
+        { "templated, AUTH_MODE: saml", "extraEnv: |\n  {{- if .Values.x }}\n  AUTH_MODE: saml\n  {{- end }}\n", "" },
+        { "templated, AUTH_PROTOCOL: saml", "extraEnv: |\n  {{- if .Values.x }}\n  AUTH_PROTOCOL: saml\n  {{- end }}\n", "" },
+        { "templated, TOKEN_TTL: 300", "extraEnv: |\n  {{- if .Values.x }}\n  TOKEN_TTL: 300\n  {{- end }}\n", "" },
+        { "templated, MAX_TOKENS: 300", "extraEnv: |\n  {{- if .Values.x }}\n  MAX_TOKENS: 300\n  {{- end }}\n", "" },
+        { "ini, password = changeme", "configuration: |\n  [db]\n  password = changeme\n", "" },
         { "only non-secret keys", "config: |\n  mode: batch\n  level: info\n", "" },
     };
 

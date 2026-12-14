@@ -36,7 +36,7 @@ public static class EmbeddedConfig
         var read = YamlScalarReader.Read(text);
         if (read.Failure is null && read.Scalars.Any(s => !s.IsKey && s.Position is not ScalarPosition.DocumentRoot))
             return Parsed(read, text, rules);
-        return Lines(lines, rules);
+        return Lines(block, lines, rules);
     }
 
     /// <summary>
@@ -75,7 +75,7 @@ public static class EmbeddedConfig
     }
 
     /// <summary>Pass 2: config-shaped text only (the floor and the gate), each line or name/value pair judged by D5's checks.</summary>
-    private static (bool, IReadOnlyList<string>) Lines(IReadOnlyList<string> lines, DetectionRules rules)
+    private static (bool, IReadOnlyList<string>) Lines(ScannedScalar block, IReadOnlyList<string> lines, DetectionRules rules)
     {
         var nonBlank = lines.Where(l => l.Length > 0).ToList();
         if (nonBlank.Count < 2)
@@ -92,12 +92,12 @@ public static class EmbeddedConfig
             if (KeyValueLine.Match(nonBlank[i]) is not { Success: true } m)
                 continue;
             var (k, v) = (m.Groups["k"].Value, m.Groups["v"].Value);
-            if (KeyCounts(k, rules) && ValueCounts(v, values))
+            if (KeyCounts(k, rules) && ValueCounts(block, k, v, values))
                 continue;
             if (k.Equals("name", StringComparison.OrdinalIgnoreCase) && KeyCounts(v, rules) && i + 1 < nonBlank.Count
                 && KeyValueLine.Match(nonBlank[i + 1]) is { Success: true } next
                 && next.Groups["k"].Value.Equals("value", StringComparison.OrdinalIgnoreCase))
-                ValueCounts(next.Groups["v"].Value, values);
+                ValueCounts(block, v, next.Groups["v"].Value, values);
         }
         return (values.Count > 0, values);
     }
@@ -109,14 +109,24 @@ public static class EmbeddedConfig
             && !Exclusions.IsOperatorKeyExclusion(words, rules.ExcludeKeys);
     }
 
-    /// <summary>D5's value checks; a counted value (unwrapped, and also as written when it was quoted) is added.</summary>
-    private static bool ValueCounts(string v, List<string> values)
+    /// <summary>
+    /// D5's value checks; a counted value (unwrapped, and also as written when it was quoted) is added. Owner decision
+    /// 2026-12-14 (GLM M2): pass 1's K-only silencers apply too, judged under <paramref name="key"/> (the name of a
+    /// name/value pair): a placeholder, a configuration word, a count, and B5b's setting rule (pass 1's predicate drops
+    /// a setting).
+    /// </summary>
+    private static bool ValueCounts(ScannedScalar block, string key, string v, List<string> values)
     {
         var quoted = v.Length >= 2 && (v[0] is '"' or '\'') && v[^1] == v[0];
         var u = quoted ? v[1..^1] : v;
         if (u.Length == 0 || u.Contains("{{", StringComparison.Ordinal) || DollarBrace.IsMatch(u))
             return false;
         if (!quoted && PlainScalarTypes.IsNullOrBool(u))
+            return false;
+        var words = KeyWords.Words(key);
+        var inner = block with { Value = u, Style = quoted ? ScannedStyle.DoubleQuoted : ScannedStyle.Plain, Path = block.Path.Append(new KeySegment(key, null)) };
+        if (Exclusions.IsPlaceholder(u) || Exclusions.IsConfigurationWord(u) || Exclusions.IsCount(inner, words)
+            || SettingShapes.IsSetting(u, inner.Path, words))
             return false;
         values.Add(u);
         if (quoted)
