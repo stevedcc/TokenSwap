@@ -236,7 +236,7 @@ public static class SettingShapes
                 : operatorRules.Status is OperatorRulesStatus.Unverified or OperatorRulesStatus.Ignored or OperatorRulesStatus.Unsupported
                 ? $"(operator rules aren't applied here: {operatorRules.Reason})"
                 : platform is ProcessHardening.Platform.MacOs ? "(attach entries can't be made on macOS: rule add attach-setting needs Linux)"
-                : printed is null || LocationMatches(item, redaction) ? NoRuleNote
+                : printed is null || LocationMatches(item, redaction) || item.Scalar?.Env is not null ? NoRuleNote
                 : null;
             var entry = note is null ? OutputRedaction.Entry(printed!.Replace("'", "'\\''")) : null;
             settings.Suggestions.Add(new ExtractSuggestion(item, candidate.Shape, location,

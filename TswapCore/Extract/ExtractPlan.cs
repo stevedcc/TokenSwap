@@ -12,6 +12,20 @@ public sealed record PlannedEdit(int Start, int End, int MarkerStart, string Mar
     /// <summary>The span's original text (never printed).</summary>
     internal string Removed { get; init; } = "";
 
+    /// <summary>
+    /// Brief B5c D4: the text written over the span: B3a's placeholder and marker comment, or for an env edit the kept
+    /// closing quote and flow indicators and the marker comment. Read only by the YAML verification
+    /// (<see cref="Verify"/>: UndoGivesOriginal and SameStructure); a JSON edit never reads it, so its YAML default is
+    /// unused there (VerifyJson checks JSON edits by their own text).
+    /// </summary>
+    internal string Inserted { get; init; } = "\"\"  # tswap: " + Marker;
+
+    /// <summary>Brief B5c D4: the converted scalar's start (an env edit's span starts after the entry's '=').</summary>
+    internal int ScalarStart { get; init; } = Start;
+
+    /// <summary>Brief B5c D4: an env edit (the value part of a Compose list entry replaced by an env marker).</summary>
+    internal bool IsEnv { get; init; }
+
     /// <summary>D11: the line breaks the span held (a collapsed multi-line scalar), which a real run's later lines lose.</summary>
     public int BreaksRemoved => Removed.Count(c => c == '\n') + Removed.Replace("\r\n", "\n").Count(c => c == '\r');
 
@@ -93,6 +107,8 @@ public static class ExtractPlan
     internal static string MarkerOf(ExtractItem item) =>
         MarkerSyntax.Format(item.SecretName!, item.Previous ? "previous" : null, item.Scalar!.JsonType switch
         {
+            // Brief B5c D4: a split env entry's marker is env, whatever the entry's quoting.
+            null when item.Scalar.Env is not null => ["env"],
             null => item.Scalar.Style switch
             {
                 ScannedStyle.Plain => ["plain"],
@@ -180,7 +196,27 @@ public static class ExtractPlan
         var from = 0;
         foreach (var item in converted.OrderBy(i => i.Scalar!.Start))
         {
-            var (start, end) = (item.Scalar!.Start, item.Scalar.End);
+            if (item.Scalar!.Env is { } env)
+            {
+                // Brief B5c D4: [ValueStart, InsertAt) becomes the kept closing quote and flow indicators, then the marker.
+                var insertAt = env.InsertAt ?? throw new InvalidOperationException("A converted env entry that can't be rewritten.");
+                var envMarker = MarkerOf(item);
+                builder.Append(text, from, env.ValueStart - from);
+                var kept = text[env.ValueEnd..insertAt];
+                builder.Append(kept);
+                var envMarkerStart = builder.Length + 2;
+                builder.Append(Gap).Append(envMarker);
+                edits.Add(new PlannedEdit(env.ValueStart, insertAt, envMarkerStart, envMarker)
+                {
+                    Removed = text[env.ValueStart..insertAt],
+                    Inserted = kept + Gap + envMarker,
+                    ScalarStart = item.Scalar.Start,
+                    IsEnv = true,
+                });
+                from = insertAt;
+                continue;
+            }
+            var (start, end) = (item.Scalar.Start, item.Scalar.End);
             builder.Append(text, from, start - from);
             var marker = MarkerOf(item);
             builder.Append(Placeholder);
@@ -282,8 +318,9 @@ public static class ExtractPlan
         var from = 0;
         foreach (var e in edits.OrderBy(e => e.MarkerStart))
         {
-            var inserted = Placeholder + Gap + e.Marker;
-            var at = e.MarkerStart - 4;
+            // Brief B5c D4 (a): the inserted text starts where its '#' sits less the text before it.
+            var inserted = e.Inserted;
+            var at = e.MarkerStart - inserted.IndexOf('#');
             if (at < from || at + inserted.Length > rewritten.Length || string.CompareOrdinal(rewritten, at, inserted, 0, inserted.Length) != 0)
                 return false;
             builder.Append(rewritten, from, at - from).Append(e.Removed);
@@ -310,13 +347,13 @@ public static class ExtractPlan
     }
 
     /// <summary>(b): the scalars pair one to one; edited lines are exactly as planned; other comments are unchanged.</summary>
-    private static bool SameStructure(string original, string rewritten, IReadOnlyList<PlannedEdit> edits)
+    internal static bool SameStructure(string original, string rewritten, IReadOnlyList<PlannedEdit> edits)
     {
         var before = YamlScalarReader.Read(original);
         var after = YamlScalarReader.Read(rewritten);
         if (before.Failure is not null || after.Failure is not null || before.Scalars.Count != after.Scalars.Count)
             return false;
-        var converted = edits.Select(e => e.Start).ToHashSet();
+        var converted = edits.ToDictionary(e => e.ScalarStart);
         for (var i = 0; i < before.Scalars.Count; i++)
         {
             var (b, a) = (before.Scalars[i], after.Scalars[i]);
@@ -324,10 +361,18 @@ public static class ExtractPlan
                 || !SameSegments(b.Path, a.Path) || b.IsKey != a.IsKey || b.Position != a.Position || b.Tag != a.Tag
                 || b.Anchor != a.Anchor || b.DuplicateKey != a.DuplicateKey)
                 return false;
-            if (converted.Contains(b.Start) && !b.IsKey)
+            if (converted.TryGetValue(b.Start, out var edit) && !b.IsKey)
             {
-                if (a.Value != "" || a.Style is not ScannedStyle.DoubleQuoted)
+                // Brief B5c D4 (b): an env entry keeps its name and '=' and its own style.
+                if (edit.IsEnv)
+                {
+                    if (b.Value is not { } whole || whole.IndexOf('=') < 0 || a.Value != whole[..(whole.IndexOf('=') + 1)] || a.Style != b.Style)
+                        return false;
+                }
+                else if (a.Value != "" || a.Style is not ScannedStyle.DoubleQuoted)
+                {
                     return false;
+                }
             }
             else if (b.Value != a.Value || b.Style != a.Style)
             {
@@ -344,7 +389,7 @@ public static class ExtractPlan
             var lineEnd = LineEnd(original, Math.Max(e.End, e.Start));
             if (editedOriginal.Any(r => r.End >= lineStart))
                 return false;
-            var expected = original[lineStart..e.Start] + Placeholder + Gap + e.Marker + original[e.End..lineEnd];
+            var expected = original[lineStart..e.Start] + e.Inserted + original[e.End..lineEnd];
             var rewrittenStart = lineStart + shift;
             if (rewrittenStart + expected.Length > rewritten.Length
                 || string.CompareOrdinal(rewritten, rewrittenStart, expected, 0, expected.Length) != 0
@@ -352,7 +397,7 @@ public static class ExtractPlan
                 return false;
             editedOriginal.Add((lineStart, lineEnd));
             editedRewritten.Add((rewrittenStart, rewrittenStart + expected.Length));
-            shift += (Placeholder.Length + Gap.Length + e.Marker.Length) - (e.End - e.Start);
+            shift += e.Inserted.Length - (e.End - e.Start);
         }
         static bool Outside(int at, List<(int Start, int End)> ranges) => !ranges.Any(r => at >= r.Start && at <= r.End);
         var oldComments = before.Comments.Where(c => Outside(c.Start, editedOriginal)).Select(c => original[c.Start..c.End]).ToList();

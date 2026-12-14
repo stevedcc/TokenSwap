@@ -619,6 +619,8 @@ internal sealed class ExtractCommand : ICliCommand
                         : ReportTemplates.K8sAsWritten
                     : ReportTemplates.MoveOut;
                 return ReportTemplates.Fill(string.Format(T(ReportTemplates.LeftStored), sentence, advice), line, item.KeyPathText, item.Name!);
+            case ItemAction.Suspicious when item.Reason == EmbeddedConfig.Reason:
+                return ReportTemplates.Fill(T(ReportTemplates.SuspiciousEmbedded), line, item.KeyPathText);
             default:
                 return ReportTemplates.Fill(T(ReportTemplates.Suspicious), line, item.KeyPathText);
         }
@@ -703,7 +705,7 @@ internal sealed class ExtractCommand : ICliCommand
             }
             items.Add(new ExtractItemJson(i.File.DisplayPath.Text, line, i.Column, i.KeyPathText.Text,
                 i.Document, i.Duplicate, ActionText(i.Action), i.Judgement.CapabilityUrlCause ? "capability-url" : null, (i.Name ?? i.SetAsideOn)?.Text,
-                i.Name is null || i.Reason is ItemReasons.Elsewhere ? null : i.Reused, i.Action is ItemAction.LeftInPlace ? i.Reason : null, null));
+                i.Name is null || i.Reason is ItemReasons.Elsewhere ? null : i.Reused, i.Action is ItemAction.LeftInPlace || i.Reason == EmbeddedConfig.Reason ? i.Reason : null, null));
             foreach (var w in result.WouldAttach.Where(w => w.Setting == i))
                 items.Add(new ExtractItemJson(i.File.DisplayPath.Text, line, i.Column, i.KeyPathText.Text, i.Document, i.Duplicate,
                     "would-attach", null, w.TargetName.Text, null, null, w.Field.Text));

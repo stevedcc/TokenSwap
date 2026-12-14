@@ -10,7 +10,7 @@ public class MarkerSyntaxTests
     internal const string EmptyPart = "Every ':' must be followed by a suffix or a word.";
     internal const string SuffixOutOfPlace = "One suffix at most, right after the name.";
     internal const string UnknownPart =
-        "After the name and suffix come marker words, lower case and joined with ':': 'json', 'plain' and 'single' (# tswap: NAME:plain, # tswap: NAME:previous:single).";
+        "After the name and suffix come marker words, lower case and joined with ':': 'json', 'plain', 'single' and 'env' (# tswap: NAME:plain, # tswap: NAME:previous:single).";
     internal const string RepeatedWord = "Each word may appear once.";
 
     internal static string Conflict(string a, string b) => $"'{a}' and '{b}' can't be combined.";
@@ -33,6 +33,11 @@ public class MarkerSyntaxTests
         { "pin:json", "pin", null, "json" },
         { "pin:json:plain", "pin", null, "json:plain" },
         { "pin:plain:json", "pin", null, "plain:json" },
+        // Brief B5c D1: the env word, with every suffix.
+        { "NAME:env", "NAME", null, "env" },
+        { "NAME:previous:env", "NAME", "previous", "env" },
+        { "NAME:totp:env", "NAME", "totp", "env" },
+        { "NAME:discarded:env", "NAME", "discarded", "env" },
     };
 
     [Theory]
@@ -77,6 +82,11 @@ public class MarkerSyntaxTests
         { "pin:json:single", Conflict("json", "single") },
         { "pin:totp:plain", Conflict("totp", "plain") },
         { "pin:totp:json:plain", Conflict("totp", "plain") },
+        // Brief B5c D1: env combines with no other word; the conflict text keeps its own order.
+        { "NAME:env:plain", Conflict("env", "plain") },
+        { "NAME:single:env", Conflict("env", "single") },
+        { "NAME:json:env", Conflict("env", "json") },
+        { "NAME:env:env", RepeatedWord },
     };
 
     [Theory]
@@ -111,8 +121,8 @@ public class MarkerSyntaxTests
                 Assert.Equal(tail, MarkerSyntax.Format(parsed.Name, parsed.Suffix, parsed.Words));
                 count++;
             }
-        // No suffix, previous, discarded: no word, json, plain, single, json+plain; totp: no word, json, single.
-        Assert.Equal(5 + 5 + 5 + 3, count);
+        // No suffix, previous, discarded: no word, json, plain, single, json+plain, env; totp: no word, json, single, env.
+        Assert.Equal(6 + 6 + 6 + 4, count);
     }
 
     [Theory]
@@ -139,6 +149,19 @@ public class MarkerSyntaxTests
     [InlineData("k: \"\"  # tswap: pin:totp:json\n", true)]
     public void UsesWords_PerLine(string content, bool expected) =>
         Assert.Equal(expected, MarkerSyntax.UsesWords(content));
+
+    /// <summary>Brief B5c D1: Format writes env after the suffix.</summary>
+    [Fact]
+    public void Format_Env()
+    {
+        Assert.Equal("n:env", MarkerSyntax.Format("n", null, ["env"]));
+        Assert.Equal("n:previous:env", MarkerSyntax.Format("n", "previous", ["env"]));
+    }
+
+    /// <summary>Brief B5c Task 1 (GLM r1 I9): a file whose only marker is NAME:env uses words.</summary>
+    [Fact]
+    public void UsesWords_EnvOnly() =>
+        Assert.True(MarkerSyntax.UsesWords("environment:\n  - DB_PASSWORD=  # tswap: NAME:env\n"));
 }
 
 /// <summary>Brief T73 Task 2: the line engine with the new grammar (D2's refusal and warning, D3's interim reason).</summary>

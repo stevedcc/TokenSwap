@@ -55,6 +55,9 @@ internal static class MarkerFill
 
     private static readonly Regex KeyBefore = new(@":[ \t]*\z");
 
+    /// <summary>Brief B5c D2: an env placeholder's decoded value, the variable's name and '=' with nothing after.</summary>
+    private static readonly Regex EnvPlaceholderValue = new(@"\A[A-Za-z_][A-Za-z0-9_.-]*=\z", RegexOptions.CultureInvariant);
+
     internal static string StructureRefusal(int line, string tail) =>
         $"Line {line}: filling '# tswap: {Validation.Printable(tail)}' changed the file's structure; nothing was filled.";
 
@@ -70,6 +73,30 @@ internal static class MarkerFill
         Style($"Line {line}: '# tswap: {Validation.Printable(tail)}': the value of '{token}' can't be written exactly as a " +
             "single-quoted YAML scalar (no line breaks, tabs or control characters), so nothing was filled. Drop ':single' " +
             "to fill it double-quoted.", typed);
+
+    /// <summary>Brief B5c D2: the env marker's two style refusals (typed under FillInserted, as T73's).</summary>
+    private static TswapException EnvPlainRefusal(int line, string tail, string token, bool typed = false) =>
+        Style($"Line {line}: '# tswap: {Validation.Printable(tail)}': the value of '{token}' can't be written exactly inside this " +
+            $"unquoted list entry, so nothing was filled. Quote the entry (- \"NAME=\"  # tswap: {Validation.Printable(tail)}) to fill it double-quoted.", typed);
+
+    private static TswapException EnvSingleRefusal(int line, string tail, string token, bool typed = false) =>
+        Style($"Line {line}: '# tswap: {Validation.Printable(tail)}': the value of '{token}' can't be written exactly inside this " +
+            "single-quoted list entry (no line breaks, tabs or control characters), so nothing was filled. Use double quotes " +
+            $"(- \"NAME=\"  # tswap: {Validation.Printable(tail)}).", typed);
+
+    /// <summary>
+    /// Brief B5c D2: the pre-filter for a value appended to an unquoted list entry: not empty, no line break, control
+    /// character, U+FEFF or lone surrogate (<see cref="SingleSafe"/>), not ending in white space or ':', no " #" or ": ",
+    /// and in a flow sequence none of ",[]{}". The re-parse (Verify) decides the rest.
+    /// </summary>
+    internal static bool EnvPlainSafe(string value, bool flow)
+    {
+        if (value.Length == 0 || !SingleSafe(value)) return false;
+        if (char.IsWhiteSpace(value[^1]) || value[^1] == ':') return false;
+        if (value.Contains(" #", StringComparison.Ordinal) || value.Contains(": ", StringComparison.Ordinal)) return false;
+        if (flow && value.AsSpan().ContainsAny(",[]{}")) return false;
+        return true;
+    }
 
     /// <summary>
     /// D4: fills <paramref name="content"/> (decoded text, a BOM kept) and returns it, with the report rows for run's
@@ -159,7 +186,14 @@ internal static class MarkerFill
             foreach (var (node, _) in scalars)
                 if (node.End <= marker.CommentStart && (target is null || node.End >= target.End))
                     target = node;
-            if (!IsPlaceholder(content, doc, target, marker.CommentStart))
+            if (marker.Parsed.Words.Contains("env"))
+            {
+                // Brief B5c D2: an env marker's placeholder is a list entry ending in '=' (never today's rule).
+                if (!IsEnvPlaceholder(content, doc, target, marker.CommentStart))
+                    throw new TswapException(
+                        $"Line {marker.Line}: '# tswap: {Validation.Printable(marker.Tail)}' must follow a list entry ending in '=' on its line (- NAME=  # tswap: {Validation.Printable(marker.Tail)}); nothing was filled.");
+            }
+            else if (!IsPlaceholder(content, doc, target, marker.CommentStart))
                 throw new TswapException(
                     $"Line {marker.Line}: '# tswap: {Validation.Printable(marker.Tail)}' must follow an empty quoted value after 'key:' on its line (key: \"\"  # tswap: {Validation.Printable(marker.Tail)}); nothing was filled.");
             placeholders.Add(target!);
@@ -188,6 +222,38 @@ internal static class MarkerFill
             ScalarStyle style;
             string? plainType = null;
             string value;
+            if (parsed.Words.Contains("env"))
+            {
+                // Brief B5c D2: the value goes after '=' inside the entry, in the entry's own quoting.
+                var entry = (Scalar)placeholder.Event;
+                var raw = content[placeholder.Start..placeholder.End];
+                style = entry.Style;
+                value = db.ResolveToken(token, where);
+                switch (style)
+                {
+                    case ScalarStyle.Plain:
+                        if (!EnvPlainSafe(value, IsInFlowSequence(doc, placeholder)))
+                            throw EnvPlainRefusal(line, tail, token, typed);
+                        form = value;
+                        written = raw + value;
+                        break;
+                    case ScalarStyle.SingleQuoted:
+                        if (!SingleSafe(value))
+                            throw EnvSingleRefusal(line, tail, token, typed);
+                        form = value.Replace("'", "''");
+                        written = raw[..^1] + form + "'";
+                        break;
+                    default:
+                        form = Apply.EscapeForDoubleQuotes(value);
+                        written = raw[..^1] + form + "\"";
+                        break;
+                }
+                targets.Add(new FillTarget(placeholder.Start, placeholder.End, written, style, entry.Value + value));
+                reports.Add((token, value, form));
+                burned.Add(db.IsBurnedToken(token));
+                plainTypes.Add(null);
+                continue;
+            }
             if (parsed.Words.Contains("plain"))
             {
                 // The field first, metadata only: a marker refused for it decrypts nothing (D4.5).
@@ -240,6 +306,15 @@ internal static class MarkerFill
         if (culprit >= 0)
         {
             var (line, tail, parsed, _, _) = markers[culprit];
+            if (parsed.Words.Contains("env"))
+            {
+                // Brief B5c D2: by the placeholder's style; double-quoted gives the structure text.
+                if (targets[culprit].Style == ScalarStyle.Plain)
+                    throw EnvPlainRefusal(line, tail, parsed.Token, typed);
+                if (targets[culprit].Style == ScalarStyle.SingleQuoted)
+                    throw EnvSingleRefusal(line, tail, parsed.Token, typed);
+                throw Style(StructureRefusal(line, tail), typed);
+            }
             if (parsed.Words.Contains("plain"))
                 throw PlainRefusal(line, tail, parsed.Token, plainTypes[culprit]!, typed);
             if (parsed.Words.Contains("single"))
@@ -273,6 +348,28 @@ internal static class MarkerFill
             return false;
         return !content.AsSpan(node.End, commentStart - node.End).ContainsAnyExcept(" \t");
     }
+
+    /// <summary>
+    /// Brief B5c D2: an env placeholder. A value scalar with no anchor or tag, plain or quoted, in a block or flow
+    /// sequence, whose decoded value is a variable's name and '=' with nothing after, ending on the comment's line with
+    /// only spaces or tabs (and in a flow sequence ',', ']' and '}') before the comment.
+    /// </summary>
+    private static bool IsEnvPlaceholder(string content, MarkerYamlDocument doc, MarkerYamlNode? node, int commentStart)
+    {
+        if (node?.Event is not Scalar { IsKey: false } s
+            || s.Style is not (ScalarStyle.Plain or ScalarStyle.SingleQuoted or ScalarStyle.DoubleQuoted)
+            || !s.Anchor.IsEmpty || !s.Tag.IsEmpty)
+            return false;
+        if (node.Parent < 0 || doc.Nodes[node.Parent].Event is not SequenceStart)
+            return false;
+        if (!EnvPlaceholderValue.IsMatch(s.Value))
+            return false;
+        var between = content.AsSpan(node.End, commentStart - node.End);
+        return IsInFlowSequence(doc, node) ? !between.ContainsAnyExcept(" \t,]}") : !between.ContainsAnyExcept(" \t");
+    }
+
+    private static bool IsInFlowSequence(MarkerYamlDocument doc, MarkerYamlNode node) =>
+        node.Parent >= 0 && doc.Nodes[node.Parent].Event is SequenceStart { Style: SequenceStyle.Flow };
 
     private static bool IsBreak(char c) => c is '\n' or '\r' or '\u0085' or '\u2028' or '\u2029';
 

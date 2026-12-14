@@ -94,6 +94,13 @@ public sealed class ExtractRealRunInvariantTests
             case 4: L($"\"Zq9-key-{i}\": 1"); break;
             case 5: L("ghp_abcdefghijklmnopqrstuvwxyz0123456789: 1"); break;
         }
+        // Brief B5c Task 4 (#557 finding 3): a Compose list entry, block plain, block double or the last of a flow line.
+        switch (i % 3)
+        {
+            case 0: L($"environment:\n  - DB_PASSWORD=Zq9-env-{i}"); break;
+            case 1: L($"environment:\n  - \"API_TOKEN=Zq9-envq-{i}\""); break;
+            case 2: L($"environment: [MODE=batch, \"REDIS_PASSWORD=Zq9-envf-{i}\"]"); break;
+        }
         var c = new Case { I = i, Text = "", Values = values };
         if (i % 13 == 0)
             L("old: \"\"  # tswap: other-secret");
@@ -287,8 +294,8 @@ public sealed class ExtractRealRunInvariantTests
         var from = 0;
         foreach (var e in rewrite.Edits.OrderBy(e => e.MarkerStart))
         {
-            var inserted = "\"\"  # tswap: " + e.Marker;
-            var at = e.MarkerStart - 4;
+            var inserted = e.Inserted;
+            var at = e.MarkerStart - e.Inserted.IndexOf('#');
             Assert.True(string.CompareOrdinal(written, at, inserted, 0, inserted.Length) == 0, $"{label}: an inserted marker isn't where the plan put it");
             undone.Append(written, from, at - from).Append(original, e.Start, e.End - e.Start);
             from = at + inserted.Length;
@@ -319,7 +326,8 @@ public sealed class ExtractRealRunInvariantTests
         // I4 (and I7: values held in keys): no form of any value in stdout, stderr or --json; no rule name but capability-url.
         string[] values = [.. c.Values, $"Zq9-new-{c.I}", $"Zq9-flow-{c.I}", $"Zq9-pos-{c.I}", $"Zq9-seq-{c.I}", $"Zq9-block-{c.I}", $"Zq9-mt-{c.I}",
             $"Zq9-key-{c.I}", $"Zq9-dup-{c.I}", $"Zq9-sd-{c.I}", $"Zq9-k8s-{c.I}", $"Zq9-doc2-{c.I}", $"Zq9-doc3-{c.I}", "Zq9-other-secret-value",
-            "ghp_abcdefghijklmnopqrstuvwxyz0123456789", $"Zq9-at-{c.I}", AttachUrl, OldUrl, "https://auth.example.com/other"];
+            "ghp_abcdefghijklmnopqrstuvwxyz0123456789", $"Zq9-at-{c.I}", AttachUrl, OldUrl, "https://auth.example.com/other",
+            $"Zq9-env-{c.I}", $"Zq9-envq-{c.I}", $"Zq9-envf-{c.I}"];
         foreach (var value in values)
             foreach (var form in Forms(value))
                 Assert.True(!run.Out.Contains(form, StringComparison.OrdinalIgnoreCase) && !run.Err.Contains(form, StringComparison.OrdinalIgnoreCase),

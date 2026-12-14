@@ -9,7 +9,16 @@ namespace TswapCore.Extract;
 // print one.
 
 /// <summary>Where a scalar sits in its file (D3's table; JSON scalars are all <see cref="Json"/>).</summary>
-public enum ScalarPosition { KeyLine, Properties, OwnLine, SequenceEntry, Flow, DocumentRoot, Json }
+public enum ScalarPosition { KeyLine, Properties, OwnLine, SequenceEntry, Flow, DocumentRoot, Json, EnvEntry }
+
+/// <summary>
+/// Brief B5c (#557 finding 3), D3: where a split Compose list entry's value part lies in the file's text, and where a
+/// marker would be inserted (null when the entry can't be rewritten). Offsets only.
+/// </summary>
+public sealed record EnvEntrySpan(int ValueStart, int ValueEnd, int? InsertAt)
+{
+    public override string ToString() => $"EnvEntrySpan([{ValueStart},{ValueEnd}) insert at {InsertAt?.ToString() ?? "none"})";
+}
 
 /// <summary>
 /// YamlDotNet's ScalarStyle mapped to tswap's own enum, so no YamlDotNet type is on TswapCore's public surface. Mapped by
@@ -80,12 +89,15 @@ public sealed record ScannedScalar(int Start, int End, int Line, int Column, int
     string? Value, bool Empty, ScannedStyle? Style, string? Tag, string? Anchor, ScalarPosition Position,
     bool DuplicateKey, string? PairName, JsonTokenType? JsonType)
 {
+    /// <summary>Brief B5c D3: set on a Compose list entry split into its name and value (<see cref="EnvEntries"/>).</summary>
+    public EnvEntrySpan? Env { get; init; }
+
     /// <summary>Positions and kinds only: no value, pair name, tag, anchor or key text.</summary>
     public override string ToString() =>
         $"ScannedScalar([{Start},{End}) line {Line} column {Column}, document {Document}, {Position}, " +
         $"{(IsKey ? "key" : "value")}, depth {Path.Depth}, style {Style?.ToString() ?? "none"}, " +
         $"json {JsonType?.ToString() ?? "none"}, empty {Empty}, null value {Value is null}, duplicate {DuplicateKey}, " +
-        $"tag {Tag is not null}, anchor {Anchor is not null}, pair name {PairName is not null})";
+        $"tag {Tag is not null}, anchor {Anchor is not null}, pair name {PairName is not null}, env {Env is not null})";
 }
 
 /// <summary>One comment: its span (from the <c>#</c>, <c>//</c> or <c>/*</c>), its 1-based line and column, and the library's own text.</summary>
