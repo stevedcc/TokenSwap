@@ -252,21 +252,23 @@ substitutes and the fingerprinted values, not these. Ask the user to run `sudo t
 decrypted whole, with the warning above after the command's output. Exit codes don't change; a
 redaction failure ends `run` with exit 1 after the command, its output cut off at the failure.
 
-## Marker words: `json`, `plain` and `single`
+## Marker words: `json`, `plain`, `single` and `env`
 
 A `# tswap:` marker can carry **marker words** after the name and its suffix, each joined with `:`:
-`# tswap: NAME[:previous|:totp|:discarded][:word]…`. The words are `json`, `plain` and `single`, lower case; they may
+`# tswap: NAME[:previous|:totp|:discarded][:word]…`. The words are `json`, `plain`, `single` and `env`, lower
+case; they may
 come in any order, each once. The suffix, if any, comes right after the name.
 
 | Marker | Result |
 |---|---|
 | `pin`, `pin:previous`, `pin:totp`, `pin:discarded` | no word: filled as before |
-| `pin:plain`, `pin:single`, `pin:previous:plain`, `pin:totp:single`, `pin:json` | worded |
+| `pin:plain`, `pin:single`, `pin:previous:plain`, `pin:totp:single`, `pin:json`, `pin:env`, `pin:previous:env` | worded |
 | `pin:`, `pin::plain` | refused: every `:` must be followed by a suffix or a word |
 | `pin:plain:previous`, `pin:totp:discarded` | refused: one suffix at most, right after the name |
 | `pin:Plain`, `pin:bogus`, `pin:literal` | refused: an unknown part |
 | `pin:plain:plain` | refused: a repeated word |
 | `pin:plain:single`, `pin:json:single`, `pin:totp:plain` | refused: words that can't be combined |
+| `pin:env:plain`, `pin:env:single`, `pin:env:json` | refused: `env` combines with no other word |
 
 `:totp:plain` is refused every time: a TOTP code starting with `0` (one in ten) is a leading-zero number, which `plain`
 refuses, so the marker would fail at random. `:totp:single` and a wordless `:totp` fill every code.
@@ -281,6 +283,22 @@ without it, and a warning names the colon form (`# tswap: pin:plain`). Other tex
 - **`single`** writes the value single-quoted (`key: 'it''s'`), which every YAML reader takes as a string. A value
   with a line break, a tab or another control character can't be written so and is refused.
 - **`json`** marks a JSON file's marker (below).
+- **`env`** appends the value after the `=` of a list entry (a Compose `environment` or `build.args` entry), in that
+  entry's own quoting. The entry names the variable, the marker names the secret:
+
+  ```yaml
+  environment:
+    - DB_PASSWORD=  # tswap: app-db-password:env
+    - "API_TOKEN="  # tswap: app-api-token:env
+    - 'SMTP_PASS='  # tswap: app-smtp-pass:env
+  worker:
+    environment: ["REDIS_PASSWORD="]  # tswap: worker-redis-password:env
+  ```
+
+  Each entry reads as its variable set to an empty value until it is filled. An unquoted entry refuses a value that
+  is empty, holds a line break or control character, ends in white space or `:`, holds `" #"` or `": "` (or, in a
+  flow list, `,[]{}`); quote the entry to fill such a value double-quoted. A single-quoted entry refuses what
+  `single` refuses. `env` combines with no other word, and a JSON file's marker can't take it.
 
 There is no fallback: a value a word can't write is refused, never written double-quoted instead. Drop the word to
 fill it double-quoted, as a marker without words is.
@@ -292,7 +310,9 @@ included:
   words, since YAML reads it as one plain value;
 - each marker is a comment after an empty quoted value, `""` or `''`, after `key:` on its line (`key: ""  # tswap:
   pin:plain`, also `- key: ""` and `? key` with `: ""` on the next line); an unquoted placeholder, a value that is
-  already filled, a sequence entry, an anchor or tag, or a flow collection is refused;
+  already filled, a sequence entry, an anchor or tag, or a flow collection is refused. An `env` marker's placeholder
+  is instead a list entry ending in `=` on the marker's line, plain or quoted, block or flow (`- NAME=  # tswap:
+  pin:env`); any other target for `env` is refused;
 - marker-shaped text anywhere else (inside a value, on a comment-only line, a second marker in one comment) is
   refused;
 - line endings (CRLF too) and a byte-order mark are kept, and everything outside the placeholders is left as it
@@ -1304,9 +1324,16 @@ Other files met in a walk are only counted.
 key, a JWT, a vendor token such as `ghp_…` or `sk_live_…` even glued inside a longer word, an `AKIA` key, a URL with a
 password, `NAME=value` with a secret name, also once percent-decoded and without invisible characters); a value under
 `data:` or `stringData:` of a Kubernetes Secret; and a capability URL (a webhook, an `ntfy.sh` topic, a tunnel host,
-or any URL under a key such as `webhook_url`). One stated gap: an `sk-` or `hf_` token glued straight after a letter
+or any URL under a key such as `webhook_url`). A Compose `environment` or `build.args` list entry `NAME=value` is
+judged as `NAME: value` would be, with the key path `….environment.NAME`; a real run converts it to `- NAME=  # tswap:
+SECRET:env`, keeping the entry's quoting. One stated gap: an `sk-` or `hf_` token glued straight after a letter
 or digit (`revokedsk-…`) isn't found. A long random-looking value, a secret in a comment, or a
-long random-looking mapping key is reported as **suspicious**: it is listed but would not be stored. A mapping key
+long random-looking mapping key is reported as **suspicious**: it is listed but would not be stored. So is a literal
+or folded block that reads as configuration (YAML, INI, properties, an embedded manifest) and holds a key that may
+name a secret, such as an `extraEnv: |` block with a `- name: …_PASSWORD` entry: one item at the block's line, named
+by the outer key only. Nothing in it is stored, and its text (inner keys and values) is never printed; move its
+secrets out by hand and run extract again. A block whose text a value rule already matches (`password=v`) is left in
+place, `block`, as before. A mapping key
 with a secret's shape (`ghp_…: x`) is listed as left in place: it would be stored, but a marker can't replace a key.
 
 **What exclusions do.** A reference (`${VAR}`, `{{ .Values.x }}`, `vault:…`, `ref+…://…`), an empty value, a YAML
@@ -1321,7 +1348,9 @@ An exclusion never hides a value with a secret's shape: that is listed, left in 
 
 **What stays in place, and why.** A value that would be stored but can't be written back yet is listed as left in
 place, with the reason: a literal or folded block, a position (a sequence entry, a value with an anchor or tag, a
-value on its own line, a document root), a flow collection, marker-shaped text on its line, a YAML number with a
+value on its own line, a document root), a flow collection, marker-shaped text on its line (an `environment` or
+`build.args` entry keeps `position` or `flow` only when it can't take an `env` marker: an entry in a flow list that
+isn't the last on its line), a YAML number with a
 leading zero, a Kubernetes `data:` value, or a mapping key. A value tswap can't store exactly (longer than 65,536
 characters, or a JSON string it can't decode) is left in place and not stored. A real run adds five reasons:
 `style-not-exact` (its quoting or type can't be written back exactly, or the file written back would be over 4 MiB),
