@@ -40,7 +40,7 @@ Decision 1 was made because of an over-redaction. The base64url form `Ig` of `"`
 - An embedded block's inner value always joins S as its **raw text**, whatever its length, as do its
   `ValueShapes.Copies`.
 - For each such member text (the raw inner value or one of its copies) **shorter than 4 characters**, `OutputRedaction`
-  matches that text, its name forms and its NFC/NFD spellings, but **not its base64 or base64url forms**.
+  matches that text, its name forms and its NFC/NFD spellings, but **not its whitespace-stripped, base64 or base64url forms**.
   - The rule is keyed on the **member text's own length**, not the form's. `Ig==` is 4 characters but comes from a
     1-character value. A 3-character copy (`ABC` from `%41%42%43`) gets the rule too, even though its source is longer.
   - Today's copy-length filter (`.Where(t => t.Length >= 4)`) goes: every copy joins S under the rule above.
@@ -58,7 +58,7 @@ Decision 1 was made because of an over-redaction. The base64url form `Ig` of `"`
   - Rename `AShortInnerValue_StaysOutOfS` and update its comments to the new rule. Its assertions stay.
 - **Break-it-once:**
   - Filter the raw value by length again, and the `Q7z` row must fail.
-  - Let a short inner value's derived forms match again, and both `configuration` rows must fail.
+  - Let a short member's base64 or base64url forms match again, and both `configuration` rows must fail.
 - **Docs:** one sentence in `docs/commands.md`'s embedded-block paragraph (`:1331-1335`, "Nothing in it is stored,
   and its text … is never printed"). It says that an inner value is redacted wherever it appears in a key path or
   name, even a short one, so a very short value can redact more than itself.
@@ -109,8 +109,12 @@ suggestion keeps B5d decision 5: `--convert` gives it `convert-option` under any
   - exit 3;
   - dry run and real run agree.
   Without `--convert`, a real run attaches the field, as today.
-- The same shape under entries whose verdict is `no-shape`, `no-target` and `value-changed` (another MAC): stored, no
-  field, the note unchanged, with and without `--convert`.
+- The same scenario under entries whose verdict is `no-shape`, `no-target` and `value-changed`: stored, no field, the
+  note unchanged, with and without `--convert`.
+  - The `no-shape` row needs a marker-text value with no setting shape, e.g. `token_ttl: hello there  # tswap: see docs`.
+  - `no-target`: drop the secret line. `value-changed`: an entry MAC over another value.
+  - The `value-changed` row compares **real** runs only. In a dry run that location shows would-attach without
+    `--convert` and `convert-option` with it, as the MAC bullet says.
 - **Break-it-once:** restore today's rule. This row must fail on "field written".
 - **Docs:** update the `--convert` paragraphs in `docs/commands.md` (`:1405-1419`: "where it can't, it stays left in
   place as without `--convert`", and the attach-entry sentence) to the rule above.
