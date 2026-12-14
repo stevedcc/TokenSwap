@@ -531,6 +531,9 @@ internal sealed class ExtractCommand : ICliCommand
                     : string.Format(ReportTemplates.RuleNoteLine, suggestion.RuleNote);
                 foreach (var w in result.WouldAttach.Where(w => w.Setting == suggestion.Item))
                     yield return ReportTemplates.Fill(ReportTemplates.WouldAttach, w.TargetName, w.Field);
+                // Brief B5d (#557), decision 1: last, its ID and the option that would store it.
+                var id = OutputRedaction.Generated(suggestion.Id);
+                yield return ReportTemplates.Fill(ReportTemplates.ConvertLine, id, id);
             }
         }
         var c = Counts(result);
@@ -724,7 +727,7 @@ internal sealed class ExtractCommand : ICliCommand
                     notes.AddRange(OutcomeNotes(file, write));
         var settings = result.Suggestions.Select(x => new ExtractSettingJson(x.Item.File.DisplayPath.Text,
             LineOf(result, rendering, x.Item.File, x.Item.Line), x.Item.KeyPathText.Text, x.Item.Document, x.Item.Duplicate, x.TargetName?.Text, x.Shape,
-            x.Rule, x.RuleNote)).ToList();
+            x.Rule, x.RuleNote) { Id = x.Id, Convert = "--convert " + x.Id }).ToList();
         return new ExtractReport(!rendering.Real, result.GitWorkTree, result.OperatorRules.StatusText, result.OperatorRules.Reason, files, items, notes,
             settings, new ExtractSummaryJson(c.Converted, c.New, c.Reused, c.LeftInPlace, c.NotStored, c.Suspicious, c.FilesRead, c.FilesNotRead, c.Other));
     }

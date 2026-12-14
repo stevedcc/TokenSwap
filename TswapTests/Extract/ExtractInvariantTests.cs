@@ -419,7 +419,8 @@ public sealed class ExtractInvariantTests
         // Brief B3a (owner-sanctioned 2026-12-07, round 2): name, carried by consumers-skipped.
         // Brief B3a (owner-sanctioned 2026-12-07, round 5): copies, carried by the outcome notes.
         ["notes"] = ["code", "path", "line", "keyPath", "document", "duplicate", "reason", "name", "copies"],
-        ["possiblySettings"] = ["path", "line", "keyPath", "document", "duplicate", "name", "shape", "rule", "ruleNote"],
+        // Brief B5d (#557), decision 1: each suggestion's ID and the option that would store it.
+        ["possiblySettings"] = ["path", "line", "keyPath", "document", "duplicate", "name", "shape", "rule", "ruleNote", "id", "convert"],
         ["summary"] = ["converted", "new", "reused", "leftInPlace", "notStored", "suspicious", "filesRead", "filesNotRead", "otherFilesNotRead"],
     };
 
@@ -447,6 +448,10 @@ public sealed class ExtractInvariantTests
                     Assert.True(Regex.IsMatch(s, "\\Asudo tswap extract rule add attach-setting '\u0001[^\u0002]*\u0002'\\z"), $"{label}: a rule isn't marked");
                 else if (p.Name == "ruleNote")
                     Assert.True(RuleNotes.Contains(TemplateForm.Of(s)), $"{label}: ruleNote isn't fixed text");
+                else if (p.Name == "id")
+                    Assert.True(Regex.IsMatch(s, "\\As-(?:[0-9a-f]{4}|[0-9a-f]{8}|[0-9a-f]{16})\\z"), $"{label}: an id isn't a generated ID");
+                else if (p.Name == "convert")
+                    Assert.True(Regex.IsMatch(s, "\\A--convert s-(?:[0-9a-f]{4}|[0-9a-f]{8}|[0-9a-f]{16})\\z"), $"{label}: a convert isn't the option");
                 else if (p.Name == "operatorRulesReason")
                     Assert.True(RulesReasons.Contains(TemplateForm.Of(s)), $"{label}: operatorRulesReason isn't fixed text");
                 else

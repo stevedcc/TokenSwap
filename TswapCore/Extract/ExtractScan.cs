@@ -137,6 +137,9 @@ public sealed record ExtractSuggestion(ExtractItem Item, string Shape, RedactedT
     /// <summary>Brief B5b (#557), item 1: the first target's name (the secret beside the setting), or null for none.</summary>
     public RedactedText? TargetName { get; init; }
 
+    /// <summary>Brief B5d (#557), decision 1: the suggestion's ID (<c>s-</c> and hex), from the scan's one ID map.</summary>
+    public string Id { get; init; } = "";
+
     public override string ToString() => $"ExtractSuggestion({Shape})";
 }
 
@@ -221,6 +224,10 @@ public static class ExtractScan
         // D4: the run-wide F pass, after every file's first judgement.
         RuleF(judged, vault);
         DemoteSettings(judged, vault);
+        // Brief B5d (#557), decision 1: the ID map, once, after the demotion and before any conversion or attach.
+        var ids = SuggestionIds.Build([.. judged.SelectMany(f => f.Scalars.Where(j => j.Judgement.Action is ItemAction.Setting)
+            .Select(j => ((object)j.Scalar, new SuggestionIds.Location(f.Entry.RealPath ?? f.Entry.FullPath, j.Scalar.Path, j.Scalar.Document,
+                j.Duplicate))))]);
         EnvEntries.CheckNames(judged.SelectMany(f => f.Scalars), vault);
 
         var s = new List<string>();
@@ -373,7 +380,13 @@ public static class ExtractScan
             var attached = attach.Attached.Select(a => a with { Setting = final(a.Setting)! }).ToList();
             var settings = SettingShapes.Run(items, redaction, operatorRules, DetectionRulesFile.Current.Platform, files, vault, repointed,
                 request.RealRun);
-            return new ExtractScanResult(operatorRules, rules, files, items, [.. settings.Notes, .. notes], settings.Suggestions,
+            // Brief B5d (#557), decision 1: each suggestion's ID from the map (every suggestion was a setting when it was made).
+            var suggestions = settings.Suggestions.Select(x => x with
+            {
+                Id = x.Item.Scalar is { } scalar && ids.TryGetValue(scalar, out var id) ? id
+                    : throw new InvalidOperationException("A suggestion without an ID."),
+            }).ToList();
+            return new ExtractScanResult(operatorRules, rules, files, items, [.. settings.Notes, .. notes], suggestions,
                 settings.WouldAttach, collected.OtherFilesNotRead, git, redaction)
                 { Records = fields.Records, Planned = planned, Rewrites = rewrites, Attached = attached };
         }

@@ -71,6 +71,9 @@ internal static class ReportTemplates
         "Possibly settings (left in the file, not stored as secrets; the rule shown lets the operator keep one as a field on the secret beside it):";
     public const string SettingLine = "  <x> line <n>: <x> ({0})";
 
+    /// <summary>Brief B5d (#557), decision 1: a suggestion's ID and the option that would store it (both generated).</summary>
+    public const string ConvertLine = "    <x>: to store it as a secret, run extract with --convert <x>";
+
     /// <summary>Brief B5b (#557), item 1: a setting with no target: the JSON <c>ruleNote</c>, and (indented) the text line.</summary>
     public const string NoTargetNote = SettingShapes.NoTargetNote;
     public const string NoTargetLine = "    " + NoTargetNote;
@@ -244,7 +247,7 @@ internal static class ReportTemplates
         {
             FileHeader, ConvertedNew, ConvertedRun, ConvertedCapability, ConvertedVault, ConvertedVaultBurned, ConvertedPrevious,
             ConvertedPreviousBurned, SetAside, ConsumersSkipped, WouldAttach, NotStored, Suspicious, NoteNotInFile,
-            SettingsHeading, RuleLine, NoTargetLine, GitWarning, DryRunLine, "",
+            SettingsHeading, ConvertLine, RuleLine, NoTargetLine, GitWarning, DryRunLine, "",
         };
         foreach (var (reason, sentence) in ReasonSentences)
         {
