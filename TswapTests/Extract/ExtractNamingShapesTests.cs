@@ -77,6 +77,7 @@ public class ExtractNamingShapesTests
         "settings[1].value", "svc-settings-api_token")]
     [InlineData("no index", "svc.yaml", "x:\n  name: OAUTH2_SECRET\n  value: zq9-fake-G7\n", 3, "x.value", "svc-x-oauth2_secret")]
     [InlineData("root mapping", "svc.yaml", "name: API_TOKEN\nvalue: zq9-fake-N3\n", 2, "value", "svc-api_token")]
+    [InlineData("root sequence", "svc.yaml", "- name: API_TOKEN\n  value: zq9-fake-N4\n", 2, "[0].value", "svc-api_token")]
     // Safety: the positional name.
     [InlineData("stored pair name (rule 3)", "svc.yaml", "password: OAUTH_TOKEN_X\nenv:\n  - name: OAUTH_TOKEN_X\n    value: zq9-fake-H8\n", 4,
         "env[0].value", "svc-env-0-value")]

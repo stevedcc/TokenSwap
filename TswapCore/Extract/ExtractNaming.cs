@@ -107,7 +107,9 @@ public static class ExtractNaming
                 tail = Tail(keys, budget);
                 if (tail.Count == 0)
                 {
-                    var cut = lastKey.Text[^budget..].TrimStart('-', '_');
+                    // Here |P'| <= 12 and C (an int's "-N") is at most 11 characters, so budget >= 31; the clamp only keeps the
+                    // index valid should that ever change (review MiMo M1: no input reaches it, so it has no test row).
+                    var cut = lastKey.Text[^Math.Max(budget, 1)..].TrimStart('-', '_');
                     tail = [cut.Length == 0 ? new(RedactedPartKind.Generated, "x")
                         : redaction.Matches(cut) ? new(RedactedPartKind.Generated, "key")
                         : lastKey with { Text = cut }];

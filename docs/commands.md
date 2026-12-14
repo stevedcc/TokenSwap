@@ -1405,9 +1405,9 @@ silenced such as `${VAR}`), made only of ASCII letters with single `.`, `_` or `
 that an ordinary key's text or name form spells (`grafana.ini` beside `nameOverride: grafana`, `DB.Password` beside
 `note: db-password`), which is printed as that key in the path and in the name; a sibling `name:` or `key:` of up to
 64 letters and digits with `.`, `_` or `-` between that is itself an undetected secret, which is printed in the name
-of the `value` beside it; an undetected value spelled across two or more key segments of which at least one is an
-ordinary key, mixed or all ordinary (`db.pass` beside keys `db` and `pass`), which is printed in the path and the
-name; and file and folder names, which are printed as they are.
+of the `value` beside it; an undetected or silenced value spelled across two or more key segments of which at least
+one is an ordinary key, mixed or all ordinary (`db.pass` beside keys `db` and `pass`), which is printed in the path and
+the name; and file and folder names, which are printed as they are.
 
 **The report and `--json`.** Each file with something to say gets a block (`✓` would convert, `⚠` left in place, `?`
 suspicious), then the summary, a warning when the files are in a git work tree (rewriting them doesn't remove the
