@@ -86,4 +86,25 @@ public class ExtractNamingShapesTests
         "env[0].value", "svc-env-0-value")]
     public void PairName_NamesTheValue(string caseName, string file, string text, int line, string keyPath, string name) =>
         Expect(file, text, line, keyPath, name, caseName);
+
+    // ---------------------------------------------------------------- Task 5: setting values never redact a key (B5b item 1)
+
+    /// <summary>
+    /// A setting (B5b's <c>ItemAction.Setting</c>, Hits None) is a plain member, never a secret one, so its value
+    /// (<c>basic</c>) doesn't redact the ordinary key <c>basicAuth</c> that contains it.
+    /// </summary>
+    [Fact]
+    public void ASettingValue_DoesNotRedactAnOrdinaryKey()
+    {
+        using var f = new ScanFixture();
+        const string file = "app/values.yaml";
+        f.Write(file, "auth:\n  token_type: basic\n  token: zq9-fake-P4\nbasicAuth:\n  password: zq9-fake-Q5\n");
+        var report = f.Json(file);
+        Assert.True(ScanFixture.Items(report).All(i => i.GetProperty("line").GetInt32() != 2), "token_type is no item (not converted)");
+        Assert.True(report.GetProperty("possiblySettings").EnumerateArray().Any(e => e.GetProperty("keyPath").GetString() == "auth.token_type"),
+            "token_type is suggested as a setting");
+        var (keyPath, name) = At(f, file, 5);
+        Assert.True(keyPath == "basicAuth.password", "setting: key path");
+        Assert.True(name == "app-values-basicauth-password", "setting: name");
+    }
 }
