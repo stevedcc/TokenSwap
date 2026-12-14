@@ -39,10 +39,11 @@ Decision 1 was made because of an over-redaction. The base64url form `Ig` of `"`
 **Decision (the owner's, 2026-12-14; scope settled from the brief review).**
 - An embedded block's inner value always joins S as its **raw text**, whatever its length, as do its
   `ValueShapes.Copies`.
-- For an inner value **shorter than 4 characters**, `OutputRedaction` matches only that raw text and those copies. It
-  matches **none of the derived forms** (whitespace-stripped, base64, base64url, NFC/NFD).
-  - The rule is keyed on the **source value's length**, not the form's: `Ig==` is 4 characters but comes from a
-    1-character value.
+- For each such member text (the raw inner value or one of its copies) **shorter than 4 characters**, `OutputRedaction`
+  matches that text, its name forms and its NFC/NFD spellings, but **not its base64 or base64url forms**.
+  - The rule is keyed on the **member text's own length**, not the form's. `Ig==` is 4 characters but comes from a
+    1-character value. A 3-character copy (`ABC` from `%41%42%43`) gets the rule too, even though its source is longer.
+  - Today's copy-length filter (`.Where(t => t.Length >= 4)`) goes: every copy joins S under the rule above.
 - **Scope: embedded inner values only.** A stored secret's forms, and B5a's other member classes (N, quiet), are
   matched exactly as today, whatever their length. `OutputRedaction` is B5a's shared class; change only what this
   scope needs.
@@ -81,14 +82,20 @@ field. One rule, in dry and real runs alike:
 | a marker fits | converted, marker written (B5d, unchanged) |
 | no marker fits | stored as a secret under its usual name, left in place with its usual reason, **no field** |
 
-The attach entry's note, by today's verdict at that location:
+The attach entry's note for a **non-suggestion named by full location**, by today's verdict at that location. A
+suggestion keeps B5d decision 5: `--convert` gives it `convert-option` under any entry.
 
 | Today's entry note | With `--convert` |
 |---|---|
 | would-attach (no note today; the field would be written) | `convert-option` (this item's change) |
 | `never-suggest`, `no-shape`, `no-target`, `value-changed`, `not-a-setting-key` | unchanged, as B5d decided |
 
-- **The MAC check is not part of the rule.** It is consulted only in a real run, and the dry run must agree.
+- **The MAC check decides no outcome.** With `--convert`, the value is stored and no field is written whether the MAC
+  matches or not. The note still follows today's verdict. So a real run still MAC-checks and may give `value-changed`,
+  where the dry run shows `convert-option`, just as without `--convert` the dry run shows would-attach there.
+- **Trap:** some never-suggest causes are known only through the run's redaction: a path segment or field name it
+  matches, or a value holding a stored or planned value. Decide the note where today's verdict is made, after the
+  redaction, not earlier in the conversion step.
 - Every other B5d outcome stays as it is: for example, a value already converted, an excluded shape, and a run
   without `--convert`.
 - Once stored, `tswap redact` masks the value by fingerprint. A field would not be masked.
@@ -102,6 +109,8 @@ The attach entry's note, by today's verdict at that location:
   - exit 3;
   - dry run and real run agree.
   Without `--convert`, a real run attaches the field, as today.
+- The same shape under entries whose verdict is `no-shape`, `no-target` and `value-changed` (another MAC): stored, no
+  field, the note unchanged, with and without `--convert`.
 - **Break-it-once:** restore today's rule. This row must fail on "field written".
 - **Docs:** update the `--convert` paragraphs in `docs/commands.md` (`:1405-1419`: "where it can't, it stays left in
   place as without `--convert`", and the attach-entry sentence) to the rule above.
@@ -118,14 +127,15 @@ the clause carries item 2's rule.
 
 - **The throw:** pin it with a direct unit call on a hand-built judgement. B5b did the same for
   `AttachFieldsTests.ASettingHoldingASecret_IsAnInternalError`.
-- **The clause:** a scan row under an entry whose note is `never-suggest`, e.g. a `k8s-data` value or a random-looking
-  K-only value in a flow mapping. Its outcome is identical with and without `--convert`: stored, left in place, note
-  `never-suggest`. That follows from item 2's second table.
-  - A hand-built judgement used here must carry a real never-suggest cause (a PIN word on its path, a random-looking
-    value, a Kubernetes hit). Without one it is item 2's would-attach case.
-- Reword the comment at `ExtractConversion.cs:59-62`. The clause covers `never-suggest`, `no-shape`, `no-target` and
-  would-attach.
-- **Break-it-once:** remove each guard, and its pin must fail.
+- **The clause:** after item 2 it is pinned by item 2's row. Its break-it-once is item 2's: restore today's rule, and
+  that row fails on "field written".
+- **A `never-suggest` row:** a scan row under an entry whose note is `never-suggest`, e.g. a `k8s-data` value or a
+  random-looking K-only value in a flow mapping. Its outcome is identical with and without `--convert`: stored, left
+  in place, note `never-suggest`. That follows from item 2's second table. Its break-it-once: give every value named
+  by `--convert` the `convert-option` note whatever today's note is, and the row fails on its note.
+- Reword the comment at `ExtractConversion.cs:59-62`. The clause covers `never-suggest`, `no-shape`, `no-target`,
+  `value-changed` and would-attach.
+- **The throw's break-it-once:** remove it, and its pin must fail.
 
 ## Item 4: pass 2's setting rule judges an inner key at the inner path
 
@@ -134,7 +144,8 @@ the clause carries item 2's rule.
 capability word on the **outer** key turns off the setting silence in pass 2 only (MiMo M2 on B5c). The direction is
 fail-closed.
 
-**Decision.** Pass 2 judges at the same path pass 1 uses for that inner scalar.
+**Decision.** Pass 2 judges at the same path pass 1 uses for that inner scalar. For pass 2's `name:`/`value:` pair
+form, which has no pass-1 equivalent, you choose the path and record the ruling in the commit.
 
 **Tests.** Each row must be judged by D5's **second pass**, so it must have:
 - at least two config lines that are not YAML, using template lines or an INI section header as B5c's
