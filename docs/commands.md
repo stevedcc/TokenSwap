@@ -1423,9 +1423,10 @@ its position (`--convert's value at position 2 …`), never its text; an ID the 
 asks which to store: IDs separated by spaces or tabs, `all` (every suggestion listed; a setting an attach entry kept
 isn't listed), or Enter (or the end of input) for none. Any other answer is asked once more; a second stops the run
 with nothing written, exit 1. The run then scans again with the IDs chosen; if a file changed meanwhile so that a
-chosen ID is gone, it stops with nothing written (`A file changed while you were choosing …`). A script, a pipe or an
-agent is never asked: with either stream redirected, `--json`, `--convert` or `--dry-run` nothing is read from
-standard input.
+chosen ID is gone, it stops with nothing written (`A file changed while you were choosing …`). The prompt appears only
+when standard input and standard output are both terminals: with either stream redirected, `--json`, `--convert` or
+`--dry-run` nothing is read from standard input. An agent should run `extract --json` (or give it standard input from
+`/dev/null`), which never asks, as the agent prompt (`tswap prompt`) says.
 
 **Attaching a setting.** Where the operator's rules are applied (Linux and macOS) and hold an `attach_settings` entry
 for a location, a real run keeps that value in place and writes it as a field on the secret beside it, instead of
