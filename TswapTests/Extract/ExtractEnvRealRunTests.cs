@@ -23,10 +23,10 @@ public sealed class ExtractEnvRealRunTests : IDisposable
         DirectoryOwnerMatcher.ReplaceCallsForTests = null;
     }
 
-    private static readonly string[] Values =
+    internal static readonly string[] Values =
         ["B5C-VAL-a1b2c3d4", "B5C-VAL-e5f6a7b8", "B5C-VAL-c9d0e1f2", "B5C-VAL-13243546", "B5C-VAL-5768798a"];
 
-    private static readonly string Compose =
+    internal static readonly string Compose =
         "services:\n  app:\n    environment:\n" +
         $"      - DB_PASSWORD={Values[0]}\n" +
         $"      - \"API_TOKEN={Values[1]}\"\n" +
@@ -41,11 +41,11 @@ public sealed class ExtractEnvRealRunTests : IDisposable
 
     private static void NoValue((int Exit, string Out, string Err) run, string row) => ExtractVaultTests.NoValue(run, row, Values);
 
-    private static string Sha(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+    internal static string Sha(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
     private static string Sha(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
 
-    private static readonly Regex InsertedMarker = new(@"  # tswap: [A-Za-z0-9_:-]+", RegexOptions.CultureInvariant);
+    internal static readonly Regex InsertedMarker = new(@"  # tswap: [A-Za-z0-9_:-]+", RegexOptions.CultureInvariant);
 
     private static List<(string Action, string? Reason)> Items(string json) =>
         [.. ScanFixture.Items(JsonDocument.Parse(json).RootElement)

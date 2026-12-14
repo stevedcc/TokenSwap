@@ -248,5 +248,51 @@ namespace TswapTests
             Assert.True(values.Contains("B5C-VAL-c6d7e8f9"), "the wordless marker");
             Assert.True(!_pty.Output.ToString().Contains("B5C-VAL-0a1b2c3d", StringComparison.Ordinal), "redacted");
         }
+
+        /// <summary>
+        /// Review GLM M3: a file extract wrote (the real run over Compose list entries) filled through run's {{@file}}, as
+        /// the brief words it; ExtractEnvRealRunTests.RealRun_RoundTrip keeps the apply round trip. The secrets are
+        /// ingested here under the names extract's markers carry (extract's own vault is the ScanFixture's).
+        /// </summary>
+        [Fact]
+        public void RunFileToken_AnExtractWrittenEnvFile_FillsBackToTheOriginal()
+        {
+            var values = TswapTests.Extract.ExtractEnvRealRunTests.Values;
+            var compose = TswapTests.Extract.ExtractEnvRealRunTests.Compose;
+            string written;
+            using (var scan = new TswapTests.Extract.ScanFixture())
+            {
+                var path = scan.Write("docker-compose.yml", compose);
+                var run = scan.Run("docker-compose.yml");
+                TswapTests.Extract.ExtractVaultTests.NoValue(run, "extract", values);
+                Assert.True(run.Exit == 0, "extract exits 0");
+                written = File.ReadAllText(path);
+            }
+            // The converted lines, in file order, hold the values in Values' order (ExtractEnvRealRunTests.Compose).
+            var markers = System.Text.RegularExpressions.Regex.Matches(written, @"# tswap: ([a-z0-9_-]+)(:env|:plain)?$",
+                System.Text.RegularExpressions.RegexOptions.Multiline);
+            Assert.True(markers.Count == values.Length, "one marker per value");
+            for (var i = 0; i < values.Length; i++)
+            {
+                if (markers[i].Groups[2].Value == ":plain")
+                    IngestWith(markers[i].Groups[1].Value, values[i], "--field", "plain-type=str/str");
+                else
+                    IngestWith(markers[i].Groups[1].Value, values[i]);
+            }
+            Assert.True(markers.Cast<System.Text.RegularExpressions.Match>().Count(m => m.Groups[2].Value == ":env") == 4, "four env markers");
+            WriteFile("docker-compose.yml", written);
+            string? copy = null;
+            _pty.During = argv => copy = File.ReadAllText(CopyPath(argv));
+            _pty.Child = _ => "db is " + values[0] + "\n";
+
+            var (exit, _, _) = Run("run", "mytool", "-f", "{{@docker-compose.yml}}");
+
+            Assert.True(exit == 0, "run exits 0");
+            Assert.True(copy is not null, "the copy was written");
+            var cut = TswapTests.Extract.ExtractEnvRealRunTests.InsertedMarker.Replace(copy!.ReplaceLineEndings("\n"), "");
+            Assert.True(TswapTests.Extract.ExtractEnvRealRunTests.Sha(cut) == TswapTests.Extract.ExtractEnvRealRunTests.Sha(compose),
+                "the filled copy, markers cut out, is the original");
+            Assert.True(!_pty.Output.ToString().Contains(values[0], StringComparison.Ordinal), "redacted");
+        }
     }
 }
