@@ -49,6 +49,8 @@ public sealed class EmbeddedConfigTests
         { "folded", $"extra: >\n  password: {V}\n  other: x\n", "extra", [] },
         { "templated", $"extraEnvVars: |\n  {{{{- if .Values.x }}}}\n  - name: X_TOKEN\n    value: {V}\n  {{{{- end }}}}\n", "extraEnvVars", ["X_TOKEN"] },
         { "embedded Secret", $"manifest: |\n  kind: Secret\n  stringData:\n    url: {V}\n", "manifest", [] },
+        // Owner decision 2026-12-14 (GLM M1): template-only lines count toward pass 2's gate.
+        { "templated, one static line", $"extraConfig: |\n  {{{{- if .Values.x }}}}\n  DB_PASSWORD: {V}\n  {{{{- end }}}}\n", "extraConfig", ["DB_PASSWORD"] },
         { "ini, one quote", "configuration: |\n  [db]\n  user = app\n  password = \"\n", "configuration", [] },
     };
 
@@ -85,6 +87,7 @@ public sealed class EmbeddedConfigTests
         { "ini, empty quotes", "configuration: |\n  [db]\n  user = app\n  password = \"\"\n", "" },
         { "a block under password:", $"password: |\n  {V}\n", "left-in-place|block" },
         { "V on the outer block", $"application: |\n  spring.datasource.password={V}\n", "left-in-place|block" },
+        { "templated, one non-secret line", "extraConfig: |\n  {{- if .Values.x }}\n  MODE: batch\n  {{- end }}\n", "" },
         { "only non-secret keys", "config: |\n  mode: batch\n  level: info\n", "" },
     };
 

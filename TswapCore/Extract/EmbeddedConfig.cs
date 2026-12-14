@@ -80,8 +80,10 @@ public static class EmbeddedConfig
         var nonBlank = lines.Where(l => l.Length > 0).ToList();
         if (nonBlank.Count < 2)
             return (false, []);
-        var judged = nonBlank.Where(l => !CommentLine.IsMatch(l) && !TemplateOnly.IsMatch(l)).ToList();
-        var config = judged.Count(l => ConfigLine.IsMatch(l) || SectionHeader.IsMatch(l));
+        // Owner decision 2026-12-14 (GLM M1): a template-only line counts toward the gate as a config line, so a templated
+        // block whose one other line is a static secret is judged; values are still only counted from name/value lines.
+        var judged = nonBlank.Where(l => !CommentLine.IsMatch(l)).ToList();
+        var config = judged.Count(l => ConfigLine.IsMatch(l) || SectionHeader.IsMatch(l) || TemplateOnly.IsMatch(l));
         if (config < 2 || config * 2 < judged.Count)
             return (false, []);
         var values = new List<string>();
