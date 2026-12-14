@@ -402,6 +402,8 @@ public sealed class ExtractInvariantTests
         "applied", "none", "ignored", "unverified", "unsupported", "url", "number", "boolean", "identifier", "host", "kubernetes-type",
         "not-storable", "excluded-shape", "k8s-data", "marker-text", "ambiguous-number", "flow", "position", "block", "key",
         "not-in-file", "not-a-setting-key", "never-suggest", "no-shape", "no-target",
+        // Brief B5d (#557), decision 5: an attach entry at a suggestion --convert stores.
+        "convert-option",
         "git-folder", "symlink", "excluded", "unreadable", "crash-temporary", "helm-template", "config-like", "unsupported-type",
         "hard-link", "not-owner", "read-only", "too-large", "not-utf8", "parse-error", "too-deep", "internal-error",
         // Brief B3a (owner-sanctioned 2026-12-07): what a dry run can now print.
@@ -419,7 +421,8 @@ public sealed class ExtractInvariantTests
         // Brief B3a (owner-sanctioned 2026-12-07, round 2): name, carried by consumers-skipped.
         // Brief B3a (owner-sanctioned 2026-12-07, round 5): copies, carried by the outcome notes.
         ["notes"] = ["code", "path", "line", "keyPath", "document", "duplicate", "reason", "name", "copies"],
-        ["possiblySettings"] = ["path", "line", "keyPath", "document", "duplicate", "name", "shape", "rule", "ruleNote"],
+        // Brief B5d (#557), decision 1: each suggestion's ID and the option that would store it.
+        ["possiblySettings"] = ["path", "line", "keyPath", "document", "duplicate", "name", "shape", "rule", "ruleNote", "id", "convert"],
         ["summary"] = ["converted", "new", "reused", "leftInPlace", "notStored", "suspicious", "filesRead", "filesNotRead", "otherFilesNotRead"],
     };
 
@@ -447,6 +450,10 @@ public sealed class ExtractInvariantTests
                     Assert.True(Regex.IsMatch(s, "\\Asudo tswap extract rule add attach-setting '\u0001[^\u0002]*\u0002'\\z"), $"{label}: a rule isn't marked");
                 else if (p.Name == "ruleNote")
                     Assert.True(RuleNotes.Contains(TemplateForm.Of(s)), $"{label}: ruleNote isn't fixed text");
+                else if (p.Name == "id")
+                    Assert.True(Regex.IsMatch(s, "\\As-(?:[0-9a-f]{4}|[0-9a-f]{8}|[0-9a-f]{16}|[0-9a-f]{64})\\z"), $"{label}: an id isn't a generated ID");
+                else if (p.Name == "convert")
+                    Assert.True(Regex.IsMatch(s, "\\A--convert s-(?:[0-9a-f]{4}|[0-9a-f]{8}|[0-9a-f]{16}|[0-9a-f]{64})\\z"), $"{label}: a convert isn't the option");
                 else if (p.Name == "operatorRulesReason")
                     Assert.True(RulesReasons.Contains(TemplateForm.Of(s)), $"{label}: operatorRulesReason isn't fixed text");
                 else
@@ -489,6 +496,31 @@ public sealed class ExtractInvariantTests
 
     private static readonly HashSet<string> RuleNotes = ReportTemplates.RulesReasons().Select(ReportTemplates.NotAppliedHere)
         .Append(ReportTemplates.MacOsNote).Append(ReportTemplates.NoRuleNote).Append(ReportTemplates.NoTargetNote).Select(TemplateForm.Template).ToHashSet();
+
+    /// <summary>
+    /// Round 1 (MiMo M1): IDs widened past 16 (to the whole hash, 64 hex: two suggestions equal in their first 8 bytes)
+    /// pass the --json invariant too.
+    /// </summary>
+    [Fact]
+    public void IdsWidenedTo64_PassTheJsonInvariant()
+    {
+        using var run = new Run();
+        var f = run.Fixture;
+        f.Write("a.yaml", ConvertTests.Chart);
+        SuggestionIds.HashForTests = ConvertTests.Collide([0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89], "token_url", "token_ttl");
+        try
+        {
+            var (_, json, _) = f.Run("--dry-run", "--json", "a.yaml");
+            var report = JsonDocument.Parse(json).RootElement;
+            var ids = report.GetProperty("possiblySettings").EnumerateArray().Select(x => x.GetProperty("id").GetString()!).ToList();
+            Assert.True(ids.Count(id => id.Length == 66) == 2, "not two widened to 64");
+            CheckJson(report, "widened to 64");
+        }
+        finally
+        {
+            SuggestionIds.HashForTests = null;
+        }
+    }
 
     [Fact]
     public void TheCorpus_HoldsEveryInvariant()

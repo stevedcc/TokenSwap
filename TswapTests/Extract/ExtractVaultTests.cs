@@ -460,7 +460,7 @@ public sealed class ExtractVaultTests
     }
 
     /// <summary><paramref name="name"/> rotated (burned first), with a stale copy of its older record left beside it.</summary>
-    private static void StaleCopy(ScanFixture f, string name)
+    internal static void StaleCopy(ScanFixture f, string name)
     {
         const string Copy = ".sync-conflict-20261114-162020-ABCDEF";
         f.Machine.Ok("v0-marker-value", "ingest", name);

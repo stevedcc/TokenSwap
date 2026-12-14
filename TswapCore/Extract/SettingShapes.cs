@@ -69,6 +69,9 @@ public static class SettingShapes
     /// <summary>Brief B5b (#557), item 1: the judgement a setting would have had (its stored outcome), else the item's own.</summary>
     public static Judgement Effective(ExtractItem item) => item.Judgement.StoredOutcome ?? item.Judgement;
 
+    /// <summary>Brief B5d (#557), decision 5: an attach entry's reason at a suggestion <c>--convert</c> stores.</summary>
+    public const string ConvertOption = "convert-option";
+
     /// <summary>Brief B5b (#557), item 1: the note in place of the rule line of a setting with no target.</summary>
     public const string NoTargetNote = "(no secret beside it to attach to)";
 
@@ -472,9 +475,16 @@ public static class SettingShapes
     /// Brief B3c (#171), D5.7 (controller ruling 2026-12-08): the value scalar a parsed key part names in a read file (its
     /// path, document and duplicate ordinal), the lookup <see cref="Verdicts"/> makes; null when there is none.
     /// </summary>
-    public static ScannedScalar? ScalarAt(ScannedFile file, AttachEntry.KeyPartValue part) =>
-        file.Entry.Result!.Scalars.FirstOrDefault(s => !s.IsKey && s.Document == part.Document && SamePath(s.Path, part)
-            && Duplicate(file, s) == part.Ordinal);
+    public static ScannedScalar? ScalarAt(ScannedFile file, AttachEntry.KeyPartValue part) => ScalarAt(file.Entry, part);
+
+    /// <summary>Brief B5d (#557), decision 3: <see cref="ScalarAt(ScannedFile, AttachEntry.KeyPartValue)"/> over a read entry.</summary>
+    internal static ScannedScalar? ScalarAt(InputEntry entry, AttachEntry.KeyPartValue part) =>
+        entry.Result!.Scalars.FirstOrDefault(s => !s.IsKey && s.Document == part.Document && SamePath(s.Path, part)
+            && Duplicate(entry, s) == part.Ordinal);
+
+    /// <summary>Brief B5d (#557), decision 3: the path's elements equal the key part's (a split env entry's path too).</summary>
+    internal static bool SamePath(KeyPath path, AttachEntry.KeyPartValue part) =>
+        path.Segments().Select(s => new AttachEntry.Element(s.Text, s.Index)).SequenceEqual(part.Elements);
 
     /// <summary>
     /// Brief B3c (#171), D5.7 (controller ruling 2026-12-08): whether <paramref name="scalar"/>'s line holds a valid tswap
@@ -482,6 +492,9 @@ public static class SettingShapes
     /// included): YAML, a marker comment on the scalar's last line; JSON, the value a marker string with <c>json</c>.
     /// </summary>
     public static bool HoldsMarker(ScannedFile file, ScannedScalar scalar) => MarkerOf(file.Entry, scalar) is not null;
+
+    /// <summary>Brief B5d (#557), decision 3: <see cref="HoldsMarker(ScannedFile, ScannedScalar)"/> over a read entry.</summary>
+    internal static bool HoldsMarker(InputEntry entry, ScannedScalar scalar) => MarkerOf(entry, scalar) is not null;
 
     /// <summary>The marker on <paramref name="scalar"/>'s line (YAML) or in its value (JSON), or null.</summary>
     private static System.Text.RegularExpressions.Match? MarkerOf(InputEntry entry, ScannedScalar scalar)
@@ -510,7 +523,7 @@ public static class SettingShapes
     /// <c>no-target</c>), or none. <c>value-changed</c> is not decided here (D3). Empty unless the rules are applied.
     /// </summary>
     internal static IReadOnlyList<AttachVerdict> Verdicts(IReadOnlyList<ExtractItem> items, IReadOnlyList<ScannedFile> files,
-        OperatorRules rules, OutputRedaction redaction, IExtractVault vault)
+        OperatorRules rules, OutputRedaction redaction, IExtractVault vault, IReadOnlyDictionary<object, string>? overrides = null)
     {
         var verdicts = new List<AttachVerdict>();
         if (rules.Status is not OperatorRulesStatus.Applied)
@@ -530,6 +543,12 @@ public static class SettingShapes
                 }
                 var item = items.FirstOrDefault(i => ReferenceEquals(i.Scalar, scalar));
                 IReadOnlyList<Target> targets = [];
+                // Brief B5d (#557), decision 5: a converted value's reason is given (convert-option, or today's).
+                if (overrides is not null && overrides.TryGetValue(scalar, out var given))
+                {
+                    verdicts.Add(new AttachVerdict(entry, file, item, scalar, targets, given));
+                    continue;
+                }
                 var reason = LocationVerdict(item, scalar, items, redaction, vault)
                     ?? ((targets = AttachTargets(item!, items, redaction, vault)).Count == 0 ? "no-target" : null);
                 verdicts.Add(new AttachVerdict(entry, file, item, scalar, targets, reason));
@@ -570,14 +589,11 @@ public static class SettingShapes
         }
     }
 
-    private static bool SamePath(KeyPath path, AttachEntry.KeyPartValue part) =>
-        path.Segments().Select(s => new AttachEntry.Element(s.Text, s.Index)).SequenceEqual(part.Elements);
-
-    private static int Duplicate(ScannedFile file, ScannedScalar scalar)
+    private static int Duplicate(InputEntry entry, ScannedScalar scalar)
     {
         var text = KeyPathText.Canonical(scalar.Path);
         var n = 0;
-        foreach (var s in file.Entry.Result!.Scalars)
+        foreach (var s in entry.Result!.Scalars)
         {
             if (s.IsKey || s.Document != scalar.Document || KeyPathText.Canonical(s.Path) != text)
                 continue;

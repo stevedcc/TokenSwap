@@ -71,6 +71,9 @@ internal static class ReportTemplates
         "Possibly settings (left in the file, not stored as secrets; the rule shown lets the operator keep one as a field on the secret beside it):";
     public const string SettingLine = "  <x> line <n>: <x> ({0})";
 
+    /// <summary>Brief B5d (#557), decision 1: a suggestion's ID and the option that would store it (both generated).</summary>
+    public const string ConvertLine = "    <x>: to store it as a secret, run extract with --convert <x>";
+
     /// <summary>Brief B5b (#557), item 1: a setting with no target: the JSON <c>ruleNote</c>, and (indented) the text line.</summary>
     public const string NoTargetNote = SettingShapes.NoTargetNote;
     public const string NoTargetLine = "    " + NoTargetNote;
@@ -197,6 +200,8 @@ internal static class ReportTemplates
         ["no-target"] = "no secret sits beside it",
         // Brief B3b (#171), D7: a real run's MAC check.
         ["value-changed"] = "the value, or the vault key, differs from the one typed at rule add; if the setting is right, add the location again",
+        // Brief B5d (#557), decision 5: --convert wins over the entry for that run.
+        [SettingShapes.ConvertOption] = "--convert stores this value as a secret in this run",
     };
 
     /// <summary>
@@ -244,7 +249,7 @@ internal static class ReportTemplates
         {
             FileHeader, ConvertedNew, ConvertedRun, ConvertedCapability, ConvertedVault, ConvertedVaultBurned, ConvertedPrevious,
             ConvertedPreviousBurned, SetAside, ConsumersSkipped, WouldAttach, NotStored, Suspicious, NoteNotInFile,
-            SettingsHeading, RuleLine, NoTargetLine, GitWarning, DryRunLine, "",
+            SettingsHeading, ConvertLine, RuleLine, NoTargetLine, GitWarning, DryRunLine, "",
         };
         foreach (var (reason, sentence) in ReasonSentences)
         {
@@ -328,6 +333,11 @@ internal static class ReportTemplates
             ExtractWrite.PartialLine(0, 0, 0),
             // Brief B3a (#171), D1 (B6's D8a): the vault's held lines withheld when the matcher was never built.
             Commands.ExtractCommand.WithheldLine("tswap", 0),
+            // Brief B5d (#557), decision 6: the prompt's lines.
+            "Possibly settings, left in the files and not stored unless you choose them:",
+            "  <x>  <x> line <n>: <x>",
+            "Store any as secrets? Type their IDs separated by spaces, 'all' for every one listed, or press Enter for none:",
+            "That isn't IDs from the list separated by spaces, 'all', or nothing; one more try.",
         };
         string[] probe =
         [
@@ -420,10 +430,18 @@ internal static class ReportTemplates
 
     private static List<string> BuildExceptions()
     {
-        const string ScanUsage = "Usage: tswap extract [--dry-run] [--json] [--prefix P] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text> | extract rule set ptrace-check <setting> | extract rule move attach-setting <old> <new>";
+        const string ScanUsage = "Usage: tswap extract [--dry-run] [--json] [--prefix P] [--convert <ID,...|all|location> ...] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text> | extract rule set ptrace-check <setting> | extract rule move attach-setting <old> <new>";
         var lines = new List<string>
         {
             Commands.ExtractCommand.PrivilegeRefusal, Commands.ExtractCommand.PrefixEmpty, ScanUsage,
+            // Brief B5d (#557), decision 2: --convert's errors (a position, never the typed text).
+            ConvertRequest.NotAnId(0), ConvertRequest.LocationNotAlone(0), ConvertRequest.MalformedLocation(0, "<r>"), ConvertRequest.AllMixed(0),
+            ConvertRequest.UnknownId(0),
+            // Brief B5d (#557), decision 3: a full location's refusals (an env entry's ID a generated hole).
+            ConvertRequest.NamesNothing(0), ConvertRequest.HoldsMarker(0), ConvertRequest.NeverStores(0), ConvertRequest.CantStore(0),
+            ConvertRequest.EnvEntryWithId(0, X), ConvertRequest.EnvEntryStored(0), ConvertRequest.EnvEntryNoId(0),
+            // Brief B5d (#557), decision 6: the prompt's errors.
+            ExtractConvertPrompt.TwoBadAnswers, ConvertRequest.ChangedWhileChoosing,
             // Brief B3a (#171), D11: the real run's texts; DryRunOnly is gone.
             string.Format(ExtractPlan.VerifyFailedFormat, "<x>"),
             "The vault changed while extract ran ('<x>'); nothing was written. Run extract again.", ExtractWrite.VaultStageFailed,

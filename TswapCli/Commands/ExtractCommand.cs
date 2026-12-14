@@ -15,7 +15,7 @@ internal sealed class ExtractCommand : ICliCommand
     public string Name => "extract";
 
     public string HelpUsage =>
-        "extract [--dry-run] [--json] [--prefix P] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text> | extract rule set ptrace-check <setting> | extract rule move attach-setting <old> <new>";
+        "extract [--dry-run] [--json] [--prefix P] [--convert <ID,...|all|location> ...] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text> | extract rule set ptrace-check <setting> | extract rule move attach-setting <old> <new>";
 
     public string Description => "Find secrets in YAML and JSON files (never prints a value)";
 
@@ -32,6 +32,9 @@ internal sealed class ExtractCommand : ICliCommand
 
     /// <summary>Test seam (B3a): handed each scan's result (the planned values and records are internal to the tests).</summary>
     internal static Action<ExtractScanResult>? ResultObserverForTests;
+
+    /// <summary>Brief B5d (#557), decision 6: test seam, called after the prompt's answer and before the second scan.</summary>
+    internal static Action? AfterPromptForTests;
 
     /// <summary>The file facts (null: the real ones; tests set it in <c>StaticSeamCollection</c> and reset it in <c>finally</c>).</summary>
     internal static IExtractFileFacts? FileFactsForTests;
@@ -102,7 +105,7 @@ internal sealed class ExtractCommand : ICliCommand
     {
         if (ctx.ElevationLookup?.Invoke() ?? Environment.IsPrivilegedProcess)
             throw new TswapException(PrivilegeRefusal);
-        var (dryRun, json, prefix, paths) = Options(ctx, args);
+        var (dryRun, json, prefix, paths, convert) = Options(ctx, args);
         var store = ctx.Storage as RecordVaultStore ?? throw new TswapException("This command needs a record vault.");
         // D1 (GLM r5 C-1): the vault's own lines are held from before the unlock and through the vault write, as B6's D8a.
         var held = new HeldOutput();
@@ -131,9 +134,21 @@ internal sealed class ExtractCommand : ICliCommand
                 var vault = new ExtractVaultView(view, keys, matcher, attachKey);
                 var who = FieldWhoSource.Current(ctx, "extract");
                 var request = new ExtractRequest(paths, ctx.Env.CurrentDirectory(), prefix, Facts, line => ctx.Console.Error.WriteLine(line))
-                    { Vault = vault, RealRun = !dryRun, Who = who, AttachWho = id => FieldWhoSource.Current(ctx, "extract:" + id) };
+                    { Vault = vault, RealRun = !dryRun, Who = who, AttachWho = id => FieldWhoSource.Current(ctx, "extract:" + id), Convert = convert };
                 var result = ExtractScan.Run(request);
                 planned = result.Planned;
+                // Brief B5d (#557), decision 6: on a terminal, the suggestions may be chosen; the scan then runs again with
+                // the chosen IDs (its own ID map; rule warnings once: the first scan printed them). Nothing was printed yet.
+                if (ExtractConvertPrompt.Asks(ctx.Console, dryRun, json, convert, result)
+                    && ExtractConvertPrompt.Ask(ctx.Console, result) is { Count: > 0 } chosen)
+                {
+                    AfterPromptForTests?.Invoke();
+                    planned = null;
+                    result.Planned?.Dispose();
+                    var targets = chosen.Select(id => new ConvertTarget(0, id, null)).ToList();
+                    result = ExtractScan.Run(request with { Warn = static _ => { }, Convert = new ConvertRequest(false, targets) { FromPrompt = true } });
+                    planned = result.Planned;
+                }
                 ResultObserverForTests?.Invoke(result);
                 // D1.10: the whole report rendered before anything is written: as a real run prints it if every write succeeds.
                 var report = Render(result, json, new Rendering(!dryRun, null), 1);
@@ -324,12 +339,16 @@ internal sealed class ExtractCommand : ICliCommand
     public static string WithheldLine(string prefix, int count) =>
         $"⚠ {count} vault notice(s) withheld: tswap couldn't check them for stored values. Run '{prefix} conflicts' to see them.";
 
-    /// <summary>D1.3: <c>--dry-run</c>, <c>--json</c> and <c>--prefix P</c>, strictly, anywhere before <c>--</c>.</summary>
-    private (bool DryRun, bool Json, string? Prefix, List<string> Paths) Options(CommandContext ctx, string[] args)
+    /// <summary>
+    /// D1.3: <c>--dry-run</c>, <c>--json</c> and <c>--prefix P</c>, strictly, anywhere before <c>--</c>. Brief B5d (#557),
+    /// decision 2: <c>--convert V</c>, repeatable, parsed whole before the vault opens (an error names a position only).
+    /// </summary>
+    private (bool DryRun, bool Json, string? Prefix, List<string> Paths, ConvertRequest? Convert) Options(CommandContext ctx, string[] args)
     {
         bool dryRun = false, json = false, rest = false;
         string? prefix = null;
         var paths = new List<string>();
+        var converts = new List<string>();
         UsageException Usage() => new($"{ctx.Prefix} {HelpUsage}");
         for (var i = 0; i < args.Length; i++)
         {
@@ -356,6 +375,10 @@ internal sealed class ExtractCommand : ICliCommand
                     if (prefix is not null || i + 1 >= args.Length) throw Usage();
                     prefix = args[++i];
                     break;
+                case "--convert":
+                    if (i + 1 >= args.Length) throw Usage();
+                    converts.Add(args[++i]);
+                    break;
                 default:
                     if (arg.StartsWith('-')) throw Usage();
                     paths.Add(arg);
@@ -366,7 +389,7 @@ internal sealed class ExtractCommand : ICliCommand
             throw Usage();
         if (prefix is not null && OutputRedaction.NameForm(prefix).Length == 0)
             throw new TswapException(PrefixEmpty);
-        return (dryRun, json, prefix, paths);
+        return (dryRun, json, prefix, paths, converts.Count > 0 ? ConvertRequest.Parse(converts) : null);
     }
 
     /// <summary>D12: 3 for any item left in place; 2 for a suspicious item, a file not read, or rules ignored or unverified; else 0.</summary>
@@ -531,6 +554,9 @@ internal sealed class ExtractCommand : ICliCommand
                     : string.Format(ReportTemplates.RuleNoteLine, suggestion.RuleNote);
                 foreach (var w in result.WouldAttach.Where(w => w.Setting == suggestion.Item))
                     yield return ReportTemplates.Fill(ReportTemplates.WouldAttach, w.TargetName, w.Field);
+                // Brief B5d (#557), decision 1: last, its ID and the option that would store it.
+                var id = OutputRedaction.Generated(suggestion.Id);
+                yield return ReportTemplates.Fill(ReportTemplates.ConvertLine, id, id);
             }
         }
         var c = Counts(result);
@@ -724,7 +750,7 @@ internal sealed class ExtractCommand : ICliCommand
                     notes.AddRange(OutcomeNotes(file, write));
         var settings = result.Suggestions.Select(x => new ExtractSettingJson(x.Item.File.DisplayPath.Text,
             LineOf(result, rendering, x.Item.File, x.Item.Line), x.Item.KeyPathText.Text, x.Item.Document, x.Item.Duplicate, x.TargetName?.Text, x.Shape,
-            x.Rule, x.RuleNote)).ToList();
+            x.Rule, x.RuleNote) { Id = x.Id, Convert = "--convert " + x.Id }).ToList();
         return new ExtractReport(!rendering.Real, result.GitWorkTree, result.OperatorRules.StatusText, result.OperatorRules.Reason, files, items, notes,
             settings, new ExtractSummaryJson(c.Converted, c.New, c.Reused, c.LeftInPlace, c.NotStored, c.Suspicious, c.FilesRead, c.FilesNotRead, c.Other));
     }

@@ -17,6 +17,8 @@ public enum RuleHits
     Entropy = 64,
     /// <summary>Brief B3a (#171), D4: the whole value is a stored (current or previous) value or one this run stores.</summary>
     F = 128,
+    /// <summary>Brief B5d (#557), decision 4: the user chose to store it (<c>--convert</c> by full location).</summary>
+    Chosen = 256,
 }
 
 /// <summary>D6's table rows.</summary>
@@ -135,6 +137,24 @@ public static class Detection
             && (Exclusions.IsPlaceholder(word) || Exclusions.IsConfigurationWord(word) || Exclusions.IsCount(s, lastKeyWords)))
             return Judgement.Nothing;
         return judgement;
+    }
+
+    /// <summary>
+    /// Brief B5d (#557), decision 4: the judgement of a value the user chose to store (<c>--convert</c> by full location):
+    /// a secret, judged as a converted cell is, whatever its row (a key exclusion or a key-only silencer doesn't stop it).
+    /// Its hits are every hit it has (<paramref name="current"/>'s, F included) plus <see cref="RuleHits.Chosen"/>, so its
+    /// value is an S member (containment, its copies too); the outcome is D6's for a converted cell, so a position that
+    /// can't carry a marker leaves it in place with its usual reason.
+    /// </summary>
+    internal static Judgement Chosen(ScannedScalar s, ScalarContext context, DetectionRules rules, Judgement current)
+    {
+        var hits = HitsOf(s, context, rules, out var lastKeyWords) | current.Hits | RuleHits.Chosen;
+        var row = Exclusions.IsValueExclusion(s) ? TableRow.ValueExclusion
+            : Exclusions.IsOperatorKeyExclusion(lastKeyWords, rules.ExcludeKeys) ? TableRow.OperatorExclusion
+            : Exclusions.IsBuiltInKeyExclusion(lastKeyWords) ? TableRow.BuiltInExclusion
+            : TableRow.None;
+        var (action, reason) = Outcome(s, context, TableCell.Converted, hits);
+        return new Judgement(hits, row, TableCell.Converted, action, reason, false);
     }
 
     /// <summary>Brief B5b (#557), item 1: the outcomes a setting replaces: converted, or left in place for its position or style.</summary>

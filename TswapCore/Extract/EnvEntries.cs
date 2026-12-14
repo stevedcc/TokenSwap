@@ -34,6 +34,9 @@ internal static class EnvEntries
         return (split, judged);
     }
 
+    /// <summary>Brief B5d (#557), decision 3: <paramref name="s"/> is a list-form env entry (split or kept whole).</summary>
+    internal static bool IsEntry(ScannedScalar s, ScalarContext context) => Split(s, context) is not null;
+
     /// <summary>D3's qualification and split, or null when <paramref name="s"/> isn't a qualifying entry.</summary>
     private static (ScannedScalar Split, string Name)? Split(ScannedScalar s, ScalarContext context)
     {

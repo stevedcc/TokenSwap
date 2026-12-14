@@ -65,11 +65,13 @@ internal sealed class ScanFixture : IDisposable
         return path;
     }
 
-    public (int Exit, string Out, string Err) Run(params string[] args)
+    public (int Exit, string Out, string Err) Run(params string[] args) => RunOn(new FakeConsole(""), args);
+
+    /// <summary>Brief B5d (#557): <see cref="Run"/> on a given console (a terminal for the prompt's rows).</summary>
+    public (int Exit, string Out, string Err) RunOn(FakeConsole console, params string[] args)
     {
         using var _ = new RulesSeams(RulesSeams.Fake(Rules, Platform), Calls);
         string[] full = ["extract", .. args];
-        var console = new FakeConsole("");
         var exit = CliRunner.Run(Machine.Context(console, full) with { ElevationLookup = () => Privileged }, full);
         return (exit, console.OutText.ReplaceLineEndings("\n"), console.ErrorText.ReplaceLineEndings("\n"));
     }
