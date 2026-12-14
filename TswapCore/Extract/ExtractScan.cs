@@ -27,6 +27,9 @@ public sealed record ExtractRequest(IReadOnlyList<string> Paths, string CurrentD
     /// </summary>
     public Func<string, Fields.FieldWho> AttachWho { get; init; } = id => new("", null, false, false, "extract:" + id);
 
+    /// <summary>Brief B5d (#557), decisions 2 and 6: what <c>--convert</c> or the prompt names (null: nothing).</summary>
+    public ConvertRequest? Convert { get; init; }
+
     public override string ToString() => $"ExtractRequest({Paths.Count} paths)";
 }
 
@@ -228,6 +231,16 @@ public static class ExtractScan
         var ids = SuggestionIds.Build([.. judged.SelectMany(f => f.Scalars.Where(j => j.Judgement.Action is ItemAction.Setting)
             .Select(j => ((object)j.Scalar, new SuggestionIds.Location(f.Entry.RealPath ?? f.Entry.FullPath, j.Scalar.Path, j.Scalar.Document,
                 j.Duplicate))))]);
+        // Brief B5d (#557), decision 4: the conversion, in the demotion's step (before any value is collected), then the
+        // demotion again over the result; B5c's env-name check after both.
+        var convertedSuggestions = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        if (request.Convert is { } convert)
+        {
+            var chosen = ExtractConversion.Resolve(convert, ids, [.. judged.SelectMany(f => f.Scalars)]);
+            convertedSuggestions = chosen.Suggestions;
+            if (ExtractConversion.Apply(chosen))
+                DemoteSettings(judged, vault);
+        }
         EnvEntries.CheckNames(judged.SelectMany(f => f.Scalars), vault);
 
         var s = new List<string>();
@@ -300,7 +313,9 @@ public static class ExtractScan
             items.Add(item);
         }
         // B3b D2: the attach verdicts, once, before the plan, in both runs (byEntry's files, in the inputs' order).
-        var verdicts = SettingShapes.Verdicts(items, [.. collected.Entries.Select(e => byEntry[e])], operatorRules, redaction, vault).ToList();
+        // Brief B5d (#557), decision 5: --convert wins over an attach entry at a converted suggestion (convert-option).
+        var overrides = convertedSuggestions.ToDictionary(x => x, _ => SettingShapes.ConvertOption, ReferenceEqualityComparer.Instance);
+        var verdicts = SettingShapes.Verdicts(items, [.. collected.Entries.Select(e => byEntry[e])], operatorRules, redaction, vault, overrides).ToList();
         // B3b D3: a real run attaches each suggested location tentatively when its value gives the entry's MAC.
         if (request.RealRun)
             AttachTentatively(items, verdicts, vault);

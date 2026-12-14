@@ -200,6 +200,8 @@ internal static class ReportTemplates
         ["no-target"] = "no secret sits beside it",
         // Brief B3b (#171), D7: a real run's MAC check.
         ["value-changed"] = "the value, or the vault key, differs from the one typed at rule add; if the setting is right, add the location again",
+        // Brief B5d (#557), decision 5: --convert wins over the entry for that run.
+        [SettingShapes.ConvertOption] = "--convert stores this value as a secret in this run",
     };
 
     /// <summary>
@@ -423,10 +425,13 @@ internal static class ReportTemplates
 
     private static List<string> BuildExceptions()
     {
-        const string ScanUsage = "Usage: tswap extract [--dry-run] [--json] [--prefix P] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text> | extract rule set ptrace-check <setting> | extract rule move attach-setting <old> <new>";
+        const string ScanUsage = "Usage: tswap extract [--dry-run] [--json] [--prefix P] [--convert <ID,...|all|location> ...] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text> | extract rule set ptrace-check <setting> | extract rule move attach-setting <old> <new>";
         var lines = new List<string>
         {
             Commands.ExtractCommand.PrivilegeRefusal, Commands.ExtractCommand.PrefixEmpty, ScanUsage,
+            // Brief B5d (#557), decision 2: --convert's errors (a position, never the typed text).
+            ConvertRequest.NotAnId(0), ConvertRequest.LocationNotAlone(0), ConvertRequest.MalformedLocation(0, "<r>"), ConvertRequest.AllMixed,
+            ConvertRequest.UnknownId(0),
             // Brief B3a (#171), D11: the real run's texts; DryRunOnly is gone.
             string.Format(ExtractPlan.VerifyFailedFormat, "<x>"),
             "The vault changed while extract ran ('<x>'); nothing was written. Run extract again.", ExtractWrite.VaultStageFailed,

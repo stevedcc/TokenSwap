@@ -69,6 +69,9 @@ public static class SettingShapes
     /// <summary>Brief B5b (#557), item 1: the judgement a setting would have had (its stored outcome), else the item's own.</summary>
     public static Judgement Effective(ExtractItem item) => item.Judgement.StoredOutcome ?? item.Judgement;
 
+    /// <summary>Brief B5d (#557), decision 5: an attach entry's reason at a suggestion <c>--convert</c> stores.</summary>
+    public const string ConvertOption = "convert-option";
+
     /// <summary>Brief B5b (#557), item 1: the note in place of the rule line of a setting with no target.</summary>
     public const string NoTargetNote = "(no secret beside it to attach to)";
 
@@ -510,7 +513,7 @@ public static class SettingShapes
     /// <c>no-target</c>), or none. <c>value-changed</c> is not decided here (D3). Empty unless the rules are applied.
     /// </summary>
     internal static IReadOnlyList<AttachVerdict> Verdicts(IReadOnlyList<ExtractItem> items, IReadOnlyList<ScannedFile> files,
-        OperatorRules rules, OutputRedaction redaction, IExtractVault vault)
+        OperatorRules rules, OutputRedaction redaction, IExtractVault vault, IReadOnlyDictionary<object, string>? overrides = null)
     {
         var verdicts = new List<AttachVerdict>();
         if (rules.Status is not OperatorRulesStatus.Applied)
@@ -530,6 +533,12 @@ public static class SettingShapes
                 }
                 var item = items.FirstOrDefault(i => ReferenceEquals(i.Scalar, scalar));
                 IReadOnlyList<Target> targets = [];
+                // Brief B5d (#557), decision 5: a converted value's reason is given (convert-option, or today's).
+                if (overrides is not null && overrides.TryGetValue(scalar, out var given))
+                {
+                    verdicts.Add(new AttachVerdict(entry, file, item, scalar, targets, given));
+                    continue;
+                }
                 var reason = LocationVerdict(item, scalar, items, redaction, vault)
                     ?? ((targets = AttachTargets(item!, items, redaction, vault)).Count == 0 ? "no-target" : null);
                 verdicts.Add(new AttachVerdict(entry, file, item, scalar, targets, reason));

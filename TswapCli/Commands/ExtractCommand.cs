@@ -15,7 +15,7 @@ internal sealed class ExtractCommand : ICliCommand
     public string Name => "extract";
 
     public string HelpUsage =>
-        "extract [--dry-run] [--json] [--prefix P] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text> | extract rule set ptrace-check <setting> | extract rule move attach-setting <old> <new>";
+        "extract [--dry-run] [--json] [--prefix P] [--convert <ID,...|all|location> ...] <file-or-folder ...> | extract rule list | extract rule <add|remove> <kind> <text> | extract rule set ptrace-check <setting> | extract rule move attach-setting <old> <new>";
 
     public string Description => "Find secrets in YAML and JSON files (never prints a value)";
 
@@ -102,7 +102,7 @@ internal sealed class ExtractCommand : ICliCommand
     {
         if (ctx.ElevationLookup?.Invoke() ?? Environment.IsPrivilegedProcess)
             throw new TswapException(PrivilegeRefusal);
-        var (dryRun, json, prefix, paths) = Options(ctx, args);
+        var (dryRun, json, prefix, paths, convert) = Options(ctx, args);
         var store = ctx.Storage as RecordVaultStore ?? throw new TswapException("This command needs a record vault.");
         // D1 (GLM r5 C-1): the vault's own lines are held from before the unlock and through the vault write, as B6's D8a.
         var held = new HeldOutput();
@@ -131,7 +131,7 @@ internal sealed class ExtractCommand : ICliCommand
                 var vault = new ExtractVaultView(view, keys, matcher, attachKey);
                 var who = FieldWhoSource.Current(ctx, "extract");
                 var request = new ExtractRequest(paths, ctx.Env.CurrentDirectory(), prefix, Facts, line => ctx.Console.Error.WriteLine(line))
-                    { Vault = vault, RealRun = !dryRun, Who = who, AttachWho = id => FieldWhoSource.Current(ctx, "extract:" + id) };
+                    { Vault = vault, RealRun = !dryRun, Who = who, AttachWho = id => FieldWhoSource.Current(ctx, "extract:" + id), Convert = convert };
                 var result = ExtractScan.Run(request);
                 planned = result.Planned;
                 ResultObserverForTests?.Invoke(result);
@@ -324,12 +324,16 @@ internal sealed class ExtractCommand : ICliCommand
     public static string WithheldLine(string prefix, int count) =>
         $"⚠ {count} vault notice(s) withheld: tswap couldn't check them for stored values. Run '{prefix} conflicts' to see them.";
 
-    /// <summary>D1.3: <c>--dry-run</c>, <c>--json</c> and <c>--prefix P</c>, strictly, anywhere before <c>--</c>.</summary>
-    private (bool DryRun, bool Json, string? Prefix, List<string> Paths) Options(CommandContext ctx, string[] args)
+    /// <summary>
+    /// D1.3: <c>--dry-run</c>, <c>--json</c> and <c>--prefix P</c>, strictly, anywhere before <c>--</c>. Brief B5d (#557),
+    /// decision 2: <c>--convert V</c>, repeatable, parsed whole before the vault opens (an error names a position only).
+    /// </summary>
+    private (bool DryRun, bool Json, string? Prefix, List<string> Paths, ConvertRequest? Convert) Options(CommandContext ctx, string[] args)
     {
         bool dryRun = false, json = false, rest = false;
         string? prefix = null;
         var paths = new List<string>();
+        var converts = new List<string>();
         UsageException Usage() => new($"{ctx.Prefix} {HelpUsage}");
         for (var i = 0; i < args.Length; i++)
         {
@@ -356,6 +360,10 @@ internal sealed class ExtractCommand : ICliCommand
                     if (prefix is not null || i + 1 >= args.Length) throw Usage();
                     prefix = args[++i];
                     break;
+                case "--convert":
+                    if (i + 1 >= args.Length) throw Usage();
+                    converts.Add(args[++i]);
+                    break;
                 default:
                     if (arg.StartsWith('-')) throw Usage();
                     paths.Add(arg);
@@ -366,7 +374,7 @@ internal sealed class ExtractCommand : ICliCommand
             throw Usage();
         if (prefix is not null && OutputRedaction.NameForm(prefix).Length == 0)
             throw new TswapException(PrefixEmpty);
-        return (dryRun, json, prefix, paths);
+        return (dryRun, json, prefix, paths, converts.Count > 0 ? ConvertRequest.Parse(converts) : null);
     }
 
     /// <summary>D12: 3 for any item left in place; 2 for a suspicious item, a file not read, or rules ignored or unverified; else 0.</summary>

@@ -184,6 +184,12 @@ public class StderrTemplatesTests
                     ExtractWrite.BeforeOpenForTests = null;
                 }
                 Add(Dispatch("--dry-run", "--prefix", "!!", "a.yaml")!.Message);
+                // Brief B5d (#557), decision 2: --convert's errors, each through the command.
+                Add(Dispatch("--dry-run", "--convert", "x", "a.yaml")!.Message);
+                Add(Dispatch("--dry-run", "--convert", "s-aaaa /x", "a.yaml")!.Message);
+                Add(Dispatch("--dry-run", "--convert", "/x", "a.yaml")!.Message);
+                Add(Dispatch("--dry-run", "--convert", "all", "--convert", "s-aaaa", "a.yaml")!.Message);
+                Add(Dispatch("--dry-run", "--convert", "s-aaaa", "a.yaml")!.Message);
                 Add(Dispatch("--dry-run")!.Message);
                 Add(Dispatch("--dry-run", "nosuch.yaml")!.Message);
                 ExtractCommand.FileFactsForTests = new ThrowingFacts();

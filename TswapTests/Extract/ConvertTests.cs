@@ -151,4 +151,223 @@ public sealed class ConvertTests : IDisposable
         Assert.True(ScanFixture.Items(Report(real)).Any(i => i.GetProperty("action").GetString() == "attached"), "token_url isn't attached");
         NoValue(real, "attached pair");
     }
+
+    // ---------------------------------------------------------------- decisions 2, 4 and 7: --convert by ID and all
+
+    internal static List<JsonElement> ItemsAt(JsonElement report, string keyPath) => AttachRunTests.ItemsAt(report, keyPath);
+
+    internal static string ActionAt(JsonElement report, string keyPath) => Assert.Single(ItemsAt(report, keyPath)).GetProperty("action").GetString()!;
+
+    [Theory]
+    [InlineData("one")]
+    [InlineData("all")]
+    [InlineData("comma")]
+    [InlineData("spaces")]
+    [InlineData("two-arguments")]
+    [InlineData("all-twice")]
+    public void DryRun_Convert_ShowsWhatWouldBeConverted(string row)
+    {
+        using var f = new ScanFixture();
+        f.Write("a.yaml", Chart);
+        var ids = DryIds(f);
+        var (url, ttl, type) = (ids["token_url"], ids["token_ttl"], ids["token_type"]);
+        string[] args = row switch
+        {
+            "one" => ["--convert", ttl],
+            "all" => ["--convert", "all"],
+            "comma" => ["--convert", url + "," + ttl],
+            "spaces" => ["--convert", " " + url + "  \t" + ttl + " "],
+            "two-arguments" => ["--convert", url, "--convert", ttl],
+            _ => ["--convert", "all", "--convert", "all"],
+        };
+        string[] chosen = row switch { "one" => ["token_ttl"], "all" or "all-twice" => ["token_url", "token_ttl", "token_type"], _ => ["token_url", "token_ttl"] };
+
+        var json = f.Run(["--dry-run", "--json", .. args, "a.yaml"]);
+        var text = f.Run(["--dry-run", .. args, "a.yaml"]);
+
+        var report = Report(json);
+        Assert.True(json.Exit == 0 && text.Exit == 0, row + ": exit");
+        foreach (var key in chosen)
+            Assert.True(ActionAt(report, key) == "converted", row + ": " + key + " isn't converted");
+        var left = Ids(report);
+        Assert.True(left.Keys.Order().SequenceEqual(ids.Keys.Except(chosen).Order()), row + ": the other suggestions changed");
+        Assert.True(left.All(kv => ids[kv.Key] == kv.Value), row + ": an ID changed");
+        Assert.True(report.GetProperty("summary").GetProperty("converted").GetInt32() == 1 + chosen.Length, row + ": converted count");
+        foreach (var key in chosen)
+            Assert.True(text.Out.Contains($"  {key} -> a-{key} (new): would convert\n", StringComparison.Ordinal), row + ": no would-convert line");
+        Assert.True(File.ReadAllText(Path.Combine(f.Root, "a.yaml")) == Chart, row + ": the dry run wrote the file");
+        NoValue(json, row);
+        NoValue(text, row);
+    }
+
+    [Fact]
+    public void ConvertAll_WithNoSuggestions_ConvertsNothing()
+    {
+        using var f = new ScanFixture();
+        f.Write("a.yaml", "client_secret: " + Secret + "\nmode: fast\n");
+
+        var run = f.Run("--dry-run", "--json", "--convert", "all", "a.yaml");
+
+        Assert.True(run.Exit == 0, "exit");
+        var report = Report(run);
+        Assert.True(report.GetProperty("summary").GetProperty("converted").GetInt32() == 1, "something else was converted");
+        Assert.Empty(Ids(report));
+        NoValue(run, "all, none");
+    }
+
+    /// <summary>The value scalars (and keys) as the reader parses them: value, style, tag and kind, in order.</summary>
+    internal static List<(string? Value, ScannedStyle? Style, string? Tag, bool Key)> Parsed(string yaml)
+    {
+        var read = YamlScalarReader.Read(yaml);
+        Assert.True(read.Failure is null, "the text doesn't parse");
+        return [.. read.Scalars.Select(s => (s.Value, s.Style, s.Tag, s.IsKey))];
+    }
+
+    [Fact]
+    public void RealRun_ConvertById_StoresAndMarks_AndTheFillGivesTheSameScalars()
+    {
+        using var f = new ScanFixture();
+        var path = f.Write("a.yaml", Chart);
+        var ids = DryIds(f);
+
+        var run = f.Run("--json", "--convert", ids["token_url"], "a.yaml");
+
+        Assert.True(run.Exit == 0, "exit");
+        var report = Report(run);
+        var item = Assert.Single(ItemsAt(report, "token_url"));
+        Assert.True(item.GetProperty("action").GetString() == "converted" && item.GetProperty("name").GetString() == "a-token_url", "not stored under its name");
+        Assert.Contains("a-token_url", AttachRunTests.Names(f));
+        var written = File.ReadAllText(path);
+        Assert.True(Regex.IsMatch(written, @"(?m)^token_url: """"  # tswap: a-token_url(:plain)?$"), "no marker on token_url");
+        Assert.True(!written.Contains(Url, StringComparison.Ordinal), "the value is still in the file");
+        Assert.True(Ids(report).Keys.Order().SequenceEqual(["token_ttl", "token_type"]), "the other suggestions changed");
+
+        var filled = f.Machine.Run("", "apply", path);
+        Assert.True(filled.Exit == 0, "the fill");
+        Assert.True(Parsed(filled.Out.ReplaceLineEndings("\n")).SequenceEqual(Parsed(Chart)), "the filled file's scalars differ from the original's");
+        NoValue(run, "real convert");
+    }
+
+    [Fact]
+    public void TheSameValueInTwoFiles_ConvertOne_StoresBoth_NoSuggestion_NoElsewhere()
+    {
+        using var f = new ScanFixture();
+        f.Write("a.yaml", "client_secret: " + Secret + "\ntoken_url: " + Url + "\n");
+        f.Write("b.yaml", "token_url: " + Url + "\n");
+        var dry = Report(f.Run("--dry-run", "--json", "a.yaml", "b.yaml"));
+        var a = dry.GetProperty("possiblySettings").EnumerateArray().Single(s => s.GetProperty("path").GetString() == "a.yaml").GetProperty("id").GetString()!;
+
+        foreach (var real in new[] { false, true })
+        {
+            var run = f.Run([.. real ? Array.Empty<string>() : ["--dry-run"], "--json", "--convert", a, "a.yaml", "b.yaml"]);
+            var report = Report(run);
+            var urls = ItemsAt(report, "token_url");
+            Assert.True(urls.Count == 2 && urls.All(i => i.GetProperty("action").GetString() == "converted"), $"real {real}: not both converted");
+            Assert.True(urls.Select(i => i.GetProperty("name").GetString()).Distinct().Count() == 1, $"real {real}: two names for one value");
+            Assert.True(report.GetProperty("possiblySettings").GetArrayLength() == 0, $"real {real}: a suggestion is left");
+            Assert.True(ScanFixture.Items(report).All(i => !i.TryGetProperty("reason", out var r) || r.GetString() != "elsewhere"), $"real {real}: an elsewhere item");
+            Assert.True(run.Exit == 0, $"real {real}: exit");
+            NoValue(run, $"two files, real {real}");
+        }
+    }
+
+    [Fact]
+    public void AWidenedPair_StaysWidened_WhenOneIsConverted()
+    {
+        using var f = new ScanFixture();
+        f.Write("a.yaml", Chart);
+        SuggestionIds.HashForTests = Collide([0xab, 0xcd], "token_url", "token_ttl");
+        var dry = DryIds(f);
+
+        var run = f.Run("--dry-run", "--json", "--convert", dry["token_url"], "a.yaml");
+
+        var ids = Ids(Report(run));
+        Assert.True(ids["token_ttl"] == dry["token_ttl"] && ids["token_ttl"].Length == 10, "token_ttl's ID changed or narrowed");
+        Assert.True(ids["token_type"] == dry["token_type"], "token_type's ID changed");
+        NoValue(run, "converted pair");
+    }
+
+    // ---------------------------------------------------------------- errors: exit 1, nothing written, nothing typed echoed
+
+    internal const string Typed = "B5D-TYPED-q7w8e9";
+
+    private static Dictionary<string, string> Files(ScanFixture f) =>
+        Directory.GetFiles(f.Root).ToDictionary(p => p, p => Convert.ToHexString(File.ReadAllBytes(p)));
+
+    /// <summary>A real run with <paramref name="args"/> that must fail: exit 1, no file or vault change, no typed text.</summary>
+    internal static (int Exit, string Out, string Err) Refused(ScanFixture f, string row, params string[] args)
+    {
+        var files = Files(f);
+        var names = AttachRunTests.Names(f);
+        var run = f.Run(args);
+        Assert.True(run.Exit == 1, row + ": exit");
+        Assert.True(run.Out == "", row + ": stdout isn't empty");
+        Assert.True(Files(f).OrderBy(kv => kv.Key).SequenceEqual(files.OrderBy(kv => kv.Key)), row + ": a file changed");
+        Assert.True(AttachRunTests.Names(f).SequenceEqual(names), row + ": the vault changed");
+        NoValue(run, row, Typed);
+        return run;
+    }
+
+    [Fact]
+    public void Errors_ExitOne_NothingWritten_TheTypedTextNowhere()
+    {
+        using var f = new ScanFixture();
+        f.Write("a.yaml", Chart);
+        var ids = DryIds(f);
+        var unknown = Enumerable.Range(0, 0x10000).Select(n => $"s-{n:x4}").First(id => !ids.ContainsValue(id));
+
+        var err = Refused(f, "unknown", "--convert", unknown, "a.yaml").Err;
+        Assert.True(err.Contains("--convert's value at position 1 is an ID this run doesn't have: run extract --dry-run for the current IDs", StringComparison.Ordinal), "unknown: the message");
+
+        err = Refused(f, "second", "--convert", ids["token_url"], "--convert", Typed, "a.yaml").Err;
+        Assert.True(err.Contains("--convert's value at position 2 isn't a suggestion ID", StringComparison.Ordinal), "second: the message");
+
+        err = Refused(f, "piece", "--convert", ids["token_url"] + "," + Typed, "a.yaml").Err;
+        Assert.True(err.Contains("--convert's value at position 1 isn't a suggestion ID", StringComparison.Ordinal), "piece: the message");
+
+        err = Refused(f, "upper case", "--convert", ids["token_url"].ToUpperInvariant(), "a.yaml").Err;
+        Assert.True(err.Contains("position 1 isn't a suggestion ID", StringComparison.Ordinal), "upper case: the message");
+
+        err = Refused(f, "all mixed", "--convert", "all", "--convert", ids["token_url"], "a.yaml").Err;
+        Assert.True(err.Contains(ConvertRequest.AllMixed, StringComparison.Ordinal), "all mixed: the message");
+
+        err = Refused(f, "no value", "a.yaml", "--convert").Err;
+        Assert.True(err.Contains("Usage: tswap extract", StringComparison.Ordinal), "no value: the usage");
+
+        // A stale ID: the key renamed after the dry run.
+        f.Write("a.yaml", Chart.Replace("token_url:", "token_uri:", StringComparison.Ordinal));
+        err = Refused(f, "stale", "--convert", ids["token_ttl"], "--convert", ids["token_url"], "a.yaml").Err;
+        Assert.True(err.Contains("--convert's value at position 2 is an ID this run doesn't have: run extract --dry-run", StringComparison.Ordinal), "stale: the message");
+    }
+
+    // ---------------------------------------------------------------- decision 5: an attach entry at a converted suggestion
+
+    [UnixTheory(AttachRunTests.Unix)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnAttachEntry_AtAConvertedSuggestion_ConvertOption(bool all)
+    {
+        using var f = new ScanFixture();
+        var path = f.Write("a.yaml", Chart);
+        AttachRunTests.Plant(f, Url);
+        var ids = DryIds(f);
+
+        var dry = f.Run("--dry-run", "--convert", all ? "all" : ids["token_url"], "a.yaml");
+        Assert.True(dry.Out.Contains("  \u00b7 line 2  token_url: the attach rule for this location does nothing (--convert stores this value as a secret in this run)\n",
+            StringComparison.Ordinal), "dry: no convert-option note");
+        Assert.True(AttachRunTests.WouldAttachLines(dry.Out) == 0, "dry: a would-attach line");
+
+        var run = f.Run("--json", "--convert", all ? "all" : ids["token_url"], "a.yaml");
+
+        var report = Report(run);
+        Assert.True(run.Exit == 0, "exit");
+        Assert.True(ActionAt(report, "token_url") == "converted", "token_url isn't converted");
+        Assert.Contains(("attach-refused", (string?)"convert-option"), AttachRunTests.Notes(report));
+        Assert.True(AttachRunTests.Notes(report).Count(n => n.Code == "attach-refused") == 1, "another attach note");
+        Assert.Null(AttachRunTests.Field(f, "a-client_secret", "token_url"));
+        Assert.Contains("a-token_url", AttachRunTests.Names(f));
+        Assert.True(!File.ReadAllText(path).Contains(Url, StringComparison.Ordinal), "the value is still in the file");
+        NoValue(dry, "convert-option dry");
+        NoValue(run, "convert-option");
+    }
 }
