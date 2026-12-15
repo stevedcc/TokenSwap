@@ -1429,7 +1429,15 @@ A mapping key is never converted, because a marker fills values.
 - **The outcome:**
   - a V or fingerprint hit is a secret used as a key. It is left in place (`key`, exit 3), and stored when its exact
     value is known;
-  - an entropy hit is suspicious;
+  - an entropy hit is suspicious. Brief B5f (#557), item B: for keys only, entropy's digit test reads the key with
+    every case-insensitive occurrence of an allow-listed technical token removed (`k8s`, `k3s`, `ipv4`, `ipv6`,
+    `http2`, `http3`, `h2c`, `oauth2`, `sha1`, `sha256`, `sha384`, `sha512`, `md5`, `utf8`, `utf16`, `x509`,
+    `base64`, `i18n`, `l10n`, `e2e`, `s3`, `ec2`, `v1`, `v2`, `v3`, `v4`, `v1beta1`, `v1alpha1`, `v2beta1`,
+    `v2beta2`, `p2p`, `b2b`, `0x`, `2fa`, `mfa2`, the longest first); a key with no digit left is no entropy hit
+    (`ipv4NativeRoutingCIDR`, `k8sContainerMemoryWorkingSetBytes`, `servicePortHttp2Name`). The rest of the entropy
+    check still reads the whole key, and a key that keeps any digit (`k8sXq7Lm2Pz9Rt4Wv8Yn`) is judged as before.
+    **Residual:** a random key whose only digits happen to sit inside allow-listed tokens is not suspicious; this is
+    rare, since a 20-character random key holds several unrelated digits;
   - a key that can't be decoded (a lone surrogate) is redacted, and its values keep their own outcome.
 - **Redaction.** A key segment is redacted in these cases:
   - in all three cases above;

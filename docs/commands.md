@@ -1332,7 +1332,9 @@ or any URL under a key such as `webhook_url`). A Compose `environment` or `build
 judged as `NAME: value` would be, with the key path `….environment.NAME`; a real run converts it to `- NAME=  # tswap:
 SECRET:env`, keeping the entry's quoting. One stated gap: an `sk-` or `hf_` token glued straight after a letter
 or digit (`revokedsk-…`) isn't found. A long random-looking value, a secret in a comment, or a
-long random-looking mapping key is reported as **suspicious**: it is listed but would not be stored. So is a literal
+long random-looking mapping key is reported as **suspicious**: it is listed but would not be stored. (A key whose only
+digits are in technical tokens such as `k8s`, `ipv4`, `http2` or `v1beta1`, like `ipv4NativeRoutingCIDR`, doesn't look
+random.) So is a literal
 or folded block that reads as configuration (YAML, INI, properties, an embedded manifest) and holds a key that may
 name a secret, such as an `extraEnv: |` block with a `- name: …_PASSWORD` entry: one item at the block's line, named
 by the outer key only. Nothing in it is stored, and its text (inner keys and values) is never printed; move its
