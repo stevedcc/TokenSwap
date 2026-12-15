@@ -164,7 +164,9 @@ internal static class ExtractConversion
             throw EnvEntry(position, j, ids);
         if (SettingShapes.HoldsMarker(file.Entry, raw))
             throw new TswapException(ConvertRequest.HoldsMarker(position));
-        if (Exclusions.IsValueExclusion(raw))
+        // Round 3 (the owner's placeholder rule of 2026-12-15): a placeholder the run doesn't store is refused as a value
+        // exclusion is; one the run stores anyway (a Kubernetes Secret's value) keeps B5d's outcome.
+        if (Exclusions.IsValueExclusion(raw) || (raw.Value is { } text && Exclusions.IsPlaceholder(text) && !j.Judgement.Stored))
             throw new TswapException(ConvertRequest.NeverStores(position));
         if (raw.Value is not { } value || value.Length > Validation.MaxIngestedLength)
             throw new TswapException(ConvertRequest.CantStore(position));

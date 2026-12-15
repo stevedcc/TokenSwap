@@ -495,6 +495,10 @@ public sealed class ConvertTests : IDisposable
         { "yaml null", "a.yaml", "flag: null\n", "flag@1", "names a value extract never stores" },
         { "dollar brace", "a.yaml", "x: ${VAR}\n", "x@1", "names a value extract never stores" },
         { "template", "a.yaml", "x: \"{{ .Values.x }}\"\n", "x@1", "names a value extract never stores" },
+        // Round 3 (GLM, the owner's placeholder rule of 2026-12-15): a placeholder the run doesn't store is refused the same way.
+        { "placeholder -", "a.yaml", "client_secret: S1-zq-ph\npassword: \"-\"\n", "password@1", "names a value extract never stores" },
+        { "placeholder ***", "a.yaml", "password: \"***\"\n", "password@1", "names a value extract never stores" },
+        { "placeholder word", "a.yaml", "password: changeme\n", "password@1", "names a value extract never stores" },
         { "env by index", "c.yaml", EnvChart, "services.app.environment[1]@1", "names a Compose list entry: a full location can't name one; convert it by its ID instead: --convert s-" },
         { "env by name", "c.yaml", EnvChart, "services.app.environment.TOKEN_URL@1", "names a Compose list entry: a full location can't name one; convert it by its ID instead: --convert s-" },
         { "env, no ID", "c.yaml", EnvChart, "services.app.environment[2]@1", "names a Compose list entry, and a full location can't name one; it isn't a suggestion" },
@@ -938,5 +942,20 @@ public sealed class ConvertTests : IDisposable
             Assert.True(names.Count == 2, row + ": the marker-text value isn't stored");
             Assert.True(AttachRunTests.Field(f, "a-client_secret", "token_url") is null, row + ": field written");
         }
+    }
+
+    /// <summary>
+    /// Round 3 ruling: a placeholder the run stores anyway (a Kubernetes Secret's <c>stringData</c> value is stored whatever it
+    /// holds) is not refused: --convert keeps B5d's outcome for a value already converted.
+    /// </summary>
+    [UnixFact("full locations are POSIX paths")]
+    public void AStoredPlaceholder_ByFullLocation_IsNotRefused()
+    {
+        using var f = new ScanFixture();
+        f.Write("a.yaml", "kind: Secret\nstringData:\n  password: \"***\"\n");
+        var run = f.Run("--dry-run", "--json", "--convert", Loc(f, "a.yaml", "stringData.password@1"), "a.yaml");
+        Assert.True(run.Exit == 0, "exit");
+        Assert.True(ActionAt(Report(run), "stringData.password") == "converted", "not converted");
+        NoValue(run, "stored placeholder", "***");
     }
 }
