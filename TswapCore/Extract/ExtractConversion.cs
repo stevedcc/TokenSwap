@@ -12,7 +12,11 @@ internal static class ExtractConversion
     /// What a request resolved to: each judgement once, in order; the attach reason each converted value gets at an
     /// applied attach entry (by scalar: <c>convert-option</c> for a suggestion, today's reason for any other).
     /// </summary>
-    internal sealed record Resolved(List<ExtractScan.ScalarJudgement> Judgements, Dictionary<object, string> AttachReasons)
+    /// <param name="Named">
+    /// Brief B5e (#557) item 2: the stored values named under an attach entry that keep today's outcome (the clause in
+    /// <see cref="Resolve"/>); <see cref="NamedVerdicts"/> turns such an entry's would-attach into <c>convert-option</c>.
+    /// </param>
+    internal sealed record Resolved(List<ExtractScan.ScalarJudgement> Judgements, Dictionary<object, string> AttachReasons, HashSet<object> Named)
     {
         public override string ToString() => $"Resolved({Judgements.Count})";
     }
@@ -41,6 +45,7 @@ internal static class ExtractConversion
         var chosen = new List<ExtractScan.ScalarJudgement>();
         var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
         var reasons = new Dictionary<object, string>(ReferenceEqualityComparer.Instance);
+        var named = new HashSet<object>(ReferenceEqualityComparer.Instance);
         void Add(ExtractScan.ScalarJudgement j)
         {
             if (!seen.Add(j))
@@ -58,10 +63,18 @@ internal static class ExtractConversion
             {
                 // Round 1 (GLM I1, the owner's ruling): an explicit --convert wins over a value the run stores but leaves in
                 // place (an excluded shape, as decision 4 says for key exclusions): it is converted where its position
-                // takes a marker; where it can't, or where it is converted already, it keeps today's outcome. Decision 5:
-                // under an applied attach entry whose note today is never-suggest, everything is as without --convert.
-                if (judgement.Action is ItemAction.Converted || (underEntry && !IsNotASettingKey(judgement, j.Scalar))
-                    || Detection.Chosen(j.Scalar, j.Context!, j.Rules, judgement).Action is not ItemAction.Converted)
+                // takes a marker; where it can't, or where it is converted already, it keeps today's outcome. Decision 5
+                // and brief B5e (#557) items 2 and 3: under an applied attach entry at a setting key (today's note
+                // never-suggest, no-shape, no-target or value-changed, or would-attach) the value keeps today's outcome,
+                // stored and left in place, and is never stored as a field: NamedVerdicts gives would-attach convert-option.
+                if (judgement.Action is ItemAction.Converted)
+                    return;
+                if (underEntry && !IsNotASettingKey(judgement, j.Scalar))
+                {
+                    named.Add(j.Scalar);
+                    return;
+                }
+                if (Detection.Chosen(j.Scalar, j.Context!, j.Rules, judgement).Action is not ItemAction.Converted)
                     return;
             }
             else if (underEntry && !IsNotASettingKey(judgement, j.Scalar))
@@ -78,7 +91,7 @@ internal static class ExtractConversion
         {
             foreach (var scalar in ids.Keys)
                 Add(byScalar[scalar]);
-            return new Resolved(chosen, reasons);
+            return new Resolved(chosen, reasons, named);
         }
         foreach (var target in request.Targets)
         {
@@ -91,7 +104,25 @@ internal static class ExtractConversion
             }
             Add(AtLocation(target, files, ids));
         }
-        return new Resolved(chosen, reasons);
+        return new Resolved(chosen, reasons, named);
+    }
+
+    /// <summary>
+    /// Brief B5e (#557) item 2: an applied entry's verdict at a value <c>--convert</c> named that keeps today's outcome
+    /// (<see cref="Resolved.Named"/>), decided after today's verdict (and so after the run's redaction): would-attach
+    /// becomes <c>convert-option</c>, every other note stays. A real run still checks the entry's MAC first, so a value
+    /// that doesn't give it is <c>value-changed</c> as without <c>--convert</c>; neither attaches.
+    /// </summary>
+    internal static void NamedVerdicts(List<SettingShapes.AttachVerdict> verdicts, IReadOnlySet<object> named, IExtractVault vault, bool realRun)
+    {
+        for (var k = 0; k < verdicts.Count; k++)
+        {
+            var v = verdicts[k];
+            if (v.Reason is not null || v.Scalar is not { } scalar || !named.Contains(scalar))
+                continue;
+            var item = v.Item ?? throw new InvalidOperationException("A would-attach verdict without its item.");
+            verdicts[k] = v with { Reason = realRun && !vault.AttachMatches(v.Entry, item.Value!) ? "value-changed" : SettingShapes.ConvertOption };
+        }
     }
 
     /// <summary>

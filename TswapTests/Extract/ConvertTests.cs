@@ -729,4 +729,108 @@ public sealed class ConvertTests : IDisposable
         Assert.True(!File.ReadAllText(path).Contains(value, StringComparison.Ordinal), row + ": the value is still in the file");
         NoValue(run, row, value);
     }
+
+    // ---------------------------------------------------------------- brief B5e item 2: a named value is never stored as a field
+
+    private const string SeeDocs = "  # tswap: see docs";
+
+    /// <summary>One run's outcome at <paramref name="key"/>: exit, action|reason, the attach notes, the file, the vault, the field.</summary>
+    private sealed record Outcome(int Exit, string Item, List<(string Code, string? Reason)> Notes, string Text, List<string> Names, string? Field);
+
+    private static Outcome RunAt(ScanFixture f, string key, bool dry, bool convert, string row, params string[] hidden)
+    {
+        List<string> args = ["--json"];
+        if (dry)
+            args.Add("--dry-run");
+        if (convert)
+            args.AddRange(["--convert", Loc(f, "a.yaml", key + "@1")]);
+        args.Add("a.yaml");
+        var run = f.Run([.. args]);
+        var text = f.Run([.. args.Where(a => a != "--json")]);
+        NoValue(run, row, hidden);
+        NoValue(text, row + " (text)", hidden);
+        var report = Report(run);
+        var all = ItemsAt(report, key);
+        var item = Assert.Single(all, i => i.GetProperty("action").GetString() != "would-attach");
+        var wouldAttach = all.Count(i => i.GetProperty("action").GetString() == "would-attach");
+        Assert.True(AttachRunTests.WouldAttachLines(text.Out) == wouldAttach, row + ": text and --json differ on would-attach");
+        Assert.True(wouldAttach == 0 || (dry && !convert), row + ": would attach");
+        return new Outcome(run.Exit, item.GetProperty("action").GetString() + "|" + (item.TryGetProperty("reason", out var r) ? r.GetString() : null),
+            [.. AttachRunTests.Notes(report).Where(n => n.Code == "attach-refused")], AttachRunTests.Text(f), AttachRunTests.Names(f),
+            AttachRunTests.Names(f).Contains("a-client_secret") ? AttachRunTests.Field(f, "a-client_secret", key) : null);
+    }
+
+    /// <summary>
+    /// Brief B5e (#557) item 2 (GLM M2 on B5d): a value left in place for <c>marker-text</c> (no suggestion, so only a full
+    /// location names it) under a would-attach entry: with --convert it is stored, left in place, no field, note
+    /// <c>convert-option</c>, exit 3, in the dry run and the real run alike. Without --convert a real run attaches it.
+    /// </summary>
+    [UnixFact(AttachRunTests.Unix)]
+    public void AMarkerTextValue_NamedUnderAWouldAttachEntry_IsStored_NoField()
+    {
+        var chart = "client_secret: " + Secret + "\ntoken_url: " + Url + SeeDocs + "\n";
+        Outcome Once(bool dry, bool convert)
+        {
+            using var f = new ScanFixture();
+            f.Write("a.yaml", chart);
+            AttachRunTests.Plant(f, Url);
+            return RunAt(f, "token_url", dry, convert, $"would-attach, dry {dry}, convert {convert}");
+        }
+
+        var real = Once(dry: false, convert: true);
+        Assert.True(real.Field is null, "field written");
+        var dry = Once(dry: true, convert: true);
+        foreach (var (o, run) in new[] { (dry, "dry"), (real, "real") })
+        {
+            Assert.True(o.Item == "left-in-place|marker-text", run + ": not left in place, marker-text");
+            Assert.True(o.Notes.SequenceEqual([("attach-refused", (string?)SettingShapes.ConvertOption)]), run + ": the note isn't convert-option");
+            Assert.True(o.Exit == 3, run + ": exit");
+            Assert.True(o.Text.Contains("\ntoken_url: " + Url + SeeDocs + "\n", StringComparison.Ordinal), run + ": the value isn't left in place");
+        }
+        Assert.Contains("a-token_url", real.Names);
+
+        var without = Once(dry: false, convert: false);
+        Assert.True(without.Field == Url, "without --convert: no field");
+        Assert.DoesNotContain("a-token_url", without.Names);
+    }
+
+    /// <summary>
+    /// Brief B5e (#557) item 2: the same value under entries whose verdict is no-shape, no-target or value-changed: stored,
+    /// no field, the note unchanged, with and without --convert (value-changed: real runs only; its dry run shows
+    /// would-attach without --convert and convert-option with it).
+    /// </summary>
+    [UnixTheory(AttachRunTests.Unix)]
+    [InlineData("no-shape", "token_ttl", "hello there", true, null)]
+    [InlineData("no-target", "token_url", Url, false, null)]
+    [InlineData("value-changed", "token_url", Url, true, "https://idp.example.com/zq-other")]
+    public void AMarkerTextValue_NamedUnderAnotherVerdict_KeepsTheNote_NoField(string note, string key, string value, bool secretLine, string? macValue)
+    {
+        var chart = (secretLine ? "client_secret: " + Secret + "\n" : "") + key + ": " + value + SeeDocs + "\n";
+        Outcome Once(bool dry, bool convert)
+        {
+            using var f = new ScanFixture();
+            f.Write("a.yaml", chart);
+            AttachRunTests.Plant(f, macValue ?? value, key + "@1");
+            return RunAt(f, key, dry, convert, $"{note}, dry {dry}, convert {convert}", value);
+        }
+
+        foreach (var convert in new[] { false, true })
+        {
+            var o = Once(dry: false, convert);
+            var row = $"{note}, convert {convert}";
+            Assert.True(o.Item == "left-in-place|marker-text", row + ": not left in place, marker-text");
+            Assert.True(o.Notes.SequenceEqual([("attach-refused", (string?)note)]), row + ": the note changed");
+            Assert.True(o.Field is null, row + ": field written");
+            Assert.Contains("a-" + key, o.Names);
+            Assert.True(o.Text.Contains(key + ": " + value + SeeDocs + "\n", StringComparison.Ordinal), row + ": the value isn't left in place");
+            if (macValue is null)
+                Assert.True(Once(dry: true, convert).Notes.SequenceEqual(o.Notes), row + ": the dry run's note differs");
+        }
+        if (macValue is not null)
+        {
+            Assert.True(Once(dry: true, convert: false).Notes.Count == 0, "value-changed, dry: a note without --convert");
+            Assert.True(Once(dry: true, convert: true).Notes.SequenceEqual([("attach-refused", (string?)SettingShapes.ConvertOption)]),
+                "value-changed, dry: not convert-option with --convert");
+        }
+    }
 }

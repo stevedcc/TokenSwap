@@ -1409,16 +1409,20 @@ a marker where its position can take one, left in place with its reason, exit 3,
   decode), and a Compose `environment` or `build.args` list entry (convert a suggested entry by its ID; the error for one the run
   stores already says so). A value the
   run would store but leave in place for its shape under an excluded key (`excluded-shape`) is converted too, with a
-  marker where its position can take one; where it can't, it stays left in place as without `--convert`. A value the
-  run converts anyway is unchanged.
+  marker where its position can take one. A value the run converts anyway is unchanged. A value `--convert` names is
+  never stored as a field, in a dry run and a real run alike: where no marker fits, it is stored as a secret under its
+  usual name and left in place with its usual reason (under an attach entry, see below).
 
 A converted value is a secret for every purpose: it is redacted wherever it appears in a key path, a suggestion
 holding it is stored too, and its repeats elsewhere (a comment, a key) are `elsewhere` items. An attach entry at a
 suggestion that `--convert` stores does nothing in that run, with the note
-`(--convert stores this value as a secret in this run)` (`reason` `convert-option`); under an entry, a value with a
-secret's shape that the entry warns about (`never-suggest`) keeps that warning and is not changed by `--convert`, and
-any other value a full location names there is converted with the entry's note unchanged. `--dry-run --convert …` shows what would
-be converted. Every `--convert` error stops the run before anything is written, exit 1, and names the value only by
+`(--convert stores this value as a secret in this run)` (`reason` `convert-option`). Under an entry at a setting key, a
+value a full location names that isn't a suggestion (one left in place for `marker-text`, a value with a secret's shape
+that the entry warns about) keeps the outcome it has without `--convert` (stored as a secret: converted, or left in
+place with its reason) and its note (`never-suggest`, `no-shape`, `no-target`, `value-changed`); where the entry would
+attach it, the note is `convert-option` instead and no field is written (a real run still checks the entry's value
+first, so a value that changed is `value-changed` as without `--convert`). Any other value a full location names under
+an entry is converted with the entry's note unchanged. `--dry-run --convert …` shows what would be converted. Every `--convert` error stops the run before anything is written, exit 1, and names the value only by
 its position (`--convert's value at position 2 …`), never its text; an ID the run doesn't have says to run
 `extract --dry-run` for the current IDs.
 

@@ -234,11 +234,13 @@ public static class ExtractScan
         // Brief B5d (#557), decision 4: the conversion, in the demotion's step (before any value is collected), then the
         // demotion again over the result; B5c's env-name check after both.
         IReadOnlyDictionary<object, string> attachReasons = new Dictionary<object, string>();
+        IReadOnlySet<object> named = new HashSet<object>();
         if (request.Convert is { } convert)
         {
             var chosen = ExtractConversion.Resolve(convert, ids, [.. judged.Select(f => new ExtractConversion.FileScalars(f.Entry, f.Scalars))],
                 AttachScalars(operatorRules, collected.Entries));
             attachReasons = chosen.AttachReasons;
+            named = chosen.Named;
             if (ExtractConversion.Apply(chosen))
                 DemoteSettings(judged, vault);
         }
@@ -317,6 +319,8 @@ public static class ExtractScan
         // B3b D2: the attach verdicts, once, before the plan, in both runs (byEntry's files, in the inputs' order).
         // Brief B5d (#557), decision 5: an attach entry at a converted value gives the reason the conversion fixed.
         var verdicts = SettingShapes.Verdicts(items, [.. collected.Entries.Select(e => byEntry[e])], operatorRules, redaction, vault, attachReasons).ToList();
+        // Brief B5e (#557) item 2: a value --convert named is never stored as a field, its note decided on today's verdict.
+        ExtractConversion.NamedVerdicts(verdicts, named, vault, request.RealRun);
         // B3b D3: a real run attaches each suggested location tentatively when its value gives the entry's MAC.
         if (request.RealRun)
             AttachTentatively(items, verdicts, vault);
