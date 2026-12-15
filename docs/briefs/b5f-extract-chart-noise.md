@@ -55,7 +55,8 @@ The brief review found the same mechanism hides single built-in words too. These
    `privatekey`, `clientsecret`, `connectionstring`, …), it counts as that pair. For example `s3secretkey`,
    `minioaccesskey` and `secretaccesskey` (which ends with `accesskey`) count.
 2. Otherwise, if it **ends with** one of the long built-in words, it counts as that word. One trailing `s` is
-   stripped first, as `KeyWords.IsEntry` does, so `dbpasswords` and `mysecrets` count. The long words are `password`,
+   stripped first, as `KeyWords.IsEntry` does, so `dbpasswords` and `mysecrets` count. The strip applies before both
+   rules, so `secretkeys` and `accesskeys` count under rule 1. The long words are `password`,
    `passwd`, `passphrase`, `passcode`, `token`, `secret`, `apikey`, `credential`, `credentials` and `authorization`.
    - Every other built-in word (`pass`, `pin`, `auth`, `pwd`, `dsn`, `otp`, `totp`, `cvv`, …) is exact-match only, so
      `bypass`, `compass`, `spin`, `oauth` and `monkey` don't count.
@@ -64,7 +65,9 @@ The brief review found the same mechanism hides single built-in words too. These
 `dbpassword` as `db password`), for K and for every rule that reads the words: B5b's references, and this brief's
 item C.
 
-**Accepted parity.** A one-word key now behaves exactly as its camel-case twin does today:
+**Accepted parity.** A one-word key built on a long word or a pair now behaves as its camel-case twin does today.
+One-word keys built on a short word (`mysqlpwd`, `authkey`, `dbpass`, `userpin`) stay silent, unlike `mysql.pwd`; that
+is accepted, to keep `bypass` and `compass` out. Examples of the parity:
 - `nexttoken`, `pagetoken` and `csrftoken` are stored, as `nextToken` and `csrfToken` are today;
 - this adds a few items to the plain chart scan.
 
@@ -280,8 +283,10 @@ are covered by item C.1's `template` and `namespace`.
 - its body holds **no quote character** (`"`, `'` or backtick);
 - and its body starts with `.`, `$` or a letter, so it is not a bare number literal such as `{{ 123456 }}`.
 
-A V, F, Kubernetes, entropy or C hit on such a value keeps today's outcome. For example
-`stringData: {config: "{{ .Values.x | b64enc }}"}` stays converted. The action's form:
+The body is read after the `{{-` and `-}}` trims and any spaces or tabs. A V, F, Kubernetes, entropy or C hit on
+such a value keeps today's outcome; a Kubernetes Secret's `stringData` password holding such an action stays converted.
+Because it is a K-only silencer and not a value exclusion, `--convert <location>` can still store it (B5d decision 4);
+that is intended. The action's form:
 - an action is `{{` … `}}`, and the `{{-` and `-}}` trims count;
 - optional spaces and tabs around the action count (not line breaks);
 - `$` before the action counts, as today.
@@ -295,7 +300,8 @@ today.
 - The four `DetectionTests.cs:312-315` rows stay converted. (Row 311, `password: "yes"`, becomes silent under item
   D.3; name it in D's commit.)
 - `password: "{{ 123456 }}"` stays converted (a number literal).
-- `stringData: {config: "{{ .Values.x | b64enc }}"}` in a Kubernetes Secret stays converted.
+- A Kubernetes Secret in block style, `kind: Secret` / `stringData:` / `  password: "{{ .Values.pw | b64enc }}"`, stays
+  converted (K and Kubernetes hits).
 - `password: '{{ printf "%s" .Values.pw }}'` stays converted, because it holds a quote.
 - **Break-it-once:** restore the simple-path rule, and the two rows fail.
 
@@ -355,7 +361,8 @@ On the router VM the orchestrator reruns two scans, comparing each with b8bd2cd:
 - **The seeded scan.** At b8bd2cd it caught 381 of 385, with 0 leaks. It must catch all 385, with 0 leaks.
 - **The lower-case seeded scan.** This is the same 385 slots, each key written as one lower-case word
   (`rootpassword`, `secretkey`). At b8bd2cd it gave 197 converted, 65 suspicious and 123 silent; after this brief, all
-  385 must be converted, with 0 leaks.
+  385 must be converted, with 0 leaks. The orchestrator checked that every key among the 188 not converted
+  (57 distinct) ends in a long word or a pair, so item H covers it.
 
 Before merge, the orchestrator checks the seeded slots for item C.2 branch (a) keys (its accepted cost).
 
