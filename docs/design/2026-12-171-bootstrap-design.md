@@ -529,8 +529,9 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
        is still converted).
    - **Placeholders, configuration words and counts** (brief B5b, #557, item 5). K-only silencers too, after the
      reference suffixes, and not value exclusions: V, entropy, the Kubernetes data rule and C still fire on such a value.
-     - **Placeholders:** the whole value, untrimmed, is one character of `X`, `x`, `*`, `.`, `#`, `?`, `-` repeated at
-       least 4 times (ASCII only; `XXxx` doesn't match); or `<` + an ASCII letter + 0 to 60 of `[A-Za-z _-]` + `>`; or at
+     - **Placeholders:** the whole value, untrimmed, is `X` or `x` repeated at least 4 times (ASCII only; `XXxx` doesn't
+       match); or (the owner's decision of 2026-12-15, brief B5e) one or more of `*`, `.`, `#`, `?`, `-` and `_` in any
+       mix and length (`-`, `***`, `-.-`; not `!@#$%^&*`, `a-` or `-1`); or `<` + an ASCII letter + 0 to 60 of `[A-Za-z _-]` + `>`; or at
        most 64 characters of `[A-Za-z _-]` starting `your`, `Your` or `YOUR` and then `-`, `_` or a space, or `your` or
        `Your` and then an upper-case letter (`YourPingdomApiToken`; not `YOURPASSWORD` or `yourock`); or, ignoring case
        once `-`, `_` and spaces are removed, `changeme`, `changeit`, `replaceme`, `todo`, `tbd`, `fixme`, `placeholder`,

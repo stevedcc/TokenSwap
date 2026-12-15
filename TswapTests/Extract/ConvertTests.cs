@@ -495,6 +495,10 @@ public sealed class ConvertTests : IDisposable
         { "yaml null", "a.yaml", "flag: null\n", "flag@1", "names a value extract never stores" },
         { "dollar brace", "a.yaml", "x: ${VAR}\n", "x@1", "names a value extract never stores" },
         { "template", "a.yaml", "x: \"{{ .Values.x }}\"\n", "x@1", "names a value extract never stores" },
+        // Round 3 (GLM, the owner's placeholder rule of 2026-12-15): a placeholder the run doesn't store is refused the same way.
+        { "placeholder -", "a.yaml", "client_secret: S1-zq-ph\npassword: \"-\"\n", "password@1", "names a value extract never stores" },
+        { "placeholder ***", "a.yaml", "password: \"***\"\n", "password@1", "names a value extract never stores" },
+        { "placeholder word", "a.yaml", "password: changeme\n", "password@1", "names a value extract never stores" },
         { "env by index", "c.yaml", EnvChart, "services.app.environment[1]@1", "names a Compose list entry: a full location can't name one; convert it by its ID instead: --convert s-" },
         { "env by name", "c.yaml", EnvChart, "services.app.environment.TOKEN_URL@1", "names a Compose list entry: a full location can't name one; convert it by its ID instead: --convert s-" },
         { "env, no ID", "c.yaml", EnvChart, "services.app.environment[2]@1", "names a Compose list entry, and a full location can't name one; it isn't a suggestion" },
@@ -728,5 +732,230 @@ public sealed class ConvertTests : IDisposable
         Assert.True(AttachRunTests.Notes(report).SequenceEqual(today), row + ": the note changed");
         Assert.True(!File.ReadAllText(path).Contains(value, StringComparison.Ordinal), row + ": the value is still in the file");
         NoValue(run, row, value);
+    }
+
+    // ---------------------------------------------------------------- brief B5e item 2: a named value is never stored as a field
+
+    private const string SeeDocs = "  # tswap: see docs";
+
+    /// <summary>One run's outcome at <paramref name="key"/>: exit, action|reason, the attach notes, the file, the vault, the field.</summary>
+    private sealed record Outcome(int Exit, string Item, List<(string Code, string? Reason)> Notes, string Text, List<string> Names, string? Field,
+        int WouldAttach);
+
+    /// <param name="target">Whether the chart has the secret line a field would go to (a real run then stores it).</param>
+    private static Outcome RunAt(ScanFixture f, string key, bool dry, bool convert, string row, bool target, params string[] hidden)
+    {
+        List<string> args = ["--json"];
+        if (dry)
+            args.Add("--dry-run");
+        if (convert)
+            args.AddRange(["--convert", Loc(f, "a.yaml", key + "@1")]);
+        args.Add("a.yaml");
+        var run = f.Run([.. args]);
+        var text = f.Run([.. args.Where(a => a != "--json")]);
+        NoValue(run, row, hidden);
+        NoValue(text, row + " (text)", hidden);
+        var report = Report(run);
+        var all = ItemsAt(report, key);
+        var item = Assert.Single(all, i => i.GetProperty("action").GetString() != "would-attach");
+        var wouldAttach = all.Count(i => i.GetProperty("action").GetString() == "would-attach");
+        Assert.True(AttachRunTests.WouldAttachLines(text.Out) == wouldAttach, row + ": text and --json differ on would-attach");
+        Assert.True(wouldAttach == 0 || (dry && !convert), row + ": would attach");
+        var names = AttachRunTests.Names(f);
+        // Round 1 (MiMo M3): a real run's field check is never vacuous: the target secret is in the vault first.
+        if (!dry && target)
+            Assert.True(names.Contains("a-client_secret"), row + ": the target secret isn't stored");
+        return new Outcome(run.Exit, item.GetProperty("action").GetString() + "|" + (item.TryGetProperty("reason", out var r) ? r.GetString() : null),
+            [.. AttachRunTests.Notes(report).Where(n => n.Code == "attach-refused")], AttachRunTests.Text(f), names,
+            !dry && target ? AttachRunTests.Field(f, "a-client_secret", key) : null, wouldAttach);
+    }
+
+    /// <summary>
+    /// Brief B5e (#557) item 2 (GLM M2 on B5d): a value left in place for <c>marker-text</c> (no suggestion, so only a full
+    /// location names it) under a would-attach entry: with --convert it is stored, left in place, no field, note
+    /// <c>convert-option</c>, exit 3, in the dry run and the real run alike. Without --convert a real run attaches it.
+    /// </summary>
+    [UnixFact(AttachRunTests.Unix)]
+    public void AMarkerTextValue_NamedUnderAWouldAttachEntry_IsStored_NoField()
+    {
+        var chart = "client_secret: " + Secret + "\ntoken_url: " + Url + SeeDocs + "\n";
+        Outcome Once(bool dry, bool convert)
+        {
+            using var f = new ScanFixture();
+            f.Write("a.yaml", chart);
+            AttachRunTests.Plant(f, Url);
+            return RunAt(f, "token_url", dry, convert, $"would-attach, dry {dry}, convert {convert}", target: true);
+        }
+
+        var real = Once(dry: false, convert: true);
+        Assert.True(real.Field is null, "field written");
+        var dry = Once(dry: true, convert: true);
+        foreach (var (o, run) in new[] { (dry, "dry"), (real, "real") })
+        {
+            Assert.True(o.Item == "left-in-place|marker-text", run + ": not left in place, marker-text");
+            Assert.True(o.Notes.SequenceEqual([("attach-refused", (string?)SettingShapes.ConvertOption)]), run + ": the note isn't convert-option");
+            Assert.True(o.Exit == 3, run + ": exit");
+            Assert.True(o.Text.Contains("\ntoken_url: " + Url + SeeDocs + "\n", StringComparison.Ordinal), run + ": the value isn't left in place");
+        }
+        Assert.Contains("a-token_url", real.Names);
+
+        var without = Once(dry: false, convert: false);
+        Assert.True(without.Field == Url, "without --convert: no field");
+        Assert.DoesNotContain("a-token_url", without.Names);
+    }
+
+    /// <summary>
+    /// Brief B5e (#557) item 2: the same value under entries whose verdict is no-shape, no-target or value-changed: stored,
+    /// no field, the note unchanged, with and without --convert (value-changed: real runs only; its dry run shows
+    /// would-attach without --convert and convert-option with it).
+    /// </summary>
+    [UnixTheory(AttachRunTests.Unix)]
+    [InlineData("no-shape", "token_ttl", "hello there", true, null)]
+    [InlineData("no-target", "token_url", Url, false, null)]
+    [InlineData("value-changed", "token_url", Url, true, "https://idp.example.com/zq-other")]
+    public void AMarkerTextValue_NamedUnderAnotherVerdict_KeepsTheNote_NoField(string note, string key, string value, bool secretLine, string? macValue)
+    {
+        var chart = (secretLine ? "client_secret: " + Secret + "\n" : "") + key + ": " + value + SeeDocs + "\n";
+        Outcome Once(bool dry, bool convert)
+        {
+            using var f = new ScanFixture();
+            f.Write("a.yaml", chart);
+            AttachRunTests.Plant(f, macValue ?? value, key + "@1");
+            return RunAt(f, key, dry, convert, $"{note}, dry {dry}, convert {convert}", secretLine, value);
+        }
+
+        foreach (var convert in new[] { false, true })
+        {
+            var o = Once(dry: false, convert);
+            var row = $"{note}, convert {convert}";
+            Assert.True(o.Item == "left-in-place|marker-text", row + ": not left in place, marker-text");
+            Assert.True(o.Notes.SequenceEqual([("attach-refused", (string?)note)]), row + ": the note changed");
+            Assert.True(o.Field is null, row + ": field written");
+            Assert.Contains("a-" + key, o.Names);
+            Assert.True(o.Text.Contains(key + ": " + value + SeeDocs + "\n", StringComparison.Ordinal), row + ": the value isn't left in place");
+            if (macValue is null)
+                Assert.True(Once(dry: true, convert).Notes.SequenceEqual(o.Notes), row + ": the dry run's note differs");
+        }
+        if (macValue is not null)
+        {
+            // Round 1 (MiMo M2): the dry run without --convert shows the would-attach line, and no note.
+            var dryWithout = Once(dry: true, convert: false);
+            Assert.True(dryWithout.WouldAttach == 1, "value-changed, dry: no would-attach line without --convert");
+            Assert.True(dryWithout.Notes.Count == 0, "value-changed, dry: a note without --convert");
+            Assert.True(Once(dry: true, convert: true).Notes.SequenceEqual([("attach-refused", (string?)SettingShapes.ConvertOption)]),
+                "value-changed, dry: not convert-option with --convert");
+        }
+    }
+
+    // ---------------------------------------------------------------- brief B5e item 3: the guards B5d left unpinned
+
+    /// <summary>
+    /// Brief B5e (#557) item 3: a value under an attach entry at a setting key that is an item with a K hit and no row but
+    /// not stored (here a hand-built suspicious judgement; through a scan such a value is converted, stored or a suggestion)
+    /// is an internal error.
+    /// </summary>
+    [Fact]
+    public void AnUnstoredValueUnderAnEntry_AtASettingKey_IsAnInternalError()
+    {
+        const string yaml = "token_url: zq-hand-built-1\n";
+        var scalar = YamlScalarReader.Read(yaml).Scalars.Single(s => !s.IsKey);
+        var j = new ExtractScan.ScalarJudgement(scalar, new ScalarContext(InputFormat.Yaml, false, yaml), new DetectionRules(),
+            new Judgement(RuleHits.K, TableRow.None, TableCell.Suspicious, ItemAction.Suspicious, null, false));
+        Assert.False(ExtractConversion.IsNotASettingKey(j.Judgement, scalar), "the judgement isn't at a setting key");
+        var thrown = Assert.Throws<InvalidOperationException>(() => ExtractConversion.Resolve(new ConvertRequest(true, []),
+            new Dictionary<object, string>(ReferenceEqualityComparer.Instance) { [scalar] = "s-0000" },
+            [new ExtractConversion.FileScalars(null!, [j])], new HashSet<object>(ReferenceEqualityComparer.Instance) { scalar }));
+        Assert.True(thrown.Message == "A value under an attach entry with no today's reason.", "another message");
+    }
+
+    /// <summary>
+    /// Brief B5e (#557) item 3: a value under an entry whose note is never-suggest (a k8s-data value) is identical with and
+    /// without --convert: stored, left in place, note never-suggest.
+    /// </summary>
+    [UnixFact(AttachRunTests.Unix)]
+    public void AK8sDataValue_NamedUnderANeverSuggestEntry_IsAsWithoutConvert()
+    {
+        var encoded = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(Url));
+        var chart = "apiVersion: v1\nkind: Secret\nmetadata:\n  name: zq-app\ndata:\n  token_url: " + encoded + "\n";
+        Outcome Once(bool dry, bool convert)
+        {
+            using var f = new ScanFixture();
+            f.Write("a.yaml", chart);
+            AttachRunTests.Plant(f, encoded, "data.token_url@1");
+            return RunAt(f, "data.token_url", dry, convert, $"never-suggest, dry {dry}, convert {convert}", false, encoded);
+        }
+
+        foreach (var dry in new[] { true, false })
+        {
+            var without = Once(dry, convert: false);
+            var with = Once(dry, convert: true);
+            var row = $"never-suggest, dry {dry}";
+            Assert.True(with.Notes.SequenceEqual([("attach-refused", (string?)"never-suggest")]), row + ": the note isn't never-suggest");
+            Assert.True(with.Notes.SequenceEqual(without.Notes), row + ": the notes differ");
+            Assert.True(with.Item == "left-in-place|k8s-data" && with.Item == without.Item, row + ": not left in place, k8s-data");
+            Assert.True(with.Exit == without.Exit && with.Text == without.Text && with.Text == chart, row + ": the exit or the file differs");
+            Assert.True(with.Names.SequenceEqual(without.Names), row + ": the vault differs");
+            Assert.True(dry || with.Names.Any(n => n.EndsWith("token_url", StringComparison.Ordinal)), row + ": not stored");
+            Assert.True(with.Field is null && without.Field is null, row + ": field written");
+        }
+    }
+
+    /// <summary>
+    /// Round 1 (GLM M2), the brief's trap: a never-suggest cause known only after the run's values are collected. The
+    /// secret's value is in the marker-text value's key path and field name (<c>token_url</c>): with --convert its note is
+    /// never-suggest (not convert-option), it is left in place (marker-text) and stored, and no field is written. Round 3
+    /// (GLM M1): the row <c>token_url</c> is also found by the fingerprint scan (HoldsKnownValue); the row <c>Token</c> only
+    /// by the redaction, which ignores case (the fingerprints don't). Round 3 (MiMo I1): the secret's own value is in no
+    /// output, text or --json, and in no name.
+    /// </summary>
+    [UnixTheory(AttachRunTests.Unix)]
+    [InlineData("found by fingerprint and redaction", "token_url")]
+    [InlineData("found by the redaction only", "Token")]
+    public void AMarkerTextValue_NeverSuggestByARunValueInItsKey_KeepsItsNote(string cause, string secret)
+    {
+        var chart = "client_secret: " + secret + "\ntoken_url: " + Url + SeeDocs + "\n";
+        foreach (var dry in new[] { true, false })
+        {
+            var row = $"{cause}, dry {dry}";
+            using var f = new ScanFixture();
+            f.Write("a.yaml", chart);
+            AttachRunTests.Plant(f, Url);
+            List<string> args = ["--convert", Loc(f, "a.yaml", "token_url@1"), "a.yaml"];
+            if (dry)
+                args.Insert(0, "--dry-run");
+            var run = f.Run(["--json", .. args]);
+            var text = f.Run([.. args]);
+            NoValue(run, row, secret);
+            NoValue(text, row + " (text)", secret);
+            var report = Report(run);
+            Assert.True(AttachRunTests.Notes(report).Where(n => n.Code == "attach-refused").SequenceEqual([("attach-refused", (string?)"never-suggest")]),
+                row + ": the note isn't never-suggest (" + string.Join(",", AttachRunTests.Notes(report).Select(n => n.Reason)) + ")");
+            var line2 = ScanFixture.Items(report).Where(i => i.GetProperty("line").GetInt32() == 2).ToList();
+            Assert.True(line2.Any(i => i.GetProperty("action").GetString() == "left-in-place" && i.GetProperty("reason").GetString() == "marker-text"),
+                row + ": not left in place, marker-text");
+            Assert.True(AttachRunTests.Text(f).Contains("\ntoken_url: " + Url + SeeDocs + "\n", StringComparison.Ordinal), row + ": the value isn't left in place");
+            var names = AttachRunTests.Names(f);
+            Assert.True(names.All(n => !n.Contains(secret, StringComparison.OrdinalIgnoreCase)), row + ": a name holds the secret");
+            if (dry)
+                continue;
+            Assert.True(names.Contains("a-client_secret"), row + ": the target secret isn't stored");
+            Assert.True(names.Count == 2, row + ": the marker-text value isn't stored");
+            Assert.True(AttachRunTests.Field(f, "a-client_secret", "token_url") is null, row + ": field written");
+        }
+    }
+
+    /// <summary>
+    /// Round 3 ruling: a placeholder the run stores anyway (a Kubernetes Secret's <c>stringData</c> value is stored whatever it
+    /// holds) is not refused: --convert keeps B5d's outcome for a value already converted.
+    /// </summary>
+    [UnixFact("full locations are POSIX paths")]
+    public void AStoredPlaceholder_ByFullLocation_IsNotRefused()
+    {
+        using var f = new ScanFixture();
+        f.Write("a.yaml", "kind: Secret\nstringData:\n  password: \"***\"\n");
+        var run = f.Run("--dry-run", "--json", "--convert", Loc(f, "a.yaml", "stringData.password@1"), "a.yaml");
+        Assert.True(run.Exit == 0, "exit");
+        Assert.True(ActionAt(Report(run), "stringData.password") == "converted", "not converted");
+        NoValue(run, "stored placeholder", "***");
     }
 }

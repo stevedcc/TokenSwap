@@ -1332,7 +1332,9 @@ long random-looking mapping key is reported as **suspicious**: it is listed but 
 or folded block that reads as configuration (YAML, INI, properties, an embedded manifest) and holds a key that may
 name a secret, such as an `extraEnv: |` block with a `- name: …_PASSWORD` entry: one item at the block's line, named
 by the outer key only. Nothing in it is stored, and its text (inner keys and values) is never printed; move its
-secrets out by hand and run extract again. A block whose text a value rule already matches (`password=v`) is left in
+secrets out by hand and run extract again. Its inner values are redacted wherever they appear in a key path or name,
+even a short one, so a very short value can redact more than itself (an inner value `x` redacts `extraConfig`). A
+placeholder inner value (`-`, `***`) counts for nothing and is not redacted. A block whose text a value rule already matches (`password=v`) is left in
 place, `block`, as before. A mapping key
 with a secret's shape (`ghp_…: x`) is listed as left in place: it would be stored, but a marker can't replace a key.
 
@@ -1342,7 +1344,8 @@ the word `existing` are not converted. Nor is a reference to a Secret or a key i
 `postgres-password` under a key ending in `passwordKey` (or `tokenKey`, `idSecretKey` and the like), or a name ending in
 `-secret`, `-tls`, `-certs` or `-credentials` (and the like) under a key ending in `secret` (`tlsSecret: web-tls`). A
 Kubernetes Secret type under a `type` or `kind` key (`secretType: kubernetes.io/tls`) is a setting. A placeholder
-(`XXXXXXXX`, `<REQUIRED>`, `your-api-key`, `changeme`), a configuration word (`none`, `plain`, `bearer`, `default`) and a
+(`XXXXXXXX`, `<REQUIRED>`, `your-api-key`, `changeme`, or a value made only of `*`, `.`, `#`, `?`, `-` and `_`, such
+as `-` or `***`), a configuration word (`none`, `plain`, `bearer`, `default`) and a
 count under a key such as `maxTokens` are not converted when only the key name matched.
 An exclusion never hides a value with a secret's shape: that is listed, left in place.
 
@@ -1404,20 +1407,25 @@ a marker where its position can take one, left in place with its reason, exit 3,
 - a **full location**, alone in its own `--convert`: `'<real path>#<key path>@<document>[~<n>]'`, the attach entries'
   form (a path may hold commas and spaces). It names any value the run read that holds no marker, a suggestion or not
   (a silent or suspicious value too), except a value extract never stores (empty, null, a boolean, a reference or
-  template: storing it would leave the file unchanged), one it can't store (too long, or a JSON string it can't
+  template, or a placeholder such as `-` or `changeme` that the run doesn't store: storing it would leave the file
+  unchanged), one it can't store (too long, or a JSON string it can't
   decode), and a Compose `environment` or `build.args` list entry (convert a suggested entry by its ID; the error for one the run
   stores already says so). A value the
   run would store but leave in place for its shape under an excluded key (`excluded-shape`) is converted too, with a
-  marker where its position can take one; where it can't, it stays left in place as without `--convert`. A value the
-  run converts anyway is unchanged.
+  marker where its position can take one. A value the run converts anyway is unchanged. A value `--convert` names is
+  never stored as a field, in a dry run and a real run alike: where no marker fits, it is stored as a secret under its
+  usual name and left in place with its usual reason (under an attach entry, see below).
 
 A converted value is a secret for every purpose: it is redacted wherever it appears in a key path, a suggestion
 holding it is stored too, and its repeats elsewhere (a comment, a key) are `elsewhere` items. An attach entry at a
 suggestion that `--convert` stores does nothing in that run, with the note
-`(--convert stores this value as a secret in this run)` (`reason` `convert-option`); under an entry, a value with a
-secret's shape that the entry warns about (`never-suggest`) keeps that warning and is not changed by `--convert`, and
-any other value a full location names there is converted with the entry's note unchanged. `--dry-run --convert …` shows what would
-be converted. Every `--convert` error stops the run before anything is written, exit 1, and names the value only by
+`(--convert stores this value as a secret in this run)` (`reason` `convert-option`). Under an entry at a setting key, a
+value a full location names that isn't a suggestion (one left in place for `marker-text`, a value with a secret's shape
+that the entry warns about) keeps the outcome it has without `--convert` (stored as a secret: converted, or left in
+place with its reason) and its note (`never-suggest`, `no-shape`, `no-target`, `value-changed`); where the entry would
+attach it, the note is `convert-option` instead and no field is written (a real run still checks the entry's value
+first, so a value that changed is `value-changed` as without `--convert`). Any other value a full location names under
+an entry is converted with the entry's note unchanged. `--dry-run --convert …` shows what would be converted. Every `--convert` error stops the run before anything is written, exit 1, and names the value only by
 its position (`--convert's value at position 2 …`), never its text; an ID the run doesn't have says to run
 `extract --dry-run` for the current IDs.
 

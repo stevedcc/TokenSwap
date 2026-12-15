@@ -97,6 +97,10 @@ public sealed class EmbeddedConfigTests
         { "templated, MAX_TOKENS: 300", "extraEnv: |\n  {{- if .Values.x }}\n  MAX_TOKENS: 300\n  {{- end }}\n", "" },
         { "ini, password = changeme", "configuration: |\n  [db]\n  password = changeme\n", "" },
         { "only non-secret keys", "config: |\n  mode: batch\n  level: info\n", "" },
+        // Owner decision 2026-12-15 (GLM M1 on B5e): a value made only of * . # ? - _ is a placeholder, not counted.
+        { "ini, password = -", "configuration: |\n  [db]\n  user = app\n  password = -\n", "" },
+        { "ini, password = ***", "configuration: |\n  [db]\n  user = app\n  password = ***\n", "" },
+        { "one line, pass 1, password: ...", "extraConfig: |\n  password: \"...\"\n", "" },
     };
 
     [Theory]
@@ -107,6 +111,34 @@ public sealed class EmbeddedConfigTests
         var scan = DryRun(f, yaml, row, V);
         var outcomes = string.Join(";", scan.Items.Select(i => $"{EnvEntriesTests.S(i, "action")}|{EnvEntriesTests.S(i, "reason")}"));
         Assert.True(outcomes == expected, row + ": " + (expected.Length == 0 ? "no item" : expected));
+    }
+
+    /// <summary>
+    /// Brief B5e (#557) item 4 (MiMo M2 on B5c): pass 2 judges an inner key at the inner path, as pass 1 does, so a PIN or
+    /// capability word on the outer key (not itself a key-word hit) no longer turns off the setting silence. Every row is
+    /// judged by D5's second pass (template lines or an INI section header).
+    /// </summary>
+    [Theory]
+    [InlineData("capability, templated", "signing_defaults: |\n  {{- if .Values.x }}\n  TOKEN_TTL: 300\n  {{- end }}\n")]
+    [InlineData("PIN, templated", "code_settings: |\n  {{- if .Values.x }}\n  TOKEN_TTL: 300\n  {{- end }}\n")]
+    [InlineData("PIN, ini", "code_settings: |\n  [auth]\n  token_ttl = 300\n")]
+    [InlineData("capability, ini", "signing_defaults: |\n  [auth]\n  token_ttl = 300\n")]
+    public void PassTwo_JudgesASettingAtTheInnerPath(string row, string yaml)
+    {
+        using var f = new ScanFixture();
+        var scan = DryRun(f, yaml, row, V);
+        Assert.True(scan.Items.Count == 0, row + ": an item");
+    }
+
+    [Theory]
+    [InlineData("capability, templated", $"signing_defaults: |\n  {{{{- if .Values.x }}}}\n  TOKEN_TTL: 300\n  DB_PASSWORD: {V}\n  {{{{- end }}}}\n", "signing_defaults")]
+    [InlineData("PIN, ini", $"code_settings: |\n  [auth]\n  token_ttl = 300\n  password = {V}\n", "code_settings")]
+    public void PassTwo_AnOuterPinOrCapabilityWord_ASecretLine_StillFlagged(string row, string yaml, string keyPath)
+    {
+        using var f = new ScanFixture();
+        var scan = DryRun(f, yaml, row, [V, "DB_PASSWORD", .. InnerLines(yaml)]);
+        var item = Assert.Single(scan.Items);
+        Assert.True(EnvEntriesTests.S(item, "reason") == EmbeddedConfig.Reason && EnvEntriesTests.S(item, "keyPath") == keyPath, row + ": not the embedded item");
     }
 
     /// <summary>After B5b: a setting-shaped inner value is no reason to flag, and reaches no S (no inner value returned).</summary>
@@ -169,14 +201,15 @@ public sealed class EmbeddedConfigTests
     }
 
     /// <summary>
-    /// Owner decision 2026-12-14 (MiMo I1): a counted inner value shorter than 4 characters, and its copies, stay out of S,
-    /// so its short encoded forms (base64 of '"' is "Ig") no longer redact unrelated text: the block keeps its key path
-    /// <c>configuration</c>, and an env entry <c>DIGEST_PASSWORD</c> elsewhere is named for it, not <c>-key</c>. The short
-    /// value is still never printed (the block's text never is; '"' itself can't be checked as text in JSON output, so
-    /// the block also holds the short <c>Q7z</c>).
+    /// Brief B5e (#557) item 1, the owner's decision of 2026-12-14 (after MiMo I1 and M1 on B5c): every inner value joins S
+    /// as its raw text, whatever its length, but a member shorter than 4 characters is matched without its
+    /// whitespace-stripped, base64 and base64url forms, so those short encoded forms (base64 of '"' is "Ig") still redact
+    /// no unrelated text: the block keeps its key path <c>configuration</c>, and an env entry <c>DIGEST_PASSWORD</c>
+    /// elsewhere is named for it, not <c>-key</c>. The short value is still never printed (the block's text never is; '"'
+    /// itself can't be checked as text in JSON output, so the block also holds the short <c>Q7z</c>).
     /// </summary>
     [Fact]
-    public void AShortInnerValue_StaysOutOfS()
+    public void AShortInnerValue_JoinsSWithoutItsEncodedForms()
     {
         using var f = new ScanFixture();
         var yaml = "configuration: |\n  [db]\n  user = app\n  password = \"\n  token = Q7z\n" +
@@ -190,6 +223,45 @@ public sealed class EmbeddedConfigTests
         Assert.True(EnvEntriesTests.S(entry, "keyPath") == "environment.DIGEST_PASSWORD", "the env entry's key path");
         Assert.True(EnvEntriesTests.S(entry, "name") is { } name && name.EndsWith("-environment-digest_password", StringComparison.Ordinal)
             && !name.EndsWith("-key", StringComparison.Ordinal), "named for DIGEST_PASSWORD");
+    }
+
+    /// <summary>
+    /// Brief B5e (#557) item 1 (MiMo M1 on B5c): a 3-character inner value is redacted wherever a key path or name holds
+    /// it. Before, <c>other.my_Q7z_token</c> printed and the item was named <c>…-other-my_q7z_token</c>.
+    /// </summary>
+    [Fact]
+    public void AShortInnerValue_IsRedactedInKeyPathsAndNames()
+    {
+        using var f = new ScanFixture();
+        var yaml = $"configuration: |\n  [db]\n  user = app\n  password = Q7z\nother:\n  my_Q7z_token: {V}\n";
+        var scan = DryRun(f, yaml, "Q7z", V, "Q7z", "q7z");
+        var block = scan.Items.Single(i => i.GetProperty("line").GetInt32() == 1);
+        Assert.True(EnvEntriesTests.S(block, "reason") == EmbeddedConfig.Reason, "the embedded item");
+        var item = scan.Items.Single(i => i.GetProperty("line").GetInt32() == 6);
+        Assert.True(EnvEntriesTests.S(item, "action") == "converted", "the value is converted");
+        Assert.True(EnvEntriesTests.S(item, "keyPath") == "other.[key]", "the key path is redacted");
+        Assert.True(EnvEntriesTests.S(item, "name") is { } name && !name.Contains("q7z", StringComparison.OrdinalIgnoreCase), "the name is redacted");
+        var real = f.Run("--json", "values.yaml");
+        ExtractVaultTests.NoValue(real, "Q7z, real run", V, "Q7z", "q7z");
+        Assert.True(f.Machine.Ok("", "names").IndexOf("q7z", StringComparison.OrdinalIgnoreCase) < 0, "no stored name holds the value");
+    }
+
+    /// <summary>
+    /// Owner decision 2026-12-15 (GLM M1 on B5e): a flagged block's placeholder value (<c>-</c>) is not counted and does not
+    /// join S, so another key keeps its key path and a normal generated name (not <c>…-key</c>, <c>…-key-2</c>).
+    /// </summary>
+    [Fact]
+    public void APlaceholderInnerValue_StaysOutOfS()
+    {
+        using var f = new ScanFixture();
+        var yaml = $"configuration: |\n  [db]\n  password = -\n  api_token = {V}\nother:\n  api_key: Zq9-other-key-77\n";
+        var scan = DryRun(f, yaml, "placeholder", V, "Zq9-other-key-77");
+        var block = scan.Items.Single(i => i.GetProperty("line").GetInt32() == 1);
+        Assert.True(EnvEntriesTests.S(block, "reason") == EmbeddedConfig.Reason, "the embedded item");
+        var item = scan.Items.Single(i => i.GetProperty("line").GetInt32() == 6);
+        Assert.True(EnvEntriesTests.S(item, "action") == "converted", "the value is converted");
+        Assert.True(EnvEntriesTests.S(item, "keyPath") == "other.api_key", "the key path");
+        Assert.True(EnvEntriesTests.S(item, "name") is { } name && name.EndsWith("-other-api_key", StringComparison.Ordinal), "the generated name");
     }
 
     [Theory]

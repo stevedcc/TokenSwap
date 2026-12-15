@@ -116,13 +116,25 @@ public sealed class OutputRedaction
     /// <param name="quiet">
     /// Brief B5a (#557), D2: hit values whose judgement is no item (a Silent cell), plain members matched by containment.
     /// </param>
-    public OutputRedaction(IEnumerable<string> s, IEnumerable<string> n, Func<string, bool>? containsStored = null, IEnumerable<string>? quiet = null)
+    /// <param name="shortS">
+    /// Brief B5e (#557) item 1: secret members matched by containment as S is, but only as themselves and their NFC and NFD
+    /// spellings: their whitespace-stripped, base64 and base64url forms (<c>Ig</c> of <c>"</c>) are left out. The caller
+    /// decides which members these are (ExtractScan.Collect: an embedded block's inner values and copies shorter than
+    /// <see cref="ShortMemberLength"/> characters).
+    /// </param>
+    public OutputRedaction(IEnumerable<string> s, IEnumerable<string> n, Func<string, bool>? containsStored = null, IEnumerable<string>? quiet = null,
+        IEnumerable<string>? shortS = null)
     {
         _containsStored = containsStored;
         foreach (var member in s.Where(m => m.Length > 0))
         {
             Add(_all, member, contained: true);
             Add(_secret, member, contained: true);
+        }
+        foreach (var member in (shortS ?? []).Where(m => m.Length > 0))
+        {
+            Add(_all, member, contained: true, encoded: false);
+            Add(_secret, member, contained: true, encoded: false);
         }
         foreach (var member in (quiet ?? []).Where(m => m.Length > 0))
         {
@@ -141,9 +153,12 @@ public sealed class OutputRedaction
         _plain.Seal();
     }
 
-    private static void Add(MemberSet set, string member, bool contained)
+    /// <summary>Brief B5e (#557) item 1: an embedded inner member shorter than this is matched without its encoded forms.</summary>
+    public const int ShortMemberLength = 4;
+
+    private static void Add(MemberSet set, string member, bool contained, bool encoded = true)
     {
-        foreach (var form in Forms(member))
+        foreach (var form in encoded ? Forms(member) : UnicodeForms(member))
         {
             set.Raw[form] = contained || (set.Raw.TryGetValue(form, out var c) && c);
             var named = NameForm(form);
@@ -189,14 +204,21 @@ public sealed class OutputRedaction
     /// <summary>A member's forms: itself, its NFC and NFD forms, and <see cref="SecretVariants.For"/>'s texts.</summary>
     internal static IEnumerable<string> Forms(string member)
     {
+        foreach (var form in UnicodeForms(member))
+            yield return form;
+        foreach (var (_, text) in SecretVariants.For(member))
+            yield return text;
+    }
+
+    /// <summary>A member itself and, unless it holds a lone surrogate, its NFC and NFD forms.</summary>
+    private static IEnumerable<string> UnicodeForms(string member)
+    {
         yield return member;
         if (UnicodeText.FindLoneSurrogate(member) is null)
         {
             yield return member.Normalize(NormalizationForm.FormC);
             yield return member.Normalize(NormalizationForm.FormD);
         }
-        foreach (var (_, text) in SecretVariants.For(member))
-            yield return text;
     }
 
     /// <summary>D7's name-part transformation: lower-case, every character outside <c>[a-z0-9_-]</c> to <c>-</c>, runs collapsed, ends trimmed.</summary>
