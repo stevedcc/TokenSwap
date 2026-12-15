@@ -735,9 +735,11 @@ public sealed class ConvertTests : IDisposable
     private const string SeeDocs = "  # tswap: see docs";
 
     /// <summary>One run's outcome at <paramref name="key"/>: exit, action|reason, the attach notes, the file, the vault, the field.</summary>
-    private sealed record Outcome(int Exit, string Item, List<(string Code, string? Reason)> Notes, string Text, List<string> Names, string? Field);
+    private sealed record Outcome(int Exit, string Item, List<(string Code, string? Reason)> Notes, string Text, List<string> Names, string? Field,
+        int WouldAttach);
 
-    private static Outcome RunAt(ScanFixture f, string key, bool dry, bool convert, string row, params string[] hidden)
+    /// <param name="target">Whether the chart has the secret line a field would go to (a real run then stores it).</param>
+    private static Outcome RunAt(ScanFixture f, string key, bool dry, bool convert, string row, bool target, params string[] hidden)
     {
         List<string> args = ["--json"];
         if (dry)
@@ -755,9 +757,13 @@ public sealed class ConvertTests : IDisposable
         var wouldAttach = all.Count(i => i.GetProperty("action").GetString() == "would-attach");
         Assert.True(AttachRunTests.WouldAttachLines(text.Out) == wouldAttach, row + ": text and --json differ on would-attach");
         Assert.True(wouldAttach == 0 || (dry && !convert), row + ": would attach");
+        var names = AttachRunTests.Names(f);
+        // Round 1 (MiMo M3): a real run's field check is never vacuous: the target secret is in the vault first.
+        if (!dry && target)
+            Assert.True(names.Contains("a-client_secret"), row + ": the target secret isn't stored");
         return new Outcome(run.Exit, item.GetProperty("action").GetString() + "|" + (item.TryGetProperty("reason", out var r) ? r.GetString() : null),
-            [.. AttachRunTests.Notes(report).Where(n => n.Code == "attach-refused")], AttachRunTests.Text(f), AttachRunTests.Names(f),
-            AttachRunTests.Names(f).Contains("a-client_secret") ? AttachRunTests.Field(f, "a-client_secret", key) : null);
+            [.. AttachRunTests.Notes(report).Where(n => n.Code == "attach-refused")], AttachRunTests.Text(f), names,
+            !dry && target ? AttachRunTests.Field(f, "a-client_secret", key) : null, wouldAttach);
     }
 
     /// <summary>
@@ -774,7 +780,7 @@ public sealed class ConvertTests : IDisposable
             using var f = new ScanFixture();
             f.Write("a.yaml", chart);
             AttachRunTests.Plant(f, Url);
-            return RunAt(f, "token_url", dry, convert, $"would-attach, dry {dry}, convert {convert}");
+            return RunAt(f, "token_url", dry, convert, $"would-attach, dry {dry}, convert {convert}", target: true);
         }
 
         var real = Once(dry: false, convert: true);
@@ -811,7 +817,7 @@ public sealed class ConvertTests : IDisposable
             using var f = new ScanFixture();
             f.Write("a.yaml", chart);
             AttachRunTests.Plant(f, macValue ?? value, key + "@1");
-            return RunAt(f, key, dry, convert, $"{note}, dry {dry}, convert {convert}", value);
+            return RunAt(f, key, dry, convert, $"{note}, dry {dry}, convert {convert}", secretLine, value);
         }
 
         foreach (var convert in new[] { false, true })
@@ -828,7 +834,10 @@ public sealed class ConvertTests : IDisposable
         }
         if (macValue is not null)
         {
-            Assert.True(Once(dry: true, convert: false).Notes.Count == 0, "value-changed, dry: a note without --convert");
+            // Round 1 (MiMo M2): the dry run without --convert shows the would-attach line, and no note.
+            var dryWithout = Once(dry: true, convert: false);
+            Assert.True(dryWithout.WouldAttach == 1, "value-changed, dry: no would-attach line without --convert");
+            Assert.True(dryWithout.Notes.Count == 0, "value-changed, dry: a note without --convert");
             Assert.True(Once(dry: true, convert: true).Notes.SequenceEqual([("attach-refused", (string?)SettingShapes.ConvertOption)]),
                 "value-changed, dry: not convert-option with --convert");
         }
@@ -869,7 +878,7 @@ public sealed class ConvertTests : IDisposable
             using var f = new ScanFixture();
             f.Write("a.yaml", chart);
             AttachRunTests.Plant(f, encoded, "data.token_url@1");
-            return RunAt(f, "data.token_url", dry, convert, $"never-suggest, dry {dry}, convert {convert}", encoded);
+            return RunAt(f, "data.token_url", dry, convert, $"never-suggest, dry {dry}, convert {convert}", false, encoded);
         }
 
         foreach (var dry in new[] { true, false })
