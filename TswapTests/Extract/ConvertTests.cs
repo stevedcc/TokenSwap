@@ -532,6 +532,23 @@ public sealed class ConvertTests : IDisposable
     }
 
     /// <summary>
+    /// Brief B5f (#557), item E: a whole template action the run doesn't store is refused with the "never stores" error,
+    /// whose template clause says why: storing it would break the template when the file is filled.
+    /// </summary>
+    [UnixFact("full locations are POSIX paths")]
+    public void AWholeTemplateAction_IsRefused_NeverStores()
+    {
+        using var f = new ScanFixture();
+        f.Write("a.yaml", "client_secret: S1-zq-tpl\npassword: \"{{ .Values.pw | b64enc }}\"\n");
+
+        var err = Refused(f, "template action", "--convert", Loc(f, "a.yaml", "password@1"), "a.yaml").Err;
+
+        Assert.True(err.Contains("--convert's value at position 1 names a value extract never stores", StringComparison.Ordinal), "the message");
+        Assert.True(err.Contains("a template action would break when the file is filled", StringComparison.Ordinal), "no template clause");
+        NoValue((1, "", err), "template action", "S1-zq-tpl", "{{ .Values.pw | b64enc }}");
+    }
+
+    /// <summary>
     /// Brief B5f (#557), item G (GLM Minor on B5e): a placeholder is refused because it is not a secret, not because the file
     /// would stay unchanged.
     /// </summary>

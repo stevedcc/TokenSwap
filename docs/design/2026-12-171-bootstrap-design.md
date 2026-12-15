@@ -574,6 +574,18 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
        and `://` and no white space (`ref+awsssm://app/db`; MiMo r9 M2);
      - a marker that is valid by the T73 grammar.
 
+     - **A whole template action** (brief B5f, #557, item E). A K-only silencer, after the setting rule, beside the
+       placeholders (not a value exclusion, so V, F, Kubernetes, entropy and C hits keep their outcome, and a Kubernetes
+       Secret's `stringData` value holding one is still converted): the value, with spaces and tabs around it (not line
+       breaks), is an optional `$`, `{{` or `{{-`, a body, and `}}` or `-}}`; the body, read after the trims and any
+       spaces or tabs, holds no other `{{` or `}}`, no quote character (`"`, `'` or a backtick) and starts with `.`, `$`
+       or a letter. So `"{{ .Values.pw | b64enc }}"` and `"{{- .Values.pw -}}"` are silent, while `${{ 'hunter2' }}`,
+       `${{ secrets.X || 'p4ss' }}`, `{{ "hunter2" }}`, `'{{ printf "%s" .Values.pw }}'` (a literal inside) and
+       `{{ 123456 }}` (a number literal) stay values. `--convert` refuses such a value when the run doesn't store it,
+       with the "never stores" error: storing the action would break the template when the file is filled.
+       **Stated residual:** a payload spelled as a bare identifier inside a pipeline (`{{ hunter2 | quote }}`) is
+       silenced as the identifier-shaped references above are.
+
      A reference silences only when it is the **whole** value. Any literal text around or between references makes
      the value an ordinary value. That includes two expressions in one value, `${VAR:-default}` and `${VAR:?err}` (a default can hide a real value: `${PASSWORD:-hunter2}`), and
      `${env:VAR}`. Under a K key such a value is detected and converted; this is stated, not an oversight.

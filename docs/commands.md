@@ -1349,8 +1349,9 @@ the word `existing` are not converted. Nor is a reference to a Secret or a key i
 `-secret`, `-tls`, `-certs` or `-credentials` (and the like) under a key ending in `secret` (`tlsSecret: web-tls`). A
 Kubernetes Secret type under a `type` or `kind` key (`secretType: kubernetes.io/tls`) is a setting. A placeholder
 (`XXXXXXXX`, `<REQUIRED>`, `your-api-key`, `changeme`, a value made only of `*`, `.`, `#`, `?`, `-` and `_`, such
-as `-` or `***`, or upper-case letters and `_` wrapped in `_`, `%` or `@`, such as `_PASSWORD_` or `'%DB_PASS%'`), a
-configuration word (`none`, `plain`, `bearer`, `default`) and a
+as `-` or `***`, or upper-case letters and `_` wrapped in `_`, `%` or `@`, such as `_PASSWORD_` or `'%DB_PASS%'`), one
+whole template action with no literal in it (`"{{ .Values.pw | b64enc }}"`, `"{{- .Values.pw -}}"`; not
+`'{{ printf "%s" .Values.pw }}'`, `"{{ 123456 }}"` or `prefix-{{ .Values.pw }}`), a configuration word (`none`, `plain`, `bearer`, `default`) and a
 count under a key such as `maxTokens` are not converted when only the key name matched.
 An exclusion never hides a value with a secret's shape: that is listed, left in place.
 
@@ -1412,8 +1413,9 @@ a marker where its position can take one, left in place with its reason, exit 3,
 - a **full location**, alone in its own `--convert`: `'<real path>#<key path>@<document>[~<n>]'`, the attach entries'
   form (a path may hold commas and spaces). It names any value the run read that holds no marker, a suggestion or not
   (a silent or suspicious value too), except a value extract never stores (empty, null, a boolean, a reference or
-  template, whose storing would leave the file unchanged, or a placeholder such as `-` or `changeme` that the run
-  doesn't store, which is not a secret), one it can't store (too long, or a JSON string it can't
+  template, whose storing would leave the file unchanged, a whole template action such as `{{ .Values.pw | b64enc }}`
+  that the run doesn't store, which would break when the file is filled, or a placeholder such as `-` or `changeme`
+  that the run doesn't store, which is not a secret), one it can't store (too long, or a JSON string it can't
   decode), and a Compose `environment` or `build.args` list entry (convert a suggested entry by its ID; the error for one the run
   stores already says so). A value the
   run would store but leave in place for its shape under an excluded key (`excluded-shape`) is converted too, with a

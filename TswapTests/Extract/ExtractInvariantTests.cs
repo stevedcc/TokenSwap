@@ -152,6 +152,12 @@ public sealed class ExtractInvariantTests
                 var c = EvilValues.Cases[(i / 9) % Cases];
                 var line = y ? Add(f, $"password: {YamlQuote(c.Value)}") : Member("password", Quote(c.Value));
                 f.S.Add(c.Value);
+                // Brief B5f (#557), item E: {{other-secret}} is one whole template action, a K-only silencer.
+                if (c.Name == "token-syntax")
+                {
+                    f.Plants.Add(new(line, "none", null));
+                    break;
+                }
                 f.Plants.Add(new(line, y && c.Name == "marker-syntax" ? "left-in-place" : "converted",
                     y && c.Name == "marker-syntax" ? "marker-text" : null, Column: Col("password"), K: true));
                 break;

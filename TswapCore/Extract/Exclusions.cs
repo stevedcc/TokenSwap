@@ -97,6 +97,32 @@ public static class Exclusions
         return parts.Length >= 2 && WeakLastParts.Contains(parts[^1]);
     }
 
+    /// <summary>
+    /// Brief B5f (#557), item E: the value is one whole template action, a K-only silencer. Spaces and tabs around it are
+    /// allowed (not line breaks), then an optional <c>$</c>, <c>{{</c> (or <c>{{-</c>), the body, and <c>}}</c> (or
+    /// <c>-}}</c>). The body, read after the trims and any spaces or tabs, holds no other <c>{{</c> or <c>}}</c> (one action),
+    /// no quote character (<c>"</c>, <c>'</c> or a backtick: no string literal) and starts with <c>.</c>, <c>$</c> or a
+    /// letter (not a number literal such as <c>{{ 123456 }}</c>).
+    /// </summary>
+    public static bool IsWholeAction(string value)
+    {
+        var text = value.AsSpan().Trim(" \t");
+        if (text.StartsWith("$"))
+            text = text[1..];
+        if (!text.StartsWith("{{") || !text.EndsWith("}}") || text.Length < 4)
+            return false;
+        var body = text[2..^2];
+        if (body.StartsWith("-"))
+            body = body[1..];
+        if (body.EndsWith("-"))
+            body = body[..^1];
+        body = body.Trim(" \t");
+        if (body.Length == 0 || body.Contains("{{", StringComparison.Ordinal) || body.Contains("}}", StringComparison.Ordinal)
+            || body.IndexOfAny("\"'`") >= 0)
+            return false;
+        return body[0] is '.' or '$' || char.IsAsciiLetter(body[0]);
+    }
+
     private static readonly Regex RepeatedPlaceholder = new(@"\A(?:X{4,}|x{4,})\z", Options);
 
     /// <summary>Owner decision 2026-12-15 (GLM M1 on B5e): one or more of <c>* . # ? - _</c>, any mix, any length.</summary>
