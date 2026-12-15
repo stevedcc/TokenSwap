@@ -467,6 +467,19 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
      and `key data` (brief B5b, #557, item 6: kubeconfig's `client-key-data`; `public-key-data` hits too, accepted,
      fail-closed);
    - plus the operator rules file's `key_words` and the repository's `key_words`.
+   - **Words run together** (brief B5f, #557, item H). A word of the split (case ignored) that is not itself a built-in
+     word, nor one with one `s` added, is read as the words it stands for, for K and for every rule that reads the
+     words (the exclusions, the reference silencers, the setting rule). One trailing `s` is set aside first and goes
+     back on the last word. A word that equals or ends with a built-in pair run together (`secretkey`, `s3secretkey`,
+     `minioaccesskey`, `secretaccesskey`) is read as what comes before it and that pair (`secret access key`);
+     otherwise one that ends with a long built-in word (`password`, `passwd`, `passphrase`, `passcode`, `token`,
+     `secret`, `apikey`, `credential`, `credentials`, `authorization`) is read as what comes before it and that word
+     (`dbpassword` as `db password`, `mysecrets` as `my secrets`). Every other built-in word (`pass`, `pin`, `auth`,
+     `pwd`, `dsn`, `otp`, …) matches whole only, so `bypass`, `compass`, `spin`, `oauth` and `monkey` don't count.
+     **Accepted parity:** a one-word key built on a long word or a pair behaves as its camel-case twin, so `nexttoken`,
+     `pagetoken` and `csrftoken` are converted as `nextToken` is, which adds a few items to a chart scan. One-word keys
+     built on a short word (`mysqlpwd`, `authkey`, `dbpass`, `userpin`) stay silent, unlike `mysql.pwd`, to keep
+     `bypass` and `compass` out.
    - **Labels and qualified annotations** (brief B5b, #557, item 4; owner decision 2026-12-12): K is not applied (by
      neither the last key nor the pair name), and neither is rule C's fallback, to a **label entry** (the scalar's own
      key, index segments skipped, sits under a parent key whose last word is `labels`: `metadata.labels.app`,

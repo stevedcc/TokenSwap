@@ -1320,7 +1320,11 @@ known limit: YamlDotNet 18.1.1 refuses an anchored value inside a flow mapping f
 Other files met in a walk are only counted.
 
 **What it finds.** A value under a key whose words name a secret (`password`, `token`, `api_key`, `client_secrets`,
-`dbPassword`, …; a `name`/`value` pair counts by its name); a value with a secret's shape wherever it sits (a private
+`dbPassword`, …; a `name`/`value` pair counts by its name). Words run together count too: a word that ends with a
+secret pair (`secretkey`, `minioaccesskey`) or with a long secret word (`dbpassword`, `accesstoken`, `mysecrets`) is
+read as those words, so a one-word key behaves as its camel-case twin (`nexttoken` as `nextToken`, converted). Short
+words (`pass`, `pwd`, `pin`, `auth`) count only whole, so `bypass`, `compass` and `oauth` don't, and nor do `dbpass` or
+`mysqlpwd` (unlike `db.pass`). Also a value with a secret's shape wherever it sits (a private
 key, a JWT, a vendor token such as `ghp_…` or `sk_live_…` even glued inside a longer word, an `AKIA` key, a URL with a
 password, `NAME=value` with a secret name, also once percent-decoded and without invisible characters); a value under
 `data:` or `stringData:` of a Kubernetes Secret; and a capability URL (a webhook, an `ntfy.sh` topic, a tunnel host,

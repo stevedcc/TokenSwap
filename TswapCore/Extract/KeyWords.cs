@@ -66,6 +66,51 @@ public static class KeyWords
             current.Append(r.ToString());
         }
         Flush();
+        return words.SelectMany(RunTogether).ToList();
+    }
+
+    /// <summary>
+    /// Brief B5f (#557), item H: the long built-in words, which a run-together key word may end with (every other built-in
+    /// word, <c>pass</c>, <c>pin</c>, <c>auth</c> and so on, counts only as a whole word).
+    /// </summary>
+    public static readonly IReadOnlyList<string> LongWords =
+        ["password", "passwd", "passphrase", "passcode", "token", "secret", "apikey", "credential", "credentials", "authorization"];
+
+    /// <summary>
+    /// Brief B5f (#557), item H: a word that is not itself a built-in word (nor one with one <c>s</c> added), read as the
+    /// words it stands for. One trailing <c>s</c> is set aside first; then a word that equals or ends with a built-in pair
+    /// run together (<c>secretkey</c>, <c>minioaccesskey</c>) is read as what comes before it and that pair, and otherwise
+    /// one that ends with a long word (<c>dbpassword</c>) as what comes before it and that word. The <c>s</c> goes back on
+    /// the last word (<c>secretkeys</c>: <c>secret keys</c>). Any other word stays as it is.
+    /// </summary>
+    private static IEnumerable<string> RunTogether(string word)
+    {
+        var plural = word.Length > 1 && word.EndsWith('s');
+        var stem = plural ? word[..^1] : word;
+        if (BuiltInWords.Contains(word) || BuiltInWords.Contains(stem))
+            return [word];
+        foreach (var pair in BuiltInPairs)
+        {
+            var joined = pair.Replace(" ", "");
+            if (stem.EndsWith(joined, StringComparison.Ordinal))
+                return Split(stem[..^joined.Length], pair.Split(' '), plural);
+        }
+        foreach (var longWord in LongWords)
+        {
+            if (stem.Length > longWord.Length && stem.EndsWith(longWord, StringComparison.Ordinal))
+                return Split(stem[..^longWord.Length], [longWord], plural);
+        }
+        return [word];
+    }
+
+    private static IEnumerable<string> Split(string before, string[] entry, bool plural)
+    {
+        var words = new List<string>();
+        if (before.Length > 0)
+            words.Add(before);
+        words.AddRange(entry);
+        if (plural)
+            words[^1] += "s";
         return words;
     }
 
