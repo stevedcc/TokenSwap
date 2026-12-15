@@ -295,6 +295,31 @@ public static class Exclusions
     public static bool IsBuiltInKeyExclusion(IReadOnlyList<string> lastKeyWords) =>
         lastKeyWords.Contains("existing") || (lastKeyWords.Count > 0 && BuiltInLastWords.Contains(lastKeyWords[^1]));
 
+    /// <summary>
+    /// Brief B5g (#557), item 0: what makes <see cref="IsBuiltInKeyExclusion"/> true: <c>existing</c> (a word anywhere) or
+    /// the last word; null when it is false. Key text: printed only through the key-path redaction.
+    /// </summary>
+    public static (string Word, bool LastWord)? BuiltInExclusionWord(IReadOnlyList<string> lastKeyWords) =>
+        lastKeyWords.Contains("existing") ? ("existing", false)
+        : lastKeyWords.Count > 0 && BuiltInLastWords.Contains(lastKeyWords[^1]) ? (lastKeyWords[^1], true)
+        : null;
+
+    /// <summary>
+    /// Brief B5g (#557), item 0: the first word or pair of the last key that equals an <c>exclude_keys</c> entry, or null.
+    /// Key text: printed only through the key-path redaction.
+    /// </summary>
+    public static string? OperatorExclusionWord(IReadOnlyList<string> lastKeyWords, IReadOnlyCollection<string> excludeKeys)
+    {
+        for (var i = 0; i < lastKeyWords.Count; i++)
+        {
+            if (excludeKeys.Contains(lastKeyWords[i]))
+                return lastKeyWords[i];
+            if (i + 1 < lastKeyWords.Count && excludeKeys.Contains(lastKeyWords[i] + " " + lastKeyWords[i + 1]))
+                return lastKeyWords[i] + " " + lastKeyWords[i + 1];
+        }
+        return null;
+    }
+
     /// <summary>The operator's: a word or two consecutive words of the last key equal an <c>exclude_keys</c> entry.</summary>
     public static bool IsOperatorKeyExclusion(IReadOnlyList<string> lastKeyWords, IReadOnlyCollection<string> excludeKeys) =>
         excludeKeys.Count > 0 && KeyWords.HasWordOrPair(lastKeyWords, excludeKeys);

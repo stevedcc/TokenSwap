@@ -58,6 +58,15 @@ internal static class ReportTemplates
     public const string Attached = "  ✓ line <n>  <x>: kept in place as a setting (an operator rule; not stored)";
     public const string AttachedTo = "      attached to <x> as field <x>";
 
+    /// <summary>Brief B5g (#557), item 0: under an item, with <c>-v</c>: every rule that made it one (rules, never a value).</summary>
+    public const string WhyLine = "      why: <x>";
+
+    /// <summary>Brief B5g (#557), item 0: under a collapsed elsewhere line, with <c>-v</c>: one repeat's explanation.</summary>
+    public const string WhyRepeatLine = "      why, line <n>: <x>";
+
+    /// <summary>Brief B5g (#557), item 0: with <c>-v</c>, a value a rule hit that ended with no item, and what silenced it.</summary>
+    public const string SilencedLine = "  · line <n>  <x>: silenced: <x>";
+
     /// <summary>Brief B3b (#171), D7: a field note; <c>{0}</c> from <see cref="FieldNoteTexts"/>.</summary>
     public const string FieldNote = "  · line <n>  <x>: not attached to <x> as field <x> ({0})";
 
@@ -280,6 +289,9 @@ internal static class ReportTemplates
         lines.Add(Attached);
         lines.Add(SuspiciousEmbedded);
         lines.Add(AttachedTo);
+        lines.Add(WhyLine);
+        lines.Add(WhyRepeatLine);
+        lines.Add(SilencedLine);
         foreach (var text in FieldNoteTexts.Values)
             lines.Add(string.Format(FieldNote, text));
         foreach (var note in NoteTexts.Values.Append(NeverSuggestNote).Append(NeverSuggestNoteUnprintable))

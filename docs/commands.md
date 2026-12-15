@@ -1528,6 +1528,23 @@ you, `backup-left`, `original-at-backup`, `replace-unknown`, `temporary-left`, `
 (`field-kept`, `field-name-collision`, `field-skipped-name`, `field-skipped-value`, `field-skipped-label`,
 `field-skipped-secret`, `field-skipped-cap`).
 
+**Explaining the report (`-v`).** `tswap -v extract …` (the global flag, before the command) explains each item: under
+its line a `why:` line names every rule that hit it, such as `why: key word "token" (K)`, `why: random-looking value
+(entropy)`, `why: a secret's known shape (V)`, `why: capability URL (C)`, `why: Kubernetes Secret data`, `why: equal to
+the value stored at values.yaml:12:9` (the value another line of this run stores, by its file, line and column as read)
+or `why: equal to a vault value (NAME)`, `chosen with --convert`, and an exclusion as well (`excluded: built-in last word
+"name"`, `excluded: operator exclude_keys "WORD"`, `excluded: a value exclusion`). A setting's suggestion gets one too.
+A value a rule hit that ended with no item is listed as a `silenced:` line naming the hit and what silenced it: a K-only
+silencer (a placeholder, a configuration word, a count, a template action, a duration, a quoted boolean, a reference to
+a Secret) or an exclusion whose row is silent. The explanation names rules only, never a value or any part of one (no
+prefix, URL, host or length); a key word or exclusion word is printed as the key path prints it, so one that is or holds
+a stored value is `[key]`, and a vault name as an item's name is. With `--json`, each item and suggestion gains a `why`
+object (`hits` as `k`, `v`, `entropy`, `kubernetes`, `capability-url`, `capability-word`, `fallback`, `f`, `chosen`;
+`keyWords`; `row`; `exclusionWord`; `equalTo` with `path`, `line` and `column`; `equalToVault`; `silencedBy`; `basis`
+for an item no hit decides alone) and the report a `silenced` array. Without `-v` the report is as before. During an
+extract run, `-v`'s own lines (the hardware-key progress, test mode's line) go to stderr, so stdout with `--json` is one
+JSON document.
+
 **Exit codes.** 1: a usage error, sudo, a missing path, a rules file that isn't valid, the vault, a vault write that failed, or an internal error; nothing is written (stdout stays empty). 3: a value is
 (or would be) left in place, a backup is left beside a file, or a failure after the vault write. 2: otherwise, a
 suspicious value, a file not read, or the operator's rules not applied. 0: otherwise. **For agents:** only a real run

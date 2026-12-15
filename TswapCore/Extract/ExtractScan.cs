@@ -30,6 +30,12 @@ public sealed record ExtractRequest(IReadOnlyList<string> Paths, string CurrentD
     /// <summary>Brief B5d (#557), decisions 2 and 6: what <c>--convert</c> or the prompt names (null: nothing).</summary>
     public ConvertRequest? Convert { get; init; }
 
+    /// <summary>
+    /// Brief B5g (#557), item 0: <c>-v</c>: explain each item (<see cref="ExtractItem.Why"/>) and list the silenced values
+    /// (<see cref="ExtractScanResult.Silenced"/>). Off: neither is made, so nothing more is rendered.
+    /// </summary>
+    public bool Explain { get; init; }
+
     public override string ToString() => $"ExtractRequest({Paths.Count} paths)";
 }
 
@@ -92,6 +98,9 @@ public sealed record ExtractItem(ScannedFile File, ItemSource Source, int Line, 
     /// or null for the move-it-out advice.
     /// </summary>
     public RedactedText? AdviceKey { get; internal set; }
+
+    /// <summary>Brief B5g (#557), item 0: why it is an item (<c>tswap -v extract</c>); set once the items are final.</summary>
+    public Explanation? Why { get; internal set; }
 
     public ItemAction Action => Judgement.Action;
 
@@ -168,6 +177,9 @@ public sealed record ExtractScanResult(OperatorRules OperatorRules, DetectionRul
 
     /// <summary>Brief B3b (#171), D5: a real run's surviving attachments (empty in a dry run).</summary>
     public IReadOnlyList<AttachedSetting> Attached { get; init; } = [];
+
+    /// <summary>Brief B5g (#557), item 0: the values a rule hit that ended with no item, in report order.</summary>
+    public IReadOnlyList<SilencedValue> Silenced { get; init; } = [];
 
     public override string ToString() => $"ExtractScanResult({Files.Count} files, {Items.Count} items)";
 }
@@ -371,6 +383,12 @@ public static class ExtractScan
                 items.RemoveAll(withdrawn.Contains);
                 AttachFields.Withdraw(withdrawn, fields.Records, attach.Attached);
             }
+            // Brief B5g (#557), item 0: each final item's explanation (copied along with every re-pointing below).
+            var judgements = judged.SelectMany(f => f.Scalars.Where(j => !j.MemberOnly).Select(j => (f.Entry, j)))
+                .GroupBy(x => (object)x.j.Scalar, ReferenceEqualityComparer.Instance)
+                .ToDictionary(g => g.Key, g => g.First(), ReferenceEqualityComparer.Instance);
+            foreach (var item in request.Explain ? items : [])
+                item.Why = Explain(item, item.Scalar is { } sc && judgements.TryGetValue(sc, out var jj) ? jj.j : null, byEntry, redaction, vault);
             var fileOrder = collected.Entries.Select((e, i) => (e, i)).ToDictionary(x => x.e, x => x.i);
             items = [.. items.Select((item, index) => (item, index)).OrderBy(x => fileOrder[x.item.File.Entry]).ThenBy(x => x.item.Line)
                 .ThenBy(x => x.item.Column).ThenBy(x => x.index).Select(x => x.item)];
@@ -383,6 +401,7 @@ public static class ExtractScan
                 byEntry[entry] = file;
             }
             items = [.. items.Select(i => i with { File = byEntry[i.File.Entry] })];
+            var silenced = request.Explain ? Silenced(judged, items, byEntry, redaction, vault) : [];
             var byScalar = items.Where(i => i.Scalar is not null && ExtractPlan.IsCandidate(i)).ToDictionary(i => (object)i.Scalar!, ReferenceEqualityComparer.Instance);
             rewrites = [.. rewrites.Select(r => r with
             {
@@ -408,7 +427,7 @@ public static class ExtractScan
             }).ToList();
             return new ExtractScanResult(operatorRules, rules, files, items, [.. settings.Notes, .. notes], suggestions,
                 settings.WouldAttach, collected.OtherFilesNotRead, git, redaction)
-                { Records = fields.Records, Planned = planned, Rewrites = rewrites, Attached = attached };
+                { Records = fields.Records, Planned = planned, Rewrites = rewrites, Attached = attached, Silenced = silenced };
         }
         catch
         {
@@ -416,6 +435,90 @@ public static class ExtractScan
             planned?.Dispose();
             throw;
         }
+    }
+
+    /// <summary>
+    /// Brief B5g (#557), item 0: an item's explanation, from its judgement (a setting's stored outcome; an attached item's
+    /// judgement before it was attached keeps the same hits) and its scalar's judgement (rules, F references). Key words
+    /// and exclusion words go through the key-path redaction, the F pass's path is the file's display path, and a vault
+    /// name is rendered as an item's name is (the vault matcher's RedactName, then D7).
+    /// </summary>
+    private static Explanation Explain(ExtractItem item, ScalarJudgement? j, IReadOnlyDictionary<InputEntry, ScannedFile> files,
+        OutputRedaction redaction, IExtractVault vault)
+    {
+        if (item.Source is ItemSource.Comment)
+            return new Explanation(RuleHits.None, [], TableRow.None) { Basis = item.Reason is ItemReasons.Elsewhere ? Explanation.Bases.Elsewhere : Explanation.Bases.Comment };
+        var judgement = item.Judgement.Action is ItemAction.Setting && item.Judgement.StoredOutcome is { } outcome ? outcome : item.Judgement;
+        if (item.Reason is ItemReasons.Elsewhere && (judgement.Hits & RuleHits.F) == 0)
+            return new Explanation(RuleHits.None, [], TableRow.None) { Basis = Explanation.Bases.Elsewhere };
+        if (item.Reason == EmbeddedConfig.Reason)
+            return new Explanation(RuleHits.None, [], TableRow.None) { Basis = Explanation.Bases.EmbeddedConfig };
+        if (judgement.Hits is RuleHits.None && item.Action is ItemAction.Suspicious)
+            return new Explanation(RuleHits.None, [], TableRow.None) { Basis = Explanation.Bases.Undecodable };
+        var why = Describe(item.Scalar, judgement, j, files, redaction, vault);
+        return item.Action is ItemAction.Setting ? why with { Basis = Explanation.Bases.Setting } : why;
+    }
+
+    /// <summary>Brief B5g (#557), item 0: a judgement's hits, key words, row and F references, rendered.</summary>
+    private static Explanation Describe(ScannedScalar? scalar, Judgement judgement, ScalarJudgement? j,
+        IReadOnlyDictionary<InputEntry, ScannedFile> files, OutputRedaction redaction, IExtractVault vault)
+    {
+        var hits = judgement.Hits;
+        var rules = j?.Rules ?? DetectionRules.BuiltIn;
+        var lastKey = scalar is null ? null : KeyWords.LastKey(scalar.Path);
+        var lastKeyWords = lastKey is null ? [] : KeyWords.Words(lastKey);
+        var keyWords = new List<string>();
+        if ((hits.HasFlag(RuleHits.K) || judgement.Silencer is not null) && scalar is not null && !scalar.IsKey)
+        {
+            keyWords.AddRange(KeyWords.Matched(lastKeyWords, rules.KeyWords));
+            if (scalar.PairName is { } pair)
+                keyWords.AddRange(KeyWords.Matched(KeyWords.Words(pair), rules.KeyWords));
+        }
+        if (judgement.Silencer is not null)
+            hits |= RuleHits.K;
+        var why = new Explanation(hits, [.. keyWords.Distinct(StringComparer.Ordinal).Select(redaction.KeyWord)], judgement.Row)
+        {
+            Silencer = judgement.Silencer,
+        };
+        if (judgement.Row is TableRow.OperatorExclusion && Exclusions.OperatorExclusionWord(lastKeyWords, rules.ExcludeKeys) is { } op)
+            why = why with { ExclusionWord = redaction.KeyWord(op) };
+        if (judgement.Row is TableRow.BuiltInExclusion && Exclusions.BuiltInExclusionWord(lastKeyWords) is { } builtIn)
+            why = why with { ExclusionWord = redaction.KeyWord(builtIn.Word), ExclusionLastWord = builtIn.LastWord };
+        if (hits.HasFlag(RuleHits.F) && j is not null)
+        {
+            if (j.EqualTo is { } at)
+                why = why with { EqualTo = new EqualValueAt(files[at.Entry].DisplayPath, at.Scalar.Line, at.Scalar.Column) };
+            if (j.EqualToVault is { } name)
+                why = why with { EqualToVault = redaction.VaultName(vault.Matcher.RedactName(name)) };
+        }
+        return why;
+    }
+
+    /// <summary>
+    /// Brief B5g (#557), item 0: every value scalar a rule hit that ended with no item: a K-only silencer's (its
+    /// judgement's <see cref="Judgement.Silencer"/>), or a silent exclusion cell's (hits, no item); in report order.
+    /// </summary>
+    private static List<SilencedValue> Silenced(List<FileJudgement> files, IReadOnlyList<ExtractItem> items,
+        IReadOnlyDictionary<InputEntry, ScannedFile> byEntry, OutputRedaction redaction, IExtractVault vault)
+    {
+        var withItem = items.Where(i => i.Scalar is not null).Select(i => (object)i.Scalar!).ToHashSet(ReferenceEqualityComparer.Instance);
+        var spans = items.Where(i => i.Scalar is not null).Select(i => (i.File.Entry, i.Scalar!.Start, i.Scalar.End)).ToHashSet();
+        var silenced = new List<SilencedValue>();
+        foreach (var file in files)
+        {
+            foreach (var j in file.Scalars.OrderBy(j => j.Scalar.Line).ThenBy(j => j.Scalar.Column))
+            {
+                var judgement = j.Judgement;
+                if (j.MemberOnly || j.Scalar.IsKey || judgement.IsItem || withItem.Contains(j.Scalar)
+                    || spans.Contains((file.Entry, j.Scalar.Start, j.Scalar.End)))
+                    continue;
+                if (judgement.Silencer is null && judgement.Hits is RuleHits.None)
+                    continue;
+                silenced.Add(new SilencedValue(byEntry[file.Entry], j.Scalar.Line, j.Scalar.Column, redaction.KeyPath(j.Scalar.Path), j.Scalar.Document,
+                    j.Duplicate, Describe(j.Scalar, judgement, j, byEntry, redaction, vault)));
+            }
+        }
+        return silenced;
     }
 
     /// <summary>Brief B5d (#557), decision 5: the value scalars the applied attach entries name in the read files.</summary>
@@ -530,6 +633,12 @@ public static class ExtractScan
         public Judgement Judgement { get; set; } = judgement;
         public int Duplicate { get; init; }
 
+        /// <summary>Brief B5g (#557), item 0: the F pass's reference: the first other scalar this run stores the value at.</summary>
+        public (InputEntry Entry, ScannedScalar Scalar)? EqualTo { get; set; }
+
+        /// <summary>Brief B5g (#557), item 0: the F pass's vault reference: the secret holding the value (current or previous).</summary>
+        public string? EqualToVault { get; set; }
+
         /// <summary>
         /// Brief B5c D5: a judgement that only adds an embedded block's inner value to S (a key with a V hit, no item);
         /// the F pass skips it.
@@ -587,16 +696,29 @@ public static class ExtractScan
     /// </summary>
     private static void RuleF(List<FileJudgement> files, IExtractVault vault)
     {
-        // The values this run stores (each stored item's stored value), counted, so a scalar is never F by its own value.
-        var planned = new Dictionary<string, int>(StringComparer.Ordinal);
+        // The values this run stores (each stored item's stored value), with the scalars storing them in file order, so a
+        // scalar is never F by its own value. Brief B5g (#557), item 0: the first other one is the explanation's reference.
+        var planned = new Dictionary<string, List<(InputEntry Entry, ScannedScalar Scalar)>>(StringComparer.Ordinal);
         foreach (var file in files)
             foreach (var j in file.Scalars)
                 if (StoredBy(j) is { } value)
-                    planned[value] = planned.GetValueOrDefault(value) + 1;
-        bool IsF(string value, bool own) =>
-            value.Length > 0
-            && (planned.GetValueOrDefault(value) - (own ? 1 : 0) > 0
-                || vault.Find(value) is { Kind: VaultMatchKind.Current or VaultMatchKind.Previous });
+                {
+                    if (!planned.TryGetValue(value, out var at))
+                        planned[value] = at = [];
+                    at.Add((file.Entry, j.Scalar));
+                }
+        bool IsF(ScalarJudgement j, string value, bool own)
+        {
+            if (value.Length == 0)
+                return false;
+            var stores = planned.GetValueOrDefault(value);
+            var inVault = vault.Find(value) is { Kind: VaultMatchKind.Current or VaultMatchKind.Previous } match ? match.Name : null;
+            if ((stores?.Count ?? 0) - (own ? 1 : 0) <= 0 && inVault is null)
+                return false;
+            j.EqualTo = stores?.FirstOrDefault(s => !ReferenceEquals(s.Scalar, j.Scalar)) is { Scalar: not null } other ? other : null;
+            j.EqualToVault = inVault;
+            return true;
+        }
         foreach (var file in files)
         {
             foreach (var j in file.Scalars)
@@ -605,11 +727,11 @@ public static class ExtractScan
                 var own = StoredBy(j);
                 if (j.Scalar.IsKey)
                 {
-                    if (j.Scalar.Value is { } text && IsF(text, own is not null))
+                    if (j.Scalar.Value is { } text && IsF(j, text, own is not null))
                         j.Judgement = Detection.JudgeKey(j.Scalar, j.Rules, f: true);
                     continue;
                 }
-                if (StoredValueOf(j.Scalar, j.Context!) is { } value && IsF(value, own is not null))
+                if (StoredValueOf(j.Scalar, j.Context!) is { } value && IsF(j, value, own is not null))
                     j.Judgement = Detection.Judge(j.Scalar, j.Context!, j.Rules, f: true);
             }
         }
