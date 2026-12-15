@@ -121,6 +121,8 @@ public sealed class ShortRepeatTests
     [InlineData("1234567890", true)]
     [InlineData("-12345678.25", true)]
     [InlineData("1234-5678", false)]
+    // The final review's fix 3: digits are char.IsDigit's, not ASCII only (a long Devanagari number).
+    [InlineData("\u0967\u0968\u0969\u096A\u096B\u096C\u096D\u096E\u096F\u0966", true)]
     public void Boundaries(string value, bool listed)
     {
         using var f = new ScanFixture();

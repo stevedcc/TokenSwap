@@ -631,9 +631,9 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
      converted rather than left behind.
      - **Short or numeric repeats** (brief B5g, #557, item 1). A *pure repeat* is a value scalar not stored before
        the F pass whose F judgement has no V, entropy, Kubernetes or C hit. When its stored value is shorter than 8
-       characters or all digits (`ShortValues.IsShortOrNumeric`: an optional `-`, digits, an optional decimal part)
-       and it has no `Chosen` hit, it is not converted on F alone: it is named after every other item, so the order of
-       occurrences doesn't matter, under the name its value got in this run or the vault's, and becomes an
+       characters or all digits (`ShortValues.IsShortOrNumeric`: an optional `-`, digits of any script per
+       `char.IsDigit`, an optional decimal part) and it has no `Chosen` hit, it is not converted on F alone: it is
+       named after every other item, so the order of occurrences doesn't matter, under the name its value got in this run or the vault's, and becomes an
        `elsewhere` item (`excluded-shape`, left in place). A name it can't find falls back to the usual naming
        (fail-closed). A pure repeat chosen by its full location with `--convert` converts.
    - **C, capability URLs** (owner's principle, 2026-12-04: "leaving secrets in place will burn them"; "where we can

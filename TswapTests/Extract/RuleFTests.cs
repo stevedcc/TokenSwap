@@ -94,6 +94,14 @@ public sealed class RuleFTests
         Assert.Equal(3, run.Exit);
         // Brief B5g (#557), item 1: a short vault value repeated with no hit of its own is listed (elsewhere), not stored again.
         Assert.Equal([("note", "left-in-place", "elsewhere", "templated", null)], Items(json));
+
+        // The final review's fix 3: a long one keeps the outcome before item 1 (stored, left in place: excluded-shape).
+        f.Machine.Ok("${LONG_TEMPLATED_VALUE}", "ingest", "templated-long");
+        f.Write("b.yaml", "note: ${LONG_TEMPLATED_VALUE}\n");
+        var longRun = Both(f, out var longJson, "b.yaml");
+        Assert.Equal(3, longRun.Exit);
+        ExtractVaultTests.NoValue(longRun, "long value exclusion", "${LONG_TEMPLATED_VALUE}");
+        Assert.Equal([("note", "left-in-place", "excluded-shape", "templated-long", "vault")], Items(longJson));
     }
 
     [Fact]
