@@ -198,6 +198,8 @@ internal static class ExtractConversion
             j.Judgement = j.Judgement.Action is ItemAction.Setting
                 ? j.Judgement.StoredOutcome!
                 : Detection.Chosen(j.Scalar, j.Context!, j.Rules, j.Judgement);
+            // Brief B5g (#557), item 1 (the final review's ruling): a chosen value is secret-like for listing its repeats.
+            j.ChosenByConvert = true;
             changed = true;
         }
         return changed;

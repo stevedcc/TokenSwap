@@ -105,6 +105,12 @@ public sealed record ExtractItem(ScannedFile File, ItemSource Source, int Line, 
     /// </summary>
     public bool HeldRepeat { get; internal set; }
 
+    /// <summary>
+    /// Brief B5g (#557), item 1 (the final review's ruling): stored because <c>--convert</c> chose it (a suggestion or not;
+    /// by <c>all</c>, an ID or a location), so its value is secret-like for listing its repeats (<see cref="ElsewhereScan"/>).
+    /// </summary>
+    public bool ChosenByConvert { get; internal set; }
+
     /// <summary>Brief B5g (#557), item 0: why it is an item (<c>tswap -v extract</c>); set once the items are final.</summary>
     public Explanation? Why { get; internal set; }
 
@@ -325,7 +331,10 @@ public static class ExtractScan
             }
             var item = new ExtractItem(byEntry[r.Entry], r.Source, r.Line, r.Column, r.Path,
                 r.Source is ItemSource.Comment ? OutputRedaction.Generated("(comment)") : redaction.KeyPath(r.Path, keyItem: r.Source is ItemSource.Key),
-                r.Document, r.Duplicate, judgement) { Value = r.Value, Scalar = r.Scalar, StoredValue = r.StoredValue, Decoded = r.Decoded };
+                r.Document, r.Duplicate, judgement)
+            {
+                Value = r.Value, Scalar = r.Scalar, StoredValue = r.StoredValue, Decoded = r.Decoded, ChosenByConvert = r.ChosenByConvert,
+            };
             if (match is { Kind: VaultMatchKind.SetAside })
             {
                 item.SetAsideOn = redaction.VaultName(vault.Matcher.RedactName(match.Name));
@@ -673,6 +682,9 @@ public static class ExtractScan
 
         /// <summary>Brief B5g (#557), item 1: its scalar's <see cref="ScalarJudgement.PureRepeat"/>.</summary>
         public bool PureRepeat { get; init; }
+
+        /// <summary>Brief B5g (#557), item 1: its scalar's <see cref="ScalarJudgement.ChosenByConvert"/>.</summary>
+        public bool ChosenByConvert { get; init; }
     }
 
     /// <summary>One scalar's first judgement (and, after the F pass, its final one).</summary>
@@ -689,6 +701,9 @@ public static class ExtractScan
         /// silenced K hit and a setting count as nothing) and whose hits hold no V, entropy, Kubernetes or C hit.
         /// </summary>
         public bool PureRepeat { get; set; }
+
+        /// <summary>Brief B5g (#557), item 1: <see cref="ExtractConversion.Apply"/> converted it (a <c>--convert</c> choice).</summary>
+        public bool ChosenByConvert { get; set; }
 
         /// <summary>Brief B5g (#557), item 0: the F pass's reference: the first other scalar this run stores the value at.</summary>
         public (InputEntry Entry, ScannedScalar Scalar)? EqualTo { get; set; }
@@ -882,6 +897,7 @@ public static class ExtractScan
                     scalar.Value, scalar, scalar.Start)
                 {
                     StoredValue = StoredValueOf(scalar, j.Context!), Decoded = DecodedData(scalar, j.Context!) is not null, PureRepeat = j.PureRepeat,
+                    ChosenByConvert = j.ChosenByConvert,
                 });
         }
         foreach (var (comment, judged) in file.Comments)

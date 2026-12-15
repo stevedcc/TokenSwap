@@ -1303,6 +1303,9 @@ word, and a key holding one is printed as `[key]`. A value shorter than 8 charac
 shape or `--convert` of its own) is listed as an `elsewhere` item under the name its value got, left in place,
 whichever of the occurrences comes first in the file (`tokenExpiration: 3600`
 beside a stored `apiToken: "3600"` is listed, not converted, and so is `other: admin` when the vault holds `admin`).
+A value stored only because `--convert` chose it (a suggestion by `all`, its ID or its location) converts no repeat of
+it: each repeat, a comment holding it and a suggestion equal to it is listed as an `elsewhere` item, left in place,
+unless something of its own converts it.
 
 **Fields.** Each secret extract writes gets `consumers` (one line per place it was found: `file:<repository>/<path>#<key
 path>`, or `file:<absolute path>#<key path>` outside a git work tree; a line that would hold a stored value, a character
@@ -1385,8 +1388,8 @@ hand, before anything else reads the file.
 
 **Repeats (`elsewhere`).** The repeats of a stored or planned value are listed only for a value that looks like a
 secret: one with a secret's shape (a private key, a JWT, a vendor token, …), a random-looking one, a Kubernetes
-Secret's value, a capability URL, one named with `--convert` by its full location, or one the vault held before the
-run; a short or all-digit repeat (see Reuse) is always listed. The report gives one line per value per file, with the secret's name, the number of repeats and their lines
+Secret's value, a capability URL, one `--convert` stores (by `all`, an ID or a full location), or one the vault held
+before the run; a short or all-digit repeat (see Reuse) is always listed. The report gives one line per value per file, with the secret's name, the number of repeats and their lines
 (`⚠ NAME: repeated 2 times elsewhere (lines 4, 9): …`); `--json` keeps one item per repeat, each with `repeats`, that
 value's number of repeats in its file. Any other value's repeats (a weak value stored only for its key's name, such as
 `password: superset` repeated in an image name and comments) are no item and don't change the exit code; a repeat with
@@ -1452,8 +1455,8 @@ a marker where its position can take one, left in place with its reason, exit 3,
   usual name and left in place with its usual reason (under an attach entry, see below).
 
 A converted value is a secret for every purpose: it is redacted wherever it appears in a key path, a suggestion
-holding it is stored too, and, when a full location names it, its repeats elsewhere (a comment, a key) are
-`elsewhere` items (a suggestion converted by its ID lists them when it looks like a secret, as any value). An attach entry at a
+holding it is stored too (one equal to a short or all-digit value is an `elsewhere` item instead), and its repeats
+elsewhere (a value, a comment, a key) are `elsewhere` items, whichever form chose it (`all`, an ID or a location). An attach entry at a
 suggestion that `--convert` stores does nothing in that run, with the note
 `(--convert stores this value as a secret in this run)` (`reason` `convert-option`). Under an entry at a setting key, a
 value a full location names that isn't a suggestion (one left in place for `marker-text`, a value with a secret's shape

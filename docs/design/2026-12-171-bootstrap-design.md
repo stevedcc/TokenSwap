@@ -1926,8 +1926,10 @@ extract never changes an existing value, so it needs no sudo, like `ingest`.
      fail-closed: a repeat that begins inside an attached setting's span still makes its `elsewhere` item, so the
      attachment is withdrawn (B3b D5.10). **Accepted cost:** a weak real password stored only by its key word and
      repeated in a comment is no longer pointed out; it is still redacted in extract's output, and `tswap redact`
-     masks it once stored. A suggestion converted by its ID keeps its stored outcome (K only), so it is secret-like
-     only by its own hits.
+     masks it once stored. Brief B5g (#557), item 1 (the final review's ruling): a value `--convert` stores is
+     secret-like whatever form chose it (`all`, an ID or a location): a suggestion keeps its stored outcome (K only, no
+     `Chosen` hit), and `ExtractItem.ChosenByConvert` marks it. Its repeats, a comment holding it and a suggestion on
+     the same token become `elsewhere` items; none is converted by the choice alone (the F pass ran before it).
    - **The report** prints one line per value per file: the secret's rendered name, the number of repeats and their
      lines, at the first repeat. `--json` keeps one item per repeat; each `elsewhere` item carries `repeats`, the number
      of its value's repeats in that file.
