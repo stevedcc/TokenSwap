@@ -285,8 +285,8 @@ are covered by item C.1's `template` and `namespace`.
 
 The body is read after the `{{-` and `-}}` trims and any spaces or tabs. A V, F, Kubernetes, entropy or C hit on
 such a value keeps today's outcome; a Kubernetes Secret's `stringData` password holding such an action stays converted.
-Because it is a K-only silencer and not a value exclusion, `--convert <location>` can still store it (B5d decision 4);
-that is intended. The action's form:
+**`--convert` refuses it**, as it refuses an unstored placeholder (B5e). Use the existing "never stores" error with a
+template clause, because storing the action would break the template on fill. The action's form:
 - an action is `{{` … `}}`, and the `{{-` and `-}}` trims count;
 - optional spaces and tabs around the action count (not line breaks);
 - `$` before the action counts, as today.
@@ -300,6 +300,8 @@ today.
 - The four `DetectionTests.cs:312-315` rows stay converted. (Row 311, `password: "yes"`, becomes silent under item
   D.3; name it in D's commit.)
 - `password: "{{ 123456 }}"` stays converted (a number literal).
+- `--convert <location>` on `password: "{{ .Values.pw | b64enc }}"` → refused with the "never stores" error, nothing
+  written.
 - A Kubernetes Secret in block style, `kind: Secret` / `stringData:` / `  password: "{{ .Values.pw | b64enc }}"`, stays
   converted (K and Kubernetes hits).
 - `password: '{{ printf "%s" .Values.pw }}'` stays converted, because it holds a quote.
@@ -364,7 +366,9 @@ On the router VM the orchestrator reruns two scans, comparing each with b8bd2cd:
   385 must be converted, with 0 leaks. The orchestrator checked that every key among the 188 not converted
   (57 distinct) ends in a long word or a pair, so item H covers it.
 
-Before merge, the orchestrator checks the seeded slots for item C.2 branch (a) keys (its accepted cost).
+Before merge, the orchestrator checks the seeded slots for item C.2 branch (a) keys (its accepted cost). The seeder
+already skips keys ending in `SecretKey`, `PasswordKey` or `TokenKey` (except a plain `secretKey`); any branch-(a) slot
+it finds lowers the expected count of both seeded rows by the same number.
 
 Nothing that b8bd2cd converts with a real-looking value may disappear (`supersecret`, `chainlooppwd`, `console123`,
 random values), except where an item's "accepted cost" says so.
