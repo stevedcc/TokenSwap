@@ -76,6 +76,9 @@ public static class Exclusions
     private static readonly string[] SecretKeyWords = [.. StrongWords, "id"];
     private static readonly string[] WeakLastParts = ["secret", "secrets", "tls", "cert", "certs", "creds", "credentials"];
 
+    /// <summary>Brief B5f (#557), item C.3: the weak rule's further last parts, only with words before <c>secret</c>.</summary>
+    private static readonly string[] MoreWeakLastParts = ["pem", "token"];
+
     /// <summary>
     /// Brief B5b (#557), item 2: the two reference silencers (K-only hits only; the caller checks). Strong: the last key ends
     /// in <c>password key</c> (or passwd, pwd, pass, passphrase, token) or in <c>&lt;one of those, or id&gt; secret key</c>,
@@ -94,8 +97,50 @@ public static class Exclusions
         if (lastKeyWords[^1] != "secret" || (n >= 2 && KeyWords.BuiltInPairs.Contains(lastKeyWords[^2] + " secret")))
             return false;
         var parts = ReferenceParts(value);
-        return parts.Length >= 2 && WeakLastParts.Contains(parts[^1]);
+        return parts.Length >= 2 && (WeakLastParts.Contains(parts[^1]) || (n >= 2 && MoreWeakLastParts.Contains(parts[^1])));
     }
+
+    private static readonly string[] KeyNameWordsBefore = ["key", "id", "keystore", "truststore"];
+
+    private static readonly string[] FileNameEndings =
+        [".json", ".yaml", ".yml", ".key", ".pem", ".crt", ".cert", ".p12", ".pfx", ".jks", ".txt"];
+
+    private static readonly Regex KeyNameCharacters = new(@"\A[A-Za-z0-9._-]{1,253}\z", Options);
+
+    /// <summary>
+    /// Brief B5f (#557), item C.2: a key-in-a-Secret name (a K-only silencer; the caller checks). The last key's last word
+    /// is <c>key</c>, and either the word before it is <c>key</c>, <c>id</c>, <c>keystore</c> or <c>truststore</c> and the
+    /// value is key-name-shaped (<c>accessKeyIdKey: accessKeyId</c>, <c>privateKeyKey: tls.key</c>), or the value is
+    /// file-name-shaped (<c>secretKey: thanos.yaml</c>).
+    /// </summary>
+    public static bool IsKeyInASecretName(IReadOnlyList<string> lastKeyWords, string value)
+    {
+        var n = lastKeyWords.Count;
+        if (n == 0 || lastKeyWords[^1] != "key" || !IsKeyNameShaped(value))
+            return false;
+        return (n >= 2 && KeyNameWordsBefore.Contains(lastKeyWords[^2])) || IsFileNameShaped(value);
+    }
+
+    /// <summary>
+    /// Brief B5f (#557), item C.2: ASCII letters, digits, <c>.</c>, <c>_</c> and <c>-</c>, 1 to 253 characters, with at
+    /// least one <c>.</c>, <c>_</c> or <c>-</c> or a lower-to-upper camel boundary (<c>accessKeyId</c>; not
+    /// <c>supersecret</c>).
+    /// </summary>
+    public static bool IsKeyNameShaped(string value)
+    {
+        if (!KeyNameCharacters.IsMatch(value))
+            return false;
+        if (value.AsSpan().IndexOfAny("._-") >= 0)
+            return true;
+        for (var i = 1; i < value.Length; i++)
+            if (char.IsAsciiLetterLower(value[i - 1]) && char.IsAsciiLetterUpper(value[i]))
+                return true;
+        return false;
+    }
+
+    /// <summary>Brief B5f (#557), item C.2: key-name-shaped and ending in a listed file name ending (ASCII case ignored).</summary>
+    public static bool IsFileNameShaped(string value) =>
+        IsKeyNameShaped(value) && FileNameEndings.Any(e => value.Length > e.Length && value.EndsWith(e, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Brief B5f (#557), item E: the value is one whole template action, a K-only silencer. Spaces and tabs around it are
@@ -208,11 +253,17 @@ public static class Exclusions
         return s.Style is ScannedStyle.Plain && PlainScalarTypes.IsTyped(value) && !PlainScalarTypes.IsNullOrBool(value);
     }
 
-    private static readonly string[] BuiltInLastWords = ["name", "ref", "file", "path", "method", "scheme", "provider", "prefix"];
+    private static readonly string[] BuiltInLastWords =
+    [
+        "name", "ref", "file", "path", "method", "scheme", "provider", "prefix",
+        // Brief B5f (#557), item C.1: words that name a kind of thing.
+        "class", "selector", "namespace", "template",
+    ];
 
     /// <summary>
-    /// The built-in key exclusion: the last key has the word <c>existing</c>, or its last word is name, ref, file, path, or
-    /// (brief B5b, #557, item 2) method, scheme, provider or prefix.
+    /// The built-in key exclusion: the last key has the word <c>existing</c>, or its last word is name, ref, file, path,
+    /// (brief B5b, #557, item 2) method, scheme, provider or prefix, or (brief B5f, #557, item C.1) class, selector,
+    /// namespace or template.
     /// </summary>
     public static bool IsBuiltInKeyExclusion(IReadOnlyList<string> lastKeyWords) =>
         lastKeyWords.Contains("existing") || (lastKeyWords.Count > 0 && BuiltInLastWords.Contains(lastKeyWords[^1]));

@@ -1343,10 +1343,16 @@ place, `block`, as before. A mapping key
 with a secret's shape (`ghp_…: x`) is listed as left in place: it would be stored, but a marker can't replace a key.
 
 **What exclusions do.** A reference (`${VAR}`, `{{ .Values.x }}`, `vault:…`, `ref+…://…`), an empty value, a YAML
-null or boolean, and a key ending in `name`, `ref`, `file`, `path`, `method`, `scheme`, `provider` or `prefix` or holding
-the word `existing` are not converted. Nor is a reference to a Secret or a key in one: a lower-case name such as
-`postgres-password` under a key ending in `passwordKey` (or `tokenKey`, `idSecretKey` and the like), or a name ending in
-`-secret`, `-tls`, `-certs` or `-credentials` (and the like) under a key ending in `secret` (`tlsSecret: web-tls`). A
+null or boolean, and a key ending in `name`, `ref`, `file`, `path`, `method`, `scheme`, `provider`, `prefix`, `class`,
+`selector`, `namespace` or `template` or holding the word `existing` are not converted. Nor is a reference to a Secret or
+a key in one: a lower-case name such as `postgres-password` under a key ending in `passwordKey` (or `tokenKey`,
+`idSecretKey` and the like); a name ending in `-secret`, `-tls`, `-certs` or `-credentials` (and the like) under a key
+ending in `secret` (`tlsSecret: web-tls`), or ending in `-pem` or `-token` under one with a word before `secret`
+(`adminTokenSecret: admin-token`); a key's name with a separator or a camel-case join under a key ending in `keyKey`,
+`idKey`, `keystoreKey` or `truststoreKey` (`accessKeyIdKey: accessKeyId`, `privateKeyKey: tls.key`); and a file name
+(`.json`, `.yaml`, `.yml`, `.key`, `.pem`, `.crt`, `.cert`, `.p12`, `.pfx`, `.jks`, `.txt`) under any key ending in `key`
+(`secretKey: thanos.yaml`). So a real value with a separator under such a key (`secretKeystoreKey:
+orbit-maple-quartz-river`) is not converted either: a key named like that holds a key's name by convention. A
 Kubernetes Secret type under a `type` or `kind` key (`secretType: kubernetes.io/tls`) is a setting. A placeholder
 (`XXXXXXXX`, `<REQUIRED>`, `your-api-key`, `changeme`, a value made only of `*`, `.`, `#`, `?`, `-` and `_`, such
 as `-` or `***`, or upper-case letters and `_` wrapped in `_`, `%` or `@`, such as `_PASSWORD_` or `'%DB_PASS%'`), one

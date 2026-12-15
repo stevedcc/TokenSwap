@@ -527,7 +527,10 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
    - A plain value resolving to null or bool under YAML 1.2 **or** 1.1 (`plain-type`, below), a `!!null` or `!!bool`
      tag, and JSON `true`, `false` and `null`.
    - Keys with `existing` as any word, or whose last word is `name`, `ref`, `file` or `path`, or (brief B5b, #557,
-     item 2; owner decision 2026-12-12) `method`, `scheme`, `provider` or `prefix`, with no value gate.
+     item 2; owner decision 2026-12-12) `method`, `scheme`, `provider` or `prefix`, or (brief B5f, #557, item C.1:
+     words that name a kind of thing) `class`, `selector`, `namespace` or `template`, with no value gate. None of these
+     is a setting word (`type`, `kind`, `alg` and `algorithm` are, so they are not here). Under these keys a V, F or
+     Kubernetes hit is left in place, `excluded-shape`; an entropy hit is suspicious and a C hit converted.
    - **References to Secrets and their keys** (brief B5b, #557, item 2). K-only silencers, applied after F and after the
      setting rule: any V, F, Kubernetes, C or entropy hit keeps its outcome; the value goes to N. A value is
      *reference-shaped* (`Exclusions.IsReferenceShaped`) when it matches `\A[a-z0-9](?:[a-z0-9._-]{0,251}[a-z0-9])?\z`,
@@ -539,7 +542,19 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
      - **Weak suffix:** the last key is `secret`, or ends in `secret` after a word that doesn't make a built-in pair
        with it (`client secret` stays K), and the value is reference-shaped with at least two parts, the last one of
        `secret`, `secrets`, `tls`, `cert`, `certs`, `creds` or `credentials` (`tlsSecret: web-tls`; `secret: app-key`
-       is still converted).
+       is still converted). Brief B5f (#557), item C.3: with a word before `secret` (not the bare `secret` key) the last
+       part may also be `pem` or `token` (`elasticsearchCertificateSecret: elastic-certificate-pem`,
+       `adminTokenSecret: admin-token`; not `key` or `password`, and `secret: admin-token` is still converted).
+     - **Key-in-a-Secret names** (brief B5f, #557, item C.2). The last key's last word is `key`, and either the word
+       before it is `key`, `id`, `keystore` or `truststore` and the value is *key-name-shaped* (ASCII letters, digits,
+       `.`, `_` and `-`, 1 to 253 characters, with at least one `.`, `_` or `-` or a lower-to-upper camel boundary:
+       `accessKeyIdKey: accessKeyId`, `secretAccessKeyKey: secretAccessKey`, `privateKeyKey: tls.key`,
+       `passwordsSecretKeystoreKey: keystore-password`; not `supersecret`), or the value is *file-name-shaped*:
+       key-name-shaped and ending in `.json`, `.yaml`, `.yml`, `.key`, `.pem`, `.crt`, `.cert`, `.p12`, `.pfx`, `.jks`
+       or `.txt` (`serviceAccountSecretKey: credentials.json`, `secretKey: thanos.yaml`). Any other `…key` value keeps
+       its outcome (`minioSecretKey: minio-secret-123`, `secretKey: supersecret`, `secretKeystoreKey: supersecret`).
+       **Accepted cost:** a real value with a separator under such a key (`secretKeystoreKey:
+       orbit-maple-quartz-river`) is silenced: a key named like that holds a key's name by convention.
    - **Placeholders, configuration words and counts** (brief B5b, #557, item 5). K-only silencers too, after the
      reference suffixes, and not value exclusions: V, entropy, the Kubernetes data rule and C still fire on such a value.
      - **Placeholders:** the whole value, untrimmed, is `X` or `x` repeated at least 4 times (ASCII only; `XXxx` doesn't

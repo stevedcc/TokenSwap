@@ -130,7 +130,9 @@ public static class Detection
             && SettingShapes.IsSetting(value, s.Path, lastKeyWords))
             return new Judgement(RuleHits.None, TableRow.None, TableCell.Silent, ItemAction.Setting, null, false) { StoredOutcome = judgement };
         // Brief B5b (#557), item 2: a K-only reference to a Secret or a key in one is silent (Hits None: the value goes to N).
-        if (hits == RuleHits.K && s.Value is { } reference && Exclusions.IsSecretReference(lastKeyWords, reference))
+        // Brief B5f (#557), item C.2: so is a key-in-a-Secret name.
+        if (hits == RuleHits.K && s.Value is { } reference
+            && (Exclusions.IsSecretReference(lastKeyWords, reference) || Exclusions.IsKeyInASecretName(lastKeyWords, reference)))
             return Judgement.Nothing;
         // Brief B5b (#557), item 5: K-only placeholders, configuration words and counts are silent (not value exclusions).
         // Brief B5f (#557), item E: so is one whole template action without a literal.
