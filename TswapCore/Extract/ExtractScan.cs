@@ -495,7 +495,9 @@ public static class ExtractScan
     {
         if (item.Source is ItemSource.Comment)
             return new Explanation(RuleHits.None, [], TableRow.None) { Basis = item.Reason is ItemReasons.Elsewhere ? Explanation.Bases.Elsewhere : Explanation.Bases.Comment };
-        var judgement = item.Judgement.Action is ItemAction.Setting && item.Judgement.StoredOutcome is { } outcome ? outcome : item.Judgement;
+        // The final review's fix 2: an attached item is explained by the setting it was (its judgement before attaching).
+        var before = item.Action is ItemAction.Attached && item.ProvisionalName is { } provisional ? provisional.Judgement : item.Judgement;
+        var judgement = before.Action is ItemAction.Setting && before.StoredOutcome is { } outcome ? outcome : before;
         if (item.Reason is ItemReasons.Elsewhere && (judgement.Hits & RuleHits.F) == 0)
             return new Explanation(RuleHits.None, [], TableRow.None) { Basis = Explanation.Bases.Elsewhere };
         if (item.Reason == EmbeddedConfig.Reason)
@@ -503,7 +505,7 @@ public static class ExtractScan
         if (judgement.Hits is RuleHits.None && item.Action is ItemAction.Suspicious)
             return new Explanation(RuleHits.None, [], TableRow.None) { Basis = Explanation.Bases.Undecodable };
         var why = Describe(item.Scalar, judgement, j, files, redaction, vault);
-        return item.Action is ItemAction.Setting ? why with { Basis = Explanation.Bases.Setting }
+        return before.Action is ItemAction.Setting ? why with { Basis = Explanation.Bases.Setting }
             : item.HeldRepeat ? why with { Basis = Explanation.Bases.ShortRepeat }
             : why;
     }
@@ -539,6 +541,14 @@ public static class ExtractScan
                 why = why with { EqualTo = new EqualValueAt(files[at.Entry].DisplayPath, at.Scalar.Line, at.Scalar.Column) };
             if (j.EqualToVault is { } name)
                 why = why with { EqualToVault = redaction.VaultName(vault.Matcher.RedactName(name)) };
+        }
+        // The final review's fix 2: a setting the demotion revived (now stored) says what revived it.
+        if (j is not null && judgement.Action is not ItemAction.Setting)
+        {
+            if (j.RevivedBy is { } by)
+                why = why with { RevivedBy = new EqualValueAt(files[by.Entry].DisplayPath, by.Scalar.Line, by.Scalar.Column) };
+            if (j.RevivedByVault is { } vaultName)
+                why = why with { RevivedByVault = redaction.VaultName(vault.Matcher.RedactName(vaultName)) };
         }
         return why;
     }
@@ -702,6 +712,15 @@ public static class ExtractScan
         /// </summary>
         public bool PureRepeat { get; set; }
 
+        /// <summary>
+        /// The final review's fix 2: the demotion revived this setting by a value this run stores or flags: the first
+        /// scalar holding it.
+        /// </summary>
+        public (InputEntry Entry, ScannedScalar Scalar)? RevivedBy { get; set; }
+
+        /// <summary>The final review's fix 2: the demotion revived this setting by a vault value: the secret's name.</summary>
+        public string? RevivedByVault { get; set; }
+
         /// <summary>Brief B5g (#557), item 1: <see cref="ExtractConversion.Apply"/> converted it (a <c>--convert</c> choice).</summary>
         public bool ChosenByConvert { get; set; }
 
@@ -828,14 +847,21 @@ public static class ExtractScan
         var settings = all.Where(j => j.Judgement.Action is ItemAction.Setting).ToList();
         for (var pass = 0; pass < settings.Count; pass++)
         {
-            var known = all.Select(j => StoredBy(j) ?? (j.Judgement.Action is ItemAction.Suspicious ? j.Scalar.Value : null))
-                .OfType<string>().Where(v => v.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+            // The final review's fix 2: each known value's first scalar, for the revived setting's explanation.
+            var knownAt = new Dictionary<string, (InputEntry Entry, ScannedScalar Scalar)>(StringComparer.Ordinal);
+            foreach (var file in files)
+                foreach (var j in file.Scalars)
+                    if ((StoredBy(j) ?? (j.Judgement.Action is ItemAction.Suspicious ? j.Scalar.Value : null)) is { Length: > 0 } v)
+                        knownAt.TryAdd(v, (file.Entry, j.Scalar));
+            // Brief B5g (#557), item 1: revived only by a contained value that is not all digits and is 8 characters or longer.
+            List<string> reviving = [.. knownAt.Keys.Where(v => !ShortValues.IsShortOrNumeric(v))];
             var demoted = false;
             foreach (var j in settings.Where(j => j.Judgement.Action is ItemAction.Setting))
             {
-                // Brief B5g (#557), item 1: revived only by a contained value that is not all digits and is 8 characters or longer.
-                if (!SettingShapes.HoldsRevivingValue(j.Scalar.Value!, j.Scalar.Path, [.. known.Where(v => !ShortValues.IsShortOrNumeric(v))], vault))
+                if (SettingShapes.RevivingValue(j.Scalar.Value!, j.Scalar.Path, reviving, vault) is not { } reviver)
                     continue;
+                j.RevivedBy = reviver.Other is { } k ? knownAt[reviving[k]] : null;
+                j.RevivedByVault = reviver.VaultName;
                 j.Judgement = j.Judgement.StoredOutcome!;
                 demoted = true;
             }

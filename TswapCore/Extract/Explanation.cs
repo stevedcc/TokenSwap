@@ -29,6 +29,15 @@ public sealed record Explanation(RuleHits Hits, IReadOnlyList<RedactedText> KeyW
     /// <summary>The F hit's value as the vault holds it: the secret's name, rendered as an item's name is.</summary>
     public RedactedText? EqualToVault { get; init; }
 
+    /// <summary>
+    /// The final review's fix 2: a setting the demotion revived by a value this run stores or flags: where the first
+    /// scalar holding that value is (never the value).
+    /// </summary>
+    public EqualValueAt? RevivedBy { get; init; }
+
+    /// <summary>The final review's fix 2: a setting the demotion revived by a vault value: the secret's name, rendered.</summary>
+    public RedactedText? RevivedByVault { get; init; }
+
     /// <summary>The K-only silencer that silenced the value (<see cref="Silencers"/>), or null.</summary>
     public string? Silencer { get; init; }
 
@@ -148,6 +157,10 @@ public sealed record Explanation(RuleHits Hits, IReadOnlyList<RedactedText> KeyW
         }
         if (Hits.HasFlag(RuleHits.Chosen))
             Clause("chosen with --convert");
+        if (RevivedBy is { } by)
+            Clause("revived from a setting: holds the value at ", by.Path, $":{by.Line}:{by.Column}");
+        if (RevivedByVault is { } vaultName)
+            Clause("revived from a setting: holds a vault value (", vaultName, ")");
         switch (Row)
         {
             case TableRow.ValueExclusion:

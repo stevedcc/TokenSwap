@@ -835,7 +835,7 @@ replaces the "stored and also suggested" rule below wherever the two differ.
   stored judgement's stored value, a demoted setting's included, and every suspicious value), gets its stored outcome
   back. Passes repeat until one demotes nothing, so a setting holding another demoted setting's value is demoted too.
   `SettingShapes.HoldsKnownValue` holds the predicates, shared with the never-suggest causes. Brief B5g item 1: a
-  short or numeric value doesn't revive (`SettingShapes.HoldsRevivingValue`: this run's values are filtered; a vault
+  short or numeric value doesn't revive (`SettingShapes.RevivingValue`: this run's values are filtered; a vault
   hit counts unless its plain or base64-decoded text is short or numeric, other variant kinds count, fail-closed).
   A setting holding a short vault value then meets the `elsewhere` rule below.
 - **`elsewhere` beats a setting.** An `elsewhere` item replaces a setting's item on the same token: reported once, left

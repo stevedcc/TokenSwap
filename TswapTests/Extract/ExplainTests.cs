@@ -425,4 +425,70 @@ public sealed class ExplainTests
             work.Delete(true);
         }
     }
+
+    // ------------------------------------------------------------------ the final review's fix 2
+
+    /// <summary>--json -v: a would-attach item (dry run) and an attached item (real run) carry the setting item's why.</summary>
+    [UnixFact(AttachRunTests.Unix)]
+    public void WouldAttachAndAttached_CarryTheSettingsWhy()
+    {
+        using var f = new ScanFixture();
+        AttachRunTests.Plant(f, AttachRunTests.Url);
+        f.Write("a.yaml", AttachRunTests.Chart);
+        f.Machine.Verbose = true;
+
+        var dry = f.Run("--dry-run", "--json", "a.yaml");
+        AttachRunTests.NoValue(dry, "would-attach -v", "q9z-secret-1");
+        var wouldAttach = ScanFixture.Items(JsonDocument.Parse(dry.Out).RootElement).Single(i => i.GetProperty("action").GetString() == "would-attach");
+        Assert.Equal("k|token|none|||||setting", Why(wouldAttach));
+
+        var real = f.Run("--json", "a.yaml");
+        AttachRunTests.NoValue(real, "attached -v", "q9z-secret-1");
+        var attached = ScanFixture.Items(JsonDocument.Parse(real.Out).RootElement).Single(i => i.GetProperty("action").GetString() == "attached");
+        Assert.Equal("k|token|none|||||setting", Why(attached));
+
+        // The text report's attached line gets the same why.
+        using var g = new ScanFixture();
+        AttachRunTests.Plant(g, AttachRunTests.Url);
+        g.Write("a.yaml", AttachRunTests.Chart);
+        g.Machine.Verbose = true;
+        var text = g.Run("a.yaml");
+        AttachRunTests.NoValue(text, "attached -v text", "q9z-secret-1");
+        Assert.Contains(AttachRunTests.AttachedLine + "      why: key word \"token\" (K); kept as a setting (a setting word in the key and a setting's shape)\n",
+            text.Out, StringComparison.Ordinal);
+    }
+
+    /// <summary>A setting revived by a longer value this run stores names where that value is stored, never the value.</summary>
+    [Fact]
+    public void ARevivedSetting_SaysWhatRevivedIt_FromThisRun()
+    {
+        using var f = new ScanFixture();
+        const string Stored = "zqrevivevaluelong";
+        const string Url = "https://" + Stored + ".example.com/token";
+        f.Write("a.yaml", "token_url: " + Url + "\n");
+        Assert.Single(JsonDocument.Parse(f.Run("--dry-run", "--json", "a.yaml").Out).RootElement.GetProperty("possiblySettings").EnumerateArray());
+
+        var scan = Yaml(f, "revived run", "password: " + Stored + "\ntoken_url: " + Url + "\n", Stored, Url);
+        HasLine(scan, "      why: key word \"token\" (K); revived from a setting: holds the value at a.yaml:1:11");
+        var why = scan.Item("token_url").GetProperty("why");
+        var by = why.GetProperty("revivedBy");
+        Assert.Equal(("a.yaml", 1, 11), (by.GetProperty("path").GetString(), by.GetProperty("line").GetInt32(), by.GetProperty("column").GetInt32()));
+        Assert.False(why.TryGetProperty("revivedByVault", out _));
+        Assert.False(scan.Item("password").GetProperty("why").TryGetProperty("revivedBy", out _));
+    }
+
+    /// <summary>A setting revived by a longer vault value names the vault secret, never the value.</summary>
+    [Fact]
+    public void ARevivedSetting_SaysWhatRevivedIt_FromTheVault()
+    {
+        using var f = new ScanFixture();
+        const string Stored = "zqrevivevaultlong";
+        const string Url = "https://" + Stored + ".example.com/token";
+        f.Machine.Ok(Stored, "ingest", "stored");
+        var scan = Yaml(f, "revived vault", "token_url: " + Url + "\n", Stored, Url);
+        HasLine(scan, "      why: key word \"token\" (K); revived from a setting: holds a vault value (stored)");
+        var why = scan.Item("token_url").GetProperty("why");
+        Assert.Equal("stored", why.GetProperty("revivedByVault").GetString());
+        Assert.False(why.TryGetProperty("revivedBy", out _));
+    }
 }

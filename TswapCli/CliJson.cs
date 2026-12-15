@@ -83,6 +83,15 @@ public sealed record ExtractWhyJson(List<string> Hits, List<string> KeyWords, st
     /// <summary>An F hit's value as the vault holds it: the secret's name, as an item's name prints.</summary>
     public string? EqualToVault { get; init; }
 
+    /// <summary>
+    /// The final review's fix 2: a setting revived by a value this run stores or flags: where the first scalar holding it
+    /// is (never the value).
+    /// </summary>
+    public ExtractEqualToJson? RevivedBy { get; init; }
+
+    /// <summary>The final review's fix 2: a setting revived by a vault value: the secret's name, as an item's name prints.</summary>
+    public string? RevivedByVault { get; init; }
+
     /// <summary>The K-only silencer (placeholder, configuration-word, count, template, duration, quoted-boolean, reference).</summary>
     public string? SilencedBy { get; init; }
 

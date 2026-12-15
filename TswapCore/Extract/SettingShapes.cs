@@ -355,13 +355,24 @@ public static class SettingShapes
     /// shows is short or numeric: a plain hit's text, or a base64 or base64url hit's decoding. Any other hit (a value
     /// without its white space, another Unicode spelling, an encoding that doesn't decode) counts (fail-closed: revived).
     /// </summary>
-    internal static bool HoldsRevivingValue(string value, KeyPath path, IReadOnlyList<string> others, IExtractVault? vault)
+    /// <returns>
+    /// What revives it (the final review's fix 2), or null: the first vault hit's secret name (its set-aside suffix
+    /// removed), else the index in <paramref name="others"/> of the first value found.
+    /// </returns>
+    internal static Reviver? RevivingValue(string value, KeyPath path, IReadOnlyList<string> others, IExtractVault? vault)
     {
         var texts = KnownValueTexts(value, path);
-        if (vault is not null && texts.Any(c => FieldSecretCheck.Hits(vault.Index, c).Any(h => !ShowsShortValue(h.Spelling, h.Hit))))
-            return true;
-        return others.Count > 0 && ContainsAny(others, texts);
+        if (vault is not null)
+            foreach (var text in texts)
+                foreach (var (spelling, hit) in FieldSecretCheck.Hits(vault.Index, text))
+                    if (!ShowsShortValue(spelling, hit))
+                        return new Reviver(null, hit.Name.EndsWith(SecretsDb.DiscardedSuffix, StringComparison.Ordinal)
+                            ? hit.Name[..^SecretsDb.DiscardedSuffix.Length] : hit.Name);
+        return others.Count > 0 && FirstContained(others, texts) is { } index ? new Reviver(index, null) : null;
     }
+
+    /// <summary>What revived a setting: an index into the run's values, or a vault secret's name. Never a value.</summary>
+    internal sealed record Reviver(int? Other, string? VaultName);
 
     /// <summary>Brief B5g (#557), item 1: whether a vault hit's stored value is known to be short or numeric.</summary>
     private static bool ShowsShortValue(string spelling, FingerprintHit hit)
@@ -394,7 +405,16 @@ public static class SettingShapes
         [value, .. ValueShapes.Copies(value).Skip(1).Select(c => c.Text).Where(t => t.Length > 0 && t != value).Distinct(StringComparer.Ordinal)];
 
     /// <summary><see cref="FieldSecretCheck.Refusal"/> over an index fingerprinted in process under a random key, for any candidate.</summary>
-    private static bool ContainsAny(IReadOnlyList<string> values, IReadOnlyList<string> candidates)
+    private static bool ContainsAny(IReadOnlyList<string> values, IReadOnlyList<string> candidates) =>
+        WithIndex(values, index => candidates.Any(c => FieldSecretCheck.Refusal(index, null, "x", "x", c) is not null));
+
+    /// <summary>The final review's fix 2: the index of the first of <paramref name="values"/> a candidate holds, or null.</summary>
+    private static int? FirstContained(IReadOnlyList<string> values, IReadOnlyList<string> candidates) =>
+        WithIndex(values, index => candidates.SelectMany(c => FieldSecretCheck.Hits(index, c))
+            .Select(h => (int?)int.Parse(h.Hit.Name.AsSpan(1), System.Globalization.CultureInfo.InvariantCulture)).FirstOrDefault());
+
+    /// <summary>Runs <paramref name="use"/> over an index of <paramref name="values"/> (named <c>v0</c>, <c>v1</c>, …) under a random key.</summary>
+    private static T WithIndex<T>(IReadOnlyList<string> values, Func<FingerprintIndex, T> use)
     {
         var key = RandomNumberGenerator.GetBytes(32);
         try
@@ -406,8 +426,7 @@ public static class SettingShapes
                 try { return ($"v{i}", false, Fingerprinter.Compute(bytes, keys)); }
                 finally { CryptographicOperations.ZeroMemory(bytes); }
             }).ToList();
-            var index = FingerprintIndex.Build(sets, keys);
-            return candidates.Any(c => FieldSecretCheck.Refusal(index, null, "x", "x", c) is not null);
+            return use(FingerprintIndex.Build(sets, keys));
         }
         finally
         {

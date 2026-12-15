@@ -1543,15 +1543,19 @@ its line a `why:` line names every rule that hit it, such as `why: key word "tok
 (entropy)`, `why: a secret's known shape (V)`, `why: capability URL (C)`, `why: Kubernetes Secret data`, `why: equal to
 the value stored at values.yaml:12:9` (the value another line of this run stores, by its file, line and column as read)
 or `why: equal to a vault value (NAME)`, `chosen with --convert`, and an exclusion as well (`excluded: built-in last word
-"name"`, `excluded: operator exclude_keys "WORD"`, `excluded: a value exclusion`). A setting's suggestion gets one too.
+"name"`, `excluded: operator exclude_keys "WORD"`, `excluded: a value exclusion`). A setting's suggestion gets one too,
+and so does a setting an attach entry keeps (attached or would-attach). A setting stored because it holds a value this
+run stores or the vault holds says so: `revived from a setting: holds the value at values.yaml:3:11` (where the first
+line holding that value is) or `revived from a setting: holds a vault value (NAME)`.
 A value a rule hit that ended with no item is listed as a `silenced:` line naming the hit and what silenced it: a K-only
 silencer (a placeholder, a configuration word, a count, a template action, a duration, a quoted boolean, a reference to
 a Secret) or an exclusion whose row is silent. The explanation names rules only, never a value or any part of one (no
 prefix, URL, host or length); a key word or exclusion word is printed as the key path prints it, so one that is or holds
 a stored value is `[key]`, and a vault name as an item's name is. With `--json`, each item and suggestion gains a `why`
 object (`hits` as `k`, `v`, `entropy`, `kubernetes`, `capability-url`, `capability-word`, `fallback`, `f`, `chosen`;
-`keyWords`; `row`; `exclusionWord`; `equalTo` with `path`, `line` and `column`; `equalToVault`; `silencedBy`; `basis`
-for an item no hit decides alone) and the report a `silenced` array. Without `-v` the report is as before. During an
+`keyWords`; `row`; `exclusionWord`; `equalTo` with `path`, `line` and `column`; `equalToVault`; `revivedBy` with
+`path`, `line` and `column`; `revivedByVault`; `silencedBy`; `basis` for an item no hit decides alone), an `attached` or
+`would-attach` item its setting's, and the report a `silenced` array. Without `-v` the report is as before. During an
 extract run, `-v`'s own lines (the hardware-key progress, test mode's line) go to stderr, so stdout with `--json` is one
 JSON document.
 

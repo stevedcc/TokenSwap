@@ -626,6 +626,8 @@ internal sealed class ExtractCommand : ICliCommand
             ExclusionWord = why.ExclusionWord?.Text,
             EqualTo = why.EqualTo is { } at ? new ExtractEqualToJson(at.Path.Text, at.Line, at.Column) : null,
             EqualToVault = why.EqualToVault?.Text,
+            RevivedBy = why.RevivedBy is { } by ? new ExtractEqualToJson(by.Path.Text, by.Line, by.Column) : null,
+            RevivedByVault = why.RevivedByVault?.Text,
             SilencedBy = why.Silencer,
             Basis = why.Basis,
         };
@@ -770,6 +772,13 @@ internal sealed class ExtractCommand : ICliCommand
             yield return Note("temporary-left", new ExtractCopiesJson(null, S(o.Temporary), null));
     }
 
+    /// <summary>
+    /// Brief B5g (#557), item 0: with -v, an item's why (an attached or would-attach item carries its setting item's; the
+    /// final review's fix 2).
+    /// </summary>
+    private static ExtractWhyJson? WhyOf(ExtractItem item, Rendering rendering) =>
+        rendering.Verbose && item.Why is { } why ? WhyJson(why) : null;
+
     private static ExtractReport Json(ExtractScanResult result, Rendering rendering)
     {
         var c = Counts(result);
@@ -787,7 +796,7 @@ internal sealed class ExtractCommand : ICliCommand
             {
                 foreach (var a in result.Attached.Where(a => ReferenceEquals(a.Setting, i)))
                     items.Add(new ExtractItemJson(i.File.DisplayPath.Text, line, i.Column, i.KeyPathText.Text, i.Document, i.Duplicate,
-                        "attached", null, a.TargetName.Text, null, null, a.Field.Text));
+                        "attached", null, a.TargetName.Text, null, null, a.Field.Text) { Why = WhyOf(i, rendering) });
                 continue;
             }
             // Brief B5b (#557), item 1: a setting is no item (it is in possiblySettings); its would-attach items stay.
@@ -795,7 +804,7 @@ internal sealed class ExtractCommand : ICliCommand
             {
                 foreach (var w in result.WouldAttach.Where(w => w.Setting == i))
                     items.Add(new ExtractItemJson(i.File.DisplayPath.Text, line, i.Column, i.KeyPathText.Text, i.Document, i.Duplicate,
-                        "would-attach", null, w.TargetName.Text, null, null, w.Field.Text));
+                        "would-attach", null, w.TargetName.Text, null, null, w.Field.Text) { Why = WhyOf(i, rendering) });
                 continue;
             }
             items.Add(new ExtractItemJson(i.File.DisplayPath.Text, line, i.Column, i.KeyPathText.Text,
@@ -803,11 +812,11 @@ internal sealed class ExtractCommand : ICliCommand
                 i.Name is null || i.Reason is ItemReasons.Elsewhere ? null : i.Reused, i.Action is ItemAction.LeftInPlace || i.Reason == EmbeddedConfig.Reason ? i.Reason : null, null)
             {
                 Repeats = i.Reason is ItemReasons.Elsewhere ? repeats[(i.File.Entry, i.SecretName ?? "")] : null,
-                Why = rendering.Verbose && i.Why is { } why ? WhyJson(why) : null,
+                Why = WhyOf(i, rendering),
             });
             foreach (var w in result.WouldAttach.Where(w => w.Setting == i))
                 items.Add(new ExtractItemJson(i.File.DisplayPath.Text, line, i.Column, i.KeyPathText.Text, i.Document, i.Duplicate,
-                    "would-attach", null, w.TargetName.Text, null, null, w.Field.Text));
+                    "would-attach", null, w.TargetName.Text, null, null, w.Field.Text) { Why = WhyOf(i, rendering) });
         }
         var notes = result.Notes.Select(n => n.Code == ExtractFields.ConsumersSkipped
             ? new ExtractNoteJson(n.Code, n.File.DisplayPath.Text, LineOf(result, rendering, n.File, n.Line!.Value), n.KeyPathText.Text, n.Document,
