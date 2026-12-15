@@ -900,10 +900,13 @@ public sealed class ConvertTests : IDisposable
     /// Round 1 (GLM M2), the brief's trap: a never-suggest cause known only after the run's values are collected. The
     /// secret's value is in the marker-text value's key path and field name (<c>token_url</c>): with --convert its note is
     /// never-suggest (not convert-option), it is left in place (marker-text) and stored, and no field is written. Round 3
-    /// (MiMo I1): the secret's own value is in no output, text or --json, and in no name.
+    /// (GLM M1): the row <c>token_url</c> is also found by the fingerprint scan (HoldsKnownValue); the row <c>Token</c> only
+    /// by the redaction, which ignores case (the fingerprints don't). Round 3 (MiMo I1): the secret's own value is in no
+    /// output, text or --json, and in no name.
     /// </summary>
     [UnixTheory(AttachRunTests.Unix)]
     [InlineData("found by fingerprint and redaction", "token_url")]
+    [InlineData("found by the redaction only", "Token")]
     public void AMarkerTextValue_NeverSuggestByARunValueInItsKey_KeepsItsNote(string cause, string secret)
     {
         var chart = "client_secret: " + secret + "\ntoken_url: " + Url + SeeDocs + "\n";
