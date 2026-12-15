@@ -50,7 +50,7 @@ public sealed record ConvertRequest(bool All, IReadOnlyList<ConvertTarget> Targe
         $"{At(position)} names a value that holds a tswap marker: it is stored already. Nothing was changed.";
 
     public static string NeverStores(int position) =>
-        $"{At(position)} names a value extract never stores (empty, a null, a boolean, a reference, a template or a placeholder): storing it would store that text while the file stays unchanged. Edit the file by hand instead. Nothing was changed.";
+        $"{At(position)} names a value extract never stores (empty, a null, a boolean, a reference, a template or a placeholder): a placeholder is not a secret, and storing any other would store that text while the file stays unchanged. Edit the file by hand instead. Nothing was changed.";
 
     public static string CantStore(int position) =>
         $"{At(position)} names a value extract can't store (too long, or a JSON string it can't decode): move it out by hand. Nothing was changed.";

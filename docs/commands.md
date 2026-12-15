@@ -1412,8 +1412,8 @@ a marker where its position can take one, left in place with its reason, exit 3,
 - a **full location**, alone in its own `--convert`: `'<real path>#<key path>@<document>[~<n>]'`, the attach entries'
   form (a path may hold commas and spaces). It names any value the run read that holds no marker, a suggestion or not
   (a silent or suspicious value too), except a value extract never stores (empty, null, a boolean, a reference or
-  template, or a placeholder such as `-` or `changeme` that the run doesn't store: storing it would leave the file
-  unchanged), one it can't store (too long, or a JSON string it can't
+  template, whose storing would leave the file unchanged, or a placeholder such as `-` or `changeme` that the run
+  doesn't store, which is not a secret), one it can't store (too long, or a JSON string it can't
   decode), and a Compose `environment` or `build.args` list entry (convert a suggested entry by its ID; the error for one the run
   stores already says so). A value the
   run would store but leave in place for its shape under an excluded key (`excluded-shape`) is converted too, with a

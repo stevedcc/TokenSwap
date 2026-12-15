@@ -528,7 +528,24 @@ public sealed class ConvertTests : IDisposable
         var err = Refused(f, row, "--convert", location, file).Err;
 
         Assert.True(err.Contains("--convert's value at position 1 " + message, StringComparison.Ordinal), row + ": the message");
-        NoValue((1, "", err), row, "S1-zq-json", "B5D-MARK-env-01");
+        NoValue((1, "", err), row, "S1-zq-json", "S1-zq-ph", "B5D-MARK-env-01");
+    }
+
+    /// <summary>
+    /// Brief B5f (#557), item G (GLM Minor on B5e): a placeholder is refused because it is not a secret, not because the file
+    /// would stay unchanged.
+    /// </summary>
+    [UnixFact("full locations are POSIX paths")]
+    public void APlaceholder_IsRefused_AsNoSecret()
+    {
+        using var f = new ScanFixture();
+        f.Write("a.yaml", "client_secret: S1-zq-ph\npassword: changeme\n");
+
+        var err = Refused(f, "placeholder clause", "--convert", Loc(f, "a.yaml", "password@1"), "a.yaml").Err;
+
+        Assert.True(err.Contains("--convert's value at position 1 names a value extract never stores", StringComparison.Ordinal), "the message");
+        Assert.True(err.Contains("a placeholder is not a secret", StringComparison.Ordinal), "no placeholder clause");
+        NoValue((1, "", err), "placeholder clause", "S1-zq-ph", "changeme");
     }
 
     [UnixFact("full locations are POSIX paths")]
