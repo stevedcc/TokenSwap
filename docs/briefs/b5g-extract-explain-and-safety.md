@@ -186,6 +186,9 @@ converted; its other copies are listed for the user to handle. This includes an 
   `tokenUrl: https://auth.example.com/winterwolf` → revived to converted, as today (a longer value). The orchestrator
   probed this at ac0c02f: the `tokenUrl` line alone is a Setting, and after `password: winterwolf` both lines are
   converted, `reused: new`.
+- Field-name containment uses the same predicate and needs no row of its own: the orchestrator found no key that is a
+  Setting alone and whose field name can hold a value (`tokenWinter: 8080` is converted alone). If you find one, add
+  it.
 - **Still caught:**
   - `password: admin` then `passcode: admin`: both converted (each stores on its own K hit).
   - `Winter2025!` (11 characters) under `password:` and repeated under `other:` → both converted.
