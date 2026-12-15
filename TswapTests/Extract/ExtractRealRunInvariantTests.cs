@@ -68,15 +68,16 @@ public sealed class ExtractRealRunInvariantTests
         void L(string line) => b.Append(line).Append('\n');
         L($"password: {Styled(values[0], i % 3)}");
         L($"token: {Styled(values[0], (i + 1) % 3)}");
-        L($"secret: Zq9-new-{i}");
+        // Brief B5f (#557), item A: random-looking (an entropy hit), so its repeat in the comment below is listed.
+        L($"secret: Zq9-new-{i}-Rm7kT4pX2nB8vW");
         L($"api_key: {values[1]}");
         L($"pin: {values[2]}");
         L($"passphrase: {values[3]}");
         L($"note: {values[3]}");
-        L($"existing_note: Zq9-new-{i}");
+        L($"existing_note: Zq9-new-{i}-Rm7kT4pX2nB8vW");
         L($"skipme: {values[3]}");
-        L($"# note Zq9-new-{i}");
-        L($"note_esc: \"Zq9-new\\u002D{i}\"");
+        L($"# note Zq9-new-{i}-Rm7kT4pX2nB8vW");
+        L($"note_esc: \"Zq9-new\\u002D{i}-Rm7kT4pX2nB8vW\"");
         L("pin3: 77");
         L("# 77");
         switch (i % 5)
@@ -324,7 +325,7 @@ public sealed class ExtractRealRunInvariantTests
         }
 
         // I4 (and I7: values held in keys): no form of any value in stdout, stderr or --json; no rule name but capability-url.
-        string[] values = [.. c.Values, $"Zq9-new-{c.I}", $"Zq9-flow-{c.I}", $"Zq9-pos-{c.I}", $"Zq9-seq-{c.I}", $"Zq9-block-{c.I}", $"Zq9-mt-{c.I}",
+        string[] values = [.. c.Values, $"Zq9-new-{c.I}-Rm7kT4pX2nB8vW", $"Zq9-flow-{c.I}", $"Zq9-pos-{c.I}", $"Zq9-seq-{c.I}", $"Zq9-block-{c.I}", $"Zq9-mt-{c.I}",
             $"Zq9-key-{c.I}", $"Zq9-dup-{c.I}", $"Zq9-sd-{c.I}", $"Zq9-k8s-{c.I}", $"Zq9-doc2-{c.I}", $"Zq9-doc3-{c.I}", "Zq9-other-secret-value",
             "ghp_abcdefghijklmnopqrstuvwxyz0123456789", $"Zq9-at-{c.I}", AttachUrl, OldUrl, "https://auth.example.com/other",
             $"Zq9-env-{c.I}", $"Zq9-envq-{c.I}", $"Zq9-envf-{c.I}"];

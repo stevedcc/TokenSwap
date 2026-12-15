@@ -152,6 +152,12 @@ public sealed class ExtractInvariantTests
                 var c = EvilValues.Cases[(i / 9) % Cases];
                 var line = y ? Add(f, $"password: {YamlQuote(c.Value)}") : Member("password", Quote(c.Value));
                 f.S.Add(c.Value);
+                // Brief B5f (#557), item E: {{other-secret}} is one whole template action, a K-only silencer.
+                if (c.Name == "token-syntax")
+                {
+                    f.Plants.Add(new(line, "none", null));
+                    break;
+                }
                 f.Plants.Add(new(line, y && c.Name == "marker-syntax" ? "left-in-place" : "converted",
                     y && c.Name == "marker-syntax" ? "marker-text" : null, Column: Col("password"), K: true));
                 break;
@@ -417,7 +423,8 @@ public sealed class ExtractInvariantTests
     {
         ["report"] = ["dryRun", "gitWorkTree", "operatorRules", "operatorRulesReason", "files", "items", "notes", "possiblySettings", "summary"],
         ["files"] = ["path", "status", "reason", "line", "column"],
-        ["items"] = ["path", "line", "column", "keyPath", "document", "duplicate", "action", "cause", "name", "reused", "reason", "field"],
+        // Brief B5f (#557), item A: an elsewhere item's repeats, its value's number of repeats in its file.
+        ["items"] = ["path", "line", "column", "keyPath", "document", "duplicate", "action", "cause", "name", "reused", "reason", "field", "repeats"],
         // Brief B3a (owner-sanctioned 2026-12-07, round 2): name, carried by consumers-skipped.
         // Brief B3a (owner-sanctioned 2026-12-07, round 5): copies, carried by the outcome notes.
         ["notes"] = ["code", "path", "line", "keyPath", "document", "duplicate", "reason", "name", "copies"],

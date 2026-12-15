@@ -518,6 +518,9 @@ internal sealed class ExtractCommand : ICliCommand
             }
             // Brief B5b (#557), item 1: a setting is no item line; it is printed with its suggestion.
             var items = result.Items.Where(i => i.File == file && i.Action is not ItemAction.Setting).ToList();
+            // Brief B5f (#557), item A: a value's elsewhere repeats are one line, at its first repeat.
+            var repeats = Repeats(items);
+            items = [.. items.Where(i => i.Reason is not ItemReasons.Elsewhere || repeats.ContainsKey(i))];
             var notes = result.Notes.Where(n => n.File == file).ToList();
             var fileLines = rendering.Writes is { } writes && writes.TryGetValue(entry, out var write) ? FileLines(file, write, rendering).ToList() : [];
             if (items.Count == 0 && notes.Count == 0 && fileLines.Count == 0)
@@ -527,7 +530,8 @@ internal sealed class ExtractCommand : ICliCommand
                 yield return line;
             yield return ReportTemplates.Fill(ReportTemplates.FileHeader, file.DisplayPath);
             var lines = items.Select(i => (Line: i.Line, Column: i.Column, Text: (IEnumerable<string>)
-                    [ItemLine(i, rendering.Real, LineOf(result, rendering, file, i.Line)), .. result.WouldAttach.Where(w => w.Setting == i).Select(w =>
+                    [repeats.TryGetValue(i, out var group) ? RepeatsLine(group, rendering.Real, l => LineOf(result, rendering, file, l))
+                        : ItemLine(i, rendering.Real, LineOf(result, rendering, file, i.Line)), .. result.WouldAttach.Where(w => w.Setting == i).Select(w =>
                         ReportTemplates.Fill(ReportTemplates.WouldAttach, w.TargetName, w.Field)),
                         // Brief B3b (#171), D7: an attached item's surviving attachments.
                         .. result.Attached.Where(a => ReferenceEquals(a.Setting, i)).Select(a =>
@@ -600,6 +604,23 @@ internal sealed class ExtractCommand : ICliCommand
         return note.Reason == "never-suggest" && note.Location is { } location
             ? ReportTemplates.Fill(template, line, note.KeyPathText, location)
             : ReportTemplates.Fill(template, line, note.KeyPathText);
+    }
+
+    /// <summary>
+    /// Brief B5f (#557), item A: a file's <c>elsewhere</c> items grouped by the value they repeat (its secret), each group
+    /// under its first item in report order.
+    /// </summary>
+    private static Dictionary<ExtractItem, List<ExtractItem>> Repeats(IEnumerable<ExtractItem> fileItems) =>
+        fileItems.Where(i => i.Reason is ItemReasons.Elsewhere).GroupBy(i => i.SecretName ?? "", StringComparer.Ordinal)
+            .ToDictionary(g => g.First(), g => g.ToList(), ReferenceEqualityComparer.Instance as IEqualityComparer<ExtractItem>);
+
+    /// <summary>Brief B5f (#557), item A: one value's repeats in one file: its name, their number and their lines.</summary>
+    private static string RepeatsLine(List<ExtractItem> group, bool real, Func<int, int> lineOf)
+    {
+        var lines = group.Select(i => lineOf(i.Line)).Distinct().Order().ToList();
+        var template = ReportTemplates.ElsewhereRepeatsLine(group.Count, lines.Count);
+        return ReportTemplates.Fill(real ? ReportTemplates.Real(template) : template, group[0].Name!, group.Count,
+            OutputRedaction.Generated(string.Join(", ", lines.Select(l => l.ToString(System.Globalization.CultureInfo.InvariantCulture)))));
     }
 
     private static string ItemLine(ExtractItem item, bool real, int line)
@@ -710,6 +731,9 @@ internal sealed class ExtractCommand : ICliCommand
         var files = result.Files.Select(f => new ExtractFileJson(f.DisplayPath.Text, f.Status,
             f.Read ? f.WriteReason : f.Entry.Reason, f.Read ? null : f.Entry.Line, f.Read ? null : f.Entry.Column)).ToList();
         var items = new List<ExtractItemJson>();
+        // Brief B5f (#557), item A: each elsewhere item carries its value's number of repeats in its file.
+        var repeats = result.Items.Where(i => i.Reason is ItemReasons.Elsewhere).GroupBy(i => (i.File.Entry, i.SecretName ?? ""))
+            .ToDictionary(g => g.Key, g => g.Count());
         foreach (var i in result.Items)
         {
             var line = LineOf(result, rendering, i.File, i.Line);
@@ -731,7 +755,10 @@ internal sealed class ExtractCommand : ICliCommand
             }
             items.Add(new ExtractItemJson(i.File.DisplayPath.Text, line, i.Column, i.KeyPathText.Text,
                 i.Document, i.Duplicate, ActionText(i.Action), i.Judgement.CapabilityUrlCause ? "capability-url" : null, (i.Name ?? i.SetAsideOn)?.Text,
-                i.Name is null || i.Reason is ItemReasons.Elsewhere ? null : i.Reused, i.Action is ItemAction.LeftInPlace || i.Reason == EmbeddedConfig.Reason ? i.Reason : null, null));
+                i.Name is null || i.Reason is ItemReasons.Elsewhere ? null : i.Reused, i.Action is ItemAction.LeftInPlace || i.Reason == EmbeddedConfig.Reason ? i.Reason : null, null)
+            {
+                Repeats = i.Reason is ItemReasons.Elsewhere ? repeats[(i.File.Entry, i.SecretName ?? "")] : null,
+            });
             foreach (var w in result.WouldAttach.Where(w => w.Setting == i))
                 items.Add(new ExtractItemJson(i.File.DisplayPath.Text, line, i.Column, i.KeyPathText.Text, i.Document, i.Duplicate,
                     "would-attach", null, w.TargetName.Text, null, null, w.Field.Text));

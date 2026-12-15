@@ -166,7 +166,9 @@ internal static class ExtractConversion
             throw new TswapException(ConvertRequest.HoldsMarker(position));
         // Round 3 (the owner's placeholder rule of 2026-12-15): a placeholder the run doesn't store is refused as a value
         // exclusion is; one the run stores anyway (a Kubernetes Secret's value) keeps B5d's outcome.
-        if (Exclusions.IsValueExclusion(raw) || (raw.Value is { } text && Exclusions.IsPlaceholder(text) && !j.Judgement.Stored))
+        // Brief B5f (#557), item E: so is a whole template action the run doesn't store (storing it would break the template).
+        if (Exclusions.IsValueExclusion(raw)
+            || (raw.Value is { } text && (Exclusions.IsPlaceholder(text) || Exclusions.IsWholeAction(text)) && !j.Judgement.Stored))
             throw new TswapException(ConvertRequest.NeverStores(position));
         if (raw.Value is not { } value || value.Length > Validation.MaxIngestedLength)
             throw new TswapException(ConvertRequest.CantStore(position));

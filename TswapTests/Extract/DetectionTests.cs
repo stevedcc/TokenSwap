@@ -307,8 +307,8 @@ public class DetectionTests
         Assert.Equal("silent", J("{\"password\": \"# tswap: db:json\"}"));
     }
 
+    /// <remarks>Brief B5f (#557), item D.3: <c>password: "yes"</c> (a quoted boolean) is silent now (NotSecretValuesTests).</remarks>
     [Theory]
-    [InlineData("password: \"yes\"\n")]
     [InlineData("password: \"${{ 'hunter2' }}\"\n")]
     [InlineData("password: \"${{ secrets.X || 'p4ss' }}\"\n")]
     [InlineData("password: '{{ \"hunter2\" }}'\n")]

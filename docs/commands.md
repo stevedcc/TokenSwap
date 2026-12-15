@@ -1320,7 +1320,11 @@ known limit: YamlDotNet 18.1.1 refuses an anchored value inside a flow mapping f
 Other files met in a walk are only counted.
 
 **What it finds.** A value under a key whose words name a secret (`password`, `token`, `api_key`, `client_secrets`,
-`dbPassword`, …; a `name`/`value` pair counts by its name); a value with a secret's shape wherever it sits (a private
+`dbPassword`, …; a `name`/`value` pair counts by its name). Words run together count too: a word that ends with a
+secret pair (`secretkey`, `minioaccesskey`) or with a long secret word (`dbpassword`, `accesstoken`, `mysecrets`) is
+read as those words, so a one-word key behaves as its camel-case twin (`nexttoken` as `nextToken`, converted). Short
+words (`pass`, `pwd`, `pin`, `auth`) count only whole, so `bypass`, `compass` and `oauth` don't, and nor do `dbpass` or
+`mysqlpwd` (unlike `db.pass`). Also a value with a secret's shape wherever it sits (a private
 key, a JWT, a vendor token such as `ghp_…` or `sk_live_…` even glued inside a longer word, an `AKIA` key, a URL with a
 password, `NAME=value` with a secret name, also once percent-decoded and without invisible characters); a value under
 `data:` or `stringData:` of a Kubernetes Secret; and a capability URL (a webhook, an `ntfy.sh` topic, a tunnel host,
@@ -1328,7 +1332,9 @@ or any URL under a key such as `webhook_url`). A Compose `environment` or `build
 judged as `NAME: value` would be, with the key path `….environment.NAME`; a real run converts it to `- NAME=  # tswap:
 SECRET:env`, keeping the entry's quoting. One stated gap: an `sk-` or `hf_` token glued straight after a letter
 or digit (`revokedsk-…`) isn't found. A long random-looking value, a secret in a comment, or a
-long random-looking mapping key is reported as **suspicious**: it is listed but would not be stored. So is a literal
+long random-looking mapping key is reported as **suspicious**: it is listed but would not be stored. (A key whose only
+digits are in technical tokens such as `k8s`, `ipv4`, `http2` or `v1beta1`, like `ipv4NativeRoutingCIDR`, doesn't look
+random.) So is a literal
 or folded block that reads as configuration (YAML, INI, properties, an embedded manifest) and holds a key that may
 name a secret, such as an `extraEnv: |` block with a `- name: …_PASSWORD` entry: one item at the block's line, named
 by the outer key only. Nothing in it is stored, and its text (inner keys and values) is never printed; move its
@@ -1339,14 +1345,24 @@ place, `block`, as before. A mapping key
 with a secret's shape (`ghp_…: x`) is listed as left in place: it would be stored, but a marker can't replace a key.
 
 **What exclusions do.** A reference (`${VAR}`, `{{ .Values.x }}`, `vault:…`, `ref+…://…`), an empty value, a YAML
-null or boolean, and a key ending in `name`, `ref`, `file`, `path`, `method`, `scheme`, `provider` or `prefix` or holding
-the word `existing` are not converted. Nor is a reference to a Secret or a key in one: a lower-case name such as
-`postgres-password` under a key ending in `passwordKey` (or `tokenKey`, `idSecretKey` and the like), or a name ending in
-`-secret`, `-tls`, `-certs` or `-credentials` (and the like) under a key ending in `secret` (`tlsSecret: web-tls`). A
+null or boolean, and a key ending in `name`, `ref`, `file`, `path`, `method`, `scheme`, `provider`, `prefix`, `class`,
+`selector`, `namespace`, `template`, `role` or `roles` or holding the word `existing` are not converted. Nor is a reference to a Secret or
+a key in one: a lower-case name such as `postgres-password` under a key ending in `passwordKey` (or `tokenKey`,
+`idSecretKey` and the like); a name ending in `-secret`, `-tls`, `-certs` or `-credentials` (and the like) under a key
+ending in `secret` (`tlsSecret: web-tls`), or ending in `-pem` or `-token` under one with a word before `secret`
+(`adminTokenSecret: admin-token`); a key's name with a separator or a camel-case join under a key ending in `keyKey`,
+`idKey`, `keystoreKey` or `truststoreKey` (`accessKeyIdKey: accessKeyId`, `privateKeyKey: tls.key`); and a file name
+(`.json`, `.yaml`, `.yml`, `.key`, `.pem`, `.crt`, `.cert`, `.p12`, `.pfx`, `.jks`, `.txt`) under any key ending in `key`
+(`secretKey: thanos.yaml`). So a real value with a separator under such a key (`secretKeystoreKey:
+orbit-maple-quartz-river`) is not converted either: a key named like that holds a key's name by convention. A
 Kubernetes Secret type under a `type` or `kind` key (`secretType: kubernetes.io/tls`) is a setting. A placeholder
-(`XXXXXXXX`, `<REQUIRED>`, `your-api-key`, `changeme`, or a value made only of `*`, `.`, `#`, `?`, `-` and `_`, such
-as `-` or `***`), a configuration word (`none`, `plain`, `bearer`, `default`) and a
-count under a key such as `maxTokens` are not converted when only the key name matched.
+(`XXXXXXXX`, `<REQUIRED>`, `your-api-key`, `changeme`, a value made only of `*`, `.`, `#`, `?`, `-` and `_`, such
+as `-` or `***`, or upper-case letters and `_` wrapped in `_`, `%` or `@`, such as `_PASSWORD_` or `'%DB_PASS%'`), one
+whole template action with no literal in it (`"{{ .Values.pw | b64enc }}"`, `"{{- .Values.pw -}}"`; not
+`'{{ printf "%s" .Values.pw }}'`, `"{{ 123456 }}"` or `prefix-{{ .Values.pw }}`), a configuration word (`none`, `plain`,
+`bearer`, `default`), a duration (`'1 hour and 30 minutes'`, `30s`, `1h30m`; under any key word, so `password: 30s` too),
+a quoted boolean (`"true"`, `'no'`, `"Off"`) and a count under a key such as `maxTokens` or `tokenExpiration` are not
+converted when only the key name matched.
 An exclusion never hides a value with a secret's shape: that is listed, left in place.
 
 **What stays in place, and why.** A value that would be stored but can't be written back yet is listed as left in
@@ -1361,6 +1377,17 @@ characters, or a JSON string it can't decode) is left in place and not stored. A
 inside a comment, a key or a larger value, which a marker can't name), `changed` (the file changed while extract ran:
 run it again) and `write-failed` (the file couldn't be rewritten). Each of these values is stored: move it out by
 hand, before anything else reads the file.
+
+**Repeats (`elsewhere`).** The repeats of a stored or planned value are listed only for a value that looks like a
+secret: one with a secret's shape (a private key, a JWT, a vendor token, …), a random-looking one, a Kubernetes
+Secret's value, a capability URL, one named with `--convert` by its full location, or one the vault held before the
+run. The report gives one line per value per file, with the secret's name, the number of repeats and their lines
+(`⚠ NAME: repeated 2 times elsewhere (lines 4, 9): …`); `--json` keeps one item per repeat, each with `repeats`, that
+value's number of repeats in its file. Any other value's repeats (a weak value stored only for its key's name, such as
+`password: superset` repeated in an image name and comments) are no item and don't change the exit code; a repeat with
+its own outcome (a suspicious comment) keeps that. The cost, accepted: a weak real password stored only by its key's
+name and repeated in a comment is not pointed out. It is still redacted in extract's output, and `tswap redact` masks
+it once stored.
 
 **Writing the files.** After the vault write, each file is checked to be unchanged since it was read, then replaced
 through a temporary file beside it, keeping its mode and group (Unix) or its ACL and attributes (Windows). If the
@@ -1407,8 +1434,9 @@ a marker where its position can take one, left in place with its reason, exit 3,
 - a **full location**, alone in its own `--convert`: `'<real path>#<key path>@<document>[~<n>]'`, the attach entries'
   form (a path may hold commas and spaces). It names any value the run read that holds no marker, a suggestion or not
   (a silent or suspicious value too), except a value extract never stores (empty, null, a boolean, a reference or
-  template, or a placeholder such as `-` or `changeme` that the run doesn't store: storing it would leave the file
-  unchanged), one it can't store (too long, or a JSON string it can't
+  template, whose storing would leave the file unchanged, a whole template action such as `{{ .Values.pw | b64enc }}`
+  that the run doesn't store, which would break when the file is filled, or a placeholder such as `-` or `changeme`
+  that the run doesn't store, which is not a secret), one it can't store (too long, or a JSON string it can't
   decode), and a Compose `environment` or `build.args` list entry (convert a suggested entry by its ID; the error for one the run
   stores already says so). A value the
   run would store but leave in place for its shape under an excluded key (`excluded-shape`) is converted too, with a
@@ -1417,7 +1445,8 @@ a marker where its position can take one, left in place with its reason, exit 3,
   usual name and left in place with its usual reason (under an attach entry, see below).
 
 A converted value is a secret for every purpose: it is redacted wherever it appears in a key path, a suggestion
-holding it is stored too, and its repeats elsewhere (a comment, a key) are `elsewhere` items. An attach entry at a
+holding it is stored too, and, when a full location names it, its repeats elsewhere (a comment, a key) are
+`elsewhere` items (a suggestion converted by its ID lists them when it looks like a secret, as any value). An attach entry at a
 suggestion that `--convert` stores does nothing in that run, with the note
 `(--convert stores this value as a secret in this run)` (`reason` `convert-option`). Under an entry at a setting key, a
 value a full location names that isn't a suggestion (one left in place for `marker-text`, a value with a secret's shape
@@ -1495,7 +1524,7 @@ changed`. A real run prints its lines without "would" and gives the line of each
 prints one object: `dryRun`, `gitWorkTree`, `operatorRules` (`applied`, `none`, `ignored`, `unverified`,
 `unsupported`) and its reason, `files`, `items`, `notes` (with `consumers-skipped` and, for a file whose copies need
 you, `backup-left`, `original-at-backup`, `replace-unknown`, `temporary-left`, `group-not-kept`, `mode-not-kept`),
-`possiblySettings` and `summary`. A real run's `items` may hold `attached` items, and its `notes` the field codes
+`possiblySettings` and `summary`; an `elsewhere` item also has `repeats`. A real run's `items` may hold `attached` items, and its `notes` the field codes
 (`field-kept`, `field-name-collision`, `field-skipped-name`, `field-skipped-value`, `field-skipped-label`,
 `field-skipped-secret`, `field-skipped-cap`).
 

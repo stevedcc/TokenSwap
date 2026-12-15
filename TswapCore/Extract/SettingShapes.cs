@@ -38,6 +38,8 @@ public static class SettingShapes
         "bearer", "basic", "digest", "jwt", "oauth", "oauth2", "oidc", "saml", "hs256", "hs384", "hs512", "rs256", "rs384", "rs512",
         "es256", "es384", "es512", "ps256", "eddsa", "sha1", "sha256", "sha512", "aes-128-gcm", "aes-256-gcm", "pbkdf2", "argon2id",
         "bcrypt", "scrypt", "none", "strict", "lax", "required", "optional",
+        // Brief B5f (#557), item D: the HMAC family.
+        "hmac-md5", "hmac-sha1", "hmac-sha224", "hmac-sha256", "hmac-sha384", "hmac-sha512",
     ];
 
     private static readonly string[] PinWords = ["pin", "passcode", "otp", "totp", "hotp", "code", "cvv", "cvc"];

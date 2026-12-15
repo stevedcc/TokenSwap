@@ -76,6 +76,9 @@ public static class Exclusions
     private static readonly string[] SecretKeyWords = [.. StrongWords, "id"];
     private static readonly string[] WeakLastParts = ["secret", "secrets", "tls", "cert", "certs", "creds", "credentials"];
 
+    /// <summary>Brief B5f (#557), item C.3: the weak rule's further last parts, only with words before <c>secret</c>.</summary>
+    private static readonly string[] MoreWeakLastParts = ["pem", "token"];
+
     /// <summary>
     /// Brief B5b (#557), item 2: the two reference silencers (K-only hits only; the caller checks). Strong: the last key ends
     /// in <c>password key</c> (or passwd, pwd, pass, passphrase, token) or in <c>&lt;one of those, or id&gt; secret key</c>,
@@ -94,7 +97,75 @@ public static class Exclusions
         if (lastKeyWords[^1] != "secret" || (n >= 2 && KeyWords.BuiltInPairs.Contains(lastKeyWords[^2] + " secret")))
             return false;
         var parts = ReferenceParts(value);
-        return parts.Length >= 2 && WeakLastParts.Contains(parts[^1]);
+        return parts.Length >= 2 && (WeakLastParts.Contains(parts[^1]) || (n >= 2 && MoreWeakLastParts.Contains(parts[^1])));
+    }
+
+    private static readonly string[] KeyNameWordsBefore = ["key", "id", "keystore", "truststore"];
+
+    private static readonly string[] FileNameEndings =
+        [".json", ".yaml", ".yml", ".key", ".pem", ".crt", ".cert", ".p12", ".pfx", ".jks", ".txt"];
+
+    private static readonly Regex KeyNameCharacters = new(@"\A[A-Za-z0-9._-]{1,253}\z", Options);
+
+    /// <summary>
+    /// Brief B5f (#557), item C.2: a key-in-a-Secret name (a K-only silencer; the caller checks). The last key's last word
+    /// is <c>key</c>, and either the word before it is <c>key</c>, <c>id</c>, <c>keystore</c> or <c>truststore</c> and the
+    /// value is key-name-shaped (<c>accessKeyIdKey: accessKeyId</c>, <c>privateKeyKey: tls.key</c>), or the value is
+    /// file-name-shaped (<c>secretKey: thanos.yaml</c>).
+    /// </summary>
+    public static bool IsKeyInASecretName(IReadOnlyList<string> lastKeyWords, string value)
+    {
+        var n = lastKeyWords.Count;
+        if (n == 0 || lastKeyWords[^1] != "key" || !IsKeyNameShaped(value))
+            return false;
+        return (n >= 2 && KeyNameWordsBefore.Contains(lastKeyWords[^2])) || IsFileNameShaped(value);
+    }
+
+    /// <summary>
+    /// Brief B5f (#557), item C.2: ASCII letters, digits, <c>.</c>, <c>_</c> and <c>-</c>, 1 to 253 characters, with at
+    /// least one <c>.</c>, <c>_</c> or <c>-</c> or a lower-to-upper camel boundary (<c>accessKeyId</c>; not
+    /// <c>supersecret</c>).
+    /// </summary>
+    public static bool IsKeyNameShaped(string value)
+    {
+        if (!KeyNameCharacters.IsMatch(value))
+            return false;
+        if (value.AsSpan().IndexOfAny("._-") >= 0)
+            return true;
+        for (var i = 1; i < value.Length; i++)
+            if (char.IsAsciiLetterLower(value[i - 1]) && char.IsAsciiLetterUpper(value[i]))
+                return true;
+        return false;
+    }
+
+    /// <summary>Brief B5f (#557), item C.2: key-name-shaped and ending in a listed file name ending (ASCII case ignored).</summary>
+    public static bool IsFileNameShaped(string value) =>
+        IsKeyNameShaped(value) && FileNameEndings.Any(e => value.Length > e.Length && value.EndsWith(e, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Brief B5f (#557), item E: the value is one whole template action, a K-only silencer. Spaces and tabs around it are
+    /// allowed (not line breaks), then an optional <c>$</c>, <c>{{</c> (or <c>{{-</c>), the body, and <c>}}</c> (or
+    /// <c>-}}</c>). The body, read after the trims and any spaces or tabs, holds no other <c>{{</c> or <c>}}</c> (one action),
+    /// no quote character (<c>"</c>, <c>'</c> or a backtick: no string literal) and starts with <c>.</c>, <c>$</c> or a
+    /// letter (not a number literal such as <c>{{ 123456 }}</c>).
+    /// </summary>
+    public static bool IsWholeAction(string value)
+    {
+        var text = value.AsSpan().Trim(" \t");
+        if (text.StartsWith("$"))
+            text = text[1..];
+        if (!text.StartsWith("{{") || !text.EndsWith("}}") || text.Length < 4)
+            return false;
+        var body = text[2..^2];
+        if (body.StartsWith("-"))
+            body = body[1..];
+        if (body.EndsWith("-"))
+            body = body[..^1];
+        body = body.Trim(" \t");
+        if (body.Length == 0 || body.Contains("{{", StringComparison.Ordinal) || body.Contains("}}", StringComparison.Ordinal)
+            || body.IndexOfAny("\"'`") >= 0)
+            return false;
+        return body[0] is '.' or '$' || char.IsAsciiLetter(body[0]);
     }
 
     private static readonly Regex RepeatedPlaceholder = new(@"\A(?:X{4,}|x{4,})\z", Options);
@@ -119,13 +190,40 @@ public static class Exclusions
     [
         "num", "number", "max", "min", "size", "limit", "length", "len", "age", "retries", "attempts", "bits", "rounds", "iterations",
         "cost", "workers", "threads", "capacity",
+        // Brief B5f (#557), item D.2.
+        "expiration", "duration", "period", "delay", "seconds",
     ];
+
+    private const string DurationUnit = @"(?:[Ss]econd|[Mm]inute|[Hh]our|[Dd]ay|[Ww]eek|[Mm]onth|[Yy]ear)s?";
+    private const string DurationPair = @"[0-9]+(?:\.[0-9]+)?[ ]*" + DurationUnit;
+
+    /// <summary>
+    /// Brief B5f (#557), item D.1: a number and a time unit word, then optionally further pairs joined by spaces,
+    /// <c>,</c> or <c>and</c> (<c>1 hour and 30 minutes</c>); or the compact form (<c>30s</c>, <c>1h30m</c>, <c>500ms</c>).
+    /// </summary>
+    private static readonly Regex DurationText = new(
+        @"\A(?:" + DurationPair + @"(?:(?:[ ]*,[ ]*|[ ]+and[ ]+|[ ]+)" + DurationPair + @")*|(?:[0-9]+(?:ms|s|m|h|d))+)\z", Options);
+
+    /// <summary>Brief B5f (#557), item D.1: the whole value is a duration (a K-only silencer; the caller checks).</summary>
+    public static bool IsDuration(string value) => DurationText.IsMatch(value);
+
+    private static readonly string[] BooleanWords = ["true", "false", "yes", "no", "on", "off"];
+
+    /// <summary>
+    /// Brief B5f (#557), item D.3: a quoted boolean word, in any case (a YAML single- or double-quoted scalar, or a JSON
+    /// string): a K-only silencer, as an unquoted boolean is a value exclusion.
+    /// </summary>
+    public static bool IsQuotedBoolean(ScannedScalar s) =>
+        s.Value is { } value && (s.JsonType is JsonTokenType.String || (s.JsonType is null && s.Style is ScannedStyle.SingleQuoted or ScannedStyle.DoubleQuoted))
+        && BooleanWords.Any(w => w.Equals(value, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Brief B5b (#557), item 5: the whole value, untrimmed, is a placeholder: <c>X</c> or <c>x</c> repeated at least four
     /// times; (owner decision 2026-12-15) one or more of <c>* . # ? - _</c> in any mix; <c>&lt;</c> a letter and up to 60 of <c>[A-Za-z _-]</c> <c>&gt;</c>; at most 64 of <c>[A-Za-z _-]</c>
     /// starting <c>your</c>/<c>Your</c>/<c>YOUR</c> and <c>-</c>, <c>_</c> or a space, or <c>your</c>/<c>Your</c> and an
-    /// upper-case letter; or a placeholder word, ignoring case once <c>-</c>, <c>_</c> and spaces are removed.
+    /// upper-case letter; (brief B5f, item F) upper-case letters and <c>_</c> wrapped in <c>_</c>, <c>%</c> or <c>@</c>
+    /// (<see cref="IsWrappedPlaceholder"/>); or a placeholder word, ignoring case once <c>-</c>, <c>_</c> and spaces are
+    /// removed.
     /// </summary>
     public static bool IsPlaceholder(string value)
     {
@@ -133,8 +231,33 @@ public static class Exclusions
             return true;
         if (value.Length <= 64 && value.All(c => char.IsAsciiLetter(c) || c is ' ' or '_' or '-') && YourPlaceholder.IsMatch(value))
             return true;
+        if (IsWrappedPlaceholder(value))
+            return true;
         var bare = value.Replace("-", "").Replace("_", "").Replace(" ", "");
         return PlaceholderWords.Any(w => w.Equals(bare, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// Brief B5f (#557), item F: an inner text of upper-case ASCII letters and <c>_</c>, at least two letters and no digits,
+    /// wrapped in one or more <c>_</c> on both sides (<c>_PASSWORD_</c>, <c>__DB_PASS__</c>), or in one <c>%</c> or one
+    /// <c>@</c> on both sides (<c>%PASSWORD%</c>, <c>@PASSWORD@</c>).
+    /// </summary>
+    private static bool IsWrappedPlaceholder(string value)
+    {
+        if (value.Length < 4 || value[0] != value[^1] || value[0] is not ('_' or '%' or '@'))
+            return false;
+        var inner = value.AsSpan(1, value.Length - 2);
+        if (value[0] == '_')
+            inner = inner.Trim('_');
+        var letters = 0;
+        foreach (var c in inner)
+        {
+            if (c is >= 'A' and <= 'Z')
+                letters++;
+            else if (c != '_')
+                return false;
+        }
+        return letters >= 2;
     }
 
     /// <summary>Brief B5b (#557), item 5: the whole value, ignoring case, is a configuration word.</summary>
@@ -155,11 +278,19 @@ public static class Exclusions
         return s.Style is ScannedStyle.Plain && PlainScalarTypes.IsTyped(value) && !PlainScalarTypes.IsNullOrBool(value);
     }
 
-    private static readonly string[] BuiltInLastWords = ["name", "ref", "file", "path", "method", "scheme", "provider", "prefix"];
+    private static readonly string[] BuiltInLastWords =
+    [
+        "name", "ref", "file", "path", "method", "scheme", "provider", "prefix",
+        // Brief B5f (#557), item C.1: words that name a kind of thing.
+        "class", "selector", "namespace", "template",
+        // Brief B5f (#557), item D.4.
+        "role", "roles",
+    ];
 
     /// <summary>
-    /// The built-in key exclusion: the last key has the word <c>existing</c>, or its last word is name, ref, file, path, or
-    /// (brief B5b, #557, item 2) method, scheme, provider or prefix.
+    /// The built-in key exclusion: the last key has the word <c>existing</c>, or its last word is name, ref, file, path,
+    /// (brief B5b, #557, item 2) method, scheme, provider or prefix, or (brief B5f, #557, items C.1 and D.4) class,
+    /// selector, namespace, template, role or roles.
     /// </summary>
     public static bool IsBuiltInKeyExclusion(IReadOnlyList<string> lastKeyWords) =>
         lastKeyWords.Contains("existing") || (lastKeyWords.Count > 0 && BuiltInLastWords.Contains(lastKeyWords[^1]));

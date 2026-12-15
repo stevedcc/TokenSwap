@@ -31,6 +31,18 @@ internal static class ReportTemplates
         "  ⚠ line <n>  <x>: plaintext secret would be left in place: it is a value a merge set aside on <x> (see 'tswap conflicts <x>'). Move it out by hand, before anything else reads this file.";
     public const string WouldAttach = "      would attach (if the value is the one typed at rule add) to <x> as field <x>";
     public const string LeftStored = "  ⚠ line <n>  <x> -> <x>: plaintext secret would be left in place (would be stored). {0} {1}";
+
+    /// <summary>
+    /// Brief B5f (#557), item A: a value's <c>elsewhere</c> repeats in one file, one line: its secret's name, the number of
+    /// repeats ({0}: <c>time</c> or <c>times</c>) and their lines ({1}: <c>line</c> or <c>lines</c>; the hole holds the line
+    /// numbers, comma-separated); {2} the reason sentence, {3} the advice.
+    /// </summary>
+    public const string ElsewhereRepeats =
+        "  ⚠ <x>: repeated <n> {0} elsewhere ({1} <x>): plaintext secret would be left in place (would be stored). {2} {3}";
+
+    /// <summary>Brief B5f (#557), item A: <see cref="ElsewhereRepeats"/> filled but for its holes.</summary>
+    public static string ElsewhereRepeatsLine(int count, int lines) =>
+        string.Format(ElsewhereRepeats, count == 1 ? "time" : "times", lines == 1 ? "line" : "lines", ReasonSentences[ItemReasons.Elsewhere], MoveOut);
     public const string NotStored =
         "  ⚠ line <n>  <x>: plaintext secret would be left in place, not stored: tswap can't store this value exactly. Move it out by hand, before anything else reads this file.";
     public const string Suspicious =
@@ -251,7 +263,8 @@ internal static class ReportTemplates
             ConvertedPreviousBurned, SetAside, ConsumersSkipped, WouldAttach, NotStored, Suspicious, NoteNotInFile,
             SettingsHeading, ConvertLine, RuleLine, NoTargetLine, GitWarning, DryRunLine, "",
         };
-        foreach (var (reason, sentence) in ReasonSentences)
+        // Brief B5f (#557), item A: an elsewhere item is printed only as its value's collapsed line.
+        foreach (var (reason, sentence) in ReasonSentences.Where(r => r.Key is not ItemReasons.Elsewhere))
         {
             var todos = MovesOut(reason) ? [MoveOut]
                 : reason is ItemReasons.K8sData ? [K8sDecoded, K8sDecodedJson, K8sAsWritten]
@@ -260,6 +273,9 @@ internal static class ReportTemplates
                 lines.Add(string.Format(LeftStored, sentence, todo));
         }
         lines.Add(string.Format(LeftStored, ExtractPlan.TooLongSentence, MoveOut));
+        foreach (var count in new[] { 1, 2 })
+            foreach (var lineCount in new[] { 1, 2 })
+                lines.Add(ElsewhereRepeatsLine(count, lineCount));
         // Brief B3b (#171), D7: the attached lines and the field notes (a real run's only).
         lines.Add(Attached);
         lines.Add(SuspiciousEmbedded);

@@ -15,6 +15,12 @@ public sealed class ElsewhereTests
 {
     private const string Long = "hunter2-long";
 
+    /// <summary>
+    /// Brief B5f (#557), item A: only a secret-like value's repeats are listed, so these rows store their value in the vault
+    /// first, under the name the run would give it (the vault's value is secret-like; the rows still see the scan itself).
+    /// </summary>
+    private static void Stored(ScanFixture f, string value, string name) => f.Machine.Ok(value, "ingest", name);
+
     private sealed record Row(int Line, string KeyPath, string Action, string? Reason, string? Name);
 
     private static (List<Row> Items, (int Exit, string Out, string Err) Run) Scan(ScanFixture f, string text, params string[] values)
@@ -39,9 +45,10 @@ public sealed class ElsewhereTests
     public void InComment()
     {
         using var f = new ScanFixture();
+        Stored(f, Long, "a-password");
         var (items, run) = Scan(f, $"password: {Long}\n# was {Long}\n", Long);
         Assert.Equal([Converted(), Elsewhere(2, "(comment)", "a-password")], items);
-        Assert.Contains("  ⚠ line 2  (comment) -> a-password: plaintext secret would be left in place (would be stored). It is a stored value " +
+        Assert.Contains("  ⚠ a-password: repeated 1 time elsewhere (line 2): plaintext secret would be left in place (would be stored). It is a stored value " +
             "inside a comment, a key or a larger value, which a marker can't name. Move it out by hand, before anything else reads this file.", run.Out);
     }
 
@@ -49,6 +56,7 @@ public sealed class ElsewhereTests
     public void InLargerValue()
     {
         using var f = new ScanFixture();
+        Stored(f, Long, "a-password");
         var (items, _) = Scan(f, $"password: {Long}\ncmd: \"login {Long} now\"\n", Long);
         Assert.Equal([Converted(), Elsewhere(2, "cmd", "a-password")], items);
     }
@@ -57,6 +65,7 @@ public sealed class ElsewhereTests
     public void InKey()
     {
         using var f = new ScanFixture();
+        Stored(f, Long, "a-password");
         var (items, _) = Scan(f, $"password: {Long}\n{Long}-x: 1\n", Long);
         Assert.Equal([Converted(), Elsewhere(2, "[key]", "a-password")], items);
     }
@@ -66,6 +75,7 @@ public sealed class ElsewhereTests
     {
         // Only the decoded scalar holds the value (the file holds -); a whole-value equal would be rule F's.
         using var f = new ScanFixture();
+        Stored(f, Long, "a-password");
         var (items, _) = Scan(f, $"password: {Long}\nnote: \"see hunter2\\u002Dlong\"\n", Long);
         Assert.Equal([Converted(), Elsewhere(2, "note", "a-password")], items);
     }
@@ -74,6 +84,7 @@ public sealed class ElsewhereTests
     public void SingleQuoteDoubled()
     {
         using var f = new ScanFixture();
+        Stored(f, "it's-a-secret!", "a-password");
         var (items, _) = Scan(f, "password: \"it's-a-secret!\"\nnote: 'say it''s-a-secret!'\n", "it's-a-secret!");
         Assert.Equal([Converted(), Elsewhere(2, "note", "a-password")], items);
     }
@@ -91,6 +102,7 @@ public sealed class ElsewhereTests
     public void Short_WholeTokenOnly()
     {
         using var f = new ScanFixture();
+        Stored(f, "1234", "a-pin");
         var (items, _) = Scan(f, "pin: 1234\nport: 81234\n# 1234\n");
         Assert.Equal([Converted("pin"), Elsewhere(3, "(comment)", "a-pin")], items);
     }
@@ -99,6 +111,7 @@ public sealed class ElsewhereTests
     public void BeatsSuspicious()
     {
         using var f = new ScanFixture();
+        Stored(f, Long, "a-password");
         var ghp = DetectionTests.Ghp;
         var (items, _) = Scan(f, $"password: {Long}\n# {ghp} {Long}\n", Long, ghp);
         Assert.Equal([Elsewhere(2, "(comment)", "a-password")], items.Where(i => i.Line == 2));
@@ -143,6 +156,7 @@ public sealed class ElsewhereTests
     public void Encoded_PercentInValue()
     {
         using var f = new ScanFixture();
+        Stored(f, Long, "a-password");
         var (items, _) = Scan(f, $"password: {Long}\nnote: hunter2%2Dlong\n", Long);
         Assert.Equal([Converted(), Elsewhere(2, "note", "a-password")], items);
     }
@@ -151,6 +165,7 @@ public sealed class ElsewhereTests
     public void Encoded_PercentInComment()
     {
         using var f = new ScanFixture();
+        Stored(f, Long, "a-password");
         var (items, _) = Scan(f, $"password: {Long}\n# was hunter2%2Dlong\n", Long);
         Assert.Equal([Converted(), Elsewhere(2, "(comment)", "a-password")], items);
     }
@@ -159,6 +174,7 @@ public sealed class ElsewhereTests
     public void Encoded_PercentInKey()
     {
         using var f = new ScanFixture();
+        Stored(f, Long, "a-password");
         var (items, _) = Scan(f, $"password: {Long}\nhunter2%2Dlong: 1\n", Long);
         Assert.Equal([Converted(), Elsewhere(2, "[key]", "a-password")], items);
     }
@@ -167,6 +183,7 @@ public sealed class ElsewhereTests
     public void Encoded_FormatCharacter()
     {
         using var f = new ScanFixture();
+        Stored(f, Long, "a-password");
         var (items, _) = Scan(f, $"password: {Long}\nnote: \"see hunter2\\u200C-long\"\n", Long);
         Assert.Equal([Converted(), Elsewhere(2, "note", "a-password")], items);
     }
@@ -184,6 +201,7 @@ public sealed class ElsewhereTests
     public void FoldedValue()
     {
         using var f = new ScanFixture();
+        Stored(f, "hunter2-long-value", "a-password");
         var (items, _) = Scan(f, "password: hunter2-long-value\nnote: >\n  hunter2-long\n  -value\n", "hunter2-long-value");
         Assert.Equal([Converted(), Elsewhere(2, "note", "a-password")], items);
     }
@@ -248,6 +266,7 @@ public sealed class ElsewhereTests
     public void Exit3()
     {
         using var f = new ScanFixture();
+        Stored(f, Long, "a-password");
         var (_, run) = Scan(f, $"password: {Long}\n# was {Long}\n", Long);
         Assert.Equal(3, run.Exit);
     }

@@ -403,7 +403,8 @@ the operator rules file where R5 proves the namespaces (never on Windows), and t
 - `items`: `path`, `line`, `column`, `keyPath` (redacted), `document`, `duplicate`, `action` (`converted` | `left-in-place` | `suspicious` |
   `attached` | `would-attach`; the last two carry `field` and the target secret's `name`, one item per target), `cause`
   (only `capability-url`, only on a converted item detected by rule C alone),
-  `name` when stored, or for `elsewhere` the existing secret's name, `reused` (`new` | `run` | `vault` | `previous`),
+  `name` when stored, or for `elsewhere` the existing secret's name (and, brief B5f, `repeats`: its value's number of
+  repeats in the file), `reused` (`new` | `run` | `vault` | `previous`),
   and `reason` on left-in-place items (a code from the refusal table; suspicious items have one text and no reason).
   For a hit in a comment, `keyPath` is `(comment)` and `line` is the comment's line;
 - `notes` (MiMo r10 I6, GLM r10 M3): an array of `{ code, path, line, keyPath, document, duplicate, name?, field?,
@@ -467,6 +468,19 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
      and `key data` (brief B5b, #557, item 6: kubeconfig's `client-key-data`; `public-key-data` hits too, accepted,
      fail-closed);
    - plus the operator rules file's `key_words` and the repository's `key_words`.
+   - **Words run together** (brief B5f, #557, item H). A word of the split (case ignored) that is not itself a built-in
+     word, nor one with one `s` added, is read as the words it stands for, for K and for every rule that reads the
+     words (the exclusions, the reference silencers, the setting rule). One trailing `s` is set aside first and goes
+     back on the last word. A word that equals or ends with a built-in pair run together (`secretkey`, `s3secretkey`,
+     `minioaccesskey`, `secretaccesskey`) is read as what comes before it and that pair (`secret access key`);
+     otherwise one that ends with a long built-in word (`password`, `passwd`, `passphrase`, `passcode`, `token`,
+     `secret`, `apikey`, `credential`, `credentials`, `authorization`) is read as what comes before it and that word
+     (`dbpassword` as `db password`, `mysecrets` as `my secrets`). Every other built-in word (`pass`, `pin`, `auth`,
+     `pwd`, `dsn`, `otp`, …) matches whole only, so `bypass`, `compass`, `spin`, `oauth` and `monkey` don't count.
+     **Accepted parity:** a one-word key built on a long word or a pair behaves as its camel-case twin, so `nexttoken`,
+     `pagetoken` and `csrftoken` are converted as `nextToken` is, which adds a few items to a chart scan. One-word keys
+     built on a short word (`mysqlpwd`, `authkey`, `dbpass`, `userpin`) stay silent, unlike `mysql.pwd`, to keep
+     `bypass` and `compass` out.
    - **Labels and qualified annotations** (brief B5b, #557, item 4; owner decision 2026-12-12): K is not applied (by
      neither the last key nor the pair name), and neither is rule C's fallback, to a **label entry** (the scalar's own
      key, index segments skipped, sits under a parent key whose last word is `labels`: `metadata.labels.app`,
@@ -514,7 +528,11 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
    - A plain value resolving to null or bool under YAML 1.2 **or** 1.1 (`plain-type`, below), a `!!null` or `!!bool`
      tag, and JSON `true`, `false` and `null`.
    - Keys with `existing` as any word, or whose last word is `name`, `ref`, `file` or `path`, or (brief B5b, #557,
-     item 2; owner decision 2026-12-12) `method`, `scheme`, `provider` or `prefix`, with no value gate.
+     item 2; owner decision 2026-12-12) `method`, `scheme`, `provider` or `prefix`, or (brief B5f, #557, item C.1:
+     words that name a kind of thing) `class`, `selector`, `namespace` or `template`, or (item D.4) `role` or `roles`,
+     with no value gate. None of these
+     is a setting word (`type`, `kind`, `alg` and `algorithm` are, so they are not here). Under these keys a V, F or
+     Kubernetes hit is left in place, `excluded-shape`; an entropy hit is suspicious and a C hit converted.
    - **References to Secrets and their keys** (brief B5b, #557, item 2). K-only silencers, applied after F and after the
      setting rule: any V, F, Kubernetes, C or entropy hit keeps its outcome; the value goes to N. A value is
      *reference-shaped* (`Exclusions.IsReferenceShaped`) when it matches `\A[a-z0-9](?:[a-z0-9._-]{0,251}[a-z0-9])?\z`,
@@ -526,14 +544,29 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
      - **Weak suffix:** the last key is `secret`, or ends in `secret` after a word that doesn't make a built-in pair
        with it (`client secret` stays K), and the value is reference-shaped with at least two parts, the last one of
        `secret`, `secrets`, `tls`, `cert`, `certs`, `creds` or `credentials` (`tlsSecret: web-tls`; `secret: app-key`
-       is still converted).
+       is still converted). Brief B5f (#557), item C.3: with a word before `secret` (not the bare `secret` key) the last
+       part may also be `pem` or `token` (`elasticsearchCertificateSecret: elastic-certificate-pem`,
+       `adminTokenSecret: admin-token`; not `key` or `password`, and `secret: admin-token` is still converted).
+     - **Key-in-a-Secret names** (brief B5f, #557, item C.2). The last key's last word is `key`, and either the word
+       before it is `key`, `id`, `keystore` or `truststore` and the value is *key-name-shaped* (ASCII letters, digits,
+       `.`, `_` and `-`, 1 to 253 characters, with at least one `.`, `_` or `-` or a lower-to-upper camel boundary:
+       `accessKeyIdKey: accessKeyId`, `secretAccessKeyKey: secretAccessKey`, `privateKeyKey: tls.key`,
+       `passwordsSecretKeystoreKey: keystore-password`; not `supersecret`), or the value is *file-name-shaped*:
+       key-name-shaped and ending in `.json`, `.yaml`, `.yml`, `.key`, `.pem`, `.crt`, `.cert`, `.p12`, `.pfx`, `.jks`
+       or `.txt` (`serviceAccountSecretKey: credentials.json`, `secretKey: thanos.yaml`). Any other `…key` value keeps
+       its outcome (`minioSecretKey: minio-secret-123`, `secretKey: supersecret`, `secretKeystoreKey: supersecret`).
+       **Accepted cost:** a real value with a separator under such a key (`secretKeystoreKey:
+       orbit-maple-quartz-river`) is silenced: a key named like that holds a key's name by convention.
    - **Placeholders, configuration words and counts** (brief B5b, #557, item 5). K-only silencers too, after the
      reference suffixes, and not value exclusions: V, entropy, the Kubernetes data rule and C still fire on such a value.
      - **Placeholders:** the whole value, untrimmed, is `X` or `x` repeated at least 4 times (ASCII only; `XXxx` doesn't
        match); or (the owner's decision of 2026-12-15, brief B5e) one or more of `*`, `.`, `#`, `?`, `-` and `_` in any
        mix and length (`-`, `***`, `-.-`; not `!@#$%^&*`, `a-` or `-1`); or `<` + an ASCII letter + 0 to 60 of `[A-Za-z _-]` + `>`; or at
        most 64 characters of `[A-Za-z _-]` starting `your`, `Your` or `YOUR` and then `-`, `_` or a space, or `your` or
-       `Your` and then an upper-case letter (`YourPingdomApiToken`; not `YOURPASSWORD` or `yourock`); or, ignoring case
+       `Your` and then an upper-case letter (`YourPingdomApiToken`; not `YOURPASSWORD` or `yourock`); or (brief B5f, #557,
+       item F) an inner text of upper-case ASCII letters and `_`, at least two letters and no digits, wrapped in one or
+       more `_` on both sides (`_PASSWORD_`, Temporal's chart; `__DB_PASS__`) or in `%` or `@` (`%PASSWORD%`,
+       `@PASSWORD@`, valid YAML only when quoted; not `_password`, `_K9X2Q7L4_` or `P_ASS_WORD`); or, ignoring case
        once `-`, `_` and spaces are removed, `changeme`, `changeit`, `replaceme`, `todo`, `tbd`, `fixme`, `placeholder`,
        `redacted` or `notset`.
      - **Configuration words:** the whole value, ignoring case, is `none`, `required`, `optional`, `disabled`,
@@ -543,8 +576,19 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
        settings first (`token_type: bearer`).
      - **Counts:** a JSON number, or a YAML plain scalar typed as a number, under a last key whose last word is not a
        setting word and that has one of `num`, `number`, `max`, `min`, `size`, `limit`, `length`, `len`, `age`,
-       `retries`, `attempts`, `bits`, `rounds`, `iterations`, `cost`, `workers`, `threads`, `capacity`
-       (`maxTokens: 4096`; `pin: 1234` is still converted).
+       `retries`, `attempts`, `bits`, `rounds`, `iterations`, `cost`, `workers`, `threads`, `capacity`, and (brief B5f,
+       #557, item D.2) `expiration`, `duration`, `period`, `delay`, `seconds` (`maxTokens: 4096`, `tokenExpiration:
+       3600`; `pin: 1234` and the quoted `tokenExpiration: "3600"` are still converted).
+     - **Durations** (brief B5f, #557, item D.1): the whole value is a number (digits, optionally a decimal part) and a
+       time unit word (`second`, `minute`, `hour`, `day`, `week`, `month`, `year`, each optionally plural, its first
+       letter either case), optionally followed by further number-and-unit pairs joined by spaces, `,` or `and`
+       (`1 hour`, `1 hour and 30 minutes`, `2 days, 3 hours`); or the compact form, one or more of digits and `ms`, `s`,
+       `m`, `h` or `d` (`30s`, `5m`, `1h30m`, `24h`, `7d`, `500ms`). Under any K word, so `password: 30s` is silenced too
+       (accepted). Under a setting key B5b's setting rule comes first (`tokenExpiry: 1h` stays a suggestion).
+     - **Quoted booleans** (brief B5f, #557, item D.3): a YAML single- or double-quoted scalar, or a JSON string, that is
+       `true`, `false`, `yes`, `no`, `on` or `off` in any case (`password: "yes"`; `"true1"` is still converted).
+     - **Roles** (brief B5f, #557, item D.4): `role` and `roles` are built-in last words (the key exclusions above), so
+       `GF_AUTH_ANONYMOUS_ORG_ROLE: Admin` is silent and a V hit under such a key is left in place, `excluded-shape`.
    - **Well-formed references** (MiMo r6 I2). Only these count, so wrapping a payload in placeholder syntax can't
      silence it:
      - the whole value is `${NAME}`, where `NAME` matches `[A-Za-z_][A-Za-z0-9_.-]*`;
@@ -557,6 +601,18 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
      - `vault:` followed by `[A-Za-z0-9_./#-]+` (`vault:secret/data/app#password`), or `ref+` followed by a scheme
        and `://` and no white space (`ref+awsssm://app/db`; MiMo r9 M2);
      - a marker that is valid by the T73 grammar.
+
+     - **A whole template action** (brief B5f, #557, item E). A K-only silencer, after the setting rule, beside the
+       placeholders (not a value exclusion, so V, F, Kubernetes, entropy and C hits keep their outcome, and a Kubernetes
+       Secret's `stringData` value holding one is still converted): the value, with spaces and tabs around it (not line
+       breaks), is an optional `$`, `{{` or `{{-`, a body, and `}}` or `-}}`; the body, read after the trims and any
+       spaces or tabs, holds no other `{{` or `}}`, no quote character (`"`, `'` or a backtick) and starts with `.`, `$`
+       or a letter. So `"{{ .Values.pw | b64enc }}"` and `"{{- .Values.pw -}}"` are silent, while `${{ 'hunter2' }}`,
+       `${{ secrets.X || 'p4ss' }}`, `{{ "hunter2" }}`, `'{{ printf "%s" .Values.pw }}'` (a literal inside) and
+       `{{ 123456 }}` (a number literal) stay values. `--convert` refuses such a value when the run doesn't store it,
+       with the "never stores" error: storing the action would break the template when the file is filled.
+       **Stated residual:** a payload spelled as a bare identifier inside a pipeline (`{{ hunter2 | quote }}`) is
+       silenced as the identifier-shaped references above are.
 
      A reference silences only when it is the **whole** value. Any literal text around or between references makes
      the value an ordinary value. That includes two expressions in one value, `${VAR:-default}` and `${VAR:?err}` (a default can hide a real value: `${PASSWORD:-hunter2}`), and
@@ -866,7 +922,7 @@ hit is vault-free and always in the set.
 | `host` | no white space at either end (GLM r10 M17), and the whole value parsed as `http://<value>` gives `Uri.AbsolutePath == "/"` and no user info, query or fragment. Then the host rule applies (MiMo r9 C2, GLM r9 C1) |
 | `number` | under a final word that takes one (`port`, the six time words, `count`, `length`, `size`, `min`, `max`, `version`): `[0-9]{1,5}`, a decimal `[0-9]{1,5}\.[0-9]{1,3}`, or, under the six time words only, `[0-9]{1,5}` plus `ms`, `s`, `m`, `h` or `d` in any case (`m` is minutes). Five digits cover every port and a day in seconds, and keep a longer number from being suggested (MiMo r9 C4) |
 | `boolean` | the string `true` or `false`, in any case. A typed YAML or JSON boolean is a value exclusion and never reaches this (GLM r9 minor 5) |
-| `identifier` | one of the closed list: `bearer`, `basic`, `digest`, `jwt`, `oauth`, `oauth2`, `oidc`, `saml`, `hs256`, `hs384`, `hs512`, `rs256`, `rs384`, `rs512`, `es256`, `es384`, `es512`, `ps256`, `eddsa`, `sha1`, `sha256`, `sha512`, `aes-128-gcm`, `aes-256-gcm`, `pbkdf2`, `argon2id`, `bcrypt`, `scrypt`, `none`, `strict`, `lax`, `required`, `optional`, ignoring case |
+| `identifier` | one of the closed list: `bearer`, `basic`, `digest`, `jwt`, `oauth`, `oauth2`, `oidc`, `saml`, `hs256`, `hs384`, `hs512`, `rs256`, `rs384`, `rs512`, `es256`, `es384`, `es512`, `ps256`, `eddsa`, `sha1`, `sha256`, `sha512`, `aes-128-gcm`, `aes-256-gcm`, `pbkdf2`, `argon2id`, `bcrypt`, `scrypt`, `none`, `strict`, `lax`, `required`, `optional`, and (brief B5f, #557, item D) `hmac-md5`, `hmac-sha1`, `hmac-sha224`, `hmac-sha256`, `hmac-sha384`, `hmac-sha512`, ignoring case |
 | `kubernetes-type` | brief B5b (#557), item 2 (R2-M2): only when the last key's last word is `type` or `kind`: `\Akubernetes\.io/[a-z0-9]+(?:[-.][a-z0-9]+)*\z`, or `Opaque` (`secretType: kubernetes.io/tls` is a setting; `password_url: Opaque` is not) |
 
 **The host rule** (GLM r9 minor 2, MiMo r9 I3). The host string is `Uri.Host` (lower-cased by .NET), used once for
@@ -1374,7 +1430,15 @@ A mapping key is never converted, because a marker fills values.
 - **The outcome:**
   - a V or fingerprint hit is a secret used as a key. It is left in place (`key`, exit 3), and stored when its exact
     value is known;
-  - an entropy hit is suspicious;
+  - an entropy hit is suspicious. Brief B5f (#557), item B: for keys only, entropy's digit test reads the key with
+    every case-insensitive occurrence of an allow-listed technical token removed (`k8s`, `k3s`, `ipv4`, `ipv6`,
+    `http2`, `http3`, `h2c`, `oauth2`, `sha1`, `sha256`, `sha384`, `sha512`, `md5`, `utf8`, `utf16`, `x509`,
+    `base64`, `i18n`, `l10n`, `e2e`, `s3`, `ec2`, `v1`, `v2`, `v3`, `v4`, `v1beta1`, `v1alpha1`, `v2beta1`,
+    `v2beta2`, `p2p`, `b2b`, `0x`, `2fa`, `mfa2`, the longest first); a key with no digit left is no entropy hit
+    (`ipv4NativeRoutingCIDR`, `k8sContainerMemoryWorkingSetBytes`, `servicePortHttp2Name`). The rest of the entropy
+    check still reads the whole key, and a key that keeps any digit (`k8sXq7Lm2Pz9Rt4Wv8Yn`) is judged as before.
+    **Residual:** a random key whose only digits happen to sit inside allow-listed tokens is not suspicious; this is
+    rare, since a 20-character random key holds several unrelated digits;
   - a key that can't be decoded (a lone surrogate) is redacted, and its values keep their own outcome.
 - **Redaction.** A key segment is redacted in these cases:
   - in all three cases above;
@@ -1843,6 +1907,20 @@ extract never changes an existing value, so it needs no sudo, like `ingest`.
      `elsewhere` item). A key that merely contains a value, and isn't a key hit, is reported here;
    - **the result:** each hit is its own item, left in place (`elsewhere`), naming the secret. The scalar that shares
      the value is handled on its own terms; it may well be converted.
+   - **Only secret-like values** (brief B5f, #557, item A; the owner's decision of 2026-12-15). A value's repeats are
+     listed only when it is *secret-like*: any judgement that stores or plans it has a V hit (`ValueShapes.HitsValue`,
+     the base64 PEM view included), an entropy hit, a Kubernetes hit, a C hit (trigger 1, 2 or 3) or `RuleHits.Chosen`
+     (named with `--convert` by its full location, B5d decision 4), or the vault held it before this run (the vault's
+     matcher found it, or a planned value reuses a vault value). Any other value still joins redaction (S); its repeats
+     get no item and don't change the exit code, and a suspicious or setting item on such a token stays. One exception,
+     fail-closed: a repeat that begins inside an attached setting's span still makes its `elsewhere` item, so the
+     attachment is withdrawn (B3b D5.10). **Accepted cost:** a weak real password stored only by its key word and
+     repeated in a comment is no longer pointed out; it is still redacted in extract's output, and `tswap redact`
+     masks it once stored. A suggestion converted by its ID keeps its stored outcome (K only), so it is secret-like
+     only by its own hits.
+   - **The report** prints one line per value per file: the secret's rendered name, the number of repeats and their
+     lines, at the first repeat. `--json` keeps one item per repeat; each `elsewhere` item carries `repeats`, the number
+     of its value's repeats in that file.
 3. **Verify, in memory, per file.** Each of these must hold:
    - (a) restoring each span and removing each inserted marker (moving a block's header comment back) gives the
      original exactly. YAML is compared by characters, JSON by bytes;

@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace TswapCore.Extract;
 
 /// <summary>The rules that hit one value scalar (D6's table columns).</summary>
@@ -130,11 +132,16 @@ public static class Detection
             && SettingShapes.IsSetting(value, s.Path, lastKeyWords))
             return new Judgement(RuleHits.None, TableRow.None, TableCell.Silent, ItemAction.Setting, null, false) { StoredOutcome = judgement };
         // Brief B5b (#557), item 2: a K-only reference to a Secret or a key in one is silent (Hits None: the value goes to N).
-        if (hits == RuleHits.K && s.Value is { } reference && Exclusions.IsSecretReference(lastKeyWords, reference))
+        // Brief B5f (#557), item C.2: so is a key-in-a-Secret name.
+        if (hits == RuleHits.K && s.Value is { } reference
+            && (Exclusions.IsSecretReference(lastKeyWords, reference) || Exclusions.IsKeyInASecretName(lastKeyWords, reference)))
             return Judgement.Nothing;
         // Brief B5b (#557), item 5: K-only placeholders, configuration words and counts are silent (not value exclusions).
+        // Brief B5f (#557), item E: so is one whole template action without a literal; items D.1 and D.3: a duration, and a
+        // quoted boolean.
         if (hits == RuleHits.K && s.Value is { } word
-            && (Exclusions.IsPlaceholder(word) || Exclusions.IsConfigurationWord(word) || Exclusions.IsCount(s, lastKeyWords)))
+            && (Exclusions.IsPlaceholder(word) || Exclusions.IsConfigurationWord(word) || Exclusions.IsCount(s, lastKeyWords)
+                || Exclusions.IsWholeAction(word) || Exclusions.IsDuration(word) || Exclusions.IsQuotedBoolean(s)))
             return Judgement.Nothing;
         return judgement;
     }
@@ -296,9 +303,33 @@ public static class Detection
             return new Judgement((v ? RuleHits.V : RuleHits.None) | (f ? RuleHits.F : RuleHits.None), TableRow.None, TableCell.ExcludedShape,
                 ItemAction.LeftInPlace, ItemReasons.Key, false);
         var parentKey = KeyWords.LastKey(key.Path);
-        if (ValueShapes.Entropy(text, parentKey is null ? [] : KeyWords.Words(parentKey)))
+        // Brief B5f (#557), item B: a key whose every digit sits in an allow-listed technical token is no entropy hit.
+        if (HasDigitOutsideTechnicalTokens(text) && ValueShapes.Entropy(text, parentKey is null ? [] : KeyWords.Words(parentKey)))
             return new Judgement(RuleHits.Entropy, TableRow.None, TableCell.Suspicious, ItemAction.Suspicious, null, false);
         return Judgement.Nothing;
+    }
+
+    /// <summary>
+    /// Brief B5f (#557), item B: the technical tokens a camel-case key may hold, longest first, so <c>v1beta1</c> goes
+    /// before <c>v1</c>.
+    /// </summary>
+    public static readonly IReadOnlyList<string> TechnicalTokens = new[]
+    {
+        "k8s", "k3s", "ipv4", "ipv6", "http2", "http3", "h2c", "oauth2", "sha1", "sha256", "sha384", "sha512", "md5", "utf8", "utf16",
+        "x509", "base64", "i18n", "l10n", "e2e", "s3", "ec2", "v1", "v2", "v3", "v4", "v1beta1", "v1alpha1", "v2beta1", "v2beta2", "p2p",
+        "b2b", "0x", "2fa", "mfa2",
+    }.OrderByDescending(t => t.Length).ToArray();
+
+    /// <summary>
+    /// Brief B5f (#557), item B: whether a digit is left in the key once every case-insensitive occurrence of a technical
+    /// token is removed (only entropy's digit test reads the shortened text).
+    /// </summary>
+    internal static bool HasDigitOutsideTechnicalTokens(string key)
+    {
+        var shortened = key;
+        foreach (var token in TechnicalTokens)
+            shortened = shortened.Replace(token, "", StringComparison.OrdinalIgnoreCase);
+        return shortened.EnumerateRunes().Any(Rune.IsDigit);
     }
 
     /// <summary>

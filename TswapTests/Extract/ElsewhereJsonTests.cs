@@ -17,6 +17,12 @@ public sealed class ElsewhereJsonTests
     /// <summary>HL: 18 characters.</summary>
     private const string Hl = "hunter2-long-value";
 
+    /// <summary>
+    /// Brief B5f (#557), item A: only a secret-like value's repeats are listed, so these rows store their value in the vault
+    /// first, under the name the run would give it (the vault's value is secret-like; the rows still see the scan itself).
+    /// </summary>
+    private static void Stored(ScanFixture f, string value, string name) => f.Machine.Ok(value, "ingest", name);
+
     private sealed record Row(int Line, string KeyPath, string Action, string? Reason, string? Name);
 
     private static (List<Row> Items, (int Exit, string Out, string Err) Run) Scan(ScanFixture f, string text, string name = "a.json", params string[] values)
@@ -43,6 +49,7 @@ public sealed class ElsewhereJsonTests
     public void InLargerString()
     {
         using var f = new ScanFixture();
+        Stored(f, Hl, "a-password");
         var (items, run) = Scan(f, $"{{\"password\": \"{Hl}\", \"cmd\": \"login {Hl} now\"}}");
         Assert.Equal([Converted(), Elsewhere(1, "cmd", "a-password")], items);
         Assert.Equal(3, run.Exit);
@@ -53,6 +60,7 @@ public sealed class ElsewhereJsonTests
     {
         // Only the decoded scalar holds the value (the file holds \u002d for '-').
         using var f = new ScanFixture();
+        Stored(f, Hl, "a-password");
         var (items, run) = Scan(f, $"{{\"password\": \"{Hl}\", \"note\": \"see hunter2\\u002dlong-value\"}}");
         Assert.Equal([Converted(), Elsewhere(1, "note", "a-password")], items);
         Assert.Equal(3, run.Exit);
@@ -62,6 +70,7 @@ public sealed class ElsewhereJsonTests
     public void SlashEscape()
     {
         using var f = new ScanFixture();
+        Stored(f, "a/b-long-value", "a-password");
         var (items, _) = Scan(f, "{\"password\": \"a/b-long-value\", \"u\": \"https:\\/\\/x\\/a\\/b-long-value\"}", values: "a/b-long-value");
         Assert.Equal([Converted(), Elsewhere(1, "u", "a-password")], items);
     }
@@ -70,15 +79,17 @@ public sealed class ElsewhereJsonTests
     public void InComment()
     {
         using var f = new ScanFixture();
+        Stored(f, Hl, "a-password");
         var (items, run) = Scan(f, $"{{\"password\": \"{Hl}\" // was {Hl}\n}}", "a.jsonc");
         Assert.Equal([Converted(), Elsewhere(1, "(comment)", "a-password")], items);
-        Assert.Contains("  \u26A0 line 1  (comment) -> a-password: plaintext secret would be left in place (would be stored).", run.Out);
+        Assert.Contains("  \u26A0 a-password: repeated 1 time elsewhere (line 1): plaintext secret would be left in place (would be stored).", run.Out);
     }
 
     [Fact]
     public void InKey()
     {
         using var f = new ScanFixture();
+        Stored(f, Hl, "a-password");
         var (items, _) = Scan(f, $"{{\"password\": \"{Hl}\", \"{Hl}-x\": 1}}");
         Assert.Equal([Converted(), Elsewhere(1, "[key]", "a-password")], items);
     }
@@ -87,6 +98,7 @@ public sealed class ElsewhereJsonTests
     public void PercentInValue()
     {
         using var f = new ScanFixture();
+        Stored(f, Hl, "a-password");
         var (items, _) = Scan(f, $"{{\"password\": \"{Hl}\", \"n\": \"hunter2%2Dlong-value\"}}");
         Assert.Equal([Converted(), Elsewhere(1, "n", "a-password")], items);
     }
@@ -104,6 +116,7 @@ public sealed class ElsewhereJsonTests
     public void Short_WholeTokenOnly()
     {
         using var f = new ScanFixture();
+        Stored(f, "1234", "a-pin");
         var (items, _) = Scan(f, "{\"pin\": 1234, \"port\": 81234, \"n\": \"a 1234 b\"}");
         Assert.Equal([Converted("pin"), Elsewhere(1, "n", "a-pin")], items);
     }
@@ -132,6 +145,7 @@ public sealed class ElsewhereJsonTests
     {
         // D7: a wordless whole marker (no K key) and a marker-shaped comment are not skipped (fail-safe).
         using var f = new ScanFixture();
+        Stored(f, Hl, "a-password");
         var (items, run) = Scan(f, $"{{\"password\": \"{Hl}\", \"a\": \"# tswap: {Hl}\",\n \"b\": 1 // # tswap: {Hl}\n}}", "a.jsonc");
         Assert.Equal([Converted(), Elsewhere(1, "a", "a-password"), Elsewhere(2, "(comment)", "a-password")], items);
         Assert.Equal(3, run.Exit);
@@ -169,6 +183,7 @@ public sealed class ElsewhereJsonTests
     public void Undecodable_RawHit()
     {
         using var f = new ScanFixture();
+        Stored(f, Hl, "a-password");
         var (items, run) = Scan(f, $"{{\"password\": \"{Hl}\", \"n\": \"{Hl}\\ud800\"}}");
         Assert.Equal([Converted(), Elsewhere(1, "n", "a-password")], items);
         Assert.Equal(3, run.Exit);
@@ -190,9 +205,10 @@ public sealed class ElsewhereJsonTests
     public void Exit3()
     {
         using var f = new ScanFixture();
+        Stored(f, Hl, "a-password");
         var (items, run) = Scan(f, $"{{\"password\": \"{Hl}\",\n  \"note\": \"x {Hl} y\"\n}}");
         Assert.Equal([Converted(), Elsewhere(2, "note", "a-password")], items);
         Assert.Equal(3, run.Exit);
-        Assert.Contains("  \u26A0 line 2  note -> a-password: plaintext secret would be left in place (would be stored).", run.Out);
+        Assert.Contains("  \u26A0 a-password: repeated 1 time elsewhere (line 2): plaintext secret would be left in place (would be stored).", run.Out);
     }
 }

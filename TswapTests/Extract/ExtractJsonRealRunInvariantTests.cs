@@ -131,7 +131,9 @@ public sealed class ExtractJsonRealRunInvariantTests
         var layout = Layouts[(i / 3) % 3];
         var upper = i % 2 == 0;
         var v0 = number ? Numbers[(i / 8) % Numbers.Length] : Subject(i, spelling);
-        string[] values = [v0, $"Zq9-prev-x{i}", (70000 + i).ToString(System.Globalization.CultureInfo.InvariantCulture), $"Zq9-four-x{i}"];
+        // Brief B5f (#557), item A: values[1] and values[3] are random-looking (an entropy hit), so their repeats (the
+        // marker-shaped comment naming values[1], the note and comment holding values[3]) are listed.
+        string[] values = [v0, $"Zq9-prev-x{i}-Rm7kT4pX2nB8vW", (70000 + i).ToString(System.Globalization.CultureInfo.InvariantCulture), $"Zq9-four-x{i}-Rm7kT4pX2nB8vW"];
         var c = new Case
         {
             I = i, Values = values, Position = position, Number = number, Spelling = spelling, Layout = layout,

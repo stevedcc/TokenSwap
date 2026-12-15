@@ -177,6 +177,8 @@ public sealed class SettingNotStoredTests : IDisposable
     public void TheFixedPoint_DemotesASettingByAnother()
     {
         using var f = new ScanFixture();
+        // Brief B5f (#557), item A: only a secret-like value's repeats are listed; the vault's value is one.
+        f.Machine.Ok("secretword2", "ingest", "a-password");
         const string Yaml = "password: secretword2\nauth:\n  secretword2_token_url: https://idp.example.com/zzz\nmirror_token_url: https://idp.example.com/zzz\n";
         var s = DryRun(f, Yaml, "fixed point", "secretword2", "https://idp.example.com/zzz");
 
@@ -197,6 +199,8 @@ public sealed class SettingNotStoredTests : IDisposable
     {
         SettingShapes.DemoteForTests = false;
         using var f = new ScanFixture();
+        // Brief B5f (#557), item A: only a secret-like value's repeats are listed; the vault's value is one.
+        f.Machine.Ok("secretwordthree", "ingest", "a-password");
         var s = DryRun(f, "password: secretwordthree\ntoken_url: https://idp.example.com/secretwordthree\n", "elsewhere beats setting", "secretwordthree", "https://idp.example.com/secretwordthree");
 
         var item = Assert.Single(s.Items, i => i.GetProperty("line").GetInt32() == 2);
