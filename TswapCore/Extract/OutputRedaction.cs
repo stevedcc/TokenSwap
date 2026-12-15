@@ -117,9 +117,10 @@ public sealed class OutputRedaction
     /// Brief B5a (#557), D2: hit values whose judgement is no item (a Silent cell), plain members matched by containment.
     /// </param>
     /// <param name="shortS">
-    /// Brief B5e (#557) item 1: secret members shorter than <see cref="ShortMemberLength"/> characters (an embedded block's
-    /// inner values and their copies), matched by containment as S is, but only as themselves and their NFC and NFD
-    /// spellings: their whitespace-stripped, base64 and base64url forms (<c>Ig</c> of <c>"</c>) are left out.
+    /// Brief B5e (#557) item 1: secret members matched by containment as S is, but only as themselves and their NFC and NFD
+    /// spellings: their whitespace-stripped, base64 and base64url forms (<c>Ig</c> of <c>"</c>) are left out. The caller
+    /// decides which members these are (ExtractScan.Collect: an embedded block's inner values and copies shorter than
+    /// <see cref="ShortMemberLength"/> characters).
     /// </param>
     public OutputRedaction(IEnumerable<string> s, IEnumerable<string> n, Func<string, bool>? containsStored = null, IEnumerable<string>? quiet = null,
         IEnumerable<string>? shortS = null)
@@ -132,8 +133,8 @@ public sealed class OutputRedaction
         }
         foreach (var member in (shortS ?? []).Where(m => m.Length > 0))
         {
-            Add(_all, member, contained: true, encoded: member.Length >= ShortMemberLength);
-            Add(_secret, member, contained: true, encoded: member.Length >= ShortMemberLength);
+            Add(_all, member, contained: true, encoded: false);
+            Add(_secret, member, contained: true, encoded: false);
         }
         foreach (var member in (quiet ?? []).Where(m => m.Length > 0))
         {
