@@ -1,4 +1,4 @@
-# Brief B5g: extract explains itself, a short repeat never spreads, and metadata is not a secret (#557)
+# Brief B5g: extract explains itself, and a short repeat never spreads (#557)
 
 Milestone 0.4: before `v0.4.0-rc.2` (#552). Branch `brief/b5g`, made from `main` at 65fa941 (B5f, PR #578, merged). Code
 citations are at ac0c02f (B5f's tip; the extract code is the same at 65fa941).
@@ -9,6 +9,11 @@ brief says it does, stop and report.
 
 Revision 2 takes in the light reviews of r1 (GLM-5.4 and MiMo v2.6 Pro, both "not ready"). Their probes are the source
 of the mechanisms stated below.
+
+Revision 3 (owner, 2026-12-15): r2's item 2 (metadata is not a secret) is **removed**. The rule set has grown by
+exceptions to exceptions, and the owner wants no more of them. Metadata keys will be handled in the next brief (B6),
+which replaces the scattered silencers with one key-class × value-class table. B5g adds only the explanation and the
+safety net, which are not detection rules. Cause 1 below is background for B6; nothing here changes it.
 
 ## Background
 
@@ -122,7 +127,7 @@ both describe what `-v` does for extract.
 - `NoValue` on every row, with `-v`.
 - Break-it-once: print the key word unredacted → the key-word row fails; print the C rule's host → the C row fails.
 
-Items 1 and 2 use `-v` to name the hits of their examples in each commit.
+Item 1 uses `-v` to name the hits of its examples in its commit.
 
 ## Item 1: a short or numeric repeat is listed, never converted (the safety net)
 
@@ -150,7 +155,7 @@ it as today.
 converted; its other copies are listed for the user to handle. This includes an all-digit secret of any length.
 
 **Rows** (each in text and `--json`, each with `NoValue` or a sentinel):
-- The minimal probe above, with `apiToken: "30"` on line 1 (a key item 2 doesn't silence): line 1 converted;
+- The minimal probe above, with `apiToken: "30"` on line 1: line 1 converted;
   `initialDelaySeconds: 30` and `other: 30` are listed `elsewhere` items, not converted.
 - `apiToken: "3600"` then `tokenExpiration: 3600`: the second is listed, not converted (its own count silencer would
   silence it).
@@ -170,36 +175,6 @@ converted; its other copies are listed for the user to handle. This includes an 
 - Break-it-once: drop the length/digit test → the probe row fails; make it order-dependent (test only `reused: run`)
   → the `replicas`/`apiKey` row fails.
 
-## Item 2: metadata about a secret is not a secret
-
-**Decision.**
-1. **Quoted numbers.** `IsCount` also accepts a quoted scalar (YAML single- or double-quoted, or a JSON string) whose
-   whole content is a plain integer or decimal number. This reverses B5f item D.2's "a quoted `"3600"` is not a
-   count" (`NotSecretValuesTests.cs:70-71`): update that row and name it in the commit.
-2. **Setting words that are quantities.** A K-only number (plain or quoted) under a last key whose words include a
-   quantity word is a count, **even when the last word is also a setting word**, whenever B5b's Setting rule does not
-   silence it (a PIN word on the path, a capability word, no setting shape). Where the Setting rule does apply, it
-   keeps its precedence and its outcome. List every B5b row whose outcome this changes.
-3. **More quantity words:** `lifetime`, `ttl`, `timeout`, `interval`, `expiry`, `minutes`, `hours`, `days`, `ms`,
-   `millis`, `milliseconds`.
-
-"Silent" below means **no item at all**, with each row tested alone in its own file.
-
-**Rows:**
-- Silent:
-  - `absoluteRefreshTokenLifetimeSeconds: "30"` (2.1)
-  - `authHours: "24"` (2.1 and 2.3)
-  - `tokenMinutes: 30`, `authMillis: 500`, `retryDelayMs: 5` (2.3)
-  - `totp:` / `secret_size: 32`, `notify:` / `token_size: 32`, `otp:` / `token_length: 6`, `pin:` /
-    `password_length: 8` (2.2)
-- **Still caught:**
-  - `tokenLifetime: s3cr3tV4lue!` (not a number) → as today.
-  - `pin: "1234"` and `passcode: "123456"` (no quantity word) → converted, as today.
-  - A random value under `secretTtl:` → as today (an entropy hit isn't K-only).
-- Unchanged: `tokenLifetime: 30` and `secret_size: 32` alone stay B5b Settings.
-- Break-it-once: remove the quoted branch → `absoluteRefreshTokenLifetimeSeconds` and `authHours` fail; remove the
-  setting-word exception → the `totp` row fails; remove `minutes` → `tokenMinutes` fails.
-
 ## Constraints
 
 - **Rules:**
@@ -211,11 +186,11 @@ converted; its other copies are listed for the user to handle. This includes an 
   stop and report.
 - **Existing tests:** list every changed existing assertion in its commit (file:line, old → new, the rule that moved
   it). A changed outcome that this brief does not decide is a stop and report.
-- **Docs:** update `docs/commands.md` (the `elsewhere` description, the count rule and `-v`) and
+- **Docs:** update `docs/commands.md` (the `elsewhere` description and `-v`) and
   `docs/design/2026-12-171-bootstrap-design.md` where it states these rules.
 - **Platform tests:** grep `[WindowsFact]`, `[MacFact]` and platform early-outs for tests asserting an outcome you
   changed.
-- **Order:** item 0 (the explanation, so the rest can be checked with it), then item 1 (the safety net), then item 2.
+- **Order:** item 0 (the explanation, so item 1 can be checked with it), then item 1 (the safety net).
 - Never rebase. At the end, run the one full `./runtests.sh`, quote its summary line in an empty final commit, and
   report.
 
@@ -229,6 +204,11 @@ On the router VM, compared with ac0c02f, with `-v` so items can be grouped by ca
 - **0 leaks:** every seeded value of 6+ characters, in text and `--json`, with and without `-v`.
 
 ## Out of scope
+
+- **Metadata keys** (r2's item 2): quoted numbers under quantity words, setting words that are quantities
+  (`totp.secret_size: 32`), and new quantity words. B6 decides them in the key × value table. Until then such a value
+  may still convert once; item 1 stops it spreading.
+- No new detection rule, silencer or word-list change of any kind. If item 0 or 1 seems to need one, stop and report.
 
 - Image `repository` values that convert through a C hit (`ghcr.io/external-secrets/external-secrets`), as in B5f.
 - Usernames (`user: postgres`) and `secretType: kubernetes.io/tls`: earlier decisions.
