@@ -12,7 +12,9 @@ namespace TswapCore.Extract;
 /// span, is skipped; every other gives one item per token, left in place, reason <c>elsewhere</c>, naming the secret
 /// (<see cref="ExtractItem.SecretName"/>, its suffix removed, is never printed; the rendered name is). In JSON the skipped
 /// marker spans are the string values that are whole markers with the <c>json</c> word, and a string that can't be
-/// decoded, with no other item, gets a suspicious item (B4b D7). Prints nothing; keeps no text.
+/// decoded, with no other item, gets a suspicious item (B4b D7). Brief B5f (#557), item A: only a secret-like value's
+/// hits make items (<see cref="SecretLikeNames"/>, or the vault's matcher), except on an attached setting's token. Prints
+/// nothing; keeps no text.
 /// </summary>
 public static class ElsewhereScan
 {
@@ -22,14 +24,32 @@ public static class ElsewhereScan
     /// <summary>A token of the raw text: a scalar (key or value) or a comment, with its span.</summary>
     private sealed record Token(int Start, int End, ScannedScalar? Scalar, ScannedComment? Comment);
 
-    /// <summary>One hit: its span in the raw text (null when only its token is known), its token and the secret.</summary>
-    private sealed record Hit(int? RawStart, int? RawEnd, Token? Token, string Name);
+    /// <summary>
+    /// One hit: its span in the raw text (null when only its token is known), its token, the secret, and whether the vault's
+    /// matcher found it (a value the vault held before this run).
+    /// </summary>
+    private sealed record Hit(int? RawStart, int? RawEnd, Token? Token, string Name, bool InVault);
+
+    /// <summary>Brief B5f (#557), item A: the hits that make a stored or planned value secret-like.</summary>
+    private const RuleHits SecretLikeHits =
+        RuleHits.V | RuleHits.Entropy | RuleHits.Kubernetes | RuleHits.CapabilityUrl | RuleHits.CapabilityWord | RuleHits.Chosen;
+
+    /// <summary>
+    /// Brief B5f (#557), item A: the secret names of this run's values that are secret-like: a judgement that stores or
+    /// plans the value has a V, entropy, Kubernetes or C hit or was chosen with <c>--convert</c>, or the value was in the
+    /// vault before this run (a reused one; the vault matcher's hits count without this set).
+    /// </summary>
+    internal static HashSet<string> SecretLikeNames(IEnumerable<ExtractItem> items) =>
+        items.Where(i => i.SecretName is not null && i.Stored && i.Reason is not ItemReasons.Elsewhere
+                && ((i.Judgement.Hits & SecretLikeHits) != 0 || i.Reused is "vault" or "previous"))
+            .Select(i => i.SecretName!).ToHashSet(StringComparer.Ordinal);
 
     private static readonly char[] WhiteSpace = [' ', '\t', '\r', '\n'];
 
     internal static void Run(List<ExtractItem> items, IReadOnlyList<InputEntry> entries, IReadOnlyDictionary<InputEntry, ScannedFile> files,
         IExtractVault vault, PlannedIndex planned, OutputRedaction redaction)
     {
+        var secretLike = SecretLikeNames(items);
         var plannedNames = items.Where(i => i.SecretName is not null && i.Name is not null)
             .GroupBy(i => i.SecretName!, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().Name!, StringComparer.Ordinal);
         SecretMatcher[] matchers = [vault.Matcher, planned.Matcher];
@@ -68,24 +88,24 @@ public static class ElsewhereScan
             bool Overlaps(int start, int end) => handled.Any(h => (start < h.End && end > h.Start) || (start == end && start >= h.Start && start < h.End));
 
             var hits = new List<Hit>();
-            IEnumerable<SecretMatcher.MatchedSpan> Matches(string s)
+            IEnumerable<(SecretMatcher.MatchedSpan Span, bool InVault)> Matches(string s)
             {
                 foreach (var matcher in matchers)
                 {
                     MatchesForTests?.Invoke();
                     foreach (var span in matcher.Matches(s))
-                        yield return span;
+                        yield return (span, ReferenceEquals(matcher, vault.Matcher));
                 }
             }
 
             // The raw text and its decoded copies, mapped back to raw offsets.
-            foreach (var span in Matches(text))
-                hits.Add(new Hit(span.Start, span.End, null, span.Token));
+            foreach (var (span, inVault) in Matches(text))
+                hits.Add(new Hit(span.Start, span.End, null, span.Token, inVault));
             foreach (var copy in ValueShapes.Copies(text).Skip(1).Where(c => c.Text != text))
-                foreach (var span in Matches(copy.Text))
+                foreach (var (span, inVault) in Matches(copy.Text))
                 {
                     var (s, e) = copy.Original(span.Start, span.End);
-                    hits.Add(new Hit(s, e, null, span.Token));
+                    hits.Add(new Hit(s, e, null, span.Token, inVault));
                 }
             // Each decoded scalar and comment, in its copies too, and a value holding white space without it: its token.
             foreach (var token in tokens)
@@ -98,15 +118,19 @@ public static class ElsewhereScan
                 if (token.Scalar is { IsKey: false } && own.IndexOfAny(WhiteSpace) >= 0)
                     texts.Add(string.Concat(own.Split(WhiteSpace)));
                 foreach (var t in texts.Distinct(StringComparer.Ordinal))
-                    foreach (var span in Matches(t))
-                        hits.Add(new Hit(null, null, token, span.Token));
+                    foreach (var (span, inVault) in Matches(t))
+                        hits.Add(new Hit(null, null, token, span.Token, inVault));
             }
 
             var found = new Dictionary<Token, SortedSet<string>>();
             var rootNames = new SortedSet<string>(StringComparer.Ordinal);
+            // Brief B5f (#557), item A: the names found that are secret-like (only their repeats are listed).
+            var listed = new HashSet<string>(StringComparer.Ordinal);
             foreach (var hit in hits)
             {
                 var name = Strip(hit.Name);
+                if (hit.InVault || secretLike.Contains(name))
+                    listed.Add(name);
                 Token? token;
                 if (hit.Token is { } t)
                 {
@@ -137,19 +161,28 @@ public static class ElsewhereScan
             var file = files[entry];
             foreach (var (token, names) in found)
             {
+                // Brief B5f (#557), item A: a token holding no secret-like value gets no elsewhere item (its own item, if any,
+                // stays), unless it is an attached setting's (B3b D5.10: the elsewhere item withdraws the attachment).
+                var name = names.FirstOrDefault(listed.Contains);
+                if (name is null)
+                {
+                    if (token.Scalar is null || !fileItems.Any(i => i.Action is ItemAction.Attached && ReferenceEquals(i.Scalar, token.Scalar)))
+                        continue;
+                    name = names.First();
+                }
                 // On a token that already has a suspicious item, the elsewhere item replaces it; brief B5b (#557), item 1
                 // (R2-C5): a setting's item too (fail-closed: reported once, left in place, no longer a suggestion).
                 items.RemoveAll(i => i.File.Entry == entry && i.Action is ItemAction.Suspicious or ItemAction.Setting
                     && (token.Scalar is not null
                         ? ReferenceEquals(i.Scalar, token.Scalar)
                         : i.Source is ItemSource.Comment && i.Line == token.Comment!.Line && i.Column == token.Comment.Column));
-                items.Add(Item(file, token, result, redaction, NameOf(names.First(), plannedNames, vault, redaction)) with { SecretName = names.First() });
+                items.Add(Item(file, token, result, redaction, NameOf(name, plannedNames, vault, redaction)) with { SecretName = name });
             }
-            if (rootNames.Count > 0)
+            if (rootNames.FirstOrDefault(listed.Contains) is { } rootName)
                 items.Add(new ExtractItem(file, ItemSource.Value, 1, 1, KeyPath.Root, OutputRedaction.Generated("(root)"), 1, 1, Judgement())
                 {
-                    Name = NameOf(rootNames.First(), plannedNames, vault, redaction),
-                    SecretName = rootNames.First(),
+                    Name = NameOf(rootName, plannedNames, vault, redaction),
+                    SecretName = rootName,
                 });
 
             // B4b D7 (fail-closed, B6 D6's reason): a JSON string (key or value) that can't be decoded hides a value spelled

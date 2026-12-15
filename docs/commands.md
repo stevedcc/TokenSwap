@@ -1378,6 +1378,17 @@ inside a comment, a key or a larger value, which a marker can't name), `changed`
 run it again) and `write-failed` (the file couldn't be rewritten). Each of these values is stored: move it out by
 hand, before anything else reads the file.
 
+**Repeats (`elsewhere`).** The repeats of a stored or planned value are listed only for a value that looks like a
+secret: one with a secret's shape (a private key, a JWT, a vendor token, …), a random-looking one, a Kubernetes
+Secret's value, a capability URL, one named with `--convert` by its full location, or one the vault held before the
+run. The report gives one line per value per file, with the secret's name, the number of repeats and their lines
+(`⚠ NAME: repeated 2 times elsewhere (lines 4, 9): …`); `--json` keeps one item per repeat, each with `repeats`, that
+value's number of repeats in its file. Any other value's repeats (a weak value stored only for its key's name, such as
+`password: superset` repeated in an image name and comments) are no item and don't change the exit code; a repeat with
+its own outcome (a suspicious comment) keeps that. The cost, accepted: a weak real password stored only by its key's
+name and repeated in a comment is not pointed out. It is still redacted in extract's output, and `tswap redact` masks
+it once stored.
+
 **Writing the files.** After the vault write, each file is checked to be unchanged since it was read, then replaced
 through a temporary file beside it, keeping its mode and group (Unix) or its ACL and attributes (Windows). If the
 group can't be set back (you aren't a member) or the mode doesn't stick, the file isn't rewritten and the report says
@@ -1434,7 +1445,8 @@ a marker where its position can take one, left in place with its reason, exit 3,
   usual name and left in place with its usual reason (under an attach entry, see below).
 
 A converted value is a secret for every purpose: it is redacted wherever it appears in a key path, a suggestion
-holding it is stored too, and its repeats elsewhere (a comment, a key) are `elsewhere` items. An attach entry at a
+holding it is stored too, and, when a full location names it, its repeats elsewhere (a comment, a key) are
+`elsewhere` items (a suggestion converted by its ID lists them when it looks like a secret, as any value). An attach entry at a
 suggestion that `--convert` stores does nothing in that run, with the note
 `(--convert stores this value as a secret in this run)` (`reason` `convert-option`). Under an entry at a setting key, a
 value a full location names that isn't a suggestion (one left in place for `marker-text`, a value with a secret's shape
@@ -1512,7 +1524,7 @@ changed`. A real run prints its lines without "would" and gives the line of each
 prints one object: `dryRun`, `gitWorkTree`, `operatorRules` (`applied`, `none`, `ignored`, `unverified`,
 `unsupported`) and its reason, `files`, `items`, `notes` (with `consumers-skipped` and, for a file whose copies need
 you, `backup-left`, `original-at-backup`, `replace-unknown`, `temporary-left`, `group-not-kept`, `mode-not-kept`),
-`possiblySettings` and `summary`. A real run's `items` may hold `attached` items, and its `notes` the field codes
+`possiblySettings` and `summary`; an `elsewhere` item also has `repeats`. A real run's `items` may hold `attached` items, and its `notes` the field codes
 (`field-kept`, `field-name-collision`, `field-skipped-name`, `field-skipped-value`, `field-skipped-label`,
 `field-skipped-secret`, `field-skipped-cap`).
 

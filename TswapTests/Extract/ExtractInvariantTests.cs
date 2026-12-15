@@ -423,7 +423,8 @@ public sealed class ExtractInvariantTests
     {
         ["report"] = ["dryRun", "gitWorkTree", "operatorRules", "operatorRulesReason", "files", "items", "notes", "possiblySettings", "summary"],
         ["files"] = ["path", "status", "reason", "line", "column"],
-        ["items"] = ["path", "line", "column", "keyPath", "document", "duplicate", "action", "cause", "name", "reused", "reason", "field"],
+        // Brief B5f (#557), item A: an elsewhere item's repeats, its value's number of repeats in its file.
+        ["items"] = ["path", "line", "column", "keyPath", "document", "duplicate", "action", "cause", "name", "reused", "reason", "field", "repeats"],
         // Brief B3a (owner-sanctioned 2026-12-07, round 2): name, carried by consumers-skipped.
         // Brief B3a (owner-sanctioned 2026-12-07, round 5): copies, carried by the outcome notes.
         ["notes"] = ["code", "path", "line", "keyPath", "document", "duplicate", "reason", "name", "copies"],

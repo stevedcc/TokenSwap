@@ -12,7 +12,8 @@ namespace TswapTests.Extract;
 [Collection(StaticSeamCollection.Name)]
 public sealed class ElsewhereCascadeTests
 {
-    private const string Mark = "B5B-MARK-71-db";
+    /// <summary>Brief B5f (#557), item A: random-looking (an entropy hit), so its repeat in a comment is listed.</summary>
+    private const string Mark = "B5B-MARK-71-Zq8vR2mW7kT4pX9n";
 
     private static string File()
     {

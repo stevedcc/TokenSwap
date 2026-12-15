@@ -220,7 +220,7 @@ public class ExtractCommandTests
               ✓ line 8  alerts -> app-values-alerts (new; a capability URL): would convert
               · line 8  alerts: not recorded in app-values-alerts's consumers field (too long, a character a field can't hold, or a stored value in it)
               ? line 9  note: may be a secret; would not be stored. If it is one, store it with 'tswap ingest' and replace it by hand.
-              ⚠ line 10  (comment) -> app-values-db-note: plaintext secret would be left in place (would be stored). It is a stored value inside a comment, a key or a larger value, which a marker can't name. Move it out by hand, before anything else reads this file.
+              ⚠ app-values-db-note: repeated 1 time elsewhere (line 10): plaintext secret would be left in place (would be stored). It is a stored value inside a comment, a key or a larger value, which a marker can't name. Move it out by hand, before anything else reads this file.
               ✓ line 11  [key] -> app-values-key (new): would convert
               · line 11  [key]: not recorded in app-values-key's consumers field (too long, a character a field can't hold, or a stored value in it)
             b.json:

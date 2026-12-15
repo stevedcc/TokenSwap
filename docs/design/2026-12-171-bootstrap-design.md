@@ -403,7 +403,8 @@ the operator rules file where R5 proves the namespaces (never on Windows), and t
 - `items`: `path`, `line`, `column`, `keyPath` (redacted), `document`, `duplicate`, `action` (`converted` | `left-in-place` | `suspicious` |
   `attached` | `would-attach`; the last two carry `field` and the target secret's `name`, one item per target), `cause`
   (only `capability-url`, only on a converted item detected by rule C alone),
-  `name` when stored, or for `elsewhere` the existing secret's name, `reused` (`new` | `run` | `vault` | `previous`),
+  `name` when stored, or for `elsewhere` the existing secret's name (and, brief B5f, `repeats`: its value's number of
+  repeats in the file), `reused` (`new` | `run` | `vault` | `previous`),
   and `reason` on left-in-place items (a code from the refusal table; suspicious items have one text and no reason).
   For a hit in a comment, `keyPath` is `(comment)` and `line` is the comment's line;
 - `notes` (MiMo r10 I6, GLM r10 M3): an array of `{ code, path, line, keyPath, document, duplicate, name?, field?,
@@ -1906,6 +1907,20 @@ extract never changes an existing value, so it needs no sudo, like `ingest`.
      `elsewhere` item). A key that merely contains a value, and isn't a key hit, is reported here;
    - **the result:** each hit is its own item, left in place (`elsewhere`), naming the secret. The scalar that shares
      the value is handled on its own terms; it may well be converted.
+   - **Only secret-like values** (brief B5f, #557, item A; the owner's decision of 2026-12-15). A value's repeats are
+     listed only when it is *secret-like*: any judgement that stores or plans it has a V hit (`ValueShapes.HitsValue`,
+     the base64 PEM view included), an entropy hit, a Kubernetes hit, a C hit (trigger 1, 2 or 3) or `RuleHits.Chosen`
+     (named with `--convert` by its full location, B5d decision 4), or the vault held it before this run (the vault's
+     matcher found it, or a planned value reuses a vault value). Any other value still joins redaction (S); its repeats
+     get no item and don't change the exit code, and a suspicious or setting item on such a token stays. One exception,
+     fail-closed: a repeat that begins inside an attached setting's span still makes its `elsewhere` item, so the
+     attachment is withdrawn (B3b D5.10). **Accepted cost:** a weak real password stored only by its key word and
+     repeated in a comment is no longer pointed out; it is still redacted in extract's output, and `tswap redact`
+     masks it once stored. A suggestion converted by its ID keeps its stored outcome (K only), so it is secret-like
+     only by its own hits.
+   - **The report** prints one line per value per file: the secret's rendered name, the number of repeats and their
+     lines, at the first repeat. `--json` keeps one item per repeat; each `elsewhere` item carries `repeats`, the number
+     of its value's repeats in that file.
 3. **Verify, in memory, per file.** Each of these must hold:
    - (a) restoring each span and removing each inserted marker (moving a block's header comment back) gives the
      original exactly. YAML is compared by characters, JSON by bytes;

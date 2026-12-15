@@ -67,7 +67,11 @@ public sealed record ExtractFileJson(string Path, string Status, string? Reason,
 
 /// <param name="Action"><c>converted</c>, <c>left-in-place</c>, <c>suspicious</c>, <c>would-attach</c> or (B3b) <c>attached</c>.</param>
 public sealed record ExtractItemJson(string Path, int Line, int Column, string KeyPath, int Document, int Duplicate, string Action,
-    string? Cause, string? Name, string? Reused, string? Reason, string? Field);
+    string? Cause, string? Name, string? Reused, string? Reason, string? Field)
+{
+    /// <summary>Brief B5f (#557), item A: on an <c>elsewhere</c> item, the number of its value's repeats in its file.</summary>
+    public int? Repeats { get; init; }
+}
 
 /// <param name="Code"><c>attach-refused</c>, or B3a's <c>consumers-skipped</c> (with <paramref name="Name"/>, no reason), or one of B3b's seven
 /// field codes (with <paramref name="Name"/>, a field and maybe a label, no reason).</param>

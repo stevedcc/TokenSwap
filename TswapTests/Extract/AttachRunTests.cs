@@ -289,6 +289,34 @@ public sealed class AttachRunTests : IDisposable
         NoValue(json, "elsewhere in span (json)", Secret, "q9z-secret-1");
     }
 
+    /// <summary>
+    /// Brief B5f (#557), item A: a value planned in this run that isn't secret-like (stored by its key word only) lists no
+    /// repeats, but one that begins inside an attached span still makes the elsewhere item that withdraws the attachment
+    /// (fail-closed: the field would hold part of a secret).
+    /// </summary>
+    [UnixFact(Unix)]
+    public void AWeakPlannedValue_InAttachedSpan_StillDrops()
+    {
+        using var f = new ScanFixture();
+        const string Weak = "oauth/token  # zz-note-92";
+        const string Text0 = "password: \"" + Weak + "\"\ntoken: q9z-secret-1\ntoken_url: " + Url + "  # zz-note-92\n";
+        Plant(f, Url);
+        f.Write("a.yaml", Text0);
+
+        var run = f.Run("a.yaml");
+        f.Write("a.yaml", Text0);
+        var json = f.Run("--json", "a.yaml");
+
+        Assert.True(Field(f, "a-token", "token_url") is null, "field written");
+        Assert.DoesNotContain("attached to", run.Out);
+        var report = JsonDocument.Parse(json.Out).RootElement;
+        Assert.True(ScanFixture.Items(report).All(i => i.GetProperty("action").GetString() != "attached"), "an attachment in --json");
+        var item = Assert.Single(ItemsAt(report, "token_url"));
+        Assert.Equal("elsewhere", item.GetProperty("reason").GetString());
+        NoValue(run, "weak in span", Weak, "q9z-secret-1");
+        NoValue(json, "weak in span (json)", Weak, "q9z-secret-1");
+    }
+
     // ---------------------------------------------------------------- marker targets (D2)
 
     [UnixFact(Unix)]

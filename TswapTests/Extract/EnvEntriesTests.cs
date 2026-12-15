@@ -377,6 +377,8 @@ public sealed class EnvEntriesTests
     public void Elsewhere_OnASuspiciousSplitEntry_IsOneItem()
     {
         using var f = new ScanFixture();
+        // Brief B5f (#557), item A: only a secret-like value's repeats are listed; the vault's value is one.
+        f.Machine.Ok(Pw, "ingest", "db-password");
         var yaml = $"services:\n  app:\n    environment:\n      - DB_PASSWORD={Pw}\n      - SERVICE_NAME={Random24}{Pw}\n";
         var scan = DryRun(f, yaml, "elsewhere", Pw, Random24);
         var line5 = scan.Items.Where(i => i.GetProperty("line").GetInt32() == 5).ToList();
