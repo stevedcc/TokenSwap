@@ -89,21 +89,24 @@ on an explanation for extract.
   - `why: Kubernetes Secret data`
   - `why: capability URL (C)`
   - for an exclusion, the exclusion as well, e.g. `excluded: built-in last word "namespace"`
-- **Silenced values:** a value that a rule hit but that ended with no item (a K-only silencer: placeholder, count,
-  duration, setting, reference, template, …) is listed as a `silenced:` line naming the hit and the silencer. This
-  answers "why wasn't this flagged?".
+- **Silenced values:** a value that a rule hit but that ended with no item is listed as a `silenced:` line naming the
+  hit and what silenced it: a K-only silencer (placeholder, count, duration, reference, template, quoted boolean,
+  configuration word) or an exclusion row whose cell is silent. This answers "why wasn't this flagged?". A Setting is
+  an item (a suggestion), so it gets a `why:` line, not a `silenced:` line.
 - **`--json`:** each item gains a `why` object (the hits as stable lower-case names, the matched key words, the table
   row, and for an equal-value hit the reference below), and the report gains a `silenced` array. Without `-v`, text and
   `--json` are byte-for-byte as before.
 - **The equal-value reference** names the display path, line and column of the value it equals, in this file or
-  another; for a vault value, the vault name. The F hit is one flag; the `why` says which of the two it is.
+  another; for a vault value, the vault name. The F hit is one flag; the `why` says which of the two it is, and says
+  both when the value is stored by this run and is in the vault.
 
 **Never a value.** These rules decide what `why` and `silenced` may contain:
 - **V, entropy, Kubernetes, F, Fallback and C lines name the rule only.** Never a prefix the V rule matched, a URL or
   host the C rule found, a length, or any other part of the value.
 - **Key words go through the key-path redaction.** A key word that is equal to or contains a stored value is printed
-  in the redacted form the key path uses. Example: `adminPass: password` then `clientSecret: password` must not print
-  `key word "password"`.
+  in the redacted form the key path uses. Example: `passphrase: passcode` then `adminPasscode: xy`: the second key's
+  key word is the stored value `passcode`, so its `why` line must not print `key word "passcode"`.
+- **Key paths** in `why:` and `silenced:` lines go through the same key-path redaction as the item lines.
 - **Vault names** print in the same redacted form as the item's `Name` (`ExtractScan.cs` ~294,
   `vault.Matcher.RedactName`), and are redacted whenever that one is.
 
@@ -118,12 +121,14 @@ both describe what `-v` does for extract.
 - One row per hit type (K, V, entropy, Kubernetes, C, F from this run, F from the vault, Fallback, Chosen) and one per
   exclusion row, each asserting the `why` text and the `--json` `why` object.
 - One `silenced` row per K-only silencer.
-- The key-word redaction row above, in text and `--json`, with `NoValue` on `password`.
+- The key-word redaction row above, in text and `--json`, with `NoValue` on `passcode`.
 - A vault row whose name is a sentinel the matcher redacts: the sentinel never appears.
 - V and C rows whose value holds a distinctive substring (`zq-prefix-77`, `zq-host-77.example`): absent from all
-  output.
+  output. A V row through an operator value prefix (`zqv-`, set in the test's rules file): `zqv-` absent from all
+  output, so the matched prefix itself is pinned.
 - `-v extract --json` in test mode: stdout parses as one JSON document.
-- Without `-v`: text and `--json` byte-for-byte as before on an existing fixture.
+- Without `-v`: text and `--json` byte-for-byte as before on an existing fixture, checked in item 0's commit (item 1
+  then changes outputs on purpose; keep the guard on a fixture item 1 leaves alone).
 - `NoValue` on every row, with `-v`.
 - Break-it-once: print the key word unredacted → the key-word row fails; print the C rule's host → the C row fails.
 
@@ -131,9 +136,15 @@ Item 1 uses `-v` to name the hits of its examples in its commit.
 
 ## Item 1: a short or numeric repeat is listed, never converted (the safety net)
 
-**Decision (owner, 2026-12-15).** A scalar is a **pure repeat** when it would not be stored if its F hit were removed:
-its judgement without F is not a stored item. A K hit that a silencer or B5b's Setting rule silences on its own does
-not count as storing. Order doesn't matter: whichever occurrence comes first, each scalar is judged on its own hits.
+**Decision (owner, 2026-12-15).** A value scalar is a **pure repeat** when:
+- it would not be stored if its F hit were removed (its judgement without F is not a stored item; a K hit that a
+  silencer or B5b's Setting rule silences on its own does not count as storing), **and**
+- its own hits hold none of V, entropy, Kubernetes, CapabilityUrl or CapabilityWord (a value with a secret's shape is
+  never un-converted, even where its own cell without F is only suspicious, as on an operator-excluded key).
+
+A Fallback hit doesn't stop a scalar being a pure repeat; such a repeat is listed like any other. Order doesn't matter:
+whichever occurrence comes first, each scalar is judged on its own hits. Mapping keys are unchanged: a key whose text
+is a stored value is left in place as `key`, as today.
 
 A pure repeat whose value is **all digits** (optionally a leading `-` and one `.`, any length) **or shorter than 8
 characters** is not converted:
@@ -147,9 +158,12 @@ characters** is not converted:
 This applies **however the equal value came to be stored**: this run, the vault, or a `--convert` choice. Only an
 occurrence that is stored on its own hits converts.
 
-**Containment.** A Setting whose value contains a stored value that is all digits or shorter than 8 characters is not
-revived to converted by that containment (`DemoteSettings`); it stays a Setting. Containment of a longer value revives
-it as today.
+**Containment.** A Setting is not revived to converted (`DemoteSettings`, `HoldsKnownValue`) because its value, its key
+path or its field name contains a stored value (this run's or the vault's, as `HoldsKnownValue` counts them today)
+that is all digits or shorter than 8 characters; it stays a Setting. Containment of a longer value revives it as today.
+The test is item 1's own predicate: a Setting is revived **if and only if** its value, key path or field name contains
+at least one stored value that is not all digits and is 8 characters or longer. Only the revival changes: the Setting's suggestion keeps today's "may be a secret" note (`NeverSuggest`,
+`SettingShapes.cs:324`) wherever it gets it now.
 
 **Accepted cost (owner).** A short or all-digit secret used in several places has only its own-hit occurrences
 converted; its other copies are listed for the user to handle. This includes an all-digit secret of any length.
@@ -165,8 +179,10 @@ converted; its other copies are listed for the user to handle. This includes an 
 - Boundaries: 7 versus 8 non-digit characters; `-30`; `3.5`; a ten-digit number (listed).
 - A vault value `admin` (short), repeated under `other:`: listed, not converted.
 - A `--convert`-chosen short value, repeated: listed.
-- Containment: `password: 30` then `tokenPort: 3000` → `tokenPort` stays a Setting. `password: Winter2025!` then
-  `url: https://x/?p=Winter2025!` → as today.
+- Containment: `password: 30` then `tokenPort: 3000` → `tokenPort` stays a Setting. `passphrase: auth` then
+  `auth:` / `tokenPort: 8080` → `tokenPort` stays a Setting (path containment). `password: Winter2025!` then
+  `tokenUrl: https://x/Winter2025!` (no `?` or `#`, so alone it is a URL-shaped Setting) → revived to converted, as
+  today. Check first that it is a Setting alone, and say so in the commit.
 - **Still caught:**
   - `password: admin` then `passcode: admin`: both converted (each stores on its own K hit).
   - `Winter2025!` (11 characters) under `password:` and repeated under `other:` → both converted.
@@ -197,9 +213,11 @@ converted; its other copies are listed for the user to handle. This includes an 
 ## Acceptance (the orchestrator's, after merge)
 
 On the router VM, compared with ac0c02f, with `-v` so items can be grouped by cause:
-- **Plain chart scan:** fewer than 264 items, and **no converted item that is a pure repeat (by its `why`) whose value
-  is all digits or shorter than 8 characters**, whichever occurrence came first. No Setting revived by containing such
-  a value.
+- **Plain chart scan:** **no converted item that is a pure repeat (by its `why`) whose value is all digits or shorter
+  than 8 characters**, whichever occurrence came first, and no Setting revived because its value, path or field name
+  contains such a value. The item count is reported, not judged: held-back repeats stay items.
+- **`-v --json` on the VM's hardware vault:** stdout parses as one JSON document (the YubiKey progress line can't be
+  tested without hardware).
 - **Seeded scan** and **lower-case seeded scan:** 385/385 each.
 - **0 leaks:** every seeded value of 6+ characters, in text and `--json`, with and without `-v`.
 
@@ -208,7 +226,8 @@ On the router VM, compared with ac0c02f, with `-v` so items can be grouped by ca
 - **Metadata keys** (r2's item 2): quoted numbers under quantity words, setting words that are quantities
   (`totp.secret_size: 32`), and new quantity words. B6 decides them in the key × value table. Until then such a value
   may still convert once; item 1 stops it spreading.
-- No new detection rule, silencer or word-list change of any kind. If item 0 or 1 seems to need one, stop and report.
+- No new detection rule, silencer or word-list change of any kind. Item 1's pure-repeat diversion and its containment
+  change are the safety net this brief decides, and are allowed. Anything beyond them: stop and report.
 
 - Image `repository` values that convert through a C hit (`ghcr.io/external-secrets/external-secrets`), as in B5f.
 - Usernames (`user: postgres`) and `secretType: kubernetes.io/tls`: earlier decisions.
