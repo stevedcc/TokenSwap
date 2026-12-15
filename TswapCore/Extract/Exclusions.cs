@@ -97,7 +97,10 @@ public static class Exclusions
         return parts.Length >= 2 && WeakLastParts.Contains(parts[^1]);
     }
 
-    private static readonly Regex RepeatedPlaceholder = new(@"\A(?:X{4,}|x{4,}|\*{4,}|\.{4,}|#{4,}|\?{4,}|-{4,})\z", Options);
+    private static readonly Regex RepeatedPlaceholder = new(@"\A(?:X{4,}|x{4,})\z", Options);
+
+    /// <summary>Owner decision 2026-12-15 (GLM M1 on B5e): one or more of <c>* . # ? - _</c>, any mix, any length.</summary>
+    private static readonly Regex PunctuationPlaceholder = new(@"\A[*.#?_-]+\z", Options);
     private static readonly Regex AngledPlaceholder = new(@"\A<[A-Za-z][A-Za-z _-]{0,60}>\z", Options);
     private static readonly Regex YourPlaceholder = new(@"\A(?:(?:your|Your|YOUR)[-_ ]|(?:your|Your)[A-Z])", Options);
 
@@ -119,14 +122,14 @@ public static class Exclusions
     ];
 
     /// <summary>
-    /// Brief B5b (#557), item 5: the whole value, untrimmed, is a placeholder: one of <c>X x * . # ? -</c> repeated at least
-    /// four times; <c>&lt;</c> a letter and up to 60 of <c>[A-Za-z _-]</c> <c>&gt;</c>; at most 64 of <c>[A-Za-z _-]</c>
+    /// Brief B5b (#557), item 5: the whole value, untrimmed, is a placeholder: <c>X</c> or <c>x</c> repeated at least four
+    /// times; (owner decision 2026-12-15) one or more of <c>* . # ? - _</c> in any mix; <c>&lt;</c> a letter and up to 60 of <c>[A-Za-z _-]</c> <c>&gt;</c>; at most 64 of <c>[A-Za-z _-]</c>
     /// starting <c>your</c>/<c>Your</c>/<c>YOUR</c> and <c>-</c>, <c>_</c> or a space, or <c>your</c>/<c>Your</c> and an
     /// upper-case letter; or a placeholder word, ignoring case once <c>-</c>, <c>_</c> and spaces are removed.
     /// </summary>
     public static bool IsPlaceholder(string value)
     {
-        if (RepeatedPlaceholder.IsMatch(value) || AngledPlaceholder.IsMatch(value))
+        if (RepeatedPlaceholder.IsMatch(value) || PunctuationPlaceholder.IsMatch(value) || AngledPlaceholder.IsMatch(value))
             return true;
         if (value.Length <= 64 && value.All(c => char.IsAsciiLetter(c) || c is ' ' or '_' or '-') && YourPlaceholder.IsMatch(value))
             return true;

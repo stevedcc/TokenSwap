@@ -1333,7 +1333,8 @@ or folded block that reads as configuration (YAML, INI, properties, an embedded 
 name a secret, such as an `extraEnv: |` block with a `- name: …_PASSWORD` entry: one item at the block's line, named
 by the outer key only. Nothing in it is stored, and its text (inner keys and values) is never printed; move its
 secrets out by hand and run extract again. Its inner values are redacted wherever they appear in a key path or name,
-even a short one, so a very short value can redact more than itself (an inner value `x` redacts `extraConfig`). A block whose text a value rule already matches (`password=v`) is left in
+even a short one, so a very short value can redact more than itself (an inner value `x` redacts `extraConfig`). A
+placeholder inner value (`-`, `***`) counts for nothing and is not redacted. A block whose text a value rule already matches (`password=v`) is left in
 place, `block`, as before. A mapping key
 with a secret's shape (`ghp_…: x`) is listed as left in place: it would be stored, but a marker can't replace a key.
 
@@ -1343,7 +1344,8 @@ the word `existing` are not converted. Nor is a reference to a Secret or a key i
 `postgres-password` under a key ending in `passwordKey` (or `tokenKey`, `idSecretKey` and the like), or a name ending in
 `-secret`, `-tls`, `-certs` or `-credentials` (and the like) under a key ending in `secret` (`tlsSecret: web-tls`). A
 Kubernetes Secret type under a `type` or `kind` key (`secretType: kubernetes.io/tls`) is a setting. A placeholder
-(`XXXXXXXX`, `<REQUIRED>`, `your-api-key`, `changeme`), a configuration word (`none`, `plain`, `bearer`, `default`) and a
+(`XXXXXXXX`, `<REQUIRED>`, `your-api-key`, `changeme`, or a value made only of `*`, `.`, `#`, `?`, `-` and `_`, such
+as `-` or `***`), a configuration word (`none`, `plain`, `bearer`, `default`) and a
 count under a key such as `maxTokens` are not converted when only the key name matched.
 An exclusion never hides a value with a secret's shape: that is listed, left in place.
 

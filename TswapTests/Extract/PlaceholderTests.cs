@@ -43,6 +43,16 @@ public sealed class PlaceholderTests
     [InlineData("password: DEFAULT\n")]
     [InlineData("token_bits: 2048\n")]
     [InlineData("{\"password_iterations\": 600000}")]
+    // Owner decision 2026-12-15 (GLM M1 on B5e): a value made only of * . # ? - and _ is a placeholder, any mix, any length.
+    [InlineData("password: \"-\"\n")]
+    [InlineData("password: \"--\"\n")]
+    [InlineData("password: \"***\"\n")]
+    [InlineData("api_key: \"...\"\n")]
+    [InlineData("password: \"?\"\n")]
+    [InlineData("password: _\n")]
+    [InlineData("password: \"#\"\n")]
+    [InlineData("password: -.-\n")]
+    [InlineData("{\"password\": \"-\"}")]
     public void Silent(string yaml)
     {
         var j = yaml.StartsWith('{') ? DetectionTests.JudgeJson(yaml) : J(yaml);
@@ -66,6 +76,14 @@ public sealed class PlaceholderTests
     [InlineData("otp: 123456\n")]
     [InlineData("password: 12345678\n")]
     [InlineData("password: \"4096\"\n")]
+    // Owner decision 2026-12-15: a value with any character outside * . # ? - _ is no placeholder by that rule.
+    [InlineData("password: \"!@#$%^&*\"\n")]
+    [InlineData("password: x\n")]
+    [InlineData("password: XXX\n")]
+    [InlineData("password: '\"'\n")]
+    [InlineData("password: a-\n")]
+    [InlineData("password: \"-1\"\n")]
+    [InlineData("password: \"- -\"\n")]
     public void Converted(string yaml) => Assert.True(Y(yaml) == "converted", $"{yaml}: {Y(yaml)}");
 
     [Fact]

@@ -97,6 +97,10 @@ public sealed class EmbeddedConfigTests
         { "templated, MAX_TOKENS: 300", "extraEnv: |\n  {{- if .Values.x }}\n  MAX_TOKENS: 300\n  {{- end }}\n", "" },
         { "ini, password = changeme", "configuration: |\n  [db]\n  password = changeme\n", "" },
         { "only non-secret keys", "config: |\n  mode: batch\n  level: info\n", "" },
+        // Owner decision 2026-12-15 (GLM M1 on B5e): a value made only of * . # ? - _ is a placeholder, not counted.
+        { "ini, password = -", "configuration: |\n  [db]\n  user = app\n  password = -\n", "" },
+        { "ini, password = ***", "configuration: |\n  [db]\n  user = app\n  password = ***\n", "" },
+        { "one line, pass 1, password: ...", "extraConfig: |\n  password: \"...\"\n", "" },
     };
 
     [Theory]
@@ -240,6 +244,24 @@ public sealed class EmbeddedConfigTests
         var real = f.Run("--json", "values.yaml");
         ExtractVaultTests.NoValue(real, "Q7z, real run", V, "Q7z", "q7z");
         Assert.True(f.Machine.Ok("", "names").IndexOf("q7z", StringComparison.OrdinalIgnoreCase) < 0, "no stored name holds the value");
+    }
+
+    /// <summary>
+    /// Owner decision 2026-12-15 (GLM M1 on B5e): a flagged block's placeholder value (<c>-</c>) is not counted and does not
+    /// join S, so another key keeps its key path and a normal generated name (not <c>…-key</c>, <c>…-key-2</c>).
+    /// </summary>
+    [Fact]
+    public void APlaceholderInnerValue_StaysOutOfS()
+    {
+        using var f = new ScanFixture();
+        var yaml = $"configuration: |\n  [db]\n  password = -\n  api_token = {V}\nother:\n  api_key: Zq9-other-key-77\n";
+        var scan = DryRun(f, yaml, "placeholder", V, "Zq9-other-key-77");
+        var block = scan.Items.Single(i => i.GetProperty("line").GetInt32() == 1);
+        Assert.True(EnvEntriesTests.S(block, "reason") == EmbeddedConfig.Reason, "the embedded item");
+        var item = scan.Items.Single(i => i.GetProperty("line").GetInt32() == 6);
+        Assert.True(EnvEntriesTests.S(item, "action") == "converted", "the value is converted");
+        Assert.True(EnvEntriesTests.S(item, "keyPath") == "other.api_key", "the key path");
+        Assert.True(EnvEntriesTests.S(item, "name") is { } name && name.EndsWith("-other-api_key", StringComparison.Ordinal), "the generated name");
     }
 
     [Theory]
