@@ -103,7 +103,8 @@ on an explanation for extract.
 **Never a value.** These rules decide what `why` and `silenced` may contain:
 - **V, entropy, Kubernetes, F, Fallback and C lines name the rule only.** Never a prefix the V rule matched, a URL or
   host the C rule found, a length, or any other part of the value.
-- **Key words go through the key-path redaction.** A key word that is equal to or contains a stored value is printed
+- **Key words go through the key-path redaction.** A key word that is only *part of* a stored value (`pass` when
+  `password` is stored) prints as the key path does today; that is intended. A key word that is equal to or contains a stored value is printed
   in the redacted form the key path uses. Example: `passphrase: passcode` then `adminPasscode: xy`: the second key's
   key word is the stored value `passcode`, so its `why` line must not print `key word "passcode"`.
 - **Key paths** in `why:` and `silenced:` lines go through the same key-path redaction as the item lines.
@@ -148,7 +149,7 @@ whichever occurrence comes first, each scalar is judged on its own hits. Mapping
 is a stored value is left in place as `key`, as today.
 
 A pure repeat whose value is **all digits** (optionally a leading `-` and one `.`, any length) **or shorter than 8
-characters** is not converted:
+characters** (as .NET's `string.Length` counts) is not converted:
 - It becomes an `elsewhere` item, left in place. It is listed **always**, independent of B5f item A's secret-like filter,
   and it gives exit 3 like other `elsewhere` items.
 - Its line says that the value equals one stored elsewhere and wasn't converted because it is short or numeric, so the
@@ -162,7 +163,8 @@ occurrence that is stored on its own hits converts.
 **Containment.** A Setting is not revived to converted (`DemoteSettings`, `HoldsKnownValue`) because its value, its key
 path or its field name contains a stored value (this run's or the vault's, as `HoldsKnownValue` counts them today)
 that is all digits or shorter than 8 characters; it stays a Setting. Containment of a longer value revives it as today.
-The test is item 1's own predicate: a Setting is revived **if and only if** its value, key path or field name contains
+The filter is applied at the revival decision (`DemoteSettings`), not inside the shared `HoldsKnownValue`, which
+`NeverSuggest` also uses. The test is item 1's own predicate: a Setting is revived **if and only if** its value, key path or field name contains
 at least one stored value that is not all digits and is 8 characters or longer. Only the revival changes: the Setting's suggestion keeps today's "may be a secret" note (`NeverSuggest`,
 `SettingShapes.cs:324`) wherever it gets it now.
 
@@ -186,9 +188,10 @@ converted; its other copies are listed for the user to handle. This includes an 
   `tokenUrl: https://auth.example.com/winterwolf` → revived to converted, as today (a longer value). The orchestrator
   probed this at ac0c02f: the `tokenUrl` line alone is a Setting, and after `password: winterwolf` both lines are
   converted, `reused: new`.
-- Field-name containment uses the same predicate and needs no row of its own: the orchestrator found no key that is a
-  Setting alone and whose field name can hold a value (`tokenWinter: 8080` is converted alone). If you find one, add
-  it.
+- Field-name containment (GLM's r5 probe): `tokenWinterwolfUrl: https://x.example.com/` is a Setting alone; after
+  `password: winterwolf` it is revived to converted, as today, through its field name `token-winterwolf-url` only.
+  `tokenWinterUrl: https://x.example.com/` is a Setting alone; after `password: winter` it converts today and must stay
+  a Setting under this item. Check both are Settings alone first.
 - **Still caught:**
   - `password: admin` then `passcode: admin`: both converted (each stores on its own K hit).
   - `Winter2025!` (11 characters) under `password:` and repeated under `other:` → both converted.
