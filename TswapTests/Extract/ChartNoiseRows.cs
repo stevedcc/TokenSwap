@@ -31,6 +31,8 @@ internal static class ChartNoiseRows
         var report = JsonDocument.Parse(json.Out).RootElement;
         var items = ScanFixture.Items(report).Where(i => Bare(i.GetProperty("keyPath").GetString()) == keyPath).ToList();
         Assert.True(items.Count <= 1, $"{keyPath}: {items.Count} items");
+        // A key path printed as [key] (it spells a value) would hide the item: such a row needs another key.
+        Assert.True(items.Count == 1 || !json.Out.Contains("[key]", StringComparison.Ordinal), $"{keyPath}: a key path is printed as [key]");
         if (items.Count == 1)
         {
             var item = items[0];

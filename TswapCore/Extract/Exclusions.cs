@@ -125,7 +125,9 @@ public static class Exclusions
     /// Brief B5b (#557), item 5: the whole value, untrimmed, is a placeholder: <c>X</c> or <c>x</c> repeated at least four
     /// times; (owner decision 2026-12-15) one or more of <c>* . # ? - _</c> in any mix; <c>&lt;</c> a letter and up to 60 of <c>[A-Za-z _-]</c> <c>&gt;</c>; at most 64 of <c>[A-Za-z _-]</c>
     /// starting <c>your</c>/<c>Your</c>/<c>YOUR</c> and <c>-</c>, <c>_</c> or a space, or <c>your</c>/<c>Your</c> and an
-    /// upper-case letter; or a placeholder word, ignoring case once <c>-</c>, <c>_</c> and spaces are removed.
+    /// upper-case letter; (brief B5f, item F) upper-case letters and <c>_</c> wrapped in <c>_</c>, <c>%</c> or <c>@</c>
+    /// (<see cref="IsWrappedPlaceholder"/>); or a placeholder word, ignoring case once <c>-</c>, <c>_</c> and spaces are
+    /// removed.
     /// </summary>
     public static bool IsPlaceholder(string value)
     {
@@ -133,8 +135,33 @@ public static class Exclusions
             return true;
         if (value.Length <= 64 && value.All(c => char.IsAsciiLetter(c) || c is ' ' or '_' or '-') && YourPlaceholder.IsMatch(value))
             return true;
+        if (IsWrappedPlaceholder(value))
+            return true;
         var bare = value.Replace("-", "").Replace("_", "").Replace(" ", "");
         return PlaceholderWords.Any(w => w.Equals(bare, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// Brief B5f (#557), item F: an inner text of upper-case ASCII letters and <c>_</c>, at least two letters and no digits,
+    /// wrapped in one or more <c>_</c> on both sides (<c>_PASSWORD_</c>, <c>__DB_PASS__</c>), or in one <c>%</c> or one
+    /// <c>@</c> on both sides (<c>%PASSWORD%</c>, <c>@PASSWORD@</c>).
+    /// </summary>
+    private static bool IsWrappedPlaceholder(string value)
+    {
+        if (value.Length < 4 || value[0] != value[^1] || value[0] is not ('_' or '%' or '@'))
+            return false;
+        var inner = value.AsSpan(1, value.Length - 2);
+        if (value[0] == '_')
+            inner = inner.Trim('_');
+        var letters = 0;
+        foreach (var c in inner)
+        {
+            if (c is >= 'A' and <= 'Z')
+                letters++;
+            else if (c != '_')
+                return false;
+        }
+        return letters >= 2;
     }
 
     /// <summary>Brief B5b (#557), item 5: the whole value, ignoring case, is a configuration word.</summary>

@@ -546,7 +546,10 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
        match); or (the owner's decision of 2026-12-15, brief B5e) one or more of `*`, `.`, `#`, `?`, `-` and `_` in any
        mix and length (`-`, `***`, `-.-`; not `!@#$%^&*`, `a-` or `-1`); or `<` + an ASCII letter + 0 to 60 of `[A-Za-z _-]` + `>`; or at
        most 64 characters of `[A-Za-z _-]` starting `your`, `Your` or `YOUR` and then `-`, `_` or a space, or `your` or
-       `Your` and then an upper-case letter (`YourPingdomApiToken`; not `YOURPASSWORD` or `yourock`); or, ignoring case
+       `Your` and then an upper-case letter (`YourPingdomApiToken`; not `YOURPASSWORD` or `yourock`); or (brief B5f, #557,
+       item F) an inner text of upper-case ASCII letters and `_`, at least two letters and no digits, wrapped in one or
+       more `_` on both sides (`_PASSWORD_`, Temporal's chart; `__DB_PASS__`) or in `%` or `@` (`%PASSWORD%`,
+       `@PASSWORD@`, valid YAML only when quoted; not `_password`, `_K9X2Q7L4_` or `P_ASS_WORD`); or, ignoring case
        once `-`, `_` and spaces are removed, `changeme`, `changeit`, `replaceme`, `todo`, `tbd`, `fixme`, `placeholder`,
        `redacted` or `notset`.
      - **Configuration words:** the whole value, ignoring case, is `none`, `required`, `optional`, `disabled`,

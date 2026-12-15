@@ -1348,8 +1348,9 @@ the word `existing` are not converted. Nor is a reference to a Secret or a key i
 `postgres-password` under a key ending in `passwordKey` (or `tokenKey`, `idSecretKey` and the like), or a name ending in
 `-secret`, `-tls`, `-certs` or `-credentials` (and the like) under a key ending in `secret` (`tlsSecret: web-tls`). A
 Kubernetes Secret type under a `type` or `kind` key (`secretType: kubernetes.io/tls`) is a setting. A placeholder
-(`XXXXXXXX`, `<REQUIRED>`, `your-api-key`, `changeme`, or a value made only of `*`, `.`, `#`, `?`, `-` and `_`, such
-as `-` or `***`), a configuration word (`none`, `plain`, `bearer`, `default`) and a
+(`XXXXXXXX`, `<REQUIRED>`, `your-api-key`, `changeme`, a value made only of `*`, `.`, `#`, `?`, `-` and `_`, such
+as `-` or `***`, or upper-case letters and `_` wrapped in `_`, `%` or `@`, such as `_PASSWORD_` or `'%DB_PASS%'`), a
+configuration word (`none`, `plain`, `bearer`, `default`) and a
 count under a key such as `maxTokens` are not converted when only the key name matched.
 An exclusion never hides a value with a secret's shape: that is listed, left in place.
 
