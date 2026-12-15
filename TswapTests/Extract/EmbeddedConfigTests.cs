@@ -109,6 +109,34 @@ public sealed class EmbeddedConfigTests
         Assert.True(outcomes == expected, row + ": " + (expected.Length == 0 ? "no item" : expected));
     }
 
+    /// <summary>
+    /// Brief B5e (#557) item 4 (MiMo M2 on B5c): pass 2 judges an inner key at the inner path, as pass 1 does, so a PIN or
+    /// capability word on the outer key (not itself a key-word hit) no longer turns off the setting silence. Every row is
+    /// judged by D5's second pass (template lines or an INI section header).
+    /// </summary>
+    [Theory]
+    [InlineData("capability, templated", "signing_defaults: |\n  {{- if .Values.x }}\n  TOKEN_TTL: 300\n  {{- end }}\n")]
+    [InlineData("PIN, templated", "code_settings: |\n  {{- if .Values.x }}\n  TOKEN_TTL: 300\n  {{- end }}\n")]
+    [InlineData("PIN, ini", "code_settings: |\n  [auth]\n  token_ttl = 300\n")]
+    [InlineData("capability, ini", "signing_defaults: |\n  [auth]\n  token_ttl = 300\n")]
+    public void PassTwo_JudgesASettingAtTheInnerPath(string row, string yaml)
+    {
+        using var f = new ScanFixture();
+        var scan = DryRun(f, yaml, row, V);
+        Assert.True(scan.Items.Count == 0, row + ": an item");
+    }
+
+    [Theory]
+    [InlineData("capability, templated", $"signing_defaults: |\n  {{{{- if .Values.x }}}}\n  TOKEN_TTL: 300\n  DB_PASSWORD: {V}\n  {{{{- end }}}}\n", "signing_defaults")]
+    [InlineData("PIN, ini", $"code_settings: |\n  [auth]\n  token_ttl = 300\n  password = {V}\n", "code_settings")]
+    public void PassTwo_AnOuterPinOrCapabilityWord_ASecretLine_StillFlagged(string row, string yaml, string keyPath)
+    {
+        using var f = new ScanFixture();
+        var scan = DryRun(f, yaml, row, [V, "DB_PASSWORD", .. InnerLines(yaml)]);
+        var item = Assert.Single(scan.Items);
+        Assert.True(EnvEntriesTests.S(item, "reason") == EmbeddedConfig.Reason && EnvEntriesTests.S(item, "keyPath") == keyPath, row + ": not the embedded item");
+    }
+
     /// <summary>After B5b: a setting-shaped inner value is no reason to flag, and reaches no S (no inner value returned).</summary>
     [Theory]
     [InlineData("oidc: |\n  token_url: https://auth.example.com/token\n")]

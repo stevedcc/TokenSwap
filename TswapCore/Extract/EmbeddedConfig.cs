@@ -124,7 +124,10 @@ public static class EmbeddedConfig
         if (!quoted && PlainScalarTypes.IsNullOrBool(u))
             return false;
         var words = KeyWords.Words(key);
-        var inner = block with { Value = u, Style = quoted ? ScannedStyle.DoubleQuoted : ScannedStyle.Plain, Path = block.Path.Append(new KeySegment(key, null)) };
+        // Brief B5e (#557) item 4 (MiMo M2 on B5c): judged at the inner path, as pass 1 judges an inner scalar at the inner
+        // document's own path, so a PIN or capability word on the outer key doesn't change pass 2's outcome. Ruling: a
+        // name/value pair is judged at its name, as a Compose list entry NAME=value is judged as NAME: value.
+        var inner = block with { Value = u, Style = quoted ? ScannedStyle.DoubleQuoted : ScannedStyle.Plain, Path = KeyPath.Root.Append(new KeySegment(key, null)) };
         if (Exclusions.IsPlaceholder(u) || Exclusions.IsConfigurationWord(u) || Exclusions.IsCount(inner, words)
             || SettingShapes.IsSetting(u, inner.Path, words))
             return false;
