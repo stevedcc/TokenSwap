@@ -833,4 +833,57 @@ public sealed class ConvertTests : IDisposable
                 "value-changed, dry: not convert-option with --convert");
         }
     }
+
+    // ---------------------------------------------------------------- brief B5e item 3: the guards B5d left unpinned
+
+    /// <summary>
+    /// Brief B5e (#557) item 3: a value under an attach entry at a setting key that is an item with a K hit and no row but
+    /// not stored (here a hand-built suspicious judgement; through a scan such a value is converted, stored or a suggestion)
+    /// is an internal error.
+    /// </summary>
+    [Fact]
+    public void AnUnstoredValueUnderAnEntry_AtASettingKey_IsAnInternalError()
+    {
+        const string yaml = "token_url: zq-hand-built-1\n";
+        var scalar = YamlScalarReader.Read(yaml).Scalars.Single(s => !s.IsKey);
+        var j = new ExtractScan.ScalarJudgement(scalar, new ScalarContext(InputFormat.Yaml, false, yaml), new DetectionRules(),
+            new Judgement(RuleHits.K, TableRow.None, TableCell.Suspicious, ItemAction.Suspicious, null, false));
+        Assert.False(ExtractConversion.IsNotASettingKey(j.Judgement, scalar), "the judgement isn't at a setting key");
+        var thrown = Assert.Throws<InvalidOperationException>(() => ExtractConversion.Resolve(new ConvertRequest(true, []),
+            new Dictionary<object, string>(ReferenceEqualityComparer.Instance) { [scalar] = "s-0000" },
+            [new ExtractConversion.FileScalars(null!, [j])], new HashSet<object>(ReferenceEqualityComparer.Instance) { scalar }));
+        Assert.True(thrown.Message == "A value under an attach entry with no today's reason.", "another message");
+    }
+
+    /// <summary>
+    /// Brief B5e (#557) item 3: a value under an entry whose note is never-suggest (a k8s-data value) is identical with and
+    /// without --convert: stored, left in place, note never-suggest.
+    /// </summary>
+    [UnixFact(AttachRunTests.Unix)]
+    public void AK8sDataValue_NamedUnderANeverSuggestEntry_IsAsWithoutConvert()
+    {
+        var encoded = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(Url));
+        var chart = "apiVersion: v1\nkind: Secret\nmetadata:\n  name: zq-app\ndata:\n  token_url: " + encoded + "\n";
+        Outcome Once(bool dry, bool convert)
+        {
+            using var f = new ScanFixture();
+            f.Write("a.yaml", chart);
+            AttachRunTests.Plant(f, encoded, "data.token_url@1");
+            return RunAt(f, "data.token_url", dry, convert, $"never-suggest, dry {dry}, convert {convert}", encoded);
+        }
+
+        foreach (var dry in new[] { true, false })
+        {
+            var without = Once(dry, convert: false);
+            var with = Once(dry, convert: true);
+            var row = $"never-suggest, dry {dry}";
+            Assert.True(with.Notes.SequenceEqual([("attach-refused", (string?)"never-suggest")]), row + ": the note isn't never-suggest");
+            Assert.True(with.Notes.SequenceEqual(without.Notes), row + ": the notes differ");
+            Assert.True(with.Item == "left-in-place|k8s-data" && with.Item == without.Item, row + ": not left in place, k8s-data");
+            Assert.True(with.Exit == without.Exit && with.Text == without.Text && with.Text == chart, row + ": the exit or the file differs");
+            Assert.True(with.Names.SequenceEqual(without.Names), row + ": the vault differs");
+            Assert.True(dry || with.Names.Any(n => n.EndsWith("token_url", StringComparison.Ordinal)), row + ": not stored");
+            Assert.True(with.Field is null && without.Field is null, row + ": field written");
+        }
+    }
 }
