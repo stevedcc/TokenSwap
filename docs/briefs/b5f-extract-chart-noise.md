@@ -34,7 +34,7 @@ each one's current outcome. For each item:
   kubernetes.io/tls`, `secretKind: Opaque`) stays a suggestion. New K-only silencers run after B5b's Setting rule, as
   today's do.
 
-## Item H: concatenated lower-case secret pairs are K words (a real miss)
+## Item H: secret words run together in one word are K words (a real miss)
 
 **Now.** The seeded chart test (#557, https://github.com/stevedcc/TokenSwap/issues/557#issuecomment-7732640204) filled
 385 empty secret slots with realistic values and found 4 misses, all in Bitnami Harbor's storage settings:
@@ -44,18 +44,34 @@ key with no separator isn't split into words, so `accesskey` and `secretkey` don
 - a passphrase value (`orbit-maple-quartz-river`) or a human password (`Winter2025!`) under them is silent;
 - a random value is only suspicious.
 
-**Decision.** A key word that is all lower case with no separator, and that **equals or ends with** the
-concatenation of a built-in pair (`apikey`, `accesskey`, `secretkey`, `privatekey`, `clientsecret`,
-`connectionstring`, …), counts as that pair. For example `s3secretkey`, `minioaccesskey` and `secretaccesskey` count.
-- It counts for K, and also for every rule that reads the pair: B5b's references, and this brief's item C.
-- `secretaccesskey` ends with `accesskey`, so it counts as `access key`.
+The brief review found the same mechanism hides single built-in words too. These are all silent at b8bd2cd, because
+`KeyWords.Words` makes one word of each key:
+- `dbpassword: hunter2`, `rootpassword`, `adminpassword`, `postgrespassword`;
+- `accesstoken`, `refreshtoken`, `authtoken`, `bearertoken`;
+- `mysecret`, `mycredentials`.
+
+**Decision.** For a key word (from `KeyWords.Words`, so case is ignored) that is not itself a built-in word:
+1. If it **equals or ends with** the concatenation of a built-in pair (`apikey`, `accesskey`, `secretkey`,
+   `privatekey`, `clientsecret`, `connectionstring`, …), it counts as that pair. For example `s3secretkey`,
+   `minioaccesskey` and `secretaccesskey` (which ends with `accesskey`) count.
+2. Otherwise, if it **ends with** one of the long built-in words, it counts as that word. The long words are
+   `password`, `passwd`, `passphrase`, `passcode`, `token`, `secret`, `apikey`, `credential`, `credentials` and
+   `authorization`.
+   - Short words (`pass`, `pin`, `auth`, `pwd`, `key`) are exact-match only, so `bypass`, `compass`, `spin`, `oauth`
+     and `monkey` don't count.
+
+What counts here counts for K, and for every rule that reads the words: B5b's references, and this brief's item C.
 
 **Tests.**
 - The Harbor shape: `s3: {accesskey: "orbit-maple-quartz-river", secretkey: "Winter2025!"}` → both converted.
 - A random value under `oss.secretkey` → converted.
-- Unchanged: `accesskeyid: AKIA…` (a V hit, converted as today), and `monkey: banana` (`monkey` ends with `key`,
-  which is not a pair) → no item.
-- **Break-it-once:** remove the concatenation rule, and the Harbor rows fail.
+- `dbpassword: hunter2`, `ROOTPASSWORD: hunter22`, `accesstoken: orbit-maple-quartz-river`, `mysecret: Winter2025!` →
+  converted.
+- Unchanged:
+  - `accesskeyid: AKIA…` (a V hit) → converted, as today;
+  - `monkey: banana`, `bypass: admin`, `compass: north`, `oauth: enabled` → no item.
+- **Break-it-once:** remove rule 1, and the Harbor rows fail; remove rule 2, and the `dbpassword` and `accesstoken`
+  rows fail.
 
 ## Item A: `elsewhere` repeats only for secret-like values, collapsed
 
@@ -65,17 +81,21 @@ occurrence in the file becomes an item. A weak example value causes the noise:
 - `access_key_id: enterprise-logs` and `postgresqlUsername: keycloak` gave further cascades.
 
 **Decision (the owner's, 2026-12-15; scope settled from the brief review).**
-1. **Which values get repeats listed.** Repeats are listed only for a value that is **secret-like**. That is decided
-   once per value, from the judgement that stored or planned it. It is secret-like when the judgement has any of:
+1. **Which values get repeats listed.** Repeats are listed only for a value that is **secret-like**: it is
+   secret-like when **any** judgement that stores or plans it has one of the following, or when it was in the vault
+   before this run:
    - a V hit (`ValueShapes.HitsValue`, the value's V, which includes the base64-PEM view);
    - an entropy hit;
    - a Kubernetes hit;
    - a C hit;
-   - `RuleHits.Chosen`, meaning the user named it with `--convert` (B5d decision 4);
-   - or the value was in the vault before this run: the user stored it, so it is a known secret.
+   - `RuleHits.Chosen`, meaning the user named it with `--convert` (B5d decision 4).
+
+   A vault value has no judgement in this run; it counts because the user stored it, so it is a known secret.
 2. **The other repeats.** A value that isn't secret-like still joins redaction (S) as today. Its repeats get **no
    `elsewhere` item** and don't change the exit code.
-   - A repeat token that carries its own judgement (its own V, entropy or K hit) keeps its own item, as today.
+   - A repeat token that carries its own judgement (its own V, entropy or K hit) keeps its own item. Today an
+     `elsewhere` item replaces a suspicious or Setting item at the same token; when no `elsewhere` item is made, that
+     item stays.
 3. **Collapse.** Where repeats are listed, the text report shows **one line per value per file**: the value's
    rendered secret name, the number of repeats, and their line numbers. It no longer shows one line per repeat.
    - `--json` keeps one entry per repeat, plus a per-value count; you choose the shape.
@@ -111,7 +131,8 @@ Entropy needs a digit, and in these keys every digit belongs to a well-known tec
    `http3`, `h2c`, `oauth2`, `sha1`, `sha256`, `sha384`, `sha512`, `md5`, `utf8`, `utf16`, `x509`, `base64`, `i18n`,
    `l10n`, `e2e`, `s3`, `ec2`, `v1`, `v2`, `v3`, `v4`, `v1beta1`, `v1alpha1`, `v2beta1`, `v2beta2`, `p2p`, `b2b`,
    `0x`, `2fa`, `mfa2`.
-2. If no digit remains, the key is not an entropy hit.
+2. If no digit remains, the key is not an entropy hit. Only this digit test uses the shortened text; the entropy
+   check itself still runs on the full key text.
 
 Everything else is unchanged:
 - a key that keeps any digit after the removal goes through today's entropy check unchanged;
@@ -149,11 +170,18 @@ not suspicious. This is rare, because a 20-character random key holds several un
 **Decision.**
 1. **Last words that name a kind of thing.** `class`, `selector`, `namespace` and `template` join the built-in last
    words (`Exclusions.cs:158`). None of them is a setting word.
+   - This is the built-in exclusion row, as for B5b's `method` and `provider`. So under these keys a V, F or
+     Kubernetes hit gives left in place, `excluded-shape`: listed and not stored. An entropy hit stays suspicious and
+     a C hit stays converted. This matches `ReferenceTests.AVHit_UnderAMethodKey_IsLeftInPlace_ExcludedShape`.
    - `type`, `kind`, `alg` and `algorithm` are **not** added: they are B5b setting words.
 2. **Key-in-a-Secret names.** The last key word is `key`, and **either**:
-   - the word before it is `key`, `id`, `keystore` or `truststore`, and the value is **key-name-shaped**: letters,
-     digits, `.`, `_` and `-`, 1 to 253 characters, no white space. This covers `accessKeyIdKey`,
-     `secretAccessKeyKey`, `privateKeyKey` and `passwordsSecretKeystoreKey`;
+   - the word before it is `key`, `id`, `keystore` or `truststore`, and the value is **key-name-shaped**: ASCII
+     letters, digits, `.`, `_` and `-`, 1 to 253 characters, no white space, **and** at least one `.`, `_`, `-` or
+     lower-to-upper camel boundary (`accessKeyId`, `secretAccessKey`, `tls.key`, `keystore-password`; not
+     `supersecret`). This covers `accessKeyIdKey`, `secretAccessKeyKey`, `privateKeyKey` and
+     `passwordsSecretKeystoreKey`.
+     - **Accepted cost:** a real value that has a separator (`orbit-maple-quartz-river`) under such a key, for example
+       `keystoreKey`, is silenced. A key named like that holds a key's name by convention.
    - **or** the value is **file-name-shaped**: key-name-shaped and ending in `.json`, `.yaml`, `.yml`, `.key`, `.pem`,
      `.crt`, `.cert`, `.p12`, `.pfx`, `.jks` or `.txt`. This covers `serviceAccountSecretKey: credentials.json` and
      `secretKey: thanos.yaml`.
@@ -169,7 +197,8 @@ not suspicious. This is rare, because a 20-character random key holds several un
    The weak last parts gain `pem` and `token` (not `key` or `password`). This covers
    `elasticsearchCertificateSecret: elastic-certificate-pem` and `adminTokenSecret: "admin-token"`.
 
-All three are K-only silencers: a V, entropy, Kubernetes or C hit keeps today's outcome.
+Rules 2 and 3 are K-only silencers: a V, entropy, Kubernetes or C hit keeps today's outcome. Rule 1 is the built-in
+row described above.
 
 **Tests.**
 - Every example above → no converted item.
@@ -180,6 +209,8 @@ All three are K-only silencers: a V, entropy, Kubernetes or C hit keeps today's 
 - Still a suggestion: `token_type: bearer`, `secretType: kubernetes.io/tls`, `secretKind: Opaque`.
 - Rows that pin `namespace` and `template` without a template action: `secretNamespace: loki`, `secretTemplate:
   my-template`.
+- `secretNamespace: ghp_<36 chars>` → left in place, `excluded-shape` (rule 1's row).
+- `keystoreKey: supersecret` → converted (no separator, so not key-name-shaped).
 - **Break-it-once:** remove each rule in turn, and its own rows fail.
 
 ## Item D: values under K words that are not secrets
@@ -189,8 +220,9 @@ All three are K-only silencers: a V, entropy, Kubernetes or C hit keeps today's 
 - a count: `tokenExpiration: 3600`;
 - a quoted boolean: `applyAbsoluteExpirationOnRefreshToken: "true"`;
 - a role: `GF_AUTH_ANONYMOUS_ORG_ROLE: Admin`;
-- an algorithm: `tsigSecretAlg: hmac-sha256`. Find out why B5b's setting rule doesn't make this a suggestion. If
-  adding the `hmac-…` family to the setting shapes makes it a suggestion, do that. Otherwise leave it and say why.
+- an algorithm: `tsigSecretAlg: hmac-sha256`. B5b's setting shapes (`SettingShapes` `Identifiers`) lack the HMAC
+  family: add `hmac-md5`, `hmac-sha1`, `hmac-sha224`, `hmac-sha256`, `hmac-sha384` and `hmac-sha512`, which makes it a
+  suggestion.
 
 **Decision.** These are K-only silencers that run after B5b's Setting rule, as today's do, so a value B5b suggests
 stays suggested.
@@ -204,7 +236,8 @@ stays suggested.
    word. Every other `IsCount` condition stays, including its typed-number rule (a quoted `"3600"` is not a count).
 3. **Quoted booleans.** `"true"`, `"false"`, `"yes"`, `"no"`, `"on"` and `"off"`, quoted, in any case, are not stored
    under a K word, just as unquoted booleans are not.
-4. **Roles.** `role` and `roles` join the built-in last words; neither is a setting word.
+4. **Roles.** `role` and `roles` join the built-in last words, which is item C.1's row and outcome. Neither is a
+   setting word.
 
 **Tests.**
 - Every example → no converted item (or a suggestion, for `tsigSecretAlg` if the setting route works).
@@ -216,27 +249,36 @@ stays suggested.
 - Still a suggestion: `tokenExpiry: 1h` (B5b's setting rule runs first).
 - **Break-it-once:** remove each rule in turn, and its rows fail.
 
-## Item E: templates anywhere in a value
+## Item E: a whole-value template action is a template
 
-**Now.** `Exclusions.Template` (`Exclusions.cs:15-16`) matches only a whole value that is one simple `{{ .a.b }}`
-action. So these are stored:
-- `secretTemplate: concourse/{{.Team}}/{{.Pipeline}}/{{.Secret}}`;
-- `secretNamespace: '{{ include "loki.namespace" . }}'`.
+**Now.** `Exclusions.Template` (`Exclusions.cs:15-16`) matches only a simple path action: `{{ .a.b }}`. A whole-value
+action with a pipeline or function, such as `password: "{{ .Values.pw | b64enc }}"`, is stored.
 
-**Decision.** A value that holds a complete Go or Helm template action anywhere is a **value exclusion**
-(`Exclusions.IsValueExclusion`), exactly as a whole-value template is today. A complete action is `{{` … `}}`, with
-any content, and `{{-` and `-}}` trims included.
-- Because it is a value exclusion, `--convert` refuses it: storing it would break the template on fill.
-- A value with a V, Kubernetes or entropy hit that holds an action is therefore **left in place, `excluded-shape`**:
-  listed, exit 3, never stored. That is not silencing, because the item is shown. The goals' "exactly as today"
-  gives way here by decision.
+The design decided on purpose (`docs/design/2026-12-171-bootstrap-design.md:548-566`) that wrapping a payload in
+template syntax must not silence it. These are pinned by `DetectionTests.cs:310-318` and stay converted:
+- `${{ 'hunter2' }}`;
+- `${{ secrets.X || 'p4ss' }}`;
+- `{{ "hunter2" }}`;
+- `prefix-${{ secrets.X }}`.
+
+The chart examples `secretTemplate: concourse/{{.Team}}/…` and `secretNamespace: '{{ include "loki.namespace" . }}'`
+are covered by item C.1's `template` and `namespace`.
+
+**Decision.** A value that is **one whole** action counts as a template exclusion when its body holds **no quote
+character** (`"`, `'` or backtick). It is then exactly like today's template, in every cell of the detection table:
+- an action is `{{` … `}}`, and the `{{-` and `-}}` trims count;
+- optional white space around the action counts;
+- `$` before the action counts, as today.
+
+Nothing else changes: an action with literal text around it, or with a quoted literal inside, is an ordinary value as
+today.
 
 **Tests.**
-- Both examples → no item.
 - `password: "{{ .Values.pw | b64enc }}"` → no item.
-- `token: "ghp_<36 chars>{{ .suffix }}"` → left in place, `excluded-shape`, exit 3.
-- `--convert` on the `secretTemplate` location → refused with the existing "never stores" error.
-- **Break-it-once:** restore the whole-value-only rule, and the rows fail.
+- `password: "{{- .Values.pw -}}"` → no item.
+- The four `DetectionTests.cs:310-318` rows stay converted.
+- `password: '{{ printf "%s" .Values.pw }}'` stays converted, because it holds a quote.
+- **Break-it-once:** restore the simple-path rule, and the two rows fail.
 
 ## Item F: more placeholder shapes
 
@@ -269,7 +311,7 @@ row at `ConvertTests.cs:500` should pass its real secret to `NoValue`.
   - No hardware suites, `ykman`, `sudo` or real vaults.
 - **Every new test** checks that no value appears in stdout, stderr or `--json` (`NoValue`).
 - **Every item has "still caught" rows.** Silencing a value with a V, entropy, Kubernetes or C hit is a stop and
-  report. The one exception is item E's decided `excluded-shape`.
+  report. Items C.1 and D.4 use the built-in row, whose `excluded-shape` outcome is decided above.
 - **Existing tests, B5b's rule.** List every changed existing assertion in its commit: file:line, old → new, and the
   rule that moved it. Item A will change many (`ElsewhereTests`, `ElsewhereJsonTests`, `SettingNotStoredTests:196`,
   `EnvEntriesTests:377`, `ExtractCommandTests:200-262`, the real-run invariants, `ExtractInvariantTests`' property
