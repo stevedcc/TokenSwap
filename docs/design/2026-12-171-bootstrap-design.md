@@ -528,7 +528,8 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
      tag, and JSON `true`, `false` and `null`.
    - Keys with `existing` as any word, or whose last word is `name`, `ref`, `file` or `path`, or (brief B5b, #557,
      item 2; owner decision 2026-12-12) `method`, `scheme`, `provider` or `prefix`, or (brief B5f, #557, item C.1:
-     words that name a kind of thing) `class`, `selector`, `namespace` or `template`, with no value gate. None of these
+     words that name a kind of thing) `class`, `selector`, `namespace` or `template`, or (item D.4) `role` or `roles`,
+     with no value gate. None of these
      is a setting word (`type`, `kind`, `alg` and `algorithm` are, so they are not here). Under these keys a V, F or
      Kubernetes hit is left in place, `excluded-shape`; an entropy hit is suspicious and a C hit converted.
    - **References to Secrets and their keys** (brief B5b, #557, item 2). K-only silencers, applied after F and after the
@@ -574,8 +575,19 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
        settings first (`token_type: bearer`).
      - **Counts:** a JSON number, or a YAML plain scalar typed as a number, under a last key whose last word is not a
        setting word and that has one of `num`, `number`, `max`, `min`, `size`, `limit`, `length`, `len`, `age`,
-       `retries`, `attempts`, `bits`, `rounds`, `iterations`, `cost`, `workers`, `threads`, `capacity`
-       (`maxTokens: 4096`; `pin: 1234` is still converted).
+       `retries`, `attempts`, `bits`, `rounds`, `iterations`, `cost`, `workers`, `threads`, `capacity`, and (brief B5f,
+       #557, item D.2) `expiration`, `duration`, `period`, `delay`, `seconds` (`maxTokens: 4096`, `tokenExpiration:
+       3600`; `pin: 1234` and the quoted `tokenExpiration: "3600"` are still converted).
+     - **Durations** (brief B5f, #557, item D.1): the whole value is a number (digits, optionally a decimal part) and a
+       time unit word (`second`, `minute`, `hour`, `day`, `week`, `month`, `year`, each optionally plural, its first
+       letter either case), optionally followed by further number-and-unit pairs joined by spaces, `,` or `and`
+       (`1 hour`, `1 hour and 30 minutes`, `2 days, 3 hours`); or the compact form, one or more of digits and `ms`, `s`,
+       `m`, `h` or `d` (`30s`, `5m`, `1h30m`, `24h`, `7d`, `500ms`). Under any K word, so `password: 30s` is silenced too
+       (accepted). Under a setting key B5b's setting rule comes first (`tokenExpiry: 1h` stays a suggestion).
+     - **Quoted booleans** (brief B5f, #557, item D.3): a YAML single- or double-quoted scalar, or a JSON string, that is
+       `true`, `false`, `yes`, `no`, `on` or `off` in any case (`password: "yes"`; `"true1"` is still converted).
+     - **Roles** (brief B5f, #557, item D.4): `role` and `roles` are built-in last words (the key exclusions above), so
+       `GF_AUTH_ANONYMOUS_ORG_ROLE: Admin` is silent and a V hit under such a key is left in place, `excluded-shape`.
    - **Well-formed references** (MiMo r6 I2). Only these count, so wrapping a payload in placeholder syntax can't
      silence it:
      - the whole value is `${NAME}`, where `NAME` matches `[A-Za-z_][A-Za-z0-9_.-]*`;
@@ -909,7 +921,7 @@ hit is vault-free and always in the set.
 | `host` | no white space at either end (GLM r10 M17), and the whole value parsed as `http://<value>` gives `Uri.AbsolutePath == "/"` and no user info, query or fragment. Then the host rule applies (MiMo r9 C2, GLM r9 C1) |
 | `number` | under a final word that takes one (`port`, the six time words, `count`, `length`, `size`, `min`, `max`, `version`): `[0-9]{1,5}`, a decimal `[0-9]{1,5}\.[0-9]{1,3}`, or, under the six time words only, `[0-9]{1,5}` plus `ms`, `s`, `m`, `h` or `d` in any case (`m` is minutes). Five digits cover every port and a day in seconds, and keep a longer number from being suggested (MiMo r9 C4) |
 | `boolean` | the string `true` or `false`, in any case. A typed YAML or JSON boolean is a value exclusion and never reaches this (GLM r9 minor 5) |
-| `identifier` | one of the closed list: `bearer`, `basic`, `digest`, `jwt`, `oauth`, `oauth2`, `oidc`, `saml`, `hs256`, `hs384`, `hs512`, `rs256`, `rs384`, `rs512`, `es256`, `es384`, `es512`, `ps256`, `eddsa`, `sha1`, `sha256`, `sha512`, `aes-128-gcm`, `aes-256-gcm`, `pbkdf2`, `argon2id`, `bcrypt`, `scrypt`, `none`, `strict`, `lax`, `required`, `optional`, ignoring case |
+| `identifier` | one of the closed list: `bearer`, `basic`, `digest`, `jwt`, `oauth`, `oauth2`, `oidc`, `saml`, `hs256`, `hs384`, `hs512`, `rs256`, `rs384`, `rs512`, `es256`, `es384`, `es512`, `ps256`, `eddsa`, `sha1`, `sha256`, `sha512`, `aes-128-gcm`, `aes-256-gcm`, `pbkdf2`, `argon2id`, `bcrypt`, `scrypt`, `none`, `strict`, `lax`, `required`, `optional`, and (brief B5f, #557, item D) `hmac-md5`, `hmac-sha1`, `hmac-sha224`, `hmac-sha256`, `hmac-sha384`, `hmac-sha512`, ignoring case |
 | `kubernetes-type` | brief B5b (#557), item 2 (R2-M2): only when the last key's last word is `type` or `kind`: `\Akubernetes\.io/[a-z0-9]+(?:[-.][a-z0-9]+)*\z`, or `Opaque` (`secretType: kubernetes.io/tls` is a setting; `password_url: Opaque` is not) |
 
 **The host rule** (GLM r9 minor 2, MiMo r9 I3). The host string is `Uri.Host` (lower-cased by .NET), used once for

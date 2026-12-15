@@ -1344,7 +1344,7 @@ with a secret's shape (`ghp_…: x`) is listed as left in place: it would be sto
 
 **What exclusions do.** A reference (`${VAR}`, `{{ .Values.x }}`, `vault:…`, `ref+…://…`), an empty value, a YAML
 null or boolean, and a key ending in `name`, `ref`, `file`, `path`, `method`, `scheme`, `provider`, `prefix`, `class`,
-`selector`, `namespace` or `template` or holding the word `existing` are not converted. Nor is a reference to a Secret or
+`selector`, `namespace`, `template`, `role` or `roles` or holding the word `existing` are not converted. Nor is a reference to a Secret or
 a key in one: a lower-case name such as `postgres-password` under a key ending in `passwordKey` (or `tokenKey`,
 `idSecretKey` and the like); a name ending in `-secret`, `-tls`, `-certs` or `-credentials` (and the like) under a key
 ending in `secret` (`tlsSecret: web-tls`), or ending in `-pem` or `-token` under one with a word before `secret`
@@ -1357,8 +1357,10 @@ Kubernetes Secret type under a `type` or `kind` key (`secretType: kubernetes.io/
 (`XXXXXXXX`, `<REQUIRED>`, `your-api-key`, `changeme`, a value made only of `*`, `.`, `#`, `?`, `-` and `_`, such
 as `-` or `***`, or upper-case letters and `_` wrapped in `_`, `%` or `@`, such as `_PASSWORD_` or `'%DB_PASS%'`), one
 whole template action with no literal in it (`"{{ .Values.pw | b64enc }}"`, `"{{- .Values.pw -}}"`; not
-`'{{ printf "%s" .Values.pw }}'`, `"{{ 123456 }}"` or `prefix-{{ .Values.pw }}`), a configuration word (`none`, `plain`, `bearer`, `default`) and a
-count under a key such as `maxTokens` are not converted when only the key name matched.
+`'{{ printf "%s" .Values.pw }}'`, `"{{ 123456 }}"` or `prefix-{{ .Values.pw }}`), a configuration word (`none`, `plain`,
+`bearer`, `default`), a duration (`'1 hour and 30 minutes'`, `30s`, `1h30m`; under any key word, so `password: 30s` too),
+a quoted boolean (`"true"`, `'no'`, `"Off"`) and a count under a key such as `maxTokens` or `tokenExpiration` are not
+converted when only the key name matched.
 An exclusion never hides a value with a secret's shape: that is listed, left in place.
 
 **What stays in place, and why.** A value that would be stored but can't be written back yet is listed as left in

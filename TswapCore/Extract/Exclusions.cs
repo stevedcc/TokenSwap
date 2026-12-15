@@ -190,7 +190,32 @@ public static class Exclusions
     [
         "num", "number", "max", "min", "size", "limit", "length", "len", "age", "retries", "attempts", "bits", "rounds", "iterations",
         "cost", "workers", "threads", "capacity",
+        // Brief B5f (#557), item D.2.
+        "expiration", "duration", "period", "delay", "seconds",
     ];
+
+    private const string DurationUnit = @"(?:[Ss]econd|[Mm]inute|[Hh]our|[Dd]ay|[Ww]eek|[Mm]onth|[Yy]ear)s?";
+    private const string DurationPair = @"[0-9]+(?:\.[0-9]+)?[ ]*" + DurationUnit;
+
+    /// <summary>
+    /// Brief B5f (#557), item D.1: a number and a time unit word, then optionally further pairs joined by spaces,
+    /// <c>,</c> or <c>and</c> (<c>1 hour and 30 minutes</c>); or the compact form (<c>30s</c>, <c>1h30m</c>, <c>500ms</c>).
+    /// </summary>
+    private static readonly Regex DurationText = new(
+        @"\A(?:" + DurationPair + @"(?:(?:[ ]*,[ ]*|[ ]+and[ ]+|[ ]+)" + DurationPair + @")*|(?:[0-9]+(?:ms|s|m|h|d))+)\z", Options);
+
+    /// <summary>Brief B5f (#557), item D.1: the whole value is a duration (a K-only silencer; the caller checks).</summary>
+    public static bool IsDuration(string value) => DurationText.IsMatch(value);
+
+    private static readonly string[] BooleanWords = ["true", "false", "yes", "no", "on", "off"];
+
+    /// <summary>
+    /// Brief B5f (#557), item D.3: a quoted boolean word, in any case (a YAML single- or double-quoted scalar, or a JSON
+    /// string): a K-only silencer, as an unquoted boolean is a value exclusion.
+    /// </summary>
+    public static bool IsQuotedBoolean(ScannedScalar s) =>
+        s.Value is { } value && (s.JsonType is JsonTokenType.String || (s.JsonType is null && s.Style is ScannedStyle.SingleQuoted or ScannedStyle.DoubleQuoted))
+        && BooleanWords.Any(w => w.Equals(value, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Brief B5b (#557), item 5: the whole value, untrimmed, is a placeholder: <c>X</c> or <c>x</c> repeated at least four
@@ -258,12 +283,14 @@ public static class Exclusions
         "name", "ref", "file", "path", "method", "scheme", "provider", "prefix",
         // Brief B5f (#557), item C.1: words that name a kind of thing.
         "class", "selector", "namespace", "template",
+        // Brief B5f (#557), item D.4.
+        "role", "roles",
     ];
 
     /// <summary>
     /// The built-in key exclusion: the last key has the word <c>existing</c>, or its last word is name, ref, file, path,
-    /// (brief B5b, #557, item 2) method, scheme, provider or prefix, or (brief B5f, #557, item C.1) class, selector,
-    /// namespace or template.
+    /// (brief B5b, #557, item 2) method, scheme, provider or prefix, or (brief B5f, #557, items C.1 and D.4) class,
+    /// selector, namespace, template, role or roles.
     /// </summary>
     public static bool IsBuiltInKeyExclusion(IReadOnlyList<string> lastKeyWords) =>
         lastKeyWords.Contains("existing") || (lastKeyWords.Count > 0 && BuiltInLastWords.Contains(lastKeyWords[^1]));

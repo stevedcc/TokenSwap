@@ -135,10 +135,11 @@ public static class Detection
             && (Exclusions.IsSecretReference(lastKeyWords, reference) || Exclusions.IsKeyInASecretName(lastKeyWords, reference)))
             return Judgement.Nothing;
         // Brief B5b (#557), item 5: K-only placeholders, configuration words and counts are silent (not value exclusions).
-        // Brief B5f (#557), item E: so is one whole template action without a literal.
+        // Brief B5f (#557), item E: so is one whole template action without a literal; items D.1 and D.3: a duration, and a
+        // quoted boolean.
         if (hits == RuleHits.K && s.Value is { } word
             && (Exclusions.IsPlaceholder(word) || Exclusions.IsConfigurationWord(word) || Exclusions.IsCount(s, lastKeyWords)
-                || Exclusions.IsWholeAction(word)))
+                || Exclusions.IsWholeAction(word) || Exclusions.IsDuration(word) || Exclusions.IsQuotedBoolean(s)))
             return Judgement.Nothing;
         return judgement;
     }
