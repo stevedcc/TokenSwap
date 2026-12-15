@@ -77,7 +77,7 @@ That is deliberate; say so in the docs.
 - The Harbor shape: `s3: {accesskey: "orbit-maple-quartz-river", secretkey: "Winter2025!"}` → both converted.
 - A random value under `oss.secretkey` → converted.
 - `dbpassword: hunter2`, `ROOTPASSWORD: hunter22`, `accesstoken: orbit-maple-quartz-river`, `mysecret: Winter2025!`,
-  `mysecrets: hunter22` → converted.
+  `mysecrets: hunter22`, `secretkeys: hunter2` → converted.
 - `nexttoken: abc123` → converted, as `nextToken: abc123` is today.
 - Unchanged:
   - `accesskeyid: AKIA…` (a V hit) → converted, as today;
@@ -285,7 +285,8 @@ are covered by item C.1's `template` and `namespace`.
 
 The body is read after the `{{-` and `-}}` trims and any spaces or tabs. A V, F, Kubernetes, entropy or C hit on
 such a value keeps today's outcome; a Kubernetes Secret's `stringData` password holding such an action stays converted.
-**`--convert` refuses it**, as it refuses an unstored placeholder (B5e). Use the existing "never stores" error with a
+**`--convert` refuses it** when the run doesn't store it, as it refuses an unstored placeholder (B5e). A value the
+run stores anyway, such as the Kubernetes `stringData` row below, keeps B5d's outcome for an already converted value. Use the existing "never stores" error with a
 template clause, because storing the action would break the template on fill. The action's form:
 - an action is `{{` … `}}`, and the `{{-` and `-}}` trims count;
 - optional spaces and tabs around the action count (not line breaks);
@@ -305,7 +306,9 @@ today.
 - A Kubernetes Secret in block style, `kind: Secret` / `stringData:` / `  password: "{{ .Values.pw | b64enc }}"`, stays
   converted (K and Kubernetes hits).
 - `password: '{{ printf "%s" .Values.pw }}'` stays converted, because it holds a quote.
-- **Break-it-once:** restore the simple-path rule, and the two rows fail.
+- **Break-it-once:**
+  - restore the simple-path rule, and the two rows fail;
+  - remove the refusal, and the `--convert` row fails.
 
 ## Item F: more placeholder shapes
 
