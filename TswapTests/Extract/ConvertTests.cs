@@ -895,4 +895,40 @@ public sealed class ConvertTests : IDisposable
             Assert.True(with.Field is null && without.Field is null, row + ": field written");
         }
     }
+
+    /// <summary>
+    /// Round 1 (GLM M2), the brief's trap: a never-suggest cause known only through the run's redaction. The secret's value
+    /// is <c>token_url</c>, so the marker-text value's key path and field name hold a stored value: with --convert its
+    /// note is never-suggest (not convert-option), it is left in place (marker-text) and stored, and no field is written.
+    /// </summary>
+    [UnixFact(AttachRunTests.Unix)]
+    public void AMarkerTextValue_NeverSuggestOnlyThroughTheRedaction_KeepsItsNote()
+    {
+        var chart = "client_secret: token_url\ntoken_url: " + Url + SeeDocs + "\n";
+        foreach (var dry in new[] { true, false })
+        {
+            var row = $"redaction never-suggest, dry {dry}";
+            using var f = new ScanFixture();
+            f.Write("a.yaml", chart);
+            AttachRunTests.Plant(f, Url);
+            List<string> args = ["--json", "--convert", Loc(f, "a.yaml", "token_url@1"), "a.yaml"];
+            if (dry)
+                args.Insert(0, "--dry-run");
+            var run = f.Run([.. args]);
+            NoValue(run, row);
+            var report = Report(run);
+            Assert.True(AttachRunTests.Notes(report).Where(n => n.Code == "attach-refused").SequenceEqual([("attach-refused", (string?)"never-suggest")]),
+                row + ": the note isn't never-suggest");
+            var line2 = ScanFixture.Items(report).Where(i => i.GetProperty("line").GetInt32() == 2).ToList();
+            Assert.True(line2.Any(i => i.GetProperty("action").GetString() == "left-in-place" && i.GetProperty("reason").GetString() == "marker-text"),
+                row + ": not left in place, marker-text");
+            Assert.True(AttachRunTests.Text(f).Contains("\ntoken_url: " + Url + SeeDocs + "\n", StringComparison.Ordinal), row + ": the value isn't left in place");
+            if (dry)
+                continue;
+            var names = AttachRunTests.Names(f);
+            Assert.True(names.Contains("a-client_secret"), row + ": the target secret isn't stored");
+            Assert.True(names.Count == 2, row + ": the marker-text value isn't stored");
+            Assert.True(AttachRunTests.Field(f, "a-client_secret", "token_url") is null, row + ": field written");
+        }
+    }
 }
