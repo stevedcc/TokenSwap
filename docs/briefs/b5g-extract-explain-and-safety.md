@@ -1,11 +1,14 @@
-# Brief B5g: extract explains itself, a short number never spreads, and metadata is not a secret (#557)
+# Brief B5g: extract explains itself, a short repeat never spreads, and metadata is not a secret (#557)
 
 Milestone 0.4: before `v0.4.0-rc.2` (#552). Branch `brief/b5g`, made from `main` at 65fa941 (B5f, PR #578, merged). Code
-citations are at ac0c02f (B5f's tip).
+citations are at ac0c02f (B5f's tip; the extract code is the same at 65fa941).
 
 This is a **lighter brief**. It gives the outcome, the owner's decisions, the constraints and the acceptance tests.
 How to build it is yours to decide; read the code. If something here is ambiguous, or the code does not do what this
 brief says it does, stop and report.
+
+Revision 2 takes in the light reviews of r1 (GLM-5.4 and MiMo v2.6 Pro, both "not ready"). Their probes are the source
+of the mechanisms stated below.
 
 ## Background
 
@@ -36,111 +39,179 @@ All three lines are converted, and the last two have `reused: run`. A real run w
 with a reference to one stored "secret", which breaks the chart. In the whole scan, 45 conversions have
 `reused: run` (61 at b8bd2cd).
 
-Two separate causes:
-1. **The first value is stored at all.** `IsCount` (`TswapCore/Extract/Exclusions.cs:271`) silences a K-only number
-   under a quantity word only when the scalar is plain (or a JSON number). A quoted `"30"` isn't plain, so the K hit
-   from `Token` converts it. `lifetime` isn't a quantity word either. In the authelia case, `secret_size: 32` alone is
-   silent but converts under a `totp:` parent, so a hit other than K-only is involved there: **find it and say which**.
-2. **An equal value elsewhere converts with it.** Once a value is stored, every other scalar with the same value is
-   judged stored and gets `reused: run` (`ExtractScan.cs:285-288`). For a real password that is right: every copy must
-   go. For `30` it rewrites unrelated settings.
+The causes, as the reviewers' probes found them:
+1. **The first value is stored at all.**
+   - `IsCount` (`TswapCore/Extract/Exclusions.cs:271`) silences a K-only number under a quantity word only when the
+     scalar is plain or a JSON number. A quoted `"30"` isn't, so the K hit from `Token` converts it. (`seconds` is
+     already a quantity word.)
+   - `IsCount` also returns false whenever the last key's last word is a setting word (`Exclusions.cs:273`), and
+     `size`, `length`, `lifetime`, `ttl`, `timeout` and `expiry` are setting words (`SettingShapes.cs:24-29`). Such
+     keys rely on B5b's Setting rule instead. That rule is switched off by a PIN word on the path
+     (`SettingShapes.cs:64-66`), so `totp.secret_size: 32` converts with K only, while `secret_size: 32` alone is a
+     Setting. Same class today: `notify.token_size: 32` (capability word), `otp.token_length: 6`,
+     `pin.password_length: 8`.
+2. **An equal value elsewhere converts with it.**
+   - Once a value is stored, the F pass (`ExtractScan.cs:596-599`, covering this run's stored values and the vault)
+     re-judges every equal scalar with an F hit. The K-only silencers need `hits == K` (`Detection.cs:142-145`), so
+     F also switches off the repeat's own silencer. The naming loop then gives the second stored item `reused: run`
+     (`ExtractScan.cs:283-289`).
+   - For a real password that is right: every copy must go. For `30` it rewrites unrelated settings.
+3. **Containment revives a Setting.** `password: 30` then `tokenPort: 3000` converts `tokenPort` (`reused: new`),
+   because B5b demotes a Setting whose value contains a stored value (`DemoteSettings`). Alone, it's a Setting.
 
 ## The owner's goals
 
-- **Never burn a secret.** No value, or any part of one, is ever printed, logged or put in `--json`.
+- **Never burn a secret.** No value, or any part of one, is ever printed, logged or put in `--json`. This includes
+  names, key words and anything else that can equal or contain a value.
 - **Never silently miss a real secret.** Every value with a secret's shape (a V hit, an entropy hit, a Kubernetes or C
-  hit) keeps today's outcome. Each item has "still caught" rows to prove it.
+  hit) keeps today's outcome. Anything this brief stops converting is still listed, never silent.
 - **Trying extract must be safe.** A run must not rewrite settings that hold no secret. (Owner, 2026-12-15: a key like
   `absoluteRefreshTokenLifetimeSeconds` is metadata about a token, not a secret.)
 - The keyword list stays strict (owner: quality keyword matching is what keeps the output readable).
 
 ## Item 0: `tswap -v extract` explains each item (owner request, 2026-12-15)
 
-**Now.** Every judgement carries its rule hits (`RuleHits`: K, V, entropy, Kubernetes, C, F, Chosen, …) and its table
-row, but the output shows only `action`, `reason` (for items left in place) and `reused`. Nobody can tell why a line
-was converted without reading the code. That is how the authelia `totp` case above went unexplained.
+**Now.** Every judgement carries its rule hits (`RuleHits`) and its table row, but the output shows only `action`,
+`reason` (for items left in place) and `reused`. Nobody can tell why a line was converted without reading the code.
 
 **Decision.** The existing global verbose flag (`-v`/`--verbose`, before the command, `CliEnvironment.cs:106`) turns
-on an explanation for extract:
-- **Text:** under each item, one line saying why, naming every rule that hit it and what matched. For example:
+on an explanation for extract.
+- **Text:** under each item, one `why:` line naming every rule that hit it. For example:
   - `why: key word "token" (K)`
   - `why: random-looking value (entropy)`
-  - `why: equal to the value stored at line 1`
-  - `why: in the vault as <name>`
+  - `why: equal to the value stored at values.yaml:1`
+  - `why: equal to a vault value (<name>)`
   - `why: Kubernetes Secret data`
   - `why: capability URL (C)`
-  - for an item left in place or silenced by an exclusion, the exclusion as well, e.g. `excluded: built-in last word "namespace"`
-- **`--json`:** each item gains a `why` object: the hits (stable lower-case names), the matched key words, the table
-  row, and for an equal-value repeat the line and column of the value it equals. Without `-v` the JSON is unchanged.
-- **Silenced values:** with `-v`, a value that a rule hit but that ended silent (a K-only silencer: placeholder, count,
-  duration, setting, reference, template, …) is listed too, as a `silenced` line naming the hit and the silencer. This
-  answers "why wasn't this flagged?". It is listed only with `-v`.
+  - for an exclusion, the exclusion as well, e.g. `excluded: built-in last word "namespace"`
+- **Silenced values:** a value that a rule hit but that ended with no item (a K-only silencer: placeholder, count,
+  duration, setting, reference, template, …) is listed as a `silenced:` line naming the hit and the silencer. This
+  answers "why wasn't this flagged?".
+- **`--json`:** each item gains a `why` object (the hits as stable lower-case names, the matched key words, the table
+  row, and for an equal-value hit the reference below), and the report gains a `silenced` array. Without `-v`, text and
+  `--json` are byte-for-byte as before.
+- **The equal-value reference** names the display path, line and column of the value it equals, in this file or
+  another; for a vault value, the vault name. The F hit is one flag; the `why` says which of the two it is.
 
-**Never a value.** A `why` line names rules, key words and positions only, never a value or any part of one. Key words
-are key text, already printed in key paths, and pass through the same key-path redaction. A key word that is
-redacted in the key path is redacted in the `why` line too.
+**Never a value.** These rules decide what `why` and `silenced` may contain:
+- **V, entropy, Kubernetes, F, Fallback and C lines name the rule only.** Never a prefix the V rule matched, a URL or
+  host the C rule found, a length, or any other part of the value.
+- **Key words go through the key-path redaction.** A key word that is equal to or contains a stored value is printed
+  in the redacted form the key path uses. Example: `adminPass: password` then `clientSecret: password` must not print
+  `key word "password"`.
+- **Vault names** print in the same redacted form as the item's `Name` (`ExtractScan.cs` ~294,
+  `vault.Matcher.RedactName`), and are redacted whenever that one is.
+
+**Output streams.** With `-v --json`, stdout is exactly one JSON document. The existing `-v` diagnostics (hardware-key
+progress from `CliHost`/`SdkYubiKeyService`, and `[TEST MODE]` lines) must not reach stdout during an extract `--json`
+run. Whether they go to stderr or are suppressed is yours to decide; say which in the commit.
+
+**Docs.** The `-v` help (`CommandRegistry.cs:164`, "detailed output about the hardware keys") and `docs/commands.md`
+both describe what `-v` does for extract.
 
 **Rows:**
-- One row per hit type (K, V, entropy, Kubernetes, C, F, Chosen, vault, equal-value repeat) and one per exclusion row,
-  each asserting the `why` text and the `--json` `why` object.
+- One row per hit type (K, V, entropy, Kubernetes, C, F from this run, F from the vault, Fallback, Chosen) and one per
+  exclusion row, each asserting the `why` text and the `--json` `why` object.
 - One `silenced` row per K-only silencer.
+- The key-word redaction row above, in text and `--json`, with `NoValue` on `password`.
+- A vault row whose name is a sentinel the matcher redacts: the sentinel never appears.
+- V and C rows whose value holds a distinctive substring (`zq-prefix-77`, `zq-host-77.example`): absent from all
+  output.
+- `-v extract --json` in test mode: stdout parses as one JSON document.
 - Without `-v`: text and `--json` byte-for-byte as before on an existing fixture.
 - `NoValue` on every row, with `-v`.
-- Break-it-once: print the matched value instead of the key word in one hit's line → its `NoValue` fails.
+- Break-it-once: print the key word unredacted → the key-word row fails; print the C rule's host → the C row fails.
 
-Use it in items 1 and 2: each commit names the hits for its examples as `-v` prints them.
+Items 1 and 2 use `-v` to name the hits of their examples in each commit.
 
-## Item 1: an equal short or numeric value is listed, never converted (the safety net)
+## Item 1: a short or numeric repeat is listed, never converted (the safety net)
 
-**Decision.** When a scalar is judged stored **only because its value equals a value stored elsewhere in this run**
-(it has no hit of its own that would store it), and that value is **all digits** (optionally with one `.` or a leading
-`-`) **or shorter than 8 characters** (owner decision, 2026-12-15), it is not converted. It becomes an `elsewhere` item (left in place, as B5f's
-item A lists repeats), so the user sees it. The value stays in redaction S, as today, so no output prints it.
+**Decision (owner, 2026-12-15).** A scalar is a **pure repeat** when it would not be stored if its F hit were removed:
+its judgement without F is not a stored item. A K hit that a silencer or B5b's Setting rule silences on its own does
+not count as storing. Order doesn't matter: whichever occurrence comes first, each scalar is judged on its own hits.
 
-A scalar with its own storing hit is unchanged: `password: 30` next to another `password: 30` still converts both.
+A pure repeat whose value is **all digits** (optionally a leading `-` and one `.`, any length) **or shorter than 8
+characters** is not converted:
+- It becomes an `elsewhere` item, left in place. It is listed **always**, independent of B5f item A's secret-like filter,
+  and it gives exit 3 like other `elsewhere` items.
+- Its line says that the value equals one stored elsewhere and wasn't converted because it is short or numeric, so the
+  user checks it by hand. (The wording is yours; fix B5f's sentence about moving a value "inside a comment, a key or a
+  larger value" so it doesn't contradict this for a whole value.)
+- The value stays in redaction S, as today, so no output prints it.
 
-**Rows** (each in text and `--json`, each with `NoValue`):
-- The minimal probe above, with item 2 disabled by a test seam or with a key item 2 doesn't cover (for example
-  `apiToken: "30"`): line 1 converted; `initialDelaySeconds: 30` and `other: 30` are `elsewhere` items, not converted.
-- The same with a value of 7 letters (`hunter2`): the repeat is an `elsewhere` item.
-- **Still caught:** a value of 8 or more non-digit characters (`Winter2025!`) under `password:` and repeated under
-  `other:` → both converted, as today. A random 32-character value repeated → both converted.
-- **Still caught:** a value already in the vault, repeated → as today.
-- Break-it-once: drop the length/digit test → the first two rows fail.
+This applies **however the equal value came to be stored**: this run, the vault, or a `--convert` choice. Only an
+occurrence that is stored on its own hits converts.
+
+**Containment.** A Setting whose value contains a stored value that is all digits or shorter than 8 characters is not
+revived to converted by that containment (`DemoteSettings`); it stays a Setting. Containment of a longer value revives
+it as today.
+
+**Accepted cost (owner).** A short or all-digit secret used in several places has only its own-hit occurrences
+converted; its other copies are listed for the user to handle. This includes an all-digit secret of any length.
+
+**Rows** (each in text and `--json`, each with `NoValue` or a sentinel):
+- The minimal probe above, with `apiToken: "30"` on line 1 (a key item 2 doesn't silence): line 1 converted;
+  `initialDelaySeconds: 30` and `other: 30` are listed `elsewhere` items, not converted.
+- `apiToken: "3600"` then `tokenExpiration: 3600`: the second is listed, not converted (its own count silencer would
+  silence it).
+- `apiToken: "30"` then `tokenPort: 30`: the second is listed, not converted.
+- Order: `replicas: 1234567890` then `apiKey: 1234567890`: `apiKey` converted, `replicas` listed.
+- A 7-letter value (`hunter2`) under `password:` and repeated under `other:`: the repeat is listed.
+- Boundaries: 7 versus 8 non-digit characters; `-30`; `3.5`; a ten-digit number (listed).
+- A vault value `admin` (short), repeated under `other:`: listed, not converted.
+- A `--convert`-chosen short value, repeated: listed.
+- Containment: `password: 30` then `tokenPort: 3000` → `tokenPort` stays a Setting. `password: Winter2025!` then
+  `url: https://x/?p=Winter2025!` → as today.
+- **Still caught:**
+  - `password: admin` then `passcode: admin`: both converted (each stores on its own K hit).
+  - `Winter2025!` (11 characters) under `password:` and repeated under `other:` → both converted.
+  - A random 32-character value repeated → both converted.
+  - A vault value of 8+ non-digit characters, repeated → as today.
+- Break-it-once: drop the length/digit test → the probe row fails; make it order-dependent (test only `reused: run`)
+  → the `replicas`/`apiKey` row fails.
 
 ## Item 2: metadata about a secret is not a secret
 
 **Decision.**
-1. `IsCount` also accepts a **quoted** scalar (YAML single- or double-quoted, or a JSON string) whose whole content is
-   a plain integer or decimal number.
-2. The quantity words gain `lifetime`, `ttl`, `timeout`, `interval`, `expiry`, `minutes`, `hours`, `days`, `ms`,
-   `millis` and `milliseconds`. (`size`, `length`, `bits` and `seconds` are there already.)
-3. The authelia `totp` case: once you have named the hit that converts `totp.secret_size: 32`, apply the decision
-   below that fits. If none fits, stop and report.
-   - If it is a K hit from the parent key, and the last key's words include a quantity word, the count rule applies
-     as it does for a K hit from the key itself.
-   - If it is any other hit (V, entropy, Kubernetes, C), stop and report: that is not a K-only value.
+1. **Quoted numbers.** `IsCount` also accepts a quoted scalar (YAML single- or double-quoted, or a JSON string) whose
+   whole content is a plain integer or decimal number. This reverses B5f item D.2's "a quoted `"3600"` is not a
+   count" (`NotSecretValuesTests.cs:70-71`): update that row and name it in the commit.
+2. **Setting words that are quantities.** A K-only number (plain or quoted) under a last key whose words include a
+   quantity word is a count, **even when the last word is also a setting word**, whenever B5b's Setting rule does not
+   silence it (a PIN word on the path, a capability word, no setting shape). Where the Setting rule does apply, it
+   keeps its precedence and its outcome. List every B5b row whose outcome this changes.
+3. **More quantity words:** `lifetime`, `ttl`, `timeout`, `interval`, `expiry`, `minutes`, `hours`, `days`, `ms`,
+   `millis`, `milliseconds`.
+
+"Silent" below means **no item at all**, with each row tested alone in its own file.
 
 **Rows:**
-- Silent: `absoluteRefreshTokenLifetimeSeconds: "30"`, `tokenLifetime: 30`, `tokenTtl: '3600'`, `sessionTimeout: "15"`,
-  `secret_size: "32"`, `refreshTokenExpiry: 86400`, and `totp:` / `secret_size: 32`.
-- **Still caught:** `tokenLifetime: s3cr3tV4lue!` (not a number) → as today. `pin: "1234"` and `passcode: "123456"`
-  (no quantity word) → converted, as today. A random value under `secretTtl:` → as today (an entropy hit isn't K-only).
-- Break-it-once: remove the quoted-number branch → the `"30"` and `'3600'` rows fail; remove `lifetime` → the
-  `tokenLifetime` row fails.
+- Silent:
+  - `absoluteRefreshTokenLifetimeSeconds: "30"` (2.1)
+  - `authHours: "24"` (2.1 and 2.3)
+  - `tokenMinutes: 30`, `authMillis: 500`, `retryDelayMs: 5` (2.3)
+  - `totp:` / `secret_size: 32`, `notify:` / `token_size: 32`, `otp:` / `token_length: 6`, `pin:` /
+    `password_length: 8` (2.2)
+- **Still caught:**
+  - `tokenLifetime: s3cr3tV4lue!` (not a number) → as today.
+  - `pin: "1234"` and `passcode: "123456"` (no quantity word) → converted, as today.
+  - A random value under `secretTtl:` → as today (an entropy hit isn't K-only).
+- Unchanged: `tokenLifetime: 30` and `secret_size: 32` alone stay B5b Settings.
+- Break-it-once: remove the quoted branch → `absoluteRefreshTokenLifetimeSeconds` and `authHours` fail; remove the
+  setting-word exception → the `totp` row fails; remove `minutes` → `tokenMinutes` fails.
 
 ## Constraints
 
 - **Rules:**
   - AGENTS.md: TDD, one commit per item, UK spelling.
   - No hardware suites, `ykman`, `sudo` or real vaults.
-- **Every new test** checks that no value appears in stdout, stderr or `--json` (`NoValue`). Short values that appear
-  in ordinary report text (`30`, `32`) are checked through a sentinel value in the same file, as B5f's item D did.
+- **Every new test** checks that no value appears in stdout, stderr or `--json` (`NoValue`). Values too short to check
+  (`30`, `32`) are covered by a sentinel value in the same file, as B5f's item D did.
 - **"Still caught" rows** in every item. Silencing or un-converting a value with a V, entropy, Kubernetes or C hit is a
   stop and report.
 - **Existing tests:** list every changed existing assertion in its commit (file:line, old → new, the rule that moved
   it). A changed outcome that this brief does not decide is a stop and report.
-- **Docs:** update `docs/commands.md` (the `elsewhere` description and the count rule) and
+- **Docs:** update `docs/commands.md` (the `elsewhere` description, the count rule and `-v`) and
   `docs/design/2026-12-171-bootstrap-design.md` where it states these rules.
 - **Platform tests:** grep `[WindowsFact]`, `[MacFact]` and platform early-outs for tests asserting an outcome you
   changed.
@@ -150,11 +221,12 @@ A scalar with its own storing hit is unchanged: `password: 30` next to another `
 
 ## Acceptance (the orchestrator's, after merge)
 
-On the router VM, compared with ac0c02f:
-- **Plain chart scan**, run with `-v`, so the remaining items can be grouped by cause: fewer than 264 items, and **no conversion with `reused: run` whose value is all digits or
-  shorter than 8 characters**.
+On the router VM, compared with ac0c02f, with `-v` so items can be grouped by cause:
+- **Plain chart scan:** fewer than 264 items, and **no converted item that is a pure repeat (by its `why`) whose value
+  is all digits or shorter than 8 characters**, whichever occurrence came first. No Setting revived by containing such
+  a value.
 - **Seeded scan** and **lower-case seeded scan:** 385/385 each.
-- **0 leaks** (every seeded value of 6+ characters, in text and `--json`).
+- **0 leaks:** every seeded value of 6+ characters, in text and `--json`, with and without `-v`.
 
 ## Out of scope
 
