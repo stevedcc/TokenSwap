@@ -54,19 +54,28 @@ The brief review found the same mechanism hides single built-in words too. These
 1. If it **equals or ends with** the concatenation of a built-in pair (`apikey`, `accesskey`, `secretkey`,
    `privatekey`, `clientsecret`, `connectionstring`, …), it counts as that pair. For example `s3secretkey`,
    `minioaccesskey` and `secretaccesskey` (which ends with `accesskey`) count.
-2. Otherwise, if it **ends with** one of the long built-in words, it counts as that word. The long words are
-   `password`, `passwd`, `passphrase`, `passcode`, `token`, `secret`, `apikey`, `credential`, `credentials` and
-   `authorization`.
-   - Short words (`pass`, `pin`, `auth`, `pwd`, `key`) are exact-match only, so `bypass`, `compass`, `spin`, `oauth`
-     and `monkey` don't count.
+2. Otherwise, if it **ends with** one of the long built-in words, it counts as that word. One trailing `s` is
+   stripped first, as `KeyWords.IsEntry` does, so `dbpasswords` and `mysecrets` count. The long words are `password`,
+   `passwd`, `passphrase`, `passcode`, `token`, `secret`, `apikey`, `credential`, `credentials` and `authorization`.
+   - Every other built-in word (`pass`, `pin`, `auth`, `pwd`, `dsn`, `otp`, `totp`, `cvv`, …) is exact-match only, so
+     `bypass`, `compass`, `spin`, `oauth` and `monkey` don't count.
 
-What counts here counts for K, and for every rule that reads the words: B5b's references, and this brief's item C.
+**How to read a counted word.** A counted word is read as the words it stands for (`secretkey` as `secret key`,
+`dbpassword` as `db password`), for K and for every rule that reads the words: B5b's references, and this brief's
+item C.
+
+**Accepted parity.** A one-word key now behaves exactly as its camel-case twin does today:
+- `nexttoken`, `pagetoken` and `csrftoken` are stored, as `nextToken` and `csrfToken` are today;
+- this adds a few items to the plain chart scan.
+
+That is deliberate; say so in the docs.
 
 **Tests.**
 - The Harbor shape: `s3: {accesskey: "orbit-maple-quartz-river", secretkey: "Winter2025!"}` → both converted.
 - A random value under `oss.secretkey` → converted.
-- `dbpassword: hunter2`, `ROOTPASSWORD: hunter22`, `accesstoken: orbit-maple-quartz-river`, `mysecret: Winter2025!` →
-  converted.
+- `dbpassword: hunter2`, `ROOTPASSWORD: hunter22`, `accesstoken: orbit-maple-quartz-river`, `mysecret: Winter2025!`,
+  `mysecrets: hunter22` → converted.
+- `nexttoken: abc123` → converted, as `nextToken: abc123` is today.
 - Unchanged:
   - `accesskeyid: AKIA…` (a V hit) → converted, as today;
   - `monkey: banana`, `bypass: admin`, `compass: north`, `oauth: enabled` → no item.
@@ -181,7 +190,7 @@ not suspicious. This is rare, because a 20-character random key holds several un
      `supersecret`). This covers `accessKeyIdKey`, `secretAccessKeyKey`, `privateKeyKey` and
      `passwordsSecretKeystoreKey`.
      - **Accepted cost:** a real value that has a separator (`orbit-maple-quartz-river`) under such a key, for example
-       `keystoreKey`, is silenced. A key named like that holds a key's name by convention.
+       `secretKeystoreKey`, is silenced. A key named like that holds a key's name by convention.
    - **or** the value is **file-name-shaped**: key-name-shaped and ending in `.json`, `.yaml`, `.yml`, `.key`, `.pem`,
      `.crt`, `.cert`, `.p12`, `.pfx`, `.jks` or `.txt`. This covers `serviceAccountSecretKey: credentials.json` and
      `secretKey: thanos.yaml`.
@@ -210,7 +219,10 @@ row described above.
 - Rows that pin `namespace` and `template` without a template action: `secretNamespace: loki`, `secretTemplate:
   my-template`.
 - `secretNamespace: ghp_<36 chars>` → left in place, `excluded-shape` (rule 1's row).
-- `keystoreKey: supersecret` → converted (no separator, so not key-name-shaped).
+- `secretKeystoreKey: supersecret` → converted, as at b8bd2cd (no separator, so not key-name-shaped).
+- `secretKeystoreKey: orbit-maple-quartz-river` → silent (the accepted cost).
+- C.1's chart examples, both converted at b8bd2cd → silent: `secretTemplate: concourse/{{.Team}}/{{.Pipeline}}/{{.Secret}}`
+  and `secretNamespace: '{{ include "loki.namespace" . }}'`.
 - **Break-it-once:** remove each rule in turn, and its own rows fail.
 
 ## Item D: values under K words that are not secrets
@@ -264,10 +276,14 @@ template syntax must not silence it. These are pinned by `DetectionTests.cs:310-
 The chart examples `secretTemplate: concourse/{{.Team}}/…` and `secretNamespace: '{{ include "loki.namespace" . }}'`
 are covered by item C.1's `template` and `namespace`.
 
-**Decision.** A value that is **one whole** action counts as a template exclusion when its body holds **no quote
-character** (`"`, `'` or backtick). It is then exactly like today's template, in every cell of the detection table:
+**Decision.** A value that is **one whole** action is a **K-only silencer**, run after B5b's Setting rule, when:
+- its body holds **no quote character** (`"`, `'` or backtick);
+- and its body starts with `.`, `$` or a letter, so it is not a bare number literal such as `{{ 123456 }}`.
+
+A V, F, Kubernetes, entropy or C hit on such a value keeps today's outcome. For example
+`stringData: {config: "{{ .Values.x | b64enc }}"}` stays converted. The action's form:
 - an action is `{{` … `}}`, and the `{{-` and `-}}` trims count;
-- optional white space around the action counts;
+- optional spaces and tabs around the action count (not line breaks);
 - `$` before the action counts, as today.
 
 Nothing else changes: an action with literal text around it, or with a quoted literal inside, is an ordinary value as
@@ -276,7 +292,10 @@ today.
 **Tests.**
 - `password: "{{ .Values.pw | b64enc }}"` → no item.
 - `password: "{{- .Values.pw -}}"` → no item.
-- The four `DetectionTests.cs:310-318` rows stay converted.
+- The four `DetectionTests.cs:312-315` rows stay converted. (Row 311, `password: "yes"`, becomes silent under item
+  D.3; name it in D's commit.)
+- `password: "{{ 123456 }}"` stays converted (a number literal).
+- `stringData: {config: "{{ .Values.x | b64enc }}"}` in a Kubernetes Secret stays converted.
 - `password: '{{ printf "%s" .Values.pw }}'` stays converted, because it holds a quote.
 - **Break-it-once:** restore the simple-path rule, and the two rows fail.
 
@@ -334,9 +353,14 @@ row at `ConvertTests.cs:500` should pass its real secret to `NoValue`.
 On the router VM the orchestrator reruns two scans, comparing each with b8bd2cd:
 - **The plain chart scan** (`~/rc040/scan.sh`). At b8bd2cd it gave 798 items, and 86 files ending non-zero.
 - **The seeded scan.** At b8bd2cd it caught 381 of 385, with 0 leaks. It must catch all 385, with 0 leaks.
+- **The lower-case seeded scan.** This is the same 385 slots, each key written as one lower-case word
+  (`rootpassword`, `secretkey`). At b8bd2cd it gave 197 converted, 65 suspicious and 123 silent; after this brief, all
+  385 must be converted, with 0 leaks.
 
-Nothing that b8bd2cd converts with a real-looking value may disappear: `supersecret`, `chainlooppwd`, `console123`,
-random values.
+Before merge, the orchestrator checks the seeded slots for item C.2 branch (a) keys (its accepted cost).
+
+Nothing that b8bd2cd converts with a real-looking value may disappear (`supersecret`, `chainlooppwd`, `console123`,
+random values), except where an item's "accepted cost" says so.
 
 ## Out of scope
 
