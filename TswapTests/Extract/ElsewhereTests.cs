@@ -49,7 +49,8 @@ public sealed class ElsewhereTests
         var (items, run) = Scan(f, $"password: {Long}\n# was {Long}\n", Long);
         Assert.Equal([Converted(), Elsewhere(2, "(comment)", "a-password")], items);
         Assert.Contains("  ⚠ a-password: repeated 1 time elsewhere (line 2): plaintext secret would be left in place (would be stored). It is a stored value " +
-            "inside a comment, a key or a larger value, which a marker can't name. Move it out by hand, before anything else reads this file.", run.Out);
+            "inside a comment, a key or a larger value, which a marker can't name, or a short or all-digit value equal to one stored elsewhere, " +
+            "which tswap doesn't convert on that alone: check whether it is the secret. Move it out by hand, before anything else reads this file.", run.Out);
     }
 
     [Fact]

@@ -7,7 +7,8 @@ namespace TswapTests.Extract;
 /// <summary>
 /// Brief B5b (#557, #171), item 7: no new <c>elsewhere</c> cascade from common words. <c>userPasswordKey: password</c> is
 /// a reference (item 2), not stored, so the twenty comments holding <c>password</c> are not <c>elsewhere</c>; a real
-/// value repeated in a comment still is, and <c>user: guest</c> beside <c>password: guest</c> is stored by F.
+/// value repeated in a comment still is, and <c>user: guest</c> beside <c>password: guest</c> is listed (brief B5g, #557,
+/// item 1: a short repeat stored only by F is an <c>elsewhere</c> item, never converted).
 /// </summary>
 [Collection(StaticSeamCollection.Name)]
 public sealed class ElsewhereCascadeTests
@@ -40,10 +41,11 @@ public sealed class ElsewhereCascadeTests
 
         Assert.True(items.Count == 4, $"{items.Count} items: " + string.Join(", ", items.Select(i => $"{i.Action}:{i.Judgement.Reason}@{i.Line}")));
         var converted = items.Where(i => i.Action is ItemAction.Converted).Select(i => YamlScalarReaderTests.PathText(i.Path)).Order(StringComparer.Ordinal).ToList();
-        Assert.True(converted.SequenceEqual(["cache.password", "cache.user", "db.password"]),
+        Assert.True(converted.SequenceEqual(["cache.password", "db.password"]),
             "converted: " + string.Join(", ", converted));
         var elsewhere = items.Where(i => i.Judgement.Reason == ItemReasons.Elsewhere).ToList();
-        Assert.True(elsewhere.Count == 1 && elsewhere[0].Source is ItemSource.Comment && elsewhere[0].Line == 25,
+        Assert.True(elsewhere.Count == 2 && elsewhere[0].Source is ItemSource.Comment && elsewhere[0].Line == 25
+                && elsewhere[1].Source is ItemSource.Value && elsewhere[1].Line == 27,
             "elsewhere: " + string.Join(", ", elsewhere.Select(i => $"{i.Source}@{i.Line}")));
 
         foreach (var run in new[] { f.Run("--dry-run", "a.yaml"), f.Run("--dry-run", "--json", "a.yaml") })

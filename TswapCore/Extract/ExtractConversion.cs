@@ -67,7 +67,9 @@ internal static class ExtractConversion
                 // and brief B5e (#557) items 2 and 3: under an applied attach entry at a setting key (today's note
                 // never-suggest, no-shape, no-target or value-changed, or would-attach) the value keeps today's outcome,
                 // stored and left in place, and is never stored as a field: NamedVerdicts gives would-attach convert-option.
-                if (judgement.Action is ItemAction.Converted)
+                // Brief B5g (#557), item 1: a pure repeat converted by its F hit alone is stored by the choice (Chosen, its
+                // own hit), so a short or numeric one isn't held back.
+                if (judgement.Action is ItemAction.Converted && !j.PureRepeat)
                     return;
                 if (underEntry && !IsNotASettingKey(judgement, j.Scalar))
                 {

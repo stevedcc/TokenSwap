@@ -103,6 +103,13 @@ public static class FieldSecretCheck
     }
 
     /// <summary>
+    /// Brief B5g (#557), item 1: every hit of <paramref name="index"/> in <paramref name="text"/>, scanned as
+    /// <see cref="Contains"/> scans it, each with the spelling it was found in (its span is in that spelling).
+    /// </summary>
+    internal static IEnumerable<(string Spelling, FingerprintHit Hit)> Hits(FingerprintIndex index, string text) =>
+        Spellings(text).SelectMany(spelling => index.Scan(spelling).Select(hit => (spelling, hit)));
+
+    /// <summary>
     /// True when <paramref name="text"/> contains a value of <paramref name="index"/>, in its NFC
     /// form (as a field is stored) or as given, each also with its line breaks written as LF, CRLF and CR (brief T63,
     /// #412). Secret values are stored as given, not normalised, so a value in decomposed form is only found in the same

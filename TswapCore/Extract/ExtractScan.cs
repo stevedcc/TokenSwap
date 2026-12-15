@@ -99,6 +99,12 @@ public sealed record ExtractItem(ScannedFile File, ItemSource Source, int Line, 
     /// </summary>
     public RedactedText? AdviceKey { get; internal set; }
 
+    /// <summary>
+    /// Brief B5g (#557), item 1: a short or numeric pure repeat, listed as an <c>elsewhere</c> item in place of being
+    /// converted (<see cref="ExtractScan"/>'s naming loop).
+    /// </summary>
+    public bool HeldRepeat { get; internal set; }
+
     /// <summary>Brief B5g (#557), item 0: why it is an item (<c>tswap -v extract</c>); set once the items are final.</summary>
     public Explanation? Why { get; internal set; }
 
@@ -273,7 +279,39 @@ public static class ExtractScan
         var byEntry = new Dictionary<InputEntry, ScannedFile>();
         foreach (var entry in collected.Entries)
             byEntry[entry] = new ScannedFile(entry, OutputRedaction.Path(entry.DisplayPath), "not-read");
+        // Brief B5g (#557), item 1: a short or numeric pure repeat is named after every other item (whichever occurrence
+        // comes first), then listed as an elsewhere item under the name its value got (this run's, or the vault's).
+        var held = new List<RawItem>();
         foreach (var r in raw)
+        {
+            if (IsHeldRepeat(r))
+                held.Add(r);
+            else
+                NameItem(r);
+        }
+        foreach (var r in held)
+        {
+            var value = r.StoredValue!;
+            var heldName = names.TryGetValue(value, out var reused) ? reused
+                : vault.Find(value) is { Kind: VaultMatchKind.Current or VaultMatchKind.Previous } match
+                    ? new Named(redaction.VaultName(vault.Matcher.RedactName(match.Name)), match.Name, match.Kind is VaultMatchKind.Previous, match.Burned)
+                    : null;
+            if (heldName is null)
+            {
+                // Fail-closed: a value without a name here (its only stored occurrence was set aside) keeps today's outcome.
+                NameItem(r);
+                continue;
+            }
+            var judgement = r.Judgement with
+            {
+                Cell = TableCell.ExcludedShape, Action = ItemAction.LeftInPlace, Reason = ItemReasons.Elsewhere, CapabilityUrlCause = false,
+            };
+            items.Add(new ExtractItem(byEntry[r.Entry], r.Source, r.Line, r.Column, r.Path, redaction.KeyPath(r.Path), r.Document, r.Duplicate, judgement)
+            {
+                Value = r.Value, Scalar = r.Scalar, Name = heldName.Name, SecretName = heldName.SecretName, HeldRepeat = true,
+            });
+        }
+        void NameItem(RawItem r)
         {
             var judgement = r.Judgement;
             var stored = r.Source is ItemSource.Key || judgement.Stored;
@@ -456,7 +494,9 @@ public static class ExtractScan
         if (judgement.Hits is RuleHits.None && item.Action is ItemAction.Suspicious)
             return new Explanation(RuleHits.None, [], TableRow.None) { Basis = Explanation.Bases.Undecodable };
         var why = Describe(item.Scalar, judgement, j, files, redaction, vault);
-        return item.Action is ItemAction.Setting ? why with { Basis = Explanation.Bases.Setting } : why;
+        return item.Action is ItemAction.Setting ? why with { Basis = Explanation.Bases.Setting }
+            : item.HeldRepeat ? why with { Basis = Explanation.Bases.ShortRepeat }
+            : why;
     }
 
     /// <summary>Brief B5g (#557), item 0: a judgement's hits, key words, row and F references, rendered.</summary>
@@ -608,6 +648,14 @@ public static class ExtractScan
         }
     }
 
+    /// <summary>
+    /// Brief B5g (#557), item 1: a value item that is a pure repeat (<see cref="ScalarJudgement.PureRepeat"/>), stored only
+    /// through its F hit (never chosen with <c>--convert</c>), whose value is all digits or shorter than 8 characters.
+    /// </summary>
+    private static bool IsHeldRepeat(RawItem r) =>
+        r.PureRepeat && r.Source is ItemSource.Value && r.Judgement.Stored && (r.Judgement.Hits & RuleHits.Chosen) == 0
+        && r.StoredValue is { } value && ShortValues.IsShortOrNumeric(value);
+
     /// <summary>A name a value got in this run: rendered, as the plan holds it, whether it names a previous value, and burned.</summary>
     private sealed record Named(RedactedText Name, string SecretName, bool Previous, bool Burned);
 
@@ -622,6 +670,9 @@ public static class ExtractScan
 
         /// <summary>D5: <see cref="StoredValue"/> is a <c>data:</c> value's decoding.</summary>
         public bool Decoded { get; init; }
+
+        /// <summary>Brief B5g (#557), item 1: its scalar's <see cref="ScalarJudgement.PureRepeat"/>.</summary>
+        public bool PureRepeat { get; init; }
     }
 
     /// <summary>One scalar's first judgement (and, after the F pass, its final one).</summary>
@@ -632,6 +683,12 @@ public static class ExtractScan
         public DetectionRules Rules { get; } = rules;
         public Judgement Judgement { get; set; } = judgement;
         public int Duplicate { get; init; }
+
+        /// <summary>
+        /// Brief B5g (#557), item 1: a value scalar the F pass judged again whose judgement before it stored nothing (a
+        /// silenced K hit and a setting count as nothing) and whose hits hold no V, entropy, Kubernetes or C hit.
+        /// </summary>
+        public bool PureRepeat { get; set; }
 
         /// <summary>Brief B5g (#557), item 0: the F pass's reference: the first other scalar this run stores the value at.</summary>
         public (InputEntry Entry, ScannedScalar Scalar)? EqualTo { get; set; }
@@ -732,7 +789,12 @@ public static class ExtractScan
                     continue;
                 }
                 if (StoredValueOf(j.Scalar, j.Context!) is { } value && IsF(j, value, own is not null))
+                {
+                    // Brief B5g (#557), item 1: whether it would be stored without its F hit (judged before F, from its own hits).
+                    var first = j.Judgement;
                     j.Judgement = Detection.Judge(j.Scalar, j.Context!, j.Rules, f: true);
+                    j.PureRepeat = !first.Stored && (j.Judgement.Hits & ShortValues.ShapeHits) == 0;
+                }
             }
         }
     }
@@ -756,7 +818,8 @@ public static class ExtractScan
             var demoted = false;
             foreach (var j in settings.Where(j => j.Judgement.Action is ItemAction.Setting))
             {
-                if (!SettingShapes.HoldsKnownValue(j.Scalar.Value!, j.Scalar.Path, known, vault))
+                // Brief B5g (#557), item 1: revived only by a contained value that is not all digits and is 8 characters or longer.
+                if (!SettingShapes.HoldsRevivingValue(j.Scalar.Value!, j.Scalar.Path, [.. known.Where(v => !ShortValues.IsShortOrNumeric(v))], vault))
                     continue;
                 j.Judgement = j.Judgement.StoredOutcome!;
                 demoted = true;
@@ -816,7 +879,10 @@ public static class ExtractScan
             }
             if (judgement.IsItem)
                 fileItems.Add(new(entry, ItemSource.Value, scalar.Line, scalar.Column, scalar.Path, scalar.Document, j.Duplicate, judgement,
-                    scalar.Value, scalar, scalar.Start) { StoredValue = StoredValueOf(scalar, j.Context!), Decoded = DecodedData(scalar, j.Context!) is not null });
+                    scalar.Value, scalar, scalar.Start)
+                {
+                    StoredValue = StoredValueOf(scalar, j.Context!), Decoded = DecodedData(scalar, j.Context!) is not null, PureRepeat = j.PureRepeat,
+                });
         }
         foreach (var (comment, judged) in file.Comments)
         {

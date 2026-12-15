@@ -629,6 +629,13 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
    - **F, fingerprints (B3):** a value scalar whose whole decoded value equals a stored value or a planned value of
      this run is detected too, whatever its key (my call; GLM r3 M16), so a repeated secret under a harmless key is
      converted rather than left behind.
+     - **Short or numeric repeats** (brief B5g, #557, item 1). A *pure repeat* is a value scalar not stored before
+       the F pass whose F judgement has no V, entropy, Kubernetes or C hit. When its stored value is shorter than 8
+       characters or all digits (`ShortValues.IsShortOrNumeric`: an optional `-`, digits, an optional decimal part)
+       and it has no `Chosen` hit, it is not converted on F alone: it is named after every other item, so the order of
+       occurrences doesn't matter, under the name its value got in this run or the vault's, and becomes an
+       `elsewhere` item (`excluded-shape`, left in place). A name it can't find falls back to the usual naming
+       (fail-closed). A pure repeat chosen by its full location with `--convert` converts.
    - **C, capability URLs** (owner's principle, 2026-12-04: "leaving secrets in place will burn them"; "where we can
      fix these things with metadata we should"). A URL whose possession grants access is detected whatever its key,
      a key without a K word included. Unlike the setting shapes, these lists **carry security weight**: they decide
@@ -827,7 +834,10 @@ replaces the "stored and also suggested" rule below wherever the two differ.
   of its key path, or its last key's field name holds a stored vault value, or a value this run stores or flags (every
   stored judgement's stored value, a demoted setting's included, and every suspicious value), gets its stored outcome
   back. Passes repeat until one demotes nothing, so a setting holding another demoted setting's value is demoted too.
-  `SettingShapes.HoldsKnownValue` holds the predicates, shared with the never-suggest causes.
+  `SettingShapes.HoldsKnownValue` holds the predicates, shared with the never-suggest causes. Brief B5g item 1: a
+  short or numeric value doesn't revive (`SettingShapes.HoldsRevivingValue`: this run's values are filtered; a vault
+  hit counts unless its plain or base64-decoded text is short or numeric, other variant kinds count, fail-closed).
+  A setting holding a short vault value then meets the `elsewhere` rule below.
 - **`elsewhere` beats a setting.** An `elsewhere` item replaces a setting's item on the same token: reported once, left
   in place, no longer a suggestion.
 - **Every setting is suggested**, so nothing extract leaves unstored under a key word is hidden. A never-suggest cause

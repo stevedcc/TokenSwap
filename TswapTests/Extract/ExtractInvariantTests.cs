@@ -290,7 +290,8 @@ public sealed class ExtractInvariantTests
         {
             0 => ("pin_length", "6"),
             1 => ("otp_interval", "30"),
-            2 => ("token_host", $"{t1}.example.com"),
+            // Brief B5g (#557), item 1: t3 (8 characters), as t1 (6) no longer revives a setting by containment.
+            2 => ("token_host", $"{t3}.example.com"),
             _ => ("token_type", new string(Alnum.OrderBy(_ => r.Next()).Take(24).ToArray())),
         };
         f.S.Add(nsValue);

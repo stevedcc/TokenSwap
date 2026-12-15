@@ -92,7 +92,8 @@ public sealed class RuleFTests
         var run = Both(f, out var json, "a.yaml");
 
         Assert.Equal(3, run.Exit);
-        Assert.Equal([("note", "left-in-place", "excluded-shape", "templated", "vault")], Items(json));
+        // Brief B5g (#557), item 1: a short vault value repeated with no hit of its own is listed (elsewhere), not stored again.
+        Assert.Equal([("note", "left-in-place", "elsewhere", "templated", null)], Items(json));
     }
 
     [Fact]
@@ -248,6 +249,13 @@ public sealed class RuleFTests
         Assert.Equal(cases.Count, items.Count);
         for (var i = 0; i < cases.Count; i++)
         {
+            // Brief B5g (#557), item 1: a short or all-digit value (no hit but F) is listed, not converted.
+            if (ShortValues.IsShortOrNumeric(cases[i].Value.TrimEnd()))
+            {
+                Assert.True(items[i].Reason == "elsewhere" && items[i].Reused is null, $"case {cases[i].Name}: a short repeat not listed");
+                Assert.True(items[i].Name == $"case-{i}", $"case {cases[i].Name}: another name");
+                continue;
+            }
             Assert.True(items[i].Reused == "vault", $"case {cases[i].Name}: not reused from the vault");
             Assert.True(items[i].Name == $"case-{i}", $"case {cases[i].Name}: another name");
             Assert.True(items[i].Action == "converted" || items[i].Reason is "marker-text" or "excluded-shape", $"case {cases[i].Name}: {items[i].Reason}");

@@ -177,7 +177,9 @@ internal static class ReportTemplates
         // Brief B3a (#171), D11.
         [ItemReasons.StyleNotExact] = "Its quoting or type can't be written back exactly.",
         [ItemReasons.TypeConflict] = "The secret it matches holds a value of another type for unquoted use.",
-        [ItemReasons.Elsewhere] = "It is a stored value inside a comment, a key or a larger value, which a marker can't name.",
+        // Brief B5g (#557), item 1: a whole value too (a short or numeric repeat, held back from converting).
+        [ItemReasons.Elsewhere] =
+            "It is a stored value inside a comment, a key or a larger value, which a marker can't name, or a short or all-digit value equal to one stored elsewhere, which tswap doesn't convert on that alone: check whether it is the secret.",
         [ItemReasons.WriteFailed] = "The file couldn't be rewritten.",
     };
 

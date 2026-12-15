@@ -55,7 +55,8 @@ public sealed class ElsewhereSecretLikeTests
             new Row(4, "left-in-place", ItemReasons.Elsewhere, 2)], items);
         Assert.True(text.Exit == 3 && jsonExit == 3, "exit");
         Assert.Contains("  ⚠ a-token: repeated 2 times elsewhere (lines 2, 4): plaintext secret would be left in place (would be stored). " +
-            "It is a stored value inside a comment, a key or a larger value, which a marker can't name. Move it out by hand, before anything " +
+            "It is a stored value inside a comment, a key or a larger value, which a marker can't name, or a short or all-digit value equal to " +
+            "one stored elsewhere, which tswap doesn't convert on that alone: check whether it is the secret. Move it out by hand, before anything " +
             "else reads this file.\n", text.Out, StringComparison.Ordinal);
         Assert.True(text.Out.Split('\n').Count(l => l.Contains("elsewhere", StringComparison.Ordinal)) == 1, "not one collapsed line");
     }

@@ -1298,7 +1298,11 @@ advised to move to `stringData` with a JSON marker (`"key": "# tswap: NAME:json"
 with `burned: rotate it` when that secret is burned. A value a merge set aside on a secret is left in place, not
 stored (see `tswap conflicts NAME`). A new name never takes one the vault already holds (`-2`, `-3`, …). A value
 anywhere in the files equal to one the vault holds or the run stores is converted even under a key with no secret
-word, and a key holding one is printed as `[key]`.
+word, and a key holding one is printed as `[key]`. A value shorter than 8 characters or made only of digits (`-30`,
+`3.5`, `5432`) is not converted on that match alone: a repeat of it with nothing else to convert it (no secret word,
+shape or `--convert` of its own) is listed as an `elsewhere` item under the name its value got, left in place,
+whichever of the occurrences comes first in the file (`tokenExpiration: 3600`
+beside a stored `apiToken: "3600"` is listed, not converted, and so is `other: admin` when the vault holds `admin`).
 
 **Fields.** Each secret extract writes gets `consumers` (one line per place it was found: `file:<repository>/<path>#<key
 path>`, or `file:<absolute path>#<key path>` outside a git work tree; a line that would hold a stored value, a character
@@ -1374,14 +1378,15 @@ on the whole entry, and an entry whose name holds a stored or planned value), a 
 characters, or a JSON string it can't decode) is left in place and not stored. A real run adds five reasons:
 `style-not-exact` (its quoting or type can't be written back exactly, or the file written back would be over 4 MiB),
 `type-conflict` (the secret it matches holds a value of another type for unquoted use), `elsewhere` (a stored value
-inside a comment, a key or a larger value, which a marker can't name), `changed` (the file changed while extract ran:
+inside a comment, a key or a larger value, which a marker can't name, or a short or all-digit repeat of a stored
+value, which isn't converted on that alone), `changed` (the file changed while extract ran:
 run it again) and `write-failed` (the file couldn't be rewritten). Each of these values is stored: move it out by
 hand, before anything else reads the file.
 
 **Repeats (`elsewhere`).** The repeats of a stored or planned value are listed only for a value that looks like a
 secret: one with a secret's shape (a private key, a JWT, a vendor token, …), a random-looking one, a Kubernetes
 Secret's value, a capability URL, one named with `--convert` by its full location, or one the vault held before the
-run. The report gives one line per value per file, with the secret's name, the number of repeats and their lines
+run; a short or all-digit repeat (see Reuse) is always listed. The report gives one line per value per file, with the secret's name, the number of repeats and their lines
 (`⚠ NAME: repeated 2 times elsewhere (lines 4, 9): …`); `--json` keeps one item per repeat, each with `repeats`, that
 value's number of repeats in its file. Any other value's repeats (a weak value stored only for its key's name, such as
 `password: superset` repeated in an image name and comments) are no item and don't change the exit code; a repeat with
@@ -1416,7 +1421,9 @@ with the rule an operator can add to keep it as a field on the secret beside it 
 attach-setting '<file>#<key path>@<document>'`, see [Adding an attach entry](#adding-an-attach-entry-rule-add-and-rule-move)).
 It is no item and in no count; in `--json` it is a `possiblySettings` entry whose `name` is the secret beside it, or
 `null` with the note `(no secret beside it to attach to)`. A value that holds a stored, planned or suspicious value (in
-itself, its key path or its field name) is stored as a secret instead, and so is one that looks random, sits under a
+itself, its key path or its field name) is stored as a secret instead, unless that value is shorter than 8 characters
+or made only of digits (a setting `tokenPort: 4817` beside a stored `apiPort: 4817` stays a setting; one holding a
+short vault value is then listed as an `elsewhere` item), and so is one that looks random, sits under a
 PIN or capability word, or has a query, fragment or user info.
 
 **Storing a suggestion as a secret (`--convert`).** Each suggestion has an ID, `s-` and four lower-case hex characters
