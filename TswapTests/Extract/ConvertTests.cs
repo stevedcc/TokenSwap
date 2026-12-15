@@ -897,35 +897,40 @@ public sealed class ConvertTests : IDisposable
     }
 
     /// <summary>
-    /// Round 1 (GLM M2), the brief's trap: a never-suggest cause known only through the run's redaction. The secret's value
-    /// is <c>token_url</c>, so the marker-text value's key path and field name hold a stored value: with --convert its
-    /// note is never-suggest (not convert-option), it is left in place (marker-text) and stored, and no field is written.
+    /// Round 1 (GLM M2), the brief's trap: a never-suggest cause known only after the run's values are collected. The
+    /// secret's value is in the marker-text value's key path and field name (<c>token_url</c>): with --convert its note is
+    /// never-suggest (not convert-option), it is left in place (marker-text) and stored, and no field is written. Round 3
+    /// (MiMo I1): the secret's own value is in no output, text or --json, and in no name.
     /// </summary>
-    [UnixFact(AttachRunTests.Unix)]
-    public void AMarkerTextValue_NeverSuggestOnlyThroughTheRedaction_KeepsItsNote()
+    [UnixTheory(AttachRunTests.Unix)]
+    [InlineData("found by fingerprint and redaction", "token_url")]
+    public void AMarkerTextValue_NeverSuggestByARunValueInItsKey_KeepsItsNote(string cause, string secret)
     {
-        var chart = "client_secret: token_url\ntoken_url: " + Url + SeeDocs + "\n";
+        var chart = "client_secret: " + secret + "\ntoken_url: " + Url + SeeDocs + "\n";
         foreach (var dry in new[] { true, false })
         {
-            var row = $"redaction never-suggest, dry {dry}";
+            var row = $"{cause}, dry {dry}";
             using var f = new ScanFixture();
             f.Write("a.yaml", chart);
             AttachRunTests.Plant(f, Url);
-            List<string> args = ["--json", "--convert", Loc(f, "a.yaml", "token_url@1"), "a.yaml"];
+            List<string> args = ["--convert", Loc(f, "a.yaml", "token_url@1"), "a.yaml"];
             if (dry)
                 args.Insert(0, "--dry-run");
-            var run = f.Run([.. args]);
-            NoValue(run, row);
+            var run = f.Run(["--json", .. args]);
+            var text = f.Run([.. args]);
+            NoValue(run, row, secret);
+            NoValue(text, row + " (text)", secret);
             var report = Report(run);
             Assert.True(AttachRunTests.Notes(report).Where(n => n.Code == "attach-refused").SequenceEqual([("attach-refused", (string?)"never-suggest")]),
-                row + ": the note isn't never-suggest");
+                row + ": the note isn't never-suggest (" + string.Join(",", AttachRunTests.Notes(report).Select(n => n.Reason)) + ")");
             var line2 = ScanFixture.Items(report).Where(i => i.GetProperty("line").GetInt32() == 2).ToList();
             Assert.True(line2.Any(i => i.GetProperty("action").GetString() == "left-in-place" && i.GetProperty("reason").GetString() == "marker-text"),
                 row + ": not left in place, marker-text");
             Assert.True(AttachRunTests.Text(f).Contains("\ntoken_url: " + Url + SeeDocs + "\n", StringComparison.Ordinal), row + ": the value isn't left in place");
+            var names = AttachRunTests.Names(f);
+            Assert.True(names.All(n => !n.Contains(secret, StringComparison.OrdinalIgnoreCase)), row + ": a name holds the secret");
             if (dry)
                 continue;
-            var names = AttachRunTests.Names(f);
             Assert.True(names.Contains("a-client_secret"), row + ": the target secret isn't stored");
             Assert.True(names.Count == 2, row + ": the marker-text value isn't stored");
             Assert.True(AttachRunTests.Field(f, "a-client_secret", "token_url") is null, row + ": field written");
