@@ -120,7 +120,8 @@ both describe what `-v` does for extract.
 **Rows:**
 - One row per hit type (K, V, entropy, Kubernetes, C, F from this run, F from the vault, Fallback, Chosen) and one per
   exclusion row, each asserting the `why` text and the `--json` `why` object.
-- One `silenced` row per K-only silencer.
+- One `silenced` row per K-only silencer, and one for a value silenced by an exclusion row (built-in last word, operator
+  `exclude_keys`). The exclusion's word is key text: it gets the same redaction as a key word.
 - The key-word redaction row above, in text and `--json`, with `NoValue` on `passcode`.
 - A vault row whose name is a sentinel the matcher redacts: the sentinel never appears.
 - V and C rows whose value holds a distinctive substring (`zq-prefix-77`, `zq-host-77.example`): absent from all
@@ -180,9 +181,11 @@ converted; its other copies are listed for the user to handle. This includes an 
 - A vault value `admin` (short), repeated under `other:`: listed, not converted.
 - A `--convert`-chosen short value, repeated: listed.
 - Containment: `password: 30` then `tokenPort: 3000` → `tokenPort` stays a Setting. `passphrase: auth` then
-  `auth:` / `tokenPort: 8080` → `tokenPort` stays a Setting (path containment). `password: Winter2025!` then
-  `tokenUrl: https://x/Winter2025!` (no `?` or `#`, so alone it is a URL-shaped Setting) → revived to converted, as
-  today. Check first that it is a Setting alone, and say so in the commit.
+  `auth:` / `tokenPort: 8080` → `tokenPort` stays a Setting (path containment); the key `auth` is also a `key` item,
+  left in place, as today, so that file exits 3. `password: winterwolf` then
+  `tokenUrl: https://auth.example.com/winterwolf` → revived to converted, as today (a longer value). The orchestrator
+  probed this at ac0c02f: the `tokenUrl` line alone is a Setting, and after `password: winterwolf` both lines are
+  converted, `reused: new`.
 - **Still caught:**
   - `password: admin` then `passcode: admin`: both converted (each stores on its own K hit).
   - `Winter2025!` (11 characters) under `password:` and repeated under `other:` → both converted.
