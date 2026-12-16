@@ -19,10 +19,11 @@ public sealed class ChosenRepeatTests
 
     private sealed record Row(int Line, string? KeyPath, string Action, string? Reason);
 
-    public static TheoryData<string, string> Rows()
+    /// <summary>The rows by <c>all</c> and ID (every platform), or by a full location (POSIX paths: Unix only).</summary>
+    public static TheoryData<string, string> Rows(bool location)
     {
         var rows = new TheoryData<string, string>();
-        foreach (var form in new[] { "all", "id", "location" })
+        foreach (var form in location ? ["location"] : new[] { "all", "id" })
         {
             rows.Add(form, "short");
             rows.Add(form, "url");
@@ -31,8 +32,14 @@ public sealed class ChosenRepeatTests
     }
 
     [Theory]
-    [MemberData(nameof(Rows))]
-    public void AChosenSuggestion_ItsRepeats_AreListed_NeverConverted(string form, string kind)
+    [MemberData(nameof(Rows), false)]
+    public void AChosenSuggestion_ItsRepeats_AreListed_NeverConverted(string form, string kind) => ChosenSuggestion(form, kind);
+
+    [UnixTheory("full locations are POSIX paths")]
+    [MemberData(nameof(Rows), true)]
+    public void AChosenSuggestion_ByLocation_ItsRepeats_AreListed_NeverConverted(string form, string kind) => ChosenSuggestion(form, kind);
+
+    private static void ChosenSuggestion(string form, string kind)
     {
         using var f = new ScanFixture();
         var (key, value) = kind == "short" ? ("tokenPort", Short) : ("token_url", Url);
@@ -73,10 +80,13 @@ public sealed class ChosenRepeatTests
     /// A repeat that is a suggestion of its own (tokenTimeout beside a chosen tokenPort) is listed: an elsewhere item replaces
     /// a setting on the same token (B5b), as for a repeat that is a setting on its own (item 1); it is not converted.
     /// </summary>
-    [Theory]
-    [InlineData("id")]
-    [InlineData("location")]
-    public void ARepeatThatIsASuggestion_IsListed(string form)
+    [Fact]
+    public void ARepeatThatIsASuggestion_ById_IsListed() => RepeatThatIsASuggestion("id");
+
+    [UnixFact("full locations are POSIX paths")]
+    public void ARepeatThatIsASuggestion_ByLocation_IsListed() => RepeatThatIsASuggestion("location");
+
+    private static void RepeatThatIsASuggestion(string form)
     {
         using var f = new ScanFixture();
         f.Write("a.yaml", $"tokenPort: {Short}\ntokenTimeout: {Short}\n" + Sentinel);

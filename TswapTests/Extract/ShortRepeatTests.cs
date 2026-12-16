@@ -142,7 +142,7 @@ public sealed class ShortRepeatTests
     }
 
     /// <summary>A short value chosen with --convert by its location, repeated: the repeat is listed.</summary>
-    [Fact]
+    [UnixFact("full locations are POSIX paths")]
     public void AChosenShortValue_Repeated_IsListed()
     {
         using var f = new ScanFixture();
@@ -152,7 +152,7 @@ public sealed class ShortRepeatTests
     }
 
     /// <summary>A pure repeat named with --convert by its location is stored by that choice (its own hit): converted.</summary>
-    [Fact]
+    [UnixFact("full locations are POSIX paths")]
     public void APureRepeat_ChosenByItsLocation_Converts()
     {
         using var f = new ScanFixture();

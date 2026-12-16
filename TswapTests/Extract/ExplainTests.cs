@@ -196,7 +196,7 @@ public sealed class ExplainTests
         HasLine(scan, "      why: equal to a vault value ([REDACTED: holder]-key)");
     }
 
-    [Fact]
+    [UnixFact("full locations are POSIX paths")]
     public void Chosen_NamesTheChoice()
     {
         using var f = new ScanFixture();
@@ -359,6 +359,19 @@ public sealed class ExplainTests
 
     private const string GuardJsonReport = "2\n{\n  \"dryRun\": true,\n  \"gitWorkTree\": true,\n  \"operatorRules\": \"none\",\n  \"files\": [\n    {\n      \"path\": \"a.yaml\",\n      \"status\": \"converted\"\n    },\n    {\n      \"path\": \"b.json\",\n      \"status\": \"converted\"\n    }\n  ],\n  \"items\": [\n    {\n      \"path\": \"a.yaml\",\n      \"line\": 1,\n      \"column\": 8,\n      \"keyPath\": \"token\",\n      \"document\": 1,\n      \"duplicate\": 1,\n      \"action\": \"converted\",\n      \"name\": \"a-token\",\n      \"reused\": \"new\"\n    },\n    {\n      \"path\": \"a.yaml\",\n      \"line\": 2,\n      \"column\": 11,\n      \"keyPath\": \"password\",\n      \"document\": 1,\n      \"duplicate\": 1,\n      \"action\": \"converted\",\n      \"name\": \"a-password\",\n      \"reused\": \"new\"\n    },\n    {\n      \"path\": \"a.yaml\",\n      \"line\": 3,\n      \"column\": 7,\n      \"keyPath\": \"note\",\n      \"document\": 1,\n      \"duplicate\": 1,\n      \"action\": \"suspicious\"\n    },\n    {\n      \"path\": \"a.yaml\",\n      \"line\": 4,\n      \"column\": 7,\n      \"keyPath\": \"hook\",\n      \"document\": 1,\n      \"duplicate\": 1,\n      \"action\": \"converted\",\n      \"cause\": \"capability-url\",\n      \"name\": \"a-hook\",\n      \"reused\": \"new\"\n    },\n    {\n      \"path\": \"a.yaml\",\n      \"line\": 8,\n      \"column\": 8,\n      \"keyPath\": \"other\",\n      \"document\": 1,\n      \"duplicate\": 1,\n      \"action\": \"converted\",\n      \"name\": \"a-password\",\n      \"reused\": \"run\"\n    },\n    {\n      \"path\": \"a.yaml\",\n      \"line\": 11,\n      \"column\": 7,\n      \"keyPath\": \"stringData.db\",\n      \"document\": 1,\n      \"duplicate\": 1,\n      \"action\": \"converted\",\n      \"name\": \"a-stringdata-db\",\n      \"reused\": \"new\"\n    },\n    {\n      \"path\": \"b.json\",\n      \"line\": 1,\n      \"column\": 13,\n      \"keyPath\": \"api_key\",\n      \"document\": 1,\n      \"duplicate\": 1,\n      \"action\": \"converted\",\n      \"name\": \"b-api_key\",\n      \"reused\": \"new\"\n    },\n    {\n      \"path\": \"b.json\",\n      \"line\": 1,\n      \"column\": 52,\n      \"keyPath\": \"namespace_token\",\n      \"document\": 1,\n      \"duplicate\": 1,\n      \"action\": \"converted\",\n      \"name\": \"b-namespace_token\",\n      \"reused\": \"new\"\n    }\n  ],\n  \"notes\": [],\n  \"possiblySettings\": [\n    {\n      \"path\": \"a.yaml\",\n      \"line\": 5,\n      \"keyPath\": \"token_url\",\n      \"document\": 1,\n      \"duplicate\": 1,\n      \"name\": \"a-token\",\n      \"shape\": \"url\",\n      \"rule\": \"sudo tswap extract rule add attach-setting \\u0027{ROOT}/a.yaml#token_url@1\\u0027\",\n      \"id\": \"s-ccab\",\n      \"convert\": \"--convert s-ccab\"\n    }\n  ],\n  \"summary\": {\n    \"converted\": 7,\n    \"new\": 6,\n    \"reused\": 1,\n    \"leftInPlace\": 0,\n    \"notStored\": 0,\n    \"suspicious\": 1,\n    \"filesRead\": 2,\n    \"filesNotRead\": 0,\n    \"otherFilesNotRead\": 0\n  }\n}\n";
 
+    // Full locations are POSIX paths: on Windows the suggestion has no rule line, only the never-suggest note (as it
+    // had before item 0 there too). The golden text was captured on Linux; this is its Windows form.
+    private const string RuleLine = "    sudo tswap extract rule add attach-setting '{ROOT}/a.yaml#token_url@1'\n";
+    private static readonly string NoRuleLine = string.Format(ReportTemplates.RuleNoteLine, ReportTemplates.NoRuleNote) + "\n";
+    private const string RuleJson = "      \"rule\": \"sudo tswap extract rule add attach-setting \\u0027{ROOT}/a.yaml#token_url@1\\u0027\",\n";
+    private const string NoRuleJson = "      \"rule\": null,\n      \"ruleNote\": \"" + ReportTemplates.NoRuleNote + "\",\n";
+
+    private static string Platformed(string golden, string rule, string noRule)
+    {
+        Assert.True(golden.Contains(rule, StringComparison.Ordinal), "the golden report has no rule line");
+        return OperatingSystem.IsWindows() ? golden.Replace(rule, noRule, StringComparison.Ordinal) : golden;
+    }
+
     private static readonly Regex Ids = new("s-[0-9a-f]{4,}", RegexOptions.CultureInvariant);
 
     private static string Normalised(ScanFixture f, (int Exit, string Out, string Err) run) =>
@@ -373,8 +386,8 @@ public sealed class ExplainTests
         f.Write("b.json", GuardJson);
         var text = f.Run("--dry-run", "a.yaml", "b.json");
         var json = f.Run("--dry-run", "--json", "a.yaml", "b.json");
-        Assert.Equal(Ids.Replace(GuardText, "s-id"), Normalised(f, text));
-        Assert.Equal(Ids.Replace(GuardJsonReport, "s-id"), Normalised(f, json));
+        Assert.Equal(Ids.Replace(Platformed(GuardText, RuleLine, NoRuleLine), "s-id"), Normalised(f, text));
+        Assert.Equal(Ids.Replace(Platformed(GuardJsonReport, RuleJson, NoRuleJson), "s-id"), Normalised(f, json));
         foreach (var run in new[] { text, json })
             ExtractVaultTests.NoValue(run, "guard", Ghp, "hunter22value", "Zq8vR2mW7kT4pX9nB3sL6yH1", "zq-k8s-77", "zq-json-value-77");
     }
