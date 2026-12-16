@@ -83,7 +83,8 @@ public sealed class ExtractJsonRealRunTests : IDisposable
     private const string Report5 =
         "{\n  \"password\": \"Zq9-report-new\",\n  \"token\": \"Zq9-report-new\",\n  \"x\": 1,\n  \"secret\": \"Zq9-report-old\"\n}\n";
 
-    private const string MoveOutJson = "{\n  \"existing_port\": 5432,\n  \"existing_host\": \"5432\"\n}\n";
+    // Brief B5g (#557), item 1: a number that isn't all digits and is 8 characters or longer (5432 would be a held repeat).
+    private const string MoveOutJson = "{\n  \"existing_port\": 5.4321e+10,\n  \"existing_host\": \"5.4321e+10\"\n}\n";
 
     // ---- the rows ----
 
@@ -289,7 +290,7 @@ public sealed class ExtractJsonRealRunTests : IDisposable
         yield return new("json lines", [T("b.json", "{\"password\":\"Zq9-lines\"}\n{\"b\":2}\n")], null, ["Zq9-lines"]);
         yield return new("upper case", [T("App.JSON", "{\"password\": \"Zq9-upper\"}")], null, ["Zq9-upper"]);
         yield return new("report", [T("b.json", Report5)], f => f.Machine.Ok("Zq9-report-old", "ingest", "old-secret"), ["Zq9-report-new", "Zq9-report-old"]);
-        yield return new("move out", [T("b.json", MoveOutJson)], f => f.Machine.Ok("5432", "ingest", "db-port"), ["5432"]);
+        yield return new("move out", [T("b.json", MoveOutJson)], f => f.Machine.Ok("5.4321e+10", "ingest", "db-port"), ["5.4321e+10"]);
         yield return new("k8s decoded", [T("s.json", "{\"kind\": \"Secret\", \"data\": {\"k\": \"aHVudGVyMg==\"}}")], null, ["aHVudGVyMg==", "hunter2"]);
         yield return new("k8s as written", [T("s.json", "{\"kind\": \"Secret\", \"data\": {\"k\": \"AP8=\"}}")], null, ["AP8="]);
         // Brief B3b (#171), JSON: the attach rows (the entry planted off Windows; there each row is a plain conversion).
@@ -494,7 +495,7 @@ public sealed class ExtractJsonRealRunTests : IDisposable
     public void JsonNumber_MoveOutAdvice()
     {
         using var f = new ScanFixture();
-        f.Machine.Ok("5432", "ingest", "db-port");
+        f.Machine.Ok("5.4321e+10", "ingest", "db-port");
         Write(f, "b.json", MoveOutJson);
 
         var run = f.Run("b.json");
@@ -509,7 +510,7 @@ public sealed class ExtractJsonRealRunTests : IDisposable
         Assert.DoesNotContain("# tswap:", number);
         Assert.Contains("Edit that value to a marker by hand (\"existing_host\": \"# tswap: db-port:json\") or move it out", text);
         Assert.True(File.ReadAllText(Path.Combine(f.Root, "b.json")) == MoveOutJson, "move out: nothing written");
-        NoValue(run, "move out", "5432");
+        NoValue(run, "move out", "5.4321e+10");
     }
 
     [Fact]

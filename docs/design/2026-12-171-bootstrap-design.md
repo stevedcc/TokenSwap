@@ -629,6 +629,13 @@ matching is on **words**: the last key is split on `_`, `-`, `.` and camelCase b
    - **F, fingerprints (B3):** a value scalar whose whole decoded value equals a stored value or a planned value of
      this run is detected too, whatever its key (my call; GLM r3 M16), so a repeated secret under a harmless key is
      converted rather than left behind.
+     - **Short or numeric repeats** (brief B5g, #557, item 1). A *pure repeat* is a value scalar not stored before
+       the F pass whose F judgement has no V, entropy, Kubernetes or C hit. When its stored value is shorter than 8
+       characters or all digits (`ShortValues.IsShortOrNumeric`: an optional `-`, digits of any script per
+       `char.IsDigit`, an optional decimal part) and it has no `Chosen` hit, it is not converted on F alone: it is
+       named after every other item, so the order of occurrences doesn't matter, under the name its value got in this run or the vault's, and becomes an
+       `elsewhere` item (`excluded-shape`, left in place). A name it can't find falls back to the usual naming
+       (fail-closed). A pure repeat chosen by its full location with `--convert` converts.
    - **C, capability URLs** (owner's principle, 2026-12-04: "leaving secrets in place will burn them"; "where we can
      fix these things with metadata we should"). A URL whose possession grants access is detected whatever its key,
      a key without a K word included. Unlike the setting shapes, these lists **carry security weight**: they decide
@@ -827,7 +834,10 @@ replaces the "stored and also suggested" rule below wherever the two differ.
   of its key path, or its last key's field name holds a stored vault value, or a value this run stores or flags (every
   stored judgement's stored value, a demoted setting's included, and every suspicious value), gets its stored outcome
   back. Passes repeat until one demotes nothing, so a setting holding another demoted setting's value is demoted too.
-  `SettingShapes.HoldsKnownValue` holds the predicates, shared with the never-suggest causes.
+  `SettingShapes.HoldsKnownValue` holds the predicates, shared with the never-suggest causes. Brief B5g item 1: a
+  short or numeric value doesn't revive (`SettingShapes.RevivingValue`: this run's values are filtered; a vault
+  hit counts unless its plain or base64-decoded text is short or numeric, other variant kinds count, fail-closed).
+  A setting holding a short vault value then meets the `elsewhere` rule below.
 - **`elsewhere` beats a setting.** An `elsewhere` item replaces a setting's item on the same token: reported once, left
   in place, no longer a suggestion.
 - **Every setting is suggested**, so nothing extract leaves unstored under a key word is hidden. A never-suggest cause
@@ -1916,8 +1926,10 @@ extract never changes an existing value, so it needs no sudo, like `ingest`.
      fail-closed: a repeat that begins inside an attached setting's span still makes its `elsewhere` item, so the
      attachment is withdrawn (B3b D5.10). **Accepted cost:** a weak real password stored only by its key word and
      repeated in a comment is no longer pointed out; it is still redacted in extract's output, and `tswap redact`
-     masks it once stored. A suggestion converted by its ID keeps its stored outcome (K only), so it is secret-like
-     only by its own hits.
+     masks it once stored. Brief B5g (#557), item 1 (the final review's ruling): a value `--convert` stores is
+     secret-like whatever form chose it (`all`, an ID or a location): a suggestion keeps its stored outcome (K only, no
+     `Chosen` hit), and `ExtractItem.ChosenByConvert` marks it. Its repeats, a comment holding it and a suggestion on
+     the same token become `elsewhere` items; none is converted by the choice alone (the F pass ran before it).
    - **The report** prints one line per value per file: the secret's rendered name, the number of repeats and their
      lines, at the first repeat. `--json` keeps one item per repeat; each `elsewhere` item carries `repeats`, the number
      of its value's repeats in that file.

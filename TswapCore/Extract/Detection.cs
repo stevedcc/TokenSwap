@@ -37,6 +37,18 @@ public enum TableCell { Silent, Suspicious, ExcludedShape, Converted }
 /// </remarks>
 public enum ItemAction { None, Suspicious, LeftInPlace, Converted, Attached, Setting }
 
+/// <summary>Brief B5g (#557), item 0: the K-only silencers, by their stable names (<c>--json</c>'s <c>silencedBy</c>).</summary>
+public static class Silencers
+{
+    public const string Placeholder = "placeholder";
+    public const string ConfigurationWord = "configuration-word";
+    public const string Count = "count";
+    public const string Template = "template";
+    public const string Duration = "duration";
+    public const string QuotedBoolean = "quoted-boolean";
+    public const string Reference = "reference";
+}
+
 /// <summary>D6's reasons for an item left in place, and D4's <c>key</c>.</summary>
 public static class ItemReasons
 {
@@ -75,6 +87,12 @@ public sealed record Judgement(RuleHits Hits, TableRow Row, TableCell Cell, Item
     /// without the setting rule (what a demotion restores); null for every other judgement.
     /// </summary>
     public Judgement? StoredOutcome { get; init; }
+
+    /// <summary>
+    /// Brief B5g (#557), item 0: for a K hit a K-only silencer silenced (a judgement with no hits and no item), which
+    /// silencer it was (<see cref="Silencers"/>); null for every other judgement. Explanation only: nothing decides by it.
+    /// </summary>
+    public string? Silencer { get; init; }
 
     public override string ToString() =>
         $"Judgement({Hits}, {Row}, {Cell}, {Action}{(Reason is null ? "" : ", " + Reason)}{(CapabilityUrlCause ? ", capability-url" : "")})";
@@ -135,16 +153,24 @@ public static class Detection
         // Brief B5f (#557), item C.2: so is a key-in-a-Secret name.
         if (hits == RuleHits.K && s.Value is { } reference
             && (Exclusions.IsSecretReference(lastKeyWords, reference) || Exclusions.IsKeyInASecretName(lastKeyWords, reference)))
-            return Judgement.Nothing;
+            return Judgement.Nothing with { Silencer = Silencers.Reference };
         // Brief B5b (#557), item 5: K-only placeholders, configuration words and counts are silent (not value exclusions).
         // Brief B5f (#557), item E: so is one whole template action without a literal; items D.1 and D.3: a duration, and a
-        // quoted boolean.
-        if (hits == RuleHits.K && s.Value is { } word
-            && (Exclusions.IsPlaceholder(word) || Exclusions.IsConfigurationWord(word) || Exclusions.IsCount(s, lastKeyWords)
-                || Exclusions.IsWholeAction(word) || Exclusions.IsDuration(word) || Exclusions.IsQuotedBoolean(s)))
-            return Judgement.Nothing;
+        // quoted boolean. Brief B5g (#557), item 0: the first that holds is recorded (the explanation names it).
+        if (hits == RuleHits.K && s.Value is { } word && KOnlySilencer(s, word, lastKeyWords) is { } silencer)
+            return Judgement.Nothing with { Silencer = silencer };
         return judgement;
     }
+
+    /// <summary>Brief B5g (#557), item 0: the K-only silencer of B5b item 5 and B5f items D and E that holds first, or null.</summary>
+    private static string? KOnlySilencer(ScannedScalar s, string word, IReadOnlyList<string> lastKeyWords) =>
+        Exclusions.IsPlaceholder(word) ? Silencers.Placeholder
+        : Exclusions.IsConfigurationWord(word) ? Silencers.ConfigurationWord
+        : Exclusions.IsCount(s, lastKeyWords) ? Silencers.Count
+        : Exclusions.IsWholeAction(word) ? Silencers.Template
+        : Exclusions.IsDuration(word) ? Silencers.Duration
+        : Exclusions.IsQuotedBoolean(s) ? Silencers.QuotedBoolean
+        : null;
 
     /// <summary>
     /// Brief B5d (#557), decision 4: the judgement of a value the user chose to store (<c>--convert</c> by full location):

@@ -332,13 +332,72 @@ public static class SettingShapes
     /// </summary>
     internal static bool HoldsKnownValue(string value, KeyPath path, IReadOnlyList<string> others, IExtractVault? vault)
     {
+        var texts = KnownValueTexts(value, path);
+        if (vault is not null && texts.Any(c => FieldSecretCheck.Refusal(vault.Index, null, "x", "x", c) is not null))
+            return true;
+        return others.Count > 0 && ContainsAny(others, texts);
+    }
+
+    /// <summary>The texts <see cref="HoldsKnownValue"/> looks in: the value and its copies, the key path's segments, the field name.</summary>
+    private static List<string> KnownValueTexts(string value, KeyPath path)
+    {
         var texts = Copies(value);
         texts.AddRange(path.Segments().Where(s => s.Text is { Length: > 0 }).Select(s => s.Text!));
         if (KeyWords.LastKey(path) is { } last)
             texts.Add(AttachFieldName(last));
-        if (vault is not null && texts.Any(c => FieldSecretCheck.Refusal(vault.Index, null, "x", "x", c) is not null))
-            return true;
-        return others.Count > 0 && ContainsAny(others, texts);
+        return texts;
+    }
+
+    /// <summary>
+    /// Brief B5g (#557), item 1: the revival decision (<c>DemoteSettings</c>'s; <see cref="NeverSuggest"/> keeps
+    /// <see cref="HoldsKnownValue"/>): the same texts, holding a value that is not all digits and is 8 characters or longer
+    /// (<see cref="ShortValues"/>). <paramref name="others"/> come filtered; a vault hit counts unless the stored value it
+    /// shows is short or numeric: a plain hit's text, or a base64 or base64url hit's decoding. Any other hit (a value
+    /// without its white space, another Unicode spelling, an encoding that doesn't decode) counts (fail-closed: revived).
+    /// </summary>
+    /// <returns>
+    /// What revives it (the final review's fix 2), or null: the first vault hit's secret name (its set-aside suffix
+    /// removed), else the index in <paramref name="others"/> of the first value found.
+    /// </returns>
+    internal static Reviver? RevivingValue(string value, KeyPath path, IReadOnlyList<string> others, IExtractVault? vault)
+    {
+        var texts = KnownValueTexts(value, path);
+        if (vault is not null)
+            foreach (var text in texts)
+                foreach (var (spelling, hit) in FieldSecretCheck.Hits(vault.Index, text))
+                    if (!ShowsShortValue(spelling, hit))
+                        return new Reviver(null, hit.Name.EndsWith(SecretsDb.DiscardedSuffix, StringComparison.Ordinal)
+                            ? hit.Name[..^SecretsDb.DiscardedSuffix.Length] : hit.Name);
+        return others.Count > 0 && FirstContained(others, texts) is { } index ? new Reviver(index, null) : null;
+    }
+
+    /// <summary>What revived a setting: an index into the run's values, or a vault secret's name. Never a value.</summary>
+    internal sealed record Reviver(int? Other, string? VaultName);
+
+    /// <summary>Brief B5g (#557), item 1: whether a vault hit's stored value is known to be short or numeric.</summary>
+    private static bool ShowsShortValue(string spelling, FingerprintHit hit)
+    {
+        var window = spelling.Substring(hit.Start, hit.Length);
+        var stored = hit.Kind switch
+        {
+            VariantKind.Plain => window,
+            VariantKind.Base64 => Decoded(window),
+            VariantKind.Base64Url => Decoded(window.Replace('-', '+').Replace('_', '/') + new string('=', (4 - window.Length % 4) % 4)),
+            _ => null,
+        };
+        return stored is not null && ShortValues.IsShortOrNumeric(stored);
+    }
+
+    private static string? Decoded(string base64)
+    {
+        try
+        {
+            return new UTF8Encoding(false, true).GetString(Convert.FromBase64String(base64));
+        }
+        catch (Exception ex) when (ex is FormatException or DecoderFallbackException)
+        {
+            return null;
+        }
     }
 
     /// <summary>B3b D2: the value, then its percent-decoded and format-stripped copies (ValueShapes.Copies), each copy equal to the value skipped.</summary>
@@ -346,7 +405,16 @@ public static class SettingShapes
         [value, .. ValueShapes.Copies(value).Skip(1).Select(c => c.Text).Where(t => t.Length > 0 && t != value).Distinct(StringComparer.Ordinal)];
 
     /// <summary><see cref="FieldSecretCheck.Refusal"/> over an index fingerprinted in process under a random key, for any candidate.</summary>
-    private static bool ContainsAny(IReadOnlyList<string> values, IReadOnlyList<string> candidates)
+    private static bool ContainsAny(IReadOnlyList<string> values, IReadOnlyList<string> candidates) =>
+        WithIndex(values, index => candidates.Any(c => FieldSecretCheck.Refusal(index, null, "x", "x", c) is not null));
+
+    /// <summary>The final review's fix 2: the index of the first of <paramref name="values"/> a candidate holds, or null.</summary>
+    private static int? FirstContained(IReadOnlyList<string> values, IReadOnlyList<string> candidates) =>
+        WithIndex(values, index => candidates.SelectMany(c => FieldSecretCheck.Hits(index, c))
+            .Select(h => (int?)int.Parse(h.Hit.Name.AsSpan(1), System.Globalization.CultureInfo.InvariantCulture)).FirstOrDefault());
+
+    /// <summary>Runs <paramref name="use"/> over an index of <paramref name="values"/> (named <c>v0</c>, <c>v1</c>, …) under a random key.</summary>
+    private static T WithIndex<T>(IReadOnlyList<string> values, Func<FingerprintIndex, T> use)
     {
         var key = RandomNumberGenerator.GetBytes(32);
         try
@@ -358,8 +426,7 @@ public static class SettingShapes
                 try { return ($"v{i}", false, Fingerprinter.Compute(bytes, keys)); }
                 finally { CryptographicOperations.ZeroMemory(bytes); }
             }).ToList();
-            var index = FingerprintIndex.Build(sets, keys);
-            return candidates.Any(c => FieldSecretCheck.Refusal(index, null, "x", "x", c) is not null);
+            return use(FingerprintIndex.Build(sets, keys));
         }
         finally
         {

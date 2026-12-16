@@ -37,11 +37,13 @@ public static class ElsewhereScan
     /// <summary>
     /// Brief B5f (#557), item A: the secret names of this run's values that are secret-like: a judgement that stores or
     /// plans the value has a V, entropy, Kubernetes or C hit or was chosen with <c>--convert</c>, or the value was in the
-    /// vault before this run (a reused one; the vault matcher's hits count without this set).
+    /// vault before this run (a reused one; the vault matcher's hits count without this set). Brief B5g (#557), item 1 (the
+    /// final review's ruling): a value <c>--convert</c> stored, a suggestion included (it gets its stored outcome back, with
+    /// no <see cref="RuleHits.Chosen"/> hit), is secret-like too.
     /// </summary>
     internal static HashSet<string> SecretLikeNames(IEnumerable<ExtractItem> items) =>
         items.Where(i => i.SecretName is not null && i.Stored && i.Reason is not ItemReasons.Elsewhere
-                && ((i.Judgement.Hits & SecretLikeHits) != 0 || i.Reused is "vault" or "previous"))
+                && ((i.Judgement.Hits & SecretLikeHits) != 0 || i.ChosenByConvert || i.Reused is "vault" or "previous"))
             .Select(i => i.SecretName!).ToHashSet(StringComparer.Ordinal);
 
     private static readonly char[] WhiteSpace = [' ', '\t', '\r', '\n'];

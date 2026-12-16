@@ -145,6 +145,23 @@ public static class KeyWords
         return false;
     }
 
+    /// <summary>
+    /// Brief B5g (#557), item 0: the words, or two consecutive words (written with one space), that make <see cref="Hits"/>
+    /// true, as the key spells them (a plural kept), distinct, in order. Key text: printed only through the key-path redaction.
+    /// </summary>
+    public static IReadOnlyList<string> Matched(IReadOnlyList<string> words, IReadOnlyCollection<string> extra)
+    {
+        var matched = new List<string>();
+        for (var i = 0; i < words.Count; i++)
+        {
+            if (IsEntry(words[i], extra))
+                matched.Add(words[i]);
+            if (i + 1 < words.Count && IsEntry(words[i] + " " + words[i + 1], extra))
+                matched.Add(words[i] + " " + words[i + 1]);
+        }
+        return matched.Distinct(StringComparer.Ordinal).ToList();
+    }
+
     private static bool IsEntry(string candidate, IReadOnlyCollection<string> extra)
     {
         if (Matches(candidate, extra))

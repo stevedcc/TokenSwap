@@ -1298,7 +1298,14 @@ advised to move to `stringData` with a JSON marker (`"key": "# tswap: NAME:json"
 with `burned: rotate it` when that secret is burned. A value a merge set aside on a secret is left in place, not
 stored (see `tswap conflicts NAME`). A new name never takes one the vault already holds (`-2`, `-3`, …). A value
 anywhere in the files equal to one the vault holds or the run stores is converted even under a key with no secret
-word, and a key holding one is printed as `[key]`.
+word, and a key holding one is printed as `[key]`. A value shorter than 8 characters or made only of digits (`-30`,
+`3.5`, `5432`) is not converted on that match alone: a repeat of it with nothing else to convert it (no secret word,
+shape or `--convert` of its own) is listed as an `elsewhere` item under the name its value got, left in place,
+whichever of the occurrences comes first in the file (`tokenExpiration: 3600`
+beside a stored `apiToken: "3600"` is listed, not converted, and so is `other: admin` when the vault holds `admin`).
+A value stored only because `--convert` chose it (a suggestion by `all`, its ID or its location) converts no repeat of
+it: each repeat, a comment holding it and a suggestion equal to it is listed as an `elsewhere` item, left in place,
+unless something of its own converts it.
 
 **Fields.** Each secret extract writes gets `consumers` (one line per place it was found: `file:<repository>/<path>#<key
 path>`, or `file:<absolute path>#<key path>` outside a git work tree; a line that would hold a stored value, a character
@@ -1374,14 +1381,15 @@ on the whole entry, and an entry whose name holds a stored or planned value), a 
 characters, or a JSON string it can't decode) is left in place and not stored. A real run adds five reasons:
 `style-not-exact` (its quoting or type can't be written back exactly, or the file written back would be over 4 MiB),
 `type-conflict` (the secret it matches holds a value of another type for unquoted use), `elsewhere` (a stored value
-inside a comment, a key or a larger value, which a marker can't name), `changed` (the file changed while extract ran:
+inside a comment, a key or a larger value, which a marker can't name, or a short or all-digit repeat of a stored
+value, which isn't converted on that alone), `changed` (the file changed while extract ran:
 run it again) and `write-failed` (the file couldn't be rewritten). Each of these values is stored: move it out by
 hand, before anything else reads the file.
 
 **Repeats (`elsewhere`).** The repeats of a stored or planned value are listed only for a value that looks like a
 secret: one with a secret's shape (a private key, a JWT, a vendor token, …), a random-looking one, a Kubernetes
-Secret's value, a capability URL, one named with `--convert` by its full location, or one the vault held before the
-run. The report gives one line per value per file, with the secret's name, the number of repeats and their lines
+Secret's value, a capability URL, one `--convert` stores (by `all`, an ID or a full location), or one the vault held
+before the run; a short or all-digit repeat (see Reuse) is always listed. The report gives one line per value per file, with the secret's name, the number of repeats and their lines
 (`⚠ NAME: repeated 2 times elsewhere (lines 4, 9): …`); `--json` keeps one item per repeat, each with `repeats`, that
 value's number of repeats in its file. Any other value's repeats (a weak value stored only for its key's name, such as
 `password: superset` repeated in an image name and comments) are no item and don't change the exit code; a repeat with
@@ -1416,7 +1424,9 @@ with the rule an operator can add to keep it as a field on the secret beside it 
 attach-setting '<file>#<key path>@<document>'`, see [Adding an attach entry](#adding-an-attach-entry-rule-add-and-rule-move)).
 It is no item and in no count; in `--json` it is a `possiblySettings` entry whose `name` is the secret beside it, or
 `null` with the note `(no secret beside it to attach to)`. A value that holds a stored, planned or suspicious value (in
-itself, its key path or its field name) is stored as a secret instead, and so is one that looks random, sits under a
+itself, its key path or its field name) is stored as a secret instead, unless that value is shorter than 8 characters
+or made only of digits (a setting `tokenPort: 4817` beside a stored `apiPort: 4817` stays a setting; one holding a
+short vault value is then listed as an `elsewhere` item), and so is one that looks random, sits under a
 PIN or capability word, or has a query, fragment or user info.
 
 **Storing a suggestion as a secret (`--convert`).** Each suggestion has an ID, `s-` and four lower-case hex characters
@@ -1445,8 +1455,8 @@ a marker where its position can take one, left in place with its reason, exit 3,
   usual name and left in place with its usual reason (under an attach entry, see below).
 
 A converted value is a secret for every purpose: it is redacted wherever it appears in a key path, a suggestion
-holding it is stored too, and, when a full location names it, its repeats elsewhere (a comment, a key) are
-`elsewhere` items (a suggestion converted by its ID lists them when it looks like a secret, as any value). An attach entry at a
+holding it is stored too (one equal to a short or all-digit value is an `elsewhere` item instead), and its repeats
+elsewhere (a value, a comment, a key) are `elsewhere` items, whichever form chose it (`all`, an ID or a location). An attach entry at a
 suggestion that `--convert` stores does nothing in that run, with the note
 `(--convert stores this value as a secret in this run)` (`reason` `convert-option`). Under an entry at a setting key, a
 value a full location names that isn't a suggestion (one left in place for `marker-text`, a value with a secret's shape
@@ -1527,6 +1537,27 @@ you, `backup-left`, `original-at-backup`, `replace-unknown`, `temporary-left`, `
 `possiblySettings` and `summary`; an `elsewhere` item also has `repeats`. A real run's `items` may hold `attached` items, and its `notes` the field codes
 (`field-kept`, `field-name-collision`, `field-skipped-name`, `field-skipped-value`, `field-skipped-label`,
 `field-skipped-secret`, `field-skipped-cap`).
+
+**Explaining the report (`-v`).** `tswap -v extract …` (the global flag, before the command) explains each item: under
+its line a `why:` line names every rule that hit it, such as `why: key word "token" (K)`, `why: random-looking value
+(entropy)`, `why: a secret's known shape (V)`, `why: capability URL (C)`, `why: Kubernetes Secret data`, `why: equal to
+the value stored at values.yaml:12:9` (the value another line of this run stores, by its file, line and column as read)
+or `why: equal to a vault value (NAME)`, `chosen with --convert`, and an exclusion as well (`excluded: built-in last word
+"name"`, `excluded: operator exclude_keys "WORD"`, `excluded: a value exclusion`). A setting's suggestion gets one too,
+and so does a setting an attach entry keeps (attached or would-attach). A setting stored because it holds a value this
+run stores or the vault holds says so: `revived from a setting: holds the value at values.yaml:3:11` (where the first
+line holding that value is) or `revived from a setting: holds a vault value (NAME)`.
+A value a rule hit that ended with no item is listed as a `silenced:` line naming the hit and what silenced it: a K-only
+silencer (a placeholder, a configuration word, a count, a template action, a duration, a quoted boolean, a reference to
+a Secret) or an exclusion whose row is silent. The explanation names rules only, never a value or any part of one (no
+prefix, URL, host or length); a key word or exclusion word is printed as the key path prints it, so one that is or holds
+a stored value is `[key]`, and a vault name as an item's name is. With `--json`, each item and suggestion gains a `why`
+object (`hits` as `k`, `v`, `entropy`, `kubernetes`, `capability-url`, `capability-word`, `fallback`, `f`, `chosen`;
+`keyWords`; `row`; `exclusionWord`; `equalTo` with `path`, `line` and `column`; `equalToVault`; `revivedBy` with
+`path`, `line` and `column`; `revivedByVault`; `silencedBy`; `basis` for an item no hit decides alone), an `attached` or
+`would-attach` item its setting's, and the report a `silenced` array. Without `-v` the report is as before. During an
+extract run, `-v`'s own lines (the hardware-key progress, test mode's line) go to stderr, so stdout with `--json` is one
+JSON document.
 
 **Exit codes.** 1: a usage error, sudo, a missing path, a rules file that isn't valid, the vault, a vault write that failed, or an internal error; nothing is written (stdout stays empty). 3: a value is
 (or would be) left in place, a backup is left beside a file, or a failure after the vault write. 2: otherwise, a

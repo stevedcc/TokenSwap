@@ -134,7 +134,10 @@ internal sealed class ExtractCommand : ICliCommand
                 var vault = new ExtractVaultView(view, keys, matcher, attachKey);
                 var who = FieldWhoSource.Current(ctx, "extract");
                 var request = new ExtractRequest(paths, ctx.Env.CurrentDirectory(), prefix, Facts, line => ctx.Console.Error.WriteLine(line))
-                    { Vault = vault, RealRun = !dryRun, Who = who, AttachWho = id => FieldWhoSource.Current(ctx, "extract:" + id), Convert = convert };
+                    {
+                        Vault = vault, RealRun = !dryRun, Who = who, AttachWho = id => FieldWhoSource.Current(ctx, "extract:" + id), Convert = convert,
+                        Explain = ctx.Verbose,
+                    };
                 var result = ExtractScan.Run(request);
                 planned = result.Planned;
                 // Brief B5d (#557), decision 6: on a terminal, the suggestions may be chosen; the scan then runs again with
@@ -151,7 +154,7 @@ internal sealed class ExtractCommand : ICliCommand
                 }
                 ResultObserverForTests?.Invoke(result);
                 // D1.10: the whole report rendered before anything is written: as a real run prints it if every write succeeds.
-                var report = Render(result, json, new Rendering(!dryRun, null), 1);
+                var report = Render(result, json, new Rendering(!dryRun, null) { Verbose = ctx.Verbose }, 1);
                 if (dryRun)
                 {
                     flushed = true;
@@ -235,7 +238,8 @@ internal sealed class ExtractCommand : ICliCommand
             }
             ExtractWrite.WriteFiles(result.Rewrites, Facts, writes);
             var final = Apply(result, writes);
-            var report = Render(final, json, new Rendering(true, writes.ToDictionary(w => w.Rewrite.File.Entry)) { RedactName = matcher.RedactName }, 2);
+            var report = Render(final, json, new Rendering(true, writes.ToDictionary(w => w.Rewrite.File.Entry))
+                { RedactName = matcher.RedactName, Verbose = ctx.Verbose }, 2);
             printing = true;
             foreach (var line in report)
                 ctx.Console.Out.WriteLine(line);
@@ -303,6 +307,9 @@ internal sealed class ExtractCommand : ICliCommand
     {
         /// <summary>D10.4 (MiMo r5 I-2): a group name goes through the vault matcher's RedactName.</summary>
         public Func<string, string> RedactName { get; init; } = static n => n;
+
+        /// <summary>Brief B5g (#557), item 0: <c>-v</c>: each item's explanation and the silenced values.</summary>
+        public bool Verbose { get; init; }
     }
 
     /// <summary>The report as lines: the text report, or the one JSON document.</summary>
@@ -523,7 +530,9 @@ internal sealed class ExtractCommand : ICliCommand
             items = [.. items.Where(i => i.Reason is not ItemReasons.Elsewhere || repeats.ContainsKey(i))];
             var notes = result.Notes.Where(n => n.File == file).ToList();
             var fileLines = rendering.Writes is { } writes && writes.TryGetValue(entry, out var write) ? FileLines(file, write, rendering).ToList() : [];
-            if (items.Count == 0 && notes.Count == 0 && fileLines.Count == 0)
+            // Brief B5g (#557), item 0: with -v, the values a rule hit that ended with no item.
+            var silenced = rendering.Verbose ? result.Silenced.Where(x => x.File.Entry == entry).ToList() : [];
+            if (items.Count == 0 && notes.Count == 0 && fileLines.Count == 0 && silenced.Count == 0)
                 continue;
             // GLM r5 M-1: a file's own lines come before its items.
             foreach (var line in fileLines)
@@ -531,13 +540,17 @@ internal sealed class ExtractCommand : ICliCommand
             yield return ReportTemplates.Fill(ReportTemplates.FileHeader, file.DisplayPath);
             var lines = items.Select(i => (Line: i.Line, Column: i.Column, Text: (IEnumerable<string>)
                     [repeats.TryGetValue(i, out var group) ? RepeatsLine(group, rendering.Real, l => LineOf(result, rendering, file, l))
-                        : ItemLine(i, rendering.Real, LineOf(result, rendering, file, i.Line)), .. result.WouldAttach.Where(w => w.Setting == i).Select(w =>
+                        : ItemLine(i, rendering.Real, LineOf(result, rendering, file, i.Line)),
+                        .. WhyLines(i, repeats.GetValueOrDefault(i), rendering, l => LineOf(result, rendering, file, l)),
+                        .. result.WouldAttach.Where(w => w.Setting == i).Select(w =>
                         ReportTemplates.Fill(ReportTemplates.WouldAttach, w.TargetName, w.Field)),
                         // Brief B3b (#171), D7: an attached item's surviving attachments.
                         .. result.Attached.Where(a => ReferenceEquals(a.Setting, i)).Select(a =>
                             ReportTemplates.Fill(ReportTemplates.AttachedTo, a.TargetName, a.Field))]))
                 .Concat(notes.Where(n => n.Line is not null).Select(n => (Line: n.Line!.Value, Column: int.MaxValue, Text: (IEnumerable<string>)
                     [NoteLine(n, LineOf(result, rendering, file, n.Line!.Value))])))
+                .Concat(silenced.Select(x => (Line: x.Line, Column: x.Column, Text: (IEnumerable<string>)
+                    [ReportTemplates.Fill(ReportTemplates.SilencedLine, LineOf(result, rendering, file, x.Line), x.KeyPathText, x.Why.Text())])))
                 .OrderBy(l => l.Line).ThenBy(l => l.Column);
             foreach (var line in lines.SelectMany(l => l.Text))
                 yield return line;
@@ -553,6 +566,8 @@ internal sealed class ExtractCommand : ICliCommand
                 // Brief B5b (#557), item 1: nothing is stored, so no name; the rule line or one note; then its would-attach lines.
                 yield return ReportTemplates.Fill(string.Format(ReportTemplates.SettingLine, suggestion.Shape), suggestion.Item.File.DisplayPath,
                     LineOf(result, rendering, suggestion.Item.File, suggestion.Item.Line), suggestion.LocationKey);
+                if (rendering.Verbose && suggestion.Item.Why is { } why)
+                    yield return ReportTemplates.Fill(ReportTemplates.WhyLine, why.Text());
                 yield return suggestion.RuleEntry is { } entry ? ReportTemplates.Fill(ReportTemplates.RuleLine, entry)
                     : suggestion.RuleNote == ReportTemplates.NoTargetNote ? ReportTemplates.NoTargetLine
                     : string.Format(ReportTemplates.RuleNoteLine, suggestion.RuleNote);
@@ -584,6 +599,38 @@ internal sealed class ExtractCommand : ICliCommand
         if (RulesLine(result.OperatorRules) is { } rulesLine)
             yield return rulesLine;
     }
+
+    /// <summary>
+    /// Brief B5g (#557), item 0: with <c>-v</c>, an item's <c>why:</c> line; under a collapsed elsewhere line, one line per
+    /// repeat, with its line.
+    /// </summary>
+    private static IEnumerable<string> WhyLines(ExtractItem item, List<ExtractItem>? group, Rendering rendering, Func<int, int> lineOf)
+    {
+        if (!rendering.Verbose)
+            yield break;
+        if (group is null)
+        {
+            if (item.Why is { } why)
+                yield return ReportTemplates.Fill(ReportTemplates.WhyLine, why.Text());
+            yield break;
+        }
+        foreach (var repeat in group)
+            if (repeat.Why is { } why)
+                yield return ReportTemplates.Fill(ReportTemplates.WhyRepeatLine, lineOf(repeat.Line), why.Text());
+    }
+
+    /// <summary>Brief B5g (#557), item 0: an explanation in <c>--json</c> (rendered texts only, never a value).</summary>
+    private static ExtractWhyJson WhyJson(Explanation why) =>
+        new([.. why.HitList], [.. why.KeyWords.Select(k => k.Text)], Explanation.RowName(why.Row))
+        {
+            ExclusionWord = why.ExclusionWord?.Text,
+            EqualTo = why.EqualTo is { } at ? new ExtractEqualToJson(at.Path.Text, at.Line, at.Column) : null,
+            EqualToVault = why.EqualToVault?.Text,
+            RevivedBy = why.RevivedBy is { } by ? new ExtractEqualToJson(by.Path.Text, by.Line, by.Column) : null,
+            RevivedByVault = why.RevivedByVault?.Text,
+            SilencedBy = why.Silencer,
+            Basis = why.Basis,
+        };
 
     private static string NoteLine(ExtractNote note, int line)
     {
@@ -725,6 +772,13 @@ internal sealed class ExtractCommand : ICliCommand
             yield return Note("temporary-left", new ExtractCopiesJson(null, S(o.Temporary), null));
     }
 
+    /// <summary>
+    /// Brief B5g (#557), item 0: with -v, an item's why (an attached or would-attach item carries its setting item's; the
+    /// final review's fix 2).
+    /// </summary>
+    private static ExtractWhyJson? WhyOf(ExtractItem item, Rendering rendering) =>
+        rendering.Verbose && item.Why is { } why ? WhyJson(why) : null;
+
     private static ExtractReport Json(ExtractScanResult result, Rendering rendering)
     {
         var c = Counts(result);
@@ -742,7 +796,7 @@ internal sealed class ExtractCommand : ICliCommand
             {
                 foreach (var a in result.Attached.Where(a => ReferenceEquals(a.Setting, i)))
                     items.Add(new ExtractItemJson(i.File.DisplayPath.Text, line, i.Column, i.KeyPathText.Text, i.Document, i.Duplicate,
-                        "attached", null, a.TargetName.Text, null, null, a.Field.Text));
+                        "attached", null, a.TargetName.Text, null, null, a.Field.Text) { Why = WhyOf(i, rendering) });
                 continue;
             }
             // Brief B5b (#557), item 1: a setting is no item (it is in possiblySettings); its would-attach items stay.
@@ -750,7 +804,7 @@ internal sealed class ExtractCommand : ICliCommand
             {
                 foreach (var w in result.WouldAttach.Where(w => w.Setting == i))
                     items.Add(new ExtractItemJson(i.File.DisplayPath.Text, line, i.Column, i.KeyPathText.Text, i.Document, i.Duplicate,
-                        "would-attach", null, w.TargetName.Text, null, null, w.Field.Text));
+                        "would-attach", null, w.TargetName.Text, null, null, w.Field.Text) { Why = WhyOf(i, rendering) });
                 continue;
             }
             items.Add(new ExtractItemJson(i.File.DisplayPath.Text, line, i.Column, i.KeyPathText.Text,
@@ -758,10 +812,11 @@ internal sealed class ExtractCommand : ICliCommand
                 i.Name is null || i.Reason is ItemReasons.Elsewhere ? null : i.Reused, i.Action is ItemAction.LeftInPlace || i.Reason == EmbeddedConfig.Reason ? i.Reason : null, null)
             {
                 Repeats = i.Reason is ItemReasons.Elsewhere ? repeats[(i.File.Entry, i.SecretName ?? "")] : null,
+                Why = WhyOf(i, rendering),
             });
             foreach (var w in result.WouldAttach.Where(w => w.Setting == i))
                 items.Add(new ExtractItemJson(i.File.DisplayPath.Text, line, i.Column, i.KeyPathText.Text, i.Document, i.Duplicate,
-                    "would-attach", null, w.TargetName.Text, null, null, w.Field.Text));
+                    "would-attach", null, w.TargetName.Text, null, null, w.Field.Text) { Why = WhyOf(i, rendering) });
         }
         var notes = result.Notes.Select(n => n.Code == ExtractFields.ConsumersSkipped
             ? new ExtractNoteJson(n.Code, n.File.DisplayPath.Text, LineOf(result, rendering, n.File, n.Line!.Value), n.KeyPathText.Text, n.Document,
@@ -777,9 +832,15 @@ internal sealed class ExtractCommand : ICliCommand
                     notes.AddRange(OutcomeNotes(file, write));
         var settings = result.Suggestions.Select(x => new ExtractSettingJson(x.Item.File.DisplayPath.Text,
             LineOf(result, rendering, x.Item.File, x.Item.Line), x.Item.KeyPathText.Text, x.Item.Document, x.Item.Duplicate, x.TargetName?.Text, x.Shape,
-            x.Rule, x.RuleNote) { Id = x.Id, Convert = "--convert " + x.Id }).ToList();
+            x.Rule, x.RuleNote) { Id = x.Id, Convert = "--convert " + x.Id, Why = rendering.Verbose && x.Item.Why is { } why ? WhyJson(why) : null }).ToList();
+        // Brief B5g (#557), item 0: with -v, the silenced values (the member is omitted without).
+        var silenced = rendering.Verbose
+            ? result.Silenced.Select(x => new ExtractSilencedJson(x.File.DisplayPath.Text, LineOf(result, rendering, x.File, x.Line), x.Column,
+                x.KeyPathText.Text, x.Document, x.Duplicate, WhyJson(x.Why))).ToList()
+            : null;
         return new ExtractReport(!rendering.Real, result.GitWorkTree, result.OperatorRules.StatusText, result.OperatorRules.Reason, files, items, notes,
-            settings, new ExtractSummaryJson(c.Converted, c.New, c.Reused, c.LeftInPlace, c.NotStored, c.Suspicious, c.FilesRead, c.FilesNotRead, c.Other));
+            settings, new ExtractSummaryJson(c.Converted, c.New, c.Reused, c.LeftInPlace, c.NotStored, c.Suspicious, c.FilesRead, c.FilesNotRead, c.Other))
+            { Silenced = silenced };
     }
 
     // ------------------------------------------------------------------ extract rule

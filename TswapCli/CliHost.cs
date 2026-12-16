@@ -63,8 +63,11 @@ internal static class CliHost
             //   TSWAP_TEST_SUDO_BYPASS=1 — skips RequireSudo so tests exercise export/import as non-root
             //   (TSWAP_TEST_KEY also selects the simulated TPM/Secure Enclave backend; see HardwareServices.)
             var testKey = HardwareServices.ReadTestKey(getEnv);
+            // Brief B5g (#557), item 0: extract's -v explains its report on stdout (with --json, stdout is one JSON
+            // document), so its -v diagnostics (this line, the hardware-key progress) go to stderr.
+            var diagnostics = env.CommandArgs is ["extract", ..] ? console.Error : console.Out;
             if (testKey is not null && env.Verbose)
-                console.Out.WriteLine("[TEST MODE] Using TSWAP_TEST_KEY — YubiKey, TPM and Secure Enclave operations simulated");
+                diagnostics.WriteLine("[TEST MODE] Using TSWAP_TEST_KEY — YubiKey, TPM and Secure Enclave operations simulated");
             bool sudoBypass = false;
 #if DEBUG
             sudoBypass = getEnv("TSWAP_TEST_SUDO_BYPASS") == "1";
@@ -78,7 +81,7 @@ internal static class CliHost
             // for the key instead of colliding with this one. Its path is resolved at the first take only.
             var hardwareLock = HardwareLock(testKey, getEnv, () => CliEnvironment.YubiKeyLockPath(getEnv, isPrivileged), console.Error,
                 time, owner ?? DirectoryOwnerMatcher.Default);
-            var yubiKeys = YubiKeyService(testKey, hardwareLock, env.Verbose ? console.Out : null, console.Error);
+            var yubiKeys = YubiKeyService(testKey, hardwareLock, env.Verbose ? diagnostics : null, console.Error);
             // Additional hardware backends (TPM on Windows/Linux, Apple Secure Enclave on macOS, or
             // their simulated stand-ins in test mode) register via the additionalBackends argument;
             // the YubiKey backend is always present and VaultUnlocker picks the right one from

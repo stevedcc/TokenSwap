@@ -329,6 +329,15 @@ public class EndToEndTests : IClassFixture<TswapBinaryFixture>, IDisposable
                     });
             }
             Assert.DoesNotContain("-Q7", stdout + stderr);
+
+            // Brief B5g (#557), item 0: with -v, stdout is still one JSON document (the [TEST MODE] line goes to stderr),
+            // and the explanations hold no value.
+            var (vExit, vStdout, vStderr) = RunTswapIn(dir, "-v", "extract", "--dry-run", "--json", ".");
+            Assert.True(vExit == 3, $"exit {vExit}: {vStderr}");
+            var verbose = System.Text.Json.JsonDocument.Parse(vStdout).RootElement;
+            Assert.True(verbose.GetProperty("items").EnumerateArray().All(i => i.TryGetProperty("why", out _)), "an item without its why");
+            Assert.Contains("[TEST MODE]", vStderr);
+            Assert.DoesNotContain("-Q7", vStdout + vStderr);
         }
         finally
         {

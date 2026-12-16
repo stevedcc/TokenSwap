@@ -60,7 +60,50 @@ public sealed record AckJson(string Time, string Machine, [property: JsonIgnore(
 /// <summary>Brief T72b (#171), D11: <c>extract --dry-run --json</c>, one object.</summary>
 public sealed record ExtractReport(bool DryRun, bool GitWorkTree, string OperatorRules, string? OperatorRulesReason,
     List<ExtractFileJson> Files, List<ExtractItemJson> Items, List<ExtractNoteJson> Notes, List<ExtractSettingJson> PossiblySettings,
-    ExtractSummaryJson Summary);
+    ExtractSummaryJson Summary)
+{
+    /// <summary>Brief B5g (#557), item 0: with <c>-v</c>, the values a rule hit that ended with no item (omitted without).</summary>
+    public List<ExtractSilencedJson>? Silenced { get; init; }
+}
+
+/// <summary>
+/// Brief B5g (#557), item 0: why an item is one, or why a value a rule hit is not (<c>-v</c> only). Rules only, never a
+/// value: <paramref name="Hits"/> the hits' stable names (k, v, entropy, kubernetes, capability-url, capability-word,
+/// fallback, f, chosen), <paramref name="KeyWords"/> the K words as the key path prints them, <paramref name="Row"/> the
+/// table row (none, value-exclusion, operator-exclusion, built-in-exclusion).
+/// </summary>
+public sealed record ExtractWhyJson(List<string> Hits, List<string> KeyWords, string Row)
+{
+    /// <summary>The exclusion row's word (operator or built-in), as the key path prints it.</summary>
+    public string? ExclusionWord { get; init; }
+
+    /// <summary>An F hit's value as this run stores it elsewhere.</summary>
+    public ExtractEqualToJson? EqualTo { get; init; }
+
+    /// <summary>An F hit's value as the vault holds it: the secret's name, as an item's name prints.</summary>
+    public string? EqualToVault { get; init; }
+
+    /// <summary>
+    /// The final review's fix 2: a setting revived by a value this run stores or flags: where the first scalar holding it
+    /// is (never the value).
+    /// </summary>
+    public ExtractEqualToJson? RevivedBy { get; init; }
+
+    /// <summary>The final review's fix 2: a setting revived by a vault value: the secret's name, as an item's name prints.</summary>
+    public string? RevivedByVault { get; init; }
+
+    /// <summary>The K-only silencer (placeholder, configuration-word, count, template, duration, quoted-boolean, reference).</summary>
+    public string? SilencedBy { get; init; }
+
+    /// <summary>setting, comment, elsewhere, embedded-config, undecodable or short-repeat; omitted for an item its hits decide.</summary>
+    public string? Basis { get; init; }
+}
+
+/// <summary>Brief B5g (#557), item 0: where the value an F hit equals is stored in this run (its line as read).</summary>
+public sealed record ExtractEqualToJson(string Path, int Line, int Column);
+
+/// <summary>Brief B5g (#557), item 0: a value a rule hit that ended with no item, and why.</summary>
+public sealed record ExtractSilencedJson(string Path, int Line, int Column, string KeyPath, int Document, int Duplicate, ExtractWhyJson Why);
 
 /// <param name="Status"><c>converted</c>, <c>unchanged</c> or <c>not-read</c>.</param>
 public sealed record ExtractFileJson(string Path, string Status, string? Reason, int? Line, int? Column);
@@ -71,6 +114,9 @@ public sealed record ExtractItemJson(string Path, int Line, int Column, string K
 {
     /// <summary>Brief B5f (#557), item A: on an <c>elsewhere</c> item, the number of its value's repeats in its file.</summary>
     public int? Repeats { get; init; }
+
+    /// <summary>Brief B5g (#557), item 0: with <c>-v</c>, why it is an item (omitted without).</summary>
+    public ExtractWhyJson? Why { get; init; }
 }
 
 /// <param name="Code"><c>attach-refused</c>, or B3a's <c>consumers-skipped</c> (with <paramref name="Name"/>, no reason), or one of B3b's seven
@@ -101,6 +147,9 @@ public sealed record ExtractSettingJson(string Path, int Line, string KeyPath, i
 
     /// <summary>Brief B5d (#557), decision 1: the option that would store it (<c>--convert s-3f9a</c>).</summary>
     public string Convert { get; init; } = "";
+
+    /// <summary>Brief B5g (#557), item 0: with <c>-v</c>, why it is a suggestion (omitted without).</summary>
+    public ExtractWhyJson? Why { get; init; }
 }
 
 public sealed record ExtractSummaryJson(int Converted, int New, int Reused, int LeftInPlace, int NotStored, int Suspicious, int FilesRead,

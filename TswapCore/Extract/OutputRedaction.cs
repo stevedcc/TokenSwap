@@ -423,6 +423,12 @@ public sealed class OutputRedaction
         return Finish(parts, masked, plainMasked, states.Contains(SegmentState.Plain), suffix, "[key]");
     }
 
+    /// <summary>
+    /// Brief B5g (#557), item 0: a key word (or an exclusion word) of an explanation, rendered as a one-segment key path is:
+    /// itself, or <c>[key]</c> when D7's comparisons match it (a word equal to or holding a stored value).
+    /// </summary>
+    public RedactedText KeyWord(string word) => KeyPath(Extract.KeyPath.Root.Append(new KeySegment(word, null)));
+
     private static void Add(List<RedactedPart> parts, StringBuilder masked, StringBuilder plainMasked, RedactedPartKind kind, string text,
         bool plainVisible)
     {

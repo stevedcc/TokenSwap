@@ -134,7 +134,11 @@ public class SettingShapesTests
     public void ARedactedParentSegment_NeverSuggested()
     {
         using var f = new ScanFixture();
-        Assert.Empty(Settings(f, "password: auth\nauth:\n  token: q9z\n  token_url: https://a.example\n"));
+        // Brief B5g (#557), item 1: the path holds a short stored value (auth), which no longer revives the setting; it is
+        // suggested with the never-suggest note (no rule).
+        var settings = Settings(f, "password: auth\nauth:\n  token: q9z\n  token_url: https://a.example\n");
+        Assert.Equal("[key].token_url", settings.Single().GetProperty("keyPath").GetString());
+        Assert.Equal(JsonValueKind.Null, settings.Single().GetProperty("rule").ValueKind);
     }
 
     [Fact]
@@ -359,7 +363,11 @@ public class SettingShapesTests
         f.Write("m.yaml", "x: hunter2\ny:\n  token: \"\"  # tswap: hunter2\n  token_url: https://a.example\n");
         Assert.Equal(JsonValueKind.Null, f.Json("m.yaml").GetProperty("possiblySettings").EnumerateArray().Single().GetProperty("name").ValueKind);
         f.Write("t.yaml", "token: token\nToken_url: https://a.example\n");
-        Assert.Empty(f.Json("t.yaml").GetProperty("possiblySettings").EnumerateArray());
+        // Brief B5g (#557), item 1: the field name holds a short stored value (token), which no longer revives the setting;
+        // it is suggested with its key path redacted and the never-suggest note (no rule).
+        var t = f.Json("t.yaml").GetProperty("possiblySettings").EnumerateArray().Single();
+        Assert.Equal("[key]", t.GetProperty("keyPath").GetString());
+        Assert.Equal(JsonValueKind.Null, t.GetProperty("rule").ValueKind);
     }
 
     [UnixFact(AttachIsUnix)]
@@ -395,8 +403,10 @@ public class SettingShapesTests
         Assert.Equal("[key].k", notInFile.GetProperty("keyPath").GetString());
 
         f.Write("t.yaml", "token: token\nToken_url: https://a.example\n");
-        var t = f.Json("t.yaml");
-        Assert.Empty(t.GetProperty("possiblySettings").EnumerateArray());
+        // Brief B5g (#557), item 1: a short stored value in the field name no longer revives the setting (see above).
+        var t = f.Json("t.yaml").GetProperty("possiblySettings").EnumerateArray().Single();
+        Assert.Equal("[key]", t.GetProperty("keyPath").GetString());
+        Assert.Equal(JsonValueKind.Null, t.GetProperty("rule").ValueKind);
     }
 
     [UnixFact(AttachIsUnix)]

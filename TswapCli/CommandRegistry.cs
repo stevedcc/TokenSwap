@@ -161,7 +161,8 @@ public static class CommandRegistry
         foreach (var c in Commands.Where(c => c.RequiresSudo))
             o.WriteLine($"  [sudo] {p} {c.HelpUsage,-13}    {c.Description}");
         o.WriteLine("\nCommands marked [sudo] require elevated privileges.");
-        o.WriteLine("Add -v or --verbose (before the command) for detailed output about the hardware keys.");
+        o.WriteLine("Add -v or --verbose (before the command) for detailed output about the hardware keys; for extract, it also");
+        o.WriteLine("explains each item (the rules that hit it, never a value) and lists the values a rule hit that were silenced.");
         o.WriteLine("\nEnvironment:");
         o.WriteLine("  TSWAP_CONFIG_DIR    the config folder to use (overrides everything below)");
         o.WriteLine("  Under sudo (sudo -i included), tswap uses the vault of the user who ran sudo:");

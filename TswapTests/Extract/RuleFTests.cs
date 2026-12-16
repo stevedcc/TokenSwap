@@ -92,7 +92,16 @@ public sealed class RuleFTests
         var run = Both(f, out var json, "a.yaml");
 
         Assert.Equal(3, run.Exit);
-        Assert.Equal([("note", "left-in-place", "excluded-shape", "templated", "vault")], Items(json));
+        // Brief B5g (#557), item 1: a short vault value repeated with no hit of its own is listed (elsewhere), not stored again.
+        Assert.Equal([("note", "left-in-place", "elsewhere", "templated", null)], Items(json));
+
+        // The final review's fix 3: a long one keeps the outcome before item 1 (stored, left in place: excluded-shape).
+        f.Machine.Ok("${LONG_TEMPLATED_VALUE}", "ingest", "templated-long");
+        f.Write("b.yaml", "note: ${LONG_TEMPLATED_VALUE}\n");
+        var longRun = Both(f, out var longJson, "b.yaml");
+        Assert.Equal(3, longRun.Exit);
+        ExtractVaultTests.NoValue(longRun, "long value exclusion", "${LONG_TEMPLATED_VALUE}");
+        Assert.Equal([("note", "left-in-place", "excluded-shape", "templated-long", "vault")], Items(longJson));
     }
 
     [Fact]
@@ -248,6 +257,13 @@ public sealed class RuleFTests
         Assert.Equal(cases.Count, items.Count);
         for (var i = 0; i < cases.Count; i++)
         {
+            // Brief B5g (#557), item 1: a short or all-digit value (no hit but F) is listed, not converted.
+            if (ShortValues.IsShortOrNumeric(cases[i].Value.TrimEnd()))
+            {
+                Assert.True(items[i].Reason == "elsewhere" && items[i].Reused is null, $"case {cases[i].Name}: a short repeat not listed");
+                Assert.True(items[i].Name == $"case-{i}", $"case {cases[i].Name}: another name");
+                continue;
+            }
             Assert.True(items[i].Reused == "vault", $"case {cases[i].Name}: not reused from the vault");
             Assert.True(items[i].Name == $"case-{i}", $"case {cases[i].Name}: another name");
             Assert.True(items[i].Action == "converted" || items[i].Reason is "marker-text" or "excluded-shape", $"case {cases[i].Name}: {items[i].Reason}");
