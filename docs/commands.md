@@ -1372,6 +1372,23 @@ a quoted boolean (`"true"`, `'no'`, `"Off"`) and a count under a key such as `ma
 converted when only the key name matched.
 An exclusion never hides a value with a secret's shape: that is listed, left in place.
 
+**Why the key words stay strict.** Extract finds secrets three ways: a key whose words name a secret, in any
+casing (`password`, `apiToken`, `client_secret`, `dbpassword`), a value with a secret's shape or that looks random, and
+a value the vault already holds. The key-word list is kept short and matched by whole words on purpose. Real
+configuration is full of keys that mention a secret without holding one: `tokenExpiration`, `passwordPolicy`,
+`existingSecret`, `secretName`, `authType`, `bypass`. Loose matching turns each of those into an item, and a report
+of hundreds of items stops being read, which is how a real secret gets missed. Measured on 464 public Helm
+`values*.yaml` files from 37 repositories (#557): 0.4.0-rc.1 reported 2,296 items; after tightening the words and
+exclusions, 264. Over the same time, a seeded copy of those charts, with 385 realistic secrets planted under
+conventional key names and in secret shapes, went from 380 converted (4 missed, 1 only suspicious) to all 385:
+strict matching cut the noise without losing secrets.
+
+So extract does not catch a weak secret under an unusual name (`adminPw: Summer2024`: no secret word, no secret
+shape), nor a secret put together inside a template (`{{ printf "%s%s" .Values.a .Values.b }}`). Use conventional
+key names for secrets; they are what other tools look for too. When extract misses one, store it yourself
+(`tswap ingest NAME`, or `--convert` its location on a later run), and every later run then finds it by value,
+under any key, and converts it or lists it.
+
 **What stays in place, and why.** A value that would be stored but can't be written back yet is listed as left in
 place, with the reason: a literal or folded block, a position (a sequence entry, a value with an anchor or tag, a
 value on its own line, a document root), a flow collection, marker-shaped text on its line (an `environment` or
