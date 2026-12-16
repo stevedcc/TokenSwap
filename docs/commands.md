@@ -1372,22 +1372,30 @@ a quoted boolean (`"true"`, `'no'`, `"Off"`) and a count under a key such as `ma
 converted when only the key name matched.
 An exclusion never hides a value with a secret's shape: that is listed, left in place.
 
-**Why the key words stay strict.** Extract finds secrets three ways: a key whose words name a secret, in any
-casing (`password`, `apiToken`, `client_secret`, `dbpassword`), a value with a secret's shape or that looks random, and
-a value the vault already holds. The key-word list is kept short and matched by whole words on purpose. Real
-configuration is full of keys that mention a secret without holding one: `tokenExpiration`, `passwordPolicy`,
-`existingSecret`, `secretName`, `authType`, `bypass`. Loose matching turns each of those into an item, and a report
-of hundreds of items stops being read, which is how a real secret gets missed. Measured on 464 public Helm
-`values*.yaml` files from 37 repositories (#557): 0.4.0-rc.1 reported 2,296 items; after tightening the words and
-exclusions, 264. Over the same time, a seeded copy of those charts, with 385 realistic secrets planted under
-conventional key names and in secret shapes, went from 380 converted (4 missed, 1 only suspicious) to all 385:
-strict matching cut the noise without losing secrets.
+**Why the key words stay strict.** Extract finds secrets mainly by key words: a key whose words name a secret, in
+any casing (`password`, `apiToken`, `client_secret`), words run together included (`dbpassword`). Beside that it finds
+values with a secret's shape, a Kubernetes Secret's values, capability URLs, and values the vault holds or the run
+stores (see What it finds and Reuse). Key words are where the noise comes from, so two things keep them strict. The
+list is short and matched by words, not fragments: `pass`, `pwd`, `pin` and `auth` count only whole, so `bypass`,
+`compass`, `oauth` and `dbpass` don't match. And a key word only says that a value may be a secret: real configuration
+is full of keys that hold a secret word and a setting (`tokenExpiration: 3600`, `existingSecret: my-secret`,
+`secretName: loki`, `authType: basic`), so the exclusions above decide what under a key word isn't one (settings,
+references, counts, durations, placeholders, configuration words). Without them a report runs to hundreds of items and
+stops being read, which is how a real secret gets missed. Measured on 464 public Helm `values*.yaml` files from 37
+repositories (#557): 0.4.0-rc.1 reported 2,296 items; 0.4.0-rc.2, with the exclusions and value rules added since,
+reports 264. Over the same time, a seeded copy of those charts, with 385 realistic secrets planted under conventional
+key names and in secret shapes, went from 380 converted (4 missed, 1 only suspicious) to all 385; the 4 misses were
+one-word keys (`accesskey`, `secretkey`), found once words run together counted. The exclusions don't catch every
+setting yet: `passwordPolicy: strong`, `authType: cookie` and a quoted number such as `tokenExpiration: "3600"` are
+still converted (#580). A dry run shows them, and [Taking a stored value back](#taking-a-stored-value-back) undoes one.
 
-So extract does not catch a weak secret under an unusual name (`adminPw: Summer2024`: no secret word, no secret
-shape), nor a secret put together inside a template (`{{ printf "%s%s" .Values.a .Values.b }}`). Use conventional
-key names for secrets; they are what other tools look for too. When extract misses one, store it yourself
-(`tswap ingest NAME`, or `--convert` its location on a later run), and every later run then finds it by value,
-under any key, and converts it or lists it.
+So extract does not catch a weak secret under a name with no secret word (`adminPw: Summer2024`: `pw` is not a key
+word, and the value has no secret's shape), nor a secret put together from parts in a chart's templates
+(`{{ printf "%s%s" .Values.a .Values.b }}` in `templates/`, which extract doesn't read, with parts such as `a: hunter`
+under keys with no secret word). Use conventional key names for secrets: they are what other tools look for too. A
+repository that names its secrets its own way can add its words to `.tswap/detection.json` (`key_words` only; see The
+operator's rules). When extract misses a single value, store it yourself (`tswap ingest NAME`, or `--convert` its
+location on a later run), and every later run then finds it by value, under any key, and converts it or lists it.
 
 **What stays in place, and why.** A value that would be stored but can't be written back yet is listed as left in
 place, with the reason: a literal or folded block, a position (a sequence entry, a value with an anchor or tag, a
