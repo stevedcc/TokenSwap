@@ -200,9 +200,14 @@ public sealed class MetamorphicTests(ITestOutputHelper output)
 
     /// <summary>Final review GLM I2: a suggestion's rule text names its file and document; the comparison masks both.</summary>
     [Fact]
-    public void ASuggestionsRuleText_IsComparedWithoutItsFileAndDocument() =>
+    public void ASuggestionsRuleText_IsComparedWithoutItsFileAndDocument()
+    {
         Assert.Equal("suggestion Url rule=sudo tswap extract rule add attach-setting '<path>#data.token_ttl[0]@<n>' note=-",
             Metamorphic.Masked("suggestion Url rule=sudo tswap extract rule add attach-setting '/tmp/tswap-gen-x/f0.yml#data.token_ttl[0]@2' note=-"));
+        // GLM R2-M3: a duplicated key path's location carries its duplicate ordinal too.
+        Assert.Equal("suggestion Url rule=sudo tswap extract rule add attach-setting '<path>#token_url@<n>' note=-",
+            Metamorphic.Masked("suggestion Url rule=sudo tswap extract rule add attach-setting '/tmp/tswap-gen-x/f0.yml#token_url@2~1' note=-"));
+    }
 
     /// <summary>
     /// Final review GLM I3: a Compose list entry's decided differences are its value part's: <c>DB_PASSWORD=null</c> plain

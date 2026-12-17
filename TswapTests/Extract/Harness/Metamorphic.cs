@@ -296,8 +296,8 @@ internal static class Metamorphic
 
     private static readonly Regex Reused = new(@" reused=\S+", RegexOptions.CultureInvariant);
 
-    /// <summary>A suggestion rule's file path and document (<c>'path#key@n'</c>): a location, so masked as <c>reused</c> is (GLM I2).</summary>
-    private static readonly Regex RuleLocation = new(@"(attach-setting ')[^#']*#([^']*)@[0-9]+'", RegexOptions.CultureInvariant);
+    /// <summary>A suggestion rule's file path, document and duplicate ordinal (<c>'path#key@n'</c>, <c>'path#key@n~m'</c>): a location, so masked as <c>reused</c> is (GLM I2).</summary>
+    private static readonly Regex RuleLocation = new(@"(attach-setting ')[^#']*#([^']*?)@[0-9]+(?:~[0-9]+)?'", RegexOptions.CultureInvariant);
 
     /// <summary>A fact as the comparison sees it: <c>reused</c> removed, a rule's path and document masked.</summary>
     public static string Masked(string fact) => RuleLocation.Replace(Reused.Replace(fact, ""), "$1<path>#$2@<n>'");
