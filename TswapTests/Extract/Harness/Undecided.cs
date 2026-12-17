@@ -173,10 +173,12 @@ internal static class Undecided
         new("a short secret value inside a setting's value makes the setting never suggested (here quoted 'n', a secret, against plain n, a boolean, in thanos.yaml)",
             Metamorphic.Quoting.Name,
             "SettingShapes.NeverSuggest (SettingShapes.cs:313-324: HoldsKnownValue finds the run's stored values in the setting's value, a short one "
-            + "as a substring, not T30's whole token) meets the plain-only null/boolean exclusion; found at 100k runs (seed 143832797)",
+            + "as a substring, not T30's whole token) meets the plain-only null/boolean exclusion; found at 100k runs (seed 143832797). "
+            + "Round 4 (GLM R4-M2): the member must be stored on one side only, its stored value being what NeverSuggest finds",
             (p, sides) => OnlyRuleNoteDiffers(p)
                 && sides.Before.Scalars().Any(s => s.Scalar.Id != p.Id && s.Scalar.Text.Length is > 0 and < 8 && p.Match.Contains(s.Scalar.Text, StringComparison.OrdinalIgnoreCase)
-                    && sides.StylesBefore.TryGetValue(s.Scalar.Id, out var b) && sides.StylesAfter.TryGetValue(s.Scalar.Id, out var a) && b.Style != a.Style))
+                    && sides.StylesBefore.TryGetValue(s.Scalar.Id, out var b) && sides.StylesAfter.TryGetValue(s.Scalar.Id, out var a) && b.Style != a.Style
+                    && Metamorphic.StoredOnOneSide(sides, s.Scalar.Id)))
         {
             Example = "f0.yml: auth-issuer: thanos.yaml\n---\nauth: n, then \"thanos.yaml\" and 'n': \"(no secret beside it to attach to)\", then "
                 + "\"(no rule can be printed for this location)\"",

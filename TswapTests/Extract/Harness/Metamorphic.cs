@@ -439,7 +439,6 @@ internal static class Metamorphic
     private static bool Targets(Pair p, Pair c)
     {
         static bool Suggestion(string f) => f.StartsWith("suggestion ", StringComparison.Ordinal);
-        static bool Stored(IReadOnlyList<string> facts) => facts.Any(f => f.StartsWith("item ", StringComparison.Ordinal) && f.Contains(" stored=True ", StringComparison.Ordinal));
         if (p.File.Length == 0 || p.File != c.File || p.Id == c.Id
             || !p.FactsBefore.Where(f => !Suggestion(f)).SequenceEqual(p.FactsAfter.Where(f => !Suggestion(f))))
             return false;
@@ -448,6 +447,14 @@ internal static class Metamorphic
         static bool Printed(List<string> s) => s.Count == 1 && s[0].Contains(" rule=sudo tswap extract rule add attach-setting ", StringComparison.Ordinal);
         return ((NoTarget(before) && Printed(after)) || (Printed(before) && NoTarget(after))) && Stored(c.FactsBefore) != Stored(c.FactsAfter);
     }
+
+    /// <summary>Whether a model id's facts show an item of it stored.</summary>
+    public static bool Stored(IEnumerable<string> facts) =>
+        facts.Any(f => f.StartsWith("item ", StringComparison.Ordinal) && f.Contains(" stored=True ", StringComparison.Ordinal));
+
+    /// <summary>Whether <paramref name="id"/> is stored on one side of a rewrite only.</summary>
+    public static bool StoredOnOneSide(Sides sides, int id) =>
+        Stored(sides.PBefore.ByModel.GetValueOrDefault(id) ?? []) != Stored(sides.PAfter.ByModel.GetValueOrDefault(id) ?? []);
 
     /// <summary>The root rule of an explanation (a knock-on's cause's rule).</summary>
     public static string Root(string explained) =>

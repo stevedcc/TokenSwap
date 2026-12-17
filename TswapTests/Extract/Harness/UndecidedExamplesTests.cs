@@ -191,6 +191,25 @@ public sealed class UndecidedExamplesTests(ITestOutputHelper output)
         Assert.False(quirk.Matches(pair with { Text = "server.pem" }, Sides(Run(GenStyle.Plain, GenStyle.Plain), Run(GenStyle.Double, GenStyle.Single))));
     }
 
+    /// <summary>
+    /// Round 4 (GLM R4-M2): the mechanism is the short member becoming stored on one side only (its stored value is what
+    /// NeverSuggest finds in the setting's value). 'n' quoted on both sides ("n" then 'n') changes its style but is stored
+    /// on both: the same pair over those runs is not the quirk.
+    /// </summary>
+    [Fact]
+    public void ANeverSuggestedDifference_WithTheMemberStoredOnBothSides_IsNotTheQuirk()
+    {
+        GenRun Run(GenStyle setting, GenStyle member)
+        {
+            _id = 0;
+            return new GenRun { Seed = 10, Files = [F("f0.yml", D(E("auth-issuer", "thanos.yaml", setting, "file-name")), D(E("auth", "n", member, "bool")))] };
+        }
+        var pair = Assert.Single(Compare(Metamorphic.Quoting, Run(GenStyle.Plain, GenStyle.Plain), Run(GenStyle.Double, GenStyle.Single)), d => d.Pair.Text == "thanos.yaml").Pair;
+        var quirk = Quirk(Metamorphic.Quoting.Name, "a short secret value inside a setting's value");
+
+        Assert.False(quirk.Matches(pair, Sides(Run(GenStyle.Plain, GenStyle.Double), Run(GenStyle.Double, GenStyle.Single))));
+    }
+
     /// <summary>Property 2: a value stored only as a suspicious key; its copy elsewhere has no item (seed 4276260).</summary>
     [Fact]
     public void AValueStoredOnlyAsASuspiciousKey_HasItsCopyUnlisted_AsTheQuirkSays()
