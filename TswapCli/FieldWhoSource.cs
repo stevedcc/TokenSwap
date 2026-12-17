@@ -18,7 +18,7 @@ public static class FieldWhoSource
     public static FieldWho Current(CommandContext ctx, string? by)
     {
         var label = by is null ? null : ValidateBy(by);
-        var origin = (ctx.Storage as RecordVaultStore ?? throw new TswapException("This command needs a record vault.")).ShortOriginId();
+        var origin = ctx.RecordStore.ShortOriginId();
         var user = ctx.UserLookup is { } lookup ? lookup() : SystemUser();
         return new FieldWho(origin, user,
             Elevated: ctx.SudoBypass || (ctx.ElevationLookup is { } elevation ? elevation() : Environment.IsPrivilegedProcess),
