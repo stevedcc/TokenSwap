@@ -28,8 +28,14 @@ internal static class Metamorphic
         /// <summary>The generator's value kind (<c>env:</c> for a Compose list entry, <c>inside:</c> for a value in longer text).</summary>
         public string Kind { get; init; } = "";
 
-        /// <summary>The file the generator wrote it in (100k review: a setting's target is beside it).</summary>
+        /// <summary>The file the generator wrote it in.</summary>
         public string File { get; init; } = "";
+
+        /// <summary>
+        /// The container a value is a direct child of, as its file, document and the container's ordinal there (round 4,
+        /// GLM R4-M1: production's targets are values of the same mapping, SettingShapes.cs:447); empty for a key or comment.
+        /// </summary>
+        public string Parent { get; init; } = "";
 
         /// <summary>What a rule reads: a Compose list entry's value part (after the first <c>=</c>), else the text (GLM I3).</summary>
         public string Match => Kind.StartsWith("env:", StringComparison.Ordinal) && Text.IndexOf('=') is >= 0 and var eq ? Text[(eq + 1)..] : Text;
@@ -376,6 +382,7 @@ internal static class Metamorphic
         var (pb, pa, sb, sa) = (sides.PBefore, sides.PAfter, sides.StylesBefore, sides.StylesAfter);
         var tb = Texts(before);
         var ta = Texts(after);
+        var parents = Parents(before);
         List<string> Facts(Projection p, int id) =>
             [.. (p.ByModel.GetValueOrDefault(id) ?? []).Select(Masked).Order(StringComparer.Ordinal)];
         var pairs = new List<Pair>();
@@ -390,7 +397,7 @@ internal static class Metamorphic
             if (fb.SequenceEqual(fa))
                 continue;
             pairs.Add(new Pair(id, text, what, sb.TryGetValue(id, out var x) ? x.Style : null, sa.TryGetValue(id, out var y) ? y.Style : null,
-                fb, fa, sb.TryGetValue(id, out var z) && z.Yaml && sa.TryGetValue(id, out var w) && w.Yaml) { Kind = kind, File = file });
+                fb, fa, sb.TryGetValue(id, out var z) && z.Yaml && sa.TryGetValue(id, out var w) && w.Yaml) { Kind = kind, File = file, Parent = parents.GetValueOrDefault(id, "") });
         }
         // Each pair: its rewrite's decided rule; then, to a fixed point, a knock-on of an explained pair by the generator's own
         // copy relation (MiMo M2): the same text (a repeat; an env entry by its value part), or a copy place (longer text, an
@@ -431,15 +438,42 @@ internal static class Metamorphic
         return (p.CopyPlace && Properties.Holds(p.Text, c.Copied)) || (c.CopyPlace && Properties.Holds(c.Text, p.Copied));
     }
 
+    /// <summary>Each value's container (<see cref="Pair.Parent"/>): its file, document and the container's ordinal in the document.</summary>
+    private static Dictionary<int, string> Parents(GenRun run)
+    {
+        var parents = new Dictionary<int, string>();
+        foreach (var f in run.Files)
+            for (var d = 0; d < f.Docs.Count; d++)
+            {
+                var ordinal = 0;
+                foreach (var node in GenRun.Nodes(f.Docs[d].Root))
+                {
+                    var children = node switch
+                    {
+                        GenMap m => m.Entries.Select(e => e.Value),
+                        GenSeq q => q.Items,
+                        _ => null,
+                    };
+                    if (children is null)
+                        continue;
+                    var parent = $"{f.Name}|d{d}|c{ordinal++}";
+                    foreach (var child in children.OfType<GenScalar>())
+                        parents[child.Id] = parent;
+                }
+            }
+        return parents;
+    }
+
     /// <summary>
     /// 100k review: a setting's knock-on through its target (B3b D2: a setting's rule is printed only when a secret beside
     /// it can be its target). <paramref name="p"/>'s facts differ only in its suggestion, one side "no secret beside it"
-    /// and the other a printed rule, and <paramref name="c"/>, in the same file, is stored on one side only.
+    /// and the other a printed rule, and <paramref name="c"/>, in the same mapping (round 4, GLM R4-M1: a target is a
+    /// value of the setting's own mapping, SettingShapes.cs:447), is stored on one side only.
     /// </summary>
-    private static bool Targets(Pair p, Pair c)
+    internal static bool Targets(Pair p, Pair c)
     {
         static bool Suggestion(string f) => f.StartsWith("suggestion ", StringComparison.Ordinal);
-        if (p.File.Length == 0 || p.File != c.File || p.Id == c.Id
+        if (p.Parent.Length == 0 || p.Parent != c.Parent || p.Id == c.Id
             || !p.FactsBefore.Where(f => !Suggestion(f)).SequenceEqual(p.FactsAfter.Where(f => !Suggestion(f))))
             return false;
         var (before, after) = (p.FactsBefore.Where(Suggestion).ToList(), p.FactsAfter.Where(Suggestion).ToList());

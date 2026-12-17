@@ -192,6 +192,25 @@ public sealed class MetamorphicTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// Round 4 (GLM R4-M1): a setting's target is a value of its own mapping (SettingShapes.cs:447), so the target
+    /// knock-on needs its cause there: a cause in the same file but another mapping is not one.
+    /// </summary>
+    [Fact]
+    public void ATargetKnockOn_NeedsItsCauseInTheSettingsOwnMapping()
+    {
+        var rule = "suggestion File rule=sudo tswap extract rule add attach-setting '<path>#authScope@<n>' note=-";
+        var noTarget = "suggestion File rule=- note=" + TswapCore.Extract.SettingShapes.NoTargetNote;
+        var setting = new Metamorphic.Pair(4, "server.pem", "value", GenStyle.Plain, GenStyle.Plain, [noTarget], [rule], true)
+            { File = "f1.yml", Parent = "f1.yml|d0|c0" };
+        var cause = new Metamorphic.Pair(2, "~", "value", GenStyle.Plain, GenStyle.Double, ["item Value Left stored=False "], ["item Value Convert stored=True "], true)
+            { File = "f1.yml", Parent = "f1.yml|d0|c0" };
+
+        Assert.True(Metamorphic.Targets(setting, cause));
+        Assert.False(Metamorphic.Targets(setting, cause with { Parent = "f1.yml|d0|c1" }));
+        Assert.False(Metamorphic.Targets(setting, cause with { Parent = "f1.yml|d1|c0" }));
+    }
+
+    /// <summary>
     /// 100k review (seed 671507443): a Kubernetes data value (MTM=) is the encoded copy of 13; quoting 13 under
     /// passwordRounds changes it (the quoted-number rule), and the data value's F hit with it: a knock-on through its
     /// decoded text.
