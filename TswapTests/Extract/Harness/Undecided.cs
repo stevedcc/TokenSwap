@@ -10,20 +10,20 @@ internal static class Undecided
 {
     public static readonly IReadOnlyList<KnownCase> Quirks =
     [
-        // quirk
         new("-v prints a file header for a file whose only lines are silenced values", 7,
             "brief B5g item 0's silenced lines (ExtractCommand.TextReport: a file with only silenced lines gets its header under -v)",
             (v, r) => v.Code is "text" && r.Outputs.ToDictionary(o => o.Label, o => o.Text) is var o
                 && Properties.WithoutEmptyHeaders(Properties.WithoutExplanations(o[v.Where + " -v"])) == o[v.Where])
         {
+            Tag = KnownTags.Quirk,
             Example = "webhook: ${ZQ9_VAR_1}   (a.yaml; with -v stdout starts \"a.yaml:\", without it has no header)",
         },
-        // quirk
         new("a revived setting's short or numeric value, once the vault holds it, is held back as a repeat (listed, not converted)", 4,
             "brief B5g item 1's net (ExtractScan.IsHeldRepeat) meets brief B5b item 1's revival: the vault's F hit makes the setting a pure repeat",
-            (v, _) => v.Code is "vault-took" && v.Before is { } before && before.StartsWith("Converted", StringComparison.Ordinal)
+            (v, _) => v.Code is "vault-took" && v.Judged is { RevivedBy: not null } && v.Before is { } before && before.StartsWith("Converted", StringComparison.Ordinal)
                 && v.After is "LeftInPlace elsewhere" && v.Value is { } value && TswapCore.Extract.ShortValues.IsShortOrNumeric(value))
         {
+            Tag = KnownTags.Quirk,
             Example = "zq9orevive:\n  token_port: 5432\npassword: zq9orevive   (vault + current \"5432\": token_port converted before, listed after)",
         },
     ];
@@ -38,4 +38,7 @@ internal static class Undecided
 internal sealed record RewriteQuirk(string Name, string Rewrite, string Source, Func<Metamorphic.Pair, GenRun, GenRun, bool> Matches)
 {
     public string Example { get; init; } = "";
+
+    /// <summary>Always <see cref="KnownTags.Quirk"/>: a rewrite's decided differences are its rule labels, not entries here.</summary>
+    public string Tag => KnownTags.Quirk;
 }

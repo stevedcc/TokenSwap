@@ -98,34 +98,56 @@ internal static class GenCatalog
         "duration" => (new[] { "30s", "5 minutes", "1h30m", "2 hours and 10 minutes", "500ms" }[n % 5], null, null),
         "placeholder" => (new[] { "changeme", "xxxxxx", "<your-token>", "YOUR_TOKEN_HERE", "%PASSWORD%", "****", "TODO" }[n % 7], null, null),
         "config-word" => (new[] { "none", "bearer", "required", "disabled", "default", "tls" }[n % 6], null, null),
-        "template" => (new[] { "{{ .Values.zq9.token }}", "{{ .Values.password }}", "{{- .Values.x -}}" }[n % 3], GenStyle.Double, null),
-        "dollar-var" => ("${ZQ9_VAR_" + n + "}", GenStyle.Double, null),
-        "vault-ref" => ("vault:secret/data/zq9" + n + "#token", null, null),
+        "template" => (new[] { "{{ .Values.zq9" + Tag(n) + ".token }}", "{{ .Values.password }}", "{{- .Values.x -}}" }[n % 3], GenStyle.Double, null),
+        "dollar-var" => ("${ZQ9" + Tag(n).ToUpperInvariant() + "_VAR}", GenStyle.Double, null),
+        "vault-ref" => ("vault:secret/data/zq9" + Tag(n) + "#token", null, null),
         "secret-ref" => (new[] { "db-zqnine-secret", "my-app-tls", "app-creds", "zqnine" }[n % 4], null, null),
         "key-name" => (new[] { "accessKeyId", "tls.key", "client_secret_" + Letters(n), "id-key" }[n % 4], null, null),
-        "file-name" => (new[] { "thanos.yaml", "server.pem", "zq9-" + Letters(n) + ".json", "keystore.p12" }[n % 4], null, null),
-        "setting-url" => ($"https://zq9{Letters(n)}.example.com/oauth/token", null, null),
-        "setting-host" => ($"db-zq9{Letters(n)}.example.com", null, null),
+        "file-name" => (new[] { "thanos.yaml", "server.pem", "zq9" + Tag(n) + ".json", "keystore.p12" }[n % 4], null, null),
+        "setting-url" => ($"https://zq9{Tag(n)}.example.com/oauth/token", null, null),
+        "setting-host" => ($"db-zq9{Tag(n)}.example.com", null, null),
         "setting-number" => ((5400 + n).ToString(), null, null),
         "setting-identifier" => (new[] { "hs256", "bearer", "jwt", "aes-256-gcm", "strict" }[n % 5], null, null),
         "k8s-type" => (new[] { "Opaque", "kubernetes.io/tls", "kubernetes.io/basic-auth" }[n % 3], null, null),
-        "capability-url" => ($"https://hooks.slack.com/services/Zq9{Random(r, 6)}/B{n}/{Random(r, 12)}", null, null),
-        "hook-url" => ($"https://zq9{Letters(n)}.example.com/webhook/{Random(r, 10)}", null, null),
-        "capability-host" => ($"https://ntfy.sh/zq9topic{Letters(n)}", null, null),
-        "vendor-token" => (new[] { "ghp_", "xoxb-", "glpat-", "sk_live_", "npm_" }[n % 5] + Sentinel.Mark + Random(r, 30), null, null),
-        "jwt" => ("eyJ" + Sentinel.Mark + Random(r, 12) + ".eyJ" + Random(r, 14) + "." + Random(r, 16), null, null),
-        "aws" => ("AKIA" + "ZQ9" + Random(r, 13, "ABCDEFGHJKLMNPQRSTUVWXYZ234567"), null, null),
-        "entropy" => (Sentinel.Mark + Random(r, 12) + n + Random(r, 10), null, null),
-        "human-password" => ($"{Sentinel.Mark}-hunter-{Letters(n)}!", null, null),
+        "capability-url" => ($"https://hooks.slack.com/services/Zq9{Tag(n)}{Random(r, 1)}/B{n}/{Random(r, 12)}", null, null),
+        "hook-url" => ($"https://zq9{Tag(n)}.example.com/webhook/{Random(r, 10)}", null, null),
+        "capability-host" => ($"https://ntfy.sh/zq9{Tag(n)}topic", null, null),
+        "vendor-token" => (new[] { "ghp_", "xoxb-", "glpat-", "sk_live_", "npm_" }[n % 5] + Sentinel.Mark + Tag(n) + Random(r, 25), null, null),
+        "jwt" => ("eyJ" + Sentinel.Mark + Tag(n) + Random(r, 7) + ".eyJ" + Random(r, 14) + "." + Random(r, 16), null, null),
+        "aws" => ("AKIA" + "ZQ9" + Tag(n).ToUpperInvariant() + Random(r, 8, "ABCDEFGHJKLMNPQRSTUVWXYZ234567"), null, null),
+        "entropy" => (Sentinel.Mark + Tag(n) + Random(r, 7) + n + Random(r, 10), null, null),
+        "human-password" => ($"{Sentinel.Mark}{Tag(n)}-hunter!", null, null),
         "short" => (new[] { "abc" + n % 10, "pw" + n % 100, "x" + Letters(n) }[n % 3], null, null),
         "all-digits" => ((10 + n % 90).ToString(), null, null),
-        "operator-prefix" => (OperatorPrefix + Sentinel.Mark + Random(r, 10), null, null),
-        "control-char" => (Sentinel.Mark + "\tctl" + Letters(n), null, null),
-        "feff" => (Sentinel.Mark + "\uFEFFbom" + Letters(n), null, null),
-        "plain-text" => ($"zq9 note {Letters(n)}", null, null),
-        "base64" => (Convert.ToBase64String(Encoding.UTF8.GetBytes(Sentinel.Mark + "-b64-" + Letters(n))), null, null),
+        "operator-prefix" => (OperatorPrefix + Sentinel.Mark + Tag(n) + Random(r, 5), null, null),
+        "control-char" => (Sentinel.Mark + Tag(n) + "\tctl", null, null),
+        "feff" => (Sentinel.Mark + Tag(n) + "\uFEFFbom", null, null),
+        "plain-text" => ($"zq9{Tag(n)} note", null, null),
+        "base64" => (Convert.ToBase64String(Encoding.UTF8.GetBytes(Sentinel.Mark + Tag(n) + "-b64")), null, null),
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
+
+    /// <summary>
+    /// Five lower-case letters, a different five for every <paramref name="n"/> below 26^5 (a bijective scramble: n times a
+    /// multiplier prime to 26, modulo 26^5). Written right after every sentinel, so an 8-character window holding the
+    /// sentinel names one value of its run (final review: GLM I1, MiMo M1). Value <c>n</c>s are a run's counter; the
+    /// companion, vault and added values take their own ranges (<see cref="CompanionTag"/>, <see cref="OtherTag"/>, <see cref="AddedTag"/>).
+    /// </summary>
+    public static string Tag(int n)
+    {
+        const int Space = 26 * 26 * 26 * 26 * 26;
+        var x = (int)((n * 7_368_787L + 1_234_567L) % Space);
+        var b = new char[5];
+        for (var i = 4; i >= 0; i--, x /= 26)
+            b[i] = (char)('a' + x % 26);
+        return new string(b);
+    }
+
+    public const int CompanionTag = 1_000_000;
+
+    public const int OtherTag = 2_000_000;
+
+    public const int AddedTag = 3_000_000;
 
     /// <summary>Letters only (so a counter never makes a value numeric): 0 is a, 1 b, ... 26 ba.</summary>
     public static string Letters(int n)

@@ -35,7 +35,17 @@ internal sealed record KnownCase(string Name, int Property, string Source, Func<
     /// <summary>For an undecided quirk: the shrunk run it was found with (inert values), printed in the report.</summary>
     public string? Example { get; init; }
 
-    public override string ToString() => $"{Name} (property {Property}; {Source})";
+    /// <summary><see cref="KnownTags.Decided"/> (a brief decided it) or <see cref="KnownTags.Quirk"/> (no brief has: B6c's list).</summary>
+    public string Tag { get; init; } = KnownTags.Decided;
+
+    public override string ToString() => $"[{Tag}] {Name} (property {Property}; {Source})";
+}
+
+/// <summary>The marks a known case carries in the data (final review GLM M7).</summary>
+internal static class KnownTags
+{
+    public const string Decided = "decided";
+    public const string Quirk = "quirk";
 }
 
 /// <summary>
@@ -112,8 +122,12 @@ internal static class Properties
             (v, _) => v.Code is "silent-shape" && v.Judged is { } j && Detection.CellOf(TableRow.OperatorExclusion, RuleHits.CapabilityWord) is TableCell.Silent
                 && j.Judgement.Row is TableRow.OperatorExclusion
                 && (HitsOf(j) & (RuleHits.V | RuleHits.Entropy | RuleHits.Kubernetes | RuleHits.CapabilityUrl)) == 0),
+        // Final review GLM M3: kept because the brief names it, but property 4 can't reach it as generated. Property 4 adds
+        // only a current or previous entry whose value the vault doesn't hold yet, so a value set aside before the entry is
+        // still set aside after it (left in place, listed, both times): no scalar of it becomes less caught. 0 at 10k runs.
         new("a set-aside value is left in place, not stored", 4, "brief B3a D3.2 (ExtractScan.cs:326-331)",
-            (v, r) => v.Code is "vault-took" && v.Value is { } value && r.Vault.Find(value) is { Kind: VaultMatchKind.SetAside }),
+            (v, r) => v.Code is "vault-took" && v.Value is { } value && r.Vault.Find(value) is { Kind: VaultMatchKind.SetAside }
+                && v.After is { } after && after.StartsWith("LeftInPlace", StringComparison.Ordinal)),
         new("the env-name check leaves a converted entry in place when its name holds a stored value", 4,
             "brief B5c D3 (EnvEntries.CheckNames, EnvEntries.cs:113-129); GLM r2 I1",
             (v, _) => v.Code is "vault-took" && v.Scalar is { Position: ScalarPosition.EnvEntry } && v.After is { } after
@@ -163,15 +177,13 @@ internal static class Properties
     public static IEnumerable<Violation> NeverBurn(PropertyRun r, IReadOnlyList<(string Label, string Text)>? outputs = null)
     {
         outputs ??= r.Outputs;
-        // Printing a key's text is intended (a key path, B5g): a window inside a key path without the sentinel isn't a burn.
-        var keys = r.Run.KeyPaths().Where(k => !Sentinel.Carries(k)).ToList();
         foreach (var value in TreatedAsSecret(r).Where(t => t.Length > 0).Distinct(StringComparer.Ordinal))
         {
             if (!Checkable(value))
                 continue;
             foreach (var (label, text) in outputs)
             {
-                if (Leak(value, text, keys) is { } form)
+                if (Leak(value, text) is { } form)
                     yield return new Violation(1, "printed", label, $"a form of [{value}] is printed: [{form}]") { Value = value, Output = label };
             }
         }
@@ -179,28 +191,31 @@ internal static class Properties
 
     /// <summary>
     /// The first form of <paramref name="value"/> found in <paramref name="text"/> (ignoring case): the value, its JSON form,
-    /// its redaction forms, or any 8 characters of it from the sentinel on, except a window that is part of one of
-    /// <paramref name="keys"/>; null when none is.
+    /// its redaction forms of 8 or more characters, or any 8 characters of the value (or its JSON form) holding a whole
+    /// sentinel, from 5 characters before it to the sentinel itself; null when none is. The generator writes a tag unique in
+    /// its run right after every sentinel (<see cref="GenCatalog.Tag"/>), so such a window names one value, not a line
+    /// number, a count or a key word.
     /// </summary>
-    public static string? Leak(string value, string text, IReadOnlyList<string>? keys = null)
+    public static string? Leak(string value, string text)
     {
         var forms = new List<string> { value, JsonEncodedText.Encode(value).ToString() };
         forms.AddRange(OutputRedaction.Forms(value).Where(f => f.Length >= 8));
         foreach (var form in forms.Distinct())
             if (text.Contains(form, StringComparison.OrdinalIgnoreCase))
                 return form;
-        foreach (var form in new[] { value, JsonEncodedText.Encode(value).ToString() })
-        {
-            var at = form.IndexOf(Sentinel.Mark, StringComparison.OrdinalIgnoreCase);
-            for (var i = Math.Max(0, at - 7); at >= 0 && i + 8 <= form.Length; i++)
-            {
-                var window = form.Substring(i, 8);
-                if (text.Contains(window, StringComparison.OrdinalIgnoreCase)
-                    && keys?.Any(k => k.Contains(window, StringComparison.OrdinalIgnoreCase)) != true)
-                    return window;
-            }
-        }
+        foreach (var window in SentinelWindows(value).Concat(SentinelWindows(JsonEncodedText.Encode(value).ToString())))
+            if (text.Contains(window, StringComparison.OrdinalIgnoreCase))
+                return window;
         return null;
+    }
+
+    /// <summary>Every 8-character window of <paramref name="form"/> that holds a whole sentinel (every occurrence, ignoring case).</summary>
+    public static IEnumerable<string> SentinelWindows(string form)
+    {
+        for (var at = form.IndexOf(Sentinel.Mark, StringComparison.OrdinalIgnoreCase); at >= 0;
+             at = form.IndexOf(Sentinel.Mark, at + 1, StringComparison.OrdinalIgnoreCase))
+            for (var i = Math.Max(0, at + Sentinel.Mark.Length - 8); i <= at && i + 8 <= form.Length; i++)
+                yield return form.Substring(i, 8);
     }
 
     // ------------------------------------------------------------------ property 2: every copy accounted for
@@ -213,7 +228,12 @@ internal static class Properties
     {
         var values = new HashSet<string>(StringComparer.Ordinal);
         foreach (var v in r.Run.Vault)
+        {
             values.Add(v.Value);
+            // The current value of a previous or set-aside entry is in the vault before the run too (MiMo M3).
+            if (v.Kind is GenVaultKind.Previous or GenVaultKind.SetAside)
+                values.Add(v.Other);
+        }
         foreach (var i in r.Dry.Result?.Items ?? [])
             if (i.Stored && i.Reason is not ItemReasons.Elsewhere && i.StoredValue is { Length: > 0 } stored
                 && ((i.Judgement.Hits & SecretLikeHits) != 0 || i.ChosenByConvert))
@@ -301,9 +321,9 @@ internal static class Properties
         }).DefaultIfEmpty(0).Max();
 
     /// <summary>Each scalar's and comment's level and outcome, by its model id.</summary>
-    private static Dictionary<int, (int Level, string Outcome, ScannedScalar? Scalar)> Levels(PipelineOutcome o, Materialised m)
+    private static Dictionary<int, (int Level, string Outcome, ScannedScalar? Scalar, ExtractScan.ScalarJudgement? Judged)> Levels(PipelineOutcome o, Materialised m)
     {
-        var levels = new Dictionary<int, (int, string, ScannedScalar?)>();
+        var levels = new Dictionary<int, (int, string, ScannedScalar?, ExtractScan.ScalarJudgement?)>();
         if (o.Result is not { } result)
             return levels;
         foreach (var file in o.Judged)
@@ -315,13 +335,13 @@ internal static class Properties
                 if (model.Rendered.IdAt(j.Scalar.Start, comment: false) is not { } id)
                     continue;
                 var items = result.Items.Where(i => i.File.Entry == file.Entry && i.Scalar is { } s && s.Start == j.Scalar.Start && s.IsKey == j.Scalar.IsKey).ToList();
-                levels[id] = (Level(items), string.Join("; ", items.Select(i => $"{i.Action} {i.Reason}")), j.Scalar);
+                levels[id] = (Level(items), string.Join("; ", items.Select(i => $"{i.Action} {i.Reason}")), j.Scalar, j);
             }
             foreach (var c in file.Entry.Result!.Comments)
                 if (model.Rendered.IdAt(c.Start, comment: true) is { } id)
                 {
                     var items = result.Items.Where(i => i.File.Entry == file.Entry && i.Source is ItemSource.Comment && i.Line == c.Line && i.Column == c.Column).ToList();
-                    levels[id] = (Level(items), string.Join("; ", items.Select(i => $"{i.Action} {i.Reason}")), null);
+                    levels[id] = (Level(items), string.Join("; ", items.Select(i => $"{i.Action} {i.Reason}")), null, null);
                 }
         }
         return levels;
@@ -351,7 +371,7 @@ internal static class Properties
             yield return new Violation(4, "vault-took", $"model id {id}",
                 $"with {entry}: {b.Outcome} (level {b.Level}) became {(a.Outcome.Length == 0 ? "silent" : a.Outcome)} (level {a.Level})")
             {
-                Value = b.Scalar?.Value, Scalar = b.Scalar, Before = b.Outcome, After = a.Outcome,
+                Value = b.Scalar?.Value, Scalar = b.Scalar, Judged = b.Judged, Before = b.Outcome, After = a.Outcome,
             };
         }
     }

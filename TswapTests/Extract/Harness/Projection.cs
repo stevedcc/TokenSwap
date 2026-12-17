@@ -131,7 +131,8 @@ internal sealed class Projection
                 $"hits={x.Why.Hits} row={x.Why.Row} silencer={x.Why.Silencer ?? "-"}");
         foreach (var f in result.Files)
             p.Add($"file {f.DisplayPath.Text}", $"read={f.Read} reason={f.Entry.Reason ?? f.Entry.Result?.Failure?.Reason ?? "-"}");
-        foreach (var text in m.Run.Texts().Concat(m.Run.Vault.Select(v => v.Value)).Distinct(StringComparer.Ordinal))
+        foreach (var text in m.Run.Texts().Concat(m.Run.Vault.SelectMany(v => v.Kind is GenVaultKind.Previous or GenVaultKind.SetAside ? new[] { v.Value, v.Other } : [v.Value]))
+                     .Distinct(StringComparer.Ordinal))
             p.Add($"redaction [{text}]", result.Redaction.Matches(text).ToString());
         p.Add("exit", ExtractCommand.ExitCode(result).ToString());
         return p;

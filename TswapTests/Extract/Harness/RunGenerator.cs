@@ -74,7 +74,7 @@ internal sealed class RunGenerator
     private GenEntry Companion() => new()
     {
         KeyId = Id(), Key = "zqsentinel_password",
-        Value = new GenScalar { Id = Id(), Text = $"{Sentinel.Mark}-companion-{GenCatalog.Letters(_seed % 10_000)}", Style = GenStyle.Plain, Kind = "companion" },
+        Value = new GenScalar { Id = Id(), Text = $"{Sentinel.Mark}{GenCatalog.Tag(GenCatalog.CompanionTag)}-companion", Style = GenStyle.Plain, Kind = "companion" },
     };
 
     // ------------------------------------------------------------------ random
@@ -119,7 +119,7 @@ internal sealed class RunGenerator
             var value = Pick(candidates);
             candidates.Remove(value);
             var kind = (GenVaultKind)_r.Next(4);
-            run.Vault.Add(new GenVaultEntry($"planted-{k}", value, kind, $"{Sentinel.Mark}-other-{_seed}-{k}"));
+            run.Vault.Add(new GenVaultEntry($"planted-{k}", value, kind, $"{Sentinel.Mark}{GenCatalog.Tag(GenCatalog.OtherTag + k)}-other"));
         }
         var c = _r.NextDouble();
         run.Convert = c < 0.6 ? new GenConvert()
@@ -220,7 +220,7 @@ internal sealed class RunGenerator
         var (text, natural, tag) = GenCatalog.Value(kind, ++_n, _r);
         _values.Add((text, kind));
         if (json && kind is "control-char" or "feff" && P(0.3))
-            return new GenScalar { Id = Id(), Text = Sentinel.Mark + "\\ud800raw" + GenCatalog.Letters(_n), Style = GenStyle.JsonRaw, Kind = "undecodable" };
+            return new GenScalar { Id = Id(), Text = Sentinel.Mark + GenCatalog.Tag(++_n) + "\\ud800raw", Style = GenStyle.JsonRaw, Kind = "undecodable" };
         var s = new GenScalar { Id = Id(), Text = text, Style = Style(json, kind, style ?? natural), Kind = kind, Tag = tag };
         if (!json && P(0.03) && s.Style is GenStyle.Plain)
             s.Tag = "!!str";
@@ -249,9 +249,9 @@ internal sealed class RunGenerator
         if (repeatable.Count > 0 && roll < 0.4)
             return "old " + Pick(repeatable).Text;
         if (roll < 0.55)
-            return "token ghp_" + Sentinel.Mark + GenCatalog.Random(_r, 30);
+            return "token ghp_" + Sentinel.Mark + GenCatalog.Tag(++_n) + GenCatalog.Random(_r, 25);
         if (roll < 0.65)
-            return "see https://ntfy.sh/zq9" + GenCatalog.Letters(_n++);
+            return "see https://ntfy.sh/zq9" + GenCatalog.Tag(++_n);
         if (roll < 0.7)
             return "-----BEGIN PRIVATE KEY-----";
         return "note " + GenCatalog.Letters(_n++);
@@ -299,7 +299,7 @@ internal sealed class RunGenerator
         // The env-name check: an entry whose name holds a value this run stores elsewhere.
         if (P(0.35))
         {
-            var stored = "ZQ9" + GenCatalog.Letters(_n++).ToUpperInvariant() + "X";
+            var stored = "ZQ9" + GenCatalog.Tag(++_n).ToUpperInvariant() + "X";
             _values.Add((stored, "env-name"));
             env.Add(($"{stored}_TOKEN", Scalar("human-password", false, GenStyle.Plain)));
             env.Add(("DB_PASSWORD", new GenScalar { Id = Id(), Text = stored, Style = GenStyle.Plain, Kind = "env-name" }));
@@ -349,7 +349,7 @@ internal sealed class RunGenerator
     /// <summary>Revival: a value this run stores, inside a setting's value and in a key path above a setting.</summary>
     private List<GenEntry> Revival(bool json)
     {
-        var stored = "zq9" + GenCatalog.Letters(_n++) + "revive";
+        var stored = "zq9" + GenCatalog.Tag(++_n) + "revive";
         _values.Add((stored, "revival"));
         var entries = new List<GenEntry>
         {

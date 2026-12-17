@@ -240,4 +240,52 @@ public sealed class GeneratorTests(ITestOutputHelper output)
         Assert.Equal(
             [Silencers.ConfigurationWord, Silencers.Count, Silencers.Duration, Silencers.Placeholder, Silencers.QuotedBoolean, Silencers.Reference, Silencers.Template],
             Coverage.Required().Where(f => f.StartsWith("silencer:", StringComparison.Ordinal)).Select(f => f["silencer:".Length..]).Order(StringComparer.Ordinal));
+
+    /// <summary>
+    /// Final review GLM I1 / MiMo M1: in every run of the corpus, the 8 characters from each sentinel on (the sentinel and its
+    /// tag) belong to one value only (repeats of a value are that value), so property 1's sentinel window names one value.
+    /// </summary>
+    [Fact]
+    public void EverySentinel_StartsAWindowOnlyOneValueOfItsRunHolds()
+    {
+        foreach (var run in DifferentialTests.Corpus())
+        {
+            var texts = run.Scalars().Select(s => s.Scalar.Text).Concat(run.Vault.SelectMany(v => new[] { v.Value, v.Other }))
+                .Concat(run.Entries().SelectMany(e => new[] { e.Entry.Key, e.Entry.Comment, e.Entry.Trailing }).OfType<string>())
+                // An env entry's name and value are texts of their own too (the env-name check's name holds a stored value).
+                .SelectMany(t => t.IndexOf('=') is > 0 and var eq ? new[] { t, t[..eq], t[(eq + 1)..] } : [t])
+                .Where(Sentinel.Carries).Distinct(StringComparer.Ordinal).ToList();
+            var owners = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var text in texts)
+                foreach (var (at, window) in AtTheSentinel(text))
+                {
+                    // A text holding another (a repeat inside longer text, an env entry) is that value's copy, not a clash.
+                    if (owners.TryGetValue(window, out var owner) && owner != text && !text.Contains(owner, StringComparison.Ordinal)
+                        && !owner.Contains(text, StringComparison.Ordinal) && !SharedCopy(texts, owner, text, window))
+                        Assert.Fail($"{run.Label}: [{owner}] and [{text}] both hold [{window}]");
+                    owners.TryAdd(window, text);
+                }
+        }
+    }
+
+    private static IEnumerable<(int, string)> AtTheSentinel(string text)
+    {
+        for (var at = text.IndexOf(Sentinel.Mark, StringComparison.OrdinalIgnoreCase); at >= 0 && at + 8 <= text.Length;
+             at = text.IndexOf(Sentinel.Mark, at + 1, StringComparison.OrdinalIgnoreCase))
+            yield return (at, text.Substring(at, 8));
+    }
+
+    /// <summary>Both texts hold a third text of the run (a value both copy) that itself holds the window.</summary>
+    private static bool SharedCopy(List<string> texts, string a, string b, string window) =>
+        texts.Any(t => t.Contains(window, StringComparison.OrdinalIgnoreCase) && a.Contains(t, StringComparison.Ordinal) && b.Contains(t, StringComparison.Ordinal));
+
+    /// <summary>Property 1's windows: the whole sentinel, up to 5 characters before it; never a window without it.</summary>
+    [Fact]
+    public void PropertyOnesWindows_HoldTheWholeSentinel()
+    {
+        Assert.Equal(["ps://zq9", "s://zq9a", "://zq9ab", "//zq9abc", "/zq9abcd", "zq9abcde"], Properties.SentinelWindows("https://zq9abcde.example.com"));
+        Assert.Equal(["Zq9abcde"], Properties.SentinelWindows("Zq9abcde-hunter!"));
+        Assert.Null(Properties.Leak("Zq9abcde-hunter!", "the value before planted-1's, Zq9abcdx and hunter! printed"));
+        Assert.Equal("Zq9abcde", Properties.Leak("Zq9abcde-hunter!", "key zq9ABCDE printed"));
+    }
 }

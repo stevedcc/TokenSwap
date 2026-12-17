@@ -52,7 +52,7 @@ public sealed class PropertyTests(ITestOutputHelper output)
         if (values.Count == 0)
             return null;
         var value = values[(run.Seed + k) % values.Count];
-        return new GenVaultEntry("added-" + k, value, k % 2 == 0 ? GenVaultKind.Current : GenVaultKind.Previous, $"{Sentinel.Mark}-added-other-{k}");
+        return new GenVaultEntry("added-" + k, value, k % 2 == 0 ? GenVaultKind.Current : GenVaultKind.Previous, $"{Sentinel.Mark}{GenCatalog.Tag(GenCatalog.AddedTag + k)}-added-other");
     }
 
     [Fact]
@@ -63,6 +63,8 @@ public sealed class PropertyTests(ITestOutputHelper output)
         var runs = 0;
         // The first run of each unexplained (property, code), each shrunk and reported.
         var failures = new Dictionary<(int, string), (GenRun Run, GenVaultEntry? Entry, Violation First)>();
+        // Every unexplained violation, by seed (so one kind's failure never hides another's).
+        var all = new List<string>();
         using var ws = new HarnessWorkspace();
         foreach (var run in DifferentialTests.Corpus())
         {
@@ -73,16 +75,22 @@ public sealed class PropertyTests(ITestOutputHelper output)
             foreach (var v in Violations(ws, r, entry))
             {
                 if (Known(v, r) is { } known)
-                    counts[known.Name] = counts.GetValueOrDefault(known.Name) + 1;
+                    counts[$"[{known.Tag}] {known.Name}"] = counts.GetValueOrDefault($"[{known.Tag}] {known.Name}") + 1;
                 else
+                {
+                    all.Add($"{run.Label} (seed {run.Seed}): {v}");
                     failures.TryAdd((v.Property, v.Code), (run, entry, v));
+                }
             }
         }
         output.WriteLine($"properties: {runs} runs (property 4 on one run in {VaultEvery}) in {watch.Elapsed.TotalSeconds:F1} s");
         foreach (var (name, n) in counts)
             output.WriteLine($"  {n} x {name}");
-        var reports = failures.Values.Take(6).Select(f => Report(ws, f.Run, f.Entry, f.First)).ToList();
-        Assert.True(reports.Count == 0, $"{failures.Count} unexplained kinds of violation:\n\n" + string.Join("\n\n", reports));
+        foreach (var known in Properties.Decided.Concat(Undecided.Quirks).Where(k => !counts.ContainsKey($"[{k.Tag}] {k.Name}")))
+            output.WriteLine($"  0 x [{known.Tag}] {known.Name}");
+        var reports = failures.Values.Select(f => Report(ws, f.Run, f.Entry, f.First)).ToList();
+        Assert.True(reports.Count == 0, $"{all.Count} unexplained violations, {failures.Count} kinds (property, code):\n" + string.Join("\n", all.Take(300))
+            + "\n\nthe first of each kind, shrunk:\n\n" + string.Join("\n\n", reports));
     }
 
     /// <summary>The first unexplained violation's run, shrunk while it still shows an unexplained one of that property and code.</summary>
@@ -121,8 +129,10 @@ public sealed class PropertyTests(ITestOutputHelper output)
     {
         var watch = Stopwatch.StartNew();
         var runs = 0;
-        var failures = new List<string>();
         var counts = new MachineCounts();
+        // Every unexplained violation (seed and line), and the first run of each (property, code) to shrink.
+        var all = new List<string>();
+        var firsts = new Dictionary<(int, string), (GenRun Run, Violation First)>();
         using var ws = new HarnessWorkspace();
         foreach (var (run, k) in DifferentialTests.Corpus().Select((r, k) => (r, k)))
         {
@@ -130,15 +140,26 @@ public sealed class PropertyTests(ITestOutputHelper output)
                 continue;
             runs++;
             // No decided exception or quirk covers these (the -v header quirk is recognised inside OnTheMachine).
-            if (OnTheMachine(ws, run, counts).FirstOrDefault() is { } v)
-                failures.Add($"{run.Label} (seed {run.Seed}): {v}\n{run.Describe()}");
-            if (failures.Count >= 3)
-                break;
+            foreach (var v in OnTheMachine(ws, run, counts))
+            {
+                all.Add($"{run.Label} (seed {run.Seed}): {v}");
+                firsts.TryAdd((v.Property, v.Code), (run, v));
+            }
         }
         output.WriteLine($"properties on the machine: {runs} runs (one in {MachineEvery}) in {watch.Elapsed.TotalSeconds:F1} s; "
-            + $"{counts.Wrote} first real runs changed a file, {counts.Converted} passed --convert; real exits "
+            + $"{counts.Wrote} first real runs changed a file, {counts.Converted} passed --convert, {counts.Refused} refused (property 5 skipped); real exits "
             + string.Join(", ", counts.Exits.Select(e => $"{e.Key}: {e.Value}")));
-        Assert.True(failures.Count == 0, string.Join("\n\n", failures));
+        var reports = firsts.Values.Select(f => MachineReport(ws, f.Run, f.First)).ToList();
+        Assert.True(all.Count == 0, $"{all.Count} unexplained violations on the machine, {firsts.Count} kinds:\n"
+            + string.Join("\n", all.Take(200)) + "\n\n" + string.Join("\n\n", reports));
+    }
+
+    /// <summary>A machine failure's run, shrunk while the machine still shows a violation of that property and code (GLM M1).</summary>
+    private static string MachineReport(HarnessWorkspace ws, GenRun run, Violation first)
+    {
+        var shrunk = GenShrinker.Shrink(run, c => OnTheMachine(ws, c).Any(v => v.Property == first.Property && v.Code == first.Code));
+        return $"property {first.Property} [{first.Code}] on the machine, {run.Label} (seed {run.Seed}): {first}\nshrunk:\n{shrunk.Describe()}"
+            + "--- violations on the shrunk run ---\n" + string.Join("\n", OnTheMachine(ws, shrunk).Where(v => v.Property == first.Property));
     }
 
     /// <summary>The machine run's violations of properties 1, 5 and 7.</summary>
@@ -205,19 +226,44 @@ public sealed class PropertyTests(ITestOutputHelper output)
             if (WithoutBanner(a.Err) != WithoutBanner(b.Err) || a.Exit != b.Exit)
                 violations.Add(new Violation(7, "stderr", "machine dry " + what, $"stderr or exit differs with -v (exit {a.Exit} and {b.Exit}):\n" + Properties.Diff(WithoutBanner(a.Err), WithoutBanner(b.Err))));
 
-        // The real run (-v, text or --json by the seed), then property 5's second run over its output.
+        // The real run (-v, text or --json by the seed), then property 5's second run over its output. The same real run
+        // without -v on a twin machine (planted the same way): property 7's stderr and exit (MiMo M4), and property 1.
+        var realJson = run.Seed % 2 == 0;
+        string[] realArgs = [.. realJson ? ["--json"] : Array.Empty<string>(), .. convert, .. paths];
+        (int Exit, string Out, string Err) quiet;
+        using (var g = new ScanFixture())
+        {
+            HarnessMachine.Plant(g, run);
+            HarnessMachine.Write(g, run);
+            g.Machine.Verbose = false;
+            quiet = g.Run([.. realArgs.Select(a => a.StartsWith(f.Root, StringComparison.Ordinal) ? g.Root + a[f.Root.Length..] : a)]);
+            quiet = (quiet.Exit, quiet.Out.Replace(g.Root, "<root>", StringComparison.Ordinal), quiet.Err.Replace(g.Root, "<root>", StringComparison.Ordinal));
+        }
         f.Machine.Verbose = true;
         var before = Snapshot(f.Root, ".git");
-        var realJson = run.Seed % 2 == 0;
-        var real = f.Run([.. realJson ? ["--json"] : Array.Empty<string>(), .. convert, .. paths]);
+        var real = f.Run(realArgs);
         outputs.Add(("machine real " + (realJson ? "json -v" : "text -v"), real.Out));
         outputs.Add(("machine real stderr -v", real.Err));
+        outputs.Add(("machine real " + (realJson ? "json" : "text"), quiet.Out));
+        outputs.Add(("machine real stderr", quiet.Err));
         violations.AddRange(Properties.NeverBurn(r, outputs));
+        var realErr = WithoutBanner(real.Err.Replace(f.Root, "<root>", StringComparison.Ordinal));
+        if (realErr != WithoutBanner(quiet.Err) || real.Exit != quiet.Exit)
+            violations.Add(new Violation(7, "stderr", "machine real", $"a real run's stderr or exit differs with -v (exit {real.Exit} and {quiet.Exit}):\n"
+                + Properties.Diff(realErr, WithoutBanner(quiet.Err))));
+        if (counts is not null)
+            counts.Exits[real.Exit] = counts.Exits.GetValueOrDefault(real.Exit) + 1;
+        // A refused first run (exit 1) wrote nothing: a second run would be the first effective one (GLM I4).
+        if (real.Exit == 1)
+        {
+            if (counts is not null)
+                counts.Refused++;
+            return violations;
+        }
         var files = Snapshot(f.Root, ".git");
         var records = Snapshot(f.Machine.RecordsDir);
         if (counts is not null)
         {
-            counts.Exits[real.Exit] = counts.Exits.GetValueOrDefault(real.Exit) + 1;
             counts.Wrote += before.Any(b => !files.TryGetValue(b.Key, out var a) || !a.AsSpan().SequenceEqual(b.Value)) ? 1 : 0;
             counts.Converted += convert.Length > 0 ? 1 : 0;
         }
@@ -229,10 +275,10 @@ public sealed class PropertyTests(ITestOutputHelper output)
         {
             var after = filesAfter.GetValueOrDefault(name) ?? recordsAfter.GetValueOrDefault(name);
             if (after is null || !after.AsSpan().SequenceEqual(bytes))
-                violations.Add(new Violation(5, "changed", name, $"the second real run (exit {again.Exit}) changed {(after is null ? "(removed)" : "its bytes")}"));
+                violations.Add(new Violation(5, "changed", Path.GetFileName(name), $"the second real run (exit {again.Exit}) changed {(after is null ? "(removed)" : "its bytes")}"));
         }
         foreach (var name in filesAfter.Keys.Concat(recordsAfter.Keys).Where(n => !files.ContainsKey(n) && !records.ContainsKey(n)))
-            violations.Add(new Violation(5, "added", name, $"the second real run (exit {again.Exit}) wrote a new file"));
+            violations.Add(new Violation(5, "added", Path.GetFileName(name), $"the second real run (exit {again.Exit}) wrote a new file"));
         return violations;
     }
 
@@ -242,6 +288,7 @@ public sealed class PropertyTests(ITestOutputHelper output)
         public SortedDictionary<int, int> Exits { get; } = [];
         public int Wrote { get; set; }
         public int Converted { get; set; }
+        public int Refused { get; set; }
     }
 
     /// <summary>Stderr without test mode's <c>[TEST MODE]</c> banner line (ExplainTests.cs:395-397).</summary>
@@ -262,5 +309,16 @@ public sealed class PropertyTests(ITestOutputHelper output)
             all[path] = File.ReadAllBytes(path);
         }
         return all;
+    }
+
+    /// <summary>Final review GLM M7: every known case carries its mark in the data, decided or quirk, as its list says.</summary>
+    [Fact]
+    public void EveryKnownCase_IsMarkedDecidedOrQuirk()
+    {
+        Assert.All(Properties.Decided, k => Assert.Equal(KnownTags.Decided, k.Tag));
+        Assert.All(Undecided.Quirks, k => Assert.Equal(KnownTags.Quirk, k.Tag));
+        Assert.All(Undecided.Quirks, k => Assert.False(string.IsNullOrEmpty(k.Example), k.Name + " has no shrunk run"));
+        Assert.All(Undecided.RewriteQuirks, k => Assert.Equal(KnownTags.Quirk, k.Tag));
+        Assert.All(Undecided.RewriteQuirks, k => Assert.False(string.IsNullOrEmpty(k.Example), k.Name + " has no shrunk run"));
     }
 }
