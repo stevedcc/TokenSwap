@@ -148,6 +148,95 @@ public sealed class MetamorphicTests(ITestOutputHelper output)
         Assert.Contains("# a note\ntoken: 'Zq9-two'", Text(reordered), StringComparison.Ordinal);
     }
 
+    /// <summary>The quoting rewrite's differences between <paramref name="make"/>(false) and <paramref name="make"/>(true), scanned without -v.</summary>
+    private List<Metamorphic.Difference> QuotingDifferences(Func<bool, GenRun> make)
+    {
+        using var ws = new HarnessWorkspace();
+        var (before, after) = (make(false), make(true));
+        using var vb = new SimVault(before.Vault);
+        using var va = new SimVault(after.Vault);
+        var mb = ws.Write(before);
+        var ob = HarnessRunner.Scan(TodayPipeline.Instance, ws, mb, vb, new HarnessRunner.ScanOptions(Real: false, Explain: false));
+        var ma = ws.Write(after);
+        var oa = HarnessRunner.Scan(TodayPipeline.Instance, ws, ma, va, new HarnessRunner.ScanOptions(Real: false, Explain: false));
+        var differences = Metamorphic.Compare(Metamorphic.Quoting, before, mb, ob, after, ma, oa);
+        output.WriteLine(string.Join("\n", differences));
+        return differences;
+    }
+
+    private static GenEntry Entry(int id, string key, string text, GenStyle style = GenStyle.Plain, string kind = "") =>
+        new() { KeyId = id, Key = key, Value = new GenScalar { Id = id + 1, Text = text, Style = style, Kind = kind } };
+
+    private static GenFile File(string name, params GenEntry[][] docs) => new()
+    {
+        Name = name, Format = name.EndsWith(".jsonc", StringComparison.Ordinal) ? GenFormat.Jsonc : GenFormat.Yaml,
+        Docs = [.. docs.Select(d => new GenDoc { Root = new GenMap { Entries = [.. d] } })],
+    };
+
+    /// <summary>
+    /// 100k review (seeds 250818487, 500029417): quoting "~" makes it a secret (the plain-only null exclusion decides it),
+    /// so the setting beside it gets a target and its rule is printed instead of "(no secret beside it to attach to)": a
+    /// knock-on through the setting's target (B3b D2), not the copy relation.
+    /// </summary>
+    [Fact]
+    public void ASettingsRule_PrintedOnceASecretIsBesideIt_IsAKnockOnOfThatSecretsRule()
+    {
+        var differences = QuotingDifferences(quoted => new GenRun
+        {
+            Seed = 1,
+            Files = [File("f1.yml", [Entry(1, "private_key", "~", quoted ? GenStyle.Double : GenStyle.Plain, "null"), Entry(3, "authScope", "server.pem", quoted ? GenStyle.Double : GenStyle.Plain, "file-name")])],
+        });
+
+        Assert.All(differences, d => Assert.NotNull(d.Explained));
+        Assert.StartsWith("knock-on of 2: the plain-only null and boolean value exclusion", Assert.Single(differences, d => d.Pair.Id == 4).Explained);
+    }
+
+    /// <summary>
+    /// 100k review (seed 671507443): a Kubernetes data value (MTM=) is the encoded copy of 13; quoting 13 under
+    /// passwordRounds changes it (the quoted-number rule), and the data value's F hit with it: a knock-on through its
+    /// decoded text.
+    /// </summary>
+    [Fact]
+    public void AKubernetesDataValue_IsACopyOfItsDecodedText_ForKnockOns()
+    {
+        var differences = QuotingDifferences(quoted => new GenRun
+        {
+            Seed = 2,
+            Files =
+            [
+                File("f1.yaml",
+                    [Entry(1, "services", "zqnine/app:1")],
+                    [new GenEntry { KeyId = 3, Key = "data", Value = new GenMap { Entries = [Entry(4, "token", "MTM=", quoted ? GenStyle.Single : GenStyle.Plain, "k8s-data")] } },
+                        Entry(6, "metadata", "app-zqnine"), Entry(8, "kind", "Secret", kind: "structure"), Entry(10, "apiVersion", "v1", kind: "structure")],
+                    [Entry(12, "passwordRounds", "13", quoted ? GenStyle.Plain : GenStyle.Single, "number")]),
+            ],
+        });
+
+        Assert.All(differences, d => Assert.NotNull(d.Explained));
+        Assert.StartsWith("knock-on of 13: the quoted-number rule", Assert.Single(differences, d => d.Pair.Id == 5).Explained);
+    }
+
+    /// <summary>
+    /// 100k review (seeds 297809833, 448437132): plain 11 under token_duration is stored only through its F hit, quoted
+    /// "11" before it; F's one pass (ExtractScan.RuleF: an F hit adds no new value) then gives the JSON "11" its F hit only
+    /// in the quoted case. The projection shows the F pass's pure repeat, so the YAML 11's difference is the quoted-number
+    /// rule's and the JSON 11's its knock-on.
+    /// </summary>
+    [Fact]
+    public void AValueStoredOnlyThroughF_ShowsItInItsFacts_SoItsCopysFHitIsAKnockOn()
+    {
+        var differences = QuotingDifferences(quoted => new GenRun
+        {
+            Seed = 3,
+            Files = [File("f1.yml", [Entry(1, "token_duration", "11", quoted ? GenStyle.Plain : GenStyle.Double, "number")]), File("f0.jsonc", [Entry(3, "auth", "11", GenStyle.JsonString, "number")])],
+            Vault = [new GenVaultEntry("planted-0", "11", GenVaultKind.SetAside, "Zq9zeasd-other")],
+        });
+
+        Assert.All(differences, d => Assert.NotNull(d.Explained));
+        Assert.Equal("the quoted-number rule (Exclusions.IsCount, B5b item 5)", Assert.Single(differences, d => d.Pair.Id == 2).Explained);
+        Assert.StartsWith("knock-on of 2: the quoted-number rule", Assert.Single(differences, d => d.Pair.Id == 4).Explained);
+    }
+
     /// <summary>
     /// The brief's example: quoting <c>tokenExpiration: 3600</c> makes it stored (the quoted-number rule), so its repeat
     /// elsewhere changes too; the checker attributes the repeat's difference to the rule that caused it.

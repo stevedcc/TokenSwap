@@ -87,7 +87,9 @@ internal sealed class Projection
                     continue;
                 }
                 var where = Where(display, s.Document, s.Path, s.IsKey, j.Duplicate);
-                var text = Projection.Judged(j.Judgement);
+                // 100k review: whether the F pass found it a pure repeat (not stored before its F hit; F's one pass gives
+                // such a value's copies no F), which its final judgement doesn't show.
+                var text = Projection.Judged(j.Judgement) + (s.IsKey ? "" : $" pure-repeat={j.PureRepeat}");
                 p.Add("judged " + where, text);
                 var id = rendered?.IdAt(s.Start, comment: false);
                 p.Model(id, (s.IsKey ? "key " : "value ") + text);

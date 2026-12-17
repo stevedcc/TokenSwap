@@ -28,8 +28,30 @@ internal static class Metamorphic
         /// <summary>The generator's value kind (<c>env:</c> for a Compose list entry, <c>inside:</c> for a value in longer text).</summary>
         public string Kind { get; init; } = "";
 
+        /// <summary>The file the generator wrote it in (100k review: a setting's target is beside it).</summary>
+        public string File { get; init; } = "";
+
         /// <summary>What a rule reads: a Compose list entry's value part (after the first <c>=</c>), else the text (GLM I3).</summary>
         public string Match => Kind.StartsWith("env:", StringComparison.Ordinal) && Text.IndexOf('=') is >= 0 and var eq ? Text[(eq + 1)..] : Text;
+
+        /// <summary>
+        /// The value it copies, for the copy relation: a Kubernetes data value's decoded text (100k review: the generator
+        /// writes it as another value's encoding; a rule still reads the encoded text, so <see cref="Match"/> keeps it), else
+        /// <see cref="Match"/>.
+        /// </summary>
+        public string Copied => Kind is "k8s-data" && Decoded(Text) is { } decoded ? decoded : Match;
+
+        private static string? Decoded(string text)
+        {
+            try
+            {
+                return System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(text));
+            }
+            catch (FormatException)
+            {
+                return null;
+            }
+        }
 
         /// <summary>Where the generator writes a copy of another value: longer text, an env entry, a comment or a key.</summary>
         public bool CopyPlace => What is not "value" || Kind.StartsWith("inside:", StringComparison.Ordinal) || Kind.StartsWith("env:", StringComparison.Ordinal);
@@ -303,18 +325,18 @@ internal static class Metamorphic
     public static string Masked(string fact) => RuleLocation.Replace(Reused.Replace(fact, ""), "$1<path>#$2@<n>'");
 
     /// <summary>Each model id's text and what it is (a value, key or comment).</summary>
-    private static Dictionary<int, (string Text, string What, string Kind)> Texts(GenRun run)
+    private static Dictionary<int, (string Text, string What, string Kind, string File)> Texts(GenRun run)
     {
-        var all = new Dictionary<int, (string, string, string)>();
-        foreach (var (_, s) in run.Scalars())
-            all[s.Id] = (s.Text, "value", s.Kind);
-        foreach (var (_, e) in run.Entries())
+        var all = new Dictionary<int, (string, string, string, string)>();
+        foreach (var (f, s) in run.Scalars())
+            all[s.Id] = (s.Text, "value", s.Kind, f.Name);
+        foreach (var (f, e) in run.Entries())
         {
-            all[e.KeyId] = (e.Key, "key", "");
+            all[e.KeyId] = (e.Key, "key", "", f.Name);
             if (e.Comment is { } c)
-                all[e.CommentId] = (c, "comment", "");
+                all[e.CommentId] = (c, "comment", "", f.Name);
             if (e.Trailing is { } t)
-                all[e.TrailingId] = (t, "comment", "");
+                all[e.TrailingId] = (t, "comment", "", f.Name);
         }
         return all;
     }
@@ -357,7 +379,7 @@ internal static class Metamorphic
         List<string> Facts(Projection p, int id) =>
             [.. (p.ByModel.GetValueOrDefault(id) ?? []).Select(Masked).Order(StringComparer.Ordinal)];
         var pairs = new List<Pair>();
-        foreach (var (id, (text, what, kind)) in tb)
+        foreach (var (id, (text, what, kind, file)) in tb)
         {
             if (!ta.ContainsKey(id))
                 continue;
@@ -368,7 +390,7 @@ internal static class Metamorphic
             if (fb.SequenceEqual(fa))
                 continue;
             pairs.Add(new Pair(id, text, what, sb.TryGetValue(id, out var x) ? x.Style : null, sa.TryGetValue(id, out var y) ? y.Style : null,
-                fb, fa, sb.TryGetValue(id, out var z) && z.Yaml && sa.TryGetValue(id, out var w) && w.Yaml) { Kind = kind });
+                fb, fa, sb.TryGetValue(id, out var z) && z.Yaml && sa.TryGetValue(id, out var w) && w.Yaml) { Kind = kind, File = file });
         }
         // Each pair: its rewrite's decided rule; then, to a fixed point, a knock-on of an explained pair by the generator's own
         // copy relation (MiMo M2): the same text (a repeat; an env entry by its value part), or a copy place (longer text, an
@@ -382,7 +404,7 @@ internal static class Metamorphic
             changed = false;
             foreach (var p in pairs.Where(p => !explained.ContainsKey(p.Id)))
             {
-                var cause = pairs.FirstOrDefault(c => explained.ContainsKey(c.Id) && Copies(p, c));
+                var cause = pairs.FirstOrDefault(c => explained.ContainsKey(c.Id) && (Copies(p, c) || Targets(p, c)));
                 if (cause is null)
                     continue;
                 explained[p.Id] = "knock-on of " + cause.Id + ": " + explained[cause.Id];
@@ -402,11 +424,29 @@ internal static class Metamorphic
     /// <summary>The generator's copy relation between two pairs: equal texts, or a copy place holding the other's text.</summary>
     private static bool Copies(Pair p, Pair c)
     {
-        if (p.Match.Length == 0 || c.Match.Length == 0)
+        if (p.Copied.Length == 0 || c.Copied.Length == 0)
             return false;
-        if (p.Match == c.Match || p.Text == c.Text)
+        if (p.Copied == c.Copied || p.Text == c.Text)
             return true;
-        return (p.CopyPlace && Properties.Holds(p.Text, c.Match)) || (c.CopyPlace && Properties.Holds(c.Text, p.Match));
+        return (p.CopyPlace && Properties.Holds(p.Text, c.Copied)) || (c.CopyPlace && Properties.Holds(c.Text, p.Copied));
+    }
+
+    /// <summary>
+    /// 100k review: a setting's knock-on through its target (B3b D2: a setting's rule is printed only when a secret beside
+    /// it can be its target). <paramref name="p"/>'s facts differ only in its suggestion, one side "no secret beside it"
+    /// and the other a printed rule, and <paramref name="c"/>, in the same file, is stored on one side only.
+    /// </summary>
+    private static bool Targets(Pair p, Pair c)
+    {
+        static bool Suggestion(string f) => f.StartsWith("suggestion ", StringComparison.Ordinal);
+        static bool Stored(IReadOnlyList<string> facts) => facts.Any(f => f.StartsWith("item ", StringComparison.Ordinal) && f.Contains(" stored=True ", StringComparison.Ordinal));
+        if (p.File.Length == 0 || p.File != c.File || p.Id == c.Id
+            || !p.FactsBefore.Where(f => !Suggestion(f)).SequenceEqual(p.FactsAfter.Where(f => !Suggestion(f))))
+            return false;
+        var (before, after) = (p.FactsBefore.Where(Suggestion).ToList(), p.FactsAfter.Where(Suggestion).ToList());
+        static bool NoTarget(List<string> s) => s.Count == 1 && s[0].Contains(" rule=- note=" + TswapCore.Extract.SettingShapes.NoTargetNote, StringComparison.Ordinal);
+        static bool Printed(List<string> s) => s.Count == 1 && s[0].Contains(" rule=sudo tswap extract rule add attach-setting ", StringComparison.Ordinal);
+        return ((NoTarget(before) && Printed(after)) || (Printed(before) && NoTarget(after))) && Stored(c.FactsBefore) != Stored(c.FactsAfter);
     }
 
     /// <summary>The root rule of an explanation (a knock-on's cause's rule).</summary>
