@@ -154,8 +154,10 @@ public sealed class UndecidedExamplesTests(ITestOutputHelper output)
     /// 100k review (seed 143832797): quoting 'n' makes it a secret (the plain-only boolean exclusion decides that); the
     /// setting thanos.yaml holds it as a substring, so it is never suggested: "(no rule can be printed for this location)"
     /// where it had no target before. Not the target knock-on (no rule is printed on either side).
+    /// Round 4 (MiMo M1): it runs on every platform: both notes are decided before any location is printed
+    /// (SettingShapes.cs:237-238), and it passes with full locations refused as on Windows.
     /// </summary>
-    [UnixFact("an attach-setting rule is printed only for a full location, which is POSIX-only")]
+    [Fact]
     public void QuotingAShortValue_HeldInASettingsValue_WithholdsItsRule_AsTheQuirkSays()
     {
         GenRun Run(GenStyle setting, GenStyle member)
@@ -175,7 +177,7 @@ public sealed class UndecidedExamplesTests(ITestOutputHelper output)
     /// 100k review: the never-suggested quirk needs the short member's own quoting to change and the setting's value to
     /// hold it: the same pair over runs where 'n' is quoted alike, or for a value without it, is not the quirk.
     /// </summary>
-    [UnixFact("an attach-setting rule is printed only for a full location, which is POSIX-only")]
+    [Fact]
     public void ANeverSuggestedDifference_WithoutTheMembersQuotingOrInAnotherValue_IsNotTheQuirk()
     {
         GenRun Run(GenStyle setting, GenStyle member)
