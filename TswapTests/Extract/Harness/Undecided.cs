@@ -70,12 +70,19 @@ internal static class Undecided
         new("a --convert choice's repeat, listed on the first real run, is converted by the second (the vault now holds the value)", 5,
             "B5g final review fix 1 (505da47: a --convert choice's repeats are listed) meets the F re-judge against the vault; brief B6a property 5 lets listings differ, not files; found at 10k runs (seeds 74889983, 78310991)",
             (v, r) => v.Code is "changed" && r.Run.Convert.Kind is not GenConvertKind.None && r.Real.Result is { } result
-                && result.Items.Any(i => i.Reason is TswapCore.Extract.ItemReasons.Elsewhere
-                    && result.Items.Any(c => c.ChosenByConvert && c.StoredValue is { } chosen && i.Value is { } copy && copy.Contains(chosen, StringComparison.Ordinal))))
+                && (from c in result.Items
+                    where c.ChosenByConvert && c.StoredValue is not null && c.SecretName is not null
+                    from i in result.Items
+                    where i.Reason is TswapCore.Extract.ItemReasons.Elsewhere && i.Value is { } copy && copy.Contains(c.StoredValue!, StringComparison.Ordinal)
+                    select (Name: c.SecretName!, Repeat: i)).ToList() is { Count: > 0 } repeats
+                && (v.Value is { } record
+                    ? repeats.Any(x => x.Name == record)
+                    : repeats.Any(x => IsRepeatsConversion(v, x.Repeat, x.Name, repeats.Where(y => y.Name == x.Name).Select(y => y.Repeat)))))
         {
             Tag = KnownTags.Quirk,
             Example = "f1.yml: kind: ConfigMap / f0.yml: kind: ConfigMap, --convert <root>/f0.yml#kind@1: the first run converts f0 and lists f1's copy (exit 3); "
-                + "the second, with no --convert, converts f1 (\"already in the vault\", exit 0), changing f1.yml and the record's consumers",
+                + "the second, with no --convert, converts f1 (\"already in the vault\", exit 0), changing f1.yml and the record's consumers "
+                + "(recognised only for the repeat's own file, whose only changed lines are its repeats, now the chosen record's marker, and the chosen record)",
         },
     ];
 
@@ -140,6 +147,24 @@ internal static class Undecided
         foreach (var name in names)
             text = System.Text.RegularExpressions.Regex.Replace(text, @"(?<![A-Za-z0-9_-])" + System.Text.RegularExpressions.Regex.Escape(name) + "(?![A-Za-z0-9_-])", "<name>");
         return text;
+    }
+
+    /// <summary>
+    /// Review R2-I2: the changed file is <paramref name="repeat"/>'s own file, and its only changed lines are that file's
+    /// listed repeats of the choice, each now holding the chosen record's marker (<c>tswap: name</c>).
+    /// </summary>
+    private static bool IsRepeatsConversion(Violation v, TswapCore.Extract.ExtractItem repeat, string name, IEnumerable<TswapCore.Extract.ExtractItem> repeats)
+    {
+        if (v.Before is not { } before || v.After is not { } after
+            || !repeat.File.Entry.FullPath.EndsWith(Path.DirectorySeparatorChar + v.Where, StringComparison.Ordinal))
+            return false;
+        var (b, a) = (before.Split('\n'), after.Split('\n'));
+        if (b.Length != a.Length)
+            return false;
+        var lines = repeats.Where(i => i.File.Entry == repeat.File.Entry).Select(i => i.Line).ToHashSet();
+        var changed = Enumerable.Range(0, b.Length).Where(k => b[k] != a[k]).ToList();
+        var marker = new System.Text.RegularExpressions.Regex("tswap: " + System.Text.RegularExpressions.Regex.Escape(name) + "(?![A-Za-z0-9_-])");
+        return changed.Count > 0 && changed.All(k => lines.Contains(k + 1) && marker.IsMatch(a[k]));
     }
 
     /// <summary>The pair's facts differ only by an <c>elsewhere</c> item on one side.</summary>

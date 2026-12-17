@@ -291,11 +291,25 @@ public sealed class PropertyTests(ITestOutputHelper output)
         var again = f.Run([.. paths]);
         var filesAfter = Snapshot(f.Root, ".git");
         var recordsAfter = Snapshot(f.Machine.RecordsDir);
+        // A changed file by its path under the root, with its texts; a changed record by its secret's name, from the names
+        // the real scan made (review R2-I2: a quirk checks it is the file or record it describes).
+        var namesKey = TswapCore.Keyring.RecordKeyDerivation.DeriveNamesKey(f.VaultKey);
+        var recordNames = (r.Real.Result?.Items ?? []).Select(i => i.SecretName).OfType<string>().Distinct(StringComparer.Ordinal)
+            .ToDictionary(n => TswapCore.Keyring.FilenameHasher.ComputeFilename(namesKey, n), StringComparer.Ordinal);
         foreach (var (name, bytes) in files.Concat(records))
         {
             var after = filesAfter.GetValueOrDefault(name) ?? recordsAfter.GetValueOrDefault(name);
-            if (after is null || !after.AsSpan().SequenceEqual(bytes))
-                violations.Add(new Violation(5, "changed", Path.GetFileName(name), $"the second real run (exit {again.Exit}) changed {(after is null ? "(removed)" : "its bytes")}"));
+            if (after is not null && after.AsSpan().SequenceEqual(bytes))
+                continue;
+            var isFile = files.ContainsKey(name);
+            var file = Path.GetFileName(name);
+            violations.Add(new Violation(5, "changed", isFile ? Path.GetRelativePath(f.Root, name) : file,
+                $"the second real run (exit {again.Exit}) changed {(after is null ? "(removed)" : "its bytes")}")
+            {
+                Value = isFile ? null : recordNames.GetValueOrDefault(file.Length >= 64 ? file[..64] : file),
+                Before = isFile ? Encoding.UTF8.GetString(bytes) : null,
+                After = isFile && after is not null ? Encoding.UTF8.GetString(after) : null,
+            });
         }
         foreach (var name in filesAfter.Keys.Concat(recordsAfter.Keys).Where(n => !files.ContainsKey(n) && !records.ContainsKey(n)))
             violations.Add(new Violation(5, "added", Path.GetFileName(name), $"the second real run (exit {again.Exit}) wrote a new file"));

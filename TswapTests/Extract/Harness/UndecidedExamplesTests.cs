@@ -232,4 +232,45 @@ public sealed class UndecidedExamplesTests(ITestOutputHelper output)
         Assert.Empty(violations);
         Assert.Contains(counts.Known.Keys, k => k.StartsWith("[quirk] a --convert choice's repeat, listed on the first real run", StringComparison.Ordinal));
     }
+
+    /// <summary>
+    /// Review R2-I2: the property 5 quirk recognises only the listed repeat's own file (its lines, now the chosen record's
+    /// marker) and the chosen record. In the same run, another changed record, the chosen value's own file, and another line
+    /// of the repeat's file are unexplained.
+    /// </summary>
+    [Fact]
+    public void AChoicesListedRepeat_DoesNotExplain_AnUnrelatedChange()
+    {
+        _id = 0;
+        var f0 = F("f0.yml", D(E("kind", "ConfigMap")));
+        var chosen = ((GenScalar)f0.Docs[0].Root.Entries[0].Value).Id;
+        var run = new GenRun
+        {
+            Seed = 8,
+            Files = [F("f1.yml", D(E("kind", "ConfigMap"), E("other", "1"))), f0],
+            Convert = new GenConvert { Kind = GenConvertKind.Locations, Scalars = [chosen] },
+        };
+        using var ws = new HarnessWorkspace();
+        using var vault = new SimVault([]);
+        var r = PropertyRun.Make(ws, run, vault);
+        var name = Assert.Single(r.Real.Result!.Items, i => i.ChosenByConvert).SecretName!;
+        Assert.Contains(r.Real.Result.Items, i => i.Reason is TswapCore.Extract.ItemReasons.Elsewhere && i.File.Entry.FullPath.EndsWith("f1.yml", StringComparison.Ordinal));
+        Violation Changed(string where, string? record = null, string? before = null, string? after = null) =>
+            new(5, "changed", where, "the second real run changed its bytes") { Value = record, Before = before, After = after };
+        const string F1 = "kind: ConfigMap\nother: 1\n";
+
+        var repeat = Changed("f1.yml", before: F1, after: $"kind: \"\"  # tswap: {name}\nother: 1\n");
+        var record = Changed("record", record: name);
+        var otherRecord = Changed("record", record: name + "-x");
+        var unnamedRecord = Changed("record");
+        var chosenFile = Changed("f0.yml", before: "kind: ConfigMap\n", after: $"kind: \"\"  # tswap: {name}\n");
+        var otherLine = Changed("f1.yml", before: F1, after: $"kind: \"\"  # tswap: {name}\nother: 2\n");
+        var otherMarker = Changed("f1.yml", before: F1, after: $"kind: \"\"  # tswap: {name}-x\nother: 1\n");
+        var longerMarker = Changed("f1.yml", before: F1, after: $"kind: \"\"  # tswap: {name}2\nother: 1\n");
+
+        Assert.NotNull(PropertyTests.Known(repeat, r));
+        Assert.NotNull(PropertyTests.Known(record, r));
+        foreach (var v in new[] { otherRecord, unnamedRecord, chosenFile, otherLine, otherMarker, longerMarker })
+            Assert.Null(PropertyTests.Known(v, r));
+    }
 }
