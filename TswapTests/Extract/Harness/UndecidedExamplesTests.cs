@@ -52,7 +52,8 @@ public sealed class UndecidedExamplesTests(ITestOutputHelper output)
         return Metamorphic.SidesOf(before, mb, ob, after, ma, oa);
     }
 
-    private static RewriteQuirk Quirk(string rewrite) => Assert.Single(Undecided.RewriteQuirks, q => q.Rewrite == rewrite);
+    private static RewriteQuirk Quirk(string rewrite, string name) =>
+        Assert.Single(Undecided.RewriteQuirks, q => q.Rewrite == rewrite && q.Name.StartsWith(name, StringComparison.Ordinal));
 
     /// <summary>
     /// Review R2-M1: the reordering quirk needs one twin secret-like and the other not. With no Kubernetes twin, "11" is
@@ -71,7 +72,7 @@ public sealed class UndecidedExamplesTests(ITestOutputHelper output)
             [.. facts, "item Value LeftInPlace elsewhere cell=Suspicious hits=None row=None"], false);
         output.WriteLine(string.Join("\n", sides.PBefore.ByModel.Select(kv => $"{kv.Key}: {string.Join(" | ", kv.Value)}")));
 
-        Assert.False(Quirk(Metamorphic.Reorder.Name).Matches(pair, sides));
+        Assert.False(Quirk(Metamorphic.Reorder.Name, "an elsewhere listing of a value stored twice").Matches(pair, sides));
     }
 
     /// <summary>
@@ -142,11 +143,52 @@ public sealed class UndecidedExamplesTests(ITestOutputHelper output)
             };
         }
         var pair = Assert.Single(Compare(Metamorphic.Quoting, Run(GenStyle.Double), Run(GenStyle.Plain)), d => d.Pair.Text == "bearer").Pair;
-        var quirk = Quirk(Metamorphic.Quoting.Name);
+        var quirk = Quirk(Metamorphic.Quoting.Name, "a short redaction member inside a setting's key path");
         Assert.True(quirk.Matches(pair, Sides(Run(GenStyle.Double), Run(GenStyle.Plain))));
 
         Assert.False(quirk.Matches(pair, Sides(Run(GenStyle.Double), Run(GenStyle.Double))));
         Assert.False(quirk.Matches(pair, Sides(Run(GenStyle.Plain), Run(GenStyle.Plain))));
+    }
+
+    /// <summary>
+    /// 100k review (seed 143832797): quoting 'n' makes it a secret (the plain-only boolean exclusion decides that); the
+    /// setting thanos.yaml holds it as a substring, so it is never suggested: "(no rule can be printed for this location)"
+    /// where it had no target before. Not the target knock-on (no rule is printed on either side).
+    /// </summary>
+    [UnixFact("an attach-setting rule is printed only for a full location, which is POSIX-only")]
+    public void QuotingAShortValue_HeldInASettingsValue_WithholdsItsRule_AsTheQuirkSays()
+    {
+        GenRun Run(GenStyle setting, GenStyle member)
+        {
+            _id = 0;
+            return new GenRun { Seed = 10, Files = [F("f0.yml", D(E("auth-issuer", "thanos.yaml", setting, "file-name")), D(E("auth", "n", member, "bool")))] };
+        }
+
+        var differences = Compare(Metamorphic.Quoting, Run(GenStyle.Plain, GenStyle.Plain), Run(GenStyle.Double, GenStyle.Single));
+
+        output.WriteLine(string.Join("\n", differences));
+        Assert.All(differences, d => Assert.NotNull(d.Explained));
+        Assert.StartsWith("quirk: a short secret value inside a setting's value", Assert.Single(differences, d => d.Pair.Text == "thanos.yaml").Explained);
+    }
+
+    /// <summary>
+    /// 100k review: the never-suggested quirk needs the short member's own quoting to change and the setting's value to
+    /// hold it: the same pair over runs where 'n' is quoted alike, or for a value without it, is not the quirk.
+    /// </summary>
+    [UnixFact("an attach-setting rule is printed only for a full location, which is POSIX-only")]
+    public void ANeverSuggestedDifference_WithoutTheMembersQuotingOrInAnotherValue_IsNotTheQuirk()
+    {
+        GenRun Run(GenStyle setting, GenStyle member)
+        {
+            _id = 0;
+            return new GenRun { Seed = 10, Files = [F("f0.yml", D(E("auth-issuer", "thanos.yaml", setting, "file-name")), D(E("auth", "n", member, "bool")))] };
+        }
+        var pair = Assert.Single(Compare(Metamorphic.Quoting, Run(GenStyle.Plain, GenStyle.Plain), Run(GenStyle.Double, GenStyle.Single)), d => d.Pair.Text == "thanos.yaml").Pair;
+        var quirk = Quirk(Metamorphic.Quoting.Name, "a short secret value inside a setting's value");
+        Assert.True(quirk.Matches(pair, Sides(Run(GenStyle.Plain, GenStyle.Plain), Run(GenStyle.Double, GenStyle.Single))));
+
+        Assert.False(quirk.Matches(pair, Sides(Run(GenStyle.Plain, GenStyle.Single), Run(GenStyle.Double, GenStyle.Single))));
+        Assert.False(quirk.Matches(pair with { Text = "server.pem" }, Sides(Run(GenStyle.Plain, GenStyle.Plain), Run(GenStyle.Double, GenStyle.Single))));
     }
 
     /// <summary>Property 2: a value stored only as a suspicious key; its copy elsewhere has no item (seed 4276260).</summary>
