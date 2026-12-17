@@ -29,7 +29,7 @@ internal static class Undecided
         new("a value stored only as a suspicious key is secret-like, but no matcher holds it, so its copies elsewhere aren't listed", 2,
             "brief B5f item A (ElsewhereScan.SecretLikeNames) meets ExtractItem.Stored (ExtractScan.cs:121: a key item counts as stored); found by GLM I5 (seed 4276260)",
             (v, r) => v.Code is "silent-copy" && v.Value is { } value && r.Dry.Result is { } result
-                && result.Items.Any(i => i.Source is TswapCore.Extract.ItemSource.Key && i.Stored && i.StoredValue == value)
+                && result.Items.Any(i => i.Source is TswapCore.Extract.ItemSource.Key && i.Action is TswapCore.Extract.ItemAction.Suspicious && i.Stored && i.StoredValue == value)
                 && !result.Items.Any(i => i.Source is not TswapCore.Extract.ItemSource.Key && i.Stored && i.StoredValue == value))
         {
             Tag = KnownTags.Quirk,
@@ -39,7 +39,9 @@ internal static class Undecided
             "ElsewhereScan.cs:134 (a matcher hit's name is one record's; brief B5f item A lists only secret-like names); found at 10k runs (seeds 33703264, 68451836)",
             (v, r) => v.Code is "silent-copy" && v.Value is { } value && r.Dry.Result is { } result
                 && result.Items.Any(i => i.Stored && i.StoredValue is { } other && other != value && other.TrimEnd('\n') == value.TrimEnd('\n')
-                    && (i.Judgement.Hits & Properties.SecretLikeHits) == 0 && !i.ChosenByConvert))
+                    && !SecretLikeItem(i))
+                && result.Items.Any(i => i.Stored && i.Reason is not TswapCore.Extract.ItemReasons.Elsewhere && i.StoredValue is { } twin
+                    && twin.TrimEnd('\n') == value.TrimEnd('\n') && SecretLikeItem(i)))
         {
             Tag = KnownTags.Quirk,
             Example = "tokenexpiration: \"was Zq9svmwgYua9ptz1goo2SCohpR before\"\nauthorization: |\n  Zq9svmwgYua9ptz1goo2SCohpR\ntoken-seconds: Zq9svmwgYua9ptz1goo2SCohpR   "
@@ -107,6 +109,9 @@ internal static class Undecided
                 + "\"(no rule can be printed for this location)\"",
         },
     ];
+
+    /// <summary>A stored item that makes its value secret-like (<see cref="Properties.SecretLike"/>'s rule).</summary>
+    private static bool SecretLikeItem(TswapCore.Extract.ExtractItem i) => (i.Judgement.Hits & Properties.SecretLikeHits) != 0 || i.ChosenByConvert;
 
     /// <summary>The texts of the keys the run judges not secret (no rule hit), in the dry and the real scan.</summary>
     private static IEnumerable<string> NotSecretKeys(PropertyRun r) =>

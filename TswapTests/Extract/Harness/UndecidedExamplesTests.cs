@@ -99,6 +99,53 @@ public sealed class UndecidedExamplesTests(ITestOutputHelper output)
         Assert.StartsWith("a value stored only as a suspicious key", PropertyTests.Known(v, r)!.Name);
     }
 
+    /// <summary>
+    /// Review R2-M1: the suspicious-key quirk needs the key item to be suspicious. A key with a V hit is a stored key item
+    /// left in place (not suspicious): a silent copy of its text in that run is not the quirk.
+    /// </summary>
+    [Fact]
+    public void AValueStoredAsAKeyLeftInPlace_IsNotTheSuspiciousKeyQuirk()
+    {
+        const string Key = "ghp_Zq9abcdeQwErTyUiOpAsDfGhJkLzXcVbNm12";
+        var run = new GenRun { Seed = 3, Files = [F("f0.json", D(E("hook", $"was {Key} before", GenStyle.JsonString), E(Key, "plain", GenStyle.JsonString)))] };
+        using var ws = new HarnessWorkspace();
+        using var vault = new SimVault([]);
+        var r = PropertyRun.Make(ws, run, vault);
+        var key = Assert.Single(r.Dry.Result!.Items, i => i.Source is TswapCore.Extract.ItemSource.Key);
+        Assert.True(key.Stored);
+        Assert.Equal(TswapCore.Extract.ItemAction.LeftInPlace, key.Action);
+
+        var silent = new Violation(2, "silent-copy", "f0.json 2:11 (value)", "a copy is neither converted nor listed") { Value = Key };
+
+        Assert.Null(PropertyTests.Known(silent, r));
+    }
+
+    /// <summary>
+    /// Review R2-M1: the stored-twice quirk needs one twin secret-like and the other not. A value stored twice, by a K-only
+    /// block and a K-only scalar (neither secret-like): a silent copy of it in that run is not the quirk.
+    /// </summary>
+    [Fact]
+    public void AValueStoredTwice_NeitherSecretLike_IsNotTheStoredTwiceQuirk()
+    {
+        const string Value = "Zq9svmwg-hunter!";
+        var run = new GenRun
+        {
+            Seed = 5,
+            Files = [F("f0.yaml", D(E("tokenexpiration", $"was {Value} before", GenStyle.Double), E(TswapCore.Extract.KeyWords.BuiltInWords[^1], Value, GenStyle.Literal), E("password", Value)))],
+        };
+        using var ws = new HarnessWorkspace();
+        using var vault = new SimVault([]);
+        var r = PropertyRun.Make(ws, run, vault);
+        var twins = r.Dry.Result!.Items.Where(i => i.Stored && i.StoredValue?.TrimEnd('\n') == Value).ToList();
+        output.WriteLine(string.Join("\n", twins.Select(i => $"{i.Action} hits={i.Judgement.Hits} [{i.StoredValue}]")));
+        Assert.Equal(2, twins.Count);
+        Assert.All(twins, i => Assert.Equal(TswapCore.Extract.RuleHits.None, i.Judgement.Hits & Properties.SecretLikeHits));
+
+        var silent = new Violation(2, "silent-copy", "f0.yaml 1:18 (value)", "a copy is neither converted nor listed") { Value = Value };
+
+        Assert.Null(PropertyTests.Known(silent, r));
+    }
+
     /// <summary>The property's violations of <paramref name="run"/> (property 4 with <paramref name="entry"/>), each with its known case.</summary>
     private List<(Violation V, KnownCase? Known)> Check(GenRun run, GenVaultEntry? entry = null)
     {
