@@ -39,6 +39,41 @@ public sealed class UndecidedExamplesTests(ITestOutputHelper output)
         return Metamorphic.Compare(rewrite, before, mb, ob, after, ma, oa);
     }
 
+    /// <summary>The two scanned sides of a rewrite, as a rewrite quirk reads them.</summary>
+    private static Metamorphic.Sides Sides(GenRun before, GenRun after)
+    {
+        using var ws = new HarnessWorkspace();
+        using var vb = new SimVault(before.Vault);
+        using var va = new SimVault(after.Vault);
+        var mb = ws.Write(before);
+        var ob = HarnessRunner.Scan(TodayPipeline.Instance, ws, mb, vb, new HarnessRunner.ScanOptions(Real: false, Explain: false));
+        var ma = ws.Write(after);
+        var oa = HarnessRunner.Scan(TodayPipeline.Instance, ws, ma, va, new HarnessRunner.ScanOptions(Real: false, Explain: false));
+        return Metamorphic.SidesOf(before, mb, ob, after, ma, oa);
+    }
+
+    private static RewriteQuirk Quirk(string rewrite) => Assert.Single(Undecided.RewriteQuirks, q => q.Rewrite == rewrite);
+
+    /// <summary>
+    /// Review R2-M1: the reordering quirk needs one twin secret-like and the other not. With no Kubernetes twin, "11" is
+    /// stored twice by K-only scalars: an elsewhere-only difference at "was 11 before" in that run is not the quirk.
+    /// </summary>
+    [Fact]
+    public void AnElsewhereDifference_WithNoSecretLikeTwin_IsNotTheReorderingQuirk()
+    {
+        var f1 = F("f1.json", D(E("annotations", "was 11 before", GenStyle.JsonString)));
+        var f2 = F("f2.yml", D(E("secretkeys", "11", GenStyle.Literal), E("totp", "11")));
+        var run = new GenRun { Seed = 1, Files = [f2, f1] };
+        var id = ((GenScalar)f1.Docs[0].Root.Entries[0].Value).Id;
+        var sides = Sides(run, run);
+        string[] facts = [.. sides.PBefore.ByModel.GetValueOrDefault(id) ?? []];
+        var pair = new Metamorphic.Pair(id, "was 11 before", "value", GenStyle.JsonString, GenStyle.JsonString, facts,
+            [.. facts, "item Value LeftInPlace elsewhere cell=Suspicious hits=None row=None"], false);
+        output.WriteLine(string.Join("\n", sides.PBefore.ByModel.Select(kv => $"{kv.Key}: {string.Join(" | ", kv.Value)}")));
+
+        Assert.False(Quirk(Metamorphic.Reorder.Name).Matches(pair, sides));
+    }
+
     /// <summary>Reordering: whether "was 11 before" is listed elsewhere depends on the files' order (seed 5828384).</summary>
     [Fact]
     public void ReorderingFiles_ChangesAnElsewhereListing_AsTheQuirkSays()
@@ -75,6 +110,30 @@ public sealed class UndecidedExamplesTests(ITestOutputHelper output)
         Assert.Equal(2, differences.Count);
         Assert.Contains(differences, d => d.Pair.Text == "ON" && d.Explained!.StartsWith("the plain-only null and boolean value exclusion", StringComparison.Ordinal));
         Assert.Contains(differences, d => d.Pair.Text == "bearer" && d.Explained!.StartsWith("quirk: a short redaction member inside a setting's key path", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Review R2-M1: the quoting quirk needs the short member's own quoting to change. The same pair (the setting's rule
+    /// withheld on one side) over two runs where ON is quoted alike is not the quirk.
+    /// </summary>
+    [Fact]
+    public void ARuleNoteDifference_WithTheMembersQuotingUnchanged_IsNotTheQuotingQuirk()
+    {
+        GenRun Run(GenStyle on)
+        {
+            _id = 0;
+            return new GenRun
+            {
+                Seed = 2,
+                Files = [F("f0.yaml", D(E("zqsentinel_password", "Zq9bbbbb-companion"), E("secret-version", "bearer", GenStyle.Single))), F("f2.yaml", D(E("pin-code", "ON", on)))],
+            };
+        }
+        var pair = Assert.Single(Compare(Metamorphic.Quoting, Run(GenStyle.Double), Run(GenStyle.Plain)), d => d.Pair.Text == "bearer").Pair;
+        var quirk = Quirk(Metamorphic.Quoting.Name);
+        Assert.True(quirk.Matches(pair, Sides(Run(GenStyle.Double), Run(GenStyle.Plain))));
+
+        Assert.False(quirk.Matches(pair, Sides(Run(GenStyle.Double), Run(GenStyle.Double))));
+        Assert.False(quirk.Matches(pair, Sides(Run(GenStyle.Plain), Run(GenStyle.Plain))));
     }
 
     /// <summary>Property 2: a value stored only as a suspicious key; its copy elsewhere has no item (seed 4276260).</summary>

@@ -319,6 +319,13 @@ internal static class Metamorphic
         return all;
     }
 
+    /// <summary>The two sides of a rewrite as an undecided quirk reads them: the runs, their projections and the styles written.</summary>
+    internal sealed record Sides(GenRun Before, GenRun After, Projection PBefore, Projection PAfter,
+        IReadOnlyDictionary<int, (GenStyle Style, bool Yaml)> StylesBefore, IReadOnlyDictionary<int, (GenStyle Style, bool Yaml)> StylesAfter);
+
+    public static Sides SidesOf(GenRun before, Materialised mb, PipelineOutcome ob, GenRun after, Materialised ma, PipelineOutcome oa) =>
+        new(before, after, Projection.Of(ob, mb), Projection.Of(oa, ma), Styles(mb), Styles(ma));
+
     private static Dictionary<int, (GenStyle Style, bool Yaml)> Styles(Materialised m) =>
         m.Files.Values.SelectMany(f => f.Rendered.Styles.Select(kv => (kv.Key, (kv.Value, f.File.Format is GenFormat.Yaml))))
             .GroupBy(x => x.Key).ToDictionary(g => g.Key, g => g.First().Item2);
@@ -343,12 +350,10 @@ internal static class Metamorphic
             differences.Add(new Difference(new Pair(0, "", "run", null, null, [ob.Refusal ?? "report"], [oa.Refusal ?? "report"], false), null));
             return differences;
         }
-        var pb = Projection.Of(ob, mb);
-        var pa = Projection.Of(oa, ma);
+        var sides = SidesOf(before, mb, ob, after, ma, oa);
+        var (pb, pa, sb, sa) = (sides.PBefore, sides.PAfter, sides.StylesBefore, sides.StylesAfter);
         var tb = Texts(before);
         var ta = Texts(after);
-        var sb = Styles(mb);
-        var sa = Styles(ma);
         List<string> Facts(Projection p, int id) =>
             [.. (p.ByModel.GetValueOrDefault(id) ?? []).Select(Masked).Order(StringComparer.Ordinal)];
         var pairs = new List<Pair>();
@@ -387,7 +392,7 @@ internal static class Metamorphic
         foreach (var p in pairs)
         {
             var why = explained.GetValueOrDefault(p.Id);
-            if (why is null && Undecided.RewriteQuirks.FirstOrDefault(q => q.Rewrite == rewrite.Name && q.Matches(p, before, after)) is { } quirk)
+            if (why is null && Undecided.RewriteQuirks.FirstOrDefault(q => q.Rewrite == rewrite.Name && q.Matches(p, sides)) is { } quirk)
                 why = "quirk: " + quirk.Name;
             differences.Add(new Difference(p, why));
         }

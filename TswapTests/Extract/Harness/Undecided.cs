@@ -94,7 +94,7 @@ internal static class Undecided
         new("an elsewhere listing of a value stored twice, once secret-like and once not, depends on which record the matcher resolves to (here: the files' order)",
             Metamorphic.Reorder.Name,
             "ElsewhereScan.cs:134 (a matcher hit's name is the first planned record's; brief B5f item A lists only secret-like names); found by GLM I5 (seed 5828384)",
-            (p, before, _) => OnlyElsewhereDiffers(p) && StoredTwice(p.Text, before))
+            (p, s) => OnlyElsewhereDiffers(p) && StoredTwice(p.Text, s))
         {
             Example = "f2.yml: secretkeys: |\n  11\ntotp: 11 / f1.json: {\"annotations\": \"was 11 before\"} / f0.yaml: a Secret with data.host: MTE= "
                 + "(11); files in the order f2, f1, f0 list nothing for annotations, in the order f0, f2, f1 list it elsewhere",
@@ -102,8 +102,9 @@ internal static class Undecided
         new("a short redaction member inside a setting's key path withholds its rule (here plain ON, a value exclusion, against quoted \"ON\", silenced: secret-versiON)",
             Metamorphic.Quoting.Name,
             "SettingShapes.cs:244 and :490 (LocationMatches: a location the redaction matches prints no rule) meets the plain-only null/boolean exclusion; found by GLM I5 (seed 69109113)",
-            (p, before, _) => OnlyRuleNoteDiffers(p) && KeyOf(before, p.Id) is { } key
-                && before.Scalars().Any(s => s.Scalar.Id != p.Id && s.Scalar.Text.Length is > 0 and < 8 && key.Contains(s.Scalar.Text, StringComparison.OrdinalIgnoreCase)))
+            (p, sides) => OnlyRuleNoteDiffers(p) && KeyOf(sides.Before, p.Id) is { } key
+                && sides.Before.Scalars().Any(s => s.Scalar.Id != p.Id && s.Scalar.Text.Length is > 0 and < 8 && key.Contains(s.Scalar.Text, StringComparison.OrdinalIgnoreCase)
+                    && sides.StylesBefore.TryGetValue(s.Scalar.Id, out var b) && sides.StylesAfter.TryGetValue(s.Scalar.Id, out var a) && b.Style != a.Style))
         {
             Example = "f0.yaml: secret-version: 'bearer' / f2.yaml: pin-code: \"ON\" quoted, then plain: the setting's rule is printed, then "
                 + "\"(no rule can be printed for this location)\"",
@@ -178,10 +179,29 @@ internal static class Undecided
             .SequenceEqual(p.FactsAfter.Where(f => !f.Contains(" LeftInPlace elsewhere ", StringComparison.Ordinal)))
         && p.FactsBefore.Count != p.FactsAfter.Count;
 
-    /// <summary>Two or more scalars of the run read as one value <paramref name="text"/> holds (a block's line break trimmed, a Kubernetes data value decoded).</summary>
-    private static bool StoredTwice(string text, GenRun run) =>
-        run.Scalars().Select(s => Read(s.Scalar)).OfType<string>().Where(v => v.Length > 0 && v != text && Properties.Holds(text, v))
-            .GroupBy(v => v).Any(g => g.Count() >= 2);
+    /// <summary>
+    /// Two or more scalars of the run before the rewrite read as one value <paramref name="text"/> holds (a block's line
+    /// break trimmed, a Kubernetes data value decoded), stored by items of which one is secret-like and one not (review R2-M1).
+    /// </summary>
+    private static bool StoredTwice(string text, Metamorphic.Sides sides) =>
+        sides.Before.Scalars().Select(s => (s.Scalar.Id, Value: Read(s.Scalar))).Where(x => x.Value is { Length: > 0 } v && v != text && Properties.Holds(text, v))
+            .GroupBy(x => x.Value).Where(g => g.Count() >= 2)
+            .Any(g => g.Select(x => StoredSecretLike(sides.PBefore, x.Id)).ToList() is var twins && twins.Contains(true) && twins.Contains(false));
+
+    /// <summary>Whether model id <paramref name="id"/>'s own stored item is secret-like (by its projected item facts); null when it has none.</summary>
+    private static bool? StoredSecretLike(Projection p, int id)
+    {
+        bool? result = null;
+        foreach (var fact in p.ByModel.GetValueOrDefault(id) ?? [])
+        {
+            if (!fact.StartsWith("item ", StringComparison.Ordinal) || fact.Contains(" elsewhere ", StringComparison.Ordinal) || !fact.Contains(" stored=True ", StringComparison.Ordinal))
+                continue;
+            var at = fact.IndexOf(" hits=", StringComparison.Ordinal) + " hits=".Length;
+            var hits = Enum.Parse<TswapCore.Extract.RuleHits>(fact[at..fact.IndexOf(" row=", at, StringComparison.Ordinal)]);
+            result = result is true || (hits & Properties.SecretLikeHits) != 0 || fact.Contains(" chosen=True ", StringComparison.Ordinal);
+        }
+        return result;
+    }
 
     private static string? Read(GenScalar s)
     {
@@ -208,7 +228,7 @@ internal static class Undecided
 }
 
 /// <summary>Brief B6a (#580), item 4: an undecided difference across a rewrite, recognised by a predicate, with its shrunk run.</summary>
-internal sealed record RewriteQuirk(string Name, string Rewrite, string Source, Func<Metamorphic.Pair, GenRun, GenRun, bool> Matches)
+internal sealed record RewriteQuirk(string Name, string Rewrite, string Source, Func<Metamorphic.Pair, Metamorphic.Sides, bool> Matches)
 {
     public string Example { get; init; } = "";
 
