@@ -54,16 +54,18 @@ internal static class Undecided
             Tag = KnownTags.Quirk,
             Example = "f0.jsonc: {\"zq9vltsrrevive\": {\"token_port\": 5432}} with --convert of its suggestion's ID; vault + current \"5432\": converted before, listed after",
         },
-        new("a key judged not secret prints its text (key path and the name made from it) even where that text is part of a secret value", 1,
-            "brief B6a property 1 (\"a value the run judges not secret may print, as a key path does today\") against its \"no substring of 8 or more characters\"; no brief decides the overlap; found at 10k runs (seeds 19393631, 44259291)",
-            (v, r) => v.Code is "printed" && v.Form is { } form && Sentinel.Carries(form)
-                && new[] { r.Dry, r.Real }.SelectMany(o => o.Judged).SelectMany(f => f.Scalars)
-                    .Any(j => j.Scalar.IsKey && j.Judgement.Hits is TswapCore.Extract.RuleHits.None && j.Scalar.Value is { } key
-                        && key.Contains(form, StringComparison.OrdinalIgnoreCase)))
+        new("a key judged not secret prints its text as its key path and in the name made from it, even where that text is a secret value or part of one: "
+            + "when the key's text equals the value (here an embedded block's password), the whole value is printed", 1,
+            "brief B6a property 1 (\"a value the run judges not secret may print, as a key path does today\") against its \"no substring of 8 or more characters\"; no brief decides the overlap; "
+            + "a possible whole-secret print for B6c; found at 10k runs (seeds 19393631, 44259291)",
+            (v, r) => v.Code is "printed" && v.Value is { } value && v.OutputText is { } text
+                && NotSecretKeys(r).Where(k => Properties.Leak(value, k) is not null).ToList() is { Count: > 0 } keys
+                && Properties.Leak(value, WithoutKeyPrints(text, keys, r)) is null)
         {
             Tag = KnownTags.Quirk,
             Example = "f2.yaml: application.yml: |\n  db_password=Zq9hyuaf-hunter!\n  host=db.example.com\n---\nZq9hyuaf-hunter!: 'Zq9svmwg-hunter!' / f0.jsonc: {\"connectionString\": \"Zq9svmwg-hunter!\"}   "
-                + "(the block is left in place as a secret; the second document's key prints as a key path and in the name f2-doc2-zq9hyuaf-hunter)",
+                + "(the block is left in place as a secret; the second document's key, the block's whole password, prints as its key path "
+                + "(\"line 5  Zq9hyuaf-hunter! -> ...\", \"keyPath\": \"Zq9hyuaf-hunter!\") and in the name f2-doc2-zq9hyuaf-hunter)",
         },
         new("a --convert choice's repeat, listed on the first real run, is converted by the second (the vault now holds the value)", 5,
             "B5g final review fix 1 (505da47: a --convert choice's repeats are listed) meets the F re-judge against the vault; brief B6a property 5 lets listings differ, not files; found at 10k runs (seeds 74889983, 78310991)",
@@ -98,6 +100,47 @@ internal static class Undecided
                 + "\"(no rule can be printed for this location)\"",
         },
     ];
+
+    /// <summary>The texts of the keys the run judges not secret (no rule hit), in the dry and the real scan.</summary>
+    private static IEnumerable<string> NotSecretKeys(PropertyRun r) =>
+        new[] { r.Dry, r.Real }.SelectMany(o => o.Judged).SelectMany(f => f.Scalars)
+            .Where(j => j.Scalar.IsKey && j.Judgement.Hits is TswapCore.Extract.RuleHits.None && j.Scalar.Value is { Length: > 0 })
+            .Select(j => j.Scalar.Value!).Distinct(StringComparer.Ordinal);
+
+    /// <summary>
+    /// A key path printed as a report's key path: after <c>line n  </c> (to <c>: </c> or <c> -&gt; </c>), after a settings
+    /// line's <c>line n: </c> (to <c> (</c>), as <c>"keyPath"</c>'s value, and in a location (<c>#path@n</c>).
+    /// </summary>
+    private static readonly System.Text.RegularExpressions.Regex[] KeyPathFields =
+    [
+        new(@"(?<=line [0-9]+  )(?<p>[^\n]*?)(?=: | -> )", System.Text.RegularExpressions.RegexOptions.CultureInvariant),
+        new(@"(?<=line [0-9]+: )(?<p>[^\n]*?)(?= \()", System.Text.RegularExpressions.RegexOptions.CultureInvariant),
+        new(@"(?<=""keyPath"": "")(?<p>(?:[^""\\]|\\.)*)(?="")", System.Text.RegularExpressions.RegexOptions.CultureInvariant),
+        new(@"(?<=#)(?<p>[^'@\s#]*)(?=@[0-9])", System.Text.RegularExpressions.RegexOptions.CultureInvariant),
+    ];
+
+    /// <summary>
+    /// Review R2-I1: <paramref name="text"/> with <paramref name="keys"/> masked only where they are printed as a key path
+    /// (<see cref="KeyPathFields"/>), and the record names made from a key path holding one masked wherever printed whole.
+    /// </summary>
+    private static string WithoutKeyPrints(string text, IReadOnlyList<string> keys, PropertyRun r)
+    {
+        string Mask(string field)
+        {
+            foreach (var key in keys)
+                foreach (var form in new[] { key, System.Text.Json.JsonEncodedText.Encode(key).ToString() }.Distinct())
+                    field = field.Replace(form, "<key>", StringComparison.OrdinalIgnoreCase);
+            return field;
+        }
+        foreach (var field in KeyPathFields)
+            text = field.Replace(text, m => Mask(m.Value));
+        var names = new[] { r.Dry, r.Real }.Select(o => o.Result).OfType<TswapCore.Extract.ExtractScanResult>().SelectMany(x => x.Items)
+            .Where(i => i.SecretName is not null && keys.Any(k => i.KeyPathText.Text.Contains(k, StringComparison.OrdinalIgnoreCase)))
+            .Select(i => i.SecretName!).Distinct(StringComparer.Ordinal).OrderByDescending(n => n.Length);
+        foreach (var name in names)
+            text = System.Text.RegularExpressions.Regex.Replace(text, @"(?<![A-Za-z0-9_-])" + System.Text.RegularExpressions.Regex.Escape(name) + "(?![A-Za-z0-9_-])", "<name>");
+        return text;
+    }
 
     /// <summary>The pair's facts differ only by an <c>elsewhere</c> item on one side.</summary>
     private static bool OnlyElsewhereDiffers(Metamorphic.Pair p) =>

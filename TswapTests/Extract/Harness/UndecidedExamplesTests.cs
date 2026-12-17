@@ -159,7 +159,52 @@ public sealed class UndecidedExamplesTests(ITestOutputHelper output)
         });
 
         Assert.Contains(all, x => x.V.Property == 1);
-        Assert.All(all.Where(x => x.V.Property == 1), x => Assert.StartsWith("a key judged not secret prints its text", x.Known?.Name));
+        Assert.All(all.Where(x => x.V.Property == 1), x => Assert.StartsWith("a key judged not secret prints its text as its key path", x.Known?.Name));
+    }
+
+    /// <summary>
+    /// Review R2-I1: the key-text quirk recognises the value's forms only where that not-secret key's path or the name made
+    /// from it is printed. The same run with the whole value, or a redaction form of it, printed on another line (or in
+    /// another JSON field) is an unexplained property 1 violation.
+    /// </summary>
+    [Fact]
+    public void AKeyJudgedNotSecret_DoesNotExplain_TheValuePrintedElsewhere()
+    {
+        const string Value = "Zq9hyuaf-hunter!";
+        var run = new GenRun
+        {
+            Seed = 7,
+            Files =
+            [
+                F("f2.yaml", D(E("application.yml", $"db_password={Value}\nhost=db.example.com", GenStyle.Literal, "embedded")), D(E(Value, "Zq9svmwg-hunter!", GenStyle.Single))),
+                F("f0.jsonc", D(E("connectionString", "Zq9svmwg-hunter!", GenStyle.JsonString))),
+            ],
+        };
+        using var ws = new HarnessWorkspace();
+        using var vault = new SimVault([]);
+        var r = PropertyRun.Make(ws, run, vault);
+        // The value the run treats as secret is the embedded block; the key's text is its password, whole.
+        var block = Assert.Single(Properties.NeverBurn(r).Select(v => v.Value).Distinct());
+        Assert.Contains(Value, block);
+        var form = TswapCore.Extract.OutputRedaction.Forms(block!).First(f => f.Length >= 8 && !f.Contains(Sentinel.Mark, StringComparison.OrdinalIgnoreCase));
+        var outputs = r.Outputs.Select(o => o.Label switch
+        {
+            "dry text" => (o.Label, o.Text + $"\n  · line 9  hook: silenced: {Value}"),
+            "dry json" => (o.Label, o.Text.Replace("\"keyPath\": \"connectionString\",", $"\"keyPath\": \"connectionString\", \"value\": \"{Value}\",", StringComparison.Ordinal)),
+            "real text" => (o.Label, o.Text + $"\n  · line 9  hook: silenced: {form}"),
+            _ => o,
+        }).ToList();
+        Assert.NotEqual(r.Outputs.Single(o => o.Label == "dry json").Text, outputs.Single(o => o.Label == "dry json").Item2);
+
+        var violations = Properties.NeverBurn(r, outputs).ToList();
+
+        output.WriteLine(string.Join("\n", violations.Select(v => $"{v.Output}: {v.Form} => {PropertyTests.Known(v, r)?.Name}")));
+        foreach (var label in new[] { "dry text", "dry json", "real text" })
+            Assert.Null(PropertyTests.Known(Assert.Single(violations, v => v.Output == label), r));
+        // The outputs left as printed are still the quirk.
+        Assert.Contains(violations, v => v.Output == "dry text -v");
+        Assert.All(violations.Where(v => v.Output is not ("dry text" or "dry json" or "real text")),
+            v => Assert.StartsWith("a key judged not secret prints its text as its key path", PropertyTests.Known(v, r)?.Name));
     }
 
     /// <summary>

@@ -25,6 +25,9 @@ internal sealed record Violation(int Property, string Code, string Where, string
     /// <summary>For property 1: the form found printed (the value, a redaction form, or a sentinel window).</summary>
     public string? Form { get; init; }
 
+    /// <summary>For property 1: the whole output the form was found in (review R2-I1: a quirk looks at where it is printed).</summary>
+    public string? OutputText { get; init; }
+
     /// <summary>For property 4: the outcome before and after the vault entry was added.</summary>
     public string? Before { get; init; }
     public string? After { get; init; }
@@ -187,7 +190,7 @@ internal static class Properties
             foreach (var (label, text) in outputs)
             {
                 if (Leak(value, text) is { } form)
-                    yield return new Violation(1, "printed", label, $"a form of [{value}] is printed: [{form}]") { Value = value, Output = label, Form = form };
+                    yield return new Violation(1, "printed", label, $"a form of [{value}] is printed: [{form}]") { Value = value, Output = label, Form = form, OutputText = text };
             }
         }
     }
