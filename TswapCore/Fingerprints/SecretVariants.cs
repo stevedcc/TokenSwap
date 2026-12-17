@@ -93,6 +93,12 @@ public static class SecretVariants
         }
     }
 
+    /// <summary>
+    /// The whitespace the <see cref="VariantKind.WhitespaceStripped"/> variant removes: CR, LF, space, tab. The scanners'
+    /// views and trailing runs read this one set.
+    /// </summary>
+    public static bool IsStrippedWhitespace(char c) => c is '\r' or '\n' or ' ' or '\t';
+
     /// <summary>The base kinds of one spelling of a value (the list <see cref="For"/> starts with).</summary>
     private static List<(VariantKind Kind, string Text)> BaseVariants(string value)
     {

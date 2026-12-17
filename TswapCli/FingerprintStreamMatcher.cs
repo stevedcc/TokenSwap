@@ -175,10 +175,10 @@ internal sealed class FingerprintStreamMatcher : IStreamMatcher, IDisposable
     }
 
     /// <summary>
-    /// The whitespace <see cref="SecretVariants"/> strips: CR, LF, space, tab (the twin of
-    /// <c>FingerprintScanner.IsWhitespace</c>). The class of a short form and the trailing run read this one set.
+    /// The whitespace <see cref="SecretVariants"/> strips: CR, LF, space, tab (<see cref="SecretVariants.IsStrippedWhitespace"/>,
+    /// as <c>FingerprintScanner.IsWhitespace</c>). The class of a short form and the trailing run read this one set.
     /// </summary>
-    private static bool IsWhitespace(char c) => c is '\r' or '\n' or ' ' or '\t';
+    private static bool IsWhitespace(char c) => SecretVariants.IsStrippedWhitespace(c);
 
     /// <summary>The start of the trailing run of characters other than whitespace (the text's length when it ends in whitespace).</summary>
     private static int TrailingNonWhitespace(ReadOnlySpan<char> text)
