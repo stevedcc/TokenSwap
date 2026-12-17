@@ -178,7 +178,7 @@ public sealed class MetamorphicTests(ITestOutputHelper output)
     /// so the setting beside it gets a target and its rule is printed instead of "(no secret beside it to attach to)": a
     /// knock-on through the setting's target (B3b D2), not the copy relation.
     /// </summary>
-    [Fact]
+    [UnixFact("an attach-setting rule is printed only for a full location, which is POSIX-only")]
     public void ASettingsRule_PrintedOnceASecretIsBesideIt_IsAKnockOnOfThatSecretsRule()
     {
         var differences = QuotingDifferences(quoted => new GenRun
