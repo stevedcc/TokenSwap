@@ -96,8 +96,8 @@ B6a ships it comparing today's pipeline with itself; B6b plugs in the table.
   `ExtractCommand.cs:402-411`, already internal and visible to the tests). Not in the projection: names, suggestion
   IDs, `why`/`silenced` text, ordering of output lines. On a sample of runs, also compare the rendered `--json` with
   `why` and `silenced` removed. Embedded-block members (synthetic scalars that share the block's location,
-  `ExtractScan.cs:767-772`) are keyed by their member index. On a mismatch, print both sides' projection for the
-  shrunk run.
+  `ExtractScan.cs:767-772`) are keyed by their member index. For a comment location, the projection is its suspicious
+  flag and match spans, never its text. On a mismatch, print both sides' projection for the shrunk run.
 - **Seam:** a pipeline is "the decision path" behind one interface, so B6b can freeze today's whole decision path as a
   test-only copy and run it beside the new one. Document in the test project which files make up the decision path today
   (at least `Detection`, `KeyWords`, `Exclusions`, `SettingShapes`, `CapabilityUrls.Judge`, `ShortValues`,
@@ -163,7 +163,6 @@ by the generator's own model, since rewrites change locations; names, IDs and `r
 decided differences, named in the test by the rule that makes them. A decided difference can cascade (quoting
 `tokenExpiration: 3600` changes which occurrence stores first, so a repeat's F hit changes): the checker attributes such
 knock-on differences to the decided difference that caused them.
-For a comment location, the projection is its suspicious flag and match spans, never its text.
 - **Reordering** keys, documents and files (not comments).
 - **YAML ↔ JSON**, only on documents both can express the same way: block-style mappings of one-line `key: value`
   pairs, one document, no comments, lists, flow or block scalars, tags or anchors; every scalar either an untyped string
