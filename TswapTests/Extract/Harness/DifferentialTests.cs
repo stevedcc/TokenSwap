@@ -52,8 +52,11 @@ public sealed class DifferentialTests(ITestOutputHelper output)
 {
     private static bool Unix => !OperatingSystem.IsWindows();
 
-    internal static IEnumerable<GenRun> Corpus() =>
-        RunGenerator.Systematic().Concat(Enumerable.Range(0, GenBudget.RandomRuns).Select(k => RunGenerator.Random(GenBudget.Seed(k), Unix)));
+    internal static IEnumerable<GenRun> Corpus() => Corpus(Unix);
+
+    /// <summary>The corpus as the generator makes it on Unix (with --convert by full location) or off it (without).</summary>
+    internal static IEnumerable<GenRun> Corpus(bool unix) =>
+        RunGenerator.Systematic().Concat(Enumerable.Range(0, GenBudget.RandomRuns).Select(k => RunGenerator.Random(GenBudget.Seed(k), unix)));
 
     /// <summary>Today's pipeline against itself: every generated run projects the same (and its --json on a sample).</summary>
     [Fact]

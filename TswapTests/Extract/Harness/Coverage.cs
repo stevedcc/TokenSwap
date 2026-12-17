@@ -13,15 +13,25 @@ internal sealed class Coverage
 {
     public SortedDictionary<string, int> Counts { get; } = new(StringComparer.Ordinal);
 
-    /// <summary>Every feature the coverage assertion requires.</summary>
-    public static IEnumerable<string> Required()
+    /// <summary>
+    /// The features only a --convert by full location reaches: a <see cref="RuleHits.Chosen"/> hit comes from that form alone
+    /// (ExtractConversion; a suggestion chosen by ID gets its stored outcome back), and the form is POSIX-only
+    /// (<c>ConvertRequest.Parse</c> takes a location only when it starts with <c>/</c>), so off Unix the generator never makes it.
+    /// </summary>
+    public static readonly IReadOnlyList<string> LocationOnly = ["hit:" + RuleHits.Chosen, "chosen"];
+
+    /// <summary>Every feature the coverage assertion requires on Unix (<paramref name="unix"/>) or off it (no <see cref="LocationOnly"/>).</summary>
+    public static IEnumerable<string> Required(bool unix = true) => AllRequired().Where(f => unix || !LocationOnly.Contains(f));
+
+    private static IEnumerable<string> AllRequired()
     {
         foreach (var hit in Enum.GetValues<RuleHits>().Where(h => h is not RuleHits.None))
             yield return "hit:" + hit;
         foreach (var row in Enum.GetValues<TableRow>())
             yield return "row:" + row;
-        foreach (var silencer in new[] { Silencers.Placeholder, Silencers.ConfigurationWord, Silencers.Count, Silencers.Template,
-                     Silencers.Duration, Silencers.QuotedBoolean, Silencers.Reference })
+        // Every K-only silencer the code names (Silencers' constants), so a new one is required as a new flag or row is.
+        foreach (var silencer in typeof(Silencers).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
+                     .Where(f => f.IsLiteral && f.FieldType == typeof(string)).Select(f => (string)f.GetRawConstantValue()!))
             yield return "silencer:" + silencer;
         foreach (var feature in new[] { "setting", "secret-reference", "f-rejudge", "revived-by-run", "revived-by-vault", "chosen",
                      "chosen-suggestion", "held-repeat", "set-aside", "elsewhere", "undecodable-json", "embedded-config", "env-name-check" })
@@ -93,7 +103,7 @@ internal sealed class Coverage
     }
 
     /// <summary>The required features the corpus never reached.</summary>
-    public IReadOnlyList<string> Missing() => [.. Required().Where(f => Counts.GetValueOrDefault(f) == 0)];
+    public IReadOnlyList<string> Missing(bool unix) => [.. Required(unix).Where(f => Counts.GetValueOrDefault(f) == 0)];
 
     public string Text() => string.Join(", ", Counts.Select(kv => $"{kv.Key} {kv.Value}"));
 }

@@ -15,9 +15,6 @@ internal static class GenBudget
     public static int RandomRuns =>
         int.TryParse(Environment.GetEnvironmentVariable("TSWAP_GEN_RUNS"), out var n) && n > 0 ? n : DefaultRandomRuns;
 
-    /// <summary>Whether a larger count was asked for (the systematic part then runs too, once).</summary>
-    public static bool Large => RandomRuns != DefaultRandomRuns;
-
     /// <summary>The seed of the <paramref name="k"/>-th random run.</summary>
     public static int Seed(int k) => 7919 * (k + 1);
 }
@@ -35,21 +32,31 @@ public sealed class GeneratorTests(ITestOutputHelper output)
     /// flag, every exclusion row, every K-only silencer and each named path at least once.
     /// </summary>
     [Fact]
-    public void TheSeededCorpus_ReachesEveryRuleTheCoverageListNames()
+    public void TheSeededCorpus_ReachesEveryRuleTheCoverageListNames() => ReachesEverything(Unix);
+
+    /// <summary>
+    /// C1 of the final review: the generator's Windows mode (no --convert by full location) run here, so the Windows leg's
+    /// coverage assertion is proved on every platform.
+    /// </summary>
+    [Fact]
+    public void OffUnix_TheSeededCorpus_ReachesEveryRuleTheCoverageListNamesThere() => ReachesEverything(unix: false);
+
+    private void ReachesEverything(bool unix)
     {
         var watch = Stopwatch.StartNew();
         var coverage = new Coverage();
         var scans = 0;
         using var ws = new HarnessWorkspace();
-        foreach (var run in RunGenerator.Systematic().Concat(Enumerable.Range(0, GenBudget.RandomRuns).Select(k => RunGenerator.Random(GenBudget.Seed(k), Unix))))
+        foreach (var run in DifferentialTests.Corpus(unix))
         {
             var m = ws.Write(run);
             using var vault = new SimVault(run.Vault);
             coverage.Add(HarnessRunner.Scan(TodayPipeline.Instance, ws, m, vault));
             scans++;
         }
-        output.WriteLine($"coverage: {scans} runs in {watch.Elapsed.TotalSeconds:F1} s; {coverage.Text()}");
-        Assert.True(coverage.Missing().Count == 0, "never reached: " + string.Join(", ", coverage.Missing()) + "\n" + coverage.Text());
+        output.WriteLine($"coverage ({(unix ? "Unix" : "off Unix")}): {scans} runs in {watch.Elapsed.TotalSeconds:F1} s; {coverage.Text()}");
+        var missing = coverage.Missing(unix);
+        Assert.True(missing.Count == 0, "never reached: " + string.Join(", ", missing) + "\n" + coverage.Text());
     }
 
     private static bool Unix => !OperatingSystem.IsWindows();
@@ -226,4 +233,11 @@ public sealed class GeneratorTests(ITestOutputHelper output)
         Assert.Null(shrunk.RepositoryWords);
         Assert.Equal(GenConvertKind.None, shrunk.Convert.Kind);
     }
+
+    /// <summary>GLM M2 of the final review: the required silencers are the code's own, all seven today.</summary>
+    [Fact]
+    public void TheRequiredSilencers_AreEverySilencerTheCodeNames() =>
+        Assert.Equal(
+            [Silencers.ConfigurationWord, Silencers.Count, Silencers.Duration, Silencers.Placeholder, Silencers.QuotedBoolean, Silencers.Reference, Silencers.Template],
+            Coverage.Required().Where(f => f.StartsWith("silencer:", StringComparison.Ordinal)).Select(f => f["silencer:".Length..]).Order(StringComparer.Ordinal));
 }
