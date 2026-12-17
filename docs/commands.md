@@ -1685,8 +1685,8 @@ typed value and the record line. These sudo facts are classic sudo's; sudo-rs ha
 `rule add` the new location instead, the field the old entry wrote keeps its label `extract:<old id>` and the run keeps
 it (`field-kept`); the value stays in the file, not stored, and each later run says the same. To hand the field over
 first, `tswap field unset NAME FIELD`, then `tswap field set NAME FIELD=<value> --by extract:<new id>` (a `field set`
-of the value the field already holds changes nothing, so it doesn't hand the label over on its own). After a run has stored the value at the new place, take it back
-first (below).
+of the value the field already holds changes nothing, so it doesn't hand the label over on its own). After a run has
+stored the value at the new place, take it back first (below).
 
 **What the checks establish, and what they can't.** An entry is recorded only after its value was typed on a terminal,
 in that terminal's foreground, with no bracketed-paste markers seen and printable ASCII only, with `TIOCSTI` closed to
