@@ -163,6 +163,22 @@ internal static class HarnessRunner
         return pipeline.Run(request);
     }
 
+    /// <summary>
+    /// The run's --convert choice as today's pipeline resolves it on <paramref name="m"/> against <paramref name="vault"/>
+    /// (for the machine runs, which pass it on the command line), with the dry scan's suggestion IDs in report order.
+    /// </summary>
+    public static (ConvertRequest? Choice, IReadOnlyList<string> Ids) ChoiceOf(HarnessWorkspace ws, Materialised m, IExtractVault vault)
+    {
+        var fs = new FakeRulesFileSystem();
+        if (m.Run.Operator is { IsEmpty: false } rules)
+            fs.WithFile(rules.Json());
+        using var _ = new RulesSeams(RulesSeams.Fake(fs), FakeNamespaceCalls.Proved());
+        var request = new ExtractRequest(m.Paths, ws.Root, null, ExtractFileFacts.Instance, _ => { }) { Vault = vault };
+        var dry = TodayPipeline.Instance.Run(request);
+        var ids = dry.Result?.Suggestions.Select(s => s.Id).ToList() ?? [];
+        return (m.Run.Convert.Kind is GenConvertKind.None ? null : Choice(TodayPipeline.Instance, request, m), ids);
+    }
+
     /// <summary>The run's choice as a <see cref="ConvertRequest"/>, or null when it names nothing (no suggestion, no location).</summary>
     private static ConvertRequest? Choice(IDecisionPipeline pipeline, ExtractRequest request, Materialised m)
     {

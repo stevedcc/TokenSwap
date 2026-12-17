@@ -207,6 +207,18 @@ internal sealed class GenRun
                 yield return n;
     }
 
+    /// <summary>Every key path of the run, its keys joined with <c>.</c> (as a report prints a key path).</summary>
+    public IEnumerable<string> KeyPaths()
+    {
+        IEnumerable<string> Walk(GenNode node, string prefix) => node switch
+        {
+            GenMap m => m.Entries.SelectMany(e => new[] { prefix + e.Key }.Concat(Walk(e.Value, prefix + e.Key + "."))),
+            GenSeq q => q.Items.SelectMany(i => Walk(i, prefix)),
+            _ => [],
+        };
+        return Files.SelectMany(f => f.Docs).SelectMany(d => Walk(d.Root, ""));
+    }
+
     /// <summary>Every text the run holds that may be a value: scalar values, keys and comments' texts.</summary>
     public IEnumerable<string> Texts() =>
         Scalars().Select(s => s.Scalar.Text)
