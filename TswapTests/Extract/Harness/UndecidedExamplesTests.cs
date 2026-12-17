@@ -19,7 +19,11 @@ public sealed class UndecidedExamplesTests(ITestOutputHelper output)
         new() { KeyId = ++_id, Key = key, Value = new GenMap { Entries = [.. entries] } };
 
     private static GenFile F(string name, params GenDoc[] docs) =>
-        new() { Name = name, Format = name.EndsWith(".json", StringComparison.Ordinal) ? GenFormat.Json : GenFormat.Yaml, Docs = [.. docs] };
+        new()
+        {
+            Name = name, Docs = [.. docs],
+            Format = name.EndsWith(".jsonc", StringComparison.Ordinal) ? GenFormat.Jsonc : name.EndsWith(".json", StringComparison.Ordinal) ? GenFormat.Json : GenFormat.Yaml,
+        };
 
     private static GenDoc D(params GenEntry[] entries) => new() { Root = new GenMap { Entries = [.. entries] } };
 
@@ -48,7 +52,7 @@ public sealed class UndecidedExamplesTests(ITestOutputHelper output)
         output.WriteLine(string.Join("\n", differences));
         var d = Assert.Single(differences);
         Assert.Equal("was 11 before", d.Pair.Text);
-        Assert.StartsWith("quirk: an elsewhere listing of a short value stored twice", d.Explained);
+        Assert.StartsWith("quirk: an elsewhere listing of a value stored twice", d.Explained);
     }
 
     /// <summary>Quoting ON elsewhere in the run changes whether a setting under secret-version prints its rule (seed 69109113).</summary>
@@ -93,5 +97,94 @@ public sealed class UndecidedExamplesTests(ITestOutputHelper output)
         Assert.Equal("silent-copy", v.Code);
         Assert.Equal(KnownTags.Quirk, PropertyTests.Known(v, r)?.Tag);
         Assert.StartsWith("a value stored only as a suspicious key", PropertyTests.Known(v, r)!.Name);
+    }
+
+    /// <summary>The property's violations of <paramref name="run"/> (property 4 with <paramref name="entry"/>), each with its known case.</summary>
+    private List<(Violation V, KnownCase? Known)> Check(GenRun run, GenVaultEntry? entry = null)
+    {
+        using var ws = new HarnessWorkspace();
+        using var vault = new SimVault(run.Vault);
+        var r = PropertyRun.Make(ws, run, vault);
+        var all = PropertyTests.Violations(ws, r, entry).Select(v => (v, PropertyTests.Known(v, r))).ToList();
+        output.WriteLine(string.Join("\n", all.Select(x => $"{x.v} => {x.Item2}")));
+        return all;
+    }
+
+    /// <summary>Property 2: a value stored twice, by a K-only block and a secret-like scalar; its copy has no item (10k: seed 68451836).</summary>
+    [Fact]
+    public void AValueStoredTwice_SecretLikeAndNot_HasItsCopyUnlisted_AsTheQuirkSays()
+    {
+        const string Value = "Zq9svmwgYua9ptz1goo2SCohpR";
+        var all = Check(new GenRun
+        {
+            Seed = 5,
+            Files = [F("f0.yaml", D(E("tokenexpiration", $"was {Value} before", GenStyle.Double), E(TswapCore.Extract.KeyWords.BuiltInWords[^1], Value, GenStyle.Literal), E("token-seconds", Value)))],
+        });
+
+        var (v, known) = Assert.Single(all, x => x.V.Property == 2);
+        Assert.Equal("silent-copy", v.Code);
+        Assert.StartsWith("a value stored twice, once secret-like and once not", known?.Name);
+    }
+
+    /// <summary>Property 4: a suggestion chosen by ID is held back once the vault holds its numeric value (10k: seed 12646643).</summary>
+    [Fact]
+    public void AnIdChosenSuggestion_IsHeldBackOnceTheVaultHoldsIt_AsTheQuirkSays()
+    {
+        var run = new GenRun
+        {
+            Seed = 6,
+            Files = [F("f0.jsonc", D(M("zq9vltsrrevive", E("token_port", "5432", GenStyle.JsonNumber))))],
+            Convert = new GenConvert { Kind = GenConvertKind.Ids, Picks = [1] },
+        };
+
+        var all = Check(run, new GenVaultEntry("added", "5432", GenVaultKind.Current, "Zq9aaaaa-added-other"));
+
+        var (v, known) = Assert.Single(all, x => x.V.Property == 4);
+        Assert.Equal("vault-took", v.Code);
+        Assert.StartsWith("a suggestion chosen with --convert by ID", known?.Name);
+    }
+
+    /// <summary>Property 1: a key judged not secret prints text that is part of a secret value (10k: seed 19393631).</summary>
+    [Fact]
+    public void AKeyJudgedNotSecret_PrintsPartOfASecretValue_AsTheQuirkSays()
+    {
+        var all = Check(new GenRun
+        {
+            Seed = 7,
+            Files =
+            [
+                F("f2.yaml", D(E("application.yml", "db_password=Zq9hyuaf-hunter!\nhost=db.example.com", GenStyle.Literal, "embedded")), D(E("Zq9hyuaf-hunter!", "Zq9svmwg-hunter!", GenStyle.Single))),
+                F("f0.jsonc", D(E("connectionString", "Zq9svmwg-hunter!", GenStyle.JsonString))),
+            ],
+        });
+
+        Assert.Contains(all, x => x.V.Property == 1);
+        Assert.All(all.Where(x => x.V.Property == 1), x => Assert.StartsWith("a key judged not secret prints its text", x.Known?.Name));
+    }
+
+    /// <summary>
+    /// Property 5, on the machine: a --convert choice's repeat is listed by the first real run and converted by the second
+    /// (10k: seeds 74889983, 78310991).
+    /// </summary>
+    [UnixFact("--convert by full location is POSIX-only")]
+    public void AChoicesListedRepeat_IsConvertedByTheSecondRun_AsTheQuirkSays()
+    {
+        _id = 0;
+        var f0 = F("f0.yml", D(E("kind", "ConfigMap")));
+        var chosen = ((GenScalar)f0.Docs[0].Root.Entries[0].Value).Id;
+        var run = new GenRun
+        {
+            Seed = 8,
+            Files = [F("f1.yml", D(E("kind", "ConfigMap"))), f0],
+            Convert = new GenConvert { Kind = GenConvertKind.Locations, Scalars = [chosen] },
+        };
+        using var ws = new HarnessWorkspace();
+        var counts = new PropertyTests.MachineCounts();
+
+        var violations = PropertyTests.OnTheMachine(ws, run, counts);
+
+        output.WriteLine(string.Join("\n", violations) + "\n" + string.Join("\n", counts.Known));
+        Assert.Empty(violations);
+        Assert.Contains(counts.Known.Keys, k => k.StartsWith("[quirk] a --convert choice's repeat, listed on the first real run", StringComparison.Ordinal));
     }
 }

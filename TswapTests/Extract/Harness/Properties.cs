@@ -22,6 +22,9 @@ internal sealed record Violation(int Property, string Code, string Where, string
     /// <summary>For property 1: the output's label (<c>dry text -v</c>, <c>real json</c>, <c>stderr</c>, ...).</summary>
     public string? Output { get; init; }
 
+    /// <summary>For property 1: the form found printed (the value, a redaction form, or a sentinel window).</summary>
+    public string? Form { get; init; }
+
     /// <summary>For property 4: the outcome before and after the vault entry was added.</summary>
     public string? Before { get; init; }
     public string? After { get; init; }
@@ -184,7 +187,7 @@ internal static class Properties
             foreach (var (label, text) in outputs)
             {
                 if (Leak(value, text) is { } form)
-                    yield return new Violation(1, "printed", label, $"a form of [{value}] is printed: [{form}]") { Value = value, Output = label };
+                    yield return new Violation(1, "printed", label, $"a form of [{value}] is printed: [{form}]") { Value = value, Output = label, Form = form };
             }
         }
     }
@@ -220,7 +223,7 @@ internal static class Properties
 
     // ------------------------------------------------------------------ property 2: every copy accounted for
 
-    private const RuleHits SecretLikeHits =
+    internal const RuleHits SecretLikeHits =
         RuleHits.V | RuleHits.Entropy | RuleHits.Kubernetes | RuleHits.CapabilityUrl | RuleHits.CapabilityWord | RuleHits.Chosen;
 
     /// <summary>The run's stored secret-like values: a V, entropy, Kubernetes or C hit, chosen with --convert, or a vault value.</summary>

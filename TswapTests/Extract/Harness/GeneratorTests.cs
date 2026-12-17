@@ -261,7 +261,7 @@ public sealed class GeneratorTests(ITestOutputHelper output)
                 {
                     // A text holding another (a repeat inside longer text, an env entry) is that value's copy, not a clash.
                     if (owners.TryGetValue(window, out var owner) && owner != text && !text.Contains(owner, StringComparison.Ordinal)
-                        && !owner.Contains(text, StringComparison.Ordinal) && !SharedCopy(texts, owner, text, window))
+                        && !owner.Contains(text, StringComparison.Ordinal) && TokenAt(owner, window) != TokenAt(text, window))
                         Assert.Fail($"{run.Label}: [{owner}] and [{text}] both hold [{window}]");
                     owners.TryAdd(window, text);
                 }
@@ -275,9 +275,22 @@ public sealed class GeneratorTests(ITestOutputHelper output)
             yield return (at, text.Substring(at, 8));
     }
 
-    /// <summary>Both texts hold a third text of the run (a value both copy) that itself holds the window.</summary>
-    private static bool SharedCopy(List<string> texts, string a, string b, string window) =>
-        texts.Any(t => t.Contains(window, StringComparison.OrdinalIgnoreCase) && a.Contains(t, StringComparison.Ordinal) && b.Contains(t, StringComparison.Ordinal));
+    /// <summary>
+    /// The token around <paramref name="window"/>'s first occurrence (to white space, quotes, <c>=</c>, <c>,</c>, <c>:</c> or <c>_</c>, as an env name holds a value):
+    /// two texts with the same token there both copy one value (an env entry, an embedded block, a value inside longer text).
+    /// </summary>
+    private static string TokenAt(string text, string window)
+    {
+        const string Delimiters = " \t\n\r\"'=,:_";
+        var at = text.IndexOf(window, StringComparison.OrdinalIgnoreCase);
+        var start = at;
+        while (start > 0 && !Delimiters.Contains(text[start - 1]))
+            start--;
+        var end = at + window.Length;
+        while (end < text.Length && !Delimiters.Contains(text[end]))
+            end++;
+        return text[start..end];
+    }
 
     /// <summary>Property 1's windows: the whole sentinel, up to 5 characters before it; never a window without it.</summary>
     [Fact]

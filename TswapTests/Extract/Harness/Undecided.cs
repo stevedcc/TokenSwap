@@ -20,7 +20,7 @@ internal static class Undecided
         },
         new("a revived setting's short or numeric value, once the vault holds it, is held back as a repeat (listed, not converted)", 4,
             "brief B5g item 1's net (ExtractScan.IsHeldRepeat) meets brief B5b item 1's revival: the vault's F hit makes the setting a pure repeat",
-            (v, _) => v.Code is "vault-took" && v.Judged is { RevivedBy: not null } && v.Before is { } before && before.StartsWith("Converted", StringComparison.Ordinal)
+            (v, _) => v.Code is "vault-took" && v.Judged is { } j && (j.RevivedBy is not null || j.RevivedByVault is not null) && v.Before is { } before && before.StartsWith("Converted", StringComparison.Ordinal)
                 && v.After is "LeftInPlace elsewhere" && v.Value is { } value && TswapCore.Extract.ShortValues.IsShortOrNumeric(value))
         {
             Tag = KnownTags.Quirk,
@@ -35,12 +35,52 @@ internal static class Undecided
             Tag = KnownTags.Quirk,
             Example = "{\"hook\": \"was Zq9FtQdVvvZKsBz1hemE6DnxbE before\", \"Zq9FtQdVvvZKsBz1hemE6DnxbE\": \"Zq9FtQdVvvZKsBz1hemE6DnxbE\"}   (f0.json: the key item is suspicious and stored, the value item suspicious and not; the copy in hook has no item)",
         },
+        new("a value stored twice, once secret-like and once not (equal but for a block's final line break), has its copies listed only when the secret-like record is the one the matcher resolves to", 2,
+            "ElsewhereScan.cs:134 (a matcher hit's name is one record's; brief B5f item A lists only secret-like names); found at 10k runs (seeds 33703264, 68451836)",
+            (v, r) => v.Code is "silent-copy" && v.Value is { } value && r.Dry.Result is { } result
+                && result.Items.Any(i => i.Stored && i.StoredValue is { } other && other != value && other.TrimEnd('\n') == value.TrimEnd('\n')
+                    && (i.Judgement.Hits & Properties.SecretLikeHits) == 0 && !i.ChosenByConvert))
+        {
+            Tag = KnownTags.Quirk,
+            Example = "tokenexpiration: \"was Zq9svmwgYua9ptz1goo2SCohpR before\"\nauthorization: |\n  Zq9svmwgYua9ptz1goo2SCohpR\ntoken-seconds: Zq9svmwgYua9ptz1goo2SCohpR   "
+                + "(the block is K only, token-seconds K and entropy: the copy in tokenexpiration has no item)",
+        },
+        new("a suggestion chosen with --convert by ID whose short or numeric value the vault holds is held back as a repeat (listed, not converted)", 4,
+            "brief B5g item 1's net (ExtractScan.IsHeldRepeat, ExtractScan.cs:689-691: only a Chosen hit, i.e. a choice by full location, exempts) meets brief B5d decision 1's ID choice; found at 10k runs (seed 12646643)",
+            (v, _) => v.Code is "vault-took" && v.Judged is { ChosenByConvert: true } j && !j.Judgement.Hits.HasFlag(TswapCore.Extract.RuleHits.Chosen)
+                && v.Before is { } before && before.StartsWith("Converted", StringComparison.Ordinal)
+                && v.After is "LeftInPlace elsewhere" && v.Value is { } value && TswapCore.Extract.ShortValues.IsShortOrNumeric(value))
+        {
+            Tag = KnownTags.Quirk,
+            Example = "f0.jsonc: {\"zq9vltsrrevive\": {\"token_port\": 5432}} with --convert of its suggestion's ID; vault + current \"5432\": converted before, listed after",
+        },
+        new("a key judged not secret prints its text (key path and the name made from it) even where that text is part of a secret value", 1,
+            "brief B6a property 1 (\"a value the run judges not secret may print, as a key path does today\") against its \"no substring of 8 or more characters\"; no brief decides the overlap; found at 10k runs (seeds 19393631, 44259291)",
+            (v, r) => v.Code is "printed" && v.Form is { } form && Sentinel.Carries(form)
+                && new[] { r.Dry, r.Real }.SelectMany(o => o.Judged).SelectMany(f => f.Scalars)
+                    .Any(j => j.Scalar.IsKey && j.Judgement.Hits is TswapCore.Extract.RuleHits.None && j.Scalar.Value is { } key
+                        && key.Contains(form, StringComparison.OrdinalIgnoreCase)))
+        {
+            Tag = KnownTags.Quirk,
+            Example = "f2.yaml: application.yml: |\n  db_password=Zq9hyuaf-hunter!\n  host=db.example.com\n---\nZq9hyuaf-hunter!: 'Zq9svmwg-hunter!' / f0.jsonc: {\"connectionString\": \"Zq9svmwg-hunter!\"}   "
+                + "(the block is left in place as a secret; the second document's key prints as a key path and in the name f2-doc2-zq9hyuaf-hunter)",
+        },
+        new("a --convert choice's repeat, listed on the first real run, is converted by the second (the vault now holds the value)", 5,
+            "B5g final review fix 1 (505da47: a --convert choice's repeats are listed) meets the F re-judge against the vault; brief B6a property 5 lets listings differ, not files; found at 10k runs (seeds 74889983, 78310991)",
+            (v, r) => v.Code is "changed" && r.Run.Convert.Kind is not GenConvertKind.None && r.Real.Result is { } result
+                && result.Items.Any(i => i.Reason is TswapCore.Extract.ItemReasons.Elsewhere
+                    && result.Items.Any(c => c.ChosenByConvert && c.StoredValue is { } chosen && i.Value is { } copy && copy.Contains(chosen, StringComparison.Ordinal))))
+        {
+            Tag = KnownTags.Quirk,
+            Example = "f1.yml: kind: ConfigMap / f0.yml: kind: ConfigMap, --convert <root>/f0.yml#kind@1: the first run converts f0 and lists f1's copy (exit 3); "
+                + "the second, with no --convert, converts f1 (\"already in the vault\", exit 0), changing f1.yml and the record's consumers",
+        },
     ];
 
     /// <summary>Item 4: differences across a rewrite that no decided rule explains, by the rewrite's name.</summary>
     public static readonly IReadOnlyList<RewriteQuirk> RewriteQuirks =
     [
-        new("an elsewhere listing of a short value stored twice (a Kubernetes data value and a plain one) depends on which is planned first",
+        new("an elsewhere listing of a value stored twice, once secret-like and once not, depends on which record the matcher resolves to (here: the files' order)",
             Metamorphic.Reorder.Name,
             "ElsewhereScan.cs:134 (a matcher hit's name is the first planned record's; brief B5f item A lists only secret-like names); found by GLM I5 (seed 5828384)",
             (p, before, _) => OnlyElsewhereDiffers(p) && StoredTwice(p.Text, before))

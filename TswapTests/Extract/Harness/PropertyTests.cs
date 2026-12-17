@@ -149,6 +149,8 @@ public sealed class PropertyTests(ITestOutputHelper output)
         output.WriteLine($"properties on the machine: {runs} runs (one in {MachineEvery}) in {watch.Elapsed.TotalSeconds:F1} s; "
             + $"{counts.Wrote} first real runs changed a file, {counts.Converted} passed --convert, {counts.Refused} refused (property 5 skipped); real exits "
             + string.Join(", ", counts.Exits.Select(e => $"{e.Key}: {e.Value}")));
+        foreach (var (name, n) in counts.Known)
+            output.WriteLine($"  {n} x {name}");
         var reports = firsts.Values.Select(f => MachineReport(ws, f.Run, f.First)).ToList();
         Assert.True(all.Count == 0, $"{all.Count} unexplained violations on the machine, {firsts.Count} kinds:\n"
             + string.Join("\n", all.Take(200)) + "\n\n" + string.Join("\n\n", reports));
@@ -171,7 +173,9 @@ public sealed class PropertyTests(ITestOutputHelper output)
         using var f = new ScanFixture();
         HarnessMachine.Plant(f, run);
         var paths = HarnessMachine.Write(f, run);
-        string[] Convert(JsonElement? report)
+        // The choice on a machine's command line: its own full locations and its own IDs (an ID hashes the file's real path,
+        // so each machine has its own), by the suggestion's place in its dry run's report.
+        string[] ConvertOn(ScanFixture fx, JsonElement? report)
         {
             if (choice is null)
                 return [];
@@ -183,7 +187,7 @@ public sealed class PropertyTests(ITestOutputHelper output)
             foreach (var t in choice.Targets)
             {
                 if (t.Location is { } location)
-                    args.AddRange(["--convert", f.Root + location[ws.Root.Length..]]);
+                    args.AddRange(["--convert", fx.Root + location[ws.Root.Length..]]);
                 else if (simIds.ToList().IndexOf(t.Id!) is var at and >= 0 && at < machineIds.Count)
                     args.AddRange(["--convert", machineIds[at]]);
             }
@@ -210,7 +214,7 @@ public sealed class PropertyTests(ITestOutputHelper output)
         {
             // A refusal prints no report: no IDs to choose.
         }
-        var convert = Convert(report);
+        var convert = ConvertOn(f, report);
         var text = Dry(false, json: false, convert);
         var textV = Dry(true, json: false, convert);
         var json = Dry(false, json: true, convert);
@@ -236,7 +240,16 @@ public sealed class PropertyTests(ITestOutputHelper output)
             HarnessMachine.Plant(g, run);
             HarnessMachine.Write(g, run);
             g.Machine.Verbose = false;
-            quiet = g.Run([.. realArgs.Select(a => a.StartsWith(f.Root, StringComparison.Ordinal) ? g.Root + a[f.Root.Length..] : a)]);
+            JsonElement? twinReport = null;
+            try
+            {
+                twinReport = JsonDocument.Parse(g.Run([.. new[] { "--dry-run", "--json" }, .. paths]).Out).RootElement.Clone();
+            }
+            catch (JsonException)
+            {
+                // A refusal prints no report: no IDs to choose.
+            }
+            quiet = g.Run([.. realJson ? ["--json"] : Array.Empty<string>(), .. ConvertOn(g, twinReport), .. paths]);
             quiet = (quiet.Exit, quiet.Out.Replace(g.Root, "<root>", StringComparison.Ordinal), quiet.Err.Replace(g.Root, "<root>", StringComparison.Ordinal));
         }
         f.Machine.Verbose = true;
@@ -246,7 +259,14 @@ public sealed class PropertyTests(ITestOutputHelper output)
         outputs.Add(("machine real stderr -v", real.Err));
         outputs.Add(("machine real " + (realJson ? "json" : "text"), quiet.Out));
         outputs.Add(("machine real stderr", quiet.Err));
-        violations.AddRange(Properties.NeverBurn(r, outputs));
+        // Property 1's known cases (an undecided quirk) recognise theirs here too.
+        foreach (var v in Properties.NeverBurn(r, outputs))
+        {
+            if (Known(v, r) is not { } known)
+                violations.Add(v);
+            else if (counts is not null)
+                counts.Known[$"[{known.Tag}] {known.Name}"] = counts.Known.GetValueOrDefault($"[{known.Tag}] {known.Name}") + 1;
+        }
         var realErr = WithoutBanner(real.Err.Replace(f.Root, "<root>", StringComparison.Ordinal));
         if (realErr != WithoutBanner(quiet.Err) || real.Exit != quiet.Exit)
             violations.Add(new Violation(7, "stderr", "machine real", $"a real run's stderr or exit differs with -v (exit {real.Exit} and {quiet.Exit}):\n"
@@ -279,6 +299,14 @@ public sealed class PropertyTests(ITestOutputHelper output)
         }
         foreach (var name in filesAfter.Keys.Concat(recordsAfter.Keys).Where(n => !files.ContainsKey(n) && !records.ContainsKey(n)))
             violations.Add(new Violation(5, "added", Path.GetFileName(name), $"the second real run (exit {again.Exit}) wrote a new file"));
+        // Property 5's known cases (an undecided quirk) recognise theirs.
+        foreach (var v in violations.Where(v => v.Property == 5).ToList())
+            if (Known(v, r) is { } known)
+            {
+                violations.Remove(v);
+                if (counts is not null)
+                    counts.Known[$"[{known.Tag}] {known.Name}"] = counts.Known.GetValueOrDefault($"[{known.Tag}] {known.Name}") + 1;
+            }
         return violations;
     }
 
@@ -289,6 +317,7 @@ public sealed class PropertyTests(ITestOutputHelper output)
         public int Wrote { get; set; }
         public int Converted { get; set; }
         public int Refused { get; set; }
+        public SortedDictionary<string, int> Known { get; } = new(StringComparer.Ordinal);
     }
 
     /// <summary>Stderr without test mode's <c>[TEST MODE]</c> banner line (ExplainTests.cs:395-397).</summary>
