@@ -1683,10 +1683,10 @@ typed value and the record line. These sudo facts are classic sudo's; sudo-rs ha
 
 **After a clone moved.** Before any run at the new place, `rule move` keeps the label and the next run attaches. If you
 `rule add` the new location instead, the field the old entry wrote keeps its label `extract:<old id>` and the run keeps
-it (`field-kept`) and converts the value; to hand the field over first, `tswap field unset NAME FIELD`, then
-`tswap field set NAME FIELD=<value> --by extract:<new id>` (a `field set` of the value the field already holds changes
-nothing, so it doesn't hand the label over on its own). After a run has stored the value at the new place, take it back
-first (below).
+it (`field-kept`); the value stays in the file, not stored, and each later run says the same. To hand the field over
+first, `tswap field unset NAME FIELD`, then `tswap field set NAME FIELD=<value> --by extract:<new id>` (a `field set`
+of the value the field already holds changes nothing, so it doesn't hand the label over on its own). After a run has
+stored the value at the new place, take it back first (below).
 
 **What the checks establish, and what they can't.** An entry is recorded only after its value was typed on a terminal,
 in that terminal's foreground, with no bracketed-paste markers seen and printable ASCII only, with `TIOCSTI` closed to
@@ -1817,7 +1817,8 @@ To turn a value that an earlier run stored as secret `S` into a field:
    clone moved);
 5. run `extract`.
 
-If `rule add` refuses or you abandon it, nothing is lost: the value is in the file, and the next run stores it again.
+If `rule add` refuses or you abandon it, nothing is lost: the value is in the file, and the next run stores it again,
+or suggests it again if it reads as a setting.
 
 ## Environment variables
 

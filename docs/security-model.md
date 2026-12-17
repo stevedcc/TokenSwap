@@ -585,12 +585,13 @@ key (`HKDF`, label `tswap-extract-attach-v1`), and only a real run derives it; a
 - **An `elsewhere` hit in an attached value drops the attachment.** A stored value found inside the attached value's
   span by the `elsewhere` scan withdraws the attachment. The value is then left in place, neither stored nor in a
   field, and the run exits 3.
-- **A value whose attachments are all dropped is converted.** It is stored and marked like any other. A value with an
+- **A setting whose attachments are all dropped is not stored.** It stays in the file, suggested, as a setting with no
+  entry would be (a stored value, such as one on a marker-text line, keeps its stored outcome). A value with an
   attachment left stays attached to the secrets that took it: converting it too would put a stored secret's value in a
   visible field.
 - **A marker target must be live.** A target named by a marker attaches only while the vault holds that secret (a
-  burned one counts). A run before the target exists converts the value and so ends the attach: after taking the value
-  back out of the vault, the operator adds the location again.
+  burned one counts). A run before the target exists doesn't attach: the setting stays in the file, suggested, not
+  stored, until a run in which the target exists.
 
 Residual risks, stated:
 - a match across tokens that begins before an attached value and ends inside it doesn't withdraw the attachment. The
@@ -598,10 +599,11 @@ Residual risks, stated:
 - the decoded copies are not composed (one percent-decoding, and the value without invisible characters), so a stored
   secret encoded twice (`%2541` for `A`), or both percent-encoded and split by invisible characters, attaches if the
   operator typed that exact spelling at `rule add`;
-- **a field outlives its entry.** Removing the entry stops future attaching, and the next run converts the value, but
-  the field written earlier keeps it: tswap can't take back what a field has already shown. The field is then a
-  stored secret's value in a visible field until you unset it (`tswap field unset NAME FIELD`). The same follows
-  whenever a later run converts the value while the field stays: after a clone moves without `rule move` (the entry no
+- **a field outlives its entry.** Removing the entry stops future attaching, and the next run suggests the setting
+  again and leaves it in the file, but the field written earlier keeps it: tswap can't take back what a field has
+  already shown. The field keeps the value in plain sight until you unset it (`tswap field unset NAME FIELD`); if the
+  setting is then stored as a secret (`--convert`), the field shows a stored secret's value. The same follows whenever
+  a later run stops attaching the value while the field stays: after a clone moves without `rule move` (the entry no
   longer matches), or on a machine where the operator rules aren't applied (Windows, or an unverified or ignored rules
   file).
 
