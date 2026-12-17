@@ -198,7 +198,7 @@ internal static class Properties
     /// <summary>
     /// The first form of <paramref name="value"/> found in <paramref name="text"/> (ignoring case): the value, its JSON form,
     /// its redaction forms of 8 or more characters, or any 8 characters of the value (or its JSON form) holding a whole
-    /// sentinel, from 5 characters before it to the sentinel itself, or a sentinel's whole tag (<see cref="TagWindows"/>);
+    /// sentinel and its whole tag (<see cref="SentinelWindows"/>), or a sentinel's whole tag (<see cref="TagWindows"/>);
     /// null when none is. The generator writes a tag unique in
     /// its run right after every sentinel (<see cref="GenCatalog.Tag"/>), so such a window names one value, not a line
     /// number, a count or a key word.
@@ -230,13 +230,17 @@ internal static class Properties
                 yield return form.Substring(i, 8);
     }
 
-    /// <summary>Every 8-character window of <paramref name="form"/> that holds a whole sentinel (every occurrence, ignoring case).</summary>
+    /// <summary>
+    /// The 8 characters of <paramref name="form"/> from each sentinel on: the sentinel and its whole tag (every occurrence,
+    /// ignoring case). A window starting before the sentinel holds only part of the tag, and another value's text (a URL's
+    /// <c>ps://</c>, a prefix) shares it (100k review: seeds 290223431, 515669442), so it names no value.
+    /// </summary>
     public static IEnumerable<string> SentinelWindows(string form)
     {
         for (var at = form.IndexOf(Sentinel.Mark, StringComparison.OrdinalIgnoreCase); at >= 0;
              at = form.IndexOf(Sentinel.Mark, at + 1, StringComparison.OrdinalIgnoreCase))
-            for (var i = Math.Max(0, at + Sentinel.Mark.Length - 8); i <= at && i + 8 <= form.Length; i++)
-                yield return form.Substring(i, 8);
+            if (at + 8 <= form.Length)
+                yield return form.Substring(at, 8);
     }
 
     // ------------------------------------------------------------------ property 2: every copy accounted for

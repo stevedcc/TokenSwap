@@ -297,11 +297,13 @@ public sealed class GeneratorTests(ITestOutputHelper output)
         return text[start..end];
     }
 
-    /// <summary>Property 1's windows: the whole sentinel, up to 5 characters before it; never a window without it.</summary>
+    /// <summary>Property 1's windows: from the sentinel on, the sentinel and its whole tag; never one starting before it.</summary>
     [Fact]
     public void PropertyOnesWindows_HoldTheWholeSentinel()
     {
-        Assert.Equal(["ps://zq9", "s://zq9a", "://zq9ab", "//zq9abc", "/zq9abcd", "zq9abcde"], Properties.SentinelWindows("https://zq9abcde.example.com"));
+        // 100k review: a window starting before the sentinel holds only part of the tag, so another value prints it too.
+        Assert.Equal(["zq9abcde"], Properties.SentinelWindows("https://zq9abcde.example.com"));
+        Assert.Null(Properties.Leak("https://zq9abcde.example.com", "key https://zq9vwxyz.example.com printed"));
         Assert.Equal(["Zq9abcde"], Properties.SentinelWindows("Zq9abcde-hunter!"));
         Assert.Null(Properties.Leak("Zq9abcde-hunter!", "the value before planted-1's, Zq9abcdx and hunter! printed"));
         Assert.Equal("Zq9abcde", Properties.Leak("Zq9abcde-hunter!", "key zq9ABCDE printed"));
@@ -319,6 +321,46 @@ public sealed class GeneratorTests(ITestOutputHelper output)
         Assert.Equal(["q9abcdef", "9abcdefg"], Properties.TagWindows("xZq9abcdefg"));
         Assert.Equal("abcde-hu", Properties.Leak("Zq9abcde-hunter!", "printed ABCDE-HU here"));
         Assert.Null(Properties.Leak("Zq9abcde-hunter!", "printed abcde and -hunter! apart"));
+    }
+
+    /// <summary>
+    /// 100k review (seeds 290223431, 515669442): another value's text printed as a key path shares the 5 characters before
+    /// a sentinel (<c>ps://</c>, <c> zqp_</c>) but not the tag; property 1 doesn't count it as this value's.
+    /// </summary>
+    [Fact]
+    public void AnotherValuesKeyPath_SharingTheTextBeforeTheSentinel_IsNoLeak()
+    {
+        GenScalar V(int id, string text, GenStyle style = GenStyle.Plain) => new() { Id = id, Text = text, Style = style };
+        GenFile F(string name, GenFormat format, params GenEntry[] entries) =>
+            new() { Name = name, Format = format, Docs = [new GenDoc { Root = new GenMap { Entries = [.. entries] } }] };
+        GenRun[] runs =
+        [
+            new()
+            {
+                Seed = 1,
+                Files =
+                [
+                    F("f1.jsonc", GenFormat.Jsonc, new GenEntry { KeyId = 1, Key = "https://zq9iytld.example.com/oauth/token", Value = V(2, "TODO", GenStyle.JsonString) }),
+                    F("f0.yml", GenFormat.Yaml, new GenEntry { KeyId = 3, Key = "token_seconds", Value = V(4, "https://zq9gyuph.example.com/oauth/token", GenStyle.Double) }),
+                ],
+            },
+            new()
+            {
+                Seed = 2,
+                Files =
+                [
+                    F("f2.yml", GenFormat.Yaml, new GenEntry { KeyId = 1, Key = "clientsecret", Value = V(2, "was zqp_Zq9einswKywpB before", GenStyle.Double) }),
+                    F("f1.yml", GenFormat.Yaml, new GenEntry { KeyId = 3, Key = "zqp_Zq9iytldxhabQ", Value = V(4, "https://zq9vltsr.example.com/webhook/AuZq9ojiof") }),
+                ],
+            },
+        ];
+        foreach (var run in runs)
+        {
+            using var ws = new HarnessWorkspace();
+            using var vault = new SimVault([]);
+            var r = PropertyRun.Make(ws, run, vault);
+            Assert.Empty(Properties.NeverBurn(r));
+        }
     }
 
     /// <summary>
