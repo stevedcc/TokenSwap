@@ -87,11 +87,11 @@ public sealed partial class SlotCommand
         (args, var via) = TakeOption(args, "--via", usage);
         (args, var vaultDir) = TakeOption(args, "--vault-dir", usage);
         (args, var remoteProgram) = TakeOption(args, "--remote-tswap", usage);
-        (args, var noRemoteSudo) = TakeFlag(args, "--no-remote-sudo", usage);
-        (args, var fresh) = TakeFlag(args, "--fresh", usage);
-        (args, var batch) = TakeFlag(args, "--batch", usage);
-        (args, var tpm) = TakeFlag(args, "--tpm", usage);
-        (args, var secureEnclave) = TakeFlag(args, "--secure-enclave", usage);
+        (args, var noRemoteSudo) = CliArgs.TakeFlag(args, "--no-remote-sudo", usage);
+        (args, var fresh) = CliArgs.TakeFlag(args, "--fresh", usage);
+        (args, var batch) = CliArgs.TakeFlag(args, "--batch", usage);
+        (args, var tpm) = CliArgs.TakeFlag(args, "--tpm", usage);
+        (args, var secureEnclave) = CliArgs.TakeFlag(args, "--secure-enclave", usage);
         if (args.Length != 0 || via is null || (tpm && secureEnclave))
             throw new UsageException(usage);
         if (via.Length == 0 || via.StartsWith('-') || via.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch)))
@@ -751,14 +751,5 @@ public sealed partial class SlotCommand
         if (index + 1 >= args.Length || args[index + 1].StartsWith("--") || args.Count(a => a == name) > 1)
             throw new UsageException(usage);
         return ([.. args[..index], .. args[(index + 2)..]], args[index + 1]);
-    }
-
-    /// <summary>Takes the flag <paramref name="name"/> out of <paramref name="args"/>; twice is a usage error.</summary>
-    private static (string[] Remaining, bool Present) TakeFlag(string[] args, string name, string usage)
-    {
-        var count = args.Count(a => a == name);
-        if (count > 1)
-            throw new UsageException(usage);
-        return (count == 0 ? args : [.. args.Where(a => a != name)], count == 1);
     }
 }

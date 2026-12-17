@@ -176,11 +176,5 @@ public static class JsonFlag
     /// is, replaces <paramref name="args"/> with the remaining (positional) arguments so
     /// the command can parse them as if the flag were never there.
     /// </summary>
-    public static bool Consume(ref string[] args)
-    {
-        if (!args.Contains("--json"))
-            return false;
-        args = args.Where(a => a != "--json").ToArray();
-        return true;
-    }
+    public static bool Consume(ref string[] args) => CliArgs.Consume(ref args, "--json");
 }

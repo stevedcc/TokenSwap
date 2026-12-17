@@ -13,8 +13,7 @@ public sealed class ToCommentCommand : ICliCommand
     public int Execute(CommandContext ctx, string[] args)
     {
         // Brief T75 (#496): read as ingest reads its arguments; one file, --dry-run anywhere and repeatable, nothing else.
-        var dryRun = args.Contains("--dry-run");
-        args = args.Where(a => a != "--dry-run").ToArray();
+        var dryRun = CliArgs.Consume(ref args, "--dry-run");
         if (args is not [var filePath] || filePath.StartsWith("--", StringComparison.Ordinal))
             throw new UsageException($"{ctx.Prefix} tocomment <file> [--dry-run]");
 
