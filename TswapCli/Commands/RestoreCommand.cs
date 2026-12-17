@@ -75,7 +75,7 @@ public sealed class RestoreCommand : ICliCommand
 
             var printable = Validation.Printable(name);
             ctx.Console.Out.WriteLine(
-                $"\n✓ Secret '{printable}' restored to the value machine {ConflictsCommand.Short(version)} wrote at {ConflictsCommand.Time(version)}, " +
+                $"\n✓ Secret '{printable}' restored to the value machine {ConflictWarnings.Short(version)} wrote at {ConflictWarnings.Time(version)}, " +
                 "which a merge had set aside " +
                 (deleted ? "(the secret is back)." : "(a new version; the value it replaced is now the previous one)."));
             if (restored?.BurnedAt is not null)
