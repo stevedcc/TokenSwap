@@ -26,12 +26,72 @@ internal static class Undecided
             Tag = KnownTags.Quirk,
             Example = "zq9orevive:\n  token_port: 5432\npassword: zq9orevive   (vault + current \"5432\": token_port converted before, listed after)",
         },
+        new("a value stored only as a suspicious key is secret-like, but no matcher holds it, so its copies elsewhere aren't listed", 2,
+            "brief B5f item A (ElsewhereScan.SecretLikeNames) meets ExtractItem.Stored (ExtractScan.cs:121: a key item counts as stored); found by GLM I5 (seed 4276260)",
+            (v, r) => v.Code is "silent-copy" && v.Value is { } value && r.Dry.Result is { } result
+                && result.Items.Any(i => i.Source is TswapCore.Extract.ItemSource.Key && i.Stored && i.StoredValue == value)
+                && !result.Items.Any(i => i.Source is not TswapCore.Extract.ItemSource.Key && i.Stored && i.StoredValue == value))
+        {
+            Tag = KnownTags.Quirk,
+            Example = "{\"hook\": \"was Zq9FtQdVvvZKsBz1hemE6DnxbE before\", \"Zq9FtQdVvvZKsBz1hemE6DnxbE\": \"Zq9FtQdVvvZKsBz1hemE6DnxbE\"}   (f0.json: the key item is suspicious and stored, the value item suspicious and not; the copy in hook has no item)",
+        },
     ];
 
     /// <summary>Item 4: differences across a rewrite that no decided rule explains, by the rewrite's name.</summary>
     public static readonly IReadOnlyList<RewriteQuirk> RewriteQuirks =
     [
+        new("an elsewhere listing of a short value stored twice (a Kubernetes data value and a plain one) depends on which is planned first",
+            Metamorphic.Reorder.Name,
+            "ElsewhereScan.cs:134 (a matcher hit's name is the first planned record's; brief B5f item A lists only secret-like names); found by GLM I5 (seed 5828384)",
+            (p, before, _) => OnlyElsewhereDiffers(p) && StoredTwice(p.Text, before))
+        {
+            Example = "f2.yml: secretkeys: |\n  11\ntotp: 11 / f1.json: {\"annotations\": \"was 11 before\"} / f0.yaml: a Secret with data.host: MTE= "
+                + "(11); files in the order f2, f1, f0 list nothing for annotations, in the order f0, f2, f1 list it elsewhere",
+        },
+        new("a short redaction member inside a setting's key path withholds its rule (here plain ON, a value exclusion, against quoted \"ON\", silenced: secret-versiON)",
+            Metamorphic.Quoting.Name,
+            "SettingShapes.cs:244 and :490 (LocationMatches: a location the redaction matches prints no rule) meets the plain-only null/boolean exclusion; found by GLM I5 (seed 69109113)",
+            (p, before, _) => OnlyRuleNoteDiffers(p) && KeyOf(before, p.Id) is { } key
+                && before.Scalars().Any(s => s.Scalar.Id != p.Id && s.Scalar.Text.Length is > 0 and < 8 && key.Contains(s.Scalar.Text, StringComparison.OrdinalIgnoreCase)))
+        {
+            Example = "f0.yaml: secret-version: 'bearer' / f2.yaml: pin-code: \"ON\" quoted, then plain: the setting's rule is printed, then "
+                + "\"(no rule can be printed for this location)\"",
+        },
     ];
+
+    /// <summary>The pair's facts differ only by an <c>elsewhere</c> item on one side.</summary>
+    private static bool OnlyElsewhereDiffers(Metamorphic.Pair p) =>
+        p.FactsBefore.Where(f => !f.Contains(" LeftInPlace elsewhere ", StringComparison.Ordinal))
+            .SequenceEqual(p.FactsAfter.Where(f => !f.Contains(" LeftInPlace elsewhere ", StringComparison.Ordinal)))
+        && p.FactsBefore.Count != p.FactsAfter.Count;
+
+    /// <summary>Two or more scalars of the run read as one value <paramref name="text"/> holds (a block's line break trimmed, a Kubernetes data value decoded).</summary>
+    private static bool StoredTwice(string text, GenRun run) =>
+        run.Scalars().Select(s => Read(s.Scalar)).OfType<string>().Where(v => v.Length > 0 && v != text && Properties.Holds(text, v))
+            .GroupBy(v => v).Any(g => g.Count() >= 2);
+
+    private static string? Read(GenScalar s)
+    {
+        if (s.Kind is not "k8s-data")
+            return s.Text.TrimEnd('\n');
+        try
+        {
+            return System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(s.Text));
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The pair's facts differ only in its suggestion's rule and note, one side printing no rule.</summary>
+    private static bool OnlyRuleNoteDiffers(Metamorphic.Pair p) =>
+        p.FactsBefore.Where(f => !f.StartsWith("suggestion ", StringComparison.Ordinal)).SequenceEqual(p.FactsAfter.Where(f => !f.StartsWith("suggestion ", StringComparison.Ordinal)))
+        && p.FactsBefore.Concat(p.FactsAfter).Count(f => f.StartsWith("suggestion ", StringComparison.Ordinal) && f.Contains("(no rule can be printed for this location)", StringComparison.Ordinal)) == 1;
+
+    /// <summary>The key of the entry whose value is model id <paramref name="id"/>.</summary>
+    private static string? KeyOf(GenRun run, int id) =>
+        run.Entries().FirstOrDefault(e => e.Entry.Value is GenScalar s && s.Id == id).Entry?.Key;
 }
 
 /// <summary>Brief B6a (#580), item 4: an undecided difference across a rewrite, recognised by a predicate, with its shrunk run.</summary>
