@@ -294,8 +294,11 @@ public sealed class PropertyTests(ITestOutputHelper output)
         // A changed file by its path under the root, with its texts; a changed record by its secret's name, from the names
         // the real scan made (review R2-I2: a quirk checks it is the file or record it describes).
         var namesKey = TswapCore.Keyring.RecordKeyDerivation.DeriveNamesKey(f.VaultKey);
-        var recordNames = (r.Real.Result?.Items ?? []).Select(i => i.SecretName).OfType<string>().Distinct(StringComparer.Ordinal)
+        // A second run may name a new record after an existing one with a collision suffix (name-2, ...): those too (100k review).
+        var recordNames = (r.Real.Result?.Items ?? []).Select(i => i.SecretName).OfType<string>()
+            .SelectMany(n => new[] { n }.Concat(Enumerable.Range(2, 8).Select(k => $"{n}-{k}"))).Distinct(StringComparer.Ordinal)
             .ToDictionary(n => TswapCore.Keyring.FilenameHasher.ComputeFilename(namesKey, n), StringComparer.Ordinal);
+        string? RecordName(string path) => Path.GetFileName(path) is var file && file.Length >= 64 ? recordNames.GetValueOrDefault(file[..64]) : null;
         foreach (var (name, bytes) in files.Concat(records))
         {
             var after = filesAfter.GetValueOrDefault(name) ?? recordsAfter.GetValueOrDefault(name);
@@ -306,13 +309,20 @@ public sealed class PropertyTests(ITestOutputHelper output)
             violations.Add(new Violation(5, "changed", isFile ? Path.GetRelativePath(f.Root, name) : file,
                 $"the second real run (exit {again.Exit}) changed {(after is null ? "(removed)" : "its bytes")}")
             {
-                Value = isFile ? null : recordNames.GetValueOrDefault(file.Length >= 64 ? file[..64] : file),
+                Value = isFile ? null : RecordName(name),
                 Before = isFile ? Encoding.UTF8.GetString(bytes) : null,
                 After = isFile && after is not null ? Encoding.UTF8.GetString(after) : null,
             });
         }
         foreach (var name in filesAfter.Keys.Concat(recordsAfter.Keys).Where(n => !files.ContainsKey(n) && !records.ContainsKey(n)))
-            violations.Add(new Violation(5, "added", Path.GetFileName(name), $"the second real run (exit {again.Exit}) wrote a new file"));
+        {
+            var isFile = filesAfter.ContainsKey(name);
+            violations.Add(new Violation(5, "added", isFile ? Path.GetRelativePath(f.Root, name) : Path.GetFileName(name), $"the second real run (exit {again.Exit}) wrote a new file")
+            {
+                Value = isFile ? null : RecordName(name),
+                After = isFile ? Encoding.UTF8.GetString(filesAfter[name]) : null,
+            });
+        }
         // Property 5's known cases (an undecided quirk) recognise theirs.
         foreach (var v in violations.Where(v => v.Property == 5).ToList())
             if (Known(v, r) is { } known)

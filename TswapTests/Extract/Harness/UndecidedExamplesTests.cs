@@ -481,4 +481,146 @@ public sealed class UndecidedExamplesTests(ITestOutputHelper output)
         foreach (var v in new[] { otherRecord, unnamedRecord, chosenFile, otherLine, otherMarker, longerMarker })
             Assert.Null(PropertyTests.Known(v, r));
     }
+
+    /// <summary>The run on the machine: its unexplained violations, and the known cases it met.</summary>
+    private (List<Violation> Violations, PropertyTests.MachineCounts Counts) Machine(GenRun run)
+    {
+        using var ws = new HarnessWorkspace();
+        var counts = new PropertyTests.MachineCounts();
+        var violations = PropertyTests.OnTheMachine(ws, run, counts);
+        output.WriteLine(string.Join("\n", violations.Select(v => $"{v} value={v.Value}\n  before: {v.Before}\n  after: {v.After}")) + "\n" + string.Join("\n", counts.Known));
+        return (violations, counts);
+    }
+
+    private static GenRun ChosenKind()
+    {
+        var kind = new GenScalar { Id = 4, Text = "Secret", Style = GenStyle.Plain, Kind = "structure" };
+        return new GenRun
+        {
+            Seed = 11,
+            Files = [new GenFile { Name = "f0.yml", Format = GenFormat.Yaml, Docs = [new GenDoc { Root = new GenMap { Entries =
+                [new GenEntry { KeyId = 1, Key = "data", Value = new GenMap { Entries = [new GenEntry { KeyId = 2, Key = "token", Value = new GenScalar { Id = 3, Text = "MTI=", Style = GenStyle.Plain, Kind = "k8s-data" } }] } },
+                 new GenEntry { KeyId = 5, Key = "kind", Value = kind }] } }] }],
+            Convert = new GenConvert { Kind = GenConvertKind.Locations, Scalars = [kind.Id] },
+        };
+    }
+
+    /// <summary>
+    /// 100k review (seeds 81922055, 308848919, 407297927, 648669047): --convert of a Kubernetes Secret's kind: Secret
+    /// converts the kind, so the second run no longer reads a Secret and converts its data value as a new record (name-2).
+    /// </summary>
+    [UnixFact("--convert by full location is POSIX-only")]
+    public void AChosenKubernetesKind_HasItsDataConvertedByTheSecondRun_AsTheQuirkSays()
+    {
+        var (violations, counts) = Machine(ChosenKind());
+
+        Assert.Empty(violations);
+        Assert.Equal(2, counts.Known.Where(k => k.Key.StartsWith("[quirk] a Kubernetes Secret's kind chosen with --convert", StringComparison.Ordinal)).Sum(k => k.Value));
+    }
+
+    /// <summary>100k review: the chosen-kind quirk is only the data value's own line (now its marker) and its records.</summary>
+    [UnixFact("--convert by full location is POSIX-only")]
+    public void AChosenKubernetesKind_DoesNotExplain_AnUnrelatedChange()
+    {
+        using var ws = new HarnessWorkspace();
+        using var vault = new SimVault([]);
+        var r = PropertyRun.Make(ws, ChosenKind(), vault);
+        const string Before = "data:\n  token: MTI=\nkind: \"\"  # tswap: f0-kind:plain\n";
+        Violation Changed(string code, string where, string? record = null, string? after = null) =>
+            new(5, code, where, "changed") { Value = record, Before = code is "changed" && record is null ? Before : null, After = after };
+
+        Assert.NotNull(PropertyTests.Known(Changed("changed", "f0.yml", after: "data:\n  token: \"\"  # tswap: f0-data-token-2:plain\nkind: \"\"  # tswap: f0-kind:plain\n"), r));
+        Assert.NotNull(PropertyTests.Known(Changed("added", "hash", "f0-data-token-2"), r));
+        foreach (var v in new[]
+        {
+            Changed("changed", "f0.yml", after: "data:\n  token: MTI=\nkind: Secret\n"),
+            Changed("changed", "f0.yml", after: "data:\n  token: \"\"  # tswap: f0-kind-2:plain\nkind: \"\"  # tswap: f0-kind:plain\n"),
+            Changed("changed", "f1.yml", after: "data:\n  token: \"\"  # tswap: f0-data-token-2:plain\nkind: \"\"  # tswap: f0-kind:plain\n"),
+            Changed("added", "hash", "f0-kind-2"),
+            Changed("added", "hash"),
+            Changed("changed", "hash", "f0-kind"),
+        })
+            Assert.Null(PropertyTests.Known(v, r));
+    }
+
+    private GenRun RedactedKeyPath()
+    {
+        _id = 0;
+        return new GenRun
+        {
+            Seed = 12,
+            Files = [F("f1.yml", D(E("password", "Secret")), D(new GenEntry { KeyId = ++_id, Key = "secretkeys", Value = new GenSeq { Items = [new GenScalar { Id = ++_id, Text = "3112", Style = GenStyle.Plain, Kind = "number" }] } }))],
+        };
+    }
+
+    /// <summary>
+    /// 100k review (seed 780187799): a left-in-place value whose key path the first run redacts (secretkeys holds the
+    /// converted "Secret") is printed whole by the second, whose run holds no such member: its record gets a second
+    /// consumers line.
+    /// </summary>
+    [Fact]
+    public void AKeyPathRedactedOnlyOnTheFirstRun_AddsAConsumersLineOnTheSecond_AsTheQuirkSays()
+    {
+        var (violations, counts) = Machine(RedactedKeyPath());
+
+        Assert.Empty(violations);
+        Assert.Contains(counts.Known.Keys, k => k.StartsWith("[quirk] a left-in-place value whose key path the first run redacts", StringComparison.Ordinal));
+    }
+
+    /// <summary>100k review: that quirk is only the redacted item's own record.</summary>
+    [Fact]
+    public void AKeyPathRedactedOnlyOnTheFirstRun_DoesNotExplain_AnotherRecord()
+    {
+        using var ws = new HarnessWorkspace();
+        using var vault = new SimVault([]);
+        var r = PropertyRun.Make(ws, RedactedKeyPath(), vault);
+        var left = Assert.Single(r.Real.Result!.Items, i => i.Action is TswapCore.Extract.ItemAction.LeftInPlace).SecretName!;
+        var converted = Assert.Single(r.Real.Result.Items, i => i.Action is TswapCore.Extract.ItemAction.Converted).SecretName!;
+
+        Assert.NotNull(PropertyTests.Known(new Violation(5, "changed", "hash", "changed") { Value = left }, r));
+        Assert.Null(PropertyTests.Known(new Violation(5, "changed", "hash", "changed") { Value = converted }, r));
+        Assert.Null(PropertyTests.Known(new Violation(5, "added", "hash", "added") { Value = left }, r));
+        Assert.Null(PropertyTests.Known(new Violation(5, "changed", "f1.yml", "changed") { Before = "a", After = "b" }, r));
+    }
+
+    private GenRun RevivedSetting()
+    {
+        _id = 0;
+        return new GenRun
+        {
+            Seed = 13,
+            Files = [F("f2.yml", D(E("auth_host", "thanos.yaml", kind: "file-name"))), F("f0.json", D(M("metadata", E("hook", "thanos.yaml", GenStyle.JsonString, "file-name"))))],
+        };
+    }
+
+    /// <summary>
+    /// 100k review (seed 355032527): a setting revived because a suspicious value holds it is stored; that suspicious copy
+    /// stays suspicious (a demoted value feeds no F pass) and the second run, the vault holding it, converts it.
+    /// </summary>
+    [Fact]
+    public void ARevivedSettingsSuspiciousCopy_IsConvertedByTheSecondRun_AsTheQuirkSays()
+    {
+        var (violations, counts) = Machine(RevivedSetting());
+
+        Assert.Empty(violations);
+        Assert.Equal(2, counts.Known.Where(k => k.Key.StartsWith("[quirk] a revived setting's suspicious copy", StringComparison.Ordinal)).Sum(k => k.Value));
+    }
+
+    /// <summary>100k review: that quirk is only the suspicious copy's own line (now the revived record's marker) and that record.</summary>
+    [Fact]
+    public void ARevivedSettingsSuspiciousCopy_DoesNotExplain_AnUnrelatedChange()
+    {
+        using var ws = new HarnessWorkspace();
+        using var vault = new SimVault([]);
+        var r = PropertyRun.Make(ws, RevivedSetting(), vault);
+        const string Before = "{\n  \"metadata\": {\n    \"hook\": \"thanos.yaml\"\n  }\n}\n";
+        Violation File(string where, string after) => new(5, "changed", where, "changed") { Before = Before, After = after };
+
+        Assert.NotNull(PropertyTests.Known(File("f0.json", Before.Replace("\"thanos.yaml\"", "\"# tswap: f2-auth_host:json\"", StringComparison.Ordinal)), r));
+        Assert.NotNull(PropertyTests.Known(new Violation(5, "changed", "hash", "changed") { Value = "f2-auth_host" }, r));
+        Assert.Null(PropertyTests.Known(File("f0.json", Before.Replace("\"thanos.yaml\"", "\"# tswap: f2-other:json\"", StringComparison.Ordinal)), r));
+        Assert.Null(PropertyTests.Known(File("f2.yml", Before.Replace("\"thanos.yaml\"", "\"# tswap: f2-auth_host:json\"", StringComparison.Ordinal)), r));
+        Assert.Null(PropertyTests.Known(File("f0.json", Before.Replace("metadata", "meta", StringComparison.Ordinal)), r));
+        Assert.Null(PropertyTests.Known(new Violation(5, "changed", "hash", "changed") { Value = "f2-auth_host-2" }, r));
+    }
 }

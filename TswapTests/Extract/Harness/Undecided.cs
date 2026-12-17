@@ -99,6 +99,53 @@ internal static class Undecided
                 + "the second, with no --convert, converts f1 (\"already in the vault\", exit 0), changing f1.yml and the record's consumers "
                 + "(recognised only for the repeat's own file, whose only changed lines are its repeats, now the chosen record's marker, and the chosen record)",
         },
+        new("a Kubernetes Secret's kind chosen with --convert is converted, so the second run no longer reads a Secret and converts its data values (as new records, name-2)", 5,
+            "brief B5d's --convert by full location (any value may be chosen) meets ExtractScan's Kubernetes Secret reading (kind: Secret, ItemReasons.K8sData); "
+            + "no brief decides choosing the kind; found at 100k runs (seeds 81922055, 308848919, 407297927, 648669047)",
+            (v, r) => v.Code is "changed" or "added" && r.Run.Convert.Kind is not GenConvertKind.None && r.Real.Result is { } result
+                && result.Items.Where(c => c.ChosenByConvert && c.StoredValue == "Secret" && c.KeyPathText.Text == "kind").ToList() is { Count: > 0 } kinds
+                && result.Items.Where(i => i.Reason is TswapCore.Extract.ItemReasons.K8sData && i.SecretName is not null && kinds.Any(k => k.File.Entry == i.File.Entry)).ToList() is { Count: > 0 } data
+                && (v.Value is { } record
+                    ? data.Any(d => Suffixed(record, d.SecretName!))
+                    : v.Code is "changed" && data.Any(d => OnlyMarkedLines(v, d, data, n => data.Any(x => Suffixed(n, x.SecretName!))))))
+        {
+            Tag = KnownTags.Quirk,
+            Example = "f0.yml: data:\n  token: MTI=\nkind: Secret, --convert <root>/f0.yml#kind@1: the first run converts kind and leaves the data value in place "
+                + "(base64 under data:); the second reads no Secret and converts token as f0-data-token-2 (a new record, f0.yml changed)",
+        },
+        new("a left-in-place value whose key path the first run redacts (a converted member in a key segment) gets a second consumers line from the second run, which prints the path whole", 5,
+            "ExtractFields' consumers (ExtractFields.cs:156-172: a line is added unless the record has it) meets D7's key-path redaction "
+            + "(OutputRedaction.KeyPath: a segment holding this run's member is [key]); found at 100k runs (seed 780187799)",
+            (v, r) => v.Code is "changed" && v.Value is { } record && r.Real.Result is { } result
+                && result.Items.Any(i => i.Action is TswapCore.Extract.ItemAction.LeftInPlace && i.SecretName == record
+                    && i.KeyPathText.Parts.Any(p => p.Kind is TswapCore.Extract.RedactedPartKind.Generated && p.Text == "[key]")
+                    && i.Path.Segments().Any(s => s.Text is { } t && result.Items.Any(c => c.Action is TswapCore.Extract.ItemAction.Converted
+                        && c.StoredValue is { Length: > 0 } stored && t.Contains(stored, StringComparison.OrdinalIgnoreCase)))))
+        {
+            Tag = KnownTags.Quirk,
+            Example = "f1.yml: password: Secret\n---\nsecretkeys:\n  - 3112 (shrunk at 100k with kind: Secret chosen by --convert instead): the first run "
+                + "converts Secret and prints [key][0] -> f1-doc2-key-0 (position, left in place), the second secretkeys[0] (reused: vault) and adds that "
+                + "consumers line to the record",
+        },
+        new("a revived setting's suspicious copy, left suspicious by the first run (a demoted value feeds no F pass), is converted by the second (the vault now holds it)", 5,
+            "brief B5b item 1's revival (ExtractScan.DemoteSettings: a demoted value feeds no F pass) meets D4's F against the vault on the next run; "
+            + "brief B6a property 5 lets listings differ, not files; found at 100k runs (seed 355032527)",
+            (v, r) => v.Code is "changed" && r.Real.Result is { } result
+                && (from j in r.Real.Judged.SelectMany(f => f.Scalars)
+                    where j.RevivedBy is not null || j.RevivedByVault is not null
+                    from i in result.Items
+                    where ReferenceEquals(i.Scalar, j.Scalar) && i.Action is TswapCore.Extract.ItemAction.Converted && i.SecretName is not null && i.StoredValue is not null
+                    from c in result.Items
+                    where c.Action is TswapCore.Extract.ItemAction.Suspicious && c.Value == i.StoredValue
+                    select (Name: i.SecretName!, Copy: c)).ToList() is { Count: > 0 } copies
+                && (v.Value is { } record
+                    ? copies.Any(x => x.Name == record)
+                    : copies.Any(x => OnlyMarkedLines(v, x.Copy, copies.Where(y => y.Name == x.Name).Select(y => y.Copy), n => n == x.Name))))
+        {
+            Tag = KnownTags.Quirk,
+            Example = "f2.yml: auth_host: thanos.yaml / f0.json: {\"metadata\": {\"hook\": \"thanos.yaml\"}}: the first run stores auth_host (revived: "
+                + "hook holds it) and leaves hook suspicious; the second converts hook (# tswap: f2-auth_host:json) and adds its consumer",
+        },
     ];
 
     /// <summary>Item 4: differences across a rewrite that no decided rule explains, by the rewrite's name.</summary>
@@ -183,19 +230,33 @@ internal static class Undecided
     /// Review R2-I2: the changed file is <paramref name="repeat"/>'s own file, and its only changed lines are that file's
     /// listed repeats of the choice, each now holding the chosen record's marker (<c>tswap: name</c>).
     /// </summary>
-    private static bool IsRepeatsConversion(Violation v, TswapCore.Extract.ExtractItem repeat, string name, IEnumerable<TswapCore.Extract.ExtractItem> repeats)
+    private static bool IsRepeatsConversion(Violation v, TswapCore.Extract.ExtractItem repeat, string name, IEnumerable<TswapCore.Extract.ExtractItem> repeats) =>
+        OnlyMarkedLines(v, repeat, repeats, n => n == name);
+
+    /// <summary>
+    /// The changed file is <paramref name="item"/>'s own file, and its only changed lines are the lines of
+    /// <paramref name="items"/> in that file, each now holding a marker (<c>tswap: name</c>, the whole name) for a name
+    /// <paramref name="named"/> accepts.
+    /// </summary>
+    private static bool OnlyMarkedLines(Violation v, TswapCore.Extract.ExtractItem item, IEnumerable<TswapCore.Extract.ExtractItem> items, Func<string, bool> named)
     {
         if (v.Before is not { } before || v.After is not { } after
-            || !repeat.File.Entry.FullPath.EndsWith(Path.DirectorySeparatorChar + v.Where, StringComparison.Ordinal))
+            || !item.File.Entry.FullPath.EndsWith(Path.DirectorySeparatorChar + v.Where, StringComparison.Ordinal))
             return false;
         var (b, a) = (before.Split('\n'), after.Split('\n'));
         if (b.Length != a.Length)
             return false;
-        var lines = repeats.Where(i => i.File.Entry == repeat.File.Entry).Select(i => i.Line).ToHashSet();
+        var lines = items.Where(i => i.File.Entry == item.File.Entry).Select(i => i.Line).ToHashSet();
         var changed = Enumerable.Range(0, b.Length).Where(k => b[k] != a[k]).ToList();
-        var marker = new System.Text.RegularExpressions.Regex("tswap: " + System.Text.RegularExpressions.Regex.Escape(name) + "(?![A-Za-z0-9_-])");
-        return changed.Count > 0 && changed.All(k => lines.Contains(k + 1) && marker.IsMatch(a[k]));
+        return changed.Count > 0 && changed.All(k => lines.Contains(k + 1)
+            && Marker.Matches(a[k]).Any(m => named(m.Groups["name"].Value)));
     }
+
+    private static readonly System.Text.RegularExpressions.Regex Marker = new("tswap: (?<name>[A-Za-z0-9_-]+)", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>A name the second run gives a new record beside <paramref name="name"/>'s: <c>name-2</c>, <c>name-3</c>, ...</summary>
+    private static bool Suffixed(string record, string name) =>
+        record.Length > name.Length + 1 && record.StartsWith(name + "-", StringComparison.Ordinal) && record[(name.Length + 1)..].All(char.IsAsciiDigit);
 
     /// <summary>The pair's facts differ only by an <c>elsewhere</c> item on one side.</summary>
     private static bool OnlyElsewhereDiffers(Metamorphic.Pair p) =>
