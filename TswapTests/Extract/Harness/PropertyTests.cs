@@ -291,14 +291,23 @@ public sealed class PropertyTests(ITestOutputHelper output)
         var again = f.Run([.. paths]);
         var filesAfter = Snapshot(f.Root, ".git");
         var recordsAfter = Snapshot(f.Machine.RecordsDir);
-        // A changed file by its path under the root, with its texts; a changed record by its secret's name, from the names
-        // the real scan made (review R2-I2: a quirk checks it is the file or record it describes).
-        var namesKey = TswapCore.Keyring.RecordKeyDerivation.DeriveNamesKey(f.VaultKey);
-        // A second run may name a new record after an existing one with a collision suffix (name-2, ...): those too (100k review).
-        var recordNames = (r.Real.Result?.Items ?? []).Select(i => i.SecretName).OfType<string>()
-            .SelectMany(n => new[] { n }.Concat(Enumerable.Range(2, 8).Select(k => $"{n}-{k}"))).Distinct(StringComparer.Ordinal)
-            .ToDictionary(n => TswapCore.Keyring.FilenameHasher.ComputeFilename(namesKey, n), StringComparer.Ordinal);
-        string? RecordName(string path) => Path.GetFileName(path) is var file && file.Length >= 64 ? recordNames.GetValueOrDefault(file[..64]) : null;
+        // A changed file by its path under the root, with its texts; a changed record by its secret's name (review R2-I2: a
+        // quirk checks it is the file or record it describes).
+        // A record's name, read from the record itself (100k rerun: a second run may make a name the first run's items don't
+        // hold, such as name-2 or the name a reused value's key path makes); null when it doesn't decode.
+        string? RecordName(byte[]? bytes)
+        {
+            if (bytes is null)
+                return null;
+            try
+            {
+                return TswapCore.Keyring.SecretRecordCodec.Decode(bytes, f.VaultKey).Name;
+            }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                return null;
+            }
+        }
         foreach (var (name, bytes) in files.Concat(records))
         {
             var after = filesAfter.GetValueOrDefault(name) ?? recordsAfter.GetValueOrDefault(name);
@@ -309,7 +318,7 @@ public sealed class PropertyTests(ITestOutputHelper output)
             violations.Add(new Violation(5, "changed", isFile ? Path.GetRelativePath(f.Root, name) : file,
                 $"the second real run (exit {again.Exit}) changed {(after is null ? "(removed)" : "its bytes")}")
             {
-                Value = isFile ? null : RecordName(name),
+                Value = isFile ? null : RecordName(after ?? bytes),
                 Before = isFile ? Encoding.UTF8.GetString(bytes) : null,
                 After = isFile && after is not null ? Encoding.UTF8.GetString(after) : null,
             });
@@ -319,7 +328,7 @@ public sealed class PropertyTests(ITestOutputHelper output)
             var isFile = filesAfter.ContainsKey(name);
             violations.Add(new Violation(5, "added", isFile ? Path.GetRelativePath(f.Root, name) : Path.GetFileName(name), $"the second real run (exit {again.Exit}) wrote a new file")
             {
-                Value = isFile ? null : RecordName(name),
+                Value = isFile ? null : RecordName(recordsAfter[name]),
                 After = isFile ? Encoding.UTF8.GetString(filesAfter[name]) : null,
             });
         }

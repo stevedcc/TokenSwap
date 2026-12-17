@@ -518,6 +518,22 @@ public sealed class UndecidedExamplesTests(ITestOutputHelper output)
         Assert.Equal(2, counts.Known.Where(k => k.Key.StartsWith("[quirk] a Kubernetes Secret's kind chosen with --convert", StringComparison.Ordinal)).Sum(k => k.Value));
     }
 
+    /// <summary>
+    /// 100k rerun (seed 81922055 with a vault entry): the vault holds the data value's decoded text as a previous value, so
+    /// the first run reuses that record's name; the second converts the data value under the name its key path makes.
+    /// </summary>
+    [UnixFact("--convert by full location is POSIX-only")]
+    public void AChosenKubernetesKind_WithItsDataInTheVault_IsTheSameQuirk()
+    {
+        var run = ChosenKind();
+        run.Vault = [new GenVaultEntry("planted-0", "12", GenVaultKind.Previous, "Zq9zeasd-other")];
+
+        var (violations, counts) = Machine(run);
+
+        Assert.Empty(violations);
+        Assert.Equal(2, counts.Known.Where(k => k.Key.StartsWith("[quirk] a Kubernetes Secret's kind chosen with --convert", StringComparison.Ordinal)).Sum(k => k.Value));
+    }
+
     /// <summary>100k review: the chosen-kind quirk is only the data value's own line (now its marker) and its records.</summary>
     [UnixFact("--convert by full location is POSIX-only")]
     public void AChosenKubernetesKind_DoesNotExplain_AnUnrelatedChange()
@@ -601,6 +617,30 @@ public sealed class UndecidedExamplesTests(ITestOutputHelper output)
     public void ARevivedSettingsSuspiciousCopy_IsConvertedByTheSecondRun_AsTheQuirkSays()
     {
         var (violations, counts) = Machine(RevivedSetting());
+
+        Assert.Empty(violations);
+        Assert.Equal(2, counts.Known.Where(k => k.Key.StartsWith("[quirk] a revived setting's suspicious copy", StringComparison.Ordinal)).Sum(k => k.Value));
+    }
+
+    /// <summary>
+    /// 100k rerun (seed 355032527 unshrunk): the revived setting is a sequence entry, so it is stored and left in place
+    /// (position), not converted; its suspicious copy is the same quirk.
+    /// </summary>
+    [Fact]
+    public void ARevivedSettingLeftInPlace_HasItsSuspiciousCopyConvertedByTheSecondRun_AsTheQuirkSays()
+    {
+        _id = 0;
+        var run = new GenRun
+        {
+            Seed = 13,
+            Files =
+            [
+                F("f2.yml", D(new GenEntry { KeyId = ++_id, Key = "auth_host", Value = new GenSeq { Items = [new GenScalar { Id = ++_id, Text = "thanos.yaml", Style = GenStyle.Plain, Kind = "file-name" }] } })),
+                F("f0.json", D(M("metadata", E("hook", "thanos.yaml", GenStyle.JsonString, "file-name")))),
+            ],
+        };
+
+        var (violations, counts) = Machine(run);
 
         Assert.Empty(violations);
         Assert.Equal(2, counts.Known.Where(k => k.Key.StartsWith("[quirk] a revived setting's suspicious copy", StringComparison.Ordinal)).Sum(k => k.Value));

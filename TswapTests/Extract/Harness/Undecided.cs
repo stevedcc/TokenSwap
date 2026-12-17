@@ -105,9 +105,10 @@ internal static class Undecided
             (v, r) => v.Code is "changed" or "added" && r.Run.Convert.Kind is not GenConvertKind.None && r.Real.Result is { } result
                 && result.Items.Where(c => c.ChosenByConvert && c.StoredValue == "Secret" && c.KeyPathText.Text == "kind").ToList() is { Count: > 0 } kinds
                 && result.Items.Where(i => i.Reason is TswapCore.Extract.ItemReasons.K8sData && i.SecretName is not null && kinds.Any(k => k.File.Entry == i.File.Entry)).ToList() is { Count: > 0 } data
+                && data.Select(d => (Item: d, Names: new[] { d.SecretName!, NewName(d, result) })).ToList() is var named
                 && (v.Value is { } record
-                    ? data.Any(d => Suffixed(record, d.SecretName!))
-                    : v.Code is "changed" && data.Any(d => OnlyMarkedLines(v, d, data, n => data.Any(x => Suffixed(n, x.SecretName!))))))
+                    ? named.Any(d => d.Names.Any(n => Suffixed(record, n)) || record == d.Names[1])
+                    : v.Code is "changed" && data.Any(d => OnlyMarkedLines(v, d, data, n => named.Any(x => x.Names.Any(m => Suffixed(n, m)) || n == x.Names[1])))))
         {
             Tag = KnownTags.Quirk,
             Example = "f0.yml: data:\n  token: MTI=\nkind: Secret, --convert <root>/f0.yml#kind@1: the first run converts kind and leaves the data value in place "
@@ -127,14 +128,14 @@ internal static class Undecided
                 + "converts Secret and prints [key][0] -> f1-doc2-key-0 (position, left in place), the second secretkeys[0] (reused: vault) and adds that "
                 + "consumers line to the record",
         },
-        new("a revived setting's suspicious copy, left suspicious by the first run (a demoted value feeds no F pass), is converted by the second (the vault now holds it)", 5,
+        new("a revived setting's suspicious copy, left suspicious by the first run (a demoted value feeds no F pass), is converted by the second (the vault now holds it); the setting converted or left in place", 5,
             "brief B5b item 1's revival (ExtractScan.DemoteSettings: a demoted value feeds no F pass) meets D4's F against the vault on the next run; "
             + "brief B6a property 5 lets listings differ, not files; found at 100k runs (seed 355032527)",
             (v, r) => v.Code is "changed" && r.Real.Result is { } result
                 && (from j in r.Real.Judged.SelectMany(f => f.Scalars)
                     where j.RevivedBy is not null || j.RevivedByVault is not null
                     from i in result.Items
-                    where ReferenceEquals(i.Scalar, j.Scalar) && i.Action is TswapCore.Extract.ItemAction.Converted && i.SecretName is not null && i.StoredValue is not null
+                    where ReferenceEquals(i.Scalar, j.Scalar) && i.Stored && i.Reason is not TswapCore.Extract.ItemReasons.Elsewhere && i.SecretName is not null && i.StoredValue is not null
                     from c in result.Items
                     where c.Action is TswapCore.Extract.ItemAction.Suspicious && c.Value == i.StoredValue
                     select (Name: i.SecretName!, Copy: c)).ToList() is { Count: > 0 } copies
@@ -253,6 +254,17 @@ internal static class Undecided
     }
 
     private static readonly System.Text.RegularExpressions.Regex Marker = new("tswap: (?<name>[A-Za-z0-9_-]+)", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// The name a new record for <paramref name="item"/> takes (ExtractScan: the file's prefix, the document and the key
+    /// path's name parts; no collision suffix), whatever name it reused (100k rerun: a vault's record).
+    /// </summary>
+    private static string NewName(TswapCore.Extract.ExtractItem item, TswapCore.Extract.ExtractScanResult result)
+    {
+        var prefix = TswapCore.Extract.ExtractNaming.Part(TswapCore.Extract.ExtractNaming.PrefixSource(null, item.File.Entry.RealPath ?? item.File.Entry.FullPath));
+        var name = TswapCore.Extract.ExtractNaming.Name(prefix, item.Document, result.Redaction.NameParts(item.Path, item.Scalar?.PairName), 1, result.Redaction);
+        return string.Concat(name.Parts.Select(p => p.Text));
+    }
 
     /// <summary>A name the second run gives a new record beside <paramref name="name"/>'s: <c>name-2</c>, <c>name-3</c>, ...</summary>
     private static bool Suffixed(string record, string name) =>
