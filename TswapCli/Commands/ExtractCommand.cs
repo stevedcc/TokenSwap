@@ -312,6 +312,13 @@ internal sealed class ExtractCommand : ICliCommand
         public bool Verbose { get; init; }
     }
 
+    /// <summary>
+    /// Brief B6a (#580): test seam, the report as the command renders it before anything is written (a dry run's, or a real
+    /// run's first rendering), so the generated properties can check every output without a machine. Changes nothing.
+    /// </summary>
+    internal static List<string> RenderForTests(ExtractScanResult result, bool json, bool real, bool verbose) =>
+        Render(result, json, new Rendering(real, null) { Verbose = verbose }, 1);
+
     /// <summary>The report as lines: the text report, or the one JSON document.</summary>
     private static List<string> Render(ExtractScanResult result, bool json, Rendering rendering, int pass)
     {

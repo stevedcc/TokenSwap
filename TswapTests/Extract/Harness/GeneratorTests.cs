@@ -132,6 +132,8 @@ public sealed class GeneratorTests(ITestOutputHelper output)
                     var withSim = HarnessRunner.Scan(TodayPipeline.Instance, ws, m, sim);
                     if (Summary(withReal) != Summary(withSim))
                         differences.Add($"the scan differs:\nreal:\n{Summary(withReal)}\nsimulated:\n{Summary(withSim)}");
+                    // Item 2: the whole projection too.
+                    differences.AddRange(Projection.Diff(Projection.Of(withReal, m), Projection.Of(withSim, m)).Select(d => "projection: " + d));
                 }
                 catch (Exception ex)
                 {
