@@ -74,6 +74,19 @@ public sealed class UndecidedExamplesTests(ITestOutputHelper output)
         Assert.False(Quirk(Metamorphic.Reorder.Name).Matches(pair, sides));
     }
 
+    /// <summary>
+    /// The location examples (the quoting quirk's printed rule, a --convert by full location) run on Unix only: a full
+    /// location's file must start with <c>/</c> (AttachEntry.LocationReason), so a Windows path (<c>D:\...</c>) prints no
+    /// attach-setting rule and takes no location choice (CI's windows-latest leg).
+    /// </summary>
+    [Fact]
+    public void AFullLocation_IsPosixOnly_SoTheLocationExamplesRunOnUnixOnly()
+    {
+        Assert.Null(TswapCore.Extract.AttachEntry.LocationReason("/tmp/tswap-gen-x/f0.yaml#secret-version@1"));
+        Assert.NotNull(TswapCore.Extract.AttachEntry.LocationReason(@"D:\a\tswap-gen-x\f0.yaml#secret-version@1"));
+        Assert.NotNull(TswapCore.Extract.AttachEntry.LocationReason("D:/a/tswap-gen-x/f0.yaml#secret-version@1"));
+    }
+
     /// <summary>Reordering: whether "was 11 before" is listed elsewhere depends on the files' order (seed 5828384).</summary>
     [Fact]
     public void ReorderingFiles_ChangesAnElsewhereListing_AsTheQuirkSays()
@@ -91,7 +104,7 @@ public sealed class UndecidedExamplesTests(ITestOutputHelper output)
     }
 
     /// <summary>Quoting ON elsewhere in the run changes whether a setting under secret-version prints its rule (seed 69109113).</summary>
-    [Fact]
+    [UnixFact("an attach-setting rule is printed only for a full location, which is POSIX-only")]
     public void QuotingAnotherValue_ChangesASettingsRule_AsTheQuirkSays()
     {
         GenRun Run(GenStyle on)
@@ -116,7 +129,7 @@ public sealed class UndecidedExamplesTests(ITestOutputHelper output)
     /// Review R2-M1: the quoting quirk needs the short member's own quoting to change. The same pair (the setting's rule
     /// withheld on one side) over two runs where ON is quoted alike is not the quirk.
     /// </summary>
-    [Fact]
+    [UnixFact("an attach-setting rule is printed only for a full location, which is POSIX-only")]
     public void ARuleNoteDifference_WithTheMembersQuotingUnchanged_IsNotTheQuotingQuirk()
     {
         GenRun Run(GenStyle on)
@@ -344,7 +357,7 @@ public sealed class UndecidedExamplesTests(ITestOutputHelper output)
     /// marker) and the chosen record. In the same run, another changed record, the chosen value's own file, and another line
     /// of the repeat's file are unexplained.
     /// </summary>
-    [Fact]
+    [UnixFact("--convert by full location is POSIX-only")]
     public void AChoicesListedRepeat_DoesNotExplain_AnUnrelatedChange()
     {
         _id = 0;
