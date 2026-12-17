@@ -47,6 +47,19 @@ internal static class Undecided
             Example = "tokenexpiration: \"was Zq9svmwgYua9ptz1goo2SCohpR before\"\nauthorization: |\n  Zq9svmwgYua9ptz1goo2SCohpR\ntoken-seconds: Zq9svmwgYua9ptz1goo2SCohpR   "
                 + "(the block is K only, token-seconds K and entropy: the copy in tokenexpiration has no item)",
         },
+        new("a short secret-like value inside a longer stored value that isn't secret-like has its copies there unlisted: the matcher takes the longer value's span", 2,
+            "SecretMatcher.Select (SecretMatcher.cs:933-940 and :959-975: entries longest first, an overlapping span skipped) meets brief B5f item A "
+            + "(ElsewhereScan lists only secret-like names); found at 100k runs (seeds 247516264, 327537759)",
+            (v, r) => v.Code is "silent-copy" && v.Value is { } value && v.Holder is { } holder && r.Dry.Result is { } result
+                && Properties.SecretLike(r) is var secretLike
+                && result.Items.Any(i => i.Stored && i.Reason is not TswapCore.Extract.ItemReasons.Elsewhere && i.StoredValue is { } longer
+                    && longer.Length > value.Length && Properties.Holds(longer, value) && !secretLike.Contains(longer)
+                    && Properties.Holds(holder, longer) && !Properties.Holds(holder.Replace(longer, "\u0001", StringComparison.Ordinal), value)))
+        {
+            Tag = KnownTags.Quirk,
+            Example = "f1.yaml: stringData:\n  api-token: \"tls\"\nkind: Secret / f0.json: {\"pincode\": \"was tls.key before\", \"secret\": \"tls.key\"}   "
+                + "(tls is stored and Kubernetes, tls.key stored K only: the copy of tls in pincode has no item)",
+        },
         new("a suggestion chosen with --convert by ID whose short or numeric value the vault holds is held back as a repeat (listed, not converted)", 4,
             "brief B5g item 1's net (ExtractScan.IsHeldRepeat, ExtractScan.cs:689-691: only a Chosen hit, i.e. a choice by full location, exempts) meets brief B5d decision 1's ID choice; found at 10k runs (seed 12646643)",
             (v, _) => v.Code is "vault-took" && v.Judged is { ChosenByConvert: true } j && !j.Judgement.Hits.HasFlag(TswapCore.Extract.RuleHits.Chosen)

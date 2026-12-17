@@ -218,6 +218,53 @@ public sealed class UndecidedExamplesTests(ITestOutputHelper output)
         Assert.Null(PropertyTests.Known(silent, r));
     }
 
+    /// <summary>
+    /// 100k review (seeds 247516264, 327537759): a short secret-like value (a Kubernetes Secret's "tls") inside a longer
+    /// stored value that isn't secret-like ("tls.key", K only): the matcher takes the longer value's span, so the copy
+    /// inside "was tls.key before" is not listed.
+    /// </summary>
+    [Fact]
+    public void AShortSecretInsideALongerStoredValue_HasItsCopyUnlisted_AsTheQuirkSays()
+    {
+        var all = Check(new GenRun
+        {
+            Seed = 9,
+            Files =
+            [
+                F("f1.yaml", D(M("stringData", E("api-token", "tls", GenStyle.Double)), E("kind", "Secret", kind: "structure"))),
+                F("f0.json", D(E("pincode", "was tls.key before", GenStyle.JsonString), E("secret", "tls.key", GenStyle.JsonString))),
+            ],
+        });
+
+        var (v, known) = Assert.Single(all, x => x.V.Property == 2);
+        Assert.Equal("tls", v.Value);
+        Assert.StartsWith("a short secret-like value inside a longer stored value", known?.Name);
+    }
+
+    /// <summary>
+    /// 100k review: the overlap quirk needs the copy to sit inside the longer stored value. The same run's "tls" copied
+    /// as a token of its own ("was tls key before") is not the quirk.
+    /// </summary>
+    [Fact]
+    public void AShortSecretsCopy_OutsideTheLongerValue_IsNotTheOverlapQuirk()
+    {
+        var run = new GenRun
+        {
+            Seed = 9,
+            Files =
+            [
+                F("f1.yaml", D(M("stringData", E("api-token", "tls", GenStyle.Double)), E("kind", "Secret", kind: "structure"))),
+                F("f0.json", D(E("pincode", "was tls.key before", GenStyle.JsonString), E("secret", "tls.key", GenStyle.JsonString))),
+            ],
+        };
+        using var ws = new HarnessWorkspace();
+        using var vault = new SimVault([]);
+        var r = PropertyRun.Make(ws, run, vault);
+
+        foreach (var holder in new[] { "was tls key before", "tls.key and tls", "tls" })
+            Assert.Null(PropertyTests.Known(new Violation(2, "silent-copy", "f0.json 2:14 (value)", "a copy is not listed") { Value = "tls", Holder = holder }, r));
+    }
+
     /// <summary>The property's violations of <paramref name="run"/> (property 4 with <paramref name="entry"/>), each with its known case.</summary>
     private List<(Violation V, KnownCase? Known)> Check(GenRun run, GenVaultEntry? entry = null)
     {

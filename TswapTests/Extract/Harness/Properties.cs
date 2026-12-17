@@ -28,6 +28,9 @@ internal sealed record Violation(int Property, string Code, string Where, string
     /// <summary>For property 1: the whole output the form was found in (review R2-I1: a quirk looks at where it is printed).</summary>
     public string? OutputText { get; init; }
 
+    /// <summary>For property 2: the text holding the copy (the scalar's value or the comment's text).</summary>
+    public string? Holder { get; init; }
+
     /// <summary>For property 4: the outcome before and after the vault entry was added.</summary>
     public string? Before { get; init; }
     public string? After { get; init; }
@@ -285,7 +288,7 @@ internal static class Properties
                         continue;
                     yield return new Violation(2, "silent-copy", $"{entry.DisplayPath} {s.Line}:{s.Column} ({(s.IsKey ? "key" : "value")})",
                         $"a copy of [{value}] is neither converted nor listed (items: {string.Join(", ", items.Select(i => i.Action))})")
-                    { Value = value, Scalar = s, Items = items, Entry = entry };
+                    { Value = value, Scalar = s, Items = items, Entry = entry, Holder = s.Value };
                 }
                 foreach (var c in read.Comments)
                 {
@@ -295,7 +298,7 @@ internal static class Properties
                     if (items.Count > 0)
                         continue;
                     yield return new Violation(2, "silent-copy", $"{entry.DisplayPath} {c.Line}:{c.Column} (comment)", $"a copy of [{value}] in a comment is not listed")
-                    { Value = value, Items = items, Entry = entry };
+                    { Value = value, Items = items, Entry = entry, Holder = c.Text };
                 }
             }
         }
