@@ -190,8 +190,6 @@ internal sealed class ControlHarness : IAsyncDisposable
         return RandomNumberGenerator.GetBytes(32);
     }
 
-    public void ResetProveEntered() => ProveEntered = NewSignal();
-
     /// <summary>Completes once <paramref name="count"/> unlock requests in total have queued for the unlock gate.</summary>
     public Task QueuedAsync(int count)
     {

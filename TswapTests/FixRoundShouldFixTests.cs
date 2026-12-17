@@ -165,13 +165,4 @@ public sealed class FixRoundShouldFixTests : IDisposable
         Assert.False(File.Exists(old));
         Assert.True(File.Exists(young));
     }
-
-    private static void CopyFolder(string from, string to)
-    {
-        Directory.CreateDirectory(to);
-        foreach (var file in Directory.GetFiles(from))
-            File.Copy(file, Path.Combine(to, Path.GetFileName(file)));
-        foreach (var dir in Directory.GetDirectories(from))
-            CopyFolder(dir, Path.Combine(to, Path.GetFileName(dir)));
-    }
 }

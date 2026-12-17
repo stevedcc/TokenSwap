@@ -169,13 +169,4 @@ public sealed class KeyringFileTests : IDisposable
         Assert.NotEqual(0, exit);
         Assert.Contains("differs", err);
     }
-
-    private static void CopyFolder(string from, string to)
-    {
-        Directory.CreateDirectory(to);
-        foreach (var file in Directory.GetFiles(from))
-            File.Copy(file, Path.Combine(to, Path.GetFileName(file)));
-        foreach (var dir in Directory.GetDirectories(from))
-            CopyFolder(dir, Path.Combine(to, Path.GetFileName(dir)));
-    }
 }

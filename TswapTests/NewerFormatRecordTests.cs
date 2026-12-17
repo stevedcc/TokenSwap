@@ -117,13 +117,4 @@ public sealed class NewerFormatRecordTests : IDisposable
         BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(SecretRecordCodec.HeaderSize - 4), (uint)payload.Length);
         return [.. header, .. payload];
     }
-
-    private static void CopyFolder(string from, string to)
-    {
-        Directory.CreateDirectory(to);
-        foreach (var file in Directory.GetFiles(from))
-            File.Copy(file, Path.Combine(to, Path.GetFileName(file)));
-        foreach (var dir in Directory.GetDirectories(from))
-            CopyFolder(dir, Path.Combine(to, Path.GetFileName(dir)));
-    }
 }

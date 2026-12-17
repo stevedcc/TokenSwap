@@ -259,13 +259,4 @@ public sealed class RecordConflictTests : IDisposable
         Assert.Equal(truncated, File.ReadAllBytes(path));
         Assert.True(File.Exists(path + " (1)"));
     }
-
-    private static void CopyFolder(string from, string to)
-    {
-        Directory.CreateDirectory(to);
-        foreach (var file in Directory.GetFiles(from))
-            File.Copy(file, Path.Combine(to, Path.GetFileName(file)));
-        foreach (var dir in Directory.GetDirectories(from))
-            CopyFolder(dir, Path.Combine(to, Path.GetFileName(dir)));
-    }
 }
