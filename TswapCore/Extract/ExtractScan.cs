@@ -206,6 +206,20 @@ public static class ExtractScan
     /// <summary>Brief B3b (#171), D1: test seam, invoked with the run's vault right after it is assigned.</summary>
     internal static Action<IExtractVault>? VaultForTests;
 
+    /// <summary>
+    /// Brief B6a (#580): test seam, invoked once per scan with every read file's final judgements (after the F pass, the
+    /// demotion, <c>--convert</c> and the env-name check): the decision path's per-location outcome, which the result's
+    /// items alone don't carry for a silent scalar, an embedded block's members or a comment's match spans. Changes nothing.
+    /// </summary>
+    internal static Action<IReadOnlyList<JudgedFile>>? JudgedForTests;
+
+    /// <summary>Brief B6a (#580): one read file's final judgements, as <see cref="JudgedForTests"/> hands them.</summary>
+    internal sealed record JudgedFile(InputEntry Entry, IReadOnlyList<ScalarJudgement> Scalars,
+        IReadOnlyList<(ScannedComment Comment, CommentJudgement Judged)> Comments)
+    {
+        public override string ToString() => $"JudgedFile({Scalars.Count} scalars, {Comments.Count} comments)";
+    }
+
     public static ExtractScanResult Run(ExtractRequest request)
     {
         // D2 (GLM r2 M9): a real run's exit 0 depends on the vault being wired.
@@ -269,6 +283,7 @@ public static class ExtractScan
                 DemoteSettings(judged, vault);
         }
         EnvEntries.CheckNames(judged.SelectMany(f => f.Scalars), vault);
+        JudgedForTests?.Invoke([.. judged.Select(f => new JudgedFile(f.Entry, f.Scalars, f.Comments))]);
 
         var s = new List<string>();
         var n = new List<string>();
