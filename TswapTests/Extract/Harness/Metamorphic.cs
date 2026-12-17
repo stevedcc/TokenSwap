@@ -25,6 +25,15 @@ internal static class Metamorphic
     internal sealed record Pair(int Id, string Text, string What, GenStyle? Before, GenStyle? After, IReadOnlyList<string> FactsBefore,
         IReadOnlyList<string> FactsAfter, bool InYaml)
     {
+        /// <summary>The generator's value kind (<c>env:</c> for a Compose list entry, <c>inside:</c> for a value in longer text).</summary>
+        public string Kind { get; init; } = "";
+
+        /// <summary>What a rule reads: a Compose list entry's value part (after the first <c>=</c>), else the text (GLM I3).</summary>
+        public string Match => Kind.StartsWith("env:", StringComparison.Ordinal) && Text.IndexOf('=') is >= 0 and var eq ? Text[(eq + 1)..] : Text;
+
+        /// <summary>Where the generator writes a copy of another value: longer text, an env entry, a comment or a key.</summary>
+        public bool CopyPlace => What is not "value" || Kind.StartsWith("inside:", StringComparison.Ordinal) || Kind.StartsWith("env:", StringComparison.Ordinal);
+
         public override string ToString() =>
             $"{What} {Id} [{Text}] ({Before?.ToString() ?? "-"} -> {After?.ToString() ?? "-"}):\n      before: "
             + string.Join("\n              ", FactsBefore) + "\n      after:  " + string.Join("\n              ", FactsAfter);
@@ -267,15 +276,18 @@ internal static class Metamorphic
         if (p.Before is not { } a || p.After is not { } b || a == b || !p.InYaml)
             return null;
         var plainCrossed = (a is GenStyle.Plain) != (b is GenStyle.Plain);
-        if (plainCrossed && PlainScalarTypes.IsNullOrBool(p.Text))
-            return "the plain-only null and boolean value exclusion (Exclusions.cs:52-53)";
-        if (plainCrossed && PlainScalarTypes.IsLeadingZeroInteger(p.Text))
+        var text = p.Match;
+        if (plainCrossed && PlainScalarTypes.IsNullOrBool(text))
+            return p.FactsBefore.Concat(p.FactsAfter).Any(f => f.Contains("silencer=" + Silencers.QuotedBoolean, StringComparison.Ordinal))
+                ? "the plain-only null and boolean value exclusion (Exclusions.cs:52-53) against the quoted-boolean silencer (Exclusions.cs:216, B5f D.3)"
+                : "the plain-only null and boolean value exclusion (Exclusions.cs:52-53)";
+        if (plainCrossed && PlainScalarTypes.IsLeadingZeroInteger(text))
             return "the leading-zero ambiguous-number rule (Detection.cs:295)";
-        if (plainCrossed && PlainScalarTypes.IsTyped(p.Text))
+        if (plainCrossed && PlainScalarTypes.IsTyped(text))
             return p.FactsBefore.Concat(p.FactsAfter).Any(f => f.Contains("Fallback", StringComparison.Ordinal) || f.Contains("Capability", StringComparison.Ordinal))
                 ? "the C fallback's string-scalar rule (B5b item 3, CapabilityUrls.cs:71-77)"
                 : "the quoted-number rule (Exclusions.IsCount, B5b item 5)";
-        if ((a is GenStyle.Double) != (b is GenStyle.Double) && p.Text.Any(c => char.IsControl(c) || c == '\uFEFF'))
+        if ((a is GenStyle.Double) != (b is GenStyle.Double) && text.Any(c => char.IsControl(c) || c == '\uFEFF'))
             return "the plan's style trial (MarkerFill.SingleSafe, MarkerFill.cs:45-46: style-not-exact)";
         return null;
     }
@@ -284,19 +296,25 @@ internal static class Metamorphic
 
     private static readonly Regex Reused = new(@" reused=\S+", RegexOptions.CultureInvariant);
 
+    /// <summary>A suggestion rule's file path and document (<c>'path#key@n'</c>): a location, so masked as <c>reused</c> is (GLM I2).</summary>
+    private static readonly Regex RuleLocation = new(@"(attach-setting ')[^#']*#([^']*)@[0-9]+'", RegexOptions.CultureInvariant);
+
+    /// <summary>A fact as the comparison sees it: <c>reused</c> removed, a rule's path and document masked.</summary>
+    public static string Masked(string fact) => RuleLocation.Replace(Reused.Replace(fact, ""), "$1<path>#$2@<n>'");
+
     /// <summary>Each model id's text and what it is (a value, key or comment).</summary>
-    private static Dictionary<int, (string Text, string What)> Texts(GenRun run)
+    private static Dictionary<int, (string Text, string What, string Kind)> Texts(GenRun run)
     {
-        var all = new Dictionary<int, (string, string)>();
+        var all = new Dictionary<int, (string, string, string)>();
         foreach (var (_, s) in run.Scalars())
-            all[s.Id] = (s.Text, "value");
+            all[s.Id] = (s.Text, "value", s.Kind);
         foreach (var (_, e) in run.Entries())
         {
-            all[e.KeyId] = (e.Key, "key");
+            all[e.KeyId] = (e.Key, "key", "");
             if (e.Comment is { } c)
-                all[e.CommentId] = (c, "comment");
+                all[e.CommentId] = (c, "comment", "");
             if (e.Trailing is { } t)
-                all[e.TrailingId] = (t, "comment");
+                all[e.TrailingId] = (t, "comment", "");
         }
         return all;
     }
@@ -332,9 +350,9 @@ internal static class Metamorphic
         var sb = Styles(mb);
         var sa = Styles(ma);
         List<string> Facts(Projection p, int id) =>
-            [.. (p.ByModel.GetValueOrDefault(id) ?? []).Select(f => Reused.Replace(f, "")).Order(StringComparer.Ordinal)];
+            [.. (p.ByModel.GetValueOrDefault(id) ?? []).Select(Masked).Order(StringComparer.Ordinal)];
         var pairs = new List<Pair>();
-        foreach (var (id, (text, what)) in tb)
+        foreach (var (id, (text, what, kind)) in tb)
         {
             if (!ta.ContainsKey(id))
                 continue;
@@ -345,10 +363,11 @@ internal static class Metamorphic
             if (fb.SequenceEqual(fa))
                 continue;
             pairs.Add(new Pair(id, text, what, sb.TryGetValue(id, out var x) ? x.Style : null, sa.TryGetValue(id, out var y) ? y.Style : null,
-                fb, fa, sb.TryGetValue(id, out var z) && z.Yaml && sa.TryGetValue(id, out var w) && w.Yaml));
+                fb, fa, sb.TryGetValue(id, out var z) && z.Yaml && sa.TryGetValue(id, out var w) && w.Yaml) { Kind = kind });
         }
-        // Each pair: its rewrite's decided rule; then, to a fixed point, a knock-on of an explained pair whose text it holds
-        // or that holds its text (a repeat, the value in a comment or a key); then an undecided quirk.
+        // Each pair: its rewrite's decided rule; then, to a fixed point, a knock-on of an explained pair by the generator's own
+        // copy relation (MiMo M2): the same text (a repeat; an env entry by its value part), or a copy place (longer text, an
+        // env entry, a comment, a key) holding the other's text; then an undecided quirk.
         var explained = new Dictionary<int, string>();
         foreach (var p in pairs)
             if (rewrite.Decided(p) is { } rule)
@@ -358,8 +377,7 @@ internal static class Metamorphic
             changed = false;
             foreach (var p in pairs.Where(p => !explained.ContainsKey(p.Id)))
             {
-                var cause = pairs.FirstOrDefault(c => explained.ContainsKey(c.Id) && c.Text.Length > 0 && p.Text.Length > 0
-                    && (Properties.Holds(p.Text, c.Text) || Properties.Holds(c.Text, p.Text)));
+                var cause = pairs.FirstOrDefault(c => explained.ContainsKey(c.Id) && Copies(p, c));
                 if (cause is null)
                     continue;
                 explained[p.Id] = "knock-on of " + cause.Id + ": " + explained[cause.Id];
@@ -374,6 +392,16 @@ internal static class Metamorphic
             differences.Add(new Difference(p, why));
         }
         return differences;
+    }
+
+    /// <summary>The generator's copy relation between two pairs: equal texts, or a copy place holding the other's text.</summary>
+    private static bool Copies(Pair p, Pair c)
+    {
+        if (p.Match.Length == 0 || c.Match.Length == 0)
+            return false;
+        if (p.Match == c.Match || p.Text == c.Text)
+            return true;
+        return (p.CopyPlace && Properties.Holds(p.Text, c.Match)) || (c.CopyPlace && Properties.Holds(c.Text, p.Match));
     }
 
     /// <summary>The root rule of an explanation (a knock-on's cause's rule).</summary>

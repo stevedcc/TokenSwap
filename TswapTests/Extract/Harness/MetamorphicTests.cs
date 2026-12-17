@@ -48,6 +48,8 @@ public sealed class MetamorphicTests(ITestOutputHelper output)
         var paired = new SortedDictionary<string, int>(StringComparer.Ordinal);
         var explained = new SortedDictionary<string, int>(StringComparer.Ordinal);
         var failures = new Dictionary<string, (GenRun Run, Metamorphic.Difference First)>();
+        // Every unexplained difference, by seed (so one never hides another), and the first of each rewrite to shrink.
+        var all = new List<string>();
         var runs = 0;
         using var ws = new HarnessWorkspace();
         foreach (var run in DifferentialTests.Corpus())
@@ -64,7 +66,11 @@ public sealed class MetamorphicTests(ITestOutputHelper output)
                     if (d.Explained is { } why)
                         explained[rewrite.Name + ": " + Metamorphic.Root(why)] = explained.GetValueOrDefault(rewrite.Name + ": " + Metamorphic.Root(why)) + 1;
                     else
+                    {
+                        all.Add($"{rewrite.Name}, {run.Label} (seed {run.Seed}): {d.Pair.What} {d.Pair.Id} [{d.Pair.Text}] "
+                            + $"({d.Pair.Before?.ToString() ?? "-"} -> {d.Pair.After?.ToString() ?? "-"}): {string.Join("; ", d.Pair.FactsBefore)} | {string.Join("; ", d.Pair.FactsAfter)}");
                         failures.TryAdd(rewrite.Name, (run, d));
+                    }
                 }
                 break;
             }
@@ -77,7 +83,8 @@ public sealed class MetamorphicTests(ITestOutputHelper output)
         // Every rewrite ran on the corpus, and paired what it compares.
         Assert.All(Metamorphic.All, r => Assert.True(paired.GetValueOrDefault(r.Name) > 0, $"{r.Name} never paired anything"));
         var reports = failures.Select(f => Report(ws, Metamorphic.All.Single(r => r.Name == f.Key), f.Value.Run, f.Value.First)).ToList();
-        Assert.True(reports.Count == 0, $"{failures.Count} rewrites change an outcome no decided rule explains:\n\n" + string.Join("\n\n", reports));
+        Assert.True(reports.Count == 0, $"{all.Count} differences no decided rule explains, in {failures.Count} rewrites:\n" + string.Join("\n", all.Take(300))
+            + "\n\nthe first of each rewrite, shrunk:\n\n" + string.Join("\n\n", reports));
     }
 
     /// <summary>The first unexplained difference's run, shrunk while the rewrite still shows an unexplained difference.</summary>
@@ -189,5 +196,37 @@ public sealed class MetamorphicTests(ITestOutputHelper output)
         Assert.Contains(differences, d => d.Pair.Id == 2 && d.Explained == "the quoted-number rule (Exclusions.IsCount, B5b item 5)");
         Assert.Contains(differences, d => d.Pair.Id == 6 && d.Explained == "knock-on of 2: the quoted-number rule (Exclusions.IsCount, B5b item 5)");
         Assert.All(differences, d => Assert.NotNull(d.Explained));
+    }
+
+    /// <summary>Final review GLM I2: a suggestion's rule text names its file and document; the comparison masks both.</summary>
+    [Fact]
+    public void ASuggestionsRuleText_IsComparedWithoutItsFileAndDocument() =>
+        Assert.Equal("suggestion Url rule=sudo tswap extract rule add attach-setting '<path>#data.token_ttl[0]@<n>' note=-",
+            Metamorphic.Masked("suggestion Url rule=sudo tswap extract rule add attach-setting '/tmp/tswap-gen-x/f0.yml#data.token_ttl[0]@2' note=-"));
+
+    /// <summary>
+    /// Final review GLM I3: a Compose list entry's decided differences are its value part's: <c>DB_PASSWORD=null</c> plain
+    /// against double-quoted is the plain-only null exclusion, <c>API_TOKEN=0102</c> the leading-zero rule.
+    /// </summary>
+    [Theory]
+    [InlineData("DB_PASSWORD=null", "the plain-only null and boolean value exclusion (Exclusions.cs:52-53)")]
+    [InlineData("API_TOKEN=0102", "the leading-zero ambiguous-number rule (Detection.cs:295)")]
+    public void AComposeEntrysQuotingDifference_IsDecidedByItsValuePart(string entry, string rule)
+    {
+        var pair = new Metamorphic.Pair(7, entry, "value", GenStyle.Plain, GenStyle.Double, ["value hits=K action=None"], ["value hits=K action=Converted"], true)
+        {
+            Kind = "env:x",
+        };
+        Assert.Equal(rule, Metamorphic.Quoting.Decided(pair));
+    }
+
+    /// <summary>GLM M5: a quoted boolean word's silence is the quoted-boolean silencer, cited by its rule.</summary>
+    [Fact]
+    public void AQuotedBooleansDifference_CitesTheQuotedBooleanSilencer()
+    {
+        var pair = new Metamorphic.Pair(7, "yes", "value", GenStyle.Plain, GenStyle.Single,
+            ["value hits=None row=ValueExclusion silencer=-"], ["value hits=None row=None silencer=quoted-boolean"], true);
+        Assert.Equal("the plain-only null and boolean value exclusion (Exclusions.cs:52-53) against the quoted-boolean silencer (Exclusions.cs:216, B5f D.3)",
+            Metamorphic.Quoting.Decided(pair));
     }
 }
