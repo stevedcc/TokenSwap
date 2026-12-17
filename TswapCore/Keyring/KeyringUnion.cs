@@ -34,10 +34,6 @@ public static class KeyringUnion
         return first with { Slots = slots };
     }
 
-    /// <summary>True when <paramref name="extended"/> holds every slot of <paramref name="keyring"/> (no new ones needed).</summary>
-    public static bool Covers(Keyring extended, Keyring keyring) =>
-        keyring.Slots.All(s => extended.Slots.Any(e => e.SlotId.AsSpan().SequenceEqual(s.SlotId)));
-
     /// <summary>Throws unless both keyrings belong to one vault (format version, vault id and k).</summary>
     public static void RequireSameVault(Keyring first, Keyring second, string secondName)
     {

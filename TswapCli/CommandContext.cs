@@ -382,10 +382,6 @@ public sealed record CommandContext(
     public VaultWriter OpenVaultForWrite(byte[] key) => new(
         Storage as RecordVaultStore ?? throw new TswapException("This command needs a record vault."), key, Console.Error);
 
-    /// <summary>Resolves a connected YubiKey serial, prompting when several are present.</summary>
-    public int SelectSerial(int? requiredSerial = null)
-        => Unlocker.SelectConnectedSerial(ChooseSerial, requiredSerial);
-
     /// <summary>
     /// The key <c>create</c>/<c>rotate</c> ask for YubiKey entropy (any plugged-in key will do), chosen
     /// like an unlock's (brief T7 item 4): <c>TSWAP_YUBIKEY_SERIAL</c>, the stderr prompt on a
