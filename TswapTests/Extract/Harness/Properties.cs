@@ -198,7 +198,8 @@ internal static class Properties
     /// <summary>
     /// The first form of <paramref name="value"/> found in <paramref name="text"/> (ignoring case): the value, its JSON form,
     /// its redaction forms of 8 or more characters, or any 8 characters of the value (or its JSON form) holding a whole
-    /// sentinel, from 5 characters before it to the sentinel itself; null when none is. The generator writes a tag unique in
+    /// sentinel, from 5 characters before it to the sentinel itself, or a sentinel's whole tag (<see cref="TagWindows"/>);
+    /// null when none is. The generator writes a tag unique in
     /// its run right after every sentinel (<see cref="GenCatalog.Tag"/>), so such a window names one value, not a line
     /// number, a count or a key word.
     /// </summary>
@@ -209,10 +210,24 @@ internal static class Properties
         foreach (var form in forms.Distinct())
             if (text.Contains(form, StringComparison.OrdinalIgnoreCase))
                 return form;
-        foreach (var window in SentinelWindows(value).Concat(SentinelWindows(JsonEncodedText.Encode(value).ToString())))
+        var json = JsonEncodedText.Encode(value).ToString();
+        foreach (var window in SentinelWindows(value).Concat(SentinelWindows(json)).Concat(TagWindows(value)).Concat(TagWindows(json)))
             if (text.Contains(window, StringComparison.OrdinalIgnoreCase))
                 return window;
         return null;
+    }
+
+    /// <summary>
+    /// Review R2-M2: every 8-character window of <paramref name="form"/> that holds a sentinel's whole tag (the 5 characters
+    /// after it) but not the whole sentinel: starting 1 to 3 characters after the sentinel. The tag is unique in its run.
+    /// </summary>
+    public static IEnumerable<string> TagWindows(string form)
+    {
+        const int TagLength = 5;
+        for (var at = form.IndexOf(Sentinel.Mark, StringComparison.OrdinalIgnoreCase); at >= 0;
+             at = form.IndexOf(Sentinel.Mark, at + 1, StringComparison.OrdinalIgnoreCase))
+            for (var i = at + 1; i <= at + Sentinel.Mark.Length && i + 8 <= form.Length && i + 8 >= at + Sentinel.Mark.Length + TagLength; i++)
+                yield return form.Substring(i, 8);
     }
 
     /// <summary>Every 8-character window of <paramref name="form"/> that holds a whole sentinel (every occurrence, ignoring case).</summary>

@@ -109,13 +109,13 @@ internal static class GenCatalog
         "setting-number" => ((5400 + n).ToString(), null, null),
         "setting-identifier" => (new[] { "hs256", "bearer", "jwt", "aes-256-gcm", "strict" }[n % 5], null, null),
         "k8s-type" => (new[] { "Opaque", "kubernetes.io/tls", "kubernetes.io/basic-auth" }[n % 3], null, null),
-        "capability-url" => ($"https://hooks.slack.com/services/Zq9{Tag(n)}{Random(r, 1)}/B{n}/{Random(r, 12)}", null, null),
-        "hook-url" => ($"https://zq9{Tag(n)}.example.com/webhook/{Random(r, 10)}", null, null),
+        "capability-url" => ($"https://hooks.slack.com/services/Zq9{Tag(n)}{Random(r, 1)}/B{n}/{Tail(r, 12, n)}", null, null),
+        "hook-url" => ($"https://zq9{Tag(n)}.example.com/webhook/{Tail(r, 10, n)}", null, null),
         "capability-host" => ($"https://ntfy.sh/zq9{Tag(n)}topic", null, null),
-        "vendor-token" => (new[] { "ghp_", "xoxb-", "glpat-", "sk_live_", "npm_" }[n % 5] + Sentinel.Mark + Tag(n) + Random(r, 25), null, null),
-        "jwt" => ("eyJ" + Sentinel.Mark + Tag(n) + Random(r, 7) + ".eyJ" + Random(r, 14) + "." + Random(r, 16), null, null),
+        "vendor-token" => (new[] { "ghp_", "xoxb-", "glpat-", "sk_live_", "npm_" }[n % 5] + Sentinel.Mark + Tag(n) + Tail(r, 25, n), null, null),
+        "jwt" => ("eyJ" + Sentinel.Mark + Tag(n) + Random(r, 7) + ".eyJ" + Random(r, 14) + "." + Tail(r, 16, n), null, null),
         "aws" => ("AKIA" + "ZQ9" + Tag(n).ToUpperInvariant() + Random(r, 8, "ABCDEFGHJKLMNPQRSTUVWXYZ234567"), null, null),
-        "entropy" => (Sentinel.Mark + Tag(n) + Random(r, 7) + n + Random(r, 10), null, null),
+        "entropy" => (Sentinel.Mark + Tag(n) + Random(r, 7) + n + Tail(r, 10, n), null, null),
         "human-password" => ($"{Sentinel.Mark}{Tag(n)}-hunter!", null, null),
         "short" => (new[] { "abc" + n % 10, "pw" + n % 100, "x" + Letters(n) }[n % 3], null, null),
         "all-digits" => ((10 + n % 90).ToString(), null, null),
@@ -148,6 +148,16 @@ internal static class GenCatalog
     public const int OtherTag = 2_000_000;
 
     public const int AddedTag = 3_000_000;
+
+    /// <summary>Review R2-M2: the second tag's range, written after a second sentinel at the end of a long random tail.</summary>
+    public const int TailTag = 4_000_000;
+
+    /// <summary>
+    /// <paramref name="length"/> random characters whose last 8 are a second sentinel and tag (<see cref="TailTag"/>), so a
+    /// fragment of a long value's end is checked too. It draws the same random characters as before (the run's other values
+    /// are unchanged) and drops the last 8.
+    /// </summary>
+    private static string Tail(Random r, int length, int n) => Random(r, length)[..(length - 8)] + Sentinel.Mark + Tag(TailTag + n);
 
     /// <summary>Letters only (so a counter never makes a value numeric): 0 is a, 1 b, ... 26 ba.</summary>
     public static string Letters(int n)

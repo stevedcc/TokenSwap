@@ -243,7 +243,7 @@ public sealed class GeneratorTests(ITestOutputHelper output)
 
     /// <summary>
     /// Final review GLM I1 / MiMo M1: in every run of the corpus, the 8 characters from each sentinel on (the sentinel and its
-    /// tag) belong to one value only (repeats of a value are that value), so property 1's sentinel window names one value.
+    /// tag) and the windows holding its whole tag (review R2-M2) belong to one value only (repeats of a value are that value), so property 1's windows name one value.
     /// </summary>
     [Fact]
     public void EverySentinel_StartsAWindowOnlyOneValueOfItsRunHolds()
@@ -272,7 +272,12 @@ public sealed class GeneratorTests(ITestOutputHelper output)
     {
         for (var at = text.IndexOf(Sentinel.Mark, StringComparison.OrdinalIgnoreCase); at >= 0 && at + 8 <= text.Length;
              at = text.IndexOf(Sentinel.Mark, at + 1, StringComparison.OrdinalIgnoreCase))
+        {
             yield return (at, text.Substring(at, 8));
+            // Review R2-M2: the windows holding the whole tag are property 1's too.
+            for (var i = at + 1; i <= at + 3 && i + 8 <= text.Length; i++)
+                yield return (i, text.Substring(i, 8));
+        }
     }
 
     /// <summary>
@@ -300,5 +305,35 @@ public sealed class GeneratorTests(ITestOutputHelper output)
         Assert.Equal(["Zq9abcde"], Properties.SentinelWindows("Zq9abcde-hunter!"));
         Assert.Null(Properties.Leak("Zq9abcde-hunter!", "the value before planted-1's, Zq9abcdx and hunter! printed"));
         Assert.Equal("Zq9abcde", Properties.Leak("Zq9abcde-hunter!", "key zq9ABCDE printed"));
+    }
+
+    /// <summary>
+    /// Review R2-M2: property 1 also checks the 8-character windows holding a sentinel's whole tag without the whole
+    /// sentinel (starting 1 to 3 characters after it): the tag is unique in its run. The tag alone (5 characters) is not.
+    /// </summary>
+    [Fact]
+    public void PropertyOnesTagWindows_HoldTheWholeTag()
+    {
+        Assert.Equal(["q9abcde-", "9abcde-h", "abcde-hu"], Properties.TagWindows("Zq9abcde-hunter!"));
+        Assert.Equal(["q9abcdef", "9abcdefg", "abcdefgh"], Properties.TagWindows("xZq9abcdefgh"));
+        Assert.Equal(["q9abcdef", "9abcdefg"], Properties.TagWindows("xZq9abcdefg"));
+        Assert.Equal("abcde-hu", Properties.Leak("Zq9abcde-hunter!", "printed ABCDE-HU here"));
+        Assert.Null(Properties.Leak("Zq9abcde-hunter!", "printed abcde and -hunter! apart"));
+    }
+
+    /// <summary>
+    /// Review R2-M2: a long value with a random tail (vendor token, JWT, entropy, capability and hook URLs) ends with a second
+    /// sentinel and tag (<see cref="GenCatalog.TailTag"/>'s range), so a fragment of its end is checked too.
+    /// </summary>
+    [Fact]
+    public void LongRandomValues_EndWithASecondSentinel()
+    {
+        foreach (var kind in new[] { "vendor-token", "jwt", "entropy", "capability-url", "hook-url" })
+            for (var n = 0; n < 40; n++)
+            {
+                var (text, _, _) = GenCatalog.Value(kind, n, new Random(n));
+                Assert.EndsWith(Sentinel.Mark + GenCatalog.Tag(GenCatalog.TailTag + n), text, StringComparison.OrdinalIgnoreCase);
+                Assert.NotNull(Properties.Leak(text, "the end printed: " + text[^10..]));
+            }
     }
 }
