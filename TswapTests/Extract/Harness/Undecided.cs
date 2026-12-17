@@ -27,4 +27,15 @@ internal static class Undecided
             Example = "zq9orevive:\n  token_port: 5432\npassword: zq9orevive   (vault + current \"5432\": token_port converted before, listed after)",
         },
     ];
+
+    /// <summary>Item 4: differences across a rewrite that no decided rule explains, by the rewrite's name.</summary>
+    public static readonly IReadOnlyList<RewriteQuirk> RewriteQuirks =
+    [
+    ];
+}
+
+/// <summary>Brief B6a (#580), item 4: an undecided difference across a rewrite, recognised by a predicate, with its shrunk run.</summary>
+internal sealed record RewriteQuirk(string Name, string Rewrite, string Source, Func<Metamorphic.Pair, GenRun, GenRun, bool> Matches)
+{
+    public string Example { get; init; } = "";
 }

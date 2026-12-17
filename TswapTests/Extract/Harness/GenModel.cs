@@ -158,12 +158,19 @@ internal sealed class GenConvert
     /// <summary>For <see cref="GenConvertKind.Locations"/>: the model ids of the chosen value scalars.</summary>
     public List<int> Scalars { get; set; } = [];
 
-    public GenConvert Clone() => new() { Kind = Kind, Picks = [.. Picks], Scalars = [.. Scalars] };
+    /// <summary>
+    /// Brief B6a item 4: for <see cref="GenConvertKind.Ids"/>, the IDs pinned to the model ids of their suggestions' scalars
+    /// (a rewrite moves suggestions, so an index no longer names the same one); null when the picks are indexes.
+    /// </summary>
+    public List<int>? Suggested { get; set; }
+
+    public GenConvert Clone() => new() { Kind = Kind, Picks = [.. Picks], Scalars = [.. Scalars], Suggested = Suggested is null ? null : [.. Suggested] };
 
     public override string ToString() => Kind switch
     {
         GenConvertKind.None => "none",
         GenConvertKind.All => "all",
+        GenConvertKind.Ids when Suggested is { } pinned => "ids of the suggestions at scalars " + string.Join(",", pinned),
         GenConvertKind.Ids => "ids " + string.Join(",", Picks),
         _ => "locations of scalars " + string.Join(",", Scalars),
     };

@@ -1,0 +1,193 @@
+using System.Diagnostics;
+using System.Text;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace TswapTests.Extract.Harness;
+
+/// <summary>
+/// Brief B6a (#580), item 4: the metamorphic checks. Each run of the corpus gets one rewrite (round robin, the next one whose
+/// domain the run is in), seeded by the run; both sides are scanned dry with today's pipeline and paired by the model's ids.
+/// A difference is a decided rule's, a knock-on of one, an undecided quirk (<see cref="Undecided.RewriteQuirks"/>), or a
+/// failure, printed with the seed and the shrunk run.
+/// </summary>
+[Collection(StaticSeamCollection.Name)]
+public sealed class MetamorphicTests(ITestOutputHelper output)
+{
+    /// <summary>One rewrite of one run: both sides and the differences (null when the run is outside the rewrite's domain).</summary>
+    internal static (GenRun Before, GenRun After, List<Metamorphic.Difference> Differences, int Paired)? Check(HarnessWorkspace ws, Rewrite rewrite, GenRun run)
+    {
+        var before = Metamorphic.Pinned(ws, run);
+        if (rewrite == Metamorphic.Quoting)
+            before = Metamorphic.QuotingChoices(before);
+        if (rewrite.Apply(before, new Random(run.Seed)) is not { } after)
+            return null;
+        // Both vaults stay open until the comparison: the projection asks the result's redaction, which holds their keys.
+        using var vb = new SimVault(before.Vault);
+        using var va = new SimVault(after.Vault);
+        var (mb, ob) = Scan(ws, before, vb);
+        var (ma, oa) = Scan(ws, after, va);
+        var differences = Metamorphic.Compare(rewrite, before, mb, ob, after, ma, oa, out var paired);
+        return (before, after, differences, paired);
+    }
+
+    private static (Materialised, PipelineOutcome) Scan(HarnessWorkspace ws, GenRun run, SimVault vault)
+    {
+        var m = ws.Write(run);
+        return (m, HarnessRunner.Scan(TodayPipeline.Instance, ws, m, vault, new HarnessRunner.ScanOptions(Real: false, Explain: false)));
+    }
+
+    /// <summary>The rewrite run <paramref name="k"/> of the corpus gets: the first, from <c>k</c> round robin, whose domain it is in.</summary>
+    internal static IEnumerable<Rewrite> Order(int k) => Enumerable.Range(0, Metamorphic.All.Count).Select(i => Metamorphic.All[(k + i) % Metamorphic.All.Count]);
+
+    [Fact]
+    public void TheRewrites_KeepEveryScalarsOutcome()
+    {
+        var watch = Stopwatch.StartNew();
+        var applied = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        var paired = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        var explained = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        var failures = new Dictionary<string, (GenRun Run, Metamorphic.Difference First)>();
+        var runs = 0;
+        using var ws = new HarnessWorkspace();
+        foreach (var run in DifferentialTests.Corpus())
+        {
+            var k = runs++;
+            foreach (var rewrite in Order(k))
+            {
+                if (Check(ws, rewrite, run) is not { } result)
+                    continue;
+                applied[rewrite.Name] = applied.GetValueOrDefault(rewrite.Name) + 1;
+                paired[rewrite.Name] = paired.GetValueOrDefault(rewrite.Name) + result.Paired;
+                foreach (var d in result.Differences)
+                {
+                    if (d.Explained is { } why)
+                        explained[rewrite.Name + ": " + Metamorphic.Root(why)] = explained.GetValueOrDefault(rewrite.Name + ": " + Metamorphic.Root(why)) + 1;
+                    else
+                        failures.TryAdd(rewrite.Name, (run, d));
+                }
+                break;
+            }
+        }
+        output.WriteLine($"metamorphic: {runs} runs in {watch.Elapsed.TotalSeconds:F1} s");
+        foreach (var (name, n) in applied)
+            output.WriteLine($"  {n} x {name} ({paired[name]} scalars, keys and comments with facts paired)");
+        foreach (var (name, n) in explained)
+            output.WriteLine($"  {n} differences: {name}");
+        // Every rewrite ran on the corpus, and paired what it compares.
+        Assert.All(Metamorphic.All, r => Assert.True(paired.GetValueOrDefault(r.Name) > 0, $"{r.Name} never paired anything"));
+        var reports = failures.Select(f => Report(ws, Metamorphic.All.Single(r => r.Name == f.Key), f.Value.Run, f.Value.First)).ToList();
+        Assert.True(reports.Count == 0, $"{failures.Count} rewrites change an outcome no decided rule explains:\n\n" + string.Join("\n\n", reports));
+    }
+
+    /// <summary>The first unexplained difference's run, shrunk while the rewrite still shows an unexplained difference.</summary>
+    internal static string Report(HarnessWorkspace ws, Rewrite rewrite, GenRun run, Metamorphic.Difference first)
+    {
+        bool Fails(GenRun candidate) => Check(ws, rewrite, candidate) is { } r && r.Differences.Any(d => d.Explained is null);
+        var shrunk = GenShrinker.Shrink(run, Fails);
+        var b = new StringBuilder();
+        b.Append($"{rewrite.Name} changes an outcome on {run.Label} (seed {run.Seed}): {first}\n");
+        b.Append("shrunk:\n").Append(shrunk.Describe());
+        if (Check(ws, rewrite, shrunk) is { } r)
+        {
+            b.Append("--- rewritten ---\n").Append(r.After.Describe());
+            b.Append("--- differences on the shrunk run ---\n").Append(string.Join("\n", r.Differences));
+        }
+        return b.ToString();
+    }
+
+    /// <summary>Each rewrite on a small run, as written: its domain and what it does to the text.</summary>
+    [Fact]
+    public void EachRewrite_WritesWhatItSays()
+    {
+        var id = 0;
+        GenEntry E(string key, string text, GenStyle style, string? comment = null) => new()
+        {
+            KeyId = ++id, Key = key, Value = new GenScalar { Id = ++id, Text = text, Style = style }, Comment = comment, CommentId = comment is null ? 0 : ++id,
+        };
+        GenDoc D(params GenEntry[] entries) => new() { Root = new GenMap { Entries = [.. entries] } };
+        var run = new GenRun
+        {
+            Seed = 3, Label = "shapes",
+            Files =
+            [
+                new GenFile { Name = "a.yaml", Format = GenFormat.Yaml, Docs = [D(E("password", "Zq9-one", GenStyle.Plain), E("port", "5432", GenStyle.Plain))] },
+                new GenFile { Name = "b.yaml", Format = GenFormat.Yaml, Docs = [D(E("token", "Zq9-two", GenStyle.Single, "a note")), D(E("pin", "0123", GenStyle.Plain))] },
+            ],
+        };
+        string Text(GenRun r) => string.Join("", r.Files.Select(f => "--- " + f.Name + "\n" + GenRender.Render(f).Text));
+
+        var json = Metamorphic.YamlJson.Apply(run, new Random(1))!;
+        Assert.Equal("--- a.json\n{\n  \"password\": \"Zq9-one\",\n  \"port\": 5432\n}\n" + Text(run)[Text(run).IndexOf("--- b.yaml", StringComparison.Ordinal)..], Text(json));
+        var back = Metamorphic.YamlJson.Apply(json, new Random(1))!;
+        Assert.Equal("--- a.yaml\npassword: \"Zq9-one\"\nport: 5432\n", Text(back)[..Text(back).IndexOf("--- b.yaml", StringComparison.Ordinal)]);
+
+        var quoted = Metamorphic.Quoting.Apply(run, new Random(1))!;
+        Assert.All(quoted.Scalars().Zip(run.Scalars()), p => Assert.True(p.First.Scalar.Text == p.Second.Scalar.Text && p.First.Scalar.Style != p.Second.Scalar.Style));
+
+        var added = Metamorphic.AddKey.Apply(run, new Random(1))!;
+        Assert.Single(added.Entries(), e => e.Entry.Key == Metamorphic.UnrelatedKey && ((GenScalar)e.Entry.Value).Text == Metamorphic.UnrelatedValue);
+        Assert.Equal(run.Entries().Count() + 1, added.Entries().Count());
+
+        var split = Metamorphic.Split.Apply(run, new Random(1))!;
+        Assert.Equal(["a.yaml", "b.yaml", "b-part2.yaml"], split.Files.Select(f => f.Name));
+        Assert.Equal("pin: 0123\n", GenRender.Render(split.Files[2]).Text);
+        Assert.Null(Metamorphic.Split.Apply(new GenRun { Files = [run.Files[0]] }, new Random(1)));
+
+        var reordered = Metamorphic.Reorder.Apply(run, new Random(1))!;
+        Assert.Equal(run.Texts().Order(StringComparer.Ordinal), reordered.Texts().Order(StringComparer.Ordinal));
+        Assert.NotEqual(Text(run), Text(reordered));
+        // The comment travels with its entry.
+        Assert.Contains("# a note\ntoken: 'Zq9-two'", Text(reordered), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The brief's example: quoting <c>tokenExpiration: 3600</c> makes it stored (the quoted-number rule), so its repeat
+    /// elsewhere changes too; the checker attributes the repeat's difference to the rule that caused it.
+    /// </summary>
+    [Fact]
+    public void AKnockOn_IsAttributedToTheDecidedDifferenceThatCausedIt()
+    {
+        GenRun Run(GenStyle style) => new()
+        {
+            Seed = 1, Label = "knock-on",
+            Files =
+            [
+                new GenFile
+                {
+                    Name = "a.yaml", Format = GenFormat.Yaml, Docs =
+                    [
+                        new GenDoc
+                        {
+                            Root = new GenMap
+                            {
+                                Entries =
+                                [
+                                    new GenEntry { KeyId = 1, Key = "tokenExpiration", Value = new GenScalar { Id = 2, Text = "3600", Style = style } },
+                                    new GenEntry { KeyId = 3, Key = "zqsentinel_password", Value = new GenScalar { Id = 4, Text = "Zq9-companion-knock", Style = GenStyle.Plain } },
+                                    new GenEntry { KeyId = 5, Key = "retries", Value = new GenScalar { Id = 6, Text = "3600", Style = GenStyle.Plain } },
+                                ],
+                            },
+                        },
+                    ],
+                },
+            ],
+        };
+        using var ws = new HarnessWorkspace();
+        var before = Run(GenStyle.Plain);
+        var after = Run(GenStyle.Double);
+        using var vb = new SimVault([]);
+        using var va = new SimVault([]);
+        var mb = ws.Write(before);
+        var ob = HarnessRunner.Scan(TodayPipeline.Instance, ws, mb, vb, new HarnessRunner.ScanOptions(Real: false, Explain: false));
+        var ma = ws.Write(after);
+        var oa = HarnessRunner.Scan(TodayPipeline.Instance, ws, ma, va, new HarnessRunner.ScanOptions(Real: false, Explain: false));
+
+        var differences = Metamorphic.Compare(Metamorphic.Quoting, before, mb, ob, after, ma, oa);
+
+        output.WriteLine(string.Join("\n", differences));
+        Assert.Contains(differences, d => d.Pair.Id == 2 && d.Explained == "the quoted-number rule (Exclusions.IsCount, B5b item 5)");
+        Assert.Contains(differences, d => d.Pair.Id == 6 && d.Explained == "knock-on of 2: the quoted-number rule (Exclusions.IsCount, B5b item 5)");
+        Assert.All(differences, d => Assert.NotNull(d.Explained));
+    }
+}

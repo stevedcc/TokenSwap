@@ -1,0 +1,406 @@
+using System.Text.RegularExpressions;
+using TswapCli;
+using TswapCore.Extract;
+using TswapCore.Markers;
+
+namespace TswapTests.Extract.Harness;
+
+/// <summary>
+/// Brief B6a (#580), item 4: a rewrite of a generated run that must not change any scalar's projected outcome. Each has a
+/// stated domain (<see cref="Apply"/> returns null for a run outside it) and its decided differences
+/// (<see cref="Decided"/>: the rule that makes a scalar's outcome differ, or null).
+/// </summary>
+internal sealed record Rewrite(
+    string Name,
+    Func<GenRun, Random, GenRun?> Apply,
+    Func<Metamorphic.Pair, string?> Decided)
+{
+    public override string ToString() => Name;
+}
+
+/// <summary>Brief B6a (#580), item 4: the rewrites, and the check that pairs scalars across one by the model's ids.</summary>
+internal static class Metamorphic
+{
+    /// <summary>One model id on both sides of a rewrite: its text, the style it was written in, and its facts.</summary>
+    internal sealed record Pair(int Id, string Text, string What, GenStyle? Before, GenStyle? After, IReadOnlyList<string> FactsBefore,
+        IReadOnlyList<string> FactsAfter, bool InYaml)
+    {
+        public override string ToString() =>
+            $"{What} {Id} [{Text}] ({Before?.ToString() ?? "-"} -> {After?.ToString() ?? "-"}):\n      before: "
+            + string.Join("\n              ", FactsBefore) + "\n      after:  " + string.Join("\n              ", FactsAfter);
+    }
+
+    /// <summary>A difference across a rewrite: the pair, and how it is explained (a decided rule, a knock-on, a quirk) or null.</summary>
+    internal sealed record Difference(Pair Pair, string? Explained)
+    {
+        public override string ToString() => Pair + (Explained is null ? "" : "\n      explained: " + Explained);
+    }
+
+    // ------------------------------------------------------------------ the rewrites
+
+    public static readonly Rewrite Reorder = new("reordering keys, documents and files", ReorderRun, _ => null);
+
+    public static readonly Rewrite YamlJson = new("YAML <-> JSON", SwapFormats, _ => null);
+
+    public static readonly Rewrite Quoting = new("quoting style", Requote, QuotingDecided);
+
+    public static readonly Rewrite AddKey = new("adding an unrelated key", AddUnrelatedKey, _ => null);
+
+    public static readonly Rewrite Split = new("splitting a file at document boundaries", SplitFile, _ => null);
+
+    public static readonly IReadOnlyList<Rewrite> All = [Reorder, YamlJson, Quoting, AddKey, Split];
+
+    /// <summary>The unrelated key and value <see cref="AddKey"/> adds (no listed word, no shape, equal to no other value).</summary>
+    public const string UnrelatedKey = "hedgerow";
+
+    public const string UnrelatedValue = "meadowlarkquiet";
+
+    private static void Shuffle<T>(List<T> list, Random r)
+    {
+        for (var i = list.Count - 1; i > 0; i--)
+        {
+            var j = r.Next(i + 1);
+            (list[i], list[j]) = (list[j], list[i]);
+        }
+    }
+
+    private static string Shape(GenRun run) => string.Join("\n", run.Files.Select(f => f.Name + ":" + GenRender.Render(f).Text));
+
+    /// <summary>Keys inside every mapping, the documents of every YAML file, and the files; comments travel with their entries.</summary>
+    private static GenRun? ReorderRun(GenRun run, Random r)
+    {
+        var copy = run.Clone();
+        foreach (var file in copy.Files)
+        {
+            if (file.Format is GenFormat.Yaml)
+                Shuffle(file.Docs, r);
+            foreach (var map in file.Docs.SelectMany(d => GenRun.Nodes(d.Root)).OfType<GenMap>())
+                Shuffle(map.Entries, r);
+        }
+        Shuffle(copy.Files, r);
+        return Shape(copy) == Shape(run) && copy.Files.Select(f => f.Name).SequenceEqual(run.Files.Select(f => f.Name)) ? null : copy;
+    }
+
+    /// <summary>The domain of YAML <-> JSON: an untyped string, or a number whose text is a valid JSON number.</summary>
+    private static bool PlainTextOk(string text) =>
+        text.Length > 0 && !text.Any(c => char.IsControl(c) || c == '\uFEFF') && !Exclusions.MarkerText.IsMatch(text);
+
+    private static bool YamlInDomain(GenFile file)
+    {
+        if (file.Format is not GenFormat.Yaml || file.Docs.Count != 1)
+            return false;
+        foreach (var node in GenRun.Nodes(file.Docs[0].Root))
+        {
+            switch (node)
+            {
+                case GenSeq:
+                    return false;
+                case GenMap m when m.Flow || m.Entries.Count == 0 || m.Entries.Any(e => e.Comment is not null || e.Trailing is not null || !PlainTextOk(e.Key)):
+                    return false;
+                case GenScalar s:
+                    if (s.Tag is not null || !PlainTextOk(s.Text))
+                        return false;
+                    var style = GenRender.YamlStyleOf(s, flow: false);
+                    if (style is GenStyle.Plain)
+                    {
+                        if (PlainScalarTypes.IsNullOrBool(s.Text))
+                            return false;
+                        if (YamlTypes.Resolve12(s.Text) is "int" or "float" && !GenRender.IsJsonNumber(s.Text))
+                            return false;
+                        if (YamlTypes.Resolve12(s.Text) is not ("int" or "float" or "str") || PlainScalarTypes.IsLeadingZeroInteger(s.Text))
+                            return false;
+                    }
+                    else if (style is not (GenStyle.Single or GenStyle.Double))
+                        return false;
+                    break;
+            }
+        }
+        return true;
+    }
+
+    private static bool JsonInDomain(GenFile file)
+    {
+        if (file.Format is GenFormat.Yaml || file.Docs.Count != 1)
+            return false;
+        foreach (var node in GenRun.Nodes(file.Docs[0].Root))
+        {
+            switch (node)
+            {
+                case GenSeq:
+                    return false;
+                case GenMap m when m.Entries.Count == 0 || m.Entries.Any(e => e.Comment is not null || e.Trailing is not null || !PlainTextOk(e.Key)):
+                    return false;
+                case GenScalar { Style: GenStyle.JsonString } s when PlainTextOk(s.Text) && JsonTokenIsString(s):
+                    break;
+                case GenScalar { Style: GenStyle.JsonNumber } s when GenRender.IsJsonNumber(s.Text) && YamlTypes.Resolve12(s.Text) is "int" or "float"
+                    && !PlainScalarTypes.IsLeadingZeroInteger(s.Text):
+                    break;
+                case GenScalar:
+                    return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>A JSON string scalar whose text is written as a JSON string (a JSON number style whose text isn't one is too).</summary>
+    private static bool JsonTokenIsString(GenScalar s) => GenRender.JsonScalar(s).StartsWith('"');
+
+    private static string Renamed(GenRun run, string name, string extension)
+    {
+        var stem = name[..^Path.GetExtension(name).Length];
+        var candidate = stem + extension;
+        for (var n = 2; run.Files.Any(f => f.Name == candidate); n++)
+            candidate = $"{stem}-{n}{extension}";
+        return candidate;
+    }
+
+    /// <summary>Every YAML file in the domain becomes JSON, every JSON file in it YAML (null when no file is in it).</summary>
+    private static GenRun? SwapFormats(GenRun run, Random r)
+    {
+        var copy = run.Clone();
+        var changed = false;
+        foreach (var file in copy.Files)
+        {
+            if (YamlInDomain(file))
+            {
+                foreach (var s in GenRun.Nodes(file.Docs[0].Root).OfType<GenScalar>())
+                    s.Style = GenRender.YamlStyleOf(s, flow: false) is GenStyle.Plain && YamlTypes.Resolve12(s.Text) is "int" or "float"
+                        ? GenStyle.JsonNumber : GenStyle.JsonString;
+                file.Name = Renamed(copy, file.Name, ".json");
+                file.Format = GenFormat.Json;
+                changed = true;
+            }
+            else if (JsonInDomain(file))
+            {
+                foreach (var s in GenRun.Nodes(file.Docs[0].Root).OfType<GenScalar>())
+                    s.Style = s.Style is GenStyle.JsonNumber ? GenStyle.Plain : GenStyle.Double;
+                file.Name = Renamed(copy, file.Name, ".yaml");
+                file.Format = GenFormat.Yaml;
+                changed = true;
+            }
+        }
+        return changed ? copy : null;
+    }
+
+    /// <summary>
+    /// Every untagged plain, single- or double-quoted YAML value scalar gets another of the three (the text unchanged; a style
+    /// that can't carry it falls back to double, as the writer does). A --convert target that would be a value exclusion
+    /// written plain is left out of the run's choices (by <see cref="QuotingChoices"/>, on both sides).
+    /// </summary>
+    private static GenRun? Requote(GenRun run, Random r)
+    {
+        var copy = run.Clone();
+        var changed = false;
+        foreach (var file in copy.Files.Where(f => f.Format is GenFormat.Yaml))
+        {
+            foreach (var s in file.Docs.SelectMany(d => GenRun.Nodes(d.Root)).OfType<GenScalar>())
+            {
+                if (s.Tag is not null || s.Style is not (GenStyle.Plain or GenStyle.Single or GenStyle.Double))
+                    continue;
+                GenStyle[] others = [.. new[] { GenStyle.Plain, GenStyle.Single, GenStyle.Double }.Where(x => x != s.Style)];
+                s.Style = others[r.Next(2)];
+                changed = true;
+            }
+        }
+        return changed ? copy : null;
+    }
+
+    /// <summary>The run with every --convert target removed whose text would be a value exclusion written plain (both sides of the quoting rewrite).</summary>
+    public static GenRun QuotingChoices(GenRun run)
+    {
+        var copy = run.Clone();
+        var texts = copy.Scalars().ToDictionary(s => s.Scalar.Id, s => s.Scalar.Text);
+        bool Excluded(int id) => texts.TryGetValue(id, out var t) && (t.Length == 0 || PlainScalarTypes.IsNullOrBool(t));
+        copy.Convert.Scalars.RemoveAll(Excluded);
+        copy.Convert.Suggested?.RemoveAll(Excluded);
+        return copy;
+    }
+
+    /// <summary>One entry added to a plain document's top mapping, at a seeded place (null when the run has no plain document).</summary>
+    private static GenRun? AddUnrelatedKey(GenRun run, Random r)
+    {
+        var copy = run.Clone();
+        var docs = copy.Files.SelectMany(f => f.Docs.Select(d => (f, d))).Where(x => x.d.Kind is "plain"
+            && x.d.Root.Entries.All(e => e.Key != UnrelatedKey)).ToList();
+        if (docs.Count == 0 || copy.Texts().Contains(UnrelatedValue))
+            return null;
+        var (file, doc) = docs[r.Next(docs.Count)];
+        var next = NextId(copy);
+        doc.Root.Entries.Insert(r.Next(doc.Root.Entries.Count + 1), new GenEntry
+        {
+            KeyId = next, Key = UnrelatedKey,
+            Value = new GenScalar { Id = next + 1, Text = UnrelatedValue, Style = file.Format is GenFormat.Yaml ? GenStyle.Plain : GenStyle.JsonString, Kind = "unrelated" },
+        });
+        return copy;
+    }
+
+    /// <summary>The first model id no node of <paramref name="run"/> uses.</summary>
+    public static int NextId(GenRun run) =>
+        1 + run.Scalars().Select(s => s.Scalar.Id)
+            .Concat(run.Entries().SelectMany(e => new[] { e.Entry.KeyId, e.Entry.CommentId, e.Entry.TrailingId }))
+            .DefaultIfEmpty(0).Max();
+
+    /// <summary>A YAML file of two or more documents split in two at a seeded document boundary (documents stay whole).</summary>
+    private static GenRun? SplitFile(GenRun run, Random r)
+    {
+        var copy = run.Clone();
+        var files = copy.Files.Where(f => f.Format is GenFormat.Yaml && f.Docs.Count >= 2).ToList();
+        if (files.Count == 0)
+            return null;
+        var file = files[r.Next(files.Count)];
+        var at = 1 + r.Next(file.Docs.Count - 1);
+        var second = new GenFile { Name = Renamed(copy, file.Name.Replace(".yaml", "-part2.yaml", StringComparison.Ordinal), ".yaml"), Format = file.Format, Docs = file.Docs[at..] };
+        file.Docs = file.Docs[..at];
+        copy.Files.Insert(copy.Files.IndexOf(file) + 1, second);
+        return copy;
+    }
+
+    // ------------------------------------------------------------------ decided differences
+
+    /// <summary>
+    /// The quoting rewrite's decided differences, by the rule that makes them: a typed plain text (number, null, boolean)
+    /// against the same text quoted, and the plan's style trial (a control character or U+FEFF, plain or single against
+    /// double).
+    /// </summary>
+    private static string? QuotingDecided(Pair p)
+    {
+        if (p.Before is not { } a || p.After is not { } b || a == b || !p.InYaml)
+            return null;
+        var plainCrossed = (a is GenStyle.Plain) != (b is GenStyle.Plain);
+        if (plainCrossed && PlainScalarTypes.IsNullOrBool(p.Text))
+            return "the plain-only null and boolean value exclusion (Exclusions.cs:52-53)";
+        if (plainCrossed && PlainScalarTypes.IsLeadingZeroInteger(p.Text))
+            return "the leading-zero ambiguous-number rule (Detection.cs:295)";
+        if (plainCrossed && PlainScalarTypes.IsTyped(p.Text))
+            return p.FactsBefore.Concat(p.FactsAfter).Any(f => f.Contains("Fallback", StringComparison.Ordinal) || f.Contains("Capability", StringComparison.Ordinal))
+                ? "the C fallback's string-scalar rule (B5b item 3, CapabilityUrls.cs:71-77)"
+                : "the quoted-number rule (Exclusions.IsCount, B5b item 5)";
+        if ((a is GenStyle.Double) != (b is GenStyle.Double) && p.Text.Any(c => char.IsControl(c) || c == '\uFEFF'))
+            return "the plan's style trial (MarkerFill.SingleSafe, MarkerFill.cs:45-46: style-not-exact)";
+        return null;
+    }
+
+    // ------------------------------------------------------------------ the check
+
+    private static readonly Regex Reused = new(@" reused=\S+", RegexOptions.CultureInvariant);
+
+    /// <summary>Each model id's text and what it is (a value, key or comment).</summary>
+    private static Dictionary<int, (string Text, string What)> Texts(GenRun run)
+    {
+        var all = new Dictionary<int, (string, string)>();
+        foreach (var (_, s) in run.Scalars())
+            all[s.Id] = (s.Text, "value");
+        foreach (var (_, e) in run.Entries())
+        {
+            all[e.KeyId] = (e.Key, "key");
+            if (e.Comment is { } c)
+                all[e.CommentId] = (c, "comment");
+            if (e.Trailing is { } t)
+                all[e.TrailingId] = (t, "comment");
+        }
+        return all;
+    }
+
+    private static Dictionary<int, (GenStyle Style, bool Yaml)> Styles(Materialised m) =>
+        m.Files.Values.SelectMany(f => f.Rendered.Styles.Select(kv => (kv.Key, (kv.Value, f.File.Format is GenFormat.Yaml))))
+            .GroupBy(x => x.Key).ToDictionary(g => g.Key, g => g.First().Item2);
+
+    /// <summary>
+    /// Every model id present on both sides whose facts differ (names, IDs and <c>reused</c> masked), each explained by
+    /// <paramref name="rewrite"/>'s decided rule, as a knock-on of one, or as an undecided quirk; a refusal on one side only
+    /// is a difference of the run (id 0).
+    /// </summary>
+    public static List<Difference> Compare(Rewrite rewrite, GenRun before, Materialised mb, PipelineOutcome ob, GenRun after,
+        Materialised ma, PipelineOutcome oa) => Compare(rewrite, before, mb, ob, after, ma, oa, out _);
+
+    /// <inheritdoc cref="Compare(Rewrite, GenRun, Materialised, PipelineOutcome, GenRun, Materialised, PipelineOutcome)"/>
+    /// <param name="paired">How many model ids with facts were paired across the rewrite (a vacuous pairing shows as 0).</param>
+    public static List<Difference> Compare(Rewrite rewrite, GenRun before, Materialised mb, PipelineOutcome ob, GenRun after,
+        Materialised ma, PipelineOutcome oa, out int paired)
+    {
+        paired = 0;
+        var differences = new List<Difference>();
+        if ((ob.Result is null) != (oa.Result is null))
+        {
+            differences.Add(new Difference(new Pair(0, "", "run", null, null, [ob.Refusal ?? "report"], [oa.Refusal ?? "report"], false), null));
+            return differences;
+        }
+        var pb = Projection.Of(ob, mb);
+        var pa = Projection.Of(oa, ma);
+        var tb = Texts(before);
+        var ta = Texts(after);
+        var sb = Styles(mb);
+        var sa = Styles(ma);
+        List<string> Facts(Projection p, int id) =>
+            [.. (p.ByModel.GetValueOrDefault(id) ?? []).Select(f => Reused.Replace(f, "")).Order(StringComparer.Ordinal)];
+        var pairs = new List<Pair>();
+        foreach (var (id, (text, what)) in tb)
+        {
+            if (!ta.ContainsKey(id))
+                continue;
+            var fb = Facts(pb, id);
+            var fa = Facts(pa, id);
+            if (fb.Count > 0)
+                paired++;
+            if (fb.SequenceEqual(fa))
+                continue;
+            pairs.Add(new Pair(id, text, what, sb.TryGetValue(id, out var x) ? x.Style : null, sa.TryGetValue(id, out var y) ? y.Style : null,
+                fb, fa, sb.TryGetValue(id, out var z) && z.Yaml && sa.TryGetValue(id, out var w) && w.Yaml));
+        }
+        // Each pair: its rewrite's decided rule; then, to a fixed point, a knock-on of an explained pair whose text it holds
+        // or that holds its text (a repeat, the value in a comment or a key); then an undecided quirk.
+        var explained = new Dictionary<int, string>();
+        foreach (var p in pairs)
+            if (rewrite.Decided(p) is { } rule)
+                explained[p.Id] = rule;
+        for (var changed = true; changed;)
+        {
+            changed = false;
+            foreach (var p in pairs.Where(p => !explained.ContainsKey(p.Id)))
+            {
+                var cause = pairs.FirstOrDefault(c => explained.ContainsKey(c.Id) && c.Text.Length > 0 && p.Text.Length > 0
+                    && (Properties.Holds(p.Text, c.Text) || Properties.Holds(c.Text, p.Text)));
+                if (cause is null)
+                    continue;
+                explained[p.Id] = "knock-on of " + cause.Id + ": " + explained[cause.Id];
+                changed = true;
+            }
+        }
+        foreach (var p in pairs)
+        {
+            var why = explained.GetValueOrDefault(p.Id);
+            if (why is null && Undecided.RewriteQuirks.FirstOrDefault(q => q.Rewrite == rewrite.Name && q.Matches(p, before, after)) is { } quirk)
+                why = "quirk: " + quirk.Name;
+            differences.Add(new Difference(p, why));
+        }
+        return differences;
+    }
+
+    /// <summary>The root rule of an explanation (a knock-on's cause's rule).</summary>
+    public static string Root(string explained) =>
+        explained.StartsWith("knock-on of ", StringComparison.Ordinal) ? Root(explained[(explained.IndexOf(": ", StringComparison.Ordinal) + 2)..]) + " (knock-on)" : explained;
+
+    /// <summary>
+    /// <paramref name="run"/> with an ID choice pinned to its suggestions' scalars (their model ids, from a first dry run), so
+    /// the rewritten run chooses the same suggestions; other choices are by model id already.
+    /// </summary>
+    public static GenRun Pinned(HarnessWorkspace ws, GenRun run)
+    {
+        if (run.Convert.Kind is not GenConvertKind.Ids || run.Convert.Suggested is not null)
+            return run;
+        var copy = run.Clone();
+        var m = ws.Write(copy);
+        using var vault = new SimVault(copy.Vault);
+        var fs = new FakeRulesFileSystem();
+        if (copy.Operator is { IsEmpty: false } rules)
+            fs.WithFile(rules.Json());
+        using (new RulesSeams(RulesSeams.Fake(fs), FakeNamespaceCalls.Proved()))
+        {
+            var dry = TodayPipeline.Instance.Run(new ExtractRequest(m.Paths, ws.Root, null, ExtractFileFacts.Instance, _ => { }) { Vault = vault });
+            var suggestions = dry.Result?.Suggestions ?? [];
+            copy.Convert.Suggested = suggestions.Count == 0 ? [] :
+                [.. copy.Convert.Picks.Select(p => HarnessRunner.ModelIdOf(m, suggestions[p % suggestions.Count].Item)).OfType<int>().Distinct()];
+        }
+        return copy;
+    }
+}

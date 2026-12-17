@@ -179,6 +179,10 @@ internal static class HarnessRunner
         return (m.Run.Convert.Kind is GenConvertKind.None ? null : Choice(TodayPipeline.Instance, request, m), ids);
     }
 
+    /// <summary>The model id of an item's scalar (null for an item without one, or a file the run didn't write).</summary>
+    public static int? ModelIdOf(Materialised m, ExtractItem item) =>
+        item.Scalar is { } s && m.Files.TryGetValue(item.File.Entry.FullPath, out var f) ? f.Rendered.IdAt(s.Start, comment: false) : null;
+
     /// <summary>The run's choice as a <see cref="ConvertRequest"/>, or null when it names nothing (no suggestion, no location).</summary>
     private static ConvertRequest? Choice(IDecisionPipeline pipeline, ExtractRequest request, Materialised m)
     {
@@ -192,7 +196,11 @@ internal static class HarnessRunner
         {
             if (result.Suggestions.Count == 0)
                 return null;
-            var ids = convert.Picks.Select(p => result.Suggestions[p % result.Suggestions.Count].Id).Distinct().ToList();
+            var ids = convert.Suggested is { } pinned
+                ? result.Suggestions.Where(x => ModelIdOf(m, x.Item) is { } id && pinned.Contains(id)).Select(x => x.Id).ToList()
+                : convert.Picks.Select(p => result.Suggestions[p % result.Suggestions.Count].Id).Distinct().ToList();
+            if (ids.Count == 0)
+                return null;
             return new ConvertRequest(false, [.. ids.Select((id, k) => new ConvertTarget(k + 1, id, null))]);
         }
         var targets = new List<ConvertTarget>();
