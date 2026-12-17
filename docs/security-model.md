@@ -598,10 +598,11 @@ Residual risks, stated:
 - the decoded copies are not composed (one percent-decoding, and the value without invisible characters), so a stored
   secret encoded twice (`%2541` for `A`), or both percent-encoded and split by invisible characters, attaches if the
   operator typed that exact spelling at `rule add`;
-- **a field outlives its entry.** Removing the entry stops future attaching, and the next run converts the value, but
-  the field written earlier keeps it: tswap can't take back what a field has already shown. The field is then a
-  stored secret's value in a visible field until you unset it (`tswap field unset NAME FIELD`). The same follows
-  whenever a later run converts the value while the field stays: after a clone moves without `rule move` (the entry no
+- **a field outlives its entry.** Removing the entry stops future attaching, and the next run suggests the setting
+  again and leaves it in the file, but the field written earlier keeps it: tswap can't take back what a field has
+  already shown. The field keeps the value in plain sight until you unset it (`tswap field unset NAME FIELD`); if the
+  setting is then stored as a secret (`--convert`), the field shows a stored secret's value. The same follows whenever
+  a later run stops attaching the value while the field stays: after a clone moves without `rule move` (the entry no
   longer matches), or on a machine where the operator rules aren't applied (Windows, or an unverified or ignored rules
   file).
 
