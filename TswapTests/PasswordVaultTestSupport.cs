@@ -51,6 +51,14 @@ internal static class PasswordVaultTestSupport
         return vaultKey;
     }
 
+    /// <summary>A copy of <paramref name="p"/>'s bytes.</summary>
+    public static byte[] Bytes(StretchedPassword p)
+    {
+        var b = new byte[StretchedPassword.Size];
+        p.CopyTo(b);
+        return b;
+    }
+
     /// <summary>The vault folder's <c>vault-password</c> file.</summary>
     public static string VaultPasswordPath(FleetMachine machine) =>
         Path.Combine(machine.VaultDir!, RecordVaultStore.VaultPasswordFileName);

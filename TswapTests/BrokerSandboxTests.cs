@@ -6,6 +6,7 @@ using TswapCore.Broker;
 using TswapCore.Broker.Templates;
 using Xunit;
 using Xunit.Abstractions;
+using static TswapTests.BrokerJson;
 
 namespace TswapTests;
 
@@ -72,7 +73,6 @@ public sealed class SandboxBed : IDisposable
     /// <summary>A validated template running <c>/bin/bash &lt;script&gt;</c> (bash on every host, unlike sh) with <see cref="Work"/> (ro) and <see cref="Out"/> (rw) bound.</summary>
     public BrokerTemplatePolicy Template(string script, string extra = "", string? binds = null, string? argv = null, string args = "{}")
     {
-        static string J(string s) => JsonSerializer.Serialize(s);
         var json = $$"""
             {
               "version": 1, "sockets": [], "routes": [],
@@ -247,7 +247,6 @@ public class BrokerSandboxTests(ITestOutputHelper output) : IDisposable
             [ -e {{realHome}} ] && echo "REAL-HOME-VISIBLE"
             cat {{bound}}/seen.txt; echo
             """);
-        static string J(string s) => JsonSerializer.Serialize(s);
         var binds = $$"""[ { "path": {{J(_bed.Work)}} }, { "path": {{J(_bed.Out)}}, "rw": true }, { "path": {{J(bound)}} } ]""";
 
         var run = await RunAsync(_bed.Template(script, binds: binds));

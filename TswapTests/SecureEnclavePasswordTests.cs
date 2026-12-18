@@ -5,6 +5,7 @@ using TswapCore.Vault;
 using TswapCore.Vault.Interop;
 using TswapCore.VaultPassword;
 using Xunit;
+using static TswapTests.PasswordVaultTestSupport;
 
 namespace TswapTests;
 
@@ -24,13 +25,6 @@ public class SecureEnclavePasswordTests
 
     private static StretchedPassword Password(byte fill) =>
         StretchedPassword.FromBytes(Enumerable.Range(0, 32).Select(i => (byte)(fill + i)).ToArray());
-
-    private static byte[] Bytes(StretchedPassword p)
-    {
-        var b = new byte[StretchedPassword.Size];
-        p.CopyTo(b);
-        return b;
-    }
 
     private static Config ConfigWith(byte[] hwBlob) =>
         new([], "", TestTime.Fixed, Backend: HardwareBackend.SecureEnclave, SecureEnclaveWrappedKey: Convert.ToBase64String(hwBlob));

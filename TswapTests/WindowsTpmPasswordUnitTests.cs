@@ -4,6 +4,7 @@ using TswapCore.Keyring;
 using TswapCore.Vault.Interop;
 using TswapCore.VaultPassword;
 using Xunit;
+using static TswapTests.PasswordVaultTestSupport;
 
 namespace TswapTests;
 
@@ -25,13 +26,6 @@ public sealed class WindowsTpmPasswordUnitTests : IDisposable
 
     private static StretchedPassword Password(byte fill) =>
         StretchedPassword.FromBytes(Enumerable.Range(0, 32).Select(i => (byte)(fill + i)).ToArray());
-
-    private static byte[] Bytes(StretchedPassword p)
-    {
-        var b = new byte[StretchedPassword.Size];
-        p.CopyTo(b);
-        return b;
-    }
 
     [Fact]
     public void NoPassword_KeyCreationUnchanged()

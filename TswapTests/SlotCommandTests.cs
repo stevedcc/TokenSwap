@@ -5,6 +5,7 @@ using TswapCore;
 using TswapCore.Keyring;
 using TswapCore.Vault;
 using Xunit;
+using static TswapTests.VaultConfigTestSupport;
 
 namespace TswapTests;
 
@@ -61,9 +62,6 @@ public class SlotCommandTests : IDisposable
         var ctx = new CommandContext(new FakeConsole(""), new CliEnvironment { Prefix = "tswap", ConfigDir = dir, Verbose = false, CommandArgs = [] }, storage, yubiKeys, unlocker, testKey, SudoBypass: true);
         return ctx.Unlock(storage.LoadConfig());
     }
-
-    /// <summary>The config as the store composes it (a record vault's keyring is in its vault folder).</summary>
-    private static Config LoadConfig(string dir) => VaultStores.Open(dir).LoadConfig();
 
     // --- Full round trip ---
 

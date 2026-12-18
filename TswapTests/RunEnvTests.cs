@@ -4,6 +4,7 @@ using TswapCli.Commands;
 using TswapCore;
 using TswapCore.Keyring;
 using Xunit;
+using static TswapTests.CliError;
 using static TswapTests.RecordVaultTestSupport;
 
 namespace TswapTests;
@@ -29,8 +30,6 @@ public sealed class RunEnvTests : IDisposable
         _m.Dispose();
         Directory.Delete(_temp, recursive: true);
     }
-
-    private static string ErrorLine(string message) => $"\n❌ Error: {message}{Environment.NewLine}";
 
     private void RecordVault() => _key = VaultKey(_m, InitRecordVault(_m));
 
