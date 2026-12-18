@@ -446,7 +446,7 @@ internal static class RecordMigration
             var kind = slot.Kind == SlotKind.Recovery ? null : YubiKeySlotKinds.Classify(slot.HwBlob);
             if (kind is YubiKeySlotKind.Fido2)
             {
-                notes.Add($"Slot {Convert.ToHexStringLower(slot.SlotId)[..8]} (FIDO2): not checked here (needs the key's PIN and a touch).");
+                notes.Add($"Slot {ShortId.Of(slot.SlotId)} (FIDO2): not checked here (needs the key's PIN and a touch).");
                 continue;
             }
             byte[] unwrapped;
@@ -479,11 +479,11 @@ internal static class RecordMigration
             }
             catch (Exception ex) when (ex is TswapException or CryptographicException)
             {
-                problems.Add($"slot {Convert.ToHexStringLower(slot.SlotId)[..8]} does not open: {ex.Message}");
+                problems.Add($"slot {ShortId.Of(slot.SlotId)} does not open: {ex.Message}");
                 continue;
             }
             if (!CryptographicOperations.FixedTimeEquals(unwrapped, key))
-                problems.Add($"slot {Convert.ToHexStringLower(slot.SlotId)[..8]} opens to a different key");
+                problems.Add($"slot {ShortId.Of(slot.SlotId)} opens to a different key");
             else
                 opened++;
             CryptographicOperations.ZeroMemory(unwrapped);

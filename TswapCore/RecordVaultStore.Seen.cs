@@ -71,7 +71,7 @@ public sealed partial class RecordVaultStore
         if (lost.Count > 0)
         {
             var own = OwnSlotId();
-            var items = string.Join(", ", lost.Select(s => $"{Convert.ToHexStringLower(s.SlotId)[..8]} ({SlotKindWord(s)}" +
+            var items = string.Join(", ", lost.Select(s => $"{ShortId.Of(s.SlotId)} ({SlotKindWord(s)}" +
                 (own is not null && s.SlotId.AsSpan().SequenceEqual(own) ? ", this machine's" : "") + ")"));
             seenState.WarnOnce("keyring-lost", $"⚠ The vault folder's keyring has lost {lost.Count} {(lost.Count == 1 ? "slot" : "slots")} this machine saw " +
                 $"before: {items}. The keyring file was replaced by an older copy (a sync restore, a stale copy, or someone with access to the folder); " +
@@ -111,7 +111,7 @@ public sealed partial class RecordVaultStore
 
     /// <summary>A same-id slot with other bytes than the copy this machine saw.</summary>
     public static string SlotDiffersWarning(Slot slot, string folderKeyring, string seenPath) =>
-        $"Warning: slot {Convert.ToHexStringLower(slot.SlotId)[..8]} in the vault folder's keyring differs from the one this machine saw. Slots " +
+        $"Warning: slot {ShortId.Of(slot.SlotId)} in the vault folder's keyring differs from the one this machine saw. Slots " +
         "never change once written, so the keyring was damaged or tampered with; this machine keeps the copy it saw. Compare " +
         $"{folderKeyring} with {seenPath}.";
 
