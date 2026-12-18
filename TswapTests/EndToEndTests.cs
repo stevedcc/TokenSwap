@@ -6,6 +6,7 @@ using System.Text.Json;
 using TswapCore;
 using Xunit;
 using Xunit.Abstractions;
+using static TswapTests.TextCount;
 
 namespace TswapTests;
 
@@ -1371,8 +1372,6 @@ public class EndToEndTests : IClassFixture<TswapBinaryFixture>, IDisposable
             _output.Write(_buf, 0, n);
             return true;
         }
-
-        private static int Count(string text, string part) => text.Split(part).Length - 1;
 
         /// <summary>Brief B3c (#171), review r1: a failed wait doesn't print the terminal's text (it may hold a value).</summary>
         public bool Quiet { get; init; }

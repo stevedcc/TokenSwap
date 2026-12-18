@@ -4,6 +4,7 @@ using TswapCore.Fields;
 using TswapCore.Keyring;
 using Xunit;
 using static TswapTests.RecordVaultTestSupport;
+using static TswapTests.TextCount;
 
 namespace TswapTests;
 
@@ -145,8 +146,6 @@ public sealed class ValueLineageStoreWriteTests
 
     private static byte[] LineageBytes(SecretRecord record) =>
         record.Extensions.Single(e => e.Type == ValueLineageCodec.Type).Data;
-
-    private static int Count(string text, string part) => text.Split(part).Length - 1;
 
     // ── format 3 forcing (design §1.4 rule 4, C-1) ─────────────────────────────────
 
