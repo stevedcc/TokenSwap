@@ -44,14 +44,20 @@ mechanically (every reference from a non-frozen production file into the eight).
 (`Target`, `AttachVerdict`, `AttachFieldName`); `TswapCli/AttachLocationRead.cs:126,185-196` (`Target`, `ScalarAt`,
 `HoldsMarker`, `LocationVerdict`, `AttachTargets`); `TswapCli/ExtractReportTemplates.cs:99,227` (`NoTargetNote`,
 `ConvertOption`); `TswapCli/Commands/ExtractCommand.cs:710,723,819` (`Detection.IsKubernetesDataPath`,
-`EmbeddedConfig.Reason`). Also list, separately, the existing tests that call frozen members (e.g. `DetectionTests`,
+`EmbeddedConfig.Reason`); `ExtractScan.Run` itself (`ExtractCommand.cs:141,152`, `AttachLocationRead.cs:179`). Also list, separately, the existing tests that call frozen members (e.g. `DetectionTests`,
 `ConvertTests`, `ElsewhereTests`, `EnvEntriesTests`), since they constrain renames in B6b-2/-3 too. B6b-2/-3 keep each one's signature and behaviour (they may move it, keeping its fully qualified
 name, or forward it).
 
-**Shared files.** Every other file. Default-deny, so it can be checked with `git diff --name-only`: B6b-2/-3 may change
+**Shared files.** Every other existing production file (`TswapCore/`, `TswapCli/`, workflows); tests and docs may change
+as each brief says. Default-deny, so it can be checked with `git diff --name-only`: B6b-2/-3 may change
 only (a) the eight frozen files outside the shared declarations, (b) new files, and (c) a set of display files for `-v`
 that B6b-3's brief will name. Any other existing file stays unchanged unless its brief says otherwise. Moving a
 declaration verbatim, keeping its fully qualified name, counts as unchanged. Write this rule in `FROZEN.md`.
+
+**Shared declarations are checked too.** `--name-only` can't see an edit to a shared declaration inside a frozen file
+(e.g. `Judgement`'s members, `Detection.cs:81,83`), and that edit would move both sides together. So a second test,
+**`TheSharedDeclarations_AreUnchanged`**, reads each shared declaration's text at the base and asserts it is still
+present verbatim somewhere under `TswapCore/`: a move passes, an edit fails. A later brief may change one, saying so.
 
 This means the detectors and helpers (`KeyWords`, `CapabilityUrls`, `ValueShapes`, `ShortValues`, `PlainScalarTypes`,
 `FieldSecretCheck`, `SecretMatcher`, `YamlTypes`, `KeyPathText`, `DetectionRules`, `Explanation`, `ScannedModel`,
@@ -85,7 +91,8 @@ freezes it first.
   the base and check the copy is that original with only the allowed edits. Replaying the recorded edits on the base
   text and requiring equality is the strongest form; choose it if you can. Read originals with `git show <base>:<path>`
   (forward slashes; decode as UTF-8, since `SettingShapes.cs:416` has a non-ASCII character; normalise CRLF as
-  `MarkdownLinks.ReadText` does). Find the repo with `MarkdownLinks.RepoRoot()`.
+  `MarkdownLinks.ReadText` does). Find the repo with `MarkdownLinks.RepoRoot()`. `release.yml`'s test job stays at
+  depth 1, so the test skips there with its reason; that's fine.
 - **CI must run it.** Every checkout today is depth 1 (`.github/workflows/ci.yml:29`), so the base isn't there. Add
   `fetch-depth: 0` to the checkout of `ci.yml`'s test jobs (a workflow edit, not production code: it is allowed here and
   is the only one). The test skips, with its reason, only when the base commit is not in the clone (`git cat-file -e
@@ -93,14 +100,16 @@ freezes it first.
 
 **Re-copy procedure** (write it in `FROZEN.md`). If an extract fix lands on main after B6b-1 and before B6b-2 changes the
 live files, the differential will show it. Don't hand-edit the copy: re-copy mechanically from a commit where the eight
-files hold the fix, in its own commit, with the base in `FROZEN.md` and the fidelity test updated.
+files hold the fix, in its own commit, with the base in `FROZEN.md` and the fidelity test updated. The re-copy must come before B6b-2's
+first change to any of the eight files.
 
 ## Item 2: frozen against live
 
 - A `FrozenPipeline : IDecisionPipeline` beside `TodayPipeline`.
 - `DifferentialTests`: **`FrozenAgainstToday_ProjectsTheSameOnEveryRun`** replaces `TodayAgainstToday_…`, with the same
   corpus and budget. The two planted tests stay and still fail as before. Also run it on the off-Unix corpus
-  (`Corpus(unix: false)`), in the same test or a second one.
+  (`Corpus(unix: false)`), in the same test or a second one; off Unix, where `Corpus()` already is that corpus, the second
+pass may be skipped.
 - B6a's 90-second budget for the default generated part still holds; report the new times.
 - Run `TSWAP_GEN_RUNS=100000` for the `FrozenAgainstToday` tests (filter by method name) and report it. A difference is a
   fidelity bug in the copy: fix the copy, never the live code.
@@ -128,7 +137,10 @@ files hold the fix, in its own commit, with the base in `FROZEN.md` and the fide
   naming the file and line, and the differential fails with a shrunk run.
 - Change one shared file's behaviour (throwaway, not committed; GLM's probe used `PlainScalarTypes.IsLeadingZeroInteger`)
   → the differential stays green. Record this in `FROZEN.md` as the reason for the default-deny rule.
-- On a depth-1 clone, the fidelity test skips with its reason; with full history it runs.
+- On a depth-1 clone, the fidelity test skips with its reason; with full history it runs. For this check you may make a
+  local clone of your own clone into `/tmp` (`git clone --depth 1 file://<your clone> /tmp/…`); that is allowed here,
+  and is the only fetch from something other than `origin`.
+- Edit one shared declaration's member in place (throwaway) → `TheSharedDeclarations_AreUnchanged` fails naming it.
 Revert each.
 
 ## Constraints
