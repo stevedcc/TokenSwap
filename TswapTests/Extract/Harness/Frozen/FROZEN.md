@@ -177,6 +177,35 @@ The replay has no operation for kinds 4 and 5, since none was made: a re-copy th
 `FrozenCopy.Replay` and says so. The usings go after the namespace line, so they are searched before the enclosing
 `TswapTests` namespaces.
 
+## Why default-deny: a shared file's change is invisible
+
+Brief B6b-1's break-it-once, recorded here as the reason for the rule above: `PlainScalarTypes.IsLeadingZeroInteger`
+(a shared file) made to return false, a throwaway edit, changes what extract does (no `ambiguous-number` reason any
+more), yet `FrozenAgainstToday_ProjectsTheSameOnEveryRun` and its off-Unix twin stayed green (2410 runs each), because
+the copy calls the same live helper. Only `git diff --name-only` sees such a change. By contrast, one `CellOf` cell
+changed in the copy failed the differential with a shrunk run (`systematic quantity/entropy/Plain`, one file, one
+scalar, no vault, no choice: suspicious on one side, converted on the other) and failed the fidelity test naming
+`Frozen/Detection.cs:164`.
+
+## Blind spots
+
+What the differential (`FrozenAgainstToday`) can't see, with the existing tests that cover it today. B6b-2 and B6b-3's
+reviewers should read changes there against these tests, not against the differential.
+
+| Blind spot | Why the differential is silent | Covered today by |
+|------------|--------------------------------|------------------|
+| The real run's settle block (`ExtractScan.cs:399-428`: `AttachTentatively`, `AttachFields.Plan`, the revert) | the harness scans dry runs only | `AttachRunTests` (`Attaches`, `ValueChanged`, `OtherVaultKey`, `NeverSuggest_BlocksEvenWithTheRightMac`), `AttachFieldsTests`, `AttachMacTests`, `ExtractRealRunTests`, `ExtractRealRunInvariantTests`, `ExtractJsonRealRunInvariantTests` |
+| `AttachFields.Withdraw` (`:446`) | `Attached` items never occur in a dry run | `AttachRunTests.ElsewhereInAttachedSpan_Drops`, `AttachRunTests.AWeakPlannedValue_InAttachedSpan_StillDrops` |
+| The real-run refusal without a vault (`:226-227`) | dry runs only | none found by name: the command always passes the vault |
+| Attach entries and operator attach rules: verdicts under an entry, `ExtractConversion.NamedVerdicts`, `SettingShapes.LocationVerdict` | the generator writes no attach entry (`SimVault.cs:86` throws) | `ConvertTests` (`AnAttachEntry_AtAConvertedSuggestion_ConvertOption`, `AnExcludedShapeUnderAnEntry_IsConverted_TheEntrysNoteStays`, `ANonSuggestionUnderAnEntry_ConvertedByLocation_KeepsTodaysNote`, `AMarkerTextValue_NamedUnderAnotherVerdict_KeepsTheNote_NoField`), `AttachLocationReadTests`, `AttachReportTests`, `AttachPolicyTests` |
+| The `-v` explanation (`ExtractScan.cs:502-596`) | the projection reads only a silenced value's hits, row and silencer, and strips `why` and `silenced` | `ExplainTests` |
+| Markers: the `marker-text` reason (`Detection.cs:293-294`), `SettingShapes.Markers` and `MarkerOf`, the elsewhere scan's marker spans, the JSON-marker exclusion | the generator writes no `# tswap:` | `DetectionTests.MarkerStrings_AreDetected_WhereNotJsonMarkers`, `DetectionTests.Outcomes_InD6sOrder`, `SettingShapesTests.Targets`, `SettingShapesTests.TheStem_PicksItsTargets`, `ElsewhereTests.MarkerSpanSkipped`, `ElsewhereJsonTests.MarkerSpanSkipped`, `ElsewhereJsonTests.MarkerSpanSkipped_OnlyJsonWord`, `ExtractJsonPlanTests` (`ExistingMarkerUntouched`, `MalformedExistingMarker`, `StrayMarkerText`), `RuleFTests`, `SettingNotStoredTests` |
+| What the projection excludes or samples: names, IDs, `why` and `silenced` text, line order, `Records`, `Rewrites`, `Planned`, `Attached`; `Notes` and `WouldAttach` only through `--json` on every 10th run; `PipelineOutcome.Warnings` never | the projection's format ([Projection.cs](../Projection.cs)) | `ExtractNamingTests`, `ExtractPlanTests`, `ExtractJsonPlanTests`, `ExtractCommandTests`, `AttachReportTests`, `ExplainTests`, `DetectionRulesFileTests` (warnings) |
+| Off Unix: `--convert` by location is POSIX-only (#593), so Windows legs don't compare `AtLocation`, `IsEntry`, `ScalarAt` | the off-Unix corpus has no full location | the Unix legs (the off-Unix corpus is also run there); `ConvertTests`' `[UnixTheory]` location cases (`AFullLocation_*`) |
+| The copy's own seams at non-default values (`DemoteForTests`, `RedactedSegmentCauseForTests`, `MatchesForTests`, `VaultForTests`) | the harness sets none; a test setting the live seam doesn't reach the copy | `SettingNotStoredTests.Elsewhere_BeatsSetting`, `SettingShapesTests.TheFieldGate_EvenWithTheRedactedSegmentCauseOff`, `ElsewhereTests.NoCopyEqualToSource`, `AttachMacTests`, `AttachRunTests` |
+| Callers outside any pipeline (the shared surface above) | they call the live members directly | `AttachLocationReadTests`, `ExtractCommandTests`, `AttachFieldsTests`, `ConvertTests`, the rule-add tests (`AttachRuleAddTests`) |
+| Shared files | by construction: both sides call them | their own tests; the default-deny rule |
+
 ## The fidelity check
 
 `FrozenCopyTests.TheFrozenCopy_DiffersFromItsBaseOnlyByTheAllowedEdits` reads each frozen file at the base

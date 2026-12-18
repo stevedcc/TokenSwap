@@ -8,7 +8,8 @@ namespace TswapTests.Extract.Harness;
 /// <summary>
 /// Brief B6a (#580), item 2's seam: "the decision path" behind one interface. A pipeline runs one scan and hands back the
 /// scan's result and every read file's final judgements; B6a ships <see cref="TodayPipeline"/> (today's
-/// <see cref="ExtractScan.Run"/>), and B6b plugs in the decision table beside a frozen test-only copy of today's path.
+/// <see cref="ExtractScan.Run"/>), B6b-1 the frozen test-only copy of today's path (<see cref="FrozenPipeline"/>), and B6b-2
+/// plugs in the decision table beside it.
 /// <para>
 /// Today's decision path is: <c>Detection</c> (Judge, HitsOf, CellOf, Outcome, Chosen, JudgeKey, JudgeComments),
 /// <c>KeyWords</c>, <c>Exclusions</c>, <c>SettingShapes</c> (IsSetting, Shape, the demotion's RevivingValue, NeverSuggest and the
@@ -61,6 +62,39 @@ internal sealed class TodayPipeline : IDecisionPipeline
         finally
         {
             ExtractScan.JudgedForTests = null;
+        }
+    }
+}
+
+/// <summary>
+/// Brief B6b-1 (#580), item 2: the frozen copy of today's decision path (<c>Frozen/</c>, FROZEN.md): its
+/// <see cref="Frozen.ExtractScan.Run"/>, its judgements taken through its own <see cref="Frozen.ExtractScan.JudgedForTests"/>.
+/// It hands back the live shared types, so <see cref="PipelineOutcome"/> and <see cref="Projection"/> are unchanged.
+/// </summary>
+internal sealed class FrozenPipeline : IDecisionPipeline
+{
+    public static FrozenPipeline Instance { get; } = new();
+
+    public string Name => "frozen";
+
+    public PipelineOutcome Run(ExtractRequest request)
+    {
+        var warnings = new List<string>();
+        IReadOnlyList<ExtractScan.JudgedFile> judged = [];
+        Frozen.ExtractScan.JudgedForTests = files => judged = files;
+        try
+        {
+            var result = Frozen.ExtractScan.Run(request with { Warn = warnings.Add });
+            result.Planned?.Dispose();
+            return new PipelineOutcome(result, judged, null, warnings);
+        }
+        catch (TswapException ex)
+        {
+            return new PipelineOutcome(null, [], ex.Message, warnings);
+        }
+        finally
+        {
+            Frozen.ExtractScan.JudgedForTests = null;
         }
     }
 }
