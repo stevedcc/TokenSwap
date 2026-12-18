@@ -27,6 +27,8 @@ Risk scale:
 
 ## 1. Done: draft pull requests (low risk)
 
+**Status, 18 December 2026:** all eight (#584 to #591) are merged. The follow-up work is in section 5.
+
 Each pull request changes no output, exit code, file format, record, flag or JSON field. Each was:
 - built;
 - run against its related unit tests, then the whole unit suite;
@@ -196,15 +198,16 @@ Each pull request changes no output, exit code, file format, record, flag or JSO
 
 ## 4. Bugs and questions found (not fixed in any refactor)
 
-- **`check --json` without `--plaintext` prints marker names and problems unredacted** (`CheckCommand.WriteJson`,
-  `CheckCommand.cs:368-371`).
-  - It writes `r.Marker.SecretName`, `r.Marker.Shown` and `r.Marker.Problem` as they are.
-  - The `--plaintext` writer passes them through `matcher.RedactName` and `Validation.Printable`, and its BAD MARKER
-    `name` is `""` rather than `Shown` (`:283-286`).
-  - The text output uses `Validation.TerminalSafeLine(matcher.RedactName(…))` for problems (GLM r3 M-2: "it can hold
-    part of a value").
-  - That may be deliberate: without `--plaintext` there may be no matcher. But a JSON consumer gets less protection
-    than the text output. Worth a decision.
+- **Correction: `check --json` without `--plaintext` is as designed.** This entry first said that the JSON writer
+  prints marker names and problems unredacted where the text output redacts them. That was wrong in part:
+  - Plain `check` prints a bad marker's tail in its text output too. Brief T73 specifies it (`Name = Printable(Tail)`),
+    and `CheckMarkerWordTests` pins it. Only `check --plaintext` drops the tail.
+  - `Problem` is always a fixed text, never bytes from the file, so there is nothing in it to redact.
+  - The plain path has no matcher. Building one as `--plaintext` does would make plain `check` refuse a vault with
+    records that have no fingerprints.
+  - Decision (owner, 18 December): leave it as designed.
+  - What the look did find: the plain text output printed a file's path as it is, where `--plaintext` passes it
+    through `Validation.TerminalSafeLine`. Fixed in #601 (section 5).
 - **`VaultBrokerSecretSource.ReadMany` skips `Read`'s CR/LF/NUL check** (`BrokerSecrets.cs:104-108`). That is probably
   fine if template values never go into a header, but it wasn't confirmed.
 - **Tests that check less than their names say:**
@@ -237,3 +240,124 @@ Each pull request changes no output, exit code, file format, record, flag or JSO
 - **Running the unit suite as root fails many tests here.** Examples are `AgentServerTests.Probe_SomethingAnswers_AlreadyRunning`
   and the "Don't run the agent as root" refusals. This container runs as uid 0, so the suites for section 1 ran as an
   unprivileged user (umask 022), `main` included, which is how the suite is meant to run.
+
+## 5. Follow-up, 18 December 2026
+
+A second pass over this survey, on `main` e3b454c (with #584 to #591 merged). One branch and one draft pull request
+per item, as before. Each was:
+- built, and run against the whole unit suite as a non-root user (umask 022);
+- compared with `main` run the same way: 14,249 passed, 38 skipped, 2 failed. The two failures are the cgroup test of
+  section 4 and `ControllingTerminalPtyTests.ReadSecret_Resume_DiscardsWhatWasTypedBeforeTheStop`, a timing test that
+  failed once under load and passes alone. Every branch below has the cgroup test as its only failure;
+- reviewed by two external models, GLM and MiMo. The review service returned HTTP 502 for some hours, so several
+  reviews arrived late; where one is still missing, the pull request says so.
+
+Not run for any of them: E2E, the hardware suites (YubiKey, TPM, Secure Enclave), the sudo suites, Windows and macOS.
+
+### Section 4: bugs and questions
+
+| Item | Pull request | Result |
+|---|---|---|
+| `AgentServerTests` race | [#594](https://github.com/stevedcc/TokenSwap/pull/594) | Test fix: the observer is set before the connect. |
+| `check --json` redaction | none | Not a bug; see the correction in section 4. |
+| `check` text output, raw file path | [#601](https://github.com/stevedcc/TokenSwap/pull/601) | Fix, with two tests written first: the path heading goes through `TerminalSafeLine`. Only paths with control characters print differently; JSON, exit codes and order are unchanged. |
+| `ReadMany` and CR/LF/NUL | [#602](https://github.com/stevedcc/TokenSwap/pull/602) | The check does not belong there: a template secret reaches the child as an env value or a file, never a header, and a `files` secret is often a multi-line key. A comment says so and ten test cases pin it, including that NUL in an env value is refused before anything runs. |
+| Three weak tests | [#604](https://github.com/stevedcc/TokenSwap/pull/604) | The whitespace test asserts the warning; the throughput tests skip without `TSWAP_PERF=1` (both tests of the class, not only the one named); the empty skipped test is deleted, with its reason kept as a comment. |
+| Stale comment in `RecordDirectoryScanner.cs` | [#600](https://github.com/stevedcc/TokenSwap/pull/600) | Comment corrected. The code beneath it is right. The 8.3 pattern there now matches a name nothing writes; left alone. |
+
+### Section 2, low risk
+
+| Finding | Pull request | Result |
+|---|---|---|
+| 1, AES-GCM | [#614](https://github.com/stevedcc/TokenSwap/pull/614) | The overloads without associated data call the ones with it. A fixed vector, cross-checked outside .NET, pins both. A new internal `EncryptWithNonce` is the seam for the fixed nonce. `Decrypt` is unified too. |
+| 2, `CommandRegistry` | [#595](https://github.com/stevedcc/TokenSwap/pull/595) | One leading-option scan and one name lookup. |
+| 3, short ids | [#596](https://github.com/stevedcc/TokenSwap/pull/596) | All 17 sites behave the same and share `TswapCore.ShortId.Of`, one new public method. The 16-hex prefix and full-stamp sites are left. |
+| 4, `ConflictsCommand` wrappers | none | Skipped, as instructed. |
+| 5, test one-liners | [#608](https://github.com/stevedcc/TokenSwap/pull/608) | Token-identical copies only; six copies that differ stay and are listed. |
+| 6, test occurrence counters | [#609](https://github.com/stevedcc/TokenSwap/pull/609) | 17 copies share `TextCount.Count`. Ten of them, in a commit of their own, match the helper only for a non-empty search text, which is all any call site passes; drop that commit for the strict reading. The overlapping counter stays apart. |
+| 7, repo-root walk-up | [#597](https://github.com/stevedcc/TokenSwap/pull/597) | The five named copies use `MarkdownLinks.RepoRoot()`. Four other walk-ups differ and stay. |
+| 8, `RecoveryKeyFrom` | [#598](https://github.com/stevedcc/TokenSwap/pull/598) | All five copies use the shared one. They differed from it when the key header is missing (a copy went on with the first line; the shared one fails the test). No test reaches that path. |
+| 9, unused `ITestOutputHelper` | [#599](https://github.com/stevedcc/TokenSwap/pull/599) | Removed from the four classes. |
+
+### Section 2, medium risk
+
+| Finding | Pull request | Result |
+|---|---|---|
+| 18, tests that return early when privileged | [#615](https://github.com/stevedcc/TokenSwap/pull/615) | `NonRootFact`, `NonRootTheory` and `LinuxNonRootFact` beside `UnixNonRootFact`; 41 tests converted, so a privileged run reports them skipped, not passed. Four stay, where the check is only part of the test. `AGENTS.md` still tells authors to return early; that line needs the owner's edit. |
+| 10, broker unlock and read | [#612](https://github.com/stevedcc/TokenSwap/pull/612), stacked on #602 | One `WithUnlockedVault` for the three reads. The order of unlock, read, checks and zeroing is tabled before and after in the pull request; three new tests observe the zeroing. One difference: an allocation failure for `ReadMany`'s result now zeroes the key, where it did not before. |
+| 11, pending-request `Config` | [#610](https://github.com/stevedcc/TokenSwap/pull/610) | One `SavePendingRequest`; ten new cases pin every field of the written config first. |
+| 12, RNG prompt (Slot and Init) | [#611](https://github.com/stevedcc/TokenSwap/pull/611), stacked on #610 | One `AskRngMode`; 17 new cases pin the question and its answers first. `migrate` is untouched. |
+| 13, banners | [#616](https://github.com/stevedcc/TokenSwap/pull/616) | Tests only. No site had a byte-exact test; all 13 now have one (the survey had counted 12). The refactor was not made: `BannerAlignmentTests` requires the literals in source and fails without them, and its assertions were not to be edited. The owner decides whether the new tests replace that scan; the full conversion (13 sites, one `Banner.Write`) was tried and passes the new tests. |
+| 14, `FlushAll` | none | Skipped, as instructed. |
+| 15, client frame read | [#607](https://github.com/stevedcc/TokenSwap/pull/607) | One `TryReadFrameAsync` for both clients (the copies are asynchronous, not synchronous as finding 15 said). 16 new cases pin the broken-frame paths first, which had no test. |
+| 16, temporary file name | [#603](https://github.com/stevedcc/TokenSwap/pull/603) | Both inline names come from `TemporaryName`, with `ReplaceCalls.Real` so a test seam can't steer them. |
+| 19, `Fact` pairs | none | Skipped, as instructed. |
+
+### Finding 17, member by member
+
+Pull request [#606](https://github.com/stevedcc/TokenSwap/pull/606) deletes the two clear cases and their eleven
+tests. The rest stay.
+
+A member is deleted only when all four hold: no production caller; live code does its job; no brief or doc relies
+on it; its tests test nothing else. The evidence is a search of the whole repository for each name and `git log -S`
+over the full history. `TswapCore` is not a published library, so being public settles nothing.
+
+
+| Member | Production callers | Tests that use it (count) | Verdict | Why |
+|---|---|---|---|---|
+| `Redact.RedactLine` | None since a3a7c95b (July 2026): `StreamRedactor` was its last caller and took its own replacement list. | `RedactTests.RedactLine_*` (5) | **delete** | Its own five-line loop, reached by nothing; `run` output is masked by the stream matcher and files by `RedactProcessor`. Brief T30 already lists it as "used by tests only". |
+| `GenerationGuard.IsStale` / `CheckNotStale` | None, ever (added 3b36f7e6, July 2026, for #118). | `GenerationGuardTests` (6, the whole class) | **delete** | They compare a record generation counter that T6 item 1 (e09c6042) removed from the format; T6 decision 6 chose "any difference", which is `CheckUnchanged` (`RecordVaultStore`, tested by `StaleWriteGuardTests`). One caveat: `docs/design/multi-machine-keying.md` still lists a *keyring* generation counter under the unbuilt revocation step; it names neither member, and `CheckNotStale`'s message is about record origins. |
+| `DurableFileWriter` (class) | None; every durable write calls `DirectoryOwnerMatcher.WriteDurable` directly. | `DurableFileWriterTests` (6), one comment in `RecordDirectoryScannerTests` | keep | A wrapper over the live `WriteDurable`, and its six tests are the only direct tests of that primitive's basic contract (overwrite, no temp file left, empty file); `docs/multi-machine.md` cites the file for the durability claim. Settled by: retarget the tests at `WriteDurable`, repoint the doc, then delete. |
+| `Validation.SubstituteTokensInArgs` | None since 9f17db73 (November 2026): `run` calls `SubstituteAllTokensInArgs`. | `ValidationTests.SubstituteTokensInArgs_*` (6) | keep | A wrapper over the live method; five of its tests are the only unit tests of plain `{{name}}` substitution into argv (raw value, no shell quoting, #75). Settled by: retarget the tests, then delete. Note that the wrapper's own NUL refusal throws `Exception` where the live one throws `TswapException`. |
+| `Validation.GetBlockedCommand` | None since f6112f88 (October 2026, #105): `run` calls `GetBlockedInvocation`. | `ValidationTests.GetBlockedCommand_*` (6) | keep | It reads the live `BlockedCommands` set, and its tests are the only ones that pin `cat`, `tee` and `printf` as blocked and the match as case-insensitive: part of the exfiltration argument. Settled by: the same six cases against `GetBlockedInvocation`, then delete. |
+| `VaultView.IsBurned` | None, ever (5fa743af, T16-S2 task 4). | `FieldSecretCheckTests.BurnedSecretValue_Checked` (1, as a precondition) | keep | Removing it means editing a test of live code, and the T16 stage 2 plan specifies it as part of `VaultView`. Settled by: the owner dropping it from that plan. |
+| `SecretRecordCodec.OpenValue` | None, ever (8e678f7c, T16-S1 task 4); the store opens a version through `SecretEntry.DecryptValue`. | `SecretRecordCodecV3Tests` (2: `OpenValue_DecryptsOneVersion`, and as the oracle in `EncodeFromMetadata_OpaqueSections_NeverOpened`) | keep | Brief T16-S1 specifies it, and both tests are part of format 3's argument that one value opens without the others and that the encoder never opens a section. |
+| `AgentProtocol.ReadFrameAsync` | None (1fc78440, T17 task 10); the clients read a frame inline. | `AgentProtocolTests` (3), `AgentServerTests` (1) | keep | Finding 15's pull request (#607) shares a new `TryReadFrameAsync` beside it, since the clients must tell a closed stream from a truncated one without an exception; `ReadFrameAsync` stays as the throwing form that the server-side tests use. Settled by: deciding whether those four tests move to `TryReadFrameAsync`. |
+| `RecordVaultStore.OwnedByAnotherWarning` | None (e7878571, T36 task 2); production calls `LooseModeTexts.OwnedByAnother`, which this forwards to. | `RecordVaultLooseModesTests.AFileOfAnotherUser_IsLeftAsItIs_WithAWarning` (1, as the expected text) | keep | A one-line forwarder, but removing it means editing an assertion in a test of live code. Settled by: allowing that one-line test edit (`LooseModeTexts` is internal and visible to the tests). |
+| `BrokerNative.GetDumpable` | None, and no test. | 0 | keep | Owner's decision. Brief T17 (task 11) names it as the check for the `agent serve` hardening test, which is not written. |
+
+### Finding 20: flag policy
+
+No code. [#605](https://github.com/stevedcc/TokenSwap/pull/605) adds `docs/flag-policy-proposal.md`: a repeated flag
+is a usage error, and a value flag never takes `--x` as its value. It lists 49 rows over 48 command and flag pairs
+that would change, each read in the parser and most run against a built binary. Three points for the owner:
+- The lenient cases do harm today. For example `broker route add … --secret --path --path /` stores a route whose
+  secret is `{{--path}}`, and `extract --prefix --json` takes `--json` as the prefix.
+- The rule reverses two earlier rulings: brief T75 made `tocomment --dry-run` repeatable, and brief B6 copied that
+  for `check --plaintext`.
+- Whether the global `-v`/`--verbose` is exempt is left open.
+
+### Section 2, high risk
+
+| Finding | Pull request | Result |
+|---|---|---|
+| 21, long methods | none | Skipped, as instructed. |
+| 22, `InstallScript` | [#613](https://github.com/stevedcc/TokenSwap/pull/613) | The duplicate was two pieces, the clean-up trap and `install_binary` (29 lines); both are now constants put into both templates. A golden test pins 93 generated scripts by length and SHA-256, written first on the unmodified code; dumps of every variant before and after are identical under `diff -r`. Hashes were computed on Linux only. |
+
+### Reviewer findings rejected
+
+Each is contradicted by tests that pass; the reasoning is in the pull request.
+- #614: MiMo expected `CryptographicException` for a null key; .NET 11 throws `ArgumentNullException`.
+- #609: GLM read `Split("")` as splitting on white space; the `Split(string)` overload returns the whole text.
+- #613: GLM expected a 94th empty line from a raw string literal's last line break; the literal has none.
+- #616: GLM expected `CompareOrdinal` to throw past the end; MiMo expected a second banner from the guided `init`.
+
+GLM ran with its thinking mode off for #613, #614, #615 and #616: with it on, the answer did not arrive within the
+output budget. #615 was reviewed by GLM from the diff and `PlatformFacts.cs`, not from every changed file whole.
+
+### Found on the way, not fixed
+
+- `AGENTS.md` ("Sudo-refusal tests") tells authors to return early when privileged; with #615 it should name
+  `[NonRootFact]`.
+- `docs/multi-machine.md` cites `DurableFileWriter.cs` for the durable write; the code that does it is
+  `DirectoryOwnerMatcher.WriteDurable` in `TswapCore/FileOwnership.cs`.
+- `names`, `burned` and `list` ignore unknown options (`names --bogus` exits 0); `get`, `add`, `delete`, `apply`,
+  `redact`, `export` and plain `migrate` ignore extra arguments.
+- `create --x` makes a secret named `--x`, which `get` reads but `ingest`, `rotate`, `field`, `conflicts` and
+  `restore` refuse as a name.
+- `Validation.SubstituteTokensInArgs`, which only tests call, refuses a NUL value with a plain `Exception` where the
+  live method throws `TswapException`.
+- A binary path that contains one of `InstallScript`'s placeholder names is rewritten by the later replacements. It
+  needs a folder of exactly that name; #613's golden test pins today's result.
+- `StretchedPasswordTests.Stretch_UnderOneSecond` (category `Perf`) missed its wall-clock budget once on the loaded
+  container.
