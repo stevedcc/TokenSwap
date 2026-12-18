@@ -14,8 +14,7 @@ public sealed class IngestCommand : ICliCommand
         // Fields first: a field value or --by label of "--rotate" is not the flag.
         using var fields = ValueCommandFields.Take(args, () => new UsageException($"<source> | {ctx.Prefix} ingest [--rotate] <name>"), out args);
         // Brief T6 decision 7: --rotate writes a newer version of an existing secret.
-        var rotate = args.Contains("--rotate");
-        args = args.Where(a => a != "--rotate").ToArray();
+        var rotate = CliArgs.Consume(ref args, "--rotate");
         if (args is not [var name] || name.StartsWith("--"))
             throw new UsageException($"<source> | {ctx.Prefix} ingest [--rotate] <name>");
 

@@ -1828,10 +1828,7 @@ public sealed partial class SlotCommand : ICliCommand
         var stagedUsage = $"{ctx.Prefix} {StagedMergeForm}";
         var (stagedArgs, stagedId, expect) = SplitStaged(args, stagedUsage);
         var (rest, withRecoveryKey) = SplitRecoveryKeyFlag(stagedArgs);
-        var yes = rest.Contains("--yes");
-        var positional = rest.Where(a => a != "--yes").ToArray();
-        if (rest.Count(a => a == "--yes") > 1)
-            throw new UsageException(stagedId is null ? usage : stagedUsage);
+        var (positional, yes) = CliArgs.TakeFlag(rest, "--yes", stagedId is null ? usage : stagedUsage);
         if (stagedId is not null && (positional.Length != 0 || withRecoveryKey))
             throw new UsageException(stagedUsage +
                 "\n--staged takes no file and no --recovery-key-stdin: the receipt is the staged one, and the vault opens with this machine's hardware.");

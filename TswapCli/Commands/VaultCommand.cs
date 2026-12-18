@@ -48,9 +48,8 @@ public sealed partial class VaultCommand : ICliCommand
         if (args is ["move", ..])
             return Move(ctx, args);
         var (rest, withRecoveryKey) = SlotCommand.SplitRecoveryKeyFlag(args);
-        var yes = rest.Contains("--yes");
-        var positional = rest.Where(a => a != "--yes").ToArray();
-        if (positional is not ["merge", var otherArg] || otherArg.StartsWith("--") || rest.Count(a => a == "--yes") > 1)
+        var (positional, yes) = CliArgs.TakeFlag(rest, "--yes", usage);
+        if (positional is not ["merge", var otherArg] || otherArg.StartsWith("--"))
             throw new UsageException(usage);
         var c = ctx.Console;
 

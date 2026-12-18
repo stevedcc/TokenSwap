@@ -46,8 +46,8 @@ public sealed partial class VaultCommand
     private static int Move(CommandContext ctx, string[] args)
     {
         var usage = $"{ctx.Prefix} vault move <new-folder> [--yes]";
-        var yes = args.Contains("--yes");
-        if (args.Count(a => a == "--yes") > 1 || args.Where(a => a != "--yes").ToArray() is not ["move", var targetArg] || targetArg.StartsWith("--"))
+        var (positional, yes) = CliArgs.TakeFlag(args, "--yes", usage);
+        if (positional is not ["move", var targetArg] || targetArg.StartsWith("--"))
             throw new UsageException(usage);
 
         // A classic vault is refused when the store opens (WorksOnClassicVault is false); no config.json at all is

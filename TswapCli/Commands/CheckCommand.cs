@@ -15,8 +15,7 @@ public sealed class CheckCommand : ICliCommand
     {
         var json = JsonFlag.Consume(ref args);
         // Brief B6 (D10): --plaintext anywhere, repeated or not; then exactly one path, which doesn't start with --.
-        var plaintext = args.Contains("--plaintext");
-        args = [.. args.Where(a => a != "--plaintext")];
+        var plaintext = CliArgs.Consume(ref args, "--plaintext");
         if (args is not [var path] || path.StartsWith("--", StringComparison.Ordinal))
             throw new UsageException($"{ctx.Prefix} check [--plaintext] <path> [--json]");
 
