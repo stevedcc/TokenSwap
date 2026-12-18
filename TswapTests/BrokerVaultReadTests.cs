@@ -83,6 +83,69 @@ public class BrokerVaultReadTests : IDisposable
         Assert.Throws<BrokerUnlockException>(() => new VaultBrokerSecretSource(store, Unlocker(new byte[32])).Read("s0"));
     }
 
+    // The vault key itself can't be seen from outside the three reads (the unlocker hands out a fresh array each
+    // time), so the zeroing is pinned on the one helper all three run through.
+
+    [UnixFact]
+    public void WithUnlockedVault_ZeroesTheKey_OnceTheReadHasReturned()
+    {
+        var store = RecordVault(1);
+        byte[]? seen = null;
+        var wasUsable = false;
+
+        var value = UnlockedVaultRead.WithUnlockedVault(store, Unlocker(), password: null, TimeSpan.FromSeconds(5), key =>
+        {
+            seen = key;
+            wasUsable = key.AsSpan().ContainsAnyExcept((byte)0);
+            return UnlockedVaultRead.ReadRecord(store, "s0", key);
+        });
+
+        Assert.Equal("value-0", Encoding.UTF8.GetString(value!));
+        Assert.True(wasUsable);
+        Assert.Equal(new byte[seen!.Length], seen);
+    }
+
+    [UnixFact]
+    public void WithUnlockedVault_ZeroesTheKey_WhenTheReadThrows_AfterTheReadsOwnCleanUp()
+    {
+        var store = RecordVault(1);
+        byte[]? seen = null;
+        var usableInTheReadsCatch = false;
+        var thrown = new InvalidOperationException("the read failed");
+
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            UnlockedVaultRead.WithUnlockedVault<int>(store, Unlocker(), password: null, TimeSpan.FromSeconds(5), key =>
+            {
+                seen = key;
+                try
+                {
+                    throw thrown;
+                }
+                catch
+                {
+                    // ReadMany's clean-up of what it had read runs here: the key is zeroed only after it.
+                    usableInTheReadsCatch = key.AsSpan().ContainsAnyExcept((byte)0);
+                    throw;
+                }
+            }));
+
+        Assert.Same(thrown, ex); // not an unlock failure, and not wrapped
+        Assert.True(usableInTheReadsCatch);
+        Assert.Equal(new byte[seen!.Length], seen);
+    }
+
+    [UnixFact]
+    public void WithUnlockedVault_AFailedUnlock_NeverRunsTheRead()
+    {
+        var store = RecordVault(1);
+        var ran = false;
+
+        Assert.Throws<BrokerUnlockException>(() =>
+            UnlockedVaultRead.WithUnlockedVault(store, Unlocker(new byte[32]), password: null, TimeSpan.FromSeconds(5), _ => ran = true));
+
+        Assert.False(ran);
+    }
+
     [UnixFact]
     public void Serve_OnAClassicVault_RefusesToStart_NamingTheMigration()
     {
