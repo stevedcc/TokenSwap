@@ -69,6 +69,69 @@ public sealed class FrozenCopyTests(ITestOutputHelper output)
         Assert.True(failures.Count == 0, string.Join("\n", failures));
     }
 
+    /// <summary>
+    /// The 22 shared declarations of the brief, by name. <see cref="FrozenCopy.Shared"/> is the one source of both tests above,
+    /// so a changed list must fail here: a name added or dropped against this fixed list, or a file or range that differs
+    /// from FROZEN.md's table.
+    /// </summary>
+    private static readonly string[] SharedNames =
+    [
+        "RuleHits", "TableRow", "TableCell", "ItemAction", "Silencers", "ItemReasons", "Judgement", "ScalarContext", "CommentJudgement",
+        "ExtractRequest", "ScannedFile", "ItemSource", "ExtractItem", "ProvisionalItem", "ExtractNote", "ExtractSuggestion", "WouldAttach",
+        "ExtractScanResult", "ExtractScan.JudgedFile", "ExtractScan.ScalarJudgement", "SettingShapes.Target", "SettingShapes.AttachVerdict",
+    ];
+
+    /// <summary>
+    /// MiMo's final review M2: the shared list is pinned. Exactly the 22 declarations of <see cref="SharedNames"/>, in that
+    /// order, and FROZEN.md's shared table names the same files, declarations and lines as <see cref="FrozenCopy.Shared"/>.
+    /// </summary>
+    [Fact]
+    public void TheSharedList_IsTheBriefsTwentyTwo_AndFrozenMdsTable()
+    {
+        Assert.Equal(22, FrozenCopy.Shared.Count);
+        Assert.Equal(SharedNames, FrozenCopy.Shared.Select(d => d.Name));
+        var md = MarkdownLinks.ReadText(Path.Combine(MarkdownLinks.RepoRoot(), FrozenCopy.CopyFolder, "FROZEN.md"));
+        var section = md[md.IndexOf("## Shared declarations", StringComparison.Ordinal)..];
+        section = section[..section.IndexOf("\n## ", 3, StringComparison.Ordinal)];
+        var rows = System.Text.RegularExpressions.Regex.Matches(section, @"^\| (\S+\.cs) \| `([^`]+)`[^|]*\| (\d+)-(\d+) \|$",
+                System.Text.RegularExpressions.RegexOptions.Multiline)
+            .Select(m => new SharedDeclaration(m.Groups[1].Value, m.Groups[2].Value, int.Parse(m.Groups[3].Value), int.Parse(m.Groups[4].Value)))
+            .ToList();
+        Assert.Equal(FrozenCopy.Shared, rows);
+    }
+
+    /// <summary>
+    /// MiMo's final review M2: each shared range is exactly one declaration at the base: its first line starts its doc
+    /// comment after a blank line, the line after its last is blank, and its text declares its name. A range widened into a
+    /// neighbour (or narrowed off its doc comment or closing brace) fails, naming it.
+    /// </summary>
+    [FrozenBaseFact]
+    public void EachSharedRange_IsExactlyItsDeclaration_AtTheBase()
+    {
+        var failures = new List<string>();
+        foreach (var group in FrozenCopy.Shared.GroupBy(d => d.File))
+        {
+            var lines = FrozenCopy.BaseText($"{FrozenCopy.LiveFolder}/{group.Key}").Split('\n');
+            foreach (var d in group)
+            {
+                var first = lines[d.First - 1];
+                var indent = first[..(first.Length - first.TrimStart().Length)];
+                var name = d.Name[(d.Name.LastIndexOf('.') + 1)..];
+                var body = lines[(d.First - 1)..d.Last];
+                var declares = body.Count(l => System.Text.RegularExpressions.Regex.IsMatch(l,
+                    $@"^{indent}(public|internal)\b[\w ]*\b(class|record|enum)\s+{name}\b"));
+                var opens = body.Count(l => l.StartsWith(indent, StringComparison.Ordinal) && l.Length > indent.Length && !char.IsWhiteSpace(l[indent.Length])
+                    && !l.TrimStart().StartsWith("///", StringComparison.Ordinal) && !l.TrimStart().StartsWith('[') && !l.TrimStart().StartsWith('{')
+                    && !l.TrimStart().StartsWith('}'));
+                if (!first.TrimStart().StartsWith("///", StringComparison.Ordinal) || lines[d.First - 2].Trim().Length != 0
+                    || lines[d.Last].Trim().Length != 0 || declares != 1 || opens != 1)
+                    failures.Add($"{d}: not exactly one declaration (doc comment first {first.TrimStart().StartsWith("///", StringComparison.Ordinal)}, " +
+                                 $"blank before {lines[d.First - 2].Trim().Length == 0}, blank after {lines[d.Last].Trim().Length == 0}, declares {declares}, top-level lines {opens})");
+            }
+        }
+        Assert.True(failures.Count == 0, string.Join("\n", failures));
+    }
+
     /// <summary>The first differing line (1-based, in the copy) and both texts, or null when equal.</summary>
     private static string? FirstDifference(string expected, string actual)
     {

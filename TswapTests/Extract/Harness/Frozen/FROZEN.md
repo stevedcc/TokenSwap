@@ -15,19 +15,19 @@ edits, and [FrozenCopyTests](../FrozenCopyTests.cs) proves it on every run that 
 
 ## The frozen files
 
-The eight files B6b-2 and B6b-3 restructure, all in `TswapCore/Extract/`, each copied here under the same name into
-the namespace `TswapTests.Extract.Harness.Frozen` (lines at the base, then in the copy):
+The eight files B6b-2 and B6b-3 restructure, all in `TswapCore/Extract/` (the live path), each copied here under the
+same name into the namespace `TswapTests.Extract.Harness.Frozen` (the links are the copies):
 
-| File | Base | Copy |
-|------|-----:|-----:|
-| [Detection.cs](../../../../TswapCore/Extract/Detection.cs) | 473 | 362 |
-| [Exclusions.cs](../../../../TswapCore/Extract/Exclusions.cs) | 326 | 328 |
-| [SettingShapes.cs](../../../../TswapCore/Extract/SettingShapes.cs) | 675 | 658 |
-| [ExtractScan.cs](../../../../TswapCore/Extract/ExtractScan.cs) | 1013 | 777 |
-| [ExtractConversion.cs](../../../../TswapCore/Extract/ExtractConversion.cs) | 207 | 210 |
-| [EnvEntries.cs](../../../../TswapCore/Extract/EnvEntries.cs) | 130 | 132 |
-| [ElsewhereScan.cs](../../../../TswapCore/Extract/ElsewhereScan.cs) | 242 | 245 |
-| [EmbeddedConfig.cs](../../../../TswapCore/Extract/EmbeddedConfig.cs) | 139 | 141 |
+| Copy | Live file | Lines at the base | Lines in the copy |
+|------|-----------|------------------:|------------------:|
+| [Detection.cs](Detection.cs) | `TswapCore/Extract/Detection.cs` | 473 | 362 |
+| [Exclusions.cs](Exclusions.cs) | `TswapCore/Extract/Exclusions.cs` | 326 | 328 |
+| [SettingShapes.cs](SettingShapes.cs) | `TswapCore/Extract/SettingShapes.cs` | 675 | 658 |
+| [ExtractScan.cs](ExtractScan.cs) | `TswapCore/Extract/ExtractScan.cs` | 1013 | 777 |
+| [ExtractConversion.cs](ExtractConversion.cs) | `TswapCore/Extract/ExtractConversion.cs` | 207 | 210 |
+| [EnvEntries.cs](EnvEntries.cs) | `TswapCore/Extract/EnvEntries.cs` | 130 | 132 |
+| [ElsewhereScan.cs](ElsewhereScan.cs) | `TswapCore/Extract/ElsewhereScan.cs` | 242 | 245 |
+| [EmbeddedConfig.cs](EmbeddedConfig.cs) | `TswapCore/Extract/EmbeddedConfig.cs` | 139 | 141 |
 
 Everything in them that is not a shared declaration (below) is copied: methods, fields, and nested types of any
 visibility (`SettingShapes.Settings`, `SettingShapes.Reviver`, `ExtractConversion.Resolved`, `ExtractConversion.FileScalars`,
@@ -63,6 +63,13 @@ them and shared code consumes them. Lines at the base, doc comment included (`Fr
 | ExtractScan.cs | `ExtractScan.ScalarJudgement` (nested) | 715-753 |
 | SettingShapes.cs | `SettingShapes.Target` (nested) | 184-194 |
 | SettingShapes.cs | `SettingShapes.AttachVerdict` (nested) | 196-204 |
+
+**The list is pinned.** `FrozenCopy.Shared` is the one source of both fidelity tests, so a range widened or narrowed
+there could pass them silently (two adjacent ranges widened into each other remove the same lines). So
+`FrozenCopyTests.TheSharedList_IsTheBriefsTwentyTwo_AndFrozenMdsTable` requires exactly these 22 names, in this order
+(a fixed list in the test), and this table's files, names and lines to equal `FrozenCopy.Shared` (it reads the table);
+and `EachSharedRange_IsExactlyItsDeclaration_AtTheBase` requires each range at the base to be one declaration: a doc
+comment first after a blank line, a blank line after it, and one declaration line, of its name.
 
 These are exactly the brief's list (`Detection.cs:5-117` and `ExtractScan.cs:5-197` split into their declarations);
 no further one was found: no other nested type of the frozen files is named by a non-frozen production file or by the
@@ -147,6 +154,12 @@ Any other existing file stays unchanged unless its brief says otherwise; tests a
 Moving a declaration verbatim, keeping its fully qualified name, counts as unchanged. This can be checked with
 `git diff --name-only <base>...HEAD`, and the shared declarations inside the frozen files with
 `TheSharedDeclarations_AreUnchanged`.
+
+**The style trial is shared.** The plan's style trial (`ExtractPlan` over `MarkerFill.FillInserted` and
+`JsonMarkerFill.FillInserted`; `TswapCore/Extract/ExtractPlan.cs`, `TswapCore/Markers/MarkerFill.cs`,
+`TswapCore/Markers/JsonMarkerFill.cs`) is shared code: both sides call the live one, so the differential cannot see a
+change to it. That decides it for B6b-2 and B6b-3: the style trial stays a pass outside the table ((b) in B6b's terms)
+unless a later brief freezes it first.
 
 ## The allowed edits
 
