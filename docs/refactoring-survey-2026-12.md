@@ -274,20 +274,20 @@ Not run for any of them: E2E, the hardware suites (YubiKey, TPM, Secure Enclave)
 | 3, short ids | [#596](https://github.com/stevedcc/TokenSwap/pull/596) | All 17 sites behave the same and share `TswapCore.ShortId.Of`, one new public method. The 16-hex prefix and full-stamp sites are left. |
 | 4, `ConflictsCommand` wrappers | none | Skipped, as instructed. |
 | 5, test one-liners | [#608](https://github.com/stevedcc/TokenSwap/pull/608) | Token-identical copies only; six copies that differ stay and are listed. |
-| 6, test occurrence counters | [#609](https://github.com/stevedcc/TokenSwap/pull/609) | 17 copies share `TextCount.Count`. Ten of them, in a commit of their own, match the helper only for a non-empty search text, which is all any call site passes; drop that commit for the strict reading. The overlapping counter stays apart. |
+| 6, test occurrence counters | [#609](https://github.com/stevedcc/TokenSwap/pull/609) | The seven copies spelled `Split(part).Length - 1` share `TextCount.Count`, and `Survivors` loses its local copy of its class's counter. A commit that moved ten more (other spellings, the same result only for a non-empty search text) is reverted on the branch at the owner's request: only strictly equivalent copies are merged. The overlapping counter stays apart. |
 | 7, repo-root walk-up | [#597](https://github.com/stevedcc/TokenSwap/pull/597) | The five named copies use `MarkdownLinks.RepoRoot()`. Four other walk-ups differ and stay. |
-| 8, `RecoveryKeyFrom` | [#598](https://github.com/stevedcc/TokenSwap/pull/598) | All five copies use the shared one. They differed from it when the key header is missing (a copy went on with the first line; the shared one fails the test). No test reaches that path. |
+| 8, `RecoveryKeyFrom` | [#598](https://github.com/stevedcc/TokenSwap/pull/598) | All five copies use the shared one. They differed from it when the key header is missing (a copy went on with the first line; the shared one fails the test). No test on main reaches that path; `RecoveryKeyFromTests` in the PR now does, with the output of `init --no-recovery`, and shows both behaviours. |
 | 9, unused `ITestOutputHelper` | [#599](https://github.com/stevedcc/TokenSwap/pull/599) | Removed from the four classes. |
 
 ### Section 2, medium risk
 
 | Finding | Pull request | Result |
 |---|---|---|
-| 18, tests that return early when privileged | [#615](https://github.com/stevedcc/TokenSwap/pull/615) | `NonRootFact`, `NonRootTheory` and `LinuxNonRootFact` beside `UnixNonRootFact`; 41 tests converted, so a privileged run reports them skipped, not passed. Four stay, where the check is only part of the test. `AGENTS.md` still tells authors to return early; that line needs the owner's edit. |
+| 18, tests that return early when privileged | [#615](https://github.com/stevedcc/TokenSwap/pull/615) | `NonRootFact`, `NonRootTheory` and `LinuxNonRootFact` beside `UnixNonRootFact`; 41 tests converted, so a privileged run reports them skipped, not passed. Four stay, where the check is only part of the test. `AGENTS.md`'s "Sudo-refusal tests" paragraph is updated in the same PR. |
 | 10, broker unlock and read | [#612](https://github.com/stevedcc/TokenSwap/pull/612), stacked on #602 | One `WithUnlockedVault` for the three reads. The order of unlock, read, checks and zeroing is tabled before and after in the pull request; three new tests observe the zeroing. One difference: an allocation failure for `ReadMany`'s result now zeroes the key, where it did not before. |
 | 11, pending-request `Config` | [#610](https://github.com/stevedcc/TokenSwap/pull/610) | One `SavePendingRequest`; ten new cases pin every field of the written config first. |
 | 12, RNG prompt (Slot and Init) | [#611](https://github.com/stevedcc/TokenSwap/pull/611), stacked on #610 | One `AskRngMode`; 17 new cases pin the question and its answers first. `migrate` is untouched. |
-| 13, banners | [#616](https://github.com/stevedcc/TokenSwap/pull/616) | Two commits. First, tests: no site had a byte-exact test, and all 13 now have one (the survey had counted 12). Then one `Banner.Write` for all 13. `BannerAlignmentTests`' source scan required the literals in source, so with the owner's go-ahead a test of the helper's rows replaces it. |
+| 13, banners | [#616](https://github.com/stevedcc/TokenSwap/pull/616) | Two commits. First, tests: no site had a byte-exact test, and all 13 now have one (the survey had counted 12). Then one `Banner.Write` for all 13. `BannerAlignmentTests`' source scan required the literals in source, so with the owner's go-ahead a test of the helper's rows replaces it, and a third commit adds a guard that fails on a box corner or side in any `TswapCli` source file but the helper's. |
 | 14, `FlushAll` | none | Skipped, as instructed. |
 | 15, client frame read | [#607](https://github.com/stevedcc/TokenSwap/pull/607) | One `TryReadFrameAsync` for both clients (the copies are asynchronous, not synchronous as finding 15 said). 16 new cases pin the broken-frame paths first, which had no test. |
 | 16, temporary file name | [#603](https://github.com/stevedcc/TokenSwap/pull/603) | Both inline names come from `TemporaryName`, with `ReplaceCalls.Real` so a test seam can't steer them. |
@@ -348,8 +348,6 @@ output budget. #615 was reviewed by GLM from the diff and `PlatformFacts.cs`, no
 
 ### Found on the way, not fixed
 
-- `AGENTS.md` ("Sudo-refusal tests") tells authors to return early when privileged; with #615 it should name
-  `[NonRootFact]`.
 - `docs/multi-machine.md` cites `DurableFileWriter.cs` for the durable write; the code that does it is
   `DirectoryOwnerMatcher.WriteDurable` in `TswapCore/FileOwnership.cs`.
 - `names`, `burned` and `list` ignore unknown options (`names --bogus` exits 0); `get`, `add`, `delete`, `apply`,
