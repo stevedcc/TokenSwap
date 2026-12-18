@@ -154,6 +154,48 @@ public sealed class CheckMarkerWordTests : IDisposable
         Assert.Equal(1, r.Exit);
     }
 
+    /// <summary>
+    /// A file's name is the caller's text too (Unix allows ESC and LF in one): the text report prints its path on one
+    /// line with each control character as '?', as <c>check --plaintext</c> does. Every other line, the exit code and
+    /// the JSON report, which escapes control characters itself and keeps the name, stay as they were.
+    /// </summary>
+    [UnixFact("Windows refuses a control character in a file name")]
+    public void ControlCharactersInAFileName_PrintedSafely()
+    {
+        const string name = "a\u001b[2J\nb.yaml";
+        var path = _m.PathOf(name);
+        var r = Check(name, "k: \"\"  # tswap: pin\n");
+
+        var shown = Path.Combine(Path.GetDirectoryName(path)!, "a?[2J?b.yaml");
+        Assert.Equal($"\n{shown}:\n  ✓ pin (line 1)\n\nSummary: 1 ok, 0 warning(s), 0 missing\n", r.Text);
+        Assert.Equal((0, 0), (r.Exit, r.JsonExit));
+        Assert.Equal(path, Prop(r.Entry, "file"));
+        var json = _m.Run("", "check", path, "--json").Out;
+        Assert.False(json.Contains('\u001b'), "no escape character in the JSON text");
+        Assert.Contains("a\\u001B[2J\\nb.yaml", json);
+    }
+
+    /// <summary>The safe form is for printing only: files are still grouped and ordered by their real paths.</summary>
+    [UnixFact("Windows refuses a control character in a file name")]
+    public void ControlCharactersInFileNames_DoNotChangeTheOrder()
+    {
+        var folder = _m.PathOf("order");
+        Directory.CreateDirectory(folder);
+        string[] names = ["x\u0001b.yaml", "x!b.yaml", "x@b.yaml"];
+        foreach (var name in names)
+            File.WriteAllText(Path.Combine(folder, name), "k: \"\"  # tswap: pin\n");
+
+        var text = _m.Run("", "check", folder).Out.ReplaceLineEndings("\n");
+
+        // The order check has always used: its own files' real paths, sorted as strings.
+        var real = names.Select(n => Path.Combine(folder, n)).OrderBy(p => p).ToList();
+        var safe = real.Select(p => p.Replace('\u0001', '?')).ToList();
+        Assert.NotEqual(safe.OrderBy(p => p), safe); // sorting the printed forms would give another order
+        Assert.Equal(
+            string.Concat(safe.Select(p => $"\n{p}:\n  ✓ pin (line 1)\n")) + "\nSummary: 3 ok, 0 warning(s), 0 missing\n",
+            text);
+    }
+
     [Fact]
     public void Burned_PrintsTheTail()
     {

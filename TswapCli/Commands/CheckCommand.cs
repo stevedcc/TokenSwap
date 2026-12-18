@@ -287,7 +287,8 @@ public sealed class CheckCommand : ICliCommand
 
         foreach (var fileGroup in byFile)
         {
-            ctx.Console.Out.WriteLine($"\n{fileGroup.Key}:");
+            // The path is the caller's text (Unix allows ESC and LF in a file name): printed as --plaintext prints it.
+            ctx.Console.Out.WriteLine($"\n{Validation.TerminalSafeLine(fileGroup.Key)}:");
             foreach (var result in fileGroup.OrderBy(r => r.Marker.LineNumber))
             {
                 switch (result.Status)
