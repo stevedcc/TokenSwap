@@ -224,13 +224,4 @@ public sealed class VaultMergeTests : IDisposable
 
         Assert.Contains("migrate --to-records", classic.Run("", "vault", "merge", _home.VaultDir!).Err);
     }
-
-    private static void CopyFolder(string from, string to)
-    {
-        Directory.CreateDirectory(to);
-        foreach (var file in Directory.GetFiles(from))
-            File.Copy(file, Path.Combine(to, Path.GetFileName(file)));
-        foreach (var dir in Directory.GetDirectories(from))
-            CopyFolder(dir, Path.Combine(to, Path.GetFileName(dir)));
-    }
 }

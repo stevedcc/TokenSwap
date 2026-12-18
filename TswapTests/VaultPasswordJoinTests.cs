@@ -24,8 +24,6 @@ public class VaultPasswordJoinTests : IDisposable
 
     private const string NoFolderText =
         "slot request --password needs the shared vault folder (its vault-password file). Enrol without the password and re-enrol this slot later, or pass --vault-dir.";
-    private const string NotThisVaultsPassword =
-        "That is not this vault's password (every slot with a password uses the same one).";
     private const string RequestDiffersText = "The password typed at 'slot request' differs; run 'slot request' again.";
 
     private readonly FleetMachine _approver;

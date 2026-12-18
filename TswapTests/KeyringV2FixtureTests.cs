@@ -185,12 +185,6 @@ public class KeyringV2FixtureTests : IDisposable
         return exit;
     }
 
-    private static byte[] UnlockOn(string dir, byte[] testKey)
-    {
-        var ctx = MachineContext(dir, testKey, new FakeConsole(), []);
-        return ctx.Unlock(ctx.Storage.LoadConfig());
-    }
-
     private static CommandContext MachineContext(string dir, byte[] testKey, FakeConsole console, string[] args)
     {
         var env = new CliEnvironment { Prefix = "tswap", ConfigDir = dir, Verbose = false, CommandArgs = args };

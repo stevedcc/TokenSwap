@@ -408,8 +408,6 @@ public class SlotStageTests : IDisposable
 
     // ------------------------------------------------------------------ usage (A2, A4)
 
-    private static readonly string GoodHash = new('a', 64);
-
     public static TheoryData<string[]> StagedUsageErrors => new()
     {
         new[] { "--staged", Id },
