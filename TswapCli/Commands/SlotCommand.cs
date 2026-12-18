@@ -196,12 +196,7 @@ public sealed partial class SlotCommand : ICliCommand
         {
             (blob, kekSlot) = YubiKeySlotEnrolment.Enrol(ctx, slotId, password: stretched);
 
-            c.Out.WriteLine("\nPassword generation entropy source:");
-            c.Out.WriteLine("  [1] System RNG  — one YubiKey touch per create (default)");
-            c.Out.WriteLine("  [2] YubiKey     — two YubiKey touches per create; hardware-primary, immune to OS RNG compromise");
-            c.Out.Write("Choose [1/2, default 1]: ");
-            var rngChoice = c.ReadLine()?.Trim();
-            var rngMode = rngChoice == "2" ? RngMode.YubiKey : RngMode.System;
+            var rngMode = YubiKeySlotEnrolment.AskRngMode(c, read: true);
 
             hwBlob = Convert.ToBase64String(blob.Encode());
             SavePendingRequest(ctx, hooks, now, requiresTouch: blob.RequiresTouch, rngMode, backend: null,

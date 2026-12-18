@@ -345,12 +345,7 @@ public sealed class InitCommand : ICliCommand
         var (blob, kekSlot) = YubiKeySlotEnrolment.Enrol(ctx, slotId, password: password?.Stretched);
         try
         {
-            c.Out.WriteLine("\nPassword generation entropy source:");
-            c.Out.WriteLine("  [1] System RNG  — one YubiKey touch per create (default)");
-            c.Out.WriteLine("  [2] YubiKey     — two YubiKey touches per create; hardware-primary, immune to OS RNG compromise");
-            c.Out.Write("Choose [1/2, default 1]: ");
-            var rngChoice = testMode ? null : c.ReadLine()?.Trim();
-            var rngMode = rngChoice == "2" ? RngMode.YubiKey : RngMode.System;
+            var rngMode = YubiKeySlotEnrolment.AskRngMode(c, read: !testMode);
 
             var backendConfig = new Config(
                 YubiKeySerials: [],
