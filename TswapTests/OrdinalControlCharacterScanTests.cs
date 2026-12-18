@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using TswapTests.Docs;
 using Xunit;
 
 namespace TswapTests;
@@ -30,18 +31,10 @@ public sealed class OrdinalControlCharacterScanTests
     private static readonly HashSet<string> Methods =
         ["Contains", "DoesNotContain", "IndexOf", "LastIndexOf", "StartsWith", "EndsWith"];
 
-    private static string RepoRoot()
-    {
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-            if (File.Exists(Path.Combine(dir.FullName, "TokenSwap.slnx")))
-                return dir.FullName;
-        throw new InvalidOperationException("TokenSwap.slnx not found above " + AppContext.BaseDirectory);
-    }
-
     [Fact]
     public void TestSources_CompareControlAndFormatCharactersOrdinally()
     {
-        var tests = Path.Combine(RepoRoot(), "TswapTests");
+        var tests = Path.Combine(MarkdownLinks.RepoRoot(), "TswapTests");
         var files = Directory.EnumerateFiles(tests, "*.cs", SearchOption.AllDirectories)
             .Select(f => Path.GetRelativePath(tests, f).Replace('\\', '/'))
             .Where(f => !f.Split('/').Any(part => part is "bin" or "obj"))

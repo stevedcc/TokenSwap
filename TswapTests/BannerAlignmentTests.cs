@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using TswapCore;
+using TswapTests.Docs;
 using Xunit;
 
 namespace TswapTests;
@@ -67,19 +68,10 @@ public sealed partial class BannerAlignmentTests : IDisposable
     [GeneratedRegex(@"""((?:[^""\\]|\\.)*)""")]
     private static partial Regex StringLiteral();
 
-    private static string RepoRoot()
-    {
-        // A copy of SecureEnclaveFactoryScanTests.RepoRoot's walk-up loop (that one is private).
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-            if (File.Exists(Path.Combine(dir.FullName, "TokenSwap.slnx")))
-                return dir.FullName;
-        throw new InvalidOperationException("TokenSwap.slnx not found above " + AppContext.BaseDirectory);
-    }
-
     [Fact]
     public void EveryBannerLiteral_IsAsWideAsItsBox()
     {
-        var cli = Path.Combine(RepoRoot(), "TswapCli");
+        var cli = Path.Combine(MarkdownLinks.RepoRoot(), "TswapCli");
         var files = Directory.EnumerateFiles(cli, "*.cs", SearchOption.AllDirectories)
             .Where(f => !Path.GetRelativePath(cli, f).Replace('\\', '/').Split('/').Any(part => part is "bin" or "obj"));
         List<string> offenders = [];
