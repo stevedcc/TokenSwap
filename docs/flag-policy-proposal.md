@@ -33,8 +33,8 @@ keeps its `tswap broker call: …` line and exit code 125.
 
 ## What would change
 
-49 command and flag pairs: 9 under rule 1, 40 under rule 2 (17 that are accepted today, 23 that are already refused
-further on and would only get a different message).
+49 rows: 9 under rule 1, 40 under rule 2 (17 that are accepted today, 23 that are already refused further on and
+would only get a different message). They are 48 distinct command and flag pairs: `broker call --socket` is in both.
 
 ### Rule 1: a repeated flag
 
@@ -166,12 +166,12 @@ positional, and no numeric flag accepts a negative number. What the rule does sh
 
 **The global `-v`/`--verbose`.** It has no usage line of its own, repeating it is harmless, and `SplitGlobalFlags`
 also runs before start-up (`CommandRegistry.PrintsSecretValues`). Either exempt it, as `--help` is, or pick the
-wording for it: that is the one decision this proposal leaves open. Exempting it brings the count to 48.
+wording for it: that is the one decision this proposal leaves open. Exempting it brings the count to 48 rows (47 pairs).
 
 **Scripts that repeat a flag.** They start to fail with exit code 1 instead of running: most likely a wrapper that
-adds `--json` or `--dry-run` to a call that already has it. None was found in this repository (docs, `contrib/`,
-`evals/`, the skill); scripts outside it can't be searched. It needs a line in the release notes. An agent gets the
-usage line back, which names the form to use.
+adds `--json` or `--dry-run` to a call that already has it. No command line in this repository's tracked files
+(the tests aside) repeats one; scripts outside it can't be searched. It needs a line in the release notes. An agent
+gets the usage line back, which names the form to use.
 
 **Earlier rulings it reverses.** Brief T75 (#496) made `tocomment`'s `--dry-run` repeatable "as `--rotate`", and brief
 B6 (D10) copied that for `check --plaintext`; the code comments in `ToCommentCommand`, `CheckCommand` and
