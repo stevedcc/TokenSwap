@@ -6,7 +6,24 @@ namespace TswapCore.Fingerprints;
 /// Brief T16-S1 (ruling 7): one confirmed occurrence of a variant of an indexed value in a text.
 /// <paramref name="IsPrevious"/> is true for the value a rotation replaced (<c>name:previous</c>).
 /// </summary>
-public sealed record FingerprintHit(string Name, bool IsPrevious, VariantKind Kind, int Start, int Length);
+public sealed record FingerprintHit(string Name, bool IsPrevious, VariantKind Kind, int Start, int Length)
+{
+    /// <summary>
+    /// The order hits are reported in: by start, the longer first, then by name (ordinal), the current value before the
+    /// previous one, and by variant kind.
+    /// </summary>
+    internal static int ScanOrder(FingerprintHit x, FingerprintHit y)
+    {
+        var cmp = x.Start.CompareTo(y.Start);
+        if (cmp != 0) return cmp;
+        cmp = y.Length.CompareTo(x.Length);
+        if (cmp != 0) return cmp;
+        cmp = string.CompareOrdinal(x.Name, y.Name);
+        if (cmp != 0) return cmp;
+        cmp = x.IsPrevious.CompareTo(y.IsPrevious);
+        return cmp != 0 ? cmp : x.Kind.CompareTo(y.Kind);
+    }
+}
 
 /// <summary>
 /// Brief T16-S1 (ruling 7): finds indexed values in a text from their fingerprints alone, without
@@ -98,17 +115,7 @@ public sealed class FingerprintIndex
             }
         }
 
-        hits.Sort(static (x, y) =>
-        {
-            var cmp = x.Start.CompareTo(y.Start);
-            if (cmp != 0) return cmp;
-            cmp = y.Length.CompareTo(x.Length);
-            if (cmp != 0) return cmp;
-            cmp = string.CompareOrdinal(x.Name, y.Name);
-            if (cmp != 0) return cmp;
-            cmp = x.IsPrevious.CompareTo(y.IsPrevious);
-            return cmp != 0 ? cmp : x.Kind.CompareTo(y.Kind);
-        });
+        hits.Sort(FingerprintHit.ScanOrder);
         return hits;
     }
 

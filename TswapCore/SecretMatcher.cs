@@ -665,11 +665,6 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
             }
             selected = [.. taken.Values];
         }
-        int LineOf(int at)
-        {
-            var index = lineStarts.BinarySearch(at);
-            return index >= 0 ? index : ~index - 1;
-        }
         List<MultiLineOccurrence> found = [];
         foreach (var span in selected)
         {
@@ -684,7 +679,7 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
             var markerEnd = end;
             if (!atLineBreak && ConsumedMarker.Match(content[..lineEnd], end) is { Success: true } marker)
                 markerEnd = end + marker.Length;
-            found.Add(new MultiLineOccurrence(start, end, markerEnd, LineOf(start), LineOf(end - 1), span.Token, atLineBreak));
+            found.Add(new MultiLineOccurrence(start, end, markerEnd, LineIndex(lineStarts, start), LineIndex(lineStarts, end - 1), span.Token, atLineBreak));
         }
         // Brief T60, R26 "Once" (code review t4r2, MiMo F4): as on the line path, two occurrences of values a merge set aside
         // whose spans (with their quotes) are equal are one, of the ordinally first token.
@@ -754,11 +749,6 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
             raw.Add(i);
         }
         var viewText = view.ToString();
-        int LineOf(int at)
-        {
-            var index = lineStarts.BinarySearch(at);
-            return index >= 0 ? index : ~index - 1;
-        }
         // An occurrence's span without its edge whitespace, with its quotes or without them, comparable with a net hit's
         // (a value may hold the quotes itself).
         bool SameSpan(int start, int end, int hitStart, int hitEnd)
@@ -782,7 +772,7 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
             var (start, end) = (raw[hit.Start], raw[hit.Start + hit.Length - 1] + 1);
             if (index.IsShortValue(hit) && !TokenBoundary.IsDelimited(content, start, end - start))
                 continue;
-            var (first, last) = (LineOf(start), LineOf(end - 1));
+            var (first, last) = (LineIndex(lineStarts, start), LineIndex(lineStarts, end - 1));
             if (first == last)
                 continue;
             var token = hit.IsPrevious ? hit.Name + SecretsDb.PreviousSuffix : hit.Name;
@@ -827,8 +817,15 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
         }
     }
 
+    /// <summary>The 0-based line holding offset <paramref name="at"/>, given each line's start offset in order.</summary>
+    private static int LineIndex(List<int> lineStarts, int at)
+    {
+        var index = lineStarts.BinarySearch(at);
+        return index >= 0 ? index : ~index - 1;
+    }
+
     /// <summary>The whitespace the stripped variant removes (<see cref="SecretVariants"/>): CR, LF, space, tab.</summary>
-    private static bool IsStripped(char c) => c is '\r' or '\n' or ' ' or '\t';
+    private static bool IsStripped(char c) => SecretVariants.IsStrippedWhitespace(c);
 
     /// <summary>
     /// The raw spans of one-line reports, keyed by reference (two equal records are two reports), for the safety net's fold.
