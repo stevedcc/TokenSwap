@@ -74,11 +74,9 @@ public sealed class VaultReindexTests : IDisposable
         }
     }
 
-    [Fact]
+    [NonRootFact]
     public void Reindex_RequiresSudo()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // the refusal can't happen when the test runner is elevated (Windows CI)
         V2Vault();
         var before = Files(_m.VaultDir!);
         _m.Sudo = false;

@@ -25,11 +25,9 @@ public class BrokerCommandTests : IDisposable
     private static readonly string[] AddLane =
         ["broker", "socket", "add", "lane1", "--uids", "100999,200000-265535", "--routes", "github", "--socket-dir", "/run/tswap-broker", "--uid-only"];
 
-    [UnixFact("the broker is Unix only")]
+    [UnixNonRootFact("the broker is Unix only, and RequireSudo lets root through, so its refusal can only be seen as a user")]
     public void WithoutSudo_ConfigChangesAreRefused_AndNothingIsWritten()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // only meaningful when this process is unprivileged (Windows CI runs elevated)
         if (OperatingSystem.IsWindows())
             return; // broker is Unix only
         _m.Sudo = false;
@@ -44,11 +42,9 @@ public class BrokerCommandTests : IDisposable
         Assert.Empty(Directory.GetFiles(_m.Dir));
     }
 
-    [UnixFact("the broker is Unix only")]
+    [UnixNonRootFact("the broker is Unix only, and RequireSudo lets root through, so its refusal can only be seen as a user")]
     public void WithoutSudo_AnExistingFileIsLeftUnchanged()
     {
-        if (Environment.IsPrivilegedProcess || OperatingSystem.IsWindows())
-            return;
         _m.Ok("", AddGithub);
         var before = File.ReadAllBytes(BrokerJson);
         _m.Sudo = false;
@@ -229,12 +225,10 @@ public class BrokerCommandTests : IDisposable
         Assert.Equal(before, File.ReadAllBytes(BrokerJson));
     }
 
-    [UnixFact]
+    [UnixNonRootFact]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public void EditLock_ThatCantBeCreated_EACCES_IsAnErrorNamingTheFile()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // root creates the file anyway
         File.SetUnixFileMode(_m.Dir, UnixFileMode.UserRead | UnixFileMode.UserExecute); // 0500: no new files
         try
         {

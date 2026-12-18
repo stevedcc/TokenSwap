@@ -979,11 +979,9 @@ public class BrokerTemplateConfigTests : IDisposable
 
     // ------------------------------------------------------------------ the CLI (decision 9)
 
-    [UnixFact("the broker is Unix only")]
+    [UnixNonRootFact("the broker is Unix only, and RequireSudo lets root through, so its refusal can only be seen as a user")]
     public void WithoutSudo_TemplateChangesAreRefused_AndNothingIsWritten()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // only meaningful when this process is unprivileged
         using var m = new FleetMachine("tplcfg");
         var file = Path.Combine(_root, "deploy.json");
         File.WriteAllText(file, Template());

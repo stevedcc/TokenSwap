@@ -59,6 +59,24 @@ internal static class PlatformFacts
 
     public static string? SkipHere(PlatformRequirement requirement, string? why) => SkipReason(requirement, Current, why);
 
+    /// <summary>The default why of <see cref="NonRootFactAttribute"/> and <see cref="NonRootTheoryAttribute"/>.</summary>
+    public const string SudoRefusalWhy = "RequireSudo lets a privileged process through, so its refusal can't be seen";
+
+    /// <summary>The default why of <see cref="UnixNonRootFactAttribute"/>.</summary>
+    public const string FileModesWhy = "file permissions don't bind root";
+
+    /// <summary>
+    /// Null when the process isn't <paramref name="privileged"/>; otherwise the skip reason, which names who runs the
+    /// test on <paramref name="platform"/> (a non-root user; on Windows, a process that isn't elevated) and
+    /// <paramref name="why"/>.
+    /// </summary>
+    public static string? NonRootSkipReason(bool privileged, TestPlatform platform, string why) =>
+        !privileged ? null
+        : platform is TestPlatform.Windows ? $"Runs in a non-elevated process only: {why}"
+        : $"Runs as a non-root user only: {why}";
+
+    public static string? NonRootSkipHere(string why) => NonRootSkipReason(Environment.IsPrivilegedProcess, Current, why);
+
     /// <summary>
     /// Null where ConPTY exists (Windows 10 1809, build 17763, or later); otherwise the skip reason, naming
     /// <paramref name="windowsVersion"/>.
@@ -82,8 +100,33 @@ public sealed class UnixFactAttribute : FactAttribute
 public sealed class UnixNonRootFactAttribute : FactAttribute
 {
     public UnixNonRootFactAttribute(string? why = null) =>
-        Skip = PlatformFacts.SkipHere(PlatformRequirement.Unix, why)
-               ?? (Environment.IsPrivilegedProcess ? $"Runs as a non-root user only: {why ?? "file permissions don't bind root"}" : null);
+        Skip = PlatformFacts.SkipHere(PlatformRequirement.Unix, why) ?? PlatformFacts.NonRootSkipHere(why ?? PlatformFacts.FileModesWhy);
+}
+
+/// <summary>
+/// Survey finding 18: a fact that runs in an unprivileged process on every platform. Skipped, with a reason, under root
+/// and in an elevated Windows process (Windows CI), instead of returning early and reporting Passed (#181). The default
+/// why is the sudo refusal, which a privileged process never gets.
+/// </summary>
+public sealed class NonRootFactAttribute : FactAttribute
+{
+    public NonRootFactAttribute(string? why = null) => Skip = PlatformFacts.NonRootSkipHere(why ?? PlatformFacts.SudoRefusalWhy);
+}
+
+/// <summary>Survey finding 18: the theory form of <see cref="NonRootFactAttribute"/>.</summary>
+public sealed class NonRootTheoryAttribute : TheoryAttribute
+{
+    public NonRootTheoryAttribute(string? why = null) => Skip = PlatformFacts.NonRootSkipHere(why ?? PlatformFacts.SudoRefusalWhy);
+}
+
+/// <summary>
+/// Survey finding 18: a fact that runs on Linux as a non-root user. Skipped, with a reason, elsewhere and under root.
+/// The why covers both conditions, since either reason quotes it.
+/// </summary>
+public sealed class LinuxNonRootFactAttribute : FactAttribute
+{
+    public LinuxNonRootFactAttribute(string why) =>
+        Skip = PlatformFacts.SkipHere(PlatformRequirement.Linux, why) ?? PlatformFacts.NonRootSkipHere(why);
 }
 
 /// <summary>A theory that runs on Linux and macOS and is skipped on Windows.</summary>

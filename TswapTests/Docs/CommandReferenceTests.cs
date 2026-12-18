@@ -213,12 +213,9 @@ public class CommandReferenceTests
 
     private const string SudoRefusal = "command requires"; // "The '<name>' command requires sudo" (Windows: "an administrator prompt")
 
-    [UnixFact("the broker is Unix only, and Windows CI runs elevated")]
+    [UnixNonRootFact("the broker is Unix only, and RequireSudo lets root through, so its refusal can only be seen as a user")]
     public async Task SudoTableMatchesBehaviour()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // the refusal can't happen in a privileged process (AGENTS.md, sudo-refusal tests)
-
         var results = await SudoTableDrive.RunAllAsync();
 
         var rows = SudoTable(Page());

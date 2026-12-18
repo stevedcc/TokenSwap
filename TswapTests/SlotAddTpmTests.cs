@@ -35,6 +35,6 @@ public sealed class SlotAddTpmTests : IDisposable
     [Fact] public void SlotAddTpm_LegacyPairOwnSlot_Refused() => _s.LegacyPairOwnSlot_Refused();
     [Fact] public void SlotAddTpm_NoWayIn_Refused_NothingWritten() => _s.NoWayIn_Refused_NothingWritten();
     [Fact] public void SlotAddTpm_ClassicVault_Refused() => _s.ClassicVault_Refused();
-    [Fact] public void SlotAddTpm_WithoutSudo_Refused() => _s.WithoutSudo_Refused();
+    [NonRootFact] public void SlotAddTpm_WithoutSudo_Refused() => _s.WithoutSudo_Refused();
     [Fact] public void SlotAddTpm_RecoveryKeyStdin_Works() => _s.RecoveryKeyStdin_Works();
 }

@@ -37,7 +37,7 @@ public sealed class SlotAddSecureEnclaveTests : IDisposable
     [Fact] public void SlotAddSecureEnclave_LegacyPairOwnSlot_Refused() => _s.LegacyPairOwnSlot_Refused();
     [Fact] public void SlotAddSecureEnclave_NoWayIn_Refused_NothingWritten() => _s.NoWayIn_Refused_NothingWritten();
     [Fact] public void SlotAddSecureEnclave_ClassicVault_Refused() => _s.ClassicVault_Refused();
-    [Fact] public void SlotAddSecureEnclave_WithoutSudo_Refused() => _s.WithoutSudo_Refused();
+    [NonRootFact] public void SlotAddSecureEnclave_WithoutSudo_Refused() => _s.WithoutSudo_Refused();
     [Fact] public void SlotAddSecureEnclave_RecoveryKeyStdin_Works() => _s.RecoveryKeyStdin_Works();
 
     [Fact]

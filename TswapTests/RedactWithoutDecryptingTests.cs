@@ -212,12 +212,10 @@ public sealed class RedactWithoutDecryptingTests : IDisposable
         Assert.Empty(_values);
     }
 
-    [UnixFact]
+    [UnixNonRootFact]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public void Redact_Refusal_DoesNotOpenTheInput()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // mode 000 can't stop an administrator from opening it
         InitFormatTwo();
         _m.Ok("legacy-value-1", "ingest", "legacy");
         var file = Write("log.txt", "legacy-value-1\n");

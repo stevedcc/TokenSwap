@@ -90,11 +90,9 @@ public sealed class RotateTests : IDisposable
         Assert.Equal("v", _m.Get("taken"));
     }
 
-    [Fact]
+    [NonRootFact]
     public void WithoutSudo_RotatingABurnedSecretWorks_AnUnburnedOneRefuses_NothingWritten()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // only meaningful when this process is unprivileged (Windows CI runs elevated; see SlotCommandTests)
         _m.Ok("v1", "ingest", "burned-one");
         _m.Ok("v2", "ingest", "clean-one");
         _m.Ok("", "burn", "burned-one", "seen");

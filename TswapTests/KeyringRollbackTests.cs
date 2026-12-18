@@ -284,11 +284,9 @@ public sealed class KeyringRollbackTests : IDisposable
         Assert.Equal(bytes, File.ReadAllBytes(KeyringPath));
     }
 
-    [Fact]
+    [NonRootFact]
     public void RestoreSlots_WithoutSudo_Requires()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // only meaningful when this process is unprivileged (Windows CI runs elevated; see SlotCommandTests)
         _router.Sudo = false;
         var (exit, _, err) = _router.Run("", "vault", "restore-slots", "--yes");
         Assert.Equal(1, exit);
