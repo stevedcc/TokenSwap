@@ -25,12 +25,13 @@ today matched on both default corpora.
 
 **Frozen logic.** The eight files B6b-2/-3 will restructure: `TswapCore/Extract/Detection.cs`, `Exclusions.cs`,
 `SettingShapes.cs`, `ExtractScan.cs`, `ExtractConversion.cs`, `EnvEntries.cs`, `ElsewhereScan.cs`, `EmbeddedConfig.cs`.
-Their methods and private types are copied.
+Everything in them that is not a shared declaration (below) is copied: methods, fields, and nested types of any visibility
+(e.g. `SettingShapes.Settings`, `SettingShapes.Reviver`, `ExtractConversion.Resolved`, `FileScalars`).
 
 **Shared declarations inside frozen files.** These are not copied; the copy binds to the live ones, because the harness
 compares them and shared code consumes them:
-- `Detection.cs:5-117`: the top-level records and enums (`Judgement`, `RuleHits`, `TableRow`, `TableCell`, `ItemAction`,
-  `ScalarContext`, `CommentJudgement`, …);
+- `Detection.cs:5-117`: every top-level declaration there, records, enums and constant classes (`Judgement`, `RuleHits`,
+  `TableRow`, `TableCell`, `ItemAction`, `Silencers`, `ItemReasons`, `ScalarContext`, `CommentJudgement`, …);
 - `ExtractScan.cs:5-197`: the top-level records (`ExtractRequest`, `ScannedFile`, `ItemSource`, `ExtractItem`,
   `ExtractNote`, `ExtractSuggestion`, `WouldAttach`, `ExtractScanResult`, …), and the nested `ExtractScan.JudgedFile`
   (`:217`) and `ExtractScan.ScalarJudgement` (`:716`);
@@ -43,7 +44,8 @@ mechanically (every reference from a non-frozen production file into the eight).
 (`Target`, `AttachVerdict`, `AttachFieldName`); `TswapCli/AttachLocationRead.cs:126,185-196` (`Target`, `ScalarAt`,
 `HoldsMarker`, `LocationVerdict`, `AttachTargets`); `TswapCli/ExtractReportTemplates.cs:99,227` (`NoTargetNote`,
 `ConvertOption`); `TswapCli/Commands/ExtractCommand.cs:710,723,819` (`Detection.IsKubernetesDataPath`,
-`EmbeddedConfig.Reason`). B6b-2/-3 keep each one's signature and behaviour (they may move it, keeping its fully qualified
+`EmbeddedConfig.Reason`). Also list, separately, the existing tests that call frozen members (e.g. `DetectionTests`,
+`ConvertTests`, `ElsewhereTests`, `EnvEntriesTests`), since they constrain renames in B6b-2/-3 too. B6b-2/-3 keep each one's signature and behaviour (they may move it, keeping its fully qualified
 name, or forward it).
 
 **Shared files.** Every other file. Default-deny, so it can be checked with `git diff --name-only`: B6b-2/-3 may change
@@ -104,8 +106,8 @@ files hold the fix, in its own commit, with the base in `FROZEN.md` and the fide
   fidelity bug in the copy: fix the copy, never the live code.
 - **Blind spots.** List in `FROZEN.md` every part of the frozen code the differential can't see, each with the existing
   tests that cover it today, so B6b-2/-3's reviewers know where it is silent. At least:
-  - real-run-only code: the settle block (`ExtractScan.cs:399-428`: `AttachTentatively`, `AttachFields.Plan`, revert,
-    `Withdraw`) and the real-run refusal (`:226-227`);
+  - real-run-only code: the settle block (`ExtractScan.cs:399-428`: `AttachTentatively`, `AttachFields.Plan`, revert),
+    `AttachFields.Withdraw` (`:446`; `Attached` items never occur in a dry run) and the real-run refusal (`:226-227`);
   - attach entries and operator attach rules (the generator writes neither; `SimVault.cs:86` throws), so verdicts under
     an entry, `ExtractConversion.NamedVerdicts` and `SettingShapes.LocationVerdict` are not compared;
   - the `-v` explanation (`ExtractScan.cs:502-596`): the projection reads only a silenced value's hits, row and
