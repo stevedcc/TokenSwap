@@ -6,7 +6,6 @@ using TswapCore.Vault;
 using TswapCore.Vault.Fido2;
 using TswapCore.VaultPassword;
 using Xunit;
-using static TswapTests.TextCount;
 
 namespace TswapTests;
 
@@ -148,7 +147,7 @@ public class SlotAddFido2Tests : IDisposable
         // Each operation: a PIN at the terminal and a touch.
         Assert.Equal([(true, PinPrompt(SerialA)), (true, PinPrompt(SerialA))], _terminal.Reads);
         // The touch line is a notice: stderr (final review, task 7 ruling).
-        Assert.Equal(2, Count(stderr, Fido2SlotEnrolment.TouchLine));
+        Assert.Equal(2, CountOf(stderr, Fido2SlotEnrolment.TouchLine));
         Assert.DoesNotContain(Fido2SlotEnrolment.TouchLine, stdout);
         Assert.Equal(2, _fido2.DevicePinCalls.Count);
     }
@@ -162,14 +161,14 @@ public class SlotAddFido2Tests : IDisposable
         _terminal = new FakeTerminal(Pin, Pin);
         var console = new FakeConsole("");
         List<int> touchLinesAtEachRead = [];
-        _terminal.OnRead = () => touchLinesAtEachRead.Add(Count(console.ErrorText, Fido2SlotEnrolment.TouchLine));
+        _terminal.OnRead = () => touchLinesAtEachRead.Add(CountOf(console.ErrorText, Fido2SlotEnrolment.TouchLine));
         string[] args = ["slot", "add", "--fido2"];
 
         var exit = CliRunner.Run(Context(console, args), args);
 
         Assert.True(exit == 0, console.ErrorText);
         Assert.Equal([0, 1], touchLinesAtEachRead);
-        Assert.Equal(2, Count(console.ErrorText, Fido2SlotEnrolment.TouchLine));
+        Assert.Equal(2, CountOf(console.ErrorText, Fido2SlotEnrolment.TouchLine));
     }
 
     [Fact]
@@ -692,7 +691,7 @@ public class SlotAddFido2Tests : IDisposable
         Assert.Empty(_terminal.Reads); // no set-PIN question, no PIN prompt: Windows' dialog asks
         Assert.Equal([FakeFido2Op.MakeCredential, FakeFido2Op.GetHmacSecret], Ops());
         Assert.All(_fido2.Calls, c => Assert.Null(c.Key));
-        Assert.Equal(2, Count(stderr, Fido2SlotEnrolment.WindowsTouchLine));
+        Assert.Equal(2, CountOf(stderr, Fido2SlotEnrolment.WindowsTouchLine));
         Assert.DoesNotContain(Fido2SlotEnrolment.WindowsTouchLine, stdout);
         Assert.DoesNotContain(Fido2SlotEnrolment.TouchLine, stdout + stderr);
         var (slot, blob) = Fido2Slot();
@@ -816,6 +815,14 @@ public class SlotAddFido2Tests : IDisposable
 
     private static string LastLine(string text) =>
         text.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries)[^1];
+
+    private static int CountOf(string text, string part)
+    {
+        var count = 0;
+        for (var i = text.IndexOf(part, StringComparison.Ordinal); i >= 0; i = text.IndexOf(part, i + part.Length, StringComparison.Ordinal))
+            count++;
+        return count;
+    }
 
     /// <summary>
     /// Brief T32 (#320): FIDO2 key A has a password slot, the folder's vault-password file is gone, and key B is to get

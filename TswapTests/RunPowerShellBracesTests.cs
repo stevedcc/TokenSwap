@@ -3,7 +3,6 @@ using TswapCli.Commands;
 using TswapCore;
 using Xunit;
 using static TswapTests.RecordVaultTestSupport;
-using static TswapTests.TextCount;
 
 namespace TswapTests;
 
@@ -122,7 +121,7 @@ public sealed class RunPowerShellBracesTests : IDisposable
         Assert.Equal(
             "Warning: the argument {other} looks like the token {{other}} with one pair of braces removed, as PowerShell " +
             "does to an unquoted token; it is passed on as it is. Quote it: '{{other}}'.", warning);
-        Assert.Equal(1, Count(stderr, warning));
+        Assert.Equal(1, Occurrences(stderr, warning));
         Assert.DoesNotContain(DbValue, stdout);
         Assert.DoesNotContain(DbValue, stderr);
     }
@@ -156,5 +155,13 @@ public sealed class RunPowerShellBracesTests : IDisposable
 
         Assert.Contains("in PowerShell quote each argument holding a token", text);
         Assert.Contains(@".\deploy.ps1 '{{secret-name}}'", text);
+    }
+
+    private static int Occurrences(string text, string part)
+    {
+        var count = 0;
+        for (var i = text.IndexOf(part, StringComparison.Ordinal); i >= 0; i = text.IndexOf(part, i + part.Length, StringComparison.Ordinal))
+            count++;
+        return count;
     }
 }

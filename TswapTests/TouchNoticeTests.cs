@@ -2,7 +2,6 @@ using TswapCore;
 using TswapCore.Keyring;
 using TswapCore.Vault;
 using Xunit;
-using static TswapTests.TextCount;
 
 namespace TswapTests;
 
@@ -23,6 +22,14 @@ public class TouchNoticeTests : IDisposable
     private readonly FleetMachine _m = new("touch", SimulatedYubiKeyService.WithKeys(SerialA, SerialB));
 
     public void Dispose() => _m.Dispose();
+
+    private static int Count(string text, string part)
+    {
+        var count = 0;
+        for (var i = text.IndexOf(part, StringComparison.Ordinal); i >= 0; i = text.IndexOf(part, i + part.Length, StringComparison.Ordinal))
+            count++;
+        return count;
+    }
 
     private (int Exit, string Out, string Err) Init(int serial, bool? touch)
     {

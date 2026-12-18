@@ -3,7 +3,6 @@ using TswapCore;
 using TswapCore.Keyring;
 using Xunit;
 using static TswapTests.RecordVaultTestSupport;
-using static TswapTests.TextCount;
 
 namespace TswapTests;
 
@@ -211,5 +210,13 @@ public sealed class RunMinimumDecryptionTests : IDisposable
         Assert.Equal(1, _pty.Starts);
         Assert.Contains(Path.GetFileName(path), err);
         Assert.Equal([(FileName("s"), Metadata("s").Version)], _values);
+    }
+
+    private static int Count(string text, string value)
+    {
+        var count = 0;
+        for (var i = text.IndexOf(value, StringComparison.Ordinal); i >= 0; i = text.IndexOf(value, i + value.Length, StringComparison.Ordinal))
+            count++;
+        return count;
     }
 }

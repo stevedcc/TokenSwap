@@ -7,7 +7,6 @@ using TswapCore.Vault;
 using TswapCore.VaultPassword;
 using Xunit;
 using static TswapTests.RecordVaultTestSupport;
-using static TswapTests.TextCount;
 
 namespace TswapTests;
 
@@ -60,6 +59,14 @@ public sealed class GuidedInitTests : IDisposable
     {
         Assert.False(File.Exists(m.ConfigPath), "config.json was written");
         Assert.False(Directory.Exists(VaultFolder(m)), "the vault folder was written");
+    }
+
+    private static int Count(string text, string part)
+    {
+        var n = 0;
+        for (var i = text.IndexOf(part, StringComparison.Ordinal); i >= 0; i = text.IndexOf(part, i + part.Length, StringComparison.Ordinal))
+            n++;
+        return n;
     }
 
     private static OSPlatform ThisOs() =>

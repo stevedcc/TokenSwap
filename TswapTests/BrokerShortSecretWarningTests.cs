@@ -6,7 +6,6 @@ using TswapCore.Broker;
 using TswapCore.Broker.SshAgent;
 using Xunit;
 using Xunit.Abstractions;
-using static TswapTests.TextCount;
 
 namespace TswapTests;
 
@@ -39,6 +38,14 @@ public class BrokerShortSecretWarningTests(ITestOutputHelper output) : IAsyncLif
 
     /// <summary>The text of the event line for <paramref name="name"/> (what follows the timestamp).</summary>
     private static string EventLine(string name) => "tswap-broker event " + BrokerLog.Escape(Message(name), 1024);
+
+    private static int Count(string log, string text)
+    {
+        var n = 0;
+        for (var i = log.IndexOf(text, StringComparison.Ordinal); i >= 0; i = log.IndexOf(text, i + text.Length, StringComparison.Ordinal))
+            n++;
+        return n;
+    }
 
     private static int Warnings(BrokerHarness h) => Count(h.LogText.ToString(), " is shorter than ");
 

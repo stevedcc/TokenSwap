@@ -1,6 +1,5 @@
 using System.Text.RegularExpressions;
 using Xunit;
-using static TswapTests.TextCount;
 
 namespace TswapTests;
 
@@ -194,4 +193,6 @@ public class SecureEnclaveShimPasswordSourceTests
         Assert.DoesNotContain(".applicationPassword", body);
         Assert.Contains("-8", body);
     }
+
+    private static int Count(string text, string what) => Regex.Matches(text, Regex.Escape(what)).Count;
 }
