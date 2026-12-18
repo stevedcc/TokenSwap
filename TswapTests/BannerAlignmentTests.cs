@@ -6,7 +6,7 @@ namespace TswapTests;
 
 /// <summary>
 /// Brief T34 (#337.6): <c>init</c>'s banners line up and are in British spelling; and the one helper that writes every
-/// banner in <c>TswapCli</c> makes its rows as wide as its box.
+/// banner in <c>TswapCli</c> makes its rows as wide as its box, with a guard that no banner is written by hand outside it.
 /// </summary>
 public sealed class BannerAlignmentTests : IDisposable
 {
@@ -81,5 +81,31 @@ public sealed class BannerAlignmentTests : IDisposable
         var rows = output.ToString().Split('\n');
         Assert.Equal(["", "╔" + new string('═', width) + "╗", "║  " + title.PadRight(width - 2) + "║", "╚" + new string('═', width) + "╝", "", ""], rows);
         Assert.All(rows[1..4], row => Assert.Equal(width + 2, row.Length));
+    }
+
+    /// <summary>
+    /// A banner written by hand would escape both the helper's width and <see cref="BannerBytesTests"/>. So no source
+    /// file of <c>TswapCli</c> but the helper's may hold a box corner or side (<c>╔ ╗ ╚ ╝ ║</c>), in code or comment.
+    /// The plain rule <c>═</c> is allowed: <c>migrate</c> prints rules that are no banner.
+    /// </summary>
+    [Fact]
+    public void NoBannerIsWrittenByHand_OutsideTheHelper()
+    {
+        var cli = Path.Combine(Docs.MarkdownLinks.RepoRoot(), "TswapCli");
+        var helper = Path.Combine(cli, "Banner.cs");
+        Assert.True(File.Exists(helper), helper);
+        var separator = Path.DirectorySeparatorChar;
+
+        var offenders = Directory.EnumerateFiles(cli, "*.cs", SearchOption.AllDirectories)
+            .Where(file => file != helper
+                && !file.Contains($"{separator}bin{separator}", StringComparison.Ordinal)
+                && !file.Contains($"{separator}obj{separator}", StringComparison.Ordinal))
+            .SelectMany(file => File.ReadLines(file).Select((line, index) => (file, line, number: index + 1)))
+            .Where(at => at.line.AsSpan().IndexOfAny("╔╗╚╝║") >= 0)
+            .Select(at => $"{Path.GetRelativePath(cli, at.file)}:{at.number}: {at.line.Trim()}")
+            .ToList();
+
+        Assert.True(offenders.Count == 0, "write banners with Banner.Write:\n" + string.Join("\n", offenders));
+        Assert.Contains("╔", File.ReadAllText(helper));
     }
 }
