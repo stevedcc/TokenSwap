@@ -111,7 +111,7 @@ public sealed class ConflictsCommand : ICliCommand
 
     private static int List(CommandContext ctx, byte[] key, string? name, bool json)
     {
-        var store = ctx.Storage as RecordVaultStore ?? throw new TswapException("This command needs a record vault.");
+        var store = ctx.RecordStore;
         var origin = store.OwnOriginId();
         using var view = ctx.OpenVault(key);
         try
@@ -270,7 +270,7 @@ public sealed class ConflictsCommand : ICliCommand
 
     private static int Ack(CommandContext ctx, byte[] key, string name, string? stamp, string? by, bool windows)
     {
-        var store = ctx.Storage as RecordVaultStore ?? throw new TswapException("This command needs a record vault.");
+        var store = ctx.RecordStore;
         using var writer = ctx.OpenVaultForWrite(key);
         try
         {

@@ -63,7 +63,7 @@ public sealed class CheckCommand : ICliCommand
     private static int ExecutePlaintext(CommandContext ctx, string path, bool json)
     {
         var root = PlaintextScan.ResolveRoot(path);
-        var store = ctx.Storage as RecordVaultStore ?? throw new TswapException("This command needs a record vault.");
+        var store = ctx.RecordStore;
         var held = new HeldOutput();
         var scope = store.HoldWarnings(held, held.Hold);
         VaultView? view = null;

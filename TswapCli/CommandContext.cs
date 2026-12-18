@@ -371,16 +371,21 @@ public sealed record CommandContext(
     public VaultView OpenVault(byte[] key) => OpenVault(key, Console.Error);
 
     /// <summary>Brief B6 (D8a): <see cref="OpenVault(byte[])"/> with its load-time findings on <paramref name="warnings"/>.</summary>
-    public VaultView OpenVault(byte[] key, TextWriter warnings) => new(
-        Storage as RecordVaultStore ?? throw new TswapException("This command needs a record vault."), key, warnings);
+    public VaultView OpenVault(byte[] key, TextWriter warnings) => new(RecordStore, key, warnings);
 
     /// <summary>
     /// Brief T16-S2b: the vault as a <see cref="VaultWriter"/> for the write commands (each record
     /// read alone, from its metadata on format 3), its findings on stderr. Classic vaults were
     /// refused when the store opened, as for <see cref="OpenVault"/>.
     /// </summary>
-    public VaultWriter OpenVaultForWrite(byte[] key) => new(
-        Storage as RecordVaultStore ?? throw new TswapException("This command needs a record vault."), key, Console.Error);
+    public VaultWriter OpenVaultForWrite(byte[] key) => new(RecordStore, key, Console.Error);
+
+    /// <summary>
+    /// <see cref="Storage"/> as the record store it always is once a command runs (classic vaults were refused when
+    /// the store opened); a <see cref="TswapException"/> for any other store.
+    /// </summary>
+    internal RecordVaultStore RecordStore =>
+        Storage as RecordVaultStore ?? throw new TswapException("This command needs a record vault.");
 
     /// <summary>
     /// The key <c>create</c>/<c>rotate</c> ask for YubiKey entropy (any plugged-in key will do), chosen
