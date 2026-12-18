@@ -51,6 +51,21 @@ internal static class YubiKeySlotEnrolment
         return ctx.ChooseSerialAmong(eligible);
     }
 
+    /// <summary>
+    /// The entropy-source question of <c>init --yubikey</c> and of a YubiKey <c>slot request</c>, asked right after the
+    /// key is enrolled: only the answer "2" chooses the YubiKey. With <paramref name="read"/> false the question is
+    /// printed and no line is read (init in test mode), which gives the default. <c>migrate</c> words its own.
+    /// </summary>
+    public static RngMode AskRngMode(IConsole c, bool read)
+    {
+        c.Out.WriteLine("\nPassword generation entropy source:");
+        c.Out.WriteLine("  [1] System RNG  — one YubiKey touch per create (default)");
+        c.Out.WriteLine("  [2] YubiKey     — two YubiKey touches per create; hardware-primary, immune to OS RNG compromise");
+        c.Out.Write("Choose [1/2, default 1]: ");
+        var rngChoice = read ? c.ReadLine()?.Trim() : null;
+        return rngChoice == "2" ? RngMode.YubiKey : RngMode.System;
+    }
+
     /// <summary>A plugged-in key that can't be reached (busy, hidden) may be the one the user means: its reason, after a space ("" when none).</summary>
     public static string UnreachableNote(CommandContext ctx) =>
         ctx.YubiKeys.DescribeUnreachable() is { } why ? " " + why : "";
