@@ -287,7 +287,7 @@ Not run for any of them: E2E, the hardware suites (YubiKey, TPM, Secure Enclave)
 | 10, broker unlock and read | [#612](https://github.com/stevedcc/TokenSwap/pull/612), stacked on #602 | One `WithUnlockedVault` for the three reads. The order of unlock, read, checks and zeroing is tabled before and after in the pull request; three new tests observe the zeroing. One difference: an allocation failure for `ReadMany`'s result now zeroes the key, where it did not before. |
 | 11, pending-request `Config` | [#610](https://github.com/stevedcc/TokenSwap/pull/610) | One `SavePendingRequest`; ten new cases pin every field of the written config first. |
 | 12, RNG prompt (Slot and Init) | [#611](https://github.com/stevedcc/TokenSwap/pull/611), stacked on #610 | One `AskRngMode`; 17 new cases pin the question and its answers first. `migrate` is untouched. |
-| 13, banners | [#616](https://github.com/stevedcc/TokenSwap/pull/616) | Tests only. No site had a byte-exact test; all 13 now have one (the survey had counted 12). The refactor was not made: `BannerAlignmentTests` requires the literals in source and fails without them, and its assertions were not to be edited. The owner decides whether the new tests replace that scan; the full conversion (13 sites, one `Banner.Write`) was tried and passes the new tests. |
+| 13, banners | [#616](https://github.com/stevedcc/TokenSwap/pull/616) | Two commits. First, tests: no site had a byte-exact test, and all 13 now have one (the survey had counted 12). Then one `Banner.Write` for all 13. `BannerAlignmentTests`' source scan required the literals in source, so with the owner's go-ahead a test of the helper's rows replaces it. |
 | 14, `FlushAll` | none | Skipped, as instructed. |
 | 15, client frame read | [#607](https://github.com/stevedcc/TokenSwap/pull/607) | One `TryReadFrameAsync` for both clients (the copies are asynchronous, not synchronous as finding 15 said). 16 new cases pin the broken-frame paths first, which had no test. |
 | 16, temporary file name | [#603](https://github.com/stevedcc/TokenSwap/pull/603) | Both inline names come from `TemporaryName`, with `ReplaceCalls.Real` so a test seam can't steer them. |
@@ -340,7 +340,8 @@ Each is contradicted by tests that pass; the reasoning is in the pull request.
 - #614: MiMo expected `CryptographicException` for a null key; .NET 11 throws `ArgumentNullException`.
 - #609: GLM read `Split("")` as splitting on white space; the `Split(string)` overload returns the whole text.
 - #613: GLM expected a 94th empty line from a raw string literal's last line break; the literal has none.
-- #616: GLM expected `CompareOrdinal` to throw past the end; MiMo expected a second banner from the guided `init`.
+- #616, first commit: GLM expected `CompareOrdinal` to throw past the end; MiMo expected a second banner from the
+  guided `init`. Both said OK to the two commits together.
 
 GLM ran with its thinking mode off for #613, #614, #615 and #616: with it on, the answer did not arrive within the
 output budget. #615 was reviewed by GLM from the diff and `PlatformFacts.cs`, not from every changed file whole.
