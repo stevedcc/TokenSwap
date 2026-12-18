@@ -13,9 +13,8 @@ public sealed record RecordedSshSession(string Name, string ClientKeyPem, string
 /// the protocol checks where <c>sshd</c> can't run (CI without it, macOS): items 1 and 2's parsers
 /// read real frames, and the bind and sign succeed exactly as in the live run.
 /// </summary>
-public class SshAgentRecordedFramesTests(Xunit.Abstractions.ITestOutputHelper output) : IAsyncLifetime
+public class SshAgentRecordedFramesTests : IAsyncLifetime
 {
-    private readonly Xunit.Abstractions.ITestOutputHelper _output = output;
     private readonly SshAgentHarness _h = new();
 
     public Task InitializeAsync() => Task.CompletedTask;
