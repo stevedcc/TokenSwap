@@ -139,14 +139,10 @@ public static class BrokerControlClient
             try
             {
                 await stream.WriteAsync(frame, deadline.Token).ConfigureAwait(false);
-                var prefix = new byte[AgentProtocol.LengthPrefixSize];
-                var read = await stream.ReadAtLeastAsync(prefix, prefix.Length, throwOnEndOfStream: false, deadline.Token).ConfigureAwait(false);
-                if (read == 0)
+                (var outcome, body) = await AgentProtocol.TryReadFrameAsync(stream, deadline.Token).ConfigureAwait(false);
+                if (outcome == FrameRead.Closed)
                     return new BrokerControlAnswer.NotRunning();
-                if (read < prefix.Length)
-                    return new BrokerControlAnswer.Malformed();
-                body = new byte[AgentProtocol.DecodeLength(prefix)];
-                if (await stream.ReadAtLeastAsync(body, body.Length, throwOnEndOfStream: false, deadline.Token).ConfigureAwait(false) < body.Length)
+                if (body is null)
                     return new BrokerControlAnswer.Malformed();
             }
             catch (Exception ex) when (ex is OperationCanceledException or IOException or SocketException)
