@@ -3041,9 +3041,6 @@ public sealed partial class RecordVaultStore : IFileVaultStore
     /// <summary>Brief T36: the warning for a vault-folder path another user owns, left as it is.</summary>
     internal static string OwnedByAnotherWarning(string path) => LooseModeTexts.OwnedByAnother(path);
 
-    /// <summary>Brief T36: the warning for a path whose file system kept <paramref name="mode"/> after the change.</summary>
-    internal static string ModeKeptWarning(string path, UnixFileMode mode) => LooseModeTexts.ModeKept(path, mode);
-
     /// <summary>
     /// Brief T36 (#347): the vault folder part of the narrowing: <see cref="VaultDir"/>, its top-level files
     /// (<c>keyring</c>, <c>record-format</c>, <c>vault-password</c>, anything else there), <see cref="RecordsDir"/> and
