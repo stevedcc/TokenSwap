@@ -1,15 +1,14 @@
 using System.Security.Cryptography;
-using System.Text.RegularExpressions;
 using TswapCore;
 using Xunit;
 
 namespace TswapTests;
 
 /// <summary>
-/// Brief T34 (#337.6): <c>init</c>'s banners line up and are in British spelling; and every banner literal in
-/// <c>TswapCli</c> (side and bottom rows) is as wide as its box, including those no test prints (<c>migrate</c>'s).
+/// Brief T34 (#337.6): <c>init</c>'s banners line up and are in British spelling; and the one helper that writes every
+/// banner in <c>TswapCli</c> makes its rows as wide as its box.
 /// </summary>
-public sealed partial class BannerAlignmentTests : IDisposable
+public sealed class BannerAlignmentTests : IDisposable
 {
     private readonly List<FleetMachine> _machines = [];
 
@@ -63,64 +62,24 @@ public sealed partial class BannerAlignmentTests : IDisposable
         AssertInitBanners(m.Ok("", "init", "--fido2"));
     }
 
-    /// <summary>A regular C# string literal on one line, its text in the group (escapes left as written).</summary>
-    [GeneratedRegex(@"""((?:[^""\\]|\\.)*)""")]
-    private static partial Regex StringLiteral();
-
-    private static string RepoRoot()
+    /// <summary>
+    /// Every banner comes from <see cref="TswapCli.Banner.Write"/>, so its rows are as wide as its box by construction;
+    /// this pins that for both widths in use (40, and <c>migrate</c>'s 64). <see cref="BannerBytesTests"/> pins each
+    /// banner's bytes where a command prints it. (Until the helper, this was a scan of the banner literals in
+    /// <c>TswapCli</c>'s source.)
+    /// </summary>
+    [Theory]
+    [InlineData("✓ INITIALISATION COMPLETE", 40)]
+    [InlineData("", 40)]
+    [InlineData("tswap - Security Configuration Migration", 64)]
+    public void TheBannerHelper_WritesRowsAsWideAsItsBox(string title, int width)
     {
-        // A copy of SecureEnclaveFactoryScanTests.RepoRoot's walk-up loop (that one is private).
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-            if (File.Exists(Path.Combine(dir.FullName, "TokenSwap.slnx")))
-                return dir.FullName;
-        throw new InvalidOperationException("TokenSwap.slnx not found above " + AppContext.BaseDirectory);
-    }
+        var output = new StringWriter { NewLine = "\n" };
 
-    [Fact]
-    public void EveryBannerLiteral_IsAsWideAsItsBox()
-    {
-        var cli = Path.Combine(RepoRoot(), "TswapCli");
-        var files = Directory.EnumerateFiles(cli, "*.cs", SearchOption.AllDirectories)
-            .Where(f => !Path.GetRelativePath(cli, f).Replace('\\', '/').Split('/').Any(part => part is "bin" or "obj"));
-        List<string> offenders = [];
-        List<string> checkedSides = [];
-        List<string> checkedBottoms = [];
-        foreach (var file in files)
-        {
-            string? top = null;
-            var lineNumber = 0;
-            foreach (var line in File.ReadLines(file))
-            {
-                lineNumber++;
-                foreach (Match match in StringLiteral().Matches(line))
-                {
-                    var text = match.Groups[1].Value;
-                    var unprefixed = text.StartsWith(@"\n", StringComparison.Ordinal) ? text[2..] : text;
-                    if (unprefixed.StartsWith('╔'))
-                        top = unprefixed;
-                    else if (text.StartsWith('╚'))
-                    {
-                        // Review round 1 (M6): the bottom row too, its trailing \n removed.
-                        var bottom = text.EndsWith(@"\n", StringComparison.Ordinal) ? text[..^2] : text;
-                        var where = $"{Path.GetRelativePath(cli, file)}:{lineNumber}";
-                        checkedBottoms.Add(where);
-                        if (top is null || bottom.Length != top.Length)
-                            offenders.Add($"{where} (bottom) is {bottom.Length} characters, its box {top?.Length.ToString() ?? "missing"}");
-                    }
-                    else if (text.Length > 1 && text.StartsWith('║') && text.EndsWith('║'))
-                    {
-                        var where = $"{Path.GetRelativePath(cli, file)}:{lineNumber}";
-                        checkedSides.Add(where);
-                        if (top is null || text.Length != top.Length)
-                            offenders.Add($"{where} is {text.Length} characters, its box {top?.Length.ToString() ?? "missing"}");
-                    }
-                }
-            }
-        }
-        // The scan sees the banners at all: migrate's (no test prints it) among them.
-        Assert.Contains(checkedSides, s => s.Replace('\\', '/').StartsWith("Commands/MigrateCommand.cs:", StringComparison.Ordinal));
-        Assert.True(checkedSides.Count >= 10, $"only {checkedSides.Count} banner literals found");
-        Assert.True(checkedBottoms.Count >= 10, $"only {checkedBottoms.Count} bottom rows found");
-        Assert.Empty(offenders);
+        TswapCli.Banner.Write(output, title, width);
+
+        var rows = output.ToString().Split('\n');
+        Assert.Equal(["", "╔" + new string('═', width) + "╗", "║  " + title.PadRight(width - 2) + "║", "╚" + new string('═', width) + "╝", "", ""], rows);
+        Assert.All(rows[1..4], row => Assert.Equal(width + 2, row.Length));
     }
 }

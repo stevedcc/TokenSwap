@@ -325,9 +325,7 @@ public sealed class InitCommand : ICliCommand
     {
         var c = ctx.Console;
 
-        c.Out.WriteLine("\n╔════════════════════════════════════════╗");
-        c.Out.WriteLine("║  tswap - Keyring Initialisation        ║");
-        c.Out.WriteLine("╚════════════════════════════════════════╝\n");
+        Banner.Write(c.Out, "tswap - Keyring Initialisation");
         c.Out.WriteLine("This vault's master key (K_v) is random and wrapped by one YubiKey's slot");
         c.Out.WriteLine("(k = 1) — see docs/multi-machine.md. Add more keys later, each as its own");
         c.Out.WriteLine($"slot that opens the vault alone: {ctx.Prefix} slot add --yubikey (with sudo, or from an elevated prompt on Windows)\n");
@@ -372,9 +370,7 @@ public sealed class InitCommand : ICliCommand
                 CryptographicOperations.ZeroMemory(vaultKey); // on a failed write too (fix round 1)
             }
 
-            c.Out.WriteLine("\n╔════════════════════════════════════════╗");
-            c.Out.WriteLine("║  ✓ INITIALISATION COMPLETE             ║");
-            c.Out.WriteLine("╚════════════════════════════════════════╝\n");
+            Banner.Write(c.Out, "✓ INITIALISATION COMPLETE");
             c.Out.WriteLine($"YubiKey Serial: {blob.Serial}");
             c.Out.WriteLine(includeRecovery
                 ? "Backend: YubiKey keyring (k = 1, 2 slots: this key + recovery)"
@@ -408,9 +404,7 @@ public sealed class InitCommand : ICliCommand
         var c = ctx.Console;
         var fido2 = Fido2SlotEnrolment.Require(ctx, serial);
 
-        c.Out.WriteLine("\n╔════════════════════════════════════════╗");
-        c.Out.WriteLine("║  tswap - FIDO2 Keyring Initialisation  ║");
-        c.Out.WriteLine("╚════════════════════════════════════════╝\n");
+        Banner.Write(c.Out, "tswap - FIDO2 Keyring Initialisation");
         c.Out.WriteLine("This vault's master key (K_v) is random and wrapped by one security key's FIDO2 slot");
         c.Out.WriteLine("(k = 1): every unlock asks for the key's FIDO2 PIN and a touch. Add more keys later,");
         c.Out.WriteLine($"each as its own slot that opens the vault alone: {ctx.Prefix} slot add --fido2 (with sudo, or from an elevated prompt on Windows)\n");
@@ -440,9 +434,7 @@ public sealed class InitCommand : ICliCommand
             }
 
             var name = Fido2SlotEnrolment.EnrolledName(fido2, key, blob);
-            c.Out.WriteLine("\n╔════════════════════════════════════════╗");
-            c.Out.WriteLine("║  ✓ INITIALISATION COMPLETE             ║");
-            c.Out.WriteLine("╚════════════════════════════════════════╝\n");
+            Banner.Write(c.Out, "✓ INITIALISATION COMPLETE");
             c.Out.WriteLine($"FIDO2 key:      {name}");
             c.Out.WriteLine(includeRecovery
                 ? "Backend: FIDO2 keyring (k = 1, 2 slots: this key + recovery)"
@@ -719,11 +711,7 @@ public sealed class InitCommand : ICliCommand
         var enrolment = HardwareServices.Enrolment(backend, ctx.TestKey, ctx.OwnerScope, requirePresence);
         var hardware = backend == HardwareBackend.Tpm ? "TPM" : "Secure Enclave";
 
-        c.Out.WriteLine("\n╔════════════════════════════════════════╗");
-        c.Out.WriteLine(backend == HardwareBackend.Tpm
-            ? "║  tswap - TPM Keyring Initialisation    ║"
-            : "║  tswap - Secure Enclave Keyring Init   ║");
-        c.Out.WriteLine("╚════════════════════════════════════════╝\n");
+        Banner.Write(c.Out, backend == HardwareBackend.Tpm ? "tswap - TPM Keyring Initialisation" : "tswap - Secure Enclave Keyring Init");
         c.Out.WriteLine($"This vault's master key (K_v) is random and wrapped by this machine's {hardware}");
         c.Out.WriteLine("slot (k = 1). Other machines can join later with 'slot request/approve/accept'.\n");
         // Brief T17 ruling 15: chosen before the hardware object is made (the object needs it).
@@ -762,9 +750,7 @@ public sealed class InitCommand : ICliCommand
             CryptographicOperations.ZeroMemory(vaultKey); // on a failed write too (fix round 1)
         }
 
-        c.Out.WriteLine("\n╔════════════════════════════════════════╗");
-        c.Out.WriteLine("║  ✓ INITIALISATION COMPLETE             ║");
-        c.Out.WriteLine("╚════════════════════════════════════════╝\n");
+        Banner.Write(c.Out, "✓ INITIALISATION COMPLETE");
         c.Out.WriteLine(includeRecovery
             ? $"Backend: {hardware} keyring (k = 1, 2 slots: machine + recovery)"
             : $"Backend: {hardware} keyring (k = 1, 1 slot: machine only)");
