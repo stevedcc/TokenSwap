@@ -6,6 +6,7 @@ using TswapCore.Keyring;
 using TswapCore.Vault;
 using TswapCore.VaultPassword;
 using Xunit;
+using static TswapTests.TextCount;
 
 namespace TswapTests;
 
@@ -120,9 +121,6 @@ internal sealed class SlotAddHardwareScenarios : IDisposable
         var id = Convert.FromBase64String(M.Config.KeyringSlotId!);
         return M.Keyring.Slots.Single(s => s.SlotId.AsSpan().SequenceEqual(id));
     }
-
-    private static int Occurrences(string text, string part) =>
-        (text.Length - text.Replace(part, "", StringComparison.Ordinal).Length) / part.Length;
 
     public static string ShortId(Slot slot) => Convert.ToHexString(slot.SlotId).ToLowerInvariant()[..8];
 
@@ -342,7 +340,7 @@ internal sealed class SlotAddHardwareScenarios : IDisposable
 
         Assert.True(exit == 0, stderr);
         Assert.Equal("", M.LastConsole!.In.ReadToEnd());
-        Assert.Equal(1, Occurrences(stderr, TerminalPasswordProvider.PromptStart)); // the password asked once
+        Assert.Equal(1, Count(stderr, TerminalPasswordProvider.PromptStart)); // the password asked once
         Assert.Contains(SlotCommand.OwnSlotDeadLine(Name, ShortId(old)), stderr);
         Assert.Equal(Convert.ToBase64String(M.Keyring.Slots[^1].SlotId), M.Config.KeyringSlotId);
         Assert.Equal(SlotPasswordKind.Password, SlotPassword.Classify(M.Keyring.Slots[^1]));

@@ -4,6 +4,7 @@ using TswapCore;
 using TswapCore.Keyring;
 using Xunit;
 using static TswapTests.RecordVaultTestSupport;
+using static TswapTests.TextCount;
 
 namespace TswapTests;
 
@@ -343,13 +344,5 @@ public sealed class RunVaultRedactionTests : IDisposable
         Assert.Contains("Redaction failed", console.ErrorText);
         Assert.DoesNotContain("child output", console.ErrorText);
         Assert.DoesNotContain("token-value-1", console.ErrorText + console.OutText);
-    }
-
-    private static int Count(string text, string value)
-    {
-        var count = 0;
-        for (var i = text.IndexOf(value, StringComparison.Ordinal); i >= 0; i = text.IndexOf(value, i + value.Length, StringComparison.Ordinal))
-            count++;
-        return count;
     }
 }

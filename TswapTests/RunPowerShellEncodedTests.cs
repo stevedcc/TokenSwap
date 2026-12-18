@@ -4,6 +4,7 @@ using TswapCli.Commands;
 using TswapCore;
 using Xunit;
 using static TswapTests.RecordVaultTestSupport;
+using static TswapTests.TextCount;
 
 namespace TswapTests;
 
@@ -207,7 +208,7 @@ public sealed class RunPowerShellEncodedTests : IDisposable
         Assert.Equal(
             "Warning: PowerShell passed an unquoted token {{other}} on as a script block (-encodedCommand ...); it is " +
             "passed on as it is. Quote it: '{{other}}'.", warning);
-        Assert.Equal(1, Occurrences(stderr, warning));
+        Assert.Equal(1, Count(stderr, warning));
         var bracesWarning = RunCommand.BracesWarning("{a}");
         var bracesAt = stderr.IndexOf(bracesWarning, StringComparison.Ordinal);
         Assert.True(bracesAt >= 0 && bracesAt < stderr.IndexOf(warning, StringComparison.Ordinal), stderr);
@@ -225,13 +226,5 @@ public sealed class RunPowerShellEncodedTests : IDisposable
         Assert.Equal(1, exit);
         Assert.Equal(ErrorLine(RunCommand.NoTokensText + "\n" + RunCommand.BracesHint("{a}") + "\n" +
             RunCommand.EncodedHint(new("{b}", null))), stderr);
-    }
-
-    private static int Occurrences(string text, string part)
-    {
-        var count = 0;
-        for (var i = text.IndexOf(part, StringComparison.Ordinal); i >= 0; i = text.IndexOf(part, i + part.Length, StringComparison.Ordinal))
-            count++;
-        return count;
     }
 }
