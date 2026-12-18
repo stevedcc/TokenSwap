@@ -171,20 +171,7 @@ public static class SecretRecordCodec
         {
             span[offset++] = 0;
         }
-        span[offset++] = (byte)record.Burns.Count;
-        for (var i = 0; i < record.Burns.Count; i++)
-        {
-            offset = WriteStamp(span, offset, record.Burns[i].Version);
-            offset = WriteStamp(span, offset, record.Burns[i].Burn);
-            var reason = reasons[i];
-            BinaryPrimitives.WriteUInt16LittleEndian(span.Slice(offset, 2), reason is null ? NoReason : (ushort)reason.Length);
-            offset += 2;
-            if (reason is not null)
-            {
-                reason.CopyTo(span.Slice(offset));
-                offset += reason.Length;
-            }
-        }
+        offset = WriteBurns(span, offset, record.Burns, reasons);
 
         var header = new byte[HeaderSize];
         var h = header.AsSpan();
@@ -341,28 +328,7 @@ public static class SecretRecordCodec
             previous = new PreviousValue(previousVersion, inner.AsSpan(offset, (int)previousLength).ToArray());
             offset += (int)previousLength;
         }
-        var burnCount = inner[offset++];
-        if (burnCount > RecordMerge.MaxBurns)
-            throw new TswapException($"Malformed record: {burnCount} burns (at most {RecordMerge.MaxBurns})");
-        var burns = new List<BurnEntry>(burnCount);
-        for (var i = 0; i < burnCount; i++)
-        {
-            Need(inner, offset, 2 * StampSize + 2, "burn");
-            var burnVersion = ReadStamp(inner, offset);
-            offset += StampSize;
-            var burnStamp = ReadStamp(inner, offset);
-            offset += StampSize;
-            var reasonLength = BinaryPrimitives.ReadUInt16LittleEndian(inner.AsSpan(offset, 2));
-            offset += 2;
-            string? reason = null;
-            if (reasonLength != NoReason)
-            {
-                Need(inner, offset, reasonLength, "burn reason");
-                reason = DecodeUtf8(inner.AsSpan(offset, reasonLength), "burn reason");
-                offset += reasonLength;
-            }
-            burns.Add(new BurnEntry(burnVersion, burnStamp, reason));
-        }
+        (var burns, offset) = ReadBurns(inner, offset);
         if (inner.AsSpan(offset).ContainsAnyExcept((byte)0))
             throw new TswapException("Malformed record: non-zero bytes in the padding");
 
