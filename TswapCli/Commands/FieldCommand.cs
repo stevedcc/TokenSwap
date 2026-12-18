@@ -384,7 +384,7 @@ public sealed class FieldCommand : ICliCommand
                 if (!history)
                     continue;
                 foreach (var state in States(entry))
-                    o.WriteLine($"  {Time(state.Changed)} by {Who(state.Who)} on {Escaped(state.Who.Origin)}: " +
+                    o.WriteLine($"  {ConflictWarnings.JsonTime(state.Changed)} by {Who(state.Who)} on {Escaped(state.Who.Origin)}: " +
                                 (state.OldValue is { } value ? Quoted(value) : "removed"));
             }
             return 0;
@@ -405,11 +405,8 @@ public sealed class FieldCommand : ICliCommand
                                && (c.OldValue != entry.Value || !c.Who.Equals(entry.Who)));
 
     private static FieldHistoryEntry ToJson(FieldChange state) =>
-        new(Time(state.Changed), state.Who.User, state.Who.Elevated, state.Who.Terminal, state.Who.By, state.Who.Origin,
+        new(ConflictWarnings.JsonTime(state.Changed), state.Who.User, state.Who.Elevated, state.Who.Terminal, state.Who.By, state.Who.Origin,
             state.OldValue, Removed: state.OldValue is null);
-
-    private static string Time(Stamp stamp) =>
-        Hlc.ToDisplayDate(stamp.Hlc.PhysicalMs).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
 
     private static string Who(FieldWho who)
     {

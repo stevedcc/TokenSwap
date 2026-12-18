@@ -333,9 +333,9 @@ public sealed class ConflictsCommand : ICliCommand
 
     // ── shared display ──────────────────────────────────────────────────────────────
 
-    internal static string Time(Stamp stamp) => ConflictWarnings.Time(stamp);
+    private static string Time(Stamp stamp) => ConflictWarnings.Time(stamp);
 
-    internal static string Short(Stamp stamp) => ConflictWarnings.Short(stamp);
+    private static string Short(Stamp stamp) => ConflictWarnings.Short(stamp);
 
     private static string JsonTime(Stamp stamp) => ConflictWarnings.JsonTime(stamp);
 
