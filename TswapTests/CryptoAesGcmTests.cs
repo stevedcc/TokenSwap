@@ -8,7 +8,9 @@ namespace TswapTests;
 /// <summary>
 /// Characterisation of <see cref="Crypto"/>'s AES-256-GCM overloads: the payload layout
 /// (nonce | tag | ciphertext), a fixed vector, and that the overload without associated data is the
-/// overload with empty associated data. The vector was computed outside .NET twice (OpenSSL's
+/// overload with empty associated data. <see cref="Crypto.EncryptWithNonce"/> is the only way to give
+/// <see cref="Crypto"/> a nonce, so the fixed vector is pinned there and each public overload is compared with it
+/// for the nonce that overload drew. The vector was computed outside .NET twice (OpenSSL's
 /// AES-GCM through Python's <c>cryptography</c>, and GCM written out from NIST SP 800-38D over
 /// <c>openssl enc -aes-256-ecb</c>); both gave the bytes below.
 /// </summary>
@@ -44,6 +46,34 @@ public class CryptoAesGcmTests
     {
         Assert.Equal(Payload(TagWithoutAssociatedDataHex), Reference(Nonce, default));
         Assert.Equal(Payload(TagWithAssociatedDataHex), Reference(Nonce, AssociatedData));
+    }
+
+    [Fact]
+    public void EncryptWithNonce_OnTheFixedInputs_IsThePinnedVector()
+    {
+        Assert.Equal(Payload(TagWithoutAssociatedDataHex), Crypto.EncryptWithNonce(Plaintext, Key, Nonce, ReadOnlySpan<byte>.Empty));
+        Assert.Equal(Payload(TagWithAssociatedDataHex), Crypto.EncryptWithNonce(Plaintext, Key, Nonce, AssociatedData));
+    }
+
+    [Fact]
+    public void BothEncryptOverloads_AreEncryptWithNonce_ForTheNonceTheyDrew()
+    {
+        var plain = Crypto.Encrypt(Plaintext, Key);
+        var empty = Crypto.Encrypt(Plaintext, Key, ReadOnlySpan<byte>.Empty);
+        var withData = Crypto.Encrypt(Plaintext, Key, AssociatedData);
+
+        Assert.Equal(Crypto.EncryptWithNonce(Plaintext, Key, plain.AsSpan(0, NonceSize), ReadOnlySpan<byte>.Empty), plain);
+        Assert.Equal(Crypto.EncryptWithNonce(Plaintext, Key, empty.AsSpan(0, NonceSize), ReadOnlySpan<byte>.Empty), empty);
+        Assert.Equal(Crypto.EncryptWithNonce(Plaintext, Key, withData.AsSpan(0, NonceSize), AssociatedData), withData);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(11)]
+    [InlineData(13)]
+    public void EncryptWithNonce_ANonceOfAnotherSize_IsRefused(int size)
+    {
+        Assert.Throws<ArgumentException>(() => Crypto.EncryptWithNonce(Plaintext, Key, new byte[size], ReadOnlySpan<byte>.Empty));
     }
 
     [Fact]
