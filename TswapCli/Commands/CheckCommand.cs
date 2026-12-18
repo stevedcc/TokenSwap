@@ -266,20 +266,8 @@ public sealed class CheckCommand : ICliCommand
                 continue;
             }
             var r = row.Result!;
-            var status = r.Status switch
-            {
-                Check.SecretStatus.Ok => "ok",
-                Check.SecretStatus.Burned => "burned",
-                Check.SecretStatus.DataNotBase64 => "data-not-base64",
-                Check.SecretStatus.BadMarker => "bad-marker",
-                _ => "missing",
-            };
-            switch (r.Status)
-            {
-                case Check.SecretStatus.Ok: ok++; break;
-                case Check.SecretStatus.Burned or Check.SecretStatus.DataNotBase64: warning++; break;
-                default: missing++; break;
-            }
+            var status = JsonStatus(r.Status);
+            Count(r.Status, ref ok, ref warning, ref missing);
             entries.Add(r.Status == Check.SecretStatus.BadMarker
                 ? new CheckEntry(r.Marker.FilePath, r.Marker.LineNumber, "", status, Problem: matcher.RedactName(r.Marker.Problem ?? ""))
                 : new CheckEntry(r.Marker.FilePath, r.Marker.LineNumber, Validation.Printable(matcher.RedactName(r.Marker.SecretName)), status,
@@ -351,20 +339,8 @@ public sealed class CheckCommand : ICliCommand
 
         foreach (var r in results.OrderBy(r => r.Marker.FilePath).ThenBy(r => r.Marker.LineNumber))
         {
-            var status = r.Status switch
-            {
-                Check.SecretStatus.Ok => "ok",
-                Check.SecretStatus.Burned => "burned",
-                Check.SecretStatus.DataNotBase64 => "data-not-base64",
-                Check.SecretStatus.BadMarker => "bad-marker",
-                _ => "missing",
-            };
-            switch (r.Status)
-            {
-                case Check.SecretStatus.Ok: ok++; break;
-                case Check.SecretStatus.Burned or Check.SecretStatus.DataNotBase64: warning++; break;
-                default: missing++; break;
-            }
+            var status = JsonStatus(r.Status);
+            Count(r.Status, ref ok, ref warning, ref missing);
             entries.Add(r.Status == Check.SecretStatus.BadMarker
                 ? new CheckEntry(r.Marker.FilePath, r.Marker.LineNumber, r.Marker.Shown, status, Problem: r.Marker.Problem)
                 : new CheckEntry(r.Marker.FilePath, r.Marker.LineNumber, r.Marker.SecretName, status,
@@ -379,5 +355,26 @@ public sealed class CheckCommand : ICliCommand
         if (warning > 0)
             return 2;
         return 0;
+    }
+
+    /// <summary>A marker's <c>status</c> in the <c>--json</c> report.</summary>
+    private static string JsonStatus(Check.SecretStatus status) => status switch
+    {
+        Check.SecretStatus.Ok => "ok",
+        Check.SecretStatus.Burned => "burned",
+        Check.SecretStatus.DataNotBase64 => "data-not-base64",
+        Check.SecretStatus.BadMarker => "bad-marker",
+        _ => "missing",
+    };
+
+    /// <summary>Counts a marker's status into the <c>--json</c> report's totals: ok, a warning, or missing.</summary>
+    private static void Count(Check.SecretStatus status, ref int ok, ref int warning, ref int missing)
+    {
+        switch (status)
+        {
+            case Check.SecretStatus.Ok: ok++; break;
+            case Check.SecretStatus.Burned or Check.SecretStatus.DataNotBase64: warning++; break;
+            default: missing++; break;
+        }
     }
 }
