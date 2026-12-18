@@ -64,10 +64,12 @@ There is no linter configured.
 
 **Sudo-refusal tests** (a command refuses without sudo): mark them `[NonRootFact]` or `[NonRootTheory]`
 (`TswapTests/PlatformFacts.cs`), which skip with a reason in a privileged process (root, and Windows CI,
-which runs elevated, so the refusal can't happen there). Never return early on
-`Environment.IsPrivilegedProcess`: that reports a test as passed that checked nothing. The same holds for
-any test that needs an unprivileged process (a file root could read anyway): `[NonRootFact("why")]`,
-or `[UnixNonRootFact]` and `[LinuxNonRootFact]` where the platform matters too. Assert the
+which runs elevated, so the refusal can't happen there). Don't return early on
+`Environment.IsPrivilegedProcess` in a new test: that reports a test as passed that checked nothing. The same
+holds for any test that needs an unprivileged process (a file root could read anyway): `[NonRootFact("why")]`,
+or `[UnixNonRootFact]` and `[LinuxNonRootFact("why")]` where the platform matters too. Where only one row or
+case of a test needs it, give that case a test of its own (four older tests still return early for one case).
+Assert the
 platform-neutral "requires", not "sudo" (Windows says "requires an administrator prompt"). Run such commands with the sudo bypass off (`SudoBypass: false`, or `FleetMachine.Sudo = false`).
 
 **PTY tests**: on Linux and macOS `openpty` must exist, so the PTY harnesses in `EndToEndTests` fail (never return
