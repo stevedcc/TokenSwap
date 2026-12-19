@@ -50,8 +50,16 @@ folder still says its namespace; stage C renames both together.
 refactor before stage A moved it to `TswapCore/Markers/PlainFit.cs`. The first dependency map covered
 `TswapCore/Extract/` only and missed it. Stage B's map is made over the whole of TswapCore.
 
-**Left stale on purpose** (no line of a moved file may change in stage A): `ScannedModel.cs`'s header comment still
-says the YAML layer is in `TswapCore/Yaml`. Stage C corrects it with the namespaces.
+**Left stale on purpose.** No line of a moved file may change in stage A, so these comments in the moved files are
+now wrong or point outside the library. Stage C item 3 corrects them:
+
+- `ScannedModel.cs:5-8`: the header says the types are public because "TswapCore's internals are visible to
+  TswapTests only" and that the YAML layer "in TswapCore/Yaml stays internal". The layer is in `SecretLocator/Yaml`,
+  and the library's internals are visible to TswapCore and TswapTests.
+- `PlainScalarTypes.cs:9-10`: "private in YamlTypes" of the leading-zero pattern. The `FitsPlain` refactor before
+  stage A made `YamlTypes.LeadingZero` internal.
+- `KeyPathText.cs:7`: a cref to `OutputRedaction.KeyPath`, a TswapCore type the library cannot see.
+- `ScannedModel.cs:92`: a cref to `EnvEntries`, likewise in TswapCore.
 
 ## Stage B: the detection layer (after B6c)
 
@@ -90,9 +98,11 @@ B7 is not needed for stage B to merge. It is needed before anyone else uses the 
 1. Remove `InternalsVisibleTo TswapCore` from the library. What no longer compiles is the true interface: each member
    is made public on purpose, or its caller changes.
 2. A public-API snapshot test: the library's public surface in a checked-in text file, so a change to it is a diff.
-3. Rename the namespaces and folders to the library's own, one mechanical PR; correct the comments stage A left stale.
-4. **The target frameworks are decided here**: `net11.0` alone is enough while the library lives in this solution;
-   other hosts need more.
+3. Rename the namespaces and folders to the library's own, one mechanical PR; correct the comments stage A left stale
+   (the list under stage A).
+4. **The target frameworks** (owner's decision, 2026-12-19): while the library lives in this solution it targets
+   `net11.0`, as tswap does. When it is extracted for publication it targets LTS releases only: `net10.0`, then
+   `net12.0` when released. Nothing older, and never an STS release.
 5. XML is written against the public interface only. If it needs an internal, the interface is wrong.
 
 ## What proves "no outcome change" in a PR of this plan
