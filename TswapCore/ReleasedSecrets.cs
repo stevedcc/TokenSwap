@@ -34,3 +34,20 @@ internal static class ReleasedSecrets
         public void Dispose() => Observer.Value = previous;
     }
 }
+
+/// <summary>
+/// Zeroes <see cref="Secret"/> when disposed: a <c>using</c> declaration covers every way out of a method, where the
+/// secret is made part-way through and a <c>try</c>/<c>finally</c> would have to wrap the rest of it.
+/// </summary>
+/// <param name="what">What the buffer is, for <see cref="ReleasedSecrets.Observe"/>.</param>
+public sealed class ZeroedAtEnd(string what) : IDisposable
+{
+    /// <summary>The buffer to zero; null until there is one.</summary>
+    public byte[]? Secret { get; set; }
+
+    public void Dispose()
+    {
+        if (Secret is { } secret)
+            ReleasedSecrets.Zero(what, secret);
+    }
+}

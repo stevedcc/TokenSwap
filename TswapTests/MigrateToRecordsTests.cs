@@ -256,6 +256,39 @@ public sealed class MigrateToRecordsTests : IDisposable
         Assert.Single(SecretsBackups);
     }
 
+    // The recovery key of a converted XOR vault is made before the read-back check: a conversion that is refused there
+    // (or fails anywhere before the key is shown) zeroes it too, not only one that goes through.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheNewRecoveryKey_IsZeroed_WhetherTheConversionIsRefusedOrGoesThrough(bool refused)
+    {
+        PlainVaultWithFiftySecrets();
+        if (refused)
+            _m.MigrationSeams = new RecordMigrationSeams
+            {
+                TamperReadBack = db =>
+                {
+                    db.Secrets["secret-03"] = db.Secrets["secret-03"] with { Value = "not what was written" };
+                    return db;
+                },
+            };
+        List<(byte[] Buffer, byte[] Filled)> seen = [];
+        int exit;
+        using (TswapCore.ReleasedSecrets.Observe((what, buffer) =>
+        {
+            if (what == "migration recovery key")
+                seen.Add((buffer, [.. buffer]));
+        }))
+            (exit, _, _) = _m.Run("1\n", "migrate", "--to-records");
+
+        Assert.Equal(refused, exit != 0);
+        Assert.NotEmpty(seen);
+        Assert.Equal(32, seen[0].Filled.Length);
+        Assert.Contains(seen[0].Filled, b => b != 0);
+        Assert.All(seen, s => Assert.All(s.Buffer, b => Assert.Equal(0, b)));
+    }
+
     [Fact]
     public void AForcedMismatch_ChangesNothing()
     {

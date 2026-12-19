@@ -126,11 +126,14 @@ internal static class RecordMigration
 
         Keyring keyring;
         byte[]? recoveryPrivateKey = null;
+        // Zeroed on every way out from here: a refused read-back or a failed step leaves it as zeroed as a finished run.
+        using var recoveryKeyAtEnd = new ZeroedAtEnd("migration recovery key");
         Config newConfig;
         var origin = RecordVaultStore.NewOriginId();
         if (plainXor)
         {
             (keyring, recoveryPrivateKey) = BuildKeyringForXorVault(ctx, config, key);
+            recoveryKeyAtEnd.Secret = recoveryPrivateKey;
             newConfig = config with
             {
                 YubiKeySerials = [],
@@ -183,8 +186,7 @@ internal static class RecordMigration
             c.Out.WriteLine("\nThe converted copy checked out. Its recovery slot opens the vault without any YubiKey:");
             InitCommand.PrintRecoveryKeyBackupWarning(c, ctx.Prefix, recoveryPrivateKey, "every enrolled YubiKey");
         }
-        if (recoveryPrivateKey is not null)
-            CryptographicOperations.ZeroMemory(recoveryPrivateKey); // shown above; nothing below uses it
+        recoveryKeyAtEnd.Dispose(); // shown above; nothing below uses it
 
         // Step 3: the temp folder becomes the vault folder. The target is checked again right
         // before the rename and never deleted recursively (fix round 1, A2): absent -> rename; an
