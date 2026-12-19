@@ -64,9 +64,11 @@ public class ReleaseBuildGateTests
         var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
         var project = Path.Combine(repoRoot, "TswapCli", "TswapCli.csproj");
         // Build first, then ask for TargetPath: '-getProperty' on its own only evaluates the
-        // project and does not run the build.
-        RunDotnet(repoRoot, ["build", project, "-c", configuration]);
-        var stdout = RunDotnet(repoRoot, ["msbuild", project, $"-p:Configuration={configuration}", "-getProperty:TargetPath"]);
+        // project and does not run the build. --disable-build-servers: a build that starts a reusable MSBuild node (or the
+        // compiler server) leaves it running with this process's redirected stdout and stderr, so ReadToEnd below would
+        // wait for that node to idle out (about 15 minutes). It did on the CI runners once the build had four projects.
+        RunDotnet(repoRoot, ["build", project, "-c", configuration, "--disable-build-servers"]);
+        var stdout = RunDotnet(repoRoot, ["msbuild", project, $"-p:Configuration={configuration}", "-getProperty:TargetPath", "-nodeReuse:false"]);
 
         var targetPath = stdout.Trim();
         Assert.True(File.Exists(targetPath), $"Built assembly not found: '{targetPath}'");
