@@ -23,12 +23,6 @@
         "resolved": "1.4.1",
         "contentHash": "UXjZ80T6BfVACJWmEcz4UFZ93hwX3STKojKvVpPk3qUhubjnLwIiZMsI4Hh91HhYxC0JlatNdNrVK2wkv4O9/Q=="
       },
-      "YamlDotNet": {
-        "type": "Direct",
-        "requested": "[18.1.1, 18.1.1]",
-        "resolved": "18.1.1",
-        "contentHash": "K/mJp2XLo+4WXQqCIQmY1wBg5rUOq/sNcVUqF5jukMswYKVVzOPMVMDTBfTCOvyLIk9CXSVemJBaIMu2aDHQIg=="
-      },
       "Yubico.YubiKey": {
         "type": "Direct",
         "requested": "[1.18.1, 1.18.1]",
@@ -60,6 +54,11 @@
         "resolved": "6.0.0",
         "contentHash": "GI4jcoi6eC9ZhNOQylIBaWOQjyGaR8T6N3tC1u8p3EXfndLCVNNWa+Zp+ocjvvS3kNBN09Zma2HXL0ezO0dRfw=="
       },
+      "YamlDotNet": {
+        "type": "Transitive",
+        "resolved": "18.1.1",
+        "contentHash": "K/mJp2XLo+4WXQqCIQmY1wBg5rUOq/sNcVUqF5jukMswYKVVzOPMVMDTBfTCOvyLIk9CXSVemJBaIMu2aDHQIg=="
+      },
       "Yubico.Core": {
         "type": "Transitive",
         "resolved": "1.18.1",
@@ -75,6 +74,12 @@
         "type": "Transitive",
         "resolved": "1.18.1",
         "contentHash": "wY0h9CadqsHY39M5dg8Lx+kRl4tkiO4e+NQS7lLAt4DeT3dcR0y+8KoSRNoUOpazFGrxQPqxr/aFM7OQTvhnHA=="
+      },
+      "secretlocator": {
+        "type": "Project",
+        "dependencies": {
+          "YamlDotNet": "[18.1.1, 18.1.1]"
+        }
       }
     },
     "net11.0/linux-arm64": {

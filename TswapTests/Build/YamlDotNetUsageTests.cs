@@ -9,7 +9,7 @@ namespace TswapTests.Build;
 /// Brief T72 (#171): YamlDotNet is used for its low-level parser only. Its reflection serialiser gives trim and AOT
 /// warnings (the #171 spike measured 35) and is never referenced, so the only lines of product code that may name
 /// YamlDotNet are usings of <c>YamlDotNet.Core</c>, <c>YamlDotNet.Core.Events</c> and <c>YamlDotNet.Core.Tokens</c>
-/// (an alias allowed), in <c>TswapCore/</c> only; and the package is referenced once, by TswapCore, at the exact
+/// (an alias allowed), in <c>SecretLocator/</c> and <c>TswapCore/</c> only; and the package is referenced once, by SecretLocator, at the exact
 /// version. File reads only (<see cref="MarkdownLinks.AllTracked"/>, which also lists untracked, not ignored files);
 /// each forbidden form has a row proving the scan finds it.
 /// </summary>
@@ -20,7 +20,7 @@ public partial class YamlDotNetUsageTests
     [GeneratedRegex(@"(?<![A-Za-z0-9_])Scanner(?![A-Za-z0-9_])")]
     private static partial Regex BareScannerWord();
 
-    private const string YamlSourceFile = "TswapCore/Yaml/YamlSource.cs";
+    private const string YamlSourceFile = "SecretLocator/Yaml/YamlSource.cs";
 
     [GeneratedRegex(@"^\s*using\s+(?:[A-Za-z_][A-Za-z0-9_]*\s*=\s*)?YamlDotNet\.Core(?:\.Events|\.Tokens)?\s*;\s*$")]
     private static partial Regex ParserUsing();
@@ -55,14 +55,14 @@ public partial class YamlDotNetUsageTests
     public void ProductCode_NamesYamlDotNetOnlyInParserUsings()
     {
         var files = MarkdownLinks.AllTracked()
-            .Where(f => f.EndsWith(".cs", StringComparison.Ordinal)
-                        && (f.StartsWith("TswapCore/", StringComparison.Ordinal) || f.StartsWith("TswapCli/", StringComparison.Ordinal)))
+            .Where(f => f.EndsWith(".cs", StringComparison.Ordinal) && ProductSource.Holds(f))
             .ToList();
+        ProductSource.AssertReaches(files);
         Assert.Contains("TswapCli/Program.cs", files);
         var found = files.SelectMany(f => Violations(f, File.ReadAllText(Path.Combine(Root, f)))).ToList();
         Assert.True(found.Count == 0,
             "Product code may name YamlDotNet only in `using YamlDotNet.Core;`, `.Core.Events;` or `.Core.Tokens;` (an alias " +
-            $"allowed), in TswapCore only (brief T72): {string.Join("; ", found)}");
+            $"allowed), in SecretLocator and TswapCore only (brief T72): {string.Join("; ", found)}");
     }
 
     [Theory]
@@ -111,9 +111,9 @@ public partial class YamlDotNetUsageTests
     public void BareScanner_OnlyInYamlSource()
     {
         var files = MarkdownLinks.AllTracked()
-            .Where(f => f.EndsWith(".cs", StringComparison.Ordinal)
-                        && (f.StartsWith("TswapCore/", StringComparison.Ordinal) || f.StartsWith("TswapCli/", StringComparison.Ordinal)))
+            .Where(f => f.EndsWith(".cs", StringComparison.Ordinal) && ProductSource.Holds(f))
             .ToList();
+        ProductSource.AssertReaches(files);
         Assert.Contains(YamlSourceFile, files);
         var found = files.Where(f => f != YamlSourceFile)
             .SelectMany(f => BareScannerViolations(f, File.ReadAllText(Path.Combine(Root, f)))).ToList();
@@ -145,12 +145,12 @@ public partial class YamlDotNetUsageTests
         Assert.Empty(BareScannerViolations("TswapCore/X.cs", "namespace X;\n" + line + "\n"));
 
     [Fact]
-    public void OnlyTswapCore_ReferencesYamlDotNet_AtTheExactVersion()
+    public void OnlySecretLocator_ReferencesYamlDotNet_AtTheExactVersion()
     {
         var projects = MarkdownLinks.AllTracked().Where(f => f.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)
                                                              || f.EndsWith(".props", StringComparison.OrdinalIgnoreCase)
                                                              || f.EndsWith(".targets", StringComparison.OrdinalIgnoreCase)).ToList();
-        Assert.Contains("TswapCore/TswapCore.csproj", projects);
+        Assert.Contains("SecretLocator/SecretLocator.csproj", projects);
         var references = (
             from p in projects
             from e in XDocument.Parse(File.ReadAllText(Path.Combine(Root, p))).Descendants()
@@ -160,8 +160,8 @@ public partial class YamlDotNetUsageTests
             where name.StartsWith("YamlDotNet", StringComparison.OrdinalIgnoreCase)
             let version = (string?)e.Attribute("Version") ?? e.Elements().FirstOrDefault(v => v.Name.LocalName == "Version")?.Value
             select $"{p}: {e.Name.LocalName} {name} {version}").ToList();
-        Assert.True(references is ["TswapCore/TswapCore.csproj: PackageReference YamlDotNet [18.1.1]"],
-            "YamlDotNet is referenced once, by TswapCore/TswapCore.csproj, as Version=\"[18.1.1]\" (brief T72); found: " +
+        Assert.True(references is ["SecretLocator/SecretLocator.csproj: PackageReference YamlDotNet [18.1.1]"],
+            "YamlDotNet is referenced once, by SecretLocator/SecretLocator.csproj, as Version=\"[18.1.1]\" (brief T72); found: " +
             string.Join("; ", references));
     }
 }

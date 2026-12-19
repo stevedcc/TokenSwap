@@ -224,7 +224,7 @@ public class YamlTypesSpecTests
 }
 
 /// <summary>Brief T73 Task 3: FitsPlain (D9) and the plain-type field rule.</summary>
-public class YamlTypesFitsPlainTests
+public class PlainFitTests
 {
     public static TheoryData<string, string, bool> Rows()
     {
@@ -264,7 +264,7 @@ public class YamlTypesFitsPlainTests
     [Theory]
     [MemberData(nameof(Rows))]
     public void FitsPlain(string value, string plainType, bool fits) =>
-        Assert.True(YamlTypes.FitsPlain(value, plainType) == fits, $"FitsPlain row {plainType} → {fits}");
+        Assert.True(PlainFit.FitsPlain(value, plainType) == fits, $"FitsPlain row {plainType} → {fits}");
 
     /// <summary>The number-shaped values resolve str/str: refused by the number-shape rule, not by the resolvers.</summary>
     [Theory]

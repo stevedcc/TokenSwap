@@ -74,13 +74,11 @@
   </ItemGroup>
 
   <!--
-    Brief T72 (#171, tswap extract): YamlDotNet (aaubry/YamlDotNet, MIT, no dependencies) for its low-level parser only:
-    the Scanner and Parser with their events and tokens (TswapCore/Yaml/), which give each scalar's exact source span.
-    Its reflection serialiser gives trim and AOT warnings (the #171 spike measured 35, design/171-spike section 1) and
-    is never referenced. Pinned to an exact version (brackets); TswapTests/Build/YamlDotNetUsageTests.cs is the guard.
+    Stage A of docs/design/2026-12-secretlocator-plan.md: the YAML layer, YAML's plain-scalar typing and the two readers
+    live in SecretLocator, which also brings YamlDotNet (brief T72, #171; the package reference and its comment are there).
   -->
   <ItemGroup>
-    <PackageReference Include="YamlDotNet" Version="[18.1.1]" />
+    <ProjectReference Include="..\SecretLocator\SecretLocator.csproj" />
   </ItemGroup>
 
   <!--
