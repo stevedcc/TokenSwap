@@ -327,7 +327,7 @@ public static class SlotEnrolmentFileCodec
     private const string ApproveAgainText = "Have the request approved again. Nothing was changed.";
 
     /// <summary>The new slot's id already in the approver's keyring: approving the same request again can't help.</summary>
-    private const string RequestAgainText = "Run 'tswap slot request' again on this machine. Nothing was changed.";
+    private const string RequestAgainText = "Run 'tswap slot request' again on this machine and have the new request approved. Nothing was changed.";
 
     /// <summary>
     /// Brief T74 D2, the last check of a version 3 file: both times present and in range. The codec has no clock; the

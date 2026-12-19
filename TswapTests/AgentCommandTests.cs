@@ -720,6 +720,7 @@ public sealed class AgentCommandTests : IDisposable
         Assert.Equal("", stdout);
         Assert.Contains(text, stderr);
         Assert.DoesNotContain(TerminalPasswordProvider.PromptStart, stderr);
+        Assert.Equal(0, m.LastConsole!.Reads);
     }
 
     [Fact]

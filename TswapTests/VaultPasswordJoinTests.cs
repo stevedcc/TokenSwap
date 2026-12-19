@@ -433,7 +433,7 @@ public class VaultPasswordJoinTests : IDisposable
     // The new slot's own id already in the approver's keyring: approving the same request again can't help, so that case
     // says to request again (review of #618 round 2, GLM N4).
     [InlineData(false, "is in its slot list more than once", "Have the request approved again. Nothing was changed.")]
-    [InlineData(true, "is also in its slot list", "Run 'tswap slot request' again on this machine. Nothing was changed.")]
+    [InlineData(true, "is also in its slot list", "Run 'tswap slot request' again on this machine and have the new request approved. Nothing was changed.")]
     public void Accept_ApproveFileWithARepeatedSlotId_Refuses_BeforeAnyWriteOrBackup(bool asTheNewSlot, string expected, string next)
     {
         RequestTpmWithoutPassword();
