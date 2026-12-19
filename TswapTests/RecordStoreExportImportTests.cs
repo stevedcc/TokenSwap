@@ -99,6 +99,31 @@ public sealed class RecordStoreExportImportTests : IDisposable
 
     // ------------------------------------------------------------------ issue #311: fields (export format v3)
 
+    /// <summary>PR 618 review, item 6: the decrypted export is zeroed once it is parsed, and when it can't be parsed.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Import_ZeroesTheDecryptedExport(bool notJson)
+    {
+        var path = _m.PathOf("zeroed.json");
+        var payload = notJson ? "{ \"Secrets\": { \"cut-off" : PayloadOf(("zeroed-01", null));
+        WriteExport(path, "pass", payload);
+
+        List<(byte[] Buffer, byte[] Filled)> seen = [];
+        int exit;
+        using (ReleasedSecrets.Observe((what, buffer) =>
+        {
+            if (what == "import plaintext")
+                seen.Add((buffer, [.. buffer]));
+        }))
+            (exit, _, _) = _m.Run("pass\n", "import", path);
+
+        Assert.Equal(notJson, exit != 0);
+        var (zeroed, filled) = Assert.Single(seen);
+        Assert.Equal(Encoding.UTF8.GetBytes(payload), filled);
+        Assert.All(zeroed, b => Assert.Equal(0, b));
+    }
+
     [Fact]
     public void Export_V3_CarriesFields()
     {

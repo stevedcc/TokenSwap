@@ -278,7 +278,7 @@ public sealed partial class SlotCommand : ICliCommand
     {
         var c = ctx.Console;
         // Throws a clear TswapException on an OS without this hardware, before any output.
-        var enrolment = HardwareServices.Enrolment(backend, ctx.TestKey, ctx.OwnerScope, requirePresence);
+        var enrolment = HardwareServices.Enrolment(backend, ctx.TestKey, ctx.OwnerScope, requirePresence, ctx.Console.Error);
         var hardware = backend == HardwareBackend.Tpm ? "TPM" : "Secure Enclave";
 
         var fileStore = ctx.Storage as IFileVaultStore;
@@ -929,6 +929,13 @@ public sealed partial class SlotCommand : ICliCommand
         // Brief T17 ruling 16: the vault-password files of the request, the approve file and the target folder.
         var owner = (ctx.Storage as IFileVaultStore)?.Owner ?? DirectoryOwnerMatcher.Default;
         var targetStore = vaultDir is not null ? FolderStore(ctx, vaultDir, owner) : ctx.Storage as RecordVaultStore;
+        // Another vault's folder is refused as that, before its vault-password file is read for this vault (which would
+        // call that file unusable) and before any password or hardware is asked for.
+        if (vaultDir is not null)
+            KeyringUnion.RequireSameVault(
+                targetStore!.ReadKeyring(), new TswapCore.Keyring.Keyring(approve.KeyringFormatVersion, vaultId, approve.K, []),
+                "The shared folder's keyring");
+        var hasVaultPasswordData = false;
         var (approveVaultPassword, passwordFile) = CheckAcceptVaultPasswords(
             config, approve, targetStore, vaultId, new Slot(pendingSlotId, pendingPublicKey, [], SlotKind.Machine, pendingHwBlob));
 
@@ -990,6 +997,16 @@ public sealed partial class SlotCommand : ICliCommand
             vaultKey = RecoverySlotWrap.Unwrap(
                 wrapped, ephemeralPublicKey, pendingPrivateKey,
                 approve.KeyringFormatVersion, vaultId, approve.K, approveSlotId, aadSuffix: EnrolmentValidity.AadSuffix(approve.Times));
+
+            // The approve file's vault-password copy and the target folder's own file are outside the wrap's associated
+            // data: each must carry the key check of the K_v just unwrapped (no password needed), before anything is
+            // written, so an edited copy is never planted in a folder and a folder of another key is never joined.
+            if (approveVaultPassword is not null && !approveVaultPassword.KeyMatches(vaultKey))
+                throw new TswapException(AcceptApproveVaultPasswordNotOfKeyText);
+            var folderVaultPassword = targetStore?.ReadVaultPassword(vaultId);
+            if (folderVaultPassword is not null && !folderVaultPassword.KeyMatches(vaultKey))
+                throw new TswapException(AcceptFolderVaultPasswordNotOfKeyText);
+            hasVaultPasswordData = approveVaultPassword is not null || folderVaultPassword is not null;
 
             // Step 14: the typed password opened the pending key, so it is the request's; it must be the vault's too.
             if (passwordFile is not null && !passwordFile.Verifies(vaultKey, stretched!))
@@ -1094,7 +1111,19 @@ public sealed partial class SlotCommand : ICliCommand
             new SlotReceipt(finalKeyring.FormatVersion, finalKeyring.VaultId, finalKeyring.K, machineSlot)));
 
         c.Out.WriteLine("\n✓ Slot accepted — this machine is now enrolled in the vault's keyring.");
-        c.Out.WriteLine($"Slots in this machine's local keyring copy: {finalKeyring.Slots.Count}");
+        // The approve file's slot list is taken as it came (nothing binds it): say what this copy's keyring has now, in
+        // 'tswap slots' terms. A vault folder's keyring is a union with what was there, so that one is counted.
+        var nowSlots = KeyringAfterAccept(targetStore, finalKeyring).Slots;
+        var recoverySlots = nowSlots.Count(s => s.Kind == SlotKind.Recovery);
+        c.Out.WriteLine(
+            $"Slots in this machine's local keyring copy: {nowSlots.Count} " +
+            $"({nowSlots.Count - recoverySlots} machine, {(recoverySlots == 0 ? "no" : $"{recoverySlots}")} recovery)");
+        if (recoverySlots == 0)
+            c.Out.WriteLine(AcceptNoRecoverySlotText);
+        // The approve file's vault-password copy can be dropped on the way as well as edited: a keyring with a slot
+        // that needs the vault password, and no vault-password data from the approve file or the folder, says so.
+        if (!hasVaultPasswordData && nowSlots.Any(SlotPassword.Requires))
+            c.Out.WriteLine(AcceptNoVaultPasswordDataText);
         // Brief T24: keyed on where the keyring was written. A vault folder's keyring already has the new slot, for
         // every machine that shares it (true whether or not the folder is synced, which tswap can't know).
         if ((vaultDir ?? (ctx.Storage as RecordVaultStore)?.VaultDir) is { } folder)
@@ -1116,6 +1145,49 @@ public sealed partial class SlotCommand : ICliCommand
         c.Out.WriteLine("Until then, only this machine's copy of the vault has the new slot.");
         return 0;
     }
+
+    /// <summary>
+    /// <c>slot accept</c>: this copy's keyring holds no recovery slot. Usual for a vault made without one; otherwise the
+    /// approve file's slot list (which nothing binds) lost it on the way.
+    /// </summary>
+    internal const string AcceptNoRecoverySlotText =
+        "Warning: this copy of the vault has no recovery slot. If 'tswap slots' on the approving machine shows one, " +
+        "the approve file lost it on the way: don't rely on this copy alone.";
+
+    /// <summary><c>slot accept</c>: the keyring has a password slot, and neither the approve file nor the folder had the vault's password data.</summary>
+    internal const string AcceptNoVaultPasswordDataText =
+        "Warning: this vault has a slot that needs the vault password, but the approve file brought no vault password " +
+        "data and this machine has none. If the approving machine's vault has a password, the approve file lost that " +
+        "data on the way: run 'slot request' and 'slot approve' again.";
+
+    /// <summary>
+    /// The keyring this machine has after <c>slot accept</c>: the vault folder's (a union with what was there), or
+    /// <paramref name="written"/> for a new vault or when the folder's can't be read back (the join is already done).
+    /// </summary>
+    private static TswapCore.Keyring.Keyring KeyringAfterAccept(RecordVaultStore? targetStore, TswapCore.Keyring.Keyring written)
+    {
+        if (targetStore is null)
+            return written;
+        try
+        {
+            return targetStore.ReadKeyring();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return written; // the join is complete: whatever the read-back threw, the count falls back to what was written
+        }
+    }
+
+    /// <summary><c>slot accept</c>: the approve file's vault-password copy fails its key check against the unwrapped <c>K_v</c>.</summary>
+    internal const string AcceptApproveVaultPasswordNotOfKeyText =
+        "The approve file's vault password data does not belong to the vault key the approve file carries, so the " +
+        "approve file may have been altered. Have the request approved again. Nothing was changed.";
+
+    /// <summary><c>slot accept</c>: the target folder's own vault-password file fails its key check against the unwrapped <c>K_v</c>.</summary>
+    internal const string AcceptFolderVaultPasswordNotOfKeyText =
+        "The vault folder's vault-password file does not belong to the vault key the approve file carries, so that " +
+        "file or the approve file may have been altered. Restore the folder's vault-password file from another machine " +
+        "or a backup, or have the request approved again. Nothing was changed.";
 
     /// <summary>Ruling 16: the TPM refused a password that passed the verifier at <c>slot accept</c>.</summary>
     internal const string AcceptRequestPasswordDiffersText = "The password typed at 'slot request' differs; run 'slot request' again.";
@@ -1362,7 +1434,7 @@ public sealed partial class SlotCommand : ICliCommand
 
         var (config, keyring) = LoadKeyringForAdd(ctx);
         // Throws a clear TswapException on an OS without this hardware, as slot request and recover do.
-        var enrolment = HardwareServices.Enrolment(hardware, ctx.TestKey, ctx.OwnerScope, requirePresence);
+        var enrolment = HardwareServices.Enrolment(hardware, ctx.TestKey, ctx.OwnerScope, requirePresence, ctx.Console.Error);
 
         // A legacy pair own slot opens only through this machine's config: the chip as the own slot would make the
         // unlock skip it (Classify's "None" case), so the pair would stop opening the vault here.
@@ -2056,6 +2128,10 @@ public sealed partial class SlotCommand : ICliCommand
         catch (FormatException)
         {
             throw new TswapException($"Keyring in {what} is not valid base64. Restore it from backup.");
+        }
+        catch (TswapException ex) when (KeyringCodec.IsMalformed(ex))
+        {
+            throw new TswapException($"The keyring in {what} can't be read: {ex.Message}. Restore {what} from a backup or another copy.");
         }
     }
 

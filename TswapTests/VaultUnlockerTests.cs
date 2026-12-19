@@ -25,7 +25,7 @@ public class VaultUnlockerTests
         public byte[] Challenge(int serial, string challenge)
         {
             ChallengeLog.Add((serial, challenge));
-            return Responses[serial];
+            return (byte[])Responses[serial].Clone(); // a copy, as a key gives: the unlock zeroes the response it was given
         }
     }
 
@@ -161,7 +161,9 @@ public class VaultUnlockerTests
 
         var key = new VaultUnlocker(yubi, overrideKey).Unlock(config, NoSelection);
 
-        Assert.Same(overrideKey, key);
+        // The key's bytes in a copy: callers zero the key an unlock returns, and the injected one must stay whole.
+        Assert.Equal(overrideKey, key);
+        Assert.NotSame(overrideKey, key);
         Assert.Empty(yubi.ChallengeLog);
     }
 

@@ -477,6 +477,21 @@ internal sealed class FilledFiles : IDisposable
         }
     }
 
+    /// <summary>
+    /// <paramref name="file"/> opened for zeroing, or null when it isn't a regular file with that one name (then it is
+    /// only unlinked). Unix: <see cref="FilledFilesNative.OpenSoleRegularFile"/>, which checks the opened descriptor.
+    /// Windows: a reparse point is left alone; the check comes before the open and the link count isn't read (the
+    /// folder's ACL keeps other users out).
+    /// </summary>
+    private static Microsoft.Win32.SafeHandles.SafeFileHandle? OpenToZero(string file)
+    {
+        if (!OperatingSystem.IsWindows())
+            return FilledFilesNative.OpenSoleRegularFile(file);
+        if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
+            return null;
+        return File.OpenHandle(file, FileMode.Open, FileAccess.Write, FileShare.None);
+    }
+
     private void ReleaseLock()
     {
         _lock?.Dispose();
@@ -484,6 +499,9 @@ internal sealed class FilledFiles : IDisposable
     }
 
     // Best effort: tmpfs and SSDs may keep copies of the old blocks.
+    // Only a regular file that has this one name is zeroed, never what a link leads to: the child can replace its copy
+    // with a symlink, or with another name of some other file, and zeroing through either would destroy that file.
+    // Anything else is only unlinked, as the sweep does.
     private void ZeroAndDelete(string file, bool record, bool zero = true)
     {
         try
@@ -491,12 +509,16 @@ internal sealed class FilledFiles : IDisposable
             long length = 0;
             if (zero)
             {
-                using var stream = new FileStream(file, FileMode.Open, FileAccess.Write, FileShare.None);
-                length = stream.Length;
-                var zeros = new byte[(int)Math.Min(length, 64 * 1024)];
-                for (var left = length; left > 0; left -= zeros.Length)
-                    stream.Write(zeros, 0, (int)Math.Min(zeros.Length, left));
-                stream.Flush(flushToDisk: true);
+                using var handle = OpenToZero(file);
+                zero = handle is not null;
+                if (handle is not null)
+                {
+                    length = RandomAccess.GetLength(handle);
+                    var zeros = new byte[(int)Math.Min(length, 64 * 1024)];
+                    for (long done = 0; done < length; done += zeros.Length)
+                        RandomAccess.Write(handle, zeros.AsSpan(0, (int)Math.Min(zeros.Length, length - done)), done);
+                    RandomAccess.FlushToDisk(handle);
+                }
             }
             if (record && zero)
                 _env.Recorder?.Invoke(new CleanupStep(CleanupKind.Zeroed, file, length));

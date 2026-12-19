@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using TswapCore;
+using TswapCore.Keyring;
 using Xunit;
 using static TswapTests.RecordVaultTestSupport;
 
@@ -95,5 +96,58 @@ public sealed class SlotAcceptReceiptTextTests : IDisposable
         Assert.True(File.Exists(Receipt));
         Assert.Equal(2, _router.Keyring.Slots.Count); // the router's copy gets it only by the merge
         Assert.Equal(3, _desktop.Keyring.Slots.Count);
+    }
+
+    // The approve file's slot list is taken as it comes (nothing binds it), so accept says what it brought: how many
+    // slots this copy's keyring has now, and whether a recovery slot is among them.
+    private static string SlotsLine(int count, int machine, int recovery) =>
+        $"Slots in this machine's local keyring copy: {count} ({machine} machine, {(recovery == 0 ? "no" : recovery.ToString())} recovery){Environment.NewLine}";
+
+    private static readonly string NoRecoveryLine = TswapCli.Commands.SlotCommand.AcceptNoRecoverySlotText + Environment.NewLine;
+
+    /// <summary>The approve file without its recovery slot, as an edit on the way would leave it.</summary>
+    private void DropRecoverySlotFromApproveFile()
+    {
+        var approve = SlotEnrolmentFileCodec.DeserializeApprove(File.ReadAllText(Approve));
+        Assert.Contains(approve.ExistingSlots, d => d.Kind == SlotKind.Recovery);
+        File.WriteAllText(Approve, SlotEnrolmentFileCodec.SerializeApprove(
+            approve with { ExistingSlots = approve.ExistingSlots.Where(d => d.Kind != SlotKind.Recovery).ToList() }));
+    }
+
+    [Fact]
+    public void Accept_SaysHowManySlots_AndThatARecoverySlotIsAmongThem()
+    {
+        RequestAndApprove();
+
+        var stdout = _desktop.Ok("", "slot", "accept", Approve);
+
+        Assert.Contains(SlotsLine(3, machine: 2, recovery: 1), stdout);
+        Assert.DoesNotContain("Warning", stdout);
+    }
+
+    [Fact]
+    public void Accept_ApproveFileWithoutARecoverySlot_WarnsThatThisCopyHasNone()
+    {
+        RequestAndApprove();
+        DropRecoverySlotFromApproveFile();
+
+        var stdout = _desktop.Ok("", "slot", "accept", Approve);
+
+        Assert.Contains(SlotsLine(2, machine: 2, recovery: 0) + NoRecoveryLine, stdout);
+        Assert.DoesNotContain(_desktop.Keyring.Slots, s => s.Kind == SlotKind.Recovery);
+    }
+
+    [Fact]
+    public void AcceptWithVaultDir_CountsTheFoldersKeyring_WhichStillHasItsRecoverySlot()
+    {
+        RequestAndApprove();
+        DropRecoverySlotFromApproveFile();
+
+        var stdout = _desktop.Ok("", "slot", "accept", Approve, "--vault-dir", _router.VaultDir!);
+
+        // The folder's keyring is a union with the approve file's slots: its own recovery slot is still there.
+        Assert.Contains(SlotsLine(3, machine: 2, recovery: 1), stdout);
+        Assert.DoesNotContain("Warning", stdout);
+        Assert.EndsWith(FolderLines(_router.VaultDir!, Receipt), stdout);
     }
 }
