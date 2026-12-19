@@ -4,6 +4,7 @@ using TswapCli;
 using TswapCore;
 using TswapCore.Keyring;
 using Xunit;
+using static TswapTests.DiscardedFleet;
 using static TswapTests.RecordVaultTestSupport;
 
 namespace TswapTests;
@@ -43,8 +44,6 @@ public sealed class ConflictWarningTests : IDisposable
         _a.Dispose();
         _b.Dispose();
     }
-
-    private static string Short(FleetMachine machine) => Convert.ToHexStringLower(Convert.FromBase64String(machine.Config.OriginId!))[..8];
 
     private string Path(string name) => RecordFile(_a, _key, name);
 

@@ -1,5 +1,6 @@
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using TswapCore;
 using TswapCore.Broker;
@@ -505,4 +506,11 @@ public sealed class BrokerHarness : IAsyncDisposable
         if (Directory.Exists(Root))
             Directory.Delete(Root, true);
     }
+}
+
+/// <summary>JSON spelling for the broker tests that write a <c>broker.json</c> by hand.</summary>
+internal static class BrokerJson
+{
+    /// <summary><paramref name="s"/> as a JSON string, quotes included.</summary>
+    public static string J(string s) => JsonSerializer.Serialize(s);
 }

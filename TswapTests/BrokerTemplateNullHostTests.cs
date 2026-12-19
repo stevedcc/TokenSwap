@@ -1,8 +1,8 @@
 using System.Text;
-using System.Text.Json;
 using TswapCore.Broker;
 using Xunit;
 using Xunit.Abstractions;
+using static TswapTests.BrokerJson;
 
 namespace TswapTests;
 
@@ -24,8 +24,6 @@ public class BrokerTemplateNullHostTests(ITestOutputHelper output) : IAsyncLifet
         await _h.DisposeAsync();
         _bed.Dispose();
     }
-
-    private static string J(string s) => JsonSerializer.Serialize(s);
 
     private string Config() => $$"""
         {

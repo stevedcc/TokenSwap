@@ -76,12 +76,10 @@ public class SlotsKindLabelTests
             KeyringSlotId = ownIndex is { } i ? Convert.ToBase64String(slots[i].SlotId) : null,
         };
 
-    private static string Id8(Slot slot) => Convert.ToHexStringLower(slot.SlotId)[..8];
-
     private static List<string> Rows(string text) =>
         text.ReplaceLineEndings("\n").Split('\n').Where(l => Regex.IsMatch(l, @"^[0-9a-f]{8}\s+machine\s")).ToList();
 
-    private static string Row(string text, Slot slot) => Assert.Single(Rows(text), r => r.StartsWith(Id8(slot), StringComparison.Ordinal));
+    private static string Row(string text, Slot slot) => Assert.Single(Rows(text), r => r.StartsWith(Fido2TestSlots.Id8(slot), StringComparison.Ordinal));
 
     private static void AssertRowEndsWith(string text, Slot slot, string expected) => Assert.EndsWith(expected, Row(text, slot));
 

@@ -3,6 +3,7 @@ using TswapCli;
 using TswapCli.Commands;
 using TswapCore;
 using Xunit;
+using static TswapTests.CliError;
 using static TswapTests.RecordVaultTestSupport;
 
 namespace TswapTests;
@@ -20,8 +21,6 @@ public sealed class RunWindowsWordingTests : IDisposable
     private readonly RecordingPty _pty = new();
 
     public void Dispose() => _m.Dispose();
-
-    private static string ErrorLine(string message) => $"\n❌ Error: {message}{Environment.NewLine}";
 
     private (int Exit, string Out, string Err) Run(OSPlatform os, params string[] args)
     {

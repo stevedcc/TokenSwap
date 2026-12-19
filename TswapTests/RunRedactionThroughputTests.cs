@@ -7,6 +7,7 @@ using TswapCore;
 using TswapCore.Fingerprints;
 using Xunit;
 using Xunit.Abstractions;
+using static TswapTests.RandomText;
 using static TswapTests.RecordVaultTestSupport;
 
 namespace TswapTests;
@@ -27,14 +28,6 @@ public sealed class RunRedactionThroughputTests(ITestOutputHelper output)
 
     private const string Word = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     private const string Base64Alphabet = Word + "+/";
-
-    private static string RandomString(Random rng, int length, string alphabet)
-    {
-        var chars = new char[length];
-        for (var i = 0; i < length; i++)
-            chars[i] = alphabet[rng.Next(alphabet.Length)];
-        return new string(chars);
-    }
 
     private static string MultiLine(Random rng, int length)
     {

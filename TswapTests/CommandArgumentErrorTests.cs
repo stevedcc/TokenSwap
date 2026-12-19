@@ -1,4 +1,5 @@
 using Xunit;
+using static TswapTests.CliError;
 
 namespace TswapTests;
 
@@ -13,8 +14,6 @@ public sealed class CommandArgumentErrorTests : IDisposable
     private readonly FleetMachine _m = new("args") { Sudo = false };
 
     public void Dispose() => _m.Dispose();
-
-    private static string ErrorLine(string message) => $"\n❌ Error: {message}{Environment.NewLine}";
 
     [Theory]
     [InlineData("Usage: tswap add <name>", "add")]
