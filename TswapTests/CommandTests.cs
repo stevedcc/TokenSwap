@@ -1846,6 +1846,44 @@ password2: """"  # tswap: missing-mixed-secret");
         Assert.False(File.Exists(exportPath));
     }
 
+    /// <summary>A short export passphrase is warned about on stderr, as a short vault password is, and the export is still made.</summary>
+    [Fact]
+    public void Export_ShortPassphrase_WarnsAndStillExports()
+    {
+        using var m = new FleetMachine("export-short", SimulatedYubiKeyService.WithKeys(11111111));
+        m.Keys.PluggedIn = [11111111];
+        m.Ok("", "init", "--yubikey", "--no-password");
+        m.Ok("v\nv\n", "add", "db");
+        var exportPath = m.PathOf("short.enc");
+
+        var (exit, stdout, stderr) = m.Run("elevenchars\nelevenchars\n", "export", exportPath);
+
+        Assert.True(exit == 0, stderr);
+        Assert.Contains("Warning: this export passphrase is shorter than 12 characters; a longer one is much harder to guess.", stderr);
+        Assert.DoesNotContain("Warning: this export passphrase", stdout);
+        Assert.Contains("Exported 1 secret(s)", stdout);
+        Assert.True(File.Exists(exportPath));
+    }
+
+    /// <summary>Twelve characters is long enough: no warning. Characters are counted in NFC, as for the vault password.</summary>
+    [Theory]
+    [InlineData("twelve-chars")]
+    [InlineData("e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301")]
+    public void Export_TwelveCharacterPassphrase_NoWarning(string passphrase)
+    {
+        using var m = new FleetMachine("export-long", SimulatedYubiKeyService.WithKeys(11111111));
+        m.Keys.PluggedIn = [11111111];
+        m.Ok("", "init", "--yubikey", "--no-password");
+        m.Ok("v\nv\n", "add", "db");
+        var exportPath = m.PathOf("long.enc");
+
+        var (exit, stdout, stderr) = m.Run($"{passphrase}\n{passphrase}\n", "export", exportPath);
+
+        Assert.True(exit == 0, stderr);
+        Assert.DoesNotContain("shorter than 12 characters", stderr);
+        Assert.Contains("Exported 1 secret(s)", stdout);
+    }
+
     [Fact]
     public void Import_V2ExportFile_UsesArgon2idParamsFromFile()
     {

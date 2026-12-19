@@ -15,6 +15,9 @@ public sealed class ExportCommand : ICliCommand
     /// <summary>Brief T16-S1 (ruling 5): a user can always take their secrets out of a classic vault.</summary>
     public bool WorksOnClassicVault => true;
 
+    public const string ShortPassphraseWarning =
+        "Warning: this export passphrase is shorter than 12 characters; a longer one is much harder to guess.";
+
     /// <summary>
     /// Brief T60 (#312), Task 5: export's stderr lines about values a merge set aside: the warning naming
     /// <paramref name="names"/> (when any), then one line per record (<paramref name="unreadableFiles"/>, hashed names) its
@@ -61,6 +64,10 @@ public sealed class ExportCommand : ICliCommand
         var confirm = ExportCrypto.NormalisePassphrase(ctx.Console.ReadPassword(ctx.Console.Error));
         if (!string.Equals(passphrase, confirm, StringComparison.Ordinal))
             throw new TswapException("Passphrases don't match");
+        // As for a short vault password: a warning, never a refusal. The file holds every name and value, and is made to
+        // leave the machine. The passphrase is in NFC here, so its characters are counted as the vault password's are.
+        if (passphrase.EnumerateRunes().Count() < VaultPasswordChoice.ShortPasswordWarningLength)
+            ctx.Console.Error.WriteLine(ShortPassphraseWarning);
 
         var config = ctx.Storage.LoadConfig();
         var key = ctx.Unlock(config);
