@@ -160,7 +160,7 @@ public sealed class DirectoryOwnerMatcher(IUnixOwnership? ownership = null, Time
     {
         var fullPath = Path.GetFullPath(path);
         using var _ = AsOwnerOf(fullPath);
-        var tmp = $"{fullPath}.{Convert.ToHexString(RandomNumberGenerator.GetBytes(6))}.tmp";
+        var tmp = TemporaryName(fullPath, ReplaceCalls.Real);
         try
         {
             using (var stream = CreateNew(tmp))
@@ -202,7 +202,7 @@ public sealed class DirectoryOwnerMatcher(IUnixOwnership? ownership = null, Time
     {
         var fullPath = Path.GetFullPath(path);
         using var _ = AsOwnerOf(fullPath);
-        var tmp = $"{fullPath}.{Convert.ToHexString(RandomNumberGenerator.GetBytes(6))}.tmp";
+        var tmp = TemporaryName(fullPath, ReplaceCalls.Real);
         try
         {
             using (var stream = CreateNew(tmp, FileOptions.WriteThrough))
@@ -473,7 +473,11 @@ public sealed class DirectoryOwnerMatcher(IUnixOwnership? ownership = null, Time
             : ReplaceUnix(path, bytes, temporary, calls);
     }
 
-    /// <summary><c>&lt;name&gt;.&lt;12 upper-case hex&gt;.tmp</c> beside the target (a crash temporary the walk names).</summary>
+    /// <summary>
+    /// <c>&lt;name&gt;.&lt;12 upper-case hex&gt;.tmp</c> beside the target (a crash temporary the walk names).
+    /// <see cref="WriteAtomic"/> and <see cref="WriteDurable"/> pass <see cref="ReplaceCalls.Real"/>: their
+    /// names never come from <see cref="ReplaceCallsForTests"/>.
+    /// </summary>
     private static string TemporaryName(string path, ReplaceCalls calls) => $"{path}.{calls.RandomHex()}.tmp";
 
     private static ReplaceOutcome ReplaceUnix(string path, byte[] bytes, string temporary, ReplaceCalls calls)
