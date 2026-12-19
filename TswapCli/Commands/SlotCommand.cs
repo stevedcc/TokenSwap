@@ -1102,7 +1102,15 @@ public sealed partial class SlotCommand : ICliCommand
             new SlotReceipt(finalKeyring.FormatVersion, finalKeyring.VaultId, finalKeyring.K, machineSlot)));
 
         c.Out.WriteLine("\n✓ Slot accepted — this machine is now enrolled in the vault's keyring.");
-        c.Out.WriteLine($"Slots in this machine's local keyring copy: {finalKeyring.Slots.Count}");
+        // The approve file's slot list is taken as it came (nothing binds it): say what this copy's keyring has now, in
+        // 'tswap slots' terms. A vault folder's keyring is a union with what was there, so that one is counted.
+        var nowSlots = KeyringAfterAccept(targetStore, finalKeyring).Slots;
+        var recoverySlots = nowSlots.Count(s => s.Kind == SlotKind.Recovery);
+        c.Out.WriteLine(
+            $"Slots in this machine's local keyring copy: {nowSlots.Count} " +
+            $"({nowSlots.Count - recoverySlots} machine, {(recoverySlots == 0 ? "no" : $"{recoverySlots}")} recovery)");
+        if (recoverySlots == 0)
+            c.Out.WriteLine(AcceptNoRecoverySlotText);
         // Brief T24: keyed on where the keyring was written. A vault folder's keyring already has the new slot, for
         // every machine that shares it (true whether or not the folder is synced, which tswap can't know).
         if ((vaultDir ?? (ctx.Storage as RecordVaultStore)?.VaultDir) is { } folder)
@@ -1123,6 +1131,32 @@ public sealed partial class SlotCommand : ICliCommand
         c.Out.WriteLine($"  sudo {ctx.Prefix} slot merge <receipt-file>");
         c.Out.WriteLine("Until then, only this machine's copy of the vault has the new slot.");
         return 0;
+    }
+
+    /// <summary>
+    /// <c>slot accept</c>: this copy's keyring holds no recovery slot. Usual for a vault made without one; otherwise the
+    /// approve file's slot list (which nothing binds) lost it on the way.
+    /// </summary>
+    internal const string AcceptNoRecoverySlotText =
+        "Warning: this copy of the vault has no recovery slot. If 'tswap slots' on the approving machine shows one, " +
+        "the approve file lost it on the way: don't rely on this copy alone.";
+
+    /// <summary>
+    /// The keyring this machine has after <c>slot accept</c>: the vault folder's (a union with what was there), or
+    /// <paramref name="written"/> for a new vault or when the folder's can't be read back (the join is already done).
+    /// </summary>
+    private static TswapCore.Keyring.Keyring KeyringAfterAccept(RecordVaultStore? targetStore, TswapCore.Keyring.Keyring written)
+    {
+        if (targetStore is null)
+            return written;
+        try
+        {
+            return targetStore.ReadKeyring();
+        }
+        catch (Exception ex) when (ex is TswapException or IOException or UnauthorizedAccessException)
+        {
+            return written;
+        }
     }
 
     /// <summary><c>slot accept</c>: the approve file's vault-password copy fails its key check against the unwrapped <c>K_v</c>.</summary>

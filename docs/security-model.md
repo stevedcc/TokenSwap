@@ -182,6 +182,12 @@ Brief T74 (#498, #499). What protects a machine's slot request between `slot req
 - **`slot accept` deletes the approve file it read**, and every `approve.json` kept in
   `<config folder>/enrol/`, once it has joined; `slot request` deletes the kept ones too. Copies
   elsewhere are yours to delete.
+- **What else the approve file carries is not bound to the wrap.** Its copy of the vault's
+  `vault-password` file and its list of the vault's other slots are outside the `K_v` wrap's associated
+  data. `slot accept` refuses a `vault-password` copy (in the approve file, or already in the target
+  folder) whose key check doesn't match the `K_v` it unwrapped, before it writes anything. The slot
+  list is taken as it comes, so `slot accept` prints how many slots this copy's keyring has now and
+  warns when no recovery slot is among them: a list edited on the way could drop it.
 - **The password at accept.** A password slot's `slot accept` can no longer check the password against
   the vault's verifier before the device sees it: the verifier needs `K_v`, and `K_v` now needs the
   unsealed key. A mistyped password at accept therefore counts once against a TPM's dictionary-attack
