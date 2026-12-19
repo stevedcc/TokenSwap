@@ -167,16 +167,10 @@ public static class AgentClient
             {
                 await stream.WriteAsync(AgentProtocol.EncodeRequest((byte)op, vaultId), deadline.Token).ConfigureAwait(false);
                 RequestSentObserver?.Invoke();
-                var prefix = new byte[AgentProtocol.LengthPrefixSize];
-                var read = await stream.ReadAtLeastAsync(prefix, prefix.Length, throwOnEndOfStream: false, deadline.Token)
-                    .ConfigureAwait(false);
-                if (read == 0)
+                (var outcome, body) = await AgentProtocol.TryReadFrameAsync(stream, deadline.Token).ConfigureAwait(false);
+                if (outcome == FrameRead.Closed)
                     return new AgentAnswer.NotRunning(); // closed unanswered (killed mid-request, or it refused us)
-                if (read < prefix.Length)
-                    return new AgentAnswer.Malformed();
-                body = new byte[AgentProtocol.DecodeLength(prefix)];
-                if (await stream.ReadAtLeastAsync(body, body.Length, throwOnEndOfStream: false, deadline.Token)
-                        .ConfigureAwait(false) < body.Length)
+                if (body is null)
                     return new AgentAnswer.Malformed();
             }
             catch (OperationCanceledException)
