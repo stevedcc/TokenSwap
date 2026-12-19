@@ -208,7 +208,7 @@ public static class KeyringCodec
     /// <c>formatVersion</c> check, and added in issue #120's follow-up fix after that check was
     /// found missing here), a truncated header, a truncated slot header, or a length prefix
     /// (<c>slotCount</c> implied bytes, or an individual slot's <c>wrappedLength</c>) that
-    /// exceeds the data actually available. Bounds checks are subtraction-based, not
+    /// exceeds the data actually available, or a slot id that is in the keyring twice. Bounds checks are subtraction-based, not
     /// addition-based (<c>x > bytes.Length - offset</c>, not <c>offset + x > bytes.Length</c>) —
     /// see <see cref="SecretRecordCodec.Decode"/>'s own comment on why an addition-based check
     /// can overflow and silently pass for an attacker-controlled length near
@@ -244,6 +244,11 @@ public static class KeyringCodec
 
             var slotId = bytes.AsSpan(offset, KeyringFormat.SlotIdSize).ToArray();
             offset += KeyringFormat.SlotIdSize;
+            // Slots are looked up by id, and the first match is used: a planted copy of a slot's id placed before it
+            // would be the one found, and that slot would no longer open the vault. No writer makes one (ids are
+            // random, and KeyringUnion keeps one slot per id).
+            if (slots.Any(s => s.SlotId.AsSpan().SequenceEqual(slotId)))
+                throw new TswapException($"Malformed keyring: slot {Convert.ToHexStringLower(slotId)[..8]} is in it more than once");
             var publicKey = bytes.AsSpan(offset, SlotKeyPair.KeySize).ToArray();
             offset += SlotKeyPair.KeySize;
             var wrappedLength = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(offset, 4));
