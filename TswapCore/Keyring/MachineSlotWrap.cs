@@ -31,7 +31,15 @@ public static class MachineSlotWrap
         byte[] kekSlot, byte formatVersion, byte[] vaultId, byte k)
     {
         var payload = SlotSecretPayload.Encode(vaultKey, slotPrivateKey);
-        var wrapped = SlotPayloadWrap.Wrap(payload, kekSlot, formatVersion, vaultId, k, slotId);
-        return new Slot(slotId, slotPublicKey, wrapped, SlotKind.Machine);
+        try
+        {
+            var wrapped = SlotPayloadWrap.Wrap(payload, kekSlot, formatVersion, vaultId, k, slotId);
+            return new Slot(slotId, slotPublicKey, wrapped, SlotKind.Machine);
+        }
+        finally
+        {
+            // The plaintext copy of both keys; the caller's own arrays are the caller's to zero.
+            ReleasedSecrets.Zero("slot payload", payload);
+        }
     }
 }

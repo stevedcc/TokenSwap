@@ -36,24 +36,39 @@ public static class Crypto
         k1.CopyTo(combined, 0);
         k2.CopyTo(combined, k1.Length);
 
-        return Rfc2898DeriveBytes.Pbkdf2(
-            combined,
-            salt ?? MasterKeySalt,
-            Pbkdf2Iterations,
-            HashAlgorithmName.SHA256,
-            32
-        );
+        try
+        {
+            return Rfc2898DeriveBytes.Pbkdf2(
+                combined,
+                salt ?? MasterKeySalt,
+                Pbkdf2Iterations,
+                HashAlgorithmName.SHA256,
+                32
+            );
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(combined);
+        }
     }
 
     public static byte[] DeriveKeyFromPassphrase(string passphrase, byte[] salt)
     {
-        return Rfc2898DeriveBytes.Pbkdf2(
-            Encoding.UTF8.GetBytes(passphrase),
-            salt,
-            Pbkdf2Iterations,
-            HashAlgorithmName.SHA256,
-            32
-        );
+        var passphraseBytes = Encoding.UTF8.GetBytes(passphrase);
+        try
+        {
+            return Rfc2898DeriveBytes.Pbkdf2(
+                passphraseBytes,
+                salt,
+                Pbkdf2Iterations,
+                HashAlgorithmName.SHA256,
+                32
+            );
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(passphraseBytes);
+        }
     }
 
     // Encrypted payload layout: nonce | tag | ciphertext (all max-size for AES-GCM).

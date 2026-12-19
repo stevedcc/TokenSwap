@@ -343,6 +343,7 @@ public sealed class InitCommand : ICliCommand
 
         var slotId = RandomNumberGenerator.GetBytes(KeyringFormat.SlotIdSize);
         var (blob, kekSlot) = YubiKeySlotEnrolment.Enrol(ctx, slotId, password: password?.Stretched);
+        byte[]? recoveryPrivateKey = null;
         try
         {
             c.Out.WriteLine("\nPassword generation entropy source:");
@@ -359,7 +360,7 @@ public sealed class InitCommand : ICliCommand
                 RequiresTouch: blob.RequiresTouch,
                 RngMode: rngMode);
 
-            var (config, vaultKey, recoveryPrivateKey) = AssembleKeyring(
+            (var config, var vaultKey, recoveryPrivateKey) = AssembleKeyring(
                 kekSlot, backendConfig, includeRecovery, blob.Encode(), slotId, password?.VaultKey, password?.VaultId);
 
             config = SecurityWarnings.Acknowledge(config); // brief T7 item 5: explained below
@@ -391,6 +392,8 @@ public sealed class InitCommand : ICliCommand
         finally
         {
             CryptographicOperations.ZeroMemory(kekSlot);
+            if (recoveryPrivateKey is not null)
+                CryptographicOperations.ZeroMemory(recoveryPrivateKey); // printed or written to the key file by now
         }
     }
 
@@ -419,6 +422,7 @@ public sealed class InitCommand : ICliCommand
         var key = Fido2SlotEnrolment.ChooseKey(ctx, serial);
         var slotId = RandomNumberGenerator.GetBytes(KeyringFormat.SlotIdSize);
         var (blob, kekSlot) = Fido2SlotEnrolment.Enrol(ctx, key, slotId, [], password?.Stretched);
+        byte[]? recoveryPrivateKey = null;
         try
         {
             var backendConfig = new Config(
@@ -428,7 +432,7 @@ public sealed class InitCommand : ICliCommand
                 RngMode: RngMode.System,
                 Backend: HardwareBackend.YubiKey);
 
-            var (config, vaultKey, recoveryPrivateKey) = AssembleKeyring(
+            (var config, var vaultKey, recoveryPrivateKey) = AssembleKeyring(
                 kekSlot, backendConfig, includeRecovery, blob.Encode(), slotId, password?.VaultKey, password?.VaultId);
             try
             {
@@ -458,6 +462,8 @@ public sealed class InitCommand : ICliCommand
         finally
         {
             CryptographicOperations.ZeroMemory(kekSlot);
+            if (recoveryPrivateKey is not null)
+                CryptographicOperations.ZeroMemory(recoveryPrivateKey); // printed or written to the key file by now
         }
     }
 
@@ -664,14 +670,22 @@ public sealed class InitCommand : ICliCommand
         // Issue #121: extracted into MachineSlotWrap so 'slot accept' (functionally "the
         // enrolment half of a keyring init" for a second machine) builds its own final slot with
         // the exact same construction, not a re-derived copy.
-        var machineSlot = MachineSlotWrap.Wrap(
-            vaultKey, slotKeyPair.PrivateKey, slotKeyPair.PublicKey, slotId, kekSlot,
-            KeyringFormat.KeyringFormatVersion, vaultId, k) with
+        Slot machineSlot;
+        try
         {
-            // Issue #154: a TPM/Secure Enclave backend's blob, or a one-key YubiKey slot's
-            // parameters (brief T4), lives in its machine slot. Null for a legacy pair slot.
-            HwBlob = hwBlob,
-        };
+            machineSlot = MachineSlotWrap.Wrap(
+                vaultKey, slotKeyPair.PrivateKey, slotKeyPair.PublicKey, slotId, kekSlot,
+                KeyringFormat.KeyringFormatVersion, vaultId, k) with
+            {
+                // Issue #154: a TPM/Secure Enclave backend's blob, or a one-key YubiKey slot's
+                // parameters (brief T4), lives in its machine slot. Null for a legacy pair slot.
+                HwBlob = hwBlob,
+            };
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(slotKeyPair.PrivateKey); // it lives only inside the wrap now
+        }
 
         var slots = new List<Slot> { machineSlot };
         byte[]? recoveryPrivateKey = null;
@@ -750,39 +764,48 @@ public sealed class InitCommand : ICliCommand
             RngMode: RngMode.System,
             Backend: backend);
 
-        var (config, vaultKey, recoveryPrivateKey) = AssembleKeyring(
-            kekSlot, backendConfig, includeRecovery, hwBlob, vaultKey: password?.VaultKey, vaultId: password?.VaultId);
-
+        byte[]? recoveryPrivateKey = null;
         try
         {
-            CreateRecordVault(ctx, fileStore, config, vaultDir, password?.File, keyFile, recoveryPrivateKey);
+            (var config, var vaultKey, recoveryPrivateKey) = AssembleKeyring(
+                kekSlot, backendConfig, includeRecovery, hwBlob, vaultKey: password?.VaultKey, vaultId: password?.VaultId);
+
+            try
+            {
+                CreateRecordVault(ctx, fileStore, config, vaultDir, password?.File, keyFile, recoveryPrivateKey);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(vaultKey); // on a failed write too (fix round 1)
+            }
+
+            c.Out.WriteLine("\n╔════════════════════════════════════════╗");
+            c.Out.WriteLine("║  ✓ INITIALISATION COMPLETE             ║");
+            c.Out.WriteLine("╚════════════════════════════════════════╝\n");
+            c.Out.WriteLine(includeRecovery
+                ? $"Backend: {hardware} keyring (k = 1, 2 slots: machine + recovery)"
+                : $"Backend: {hardware} keyring (k = 1, 1 slot: machine only)");
+            if (backend == HardwareBackend.SecureEnclave)
+                c.Out.WriteLine(SecureEnclaveTouchChoice.Summary(requirePresence));
+            PrintPasswordLine(c, password);
+            PrintVaultFolder(c, fileStore, vaultDir);
+            c.Out.WriteLine($"\nThe machine slot's hardware blob in the keyring is meaningless without this machine's");
+            c.Out.WriteLine($"physical {hardware}: losing the machine (or clearing its {hardware}) loses that slot.");
+            if (backend == HardwareBackend.SecureEnclave)
+            {
+                // Brief T7 item 8 (#159): said where the user sees it, in proportion (docs/design/hardware-backends.md).
+                c.Out.WriteLine("\nNote: the Secure Enclave slot's wrapping (ephemeral ECDH + HKDF-SHA256 + AES-GCM, a hand-rolled");
+                c.Out.WriteLine("ECIES equivalent) has been verified for correctness (round-trips, fails cleanly on denial) but");
+                c.Out.WriteLine("has not had an independent cryptographic review. See docs/security-model.md#the-secure-enclaves-wrapping-has-not-been-reviewed.");
+            }
+            PrintRecoveryKeyBackupWarning(c, ctx.Prefix, recoveryPrivateKey, $"this machine's {hardware}", keyFile);
+            return 0;
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(vaultKey); // on a failed write too (fix round 1)
+            if (recoveryPrivateKey is not null)
+                CryptographicOperations.ZeroMemory(recoveryPrivateKey); // printed or written to the key file by now
         }
-
-        c.Out.WriteLine("\n╔════════════════════════════════════════╗");
-        c.Out.WriteLine("║  ✓ INITIALISATION COMPLETE             ║");
-        c.Out.WriteLine("╚════════════════════════════════════════╝\n");
-        c.Out.WriteLine(includeRecovery
-            ? $"Backend: {hardware} keyring (k = 1, 2 slots: machine + recovery)"
-            : $"Backend: {hardware} keyring (k = 1, 1 slot: machine only)");
-        if (backend == HardwareBackend.SecureEnclave)
-            c.Out.WriteLine(SecureEnclaveTouchChoice.Summary(requirePresence));
-        PrintPasswordLine(c, password);
-        PrintVaultFolder(c, fileStore, vaultDir);
-        c.Out.WriteLine($"\nThe machine slot's hardware blob in the keyring is meaningless without this machine's");
-        c.Out.WriteLine($"physical {hardware}: losing the machine (or clearing its {hardware}) loses that slot.");
-        if (backend == HardwareBackend.SecureEnclave)
-        {
-            // Brief T7 item 8 (#159): said where the user sees it, in proportion (docs/design/hardware-backends.md).
-            c.Out.WriteLine("\nNote: the Secure Enclave slot's wrapping (ephemeral ECDH + HKDF-SHA256 + AES-GCM, a hand-rolled");
-            c.Out.WriteLine("ECIES equivalent) has been verified for correctness (round-trips, fails cleanly on denial) but");
-            c.Out.WriteLine("has not had an independent cryptographic review. See docs/security-model.md#the-secure-enclaves-wrapping-has-not-been-reviewed.");
-        }
-        PrintRecoveryKeyBackupWarning(c, ctx.Prefix, recoveryPrivateKey, $"this machine's {hardware}", keyFile);
-        return 0;
     }
 
     /// <summary>

@@ -368,8 +368,15 @@ internal static class RecordMigration
             try
             {
                 var keyPair = SlotKeyPair.Generate();
-                slots.Add(MachineSlotWrap.Wrap(masterKey, keyPair.PrivateKey, keyPair.PublicKey, slotId, kekSlot,
-                    KeyringFormat.KeyringFormatVersion, vaultId, k) with { HwBlob = blob.Encode() });
+                try
+                {
+                    slots.Add(MachineSlotWrap.Wrap(masterKey, keyPair.PrivateKey, keyPair.PublicKey, slotId, kekSlot,
+                        KeyringFormat.KeyringFormatVersion, vaultId, k) with { HwBlob = blob.Encode() });
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(keyPair.PrivateKey); // it lives only inside the wrap now
+                }
             }
             finally
             {

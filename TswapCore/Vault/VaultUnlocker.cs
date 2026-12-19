@@ -917,7 +917,15 @@ public sealed class VaultUnlocker
             throw new TswapException(lost);
         try
         {
-            return UnlockKeyring(config, UnlockHardware(config, selection, password));
+            var kekSlot = UnlockHardware(config, selection, password);
+            try
+            {
+                return UnlockKeyring(config, kekSlot);
+            }
+            finally
+            {
+                ReleasedSecrets.Zero("KEK_slot", kekSlot);
+            }
         }
         catch (TswapException ex) when (ex is not OwnerSwitchException && ex is not VaultPasswordRefusedException
             and not VaultPasswordUnavailableException && OwnSlotDiffersText(config) is { } differs)
@@ -1311,12 +1319,25 @@ public sealed class VaultUnlocker
         return null;
     }
 
-    /// <summary>Unwraps one machine slot under <paramref name="kekSlot"/> and returns <c>K_v</c>.</summary>
+    /// <summary>
+    /// Unwraps one machine slot under <paramref name="kekSlot"/> and returns <c>K_v</c>. The payload and the slot's
+    /// private key (its other half) are zeroed here; the caller zeroes <paramref name="kekSlot"/>.
+    /// </summary>
     private static byte[] UnwrapSlot(Keyring.Keyring keyring, Slot slot, byte[] kekSlot)
     {
         var payload = SlotPayloadWrap.Unwrap(slot.Wrapped, kekSlot, keyring.FormatVersion, keyring.VaultId, keyring.K, slot.SlotId);
-        var (vaultKey, _slotPrivateKey) = SlotSecretPayload.Decode(payload);
-        return vaultKey;
+        byte[]? slotPrivateKey = null;
+        try
+        {
+            (var vaultKey, slotPrivateKey) = SlotSecretPayload.Decode(payload);
+            return vaultKey;
+        }
+        finally
+        {
+            ReleasedSecrets.Zero("slot payload", payload);
+            if (slotPrivateKey is not null)
+                ReleasedSecrets.Zero("slot private key", slotPrivateKey);
+        }
     }
 
     /// <summary>
@@ -1359,7 +1380,7 @@ public sealed class VaultUnlocker
     /// is a separate, offline, non-hardware path — see <see cref="RecoverySlotWrap"/> — not
     /// something <see cref="Unlock"/>'s normal dispatch ever exercises). The slot's own X25519
     /// private key (the payload's other half — see <see cref="SlotSecretPayload"/>) is decoded
-    /// but unused until #121 adds slot request/approve/accept.
+    /// and zeroed with the payload (<see cref="UnwrapSlot"/>); the caller zeroes <paramref name="kekSlot"/>.
     ///
     /// <para><b>Issue #120:</b> a keyring can now hold more than one slot kind (a
     /// <see cref="SlotKind.Recovery"/> slot alongside the machine slot), so this method looks up
@@ -1423,9 +1444,7 @@ public sealed class VaultUnlocker
             throw new TswapException(LostOwnSlotText(config, keyring) ??
                 "Config is corrupted: keyring has no machine slot matching this machine. Restore config.json from backup or re-run 'tswap init'.");
 
-        var payload = SlotPayloadWrap.Unwrap(slot.Wrapped, kekSlot, keyring.FormatVersion, keyring.VaultId, keyring.K, slot.SlotId);
-        var (vaultKey, _slotPrivateKey) = SlotSecretPayload.Decode(payload);
-        return vaultKey;
+        return UnwrapSlot(keyring, slot, kekSlot);
     }
 
     /// <summary>
