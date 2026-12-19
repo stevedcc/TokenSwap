@@ -149,11 +149,14 @@ public class CryptoAesGcmTests
         Assert.Throws<NullReferenceException>(() => Crypto.Encrypt(null!, Key));
         Assert.Throws<NullReferenceException>(() => Crypto.Encrypt(null!, Key, AssociatedData));
 
-        // A payload shorter than nonce + tag.
-        Assert.Throws<ArgumentOutOfRangeException>(() => Crypto.Decrypt(new byte[NonceSize + TagSize - 1], Key));
-        Assert.Throws<ArgumentOutOfRangeException>(() => Crypto.Decrypt(new byte[NonceSize + TagSize - 1], Key, AssociatedData));
-        Assert.Throws<ArgumentOutOfRangeException>(() => Crypto.Decrypt(null!, Key));
-        Assert.Throws<ArgumentOutOfRangeException>(() => Crypto.Decrypt(null!, Key, AssociatedData));
+        // A payload shorter than nonce + tag: refused as undecryptable, as a failed tag is (#618), before it is sliced.
+        var tooShort = Assert.Throws<CryptographicException>(() => Crypto.Decrypt(new byte[NonceSize + TagSize - 1], Key));
+        Assert.Equal(tooShort.Message,
+            Assert.Throws<CryptographicException>(() => Crypto.Decrypt(new byte[NonceSize + TagSize - 1], Key, AssociatedData)).Message);
+
+        // A null payload: the length check's dereference, on both.
+        Assert.Throws<NullReferenceException>(() => Crypto.Decrypt(null!, Key));
+        Assert.Throws<NullReferenceException>(() => Crypto.Decrypt(null!, Key, AssociatedData));
     }
 
     [Fact]
