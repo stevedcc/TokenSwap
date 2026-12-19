@@ -93,11 +93,16 @@ public static class Crypto
         return result;
     }
 
+    /// <summary>Input shorter than a nonce and a tag: refused as undecryptable, as a failed tag is, before it is sliced.</summary>
+    private const string TooShortText = "The encrypted data is too short to be valid: it is truncated or corrupted.";
+
     /// <summary>Decrypts what <see cref="Encrypt(byte[], byte[], ReadOnlySpan{byte})"/> produced.</summary>
     public static byte[] Decrypt(byte[] encrypted, byte[] key, ReadOnlySpan<byte> associatedData)
     {
         var nonceSize = AesGcm.NonceByteSizes.MaxSize;
         var tagSize = AesGcm.TagByteSizes.MaxSize;
+        if (encrypted.Length < nonceSize + tagSize)
+            throw new CryptographicException(TooShortText);
 
         var nonce = encrypted.AsSpan(0, nonceSize);
         var tag = encrypted.AsSpan(nonceSize, tagSize);
@@ -113,6 +118,8 @@ public static class Crypto
     {
         var nonceSize = AesGcm.NonceByteSizes.MaxSize;
         var tagSize = AesGcm.TagByteSizes.MaxSize;
+        if (encrypted.Length < nonceSize + tagSize)
+            throw new CryptographicException(TooShortText);
 
         var nonce = encrypted.AsSpan(0, nonceSize);
         var tag = encrypted.AsSpan(nonceSize, tagSize);

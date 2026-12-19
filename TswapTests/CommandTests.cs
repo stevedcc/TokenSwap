@@ -1965,6 +1965,40 @@ password2: """"  # tswap: missing-mixed-secret");
         Assert.Contains($"Export file's Argon2id parameters are out of bounds: {expected}.", stderr);
     }
 
+    /// <summary>A ciphertext too short to hold a nonce and a tag fails as any other undecryptable export does.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(27)]
+    public void Import_CiphertextTooShort_NormalDecryptionFailure(int length)
+    {
+        RunTswap("init", "--yubikey");
+        var exportFile = new ExportFile(ExportFile.V3, DateTime.UtcNow, Convert.ToBase64String(new byte[32]),
+            Convert.ToBase64String(new byte[length]), ExportCrypto.DefaultArgon2idParams);
+        var exportPath = Path.Combine(_tempDir, "short-ciphertext.enc");
+        File.WriteAllText(exportPath, JsonSerializer.Serialize(exportFile, TswapJsonContext.Default.ExportFile));
+
+        var (exit, _, stderr) = RunTswapWithStdin("anypassphrase\n", "import", exportPath);
+
+        Assert.Equal(1, exit);
+        Assert.Contains("Decryption failed — wrong passphrase or file tampered", stderr);
+        Assert.DoesNotContain("out of the range", stderr);
+    }
+
+    /// <summary>A truncated classic vault file is reported as undecryptable, not as an argument out of range.</summary>
+    [Fact]
+    public void Export_TruncatedClassicVaultFile_SaysItIsTooShort()
+    {
+        ClassicVaultTestSupport.CreateTestModeVault(_tempDir, _testKey);
+        File.WriteAllBytes(Path.Combine(_tempDir, "secrets.json.enc"), new byte[27]);
+
+        Assert.Throws<CryptographicException>(() => new Storage(_tempDir).LoadSecrets(_testKey));
+        var (exit, _, stderr) = RunTswapWithStdin("a-long-passphrase\na-long-passphrase\n", "export", Path.Combine(_tempDir, "out.enc"));
+
+        Assert.Equal(1, exit);
+        Assert.Contains("The encrypted data is too short to be valid: it is truncated or corrupted.", stderr);
+        Assert.DoesNotContain("out of the range", stderr);
+    }
+
     [Fact]
     public void Import_UnrecognizedVersion_ThrowsClearError()
     {
