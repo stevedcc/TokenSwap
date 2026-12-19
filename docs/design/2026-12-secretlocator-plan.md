@@ -1,0 +1,105 @@
+# Plan: extract's reading and detection layers as the `SecretLocator` project
+
+Owner's decision, 2026-12-19. The aim is a library that finds secrets in structured configuration (YAML, JSON, Helm;
+XML later) and reports where they are, leaving what happens to them to its host. tswap is the first host: it keeps the
+vault, the naming, the markers and the rewrite. The library lives in this solution until its interface has survived
+XML; only then is a repository of its own considered.
+
+The plan was read at main `dfc80b6c`. Stage B is written against that code and will be revised when it starts.
+
+## What shapes the plan
+
+1. **B6 (#580) restructures the decision path.** Eight files (`Detection`, `Exclusions`, `SettingShapes`,
+   `ExtractScan`, `ExtractConversion`, `EnvEntries`, `ElsewhereScan`, `EmbeddedConfig`) have a frozen copy in
+   `TswapTests/Extract/Harness/Frozen/`, pinned to `TswapCore/Extract` by path and by line ranges. B6b-2 and B6b-3
+   rewrite them; B6c changes table rows and deletes the copy. Nothing here touches those files before B6c is done.
+2. **B6 helps the split.** B6b-3 turns the run-level passes into table re-lookups, the form in which they can move
+   into a library with a callback for the values the host already knows.
+3. **`DetectionRulesFile` is not library material.** It is the hardened loader of the operator's rules file
+   (ownership checks, the lock file, attach entries, the MAC) and depends on `ProcessHardening`, `BrokerNative` and
+   `UnixLockFile`. The library takes a `DetectionRules` value; tswap keeps loading it.
+4. **`Detection` names no vault type, but it calls `SettingShapes.IsSetting` and `Exclusions`,** and those files hold
+   vault lookups and tswap's marker syntax. The cut goes through those two files.
+5. **A scalar's first judgement is not tswap's final answer.** `ExtractScan.Run` then runs the F pass (a value equal
+   to one this run stores, or to a vault value, is judged again) and the setting demotion (a fixed point over the
+   vault and the fingerprints). A library with `Detection.Judge` alone gives another host weaker results than tswap.
+6. **The tests are not split.** `TswapTests` references both projects. Tests move only if the library does.
+7. **The dependency direction is the easy one.** The readers and their model are used by `MarkerFill`,
+   `JsonMarkerFill`, `Check`, `PlaintextScan` and the broker's header sniffer: a layer below TswapCore. TswapCore
+   references the library, never the reverse; the compiler proves it.
+
+## Stage A: the reading layer (done in the PR that adds this file)
+
+A new project `SecretLocator/SecretLocator.csproj`: `net11.0`, nullable, `IsAotCompatible` (the trim and NativeAOT
+analysers), its internals visible to `TswapCore` and `TswapTests`, and the `YamlDotNet [18.1.1]` reference, moved from
+`TswapCore.csproj`. Eight files moved with `git mv`, no line changed, namespaces kept:
+
+| File | Now in | What it is |
+|---|---|---|
+| `YamlSource.cs`, `SpanRecordingScanner.cs` | `SecretLocator/Yaml/` | the YAML layer over YamlDotNet's parser |
+| `YamlTypes.cs` | `SecretLocator/Markers/` | YAML 1.2 and 1.1 plain-scalar typing |
+| `ScannedModel.cs` | `SecretLocator/Extract/` | the location: span, line, column, document, key path, style |
+| `YamlScalarReader.cs`, `JsonScalarReader.cs` | `SecretLocator/Extract/` | the two readers |
+| `KeyPathText.cs`, `PlainScalarTypes.cs` | `SecretLocator/Extract/` | leaf helpers over the model |
+
+The folders follow the kept namespaces (`TswapCore.Yaml`, `TswapCore.Markers`, `TswapCore.Extract`), so a file's
+folder still says its namespace; stage C renames both together.
+
+**What the move found.** `YamlTypes.FitsPlain` called `MarkerFill.PlainSafe`, so `YamlTypes` (and
+`PlainScalarTypes`, which calls it) could not move unchanged. `FitsPlain` is the fill's question, not YAML typing; a
+refactor before stage A moved it to `TswapCore/Markers/PlainFit.cs`. The first dependency map covered
+`TswapCore/Extract/` only and missed it. Stage B's map is made over the whole of TswapCore.
+
+**Left stale on purpose** (no line of a moved file may change in stage A): `ScannedModel.cs`'s header comment still
+says the YAML layer is in `TswapCore/Yaml`. Stage C corrects it with the namespaces.
+
+## Stage B: the detection layer (after B6c)
+
+Stage B starts after B6c has merged, not after B6b-3: B6c still changes table rows, and it deletes the frozen copy.
+
+**It opens by re-freezing.** The first PR of stage B makes a new frozen copy of the decision path as it stands then,
+by the re-copy procedure in `TswapTests/Extract/Harness/Frozen/FROZEN.md`, so the differential harness proves each
+cut below changes no outcome. The last PR of stage B deletes that copy.
+
+Then cuts inside TswapCore, each its own refactor with no outcome change, each a brief in the B series so the
+orchestrator's reviews apply. The table is against today's code:
+
+| Cut | What changes |
+|---|---|
+| B1 | `SettingShapes` splits: the shape predicates (`IsSettingKey`, `IsSetting`, `Shape`, the URL and host rules) from the attach and vault half, which stays |
+| B2 | **Its own brief.** tswap's own reference patterns in `Exclusions` (`MarkerText`, `YamlMarkerPrefix`, `MarkerWords`) become a recogniser the host supplies with the rules. Which patterns are generic (`${…}`, templates, `ref+`, `vault:`) and stay built in is decided there, line by line |
+| B3 | `Validation.MaxIngestedLength` becomes a rules option; a test pins its default equal to tswap's constant |
+| B4 | `InputFormat` leaves `ExtractInputs.cs` for the model |
+| B5 | `EnvEntries.CheckNames` (the vault's names) moves into the scan; the judging half stays |
+| B6 | `ExtractScan.JudgeFile` becomes a public entry point over a text or bytes, a format and rules: never a path or an `InputEntry` |
+| B7 | The run-level passes, in the form B6b-3 left them: the "equal to a value this run stores" half moves, with a callback for the values the host knows (tswap answers from the vault and the fingerprints) |
+
+Then one PR of pure moves, checked as stage A's was: `KeyWords`, `ValueShapes`, `DetectionRules`, `CapabilityUrls`,
+`ShortValues`, `Exclusions`, `Detection`, `EmbeddedConfig`, the judging half of `EnvEntries`, the shape half of
+`SettingShapes`.
+
+**Stays in tswap:** `ExtractScan` (orchestration, naming, vault matching), `ExtractInputs` (the hardened file
+collection), `DetectionRulesFile`, `OutputRedaction`, `ElsewhereScan`, `ExtractConversion`, `ExtractPlan`,
+`ExtractFields`, `ExtractVault`, the attach files, `SuggestionIds`, `Explanation`, `NamespaceProbe`, the terminal
+files, `PlainFit` and everything in `TswapCli`.
+
+B7 is not needed for stage B to merge. It is needed before anyone else uses the library (point 5 above).
+
+## Stage C: close the boundary
+
+1. Remove `InternalsVisibleTo TswapCore` from the library. What no longer compiles is the true interface: each member
+   is made public on purpose, or its caller changes.
+2. A public-API snapshot test: the library's public surface in a checked-in text file, so a change to it is a diff.
+3. Rename the namespaces and folders to the library's own, one mechanical PR; correct the comments stage A left stale.
+4. **The target frameworks are decided here**: `net11.0` alone is enough while the library lives in this solution;
+   other hosts need more.
+5. XML is written against the public interface only. If it needs an internal, the interface is wrong.
+
+## What proves "no outcome change" in a PR of this plan
+
+- The full unit suite as a non-root user, against main's result.
+- B6a's differential, metamorphic and property harness (in stage B against the re-frozen copy).
+- The owner's chart corpus (about 2,000 charts): `tswap extract --dry-run --json` with the binary before and after,
+  compared byte for byte.
+- A NativeAOT publish of `TswapCli` before and after: the warning count and the binary's size.
+- For a pure move: `git diff -M --stat` against the base shows each moved file as a 100% rename.
