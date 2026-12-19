@@ -224,7 +224,7 @@ public class YamlTypesSpecTests
 }
 
 /// <summary>Brief T73 Task 3: FitsPlain (D9) and the plain-type field rule.</summary>
-public class YamlTypesFitsPlainTests
+public class PlainFitTests
 {
     public static TheoryData<string, string, bool> Rows()
     {

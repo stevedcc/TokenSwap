@@ -15,7 +15,7 @@
       lock files. Local restores may update them; commit only changes you meant (AGENTS.md, "Building and Running").
     - RuntimeIdentifiers: TswapCli is NativeAOT for the host's runtime, so its lock file has a section per runtime
       with the ILCompiler packages. The list is what release.yml publishes (the CI hosts are among them), on all
-      three projects because a publish for one runtime sets it for the referenced projects too. Ordinal order, so
+      four projects because a publish for one runtime sets it for the referenced projects too. Ordinal order, so
       the props file and the lock files stay stable. A new shipped runtime goes here and into release.yml together.
     The ILCompiler and ILLink packages come with the SDK, so global.json names the exact SDK (rollForward: disable).
   -->

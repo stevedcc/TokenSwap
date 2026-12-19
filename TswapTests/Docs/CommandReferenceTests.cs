@@ -107,10 +107,7 @@ public class CommandReferenceTests
             """;
         Assert.Equal(["TSWAP_BY_CONST", "TSWAP_LITERAL", "XDG_AFTER_A_STRING"], CommandReference.EnvironmentVariablesRead([fixture]));
 
-        var sources = new[] { "TswapCli", "TswapCore" }
-            .SelectMany(d => Directory.EnumerateFiles(Path.Combine(Root, d), "*.cs", SearchOption.AllDirectories))
-            .Where(p => !p.Split(Path.DirectorySeparatorChar).Any(s => s is "bin" or "obj"))
-            .Select(File.ReadAllText);
+        var sources = ProductSource.Files(Root).Select(File.ReadAllText);
         var read = CommandReference.EnvironmentVariablesRead(sources)
             .Where(v => !v.StartsWith("TSWAP_TEST_", StringComparison.Ordinal)).ToHashSet();
         Assert.Contains("TSWAP_CONFIG_DIR", read); // the scan found something real
