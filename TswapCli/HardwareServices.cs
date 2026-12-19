@@ -42,7 +42,15 @@ internal static class HardwareServices
     /// backend for this OS. The Secure Enclave comes from <see cref="SecureEnclave"/>, so it runs
     /// as the vault folder's owner (<paramref name="ownerScope"/>, brief T12).
     /// </summary>
-    public static IReadOnlyList<IHardwareKeyService> UnlockBackends(byte[]? testKey, VaultOwnerScope ownerScope)
+    public static IReadOnlyList<IHardwareKeyService> UnlockBackends(byte[]? testKey, VaultOwnerScope ownerScope) =>
+        UnlockBackendsWarningTo(testKey, ownerScope, tpmWarnings: null);
+
+    /// <summary>
+    /// <see cref="UnlockBackends"/>, with where the Linux TPM service's transport warning goes (the CLI passes stderr;
+    /// see <see cref="LinuxTpmHardwareService(TextWriter?)"/>). A method of its own, so <see cref="UnlockBackends"/>
+    /// keeps the two parameters <c>ReleaseBuildGateTests</c> calls it with.
+    /// </summary>
+    public static IReadOnlyList<IHardwareKeyService> UnlockBackendsWarningTo(byte[]? testKey, VaultOwnerScope ownerScope, TextWriter? tpmWarnings)
     {
         if (testKey is not null)
             return
@@ -53,7 +61,7 @@ internal static class HardwareServices
 
         List<IHardwareKeyService> backends = [];
         if (OperatingSystem.IsMacOS()) backends.Add(SecureEnclave(testKey, ownerScope));
-        if (OperatingSystem.IsLinux()) backends.Add(new LinuxTpmHardwareService());
+        if (OperatingSystem.IsLinux()) backends.Add(new LinuxTpmHardwareService(tpmWarnings));
         if (OperatingSystem.IsWindows()) backends.Add(new WindowsTpmHardwareService());
         return backends;
     }
@@ -66,9 +74,12 @@ internal static class HardwareServices
     /// with <c>--no-touch</c>; it defaults to presence required, so a caller that forgets it gets
     /// the safe key, and any other backend without presence throws. The Secure Enclave comes from
     /// <see cref="SecureEnclave"/>, so its key is created as the vault folder's owner
-    /// (<paramref name="ownerScope"/>, brief T12).
+    /// (<paramref name="ownerScope"/>, brief T12). <paramref name="tpmWarnings"/> is where the Linux TPM service's
+    /// transport warning goes (see <see cref="LinuxTpmHardwareService(TextWriter?)"/>): every caller that enrols
+    /// passes stderr.
     /// </summary>
-    public static IHardwareEnrolmentService Enrolment(HardwareBackend backend, byte[]? testKey, VaultOwnerScope ownerScope, bool requirePresence = true)
+    public static IHardwareEnrolmentService Enrolment(HardwareBackend backend, byte[]? testKey, VaultOwnerScope ownerScope, bool requirePresence = true,
+        TextWriter? tpmWarnings = null)
     {
         if (!requirePresence && backend != HardwareBackend.SecureEnclave)
             throw new ArgumentException(
@@ -81,7 +92,7 @@ internal static class HardwareServices
             case HardwareBackend.Tpm when testKey is not null:
                 return new SimulatedHardwareService(backend, testKey);
             case HardwareBackend.Tpm:
-                if (OperatingSystem.IsLinux()) return new LinuxTpmHardwareService();
+                if (OperatingSystem.IsLinux()) return new LinuxTpmHardwareService(tpmWarnings);
                 if (OperatingSystem.IsWindows()) return new WindowsTpmHardwareService();
                 throw new TswapException("--tpm is only supported on Windows and Linux.");
             default:

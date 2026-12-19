@@ -1430,6 +1430,91 @@ public sealed partial class RunFileTokenTests : IDisposable
         Assert.Empty(RunFolders());
     }
 
+    // The end-of-run cleanup zeroes a copy only when it is still a regular file with that one name. A child that
+    // replaced its copy with a symlink gets the link removed, never the file it leads to zeroed.
+    [UnixNonRootFact("run with a {{@file}} token doesn't run as root")]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public void RunFileToken_CopyReplacedBySymlink_LinkRemoved_TargetUntouched()
+    {
+        WriteFile("values.yaml", ValuesYaml);
+        var victim = Path.Combine(_tempDir, "victim.txt");
+        File.WriteAllText(victim, "precious");
+        var copy = "";
+        _pty.During = argv =>
+        {
+            copy = CopyPath(argv);
+            File.Delete(copy);
+            File.CreateSymbolicLink(copy, victim);
+        };
+
+        var (exit, _, err) = Run("run", "helm", "template", "-f", "{{@values.yaml}}");
+
+        Assert.True(exit == 0, err);
+        Assert.Equal("precious", File.ReadAllText(victim));
+        Assert.Null(new FileInfo(copy).LinkTarget);
+        Assert.False(File.Exists(copy));
+        Assert.Empty(RunFolders());
+        Assert.DoesNotContain(_cleanup, s => s.Kind == CleanupKind.Zeroed);
+        Assert.Contains(_cleanup, s => s.Kind == CleanupKind.Deleted && s.Path == copy);
+    }
+
+    // The same for a hard link: a copy replaced by another name of some other file is only unlinked.
+    [UnixNonRootFact("run with a {{@file}} token doesn't run as root")]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public void RunFileToken_CopyReplacedByHardLink_OnlyUnlinked_OtherNameUntouched()
+    {
+        WriteFile("values.yaml", ValuesYaml);
+        var victim = Path.Combine(_tempDir, "victim.txt");
+        File.WriteAllText(victim, "precious");
+        var copy = "";
+        _pty.During = argv =>
+        {
+            copy = CopyPath(argv);
+            File.Delete(copy);
+            HardLink(victim, copy);
+        };
+
+        var (exit, _, err) = Run("run", "helm", "template", "-f", "{{@values.yaml}}");
+
+        Assert.True(exit == 0, err);
+        Assert.Equal("precious", File.ReadAllText(victim));
+        Assert.Equal(1, FilledFilesNative.LinkCount(victim));
+        Assert.Empty(RunFolders());
+        Assert.DoesNotContain(_cleanup, s => s.Kind == CleanupKind.Zeroed);
+    }
+
+    // A copy the child gave a second name is only unlinked too, as the sweep does: that name keeps its content.
+    [UnixNonRootFact("run with a {{@file}} token doesn't run as root")]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public void RunFileToken_CopyWithSecondHardLink_OnlyUnlinked_OtherNameUntouched()
+    {
+        WriteFile("values.yaml", ValuesYaml);
+        var other = Path.Combine(_tempDir, "second-name.yaml");
+        var filled = "";
+        _pty.During = argv =>
+        {
+            var copy = CopyPath(argv);
+            filled = File.ReadAllText(copy);
+            HardLink(copy, other);
+        };
+
+        var (exit, _, err) = Run("run", "helm", "template", "-f", "{{@values.yaml}}");
+
+        Assert.True(exit == 0, err);
+        Assert.Contains(Value, filled);
+        Assert.Equal(filled, File.ReadAllText(other));
+        Assert.Empty(RunFolders());
+        Assert.DoesNotContain(_cleanup, s => s.Kind == CleanupKind.Zeroed);
+    }
+
+    private static void HardLink(string existing, string newName)
+    {
+        using var ln = Process.Start("ln", [existing, newName])!;
+        ln.WaitForExit();
+        Assert.Equal(0, ln.ExitCode);
+        Assert.Equal(2, FilledFilesNative.LinkCount(existing)); // a real hard link, or the test proves nothing
+    }
+
     // The sweep only touches a stale folder that is the user's own 0700 one, and it
     // never zeroes through a hard link (it only unlinks it).
     [UnixFact("Unix modes and hard links")]

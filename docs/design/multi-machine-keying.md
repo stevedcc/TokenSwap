@@ -240,6 +240,9 @@ implementation detail, and it belongs in the byte layout from day one.
 
 Every slot gets an X25519 keypair: the private half wrapped by that slot's own `KEK_slot`
 (hardware-backed as above), the public half stored in the keyring in the clear.
+Nothing authenticates the stored public half (the associated data above binds the slot id, not the
+key), and a later `K_v` rotation wraps the new key to it, so every unlock derives the public key
+again from the private half it just unwrapped and refuses a keyring whose stored one differs.
 
 ```
 unlock: hardware -> KEK_slot -> slot private key -> K_v

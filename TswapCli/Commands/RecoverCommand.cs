@@ -72,7 +72,7 @@ public sealed class RecoverCommand : ICliCommand
         ctx.RequireSudo("recover");
 
         // Throws a clear TswapException on an OS without this hardware, before the key is read.
-        var enrolment = hardware is null ? null : HardwareServices.Enrolment(hardware.Value, ctx.TestKey, ctx.OwnerScope, requirePresence ?? true);
+        var enrolment = hardware is null ? null : HardwareServices.Enrolment(hardware.Value, ctx.TestKey, ctx.OwnerScope, requirePresence ?? true, ctx.Console.Error);
 
         var vaultKey = SlotCommand.UnlockWithRecoveryKey(ctx, keyring, keyOnFirstLine: passwordFlag == true);
         Slot newSlot;

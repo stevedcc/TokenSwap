@@ -265,7 +265,7 @@ internal static class MarkerFill
                     throw new TswapException(
                         $"Line {line}: '# tswap: {Validation.Printable(tail)}': '{parsed.Name}' has the field plain-type '{Fields.FieldRules.Escape(plainType)}', which tswap can't read, so its value can't be written unquoted; nothing was filled. Fix it with 'tswap field set {parsed.Name} plain-type=…'.");
                 value = db.ResolveToken(token, where);
-                if (!YamlTypes.FitsPlain(value, plainType))
+                if (!PlainFit.FitsPlain(value, plainType))
                     throw PlainRefusal(line, tail, token, plainType, typed);
                 (written, form, style) = (value, value, ScalarStyle.Plain);
             }

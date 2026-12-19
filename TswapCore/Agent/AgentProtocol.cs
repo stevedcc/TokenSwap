@@ -21,6 +21,11 @@ public enum AgentStatus : byte
     /// <summary>The hardware unlock failed; the payload is a UTF-8 message of at most 512 bytes.</summary>
     HardwareFailed = 3,
     Malformed = 4,
+    /// <summary>
+    /// The agent's unlock found the keyring altered (a slot's public key is not its private key's); the payload is a
+    /// UTF-8 message of at most 512 bytes. The client stops its unlock there: no password would help.
+    /// </summary>
+    KeyringAltered = 5,
 }
 
 /// <summary>A frame or body that breaks ruling 8's codec.</summary>

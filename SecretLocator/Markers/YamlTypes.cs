@@ -49,7 +49,8 @@ public static class YamlTypes
     private static readonly string[] Allowed11 = ["str", "int", "float", "timestamp"];
 
     // The design's leading-zero rule: YAML 1.2 reads such a value as decimal, 1.1 as octal or a string.
-    private static readonly Regex LeadingZero = Anchored("[-+]?0[0-9]+");
+    // Internal for PlainFit.FitsPlain, which holds the one rule here that asks the fill (MarkerFill.PlainSafe).
+    internal static readonly Regex LeadingZero = Anchored("[-+]?0[0-9]+");
 
     // The number-shape rule (brief T73 D9, MiMo r3 C2): spellings readers in use take as numbers, after every '_' and ','
     // is removed.
@@ -76,22 +77,6 @@ public static class YamlTypes
 
     /// <summary>True when, with every '_' and ',' removed, the value has a number's shape to some reader in use (D9).</summary>
     public static bool NumberShaped(string value) => NumberShape.IsMatch(value.Replace("_", "").Replace(",", ""));
-
-    /// <summary>
-    /// D9: true when <paramref name="value"/> can be written as a plain scalar that every reader takes as
-    /// <paramref name="plainType"/>: plain-safe, both resolutions equal the plain-type's halves, no leading-zero integer,
-    /// and for <c>str/str</c> not number-shaped. False for a plain-type that can't be read.
-    /// </summary>
-    public static bool FitsPlain(string value, string plainType)
-    {
-        if (!TryParsePlainType(plainType, out var v12, out var v11))
-            return false;
-        if (!MarkerFill.PlainSafe(value) || LeadingZero.IsMatch(value))
-            return false;
-        if (Resolve12(value) != v12 || Resolve11(value) != v11)
-            return false;
-        return !(v12 == "str" && v11 == "str" && NumberShaped(value));
-    }
 
     /// <summary>A plain-type's two halves: exactly one '/', both parts lower case and allowed for their schema.</summary>
     public static bool TryParsePlainType(string value, out string v12, out string v11)

@@ -53,4 +53,21 @@ public class CommandContextTests
         Assert.NotEqual<Func<MsysTarget.Probe?>>(MsysTarget.Probe.ForThisProcess, ctx.MsysProbe);
         Assert.Null(ctx.MsysProbe());
     }
+
+    [Fact]
+    public void Unlock_InTestMode_ZeroingTheCommandsKey_LeavesTheTestKeyAlone()
+    {
+        // The test key is the master key of a classic test vault and one array serves every command of a test class:
+        // the command gets its own copy, and only that is zeroed when the command ends.
+        var testKey = Enumerable.Range(1, 32).Select(i => (byte)i).ToArray();
+        var keys = new TestKeyYubiKeyService(testKey);
+        var ctx = new CommandContext(new FakeConsole(), Env(), new Storage("/nonexistent"), keys, new VaultUnlocker(keys, testKey), testKey, SudoBypass: false);
+
+        var key = ctx.Unlock(new Config([1, 2], new string('0', 40), DateTime.UnixEpoch));
+        Assert.Equal(testKey, key);
+        ctx.ZeroVaultKeys();
+
+        Assert.All(key, b => Assert.Equal(0, b));
+        Assert.Equal(Enumerable.Range(1, 32).Select(i => (byte)i), testKey);
+    }
 }

@@ -26,7 +26,7 @@ internal static class PlainTypeWrites
     /// <summary>After the commit: the warning, when <paramref name="plainType"/> is set and valid and the value doesn't fit it.</summary>
     public static void WarnIfNotFitting(CommandContext ctx, string name, string? plainType, string value)
     {
-        if (plainType is not null && YamlTypes.TryParsePlainType(plainType, out _, out _) && !YamlTypes.FitsPlain(value, plainType))
+        if (plainType is not null && YamlTypes.TryParsePlainType(plainType, out _, out _) && !PlainFit.FitsPlain(value, plainType))
             ctx.Console.Error.WriteLine(Warning(name, plainType));
     }
 

@@ -49,7 +49,7 @@ public class MarkerFillInvariantTests(ITestOutputHelper output)
         var values = new List<(string, string)>();
         values.AddRange(EvilValues.Cases.Select(c => (c.Value.TrimEnd(), "evil")));
         values.AddRange(Generated());
-        foreach (var row in YamlTypesFitsPlainTests.Rows())
+        foreach (var row in PlainFitTests.Rows())
             values.Add(((string)row[0], "fits-table"));
         foreach (var row in (IEnumerable<object[]>)MarkerFillTests.PlainHostile())
             values.Add(((string)row[0], "hostile"));

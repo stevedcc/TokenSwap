@@ -364,24 +364,21 @@ public partial class DocLinkTests
 
     // --- #250: doc references printed by the program ---
 
-    /// <summary>The string literals of the program's sources (TswapCli, TswapCore), skipping bin/obj and comment lines.</summary>
+    /// <summary>The string literals of the program's sources (<see cref="ProductSource.Folders"/>), skipping bin/obj and comment lines.</summary>
     private static IEnumerable<(string File, int Line, string Literal)> ProgramStringLiterals()
     {
-        foreach (var project in new[] { "TswapCli", "TswapCore" })
-            foreach (var file in Directory.EnumerateFiles(Path.Combine(Root, project), "*.cs", SearchOption.AllDirectories))
+        foreach (var file in ProductSource.Files(Root))
+        {
+            var relative = Path.GetRelativePath(Root, file).Replace('\\', '/');
+            var lines = MarkdownLinks.ReadText(file).Split('\n');
+            for (var i = 0; i < lines.Length; i++)
             {
-                var relative = Path.GetRelativePath(Root, file).Replace('\\', '/');
-                if (relative.Split('/').Any(s => s is "bin" or "obj"))
+                if (lines[i].TrimStart().StartsWith("//", StringComparison.Ordinal))
                     continue;
-                var lines = MarkdownLinks.ReadText(file).Split('\n');
-                for (var i = 0; i < lines.Length; i++)
-                {
-                    if (lines[i].TrimStart().StartsWith("//", StringComparison.Ordinal))
-                        continue;
-                    foreach (System.Text.RegularExpressions.Match m in StringLiteral().Matches(lines[i]))
-                        yield return (relative, i + 1, m.Value);
-                }
+                foreach (System.Text.RegularExpressions.Match m in StringLiteral().Matches(lines[i]))
+                    yield return (relative, i + 1, m.Value);
             }
+        }
     }
 
     [System.Text.RegularExpressions.GeneratedRegex("\"(?:[^\"\\\\]|\\\\.)*\"")]

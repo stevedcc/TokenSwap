@@ -106,9 +106,7 @@ public sealed class GenericErrorOutputTests : IDisposable
             root = Path.GetDirectoryName(root)!;
         const string Line = "\u274C Error: {";
 
-        var printers = new[] { "TswapCli", "TswapCore" }
-            .SelectMany(d => Directory.EnumerateFiles(Path.Combine(root, d), "*.cs", SearchOption.AllDirectories))
-            .Where(f => !f.Replace('\\', '/').Split('/').Any(part => part is "bin" or "obj"))
+        var printers = ProductSource.Files(root)
             .SelectMany(f => File.ReadLines(f).Select((text, i) => (File: Path.GetFileName(f), Line: i + 1, Text: text)))
             .Where(l => l.Text.Contains(Line, StringComparison.Ordinal))
             .Select(l => $"{l.File}:{l.Line}")

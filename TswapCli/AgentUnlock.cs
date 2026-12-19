@@ -75,6 +75,9 @@ internal static class AgentUnlock
                 return Checked(ctx, config, location.Path, key);
             case AgentAnswer.HardwareFailed { Message: var message }:
                 throw new AgentUnlockFailedException(message);
+            case AgentAnswer.KeyringAltered { Message: var message }:
+                // A hard stop, as when this process finds it itself: no prompt follows, no other slot is tried.
+                throw new SlotPublicKeyMismatchException(message);
             case AgentAnswer.OtherVault:
                 ctx.Console.Error.WriteLine(AgentSocketPath.OtherVaultMessage(location.Path));
                 return null;
