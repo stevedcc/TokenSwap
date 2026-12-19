@@ -597,6 +597,22 @@ public class AgentServerTests : IAsyncLifetime
     }
 
     [UnixFact]
+    public async Task Expiry_AfterASuspend_AnUnlockThatFailsPastTheDeadline_AnswersExpiredAndStops()
+    {
+        // The machine sleeps past the deadline while the unlock is at the hardware, and the hardware then fails.
+        var deadline = _h.Clock.GetUtcNow() + TimeSpan.FromMinutes(5);
+        _h.Unlock = () =>
+        {
+            _h.Clock.Suspend(TimeSpan.FromMinutes(6));
+            throw new TswapException("The key was pulled.");
+        };
+        var server = await _h.StartAsync(_h.Options(expiresAt: deadline));
+
+        Assert.Equal(AgentStatus.Expired, (await _h.RawAsync(AgentOp.Unlock))?.Status);
+        await server.Stopped.WaitAsync(TimeSpan.FromSeconds(30));
+    }
+
+    [UnixFact]
     public async Task Expiry_AfterASuspend_TheNextTickStopsTheAgent_WithNoRequest()
     {
         var deadline = _h.Clock.GetUtcNow() + TimeSpan.FromHours(8);
