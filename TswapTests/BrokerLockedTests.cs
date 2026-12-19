@@ -473,6 +473,107 @@ public class BrokerLockedTests : IAsyncLifetime
     }
 
     [UnixFact]
+    public async Task Timeout_AfterASuspend_ARequestPastTheDeadlineIsRefusedAsLockedAndZeroes_ThoughNoTimerFired()
+    {
+        // The timer's clock stops while the machine sleeps; the deadline is wall-clock time.
+        await _c.StartAsync();
+        var h = await HttpBrokerAsync();
+        Assert.IsType<BrokerControlAnswer.Done>(await _c.UnlockAsync(expiresAt: _c.Clock.GetUtcNow().AddMinutes(5)));
+        var mark = _c.Mark;
+
+        _c.Clock.Suspend(TimeSpan.FromMinutes(6));
+        Assert.Equal([], _c.EventsSince(mark));
+
+        Assert.Equal(503, BrokerHarness.StatusOf(await h.GetAsync("lane1", "/echo/a")));
+
+        Assert.Equal(["free", "ssh-unloaded", "set-dumpable:True", "dumpable:True"], _c.EventsSince(mark));
+        Assert.True(_c.State.IsLocked);
+        Assert.Throws<BrokerLockedException>(() => _c.State.CloneHeld());
+        Assert.Equal(0, h.Secrets.Unlocks);
+        Assert.Contains("reason=locked", h.LogText.ToString());
+        Assert.Contains("locked (timeout)", _c.LogText);
+    }
+
+    [UnixFact]
+    public async Task Timeout_AfterASuspend_TheNextTickLocks_WithNoRequest()
+    {
+        await _c.StartAsync();
+        Assert.IsType<BrokerControlAnswer.Done>(await _c.UnlockAsync(expiresAt: _c.Clock.GetUtcNow().AddHours(8)));
+        var mark = _c.Mark;
+        var locked = ControlHarness.NewSignal();
+        BrokerPasswordState.DumpableObserver = d =>
+        {
+            _c.Add($"dumpable:{d}");
+            if (d)
+                locked.TrySetResult();
+        };
+
+        _c.Clock.Advance(TimeSpan.FromHours(1));
+        _c.Clock.Suspend(TimeSpan.FromHours(9));
+        Assert.Equal([], _c.EventsSince(mark));
+        _c.Clock.Advance(TimeSpan.FromSeconds(30));
+        await locked.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(["free", "ssh-unloaded", "set-dumpable:True", "dumpable:True"], _c.EventsSince(mark));
+        Assert.True(_c.State.IsLocked);
+        Assert.Contains("locked (timeout)", _c.LogText);
+    }
+
+    [UnixFact]
+    public async Task Timeout_ASuspendThatEndsBeforeTheDeadline_ChangesNothing()
+    {
+        await _c.StartAsync();
+        var h = await HttpBrokerAsync();
+        Assert.IsType<BrokerControlAnswer.Done>(await _c.UnlockAsync(expiresAt: _c.Clock.GetUtcNow().AddMinutes(5)));
+        var mark = _c.Mark;
+        var locked = ControlHarness.NewSignal();
+        BrokerPasswordState.DumpableObserver = d =>
+        {
+            if (d)
+                locked.TrySetResult();
+        };
+
+        _c.Clock.Suspend(TimeSpan.FromMinutes(4));
+        _c.Clock.Advance(TimeSpan.FromSeconds(59));
+
+        Assert.Equal(200, BrokerHarness.StatusOf(await h.GetAsync("lane1", "/echo/a")));
+        Assert.False(_c.State.IsLocked);
+        Assert.Equal(_c.Right, _c.HeldBytes());
+        Assert.DoesNotContain("ssh-unloaded", _c.EventsSince(mark));
+
+        _c.Clock.Advance(TimeSpan.FromSeconds(1));
+        await locked.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.True(_c.State.IsLocked);
+    }
+
+    [UnixFact]
+    public async Task Timeout_AfterASuspend_ARequestPastTheDeadlineStillWaitsForAnUnlockInFlight()
+    {
+        await _c.StartAsync();
+        Assert.IsType<BrokerControlAnswer.Done>(await _c.UnlockAsync(expiresAt: _c.Clock.GetUtcNow().AddMinutes(5)));
+        var inFlight = _c.State.TryEnter();
+        Assert.NotNull(inFlight);
+        var dumpable = ControlHarness.NewSignal();
+        BrokerPasswordState.DumpableObserver = d =>
+        {
+            _c.Add($"dumpable:{d}");
+            if (d)
+                dumpable.TrySetResult();
+        };
+        var mark = _c.Mark;
+
+        _c.Clock.Suspend(TimeSpan.FromMinutes(6));
+        Assert.Null(_c.State.TryEnter());
+
+        // No new unlock is taken, and the held password stays until the one in flight has ended.
+        Assert.True(_c.State.IsLocked);
+        Assert.Equal(["drain-wait"], _c.EventsSince(mark));
+        inFlight.Dispose();
+        await dumpable.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(["drain-wait", "free", "ssh-unloaded", "set-dumpable:True", "dumpable:True"], _c.EventsSince(mark));
+    }
+
+    [UnixFact]
     public async Task StaleExpiryTimer_FiringAfterALockAndANewUnlock_DoesNotLockTheNewUnlock()
     {
         // Review T17 re-review (verify before merge): a timer's callback can still run after Dispose (it was

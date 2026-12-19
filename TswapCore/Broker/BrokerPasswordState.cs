@@ -167,13 +167,22 @@ public sealed class BrokerPasswordState : IDisposable
     /// </summary>
     public IDisposable? TryEnter()
     {
+        int generation;
         lock (_gate)
         {
             if (!_unlocked || _locking)
                 return null;
-            _leases++;
-            return new Lease(this);
+            if (_expiresAt is not { } deadline || _time.GetUtcNow() < deadline)
+            {
+                _leases++;
+                return new Lease(this);
+            }
+            generation = _generation;
         }
+        // Past the unlock's timeout by the clock, though its timer has not fired (its clock stops while the
+        // machine sleeps): locked, as if it had.
+        _ = ReturnToLockedCoreAsync("timeout", generation);
+        return null;
     }
 
     /// <summary>A copy of the held password for one unlock (ruling 4); the caller disposes it. Throws <see cref="BrokerLockedException"/> when nothing is held.</summary>
@@ -301,17 +310,48 @@ public sealed class BrokerPasswordState : IDisposable
             EndProof();
             return false;
         }
-        if (expiresAt is { } deadline)
+        if (expiresAt is not null)
         {
-            var due = deadline - _time.GetUtcNow();
             // The callback names this unlock's generation: a timer whose callback still runs after Dispose (it was
-            // already queued) or that outlived a lock never ends a later unlock.
-            var timer = _time.CreateTimer(_ => _ = ReturnToLockedCoreAsync("timeout", arrivedGeneration), null,
-                due < TimeSpan.Zero ? TimeSpan.Zero : due, Timeout.InfiniteTimeSpan);
+            // already queued) or that outlived a lock never ends a later unlock. Armed only once the field is
+            // set: the tick re-arms through it.
+            var timer = _time.CreateTimer(_ => ExpiryTick(arrivedGeneration), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            bool current;
             lock (_gate)
-                _expiry = timer;
+            {
+                current = _unlocked && _generation == arrivedGeneration;
+                if (current)
+                    _expiry = timer;
+            }
+            if (current)
+                ExpiryTick(arrivedGeneration);
+            else
+                timer.Dispose(); // locked again meanwhile
         }
         return true;
+    }
+
+    /// <summary>How often, at least, an unlock's timeout is compared with the clock.</summary>
+    internal static readonly TimeSpan ExpiryCheckInterval = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// The timeout is wall-clock time, and a timer's clock stops while the machine sleeps: so the timer never
+    /// waits longer than <see cref="ExpiryCheckInterval"/>, and each tick compares the clock with the deadline.
+    /// </summary>
+    private void ExpiryTick(int generation)
+    {
+        lock (_gate)
+        {
+            if (generation != _generation || _expiry is not { } timer || _expiresAt is not { } deadline)
+                return;
+            var remaining = deadline - _time.GetUtcNow();
+            if (remaining > TimeSpan.Zero)
+            {
+                timer.Change(remaining < ExpiryCheckInterval ? remaining : ExpiryCheckInterval, Timeout.InfiniteTimeSpan);
+                return;
+            }
+        }
+        _ = ReturnToLockedCoreAsync("timeout", generation);
     }
 
     private void EndProof()

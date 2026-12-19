@@ -568,6 +568,72 @@ public class AgentServerTests : IAsyncLifetime
     }
 
     [UnixFact]
+    public async Task Expiry_AfterASuspend_AnUnlockPastTheDeadlineIsRefusedAndZeroes_ThoughNoTimerFired()
+    {
+        // The timer's clock stops while the machine sleeps; the deadline is wall-clock time.
+        var deadline = _h.Clock.GetUtcNow() + TimeSpan.FromMinutes(5);
+        var held = StretchedPassword.FromBytes(RandomNumberGenerator.GetBytes(32));
+        List<byte[]> freed = [];
+        StretchedPassword.BeforeFreeObserver = memory => { lock (freed) freed.Add(memory.ToArray()); };
+        try
+        {
+            var server = await _h.StartAsync(_h.Options(expiresAt: deadline) with { Held = held });
+
+            _h.Clock.Suspend(TimeSpan.FromMinutes(6));
+            Assert.False(server.Stopped.IsCompleted);
+
+            Assert.Equal(AgentStatus.Expired, (await _h.RawAsync(AgentOp.Unlock))?.Status);
+            await server.Stopped.WaitAsync(TimeSpan.FromSeconds(30));
+            Assert.Equal(0, _h.UnlockCalls);
+            var zeroed = Assert.Single(freed);
+            Assert.All(zeroed, b => Assert.Equal(0, b));
+            Assert.Throws<ObjectDisposedException>(() => held.CopyTo(new byte[32]));
+            Assert.IsType<AgentAnswer.NotRunning>(await Task.Run(() => ClientUnlock()));
+        }
+        finally
+        {
+            StretchedPassword.BeforeFreeObserver = null;
+        }
+    }
+
+    [UnixFact]
+    public async Task Expiry_AfterASuspend_TheNextTickStopsTheAgent_WithNoRequest()
+    {
+        var deadline = _h.Clock.GetUtcNow() + TimeSpan.FromHours(8);
+        var held = StretchedPassword.FromBytes(RandomNumberGenerator.GetBytes(32));
+        var server = await _h.StartAsync(_h.Options(expiresAt: deadline) with { Held = held });
+
+        _h.Clock.Advance(TimeSpan.FromHours(1));
+        _h.Clock.Suspend(TimeSpan.FromHours(9));
+        Assert.False(server.Stopped.IsCompleted);
+
+        _h.Clock.Advance(TimeSpan.FromSeconds(30));
+
+        await server.Stopped.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Throws<ObjectDisposedException>(() => held.CopyTo(new byte[32]));
+        Assert.Equal(0, _h.UnlockCalls);
+    }
+
+    [UnixFact]
+    public async Task Expiry_ASuspendThatEndsBeforeTheDeadline_ChangesNothing()
+    {
+        var deadline = _h.Clock.GetUtcNow() + TimeSpan.FromMinutes(5);
+        var held = StretchedPassword.FromBytes(RandomNumberGenerator.GetBytes(32));
+        var server = await _h.StartAsync(_h.Options(expiresAt: deadline) with { Held = held });
+
+        _h.Clock.Suspend(TimeSpan.FromMinutes(4));
+        _h.Clock.Advance(TimeSpan.FromSeconds(59));
+
+        var answer = Assert.IsType<AgentAnswer.Unlocked>(await Task.Run(() => ClientUnlock()));
+        CryptographicOperations.ZeroMemory(answer.VaultKey);
+        Assert.False(server.Stopped.IsCompleted);
+        held.CopyTo(new byte[32]);
+
+        _h.Clock.Advance(TimeSpan.FromSeconds(1));
+        await server.Stopped.WaitAsync(TimeSpan.FromSeconds(30));
+    }
+
+    [UnixFact]
     public async Task ExpiryInThePast_StopsAtOnce()
     {
         var server = await _h.StartAsync(_h.Options(expiresAt: _h.Clock.GetUtcNow() - TimeSpan.FromSeconds(1)));

@@ -251,14 +251,55 @@ public sealed partial class AgentServer : IAsyncDisposable
         if (OperatingSystem.IsLinux() && !PeerIdentity.ProcMounted())
             _options.Log(PeerIdentity.NoProcAgentMessage);
         _ = Task.Run(_pipeName is null ? AcceptSocketsAsync : AcceptPipesAsync);
-        if (_options.ExpiresAt is { } deadline)
+        if (_options.ExpiresAt is not null)
         {
-            var due = deadline - _options.Time.GetUtcNow();
-            if (due <= TimeSpan.Zero)
-                BeginStop();
-            else
-                _expiry = _options.Time.CreateTimer(_ => BeginStop(), null, due, Timeout.InfiniteTimeSpan);
+            if (StopIfPastDeadline())
+                return;
+            // Armed only once the field is set: the tick re-arms through it.
+            _expiry = _options.Time.CreateTimer(_ => ExpiryTick(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            ExpiryTick();
         }
+    }
+
+    /// <summary>How often, at least, the deadline is compared with the clock.</summary>
+    internal static readonly TimeSpan ExpiryCheckInterval = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// The deadline is wall-clock time, and a timer's clock stops while the machine sleeps: so the timer never
+    /// waits longer than <see cref="ExpiryCheckInterval"/>, and each tick compares the clock with the deadline.
+    /// </summary>
+    private void ExpiryTick()
+    {
+        if (_stopping.IsCancellationRequested || _options.ExpiresAt is not { } deadline)
+            return;
+        var remaining = deadline - _options.Time.GetUtcNow();
+        if (remaining <= TimeSpan.Zero)
+        {
+            BeginStop();
+            return;
+        }
+        try
+        {
+            _expiry?.Change(remaining < ExpiryCheckInterval ? remaining : ExpiryCheckInterval, Timeout.InfiniteTimeSpan);
+        }
+        catch (ObjectDisposedException)
+        {
+            // Stopped meanwhile.
+        }
+    }
+
+    /// <summary>
+    /// True when the agent has stopped or its deadline has passed by the clock; in the second case it stops
+    /// now, as the timer would have (which may not have fired yet after a suspend).
+    /// </summary>
+    private bool StopIfPastDeadline()
+    {
+        if (_stopping.IsCancellationRequested)
+            return true;
+        if (_options.ExpiresAt is not { } deadline || _options.Time.GetUtcNow() < deadline)
+            return false;
+        BeginStop();
+        return true;
     }
 
     // ------------------------------------------------------------------ Unix sockets
@@ -466,7 +507,7 @@ public sealed partial class AgentServer : IAsyncDisposable
         }
         try
         {
-            if (_stopping.IsCancellationRequested)
+            if (StopIfPastDeadline())
             {
                 await SendAsync(stream, AgentStatus.Expired, []).ConfigureAwait(false);
                 return;
@@ -495,7 +536,7 @@ public sealed partial class AgentServer : IAsyncDisposable
             }
             try
             {
-                if (_stopping.IsCancellationRequested)
+                if (StopIfPastDeadline())
                     await SendAsync(stream, AgentStatus.Expired, []).ConfigureAwait(false);
                 else if (key.Length != AgentProtocol.VaultKeySize)
                     await SendAsync(stream, AgentStatus.HardwareFailed, "The agent's unlock returned no vault key."u8.ToArray())
