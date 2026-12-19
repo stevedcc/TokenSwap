@@ -531,7 +531,11 @@ public sealed partial class AgentServer : IAsyncDisposable
             }
             catch (Exception ex)
             {
-                await SendAsync(stream, AgentStatus.HardwareFailed, Encoding.UTF8.GetBytes(SafeMessage(ex))).ConfigureAwait(false);
+                // The deadline may have passed while the unlock was at the hardware: then the agent stops, as on success.
+                if (StopIfPastDeadline())
+                    await SendAsync(stream, AgentStatus.Expired, []).ConfigureAwait(false);
+                else
+                    await SendAsync(stream, AgentStatus.HardwareFailed, Encoding.UTF8.GetBytes(SafeMessage(ex))).ConfigureAwait(false);
                 return;
             }
             try
