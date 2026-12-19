@@ -328,6 +328,35 @@ public class VaultPasswordJoinTests : IDisposable
         Assert.False(File.Exists(ApprovePath + ".receipt.json"));
     }
 
+    // A copy dropped on the way can't be refused (an approve file from a vault without a password has none either),
+    // but the keyring it brings still has the approver's password slot: accept says the password data is missing.
+    [Fact]
+    public void Accept_ApproveFilesVaultPasswordDroppedInTransit_JoinsAndWarns()
+    {
+        RequestTpmWithoutPassword();
+        Approve();
+        var approve = JsonNode.Parse(File.ReadAllText(ApprovePath))!.AsObject();
+        Assert.True(approve.Remove("VaultPassword"));
+        File.WriteAllText(ApprovePath, approve.ToJsonString());
+
+        var (exit, stdout, err) = _joiner.Run("", "slot", "accept", ApprovePath);
+
+        Assert.True(exit == 0, err);
+        Assert.Contains(TswapCli.Commands.SlotCommand.AcceptNoVaultPasswordDataText, stdout);
+    }
+
+    [Fact]
+    public void Accept_WithTheApproveFilesVaultPassword_DoesNotWarnOfMissingPasswordData()
+    {
+        RequestTpmWithoutPassword();
+        Approve();
+
+        var (exit, stdout, err) = _joiner.Run("", "slot", "accept", ApprovePath);
+
+        Assert.True(exit == 0, err);
+        Assert.DoesNotContain(TswapCli.Commands.SlotCommand.AcceptNoVaultPasswordDataText, stdout);
+    }
+
     [Fact]
     public void Accept_ApproveFilesVaultPasswordEditedInTransit_Refuses()
     {

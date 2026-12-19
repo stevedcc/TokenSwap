@@ -929,6 +929,7 @@ public sealed partial class SlotCommand : ICliCommand
         // Brief T17 ruling 16: the vault-password files of the request, the approve file and the target folder.
         var owner = (ctx.Storage as IFileVaultStore)?.Owner ?? DirectoryOwnerMatcher.Default;
         var targetStore = vaultDir is not null ? FolderStore(ctx, vaultDir, owner) : ctx.Storage as RecordVaultStore;
+        var hasVaultPasswordData = false;
         var (approveVaultPassword, passwordFile) = CheckAcceptVaultPasswords(
             config, approve, targetStore, vaultId, new Slot(pendingSlotId, pendingPublicKey, [], SlotKind.Machine, pendingHwBlob));
 
@@ -996,8 +997,10 @@ public sealed partial class SlotCommand : ICliCommand
             // written, so an edited copy is never planted in a folder and a folder of another key is never joined.
             if (approveVaultPassword is not null && !approveVaultPassword.KeyMatches(vaultKey))
                 throw new TswapException(AcceptApproveVaultPasswordNotOfKeyText);
-            if (targetStore?.ReadVaultPassword(vaultId) is { } folderVaultPassword && !folderVaultPassword.KeyMatches(vaultKey))
+            var folderVaultPassword = targetStore?.ReadVaultPassword(vaultId);
+            if (folderVaultPassword is not null && !folderVaultPassword.KeyMatches(vaultKey))
                 throw new TswapException(AcceptFolderVaultPasswordNotOfKeyText);
+            hasVaultPasswordData = approveVaultPassword is not null || folderVaultPassword is not null;
 
             // Step 14: the typed password opened the pending key, so it is the request's; it must be the vault's too.
             if (passwordFile is not null && !passwordFile.Verifies(vaultKey, stretched!))
@@ -1111,6 +1114,10 @@ public sealed partial class SlotCommand : ICliCommand
             $"({nowSlots.Count - recoverySlots} machine, {(recoverySlots == 0 ? "no" : $"{recoverySlots}")} recovery)");
         if (recoverySlots == 0)
             c.Out.WriteLine(AcceptNoRecoverySlotText);
+        // The approve file's vault-password copy can be dropped on the way as well as edited: a keyring with a slot
+        // that needs the vault password, and no vault-password data from the approve file or the folder, says so.
+        if (!hasVaultPasswordData && nowSlots.Any(SlotPassword.Requires))
+            c.Out.WriteLine(AcceptNoVaultPasswordDataText);
         // Brief T24: keyed on where the keyring was written. A vault folder's keyring already has the new slot, for
         // every machine that shares it (true whether or not the folder is synced, which tswap can't know).
         if ((vaultDir ?? (ctx.Storage as RecordVaultStore)?.VaultDir) is { } folder)
@@ -1145,6 +1152,12 @@ public sealed partial class SlotCommand : ICliCommand
     /// The keyring this machine has after <c>slot accept</c>: the vault folder's (a union with what was there), or
     /// <paramref name="written"/> for a new vault or when the folder's can't be read back (the join is already done).
     /// </summary>
+    /// <summary><c>slot accept</c>: the keyring has a password slot, and neither the approve file nor the folder had the vault's password data.</summary>
+    internal const string AcceptNoVaultPasswordDataText =
+        "Warning: this vault has a slot that needs the vault password, but the approve file brought no vault password " +
+        "data and this machine has none. If the approving machine's vault has a password, the approve file lost that " +
+        "data on the way: run 'slot request' and 'slot approve' again.";
+
     private static TswapCore.Keyring.Keyring KeyringAfterAccept(RecordVaultStore? targetStore, TswapCore.Keyring.Keyring written)
     {
         if (targetStore is null)
@@ -1153,9 +1166,9 @@ public sealed partial class SlotCommand : ICliCommand
         {
             return targetStore.ReadKeyring();
         }
-        catch (Exception ex) when (ex is TswapException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            return written;
+            return written; // the join is complete: whatever the read-back threw, the count falls back to what was written
         }
     }
 
