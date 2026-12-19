@@ -341,6 +341,10 @@ Limits of reading metadata only:
   merge uses, is unchanged.
 - Strings are not zeroed: a value `get` or `apply` prints lives in memory as a string until the
   process exits, as before (there are just fewer of them).
+- The vault key a command unlocked is zeroed when the command ends, whatever opened the vault (TPM,
+  YubiKey, Secure Enclave, security key or the agent). The buffers the unlock itself went through on
+  the way to that key (the slot's key and its unwrapped payload) are not zeroed: they stay until the
+  runtime reuses the memory.
 
 ### What `run` masks
 
