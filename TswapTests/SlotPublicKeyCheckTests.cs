@@ -86,7 +86,7 @@ public class SlotPublicKeyCheckTests
         Assert.Contains(Convert.ToHexStringLower(own.SlotId)[..8], ex.Message);
         // What happened, what was and wasn't done, and which file to restore; nothing that reads like "the wrong key is plugged in".
         Assert.StartsWith("The keyring was altered or is damaged: ", ex.Message);
-        Assert.Contains("No other slot was tried and the vault was not opened.", ex.Message);
+        Assert.Contains("The unlock stopped there: no further slot is tried, no password is asked for, and the vault was not opened.", ex.Message);
         Assert.Contains("the keyring file in the vault folder, or config.json for a vault that keeps its keyring there", ex.Message);
         Assert.DoesNotContain("this device", ex.Message);
     }

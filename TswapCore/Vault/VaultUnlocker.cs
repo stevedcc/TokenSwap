@@ -1356,7 +1356,8 @@ public sealed class VaultUnlocker
     /// <summary>The refusal of a slot whose stored public key isn't its private key's (<see cref="SlotPublicKeyMismatchException"/>).</summary>
     internal static string SlotPublicKeyMismatchText(string id8) =>
         $"The keyring was altered or is damaged: the public key it holds for slot {id8} is not the one that belongs to that " +
-        "slot's private key. No other slot was tried and the vault was not opened. Restore the keyring from a backup or from " +
+        "slot's private key. The unlock stopped there: no further slot is tried, no password is asked for, and the vault was " +
+        "not opened. Restore the keyring from a backup or from " +
         "another machine's copy: the keyring file in the vault folder, or config.json for a vault that keeps its keyring there.";
 
     /// <summary>
