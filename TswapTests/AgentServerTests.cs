@@ -823,9 +823,12 @@ public class AgentServerTests : IAsyncLifetime
     public async Task SlowClient_ClosedAfterFiveSeconds_WithoutAnAnswer()
     {
         await _h.StartAsync();
-        using var slow = await AgentHarness.ConnectAsync(_h.SocketPath);
+        // Before the connect: the server calls the observer as soon as it serves the accepted connection, which can be
+        // before ConnectAsync returns here; set afterwards, a server that got there first found none, and the wait
+        // below never ended (the clock is fake, so no timeout ends it).
         var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         AgentServer.ReadStartedObserver = () => reading.TrySetResult();
+        using var slow = await AgentHarness.ConnectAsync(_h.SocketPath);
         await slow.SendAsync(AgentProtocol.EncodeRequest((byte)AgentOp.Unlock, _h.VaultId)[..10]); // half a request
 
         var answer = AgentHarness.SendOnAsync(slow, []);

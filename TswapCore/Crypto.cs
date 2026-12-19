@@ -72,38 +72,39 @@ public static class Crypto
     }
 
     // Encrypted payload layout: nonce | tag | ciphertext (all max-size for AES-GCM).
-    public static byte[] Encrypt(byte[] plaintext, byte[] key)
-    {
-        var nonceSize = AesGcm.NonceByteSizes.MaxSize;
-        var tagSize = AesGcm.TagByteSizes.MaxSize;
-        using var aes = new AesGcm(key, tagSize);
-
-        var result = new byte[nonceSize + tagSize + plaintext.Length];
-        var nonce = result.AsSpan(0, nonceSize);
-        var tag = result.AsSpan(nonceSize, tagSize);
-        var ciphertext = result.AsSpan(nonceSize + tagSize);
-
-        RandomNumberGenerator.Fill(nonce);
-        aes.Encrypt(nonce, plaintext, ciphertext, tag);
-        return result;
-    }
+    public static byte[] Encrypt(byte[] plaintext, byte[] key) => Encrypt(plaintext, key, ReadOnlySpan<byte>.Empty);
 
     /// <summary>
     /// <see cref="Encrypt(byte[], byte[])"/> with associated data: <paramref name="associatedData"/>
-    /// is authenticated, not encrypted (brief T6: a record's cleartext header).
+    /// is authenticated, not encrypted (brief T6: a record's cleartext header). Empty associated
+    /// data is the same as none.
     /// </summary>
     public static byte[] Encrypt(byte[] plaintext, byte[] key, ReadOnlySpan<byte> associatedData)
+    {
+        Span<byte> nonce = stackalloc byte[AesGcm.NonceByteSizes.MaxSize];
+        RandomNumberGenerator.Fill(nonce);
+        return EncryptWithNonce(plaintext, key, nonce, associatedData);
+    }
+
+    /// <summary>
+    /// The one AES-GCM encryption body, with the nonce given. Internal so that a test can pin a
+    /// fixed vector; every other caller goes through <see cref="Encrypt(byte[], byte[], ReadOnlySpan{byte})"/>,
+    /// which draws a new random nonce per call. Never call it with a nonce used before under the
+    /// same key: AES-GCM loses confidentiality and authenticity when a nonce repeats.
+    /// </summary>
+    internal static byte[] EncryptWithNonce(byte[] plaintext, byte[] key, ReadOnlySpan<byte> nonce, ReadOnlySpan<byte> associatedData)
     {
         var nonceSize = AesGcm.NonceByteSizes.MaxSize;
         var tagSize = AesGcm.TagByteSizes.MaxSize;
         using var aes = new AesGcm(key, tagSize);
+        if (nonce.Length != nonceSize)
+            throw new ArgumentException($"The nonce must be {nonceSize} bytes.", nameof(nonce));
 
         var result = new byte[nonceSize + tagSize + plaintext.Length];
-        var nonce = result.AsSpan(0, nonceSize);
         var tag = result.AsSpan(nonceSize, tagSize);
         var ciphertext = result.AsSpan(nonceSize + tagSize);
 
-        RandomNumberGenerator.Fill(nonce);
+        nonce.CopyTo(result);
         aes.Encrypt(nonce, plaintext, ciphertext, tag, associatedData);
         return result;
     }
@@ -111,7 +112,10 @@ public static class Crypto
     /// <summary>Input shorter than a nonce and a tag: refused as undecryptable, as a failed tag is, before it is sliced.</summary>
     private const string TooShortText = "The encrypted data is too short to be valid: it is truncated or corrupted.";
 
-    /// <summary>Decrypts what <see cref="Encrypt(byte[], byte[], ReadOnlySpan{byte})"/> produced.</summary>
+    /// <summary>
+    /// Decrypts what <see cref="Encrypt(byte[], byte[], ReadOnlySpan{byte})"/> produced. The one
+    /// AES-GCM decryption body.
+    /// </summary>
     public static byte[] Decrypt(byte[] encrypted, byte[] key, ReadOnlySpan<byte> associatedData)
     {
         var nonceSize = AesGcm.NonceByteSizes.MaxSize;
@@ -129,20 +133,5 @@ public static class Crypto
         return plaintext;
     }
 
-    public static byte[] Decrypt(byte[] encrypted, byte[] key)
-    {
-        var nonceSize = AesGcm.NonceByteSizes.MaxSize;
-        var tagSize = AesGcm.TagByteSizes.MaxSize;
-        if (encrypted.Length < nonceSize + tagSize)
-            throw new CryptographicException(TooShortText);
-
-        var nonce = encrypted.AsSpan(0, nonceSize);
-        var tag = encrypted.AsSpan(nonceSize, tagSize);
-        var ciphertext = encrypted.AsSpan(nonceSize + tagSize);
-
-        using var aes = new AesGcm(key, tagSize);
-        var plaintext = new byte[ciphertext.Length];
-        aes.Decrypt(nonce, ciphertext, tag, plaintext);
-        return plaintext;
-    }
+    public static byte[] Decrypt(byte[] encrypted, byte[] key) => Decrypt(encrypted, key, ReadOnlySpan<byte>.Empty);
 }

@@ -1,7 +1,7 @@
-using System.Text.Json;
 using TswapCore.Broker;
 using TswapCore.Broker.Templates;
 using Xunit;
+using static TswapTests.BrokerJson;
 
 namespace TswapTests;
 
@@ -36,8 +36,6 @@ public sealed class BrokerTemplateReadLinkTests : IDisposable
     private static readonly UnixFileMode Mode755 = (UnixFileMode)0b111_101_101;
 
     private string Work => Path.Combine(_root, "work");
-
-    private static string J(string s) => JsonSerializer.Serialize(s);
 
     private string Config(string program, string? bwrapPath = null) => $$"""
         {

@@ -1,8 +1,8 @@
-using System.Text.Json;
 using TswapCore.Broker;
 using TswapCore.Broker.Templates;
 using Xunit;
 using Xunit.Abstractions;
+using static TswapTests.BrokerJson;
 
 namespace TswapTests;
 
@@ -40,8 +40,6 @@ public class BrokerTemplateProgramAndEnvTests : IDisposable
 
     /// <summary>A folder a template may bind: this uid's, 0755.</summary>
     private string Work => Path.Combine(_root, "work");
-
-    private static string J(string s) => JsonSerializer.Serialize(s);
 
     private static BrokerHostContext Host() => new(BrokerHarness.MyUid, [], [], []);
 

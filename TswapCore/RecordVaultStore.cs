@@ -3159,7 +3159,7 @@ public sealed partial class RecordVaultStore : IFileVaultStore
     /// This machine's origin id in the short form <see cref="Stamp.ToString"/> shows (its first 8 hex digits), read from
     /// the machine config alone (no keyring), for the who-record of a field change.
     /// </summary>
-    public string ShortOriginId() => Convert.ToHexStringLower(OriginId())[..8];
+    public string ShortOriginId() => ShortId.Of(OriginId());
 
     /// <summary>Brief T60 (#312), Task 4: this machine's origin id (16 bytes), for the writer's-machine rule of <see cref="ConflictDisplay.Of"/>.</summary>
     public byte[] OwnOriginId() => OriginId();

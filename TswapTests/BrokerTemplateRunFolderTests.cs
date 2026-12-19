@@ -1,9 +1,9 @@
-using System.Text.Json;
 using TswapCore;
 using TswapCore.Agent;
 using TswapCore.Broker;
 using TswapCore.Broker.Templates;
 using Xunit;
+using static TswapTests.BrokerJson;
 
 namespace TswapTests;
 
@@ -61,8 +61,6 @@ public class BrokerTemplateRunFolderTests : IDisposable
     }
 
     private BrokerHostContext Host(string? runFolder = null) => new(BrokerHarness.MyUid, [], [], [runFolder ?? RunFolder]);
-
-    private static string J(string s) => JsonSerializer.Serialize(s);
 
     private static string Config(string bind, bool rw) => $$"""
         {

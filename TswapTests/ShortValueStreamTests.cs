@@ -8,6 +8,7 @@ using TswapCore.Fingerprints;
 using TswapCore.Keyring;
 using Xunit;
 using Xunit.Abstractions;
+using static TswapTests.RandomText;
 
 namespace TswapTests;
 
@@ -294,14 +295,6 @@ public class ShortValueStreamTests(ITestOutputHelper output)
     private const string Word = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     private const string Filler = "abc xyz 019 +/= -_ .:\n\r\t";
     private const string ShortAlphabet = Word + "-_";
-
-    private static string RandomString(Random rng, int length, string alphabet)
-    {
-        var chars = new char[length];
-        for (var i = 0; i < length; i++)
-            chars[i] = alphabet[rng.Next(alphabet.Length)];
-        return new string(chars);
-    }
 
     /// <summary>
     /// Property: for vaults of short values (1 to 7 characters of letters, digits, <c>-</c> and <c>_</c>) and

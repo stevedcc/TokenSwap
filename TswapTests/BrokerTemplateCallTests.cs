@@ -6,6 +6,7 @@ using TswapCore.Broker.Templates;
 using TswapCore.Vault;
 using Xunit;
 using Xunit.Abstractions;
+using static TswapTests.BrokerJson;
 
 namespace TswapTests;
 
@@ -29,8 +30,6 @@ public class BrokerTemplateCallTests(ITestOutputHelper output) : IAsyncLifetime
         await _h.DisposeAsync();
         _bed.Dispose();
     }
-
-    private static string J(string s) => JsonSerializer.Serialize(s);
 
     private const string TokRef = "\"{{tok}}\"";
 

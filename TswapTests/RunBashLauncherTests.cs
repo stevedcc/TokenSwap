@@ -3,6 +3,7 @@ using TswapCli;
 using TswapCli.Commands;
 using TswapCore;
 using Xunit;
+using static TswapTests.CliError;
 using static TswapTests.RecordVaultTestSupport;
 
 namespace TswapTests;
@@ -34,8 +35,6 @@ public sealed class RunBashLauncherTests : IDisposable
     public void Dispose() => _m.Dispose();
 
     private static MsysTarget.Probe WslProbe() => MsysTargetTests.FakeProbe([@"C:\Windows\System32\bash.exe"]);
-
-    private static string ErrorLine(string message) => $"\n❌ Error: {message}{Environment.NewLine}";
 
     /// <summary>The setup's secrets, then the YubiKey's challenge log cleared, so a run's own challenges can be told apart.</summary>
     private void Secrets(params (string Name, string Value)[] secrets)

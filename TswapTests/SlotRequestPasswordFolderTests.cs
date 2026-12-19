@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using TswapCore;
 using Xunit;
+using static TswapTests.CliError;
 
 namespace TswapTests;
 
@@ -37,8 +38,6 @@ public sealed class SlotRequestPasswordFolderTests : IDisposable
             m.Ok("", "init", "--tpm", "--no-password", "--no-recovery");
         return m;
     }
-
-    private static string ErrorLine(string message) => $"\n❌ Error: {message}{Environment.NewLine}";
 
     private void AssertRefused(int exit, string err, string expected)
     {

@@ -3,6 +3,7 @@ using System.Text;
 using TswapCore;
 using TswapCore.Fingerprints;
 using Xunit;
+using static TswapTests.RandomText;
 
 namespace TswapTests;
 
@@ -32,14 +33,6 @@ public class FingerprintScannerTests
 
     private const string Word = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     private const string Punctuation = "!#$%&()*,.:;<>?@[]^{|}~-_+/=";
-
-    private static string RandomString(Random rng, int length, string alphabet)
-    {
-        var chars = new char[length];
-        for (var i = 0; i < length; i++)
-            chars[i] = alphabet[rng.Next(alphabet.Length)];
-        return new string(chars);
-    }
 
     /// <summary>A random secret: single-line, with spaces, multi-line (LF or CRLF), or PEM-like.</summary>
     private static string RandomValue(Random rng)

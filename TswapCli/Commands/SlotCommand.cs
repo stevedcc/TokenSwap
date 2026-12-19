@@ -1474,7 +1474,7 @@ public sealed partial class SlotCommand : ICliCommand
         {
             if (config.Backend == hardware && own is not null)
             {
-                var shortId = ShortId(own.SlotId);
+                var shortId = ShortId.Of(own.SlotId);
                 if (passwordOwnSlot)
                 {
                     if (file is null)
@@ -1950,7 +1950,7 @@ public sealed partial class SlotCommand : ICliCommand
             {
                 if (!SameSlot(here, slot))
                     throw new TswapException(
-                        $"Slot {ShortId(slot.SlotId)} in the {source} differs from the slot with the same id here. Slots never " +
+                        $"Slot {ShortId.Of(slot.SlotId)} in the {source} differs from the slot with the same id here. Slots never " +
                         "change once written, so one of the copies is damaged or was tampered with. Nothing was merged.");
                 continue;
             }
@@ -1958,7 +1958,7 @@ public sealed partial class SlotCommand : ICliCommand
             {
                 if (slot.HwBlob is null)
                     throw new TswapException(
-                        $"Slot {ShortId(slot.SlotId)} in the {source} has no hardware blob, so no device could open it from " +
+                        $"Slot {ShortId.Of(slot.SlotId)} in the {source} has no hardware blob, so no device could open it from " +
                         "this copy. Nothing was merged.");
                 SlotReceiptCodec.ValidateHwBlob(slot.HwBlob, source);
             }
@@ -2159,8 +2159,6 @@ public sealed partial class SlotCommand : ICliCommand
 
     private static bool SameSlot(Slot a, Slot b) => KeyringUnion.SameSlot(a, b);
 
-    private static string ShortId(byte[] slotId) => Convert.ToHexString(slotId).ToLowerInvariant()[..8];
-
     /// <summary>
     /// One line naming a slot for a merge: kind, device, fingerprint. A FIDO2 slot is "YubiKey N, FIDO2" (its model when
     /// the serial is unknown; FIDO2 plan, task 2). Every YubiKey blob here passed <see cref="SlotReceiptCodec.ValidateHwBlob"/>.
@@ -2177,7 +2175,7 @@ public sealed partial class SlotCommand : ICliCommand
                 YubiKeySlotKind.Corrupt(var error) => throw new TswapException(error),
                 _ => "TPM / Secure Enclave machine slot",
             };
-        return $"slot {ShortId(slot.SlotId)} ({device}), fingerprint {SlotFingerprint.Compute(slot.PublicKey)}";
+        return $"slot {ShortId.Of(slot.SlotId)} ({device}), fingerprint {SlotFingerprint.Compute(slot.PublicKey)}";
     }
 
     /// <summary>
