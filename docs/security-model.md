@@ -505,7 +505,9 @@ redacts every form it wrote (plain, quoted, base64 and base64url, and for a mult
 YAML-escaped as a program re-serialising the file prints it (escapes applied twice and YAML line folding excepted,
 #539, #543), from the output, overwrites the copy with zeros and deletes the folder when the
 command ends, also after Ctrl+C, and removes stale folders of crashed runs at the next `run` with a
-file token. Before anything is written, `run` refuses a command with a printer, encoder, copier,
+file token. Only a copy that is still a plain file with its one name is overwritten: one the command
+replaced with a link (symbolic or hard) or gave a second name is only removed, so tswap never
+writes zeros over another file through it (and a second name the command made keeps the filled content). Before anything is written, `run` refuses a command with a printer, encoder, copier,
 shell or interpreter as any word (`cat`, `cp`, `base64`, `sh`, `python`, … see the blocklist in
 `Validation.cs`); `install` is refused only as the program (also behind a wrapper such as `nice`,
 or as the command of `find -exec`, `-execdir`, `-ok` or `-okdir`), so `helm install` works. The check runs again on what the
