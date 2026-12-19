@@ -321,10 +321,13 @@ public static class SlotEnrolmentFileCodec
         var newId = Convert.ToHexStringLower(DecodeFixed(file.NewSlotId, KeyringFormat.SlotIdSize, "approve file's slot id"));
         if (seen.Contains(newId))
             throw new TswapException(
-                $"Malformed slot approve file: the new slot's id {newId[..8]} is also in its slot list. {ApproveAgainText}");
+                $"Malformed slot approve file: the new slot's id {newId[..8]} is also in its slot list. {RequestAgainText}");
     }
 
     private const string ApproveAgainText = "Have the request approved again. Nothing was changed.";
+
+    /// <summary>The new slot's id already in the approver's keyring: approving the same request again can't help.</summary>
+    private const string RequestAgainText = "Run 'tswap slot request' again on this machine and have the new request approved. Nothing was changed.";
 
     /// <summary>
     /// Brief T74 D2, the last check of a version 3 file: both times present and in range. The codec has no clock; the

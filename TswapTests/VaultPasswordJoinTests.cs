@@ -430,9 +430,11 @@ public class VaultPasswordJoinTests : IDisposable
     // slot's own id in it, would make a keyring the codec refuses, found only after the write: refused where the file
     // is read, before any write or config backup.
     [Theory]
-    [InlineData(false, "is in its slot list more than once")]
-    [InlineData(true, "is also in its slot list")]
-    public void Accept_ApproveFileWithARepeatedSlotId_Refuses_BeforeAnyWriteOrBackup(bool asTheNewSlot, string expected)
+    // The new slot's own id already in the approver's keyring: approving the same request again can't help, so that case
+    // says to request again (review of #618 round 2, GLM N4).
+    [InlineData(false, "is in its slot list more than once", "Have the request approved again. Nothing was changed.")]
+    [InlineData(true, "is also in its slot list", "Run 'tswap slot request' again on this machine and have the new request approved. Nothing was changed.")]
+    public void Accept_ApproveFileWithARepeatedSlotId_Refuses_BeforeAnyWriteOrBackup(bool asTheNewSlot, string expected, string next)
     {
         RequestTpmWithoutPassword();
         Approve();
@@ -451,7 +453,7 @@ public class VaultPasswordJoinTests : IDisposable
         Assert.NotEqual(0, exit);
         Assert.Contains("Malformed slot approve file: ", err);
         Assert.Contains(expected, err);
-        Assert.Contains("Have the request approved again. Nothing was changed.", err);
+        Assert.Contains(next, err);
         Assert.Equal(configBefore, _joiner.ConfigText);
         Assert.Empty(_joiner.Backups);
         Assert.Equal(keyringBefore, File.ReadAllBytes(Path.Combine(_approver.VaultDir!, RecordVaultStore.KeyringFileName)));

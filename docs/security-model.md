@@ -1217,7 +1217,8 @@ How to share one, and the merge rules: [multi-machine.md](multi-machine.md#shari
   - A slot id that is in it more than once: the keyring can't be read (in a `slot approve` file too, before
     anything is written). Restore the keyring from a backup or another machine's copy.
   - A slot whose public key in the keyring isn't the one that belongs to the private key the slot unwraps to:
-    the unlock stops there, no other slot is tried and no password is asked for. Nothing else authenticates
+    the unlock stops there: nothing further is tried or asked for (a password slot has already asked for its
+    password, since the check needs the unwrapped key). Nothing else authenticates
     that public key, and a later re-wrap of the vault key would go to it.
   - Not detected: the check is made by a machine that opens the slot, when it opens it. A changed public key on
     a slot this machine can't open (another machine's, another YubiKey's) is not noticed here; the rolled-back-files

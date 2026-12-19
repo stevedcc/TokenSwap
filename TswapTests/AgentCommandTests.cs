@@ -704,6 +704,25 @@ public sealed class AgentCommandTests : IDisposable
         Assert.Contains(TerminalPasswordProvider.PromptStart, stderr);
     }
 
+    // Review of #618 round 2 (GLM N1, MiMo F5): the agent's KeyringAltered answer is a hard stop at the CLI boundary,
+    // as when this process finds the altered slot itself. The terminal holds the right password, so a prompt would open
+    // the vault: without AgentUnlock's KeyringAltered case this test gets exit 0 and the value.
+    [Fact]
+    public void Agent_KeyringAltered_StopsTheUnlock_NoPrompt_EvenWithTheRightPasswordOnTheTerminal()
+    {
+        var (m, _) = TpmPasswordVault("agent-keyring-altered");
+        var text = VaultUnlocker.SlotPublicKeyMismatchText("10111213");
+        FakeAgent(m, () => throw new SlotPublicKeyMismatchException(text));
+
+        var (exit, stdout, stderr) = m.RunOnTerminal(Password + "\n", "get", "db");
+
+        Assert.Equal(1, exit);
+        Assert.Equal("", stdout);
+        Assert.Contains(text, stderr);
+        Assert.DoesNotContain(TerminalPasswordProvider.PromptStart, stderr);
+        Assert.Equal(0, m.LastConsole!.Reads);
+    }
+
     [Fact]
     public void Agent_HardwareFailed_ThenWrongPassword_ExactTextsOfBoth_ExitOne()
     {
