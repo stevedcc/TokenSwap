@@ -69,7 +69,7 @@ public sealed class PlainTypeWriteTests : IDisposable
         Assert.Contains("✓ Secret 'pin' created (6 chars)", stdout);
         var v = Value("pin");
         Is(Regex.IsMatch(v, @"\A[1-9][0-9]{5}\z"), "six digits, no leading zero");
-        Is(YamlTypes.FitsPlain(v, "int/int"), "fits int/int");
+        Is(PlainFit.FitsPlain(v, "int/int"), "fits int/int");
     }
 
     [Fact]

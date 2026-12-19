@@ -39,7 +39,7 @@ public sealed class RestoreCommand : ICliCommand
             var plainType = PlainTypeWrites.Stored(writer, name);
             var fits = true;
             if (plainType is not null && TswapCore.Markers.YamlTypes.TryParsePlainType(plainType, out _, out _))
-                writer.Restore(name, previous => fits = TswapCore.Markers.YamlTypes.FitsPlain(System.Text.Encoding.UTF8.GetString(previous), plainType));
+                writer.Restore(name, previous => fits = TswapCore.Markers.PlainFit.FitsPlain(System.Text.Encoding.UTF8.GetString(previous), plainType));
             else
                 writer.Restore(name);
             var restored = writer.Commit()[name];
