@@ -404,12 +404,11 @@ internal static class RecordMigration
                 CryptographicOperations.ZeroMemory(kekSlot);
             }
         }
-        var recovery = SlotKeyPair.Generate();
         var recoverySlotId = RandomNumberGenerator.GetBytes(KeyringFormat.SlotIdSize);
-        var (ephemeralPublicKey, wrapped) = RecoverySlotWrap.Wrap(
-            masterKey, recovery.PublicKey, KeyringFormat.KeyringFormatVersion, vaultId, k, recoverySlotId);
+        var (recoveryPrivateKey, ephemeralPublicKey, wrapped) = RecoverySlotWrap.WrapToNewKey(
+            masterKey, KeyringFormat.KeyringFormatVersion, vaultId, k, recoverySlotId);
         slots.Add(new Slot(recoverySlotId, ephemeralPublicKey, wrapped, SlotKind.Recovery));
-        return (new Keyring(KeyringFormat.KeyringFormatVersion, vaultId, k, slots), recovery.PrivateKey);
+        return (new Keyring(KeyringFormat.KeyringFormatVersion, vaultId, k, slots), recoveryPrivateKey);
     }
 
     /// <summary>Unix ms of a stored time (records keep millisecond precision).</summary>

@@ -691,12 +691,10 @@ public sealed class InitCommand : ICliCommand
         byte[]? recoveryPrivateKey = null;
         if (includeRecovery)
         {
-            var recoveryKeyPair = SlotKeyPair.Generate();
             var recoverySlotId = RandomNumberGenerator.GetBytes(KeyringFormat.SlotIdSize);
-            var (ephemeralPublicKey, recoveryWrapped) = RecoverySlotWrap.Wrap(
-                vaultKey, recoveryKeyPair.PublicKey, KeyringFormat.KeyringFormatVersion, vaultId, k, recoverySlotId);
+            (recoveryPrivateKey, var ephemeralPublicKey, var recoveryWrapped) = RecoverySlotWrap.WrapToNewKey(
+                vaultKey, KeyringFormat.KeyringFormatVersion, vaultId, k, recoverySlotId);
             slots.Add(new Slot(recoverySlotId, ephemeralPublicKey, recoveryWrapped, SlotKind.Recovery));
-            recoveryPrivateKey = recoveryKeyPair.PrivateKey;
         }
 
         var keyring = new TswapCore.Keyring.Keyring(KeyringFormat.KeyringFormatVersion, vaultId, k, slots);
