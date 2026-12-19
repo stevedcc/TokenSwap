@@ -428,12 +428,9 @@ public class SlotCommandTests : IDisposable
         return (exit, console.OutText, console.ErrorText);
     }
 
-    [Fact]
+    [NonRootFact]
     public void Approve_WithoutSudo_FailsBeforeEvenReadingTheRequestFile()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // see file header note: only meaningful when this process is unprivileged.
-
         var dirA = NewTempDir();
         Run(dirA, _keyA, "", "init", "--yubikey"); // a real, existing vault to (not) unlock
 
@@ -453,12 +450,9 @@ public class SlotCommandTests : IDisposable
         Assert.False(File.Exists(apprFile));
     }
 
-    [Fact]
+    [NonRootFact]
     public void Approve_WithoutSudo_ProducesNoVaultDecryptingArtifactEvenForALegitimateRequest()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // see file header note: only meaningful when this process is unprivileged.
-
         // This is the actual vulnerability from the security review, reproduced directly: given a
         // perfectly well-formed request file and an already-enrolled vault, an unprivileged
         // process must not be able to walk away with a vault-decrypting approve file. Before the

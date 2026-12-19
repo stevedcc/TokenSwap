@@ -404,12 +404,9 @@ public class SlotMergeTests : IDisposable
         Assert.StartsWith(_router.ConfigPath + ".bak-", second);
     }
 
-    [Fact]
+    [NonRootFact]
     public void WithoutSudo_IsRefusedBeforeReadingTheFileOrUnlocking()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // only meaningful when this process is unprivileged (see SlotCommandTests)
-
         RouterVault();
         var receipt = Join(_desktop, _router, SerialA);
         var before = _router.ConfigText;

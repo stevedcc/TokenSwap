@@ -253,11 +253,9 @@ public class SlotStdioTests : IDisposable
         Assert.Equal(config, _host.ConfigText);
     }
 
-    [Fact]
+    [NonRootFact]
     public void ApproveDashDash_WithoutSudo_RefusesBeforeStdinIsRead()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // the refusal can't happen in a privileged process (AGENTS.md, sudo-refusal tests)
         _host.Sudo = false;
         var console = new ThrowingInConsole();
 
@@ -269,11 +267,9 @@ public class SlotStdioTests : IDisposable
         Assert.Equal("", console.OutText);
     }
 
-    [Fact]
+    [NonRootFact]
     public void MergeDash_WithoutSudo_RefusesBeforeStdinIsRead()
     {
-        if (Environment.IsPrivilegedProcess)
-            return;
         _host.Sudo = false;
         var console = new ThrowingInConsole();
 

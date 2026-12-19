@@ -662,12 +662,10 @@ public sealed class FieldCommandTests : IDisposable
         Assert.Contains(dir, error.Message);
     }
 
-    [UnixFact("file modes are Unix only")]
+    [UnixNonRootFact("Unix file modes, which don't bind root")]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public void Parse_UnreadableFile_RefusedNamingIt()
     {
-        // The attribute skips Windows; the OS check keeps CA1416 satisfied. Root reads any file.
-        if (OperatingSystem.IsWindows() || Environment.IsPrivilegedProcess)
-            return;
         var file = _m.PathOf("locked.json");
         File.WriteAllText(file, """{"url": "x"}""");
         File.SetUnixFileMode(file, UnixFileMode.None);

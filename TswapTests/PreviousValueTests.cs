@@ -88,11 +88,9 @@ public sealed class PreviousValueTests : IDisposable
         Assert.Equal("pasted in chat", record.OutstandingBurn!.Reason);
     }
 
-    [Fact]
+    [NonRootFact]
     public void Restore_NeedsSudo()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // only meaningful when this process is unprivileged (Windows CI runs elevated; see SlotCommandTests)
         _m.Ok("old", "ingest", "s");
         _m.Ok("new", "ingest", "--rotate", "s");
         _m.Sudo = false;

@@ -397,12 +397,9 @@ public class RecoveryKeyTests : IDisposable
         Assert.Equal(configText, _router.ConfigText);
     }
 
-    [Fact]
+    [NonRootFact]
     public void Recover_WithoutSudo_IsRefused()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // only meaningful when this process is unprivileged (see SlotCommandTests)
-
         RouterVault();
         _router.Sudo = false;
         _keys.PluggedIn = [SerialA];

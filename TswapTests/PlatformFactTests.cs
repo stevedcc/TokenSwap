@@ -84,6 +84,56 @@ public class PlatformFactTests
     }
 
     [Theory]
+    [InlineData(TestPlatform.Linux)]
+    [InlineData(TestPlatform.MacOS)]
+    [InlineData(TestPlatform.Windows)]
+    public void NonRootSkipReason_Unprivileged_IsNull(TestPlatform platform) =>
+        Assert.Null(PlatformFacts.NonRootSkipReason(privileged: false, platform, "the why"));
+
+    [Theory]
+    [InlineData(TestPlatform.Linux, "Runs as a non-root user only: the why")]
+    [InlineData(TestPlatform.MacOS, "Runs as a non-root user only: the why")]
+    [InlineData(TestPlatform.Windows, "Runs in a non-elevated process only: the why")]
+    public void NonRootSkipReason_Privileged_NamesWhoRunsIt_AndWhy(TestPlatform platform, string expected) =>
+        Assert.Equal(expected, PlatformFacts.NonRootSkipReason(privileged: true, platform, "the why"));
+
+    [Fact]
+    public void EachNonRootAttribute_InThisProcess_AgreesWithTheDecisions()
+    {
+        var nonRoot = PlatformFacts.NonRootSkipReason(Environment.IsPrivilegedProcess, PlatformFacts.Current, "w");
+        (FactAttribute Attribute, string? Expected)[] all =
+        [
+            (new NonRootFactAttribute("w"), nonRoot),
+            (new NonRootTheoryAttribute("w"), nonRoot),
+            (new UnixNonRootFactAttribute("w"), PlatformFacts.SkipReason(PlatformRequirement.Unix, PlatformFacts.Current, "w") ?? nonRoot),
+            (new LinuxNonRootFactAttribute("w"), PlatformFacts.SkipReason(PlatformRequirement.Linux, PlatformFacts.Current, "w") ?? nonRoot),
+        ];
+        foreach (var (attribute, expected) in all)
+            Assert.Equal(expected, attribute.Skip);
+    }
+
+    [Fact]
+    public void NonRootAttributes_WithoutAWhy_GiveTheirDefaultOne()
+    {
+        var privileged = Environment.IsPrivilegedProcess;
+        var sudo = PlatformFacts.NonRootSkipReason(privileged, PlatformFacts.Current, PlatformFacts.SudoRefusalWhy);
+
+        Assert.Equal(sudo, new NonRootFactAttribute().Skip);
+        Assert.Equal(sudo, new NonRootTheoryAttribute().Skip);
+        Assert.Equal(
+            PlatformFacts.SkipReason(PlatformRequirement.Unix, PlatformFacts.Current)
+                ?? PlatformFacts.NonRootSkipReason(privileged, PlatformFacts.Current, PlatformFacts.FileModesWhy),
+            new UnixNonRootFactAttribute().Skip);
+    }
+
+    /// <summary>The text <see cref="UnixNonRootFactAttribute"/> gave under root before the decision was shared.</summary>
+    [Fact]
+    public void NonRootSkipReason_ForFileModes_IsTheTextUnixNonRootFactAlwaysGave() =>
+        Assert.Equal(
+            "Runs as a non-root user only: file permissions don't bind root",
+            PlatformFacts.NonRootSkipReason(privileged: true, TestPlatform.Linux, PlatformFacts.FileModesWhy));
+
+    [Theory]
     [InlineData(10, 0, 17763, -1)]
     [InlineData(10, 0, 26100, -1)]
     [InlineData(10, 0, 20348, 1)]
