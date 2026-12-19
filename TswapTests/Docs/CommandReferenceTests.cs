@@ -107,7 +107,7 @@ public class CommandReferenceTests
             """;
         Assert.Equal(["TSWAP_BY_CONST", "TSWAP_LITERAL", "XDG_AFTER_A_STRING"], CommandReference.EnvironmentVariablesRead([fixture]));
 
-        var sources = new[] { "TswapCli", "TswapCore" }
+        var sources = new[] { "SecretLocator", "TswapCli", "TswapCore" }
             .SelectMany(d => Directory.EnumerateFiles(Path.Combine(Root, d), "*.cs", SearchOption.AllDirectories))
             .Where(p => !p.Split(Path.DirectorySeparatorChar).Any(s => s is "bin" or "obj"))
             .Select(File.ReadAllText);

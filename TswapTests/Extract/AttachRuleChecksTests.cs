@@ -503,7 +503,7 @@ public sealed class AttachRuleChecksTests : IDisposable
             "RealYamaReadForbidden", // brief B3d (#171), D2 (input only)
         ];
         var found = new HashSet<string>();
-        foreach (var project in new[] { "TswapCli", "TswapCore" })
+        foreach (var project in new[] { "SecretLocator", "TswapCli", "TswapCore" })
         {
             foreach (var file in Directory.EnumerateFiles(Path.Combine(root, project), "*.cs", SearchOption.AllDirectories)
                          .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")
