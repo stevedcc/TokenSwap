@@ -863,7 +863,7 @@ public sealed class VaultUnlocker
             suffix, fido2Candidates);
     }
 
-    private static string Id8(Slot slot) => Convert.ToHexString(slot.SlotId).ToLowerInvariant()[..8];
+    private static string Id8(Slot slot) => ShortId.Of(slot.SlotId);
 
     /// <summary>The plugged-in YubiKeys, listed at most once per unlock.</summary>
     private sealed class PluggedInKeys(IYubiKeyService yubiKeys)
@@ -952,7 +952,7 @@ public sealed class VaultUnlocker
                   "older copy; config.json is fine. Copy the current keyring from another machine or a backup into the vault folder.";
         if (OwnId(config) is not { } id || keyring.Slots.Any(s => s.Kind == SlotKind.Machine && s.SlotId.AsSpan().SequenceEqual(id)))
             return null;
-        var id8 = Convert.ToHexStringLower(id)[..8];
+        var id8 = ShortId.Of(id);
         return folder.Seen?.Slots.Any(s => s.SlotId.AsSpan().SequenceEqual(id)) == true
             ? $"This machine's slot {id8} is missing from the keyring in {folder.VaultDir}, though this machine saw it there before: the keyring " +
               $"file was replaced by an older copy. config.json is fine. Put the slot back with {SeenFloor.Sudo("vault restore-slots", OperatingSystem.IsWindows())}."
@@ -969,7 +969,7 @@ public sealed class VaultUnlocker
         var known = seen.Slots.FirstOrDefault(s => s.SlotId.AsSpan().SequenceEqual(id));
         if (present is null || known is null || KeyringUnion.SameSlot(present, known))
             return null;
-        return DiffersText(Convert.ToHexStringLower(id)[..8], folder.VaultDir, folder.SeenKeyringFile);
+        return DiffersText(ShortId.Of(id), folder.VaultDir, folder.SeenKeyringFile);
     }
 
     /// <summary>The own-slot "differs" text (also what <c>restore-slots</c> prints for this machine's own slot).</summary>

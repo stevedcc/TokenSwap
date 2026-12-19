@@ -684,7 +684,7 @@ public sealed partial class SlotCommand
             ? System.Text.Json.JsonSerializer.Deserialize(File.ReadAllText(store.ConfigFile), TswapJsonContext.Default.Config)
             : null;
 
-    private static string EnrolmentFolder(string enrolRoot, byte[] slotId) => Path.Combine(enrolRoot, ShortId(slotId));
+    private static string EnrolmentFolder(string enrolRoot, byte[] slotId) => Path.Combine(enrolRoot, ShortId.Of(slotId));
 
     /// <summary>The enrolment folder for <paramref name="slotId"/>, made 0700 on Unix (inside the config folder on Windows).</summary>
     private static string CreateEnrolmentFolder(string enrolRoot, byte[] slotId)

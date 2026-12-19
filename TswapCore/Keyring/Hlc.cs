@@ -133,5 +133,5 @@ public sealed class Stamp : IComparable<Stamp>, IEquatable<Stamp>
 
     public static Stamp Max(Stamp a, Stamp b) => a.CompareTo(b) >= 0 ? a : b;
 
-    public override string ToString() => $"{Hlc}@{Convert.ToHexStringLower(Origin)[..8]}";
+    public override string ToString() => $"{Hlc}@{ShortId.Of(Origin)}";
 }

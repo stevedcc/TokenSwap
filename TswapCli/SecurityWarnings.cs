@@ -78,7 +78,7 @@ public static class SecurityWarnings
         foreach (var slot in keyring.Slots.Where(s => s.Kind == SlotKind.Machine))
         {
             var key = Convert.ToBase64String(slot.SlotId);
-            var shortId = Convert.ToHexStringLower(slot.SlotId)[..8];
+            var shortId = ShortId.Of(slot.SlotId);
             if (YubiKeySlotKinds.IsYubiKey(slot.HwBlob))
             {
                 // FIDO2 plan, task 2: a FIDO2 slot always asks for the PIN and a touch, so it has no posture to warn
