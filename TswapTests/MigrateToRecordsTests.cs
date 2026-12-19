@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using TswapCli;
 using TswapCore;
@@ -186,6 +187,34 @@ public sealed class MigrateToRecordsTests : IDisposable
         Assert.Equal(masterKey, RecoveryKeyUnlock.Unlock(keyring, Convert.FromBase64String(RecoveryKeyFrom(output))));
     }
 
+    /// <summary>
+    /// The converted vault keeps the derived master key, so what the conversion leaves behind still gives it: the
+    /// config backup (XOR share, challenge and salt) with either YubiKey, and the old secrets file opens under it. The
+    /// output says so where it names the backups.
+    /// </summary>
+    [Fact]
+    public void TheConvertedXorVault_SaysItsBackupsStillGiveTheKey_AndTheyDo()
+    {
+        var (masterKey, secrets) = PlainVaultWithFiftySecrets();
+
+        var output = _m.Ok("1\n", "migrate", "--to-records");
+
+        Assert.Contains(
+            "The converted vault keeps its key. With either YubiKey, the config backup still gives that key, whatever\n" +
+            "slots or vault password are added later, and the old secrets file opens with it. Once you have checked\n" +
+            "the converted vault, delete both or lock them away.\n", output.ReplaceLineEndings("\n"));
+        var configBackup = Assert.Single(Directory.GetFiles(_m.Dir, "config.json.bak-*"));
+        var oldConfig = JsonSerializer.Deserialize(File.ReadAllText(configBackup), TswapJsonContext.Default.Config)!;
+        foreach (var serial in new[] { SerialA, SerialB })
+        {
+            _keys.PluggedIn = [serial];
+            Assert.Equal(masterKey, new VaultUnlocker(_keys).Unlock(oldConfig, serials => serials[0]));
+        }
+        var oldSecrets = JsonSerializer.Deserialize(
+            Encoding.UTF8.GetString(Crypto.Decrypt(File.ReadAllBytes(Assert.Single(SecretsBackups)), masterKey)), TswapJsonContext.Default.SecretsDb)!;
+        Assert.Equal(secrets["secret-07"].Value, oldSecrets.Secrets["secret-07"].Value);
+    }
+
     [Fact]
     public void AMissingYubiKey_RefusesTheRun_NamingIt_BeforeAnythingIsWritten()
     {
@@ -213,7 +242,9 @@ public sealed class MigrateToRecordsTests : IDisposable
         new Storage(_m.Dir).SaveSecrets(new SecretsDb(new Dictionary<string, Secret>(secrets)), vaultKey);
         var slotId = _m.Config.KeyringSlotId;
 
-        _m.Ok("", "migrate", "--to-records");
+        var output = _m.Ok("", "migrate", "--to-records");
+
+        Assert.DoesNotContain("The converted vault keeps its key.", output); // the XOR vault's note: no share is left behind here
 
         var config = _m.Config;
         Assert.Equal("records", config.Store);
@@ -223,6 +254,39 @@ public sealed class MigrateToRecordsTests : IDisposable
         AssertSameSecrets(secrets, ReadRecords(vaultKey));
         Assert.Equal(secrets["secret-42"].Value, ValueOf("secret-42"));
         Assert.Single(SecretsBackups);
+    }
+
+    // The recovery key of a converted XOR vault is made before the read-back check: a conversion that is refused there
+    // (or fails anywhere before the key is shown) zeroes it too, not only one that goes through.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheNewRecoveryKey_IsZeroed_WhetherTheConversionIsRefusedOrGoesThrough(bool refused)
+    {
+        PlainVaultWithFiftySecrets();
+        if (refused)
+            _m.MigrationSeams = new RecordMigrationSeams
+            {
+                TamperReadBack = db =>
+                {
+                    db.Secrets["secret-03"] = db.Secrets["secret-03"] with { Value = "not what was written" };
+                    return db;
+                },
+            };
+        List<(byte[] Buffer, byte[] Filled)> seen = [];
+        int exit;
+        using (TswapCore.ReleasedSecrets.Observe((what, buffer) =>
+        {
+            if (what == "migration recovery key")
+                seen.Add((buffer, [.. buffer]));
+        }))
+            (exit, _, _) = _m.Run("1\n", "migrate", "--to-records");
+
+        Assert.Equal(refused, exit != 0);
+        Assert.NotEmpty(seen);
+        Assert.Equal(32, seen[0].Filled.Length);
+        Assert.Contains(seen[0].Filled, b => b != 0);
+        Assert.All(seen, s => Assert.All(s.Buffer, b => Assert.Equal(0, b)));
     }
 
     [Fact]
@@ -244,6 +308,27 @@ public sealed class MigrateToRecordsTests : IDisposable
         Assert.NotEqual(0, exit);
         Assert.Contains("secret-03", err);
         AssertUnchanged(before);
+    }
+
+    // The closing note of an unbroken run is after step 5: a run that crashed after step 4 never printed it, so the
+    // re-run that moves the classic file aside says it.
+    [Fact]
+    public void ARerunThatFinishesAnInterruptedConversion_SaysTheBackupsStillGiveTheKey()
+    {
+        PlainVaultWithFiftySecrets();
+        _m.MigrationSeams = new RecordMigrationSeams { AfterStep = s => { if (s == 4) throw new IOException("simulated crash after step 4"); } };
+        var (exit, _, _) = _m.Run("1\n", "migrate", "--to-records");
+        Assert.NotEqual(0, exit);
+        _m.MigrationSeams = null;
+
+        var rerun = _m.Run("1\n", "migrate", "--to-records");
+
+        Assert.True(rerun.Exit == 0, rerun.Err);
+        Assert.Contains(
+            "If this vault was a two-YubiKey XOR vault before the conversion:\n" +
+            "The converted vault keeps its key. With either YubiKey, the config backup still gives that key, whatever\n" +
+            "slots or vault password are added later, and the old secrets file opens with it. Once you have checked\n" +
+            "the converted vault, delete both or lock them away.\n", rerun.Out.ReplaceLineEndings("\n"));
     }
 
     [Theory]

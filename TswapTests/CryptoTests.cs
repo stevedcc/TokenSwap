@@ -235,6 +235,32 @@ public class CryptoTests
         Assert.ThrowsAny<Exception>(() => Crypto.Decrypt(encrypted, key));
     }
 
+    /// <summary>Input too short to hold a nonce and a tag (28 bytes) is refused as any other undecryptable input is.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(27)]
+    public void Decrypt_ShorterThanNonceAndTag_ThrowsCryptographicException(int length)
+    {
+        var key = RandomNumberGenerator.GetBytes(32);
+        var encrypted = new byte[length];
+
+        Assert.Throws<CryptographicException>(() => Crypto.Decrypt(encrypted, key));
+        Assert.Throws<CryptographicException>(() => Crypto.Decrypt(encrypted, key, "header"u8));
+    }
+
+    /// <summary>Exactly a nonce and a tag is long enough to be an empty plaintext: it is authenticated, not refused for length.</summary>
+    [Fact]
+    public void Decrypt_ExactlyNonceAndTag_IsAuthenticated()
+    {
+        var key = RandomNumberGenerator.GetBytes(32);
+
+        Assert.Empty(Crypto.Decrypt(Crypto.Encrypt([], key), key));
+        Assert.Empty(Crypto.Decrypt(Crypto.Encrypt([], key, "header"u8), key, "header"u8));
+        Assert.Throws<AuthenticationTagMismatchException>(() => Crypto.Decrypt(new byte[28], key));
+        Assert.Throws<AuthenticationTagMismatchException>(() => Crypto.Decrypt(new byte[28], key, "header"u8));
+    }
+
     [Fact]
     public void YubiKeyXorReconstruction_Simulation()
     {

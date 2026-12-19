@@ -70,14 +70,19 @@ public sealed class ImportCommand : ICliCommand
             throw new TswapException("Decryption failed — wrong passphrase or file tampered");
 
         SecretsDb exportedDb;
-        try
+        // The values live on as strings in the parsed secrets; this buffer held all of them at once.
+        using (new ZeroedAtEnd("import plaintext") { Secret = plaintext })
         {
-            exportedDb = JsonSerializer.Deserialize(Encoding.UTF8.GetString(plaintext), TswapJsonContext.Default.SecretsDb)
-                ?? throw new TswapException("Invalid export data");
-        }
-        catch (JsonException ex)
-        {
-            throw new TswapException($"Export data is corrupted (decrypted payload is not valid JSON): {ex.Message}");
+            try
+            {
+                // Read from the bytes, so no string copy of the whole decrypted export is made.
+                exportedDb = JsonSerializer.Deserialize(plaintext, TswapJsonContext.Default.SecretsDb)
+                    ?? throw new TswapException("Invalid export data");
+            }
+            catch (JsonException ex)
+            {
+                throw new TswapException($"Export data is corrupted (decrypted payload is not valid JSON): {ex.Message}");
+            }
         }
 
         var config = ctx.Storage.LoadConfig();

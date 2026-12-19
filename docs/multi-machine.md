@@ -39,7 +39,9 @@ that already opens the vault.
 - **Over SSH**, `tswap slot enrol --via <user@host>` on the new machine runs all four steps, with
   the host's sudo and vault prompts on its own terminal ([Enrolling over SSH](#enrolling-over-ssh)). Steps 2 and 4 also take `-` for stdin and stdout
   ([below](#remote-enrolment-of-a-yubikey-into-a-tpm-vault-step-by-step)).
-- `tswap slots` lists the slots.
+- `tswap slots` lists the slots. `slot accept` prints how many this copy's keyring has now, and warns
+  when no recovery slot is among them: usual for a vault made without one, otherwise the approve file
+  lost it on the way.
 - On Windows, run the `sudo` steps from an administrator prompt, without `sudo`.
 - **A machine without a vault:** `slot accept` creates a record vault at `~/.config/tswap/vault`
   (as `init` does). It holds the keyring and no secrets yet. Bring the secrets in with

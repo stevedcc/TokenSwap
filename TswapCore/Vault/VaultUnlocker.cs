@@ -128,6 +128,7 @@ public sealed class VaultUnlocker
             key = Unlock(config, selection, sources, trace);
         }
         catch (TswapException ex) when (ex is not OwnerSwitchException and not VaultPasswordRefusedException and not VaultPasswordUnavailableException
+            and not SlotPublicKeyMismatchException
             && OwnOneKeySlotDiffers(config) is { } differs && ex.Message != differs)
         {
             // Brief T61 (R-11): no slot opened and the own one-key slot differs from the one this machine saw.
@@ -201,7 +202,7 @@ public sealed class VaultUnlocker
             {
                 return OwnBackend(config, selection, password: null);
             }
-            catch (TswapException ownBackendError) when (ownBackendError is not OwnerSwitchException)
+            catch (TswapException ownBackendError) when (ownBackendError is not OwnerSwitchException and not SlotPublicKeyMismatchException)
             {
                 // (T12 fix round 1: a failed switch to the vault folder's owner is a hard stop.)
                 // Its backend isn't available here (not in this build, another machine's TPM, no
@@ -237,7 +238,7 @@ public sealed class VaultUnlocker
             {
                 return UnlockWithYubiKeySlot(keyring, deferred, selection, null, "", passwordPass: false, password: null, plugged, trace);
             }
-            catch (TswapException ex) when (ex is not OwnerSwitchException)
+            catch (TswapException ex) when (ex is not OwnerSwitchException and not SlotPublicKeyMismatchException)
             {
                 deferredError = ex;
                 return null;
@@ -253,7 +254,7 @@ public sealed class VaultUnlocker
                 if (key is not null)
                     return key;
             }
-            catch (TswapException ex) when ((plan.HasPasswordCandidates || hasFido2) && ex is not OwnerSwitchException)
+            catch (TswapException ex) when ((plan.HasPasswordCandidates || hasFido2) && ex is not OwnerSwitchException and not SlotPublicKeyMismatchException)
             {
                 pass1Error = ex;
             }
@@ -613,7 +614,7 @@ public sealed class VaultUnlocker
         {
             return UnwrapSlot(keyring, slot, kekSlot);
         }
-        catch (TswapException)
+        catch (TswapException ex) when (ex is not SlotPublicKeyMismatchException)
         {
             return null;
         }
@@ -642,7 +643,7 @@ public sealed class VaultUnlocker
             {
                 return OwnBackend(config, selection, provider);
             }
-            catch (TswapException ex) when (ex is not OwnerSwitchException)
+            catch (TswapException ex) when (ex is not OwnerSwitchException and not SlotPublicKeyMismatchException)
             {
                 error = ex;
                 refuted = config.Backend is HardwareBackend.Tpm or HardwareBackend.SecureEnclave
@@ -658,7 +659,7 @@ public sealed class VaultUnlocker
                 if (key is not null)
                     return key;
             }
-            catch (TswapException ex) when (ex is not OwnerSwitchException)
+            catch (TswapException ex) when (ex is not OwnerSwitchException and not SlotPublicKeyMismatchException)
             {
                 error = ex;
             }
@@ -917,15 +918,24 @@ public sealed class VaultUnlocker
             throw new TswapException(lost);
         try
         {
-            return UnlockKeyring(config, UnlockHardware(config, selection, password));
+            var kekSlot = UnlockHardware(config, selection, password);
+            try
+            {
+                return UnlockKeyring(config, kekSlot);
+            }
+            finally
+            {
+                ReleasedSecrets.Zero("KEK_slot", kekSlot);
+            }
         }
         catch (TswapException ex) when (ex is not OwnerSwitchException && ex is not VaultPasswordRefusedException
-            and not VaultPasswordUnavailableException && OwnSlotDiffersText(config) is { } differs)
+            and not VaultPasswordUnavailableException and not SlotPublicKeyMismatchException && OwnSlotDiffersText(config) is { } differs)
         {
             throw new TswapException(differs, ex.ExitCode);
         }
         catch (TswapException ex) when ((config.Backend is HardwareBackend.Tpm or HardwareBackend.SecureEnclave)
             && ex is not OwnerSwitchException // T12 fix round 1: a failed owner switch passes unchanged
+            && ex is not SlotPublicKeyMismatchException // an altered keyring is not another machine's slot
             && ex is not VaultPasswordRefusedException and not VaultPasswordUnavailableException) // T17: the slot is this machine's
         {
             // Brief T5 (security review): a TPM / Secure Enclave slot opens only in its own
@@ -1137,7 +1147,7 @@ public sealed class VaultUnlocker
                     trace.Opened = (keyring.VaultId, serial, slot.SlotId);
                 return null;
             }
-            catch (TswapException)
+            catch (TswapException ex) when (ex is not SlotPublicKeyMismatchException)
             {
                 // This slot didn't authenticate under this key; the key may have another slot.
             }
@@ -1251,7 +1261,7 @@ public sealed class VaultUnlocker
             System.Security.Cryptography.CryptographicOperations.ZeroMemory(vaultKey);
             return true;
         }
-        catch (TswapException)
+        catch (TswapException ex) when (ex is not SlotPublicKeyMismatchException)
         {
             return false;
         }
@@ -1284,7 +1294,7 @@ public sealed class VaultUnlocker
             CryptographicOperations.ZeroMemory(vaultKey);
             return true;
         }
-        catch (TswapException)
+        catch (TswapException ex) when (ex is not SlotPublicKeyMismatchException)
         {
             return false;
         }
@@ -1311,13 +1321,43 @@ public sealed class VaultUnlocker
         return null;
     }
 
-    /// <summary>Unwraps one machine slot under <paramref name="kekSlot"/> and returns <c>K_v</c>.</summary>
+    /// <summary>
+    /// Unwraps one machine slot under <paramref name="kekSlot"/> and returns <c>K_v</c>. The payload and the slot's
+    /// private key (its other half) are zeroed here; the caller zeroes <paramref name="kekSlot"/>. A slot whose public
+    /// key in the keyring isn't the one that belongs to that private key is refused
+    /// (<see cref="SlotPublicKeyMismatchException"/>), with everything zeroed.
+    /// </summary>
     private static byte[] UnwrapSlot(Keyring.Keyring keyring, Slot slot, byte[] kekSlot)
     {
         var payload = SlotPayloadWrap.Unwrap(slot.Wrapped, kekSlot, keyring.FormatVersion, keyring.VaultId, keyring.K, slot.SlotId);
-        var (vaultKey, _slotPrivateKey) = SlotSecretPayload.Decode(payload);
-        return vaultKey;
+        byte[]? vaultKey = null, slotPrivateKey = null;
+        var opened = false;
+        try
+        {
+            (vaultKey, slotPrivateKey) = SlotSecretPayload.Decode(payload);
+            // Nothing authenticates the slot's public key in the keyring (the wrap's associated data binds the format
+            // version, vault id, k and slot id), and a vault-key rotation wraps the new key to it: it must be the one
+            // that belongs to the private key just unwrapped. Public values, so a plain comparison.
+            if (!SlotKeyPair.PublicKeyOf(slotPrivateKey).AsSpan().SequenceEqual(slot.PublicKey))
+                throw new SlotPublicKeyMismatchException(SlotPublicKeyMismatchText(Id8(slot)));
+            opened = true;
+            return vaultKey;
+        }
+        finally
+        {
+            ReleasedSecrets.Zero("slot payload", payload);
+            if (slotPrivateKey is not null)
+                ReleasedSecrets.Zero("slot private key", slotPrivateKey);
+            if (!opened && vaultKey is not null)
+                CryptographicOperations.ZeroMemory(vaultKey);
+        }
     }
+
+    /// <summary>The refusal of a slot whose stored public key isn't its private key's (<see cref="SlotPublicKeyMismatchException"/>).</summary>
+    internal static string SlotPublicKeyMismatchText(string id8) =>
+        $"The keyring was altered or is damaged: the public key it holds for slot {id8} is not the one that belongs to that " +
+        "slot's private key. No other slot was tried and the vault was not opened. Restore the keyring from a backup or from " +
+        "another machine's copy: the keyring file in the vault folder, or config.json for a vault that keeps its keyring there.";
 
     /// <summary>
     /// Recovers this machine's hardware-backed key material — <c>KEK_slot</c> for a keyring
@@ -1359,7 +1399,7 @@ public sealed class VaultUnlocker
     /// is a separate, offline, non-hardware path — see <see cref="RecoverySlotWrap"/> — not
     /// something <see cref="Unlock"/>'s normal dispatch ever exercises). The slot's own X25519
     /// private key (the payload's other half — see <see cref="SlotSecretPayload"/>) is decoded
-    /// but unused until #121 adds slot request/approve/accept.
+    /// and zeroed with the payload (<see cref="UnwrapSlot"/>); the caller zeroes <paramref name="kekSlot"/>.
     ///
     /// <para><b>Issue #120:</b> a keyring can now hold more than one slot kind (a
     /// <see cref="SlotKind.Recovery"/> slot alongside the machine slot), so this method looks up
@@ -1423,9 +1463,7 @@ public sealed class VaultUnlocker
             throw new TswapException(LostOwnSlotText(config, keyring) ??
                 "Config is corrupted: keyring has no machine slot matching this machine. Restore config.json from backup or re-run 'tswap init'.");
 
-        var payload = SlotPayloadWrap.Unwrap(slot.Wrapped, kekSlot, keyring.FormatVersion, keyring.VaultId, keyring.K, slot.SlotId);
-        var (vaultKey, _slotPrivateKey) = SlotSecretPayload.Decode(payload);
-        return vaultKey;
+        return UnwrapSlot(keyring, slot, kekSlot);
     }
 
     /// <summary>

@@ -1846,6 +1846,44 @@ password2: """"  # tswap: missing-mixed-secret");
         Assert.False(File.Exists(exportPath));
     }
 
+    /// <summary>A short export passphrase is warned about on stderr, as a short vault password is, and the export is still made.</summary>
+    [Fact]
+    public void Export_ShortPassphrase_WarnsAndStillExports()
+    {
+        using var m = new FleetMachine("export-short", SimulatedYubiKeyService.WithKeys(11111111));
+        m.Keys.PluggedIn = [11111111];
+        m.Ok("", "init", "--yubikey", "--no-password");
+        m.Ok("v\nv\n", "add", "db");
+        var exportPath = m.PathOf("short.enc");
+
+        var (exit, stdout, stderr) = m.Run("elevenchars\nelevenchars\n", "export", exportPath);
+
+        Assert.True(exit == 0, stderr);
+        Assert.Contains("Warning: this export passphrase is shorter than 12 characters; a longer one is much harder to guess.", stderr);
+        Assert.DoesNotContain("Warning: this export passphrase", stdout);
+        Assert.Contains("Exported 1 secret(s)", stdout);
+        Assert.True(File.Exists(exportPath));
+    }
+
+    /// <summary>Twelve characters is long enough: no warning. Characters are counted in NFC, as for the vault password.</summary>
+    [Theory]
+    [InlineData("twelve-chars")]
+    [InlineData("e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301")]
+    public void Export_TwelveCharacterPassphrase_NoWarning(string passphrase)
+    {
+        using var m = new FleetMachine("export-long", SimulatedYubiKeyService.WithKeys(11111111));
+        m.Keys.PluggedIn = [11111111];
+        m.Ok("", "init", "--yubikey", "--no-password");
+        m.Ok("v\nv\n", "add", "db");
+        var exportPath = m.PathOf("long.enc");
+
+        var (exit, stdout, stderr) = m.Run($"{passphrase}\n{passphrase}\n", "export", exportPath);
+
+        Assert.True(exit == 0, stderr);
+        Assert.DoesNotContain("shorter than 12 characters", stderr);
+        Assert.Contains("Exported 1 secret(s)", stdout);
+    }
+
     [Fact]
     public void Import_V2ExportFile_UsesArgon2idParamsFromFile()
     {
@@ -1902,6 +1940,63 @@ password2: """"  # tswap: missing-mixed-secret");
         Assert.Contains("Imported 1 secret(s)", stdout);
         Assert.Equal("v2-value", RunTswap("get", "v2-secret").stdout.TrimEnd('\n', '\r'));
         Assert.Equal("{}", RunTswap("field", "show", "v2-secret", "--json").stdout.Trim());
+    }
+
+    /// <summary>
+    /// A crafted file's Argon2id parameters are refused before anything is derived: these would not finish, and a
+    /// zero would otherwise surface as the library's own exception.
+    /// </summary>
+    [Theory]
+    [InlineData(int.MaxValue, 2, 1, "memory cost 2147483647 KiB (accepted 19456 to 262144)")]
+    [InlineData(19456, int.MaxValue, 1, "time cost 2147483647 (accepted 1 to 8)")]
+    [InlineData(19456, 2, 0, "parallelism 0 (accepted 1 to 4)")]
+    public void Import_Argon2idParametersOutOfBounds_Refused(int memoryKiB, int timeCost, int parallelism, string expected)
+    {
+        RunTswap("init", "--yubikey");
+        var kdf = new KdfParams(KdfAlgorithm.Argon2id, MemoryKiB: memoryKiB, TimeCost: timeCost, Parallelism: parallelism);
+        var exportFile = new ExportFile(ExportFile.V3, DateTime.UtcNow, Convert.ToBase64String(new byte[32]),
+            Convert.ToBase64String(new byte[64]), kdf);
+        var exportPath = Path.Combine(_tempDir, "crafted-kdf.enc");
+        File.WriteAllText(exportPath, JsonSerializer.Serialize(exportFile, TswapJsonContext.Default.ExportFile));
+
+        var (exit, _, stderr) = RunTswapWithStdin("anypassphrase\n", "import", exportPath);
+
+        Assert.Equal(1, exit);
+        Assert.Contains($"Export file's Argon2id parameters are out of bounds: {expected}. The file is damaged or was not written by tswap, and nothing was imported: export the vault again and import that file.", stderr);
+    }
+
+    /// <summary>A ciphertext too short to hold a nonce and a tag fails as any other undecryptable export does.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(27)]
+    public void Import_CiphertextTooShort_NormalDecryptionFailure(int length)
+    {
+        RunTswap("init", "--yubikey");
+        var exportFile = new ExportFile(ExportFile.V3, DateTime.UtcNow, Convert.ToBase64String(new byte[32]),
+            Convert.ToBase64String(new byte[length]), ExportCrypto.DefaultArgon2idParams);
+        var exportPath = Path.Combine(_tempDir, "short-ciphertext.enc");
+        File.WriteAllText(exportPath, JsonSerializer.Serialize(exportFile, TswapJsonContext.Default.ExportFile));
+
+        var (exit, _, stderr) = RunTswapWithStdin("anypassphrase\n", "import", exportPath);
+
+        Assert.Equal(1, exit);
+        Assert.Contains("Decryption failed — wrong passphrase or file tampered", stderr);
+        Assert.DoesNotContain("out of the range", stderr);
+    }
+
+    /// <summary>A truncated classic vault file is reported as undecryptable, not as an argument out of range.</summary>
+    [Fact]
+    public void Export_TruncatedClassicVaultFile_SaysItIsTooShort()
+    {
+        ClassicVaultTestSupport.CreateTestModeVault(_tempDir, _testKey);
+        File.WriteAllBytes(Path.Combine(_tempDir, "secrets.json.enc"), new byte[27]);
+
+        Assert.Throws<CryptographicException>(() => new Storage(_tempDir).LoadSecrets(_testKey));
+        var (exit, _, stderr) = RunTswapWithStdin("a-long-passphrase\na-long-passphrase\n", "export", Path.Combine(_tempDir, "out.enc"));
+
+        Assert.Equal(1, exit);
+        Assert.Contains("The encrypted data is too short to be valid: it is truncated or corrupted.", stderr);
+        Assert.DoesNotContain("out of the range", stderr);
     }
 
     [Fact]

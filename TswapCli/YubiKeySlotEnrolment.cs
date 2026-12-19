@@ -69,10 +69,17 @@ internal static class YubiKeySlotEnrolment
         try
         {
             var slotKeyPair = SlotKeyPair.Generate();
-            var slot = MachineSlotWrap.Wrap(
-                vaultKey, slotKeyPair.PrivateKey, slotKeyPair.PublicKey, slotId, kekSlot,
-                keyring.FormatVersion, keyring.VaultId, keyring.K) with { HwBlob = blob.Encode() };
-            return (slot, blob);
+            try
+            {
+                var slot = MachineSlotWrap.Wrap(
+                    vaultKey, slotKeyPair.PrivateKey, slotKeyPair.PublicKey, slotId, kekSlot,
+                    keyring.FormatVersion, keyring.VaultId, keyring.K) with { HwBlob = blob.Encode() };
+                return (slot, blob);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(slotKeyPair.PrivateKey); // it lives only inside the wrap now
+            }
         }
         finally
         {

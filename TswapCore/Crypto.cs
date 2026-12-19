@@ -36,24 +36,39 @@ public static class Crypto
         k1.CopyTo(combined, 0);
         k2.CopyTo(combined, k1.Length);
 
-        return Rfc2898DeriveBytes.Pbkdf2(
-            combined,
-            salt ?? MasterKeySalt,
-            Pbkdf2Iterations,
-            HashAlgorithmName.SHA256,
-            32
-        );
+        try
+        {
+            return Rfc2898DeriveBytes.Pbkdf2(
+                combined,
+                salt ?? MasterKeySalt,
+                Pbkdf2Iterations,
+                HashAlgorithmName.SHA256,
+                32
+            );
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(combined);
+        }
     }
 
     public static byte[] DeriveKeyFromPassphrase(string passphrase, byte[] salt)
     {
-        return Rfc2898DeriveBytes.Pbkdf2(
-            Encoding.UTF8.GetBytes(passphrase),
-            salt,
-            Pbkdf2Iterations,
-            HashAlgorithmName.SHA256,
-            32
-        );
+        var passphraseBytes = Encoding.UTF8.GetBytes(passphrase);
+        try
+        {
+            return Rfc2898DeriveBytes.Pbkdf2(
+                passphraseBytes,
+                salt,
+                Pbkdf2Iterations,
+                HashAlgorithmName.SHA256,
+                32
+            );
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(passphraseBytes);
+        }
     }
 
     // Encrypted payload layout: nonce | tag | ciphertext (all max-size for AES-GCM).
@@ -94,6 +109,9 @@ public static class Crypto
         return result;
     }
 
+    /// <summary>Input shorter than a nonce and a tag: refused as undecryptable, as a failed tag is, before it is sliced.</summary>
+    private const string TooShortText = "The encrypted data is too short to be valid: it is truncated or corrupted.";
+
     /// <summary>
     /// Decrypts what <see cref="Encrypt(byte[], byte[], ReadOnlySpan{byte})"/> produced. The one
     /// AES-GCM decryption body.
@@ -102,6 +120,8 @@ public static class Crypto
     {
         var nonceSize = AesGcm.NonceByteSizes.MaxSize;
         var tagSize = AesGcm.TagByteSizes.MaxSize;
+        if (encrypted.Length < nonceSize + tagSize)
+            throw new CryptographicException(TooShortText);
 
         var nonce = encrypted.AsSpan(0, nonceSize);
         var tag = encrypted.AsSpan(nonceSize, tagSize);

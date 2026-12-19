@@ -231,13 +231,13 @@ public sealed record CommandContext(
         // Brief T17 ruling 13: pass 2 asks the agent (task 11 fills AgentSource), pass 3 the terminal.
         // Task 4b: each key's remembered slot first, and the slot that opens is remembered.
         // FIDO2 plan, task 7: pass 4's PIN at the terminal and its touch line on stderr.
-        return Unlocker.Unlock(config, UnlockSelection(),
+        return Tracked(Unlocker.Unlock(config, UnlockSelection(),
             new UnlockSources(AskAgent: AgentSource(config), Prompt: TerminalPasswordProvider.For(this, config))
             {
                 Remembered = RememberedSlots,
                 Fido2Pin = Fido2PinFor(config),
                 Fido2Notice = Console.Error.WriteLine,
-            });
+            }));
     }
 
     /// <summary>
@@ -260,14 +260,14 @@ public sealed record CommandContext(
     {
         if (TestKey is null)
             SecurityWarnings.NoticeIfChanged(Console, config);
-        return Unlocker.Unlock(config, UnlockSelection() with { ExcludeSerial = excludeSerial },
+        return Tracked(Unlocker.Unlock(config, UnlockSelection() with { ExcludeSerial = excludeSerial },
             new UnlockSources(AskAgent: AgentSource(config), Prompt: prompt)
             {
                 Remembered = RememberedSlots,
                 RememberLater = rememberLater,
                 Fido2Pin = Fido2PinFor(config),
                 Fido2Notice = Console.Error.WriteLine,
-            });
+            }));
     }
 
     /// <summary>
@@ -289,26 +289,52 @@ public sealed record CommandContext(
     /// <summary>Test seam (ruling 8): sees each vault key an agent handed this command, after it was zeroed.</summary>
     internal static Action<ReadOnlySpan<byte>>? AgentKeyZeroedObserver;
 
-    private readonly List<byte[]> _agentKeys = [];
+    /// <summary>Test seam: sees each vault key (the array itself) when this command starts tracking it, before any zeroing.</summary>
+    internal static Action<byte[]>? VaultKeyTrackedObserver;
 
-    /// <summary>A vault key from the agent, zeroed by <see cref="ZeroAgentKeys"/> when the command is done with it.</summary>
-    internal void TrackAgentKey(byte[] key)
+    private readonly List<(byte[] Key, bool FromAgent)> _vaultKeys = [];
+
+    /// <summary>A vault key from the agent, zeroed by <see cref="ZeroVaultKeys"/> when the command is done with it.</summary>
+    internal void TrackAgentKey(byte[] key) => Track(key, fromAgent: true);
+
+    /// <summary>
+    /// A vault key <see cref="Unlock"/> or <see cref="UnlockExcluding"/> returned, whatever opened the vault (TPM,
+    /// YubiKey, Secure Enclave, FIDO2, the agent): zeroed by <see cref="ZeroVaultKeys"/> when the command is done
+    /// with it. A command that zeroes its key earlier loses nothing: zeroing twice is harmless.
+    /// </summary>
+    private byte[] Tracked(byte[] key)
     {
-        lock (_agentKeys)
-            _agentKeys.Add(key);
+        Track(key, fromAgent: false);
+        return key;
     }
 
-    /// <summary>Ruling 8: zeroes every vault key an agent handed this command (<see cref="CliRunner"/>'s <c>finally</c>).</summary>
-    internal void ZeroAgentKeys()
+    private void Track(byte[] key, bool fromAgent)
     {
-        lock (_agentKeys)
+        lock (_vaultKeys)
         {
-            foreach (var key in _agentKeys)
+            // The agent's key was tracked when it arrived (AgentUnlock), then comes back through Unlock: once only.
+            if (_vaultKeys.Any(k => ReferenceEquals(k.Key, key)))
+                return;
+            _vaultKeys.Add((key, fromAgent));
+        }
+        VaultKeyTrackedObserver?.Invoke(key);
+    }
+
+    /// <summary>
+    /// Zeroes every vault key this command unlocked (<see cref="CliRunner"/>'s <c>finally</c>); brief T17 ruling 8
+    /// for the keys an agent handed it.
+    /// </summary>
+    internal void ZeroVaultKeys()
+    {
+        lock (_vaultKeys)
+        {
+            foreach (var (key, fromAgent) in _vaultKeys)
             {
                 System.Security.Cryptography.CryptographicOperations.ZeroMemory(key);
-                AgentKeyZeroedObserver?.Invoke(key);
+                if (fromAgent)
+                    AgentKeyZeroedObserver?.Invoke(key);
             }
-            _agentKeys.Clear();
+            _vaultKeys.Clear();
         }
     }
 
