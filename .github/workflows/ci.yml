@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
   # release.yml's bump-version job dispatches CI on its PR's branch: a PR opened with a workflow's token starts no run.
   workflow_dispatch:
