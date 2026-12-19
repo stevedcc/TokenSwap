@@ -170,7 +170,9 @@ Break-it-once, each reverted:
   B6b-2.
 - `FROZEN.md` cites live `Detection.cs` lines (`:215`): update the citation if `Judge`'s lines move (a citation, not a
   frozen file).
-- Every existing test passes. **No existing assertion edited.**
+- Every existing test passes. **No existing assertion edited.** One exception: a `Detection.cs` line number quoted inside an assertion's
+  message text (`MetamorphicTests.cs:326`, `Properties.cs:130`, ...) may be updated to the new line; nothing else in the
+  assertion changes. List each in the report.
 
 ## Constraints
 
