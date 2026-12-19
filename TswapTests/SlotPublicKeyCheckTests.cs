@@ -16,7 +16,7 @@ public class SlotPublicKeyCheckTests
 {
     private const int SerialA = 11111111;
     private const int SerialB = 22222222;
-    private const string Mismatch = "public key in the keyring does not match";
+    private const string Mismatch = "is not the one that belongs to that slot's private key";
 
     private static int First(IReadOnlyList<int> serials) => serials[0];
 
@@ -84,7 +84,11 @@ public class SlotPublicKeyCheckTests
 
         Assert.Contains(Mismatch, ex.Message);
         Assert.Contains(Convert.ToHexStringLower(own.SlotId)[..8], ex.Message);
-        Assert.Contains("may have been altered", ex.Message);
+        // What happened, what was and wasn't done, and which file to restore; nothing that reads like "the wrong key is plugged in".
+        Assert.StartsWith("The keyring was altered or is damaged: ", ex.Message);
+        Assert.Contains("No other slot was tried and the vault was not opened.", ex.Message);
+        Assert.Contains("the keyring file in the vault folder, or config.json for a vault that keeps its keyring there", ex.Message);
+        Assert.DoesNotContain("this device", ex.Message);
     }
 
     [Fact]

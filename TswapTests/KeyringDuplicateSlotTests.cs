@@ -55,4 +55,32 @@ public class KeyringDuplicateSlotTests
     {
         Assert.Equal(2, KeyringCodec.Decode(Encoded(2, new Slot(SlotIdA, PublicKey, [1]))).K);
     }
+
+    // Review of the crypto hardening, item 7: a config's keyring the codec refuses is reported with the file and what to
+    // do, as the vault folder's keyring file already was.
+    [Fact]
+    public void AConfigsKeyringTheCodecRefuses_NamesTheFileAndTheRestore()
+    {
+        var bytes = Encoded(1, new Slot(SlotIdA, PublicKey, [1]), new Slot(SlotIdA, PublicKey, [2]));
+        var config = new Config([], "", TestTime.Fixed) { Keyring = Convert.ToBase64String(bytes) };
+
+        var ex = Assert.Throws<TswapException>(() => TswapCli.Commands.SlotCommand.DecodeKeyringOrCorrupt(config));
+
+        Assert.Equal("The keyring in config.json can't be read: Malformed keyring: slot 10111213 is in it more than once. " +
+                     "Restore config.json from a backup or another copy.", ex.Message);
+    }
+
+    // A keyring version this build doesn't read is not damage: that refusal keeps its own text and gets no restore hint.
+    [Fact]
+    public void AConfigsKeyringOfANewerVersion_KeepsTheVersionRefusal()
+    {
+        var bytes = Encoded(1, new Slot(SlotIdA, PublicKey, [1]));
+        bytes[0] = 200;
+        var config = new Config([], "", TestTime.Fixed) { Keyring = Convert.ToBase64String(bytes) };
+
+        var ex = Assert.Throws<TswapException>(() => TswapCli.Commands.SlotCommand.DecodeKeyringOrCorrupt(config));
+
+        Assert.StartsWith("Unsupported keyring format version: 200.", ex.Message);
+        Assert.DoesNotContain("Restore", ex.Message);
+    }
 }

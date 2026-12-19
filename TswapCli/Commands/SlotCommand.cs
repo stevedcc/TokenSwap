@@ -929,6 +929,12 @@ public sealed partial class SlotCommand : ICliCommand
         // Brief T17 ruling 16: the vault-password files of the request, the approve file and the target folder.
         var owner = (ctx.Storage as IFileVaultStore)?.Owner ?? DirectoryOwnerMatcher.Default;
         var targetStore = vaultDir is not null ? FolderStore(ctx, vaultDir, owner) : ctx.Storage as RecordVaultStore;
+        // Another vault's folder is refused as that, before its vault-password file is read for this vault (which would
+        // call that file unusable) and before any password or hardware is asked for.
+        if (vaultDir is not null)
+            KeyringUnion.RequireSameVault(
+                targetStore!.ReadKeyring(), new TswapCore.Keyring.Keyring(approve.KeyringFormatVersion, vaultId, approve.K, []),
+                "The shared folder's keyring");
         var hasVaultPasswordData = false;
         var (approveVaultPassword, passwordFile) = CheckAcceptVaultPasswords(
             config, approve, targetStore, vaultId, new Slot(pendingSlotId, pendingPublicKey, [], SlotKind.Machine, pendingHwBlob));
@@ -1180,7 +1186,8 @@ public sealed partial class SlotCommand : ICliCommand
     /// <summary><c>slot accept</c>: the target folder's own vault-password file fails its key check against the unwrapped <c>K_v</c>.</summary>
     internal const string AcceptFolderVaultPasswordNotOfKeyText =
         "The vault folder's vault-password file does not belong to the vault key the approve file carries, so that " +
-        "file or the approve file may have been altered. Nothing was changed.";
+        "file or the approve file may have been altered. Restore the folder's vault-password file from another machine " +
+        "or a backup, or have the request approved again. Nothing was changed.";
 
     /// <summary>Ruling 16: the TPM refused a password that passed the verifier at <c>slot accept</c>.</summary>
     internal const string AcceptRequestPasswordDiffersText = "The password typed at 'slot request' differs; run 'slot request' again.";
@@ -2121,6 +2128,10 @@ public sealed partial class SlotCommand : ICliCommand
         catch (FormatException)
         {
             throw new TswapException($"Keyring in {what} is not valid base64. Restore it from backup.");
+        }
+        catch (TswapException ex) when (KeyringCodec.IsMalformed(ex))
+        {
+            throw new TswapException($"The keyring in {what} can't be read: {ex.Message}. Restore {what} from a backup or another copy.");
         }
     }
 

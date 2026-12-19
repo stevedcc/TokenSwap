@@ -392,11 +392,70 @@ public class VaultPasswordJoinTests : IDisposable
 
         Assert.NotEqual(0, exit);
         Assert.Contains(TswapCli.Commands.SlotCommand.AcceptFolderVaultPasswordNotOfKeyText, err);
+        Assert.Contains("Restore the folder's vault-password file from another machine or a backup, or have the request approved again.", err);
         Assert.Equal(configBefore, _joiner.ConfigText);
         Assert.Empty(_joiner.Backups);
         Assert.Equal(keyringBefore, File.ReadAllBytes(Path.Combine(_approver.VaultDir!, RecordVaultStore.KeyringFileName)));
         Assert.Equal(other, File.ReadAllBytes(path));
         Assert.True(File.Exists(ApprovePath));
+    }
+
+    // Review of the crypto hardening, item 14: a folder of another vault is refused as that (the wrong-vault text), not
+    // through its vault-password file ("unusable": its vault id is not this vault's), and before anything is written.
+    [Fact]
+    public void AcceptIntoAnotherVaultsFolder_GivesTheWrongVaultRefusal_AndWritesNothing()
+    {
+        using var other = new FleetMachine("other", SimulatedYubiKeyService.WithKeys()) { Time = _clock, Tpm = RandomNumberGenerator.GetBytes(32) };
+        other.Ok(Password + "\n" + Password + "\n", "init", "--tpm", "--password", "--no-recovery");
+        RequestTpmWithoutPassword();
+        Approve();
+        var keyringPath = Path.Combine(other.VaultDir!, RecordVaultStore.KeyringFileName);
+        var keyringBefore = File.ReadAllBytes(keyringPath);
+        var passwordBefore = File.ReadAllBytes(PasswordVaultTestSupport.VaultPasswordPath(other));
+        var configBefore = _joiner.ConfigText;
+
+        var (exit, _, err) = _joiner.Run("", "slot", "accept", ApprovePath, "--vault-dir", other.VaultDir!);
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains("The shared folder's keyring belongs to another vault", err);
+        Assert.DoesNotContain("unusable", err);
+        Assert.Equal(configBefore, _joiner.ConfigText);
+        Assert.Empty(_joiner.Backups);
+        Assert.Equal(keyringBefore, File.ReadAllBytes(keyringPath));
+        Assert.Equal(passwordBefore, File.ReadAllBytes(PasswordVaultTestSupport.VaultPasswordPath(other)));
+        Assert.True(File.Exists(ApprovePath));
+    }
+
+    // Review of the crypto hardening, item 2: nothing binds the approve file's slot list. An id in it twice, or the new
+    // slot's own id in it, would make a keyring the codec refuses, found only after the write: refused where the file
+    // is read, before any write or config backup.
+    [Theory]
+    [InlineData(false, "is in its slot list more than once")]
+    [InlineData(true, "is also in its slot list")]
+    public void Accept_ApproveFileWithARepeatedSlotId_Refuses_BeforeAnyWriteOrBackup(bool asTheNewSlot, string expected)
+    {
+        RequestTpmWithoutPassword();
+        Approve();
+        var approve = JsonNode.Parse(File.ReadAllText(ApprovePath))!.AsObject();
+        var slots = approve["ExistingSlots"]!.AsArray();
+        var copy = JsonNode.Parse(slots[0]!.ToJsonString())!.AsObject();
+        if (asTheNewSlot)
+            copy["SlotId"] = approve["NewSlotId"]!.GetValue<string>();
+        slots.Add(copy);
+        File.WriteAllText(ApprovePath, approve.ToJsonString());
+        var configBefore = _joiner.ConfigText;
+        var keyringBefore = File.ReadAllBytes(Path.Combine(_approver.VaultDir!, RecordVaultStore.KeyringFileName));
+
+        var (exit, _, err) = _joiner.Run("", "slot", "accept", ApprovePath, "--vault-dir", _approver.VaultDir!);
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains("Malformed slot approve file: ", err);
+        Assert.Contains(expected, err);
+        Assert.Contains("Have the request approved again. Nothing was changed.", err);
+        Assert.Equal(configBefore, _joiner.ConfigText);
+        Assert.Empty(_joiner.Backups);
+        Assert.Equal(keyringBefore, File.ReadAllBytes(Path.Combine(_approver.VaultDir!, RecordVaultStore.KeyringFileName)));
+        Assert.False(File.Exists(ApprovePath + ".receipt.json"));
     }
 
     [Fact]

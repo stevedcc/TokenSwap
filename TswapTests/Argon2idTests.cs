@@ -48,6 +48,10 @@ public class Argon2idTests
     // --- The bounds on parameters read from an export file ---
 
     /// <summary>A parameter outside the bounds is refused before Argon2id runs: the largest values here would not finish.</summary>
+    /// <summary>The refusal says what to do next (review of the crypto hardening, item 8).</summary>
+    private const string NextStep =
+        "The file is damaged or was not written by tswap, and nothing was imported: export the vault again and import that file.";
+
     [Theory]
     [InlineData(int.MaxValue, 2, 1, "memory cost 2147483647 KiB (accepted 19456 to 262144)")]
     [InlineData(262145, 2, 1, "memory cost 262145 KiB (accepted 19456 to 262144)")]
@@ -68,7 +72,7 @@ public class Argon2idTests
 
         var ex = Assert.Throws<TswapException>(() => ExportCrypto.DeriveArgon2id("correct-horse-battery-staple", new byte[32], kdf));
 
-        Assert.Equal($"Export file's Argon2id parameters are out of bounds: {expected}.", ex.Message);
+        Assert.Equal($"Export file's Argon2id parameters are out of bounds: {expected}. {NextStep}", ex.Message);
     }
 
     [Theory]
@@ -80,7 +84,7 @@ public class Argon2idTests
         var ex = Assert.Throws<TswapException>(() =>
             ExportCrypto.DeriveArgon2id("correct-horse-battery-staple", new byte[saltLength], ExportCrypto.DefaultArgon2idParams));
 
-        Assert.Equal($"Export file's salt is {saltLength} bytes (accepted 16 to 64).", ex.Message);
+        Assert.Equal($"Export file's salt is {saltLength} bytes (accepted 16 to 64). {NextStep}", ex.Message);
     }
 
     /// <summary>Every export tswap has written carries the default parameters and a 32-byte salt; the bounds admit both edges too.</summary>

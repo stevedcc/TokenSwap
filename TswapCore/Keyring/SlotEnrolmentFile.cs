@@ -295,10 +295,36 @@ public static class SlotEnrolmentFileCodec
                 throw new TswapException(
                     $"Malformed slot approve file: a slot's hardware blob is {hwBlob.Length} bytes, more than the {KeyringFormat.MaxHwBlobSize}-byte limit.");
         }
+        RequireDistinctSlotIds(file);
         RequireTimes(file.CreatedAt, file.ValidForSeconds, "slot approve file");
 
         return file;
     }
+
+    /// <summary>
+    /// Nothing binds the approve file's slot list, and <c>slot accept</c> builds the keyring from it plus the new slot:
+    /// an id in the list twice, or the new slot's id in it, would make a keyring <see cref="KeyringCodec.Decode"/>
+    /// refuses, found only after it was written. Refused here, where the file is read, before any write or backup.
+    /// </summary>
+    private static void RequireDistinctSlotIds(SlotApproveFile file)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var slot in file.ExistingSlots ?? [])
+        {
+            var id = Convert.ToHexStringLower(DecodeFixed(slot.SlotId, KeyringFormat.SlotIdSize, "approve file's existing slot id"));
+            if (!seen.Add(id))
+                throw new TswapException(
+                    $"Malformed slot approve file: slot {id[..8]} is in its slot list more than once. {ApproveAgainText}");
+        }
+        if (file.NewSlotId is null)
+            return; // slot accept refuses a file without it, with its own text
+        var newId = Convert.ToHexStringLower(DecodeFixed(file.NewSlotId, KeyringFormat.SlotIdSize, "approve file's slot id"));
+        if (seen.Contains(newId))
+            throw new TswapException(
+                $"Malformed slot approve file: the new slot's id {newId[..8]} is also in its slot list. {ApproveAgainText}");
+    }
+
+    private const string ApproveAgainText = "Have the request approved again. Nothing was changed.";
 
     /// <summary>
     /// Brief T74 D2, the last check of a version 3 file: both times present and in range. The codec has no clock; the

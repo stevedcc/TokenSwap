@@ -75,6 +75,10 @@ public static class ExportCrypto
         return candidates;
     }
 
+    /// <summary>What to do about an export file whose unauthenticated header is outside what tswap writes or accepts.</summary>
+    internal const string NotOurExportText =
+        "The file is damaged or was not written by tswap, and nothing was imported: export the vault again and import that file.";
+
     /// <summary>Derives a 32-byte key from a passphrase and salt using Argon2id with the given parameters.</summary>
     public static byte[] DeriveArgon2id(string passphrase, byte[] salt, KdfParams kdf)
     {
@@ -89,9 +93,9 @@ public static class ExportCrypto
         // crafted file can't make import allocate or compute without limit. The bounds are the vault password's;
         // every export tswap has written carries the defaults above and a 32-byte salt, well inside them.
         if (new VaultPassword.VaultPasswordParams(memoryKiB, timeCost, parallelism).OutOfBounds() is { } bad)
-            throw new TswapException($"Export file's Argon2id parameters are out of bounds: {bad}.");
+            throw new TswapException($"Export file's Argon2id parameters are out of bounds: {bad}. {NotOurExportText}");
         if (salt.Length is < MinSaltSize or > MaxSaltSize)
-            throw new TswapException($"Export file's salt is {salt.Length} bytes (accepted {MinSaltSize} to {MaxSaltSize}).");
+            throw new TswapException($"Export file's salt is {salt.Length} bytes (accepted {MinSaltSize} to {MaxSaltSize}). {NotOurExportText}");
 
         var derived = new byte[32];
         var passphraseBytes = Encoding.UTF8.GetBytes(passphrase);

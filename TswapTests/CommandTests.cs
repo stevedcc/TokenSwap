@@ -1962,7 +1962,7 @@ password2: """"  # tswap: missing-mixed-secret");
         var (exit, _, stderr) = RunTswapWithStdin("anypassphrase\n", "import", exportPath);
 
         Assert.Equal(1, exit);
-        Assert.Contains($"Export file's Argon2id parameters are out of bounds: {expected}.", stderr);
+        Assert.Contains($"Export file's Argon2id parameters are out of bounds: {expected}. The file is damaged or was not written by tswap, and nothing was imported: export the vault again and import that file.", stderr);
     }
 
     /// <summary>A ciphertext too short to hold a nonce and a tag fails as any other undecryptable export does.</summary>

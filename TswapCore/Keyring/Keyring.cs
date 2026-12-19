@@ -201,6 +201,12 @@ public static class KeyringCodec
     }
 
     /// <summary>
+    /// True for <see cref="Decode"/>'s refusal of damaged or altered bytes ("Malformed keyring: …"), as opposed to a format
+    /// version this build doesn't read: callers add the file and the restore hint to the first only.
+    /// </summary>
+    public static bool IsMalformed(TswapException ex) => ex.Message.StartsWith("Malformed keyring:", StringComparison.Ordinal);
+
+    /// <summary>
     /// Decodes a keyring previously produced by <see cref="Encode"/>. Throws
     /// <see cref="TswapException"/> — never a raw slicing/index exception — for an unsupported
     /// <c>formatVersion</c> (checked immediately after the header's first byte is read, before

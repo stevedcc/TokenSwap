@@ -591,6 +591,10 @@ public sealed partial class RecordVaultStore : IFileVaultStore
         {
             throw new TswapException($"Keyring in {what} is not valid base64.");
         }
+        catch (TswapException ex) when (KeyringCodec.IsMalformed(ex))
+        {
+            throw new TswapException($"The keyring in {what} can't be read: {ex.Message}. Restore it from a backup or another copy.");
+        }
     }
 
     private static Keyring.Keyring DecodeKeyringBytes(byte[] bytes, string path)
