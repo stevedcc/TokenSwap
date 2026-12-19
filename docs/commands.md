@@ -1146,6 +1146,10 @@ may be typed composed or decomposed, at `export` and at `import`, on any OS. An 
 tswap imports whichever way such a letter is typed, unless its passphrase mixed both spellings when it
 was made.
 
+`import` refuses a file whose Argon2id settings are outside 19,456 to 262,144 KiB of memory, a time cost of 1 to 8
+and a parallelism of 1 to 4, or whose salt isn't 16 to 64 bytes, before it derives anything: a crafted file can't
+make it use memory or time without limit. Every export tswap has written is inside these.
+
 ## `run` and batch files
 
 On Windows, `run` refuses to pass a secret to a batch file (`.cmd`, `.bat`) or to `cmd` when its value holds one of

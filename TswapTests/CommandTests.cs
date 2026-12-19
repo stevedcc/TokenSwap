@@ -1904,6 +1904,29 @@ password2: """"  # tswap: missing-mixed-secret");
         Assert.Equal("{}", RunTswap("field", "show", "v2-secret", "--json").stdout.Trim());
     }
 
+    /// <summary>
+    /// A crafted file's Argon2id parameters are refused before anything is derived: these would not finish, and a
+    /// zero would otherwise surface as the library's own exception.
+    /// </summary>
+    [Theory]
+    [InlineData(int.MaxValue, 2, 1, "memory cost 2147483647 KiB (accepted 19456 to 262144)")]
+    [InlineData(19456, int.MaxValue, 1, "time cost 2147483647 (accepted 1 to 8)")]
+    [InlineData(19456, 2, 0, "parallelism 0 (accepted 1 to 4)")]
+    public void Import_Argon2idParametersOutOfBounds_Refused(int memoryKiB, int timeCost, int parallelism, string expected)
+    {
+        RunTswap("init", "--yubikey");
+        var kdf = new KdfParams(KdfAlgorithm.Argon2id, MemoryKiB: memoryKiB, TimeCost: timeCost, Parallelism: parallelism);
+        var exportFile = new ExportFile(ExportFile.V3, DateTime.UtcNow, Convert.ToBase64String(new byte[32]),
+            Convert.ToBase64String(new byte[64]), kdf);
+        var exportPath = Path.Combine(_tempDir, "crafted-kdf.enc");
+        File.WriteAllText(exportPath, JsonSerializer.Serialize(exportFile, TswapJsonContext.Default.ExportFile));
+
+        var (exit, _, stderr) = RunTswapWithStdin("anypassphrase\n", "import", exportPath);
+
+        Assert.Equal(1, exit);
+        Assert.Contains($"Export file's Argon2id parameters are out of bounds: {expected}.", stderr);
+    }
+
     [Fact]
     public void Import_UnrecognizedVersion_ThrowsClearError()
     {

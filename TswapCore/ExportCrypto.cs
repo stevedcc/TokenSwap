@@ -32,6 +32,10 @@ public static class ExportCrypto
     public const int Argon2idTimeCost = 2;
     public const int Argon2idParallelism = 1;
 
+    /// <summary>The salt lengths an Argon2id export file may carry; tswap writes 32 bytes.</summary>
+    public const int MinSaltSize = 16;
+    public const int MaxSaltSize = 64;
+
     /// <summary>The <see cref="KdfParams"/> a fresh v2 export stamps into its <c>Kdf</c> field.</summary>
     public static KdfParams DefaultArgon2idParams => new(
         KdfAlgorithm.Argon2id,
@@ -80,6 +84,14 @@ public static class ExportCrypto
         var memoryKiB = kdf.MemoryKiB ?? throw new TswapException("Export file is missing its Argon2id memory cost parameter");
         var timeCost = kdf.TimeCost ?? throw new TswapException("Export file is missing its Argon2id time cost parameter");
         var parallelism = kdf.Parallelism ?? throw new TswapException("Export file is missing its Argon2id parallelism parameter");
+
+        // The parameters and the salt come from the file, before anything in it is authenticated: bound them, so a
+        // crafted file can't make import allocate or compute without limit. The bounds are the vault password's;
+        // every export tswap has written carries the defaults above and a 32-byte salt, well inside them.
+        if (new VaultPassword.VaultPasswordParams(memoryKiB, timeCost, parallelism).OutOfBounds() is { } bad)
+            throw new TswapException($"Export file's Argon2id parameters are out of bounds: {bad}.");
+        if (salt.Length is < MinSaltSize or > MaxSaltSize)
+            throw new TswapException($"Export file's salt is {salt.Length} bytes (accepted {MinSaltSize} to {MaxSaltSize}).");
 
         var derived = new byte[32];
         var passphraseBytes = Encoding.UTF8.GetBytes(passphrase);
