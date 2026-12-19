@@ -204,30 +204,8 @@ public sealed partial class SlotCommand : ICliCommand
             var rngMode = rngChoice == "2" ? RngMode.YubiKey : RngMode.System;
 
             hwBlob = Convert.ToBase64String(blob.Encode());
-            var config = new Config(
-                YubiKeySerials: [],
-                RedundancyXor: "",
-                Created: now.UtcDateTime,
-                RequiresTouch: blob.RequiresTouch,
-                RngMode: rngMode,
-                PendingSlotId: Convert.ToBase64String(slotId),
-                PendingSlotPublicKey: Convert.ToBase64String(slotKeyPair.PublicKey),
-                PendingSlotHwBlob: hwBlob,
-                PendingVaultPassword: vaultPassword is null ? null : Convert.ToBase64String(vaultPassword),
-                PendingSlotSealedKey: Convert.ToBase64String(
-                    PendingSlotKeySeal.Seal(slotKeyPair.PrivateKey, kekSlot, slotId, slotKeyPair.PublicKey, times)),
-                PendingRequestCreatedAt: times.CreatedAt,
-                PendingRequestValidForSeconds: times.ValidForSeconds);
-            config = KeepRecordStoreFields(ctx, config);
-            config = SecurityWarnings.Acknowledge(config); // brief T7 item 5: a YubiKey's posture is explained below
-
-            if (fileStore is not null && fileStore.Owner.FileExists(fileStore.ConfigFile))
-            {
-                var backup = fileStore.BackupConfig();
-                if (hooks is not null)
-                    hooks.BackupPath = backup;
-            }
-            ctx.Storage.SaveConfig(config);
+            SavePendingRequest(ctx, hooks, now, requiresTouch: blob.RequiresTouch, rngMode, backend: null,
+                slotId, slotKeyPair, kekSlot, hwBlob, vaultPassword, times);
             // No SaveSecrets call: there is no vault yet — 'slot accept' is what first creates one,
             // once it has a real K_v to encrypt an empty database under.
         }
@@ -321,34 +299,11 @@ public sealed partial class SlotCommand : ICliCommand
             }
 
             hwBlob = Convert.ToBase64String(sealedBlob);
-            var config = new Config(
-                YubiKeySerials: [],
-                RedundancyXor: "",
-                Created: now.UtcDateTime,
-                // As init --tpm/--secure-enclave (brief T11 decision 6): the Secure Enclave key requires
-                // presence unless --no-touch; a TPM key here has no PIN/PCR policy (#133). 'slot accept'
-                // carries this through to the final config.
-                RequiresTouch: backend == HardwareBackend.SecureEnclave && requirePresence,
-                RngMode: RngMode.System,
-                Backend: backend,
-                PendingSlotId: Convert.ToBase64String(slotId),
-                PendingSlotPublicKey: Convert.ToBase64String(slotKeyPair.PublicKey),
-                PendingSlotHwBlob: hwBlob,
-                PendingVaultPassword: vaultPassword is null ? null : Convert.ToBase64String(vaultPassword),
-                PendingSlotSealedKey: Convert.ToBase64String(
-                    PendingSlotKeySeal.Seal(slotKeyPair.PrivateKey, kekSlot, slotId, slotKeyPair.PublicKey, times)),
-                PendingRequestCreatedAt: times.CreatedAt,
-                PendingRequestValidForSeconds: times.ValidForSeconds);
-            config = KeepRecordStoreFields(ctx, config);
-            config = SecurityWarnings.Acknowledge(config); // brief T7 item 5: a YubiKey's posture is explained below
-
-            if (fileStore is not null && fileStore.Owner.FileExists(fileStore.ConfigFile))
-            {
-                var backup = fileStore.BackupConfig();
-                if (hooks is not null)
-                    hooks.BackupPath = backup;
-            }
-            ctx.Storage.SaveConfig(config);
+            // As init --tpm/--secure-enclave (brief T11 decision 6): the Secure Enclave key requires
+            // presence unless --no-touch; a TPM key here has no PIN/PCR policy (#133). 'slot accept'
+            // carries this through to the final config.
+            SavePendingRequest(ctx, hooks, now, requiresTouch: backend == HardwareBackend.SecureEnclave && requirePresence,
+                RngMode.System, backend, slotId, slotKeyPair, kekSlot, hwBlob, vaultPassword, times);
         }
         finally
         {
@@ -388,6 +343,43 @@ public sealed partial class SlotCommand : ICliCommand
         c.Out.WriteLine("then bring the resulting approve file back here and run:");
         c.Out.WriteLine($"  {ctx.Prefix} slot accept <approve-file>");
         return 0;
+    }
+
+    /// <summary>
+    /// Builds the pending-request config of either request path, backs up a config file this machine already has
+    /// (reporting the backup to <paramref name="hooks"/>) and saves it. <paramref name="backend"/> is null for a
+    /// YubiKey request, which leaves the field out of the file. The caller still owns <paramref name="kekSlot"/> and
+    /// the private key and releases both, also when this throws.
+    /// </summary>
+    private static void SavePendingRequest(CommandContext ctx, RequestHooks? hooks, DateTimeOffset now, bool? requiresTouch,
+        RngMode rngMode, HardwareBackend? backend, byte[] slotId, SlotKeyPair slotKeyPair, byte[] kekSlot, string hwBlob,
+        byte[]? vaultPassword, EnrolmentTimes times)
+    {
+        var config = new Config(
+            YubiKeySerials: [],
+            RedundancyXor: "",
+            Created: now.UtcDateTime,
+            RequiresTouch: requiresTouch,
+            RngMode: rngMode,
+            Backend: backend,
+            PendingSlotId: Convert.ToBase64String(slotId),
+            PendingSlotPublicKey: Convert.ToBase64String(slotKeyPair.PublicKey),
+            PendingSlotHwBlob: hwBlob,
+            PendingVaultPassword: vaultPassword is null ? null : Convert.ToBase64String(vaultPassword),
+            PendingSlotSealedKey: Convert.ToBase64String(
+                PendingSlotKeySeal.Seal(slotKeyPair.PrivateKey, kekSlot, slotId, slotKeyPair.PublicKey, times)),
+            PendingRequestCreatedAt: times.CreatedAt,
+            PendingRequestValidForSeconds: times.ValidForSeconds);
+        config = KeepRecordStoreFields(ctx, config);
+        config = SecurityWarnings.Acknowledge(config); // brief T7 item 5: a YubiKey's posture is explained below
+
+        if (ctx.Storage is IFileVaultStore fileStore && fileStore.Owner.FileExists(fileStore.ConfigFile))
+        {
+            var backup = fileStore.BackupConfig();
+            if (hooks is not null)
+                hooks.BackupPath = backup;
+        }
+        ctx.Storage.SaveConfig(config);
     }
 
     /// <summary>
