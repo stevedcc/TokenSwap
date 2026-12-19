@@ -508,7 +508,9 @@ YAML-escaped as a program re-serialising the file prints it (escapes applied twi
 command ends, also after Ctrl+C, and removes stale folders of crashed runs at the next `run` with a
 file token. Only a copy that is still a plain file with its one name is overwritten: one the command
 replaced with a link (symbolic or hard) or gave a second name is only removed, so tswap never
-writes zeros over another file through it (and a second name the command made keeps the filled content). Before anything is written, `run` refuses a command with a printer, encoder, copier,
+writes zeros over another file through it (and a second name the command made keeps the filled content).
+That holds on Linux and macOS, where the check is made on the opened file; on Windows only a reparse point
+(a symbolic link or junction) is left alone, checked just before the open, and a hard link is not detected. Before anything is written, `run` refuses a command with a printer, encoder, copier,
 shell or interpreter as any word (`cat`, `cp`, `base64`, `sh`, `python`, … see the blocklist in
 `Validation.cs`); `install` is refused only as the program (also behind a wrapper such as `nice`,
 or as the command of `find -exec`, `-execdir`, `-ok` or `-okdir`), so `helm install` works. The check runs again on what the

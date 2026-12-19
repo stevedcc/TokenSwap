@@ -17,8 +17,8 @@ namespace TswapCore.Vault.Interop;
 /// <see cref="LinuxTpmProbeOutcome"/> reads as "no TPM found".</para>
 /// <para><b>Set.</b> The value is passed on as it is: the TPM tests and developers point tswap at a simulator this way,
 /// and a machine that reaches its TPM through tpm2-abrmd sets <c>tabrmd</c>. Any name but <c>device</c> and
-/// <c>tabrmd</c> (the short name or the library's file name, compared exactly; the name is the text before the first
-/// <c>:</c>) is not this machine's TPM as far as tswap can tell (swtpm, mssim, libtpms, cmd, pcap, a path, anything
+/// <c>tabrmd</c> (the short name, or the library's file name with or without its folder and version numbers; the name
+/// is the text before the first <c>:</c>) is not this machine's TPM as far as tswap can tell (swtpm, mssim, libtpms, cmd, pcap, a path, anything
 /// else), so the caller prints <see cref="NotThisMachinesTpmWarning"/>.</para>
 /// </remarks>
 internal static class TpmTransport
@@ -42,17 +42,38 @@ internal static class TpmTransport
         if (string.IsNullOrEmpty(environmentValue))
             return ("device:" + (resourceManagerExists || !directExists ? ResourceManagerDevice : DirectDevice), false);
         var colon = environmentValue.IndexOf(':');
-        return (environmentValue, !DeviceNames.Contains(colon < 0 ? environmentValue : environmentValue[..colon]));
+        return (environmentValue, !NamesDeviceOrBroker(colon < 0 ? environmentValue : environmentValue[..colon]));
+    }
+
+    /// <summary>
+    /// Whether a transport name is the device or tabrmd one: the short name, or the library's file name with or without
+    /// a folder in front and version numbers behind (<c>/usr/lib64/libtss2-tcti-device.so.0.0.0</c>).
+    /// </summary>
+    private static bool NamesDeviceOrBroker(string name)
+    {
+        var file = name[(name.LastIndexOf('/') + 1)..];
+        if (file.Length != name.Length || file.StartsWith("libtss2-tcti-", StringComparison.Ordinal))
+        {
+            // A library: libtss2-tcti-<name>.so[.<digits>]...
+            if (!file.StartsWith("libtss2-tcti-", StringComparison.Ordinal))
+                return false;
+            file = file["libtss2-tcti-".Length..];
+            var so = file.IndexOf(".so", StringComparison.Ordinal);
+            if (so < 0)
+                return false;
+            var version = file[(so + 3)..];
+            if (version.Length > 0 && (version[0] != '.' || version.EndsWith('.') || version.Contains("..", StringComparison.Ordinal)
+                || version.Any(c => c != '.' && !char.IsAsciiDigit(c))))
+                return false;
+            file = file[..so];
+        }
+        return DeviceNames.Contains(file);
     }
 
     // Tss2_TctiLdr_Initialize reads name[:config]; a short name becomes libtss2-tcti-<name>.so.0 (then .so), and a name
     // may be that file name itself. Compared ordinally: library names are case-sensitive file names on Linux. An empty
     // name (":config") is not here: tpm2-tss then walks its default list, sockets included.
-    private static readonly HashSet<string> DeviceNames = new(StringComparer.Ordinal)
-    {
-        "device", "libtss2-tcti-device.so", "libtss2-tcti-device.so.0",
-        "tabrmd", "libtss2-tcti-tabrmd.so", "libtss2-tcti-tabrmd.so.0",
-    };
+    private static readonly HashSet<string> DeviceNames = new(StringComparer.Ordinal) { "device", "tabrmd" };
 
     /// <summary>Whether <paramref name="environmentValue"/> names a transport to warn about (<see cref="Decide"/>'s second answer).</summary>
     internal static bool NamesAnotherTransport(string? environmentValue) => Decide(environmentValue, false, false).Warn;

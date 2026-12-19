@@ -56,12 +56,13 @@ internal static partial class FilledFilesNative
             : null;
         if (flags is null)
             return null;
+        SafeFileHandle? handle = null;
         try
         {
             var fd = open(path, flags.Value | WriteOnly);
             if (fd < 0)
                 return null;
-            var handle = new SafeFileHandle(fd, ownsHandle: true);
+            handle = new SafeFileHandle(fd, ownsHandle: true);
             var buffer = stackalloc byte[256];
             new Span<byte>(buffer, 256).Clear();
             uint mode, links;
@@ -88,6 +89,7 @@ internal static partial class FilledFilesNative
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
         {
             // Unknown: the caller doesn't zero.
+            handle?.Dispose();
         }
         return null;
     }

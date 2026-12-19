@@ -610,11 +610,12 @@ the device nodes `/dev/tpmrm0` and `/dev/tpm0`, and then, since 3.0, the swtpm a
 `localhost:2321`. On a machine with no usable TPM device, whatever listens on that port would be taken for the TPM. So
 when the variable is unset or empty, tswap gives every tpm2-tools child an explicit device (`TpmTransport`):
 `device:/dev/tpmrm0` if that node exists, else `device:/dev/tpm0` if that one does, else `device:/dev/tpmrm0`, whose
-"No such file or directory" is what the probe reads as "no TPM found". It never falls through to a socket. A machine
-that reaches its TPM only through the tpm2-abrmd daemon (no `/dev/tpmrm0`: a kernel before 4.12) now has to say so,
-with `TPM2TOOLS_TCTI=tabrmd`. A value that is set is passed on unchanged, which is how the tests and a developer use a
-simulator; when it names anything but the `device` or `tabrmd` transport (swtpm, mssim, libtpms, cmd, pcap, a library
-path), tswap prints on stderr, at every TPM enrolment (`init --tpm`, `slot add --tpm`, `slot request --tpm`,
+"No such file or directory" is what the probe reads as "no TPM found". It never falls through to a socket. This changes
+which transport a machine running the tpm2-abrmd daemon gets: tpm2-tss's list tries tabrmd before the device, tswap now
+goes to the device. Where the daemon is the only way in (no `/dev/tpmrm0`, a kernel before 4.12; or a device node the
+user can't open while the daemon answers them), set `TPM2TOOLS_TCTI=tabrmd`. A value that is set is passed on unchanged, which is how the tests and a developer use a
+simulator; when it names anything but the `device` or `tabrmd` transport (swtpm, mssim, libtpms, cmd, pcap, another
+library), tswap prints on stderr, at every TPM enrolment (`init --tpm`, `slot add --tpm`, `slot request --tpm`,
 `recover --tpm`) and once per process at the first TPM unlock: "Warning: TPM2TOOLS_TCTI names a simulator or another
 transport that is not a TPM device, so keys sealed through it are not protected by this machine's TPM. Unset it to use
 this machine's TPM." It is a warning only: the slot is still made, and nothing in the vault records it.

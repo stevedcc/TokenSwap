@@ -42,7 +42,15 @@ public class TpmTransportTests
     [InlineData("cmd:swtpm socket --tpm2", true, true, "cmd:swtpm socket --tpm2", true)]
     [InlineData("pcap:device:/dev/tpmrm0", true, true, "pcap:device:/dev/tpmrm0", true)]
     [InlineData("libtss2-tcti-swtpm.so.0:port=2321", true, true, "libtss2-tcti-swtpm.so.0:port=2321", true)]
-    [InlineData("/usr/lib64/libtss2-tcti-device.so.0", true, true, "/usr/lib64/libtss2-tcti-device.so.0", true)]
+    [InlineData("/usr/lib64/libtss2-tcti-device.so.0", true, true, "/usr/lib64/libtss2-tcti-device.so.0", false)]
+    [InlineData("/usr/lib64/libtss2-tcti-device.so.0:/dev/tpm1", true, true, "/usr/lib64/libtss2-tcti-device.so.0:/dev/tpm1", false)]
+    [InlineData("libtss2-tcti-device.so.0.0.0", true, true, "libtss2-tcti-device.so.0.0.0", false)]
+    [InlineData("libtss2-tcti-tabrmd.so.1", true, true, "libtss2-tcti-tabrmd.so.1", false)]
+    [InlineData("/opt/x/libtss2-tcti-swtpm.so.0", true, true, "/opt/x/libtss2-tcti-swtpm.so.0", true)]
+    [InlineData("/tmp/device", true, true, "/tmp/device", true)]
+    [InlineData("libtss2-tcti-device.sox", true, true, "libtss2-tcti-device.sox", true)]
+    [InlineData("libtss2-tcti-device.so.", true, true, "libtss2-tcti-device.so.", true)]
+    [InlineData("libtss2-tcti-device", true, true, "libtss2-tcti-device", true)]
     [InlineData("DEVICE:/dev/tpmrm0", true, true, "DEVICE:/dev/tpmrm0", true)]
     [InlineData(" device", true, true, " device", true)]
     [InlineData(" ", true, true, " ", true)]
@@ -208,5 +216,12 @@ public class TpmTransportTests
         Assert.IsType<SimulatedHardwareService>(
             HardwareServices.Enrolment(HardwareBackend.Tpm, new byte[32], scope, tpmWarnings: warnings));
 #pragma warning restore CA1416
+    }
+
+    /// <summary>The device check is <c>File.Exists</c>: it must say yes for a character device, which a TPM node is.</summary>
+    [UnixFact]
+    public void FileExists_IsTrueForACharacterDevice()
+    {
+        Assert.True(File.Exists("/dev/null"));
     }
 }
