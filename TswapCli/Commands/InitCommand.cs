@@ -805,6 +805,7 @@ public sealed class InitCommand : ICliCommand
         {
             if (recoveryPrivateKey is not null)
                 CryptographicOperations.ZeroMemory(recoveryPrivateKey); // printed or written to the key file by now
+            CryptographicOperations.ZeroMemory(kekSlot); // the slot is wrapped under it by now, or the init failed
         }
     }
 

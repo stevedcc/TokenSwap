@@ -343,8 +343,9 @@ Limits of reading metadata only:
   process exits, as before (there are just fewer of them).
 - The vault key a command unlocked is zeroed when the command ends, whatever opened the vault (TPM,
   YubiKey, Secure Enclave, security key or the agent); `run` zeroes it earlier, just before its child
-  starts. The buffers the unlock itself went through on the way to that key (the slot's key and its
-  unwrapped payload) are not zeroed: they stay until the runtime reuses the memory.
+  starts. The buffers the unlock itself went through on the way to that key (the slot's key, its
+  unwrapped payload and the slot's private key) are zeroed as soon as the vault key is out of them.
+  All of this is best effort in a managed runtime, which may have moved a buffer before it was zeroed.
 
 ### What `run` masks
 

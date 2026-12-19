@@ -183,6 +183,8 @@ internal static class RecordMigration
             c.Out.WriteLine("\nThe converted copy checked out. Its recovery slot opens the vault without any YubiKey:");
             InitCommand.PrintRecoveryKeyBackupWarning(c, ctx.Prefix, recoveryPrivateKey, "every enrolled YubiKey");
         }
+        if (recoveryPrivateKey is not null)
+            CryptographicOperations.ZeroMemory(recoveryPrivateKey); // shown above; nothing below uses it
 
         // Step 3: the temp folder becomes the vault folder. The target is checked again right
         // before the rename and never deleted recursively (fix round 1, A2): absent -> rename; an
@@ -479,7 +481,16 @@ internal static class RecordMigration
                     try
                     {
                         var payload = SlotPayloadWrap.Unwrap(slot.Wrapped, kekSlot, keyring.FormatVersion, keyring.VaultId, keyring.K, slot.SlotId);
-                        unwrapped = SlotSecretPayload.Decode(payload).VaultKey;
+                        try
+                        {
+                            var (vaultKey, slotPrivateKey) = SlotSecretPayload.Decode(payload);
+                            CryptographicOperations.ZeroMemory(slotPrivateKey);
+                            unwrapped = vaultKey;
+                        }
+                        finally
+                        {
+                            CryptographicOperations.ZeroMemory(payload);
+                        }
                     }
                     finally
                     {
