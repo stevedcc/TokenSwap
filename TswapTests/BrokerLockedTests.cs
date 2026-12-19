@@ -519,6 +519,35 @@ public class BrokerLockedTests : IAsyncLifetime
         Assert.Contains("locked (timeout)", _c.LogText);
     }
 
+    // Review of the crypto hardening, item 5: the unlock's timeout is also bounded by time that passed, so a wall clock
+    // set back can't extend it.
+    [UnixFact]
+    public async Task Timeout_TheClockSetBack_DoesNotExtendTheUnlock()
+    {
+        await _c.StartAsync();
+        Assert.IsType<BrokerControlAnswer.Done>(await _c.UnlockAsync(expiresAt: _c.Clock.GetUtcNow().AddMinutes(5)));
+        var mark = _c.Mark;
+        var locked = ControlHarness.NewSignal();
+        BrokerPasswordState.DumpableObserver = d =>
+        {
+            _c.Add($"dumpable:{d}");
+            if (d)
+                locked.TrySetResult();
+        };
+
+        _c.Clock.Advance(TimeSpan.FromMinutes(1));
+        _c.Clock.SetBack(TimeSpan.FromHours(2)); // the wall clock now says the deadline is over two hours away
+        _c.Clock.Advance(TimeSpan.FromMinutes(3) + TimeSpan.FromSeconds(59));
+        Assert.Equal([], _c.EventsSince(mark));
+        Assert.False(_c.State.IsLocked);
+
+        _c.Clock.Advance(TimeSpan.FromSeconds(1)); // five minutes have passed since the unlock
+        await locked.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.True(_c.State.IsLocked);
+        Assert.Contains("locked (timeout)", _c.LogText);
+    }
+
     [UnixFact]
     public async Task Timeout_ASuspendThatEndsBeforeTheDeadline_ChangesNothing()
     {

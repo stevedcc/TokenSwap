@@ -121,6 +121,21 @@ public sealed class BrokerManualClock : TimeProvider
         }
     }
 
+    /// <summary>
+    /// The wall clock is set back (by hand, or by a time sync): no timer moves and the timestamp runs on, since both
+    /// are on a clock nobody can set.
+    /// </summary>
+    public void SetBack(TimeSpan by)
+    {
+        lock (_gate)
+        {
+            _now -= by;
+            _asleep -= by;
+            foreach (var t in _timers)
+                t.Due -= by;
+        }
+    }
+
     private sealed class ManualTimer(BrokerManualClock clock, TimerCallback callback, object? state) : ITimer
     {
         public DateTimeOffset? Due { get; set; }

@@ -73,6 +73,9 @@ public sealed partial class AgentServer : IAsyncDisposable
     private readonly SemaphoreSlim _unlockGate = new(1, 1);
     private readonly SemaphoreSlim _connectionSlots;
     private ITimer? _expiry;
+
+    /// <summary>The timeout, from the server's creation: the wall-clock deadline or its length elapsed, whichever is first.</summary>
+    private readonly TimeoutBound? _timeout;
     private int _open;
     private int _refused;
     private int _stopState;
@@ -80,6 +83,7 @@ public sealed partial class AgentServer : IAsyncDisposable
     private AgentServer(AgentServerOptions options, Socket? listener, FileStream? lockFile, string? pipeName)
     {
         _options = options;
+        _timeout = options.ExpiresAt is { } deadline ? new TimeoutBound(options.Time, deadline) : null;
         _listener = listener;
         _lock = lockFile;
         _pipeName = pipeName;
@@ -266,13 +270,14 @@ public sealed partial class AgentServer : IAsyncDisposable
 
     /// <summary>
     /// The deadline is wall-clock time, and a timer's clock stops while the machine sleeps: so the timer never
-    /// waits longer than <see cref="ExpiryCheckInterval"/>, and each tick compares the clock with the deadline.
+    /// waits longer than <see cref="ExpiryCheckInterval"/>, and each tick asks the <see cref="TimeoutBound"/> (the
+    /// deadline, or the timeout's length elapsed: a wall clock set back can't extend it).
     /// </summary>
     private void ExpiryTick()
     {
-        if (_stopping.IsCancellationRequested || _options.ExpiresAt is not { } deadline)
+        if (_stopping.IsCancellationRequested || _timeout is not { } timeout)
             return;
-        var remaining = deadline - _options.Time.GetUtcNow();
+        var remaining = timeout.Remaining;
         if (remaining <= TimeSpan.Zero)
         {
             BeginStop();
@@ -289,14 +294,14 @@ public sealed partial class AgentServer : IAsyncDisposable
     }
 
     /// <summary>
-    /// True when the agent has stopped or its deadline has passed by the clock; in the second case it stops
-    /// now, as the timer would have (which may not have fired yet after a suspend).
+    /// True when the agent has stopped or its timeout has ended (<see cref="TimeoutBound"/>); in the second case it
+    /// stops now, as the timer would have (which may not have fired yet after a suspend).
     /// </summary>
     private bool StopIfPastDeadline()
     {
         if (_stopping.IsCancellationRequested)
             return true;
-        if (_options.ExpiresAt is not { } deadline || _options.Time.GetUtcNow() < deadline)
+        if (_timeout is not { Ended: true })
             return false;
         BeginStop();
         return true;
@@ -477,8 +482,12 @@ public sealed partial class AgentServer : IAsyncDisposable
         switch ((AgentOp)request.Op)
         {
             case AgentOp.Status:
-                await SendAsync(stream, AgentStatus.Ok,
-                    AgentProtocol.EncodeStatusPayload(_options.ExpiresAt, (uint)RefusedPeers)).ConfigureAwait(false);
+                // A request like any other: past the timeout the agent stops and says so, never an expiry in the past.
+                if (StopIfPastDeadline())
+                    await SendAsync(stream, AgentStatus.Expired, []).ConfigureAwait(false);
+                else
+                    await SendAsync(stream, AgentStatus.Ok,
+                        AgentProtocol.EncodeStatusPayload(_options.ExpiresAt, (uint)RefusedPeers)).ConfigureAwait(false);
                 break;
             case AgentOp.Stop:
                 await SendAsync(stream, AgentStatus.Ok, []).ConfigureAwait(false);
@@ -535,7 +544,8 @@ public sealed partial class AgentServer : IAsyncDisposable
                 if (StopIfPastDeadline())
                     await SendAsync(stream, AgentStatus.Expired, []).ConfigureAwait(false);
                 else
-                    await SendAsync(stream, AgentStatus.HardwareFailed, Encoding.UTF8.GetBytes(SafeMessage(ex))).ConfigureAwait(false);
+                    await SendAsync(stream, ex is Vault.SlotPublicKeyMismatchException ? AgentStatus.KeyringAltered : AgentStatus.HardwareFailed,
+                        Encoding.UTF8.GetBytes(SafeMessage(ex))).ConfigureAwait(false);
                 return;
             }
             try

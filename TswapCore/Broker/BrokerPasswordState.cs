@@ -83,6 +83,9 @@ public sealed class BrokerPasswordState : IDisposable
     private readonly Action<string> _onFatal;
     private StretchedPassword? _held;
     private DateTimeOffset? _expiresAt;
+
+    /// <summary>The unlock's timeout: its wall-clock deadline or its length elapsed, whichever is first (null: none, or locked).</summary>
+    private Agent.TimeoutBound? _timeout;
     private bool _unlocked;
     private bool _locking;
     private bool _proofInFlight;
@@ -172,7 +175,7 @@ public sealed class BrokerPasswordState : IDisposable
         {
             if (!_unlocked || _locking)
                 return null;
-            if (_expiresAt is not { } deadline || _time.GetUtcNow() < deadline)
+            if (_timeout is not { Ended: true })
             {
                 _leases++;
                 return new Lease(this);
@@ -300,6 +303,7 @@ public sealed class BrokerPasswordState : IDisposable
             {
                 _held = candidate;
                 _expiresAt = expiresAt;
+                _timeout = expiresAt is { } deadline ? new Agent.TimeoutBound(_time, deadline) : null;
                 _unlocked = true;
                 EndProofLocked();
             }
@@ -342,9 +346,9 @@ public sealed class BrokerPasswordState : IDisposable
     {
         lock (_gate)
         {
-            if (generation != _generation || _expiry is not { } timer || _expiresAt is not { } deadline)
+            if (generation != _generation || _expiry is not { } timer || _timeout is not { } timeout)
                 return;
-            var remaining = deadline - _time.GetUtcNow();
+            var remaining = timeout.Remaining;
             if (remaining > TimeSpan.Zero)
             {
                 timer.Change(remaining < ExpiryCheckInterval ? remaining : ExpiryCheckInterval, Timeout.InfiniteTimeSpan);
@@ -416,6 +420,7 @@ public sealed class BrokerPasswordState : IDisposable
                 held = _held;
                 _held = null;
                 _expiresAt = null;
+                _timeout = null;
                 _unlocked = false;
             }
             held?.Dispose();

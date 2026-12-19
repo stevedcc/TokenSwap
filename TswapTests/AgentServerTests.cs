@@ -4,6 +4,7 @@ using System.Text;
 using TswapCore;
 using TswapCore.Agent;
 using TswapCore.Broker;
+using TswapCore.Vault;
 using TswapCore.VaultPassword;
 using Xunit;
 
@@ -610,6 +611,58 @@ public class AgentServerTests : IAsyncLifetime
 
         Assert.Equal(AgentStatus.Expired, (await _h.RawAsync(AgentOp.Unlock))?.Status);
         await server.Stopped.WaitAsync(TimeSpan.FromSeconds(30));
+    }
+
+    // Review of the crypto hardening, item 4: status is a request too, so it never shows an expiry in the past.
+    [UnixFact]
+    public async Task Expiry_AfterASuspend_StatusPastTheDeadline_AnswersExpiredAndStops()
+    {
+        var deadline = _h.Clock.GetUtcNow() + TimeSpan.FromMinutes(5);
+        var server = await _h.StartAsync(_h.Options(expiresAt: deadline));
+
+        _h.Clock.Suspend(TimeSpan.FromMinutes(6));
+        Assert.False(server.Stopped.IsCompleted);
+
+        Assert.Equal(AgentStatus.Expired, (await _h.RawAsync(AgentOp.Status))?.Status);
+        await server.Stopped.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(0, _h.UnlockCalls);
+    }
+
+    // Review of the crypto hardening, item 5: the timeout is also bounded by time that passed, so a wall clock set back
+    // can't extend it.
+    [UnixFact]
+    public async Task Expiry_TheClockSetBack_DoesNotExtendTheTimeout()
+    {
+        var deadline = _h.Clock.GetUtcNow() + TimeSpan.FromMinutes(5);
+        var held = StretchedPassword.FromBytes(RandomNumberGenerator.GetBytes(32));
+        var server = await _h.StartAsync(_h.Options(expiresAt: deadline) with { Held = held });
+
+        _h.Clock.Advance(TimeSpan.FromMinutes(1));
+        _h.Clock.SetBack(TimeSpan.FromHours(2)); // the wall clock now says the deadline is over two hours away
+        _h.Clock.Advance(TimeSpan.FromMinutes(3) + TimeSpan.FromSeconds(59));
+        Assert.False(server.Stopped.IsCompleted);
+        held.CopyTo(new byte[32]);
+
+        _h.Clock.Advance(TimeSpan.FromSeconds(1)); // five minutes have passed since the start
+
+        await server.Stopped.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Throws<ObjectDisposedException>(() => held.CopyTo(new byte[32]));
+    }
+
+    // Review of the crypto hardening, item 3 (GLM R5b): the agent's own unlock found the keyring altered. That is its
+    // own answer, not a hardware failure, so the client can stop instead of asking for the password.
+    [UnixFact]
+    public async Task Unlock_TheKeyringWasAltered_AnswersKeyringAltered_WithTheText()
+    {
+        var text = VaultUnlocker.SlotPublicKeyMismatchText("10111213");
+        _h.Unlock = () => throw new SlotPublicKeyMismatchException(text);
+        var server = await _h.StartAsync(_h.Options());
+
+        var raw = await _h.RawAsync(AgentOp.Unlock);
+        Assert.Equal(AgentStatus.KeyringAltered, raw?.Status);
+        var answer = Assert.IsType<AgentAnswer.KeyringAltered>(await Task.Run(() => ClientUnlock()));
+        Assert.Equal(text, answer.Message);
+        Assert.False(server.Stopped.IsCompleted);
     }
 
     [UnixFact]
