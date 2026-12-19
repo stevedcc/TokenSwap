@@ -1152,7 +1152,8 @@ file holds every name and value, and the passphrase is all that protects it once
 
 `import` refuses a file whose Argon2id settings are outside 19,456 to 262,144 KiB of memory, a time cost of 1 to 8
 and a parallelism of 1 to 4, or whose salt isn't 16 to 64 bytes, before it derives anything: a crafted file can't
-make it use memory or time without limit. Every export tswap has written is inside these.
+make it use memory or time without limit. Every export tswap has written is inside these. (A version 1 export
+file, written by tswap 0.1, uses PBKDF2 with fixed settings and is not subject to these bounds.)
 
 ## `run` and batch files
 

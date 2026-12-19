@@ -250,9 +250,7 @@ internal static class RecordMigration
         {
             c.Out.WriteLine("\nThis vault is now a keyring vault: each YubiKey has its own slot and opens it alone; the XOR share is");
             c.Out.WriteLine("no longer used (it stays in the config backup above). The recovery key was shown above.");
-            c.Out.WriteLine("The converted vault keeps its key. With either YubiKey, the config backup above still gives that key, whatever");
-            c.Out.WriteLine("slots are removed or vault password is added later, and the old secrets file opens with it. Once you have checked");
-            c.Out.WriteLine("the converted vault, delete both or lock them away.");
+            PrintBackupsStillGiveTheKey(c, secretsBackup is not null);
         }
         return 0;
     }
@@ -261,6 +259,21 @@ internal static class RecordMigration
     /// <c>config.json</c> already names the record store: finish an interrupted step 5 (the classic
     /// file still beside it) or refuse.
     /// </summary>
+    /// <summary>
+    /// What a converted plain XOR vault's backups still are: the vault keeps its derived key, so the config backup (it has
+    /// the XOR share) gives that key with either original YubiKey, and the old secrets file opens with it.
+    /// </summary>
+    private static void PrintBackupsStillGiveTheKey(IConsole c, bool secretsFileMoved)
+    {
+        c.Out.WriteLine("The converted vault keeps its key. With either YubiKey, the config backup still gives that key, whatever");
+        c.Out.WriteLine(secretsFileMoved
+            ? "slots are removed or vault password is added later, and the old secrets file opens with it. Once you have checked"
+            : "slots are removed or vault password is added later. Once you have checked");
+        c.Out.WriteLine(secretsFileMoved
+            ? "the converted vault, delete both or lock them away."
+            : "the converted vault, delete it or lock it away.");
+    }
+
     private static int FinishOrRefuse(CommandContext ctx, RecordVaultStore records, Config config)
     {
         if (records.Owner.FileExists(records.SecretsFile))
@@ -268,6 +281,10 @@ internal static class RecordMigration
             var backup = FileBackup.Move(records.SecretsFile, ctx.Time.GetUtcNow().UtcDateTime, records.Owner);
             ctx.Console.Out.WriteLine(
                 $"This vault was already converted, but an interrupted run left the classic secrets file behind; it was moved to: {backup}");
+            // The interrupted run never reached its closing note. Only a converted XOR vault's backups give its key; the
+            // switched config no longer says which kind this was, so the note is conditional in its wording.
+            ctx.Console.Out.WriteLine("If this vault was a two-YubiKey XOR vault before the conversion:");
+            PrintBackupsStillGiveTheKey(ctx.Console, secretsFileMoved: true);
             return 0;
         }
         throw new TswapException($"This vault is already a record store (vault folder: {config.VaultDir}). Nothing to convert.");

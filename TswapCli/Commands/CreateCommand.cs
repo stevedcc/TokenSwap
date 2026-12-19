@@ -211,8 +211,14 @@ public sealed class CreateCommand : ICliCommand
         {
             var info = Encoding.UTF8.GetBytes(chunk == 0 ? "tswap-create" : $"tswap-create-{chunk}");
             var buffer = HKDF.DeriveKey(HashAlgorithmName.SHA256, ikm, provisionLength, salt: null, info: info);
-            filled = RejectionSampleChars(buffer, result, filled, sets);
-            CryptographicOperations.ZeroMemory(buffer);
+            try
+            {
+                filled = RejectionSampleChars(buffer, result, filled, sets);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(buffer);
+            }
             chunk++;
         }
         return result;

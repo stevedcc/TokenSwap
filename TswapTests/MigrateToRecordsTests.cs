@@ -200,7 +200,7 @@ public sealed class MigrateToRecordsTests : IDisposable
         var output = _m.Ok("1\n", "migrate", "--to-records");
 
         Assert.Contains(
-            "The converted vault keeps its key. With either YubiKey, the config backup above still gives that key, whatever\n" +
+            "The converted vault keeps its key. With either YubiKey, the config backup still gives that key, whatever\n" +
             "slots are removed or vault password is added later, and the old secrets file opens with it. Once you have checked\n" +
             "the converted vault, delete both or lock them away.\n", output.ReplaceLineEndings("\n"));
         var configBackup = Assert.Single(Directory.GetFiles(_m.Dir, "config.json.bak-*"));
@@ -275,6 +275,27 @@ public sealed class MigrateToRecordsTests : IDisposable
         Assert.NotEqual(0, exit);
         Assert.Contains("secret-03", err);
         AssertUnchanged(before);
+    }
+
+    // The closing note of an unbroken run is after step 5: a run that crashed after step 4 never printed it, so the
+    // re-run that moves the classic file aside says it.
+    [Fact]
+    public void ARerunThatFinishesAnInterruptedConversion_SaysTheBackupsStillGiveTheKey()
+    {
+        PlainVaultWithFiftySecrets();
+        _m.MigrationSeams = new RecordMigrationSeams { AfterStep = s => { if (s == 4) throw new IOException("simulated crash after step 4"); } };
+        var (exit, _, _) = _m.Run("1\n", "migrate", "--to-records");
+        Assert.NotEqual(0, exit);
+        _m.MigrationSeams = null;
+
+        var rerun = _m.Run("1\n", "migrate", "--to-records");
+
+        Assert.True(rerun.Exit == 0, rerun.Err);
+        Assert.Contains(
+            "If this vault was a two-YubiKey XOR vault before the conversion:\n" +
+            "The converted vault keeps its key. With either YubiKey, the config backup still gives that key, whatever\n" +
+            "slots are removed or vault password is added later, and the old secrets file opens with it. Once you have checked\n" +
+            "the converted vault, delete both or lock them away.\n", rerun.Out.ReplaceLineEndings("\n"));
     }
 
     [Theory]
