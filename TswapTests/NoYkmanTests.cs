@@ -47,10 +47,7 @@ public class NoYkmanTests
             root = Path.GetDirectoryName(root);
         Assert.NotNull(root);
 
-        var offenders = new[] { "TswapCli", "TswapCore" }
-            .SelectMany(d => Directory.EnumerateFiles(Path.Combine(root, d), "*.cs", SearchOption.AllDirectories))
-            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")
-                        && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
+        var offenders = ProductSource.Files(root)
             .SelectMany(f => File.ReadLines(f).Index().Select(p => (File: f, Line: p.Index + 1, Text: p.Item)))
             .Where(l => l.Text.Contains("ykman", StringComparison.OrdinalIgnoreCase))
             .Where(l => !(Path.GetFileName(l.File) == "MigrateCommand.cs"

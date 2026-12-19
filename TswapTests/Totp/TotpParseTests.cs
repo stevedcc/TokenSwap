@@ -243,9 +243,9 @@ public partial class TotpParseTests
     public void NoSource_CallsOtpNetsClockReadingOverloads()
     {
         var sources = MarkdownLinks.AllTracked()
-            .Where(f => (f.StartsWith("TswapCore/", StringComparison.Ordinal) || f.StartsWith("TswapCli/", StringComparison.Ordinal))
-                        && f.EndsWith(".cs", StringComparison.Ordinal))
+            .Where(f => ProductSource.Holds(f) && f.EndsWith(".cs", StringComparison.Ordinal))
             .ToList();
+        ProductSource.AssertReaches(sources);
         Assert.Contains("TswapCore/Totp/TotpCodes.cs", sources);
         var offenders = sources
             .Where(f => File.Exists(Path.Combine(MarkdownLinks.RepoRoot(), f)))

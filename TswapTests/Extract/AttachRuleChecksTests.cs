@@ -503,29 +503,24 @@ public sealed class AttachRuleChecksTests : IDisposable
             "RealYamaReadForbidden", // brief B3d (#171), D2 (input only)
         ];
         var found = new HashSet<string>();
-        foreach (var project in new[] { "SecretLocator", "TswapCli", "TswapCore" })
+        foreach (var file in ProductSource.Files(root))
         {
-            foreach (var file in Directory.EnumerateFiles(Path.Combine(root, project), "*.cs", SearchOption.AllDirectories)
-                         .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")
-                                     && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}")))
+            var depth = new Stack<bool>(); // true: inside #if DEBUG
+            var lineNo = 0;
+            foreach (var line in File.ReadLines(file))
             {
-                var depth = new Stack<bool>(); // true: inside #if DEBUG
-                var lineNo = 0;
-                foreach (var line in File.ReadLines(file))
+                lineNo++;
+                var t = line.Trim();
+                if (t.StartsWith("#if", StringComparison.Ordinal))
+                    depth.Push(Regex.IsMatch(t, @"^#if\s+DEBUG\s*$"));
+                else if (t.StartsWith("#endif", StringComparison.Ordinal) && depth.Count > 0)
+                    depth.Pop();
+                else if (t.StartsWith("#else", StringComparison.Ordinal) && depth.Count > 0)
+                    depth.Push(!depth.Pop() && false);
+                foreach (var name in names.Where(n => line.Contains(n, StringComparison.Ordinal)))
                 {
-                    lineNo++;
-                    var t = line.Trim();
-                    if (t.StartsWith("#if", StringComparison.Ordinal))
-                        depth.Push(Regex.IsMatch(t, @"^#if\s+DEBUG\s*$"));
-                    else if (t.StartsWith("#endif", StringComparison.Ordinal) && depth.Count > 0)
-                        depth.Pop();
-                    else if (t.StartsWith("#else", StringComparison.Ordinal) && depth.Count > 0)
-                        depth.Push(!depth.Pop() && false);
-                    foreach (var name in names.Where(n => line.Contains(n, StringComparison.Ordinal)))
-                    {
-                        found.Add(name);
-                        Assert.True(depth.Contains(true), $"{Path.GetRelativePath(root, file)}:{lineNo} names {name} outside #if DEBUG");
-                    }
+                    found.Add(name);
+                    Assert.True(depth.Contains(true), $"{Path.GetRelativePath(root, file)}:{lineNo} names {name} outside #if DEBUG");
                 }
             }
         }

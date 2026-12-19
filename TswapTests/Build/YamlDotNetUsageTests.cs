@@ -55,10 +55,9 @@ public partial class YamlDotNetUsageTests
     public void ProductCode_NamesYamlDotNetOnlyInParserUsings()
     {
         var files = MarkdownLinks.AllTracked()
-            .Where(f => f.EndsWith(".cs", StringComparison.Ordinal)
-                        && (f.StartsWith("SecretLocator/", StringComparison.Ordinal) || f.StartsWith("TswapCore/", StringComparison.Ordinal)
-                            || f.StartsWith("TswapCli/", StringComparison.Ordinal)))
+            .Where(f => f.EndsWith(".cs", StringComparison.Ordinal) && ProductSource.Holds(f))
             .ToList();
+        ProductSource.AssertReaches(files);
         Assert.Contains("TswapCli/Program.cs", files);
         var found = files.SelectMany(f => Violations(f, File.ReadAllText(Path.Combine(Root, f)))).ToList();
         Assert.True(found.Count == 0,
@@ -112,10 +111,9 @@ public partial class YamlDotNetUsageTests
     public void BareScanner_OnlyInYamlSource()
     {
         var files = MarkdownLinks.AllTracked()
-            .Where(f => f.EndsWith(".cs", StringComparison.Ordinal)
-                        && (f.StartsWith("SecretLocator/", StringComparison.Ordinal) || f.StartsWith("TswapCore/", StringComparison.Ordinal)
-                            || f.StartsWith("TswapCli/", StringComparison.Ordinal)))
+            .Where(f => f.EndsWith(".cs", StringComparison.Ordinal) && ProductSource.Holds(f))
             .ToList();
+        ProductSource.AssertReaches(files);
         Assert.Contains(YamlSourceFile, files);
         var found = files.Where(f => f != YamlSourceFile)
             .SelectMany(f => BareScannerViolations(f, File.ReadAllText(Path.Combine(Root, f)))).ToList();
