@@ -248,6 +248,9 @@ internal static class RecordMigration
         {
             c.Out.WriteLine("\nThis vault is now a keyring vault: each YubiKey has its own slot and opens it alone; the XOR share is");
             c.Out.WriteLine("no longer used (it stays in the config backup above). The recovery key was shown above.");
+            c.Out.WriteLine("The converted vault keeps its key. With either YubiKey, the config backup above still gives that key, whatever");
+            c.Out.WriteLine("slots are removed or vault password is added later, and the old secrets file opens with it. Once you have checked");
+            c.Out.WriteLine("the converted vault, delete both or lock them away.");
         }
         return 0;
     }
