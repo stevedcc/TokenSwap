@@ -3,6 +3,7 @@ using TswapCli;
 using TswapCli.Commands;
 using TswapCore;
 using Xunit;
+using static TswapTests.CliError;
 using static TswapTests.RecordVaultTestSupport;
 
 namespace TswapTests;
@@ -23,8 +24,6 @@ public sealed class RunPowerShellEncodedTests : IDisposable
     private readonly RecordingPty _pty = new();
 
     public void Dispose() => _m.Dispose();
-
-    private static string ErrorLine(string message) => $"\n❌ Error: {message}{Environment.NewLine}";
 
     private static string Enc(string body) => Convert.ToBase64String(Encoding.Unicode.GetBytes(body));
 

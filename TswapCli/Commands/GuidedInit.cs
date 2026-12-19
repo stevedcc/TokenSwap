@@ -244,7 +244,7 @@ internal static class GuidedInit
             if (chipSlot is not null)
             {
                 // No carry-on offer: the chip is one device. Its TswapException goes to CliRunner's handler.
-                var enrolment = HardwareServices.Enrolment(chipBackend!.Value, ctx.TestKey, ctx.OwnerScope, requirePresence);
+                var enrolment = HardwareServices.Enrolment(chipBackend!.Value, ctx.TestKey, ctx.OwnerScope, requirePresence, ctx.Console.Error);
                 c.Out.WriteLine();
                 c.Out.WriteLine(chipBackend == HardwareBackend.Tpm
                     ? "Sealing a new key to this machine's TPM..."

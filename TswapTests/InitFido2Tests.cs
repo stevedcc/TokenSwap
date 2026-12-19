@@ -6,6 +6,7 @@ using TswapCore.Keyring;
 using TswapCore.Vault;
 using TswapCore.Vault.Fido2;
 using Xunit;
+using static TswapTests.VaultConfigTestSupport;
 
 namespace TswapTests;
 
@@ -48,10 +49,6 @@ public class InitFido2Tests : IDisposable
         var exit = CliRunner.Run(ctx, args);
         return (exit, console.OutText, console.ErrorText);
     }
-
-    private static Config LoadConfig(string dir) => VaultStores.Open(dir).LoadConfig();
-
-    private static Keyring DecodeKeyring(Config config) => KeyringCodec.Decode(Convert.FromBase64String(config.Keyring!));
 
     private static Fido2SlotBlob Fido2Blob(Slot slot) =>
         Assert.IsType<YubiKeySlotKind.Fido2>(YubiKeySlotKinds.Classify(slot.HwBlob)).Blob;

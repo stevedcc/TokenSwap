@@ -390,7 +390,10 @@ sudo -iu vault tswap broker lock
   keeps" (the agent's is quoted in
   [security-model.md](security-model.md#what-the-vault-password-does-and-doesnt-protect)), and, on a
   Mac with a Secure Enclave slot, the line about the Secure Enclave library's copy. `--timeout` takes the agent's durations ([`agent start --timeout`](vault-password-and-agent.md#the-tswap-agent));
-  without it the broker stays unlocked until `broker lock` or a restart.
+  without it the broker stays unlocked until `broker lock` or a restart. The timeout is a time on the
+  clock, so it also holds when the machine slept meanwhile: a request after it is refused as locked, and
+  the broker locks within about 30 seconds of waking. Setting the clock back doesn't extend it: the broker also
+  counts the time since it was unlocked, and locks at whichever ends first.
 - **The proof.** `serve` checks the password with one real unlock through **this machine's password
   slot only** (never a password-free slot, never an agent), then the `vault-password` verifier, and
   holds a copy of the stretched password. Every later unlock (a route's secret, an ssh key, a

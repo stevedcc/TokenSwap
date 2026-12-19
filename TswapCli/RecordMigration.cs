@@ -126,11 +126,14 @@ internal static class RecordMigration
 
         Keyring keyring;
         byte[]? recoveryPrivateKey = null;
+        // Zeroed on every way out from here: a refused read-back or a failed step leaves it as zeroed as a finished run.
+        using var recoveryKeyAtEnd = new ZeroedAtEnd("migration recovery key");
         Config newConfig;
         var origin = RecordVaultStore.NewOriginId();
         if (plainXor)
         {
             (keyring, recoveryPrivateKey) = BuildKeyringForXorVault(ctx, config, key);
+            recoveryKeyAtEnd.Secret = recoveryPrivateKey;
             newConfig = config with
             {
                 YubiKeySerials = [],
@@ -183,6 +186,7 @@ internal static class RecordMigration
             c.Out.WriteLine("\nThe converted copy checked out. Its recovery slot opens the vault without any YubiKey:");
             InitCommand.PrintRecoveryKeyBackupWarning(c, ctx.Prefix, recoveryPrivateKey, "every enrolled YubiKey");
         }
+        recoveryKeyAtEnd.Dispose(); // shown above; nothing below uses it
 
         // Step 3: the temp folder becomes the vault folder. The target is checked again right
         // before the rename and never deleted recursively (fix round 1, A2): absent -> rename; an
@@ -248,8 +252,24 @@ internal static class RecordMigration
         {
             c.Out.WriteLine("\nThis vault is now a keyring vault: each YubiKey has its own slot and opens it alone; the XOR share is");
             c.Out.WriteLine("no longer used (it stays in the config backup above). The recovery key was shown above.");
+            PrintBackupsStillGiveTheKey(c, secretsBackup is not null);
         }
         return 0;
+    }
+
+    /// <summary>
+    /// What a converted plain XOR vault's backups still are: the vault keeps its derived key, so the config backup (it has
+    /// the XOR share) gives that key with either original YubiKey, and the old secrets file opens with it.
+    /// </summary>
+    private static void PrintBackupsStillGiveTheKey(IConsole c, bool secretsFileMoved)
+    {
+        c.Out.WriteLine("The converted vault keeps its key. With either YubiKey, the config backup still gives that key, whatever");
+        c.Out.WriteLine(secretsFileMoved
+            ? "slots or vault password are added later, and the old secrets file opens with it. Once you have checked"
+            : "slots or vault password are added later. Once you have checked");
+        c.Out.WriteLine(secretsFileMoved
+            ? "the converted vault, delete both or lock them away."
+            : "the converted vault, delete it or lock it away.");
     }
 
     /// <summary>
@@ -263,6 +283,10 @@ internal static class RecordMigration
             var backup = FileBackup.Move(records.SecretsFile, ctx.Time.GetUtcNow().UtcDateTime, records.Owner);
             ctx.Console.Out.WriteLine(
                 $"This vault was already converted, but an interrupted run left the classic secrets file behind; it was moved to: {backup}");
+            // The interrupted run never reached its closing note. Only a converted XOR vault's backups give its key; the
+            // switched config no longer says which kind this was, so the note is conditional in its wording.
+            ctx.Console.Out.WriteLine("If this vault was a two-YubiKey XOR vault before the conversion:");
+            PrintBackupsStillGiveTheKey(ctx.Console, secretsFileMoved: true);
             return 0;
         }
         throw new TswapException($"This vault is already a record store (vault folder: {config.VaultDir}). Nothing to convert.");
@@ -365,20 +389,26 @@ internal static class RecordMigration
             try
             {
                 var keyPair = SlotKeyPair.Generate();
-                slots.Add(MachineSlotWrap.Wrap(masterKey, keyPair.PrivateKey, keyPair.PublicKey, slotId, kekSlot,
-                    KeyringFormat.KeyringFormatVersion, vaultId, k) with { HwBlob = blob.Encode() });
+                try
+                {
+                    slots.Add(MachineSlotWrap.Wrap(masterKey, keyPair.PrivateKey, keyPair.PublicKey, slotId, kekSlot,
+                        KeyringFormat.KeyringFormatVersion, vaultId, k) with { HwBlob = blob.Encode() });
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(keyPair.PrivateKey); // it lives only inside the wrap now
+                }
             }
             finally
             {
                 CryptographicOperations.ZeroMemory(kekSlot);
             }
         }
-        var recovery = SlotKeyPair.Generate();
         var recoverySlotId = RandomNumberGenerator.GetBytes(KeyringFormat.SlotIdSize);
-        var (ephemeralPublicKey, wrapped) = RecoverySlotWrap.Wrap(
-            masterKey, recovery.PublicKey, KeyringFormat.KeyringFormatVersion, vaultId, k, recoverySlotId);
+        var (recoveryPrivateKey, ephemeralPublicKey, wrapped) = RecoverySlotWrap.WrapToNewKey(
+            masterKey, KeyringFormat.KeyringFormatVersion, vaultId, k, recoverySlotId);
         slots.Add(new Slot(recoverySlotId, ephemeralPublicKey, wrapped, SlotKind.Recovery));
-        return (new Keyring(KeyringFormat.KeyringFormatVersion, vaultId, k, slots), recovery.PrivateKey);
+        return (new Keyring(KeyringFormat.KeyringFormatVersion, vaultId, k, slots), recoveryPrivateKey);
     }
 
     /// <summary>Unix ms of a stored time (records keep millisecond precision).</summary>
@@ -446,7 +476,7 @@ internal static class RecordMigration
             var kind = slot.Kind == SlotKind.Recovery ? null : YubiKeySlotKinds.Classify(slot.HwBlob);
             if (kind is YubiKeySlotKind.Fido2)
             {
-                notes.Add($"Slot {Convert.ToHexStringLower(slot.SlotId)[..8]} (FIDO2): not checked here (needs the key's PIN and a touch).");
+                notes.Add($"Slot {ShortId.Of(slot.SlotId)} (FIDO2): not checked here (needs the key's PIN and a touch).");
                 continue;
             }
             byte[] unwrapped;
@@ -469,7 +499,16 @@ internal static class RecordMigration
                     try
                     {
                         var payload = SlotPayloadWrap.Unwrap(slot.Wrapped, kekSlot, keyring.FormatVersion, keyring.VaultId, keyring.K, slot.SlotId);
-                        unwrapped = SlotSecretPayload.Decode(payload).VaultKey;
+                        try
+                        {
+                            var (vaultKey, slotPrivateKey) = SlotSecretPayload.Decode(payload);
+                            CryptographicOperations.ZeroMemory(slotPrivateKey);
+                            unwrapped = vaultKey;
+                        }
+                        finally
+                        {
+                            CryptographicOperations.ZeroMemory(payload);
+                        }
                     }
                     finally
                     {
@@ -479,11 +518,11 @@ internal static class RecordMigration
             }
             catch (Exception ex) when (ex is TswapException or CryptographicException)
             {
-                problems.Add($"slot {Convert.ToHexStringLower(slot.SlotId)[..8]} does not open: {ex.Message}");
+                problems.Add($"slot {ShortId.Of(slot.SlotId)} does not open: {ex.Message}");
                 continue;
             }
             if (!CryptographicOperations.FixedTimeEquals(unwrapped, key))
-                problems.Add($"slot {Convert.ToHexStringLower(slot.SlotId)[..8]} opens to a different key");
+                problems.Add($"slot {ShortId.Of(slot.SlotId)} opens to a different key");
             else
                 opened++;
             CryptographicOperations.ZeroMemory(unwrapped);

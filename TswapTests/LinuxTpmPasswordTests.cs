@@ -8,6 +8,7 @@ using TswapCore.Vault.Interop;
 using TswapCore.VaultPassword;
 using Xunit;
 using Xunit.Abstractions;
+using static TswapTests.PasswordVaultTestSupport;
 
 namespace TswapTests;
 
@@ -41,13 +42,6 @@ public sealed class LinuxTpmPasswordTests
 
     private static StretchedPassword Password(byte first) =>
         StretchedPassword.FromBytes(Enumerable.Range(0, 32).Select(i => i == 0 ? first : (byte)RandomNumberGenerator.GetInt32(256)).ToArray());
-
-    private static byte[] Bytes(StretchedPassword p)
-    {
-        var b = new byte[StretchedPassword.Size];
-        p.CopyTo(b);
-        return b;
-    }
 
     private static Config ConfigWith(byte[] hwBlob) =>
         new([], "", TestTime.Fixed, Backend: HardwareBackend.Tpm, TpmSealedKey: Convert.ToBase64String(hwBlob));

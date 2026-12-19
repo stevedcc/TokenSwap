@@ -35,6 +35,9 @@ public closed record AgentAnswer
     /// <summary>The agent's own hardware unlock failed; <see cref="Message"/> is safe to show.</summary>
     public sealed record HardwareFailed(string Message) : AgentAnswer;
 
+    /// <summary>The agent's unlock found the keyring altered (<see cref="AgentStatus.KeyringAltered"/>); <see cref="Message"/> is its refusal.</summary>
+    public sealed record KeyringAltered(string Message) : AgentAnswer;
+
     /// <summary>No agent: no socket, nothing listening, no answer in time, or the connection closed unanswered.</summary>
     public sealed record NotRunning : AgentAnswer;
 
@@ -240,6 +243,15 @@ public static class AgentClient
                     try
                     {
                         return new AgentAnswer.HardwareFailed(new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(payload));
+                    }
+                    catch (DecoderFallbackException)
+                    {
+                        return new AgentAnswer.Malformed();
+                    }
+                case AgentStatus.KeyringAltered when payload.Length <= AgentProtocol.MaxMessageBytes:
+                    try
+                    {
+                        return new AgentAnswer.KeyringAltered(new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(payload));
                     }
                     catch (DecoderFallbackException)
                     {

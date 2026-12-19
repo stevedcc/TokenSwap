@@ -246,4 +246,40 @@ public class RecoverySlotWrapTests
         Assert.Throws<ArgumentException>(() => RecoverySlotWrap.Wrap(
             new byte[16], recoveryKeyPair.PublicKey, FormatVersion, VaultId, K, SlotId));
     }
+
+    /// <summary>PR 618 review, item 6: a wrap that throws leaves no copy of the new recovery private key behind.</summary>
+    [Fact]
+    public void WrapToNewKey_TheWrapThrows_ZeroesTheNewPrivateKey()
+    {
+        List<(byte[] Buffer, byte[] Filled)> seen = [];
+        using (ReleasedSecrets.Observe((what, buffer) =>
+        {
+            if (what == "new recovery private key")
+                seen.Add((buffer, [.. buffer]));
+        }))
+            Assert.Throws<ArgumentException>(() => RecoverySlotWrap.WrapToNewKey(
+                new byte[KeyringFormat.VaultKeySize - 1], KeyringFormat.KeyringFormatVersion, new byte[KeyringFormat.VaultIdSize], 1,
+                new byte[KeyringFormat.SlotIdSize]));
+
+        var (zeroed, filled) = Assert.Single(seen);
+        Assert.Contains(filled, b => b != 0);
+        Assert.All(zeroed, b => Assert.Equal(0, b));
+    }
+
+    /// <summary>The wrap that works hands the private key back filled, and it opens the slot.</summary>
+    [Fact]
+    public void WrapToNewKey_GivesAKeyThatUnwraps_AndZeroesNothingOfIt()
+    {
+        var vaultKey = RandomNumberGenerator.GetBytes(KeyringFormat.VaultKeySize);
+        var vaultId = new byte[KeyringFormat.VaultIdSize];
+        var slotId = new byte[KeyringFormat.SlotIdSize];
+        var zeroedAny = false;
+        (byte[] RecoveryPrivateKey, byte[] EphemeralPublicKey, byte[] Wrapped) made;
+        using (ReleasedSecrets.Observe((what, _) => zeroedAny |= what == "new recovery private key"))
+            made = RecoverySlotWrap.WrapToNewKey(vaultKey, KeyringFormat.KeyringFormatVersion, vaultId, 1, slotId);
+
+        Assert.False(zeroedAny);
+        Assert.Equal(vaultKey, RecoverySlotWrap.Unwrap(
+            made.Wrapped, made.EphemeralPublicKey, made.RecoveryPrivateKey, KeyringFormat.KeyringFormatVersion, vaultId, 1, slotId));
+    }
 }

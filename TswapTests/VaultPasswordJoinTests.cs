@@ -289,4 +289,187 @@ public class VaultPasswordJoinTests : IDisposable
         Assert.Equal(ApproverVaultPasswordBytes, File.ReadAllBytes(PasswordVaultTestSupport.VaultPasswordPath(_joiner)));
         Assert.Equal(0, _joiner.LastConsole!.Reads);
     }
+
+    /// <summary>A well-formed vault-password file for the approver's vault id, made with another vault key.</summary>
+    private byte[] VaultPasswordOfAnotherKey()
+    {
+        var real = VaultPasswordFile.Decode(ApproverVaultPasswordBytes, _approver.Keyring.VaultId);
+        using var stretched = VaultPasswordKdf.Stretch(Password, real.Salt, real.Params);
+        return VaultPasswordFile.Create(RandomNumberGenerator.GetBytes(32), real.VaultId, stretched, real.Salt, real.Params).Encode();
+    }
+
+    private void RequestTpmWithoutPassword()
+    {
+        var (exit, _, err) = _joiner.Run("", "slot", "request", "--tpm", "--no-password", RequestPath);
+        Assert.True(exit == 0, err);
+    }
+
+    // The approve file's vault-password copy is not covered by the K_v wrap: accept checks its key check against the
+    // K_v it unwrapped before it writes the copy into a folder that has none.
+    [Fact]
+    public void Accept_ApproveFilesVaultPasswordOfAnotherKey_Refuses_AndWritesNothing()
+    {
+        RequestTpmWithoutPassword();
+        Approve();
+        var approve = JsonNode.Parse(File.ReadAllText(ApprovePath))!.AsObject();
+        approve["VaultPassword"] = Convert.ToBase64String(VaultPasswordOfAnotherKey());
+        File.WriteAllText(ApprovePath, approve.ToJsonString());
+        var configBefore = _joiner.ConfigText;
+
+        var (exit, _, err) = _joiner.Run("", "slot", "accept", ApprovePath);
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains(TswapCli.Commands.SlotCommand.AcceptApproveVaultPasswordNotOfKeyText, err);
+        Assert.Equal(configBefore, _joiner.ConfigText); // still pending, no slot
+        Assert.NotNull(_joiner.Config.PendingSlotId);
+        Assert.Null(_joiner.Config.Keyring);
+        Assert.False(Directory.Exists(Path.Combine(_joiner.Dir, "vault"))); // no vault folder, so no vault-password file
+        Assert.True(File.Exists(ApprovePath));
+        Assert.False(File.Exists(ApprovePath + ".receipt.json"));
+    }
+
+    // A copy dropped on the way can't be refused (an approve file from a vault without a password has none either),
+    // but the keyring it brings still has the approver's password slot: accept says the password data is missing.
+    [Fact]
+    public void Accept_ApproveFilesVaultPasswordDroppedInTransit_JoinsAndWarns()
+    {
+        RequestTpmWithoutPassword();
+        Approve();
+        var approve = JsonNode.Parse(File.ReadAllText(ApprovePath))!.AsObject();
+        Assert.True(approve.Remove("VaultPassword"));
+        File.WriteAllText(ApprovePath, approve.ToJsonString());
+
+        var (exit, stdout, err) = _joiner.Run("", "slot", "accept", ApprovePath);
+
+        Assert.True(exit == 0, err);
+        Assert.Contains(TswapCli.Commands.SlotCommand.AcceptNoVaultPasswordDataText, stdout);
+    }
+
+    [Fact]
+    public void Accept_WithTheApproveFilesVaultPassword_DoesNotWarnOfMissingPasswordData()
+    {
+        RequestTpmWithoutPassword();
+        Approve();
+
+        var (exit, stdout, err) = _joiner.Run("", "slot", "accept", ApprovePath);
+
+        Assert.True(exit == 0, err);
+        Assert.DoesNotContain(TswapCli.Commands.SlotCommand.AcceptNoVaultPasswordDataText, stdout);
+    }
+
+    [Fact]
+    public void Accept_ApproveFilesVaultPasswordEditedInTransit_Refuses()
+    {
+        RequestTpmWithoutPassword();
+        Approve();
+        var approve = JsonNode.Parse(File.ReadAllText(ApprovePath))!.AsObject();
+        var edited = Convert.FromBase64String(approve["VaultPassword"]!.GetValue<string>());
+        edited[40] ^= 1; // one byte of the salt
+        approve["VaultPassword"] = Convert.ToBase64String(edited);
+        File.WriteAllText(ApprovePath, approve.ToJsonString());
+
+        var (exit, _, err) = _joiner.Run("", "slot", "accept", ApprovePath);
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains(TswapCli.Commands.SlotCommand.AcceptApproveVaultPasswordNotOfKeyText, err);
+        Assert.NotNull(_joiner.Config.PendingSlotId);
+        Assert.False(Directory.Exists(Path.Combine(_joiner.Dir, "vault")));
+    }
+
+    [Fact]
+    public void AcceptIntoAFolder_WhoseVaultPasswordFileIsOfAnotherKey_Refuses_AndWritesNothing()
+    {
+        RequestTpmWithoutPassword();
+        Approve();
+        // After the approve: the shared folder's file is replaced by one made with another vault key.
+        var path = PasswordVaultTestSupport.VaultPasswordPath(_approver);
+        var other = VaultPasswordOfAnotherKey();
+        File.WriteAllBytes(path, other);
+        var keyringBefore = File.ReadAllBytes(Path.Combine(_approver.VaultDir!, RecordVaultStore.KeyringFileName));
+        var configBefore = _joiner.ConfigText;
+
+        var (exit, _, err) = _joiner.Run("", "slot", "accept", ApprovePath, "--vault-dir", _approver.VaultDir!);
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains(TswapCli.Commands.SlotCommand.AcceptFolderVaultPasswordNotOfKeyText, err);
+        Assert.Contains("Restore the folder's vault-password file from another machine or a backup, or have the request approved again.", err);
+        Assert.Equal(configBefore, _joiner.ConfigText);
+        Assert.Empty(_joiner.Backups);
+        Assert.Equal(keyringBefore, File.ReadAllBytes(Path.Combine(_approver.VaultDir!, RecordVaultStore.KeyringFileName)));
+        Assert.Equal(other, File.ReadAllBytes(path));
+        Assert.True(File.Exists(ApprovePath));
+    }
+
+    // Review of the crypto hardening, item 14: a folder of another vault is refused as that (the wrong-vault text), not
+    // through its vault-password file ("unusable": its vault id is not this vault's), and before anything is written.
+    [Fact]
+    public void AcceptIntoAnotherVaultsFolder_GivesTheWrongVaultRefusal_AndWritesNothing()
+    {
+        using var other = new FleetMachine("other", SimulatedYubiKeyService.WithKeys()) { Time = _clock, Tpm = RandomNumberGenerator.GetBytes(32) };
+        other.Ok(Password + "\n" + Password + "\n", "init", "--tpm", "--password", "--no-recovery");
+        RequestTpmWithoutPassword();
+        Approve();
+        var keyringPath = Path.Combine(other.VaultDir!, RecordVaultStore.KeyringFileName);
+        var keyringBefore = File.ReadAllBytes(keyringPath);
+        var passwordBefore = File.ReadAllBytes(PasswordVaultTestSupport.VaultPasswordPath(other));
+        var configBefore = _joiner.ConfigText;
+
+        var (exit, _, err) = _joiner.Run("", "slot", "accept", ApprovePath, "--vault-dir", other.VaultDir!);
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains("The shared folder's keyring belongs to another vault", err);
+        Assert.DoesNotContain("unusable", err);
+        Assert.Equal(configBefore, _joiner.ConfigText);
+        Assert.Empty(_joiner.Backups);
+        Assert.Equal(keyringBefore, File.ReadAllBytes(keyringPath));
+        Assert.Equal(passwordBefore, File.ReadAllBytes(PasswordVaultTestSupport.VaultPasswordPath(other)));
+        Assert.True(File.Exists(ApprovePath));
+    }
+
+    // Review of the crypto hardening, item 2: nothing binds the approve file's slot list. An id in it twice, or the new
+    // slot's own id in it, would make a keyring the codec refuses, found only after the write: refused where the file
+    // is read, before any write or config backup.
+    [Theory]
+    // The new slot's own id already in the approver's keyring: approving the same request again can't help, so that case
+    // says to request again (review of #618 round 2, GLM N4).
+    [InlineData(false, "is in its slot list more than once", "Have the request approved again. Nothing was changed.")]
+    [InlineData(true, "is also in its slot list", "Run 'tswap slot request' again on this machine and have the new request approved. Nothing was changed.")]
+    public void Accept_ApproveFileWithARepeatedSlotId_Refuses_BeforeAnyWriteOrBackup(bool asTheNewSlot, string expected, string next)
+    {
+        RequestTpmWithoutPassword();
+        Approve();
+        var approve = JsonNode.Parse(File.ReadAllText(ApprovePath))!.AsObject();
+        var slots = approve["ExistingSlots"]!.AsArray();
+        var copy = JsonNode.Parse(slots[0]!.ToJsonString())!.AsObject();
+        if (asTheNewSlot)
+            copy["SlotId"] = approve["NewSlotId"]!.GetValue<string>();
+        slots.Add(copy);
+        File.WriteAllText(ApprovePath, approve.ToJsonString());
+        var configBefore = _joiner.ConfigText;
+        var keyringBefore = File.ReadAllBytes(Path.Combine(_approver.VaultDir!, RecordVaultStore.KeyringFileName));
+
+        var (exit, _, err) = _joiner.Run("", "slot", "accept", ApprovePath, "--vault-dir", _approver.VaultDir!);
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains("Malformed slot approve file: ", err);
+        Assert.Contains(expected, err);
+        Assert.Contains(next, err);
+        Assert.Equal(configBefore, _joiner.ConfigText);
+        Assert.Empty(_joiner.Backups);
+        Assert.Equal(keyringBefore, File.ReadAllBytes(Path.Combine(_approver.VaultDir!, RecordVaultStore.KeyringFileName)));
+        Assert.False(File.Exists(ApprovePath + ".receipt.json"));
+    }
+
+    [Fact]
+    public void AcceptIntoTheSharedFolder_PasswordFreeRequest_GenuineFiles_Joins()
+    {
+        RequestTpmWithoutPassword();
+        Approve();
+        var before = ApproverVaultPasswordBytes;
+
+        _joiner.Ok("", "slot", "accept", ApprovePath, "--vault-dir", _approver.VaultDir!);
+
+        Assert.Equal(before, ApproverVaultPasswordBytes);
+        Assert.False(SlotPassword.Requires(OwnSlot(_joiner)));
+    }
 }

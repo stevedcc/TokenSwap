@@ -171,14 +171,6 @@ public class SecureEnclaveHardwareServiceTests
         Assert.Contains("malformed", ex.Message);
     }
 
-    [Fact(Skip = "Manual: requires denying/cancelling the Touch ID prompt to assert the failure path.")]
-    public void Unwrap_RequiresUserPresence()
-    {
-        // The Swift shim (TswapSecureEnclave.swift) creates every key with
-        // [.privateKeyUsage, .userPresence] access control, so key agreement always prompts
-        // for biometry/passcode. Manually verified: cancelling the prompt makes Unwrap throw
-        // TswapException ("...verification failed or was cancelled"), not hang or crash. This
-        // documents that invariant; verifying the *denial* path needs a human to cancel the
-        // system prompt, so it stays manual rather than a CI-run fact.
-    }
+    // No test for a denied or cancelled Touch ID prompt: it needs a human to cancel the system prompt. Checked by hand:
+    // with a [.privateKeyUsage, .userPresence] key, Unwrap then throws TswapException; it doesn't hang or crash.
 }

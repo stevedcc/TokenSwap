@@ -53,6 +53,7 @@ public sealed class AgentCommandTests : IDisposable
         AgentUnlock.AskedObserver = null;
         AgentUnlock.PathInputs = null;
         CommandContext.AgentKeyZeroedObserver = null;
+        CommandContext.VaultKeyTrackedObserver = null;
         AgentClient.ResetSeamsForTests();
         foreach (var m in _machines)
             m.Dispose();
@@ -703,6 +704,25 @@ public sealed class AgentCommandTests : IDisposable
         Assert.Contains(TerminalPasswordProvider.PromptStart, stderr);
     }
 
+    // Review of #618 round 2 (GLM N1, MiMo F5): the agent's KeyringAltered answer is a hard stop at the CLI boundary,
+    // as when this process finds the altered slot itself. The terminal holds the right password, so a prompt would open
+    // the vault: without AgentUnlock's KeyringAltered case this test gets exit 0 and the value.
+    [Fact]
+    public void Agent_KeyringAltered_StopsTheUnlock_NoPrompt_EvenWithTheRightPasswordOnTheTerminal()
+    {
+        var (m, _) = TpmPasswordVault("agent-keyring-altered");
+        var text = VaultUnlocker.SlotPublicKeyMismatchText("10111213");
+        FakeAgent(m, () => throw new SlotPublicKeyMismatchException(text));
+
+        var (exit, stdout, stderr) = m.RunOnTerminal(Password + "\n", "get", "db");
+
+        Assert.Equal(1, exit);
+        Assert.Equal("", stdout);
+        Assert.Contains(text, stderr);
+        Assert.DoesNotContain(TerminalPasswordProvider.PromptStart, stderr);
+        Assert.Equal(0, m.LastConsole!.Reads);
+    }
+
     [Fact]
     public void Agent_HardwareFailed_ThenWrongPassword_ExactTextsOfBoth_ExitOne()
     {
@@ -889,6 +909,27 @@ public sealed class AgentCommandTests : IDisposable
         var zeroed = Assert.Single(seen);
         Assert.Equal(32, zeroed.Length);
         Assert.All(zeroed, b => Assert.Equal(0, b));
+    }
+
+    [Fact]
+    public void Run_AgentKey_IsZeroWhenTheChildStarts()
+    {
+        var (m, vaultKey) = TpmPasswordVault("run-zero");
+        FakeAgent(m, () => vaultKey.ToArray());
+        List<byte[]> tracked = [];
+        CommandContext.VaultKeyTrackedObserver = tracked.Add;
+        var pty = new RecordingPty();
+        bool? zeroAtStart = null;
+        pty.During = () => zeroAtStart = tracked.Count == 1 && tracked[0].All(b => b == 0);
+        var console = new FakeConsole("");
+        string[] command = ["run", "curl", "{{db}}"];
+
+        // No terminal: only the agent's key can open this vault.
+        var exit = CliRunner.Run(m.Context(console, command) with { PtyRunner = () => pty }, command);
+
+        Assert.True(exit == 0, console.ErrorText);
+        Assert.Equal(1, pty.Starts);
+        Assert.True(zeroAtStart, "the agent's key is zero when the child starts");
     }
 
     [Fact]

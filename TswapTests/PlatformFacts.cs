@@ -157,6 +157,18 @@ public sealed class IcuFactAttribute : FactAttribute
 }
 
 /// <summary>
+/// A measurement that runs only on request: with <c>TSWAP_PERF=1</c> it runs, otherwise it is skipped with a reason,
+/// instead of returning early and reporting Passed (#181). It sets no trait: the class or method still carries
+/// <c>[Trait("Category", "Perf")]</c>, which keeps it out of every default and CI run.
+/// </summary>
+public sealed class OptInPerfFactAttribute : FactAttribute
+{
+    public const string SkipReason = "Not measured: set TSWAP_PERF=1 (Release-like build) to run the throughput measurement.";
+
+    public OptInPerfFactAttribute() => Skip = Environment.GetEnvironmentVariable("TSWAP_PERF") == "1" ? null : SkipReason;
+}
+
+/// <summary>
 /// Brief T71 (#492): a fact that needs dash, Debian's and Ubuntu's <c>/bin/sh</c>. On Linux it runs when <c>dash</c> is on
 /// <c>PATH</c>, or when <c>CI_REQUIRE_DASH=1</c> (the Linux CI legs), where it is never skipped; otherwise it is skipped
 /// with a reason. An attribute can only skip, so each test starts with <see cref="RequireDash"/>, which fails under

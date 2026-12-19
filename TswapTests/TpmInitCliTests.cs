@@ -4,6 +4,7 @@ using TswapCore;
 using TswapCore.Keyring;
 using TswapCore.Vault;
 using Xunit;
+using static TswapTests.VaultConfigTestSupport;
 
 namespace TswapTests;
 
@@ -56,9 +57,6 @@ public class TpmInitCliTests : IDisposable
         var exit = CliRunner.Run(Context(dir, testKey, console, args), args);
         return (exit, console.OutText, console.ErrorText);
     }
-
-    /// <summary>The config as the store composes it (brief T16-S1: a record vault's keyring lives in its vault folder).</summary>
-    private static Config LoadConfig(string dir) => VaultStores.Open(dir).LoadConfig();
 
     [Theory]
     [InlineData("--tpm", HardwareBackend.Tpm)]

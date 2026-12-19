@@ -5,6 +5,7 @@ using TswapCore.Broker;
 using TswapCore.Broker.Templates;
 using Xunit;
 using Xunit.Abstractions;
+using static TswapTests.BrokerJson;
 
 namespace TswapTests;
 
@@ -14,8 +15,6 @@ public class BrokerTemplateFixRound1Tests(ITestOutputHelper output) : IDisposabl
     private readonly SandboxBed _bed = new();
 
     public void Dispose() => _bed.Dispose();
-
-    private static string J(string s) => JsonSerializer.Serialize(s);
 
     /// <summary>A 64-byte secret: its base64 (88 characters) wraps at 76 and 64 columns, its hex at 60.</summary>
     private const string LongSecret = "L0ng-secret-value-for-wrapping_0123456789abcdefghijklmnopqrstuvw";

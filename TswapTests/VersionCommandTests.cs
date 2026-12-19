@@ -130,7 +130,7 @@ public sealed class VersionCommandTests
     [InlineData(null, false)]
     public void ReleaseBuildProperty_DefinesTheCompileTimeSymbol_OnlyWhenTrue(string? value, bool defined)
     {
-        string[] args = ["msbuild", Path.Combine(MarkdownLinks.RepoRoot(), "TswapCli", "TswapCli.csproj"), "-getProperty:DefineConstants", "-p:Configuration=Release"];
+        string[] args = ["msbuild", Path.Combine(MarkdownLinks.RepoRoot(), "TswapCli", "TswapCli.csproj"), "-getProperty:DefineConstants", "-p:Configuration=Release", "-nodeReuse:false"];
         if (value is not null)
             args = [.. args, $"-p:TswapReleaseBuild={value}"];
         var psi = new System.Diagnostics.ProcessStartInfo("dotnet", args) { RedirectStandardOutput = true, RedirectStandardError = true };

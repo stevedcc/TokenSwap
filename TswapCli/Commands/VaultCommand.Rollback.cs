@@ -79,7 +79,7 @@ public sealed partial class VaultCommand
             {
                 c.Error.WriteLine(RecordVaultStore.SlotDiffersWarning(present, store.KeyringFile, seenPath));
                 if (ownId is not null && slot.SlotId.AsSpan().SequenceEqual(ownId))
-                    c.Error.WriteLine(OwnSlotDiffers(ctx.Prefix, windows, Convert.ToHexStringLower(slot.SlotId)[..8], store.VaultDir, seenPath));
+                    c.Error.WriteLine(OwnSlotDiffers(ctx.Prefix, windows, ShortId.Of(slot.SlotId), store.VaultDir, seenPath));
             }
         }
         if (missing.Count == 0)
@@ -223,7 +223,7 @@ public sealed partial class VaultCommand
         }
         catch (TswapException ex)
         {
-            return $"slot {Convert.ToHexStringLower(slot.SlotId)[..8]} (a slot this tswap can't describe: {ex.Message}), fingerprint " +
+            return $"slot {ShortId.Of(slot.SlotId)} (a slot this tswap can't describe: {ex.Message}), fingerprint " +
                 SlotFingerprint.Compute(slot.PublicKey);
         }
     }

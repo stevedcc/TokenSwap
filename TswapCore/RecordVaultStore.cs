@@ -591,6 +591,10 @@ public sealed partial class RecordVaultStore : IFileVaultStore
         {
             throw new TswapException($"Keyring in {what} is not valid base64.");
         }
+        catch (TswapException ex) when (KeyringCodec.IsMalformed(ex))
+        {
+            throw new TswapException($"The keyring in {what} can't be read: {ex.Message}. Restore it from a backup or another copy.");
+        }
     }
 
     private static Keyring.Keyring DecodeKeyringBytes(byte[] bytes, string path)
@@ -3155,7 +3159,7 @@ public sealed partial class RecordVaultStore : IFileVaultStore
     /// This machine's origin id in the short form <see cref="Stamp.ToString"/> shows (its first 8 hex digits), read from
     /// the machine config alone (no keyring), for the who-record of a field change.
     /// </summary>
-    public string ShortOriginId() => Convert.ToHexStringLower(OriginId())[..8];
+    public string ShortOriginId() => ShortId.Of(OriginId());
 
     /// <summary>Brief T60 (#312), Task 4: this machine's origin id (16 bytes), for the writer's-machine rule of <see cref="ConflictDisplay.Of"/>.</summary>
     public byte[] OwnOriginId() => OriginId();

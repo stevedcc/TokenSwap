@@ -89,7 +89,7 @@ internal static class ConflictWarnings
         Short(stamp) + (stamp.Origin.AsSpan().SequenceEqual(origin) ? " (this machine)" : "");
 
     /// <summary>The first 8 hex digits of the stamp's origin.</summary>
-    internal static string Short(Stamp stamp) => Convert.ToHexStringLower(stamp.Origin)[..8];
+    internal static string Short(Stamp stamp) => SeenFloor.Machine(stamp);
 
     /// <summary>
     /// The time of a stamp's physical part as every T60 text shows it, <c>yyyy-MM-ddTHH:mm:ssZ</c>, or <c>far future</c>

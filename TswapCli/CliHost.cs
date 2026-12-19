@@ -90,7 +90,7 @@ internal static class CliHost
             // Opened (and the config folder resolved) only when a command first needs the vault. The
             // Secure Enclave's owner scope (brief T12) reads the same store, at call time.
             var store = new Lazy<IVaultStore>(() => VaultStores.Open(env.ConfigDir, owner, time, console.Error));
-            var extraBackends = HardwareServices.UnlockBackends(testKey, new VaultOwnerScope(() => store.Value));
+            var extraBackends = HardwareServices.UnlockBackendsWarningTo(testKey, new VaultOwnerScope(() => store.Value), console.Error);
             // One FIDO2 service for enrolment (CommandContext.Fido2) and unlock (pass 4, FIDO2 plan task 7).
             Func<Libfido2LoadResult>? loadOther = null;
 #if DEBUG

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using TswapCli;
 using TswapCore;
+using TswapTests.Docs;
 using Xunit;
 
 namespace TswapTests;
@@ -71,7 +72,7 @@ public class VaultPasswordPromptTests
     [Fact]
     public void TheOldPromptText_IsGone()
     {
-        var cli = Path.Combine(RepoRoot(), "TswapCli");
+        var cli = Path.Combine(MarkdownLinks.RepoRoot(), "TswapCli");
         var files = Directory.EnumerateFiles(cli, "*.cs", SearchOption.AllDirectories)
             .Select(f => Path.GetRelativePath(cli, f).Replace('\\', '/'))
             .Where(f => !f.Split('/').Any(part => part is "bin" or "obj"))
@@ -84,13 +85,5 @@ public class VaultPasswordPromptTests
         var offenders = files.Where(f => File.ReadAllText(Path.Combine(cli, f)).Contains("\"Vault password: \"", StringComparison.Ordinal)).ToList();
 
         Assert.True(offenders.Count == 0, "the old prompt text is still in: " + string.Join(", ", offenders));
-    }
-
-    private static string RepoRoot()
-    {
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-            if (File.Exists(Path.Combine(dir.FullName, "TokenSwap.slnx")))
-                return dir.FullName;
-        throw new InvalidOperationException("TokenSwap.slnx not found above " + AppContext.BaseDirectory);
     }
 }

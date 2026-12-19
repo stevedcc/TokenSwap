@@ -7,14 +7,15 @@ using TswapCore;
 using TswapCore.Fingerprints;
 using Xunit;
 using Xunit.Abstractions;
+using static TswapTests.RandomText;
 using static TswapTests.RecordVaultTestSupport;
 
 namespace TswapTests;
 
 /// <summary>
 /// Brief T16-S3 T5: the throughput of <c>run</c>'s redaction, measured, not asserted (owner decision D3
-/// sets the targets; a miss is reported, never tuned away here). Opt-in: returns at once unless
-/// <c>TSWAP_PERF=1</c>; meant for a Release build on a quiet machine:
+/// sets the targets; a miss is reported, never tuned away here). Opt-in: reported as skipped unless
+/// <c>TSWAP_PERF=1</c> (<see cref="OptInPerfFactAttribute"/>); meant for a Release build on a quiet machine:
 /// <code>TSWAP_PERF=1 dotnet test TswapTests -c Release --filter Category=Perf --logger "console;verbosity=detailed"</code>
 /// <c>TSWAP_PERF_MB</c> sets the output size per case (default 100 million characters).
 /// RedactingPty's <c>StreamRedactor</c> is driven directly in 4096-character chunks.
@@ -23,19 +24,10 @@ namespace TswapTests;
 public sealed class RunRedactionThroughputTests(ITestOutputHelper output)
 {
     private const int Chunk = 4096;
-    private static bool Enabled => Environment.GetEnvironmentVariable("TSWAP_PERF") == "1";
     private static long Size => (long.TryParse(Environment.GetEnvironmentVariable("TSWAP_PERF_MB"), out var mb) ? mb : 100) * 1_000_000;
 
     private const string Word = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     private const string Base64Alphabet = Word + "+/";
-
-    private static string RandomString(Random rng, int length, string alphabet)
-    {
-        var chars = new char[length];
-        for (var i = 0; i < length; i++)
-            chars[i] = alphabet[rng.Next(alphabet.Length)];
-        return new string(chars);
-    }
 
     private static string MultiLine(Random rng, int length)
     {
@@ -113,14 +105,9 @@ public sealed class RunRedactionThroughputTests(ITestOutputHelper output)
         return FingerprintStreamMatcher.For(new VaultMetadata(records, 0, 0, []), keys, shortForms);
     }
 
-    [Fact]
+    [OptInPerfFact]
     public void Throughput_BeforeAndAfter()
     {
-        if (!Enabled)
-        {
-            output.WriteLine("Not measured: set TSWAP_PERF=1 (Release-like build) to run the throughput measurement.");
-            return;
-        }
         var rng = new Random(20261107);
         using var keys = FingerprintKeys.Derive(RandomNumberGenerator.GetBytes(32));
         var plaintext = TokenForms(RandomString(rng, 32, Word));
@@ -200,14 +187,9 @@ public sealed class RunRedactionThroughputTests(ITestOutputHelper output)
     }
 
     /// <summary>Startup for vault B (unlock excluded): today's full decryption vs metadata, keys and the scanner.</summary>
-    [Fact]
+    [OptInPerfFact]
     public void Startup_LoadSecrets_Versus_Metadata()
     {
-        if (!Enabled)
-        {
-            output.WriteLine("Not measured: set TSWAP_PERF=1 (Release-like build) to run the throughput measurement.");
-            return;
-        }
         using var m = new FleetMachine("perf-startup", SimulatedYubiKeyService.WithKeys(SerialA));
         var key = VaultKey(m, InitRecordVault(m));
         var rng = new Random(2000);

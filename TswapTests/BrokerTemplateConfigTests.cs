@@ -4,6 +4,7 @@ using TswapCore;
 using TswapCore.Broker;
 using TswapCore.Broker.Templates;
 using Xunit;
+using static TswapTests.BrokerJson;
 
 namespace TswapTests;
 
@@ -37,8 +38,6 @@ public class BrokerTemplateConfigTests : IDisposable
 
     /// <summary>A folder a template may bind: this uid's, 0755, under a temp folder.</summary>
     private string Work => Path.Combine(_root, "work");
-
-    private static string J(string s) => JsonSerializer.Serialize(s);
 
     /// <summary>A host context for this uid with no protected folders of its own.</summary>
     private static BrokerHostContext Host(uint? vaultUid = null, params string[] protectedPaths) =>

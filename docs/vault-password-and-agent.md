@@ -194,7 +194,10 @@ tswap agent stop
 
 **`--timeout`** takes seconds (`5400`, as in `ssh-add -t`) or `<n>d<n>h<n>m<n>s` in that order
 (`90m`, `8h`, `1d12h30m`), from 60 s to 30 days. It is absolute: at the deadline the agent zeroes
-the password and exits, however busy it is. Without it the agent runs until `agent stop`.
+the password and exits, however busy it is. The deadline is a time on the clock, so it also holds
+when the machine slept meanwhile: an unlock asked for after it is refused, and the agent exits within
+about 30 seconds of waking. Setting the clock back doesn't extend it: the agent also counts the time it has run,
+and stops at whichever ends first. Without it the agent runs until `agent stop`.
 
 **`agent stop` and `agent status`** exit 1 with `No tswap agent is running for this vault (<path>).`
 when none answers. Under sudo they reach the vault owner's agent and say

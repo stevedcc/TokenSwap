@@ -48,6 +48,9 @@ public sealed class TswapBinaryFixture
         // -getProperty suppresses normal build logging on stdout and prints only the
         // property value after the build completes.
         psi.ArgumentList.Add("-getProperty:TargetPath");
+        // No build servers: a reusable MSBuild node started by this build would outlive it holding the redirected
+        // stdout and stderr, and ReadToEnd would wait for it to idle out (as ReleaseBuildGateTests did on CI, #623).
+        psi.ArgumentList.Add("--disable-build-servers");
 
         using var process = Process.Start(psi)!;
         var stdout = process.StandardOutput.ReadToEnd();

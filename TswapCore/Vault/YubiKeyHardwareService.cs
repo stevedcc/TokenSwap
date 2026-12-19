@@ -9,9 +9,9 @@ namespace TswapCore.Vault;
 /// low-level <see cref="IYubiKeyService"/> driver and owns the challenge/XOR/PBKDF2
 /// logic that used to live inline in <see cref="VaultUnlocker"/>.
 ///
-/// When <paramref name="overrideKey"/> is set (test mode) unlock returns it directly
+/// When <paramref name="overrideKey"/> is set (test mode) unlock returns a copy of it
 /// without touching hardware — test vaults are encrypted with the test key itself, not a
-/// derived key.
+/// derived key. A copy, because callers zero the key an unlock returns.
 /// </summary>
 public sealed class YubiKeyHardwareService(IYubiKeyService yubiKeys, byte[]? overrideKey = null)
     : IHardwareKeyService
@@ -41,7 +41,7 @@ public sealed class YubiKeyHardwareService(IYubiKeyService yubiKeys, byte[]? ove
     public byte[] Unlock(Config config, YubiKeySelection selection)
     {
         if (overrideKey is not null)
-            return overrideKey; // Test mode: bypass YubiKey entirely — the test key is the master key
+            return (byte[])overrideKey.Clone(); // Test mode: bypass YubiKey entirely — the test key is the master key (a copy: callers zero it)
 
         // The XOR-redundancy scheme requires exactly two enrolled keys; a corrupted or
         // hand-edited config would otherwise surface as an opaque index-out-of-range.
@@ -89,7 +89,14 @@ public sealed class YubiKeyHardwareService(IYubiKeyService yubiKeys, byte[]? ove
                 failures.Add($"{serial}: {ex.Message}");
                 continue; // unattended: busy, or a touch that timed out; try the next key
             }
-            return DeriveMasterKey(config, serial, k_current);
+            try
+            {
+                return DeriveMasterKey(config, serial, k_current);
+            }
+            finally
+            {
+                System.Security.Cryptography.CryptographicOperations.ZeroMemory(k_current);
+            }
         }
         throw new TswapException(
             $"None of the plugged-in YubiKeys ({string.Join(", ", order)}) answered: {string.Join("; ", failures)}");
@@ -112,24 +119,31 @@ public sealed class YubiKeyHardwareService(IYubiKeyService yubiKeys, byte[]? ove
         // Reconstruct other key via XOR
         var xorShare = Convert.FromHexString(config.RedundancyXor ?? "");
         var k_other = Crypto.XorBytes(k_current, xorShare);
-
-        // Determine order (use serials to ensure consistent ordering)
-        byte[] k1, k2;
-        if (serial == config.YubiKeySerials[0])
+        try
         {
-            k1 = k_current;
-            k2 = k_other;
-        }
-        else
-        {
-            k1 = k_other;
-            k2 = k_current;
-        }
+            // Determine order (use serials to ensure consistent ordering)
+            byte[] k1, k2;
+            if (serial == config.YubiKeySerials[0])
+            {
+                k1 = k_current;
+                k2 = k_other;
+            }
+            else
+            {
+                k1 = k_other;
+                k2 = k_current;
+            }
 
-        // Null means this config predates per-vault salts (or never opted in) and must keep
-        // deriving via the legacy hardcoded Crypto.MasterKeySalt constant — see Config.MasterKeySalt.
-        var salt = config.MasterKeySalt is not null ? Convert.FromBase64String(config.MasterKeySalt) : null;
-        return Crypto.DeriveKey(k1, k2, salt);
+            // Null means this config predates per-vault salts (or never opted in) and must keep
+            // deriving via the legacy hardcoded Crypto.MasterKeySalt constant — see Config.MasterKeySalt.
+            var salt = config.MasterKeySalt is not null ? Convert.FromBase64String(config.MasterKeySalt) : null;
+            return Crypto.DeriveKey(k1, k2, salt);
+        }
+        finally
+        {
+            // The other key's response, rebuilt from the share; the caller zeroes k_current.
+            ReleasedSecrets.Zero("legacy pair response", k_other);
+        }
     }
 
     /// <summary>

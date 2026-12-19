@@ -369,6 +369,12 @@ public sealed partial class RunCommand : ICliCommand
                     WindowsArguments = windowsArguments,
                 };
                 var runner = ctx.PtyRunner();
+                // The vault key is done: nothing from here on decrypts a value or reads a record (the coverage warning
+                // and the format 2 line use what is already loaded). The view's opened records and names key go, then
+                // the key itself, so that while the child runs only the substituted values, the fingerprints and the
+                // fingerprint key are in memory. A refusal before this point leaves the key to CliRunner.
+                view.Dispose();
+                System.Security.Cryptography.CryptographicOperations.ZeroMemory(key);
                 childStarted = true;
                 // Brief T35 (#349): VT processing on tswap's console stdout while the child runs, so the classic
                 // console interprets the pseudo console's sequences; the old mode is back before the warning below.
