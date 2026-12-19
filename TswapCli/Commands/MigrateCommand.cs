@@ -20,9 +20,7 @@ public sealed class MigrateCommand : ICliCommand
 
         var c = ctx.Console;
 
-        c.Out.WriteLine("\n╔════════════════════════════════════════════════════════════════╗");
-        c.Out.WriteLine("║  tswap - Security Configuration Migration                      ║");
-        c.Out.WriteLine("╚════════════════════════════════════════════════════════════════╝\n");
+        Banner.Write(c.Out, "tswap - Security Configuration Migration", width: 64);
 
         var config = ctx.Storage.LoadConfig();
 
