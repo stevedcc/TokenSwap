@@ -26,9 +26,9 @@ decided by statement order, which no brief chose. After B6b-2 each outcome is de
 
 For a value scalar (`Judge`, `:125-162`; keys go to `JudgeKey`, comments to `JudgeComments`, both out of scope):
 1. **Hits** (`HitsOf`, `:200`), plus F when the caller passes `f`. No hits: `Judgement.Nothing`.
-2. **Exclusion row**: value exclusion, else operator key exclusion, else built-in key exclusion, else none (`:132-135`).
-3. **Cell**: the highest `CellOf(row, hit)` over the hits (`:136-139`).
-4. **Capability cause** (`:140-142`) and **action and reason** from the cell plus position, style, format, marker text,
+2. **Exclusion row**: value exclusion, else operator key exclusion, else built-in key exclusion, else none (`:134-137`).
+3. **Cell**: the highest `CellOf(row, hit)` over the hits (`:138-141`).
+4. **Capability cause** (`:142-144`) and **action and reason** from the cell plus position, style, format, marker text,
    length and Kubernetes facts (`Outcome`, `:281-304`).
 5. **Overrides, in statement order**, each only when the hits are exactly K:
    - Setting (B5b item 1, `:149-151`): row none, the action/reason is a setting outcome (`IsSettingOutcome`, `:194`), and
@@ -66,9 +66,11 @@ Probes from the B6b review (GLM, 2026-12-18), all to be preserved:
      first match wins, ending in a fall-through row.
 2. **`Outcome()` stays mechanics**, outside both tables, unchanged: it turns a cell into an action and reason. Its
    result enters the override table as one class (setting outcome or not), not as its inputs.
-3. **Classes are computed once per scalar, before any lookup, as facts, not one exclusive class.** A scalar may hold
+3. **Classes are computed once per scalar, before the override lookup, as facts, not one exclusive class.** A scalar may hold
    several facts at once (a value can be a configuration word and setting-shaped; `30s` is a duration and a number
    shape). The facts the override table reads:
+   - hits are none (today's early return at `:132-133`: `Judgement.Nothing`, row none, before any exclusion row is
+     computed);
    - hits are exactly K (a bool; the K-only condition every override shares);
    - the exclusion row (`TableRow`);
    - the step-4 outcome is a setting outcome;
@@ -76,18 +78,23 @@ Probes from the B6b review (GLM, 2026-12-18), all to be preserved:
    - is a Secret reference; is a key-in-a-Secret name;
    - placeholder; configuration word; count; whole template action; duration; quoted boolean.
 
+   A fact about the value is false when the value is null (today's `s.Value is { }` gates at `:149`, `:154`, `:160`).
    Each fact is computed by today's predicate, unchanged (the predicates live in `Exclusions` and `SettingShapes`; call
    them, don't rewrite them). Represent the set as a closed type (an enum of facts, a flags enum or a record of bools:
    yours) so a test can enumerate it.
-4. **Precedence is the row order, and it is today's statement order:** setting, then reference, then the six silencers in
+4. **Precedence is the row order, and it is today's statement order:** an explicit **nothing** row first (hits none:
+   `Judgement.Nothing` exactly as today, with no exclusion row computed), then setting, then reference, then the six silencers in
    `KOnlySilencer`'s order, then an explicit **keep** row (no override applies: the step-4 judgement stands), then the
    **fall-through**, which must be unreachable. Each row's condition names every fact it needs explicitly, including
-   "hits exactly K" and, for the setting row, "row is none". The keep row's condition is written from today's rules (hits
-   not exactly K, or exactly K with no override's condition holding), not as "anything else". Nothing is decided by an
+   "hits exactly K" and, for the setting row, "row is none". **Each row declares, as data, the set of facts its condition
+   reads**, and a test ties the declaration to the condition (or the condition is built from the declared set), so
+   "every fact is read by some row" can be checked. The keep row's condition is written from today's rules (hits
+   present and not exactly K, or exactly K with no override's condition holding), not as "anything else". Nothing is decided by an
    early return outside the table.
 5. **The setting row's stored outcome is the step-4 judgement, before any silencer** (as `:151` does today). So
    `password_ttl: 30s` stays a Setting whose stored outcome converts; B6b-3's demotion relies on this.
-6. **Rows carry an id and a source.** Ids are stable lower-case names that #580 and B6c will cite (for example
+6. **Rows carry an id, a source and their output shape** (for example `Judgement.Nothing with { Silencer = duration }`),
+   so the table is the one place an override's outcome is read from. Ids are stable lower-case names that #580 and B6c will cite (for example
    `cell.none.k`, `override.setting`, `override.silence.duration`). Each row's source names the brief and decision that
    made it (`T72b D6`, `B3a D4` for F in V's column, `B5b item 1`, ...). A row or condition no brief decided on purpose
    is marked `quirk` in its source, with a one-line note; when in doubt, mark it. Candidates: silencers and the reference
@@ -107,8 +114,10 @@ and the override row). B6b-2 does not show them to users (B6b-3 does, in `-v`). 
   by a side channel (a test seam, like `ExtractScan.JudgedForTests`), never in the compared projection: the projection
   format is pinned (`MetamorphicTests.cs:341`) and parsed (`Undecided.cs:296-300`, `Metamorphic.cs:309,480-487`), and
   the frozen side has no rows.
-- **A property:** on every generated run, the override row recorded for each value scalar is the row whose outcome is
-  the scalar's first judgement (re-deciding from the recorded facts gives the same judgement).
+- **A property:** on every generated run, for each value scalar's **first** recorded decision (`ExtractScan`'s F re-judge
+  calls `Judge` again, `ExtractScan.cs:844`; that second record is B6b-3's), a checker that walks the rows **independently**
+  (the first row whose declared condition matches the recorded facts) names the same row id and gives the same
+  judgement. It must not reuse the production walk.
 
 `Judgement` is a shared declaration (`FROZEN.md`): don't add the rows to it. A new record in a new file, returned by a
 new internal method that `Judge` wraps, is the expected shape.
@@ -126,18 +135,22 @@ It also asserts:
 - the combinations each `quirk` row decides are counted, and the counts printed (the report quotes them).
 
 Break-it-once, each reverted:
-1. Change one cell-table entry: the differential fails with a shrunk run naming the location and the cell row.
+1. Change one **corpus-reachable** cell-table entry (the `Chosen` column is never looked up by `Judge`: its four values
+   come from today's wildcards, so mark them `quirk`): the differential fails with a shrunk run naming the location and the cell row.
 2. Swap the setting row and the configuration-word silencer row: the differential fails (`password_type: none` becomes
-   silenced). If the default corpus doesn't contain a K-only setting-shaped configuration word, add one systematic case to
-   the generator first, in item 1's commit.
+   silenced). The default corpus does **not** reach a K-only, setting-shaped configuration word today (MiMo's probe: the
+   systematic case lands under `labels`/`annotations`, which get no K hit). So **first**, in a test-only commit before any
+   production change, add a systematic case that does (a `password_type: none`-shaped scalar under a parent that is
+   neither), and confirm the frozen-against-live differential still passes there.
 3. Add a fact member that no row reads: exhaustiveness fails.
 4. Route one combination to the fall-through (narrow the keep row): exhaustiveness fails.
 
 ## Proof
 
 - B6a's differential, frozen against live, passes on both corpora at the default size and at `TSWAP_GEN_RUNS=100000`.
-- B6a's properties and metamorphic checks pass with the same decided exceptions and `Undecided` entries, and the
-  per-case counts they print are identical before and after (quote both).
+- B6a's properties and metamorphic checks pass with the same decided exceptions and `Undecided` entries. Their printed
+  counts (`PropertyTests`' per-quirk tallies, `MetamorphicTests`' applied/paired and explained counts) are identical
+  between the test-only generator commit (the baseline, on the new corpus) and the end; quote both.
 - If a new property violation appears at 100k: show that the frozen pipeline shows it too (then it is a pre-existing
   quirk: add it to `Undecided` by B6a's rule and report it); if only live shows it, it is a bug in B6b-2.
 - Every existing test passes. **No existing assertion edited.**
@@ -152,7 +165,8 @@ Break-it-once, each reverted:
 - **No new rule, word or silencer**, and no word list's contents change.
 - Never rebase. At the end, run the one full `./runtests.sh` and quote its summary line in an empty final commit.
 - The SecretLocator stage A PRs (#620, #621) move the YAML/JSON readers to a new project without changing a line; if
-  they merge while you work, merge `develop` in (`git merge --no-edit origin/develop`) and re-run the harness.
+  they merge while you work, the orchestrator tells you; then `git fetch origin` and `git merge --no-edit origin/develop`
+  (the launcher pushes `develop` to your origin), and re-run the harness.
 
 ## Report
 
