@@ -991,6 +991,14 @@ public sealed partial class SlotCommand : ICliCommand
                 wrapped, ephemeralPublicKey, pendingPrivateKey,
                 approve.KeyringFormatVersion, vaultId, approve.K, approveSlotId, aadSuffix: EnrolmentValidity.AadSuffix(approve.Times));
 
+            // The approve file's vault-password copy and the target folder's own file are outside the wrap's associated
+            // data: each must carry the key check of the K_v just unwrapped (no password needed), before anything is
+            // written, so an edited copy is never planted in a folder and a folder of another key is never joined.
+            if (approveVaultPassword is not null && !approveVaultPassword.KeyMatches(vaultKey))
+                throw new TswapException(AcceptApproveVaultPasswordNotOfKeyText);
+            if (targetStore?.ReadVaultPassword(vaultId) is { } folderVaultPassword && !folderVaultPassword.KeyMatches(vaultKey))
+                throw new TswapException(AcceptFolderVaultPasswordNotOfKeyText);
+
             // Step 14: the typed password opened the pending key, so it is the request's; it must be the vault's too.
             if (passwordFile is not null && !passwordFile.Verifies(vaultKey, stretched!))
                 throw new TswapException(AcceptRequestPasswordDiffersText);
@@ -1116,6 +1124,16 @@ public sealed partial class SlotCommand : ICliCommand
         c.Out.WriteLine("Until then, only this machine's copy of the vault has the new slot.");
         return 0;
     }
+
+    /// <summary><c>slot accept</c>: the approve file's vault-password copy fails its key check against the unwrapped <c>K_v</c>.</summary>
+    internal const string AcceptApproveVaultPasswordNotOfKeyText =
+        "The approve file's vault password data does not belong to the vault key the approve file carries, so the " +
+        "approve file may have been altered. Have the request approved again. Nothing was changed.";
+
+    /// <summary><c>slot accept</c>: the target folder's own vault-password file fails its key check against the unwrapped <c>K_v</c>.</summary>
+    internal const string AcceptFolderVaultPasswordNotOfKeyText =
+        "The vault folder's vault-password file does not belong to the vault key the approve file carries, so that " +
+        "file or the approve file may have been altered. Nothing was changed.";
 
     /// <summary>Ruling 16: the TPM refused a password that passed the verifier at <c>slot accept</c>.</summary>
     internal const string AcceptRequestPasswordDiffersText = "The password typed at 'slot request' differs; run 'slot request' again.";
