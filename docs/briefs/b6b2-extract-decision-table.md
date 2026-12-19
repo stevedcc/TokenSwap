@@ -1,6 +1,6 @@
 # Brief B6b-2: a value scalar's judgement as one decision table (#580)
 
-Milestone 0.4.1. Branch `brief/b6b2`, from `develop` at 185779df. Citations are at that commit; check each before
+Milestone 0.4.1. Branch `brief/b6b2`, from `develop` at e3e7e719 (SecretLocator stage A merged). Citations hold there; check each before
 relying on it.
 
 **Orchestrator, 2026-12-19.** A **lighter brief**: outcome, decisions, constraints and acceptance. How to build it is
@@ -160,13 +160,13 @@ Break-it-once, each reverted:
 - AGENTS.md. Tests first, one commit per item, UK spelling. No hardware suites, `ykman`, `sudo` or real vaults.
 - **The default-deny rule (`FROZEN.md`):** change only the eight frozen files outside their shared declarations, and new
   files. Expected: `Detection.cs` and new files only. Tests and `Frozen/FROZEN.md` may change as this brief says.
-  `git diff --name-only 185779df...HEAD` in the report.
+  `git diff --name-only e3e7e719...HEAD` in the report.
 - **No outcome change.** Any difference between frozen and live on any input is a bug in B6b-2.
 - **No new rule, word or silencer**, and no word list's contents change.
 - Never rebase. At the end, run the one full `./runtests.sh` and quote its summary line in an empty final commit.
-- The SecretLocator stage A PRs (#620, #621) move the YAML/JSON readers to a new project without changing a line; if
-  they merge while you work, the orchestrator tells you; then `git fetch origin` and `git merge --no-edit origin/develop`
-  (the launcher pushes `develop` to your origin), and re-run the harness.
+- SecretLocator stage A (#620, #621) is merged: the YAML/JSON readers and YAML typing now live in `SecretLocator/`
+  (unchanged files, still `TswapCore` namespaces). `Detection.cs`, `Exclusions.cs` and `ExtractScan.cs` stay in
+  `TswapCore/Extract/`. The decision table is tswap's policy and belongs in TswapCore, not SecretLocator.
 
 ## Report
 
