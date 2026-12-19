@@ -53,6 +53,7 @@ public sealed class AgentCommandTests : IDisposable
         AgentUnlock.AskedObserver = null;
         AgentUnlock.PathInputs = null;
         CommandContext.AgentKeyZeroedObserver = null;
+        CommandContext.VaultKeyTrackedObserver = null;
         AgentClient.ResetSeamsForTests();
         foreach (var m in _machines)
             m.Dispose();
@@ -889,6 +890,27 @@ public sealed class AgentCommandTests : IDisposable
         var zeroed = Assert.Single(seen);
         Assert.Equal(32, zeroed.Length);
         Assert.All(zeroed, b => Assert.Equal(0, b));
+    }
+
+    [Fact]
+    public void Run_AgentKey_IsZeroWhenTheChildStarts()
+    {
+        var (m, vaultKey) = TpmPasswordVault("run-zero");
+        FakeAgent(m, () => vaultKey.ToArray());
+        List<byte[]> tracked = [];
+        CommandContext.VaultKeyTrackedObserver = tracked.Add;
+        var pty = new RecordingPty();
+        bool? zeroAtStart = null;
+        pty.During = () => zeroAtStart = tracked.Count == 1 && tracked[0].All(b => b == 0);
+        var console = new FakeConsole("");
+        string[] command = ["run", "curl", "{{db}}"];
+
+        // No terminal: only the agent's key can open this vault.
+        var exit = CliRunner.Run(m.Context(console, command) with { PtyRunner = () => pty }, command);
+
+        Assert.True(exit == 0, console.ErrorText);
+        Assert.Equal(1, pty.Starts);
+        Assert.True(zeroAtStart, "the agent's key is zero when the child starts");
     }
 
     [Fact]

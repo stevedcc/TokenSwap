@@ -342,16 +342,16 @@ Limits of reading metadata only:
 - Strings are not zeroed: a value `get` or `apply` prints lives in memory as a string until the
   process exits, as before (there are just fewer of them).
 - The vault key a command unlocked is zeroed when the command ends, whatever opened the vault (TPM,
-  YubiKey, Secure Enclave, security key or the agent). The buffers the unlock itself went through on
-  the way to that key (the slot's key and its unwrapped payload) are not zeroed: they stay until the
-  runtime reuses the memory.
+  YubiKey, Secure Enclave, security key or the agent); `run` zeroes it earlier, just before its child
+  starts. The buffers the unlock itself went through on the way to that key (the slot's key and its
+  unwrapped payload) are not zeroed: they stay until the runtime reuses the memory.
 
 ### What `run` masks
 
 `run` masks its own substituted and `--env` values in every form it wrote (as before), and since 0.3 every other
 value version in the vault that has fingerprints, by those fingerprints alone: during the child run
 only the substituted values, the fingerprints and the fingerprint key are in memory, not the rest of
-the vault. Records that can't be matched (format 2 records, a version without fingerprints, an
+the vault, and not the vault key, which `run` zeroes just before the child starts. Records that can't be matched (format 2 records, a version without fingerprints, an
 unreadable record) are counted in a warning printed before the child starts and again after it
 exits; `run` keeps working (owner decision).
 
