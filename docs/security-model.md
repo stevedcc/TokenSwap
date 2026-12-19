@@ -1073,6 +1073,10 @@ Setting the password up, and the agent that holds it: [vault-password-and-agent.
   (`tpm2_changeauth -c lockout file:-`, as root, with the new lockout password on stdin, sets one,
   and affects every program that uses the TPM; `file:-` keeps the password out of the process list
   and shell history, where an argument would show it).
+- **Linux: which TPM.** tswap uses the TPM device (`/dev/tpmrm0`, else `/dev/tpm0`) and never falls back to a
+  simulator's socket. A `TPM2TOOLS_TCTI` in your environment is still followed, so if it names a simulator or another
+  non-device transport, tswap warns that keys sealed through it are not protected by this machine's TPM
+  ([details](design/hardware-backends.md#linux-tpm-implemented-verified-on-a-software-simulator-and-on-a-physical-intel-ptt)).
 
 ## Fields: plain, visible data
 

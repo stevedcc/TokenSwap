@@ -716,7 +716,7 @@ public sealed class InitCommand : ICliCommand
     {
         var c = ctx.Console;
         // Throws a clear TswapException on an OS without this hardware, before any output.
-        var enrolment = HardwareServices.Enrolment(backend, ctx.TestKey, ctx.OwnerScope, requirePresence);
+        var enrolment = HardwareServices.Enrolment(backend, ctx.TestKey, ctx.OwnerScope, requirePresence, ctx.Console.Error);
         var hardware = backend == HardwareBackend.Tpm ? "TPM" : "Secure Enclave";
 
         c.Out.WriteLine("\n╔════════════════════════════════════════╗");

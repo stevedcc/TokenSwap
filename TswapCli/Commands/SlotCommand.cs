@@ -278,7 +278,7 @@ public sealed partial class SlotCommand : ICliCommand
     {
         var c = ctx.Console;
         // Throws a clear TswapException on an OS without this hardware, before any output.
-        var enrolment = HardwareServices.Enrolment(backend, ctx.TestKey, ctx.OwnerScope, requirePresence);
+        var enrolment = HardwareServices.Enrolment(backend, ctx.TestKey, ctx.OwnerScope, requirePresence, ctx.Console.Error);
         var hardware = backend == HardwareBackend.Tpm ? "TPM" : "Secure Enclave";
 
         var fileStore = ctx.Storage as IFileVaultStore;
@@ -1362,7 +1362,7 @@ public sealed partial class SlotCommand : ICliCommand
 
         var (config, keyring) = LoadKeyringForAdd(ctx);
         // Throws a clear TswapException on an OS without this hardware, as slot request and recover do.
-        var enrolment = HardwareServices.Enrolment(hardware, ctx.TestKey, ctx.OwnerScope, requirePresence);
+        var enrolment = HardwareServices.Enrolment(hardware, ctx.TestKey, ctx.OwnerScope, requirePresence, ctx.Console.Error);
 
         // A legacy pair own slot opens only through this machine's config: the chip as the own slot would make the
         // unlock skip it (Classify's "None" case), so the pair would stop opening the vault here.

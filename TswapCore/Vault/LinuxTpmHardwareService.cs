@@ -40,6 +40,29 @@ namespace TswapCore.Vault;
 [SupportedOSPlatform("linux")]
 public sealed class LinuxTpmHardwareService : TpmHardwareServiceBase, IHardwareEnrolmentService
 {
+    private readonly Func<string?> _tcti;
+    private int _warnedOnUnlock;
+
+    /// <summary>
+    /// <paramref name="warnings"/> (the CLI passes stderr) gets <see cref="TpmTransport.NotThisMachinesTpmWarning"/>
+    /// when <c>TPM2TOOLS_TCTI</c> names a simulator or another transport that is not a TPM device: at every enrolment,
+    /// and at the first unlock through this service (the CLI builds one per process). Null: no warning.
+    /// </summary>
+    public LinuxTpmHardwareService(TextWriter? warnings = null)
+        : this(warnings, () => Environment.GetEnvironmentVariable(TpmTransport.Variable))
+    {
+    }
+
+    /// <summary>Test seam: <paramref name="tcti"/> stands for reading <c>TPM2TOOLS_TCTI</c>.</summary>
+    internal LinuxTpmHardwareService(TextWriter? warnings, Func<string?> tcti)
+    {
+        Warnings = warnings;
+        _tcti = tcti;
+    }
+
+    /// <summary>Where the transport warning goes, or null.</summary>
+    internal TextWriter? Warnings { get; }
+
     /// <summary>Whether this machine can use the chip (a cheap presence check; creates no key). Lets the CLI probe without naming the interop.</summary>
     public static bool IsAvailable() => Tpm2ToolsInterop.IsAvailable();
 
@@ -54,6 +77,7 @@ public sealed class LinuxTpmHardwareService : TpmHardwareServiceBase, IHardwareE
     /// </summary>
     public HardwareEnrolment Enrol(StretchedPassword? password)
     {
+        WarnIfNotThisMachinesTpm();
         var kekSlot = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
         return password is null
             ? new HardwareEnrolment(kekSlot, TpmSlotBlob.Wrap(Seal(kekSlot), TpmSlotBlob.EccPrimary))
@@ -73,6 +97,17 @@ public sealed class LinuxTpmHardwareService : TpmHardwareServiceBase, IHardwareE
     /// </summary>
     public byte[] Unseal(byte[] wrapped, bool eccPrimary) => Tpm2ToolsInterop.Unseal(wrapped, eccPrimary);
 
-    protected override byte[] RecoverKey(byte[] wrapped, bool eccPrimary, StretchedPassword? password) =>
-        password is null ? Unseal(wrapped, eccPrimary) : Tpm2ToolsInterop.Unseal(wrapped, eccPrimary, password);
+    protected override byte[] RecoverKey(byte[] wrapped, bool eccPrimary, StretchedPassword? password)
+    {
+        // Once per service on unlock (a long-running broker unlocks many times); every enrolment says it again.
+        if (Interlocked.Exchange(ref _warnedOnUnlock, 1) == 0)
+            WarnIfNotThisMachinesTpm();
+        return password is null ? Unseal(wrapped, eccPrimary) : Tpm2ToolsInterop.Unseal(wrapped, eccPrimary, password);
+    }
+
+    private void WarnIfNotThisMachinesTpm()
+    {
+        if (Warnings is not null && TpmTransport.NamesAnotherTransport(_tcti()))
+            Warnings.WriteLine(TpmTransport.NotThisMachinesTpmWarning);
+    }
 }

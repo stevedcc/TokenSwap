@@ -680,9 +680,13 @@ internal static partial class Tpm2ToolsInterop
     /// <summary>
     /// The start info of one tpm2-tools child: the argument array, every stream redirected but stdin unless asked for,
     /// and, brief T76, no <c>TSS2_LOG</c> or <c>TSS2_LOGFILE</c>: tpm2-tss logs the plaintext parameters, the session
-    /// key and the salt at debug level, and tswap puts a failed call's stderr into its messages.
+    /// key and the salt at debug level, and tswap puts a failed call's stderr into its messages. The transport is always
+    /// named (<see cref="TpmTransport"/>): a set <c>TPM2TOOLS_TCTI</c> is inherited as it is; without one the child gets
+    /// <c>device:/dev/tpmrm0</c> (or <c>/dev/tpm0</c>), so tpm2-tss never tries its default list's socket simulators.
+    /// <paramref name="deviceExists"/> is a test seam for "is there such a device node".
     /// </summary>
-    internal static ProcessStartInfo StartInfo(string command, IReadOnlyList<string> args, bool redirectStdin)
+    internal static ProcessStartInfo StartInfo(string command, IReadOnlyList<string> args, bool redirectStdin,
+        Func<string, bool>? deviceExists = null)
     {
         var psi = new ProcessStartInfo
         {
@@ -697,6 +701,7 @@ internal static partial class Tpm2ToolsInterop
             psi.ArgumentList.Add(arg);
         psi.Environment.Remove("TSS2_LOG");
         psi.Environment.Remove("TSS2_LOGFILE");
+        TpmTransport.Apply(psi.Environment, deviceExists ?? File.Exists);
         return psi;
     }
 
@@ -736,7 +741,8 @@ internal sealed class TpmOperationException(string message) : Exception(message)
 /// platform), so it is tested on every OS.
 /// </summary>
 /// <remarks>
-/// Brief T67 (#461): tpm2-tools' default TCTI loader opens <c>/dev/tpmrm0</c>, then <c>/dev/tpm0</c>, and tpm2-tss logs
+/// Brief T67 (#461): tpm2-tools' default TCTI loader opens <c>/dev/tpmrm0</c>, then <c>/dev/tpm0</c> (since
+/// <see cref="TpmTransport"/>, tswap names the one device itself when <c>TPM2TOOLS_TCTI</c> is unset), and tpm2-tss logs
 /// <c>Failed to open specified TCTI device file &lt;device&gt;: &lt;strerror&gt;</c> (older builds: <c>Failed to open
 /// device file</c> or <c>Failed to open TCTI device file</c>; with <c>TPM2TOOLS_TCTI=device</c> and no path, <c>Failed
 /// to open default TCTI device file</c>). Every stderr line, trimmed, is matched against <see cref="DeviceFailure"/>: a
