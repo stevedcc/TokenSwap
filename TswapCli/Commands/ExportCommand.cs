@@ -76,9 +76,20 @@ public sealed class ExportCommand : ICliCommand
 
         var salt = RandomNumberGenerator.GetBytes(32);
         var kdf = ExportCrypto.DefaultArgon2idParams;
+        // The key and the plaintext (every name and value) are zeroed once the ciphertext is made, as import zeroes its key.
         var exportKey = ExportCrypto.DeriveArgon2id(passphrase, salt, kdf);
-        var plaintext = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(db, TswapJsonContext.Default.SecretsDb));
-        var ciphertext = Crypto.Encrypt(plaintext, exportKey);
+        byte[] plaintext = [];
+        byte[] ciphertext;
+        try
+        {
+            plaintext = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(db, TswapJsonContext.Default.SecretsDb));
+            ciphertext = Crypto.Encrypt(plaintext, exportKey);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(exportKey);
+            CryptographicOperations.ZeroMemory(plaintext);
+        }
 
         var exportFile = new ExportFile(
             ExportFile.CurrentVersion,

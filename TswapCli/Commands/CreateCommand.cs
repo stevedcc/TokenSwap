@@ -148,8 +148,19 @@ public sealed class CreateCommand : ICliCommand
             // Mix challenge + HMAC into fixed-length key material, then use HKDF (a
             // deterministic expansion, not the CSPRNG directly) plus rejection sampling to
             // turn it into unbiased charset characters. See DeriveYubiKeyChars.
-            var ikm = SHA256.HashData([..challenge, ..hmac]);
-            password = DeriveYubiKeyChars(ikm, length, sets);
+            // The response, the hash input and the key material each determine the value: zeroed once it is derived.
+            byte[] input = [..challenge, ..hmac];
+            var ikm = SHA256.HashData(input);
+            try
+            {
+                password = DeriveYubiKeyChars(ikm, length, sets);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(hmac);
+                CryptographicOperations.ZeroMemory(input);
+                CryptographicOperations.ZeroMemory(ikm);
+            }
         }
         else
         {
@@ -160,7 +171,10 @@ public sealed class CreateCommand : ICliCommand
                 : [.. RandomNumberGenerator.GetItems<char>(sets.First, 1), .. RandomNumberGenerator.GetItems<char>(sets.Rest, length - 1)];
         }
 
-        return new string(password);
+        // The string can't be zeroed; the array it was built from can.
+        var value = new string(password);
+        Array.Clear(password);
+        return value;
     }
 
     /// <summary>
@@ -198,6 +212,7 @@ public sealed class CreateCommand : ICliCommand
             var info = Encoding.UTF8.GetBytes(chunk == 0 ? "tswap-create" : $"tswap-create-{chunk}");
             var buffer = HKDF.DeriveKey(HashAlgorithmName.SHA256, ikm, provisionLength, salt: null, info: info);
             filled = RejectionSampleChars(buffer, result, filled, sets);
+            CryptographicOperations.ZeroMemory(buffer);
             chunk++;
         }
         return result;
