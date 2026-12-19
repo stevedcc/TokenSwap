@@ -384,13 +384,6 @@ public sealed class ToCommentDiscardedInvariantTests(ITestOutputHelper output)
     private static int Survivors(string text, string within)
     {
         var third = Math.Min(Math.Max(4, text.Length / 3), text.Length);
-        static int Count(string within, string part)
-        {
-            var n = 0;
-            for (var at = within.IndexOf(part, StringComparison.Ordinal); at >= 0; at = within.IndexOf(part, at + 1, StringComparison.Ordinal))
-                n++;
-            return n;
-        }
         return Math.Max(Count(within, text[..third]), Count(within, text[^third..]));
     }
 

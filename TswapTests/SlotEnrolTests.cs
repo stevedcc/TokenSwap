@@ -6,6 +6,7 @@ using TswapCore;
 using TswapCore.Keyring;
 using TswapCore.VaultPassword;
 using Xunit;
+using static TswapTests.TextCount;
 
 namespace TswapTests;
 
@@ -767,8 +768,8 @@ public class SlotEnrolTests : IDisposable
 
         Assert.True(exit == 0, stderr + stdout);
         AssertEnrolled(stdout, $"YubiKey {SerialB}");
-        Assert.Equal(1, CountOf(stdout, TswapCli.Commands.SlotCommand.EnterGateRetryText));
-        Assert.Equal(2, CountOf(stdout, EnterPrompt));
+        Assert.Equal(1, Count(stdout, TswapCli.Commands.SlotCommand.EnterGateRetryText));
+        Assert.Equal(2, Count(stdout, EnterPrompt));
         Assert.DoesNotContain("PIN-MARKER-4711", stdout);
         Assert.DoesNotContain("PIN-MARKER-4711", stderr);
     }
@@ -781,7 +782,7 @@ public class SlotEnrolTests : IDisposable
         var (exit, stdout, stderr) = EnrolOnTerminal("\n\n\n" + " \n" + "\n");
 
         Assert.True(exit == 0, stderr + stdout);
-        Assert.Equal(1, CountOf(stdout, TswapCli.Commands.SlotCommand.EnterGateRetryText));
+        Assert.Equal(1, Count(stdout, TswapCli.Commands.SlotCommand.EnterGateRetryText));
     }
 
     [Fact]
@@ -801,7 +802,7 @@ public class SlotEnrolTests : IDisposable
         Assert.False(File.Exists(Path.Combine(folder, "approve.json")));
         Assert.NotNull(_joiner.Config.PendingSlotId);
         Assert.Equal(hostKeyring, HostKeyringBytes());
-        Assert.Equal(1, CountOf(stdout, TswapCli.Commands.SlotCommand.EnterGateRetryText));
+        Assert.Equal(1, Count(stdout, TswapCli.Commands.SlotCommand.EnterGateRetryText));
         Assert.DoesNotContain(ssh.Log, l => l.Contains("merge"));
     }
 
@@ -862,12 +863,12 @@ public class SlotEnrolTests : IDisposable
     {
         _joiner.Ssh = InteractiveSsh();
         List<int> retriesPrintedAtAccess = [];
-        OnApproveAccess(() => retriesPrintedAtAccess.Add(CountOf(_joiner.LastConsole!.OutText, TswapCli.Commands.SlotCommand.EnterGateRetryText)));
+        OnApproveAccess(() => retriesPrintedAtAccess.Add(Count(_joiner.LastConsole!.OutText, TswapCli.Commands.SlotCommand.EnterGateRetryText)));
 
         var (exit, stdout, stderr) = EnrolOnTerminal("\n\n\n" + "x\n" + "\n");
 
         Assert.True(exit == 0, stderr + stdout);
-        Assert.Equal(1, CountOf(stdout, TswapCli.Commands.SlotCommand.EnterGateRetryText));
+        Assert.Equal(1, Count(stdout, TswapCli.Commands.SlotCommand.EnterGateRetryText));
         Assert.Equal([1], retriesPrintedAtAccess); // one write, after the retry text, so after the gate's second input line (the empty Enter after the retry)
     }
 
@@ -968,15 +969,13 @@ public class SlotEnrolTests : IDisposable
         var lastBeforeApprove = before[0].TrimEnd().Split('\n')[^1].TrimEnd('\r');
         Assert.StartsWith(approveLine, lastBeforeApprove);
         Assert.EndsWith(Tail, lastBeforeApprove);
-        Assert.Equal(0, CountOf(before[0], "Back on this machine."));
+        Assert.Equal(0, Count(before[0], "Back on this machine."));
         var lastBeforeMerge = before[1].TrimEnd().Split('\n')[^1].TrimEnd('\r');
         Assert.StartsWith(mergeLine, lastBeforeMerge);
-        Assert.Equal(1, CountOf(before[1], "Back on this machine."));
-        Assert.Equal(2, CountOf(stdout, "Back on this machine."));
+        Assert.Equal(1, Count(before[1], "Back on this machine."));
+        Assert.Equal(2, Count(stdout, "Back on this machine."));
         Assert.DoesNotContain($"[{Via}] ", stdout + stderr); // no prefix on the interactive steps
     }
-
-    private static int CountOf(string text, string part) => text.Split(part).Length - 1;
 
     [Fact]
     public void Interactive_WithoutATerminal_AndWithoutBatch_IsRefusedBeforeAnything()
