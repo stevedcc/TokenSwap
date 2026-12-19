@@ -201,7 +201,7 @@ public sealed class MigrateToRecordsTests : IDisposable
 
         Assert.Contains(
             "The converted vault keeps its key. With either YubiKey, the config backup still gives that key, whatever\n" +
-            "slots are removed or vault password is added later, and the old secrets file opens with it. Once you have checked\n" +
+            "slots or vault password are added later, and the old secrets file opens with it. Once you have checked\n" +
             "the converted vault, delete both or lock them away.\n", output.ReplaceLineEndings("\n"));
         var configBackup = Assert.Single(Directory.GetFiles(_m.Dir, "config.json.bak-*"));
         var oldConfig = JsonSerializer.Deserialize(File.ReadAllText(configBackup), TswapJsonContext.Default.Config)!;
@@ -327,7 +327,7 @@ public sealed class MigrateToRecordsTests : IDisposable
         Assert.Contains(
             "If this vault was a two-YubiKey XOR vault before the conversion:\n" +
             "The converted vault keeps its key. With either YubiKey, the config backup still gives that key, whatever\n" +
-            "slots are removed or vault password is added later, and the old secrets file opens with it. Once you have checked\n" +
+            "slots or vault password are added later, and the old secrets file opens with it. Once you have checked\n" +
             "the converted vault, delete both or lock them away.\n", rerun.Out.ReplaceLineEndings("\n"));
     }
 

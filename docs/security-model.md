@@ -1213,6 +1213,15 @@ How to share one, and the merge rules: [multi-machine.md](multi-machine.md#shari
   folder sees hashed record names with burn and conflict times; a backup of the config folder holds the vault's
   wrapped key material (the seen keyring). A resurrected deleted secret is still handed out by `run`, `get` and the
   broker, with the warning.
+- **An altered keyring:** two things in a keyring are refused, whoever wrote them.
+  - A slot id that is in it more than once: the keyring can't be read (in a `slot approve` file too, before
+    anything is written). Restore the keyring from a backup or another machine's copy.
+  - A slot whose public key in the keyring isn't the one that belongs to the private key the slot unwraps to:
+    the unlock stops there, no other slot is tried and no password is asked for. Nothing else authenticates
+    that public key, and a later re-wrap of the vault key would go to it.
+  - Not detected: the check is made by a machine that opens the slot, when it opens it. A changed public key on
+    a slot this machine can't open (another machine's, another YubiKey's) is not noticed here; the rolled-back-files
+    check above warns of a changed slot only on a machine that saw the keyring before.
 - **Export and import** keep the single-file encrypted format. An export is a snapshot of the
   current values, burn state and fields (no deletes, no history, no removed fields). Importing into
   a record-store vault writes each secret as a new version, so importing an old export **can bring

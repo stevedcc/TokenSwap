@@ -1154,16 +1154,16 @@ public sealed partial class SlotCommand : ICliCommand
         "Warning: this copy of the vault has no recovery slot. If 'tswap slots' on the approving machine shows one, " +
         "the approve file lost it on the way: don't rely on this copy alone.";
 
-    /// <summary>
-    /// The keyring this machine has after <c>slot accept</c>: the vault folder's (a union with what was there), or
-    /// <paramref name="written"/> for a new vault or when the folder's can't be read back (the join is already done).
-    /// </summary>
     /// <summary><c>slot accept</c>: the keyring has a password slot, and neither the approve file nor the folder had the vault's password data.</summary>
     internal const string AcceptNoVaultPasswordDataText =
         "Warning: this vault has a slot that needs the vault password, but the approve file brought no vault password " +
         "data and this machine has none. If the approving machine's vault has a password, the approve file lost that " +
         "data on the way: run 'slot request' and 'slot approve' again.";
 
+    /// <summary>
+    /// The keyring this machine has after <c>slot accept</c>: the vault folder's (a union with what was there), or
+    /// <paramref name="written"/> for a new vault or when the folder's can't be read back (the join is already done).
+    /// </summary>
     private static TswapCore.Keyring.Keyring KeyringAfterAccept(RecordVaultStore? targetStore, TswapCore.Keyring.Keyring written)
     {
         if (targetStore is null)

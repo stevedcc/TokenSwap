@@ -62,7 +62,7 @@ vault: [commands.md](commands.md#files)) can be shared and merged ([multi-machin
   **Delete or lock away what this conversion leaves behind.** The converted vault's key is still the
   one derived from the two YubiKeys, not a new random one. The config backup (`config.json.bak-…`)
   holds the XOR share, the unlock challenge and the salt, so with either original YubiKey it gives
-  that key again, whichever slots are removed and whether or not a vault password is added later.
+  that key again, whatever slots or vault password are added later.
   The old secrets file (`secrets.json.enc.bak-…`) opens with the same key. Once you have checked the
   converted vault (`tswap names`, a `get` or two), delete both files or keep them somewhere locked
   away. `migrate --to-records` says this where it names the two backups.

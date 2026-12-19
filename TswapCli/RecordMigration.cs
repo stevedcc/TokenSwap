@@ -258,10 +258,6 @@ internal static class RecordMigration
     }
 
     /// <summary>
-    /// <c>config.json</c> already names the record store: finish an interrupted step 5 (the classic
-    /// file still beside it) or refuse.
-    /// </summary>
-    /// <summary>
     /// What a converted plain XOR vault's backups still are: the vault keeps its derived key, so the config backup (it has
     /// the XOR share) gives that key with either original YubiKey, and the old secrets file opens with it.
     /// </summary>
@@ -269,13 +265,17 @@ internal static class RecordMigration
     {
         c.Out.WriteLine("The converted vault keeps its key. With either YubiKey, the config backup still gives that key, whatever");
         c.Out.WriteLine(secretsFileMoved
-            ? "slots are removed or vault password is added later, and the old secrets file opens with it. Once you have checked"
-            : "slots are removed or vault password is added later. Once you have checked");
+            ? "slots or vault password are added later, and the old secrets file opens with it. Once you have checked"
+            : "slots or vault password are added later. Once you have checked");
         c.Out.WriteLine(secretsFileMoved
             ? "the converted vault, delete both or lock them away."
             : "the converted vault, delete it or lock it away.");
     }
 
+    /// <summary>
+    /// <c>config.json</c> already names the record store: finish an interrupted step 5 (the classic
+    /// file still beside it) or refuse.
+    /// </summary>
     private static int FinishOrRefuse(CommandContext ctx, RecordVaultStore records, Config config)
     {
         if (records.Owner.FileExists(records.SecretsFile))
