@@ -140,4 +140,99 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
         Assert.Equal("override.keep", both.Override.Id);
     }
 
+    // ---------------------------------------------------------------- item 2: exhaustiveness
+
+    /// <summary>Every fact the override table reads: every member of <see cref="ScalarFacts"/> but the empty set.</summary>
+    private static readonly ScalarFacts[] Facts = [.. Enum.GetValues<ScalarFacts>().Where(f => f is not ScalarFacts.None)];
+
+    /// <summary>Every combination of every fact (over-approximate: no filtering by what the classifiers can return together).</summary>
+    private static IEnumerable<ScalarFacts> Combinations() =>
+        Enumerable.Range(0, 1 << Facts.Length).Select(n =>
+            Facts.Where((_, k) => (n & (1 << k)) != 0).Aggregate(ScalarFacts.None, (a, f) => a | f));
+
+    /// <summary>A source that names a brief (T72b, B5b, B3a, ...).</summary>
+    private static bool NamesABrief(string source) => System.Text.RegularExpressions.Regex.IsMatch(source, @"\b[TB][0-9]+[a-z]?\b");
+
+    /// <summary>
+    /// Every combination of every fact is decided by a row whose source names a brief or by a quirk row, never by the
+    /// fall-through; the combinations each quirk row decides are counted.
+    /// </summary>
+    [Fact]
+    public void EveryCombinationOfFacts_IsDecidedByABriefsOrAQuirkRow_NeverTheFallThrough()
+    {
+        var byRow = new Dictionary<string, int>(StringComparer.Ordinal);
+        var wrong = new List<string>();
+        var count = 0;
+        foreach (var facts in Combinations())
+        {
+            count++;
+            var row = DecisionTable.Override(facts);
+            byRow[row.Id] = byRow.GetValueOrDefault(row.Id) + 1;
+            if (row.Id == "override.fall-through")
+                wrong.Add($"{facts}: the fall-through");
+            else if (!NamesABrief(row.Source) && !row.IsQuirk)
+                wrong.Add($"{facts}: {row.Id}, whose source names no brief and is no quirk");
+        }
+        output.WriteLine($"fact combinations: {count} (2^{Facts.Length}, {Facts.Length} facts)");
+        foreach (var row in DecisionTable.Overrides)
+            output.WriteLine($"  {byRow.GetValueOrDefault(row.Id)} x {row.Id}{(row.IsQuirk ? " (quirk)" : "")}");
+        Assert.Equal(1 << Facts.Length, count);
+        Assert.True(wrong.Count == 0, $"{wrong.Count} combinations:\n" + string.Join("\n", wrong.Take(50)));
+        Assert.Equal(DecisionTable.Overrides.Count, DecisionTable.Overrides.Select(r => r.Id).Distinct().Count());
+        Assert.Equal("override.fall-through", DecisionTable.Overrides[^1].Id);
+    }
+
+    /// <summary>Every fact is read by at least one row's condition (a new fact with no row fails).</summary>
+    [Fact]
+    public void EveryFact_IsReadBySomeRow()
+    {
+        var unread = Facts.Where(f => !DecisionTable.Overrides.Any(r => r.Reads.Contains(f))).ToList();
+        Assert.True(unread.Count == 0, "facts no row reads: " + string.Join(", ", unread));
+    }
+
+    /// <summary>
+    /// Each row's declared facts are exactly the facts its condition reads: over every combination, flipping a declared fact
+    /// changes the condition somewhere, and flipping any other fact never does.
+    /// </summary>
+    [Fact]
+    public void EachRowsDeclaredFacts_AreExactlyTheFactsItsConditionReads()
+    {
+        var wrong = new List<string>();
+        foreach (var row in DecisionTable.Overrides)
+        {
+            Assert.Equal(row.Reads.Count, row.Reads.Distinct().Count());
+            foreach (var fact in Facts)
+            {
+                var read = Combinations().Any(c => row.Condition(c) != row.Condition(c ^ fact));
+                if (read != row.Reads.Contains(fact))
+                    wrong.Add($"{row.Id}: {fact} is {(read ? "read but not declared" : "declared but not read")}");
+            }
+        }
+        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+    }
+
+    /// <summary>
+    /// The cell table holds exactly one entry for every (<see cref="TableRow"/>, single <see cref="RuleHits"/>) pair (a new
+    /// hit or row with no entry fails), each with a unique id, a source naming a brief or a quirk mark; the Chosen column is
+    /// marked quirk (Judge never looks it up).
+    /// </summary>
+    [Fact]
+    public void TheCellTable_HasExactlyOneEntryPerRowAndSingleHit()
+    {
+        var pairs = Enum.GetValues<TableRow>().SelectMany(r => Enum.GetValues<RuleHits>().Where(h => h is not RuleHits.None).Select(h => (r, h))).ToList();
+        var wrong = new List<string>();
+        foreach (var (row, hit) in pairs)
+            if (DecisionTable.Cells.Count(c => c.Row == row && c.Hit == hit) is var n && n != 1)
+                wrong.Add($"({row}, {hit}): {n} entries");
+        foreach (var c in DecisionTable.Cells.Where(c => !pairs.Contains((c.Row, c.Hit))))
+            wrong.Add($"{c.Id}: ({c.Row}, {c.Hit}) is no (row, single hit) pair");
+        foreach (var c in DecisionTable.Cells.Where(c => !NamesABrief(c.Source) && !c.IsQuirk))
+            wrong.Add($"{c.Id}: its source names no brief and is no quirk");
+        foreach (var c in DecisionTable.Cells.Where(c => (c.Hit is RuleHits.Chosen) != c.IsQuirk))
+            wrong.Add($"{c.Id}: quirk {c.IsQuirk}");
+        output.WriteLine($"cell table: {DecisionTable.Cells.Count} entries for {pairs.Count} pairs");
+        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+        Assert.Equal(pairs.Count, DecisionTable.Cells.Count);
+        Assert.Equal(DecisionTable.Cells.Count, DecisionTable.Cells.Select(c => c.Id).Distinct().Count());
+    }
 }
