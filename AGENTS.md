@@ -68,7 +68,8 @@ runs elevated, so the refusal can't happen there). Don't return early on `Enviro
 a new test: that reports a test as passed that checked nothing. The same holds for any test that needs an
 unprivileged process (a file root could read anyway): `[NonRootFact("why")]`, or `[UnixNonRootFact]` and
 `[LinuxNonRootFact("why")]` where the platform matters too. Where only one row or case of a test needs it,
-give that case a test of its own (four older tests still return early for one case). Assert the
+give that case a test of its own (some older tests still return early for one case, and the tests under
+`TswapTests/Extract/` still carry whole-test early returns of the old kind). Assert the
 platform-neutral "requires", not "sudo" (Windows says "requires an administrator prompt"). Run such commands
 with the sudo bypass off (`SudoBypass: false`, or `FleetMachine.Sudo = false`).
 
