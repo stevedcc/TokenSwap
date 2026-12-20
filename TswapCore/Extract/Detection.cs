@@ -126,51 +126,43 @@ public static class Detection
     {
         if (s.IsKey)
             return JudgeKey(s, rules, f);
+        var decision = Decide(s, context, rules, f);
+        DecisionTable.DecidedForTests?.Invoke(decision);
+        return decision.Judgement;
+    }
+
+    /// <summary>
+    /// Brief B6b-2 (#580): a value scalar's decision through the two tables (<see cref="DecisionTable"/>). The hits; with
+    /// none, the facts are <see cref="ScalarFacts.HitsNone"/> alone. Otherwise the exclusion row, the winning cell row (the
+    /// cell table), the cell's judgement (D6's outcomes, <see cref="Outcome"/>) and the facts. The override table's first
+    /// matching row then decides the judgement.
+    /// </summary>
+    internal static ScalarDecision Decide(ScannedScalar s, ScalarContext context, DetectionRules rules, bool f = false)
+    {
         var hits = HitsOf(s, context, rules, out var lastKeyWords);
         if (f)
             hits |= RuleHits.F;
-        if (hits is RuleHits.None)
-            return Judgement.Nothing;
-        var row = Exclusions.IsValueExclusion(s) ? TableRow.ValueExclusion
-            : Exclusions.IsOperatorKeyExclusion(lastKeyWords, rules.ExcludeKeys) ? TableRow.OperatorExclusion
-            : Exclusions.IsBuiltInKeyExclusion(lastKeyWords) ? TableRow.BuiltInExclusion
-            : TableRow.None;
-        var cell = TableCell.Silent;
-        foreach (var hit in Enum.GetValues<RuleHits>())
-            if (hit is not RuleHits.None && hits.HasFlag(hit) && CellOf(row, hit) > cell)
-                cell = CellOf(row, hit);
-        var cause = hits.HasFlag(RuleHits.CapabilityUrl) || hits.HasFlag(RuleHits.CapabilityWord);
-        // B3a D4 (GLM M1): a stored or planned value prints no capability-url cause.
-        cause = cause && (hits & (RuleHits.K | RuleHits.V | RuleHits.Kubernetes | RuleHits.F)) == 0;
-        var (action, reason) = Outcome(s, context, cell, hits);
-        var judgement = new Judgement(hits, row, cell, action, reason, cause && action is ItemAction.Converted);
-        // Brief B5b (#557), item 1: a K-only value of a setting shape under a setting key is a setting, not stored. Hits
-        // None on purpose: its value goes to N (whole-token redaction), not S.
-        if (hits == RuleHits.K && row is TableRow.None && IsSettingOutcome(action, reason) && s.Value is { } value
-            && SettingShapes.IsSetting(value, s.Path, lastKeyWords))
-            return new Judgement(RuleHits.None, TableRow.None, TableCell.Silent, ItemAction.Setting, null, false) { StoredOutcome = judgement };
-        // Brief B5b (#557), item 2: a K-only reference to a Secret or a key in one is silent (Hits None: the value goes to N).
-        // Brief B5f (#557), item C.2: so is a key-in-a-Secret name.
-        if (hits == RuleHits.K && s.Value is { } reference
-            && (Exclusions.IsSecretReference(lastKeyWords, reference) || Exclusions.IsKeyInASecretName(lastKeyWords, reference)))
-            return Judgement.Nothing with { Silencer = Silencers.Reference };
-        // Brief B5b (#557), item 5: K-only placeholders, configuration words and counts are silent (not value exclusions).
-        // Brief B5f (#557), item E: so is one whole template action without a literal; items D.1 and D.3: a duration, and a
-        // quoted boolean. Brief B5g (#557), item 0: the first that holds is recorded (the explanation names it).
-        if (hits == RuleHits.K && s.Value is { } word && KOnlySilencer(s, word, lastKeyWords) is { } silencer)
-            return Judgement.Nothing with { Silencer = silencer };
-        return judgement;
+        var facts = ScalarFacts.HitsNone;
+        DecisionTable.CellRow? cellRow = null;
+        Judgement? judgement = null;
+        if (hits is not RuleHits.None)
+        {
+            var row = Exclusions.IsValueExclusion(s) ? TableRow.ValueExclusion
+                : Exclusions.IsOperatorKeyExclusion(lastKeyWords, rules.ExcludeKeys) ? TableRow.OperatorExclusion
+                : Exclusions.IsBuiltInKeyExclusion(lastKeyWords) ? TableRow.BuiltInExclusion
+                : TableRow.None;
+            cellRow = DecisionTable.WinningCell(row, hits);
+            var cell = cellRow?.Cell ?? TableCell.Silent;
+            var cause = hits.HasFlag(RuleHits.CapabilityUrl) || hits.HasFlag(RuleHits.CapabilityWord);
+            // B3a D4 (GLM M1): a stored or planned value prints no capability-url cause.
+            cause = cause && (hits & (RuleHits.K | RuleHits.V | RuleHits.Kubernetes | RuleHits.F)) == 0;
+            var (action, reason) = Outcome(s, context, cell, hits);
+            judgement = new Judgement(hits, row, cell, action, reason, cause && action is ItemAction.Converted);
+            facts = DecisionTable.FactsOf(s, hits, row, IsSettingOutcome(action, reason), lastKeyWords);
+        }
+        var decided = DecisionTable.Override(facts);
+        return new ScalarDecision(s, facts, cellRow, decided, judgement, decided.Decide(judgement));
     }
-
-    /// <summary>Brief B5g (#557), item 0: the K-only silencer of B5b item 5 and B5f items D and E that holds first, or null.</summary>
-    private static string? KOnlySilencer(ScannedScalar s, string word, IReadOnlyList<string> lastKeyWords) =>
-        Exclusions.IsPlaceholder(word) ? Silencers.Placeholder
-        : Exclusions.IsConfigurationWord(word) ? Silencers.ConfigurationWord
-        : Exclusions.IsCount(s, lastKeyWords) ? Silencers.Count
-        : Exclusions.IsWholeAction(word) ? Silencers.Template
-        : Exclusions.IsDuration(word) ? Silencers.Duration
-        : Exclusions.IsQuotedBoolean(s) ? Silencers.QuotedBoolean
-        : null;
 
     /// <summary>
     /// Brief B5d (#557), decision 4: the judgement of a value the user chose to store (<c>--convert</c> by full location):
@@ -259,23 +251,11 @@ public static class Detection
         return first is "data" or "stringData";
     }
 
-    /// <summary>D6's table: the cell of one hit in one row. B3a's F takes V's column (design, the precedence table).</summary>
-    internal static TableCell CellOf(TableRow row, RuleHits hit) => (row, hit) switch
-    {
-        (TableRow.ValueExclusion, RuleHits.V or RuleHits.F) => TableCell.ExcludedShape,
-        (TableRow.ValueExclusion, RuleHits.CapabilityUrl or RuleHits.CapabilityWord) => TableCell.Converted,
-        (TableRow.ValueExclusion, _) => TableCell.Silent,
-        (TableRow.OperatorExclusion, RuleHits.V or RuleHits.Kubernetes or RuleHits.F) => TableCell.ExcludedShape,
-        (TableRow.OperatorExclusion, RuleHits.CapabilityUrl or RuleHits.Entropy) => TableCell.Suspicious,
-        (TableRow.OperatorExclusion, _) => TableCell.Silent,
-        (TableRow.BuiltInExclusion, RuleHits.K) => TableCell.Silent,
-        (TableRow.BuiltInExclusion, RuleHits.V or RuleHits.Kubernetes or RuleHits.F) => TableCell.ExcludedShape,
-        (TableRow.BuiltInExclusion, RuleHits.CapabilityUrl or RuleHits.CapabilityWord) => TableCell.Converted,
-        (TableRow.BuiltInExclusion, _) => TableCell.Suspicious,
-        (TableRow.None, RuleHits.Fallback or RuleHits.Entropy) => TableCell.Suspicious,
-        (TableRow.None, _) => TableCell.Converted,
-        _ => TableCell.Silent,
-    };
+    /// <summary>
+    /// D6's table: the cell of one hit in one row, looked up in <see cref="DecisionTable.Cells"/> (brief B6b-2). B3a's F takes
+    /// V's column (design, the precedence table). Anything outside the table's 36 (row, single hit) pairs is silent.
+    /// </summary>
+    internal static TableCell CellOf(TableRow row, RuleHits hit) => DecisionTable.CellRowOf(row, hit)?.Cell ?? TableCell.Silent;
 
     /// <summary>D6's outcomes, in order.</summary>
     private static (ItemAction, string?) Outcome(ScannedScalar s, ScalarContext context, TableCell cell, RuleHits hits)

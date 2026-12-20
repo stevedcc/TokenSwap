@@ -106,6 +106,27 @@ public sealed class DifferentialTests(ITestOutputHelper output)
         Assert.Contains($"--- {planted.Name}'s projection ---", failure, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Brief B6b-2 (#580): the failure report names, under each differing location, the live side's deciding rows (the cell
+    /// row and the override row of each recorded decision), on a line of its own: not a <c>judged </c> line, not a
+    /// <c>--- </c> marker, and never in either side's projection.
+    /// </summary>
+    [Fact]
+    public void APlantedCellFlip_Fails_NamingTheLiveSidesDecidingRows()
+    {
+        var failure = Differential.Corpus(TodayPipeline.Instance, PlantedPipeline.CellFlip, Corpus(), out var runs);
+        Assert.True(failure is not null, $"cell-flip: the differential passed {runs} runs");
+        var section = failure.Split('\n').SkipWhile(l => l != "--- differing locations ---").Skip(1)
+            .TakeWhile(l => !l.StartsWith("--- ", StringComparison.Ordinal)).ToList();
+        var judged = section.FindIndex(l => l.StartsWith("judged ", StringComparison.Ordinal));
+        Assert.True(judged >= 0 && judged + 1 < section.Count, "a judged location, then its rows:\n" + string.Join("\n", section));
+        Assert.Matches(@"^    today's deciding rows: cell\.[a-z-]+\.[a-z-]+ override\.[a-z.-]+(; then (cell\.[a-z-]+\.[a-z-]+|no cell) override\.[a-z.-]+)*$",
+            section[judged + 1]);
+        var projections = failure[failure.IndexOf("--- today's projection ---", StringComparison.Ordinal)..];
+        Assert.DoesNotContain("override.", projections, StringComparison.Ordinal);
+        Assert.DoesNotContain("deciding rows", projections, StringComparison.Ordinal);
+    }
+
     private static int CountOf(string text, string part)
     {
         var n = 0;

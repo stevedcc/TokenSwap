@@ -29,14 +29,22 @@ internal sealed class Projection
     /// <summary>The ids of comments (model ids) in <see cref="ByModel"/>.</summary>
     public HashSet<int> Comments { get; } = [];
 
+    /// <summary>
+    /// Brief B6b-2 (#580): the scalar behind each judged, item and suggestion line, by the line's key. A side channel for the
+    /// failure report's deciding rows: never compared, never printed with the lines.
+    /// </summary>
+    public Dictionary<string, ScannedScalar> ScalarOf { get; } = new(StringComparer.Ordinal);
+
     public override string ToString() => string.Join("\n", Lines.Select(kv => kv.Key + " => " + kv.Value));
 
-    private void Add(string key, string value)
+    private void Add(string key, string value, ScannedScalar? scalar = null)
     {
         var k = key;
         for (var n = 2; Lines.ContainsKey(k); n++)
             k = key + " ~" + n;
         Lines[k] = value;
+        if (scalar is not null)
+            ScalarOf[k] = scalar;
     }
 
     private void Model(int? id, string fact)
@@ -81,7 +89,7 @@ internal sealed class Projection
                 var s = j.Scalar;
                 if (j.MemberOnly)
                 {
-                    p.Add($"judged {block}|m{member}", Projection.Judged(j.Judgement));
+                    p.Add($"judged {block}|m{member}", Projection.Judged(j.Judgement), s);
                     p.Model(blockId, $"member {member}: {Projection.Judged(j.Judgement)}");
                     member++;
                     continue;
@@ -90,7 +98,7 @@ internal sealed class Projection
                 // 100k review: whether the F pass found it a pure repeat (not stored before its F hit; F's one pass gives
                 // such a value's copies no F), which its final judgement doesn't show.
                 var text = Projection.Judged(j.Judgement) + (s.IsKey ? "" : $" pure-repeat={j.PureRepeat}");
-                p.Add("judged " + where, text);
+                p.Add("judged " + where, text, s);
                 var id = rendered?.IdAt(s.Start, comment: false);
                 p.Model(id, (s.IsKey ? "key " : "value ") + text);
                 (block, blockId, member) = (where, id, 0);
@@ -113,7 +121,7 @@ internal sealed class Projection
                 : i.Scalar is null ? $"{display}|{KeyPathText.Canonical(i.Path)}|L{i.Line}:{i.Column}"
                 : Where(display, i.Document, i.Path, i.Source is ItemSource.Key, i.Duplicate);
             var text = ItemText(i);
-            p.Add($"item {where} {(i.Reason is ItemReasons.Elsewhere ? "elsewhere" : "own")}", text);
+            p.Add($"item {where} {(i.Reason is ItemReasons.Elsewhere ? "elsewhere" : "own")}", text, i.Scalar);
             var rendered = Rendered(i.File.Entry);
             if (i.Scalar is { } sc)
                 p.Model(rendered?.IdAt(sc.Start, comment: false), "item " + text);
@@ -124,7 +132,7 @@ internal sealed class Projection
         {
             var i = x.Item;
             var text = $"suggestion {x.Shape} rule={x.Rule ?? "-"} note={x.RuleNote ?? "-"}";
-            p.Add($"suggestion {Where(i.File.DisplayPath.Text, i.Document, i.Path, false, i.Duplicate)}", text);
+            p.Add($"suggestion {Where(i.File.DisplayPath.Text, i.Document, i.Path, false, i.Duplicate)}", text, i.Scalar);
             if (i.Scalar is { } sc)
                 p.Model(Rendered(i.File.Entry)?.IdAt(sc.Start, comment: false), text);
         }
@@ -142,9 +150,11 @@ internal sealed class Projection
 
     /// <summary>The lines that differ (missing on one side counts), as "key: left | right"; empty when equal.</summary>
     public static List<string> Diff(Projection a, Projection b) =>
-        [.. a.Lines.Keys.Union(b.Lines.Keys).Order(StringComparer.Ordinal)
-            .Where(k => a.Lines.GetValueOrDefault(k) != b.Lines.GetValueOrDefault(k))
-            .Select(k => $"{k}: {a.Lines.GetValueOrDefault(k) ?? "(none)"} | {b.Lines.GetValueOrDefault(k) ?? "(none)"}")];
+        [.. DiffKeys(a, b).Select(k => $"{k}: {a.Lines.GetValueOrDefault(k) ?? "(none)"} | {b.Lines.GetValueOrDefault(k) ?? "(none)"}")];
+
+    /// <summary>The keys of the lines that differ, in <see cref="Diff"/>'s order.</summary>
+    public static List<string> DiffKeys(Projection a, Projection b) =>
+        [.. a.Lines.Keys.Union(b.Lines.Keys).Order(StringComparer.Ordinal).Where(k => a.Lines.GetValueOrDefault(k) != b.Lines.GetValueOrDefault(k))];
 
     /// <summary>The rendered <c>--json</c> (verbose) with every <c>why</c> and <c>silenced</c> removed, or the refusal.</summary>
     public static string Json(PipelineOutcome outcome)
@@ -212,14 +222,45 @@ internal static class Differential
             if (Check(a, b, ws, run, json, out _).Count == 0)
                 continue;
             var shrunk = GenShrinker.Shrink(run, r => Check(a, b, ws, r, json, out _).Count > 0);
-            var diff = Check(a, b, ws, shrunk, json, out var projections);
+            // Brief B6b-2 (#580): the live side's decisions on the shrunk run, through the test seam (the frozen side records none).
+            var decisions = new List<ScalarDecision>();
+            List<string> diff;
+            (Projection A, Projection B)? projections;
+            DecisionTable.DecidedForTests = decisions.Add;
+            try
+            {
+                diff = Check(a, b, ws, shrunk, json, out projections);
+            }
+            finally
+            {
+                DecisionTable.DecidedForTests = null;
+            }
             var report = new StringBuilder();
             report.Append($"{a.Name} and {b.Name} differ on {run.Label} (seed {run.Seed}); shrunk:\n").Append(shrunk.Describe());
-            report.Append("--- differing locations ---\n").Append(string.Join("\n", diff)).Append('\n');
+            report.Append("--- differing locations ---\n");
+            var keys = Projection.DiffKeys(projections!.Value.A, projections.Value.B);
+            for (var i = 0; i < diff.Count; i++)
+            {
+                report.Append(diff[i]).Append('\n');
+                if (i < keys.Count && DecidingRows(projections.Value.A, keys[i], decisions) is { } rows)
+                    report.Append($"    {a.Name}'s deciding rows: {rows}\n");
+            }
             report.Append($"--- {a.Name}'s projection ---\n").Append(projections!.Value.A).Append('\n');
             report.Append($"--- {b.Name}'s projection ---\n").Append(projections.Value.B).Append('\n');
             return report.ToString();
         }
         return null;
+    }
+
+    /// <summary>
+    /// The deciding rows of the scalar behind line <paramref name="key"/> of <paramref name="p"/>: each recorded decision's
+    /// cell row and override row, in the order they were made (null when the line has no scalar or no decision).
+    /// </summary>
+    private static string? DecidingRows(Projection p, string key, List<ScalarDecision> decisions)
+    {
+        if (!p.ScalarOf.TryGetValue(key, out var scalar))
+            return null;
+        var mine = decisions.Where(d => ReferenceEquals(d.Scalar, scalar)).Select(d => $"{d.Cell?.Id ?? "no cell"} {d.Override.Id}").ToList();
+        return mine.Count == 0 ? null : string.Join("; then ", mine);
     }
 }

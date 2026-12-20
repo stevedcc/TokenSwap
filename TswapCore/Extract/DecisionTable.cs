@@ -1,0 +1,267 @@
+namespace TswapCore.Extract;
+
+/// <summary>
+/// Brief B6b-2 (#580): the facts the override table reads about one value scalar, computed once per scalar before the
+/// override lookup. A scalar may hold several at once. A fact about the value is false when the value is null.
+/// </summary>
+[Flags]
+internal enum ScalarFacts
+{
+    /// <summary>The empty set (not a fact).</summary>
+    None = 0,
+    /// <summary>The scalar has no hit (no exclusion row is computed then, and no other fact).</summary>
+    HitsNone = 1 << 0,
+    /// <summary>The hits are exactly K (the K-only condition every override shares).</summary>
+    HitsExactlyK = 1 << 1,
+    /// <summary>The exclusion row is <see cref="TableRow.None"/>.</summary>
+    RowIsNone = 1 << 2,
+    /// <summary>The cell's outcome is one a setting replaces (converted, or left in place for flow, position, block or ambiguous-number).</summary>
+    SettingOutcome = 1 << 3,
+    /// <summary><see cref="SettingShapes.IsSetting"/> on the value, its path and its last key's words.</summary>
+    IsSetting = 1 << 4,
+    /// <summary><see cref="Exclusions.IsSecretReference"/>.</summary>
+    SecretReference = 1 << 5,
+    /// <summary><see cref="Exclusions.IsKeyInASecretName"/>.</summary>
+    KeyInASecretName = 1 << 6,
+    /// <summary><see cref="Exclusions.IsPlaceholder"/>.</summary>
+    Placeholder = 1 << 7,
+    /// <summary><see cref="Exclusions.IsConfigurationWord"/>.</summary>
+    ConfigurationWord = 1 << 8,
+    /// <summary><see cref="Exclusions.IsCount"/>.</summary>
+    Count = 1 << 9,
+    /// <summary><see cref="Exclusions.IsWholeAction"/>.</summary>
+    WholeTemplateAction = 1 << 10,
+    /// <summary><see cref="Exclusions.IsDuration"/>.</summary>
+    Duration = 1 << 11,
+    /// <summary><see cref="Exclusions.IsQuotedBoolean"/>.</summary>
+    QuotedBoolean = 1 << 12,
+}
+
+/// <summary>
+/// Brief B6b-2 (#580): one value scalar's decision, as <see cref="Detection.Decide"/> returns it and
+/// <see cref="Detection.Judge"/> wraps it: its facts, the cell row that gave the winning cell (null with no hit), the
+/// override row that decided, the cell's judgement before any override (null with no hit) and the final judgement.
+/// A value type: building it allocates nothing beyond today's judgements.
+/// </summary>
+internal readonly record struct ScalarDecision(ScannedScalar Scalar, ScalarFacts Facts, DecisionTable.CellRow? Cell,
+    DecisionTable.OverrideRow Override, Judgement? Step4, Judgement Judgement)
+{
+    public override string ToString() => $"ScalarDecision({Facts}, {Cell?.Id ?? "no cell"}, {Override.Id}, {Judgement})";
+}
+
+/// <summary>
+/// Brief B6b-2 (#580): a value scalar's judgement as data. Two lookups: the cell table (D6's table, one row per exclusion
+/// row and single hit) gives the cell, which <c>Detection.Outcome</c> turns into the cell's judgement; the override table
+/// decides the final judgement from the scalar's facts and that judgement, first matching row in order. Each row has a
+/// stable id, its source (the brief and decision that made it; <c>quirk</c> when no brief decided it on purpose) and its
+/// output.
+/// </summary>
+internal static class DecisionTable
+{
+    /// <summary>One cell of D6's table.</summary>
+    internal sealed record CellRow(string Id, TableRow Row, RuleHits Hit, TableCell Cell, string Source)
+    {
+        public bool IsQuirk => Source.Contains("quirk", StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// One override row: its condition over the facts, the facts that condition reads (declared, never derived), and its
+    /// output from the cell's judgement (null with no hit). <see cref="Output"/> is the output's shape, for the reader.
+    /// </summary>
+    internal sealed record OverrideRow(string Id, string Source, string Output, IReadOnlyList<ScalarFacts> Reads,
+        Func<ScalarFacts, bool> Condition, Func<Judgement?, Judgement> Decide)
+    {
+        public bool IsQuirk => Source.Contains("quirk", StringComparison.Ordinal);
+
+        public override string ToString() => $"OverrideRow({Id})";
+    }
+
+    /// <summary>
+    /// Brief B6b-2 (#580): when set, <see cref="Detection.Judge"/> hands it every value scalar's decision (the harness's
+    /// property and the differential's failure report). Null in production: nothing is recorded.
+    /// </summary>
+    internal static Action<ScalarDecision>? DecidedForTests;
+
+    private const string D6 = "T72b D6";
+    private const string F = "B3a D4 (F takes V's column)";
+    private const string ChosenQuirk = "quirk: B5d decision 4's Chosen() forces converted without the table, and Judge never "
+        + "sees a Chosen hit, so this cell describes nothing that happens; its value is today's wildcard";
+
+    /// <summary>D6's table as data: 4 rows × 9 hits, no wildcard.</summary>
+    internal static IReadOnlyList<CellRow> Cells { get; } =
+    [
+        new("cell.value-exclusion.k", TableRow.ValueExclusion, RuleHits.K, TableCell.Silent, D6),
+        new("cell.value-exclusion.v", TableRow.ValueExclusion, RuleHits.V, TableCell.ExcludedShape, D6),
+        new("cell.value-exclusion.kubernetes", TableRow.ValueExclusion, RuleHits.Kubernetes, TableCell.Silent, D6),
+        new("cell.value-exclusion.capability-url", TableRow.ValueExclusion, RuleHits.CapabilityUrl, TableCell.Converted, D6),
+        new("cell.value-exclusion.capability-word", TableRow.ValueExclusion, RuleHits.CapabilityWord, TableCell.Converted, D6),
+        new("cell.value-exclusion.fallback", TableRow.ValueExclusion, RuleHits.Fallback, TableCell.Silent, D6),
+        new("cell.value-exclusion.entropy", TableRow.ValueExclusion, RuleHits.Entropy, TableCell.Silent, D6),
+        new("cell.value-exclusion.f", TableRow.ValueExclusion, RuleHits.F, TableCell.ExcludedShape, F),
+        new("cell.value-exclusion.chosen", TableRow.ValueExclusion, RuleHits.Chosen, TableCell.Silent, ChosenQuirk),
+
+        new("cell.operator-exclusion.k", TableRow.OperatorExclusion, RuleHits.K, TableCell.Silent, D6),
+        new("cell.operator-exclusion.v", TableRow.OperatorExclusion, RuleHits.V, TableCell.ExcludedShape, D6),
+        new("cell.operator-exclusion.kubernetes", TableRow.OperatorExclusion, RuleHits.Kubernetes, TableCell.ExcludedShape, D6),
+        new("cell.operator-exclusion.capability-url", TableRow.OperatorExclusion, RuleHits.CapabilityUrl, TableCell.Suspicious, D6),
+        new("cell.operator-exclusion.capability-word", TableRow.OperatorExclusion, RuleHits.CapabilityWord, TableCell.Silent, D6),
+        new("cell.operator-exclusion.fallback", TableRow.OperatorExclusion, RuleHits.Fallback, TableCell.Silent, D6),
+        new("cell.operator-exclusion.entropy", TableRow.OperatorExclusion, RuleHits.Entropy, TableCell.Suspicious, D6),
+        new("cell.operator-exclusion.f", TableRow.OperatorExclusion, RuleHits.F, TableCell.ExcludedShape, F),
+        new("cell.operator-exclusion.chosen", TableRow.OperatorExclusion, RuleHits.Chosen, TableCell.Silent, ChosenQuirk),
+
+        new("cell.built-in-exclusion.k", TableRow.BuiltInExclusion, RuleHits.K, TableCell.Silent, D6),
+        new("cell.built-in-exclusion.v", TableRow.BuiltInExclusion, RuleHits.V, TableCell.ExcludedShape, D6),
+        new("cell.built-in-exclusion.kubernetes", TableRow.BuiltInExclusion, RuleHits.Kubernetes, TableCell.ExcludedShape, D6),
+        new("cell.built-in-exclusion.capability-url", TableRow.BuiltInExclusion, RuleHits.CapabilityUrl, TableCell.Converted, D6),
+        new("cell.built-in-exclusion.capability-word", TableRow.BuiltInExclusion, RuleHits.CapabilityWord, TableCell.Converted, D6),
+        new("cell.built-in-exclusion.fallback", TableRow.BuiltInExclusion, RuleHits.Fallback, TableCell.Suspicious, D6),
+        new("cell.built-in-exclusion.entropy", TableRow.BuiltInExclusion, RuleHits.Entropy, TableCell.Suspicious, D6),
+        new("cell.built-in-exclusion.f", TableRow.BuiltInExclusion, RuleHits.F, TableCell.ExcludedShape, F),
+        new("cell.built-in-exclusion.chosen", TableRow.BuiltInExclusion, RuleHits.Chosen, TableCell.Suspicious, ChosenQuirk),
+
+        new("cell.none.k", TableRow.None, RuleHits.K, TableCell.Converted, D6),
+        new("cell.none.v", TableRow.None, RuleHits.V, TableCell.Converted, D6),
+        new("cell.none.kubernetes", TableRow.None, RuleHits.Kubernetes, TableCell.Converted, D6),
+        new("cell.none.capability-url", TableRow.None, RuleHits.CapabilityUrl, TableCell.Converted, D6),
+        new("cell.none.capability-word", TableRow.None, RuleHits.CapabilityWord, TableCell.Converted, D6),
+        new("cell.none.fallback", TableRow.None, RuleHits.Fallback, TableCell.Suspicious, D6),
+        new("cell.none.entropy", TableRow.None, RuleHits.Entropy, TableCell.Suspicious, D6),
+        new("cell.none.f", TableRow.None, RuleHits.F, TableCell.Converted, F),
+        new("cell.none.chosen", TableRow.None, RuleHits.Chosen, TableCell.Converted, ChosenQuirk),
+    ];
+
+    private static readonly Dictionary<(TableRow, RuleHits), CellRow> CellIndex = Cells.ToDictionary(c => (c.Row, c.Hit));
+
+    /// <summary>The single hits in <see cref="RuleHits"/>' order (the order the winning cell is looked for in).</summary>
+    private static readonly RuleHits[] HitOrder = [.. Enum.GetValues<RuleHits>().Where(h => h is not RuleHits.None)];
+
+    /// <summary>The cell row of one (row, single hit), or null for anything outside the 36.</summary>
+    internal static CellRow? CellRowOf(TableRow row, RuleHits hit) => CellIndex.GetValueOrDefault((row, hit));
+
+    /// <summary>
+    /// The cell row that gives <paramref name="hits"/> their cell in <paramref name="row"/>: the highest cell over the hits,
+    /// the first in hit order to reach it. Null when no hit is in the table.
+    /// </summary>
+    internal static CellRow? WinningCell(TableRow row, RuleHits hits)
+    {
+        CellRow? best = null;
+        foreach (var hit in HitOrder)
+            if (hits.HasFlag(hit) && CellRowOf(row, hit) is { } cell && (best is null || cell.Cell > best.Cell))
+                best = cell;
+        return best;
+    }
+
+    /// <summary>
+    /// The facts of a value scalar with hits (the no-hit case is <see cref="ScalarFacts.HitsNone"/> alone, computed by the
+    /// caller before any row). Each fact is today's predicate, unchanged; a fact about the value is false when it is null.
+    /// </summary>
+    internal static ScalarFacts FactsOf(ScannedScalar s, RuleHits hits, TableRow row, bool settingOutcome, IReadOnlyList<string> lastKeyWords)
+    {
+        var facts = ScalarFacts.None;
+        if (hits == RuleHits.K)
+            facts |= ScalarFacts.HitsExactlyK;
+        if (row is TableRow.None)
+            facts |= ScalarFacts.RowIsNone;
+        if (settingOutcome)
+            facts |= ScalarFacts.SettingOutcome;
+        if (s.Value is not { } value)
+            return facts;
+        if (SettingShapes.IsSetting(value, s.Path, lastKeyWords))
+            facts |= ScalarFacts.IsSetting;
+        if (Exclusions.IsSecretReference(lastKeyWords, value))
+            facts |= ScalarFacts.SecretReference;
+        if (Exclusions.IsKeyInASecretName(lastKeyWords, value))
+            facts |= ScalarFacts.KeyInASecretName;
+        if (Exclusions.IsPlaceholder(value))
+            facts |= ScalarFacts.Placeholder;
+        if (Exclusions.IsConfigurationWord(value))
+            facts |= ScalarFacts.ConfigurationWord;
+        if (Exclusions.IsCount(s, lastKeyWords))
+            facts |= ScalarFacts.Count;
+        if (Exclusions.IsWholeAction(value))
+            facts |= ScalarFacts.WholeTemplateAction;
+        if (Exclusions.IsDuration(value))
+            facts |= ScalarFacts.Duration;
+        if (Exclusions.IsQuotedBoolean(s))
+            facts |= ScalarFacts.QuotedBoolean;
+        return facts;
+    }
+
+    private static bool Has(ScalarFacts facts, ScalarFacts fact) => (facts & fact) != 0;
+
+    private static Judgement Silenced(string silencer) => Judgement.Nothing with { Silencer = silencer };
+
+    private const string SilencerQuirk = "quirk: ignores the exclusion row (override.setting requires none); the silencers' "
+        + "order is no brief's (B5g item 0 decided only that the first that holds is recorded)";
+
+    /// <summary>One K-only silencer row: hits exactly K and its fact.</summary>
+    private static OverrideRow Silencer(string silencer, ScalarFacts fact, string source) =>
+        new($"override.silence.{silencer}", source + "; " + SilencerQuirk, $"Judgement.Nothing with {{ Silencer = {silencer} }}",
+            [ScalarFacts.HitsExactlyK, fact],
+            f => Has(f, ScalarFacts.HitsExactlyK) && Has(f, fact),
+            _ => Silenced(silencer));
+
+    /// <summary>
+    /// The override table, in precedence order (today's statement order): first matching row wins; the fall-through is
+    /// unreachable (DecisionTableTests enumerates every combination of facts).
+    /// </summary>
+    internal static IReadOnlyList<OverrideRow> Overrides { get; } =
+    [
+        new("override.nothing", D6 + " (no hit: no item; no exclusion row is computed)", "Judgement.Nothing",
+            [ScalarFacts.HitsNone],
+            f => Has(f, ScalarFacts.HitsNone),
+            _ => Judgement.Nothing),
+        // Brief B5b (#557), items 1 and 2: the setting and the reference rows give hits None on purpose: such a value goes to
+        // N (whole-token redaction), not S.
+        new("override.setting", "B5b item 1", "Judgement(None, None, Silent, Setting) { StoredOutcome = the cell's judgement }",
+            [ScalarFacts.HitsExactlyK, ScalarFacts.RowIsNone, ScalarFacts.SettingOutcome, ScalarFacts.IsSetting],
+            f => Has(f, ScalarFacts.HitsExactlyK) && Has(f, ScalarFacts.RowIsNone) && Has(f, ScalarFacts.SettingOutcome)
+                && Has(f, ScalarFacts.IsSetting),
+            j => new Judgement(RuleHits.None, TableRow.None, TableCell.Silent, ItemAction.Setting, null, false) { StoredOutcome = j }),
+        new("override.reference", "B5b item 2; B5f item C.2; quirk: ignores the exclusion row (override.setting requires none), "
+            + "and comes before the silencers, so token_key: bearer, which holds both, is recorded as reference",
+            "Judgement.Nothing with { Silencer = reference }",
+            [ScalarFacts.HitsExactlyK, ScalarFacts.SecretReference, ScalarFacts.KeyInASecretName],
+            f => Has(f, ScalarFacts.HitsExactlyK) && (Has(f, ScalarFacts.SecretReference) || Has(f, ScalarFacts.KeyInASecretName)),
+            _ => Silenced(Silencers.Reference)),
+        Silencer(Silencers.Placeholder, ScalarFacts.Placeholder, "B5b item 5"),
+        Silencer(Silencers.ConfigurationWord, ScalarFacts.ConfigurationWord, "B5b item 5; quirk: under a PIN word on the path "
+            + "override.setting is off (IsSetting), so a configuration word that is also a setting shape is silenced here"),
+        Silencer(Silencers.Count, ScalarFacts.Count, "B5b item 5"),
+        Silencer(Silencers.Template, ScalarFacts.WholeTemplateAction, "B5f item E"),
+        Silencer(Silencers.Duration, ScalarFacts.Duration, "B5f item D.1"),
+        Silencer(Silencers.QuotedBoolean, ScalarFacts.QuotedBoolean, "B5f item D.3"),
+        new("override.keep", D6 + " (no override applies: the cell's judgement stands); quirk: a PIN word on the path switches "
+            + "override.setting off and count skips setting words, so totp.secret_size: 32 is converted",
+            "the cell's judgement",
+            [
+                ScalarFacts.HitsNone, ScalarFacts.HitsExactlyK, ScalarFacts.RowIsNone, ScalarFacts.SettingOutcome, ScalarFacts.IsSetting,
+                ScalarFacts.SecretReference, ScalarFacts.KeyInASecretName, ScalarFacts.Placeholder, ScalarFacts.ConfigurationWord,
+                ScalarFacts.Count, ScalarFacts.WholeTemplateAction, ScalarFacts.Duration, ScalarFacts.QuotedBoolean,
+            ],
+            // Today's rules: hits present and not exactly K; or exactly K, and neither the setting rule (row none, a setting
+            // outcome, a setting), nor a reference or key-in-a-Secret name, nor any K-only silencer holds.
+            f => !Has(f, ScalarFacts.HitsNone)
+                && (!Has(f, ScalarFacts.HitsExactlyK)
+                    || (!(Has(f, ScalarFacts.RowIsNone) && Has(f, ScalarFacts.SettingOutcome) && Has(f, ScalarFacts.IsSetting))
+                        && !Has(f, ScalarFacts.SecretReference) && !Has(f, ScalarFacts.KeyInASecretName)
+                        && !Has(f, ScalarFacts.Placeholder) && !Has(f, ScalarFacts.ConfigurationWord) && !Has(f, ScalarFacts.Count)
+                        && !Has(f, ScalarFacts.WholeTemplateAction) && !Has(f, ScalarFacts.Duration)
+                        && !Has(f, ScalarFacts.QuotedBoolean))),
+            j => j!),
+        new("override.fall-through", "B6b-2 (unreachable: DecisionTableTests decides every combination of facts by an earlier row)",
+            "none: throws", [],
+            _ => true,
+            _ => throw new InvalidOperationException("extract's override table reached its fall-through row")),
+    ];
+
+    /// <summary>The first override row whose condition holds for <paramref name="facts"/>.</summary>
+    internal static OverrideRow Override(ScalarFacts facts)
+    {
+        foreach (var row in Overrides)
+            if (row.Condition(facts))
+                return row;
+        throw new InvalidOperationException("extract's override table has no fall-through row");
+    }
+}

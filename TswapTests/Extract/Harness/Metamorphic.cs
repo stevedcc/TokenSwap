@@ -310,7 +310,7 @@ internal static class Metamorphic
                 ? "the plain-only null and boolean value exclusion (Exclusions.cs:52-53) against the quoted-boolean silencer (Exclusions.cs:216, B5f D.3)"
                 : "the plain-only null and boolean value exclusion (Exclusions.cs:52-53)";
         if (plainCrossed && PlainScalarTypes.IsLeadingZeroInteger(text))
-            return "the leading-zero ambiguous-number rule (Detection.cs:295)";
+            return "the leading-zero ambiguous-number rule (Detection.cs:275)";
         if (plainCrossed && PlainScalarTypes.IsTyped(text))
             return p.FactsBefore.Concat(p.FactsAfter).Any(f => f.Contains("Fallback", StringComparison.Ordinal) || f.Contains("Capability", StringComparison.Ordinal))
                 ? "the C fallback's string-scalar rule (B5b item 3, CapabilityUrls.cs:71-77)"

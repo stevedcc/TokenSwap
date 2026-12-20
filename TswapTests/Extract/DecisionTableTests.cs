@@ -64,4 +64,80 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
         output.WriteLine($"cells checked against the golden: {Golden.Length * Columns.Length}");
         Assert.True(wrong.Count == 0, string.Join("\n", wrong));
     }
+
+    // ---------------------------------------------------------------- item 1: the probes, each decided by one named row
+
+    /// <summary>The decision of the value scalar at <paramref name="path"/>, as <see cref="Detection.Judge"/> wraps it.</summary>
+    private static ScalarDecision DecideYaml(string yaml, string path)
+    {
+        var r = DetectionTests.ReadYaml(yaml);
+        var s = Assert.Single(r.Scalars, x => !x.IsKey && YamlScalarReaderTests.PathText(x.Path) == path);
+        var context = new ScalarContext(InputFormat.Yaml, Detection.SecretDocuments(r).Contains(s.Document), yaml);
+        var decision = Detection.Decide(s, context, DetectionRules.BuiltIn);
+        Assert.Equal(Detection.Judge(s, context, DetectionRules.BuiltIn), decision.Judgement);
+        // Today's judgement: the frozen copy of the decision path (brief B6b-1).
+        Assert.Equal(Harness.Frozen.Detection.Judge(s, context, DetectionRules.BuiltIn), decision.Judgement);
+        return decision;
+    }
+
+    private static string Shape(Judgement j) =>
+        $"{j.Action} hits={j.Hits} row={j.Row} cell={j.Cell} silencer={j.Silencer ?? "-"} stored={j.StoredOutcome?.Action.ToString() ?? "-"}";
+
+    /// <summary>
+    /// The B6b review's probes (GLM, 2026-12-18) and the brief's other named cases keep today's judgement, and each is
+    /// decided by the override row the brief's precedence gives it.
+    /// </summary>
+    [Theory]
+    [InlineData("totp:\n  secret_size: 32\n", "totp.secret_size", "override.keep", "Converted hits=K row=None cell=Converted silencer=- stored=-")]
+    [InlineData("secret_size: 32\n", "secret_size", "override.setting", "Setting hits=None row=None cell=Silent silencer=- stored=Converted")]
+    [InlineData("password_ttl: 30s\n", "password_ttl", "override.setting", "Setting hits=None row=None cell=Silent silencer=- stored=Converted")]
+    [InlineData("password_delay: 30s\n", "password_delay", "override.silence.duration", "None hits=None row=None cell=Silent silencer=duration stored=-")]
+    [InlineData("password_type: none\n", "password_type", "override.setting", "Setting hits=None row=None cell=Silent silencer=- stored=Converted")]
+    [InlineData("db_password: none\n", "db_password", "override.silence.configuration-word", "None hits=None row=None cell=Silent silencer=configuration-word stored=-")]
+    [InlineData("password_key: false\n", "password_key", "override.reference", "None hits=None row=None cell=Silent silencer=reference stored=-")]
+    [InlineData("existing_password_token: none\n", "existing_password_token", "override.silence.configuration-word", "None hits=None row=None cell=Silent silencer=configuration-word stored=-")]
+    [InlineData("password_enabled: true\n", "password_enabled", "override.keep", "None hits=K row=ValueExclusion cell=Silent silencer=- stored=-")]
+    [InlineData("token_key: bearer\n", "token_key", "override.reference", "None hits=None row=None cell=Silent silencer=reference stored=-")]
+    [InlineData("configMap:\n  tokenType: 'bearer'\n", "configMap.tokenType", "override.setting", "Setting hits=None row=None cell=Silent silencer=- stored=Converted")]
+    [InlineData("replicas: 3\n", "replicas", "override.nothing", "None hits=None row=None cell=Silent silencer=- stored=-")]
+    public void TheProbes_KeepTodaysJudgement_DecidedByOneNamedRow(string yaml, string path, string row, string judgement)
+    {
+        var d = DecideYaml(yaml, path);
+        Assert.Equal(row, d.Override.Id);
+        Assert.Equal(judgement, Shape(d.Judgement));
+    }
+
+    /// <summary>
+    /// The setting row's stored outcome is the cell's judgement before any silencer (decision 5): <c>password_ttl: 30s</c>
+    /// holds the duration fact too, and its stored outcome is the converted K judgement.
+    /// </summary>
+    [Fact]
+    public void TheSettingRowsStoredOutcome_IsTheCellsJudgement_BeforeAnySilencer()
+    {
+        var d = DecideYaml("password_ttl: 30s\n", "password_ttl");
+        Assert.True(d.Facts.HasFlag(ScalarFacts.Duration) && d.Facts.HasFlag(ScalarFacts.IsSetting), d.Facts.ToString());
+        Assert.Same(d.Step4, d.Judgement.StoredOutcome);
+        Assert.Equal("Converted hits=K row=None cell=Converted silencer=- stored=-", Shape(d.Step4!));
+        Assert.Equal("cell.none.k", d.Cell!.Id);
+    }
+
+    /// <summary>
+    /// No hit: the nothing row decides, with no exclusion row, cell row or cell judgement computed (today's early return,
+    /// now a row); a value with hits gets its winning cell row, the first in hit order to reach the maximum.
+    /// </summary>
+    [Fact]
+    public void TheNothingRow_ComputesNoRow_AndTheCellRowIsTheFirstToReachTheMaximum()
+    {
+        var none = DecideYaml("replicas: 3\n", "replicas");
+        Assert.Equal(ScalarFacts.HitsNone, none.Facts);
+        Assert.Null(none.Cell);
+        Assert.Null(none.Step4);
+        Assert.Same(Judgement.Nothing, none.Judgement);
+        // K and V both reach converted under no exclusion: K comes first in hit order.
+        var both = DecideYaml("password: ghp_" + DetectionTests.Rest36 + "\n", "password");
+        Assert.True(both.Step4!.Hits.HasFlag(RuleHits.K) && both.Step4.Hits.HasFlag(RuleHits.V), both.Step4.ToString());
+        Assert.Equal("cell.none.k", both.Cell!.Id);
+        Assert.Equal("override.keep", both.Override.Id);
+    }
+
 }
