@@ -98,6 +98,47 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
         Assert.Equal(1006, differ.Values.Sum());
     }
 
+    /// <summary>The YAML the allocation measurement judges: the probes' kinds of value, with and without hits.</summary>
+    private const string Measured =
+        "totp:\n  secret_size: 32\nsecret_size: 32\npassword_ttl: 30s\npassword_delay: 30s\npassword_type: none\n"
+        + "db_password: none\npassword_key: false\nexisting_password_token: none\npassword_enabled: true\ntoken_key: bearer\n"
+        + "configMap:\n  tokenType: 'bearer'\nreplicas: 3\nname: web\nimage: nginx:1.27\npassword: hunter2hunter2\n"
+        + "api_token: ghp_" + DetectionTests.Rest36 + "\n";
+
+    /// <summary>
+    /// Final review M2: the override lookup allocates nothing (it walks an array), and the bytes one value scalar's
+    /// judgement allocates, live against the frozen copy, are measured and printed.
+    /// </summary>
+    [Fact]
+    public void TheOverrideLookup_AllocatesNothing_AndJudgesAllocationIsMeasured()
+    {
+        var combinations = Combinations().ToList();
+        foreach (var facts in combinations)
+            DecisionTable.Override(facts);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        foreach (var facts in combinations)
+            DecisionTable.Override(facts);
+        var lookup = GC.GetAllocatedBytesForCurrentThread() - before;
+        var r = DetectionTests.ReadYaml(Measured);
+        var values = r.Scalars.Where(x => !x.IsKey).ToList();
+        var context = new ScalarContext(InputFormat.Yaml, false, Measured);
+        long Bytes(Func<ScannedScalar, Judgement> judge)
+        {
+            foreach (var s in values)
+                judge(s);
+            var start = GC.GetAllocatedBytesForCurrentThread();
+            for (var k = 0; k < 1000; k++)
+                foreach (var s in values)
+                    judge(s);
+            return (GC.GetAllocatedBytesForCurrentThread() - start) / (1000L * values.Count);
+        }
+        var live = Bytes(s => Detection.Judge(s, context, DetectionRules.BuiltIn));
+        var frozen = Bytes(s => Harness.Frozen.Detection.Judge(s, context, DetectionRules.BuiltIn));
+        output.WriteLine($"override lookup: {lookup} bytes for {combinations.Count} lookups");
+        output.WriteLine($"Judge, mean bytes per value scalar over {values.Count}: live {live}, frozen {frozen}");
+        Assert.Equal(0, lookup);
+    }
+
     // ---------------------------------------------------------------- item 1: the probes, each decided by one named row
 
     /// <summary>The decision of the value scalar at <paramref name="path"/>, as <see cref="Detection.Judge"/> wraps it.</summary>

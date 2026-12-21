@@ -212,7 +212,10 @@ internal static class DecisionTable
     /// The override table, in precedence order (today's statement order): first matching row wins; the fall-through is
     /// unreachable (DecisionTableTests enumerates every combination of facts).
     /// </summary>
-    internal static IReadOnlyList<OverrideRow> Overrides { get; } =
+    internal static IReadOnlyList<OverrideRow> Overrides => OverrideRows;
+
+    /// <summary>The override table itself: an array, so <see cref="Override"/> walks it without an enumerator.</summary>
+    private static readonly OverrideRow[] OverrideRows =
     [
         new("override.nothing", D6 + " (no hit: no item; no exclusion row is computed)", "Judgement.Nothing",
             [ScalarFacts.HitsNone],
@@ -265,9 +268,9 @@ internal static class DecisionTable
     /// <summary>The first override row whose condition holds for <paramref name="facts"/>.</summary>
     internal static OverrideRow Override(ScalarFacts facts)
     {
-        foreach (var row in Overrides)
-            if (row.Condition(facts))
-                return row;
+        for (var k = 0; k < OverrideRows.Length; k++)
+            if (OverrideRows[k].Condition(facts))
+                return OverrideRows[k];
         throw new InvalidOperationException("extract's override table has no fall-through row");
     }
 }
