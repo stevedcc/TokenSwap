@@ -127,7 +127,7 @@ internal static class Properties
                 && (v.Judged!.Judgement.Hits & (RuleHits.V | RuleHits.CapabilityUrl | RuleHits.CapabilityWord)) == 0
                 && (HitsOf(v.Judged) & (RuleHits.V | RuleHits.CapabilityUrl | RuleHits.CapabilityWord)) == 0),
         new("operator-exclusion row: C trigger-3 (capability word) cell is silent", 3,
-            "T72b D6; DecisionTable.cs:107; pinned by CapabilityUrlTests.cs:103",
+            "T72b D6; DecisionTable.cs:113; pinned by CapabilityUrlTests.cs:103",
             (v, _) => v.Code is "silent-shape" && v.Judged is { } j && Detection.CellOf(TableRow.OperatorExclusion, RuleHits.CapabilityWord) is TableCell.Silent
                 && j.Judgement.Row is TableRow.OperatorExclusion
                 && (HitsOf(j) & (RuleHits.V | RuleHits.Entropy | RuleHits.Kubernetes | RuleHits.CapabilityUrl)) == 0),
