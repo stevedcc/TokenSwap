@@ -253,7 +253,8 @@ public static class Detection
 
     /// <summary>
     /// D6's table: the cell of one hit in one row, looked up in <see cref="DecisionTable.Cells"/> (brief B6b-2). B3a's F takes
-    /// V's column (design, the precedence table). Anything outside the table's 36 (row, single hit) pairs is silent.
+    /// V's column (design, the precedence table). Anything outside the table's 36 (row, single hit) pairs is silent, which
+    /// the old switch was not for such inputs; no caller passes one (see <see cref="DecisionTable.Cells"/>).
     /// </summary>
     internal static TableCell CellOf(TableRow row, RuleHits hit) => DecisionTable.CellRowOf(row, hit)?.Cell ?? TableCell.Silent;
 

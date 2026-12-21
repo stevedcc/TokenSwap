@@ -87,7 +87,13 @@ internal static class DecisionTable
     private const string ChosenQuirk = "quirk: B5d decision 4's Chosen() forces converted without the table, and Judge never "
         + "sees a Chosen hit, so this cell describes nothing that happens; its value is today's wildcard";
 
-    /// <summary>D6's table as data: 4 rows × 9 hits, no wildcard.</summary>
+    /// <summary>
+    /// D6's table as data: 4 rows × 9 hits, no wildcard. Any other (row, hits) input (no hit, or several flags at once) is
+    /// silent (<see cref="Detection.CellOf"/>, the orchestrator's ruling in B6b-2's final review). The old switch's wildcard
+    /// arms gave other results there, for inputs no caller passes: 1006 of the 2048 (row, any combination of the 9 flags)
+    /// inputs differ from it, 503 of 512 under the built-in exclusion (it gave suspicious) and 503 of 512 under no exclusion
+    /// (converted), none under the other two rows (DecisionTableTests pins both).
+    /// </summary>
     internal static IReadOnlyList<CellRow> Cells { get; } =
     [
         new("cell.value-exclusion.k", TableRow.ValueExclusion, RuleHits.K, TableCell.Silent, D6),
