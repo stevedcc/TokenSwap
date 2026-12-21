@@ -222,34 +222,47 @@ internal static class Differential
             if (Check(a, b, ws, run, json, out _).Count == 0)
                 continue;
             var shrunk = GenShrinker.Shrink(run, r => Check(a, b, ws, r, json, out _).Count > 0);
-            // Brief B6b-2 (#580): the live side's decisions on the shrunk run, through the test seam (the frozen side records none).
-            var decisions = new List<ScalarDecision>();
-            List<string> diff;
-            (Projection A, Projection B)? projections;
-            DecisionTable.DecidedForTests = decisions.Add;
-            try
-            {
-                diff = Check(a, b, ws, shrunk, json, out projections);
-            }
-            finally
-            {
-                DecisionTable.DecidedForTests = null;
-            }
+            var located = Located(a, b, ws, shrunk, json, out var projections);
             var report = new StringBuilder();
             report.Append($"{a.Name} and {b.Name} differ on {run.Label} (seed {run.Seed}); shrunk:\n").Append(shrunk.Describe());
             report.Append("--- differing locations ---\n");
-            var keys = Projection.DiffKeys(projections!.Value.A, projections.Value.B);
-            for (var i = 0; i < diff.Count; i++)
-            {
-                report.Append(diff[i]).Append('\n');
-                if (i < keys.Count && DecidingRows(projections.Value.A, keys[i], decisions) is { } rows)
-                    report.Append($"    {a.Name}'s deciding rows: {rows}\n");
-            }
+            foreach (var line in located)
+                report.Append(line).Append('\n');
             report.Append($"--- {a.Name}'s projection ---\n").Append(projections!.Value.A).Append('\n');
             report.Append($"--- {b.Name}'s projection ---\n").Append(projections.Value.B).Append('\n');
             return report.ToString();
         }
         return null;
+    }
+
+    /// <summary>
+    /// Brief B6b-2 (#580): <see cref="Check"/>'s differing lines on one run, each followed, when the line is about a scalar
+    /// <paramref name="a"/> decided, by a line of its own naming <paramref name="a"/>'s deciding rows (through the test seam;
+    /// the frozen side records none). The failure report's "differing locations" section.
+    /// </summary>
+    public static List<string> Located(IDecisionPipeline a, IDecisionPipeline b, HarnessWorkspace ws, GenRun run, bool json,
+        out (Projection A, Projection B)? projections)
+    {
+        var decisions = new List<ScalarDecision>();
+        List<string> diff;
+        DecisionTable.DecidedForTests = decisions.Add;
+        try
+        {
+            diff = Check(a, b, ws, run, json, out projections);
+        }
+        finally
+        {
+            DecisionTable.DecidedForTests = null;
+        }
+        var keys = Projection.DiffKeys(projections!.Value.A, projections.Value.B);
+        var located = new List<string>();
+        for (var i = 0; i < diff.Count; i++)
+        {
+            located.Add(diff[i]);
+            if (i < keys.Count && DecidingRows(projections.Value.A, keys[i], decisions) is { } rows)
+                located.Add($"    {a.Name}'s deciding rows: {rows}");
+        }
+        return located;
     }
 
     /// <summary>

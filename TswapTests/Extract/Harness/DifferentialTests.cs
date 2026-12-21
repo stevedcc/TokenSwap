@@ -118,13 +118,57 @@ public sealed class DifferentialTests(ITestOutputHelper output)
         Assert.True(failure is not null, $"cell-flip: the differential passed {runs} runs");
         var section = failure.Split('\n').SkipWhile(l => l != "--- differing locations ---").Skip(1)
             .TakeWhile(l => !l.StartsWith("--- ", StringComparison.Ordinal)).ToList();
-        var judged = section.FindIndex(l => l.StartsWith("judged ", StringComparison.Ordinal));
-        Assert.True(judged >= 0 && judged + 1 < section.Count, "a judged location, then its rows:\n" + string.Join("\n", section));
-        Assert.Matches(@"^    today's deciding rows: cell\.[a-z-]+\.[a-z-]+ override\.[a-z.-]+(; then (cell\.[a-z-]+\.[a-z-]+|no cell) override\.[a-z.-]+)*$",
-            section[judged + 1]);
+        // The corpus's first run the plant changes, and the shrinker, are deterministic: one converted K value under no
+        // exclusion, flipped to suspicious. Its item line and its judged line each get the rows line of that value.
+        Assert.StartsWith("today and cell-flip differ on systematic secret/empty/Plain (seed 1000000); shrunk:", failure, StringComparison.Ordinal);
+        const string rows = "    today's deciding rows: cell.none.k override.keep";
+        Assert.Equal(5, section.Count);
+        Assert.Equal("exit: 0 | 2", section[0]);
+        Assert.StartsWith("item a.yaml|d1|zqsentinel_password|#1 own: ", section[1], StringComparison.Ordinal);
+        Assert.Equal(rows, section[2]);
+        Assert.StartsWith("judged a.yaml|d1|zqsentinel_password|#1: ", section[3], StringComparison.Ordinal);
+        Assert.Equal(rows, section[4]);
         var projections = failure[failure.IndexOf("--- today's projection ---", StringComparison.Ordinal)..];
         Assert.DoesNotContain("override.", projections, StringComparison.Ordinal);
         Assert.DoesNotContain("deciding rows", projections, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Brief B6b-2 (#580): on an unshrunk run where flipping every converted sentinel value makes several judged locations
+    /// differ, with different deciding rows, each judged differing location has a rows line of its own right under it, and that line names the cell row
+    /// that gave the location its row, one of its hits and its cell (the last decision: the final judgement's), and an
+    /// override row of the table.
+    /// </summary>
+    [Fact]
+    public void EveryJudgedDifferingLocation_HasItsOwnDecidingRowsLine()
+    {
+        var flipAll = new PlantedPipeline("flip-all", j => !j.Scalar.IsKey && j.Judgement.Action is ItemAction.Converted
+            && Sentinel.Carries(j.Scalar.Value), all: true);
+        using var ws = new HarnessWorkspace();
+        foreach (var run in Corpus().Where(r => r.Convert.Kind is GenConvertKind.None))
+        {
+            var located = Differential.Located(TodayPipeline.Instance, flipAll, ws, run, json: false, out _);
+            var judged = Enumerable.Range(0, located.Count).Where(i => located[i].StartsWith("judged ", StringComparison.Ordinal)).ToList();
+            // Several locations, and not all with the same rows: a constant rows line can't pass.
+            if (judged.Count < 2 || judged.Select(i => i + 1 < located.Count ? located[i + 1] : "").Distinct().Count() < 2)
+                continue;
+            output.WriteLine($"{run.Label} (seed {run.Seed}): {judged.Count} judged locations differ\n" + string.Join("\n", located));
+            foreach (var i in judged)
+            {
+                Assert.True(i + 1 < located.Count && located[i + 1].StartsWith("    today's deciding rows: ", StringComparison.Ordinal),
+                    $"no rows line under {located[i]}");
+                var last = located[i + 1]["    today's deciding rows: ".Length..].Split("; then ")[^1].Split(' ');
+                var cell = Assert.Single(DecisionTable.Cells, c => c.Id == last[0]);
+                Assert.Contains(DecisionTable.Overrides, r => r.Id == last[1]);
+                // The live side's judged facts: the text before " | " (the plant's side follows it).
+                var live = located[i][..located[i].IndexOf(" | ", StringComparison.Ordinal)];
+                var hits = System.Text.RegularExpressions.Regex.Match(live, "hits=([^=]*) row=").Groups[1].Value.Split(", ");
+                Assert.Contains($" row={cell.Row} cell={cell.Cell} ", live, StringComparison.Ordinal);
+                Assert.Contains(cell.Hit.ToString(), hits);
+            }
+            return;
+        }
+        Assert.Fail("no run of the corpus has two judged locations the plant changes with different rows");
     }
 
     private static int CountOf(string text, string part)
