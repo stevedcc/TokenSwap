@@ -309,4 +309,40 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
         Assert.Equal(pairs.Count, DecisionTable.Cells.Count);
         Assert.Equal(DecisionTable.Cells.Count, DecisionTable.Cells.Select(c => c.Id).Distinct().Count());
     }
+
+    /// <summary>What a row's output is, in its <see cref="DecisionTable.OverrideRow.Output"/> words, from what it returns.</summary>
+    private static string OutputShape(DecisionTable.OverrideRow row, Judgement step4)
+    {
+        Judgement j;
+        try
+        {
+            j = row.Decide(step4);
+        }
+        catch (InvalidOperationException)
+        {
+            return "none: throws";
+        }
+        if (ReferenceEquals(j, step4))
+            return "the cell's judgement";
+        if (ReferenceEquals(j, Judgement.Nothing))
+            return "Judgement.Nothing";
+        if (j.Silencer is { } silencer && j == (Judgement.Nothing with { Silencer = silencer }))
+            return $"Judgement.Nothing with {{ Silencer = {silencer} }}";
+        if (ReferenceEquals(j.StoredOutcome, step4) && j == new Judgement(RuleHits.None, TableRow.None, TableCell.Silent, ItemAction.Setting, null, false) { StoredOutcome = step4 })
+            return "Judgement(None, None, Silent, Setting) { StoredOutcome = the cell's judgement }";
+        return "unrecognised: " + j;
+    }
+
+    /// <summary>
+    /// Final review M4: each override row's <see cref="DecisionTable.OverrideRow.Output"/> (the output shape the brief has
+    /// rows carry) says what its output function returns, for a cell judgement of K converted.
+    /// </summary>
+    [Fact]
+    public void EachOverrideRowsOutput_SaysWhatItReturns()
+    {
+        var step4 = new Judgement(RuleHits.K, TableRow.None, TableCell.Converted, ItemAction.Converted, null, false);
+        var wrong = DecisionTable.Overrides.Where(r => r.Output != OutputShape(r, step4))
+            .Select(r => $"{r.Id}: says \"{r.Output}\", returns \"{OutputShape(r, step4)}\"").ToList();
+        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+    }
 }
