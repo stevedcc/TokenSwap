@@ -4,6 +4,7 @@ using System.Text;
 using TswapCore;
 using TswapCore.Agent;
 using TswapCore.Broker;
+using TswapCore.Vault;
 using TswapCore.VaultPassword;
 using Xunit;
 
@@ -568,6 +569,140 @@ public class AgentServerTests : IAsyncLifetime
     }
 
     [UnixFact]
+    public async Task Expiry_AfterASuspend_AnUnlockPastTheDeadlineIsRefusedAndZeroes_ThoughNoTimerFired()
+    {
+        // The timer's clock stops while the machine sleeps; the deadline is wall-clock time.
+        var deadline = _h.Clock.GetUtcNow() + TimeSpan.FromMinutes(5);
+        var held = StretchedPassword.FromBytes(RandomNumberGenerator.GetBytes(32));
+        List<byte[]> freed = [];
+        StretchedPassword.BeforeFreeObserver = memory => { lock (freed) freed.Add(memory.ToArray()); };
+        try
+        {
+            var server = await _h.StartAsync(_h.Options(expiresAt: deadline) with { Held = held });
+
+            _h.Clock.Suspend(TimeSpan.FromMinutes(6));
+            Assert.False(server.Stopped.IsCompleted);
+
+            Assert.Equal(AgentStatus.Expired, (await _h.RawAsync(AgentOp.Unlock))?.Status);
+            await server.Stopped.WaitAsync(TimeSpan.FromSeconds(30));
+            Assert.Equal(0, _h.UnlockCalls);
+            var zeroed = Assert.Single(freed);
+            Assert.All(zeroed, b => Assert.Equal(0, b));
+            Assert.Throws<ObjectDisposedException>(() => held.CopyTo(new byte[32]));
+            Assert.IsType<AgentAnswer.NotRunning>(await Task.Run(() => ClientUnlock()));
+        }
+        finally
+        {
+            StretchedPassword.BeforeFreeObserver = null;
+        }
+    }
+
+    [UnixFact]
+    public async Task Expiry_AfterASuspend_AnUnlockThatFailsPastTheDeadline_AnswersExpiredAndStops()
+    {
+        // The machine sleeps past the deadline while the unlock is at the hardware, and the hardware then fails.
+        var deadline = _h.Clock.GetUtcNow() + TimeSpan.FromMinutes(5);
+        _h.Unlock = () =>
+        {
+            _h.Clock.Suspend(TimeSpan.FromMinutes(6));
+            throw new TswapException("The key was pulled.");
+        };
+        var server = await _h.StartAsync(_h.Options(expiresAt: deadline));
+
+        Assert.Equal(AgentStatus.Expired, (await _h.RawAsync(AgentOp.Unlock))?.Status);
+        await server.Stopped.WaitAsync(TimeSpan.FromSeconds(30));
+    }
+
+    // Review of the crypto hardening, item 4: status is a request too, so it never shows an expiry in the past.
+    [UnixFact]
+    public async Task Expiry_AfterASuspend_StatusPastTheDeadline_AnswersExpiredAndStops()
+    {
+        var deadline = _h.Clock.GetUtcNow() + TimeSpan.FromMinutes(5);
+        var server = await _h.StartAsync(_h.Options(expiresAt: deadline));
+
+        _h.Clock.Suspend(TimeSpan.FromMinutes(6));
+        Assert.False(server.Stopped.IsCompleted);
+
+        Assert.Equal(AgentStatus.Expired, (await _h.RawAsync(AgentOp.Status))?.Status);
+        await server.Stopped.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(0, _h.UnlockCalls);
+    }
+
+    // Review of the crypto hardening, item 5: the timeout is also bounded by time that passed, so a wall clock set back
+    // can't extend it.
+    [UnixFact]
+    public async Task Expiry_TheClockSetBack_DoesNotExtendTheTimeout()
+    {
+        var deadline = _h.Clock.GetUtcNow() + TimeSpan.FromMinutes(5);
+        var held = StretchedPassword.FromBytes(RandomNumberGenerator.GetBytes(32));
+        var server = await _h.StartAsync(_h.Options(expiresAt: deadline) with { Held = held });
+
+        _h.Clock.Advance(TimeSpan.FromMinutes(1));
+        _h.Clock.SetBack(TimeSpan.FromHours(2)); // the wall clock now says the deadline is over two hours away
+        _h.Clock.Advance(TimeSpan.FromMinutes(3) + TimeSpan.FromSeconds(59));
+        Assert.False(server.Stopped.IsCompleted);
+        held.CopyTo(new byte[32]);
+
+        _h.Clock.Advance(TimeSpan.FromSeconds(1)); // five minutes have passed since the start
+
+        await server.Stopped.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Throws<ObjectDisposedException>(() => held.CopyTo(new byte[32]));
+    }
+
+    // Review of the crypto hardening, item 3 (GLM R5b): the agent's own unlock found the keyring altered. That is its
+    // own answer, not a hardware failure, so the client can stop instead of asking for the password.
+    [UnixFact]
+    public async Task Unlock_TheKeyringWasAltered_AnswersKeyringAltered_WithTheText()
+    {
+        var text = VaultUnlocker.SlotPublicKeyMismatchText("10111213");
+        _h.Unlock = () => throw new SlotPublicKeyMismatchException(text);
+        var server = await _h.StartAsync(_h.Options());
+
+        var raw = await _h.RawAsync(AgentOp.Unlock);
+        Assert.Equal(AgentStatus.KeyringAltered, raw?.Status);
+        var answer = Assert.IsType<AgentAnswer.KeyringAltered>(await Task.Run(() => ClientUnlock()));
+        Assert.Equal(text, answer.Message);
+        Assert.False(server.Stopped.IsCompleted);
+    }
+
+    [UnixFact]
+    public async Task Expiry_AfterASuspend_TheNextTickStopsTheAgent_WithNoRequest()
+    {
+        var deadline = _h.Clock.GetUtcNow() + TimeSpan.FromHours(8);
+        var held = StretchedPassword.FromBytes(RandomNumberGenerator.GetBytes(32));
+        var server = await _h.StartAsync(_h.Options(expiresAt: deadline) with { Held = held });
+
+        _h.Clock.Advance(TimeSpan.FromHours(1));
+        _h.Clock.Suspend(TimeSpan.FromHours(9));
+        Assert.False(server.Stopped.IsCompleted);
+
+        _h.Clock.Advance(TimeSpan.FromSeconds(30));
+
+        await server.Stopped.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Throws<ObjectDisposedException>(() => held.CopyTo(new byte[32]));
+        Assert.Equal(0, _h.UnlockCalls);
+    }
+
+    [UnixFact]
+    public async Task Expiry_ASuspendThatEndsBeforeTheDeadline_ChangesNothing()
+    {
+        var deadline = _h.Clock.GetUtcNow() + TimeSpan.FromMinutes(5);
+        var held = StretchedPassword.FromBytes(RandomNumberGenerator.GetBytes(32));
+        var server = await _h.StartAsync(_h.Options(expiresAt: deadline) with { Held = held });
+
+        _h.Clock.Suspend(TimeSpan.FromMinutes(4));
+        _h.Clock.Advance(TimeSpan.FromSeconds(59));
+
+        var answer = Assert.IsType<AgentAnswer.Unlocked>(await Task.Run(() => ClientUnlock()));
+        CryptographicOperations.ZeroMemory(answer.VaultKey);
+        Assert.False(server.Stopped.IsCompleted);
+        held.CopyTo(new byte[32]);
+
+        _h.Clock.Advance(TimeSpan.FromSeconds(1));
+        await server.Stopped.WaitAsync(TimeSpan.FromSeconds(30));
+    }
+
+    [UnixFact]
     public async Task ExpiryInThePast_StopsAtOnce()
     {
         var server = await _h.StartAsync(_h.Options(expiresAt: _h.Clock.GetUtcNow() - TimeSpan.FromSeconds(1)));
@@ -688,9 +823,12 @@ public class AgentServerTests : IAsyncLifetime
     public async Task SlowClient_ClosedAfterFiveSeconds_WithoutAnAnswer()
     {
         await _h.StartAsync();
-        using var slow = await AgentHarness.ConnectAsync(_h.SocketPath);
+        // Before the connect: the server calls the observer as soon as it serves the accepted connection, which can be
+        // before ConnectAsync returns here; set afterwards, a server that got there first found none, and the wait
+        // below never ended (the clock is fake, so no timeout ends it).
         var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         AgentServer.ReadStartedObserver = () => reading.TrySetResult();
+        using var slow = await AgentHarness.ConnectAsync(_h.SocketPath);
         await slow.SendAsync(AgentProtocol.EncodeRequest((byte)AgentOp.Unlock, _h.VaultId)[..10]); // half a request
 
         var answer = AgentHarness.SendOnAsync(slow, []);
@@ -853,14 +991,12 @@ public class AgentServerTests : IAsyncLifetime
         Assert.Equal(_h.Key, Assert.IsType<AgentAnswer.Unlocked>(await Task.Run(() => ClientUnlock())).VaultKey);
     }
 
-    [UnixFact]
+    [UnixNonRootFact]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public async Task StaleSocket_ProbeFailsOtherwise_RefusedNamingThePath_LeftInPlace()
     {
         // Review T17 p2 MiMo minor 8: a probe failure other than "refused" (here EACCES on a socket of mode
         // 000) is a refusal naming the path, not a raw SocketException, and the file is left alone.
-        if (Environment.IsPrivilegedProcess)
-            return; // root connects through mode 000
         Directory.CreateDirectory(_h.Folder);
         File.SetUnixFileMode(_h.Folder, (UnixFileMode)0b111_000_000);
         var elsewhere = Path.Combine(_h.Root.FullName, "dead.sock");

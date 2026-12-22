@@ -62,10 +62,16 @@ $env:TSWAP_TEST_KEY = -join ((1..32) | ForEach-Object { '{0:x2}' -f (Get-Random 
 ```
 There is no linter configured.
 
-**Sudo-refusal tests** (a command refuses without sudo): return early when
-`Environment.IsPrivilegedProcess` (Windows CI runs elevated, so the refusal can't happen there),
-and assert the platform-neutral "requires", not "sudo" (Windows says "requires an administrator
-prompt"). Run such commands with the sudo bypass off (`SudoBypass: false`, or `FleetMachine.Sudo = false`).
+**Sudo-refusal tests** (a command refuses without sudo): mark them `[NonRootFact]` or `[NonRootTheory]`
+(`TswapTests/PlatformFacts.cs`), which skip with a reason in a privileged process (root, and Windows CI, which
+runs elevated, so the refusal can't happen there). Don't return early on `Environment.IsPrivilegedProcess` in
+a new test: that reports a test as passed that checked nothing. The same holds for any test that needs an
+unprivileged process (a file root could read anyway): `[NonRootFact("why")]`, or `[UnixNonRootFact]` and
+`[LinuxNonRootFact("why")]` where the platform matters too. Where only one row or case of a test needs it,
+give that case a test of its own (some older tests still return early for one case, and the tests under
+`TswapTests/Extract/` still carry whole-test early returns of the old kind). Assert the
+platform-neutral "requires", not "sudo" (Windows says "requires an administrator prompt"). Run such commands
+with the sudo bypass off (`SudoBypass: false`, or `FleetMachine.Sudo = false`).
 
 **PTY tests**: on Linux and macOS `openpty` must exist, so the PTY harnesses in `EndToEndTests` fail (never return
 early) when it is missing; ConPTY tests use `[WindowsConPtyFact]`, which skips with a reason off Windows and before
@@ -332,17 +338,23 @@ test mode) for the unlocker and `CommandContext.Fido2`; the PIN comes from `Fido
 automated test may create a credential or ask for a PIN on a real key; the owner's checks are in
 [docs/superpowers/fido2-owner-checks.md](docs/superpowers/fido2-owner-checks.md).
 
-`TswapCore/` holds shared library types: `Config`, `Secret`, `SecretsDb` records, `Crypto`, `Storage`, `Prompt`, `InstallScript`, and the `JsonSerializerContext` (source-generated, required for NativeAOT). `TswapCore/Yaml/` (brief T72, #171) is the YAML layer over YamlDotNet's low-level Scanner and Parser
+`TswapCore/` holds shared library types: `Config`, `Secret`, `SecretsDb` records, `Crypto`, `Storage`, `Prompt`, `InstallScript`, and the `JsonSerializerContext` (source-generated, required for NativeAOT). `SecretLocator/` is the reading layer below TswapCore, a project of its own that references nothing of tswap's
+(TswapCore references it, never the reverse; stage A of [docs/design/2026-12-secretlocator-plan.md](docs/design/2026-12-secretlocator-plan.md)).
+Its files keep their `TswapCore.*` namespaces until that plan's stage C, and its internals are visible to TswapCore and TswapTests.
+`SecretLocator/Yaml/` (brief T72, #171) is the YAML layer over YamlDotNet's low-level Scanner and Parser
 (`YamlSource`, `SpanRecordingScanner`): structure comes from a comments-off parse and comments from
 `YamlSource.ScanComments`, a guarded second pass, because YamlDotNet's Parser with comments on fails on valid YAML or
 drops a comment (YamlDotNet/YamlDotNet#1171); the reflection serialiser is never used (`YamlDotNetUsageTests`).
 `TswapCore/Extract/` holds the scan (`ExtractScan`), the vault's view of it (`IExtractVault`; `TswapCli/ExtractVaultView`),
 the fields (`ExtractFields`), the plan, its trial fill and verification (`ExtractPlan`, over `MarkerFill.FillInserted` and `JsonMarkerFill.FillInserted`) and
 the `elsewhere` scan; `TswapCli/ExtractWrite.cs` writes the vault and the files (`DirectoryOwnerMatcher.ReplaceUserFile`).
-It also holds the two readers `extract` reads files through, `YamlScalarReader` and `JsonScalarReader`:
+`SecretLocator/Extract/` holds the two readers `extract` reads files through, `YamlScalarReader` and `JsonScalarReader`, with their
+model (`ScannedModel.cs`):
 every scalar with its exact span, key path and position, and every comment. They never throw for anything in the
 input, and no parser, reader or decoder message ever leaves them (such a message can hold the input): a failure is a
 `ReadFailure` with a fixed reason (`parse-error`, `too-deep` or `internal-error`) and at most a line and column.
+`SecretLocator/Markers/YamlTypes.cs` is YAML's plain-scalar typing (the 1.2 core schema and the 1.1 type pages); whether a
+value fits a `plain-type` when written is the fill's question (`TswapCore/Markers/PlainFit.cs`).
 
 **The vault password (brief T17, v0.2.0):** `TswapCore/VaultPassword/` (stretching with Argon2id, the
 locked-memory `StretchedPassword`, the `vault-password` codec, the refusal texts) and `TswapCore/Agent/`

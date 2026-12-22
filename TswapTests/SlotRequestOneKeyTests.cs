@@ -6,6 +6,7 @@ using TswapCore;
 using TswapCore.Keyring;
 using TswapCore.Vault;
 using Xunit;
+using static TswapTests.VaultConfigTestSupport;
 
 namespace TswapTests;
 
@@ -66,8 +67,6 @@ public class SlotRequestOneKeyTests : IDisposable
 
     /// <summary>The config as the store composes it (brief T16-S1: a record vault's keyring is in its folder).</summary>
     private Config LoadConfig(string dir) => VaultStores.Open(dir, time: _clock).LoadConfig();
-
-    private static Keyring DecodeKeyring(Config config) => KeyringCodec.Decode(Convert.FromBase64String(config.Keyring!));
 
     private void RouterVaultWithASecret()
     {

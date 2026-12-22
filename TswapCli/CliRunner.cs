@@ -34,8 +34,9 @@ public static class CliRunner
         }
         finally
         {
-            // Brief T17 ruling 8: a vault key the agent handed this command is zeroed once the command is done.
-            ctx.ZeroAgentKeys();
+            // Every vault key this command unlocked is zeroed once the command is done (brief T17 ruling 8 for a key
+            // the agent handed it).
+            ctx.ZeroVaultKeys();
         }
     }
 

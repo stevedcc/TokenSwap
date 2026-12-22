@@ -4,6 +4,7 @@ using TswapCore;
 using TswapCore.Broker;
 using TswapCore.Broker.Templates;
 using Xunit;
+using static TswapTests.BrokerJson;
 
 namespace TswapTests;
 
@@ -37,8 +38,6 @@ public class BrokerTemplateConfigTests : IDisposable
 
     /// <summary>A folder a template may bind: this uid's, 0755, under a temp folder.</summary>
     private string Work => Path.Combine(_root, "work");
-
-    private static string J(string s) => JsonSerializer.Serialize(s);
 
     /// <summary>A host context for this uid with no protected folders of its own.</summary>
     private static BrokerHostContext Host(uint? vaultUid = null, params string[] protectedPaths) =>
@@ -979,11 +978,9 @@ public class BrokerTemplateConfigTests : IDisposable
 
     // ------------------------------------------------------------------ the CLI (decision 9)
 
-    [UnixFact("the broker is Unix only")]
+    [UnixNonRootFact("the broker is Unix only, and RequireSudo lets root through, so its refusal can only be seen as a user")]
     public void WithoutSudo_TemplateChangesAreRefused_AndNothingIsWritten()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // only meaningful when this process is unprivileged
         using var m = new FleetMachine("tplcfg");
         var file = Path.Combine(_root, "deploy.json");
         File.WriteAllText(file, Template());

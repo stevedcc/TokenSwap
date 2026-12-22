@@ -58,6 +58,18 @@ public sealed record SlotKeyPair(byte[] PublicKey, byte[] PrivateKey)
     }
 
     /// <summary>
+    /// The X25519 public key that belongs to <paramref name="privateKey"/>: what <see cref="Generate"/> returned with
+    /// it (clamping doesn't change it). The unlock compares it with the public key the keyring stores for the slot.
+    /// </summary>
+    public static byte[] PublicKeyOf(byte[] privateKey)
+    {
+        if (privateKey.Length != KeySize)
+            throw new CryptographicException($"X25519 keys are {KeySize} bytes");
+        using var key = X25519DiffieHellman.ImportPrivateKey(privateKey);
+        return key.ExportPublicKey();
+    }
+
+    /// <summary>
     /// Computes the X25519 shared secret between <paramref name="privateKey"/> and
     /// <paramref name="peerPublicKey"/>. Exposed here so this module's own tests can verify the
     /// keys <see cref="Generate"/> produces are standard, interoperable X25519 material (see the

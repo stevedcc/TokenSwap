@@ -238,7 +238,17 @@ internal static class VaultPasswordChoice
     public static StretchedPassword AskExisting(CommandContext ctx, VaultPasswordFile file, byte[] vaultKey, string? vaultFolder)
     {
         var stretched = AskUnverified(ctx, file, vaultFolder);
-        if (file.Verifies(vaultKey, stretched))
+        bool verifies;
+        try
+        {
+            verifies = file.Verifies(vaultKey, stretched);
+        }
+        catch
+        {
+            stretched.Dispose(); // a check that throws must not leave the password to the finaliser
+            throw;
+        }
+        if (verifies)
             return stretched;
         stretched.Dispose();
         throw new TswapException(WrongPasswordText);

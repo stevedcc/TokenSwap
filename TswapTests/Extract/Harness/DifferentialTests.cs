@@ -44,8 +44,8 @@ internal sealed class PlantedPipeline(string name, Func<ExtractScan.ScalarJudgem
 }
 
 /// <summary>
-/// Brief B6a (#580), item 2: the differential harness, today's pipeline against itself (B6b plugs in the table), and its
-/// proof: a planted change fails with a shrunk run naming the differing location.
+/// Brief B6a (#580), item 2: the differential harness, today's pipeline against the frozen copy of it (brief B6b-1; B6b-2
+/// plugs in the table), and its proof: a planted change fails with a shrunk run naming the differing location.
 /// </summary>
 [Collection(StaticSeamCollection.Name)]
 public sealed class DifferentialTests(ITestOutputHelper output)
@@ -58,13 +58,22 @@ public sealed class DifferentialTests(ITestOutputHelper output)
     internal static IEnumerable<GenRun> Corpus(bool unix) =>
         RunGenerator.Systematic().Concat(Enumerable.Range(0, GenBudget.RandomRuns).Select(k => RunGenerator.Random(GenBudget.Seed(k), unix)));
 
-    /// <summary>Today's pipeline against itself: every generated run projects the same (and its --json on a sample).</summary>
+    /// <summary>
+    /// Brief B6b-1 (#580), item 2: the frozen copy of today's decision path against the live one: every generated run
+    /// projects the same (and its --json on a sample). It replaces B6a's today-against-today, with the same corpus and budget.
+    /// </summary>
     [Fact]
-    public void TodayAgainstToday_ProjectsTheSameOnEveryRun()
+    public void FrozenAgainstToday_ProjectsTheSameOnEveryRun() => FrozenAgainstToday(Corpus(), Unix ? "Unix" : "off Unix");
+
+    /// <summary>The same on the off-Unix corpus (no --convert by full location), run here so Unix legs prove it too.</summary>
+    [UnixFact("off Unix, Corpus() already is the off-Unix corpus, which FrozenAgainstToday_ProjectsTheSameOnEveryRun runs")]
+    public void FrozenAgainstToday_OffUnixCorpus_ProjectsTheSameOnEveryRun() => FrozenAgainstToday(Corpus(unix: false), "off Unix");
+
+    private void FrozenAgainstToday(IEnumerable<GenRun> corpus, string which)
     {
         var watch = Stopwatch.StartNew();
-        var failure = Differential.Corpus(TodayPipeline.Instance, TodayPipeline.Instance, Corpus(), out var runs);
-        output.WriteLine($"differential: {runs} runs (each scanned twice, --json on every {Differential.JsonEvery}th) in {watch.Elapsed.TotalSeconds:F1} s");
+        var failure = Differential.Corpus(TodayPipeline.Instance, FrozenPipeline.Instance, corpus, out var runs);
+        output.WriteLine($"differential ({which}): {runs} runs (each scanned twice, --json on every {Differential.JsonEvery}th) in {watch.Elapsed.TotalSeconds:F1} s");
         Assert.True(failure is null, failure);
     }
 

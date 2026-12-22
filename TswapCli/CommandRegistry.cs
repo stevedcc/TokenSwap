@@ -65,8 +65,11 @@ public static class CommandRegistry
         if (commandArgs is not [var first, ..])
             return false;
         var name = CommandWord(first);
-        return Commands.FirstOrDefault(c => c.Name == name)?.PrintsSecretValues ?? false;
+        return Find(name)?.PrintsSecretValues ?? false;
     }
+
+    /// <summary>The first registered command with this name (as <see cref="CommandWord"/> gives it), or null.</summary>
+    private static ICliCommand? Find(string name) => Commands.FirstOrDefault(c => c.Name == name);
 
     /// <summary>Issue #464: a command word as the registry matches it, lower-cased culture-free (as
     /// <see cref="VersionCommand.IsBareRequest"/> does): under tr-TR, ToLower() turns INIT into "\u0131n\u0131t" (dotless i).</summary>
@@ -84,7 +87,7 @@ public static class CommandRegistry
         // Brief T18: `--version` with more after it is the version command's usage error (alone, CliHost answers it).
         if (name == "--version")
             name = "version";
-        var command = Commands.FirstOrDefault(c => c.Name == name)
+        var command = Find(name)
             ?? throw new TswapException($"Unknown command: {name}");
 
         var commandArgs = args.Skip(1).ToArray();
@@ -111,17 +114,8 @@ public static class CommandRegistry
     /// No command has a <c>-v</c> of its own; after the first positional it is the command's
     /// (a burn reason, <c>run</c>'s child command line), as for <c>--help</c>.
     /// </summary>
-    private static bool HasGlobalFlagAmongOptions(string[] commandArgs)
-    {
-        foreach (var arg in commandArgs)
-        {
-            if (arg is "-v" or "--verbose")
-                return true;
-            if (!arg.StartsWith('-'))
-                return false;
-        }
-        return false;
-    }
+    private static bool HasGlobalFlagAmongOptions(string[] commandArgs) =>
+        AmongLeadingOptions(commandArgs, "-v", "--verbose");
 
     /// <summary>
     /// `--help`/`-h` print a command's usage and never run it (#177: `init --help` used to
@@ -130,11 +124,16 @@ public static class CommandRegistry
     /// "-h", not exit 0 without burning), and for `run` everything from the child command on
     /// is the child's command line (`run curl --help` runs `curl --help`).
     /// </summary>
-    private static bool AsksForHelp(string[] commandArgs)
+    private static bool AsksForHelp(string[] commandArgs) =>
+        AmongLeadingOptions(commandArgs, "--help", "-h");
+
+    /// <summary>Whether <paramref name="first"/> or <paramref name="second"/> (compared ordinally) is among the
+    /// options before the first positional argument: the scan stops at the first argument without a leading '-'.</summary>
+    private static bool AmongLeadingOptions(string[] commandArgs, string first, string second)
     {
         foreach (var arg in commandArgs)
         {
-            if (arg is "--help" or "-h")
+            if (arg == first || arg == second)
                 return true;
             if (!arg.StartsWith('-'))
                 return false;

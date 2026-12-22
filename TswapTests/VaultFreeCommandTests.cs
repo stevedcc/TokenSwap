@@ -96,11 +96,9 @@ public class VaultFreeCommandTests
     /// <see cref="VaultCommand_WithoutAHomeFolder_SaysItCannotDetermineTheConfigFolder"/>: on macOS .NET finds Application
     /// Support without HOME, so the run would reach the real user's folder.
     /// </summary>
-    [LinuxFact("only there does a missing HOME leave no config folder")]
+    [LinuxNonRootFact("a missing HOME leaves no config folder on Linux only, and extract refuses root before it looks for one")]
     public void Extract_WithoutAHomeFolder_ReadsNoConfigFolder()
     {
-        if (Environment.IsPrivilegedProcess)
-            return;
         var dir = Directory.CreateTempSubdirectory("tswap-vaultfree-extract-");
         var harden = TswapCli.Commands.ExtractCommand.Harden;
         TswapCli.Commands.ExtractCommand.Harden = _ => { };

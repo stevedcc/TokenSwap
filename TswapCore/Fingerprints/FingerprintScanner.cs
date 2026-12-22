@@ -357,17 +357,7 @@ public sealed class FingerprintScanner
                 unique[at] = hit;
         }
         List<FingerprintHit> deduplicated = [.. unique.Select(static h => h.Hit)];
-        deduplicated.Sort(static (x, y) =>
-        {
-            var cmp = x.Start.CompareTo(y.Start);
-            if (cmp != 0) return cmp;
-            cmp = y.Length.CompareTo(x.Length);
-            if (cmp != 0) return cmp;
-            cmp = string.CompareOrdinal(x.Name, y.Name);
-            if (cmp != 0) return cmp;
-            cmp = x.IsPrevious.CompareTo(y.IsPrevious);
-            return cmp != 0 ? cmp : x.Kind.CompareTo(y.Kind);
-        });
+        deduplicated.Sort(FingerprintHit.ScanOrder);
         // Brief T30: the state keeps the raw hits (a carried one is filtered again against the next window,
         // where its right neighbour may be known); the filter runs before the equal-span dedupe.
         var kept = deduplicated;
@@ -735,7 +725,7 @@ public sealed class FingerprintScanner
     // ── character classes ────────────────────────────────────────────────────────────
 
     /// <summary>The whitespace <see cref="SecretVariants"/> strips: CR, LF, space, tab.</summary>
-    private static bool IsWhitespace(char c) => c is '\r' or '\n' or ' ' or '\t';
+    private static bool IsWhitespace(char c) => SecretVariants.IsStrippedWhitespace(c);
 
     private static bool IsWhitespaceFree(char c) => !IsWhitespace(c);
 

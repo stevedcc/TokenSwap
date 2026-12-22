@@ -73,6 +73,9 @@ public sealed partial class AgentServer : IAsyncDisposable
     private readonly SemaphoreSlim _unlockGate = new(1, 1);
     private readonly SemaphoreSlim _connectionSlots;
     private ITimer? _expiry;
+
+    /// <summary>The timeout, from the server's creation: the wall-clock deadline or its length elapsed, whichever is first.</summary>
+    private readonly TimeoutBound? _timeout;
     private int _open;
     private int _refused;
     private int _stopState;
@@ -80,6 +83,7 @@ public sealed partial class AgentServer : IAsyncDisposable
     private AgentServer(AgentServerOptions options, Socket? listener, FileStream? lockFile, string? pipeName)
     {
         _options = options;
+        _timeout = options.ExpiresAt is { } deadline ? new TimeoutBound(options.Time, deadline) : null;
         _listener = listener;
         _lock = lockFile;
         _pipeName = pipeName;
@@ -251,14 +255,56 @@ public sealed partial class AgentServer : IAsyncDisposable
         if (OperatingSystem.IsLinux() && !PeerIdentity.ProcMounted())
             _options.Log(PeerIdentity.NoProcAgentMessage);
         _ = Task.Run(_pipeName is null ? AcceptSocketsAsync : AcceptPipesAsync);
-        if (_options.ExpiresAt is { } deadline)
+        if (_options.ExpiresAt is not null)
         {
-            var due = deadline - _options.Time.GetUtcNow();
-            if (due <= TimeSpan.Zero)
-                BeginStop();
-            else
-                _expiry = _options.Time.CreateTimer(_ => BeginStop(), null, due, Timeout.InfiniteTimeSpan);
+            if (StopIfPastDeadline())
+                return;
+            // Armed only once the field is set: the tick re-arms through it.
+            _expiry = _options.Time.CreateTimer(_ => ExpiryTick(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            ExpiryTick();
         }
+    }
+
+    /// <summary>How often, at least, the deadline is compared with the clock.</summary>
+    internal static readonly TimeSpan ExpiryCheckInterval = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// The deadline is wall-clock time, and a timer's clock stops while the machine sleeps: so the timer never
+    /// waits longer than <see cref="ExpiryCheckInterval"/>, and each tick asks the <see cref="TimeoutBound"/> (the
+    /// deadline, or the timeout's length elapsed: a wall clock set back can't extend it).
+    /// </summary>
+    private void ExpiryTick()
+    {
+        if (_stopping.IsCancellationRequested || _timeout is not { } timeout)
+            return;
+        var remaining = timeout.Remaining;
+        if (remaining <= TimeSpan.Zero)
+        {
+            BeginStop();
+            return;
+        }
+        try
+        {
+            _expiry?.Change(remaining < ExpiryCheckInterval ? remaining : ExpiryCheckInterval, Timeout.InfiniteTimeSpan);
+        }
+        catch (ObjectDisposedException)
+        {
+            // Stopped meanwhile.
+        }
+    }
+
+    /// <summary>
+    /// True when the agent has stopped or its timeout has ended (<see cref="TimeoutBound"/>); in the second case it
+    /// stops now, as the timer would have (which may not have fired yet after a suspend).
+    /// </summary>
+    private bool StopIfPastDeadline()
+    {
+        if (_stopping.IsCancellationRequested)
+            return true;
+        if (_timeout is not { Ended: true })
+            return false;
+        BeginStop();
+        return true;
     }
 
     // ------------------------------------------------------------------ Unix sockets
@@ -436,8 +482,12 @@ public sealed partial class AgentServer : IAsyncDisposable
         switch ((AgentOp)request.Op)
         {
             case AgentOp.Status:
-                await SendAsync(stream, AgentStatus.Ok,
-                    AgentProtocol.EncodeStatusPayload(_options.ExpiresAt, (uint)RefusedPeers)).ConfigureAwait(false);
+                // A request like any other: past the timeout the agent stops and says so, never an expiry in the past.
+                if (StopIfPastDeadline())
+                    await SendAsync(stream, AgentStatus.Expired, []).ConfigureAwait(false);
+                else
+                    await SendAsync(stream, AgentStatus.Ok,
+                        AgentProtocol.EncodeStatusPayload(_options.ExpiresAt, (uint)RefusedPeers)).ConfigureAwait(false);
                 break;
             case AgentOp.Stop:
                 await SendAsync(stream, AgentStatus.Ok, []).ConfigureAwait(false);
@@ -466,7 +516,7 @@ public sealed partial class AgentServer : IAsyncDisposable
         }
         try
         {
-            if (_stopping.IsCancellationRequested)
+            if (StopIfPastDeadline())
             {
                 await SendAsync(stream, AgentStatus.Expired, []).ConfigureAwait(false);
                 return;
@@ -490,12 +540,17 @@ public sealed partial class AgentServer : IAsyncDisposable
             }
             catch (Exception ex)
             {
-                await SendAsync(stream, AgentStatus.HardwareFailed, Encoding.UTF8.GetBytes(SafeMessage(ex))).ConfigureAwait(false);
+                // The deadline may have passed while the unlock was at the hardware: then the agent stops, as on success.
+                if (StopIfPastDeadline())
+                    await SendAsync(stream, AgentStatus.Expired, []).ConfigureAwait(false);
+                else
+                    await SendAsync(stream, ex is Vault.SlotPublicKeyMismatchException ? AgentStatus.KeyringAltered : AgentStatus.HardwareFailed,
+                        Encoding.UTF8.GetBytes(SafeMessage(ex))).ConfigureAwait(false);
                 return;
             }
             try
             {
-                if (_stopping.IsCancellationRequested)
+                if (StopIfPastDeadline())
                     await SendAsync(stream, AgentStatus.Expired, []).ConfigureAwait(false);
                 else if (key.Length != AgentProtocol.VaultKeySize)
                     await SendAsync(stream, AgentStatus.HardwareFailed, "The agent's unlock returned no vault key."u8.ToArray())

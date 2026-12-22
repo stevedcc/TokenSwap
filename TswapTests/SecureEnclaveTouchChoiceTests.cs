@@ -37,17 +37,11 @@ public class SecureEnclaveTouchChoiceTests : IDisposable
 
     private FleetMachine Mac() => Machine("mac", secureEnclave: RandomNumberGenerator.GetBytes(32));
 
-    private static string RecoveryKeyFrom(string initOutput)
-    {
-        var lines = initOutput.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
-        return lines[lines.IndexOf("Recovery Private Key (base64):") + 1];
-    }
-
     /// <summary>A TPM router with a recovery slot and one secret; returns the recovery key.</summary>
     private (FleetMachine Router, string RecoveryKey) Router()
     {
         var router = Machine("router", tpm: RandomNumberGenerator.GetBytes(32));
-        var key = RecoveryKeyFrom(router.Ok("", "init", "--tpm"));
+        var key = RecordVaultTestSupport.RecoveryKeyFrom(router.Ok("", "init", "--tpm"));
         router.Ok("router-pw\nrouter-pw\n", "add", "router");
         return (router, key);
     }
@@ -242,12 +236,9 @@ public class SecureEnclaveTouchChoiceTests : IDisposable
         Assert.False(mac.Config.RequiresTouch);
     }
 
-    [Fact]
+    [NonRootFact]
     public void Recover_WarnsBeforeTheSudoCheck()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // the refusal can't happen when this process is privileged (Windows CI)
-
         var (router, recoveryKey) = Router();
         var mac = Mac();
         router.CopyVaultTo(mac);

@@ -1,5 +1,6 @@
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using TswapCore;
 using TswapCore.Broker;
@@ -15,6 +16,7 @@ public sealed class BrokerManualClock : TimeProvider
     private readonly Lock _gate = new();
     private readonly List<ManualTimer> _timers = [];
     private DateTimeOffset _now = new(2026, 10, 30, 12, 0, 0, TimeSpan.Zero);
+    private TimeSpan _asleep;
 
     public override DateTimeOffset GetUtcNow()
     {
@@ -24,7 +26,11 @@ public sealed class BrokerManualClock : TimeProvider
 
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
-    public override long GetTimestamp() => GetUtcNow().UtcTicks;
+    public override long GetTimestamp()
+    {
+        lock (_gate)
+            return (_now - _asleep).UtcTicks;
+    }
 
     /// <summary>
     /// Every timer's callback, disposed or not, in creation order: a test can fire one late, as a real timer's
@@ -99,6 +105,36 @@ public sealed class BrokerManualClock : TimeProvider
         }
         foreach (var t in due)
             t.Fire();
+    }
+
+    /// <summary>
+    /// A system suspend: the wall clock moves on, but no timer comes any nearer to firing and the timestamp
+    /// stands still (timers and timestamps run on a clock that stops while the machine sleeps).
+    /// </summary>
+    public void Suspend(TimeSpan by)
+    {
+        lock (_gate)
+        {
+            _now += by;
+            _asleep += by;
+            foreach (var t in _timers)
+                t.Due += by;
+        }
+    }
+
+    /// <summary>
+    /// The wall clock is set back (by hand, or by a time sync): no timer moves and the timestamp runs on, since both
+    /// are on a clock nobody can set.
+    /// </summary>
+    public void SetBack(TimeSpan by)
+    {
+        lock (_gate)
+        {
+            _now -= by;
+            _asleep -= by;
+            foreach (var t in _timers)
+                t.Due -= by;
+        }
     }
 
     private sealed class ManualTimer(BrokerManualClock clock, TimerCallback callback, object? state) : ITimer
@@ -505,4 +541,11 @@ public sealed class BrokerHarness : IAsyncDisposable
         if (Directory.Exists(Root))
             Directory.Delete(Root, true);
     }
+}
+
+/// <summary>JSON spelling for the broker tests that write a <c>broker.json</c> by hand.</summary>
+internal static class BrokerJson
+{
+    /// <summary><paramref name="s"/> as a JSON string, quotes included.</summary>
+    public static string J(string s) => JsonSerializer.Serialize(s);
 }

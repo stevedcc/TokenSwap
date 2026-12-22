@@ -107,6 +107,26 @@ public static class RecoverySlotWrap
     }
 
     /// <summary>
+    /// Makes a new recovery keypair and wraps <paramref name="vaultKey"/> to it (<see cref="Wrap"/>). The private key
+    /// is the caller's to show once and zero; if the wrap throws, it is zeroed here, as nothing else holds it.
+    /// </summary>
+    public static (byte[] RecoveryPrivateKey, byte[] EphemeralPublicKey, byte[] Wrapped) WrapToNewKey(
+        byte[] vaultKey, byte formatVersion, byte[] vaultId, byte k, byte[] slotId)
+    {
+        var recovery = SlotKeyPair.Generate();
+        try
+        {
+            var (ephemeralPublicKey, wrapped) = Wrap(vaultKey, recovery.PublicKey, formatVersion, vaultId, k, slotId);
+            return (recovery.PrivateKey, ephemeralPublicKey, wrapped);
+        }
+        catch
+        {
+            ReleasedSecrets.Zero("new recovery private key", recovery.PrivateKey);
+            throw;
+        }
+    }
+
+    /// <summary>
     /// Recovers <c>K_v</c> given <paramref name="recoveryPrivateKey"/> (the credential only the
     /// user holds — never persisted anywhere by tswap) and the on-disk recovery slot's
     /// <paramref name="ephemeralPublicKey"/> (<see cref="Slot.PublicKey"/>) and

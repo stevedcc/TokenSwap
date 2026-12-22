@@ -38,15 +38,9 @@ public class RecoveryKeyTests : IDisposable
         return m;
     }
 
-    private static string RecoveryKeyFrom(string initOutput)
-    {
-        var lines = initOutput.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
-        return lines[lines.IndexOf("Recovery Private Key (base64):") + 1];
-    }
-
     private void RouterVault()
     {
-        _recoveryKey = RecoveryKeyFrom(_router.Ok("", "init", "--tpm"));
+        _recoveryKey = RecordVaultTestSupport.RecoveryKeyFrom(_router.Ok("", "init", "--tpm"));
         _router.Ok("router-pw\nrouter-pw\n", "add", "router");
     }
 
@@ -257,7 +251,7 @@ public class RecoveryKeyTests : IDisposable
         _keys.Challenges.Clear();
         var before = _router.ConfigText;
         var backups = _router.Backups;
-        var anotherVaultsKey = RecoveryKeyFrom(Machine("other", tpm: RandomNumberGenerator.GetBytes(32)).Ok("", "init", "--tpm"));
+        var anotherVaultsKey = RecordVaultTestSupport.RecoveryKeyFrom(Machine("other", tpm: RandomNumberGenerator.GetBytes(32)).Ok("", "init", "--tpm"));
 
         string[] inputs =
         [
@@ -397,12 +391,9 @@ public class RecoveryKeyTests : IDisposable
         Assert.Equal(configText, _router.ConfigText);
     }
 
-    [Fact]
+    [NonRootFact]
     public void Recover_WithoutSudo_IsRefused()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // only meaningful when this process is unprivileged (see SlotCommandTests)
-
         RouterVault();
         _router.Sudo = false;
         _keys.PluggedIn = [SerialA];

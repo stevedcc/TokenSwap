@@ -205,11 +205,9 @@ public sealed class VaultMergeTests : IDisposable
         Assert.Equal("v", _home.Get("s"));
     }
 
-    [Fact]
+    [NonRootFact]
     public void WithoutSudo_IsRefused()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // only meaningful when this process is unprivileged (Windows CI runs elevated; see SlotCommandTests)
         LaptopCopiesTheFolder();
         _home.Sudo = false;
 

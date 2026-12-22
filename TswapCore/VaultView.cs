@@ -207,7 +207,8 @@ public sealed class VaultView(RecordVaultStore store, byte[] vaultKey, TextWrite
     /// Records decoded whole because they have a format 2 file, so far: the count the format 2
     /// warning reports. After <see cref="LoadAll"/> with <see cref="FormatTwoRecords.Decode"/>, that
     /// load's count (every later read of such a record is one of them); otherwise the distinct
-    /// format 2 records opened one at a time.
+    /// format 2 records opened one at a time. Still readable after <see cref="Dispose"/> (<c>run</c> disposes the
+    /// view before its child starts and reports the count after it).
     /// </summary>
     public int FormatTwoDecoded =>
         _metadata is not null && _loadedWith == FormatTwoRecords.Decode ? _metadata.FormatTwoDecoded : _formatTwoFiles.Count;

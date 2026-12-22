@@ -69,16 +69,10 @@ internal sealed class SlotAddHardwareScenarios : IDisposable
 
     public string[] Add(params string[] more) => ["slot", "add", .. Flags, .. more];
 
-    private static string RecoveryKeyFrom(string initOutput)
-    {
-        var lines = initOutput.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
-        return lines[lines.IndexOf("Recovery Private Key (base64):") + 1];
-    }
-
     /// <summary><c>init --yubikey --no-password</c> with key A, then <c>create alpha</c>; returns the recovery key.</summary>
     public string YubiKeyVault()
     {
-        var key = RecoveryKeyFrom(M.Ok("", "init", "--yubikey", "--no-password"));
+        var key = RecordVaultTestSupport.RecoveryKeyFrom(M.Ok("", "init", "--yubikey", "--no-password"));
         M.Ok("", "create", "alpha");
         return key;
     }
@@ -100,13 +94,13 @@ internal sealed class SlotAddHardwareScenarios : IDisposable
         string key;
         if (password)
         {
-            key = RecoveryKeyFrom(M.Ok(Password + "\n" + Password + "\n", ["init", .. Flags, "--password"]));
+            key = RecordVaultTestSupport.RecoveryKeyFrom(M.Ok(Password + "\n" + Password + "\n", ["init", .. Flags, "--password"]));
             var (exit, _, err) = M.RunOnTerminal(Password + "\n", "create", "alpha");
             Assert.True(exit == 0, err);
         }
         else
         {
-            key = RecoveryKeyFrom(M.Ok("", ["init", .. Flags, "--no-password"]));
+            key = RecordVaultTestSupport.RecoveryKeyFrom(M.Ok("", ["init", .. Flags, "--no-password"]));
             M.Ok("", "create", "alpha");
         }
         return key;
@@ -515,9 +509,6 @@ internal sealed class SlotAddHardwareScenarios : IDisposable
 
     public void WithoutSudo_Refused()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // only meaningful when this process is unprivileged (see SlotCommandTests)
-
         YubiKeyVault();
         var before = Snapshot();
         M.Sudo = false;

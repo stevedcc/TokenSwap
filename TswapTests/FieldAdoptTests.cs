@@ -65,11 +65,9 @@ public sealed class FieldAdoptTests : IDisposable
 
     // ------------------------------------------------------------------ the adopt
 
-    [Fact]
+    [NonRootFact]
     public void FieldAdopt_WithoutSudo_Refused()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // the refusal can't happen in a privileged process (Windows CI runs elevated)
         PlantBurnedUsername();
         _m.Sudo = false;
 
@@ -481,11 +479,9 @@ public sealed class FieldAdoptTests : IDisposable
         Assert.Equal(Username, FieldsOf("b").Get("username")!.Value);
     }
 
-    [Fact]
+    [NonRootFact]
     public void FieldAdopt_TwoGroupsWithoutSudo_Refused()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // the refusal can't happen in a privileged process (Windows CI runs elevated)
         PlantHolders("u1", "u2");
         _m.Sudo = false;
 

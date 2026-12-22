@@ -1,4 +1,5 @@
 using System.Text;
+using TswapTests.Docs;
 using Xunit;
 
 namespace TswapTests;
@@ -29,14 +30,6 @@ public class SecureEnclaveFactoryScanTests
         [Shim] = ["TswapCore/Vault/SecureEnclaveHardwareService.cs", "TswapCore/Vault/Interop/AppleSecureEnclaveInterop.cs"],
     };
 
-    private static string RepoRoot()
-    {
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-            if (File.Exists(Path.Combine(dir.FullName, "TokenSwap.slnx")))
-                return dir.FullName;
-        throw new InvalidOperationException("TokenSwap.slnx not found above " + AppContext.BaseDirectory);
-    }
-
     private static IEnumerable<string> NonTestSources(string root) =>
         Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories)
             .Select(f => Path.GetRelativePath(root, f).Replace('\\', '/'))
@@ -48,7 +41,7 @@ public class SecureEnclaveFactoryScanTests
     [InlineData(Shim)]
     public void TheSecureEnclaveServiceAndShim_AreNamedInCodeOnlyByTheFactoryAndTheServiceItself(string name)
     {
-        var root = RepoRoot();
+        var root = MarkdownLinks.RepoRoot();
         var sources = NonTestSources(root).ToList();
         Assert.Contains("TswapCli/HardwareServices.cs", sources); // the scan sees the sources at all
 
@@ -65,7 +58,7 @@ public class SecureEnclaveFactoryScanTests
     [Fact]
     public void ASimulatedSecureEnclave_IsBuiltInCodeOnlyByTheFactory()
     {
-        var root = RepoRoot();
+        var root = MarkdownLinks.RepoRoot();
 
         var offenders = NonTestSources(root)
             .Where(f => f != "TswapCli/HardwareServices.cs")
@@ -95,7 +88,7 @@ public class SecureEnclaveFactoryScanTests
     [Fact]
     public void TheRealActAs_ThrowsOnlyOwnerSwitchException()
     {
-        var source = StripCommentsAndLiterals(File.ReadAllText(Path.Combine(RepoRoot(), "TswapCore/FileOwnership.cs")));
+        var source = StripCommentsAndLiterals(File.ReadAllText(Path.Combine(MarkdownLinks.RepoRoot(), "TswapCore/FileOwnership.cs")));
         var start = source.IndexOf("public unsafe IDisposable ActAs(", StringComparison.Ordinal);
         var end = source.IndexOf("private sealed class Identity", start, StringComparison.Ordinal);
         Assert.True(start >= 0 && end > start, "UnixOwnership.ActAs not found");
@@ -108,7 +101,7 @@ public class SecureEnclaveFactoryScanTests
     [Fact]
     public void TheFactory_StillBuildsTheService_SoTheScanWatchesTheRightName()
     {
-        var factory = File.ReadAllText(Path.Combine(RepoRoot(), "TswapCli/HardwareServices.cs"));
+        var factory = File.ReadAllText(Path.Combine(MarkdownLinks.RepoRoot(), "TswapCli/HardwareServices.cs"));
 
         Assert.True(NamesInCode(factory, "new " + Service + "("));
     }

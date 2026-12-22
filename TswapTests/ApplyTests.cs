@@ -274,11 +274,9 @@ public sealed class ApplySudoTests : IDisposable
         return template;
     }
 
-    [Fact]
+    [NonRootFact]
     public void Apply_WithoutSudo_RefusedNamingRunForm()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // only meaningful when this process is unprivileged (Windows CI runs elevated; see SlotCommandTests)
         var template = Template();
         _m.Sudo = false;
 

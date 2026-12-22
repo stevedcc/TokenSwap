@@ -1,10 +1,10 @@
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using TswapCore.Broker;
 using TswapCore.Broker.SshAgent;
 using Xunit;
 using Xunit.Abstractions;
+using static TswapTests.BrokerJson;
 
 namespace TswapTests;
 
@@ -21,8 +21,6 @@ public class BrokerUnlockBudgetTests(ITestOutputHelper output) : IAsyncLifetime
     public Task InitializeAsync() => Task.CompletedTask;
 
     public async Task DisposeAsync() => await _h.DisposeAsync();
-
-    private static string J(string s) => JsonSerializer.Serialize(s);
 
     /// <summary>Fills <paramref name="socket"/>'s budget (or part of it) with attempts, each allowed first.</summary>
     private static void Attempts(BrokerUnlockGuard guard, string socket, int count)

@@ -182,6 +182,12 @@ Brief T74 (#498, #499). What protects a machine's slot request between `slot req
 - **`slot accept` deletes the approve file it read**, and every `approve.json` kept in
   `<config folder>/enrol/`, once it has joined; `slot request` deletes the kept ones too. Copies
   elsewhere are yours to delete.
+- **What else the approve file carries is not bound to the wrap.** Its copy of the vault's
+  `vault-password` file and its list of the vault's other slots are outside the `K_v` wrap's associated
+  data. `slot accept` refuses a `vault-password` copy (in the approve file, or already in the target
+  folder) whose key check doesn't match the `K_v` it unwrapped, before it writes anything. The slot
+  list is taken as it comes, so `slot accept` prints how many slots this copy's keyring has now and
+  warns when no recovery slot is among them: a list edited on the way could drop it.
 - **The password at accept.** A password slot's `slot accept` can no longer check the password against
   the vault's verifier before the device sees it: the verifier needs `K_v`, and `K_v` now needs the
   unsealed key. A mistyped password at accept therefore counts once against a TPM's dictionary-attack
@@ -227,7 +233,7 @@ deployment.
 | Network interception | Once a secret is passed to a legitimate program (e.g., `psql`, `rclone`), tswap has no control over how that program transmits it |
 | Another process holding the YubiKey lock | The lock that makes tswap commands take turns at the key (`~/.cache/tswap/yubikey.lock`) is a courtesy between one user's tswap processes, not a boundary: any process running as you can hold it (your tswap commands then wait and time out after 60 s), another user's tswap doesn't take yours, and a program that doesn't take it (ykman, a browser, an older tswap) can still interrupt a command (then the cut-short or busy text). A lock file owned by root (only if your home is root's) is no wedge either: your tswap warns and runs without the lock, but without its protection |
 | Silencing the touch notice | The acknowledged postures live in `config.json`, writable by any process running as you; the changed-posture notice is advisory. `tswap slots` shows each slot's recorded posture: a YubiKey's from its slot, a Secure Enclave's from `config.json` |
-| Brute-force on encrypted vault | A record vault's key is random (256 bits) and wrapped per slot. A classic vault (`secrets.json.enc`): AES-256-GCM + PBKDF2 (100k iterations) raises the cost, but the file could be attacked offline if both the file and the XOR share (in `config.json`) are obtained without a YubiKey |
+| Brute-force on encrypted vault | The key of a vault created as a record vault is random (256 bits) and wrapped per slot. A vault converted from a classic two-YubiKey XOR vault (`migrate --to-records`) keeps its derived key, wrapped per slot from then on; the config backup the conversion leaves still gives that key with either original YubiKey ([upgrading](upgrading-from-0.1.md#what-the-conversion-does)). A classic vault (`secrets.json.enc`): AES-256-GCM + PBKDF2 (100k iterations) raises the cost, but the file could be attacked offline if both the file and the XOR share (in `config.json`) are obtained without a YubiKey |
 
 ### Who can read a secret `run` hands to a command
 
@@ -335,13 +341,18 @@ Limits of reading metadata only:
   merge uses, is unchanged.
 - Strings are not zeroed: a value `get` or `apply` prints lives in memory as a string until the
   process exits, as before (there are just fewer of them).
+- The vault key a command unlocked is zeroed when the command ends, whatever opened the vault (TPM,
+  YubiKey, Secure Enclave, security key or the agent); `run` zeroes it earlier, just before its child
+  starts. The buffers the unlock itself went through on the way to that key (the slot's key, its
+  unwrapped payload and the slot's private key) are zeroed as soon as the vault key is out of them.
+  All of this is best effort in a managed runtime, which may have moved a buffer before it was zeroed.
 
 ### What `run` masks
 
 `run` masks its own substituted and `--env` values in every form it wrote (as before), and since 0.3 every other
 value version in the vault that has fingerprints, by those fingerprints alone: during the child run
 only the substituted values, the fingerprints and the fingerprint key are in memory, not the rest of
-the vault. Records that can't be matched (format 2 records, a version without fingerprints, an
+the vault, and not the vault key, which `run` zeroes just before the child starts. Records that can't be matched (format 2 records, a version without fingerprints, an
 unreadable record) are counted in a warning printed before the child starts and again after it
 exits; `run` keeps working (owner decision).
 
@@ -495,7 +506,11 @@ redacts every form it wrote (plain, quoted, base64 and base64url, and for a mult
 YAML-escaped as a program re-serialising the file prints it (escapes applied twice and YAML line folding excepted,
 #539, #543), from the output, overwrites the copy with zeros and deletes the folder when the
 command ends, also after Ctrl+C, and removes stale folders of crashed runs at the next `run` with a
-file token. Before anything is written, `run` refuses a command with a printer, encoder, copier,
+file token. Only a copy that is still a plain file with its one name is overwritten: one the command
+replaced with a link (symbolic or hard) or gave a second name is only removed, so tswap never
+writes zeros over another file through it (and a second name the command made keeps the filled content).
+That holds on Linux and macOS, where the check is made on the opened file; on Windows only a reparse point
+(a symbolic link or junction) is left alone, checked just before the open, and a hard link is not detected. Before anything is written, `run` refuses a command with a printer, encoder, copier,
 shell or interpreter as any word (`cat`, `cp`, `base64`, `sh`, `python`, … see the blocklist in
 `Validation.cs`); `install` is refused only as the program (also behind a wrapper such as `nice`,
 or as the command of `find -exec`, `-execdir`, `-ok` or `-okdir`), so `helm install` works. The check runs again on what the
@@ -1073,6 +1088,10 @@ Setting the password up, and the agent that holds it: [vault-password-and-agent.
   (`tpm2_changeauth -c lockout file:-`, as root, with the new lockout password on stdin, sets one,
   and affects every program that uses the TPM; `file:-` keeps the password out of the process list
   and shell history, where an argument would show it).
+- **Linux: which TPM.** tswap uses the TPM device (`/dev/tpmrm0`, else `/dev/tpm0`) and never falls back to a
+  simulator's socket. A `TPM2TOOLS_TCTI` in your environment is still followed, so if it names a simulator or another
+  non-device transport, tswap warns that keys sealed through it are not protected by this machine's TPM
+  ([details](design/hardware-backends.md#linux-tpm-implemented-verified-on-a-software-simulator-and-on-a-physical-intel-ptt)).
 
 ## Fields: plain, visible data
 
@@ -1194,6 +1213,16 @@ How to share one, and the merge rules: [multi-machine.md](multi-machine.md#shari
   folder sees hashed record names with burn and conflict times; a backup of the config folder holds the vault's
   wrapped key material (the seen keyring). A resurrected deleted secret is still handed out by `run`, `get` and the
   broker, with the warning.
+- **An altered keyring:** two things in a keyring are refused, whoever wrote them.
+  - A slot id that is in it more than once: the keyring can't be read (in a `slot approve` file too, before
+    anything is written). Restore the keyring from a backup or another machine's copy.
+  - A slot whose public key in the keyring isn't the one that belongs to the private key the slot unwraps to:
+    the unlock stops there: nothing further is tried or asked for (a password slot has already asked for its
+    password, since the check needs the unwrapped key). Nothing else authenticates
+    that public key, and a later re-wrap of the vault key would go to it.
+  - Not detected: the check is made by a machine that opens the slot, when it opens it. A changed public key on
+    a slot this machine can't open (another machine's, another YubiKey's) is not noticed here; the rolled-back-files
+    check above warns of a changed slot only on a machine that saw the keyring before.
 - **Export and import** keep the single-file encrypted format. An export is a snapshot of the
   current values, burn state and fields (no deletes, no history, no removed fields). Importing into
   a record-store vault writes each secret as a new version, so importing an old export **can bring

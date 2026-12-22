@@ -4,6 +4,7 @@ using TswapCore;
 using TswapCore.Keyring;
 using Xunit;
 using static TswapTests.DiscardedFleet;
+using static TswapTests.TextCount;
 
 namespace TswapTests;
 
@@ -22,8 +23,6 @@ public sealed class DiscardedScenarioTests : IDisposable
     private FleetMachine B => _f.B;
 
     private static string Lf(string text) => text.ReplaceLineEndings("\n");
-
-    private static int Count(string text, string part) => text.Split(part).Length - 1;
 
     private void Folded(string name = X)
     {

@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using TswapCore;
+using TswapTests.Docs;
 using Xunit;
 
 namespace TswapTests;
@@ -91,7 +92,7 @@ public sealed class BannerAlignmentTests : IDisposable
     [Fact]
     public void NoBannerIsWrittenByHand_OutsideTheHelper()
     {
-        var cli = Path.Combine(Docs.MarkdownLinks.RepoRoot(), "TswapCli");
+        var cli = Path.Combine(MarkdownLinks.RepoRoot(), "TswapCli");
         var helper = Path.Combine(cli, "Banner.cs");
         Assert.True(File.Exists(helper), helper);
         var separator = Path.DirectorySeparatorChar;

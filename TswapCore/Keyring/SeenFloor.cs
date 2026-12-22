@@ -191,7 +191,7 @@ public static class SeenFloor
     }
 
     /// <summary>A stamp's machine: the first 8 hex of its origin.</summary>
-    public static string Machine(Stamp stamp) => Convert.ToHexStringLower(stamp.Origin)[..8];
+    public static string Machine(Stamp stamp) => ShortId.Of(stamp.Origin);
 
     /// <summary>R-3: the short file form, <c>3f2a…c9</c>.</summary>
     public static string ShortFile(string fileName) => $"{fileName[..4]}…{fileName[^2..]}";

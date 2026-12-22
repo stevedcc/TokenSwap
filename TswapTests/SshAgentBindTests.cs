@@ -127,9 +127,8 @@ public static class SshBindMessages
 /// <c>a</c> (Ed25519, X only), <c>b</c> (ECDSA, Y only), <c>r</c> (RSA 3072, X only); key <c>c</c>
 /// (Ed25519, X) only on socket <c>other</c>. Every refusal is checked to cost no unlock.
 /// </summary>
-public class SshAgentBindTests(Xunit.Abstractions.ITestOutputHelper output) : IAsyncLifetime
+public class SshAgentBindTests : IAsyncLifetime
 {
-    private readonly Xunit.Abstractions.ITestOutputHelper _output = output;
     private readonly SshAgentHarness _h = new();
     private static readonly TestHostKey X = TestHostKey.NewEd25519();
     private static readonly TestHostKey Y = TestHostKey.NewEcdsa();

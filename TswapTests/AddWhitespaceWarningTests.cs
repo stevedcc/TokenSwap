@@ -93,6 +93,8 @@ public sealed class AddWhitespaceWarningTests : IDisposable
 
         var (_, stdout, err) = Add("s", Value);
 
+        // The warning is there: without this, the absences below would also hold if it were never printed.
+        Assert.Equal(Warning("s") + Environment.NewLine, err);
         foreach (var leak in new[] { Value, Value.Trim(), "Zq7", Value.Length.ToString(), (Value.Length - 1).ToString() })
         {
             Assert.DoesNotContain(leak, err);

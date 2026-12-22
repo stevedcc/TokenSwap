@@ -5,6 +5,7 @@ using TswapCore.Keyring;
 using TswapCore.Totp;
 using Xunit;
 using static TswapTests.DiscardedFleet;
+using static TswapTests.TextCount;
 using static TswapTests.Totp.OtpNetContractTests;
 
 namespace TswapTests;
@@ -552,8 +553,6 @@ public sealed class DiscardedTokenTests : IDisposable
         Assert.Equal("missing", doc.RootElement.GetProperty("results")[0].GetProperty("status").GetString());
         Assert.Equal(0, doc.RootElement.GetProperty("ok").GetInt32());
     }
-
-    private static int Count(string text, string part) => text.Split(part).Length - 1;
 
     // ── check and apply ─────────────────────────────────────────────────────────────
 

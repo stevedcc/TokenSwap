@@ -13,10 +13,9 @@ namespace TswapTests;
 /// agent sockets, agent sockets removed by a reload, load-time caps and duplicates, and the
 /// openssh-key-v1 / RSA parameter hardening.
 /// </summary>
-public class SshAgentHardeningTests(Xunit.Abstractions.ITestOutputHelper output) : IAsyncLifetime
+public class SshAgentHardeningTests : IAsyncLifetime
 {
     private readonly SshAgentHarness _h = new();
-    private readonly Xunit.Abstractions.ITestOutputHelper _output = output;
     private static readonly TestHostKey X = TestHostKey.NewEd25519();
     private static readonly byte[] KeyA = SshTestKeyMaker.Ed25519Pem(RandomNumberGenerator.GetBytes(32));
     private static readonly byte[] BlobA = SshTestKeyMaker.PublicBlob(KeyA);

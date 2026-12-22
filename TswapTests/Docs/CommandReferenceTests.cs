@@ -107,10 +107,7 @@ public class CommandReferenceTests
             """;
         Assert.Equal(["TSWAP_BY_CONST", "TSWAP_LITERAL", "XDG_AFTER_A_STRING"], CommandReference.EnvironmentVariablesRead([fixture]));
 
-        var sources = new[] { "TswapCli", "TswapCore" }
-            .SelectMany(d => Directory.EnumerateFiles(Path.Combine(Root, d), "*.cs", SearchOption.AllDirectories))
-            .Where(p => !p.Split(Path.DirectorySeparatorChar).Any(s => s is "bin" or "obj"))
-            .Select(File.ReadAllText);
+        var sources = ProductSource.Files(Root).Select(File.ReadAllText);
         var read = CommandReference.EnvironmentVariablesRead(sources)
             .Where(v => !v.StartsWith("TSWAP_TEST_", StringComparison.Ordinal)).ToHashSet();
         Assert.Contains("TSWAP_CONFIG_DIR", read); // the scan found something real
@@ -213,12 +210,9 @@ public class CommandReferenceTests
 
     private const string SudoRefusal = "command requires"; // "The '<name>' command requires sudo" (Windows: "an administrator prompt")
 
-    [UnixFact("the broker is Unix only, and Windows CI runs elevated")]
+    [UnixNonRootFact("the broker is Unix only, and RequireSudo lets root through, so its refusal can only be seen as a user")]
     public async Task SudoTableMatchesBehaviour()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // the refusal can't happen in a privileged process (AGENTS.md, sudo-refusal tests)
-
         var results = await SudoTableDrive.RunAllAsync();
 
         var rows = SudoTable(Page());

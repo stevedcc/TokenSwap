@@ -332,12 +332,10 @@ public class BrokerConfigTests : IDisposable
 
     // ------------------------------------------------------------------ fix round 1
 
-    [UnixFact]
+    [UnixNonRootFact]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public void UnreadableFile_IsACleanConfigError()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // root reads a 000 file anyway
         var path = BrokerConfigFile.PathIn(_dir);
         File.WriteAllText(path, ValidJson);
         File.SetUnixFileMode(path, UnixFileMode.None);

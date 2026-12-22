@@ -83,6 +83,9 @@ public sealed class BrokerPasswordState : IDisposable
     private readonly Action<string> _onFatal;
     private StretchedPassword? _held;
     private DateTimeOffset? _expiresAt;
+
+    /// <summary>The unlock's timeout: its wall-clock deadline or its length elapsed, whichever is first (null: none, or locked).</summary>
+    private Agent.TimeoutBound? _timeout;
     private bool _unlocked;
     private bool _locking;
     private bool _proofInFlight;
@@ -167,13 +170,22 @@ public sealed class BrokerPasswordState : IDisposable
     /// </summary>
     public IDisposable? TryEnter()
     {
+        int generation;
         lock (_gate)
         {
             if (!_unlocked || _locking)
                 return null;
-            _leases++;
-            return new Lease(this);
+            if (_timeout is not { Ended: true })
+            {
+                _leases++;
+                return new Lease(this);
+            }
+            generation = _generation;
         }
+        // Past the unlock's timeout by the clock, though its timer has not fired (its clock stops while the
+        // machine sleeps): locked, as if it had.
+        _ = ReturnToLockedCoreAsync("timeout", generation);
+        return null;
     }
 
     /// <summary>A copy of the held password for one unlock (ruling 4); the caller disposes it. Throws <see cref="BrokerLockedException"/> when nothing is held.</summary>
@@ -291,6 +303,7 @@ public sealed class BrokerPasswordState : IDisposable
             {
                 _held = candidate;
                 _expiresAt = expiresAt;
+                _timeout = expiresAt is { } deadline ? new Agent.TimeoutBound(_time, deadline) : null;
                 _unlocked = true;
                 EndProofLocked();
             }
@@ -301,17 +314,48 @@ public sealed class BrokerPasswordState : IDisposable
             EndProof();
             return false;
         }
-        if (expiresAt is { } deadline)
+        if (expiresAt is not null)
         {
-            var due = deadline - _time.GetUtcNow();
             // The callback names this unlock's generation: a timer whose callback still runs after Dispose (it was
-            // already queued) or that outlived a lock never ends a later unlock.
-            var timer = _time.CreateTimer(_ => _ = ReturnToLockedCoreAsync("timeout", arrivedGeneration), null,
-                due < TimeSpan.Zero ? TimeSpan.Zero : due, Timeout.InfiniteTimeSpan);
+            // already queued) or that outlived a lock never ends a later unlock. Armed only once the field is
+            // set: the tick re-arms through it.
+            var timer = _time.CreateTimer(_ => ExpiryTick(arrivedGeneration), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            bool current;
             lock (_gate)
-                _expiry = timer;
+            {
+                current = _unlocked && _generation == arrivedGeneration;
+                if (current)
+                    _expiry = timer;
+            }
+            if (current)
+                ExpiryTick(arrivedGeneration);
+            else
+                timer.Dispose(); // locked again meanwhile
         }
         return true;
+    }
+
+    /// <summary>How often, at least, an unlock's timeout is compared with the clock.</summary>
+    internal static readonly TimeSpan ExpiryCheckInterval = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// The timeout is wall-clock time, and a timer's clock stops while the machine sleeps: so the timer never
+    /// waits longer than <see cref="ExpiryCheckInterval"/>, and each tick compares the clock with the deadline.
+    /// </summary>
+    private void ExpiryTick(int generation)
+    {
+        lock (_gate)
+        {
+            if (generation != _generation || _expiry is not { } timer || _timeout is not { } timeout)
+                return;
+            var remaining = timeout.Remaining;
+            if (remaining > TimeSpan.Zero)
+            {
+                timer.Change(remaining < ExpiryCheckInterval ? remaining : ExpiryCheckInterval, Timeout.InfiniteTimeSpan);
+                return;
+            }
+        }
+        _ = ReturnToLockedCoreAsync("timeout", generation);
     }
 
     private void EndProof()
@@ -376,6 +420,7 @@ public sealed class BrokerPasswordState : IDisposable
                 held = _held;
                 _held = null;
                 _expiresAt = null;
+                _timeout = null;
                 _unlocked = false;
             }
             held?.Dispose();

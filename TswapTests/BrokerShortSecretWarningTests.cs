@@ -1,11 +1,11 @@
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using TswapCore.Broker;
 using TswapCore.Broker.SshAgent;
 using Xunit;
 using Xunit.Abstractions;
+using static TswapTests.BrokerJson;
 
 namespace TswapTests;
 
@@ -48,8 +48,6 @@ public class BrokerShortSecretWarningTests(ITestOutputHelper output) : IAsyncLif
     }
 
     private static int Warnings(BrokerHarness h) => Count(h.LogText.ToString(), " is shorter than ");
-
-    private static string J(string s) => JsonSerializer.Serialize(s);
 
     /// <summary>Routes <c>echo</c> and <c>echo2</c>, both with secret <c>{{name}}</c>, on lane1.</summary>
     private static string TwoRoutes(string upstream, string name = "tok") => $$$"""

@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using TswapCli;
 using TswapCore;
+using TswapTests.Docs;
 using Xunit;
 
 namespace TswapTests;
@@ -144,18 +145,10 @@ public sealed partial class StdinUtf8ReaderTests
     /// <summary>The two <c>CommandContext</c> prompts: there <c>Console</c> is its <see cref="IConsole"/> property.</summary>
     private const string CommandContextPrompt = "var input = Console.ReadLine()?.Trim();";
 
-    private static string RepoRoot()
-    {
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-            if (File.Exists(Path.Combine(dir.FullName, "TokenSwap.slnx")))
-                return dir.FullName;
-        throw new InvalidOperationException("TokenSwap.slnx not found above " + AppContext.BaseDirectory);
-    }
-
     [Fact]
     public void Source_StdinIsReadOnlyThroughTheConsoleSeam()
     {
-        var cli = Path.Combine(RepoRoot(), "TswapCli");
+        var cli = Path.Combine(MarkdownLinks.RepoRoot(), "TswapCli");
         var files = Directory.EnumerateFiles(cli, "*.cs", SearchOption.AllDirectories)
             .Select(f => Path.GetRelativePath(cli, f).Replace('\\', '/'))
             .Where(f => !f.Split('/').Any(part => part is "bin" or "obj"))

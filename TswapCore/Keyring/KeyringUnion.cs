@@ -27,7 +27,7 @@ public static class KeyringUnion
                 slots.Add(slot);
             else if (!SameSlot(here, slot))
                 throw new TswapException(
-                    $"Slot {Convert.ToHexStringLower(slot.SlotId)[..8]} in {secondName} differs from the slot with the same id " +
+                    $"Slot {ShortId.Of(slot.SlotId)} in {secondName} differs from the slot with the same id " +
                     "in this vault's keyring. Slots never change once written, so one of the copies is damaged or was tampered " +
                     "with; tswap won't pick one. Compare the copies, keep the right one, and move the other out of the vault folder.");
         }

@@ -113,23 +113,6 @@ public static class Redact
     }
 
     /// <summary>
-    /// Replaces secret values in <paramref name="line"/> with <c>[REDACTED: name]</c>.
-    /// Caller is responsible for ordering — pass values longest-first to prevent a shorter
-    /// value from clobbering a longer one that shares a prefix.
-    /// (Streaming subprocess redaction lives in the RedactingPty package; this helper
-    /// remains for single-line use.)
-    /// </summary>
-    public static string RedactLine(string line, IEnumerable<KeyValuePair<string, string>> secretValues)
-    {
-        foreach (var kvp in secretValues)
-        {
-            if (!string.IsNullOrEmpty(kvp.Value))
-                line = line.Replace(kvp.Value, $"[REDACTED: {kvp.Key}]");
-        }
-        return line;
-    }
-
-    /// <summary>
     /// Brief T45 (#389): <paramref name="content"/> with every value that looks like an unrecognised
     /// credential (a <see cref="CredentialHeuristic"/> match) replaced by <see cref="PossibleSecretMask"/>,
     /// and one hit per masked value: its 1-based line and the keyword as written. A hit holds no value

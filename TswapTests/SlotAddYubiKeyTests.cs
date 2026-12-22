@@ -5,6 +5,7 @@ using TswapCore;
 using TswapCore.Keyring;
 using TswapCore.Vault;
 using Xunit;
+using static TswapTests.VaultConfigTestSupport;
 
 namespace TswapTests;
 
@@ -56,8 +57,6 @@ public class SlotAddYubiKeyTests : IDisposable
 
     /// <summary>The config as the store composes it (brief T16-S1: a record vault's keyring is in its folder).</summary>
     private Config LoadConfig() => VaultStores.Open(_dir).LoadConfig();
-
-    private static Keyring DecodeKeyring(Config config) => KeyringCodec.Decode(Convert.FromBase64String(config.Keyring!));
 
     private string GetSecret(string name, byte[]? tpm = null)
     {
@@ -153,12 +152,9 @@ public class SlotAddYubiKeyTests : IDisposable
         Assert.Contains("No plugged-in YubiKey matches a slot of this vault", getErr);
     }
 
-    [Fact]
+    [NonRootFact]
     public void WithoutSudo_IsRefusedBeforeAnyUnlockOrWrite()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // only meaningful when this process is unprivileged (see SlotCommandTests)
-
         YubiKeyVaultWithKeyA();
         var before = File.ReadAllText(ConfigPath);
         _keys.PluggedIn = [SerialA, SerialB];

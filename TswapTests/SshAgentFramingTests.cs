@@ -9,9 +9,8 @@ namespace TswapTests;
 /// Brief T10 item 1: the agent protocol's framing and identities, on a real Unix socket
 /// (<c>&lt;name&gt;.ssh.sock</c>), with messages built by the test.
 /// </summary>
-public class SshAgentFramingTests(Xunit.Abstractions.ITestOutputHelper output) : IAsyncLifetime
+public class SshAgentFramingTests : IAsyncLifetime
 {
-    private readonly Xunit.Abstractions.ITestOutputHelper _output = output;
     private readonly SshAgentHarness _h = new();
 
     private static readonly byte[] K1 = SshAgentMessages.Ed25519Blob(1);

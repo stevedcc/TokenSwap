@@ -35,6 +35,9 @@ public closed record AgentAnswer
     /// <summary>The agent's own hardware unlock failed; <see cref="Message"/> is safe to show.</summary>
     public sealed record HardwareFailed(string Message) : AgentAnswer;
 
+    /// <summary>The agent's unlock found the keyring altered (<see cref="AgentStatus.KeyringAltered"/>); <see cref="Message"/> is its refusal.</summary>
+    public sealed record KeyringAltered(string Message) : AgentAnswer;
+
     /// <summary>No agent: no socket, nothing listening, no answer in time, or the connection closed unanswered.</summary>
     public sealed record NotRunning : AgentAnswer;
 
@@ -167,16 +170,10 @@ public static class AgentClient
             {
                 await stream.WriteAsync(AgentProtocol.EncodeRequest((byte)op, vaultId), deadline.Token).ConfigureAwait(false);
                 RequestSentObserver?.Invoke();
-                var prefix = new byte[AgentProtocol.LengthPrefixSize];
-                var read = await stream.ReadAtLeastAsync(prefix, prefix.Length, throwOnEndOfStream: false, deadline.Token)
-                    .ConfigureAwait(false);
-                if (read == 0)
+                (var outcome, body) = await AgentProtocol.TryReadFrameAsync(stream, deadline.Token).ConfigureAwait(false);
+                if (outcome == FrameRead.Closed)
                     return new AgentAnswer.NotRunning(); // closed unanswered (killed mid-request, or it refused us)
-                if (read < prefix.Length)
-                    return new AgentAnswer.Malformed();
-                body = new byte[AgentProtocol.DecodeLength(prefix)];
-                if (await stream.ReadAtLeastAsync(body, body.Length, throwOnEndOfStream: false, deadline.Token)
-                        .ConfigureAwait(false) < body.Length)
+                if (body is null)
                     return new AgentAnswer.Malformed();
             }
             catch (OperationCanceledException)
@@ -240,6 +237,15 @@ public static class AgentClient
                     try
                     {
                         return new AgentAnswer.HardwareFailed(new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(payload));
+                    }
+                    catch (DecoderFallbackException)
+                    {
+                        return new AgentAnswer.Malformed();
+                    }
+                case AgentStatus.KeyringAltered when payload.Length <= AgentProtocol.MaxMessageBytes:
+                    try
+                    {
+                        return new AgentAnswer.KeyringAltered(new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(payload));
                     }
                     catch (DecoderFallbackException)
                     {

@@ -559,6 +559,24 @@ public class VaultUnlockerPasswordTests
         Assert.Equal($"{WrongPasswordText} The tswap agent could not unlock either: the agent's TPM said no.", ex.Message);
     }
 
+    // Review of the crypto hardening, item 3 (GLM R5b): the agent found the keyring altered. A hard stop means no
+    // prompt: the unlock ends there, with the agent's refusal, and no password is asked for.
+    [Fact]
+    public void AgentReportsTheKeyringAltered_StopsTheUnlock_WithoutAskingForThePassword()
+    {
+        var vault = new VaultBuilder();
+        var own = vault.AddTpmSlot(MachineKey, password: true);
+        var prompts = 0;
+        var text = VaultUnlocker.SlotPublicKeyMismatchText("10111213");
+
+        var ex = Assert.Throws<SlotPublicKeyMismatchException>(() => Unlock(Unlocker(SimulatedYubiKeyService.WithKeys()),
+            vault.Config(HardwareBackend.Tpm, own),
+            new UnlockSources(() => throw new SlotPublicKeyMismatchException(text), () => { prompts++; return Prompt(Password)(); })));
+
+        Assert.Equal(text, ex.Message);
+        Assert.Equal(0, prompts);
+    }
+
     [Fact]
     public void AgentKeyCheckRefusal_PassesThrough()
     {

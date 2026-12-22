@@ -583,11 +583,10 @@ public sealed class CheckPlaintextCommandTests : IDisposable
             StringComparison.Ordinal), "both lines");
     }
 
-    [Fact]
+    [UnixNonRootFact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public void AnUnlistableFolder_IsUnreadable_NotAnError_OnUnix()
     {
-        if (OperatingSystem.IsWindows() || Environment.IsPrivilegedProcess)
-            return;
         Init();
         Write("sub/a.yaml", "a: \"\"  # tswap: db\n");
         var sub = Path.Combine(_repo, "sub");

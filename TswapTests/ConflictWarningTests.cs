@@ -4,7 +4,9 @@ using TswapCli;
 using TswapCore;
 using TswapCore.Keyring;
 using Xunit;
+using static TswapTests.DiscardedFleet;
 using static TswapTests.RecordVaultTestSupport;
+using static TswapTests.TextCount;
 
 namespace TswapTests;
 
@@ -43,8 +45,6 @@ public sealed class ConflictWarningTests : IDisposable
         _a.Dispose();
         _b.Dispose();
     }
-
-    private static string Short(FleetMachine machine) => Convert.ToHexStringLower(Convert.FromBase64String(machine.Config.OriginId!))[..8];
 
     private string Path(string name) => RecordFile(_a, _key, name);
 
@@ -90,8 +90,6 @@ public sealed class ConflictWarningTests : IDisposable
         $"⚠ {name}: two machines changed its value at the same time. The value machine {Short(_a)} (this machine) wrote at " +
         $"2026-11-14T16:20:16Z was replaced by the one machine {Short(_b)} wrote at 2026-11-14T16:20:20Z. tswap kept the replaced " +
         $"value. If a service was updated with it, see 'tswap conflicts {name}'.";
-
-    private static int Count(string text, string part) => text.Split(part).Length - 1;
 
     /// <summary>
     /// A warning line for an entry a load's fold made in memory only: until the record is next written, the set-aside value
