@@ -55,12 +55,6 @@ public class VaultPasswordEnrolmentTests : IDisposable
 
     private static string VaultPasswordPath(FleetMachine m) => PasswordVaultTestSupport.VaultPasswordPath(m);
 
-    private static string RecoveryKeyFrom(string initOutput)
-    {
-        var lines = initOutput.ReplaceLineEndings("\n").Split('\n').ToList();
-        return lines[lines.IndexOf("Recovery Private Key (base64):") + 1];
-    }
-
     // ------------------------------------------------------------------ init
 
     [Fact]
@@ -367,7 +361,7 @@ public class VaultPasswordEnrolmentTests : IDisposable
     public void Recover_WithPassword_UsesTheVaultPassword()
     {
         var m = Machine("recover", tpm: true, SerialA);
-        var recoveryKey = RecoveryKeyFrom(m.Ok(Twice(Password), "init", "--tpm", "--password"));
+        var recoveryKey = RecordVaultTestSupport.RecoveryKeyFrom(m.Ok(Twice(Password), "init", "--tpm", "--password"));
         var (createExit, _, createErr) = m.RunOnTerminal(Password + "\n", "create", "db");
         Assert.True(createExit == 0, createErr);
 
@@ -393,7 +387,7 @@ public class VaultPasswordEnrolmentTests : IDisposable
     public void Recover_NoFlag_NoPassword_KeyStillReadWhole()
     {
         var m = Machine("recover-plain", tpm: true, SerialA);
-        var recoveryKey = RecoveryKeyFrom(m.Ok("", "init", "--tpm", "--no-password"));
+        var recoveryKey = RecordVaultTestSupport.RecoveryKeyFrom(m.Ok("", "init", "--tpm", "--no-password"));
 
         var (exit, _, stderr) = m.Run(recoveryKey + "\n", "recover", "--yubikey");
 

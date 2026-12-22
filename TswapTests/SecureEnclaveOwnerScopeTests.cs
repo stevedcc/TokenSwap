@@ -86,12 +86,6 @@ public sealed class SecureEnclaveOwnerScopeTests : IDisposable
 
     private static FakeOwnership Root(uint dirUid = UserUid, uint dirGid = UserGid) => new(privileged: true, euid: 0, dirUid, dirGid);
 
-    private static string RecoveryKeyFrom(string initOutput)
-    {
-        var lines = initOutput.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
-        return lines[lines.IndexOf("Recovery Private Key (base64):") + 1];
-    }
-
     private static Config LoadConfig(string dir) =>
         JsonSerializer.Deserialize(File.ReadAllText(ConfigJson(dir)), TswapJsonContext.Default.Config)!;
 
@@ -132,7 +126,7 @@ public sealed class SecureEnclaveOwnerScopeTests : IDisposable
     private (string Dir, string RecoveryKey) TpmVault(string name = "router")
     {
         var dir = Folder(name);
-        var key = RecoveryKeyFrom(Ok(dir, null, "", "init", "--tpm"));
+        var key = RecordVaultTestSupport.RecoveryKeyFrom(Ok(dir, null, "", "init", "--tpm"));
         Ok(dir, null, "router-pw\nrouter-pw\n", "add", "router");
         _calls.Clear();
         return (dir, key);
