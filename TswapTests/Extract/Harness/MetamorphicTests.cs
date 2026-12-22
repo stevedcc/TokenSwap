@@ -323,7 +323,7 @@ public sealed class MetamorphicTests(ITestOutputHelper output)
     /// </summary>
     [Theory]
     [InlineData("DB_PASSWORD=null", "the plain-only null and boolean value exclusion (Exclusions.cs:52-53)")]
-    [InlineData("API_TOKEN=0102", "the leading-zero ambiguous-number rule (Detection.cs:295)")]
+    [InlineData("API_TOKEN=0102", "the leading-zero ambiguous-number rule (Detection.cs:276)")]
     public void AComposeEntrysQuotingDifference_IsDecidedByItsValuePart(string entry, string rule)
     {
         var pair = new Metamorphic.Pair(7, entry, "value", GenStyle.Plain, GenStyle.Double, ["value hits=K action=None"], ["value hits=K action=Converted"], true)

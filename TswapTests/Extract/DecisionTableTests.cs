@@ -1,0 +1,348 @@
+using TswapCore.Extract;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace TswapTests.Extract;
+
+/// <summary>
+/// Brief B6b-2 (#580): a value scalar's judgement as facts, a cell table and an ordered override table. The golden below
+/// was written from <see cref="Detection.CellOf"/> before the cell table existed (item 2: twelve of the 36 cells never
+/// decide a judgement on either default corpus, so only this catches a transcription error there).
+/// </summary>
+public sealed class DecisionTableTests(ITestOutputHelper output)
+{
+    /// <summary>The hits in <see cref="RuleHits"/>' order, one column each: every single-flag member, <c>None</c> left out.</summary>
+    private static readonly RuleHits[] Columns =
+    [
+        RuleHits.K, RuleHits.V, RuleHits.Kubernetes, RuleHits.CapabilityUrl, RuleHits.CapabilityWord, RuleHits.Fallback,
+        RuleHits.Entropy, RuleHits.F, RuleHits.Chosen,
+    ];
+
+    /// <summary>
+    /// D6's 36 cells as <see cref="Detection.CellOf"/> gave them at e3e7e719, one row per <see cref="TableRow"/> and one
+    /// column per <see cref="Columns"/> entry: <c>-</c> silent, <c>?</c> suspicious, <c>x</c> excluded-shape, <c>C</c> converted.
+    /// </summary>
+    private static readonly (TableRow Row, string Cells)[] Golden =
+    [
+        //                           K V Ku CU CW Fb En F Ch
+        (TableRow.ValueExclusion,    "- x - C C - - x -"),
+        (TableRow.OperatorExclusion, "- x x ? - - ? x -"),
+        (TableRow.BuiltInExclusion,  "- x x C C ? ? x ?"),
+        (TableRow.None,              "C C C C C ? ? C C"),
+    ];
+
+    private static TableCell CellOfSymbol(string symbol) => symbol switch
+    {
+        "-" => TableCell.Silent,
+        "?" => TableCell.Suspicious,
+        "x" => TableCell.ExcludedShape,
+        "C" => TableCell.Converted,
+        _ => throw new ArgumentException("unknown cell symbol " + symbol),
+    };
+
+    /// <summary>The golden itself covers every <see cref="TableRow"/> and every single-flag <see cref="RuleHits"/> once.</summary>
+    [Fact]
+    public void TheGolden_CoversEveryRowAndEverySingleHit()
+    {
+        Assert.Equal(Enum.GetValues<TableRow>().Order(), Golden.Select(g => g.Row).Order());
+        Assert.Equal(Enum.GetValues<RuleHits>().Where(h => h is not RuleHits.None), Columns);
+        Assert.All(Golden, g => Assert.Equal(Columns.Length, g.Cells.Split(' ').Length));
+    }
+
+    /// <summary>Each of the 36 (row, hit) cells equals the golden.</summary>
+    [Fact]
+    public void CellOf_EqualsTheGolden()
+    {
+        var wrong = new List<string>();
+        foreach (var (row, cells) in Golden)
+        {
+            var symbols = cells.Split(' ');
+            for (var i = 0; i < Columns.Length; i++)
+                if (Detection.CellOf(row, Columns[i]) is var actual && actual != CellOfSymbol(symbols[i]))
+                    wrong.Add($"({row}, {Columns[i]}): {actual}, the golden says {CellOfSymbol(symbols[i])}");
+        }
+        output.WriteLine($"cells checked against the golden: {Golden.Length * Columns.Length}");
+        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+    }
+
+    /// <summary>
+    /// Outside the 36 (row, single hit) pairs (no hit, or several flags at once) <see cref="Detection.CellOf"/> is silent:
+    /// the orchestrator's ruling in B6b-2's final review, keeping the brief's "keeps returning silent". That premise was
+    /// wrong: the old switch's wildcard arms gave other results for these inputs, which no caller passes (Judge looks up one
+    /// flag at a time). Against the frozen copy's switch, 1006 of the 2048 (row, any combination of the 9 flags) inputs
+    /// differ: 503 of 512 under the built-in exclusion (suspicious there) and 503 of 512 under no exclusion (converted).
+    /// </summary>
+    [Fact]
+    public void CellOf_OutsideThe36_IsSilent_WhereTheOldSwitchsWildcardsWereNot()
+    {
+        var singles = Enum.GetValues<RuleHits>().Where(h => h is not RuleHits.None).ToHashSet();
+        var differ = new SortedDictionary<TableRow, int>();
+        var inputs = 0;
+        foreach (var row in Enum.GetValues<TableRow>())
+        {
+            differ[row] = 0;
+            for (var n = 0; n < 1 << singles.Count; n++)
+            {
+                inputs++;
+                var hits = (RuleHits)n;
+                // RuleHits' flags are bits 0-8, so n runs over every combination of them.
+                if (!singles.Contains(hits))
+                    Assert.True(Detection.CellOf(row, hits) is TableCell.Silent, $"({row}, {hits}): {Detection.CellOf(row, hits)}");
+                if (Detection.CellOf(row, hits) != Harness.Frozen.Detection.CellOf(row, hits))
+                    differ[row]++;
+            }
+        }
+        output.WriteLine($"inputs {inputs}; differing from the old switch: {string.Join(", ", differ.Select(d => $"{d.Key} {d.Value}"))}");
+        Assert.Equal(2048, inputs);
+        Assert.Equal([0, 0, 503, 503], differ.Values);
+        Assert.Equal(1006, differ.Values.Sum());
+    }
+
+    /// <summary>The YAML the allocation measurement judges: the probes' kinds of value, with and without hits.</summary>
+    private const string Measured =
+        "totp:\n  secret_size: 32\nsecret_size: 32\npassword_ttl: 30s\npassword_delay: 30s\npassword_type: none\n"
+        + "db_password: none\npassword_key: false\nexisting_password_token: none\npassword_enabled: true\ntoken_key: bearer\n"
+        + "configMap:\n  tokenType: 'bearer'\nreplicas: 3\nname: web\nimage: nginx:1.27\npassword: hunter2hunter2\n"
+        + "api_token: ghp_" + DetectionTests.Rest36 + "\n";
+
+    /// <summary>
+    /// Final review M2: the override lookup allocates nothing (it walks an array), and the bytes one value scalar's
+    /// judgement allocates, live against the frozen copy, are measured and printed.
+    /// </summary>
+    [Fact]
+    public void TheOverrideLookup_AllocatesNothing_AndJudgesAllocationIsMeasured()
+    {
+        var combinations = Combinations().ToList();
+        foreach (var facts in combinations)
+            DecisionTable.Override(facts);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        foreach (var facts in combinations)
+            DecisionTable.Override(facts);
+        var lookup = GC.GetAllocatedBytesForCurrentThread() - before;
+        var r = DetectionTests.ReadYaml(Measured);
+        var values = r.Scalars.Where(x => !x.IsKey).ToList();
+        var context = new ScalarContext(InputFormat.Yaml, false, Measured);
+        long Bytes(Func<ScannedScalar, Judgement> judge)
+        {
+            foreach (var s in values)
+                judge(s);
+            var start = GC.GetAllocatedBytesForCurrentThread();
+            for (var k = 0; k < 1000; k++)
+                foreach (var s in values)
+                    judge(s);
+            return (GC.GetAllocatedBytesForCurrentThread() - start) / (1000L * values.Count);
+        }
+        var live = Bytes(s => Detection.Judge(s, context, DetectionRules.BuiltIn));
+        var frozen = Bytes(s => Harness.Frozen.Detection.Judge(s, context, DetectionRules.BuiltIn));
+        output.WriteLine($"override lookup: {lookup} bytes for {combinations.Count} lookups");
+        output.WriteLine($"Judge, mean bytes per value scalar over {values.Count}: live {live}, frozen {frozen}");
+        Assert.Equal(0, lookup);
+    }
+
+    // ---------------------------------------------------------------- item 1: the probes, each decided by one named row
+
+    /// <summary>The decision of the value scalar at <paramref name="path"/>, as <see cref="Detection.Judge"/> wraps it.</summary>
+    private static ScalarDecision DecideYaml(string yaml, string path)
+    {
+        var r = DetectionTests.ReadYaml(yaml);
+        var s = Assert.Single(r.Scalars, x => !x.IsKey && YamlScalarReaderTests.PathText(x.Path) == path);
+        var context = new ScalarContext(InputFormat.Yaml, Detection.SecretDocuments(r).Contains(s.Document), yaml);
+        var decision = Detection.Decide(s, context, DetectionRules.BuiltIn);
+        Assert.Equal(Detection.Judge(s, context, DetectionRules.BuiltIn), decision.Judgement);
+        // Today's judgement: the frozen copy of the decision path (brief B6b-1).
+        Assert.Equal(Harness.Frozen.Detection.Judge(s, context, DetectionRules.BuiltIn), decision.Judgement);
+        return decision;
+    }
+
+    private static string Shape(Judgement j) =>
+        $"{j.Action} hits={j.Hits} row={j.Row} cell={j.Cell} silencer={j.Silencer ?? "-"} stored={j.StoredOutcome?.Action.ToString() ?? "-"}";
+
+    /// <summary>
+    /// The B6b review's probes (GLM, 2026-12-18) and the brief's other named cases keep today's judgement, and each is
+    /// decided by the override row the brief's precedence gives it.
+    /// </summary>
+    [Theory]
+    [InlineData("totp:\n  secret_size: 32\n", "totp.secret_size", "override.keep", "Converted hits=K row=None cell=Converted silencer=- stored=-")]
+    [InlineData("secret_size: 32\n", "secret_size", "override.setting", "Setting hits=None row=None cell=Silent silencer=- stored=Converted")]
+    [InlineData("password_ttl: 30s\n", "password_ttl", "override.setting", "Setting hits=None row=None cell=Silent silencer=- stored=Converted")]
+    [InlineData("password_delay: 30s\n", "password_delay", "override.silence.duration", "None hits=None row=None cell=Silent silencer=duration stored=-")]
+    [InlineData("password_type: none\n", "password_type", "override.setting", "Setting hits=None row=None cell=Silent silencer=- stored=Converted")]
+    [InlineData("db_password: none\n", "db_password", "override.silence.configuration-word", "None hits=None row=None cell=Silent silencer=configuration-word stored=-")]
+    [InlineData("password_key: false\n", "password_key", "override.reference", "None hits=None row=None cell=Silent silencer=reference stored=-")]
+    [InlineData("existing_password_token: none\n", "existing_password_token", "override.silence.configuration-word", "None hits=None row=None cell=Silent silencer=configuration-word stored=-")]
+    [InlineData("password_enabled: true\n", "password_enabled", "override.keep", "None hits=K row=ValueExclusion cell=Silent silencer=- stored=-")]
+    [InlineData("token_key: bearer\n", "token_key", "override.reference", "None hits=None row=None cell=Silent silencer=reference stored=-")]
+    [InlineData("configMap:\n  tokenType: 'bearer'\n", "configMap.tokenType", "override.setting", "Setting hits=None row=None cell=Silent silencer=- stored=Converted")]
+    [InlineData("replicas: 3\n", "replicas", "override.nothing", "None hits=None row=None cell=Silent silencer=- stored=-")]
+    public void TheProbes_KeepTodaysJudgement_DecidedByOneNamedRow(string yaml, string path, string row, string judgement)
+    {
+        var d = DecideYaml(yaml, path);
+        Assert.Equal(row, d.Override.Id);
+        Assert.Equal(judgement, Shape(d.Judgement));
+    }
+
+    /// <summary>
+    /// The setting row's stored outcome is the cell's judgement before any silencer (decision 5): <c>password_ttl: 30s</c>
+    /// holds the duration fact too, and its stored outcome is the converted K judgement.
+    /// </summary>
+    [Fact]
+    public void TheSettingRowsStoredOutcome_IsTheCellsJudgement_BeforeAnySilencer()
+    {
+        var d = DecideYaml("password_ttl: 30s\n", "password_ttl");
+        Assert.True(d.Facts.HasFlag(ScalarFacts.Duration) && d.Facts.HasFlag(ScalarFacts.IsSetting), d.Facts.ToString());
+        Assert.Same(d.Step4, d.Judgement.StoredOutcome);
+        Assert.Equal("Converted hits=K row=None cell=Converted silencer=- stored=-", Shape(d.Step4!));
+        Assert.Equal("cell.none.k", d.Cell!.Id);
+    }
+
+    /// <summary>
+    /// No hit: the nothing row decides, with no exclusion row, cell row or cell judgement computed (today's early return,
+    /// now a row); a value with hits gets its winning cell row, the first in hit order to reach the maximum.
+    /// </summary>
+    [Fact]
+    public void TheNothingRow_ComputesNoRow_AndTheCellRowIsTheFirstToReachTheMaximum()
+    {
+        var none = DecideYaml("replicas: 3\n", "replicas");
+        Assert.Equal(ScalarFacts.HitsNone, none.Facts);
+        Assert.Null(none.Cell);
+        Assert.Null(none.Step4);
+        Assert.Same(Judgement.Nothing, none.Judgement);
+        // K and V both reach converted under no exclusion: K comes first in hit order.
+        var both = DecideYaml("password: ghp_" + DetectionTests.Rest36 + "\n", "password");
+        Assert.True(both.Step4!.Hits.HasFlag(RuleHits.K) && both.Step4.Hits.HasFlag(RuleHits.V), both.Step4.ToString());
+        Assert.Equal("cell.none.k", both.Cell!.Id);
+        Assert.Equal("override.keep", both.Override.Id);
+    }
+
+    // ---------------------------------------------------------------- item 2: exhaustiveness
+
+    /// <summary>Every fact the override table reads: every member of <see cref="ScalarFacts"/> but the empty set.</summary>
+    private static readonly ScalarFacts[] Facts = [.. Enum.GetValues<ScalarFacts>().Where(f => f is not ScalarFacts.None)];
+
+    /// <summary>Every combination of every fact (over-approximate: no filtering by what the classifiers can return together).</summary>
+    private static IEnumerable<ScalarFacts> Combinations() =>
+        Enumerable.Range(0, 1 << Facts.Length).Select(n =>
+            Facts.Where((_, k) => (n & (1 << k)) != 0).Aggregate(ScalarFacts.None, (a, f) => a | f));
+
+    /// <summary>A source that names a brief (T72b, B5b, B3a, ...).</summary>
+    private static bool NamesABrief(string source) => System.Text.RegularExpressions.Regex.IsMatch(source, @"\b[TB][0-9]+[a-z]?\b");
+
+    /// <summary>
+    /// Every combination of every fact is decided by a row whose source names a brief or by a quirk row, never by the
+    /// fall-through; the combinations each quirk row decides are counted.
+    /// </summary>
+    [Fact]
+    public void EveryCombinationOfFacts_IsDecidedByABriefsOrAQuirkRow_NeverTheFallThrough()
+    {
+        var byRow = new Dictionary<string, int>(StringComparer.Ordinal);
+        var wrong = new List<string>();
+        var count = 0;
+        foreach (var facts in Combinations())
+        {
+            count++;
+            var row = DecisionTable.Override(facts);
+            byRow[row.Id] = byRow.GetValueOrDefault(row.Id) + 1;
+            if (row.Id == "override.fall-through")
+                wrong.Add($"{facts}: the fall-through");
+            else if (!NamesABrief(row.Source) && !row.IsQuirk)
+                wrong.Add($"{facts}: {row.Id}, whose source names no brief and is no quirk");
+        }
+        output.WriteLine($"fact combinations: {count} (2^{Facts.Length}, {Facts.Length} facts)");
+        foreach (var row in DecisionTable.Overrides)
+            output.WriteLine($"  {byRow.GetValueOrDefault(row.Id)} x {row.Id}{(row.IsQuirk ? " (quirk)" : "")}");
+        Assert.Equal(1 << Facts.Length, count);
+        Assert.True(wrong.Count == 0, $"{wrong.Count} combinations:\n" + string.Join("\n", wrong.Take(50)));
+        Assert.Equal(DecisionTable.Overrides.Count, DecisionTable.Overrides.Select(r => r.Id).Distinct().Count());
+        Assert.Equal("override.fall-through", DecisionTable.Overrides[^1].Id);
+    }
+
+    /// <summary>Every fact is read by at least one row's condition (a new fact with no row fails).</summary>
+    [Fact]
+    public void EveryFact_IsReadBySomeRow()
+    {
+        var unread = Facts.Where(f => !DecisionTable.Overrides.Any(r => r.Reads.Contains(f))).ToList();
+        Assert.True(unread.Count == 0, "facts no row reads: " + string.Join(", ", unread));
+    }
+
+    /// <summary>
+    /// Each row's declared facts are exactly the facts its condition reads: over every combination, flipping a declared fact
+    /// changes the condition somewhere, and flipping any other fact never does.
+    /// </summary>
+    [Fact]
+    public void EachRowsDeclaredFacts_AreExactlyTheFactsItsConditionReads()
+    {
+        var wrong = new List<string>();
+        foreach (var row in DecisionTable.Overrides)
+        {
+            Assert.Equal(row.Reads.Count, row.Reads.Distinct().Count());
+            foreach (var fact in Facts)
+            {
+                var read = Combinations().Any(c => row.Condition(c) != row.Condition(c ^ fact));
+                if (read != row.Reads.Contains(fact))
+                    wrong.Add($"{row.Id}: {fact} is {(read ? "read but not declared" : "declared but not read")}");
+            }
+        }
+        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+    }
+
+    /// <summary>
+    /// The cell table holds exactly one entry for every (<see cref="TableRow"/>, single <see cref="RuleHits"/>) pair (a new
+    /// hit or row with no entry fails), each with a unique id, a source naming a brief or a quirk mark; the Chosen column is
+    /// marked quirk (Judge never looks it up).
+    /// </summary>
+    [Fact]
+    public void TheCellTable_HasExactlyOneEntryPerRowAndSingleHit()
+    {
+        var pairs = Enum.GetValues<TableRow>().SelectMany(r => Enum.GetValues<RuleHits>().Where(h => h is not RuleHits.None).Select(h => (r, h))).ToList();
+        var wrong = new List<string>();
+        foreach (var (row, hit) in pairs)
+            if (DecisionTable.Cells.Count(c => c.Row == row && c.Hit == hit) is var n && n != 1)
+                wrong.Add($"({row}, {hit}): {n} entries");
+        foreach (var c in DecisionTable.Cells.Where(c => !pairs.Contains((c.Row, c.Hit))))
+            wrong.Add($"{c.Id}: ({c.Row}, {c.Hit}) is no (row, single hit) pair");
+        foreach (var c in DecisionTable.Cells.Where(c => !NamesABrief(c.Source) && !c.IsQuirk))
+            wrong.Add($"{c.Id}: its source names no brief and is no quirk");
+        foreach (var c in DecisionTable.Cells.Where(c => (c.Hit is RuleHits.Chosen) != c.IsQuirk))
+            wrong.Add($"{c.Id}: quirk {c.IsQuirk}");
+        output.WriteLine($"cell table: {DecisionTable.Cells.Count} entries for {pairs.Count} pairs");
+        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+        Assert.Equal(pairs.Count, DecisionTable.Cells.Count);
+        Assert.Equal(DecisionTable.Cells.Count, DecisionTable.Cells.Select(c => c.Id).Distinct().Count());
+    }
+
+    /// <summary>What a row's output is, in its <see cref="DecisionTable.OverrideRow.Output"/> words, from what it returns.</summary>
+    private static string OutputShape(DecisionTable.OverrideRow row, Judgement step4)
+    {
+        Judgement j;
+        try
+        {
+            j = row.Decide(step4);
+        }
+        catch (InvalidOperationException)
+        {
+            return "none: throws";
+        }
+        if (ReferenceEquals(j, step4))
+            return "the cell's judgement";
+        if (ReferenceEquals(j, Judgement.Nothing))
+            return "Judgement.Nothing";
+        if (j.Silencer is { } silencer && j == (Judgement.Nothing with { Silencer = silencer }))
+            return $"Judgement.Nothing with {{ Silencer = {silencer} }}";
+        if (ReferenceEquals(j.StoredOutcome, step4) && j == new Judgement(RuleHits.None, TableRow.None, TableCell.Silent, ItemAction.Setting, null, false) { StoredOutcome = step4 })
+            return "Judgement(None, None, Silent, Setting) { StoredOutcome = the cell's judgement }";
+        return "unrecognised: " + j;
+    }
+
+    /// <summary>
+    /// Final review M4: each override row's <see cref="DecisionTable.OverrideRow.Output"/> (the output shape the brief has
+    /// rows carry) says what its output function returns, for a cell judgement of K converted.
+    /// </summary>
+    [Fact]
+    public void EachOverrideRowsOutput_SaysWhatItReturns()
+    {
+        var step4 = new Judgement(RuleHits.K, TableRow.None, TableCell.Converted, ItemAction.Converted, null, false);
+        var wrong = DecisionTable.Overrides.Where(r => r.Output != OutputShape(r, step4))
+            .Select(r => $"{r.Id}: says \"{r.Output}\", returns \"{OutputShape(r, step4)}\"").ToList();
+        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+    }
+}
