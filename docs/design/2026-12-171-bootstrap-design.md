@@ -1677,10 +1677,10 @@ passes establish; a fact about the value is false when the value is null):
 |----|-----------------------------|
 | pass.embedded-config | an embedded configuration block's item is judged on the block's inner entries (`EmbeddedConfig.Judge`), not on one scalar's facts |
 | pass.held-repeat | it depends on the run's other items and the vault (a short or numeric pure repeat, B5g item 1), not on the scalar |
-| pass.set-aside | a merge's mechanics: the value a merge set aside is left in place where the write can't keep it (B3a D3.2) |
+| pass.set-aside | it depends on the vault, not on the scalar: the vault holds the value as set aside by a merge, so the run leaves it in place, not stored, unless this run stores it already (B3a D3.2; `vault.Find` in `ExtractScan`'s naming) |
 | pass.attached | a real run's write: the setting is attached as a field by `AttachFields`, shared code outside the frozen files |
-| pass.type-conflict | the plain-type checks on the planned write (shared code: `ExtractPlan.cs`), mechanics of quoting |
-| pass.style-not-exact | the plain-type checks' or the style trial's result on the planned write (shared code: `ExtractPlan.cs`, `MarkerFill.cs`); the two leave identical items |
+| pass.type-conflict | the plain-type checks against the vault's recorded plain type (shared code: `ExtractFields.cs`), mechanics of quoting |
+| pass.style-not-exact | the plain-type checks' (shared code: `ExtractFields.cs`) or the style trial's (shared code: `ExtractPlan.cs`, `MarkerFill.cs`) result on the planned write; the two leave identical items |
 | pass.elsewhere | a listing: the elsewhere scan finds copies of stored values by the matcher, in naming order, not by a scalar's facts |
 | pass.undecodable | a listing: the elsewhere scan's item for a JSON string it can't decode (B4b D7) |
 | pass.changed | the write's outcome: the file changed before the write (`ExtractCommand.cs`, after the scan) |

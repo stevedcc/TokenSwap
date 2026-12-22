@@ -574,7 +574,7 @@ internal sealed class ExtractCommand : ICliCommand
                 yield return ReportTemplates.Fill(string.Format(ReportTemplates.SettingLine, suggestion.Shape), suggestion.Item.File.DisplayPath,
                     LineOf(result, rendering, suggestion.Item.File, suggestion.Item.Line), suggestion.LocationKey);
                 if (rendering.Verbose && suggestion.Item.Why is { } why)
-                    yield return ReportTemplates.Fill(ReportTemplates.WhyLine, why.Text());
+                    yield return ReportTemplates.Fill(ReportTemplates.WhyLine, Deciders.Rendered(suggestion.Item, why).Text());
                 yield return suggestion.RuleEntry is { } entry ? ReportTemplates.Fill(ReportTemplates.RuleLine, entry)
                     : suggestion.RuleNote == ReportTemplates.NoTargetNote ? ReportTemplates.NoTargetLine
                     : string.Format(ReportTemplates.RuleNoteLine, suggestion.RuleNote);

@@ -98,8 +98,9 @@ internal static class DecisionTable
     }
 
     /// <summary>
-    /// Brief B6b-2 (#580): when set, <see cref="Detection.Judge"/> hands it every value scalar's decision (the harness's
-    /// property and the differential's failure report). Null in production: nothing is recorded.
+    /// Brief B6b-2 (#580): when set, <see cref="Detection.Judge"/> hands it every value scalar's decision, and
+    /// <see cref="Detection.Relook"/> every re-lookup (brief B6b-3) (the harness's property and the differential's failure
+    /// report). Null in production: nothing is recorded.
     /// </summary>
     internal static Action<ScalarDecision>? DecidedForTests;
 
