@@ -109,7 +109,15 @@ public sealed class VaultBrokerSecretSource(RecordVaultStore store, VaultUnlocke
         return new BrokerSecret(value);
     }
 
-    /// <summary>One unlock; each named record decrypted on its own (<see cref="RecordVaultStore.ReadSecretValue"/>); the vault key zeroed at once.</summary>
+    /// <summary>
+    /// One unlock; each named record decrypted on its own (<see cref="RecordVaultStore.ReadSecretValue"/>); the vault key zeroed at once.
+    /// <para>No CR/LF/NUL refusal here, on purpose (<see cref="Read"/> has one because a route's secret becomes a header
+    /// value). These values are for templates (<c>BrokerTemplateCalls</c>), which never put one in a header: brief T9
+    /// decision 3 sends a secret to the child only as an environment value or as a read-only file. A <c>files</c> secret
+    /// is typically a multi-line key and may hold any byte, and an env value takes CR and LF as they are. The one
+    /// unsafe case, a NUL in an env value, is refused where it is unsafe (the template call answers 502,
+    /// <c>secret-unusable</c>, before anything runs). Refusing here would break multi-line <c>files</c> secrets.</para>
+    /// </summary>
     public IReadOnlyDictionary<string, BrokerSecret> ReadMany(IReadOnlyCollection<string> secretNames)
     {
         byte[] key;

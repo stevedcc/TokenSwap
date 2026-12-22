@@ -405,6 +405,70 @@ public class BrokerTemplateCallTests(ITestOutputHelper output) : IAsyncLifetime
         Assert.Contains("reason=sandbox-unavailable", _h.LogText.ToString());
     }
 
+    // ------------------------------------------------------------------ CR, LF and NUL in a template's secret
+
+    private static string Sha256Hex(string value) =>
+        Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+
+    /// <summary>
+    /// Why <see cref="VaultBrokerSecretSource.ReadMany"/> has no CR/LF/NUL refusal (a route's
+    /// <see cref="VaultBrokerSecretSource.Read"/> has one): a template's secret is never a header. A <c>files</c> secret
+    /// is bytes in a read-only file, so a multi-line key (CRLF or LF) and even a NUL arrive byte for byte.
+    /// </summary>
+    [Theory]
+    [InlineData("-----BEGIN KEY-----\nQUJD\nREVG\n-----END KEY-----\n")]
+    [InlineData("-----BEGIN KEY-----\r\nQUJD\r\n-----END KEY-----\r\n")]
+    [InlineData("binary\0key\0material")]
+    public async Task AFilesSecretWithCrLfOrNul_ArrivesInTheFileByteForByte(string key)
+    {
+        if (!SandboxBed.CanRun(output))
+            return;
+        _h.Secrets = new FakeBrokerSecrets(name => name == "tok" ? Secret : key);
+        await _h.StartAsync(Config(TemplateJson("""sha256sum < /run/secrets/key""",
+            extra: """, "files": [ { "path": "/run/secrets/key", "secret": "signing-key" } ]""")));
+
+        var (stdout, _, last) = Frames(await PostAsync("lane1", "/_template/t", Args()));
+
+        Assert.Equal(0, last.GetProperty("exit_code").GetInt32());
+        Assert.StartsWith(Sha256Hex(key) + " ", Encoding.UTF8.GetString(stdout));
+    }
+
+    /// <summary>An <c>env</c> secret with CR or LF is one environment value, whole: nothing splits it.</summary>
+    [Theory]
+    [InlineData("first line\nsecond line")]
+    [InlineData("first line\r\nsecond line")]
+    public async Task AnEnvSecretWithCrOrLf_ArrivesWhole(string value)
+    {
+        if (!SandboxBed.CanRun(output))
+            return;
+        _h.Secrets = new FakeBrokerSecrets(_ => value);
+        await _h.StartAsync(Config(TemplateJson("""printf '%s' "$S" | sha256sum""")));
+
+        var (stdout, _, last) = Frames(await PostAsync("lane1", "/_template/t", Args()));
+
+        Assert.Equal(0, last.GetProperty("exit_code").GetInt32());
+        Assert.StartsWith(Sha256Hex(value) + " ", Encoding.UTF8.GetString(stdout));
+    }
+
+    /// <summary>The one unsafe case is refused where it is unsafe: a NUL would cut an environment value short.</summary>
+    [Fact]
+    public async Task AnEnvSecretWithNul_IsRefused502_WithNothingRun()
+    {
+        if (!SandboxBed.CanRun(output))
+            return;
+        _h.Secrets = new FakeBrokerSecrets(_ => "before\0after");
+        await _h.StartAsync(Config(TemplateJson("echo t")));
+
+        var response = await PostAsync("lane1", "/_template/t", Args());
+
+        Assert.Equal(502, BrokerHarness.StatusOf(response));
+        Assert.False(File.Exists(Ran));
+        Assert.Equal(1, _h.Secrets.Unlocks);
+        await _h.WaitForLogAsync("reason=secret-unusable");
+        Assert.DoesNotContain("before", _h.LogText.ToString());
+        Assert.DoesNotContain("before", response);
+    }
+
     // ------------------------------------------------------------------ the log
 
     [Fact]
@@ -490,6 +554,43 @@ public class BrokerTemplateVaultReadTests : IDisposable
             new VaultUnlocker(_m.Keys, overrideKey: null, additionalBackends: [new SimulatedHardwareService(HardwareBackend.Tpm, _m.Tpm!)]));
 
         Assert.Throws<BrokerSecretException>(() => source.ReadMany(["s0", "missing"]));
+    }
+
+    /// <summary>
+    /// A template's secret may hold CR, LF or NUL (a multi-line key in a <c>files</c> entry): <see cref="VaultBrokerSecretSource.ReadMany"/>
+    /// returns it unchanged, while a route's <see cref="VaultBrokerSecretSource.Read"/> refuses the same record, since its
+    /// value becomes a header. What the template call then does with such a value is pinned in
+    /// <see cref="BrokerTemplateCallTests.AFilesSecretWithCrLfOrNul_ArrivesInTheFileByteForByte"/>,
+    /// <see cref="BrokerTemplateCallTests.AnEnvSecretWithCrOrLf_ArrivesWhole"/> and
+    /// <see cref="BrokerTemplateCallTests.AnEnvSecretWithNul_IsRefused502_WithNothingRun"/>.
+    /// </summary>
+    [UnixTheory("the broker is Unix-only (Unix sockets and kernel peer credentials)")]
+    [InlineData("line one\rline two")]
+    [InlineData("line one\nline two")]
+    [InlineData("line one\r\nline two")]
+    [InlineData("before\0after")]
+    public void AValueWithCrLfOrNul_PassesThroughReadManyUnchanged_WhileReadRefusesIt(string value)
+    {
+        _m.Ok("", "init", "--tpm", "--no-recovery");
+        _m.Ok("plain-value\n", "ingest", "plain");
+        var store = Assert.IsType<RecordVaultStore>(VaultStores.Open(_m.Dir));
+        VaultUnlocker Unlocker() =>
+            new(_m.Keys, overrideKey: null, additionalBackends: [new SimulatedHardwareService(HardwareBackend.Tpm, _m.Tpm!)]);
+        // Written through the store: ingest trims the end of a value and refuses a NUL, an import skips one.
+        var key = Unlocker().Unlock(store.LoadConfig(), _ => 0);
+        var db = store.LoadSecrets(key);
+        db.Secrets["k"] = new Secret(value, DateTime.UtcNow, DateTime.UtcNow);
+        store.SaveSecrets(db, key);
+        var source = new VaultBrokerSecretSource(store, Unlocker());
+
+        var values = source.ReadMany(["plain", "k"]);
+
+        Assert.Equal(value, Encoding.UTF8.GetString(values["k"].Value));
+        Assert.Equal("plain-value", Encoding.UTF8.GetString(values["plain"].Value));
+        foreach (var v in values.Values)
+            v.Dispose();
+        var refusal = Assert.Throws<BrokerSecretException>(() => source.Read("k"));
+        Assert.Equal("secret 'k' contains CR, LF or NUL and can't be sent in a header", refusal.Message);
     }
 
     /// <summary>Counts unlocks of a hardware backend.</summary>
