@@ -61,7 +61,7 @@ internal static class Undecided
                 + "(tls is stored and Kubernetes, tls.key stored K only: the copy of tls in pincode has no item)",
         },
         new("a suggestion chosen with --convert by ID whose short or numeric value the vault holds is held back as a repeat (listed, not converted)", 4,
-            "brief B5g item 1's net (ExtractScan.IsHeldRepeat, ExtractScan.cs:689-691: only a Chosen hit, i.e. a choice by full location, exempts) meets brief B5d decision 1's ID choice; found at 10k runs (seed 12646643)",
+            "brief B5g item 1's net (ExtractScan.IsHeldRepeat, ExtractScan.cs:703-705: only a Chosen hit, i.e. a choice by full location, exempts) meets brief B5d decision 1's ID choice; found at 10k runs (seed 12646643)",
             (v, _) => v.Code is "vault-took" && v.Judged is { ChosenByConvert: true } j && !j.Judgement.Hits.HasFlag(TswapCore.Extract.RuleHits.Chosen)
                 && v.Before is { } before && before.StartsWith("Converted", StringComparison.Ordinal)
                 && v.After is "LeftInPlace elsewhere" && v.Value is { } value && TswapCore.Extract.ShortValues.IsShortOrNumeric(value))

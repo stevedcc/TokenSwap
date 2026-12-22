@@ -70,7 +70,7 @@ public sealed class ShortRepeatTests
         f.Machine.Verbose = true;
         var scan = Yaml(f, "probe -v", "apiToken: \"30\"\nprobe:\n  initialDelaySeconds: 30\n  other: 30\n");
 
-        Assert.Contains("      why, line 3: equal to the value stored at a.yaml:1:11; short or all digits, so this repeat isn't converted on that match alone\n",
+        Assert.Contains("      why, line 3: equal to the value stored at a.yaml:1:11; short or all digits, so this repeat isn't converted on that match alone; rows: cell.none.f > pass.held-repeat\n",
             scan.Text.Out, StringComparison.Ordinal);
         var why = ScanFixture.Items(scan.Report).Single(i => i.GetProperty("line").GetInt32() == 3).GetProperty("why");
         Assert.Equal("short-repeat", why.GetProperty("basis").GetString());

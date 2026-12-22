@@ -618,12 +618,12 @@ internal sealed class ExtractCommand : ICliCommand
         if (group is null)
         {
             if (item.Why is { } why)
-                yield return ReportTemplates.Fill(ReportTemplates.WhyLine, why.Text());
+                yield return ReportTemplates.Fill(ReportTemplates.WhyLine, Deciders.Rendered(item, why).Text());
             yield break;
         }
         foreach (var repeat in group)
             if (repeat.Why is { } why)
-                yield return ReportTemplates.Fill(ReportTemplates.WhyRepeatLine, lineOf(repeat.Line), why.Text());
+                yield return ReportTemplates.Fill(ReportTemplates.WhyRepeatLine, lineOf(repeat.Line), Deciders.Rendered(repeat, why).Text());
     }
 
     /// <summary>Brief B5g (#557), item 0: an explanation in <c>--json</c> (rendered texts only, never a value).</summary>
@@ -637,6 +637,9 @@ internal sealed class ExtractCommand : ICliCommand
             RevivedByVault = why.RevivedByVault?.Text,
             SilencedBy = why.Silencer,
             Basis = why.Basis,
+            CellRow = why.CellRow,
+            DecidedBy = why.DecidedBy,
+            Facts = why.Facts is { } facts ? [.. facts] : null,
         };
 
     private static string NoteLine(ExtractNote note, int line)
@@ -784,7 +787,7 @@ internal sealed class ExtractCommand : ICliCommand
     /// final review's fix 2).
     /// </summary>
     private static ExtractWhyJson? WhyOf(ExtractItem item, Rendering rendering) =>
-        rendering.Verbose && item.Why is { } why ? WhyJson(why) : null;
+        rendering.Verbose && item.Why is { } why ? WhyJson(Deciders.Rendered(item, why)) : null;
 
     private static ExtractReport Json(ExtractScanResult result, Rendering rendering)
     {
