@@ -152,12 +152,9 @@ public class SlotAddYubiKeyTests : IDisposable
         Assert.Contains("No plugged-in YubiKey matches a slot of this vault", getErr);
     }
 
-    [Fact]
+    [NonRootFact]
     public void WithoutSudo_IsRefusedBeforeAnyUnlockOrWrite()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // only meaningful when this process is unprivileged (see SlotCommandTests)
-
         YubiKeyVaultWithKeyA();
         var before = File.ReadAllText(ConfigPath);
         _keys.PluggedIn = [SerialA, SerialB];

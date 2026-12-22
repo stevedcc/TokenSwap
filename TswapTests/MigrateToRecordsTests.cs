@@ -642,11 +642,9 @@ public sealed class MigrateToRecordsTests : IDisposable
         Assert.Contains("already a record store", err);
     }
 
-    [Fact]
+    [NonRootFact]
     public void WithoutSudo_IsRefused()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // only meaningful when this process is unprivileged (Windows CI runs elevated; see SlotCommandTests)
         PlainVaultWithFiftySecrets();
         _m.Sudo = false;
 

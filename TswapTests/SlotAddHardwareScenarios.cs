@@ -509,9 +509,6 @@ internal sealed class SlotAddHardwareScenarios : IDisposable
 
     public void WithoutSudo_Refused()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // only meaningful when this process is unprivileged (see SlotCommandTests)
-
         YubiKeyVault();
         var before = Snapshot();
         M.Sudo = false;

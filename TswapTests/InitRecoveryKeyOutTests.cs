@@ -260,12 +260,10 @@ public sealed class InitRecoveryKeyOutTests : IDisposable
         AssertNothingWritten(m);
     }
 
-    [UnixFact]
+    [UnixNonRootFact]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public void RecoveryKeyOut_VaultWriteFails_FileDeleted()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // needs a folder this process can't write into: Unix mode bits, and not root (root writes anyway)
         var m = Machine();
         var locked = Path.Combine(Outside(), "locked");
         Directory.CreateDirectory(locked);
@@ -285,12 +283,10 @@ public sealed class InitRecoveryKeyOutTests : IDisposable
     /// A failure after it (here config.json, in a config folder this process can't write) keeps the key file, since
     /// the key opens what was written, and says where both are.
     /// </summary>
-    [UnixFact]
+    [UnixNonRootFact]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public void RecoveryKeyOut_FailureAfterTheKeyringIsWritten_KeyFileKept()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // needs a folder this process can't write into: Unix mode bits, and not root (root writes anyway)
         var m = Machine();
         var vaultDir = Path.Combine(Outside(), "vault");
         var keyFile = Path.Combine(Outside(), "recovery-key");

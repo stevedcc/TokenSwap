@@ -346,22 +346,20 @@ public sealed class PlaintextScanTests : IDisposable
         Assert.True(stream.Requested <= 1025, "bytes requested: " + stream.Requested);
     }
 
-    [Fact]
+    [UnixNonRootFact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public void AnUnreadableFile_IsCouldNotRead_OnUnix()
     {
-        if (OperatingSystem.IsWindows() || Environment.IsPrivilegedProcess)
-            return;
         var root = NewRoot();
         SetMode(Put(root, "a.txt", Value), UnixFileMode.None);
 
         Expect(Scan(root), "mode 000 file", 0, 0, 0, Problem(root, "a.txt", PlaintextScan.CouldNotRead));
     }
 
-    [Fact]
+    [UnixNonRootFact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public void AnUnlistableFolder_IsCouldNotList_OnUnix()
     {
-        if (OperatingSystem.IsWindows() || Environment.IsPrivilegedProcess)
-            return;
         var root = NewRoot();
         Put(root, "sub/a.txt", Value);
         SetMode(Path.Combine(root, "sub"), UnixFileMode.None);
@@ -369,11 +367,10 @@ public sealed class PlaintextScanTests : IDisposable
         Expect(Scan(root), "mode 000 folder", 0, 0, 0, Problem(root, "sub", PlaintextScan.CouldNotList));
     }
 
-    [Fact]
+    [UnixNonRootFact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public void AFolderWithoutSearch_IsCouldNotExamineOrCouldNotList_OnUnix()
     {
-        if (OperatingSystem.IsWindows() || Environment.IsPrivilegedProcess)
-            return;
         var root = NewRoot();
         Put(root, "sub/a.txt", Value);
         SetMode(Path.Combine(root, "sub"), UnixFileMode.UserRead | UnixFileMode.UserWrite);

@@ -236,12 +236,9 @@ public class SecureEnclaveTouchChoiceTests : IDisposable
         Assert.False(mac.Config.RequiresTouch);
     }
 
-    [Fact]
+    [NonRootFact]
     public void Recover_WarnsBeforeTheSudoCheck()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // the refusal can't happen when this process is privileged (Windows CI)
-
         var (router, recoveryKey) = Router();
         var mac = Mac();
         router.CopyVaultTo(mac);

@@ -107,11 +107,9 @@ public sealed class AcceptRollbackTests : IDisposable
         Assert.Equal(bytes, File.ReadAllBytes(SeenRecordsPath));
     }
 
-    [Fact]
+    [NonRootFact]
     public void WithoutSudo_Requires_SeenRecordsUnchanged()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // only meaningful when this process is unprivileged (Windows CI runs elevated; see SlotCommandTests)
         RolledBack();
         A.Ok("", "names");
         var bytes = File.ReadAllBytes(SeenRecordsPath);

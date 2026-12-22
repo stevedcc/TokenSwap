@@ -936,15 +936,10 @@ public sealed partial class RunFileTokenTests : IDisposable
         Assert.Empty(RunFolders());
     }
 
-    [UnixFact]
+    [UnixNonRootFact]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public void RunFileToken_UnreadableSourceRefused()
     {
-        if (new UnixOwnership().EffectiveUid == 0)
-        {
-            _output.WriteLine("SKIPPED: needs Unix permissions that bind (not root).");
-            return;
-        }
         var path = WriteFile("values.yaml", ValuesYaml);
         File.SetUnixFileMode(path, UnixFileMode.None);
 

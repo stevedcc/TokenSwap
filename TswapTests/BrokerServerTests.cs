@@ -940,12 +940,10 @@ public class BrokerServerTests : IAsyncLifetime
         Assert.Empty(Directory.GetFiles(_h.SocketDir, "*.sock"));
     }
 
-    [UnixFact]
+    [UnixNonRootFact]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public async Task ServeLock_ThatCantBeCreated_EACCES_IsAnErrorNamingTheFile()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // root creates the file anyway
         File.SetUnixFileMode(_h.SocketDir, UnixFileMode.UserRead | UnixFileMode.UserExecute); // 0500
         try
         {

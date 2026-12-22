@@ -82,15 +82,12 @@ public sealed class CommandArgumentErrorTests : IDisposable
         Assert.Equal(ErrorLine("Usage: sudo tswap migrate --to-records [--vault-dir <dir>]"), stderr);
     }
 
-    [Theory]
+    [NonRootTheory]
     [InlineData("migrate", "--to-records")]
     [InlineData("migrate", "--to-records", "--vault-dir", "dir")]
     [InlineData("migrate", "--vault-dir", "dir", "--to-records")]
     public void MigrateToRecords_TheThreeAcceptedShapes_GetPastTheUsageCheck_ToTheSudoCheck(params string[] args)
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // no refusal is possible when already privileged
-
         var (exit, stdout, stderr) = _m.Run("", args);
 
         Assert.Equal(1, exit);
@@ -160,12 +157,9 @@ public sealed class CommandArgumentErrorTests : IDisposable
         Assert.StartsWith("\n❌ Error: Usage:\n  tswap broker serve\n", stderr);
     }
 
-    [UnixFact]
+    [UnixNonRootFact("RequireSudo lets root through, so its refusal can only be seen as a user")]
     public void BrokerRouteRemove_ChecksSudo_BeforeItsArguments()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // no refusal is possible when already privileged
-
         var (exit, stdout, stderr) = _m.Run("", "broker", "route", "remove");
 
         Assert.Equal(1, exit);

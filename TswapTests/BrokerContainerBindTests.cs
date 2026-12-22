@@ -374,11 +374,9 @@ public sealed class BrokerSocketBindCommandTests : IDisposable
         Assert.Contains("No socket named 'nope'", stderr);
     }
 
-    [UnixFact]
+    [UnixNonRootFact("RequireSudo lets root through, so its refusal can only be seen as a user")]
     public void Bind_WithoutSudo_IsRefused_AndNothingIsWritten()
     {
-        if (Environment.IsPrivilegedProcess)
-            return;
         _m.Ok("", AddRoute);
         AddSocket("lane1", "--uid-only");
         var before = File.ReadAllBytes(BrokerJson);

@@ -991,14 +991,12 @@ public class AgentServerTests : IAsyncLifetime
         Assert.Equal(_h.Key, Assert.IsType<AgentAnswer.Unlocked>(await Task.Run(() => ClientUnlock())).VaultKey);
     }
 
-    [UnixFact]
+    [UnixNonRootFact]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public async Task StaleSocket_ProbeFailsOtherwise_RefusedNamingThePath_LeftInPlace()
     {
         // Review T17 p2 MiMo minor 8: a probe failure other than "refused" (here EACCES on a socket of mode
         // 000) is a refusal naming the path, not a raw SocketException, and the file is left alone.
-        if (Environment.IsPrivilegedProcess)
-            return; // root connects through mode 000
         Directory.CreateDirectory(_h.Folder);
         File.SetUnixFileMode(_h.Folder, (UnixFileMode)0b111_000_000);
         var elsewhere = Path.Combine(_h.Root.FullName, "dead.sock");

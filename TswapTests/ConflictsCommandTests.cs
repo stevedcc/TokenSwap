@@ -696,11 +696,9 @@ public sealed class ConflictsCommandTests : IDisposable
 
     // ── --clear ─────────────────────────────────────────────────────────────────────
 
-    [Fact]
+    [NonRootFact]
     public void Clear_WithoutSudo_IsRefused_TheFileUnchanged()
     {
-        if (Environment.IsPrivilegedProcess)
-            return; // only meaningful when this process is unprivileged (Windows CI runs elevated; see SlotCommandTests)
         Folded();
         var before = _f.Snapshot();
         A.Sudo = false;
