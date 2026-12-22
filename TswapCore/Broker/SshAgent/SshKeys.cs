@@ -70,42 +70,9 @@ public sealed class VaultSshKeySource(RecordVaultStore store, VaultUnlocker unlo
 {
     private readonly TimeSpan _yubiKeyWait = (limits ?? new BrokerLimits()).YubiKeyWaitBudget;
 
-    public byte[] ReadKey(string secretName)
-    {
-        byte[] key;
-        try
-        {
-            var config = store.LoadConfig();
-            using (TswapCore.Vault.YubiKeyLock.WithWaitBudget(_yubiKeyWait))
-                key = unlocker.Unlock(config, BrokerPasswordProof.NoChoice, BrokerPasswordProof.SourcesFor(password));
-        }
-        catch (Exception ex) when (ex is not (OutOfMemoryException or BrokerLockedException))
-        {
-            throw new BrokerUnlockException($"vault unlock failed: {ex.Message}", ex);
-        }
-        byte[]? value;
-        try
-        {
-            value = store.ReadSecretValue(secretName, key);
-        }
-        catch (TswapException ex)
-        {
-            throw new BrokerSecretException($"secret '{secretName}': {ex.Message}");
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(key);
-        }
-        if (value is null)
-            throw new BrokerSecretException($"secret '{secretName}' is not in the vault");
-        // Brief T58 (D8): the broker hands out neither a TOTP seed nor a code.
-        if (TswapCore.Totp.OtpAuthUri.IsOtpAuth(value))
-        {
-            CryptographicOperations.ZeroMemory(value);
-            throw new BrokerSecretException(TswapCore.Totp.OtpAuthUri.BrokerRefusal(secretName));
-        }
-        return value;
-    }
+    public byte[] ReadKey(string secretName) =>
+        UnlockedVaultRead.RequireUsable(secretName,
+            UnlockedVaultRead.WithUnlockedVault(store, unlocker, password, _yubiKeyWait, key => UnlockedVaultRead.ReadRecord(store, secretName, key)));
 }
 
 /// <summary>
