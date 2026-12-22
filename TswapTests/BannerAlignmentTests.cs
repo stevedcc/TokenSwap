@@ -69,6 +69,18 @@ public sealed class BannerAlignmentTests : IDisposable
     /// banner's bytes where a command prints it. (Until the helper, this was a scan of the banner literals in
     /// <c>TswapCli</c>'s source.)
     /// </summary>
+    /// <summary>Review round 1 (M2): a title too long for its box is refused before anything is written.</summary>
+    [Fact]
+    public void TheBannerHelper_RefusesATitleTooLongForItsBox()
+    {
+        var output = new StringWriter();
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => TswapCli.Banner.Write(output, new string('x', 39)));
+
+        Assert.Equal("", output.ToString());
+        TswapCli.Banner.Write(output, new string('x', 38)); // the longest that fits: width - 2
+    }
+
     [Theory]
     [InlineData("✓ INITIALISATION COMPLETE", 40)]
     [InlineData("", 40)]
@@ -95,12 +107,15 @@ public sealed class BannerAlignmentTests : IDisposable
         var cli = Path.Combine(MarkdownLinks.RepoRoot(), "TswapCli");
         var helper = Path.Combine(cli, "Banner.cs");
         Assert.True(File.Exists(helper), helper);
-        var separator = Path.DirectorySeparatorChar;
-
-        var offenders = Directory.EnumerateFiles(cli, "*.cs", SearchOption.AllDirectories)
+        // Review round 1 (M1): excluded by the path below TswapCli, so a checkout under a folder named bin or obj
+        // still scans; and the scan must have read migrate's file, or it proves nothing.
+        var files = Directory.EnumerateFiles(cli, "*.cs", SearchOption.AllDirectories)
             .Where(file => file != helper
-                && !file.Contains($"{separator}bin{separator}", StringComparison.Ordinal)
-                && !file.Contains($"{separator}obj{separator}", StringComparison.Ordinal))
+                && !Path.GetRelativePath(cli, file).Replace('\\', '/').Split('/').Any(part => part is "bin" or "obj"))
+            .ToList();
+        Assert.Contains(files, file => Path.GetRelativePath(cli, file).Replace('\\', '/') == "Commands/MigrateCommand.cs");
+
+        var offenders = files
             .SelectMany(file => File.ReadLines(file).Select((line, index) => (file, line, number: index + 1)))
             .Where(at => at.line.AsSpan().IndexOfAny("╔╗╚╝║") >= 0)
             .Select(at => $"{Path.GetRelativePath(cli, at.file)}:{at.number}: {at.line.Trim()}")
