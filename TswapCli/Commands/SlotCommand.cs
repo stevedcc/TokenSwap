@@ -164,9 +164,7 @@ public sealed partial class SlotCommand : ICliCommand
                 return Declined(hooks);
         }
 
-        c.Out.WriteLine("\n╔════════════════════════════════════════╗");
-        c.Out.WriteLine("║  tswap - Slot Request (new machine)    ║");
-        c.Out.WriteLine("╚════════════════════════════════════════╝\n");
+        Banner.Write(c.Out, "tswap - Slot Request (new machine)");
         c.Out.WriteLine("Enrolling one YubiKey for this machine's slot, then generating the slot's");
         PrintRequestIntroTail(c, hooks);
 
@@ -217,9 +215,7 @@ public sealed partial class SlotCommand : ICliCommand
         if (hooks is not null)
             hooks.Written = true;
 
-        c.Out.WriteLine("\n╔════════════════════════════════════════╗");
-        c.Out.WriteLine("║  ✓ SLOT REQUEST CREATED                ║");
-        c.Out.WriteLine("╚════════════════════════════════════════╝\n");
+        Banner.Write(c.Out, "✓ SLOT REQUEST CREATED");
         c.Out.WriteLine($"YubiKey Serial: {blob.Serial}");
         YubiKeySlotEnrolment.PrintTouchPolicy(c, blob);
         if (vaultPassword is not null)
@@ -261,9 +257,7 @@ public sealed partial class SlotCommand : ICliCommand
                 return Declined(hooks);
         }
 
-        c.Out.WriteLine("\n╔════════════════════════════════════════╗");
-        c.Out.WriteLine("║  tswap - Slot Request (new machine)    ║");
-        c.Out.WriteLine("╚════════════════════════════════════════╝\n");
+        Banner.Write(c.Out, "tswap - Slot Request (new machine)");
         c.Out.WriteLine($"Enrolling this machine's {hardware} for its slot, then generating the slot's");
         PrintRequestIntroTail(c, hooks);
 
@@ -313,9 +307,7 @@ public sealed partial class SlotCommand : ICliCommand
         if (hooks is not null)
             hooks.Written = true;
 
-        c.Out.WriteLine("\n╔════════════════════════════════════════╗");
-        c.Out.WriteLine("║  ✓ SLOT REQUEST CREATED                ║");
-        c.Out.WriteLine("╚════════════════════════════════════════╝\n");
+        Banner.Write(c.Out, "✓ SLOT REQUEST CREATED");
         c.Out.WriteLine($"Backend: {hardware}");
         if (vaultPassword is not null)
             c.Out.WriteLine("This slot needs the vault password: 'slot accept' asks for it again and checks it.");
