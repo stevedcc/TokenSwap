@@ -6,6 +6,7 @@ using TswapCore;
 using TswapCore.Keyring;
 using Xunit;
 using static TswapTests.DiscardedFleet;
+using static TswapTests.TextCount;
 
 namespace TswapTests;
 
@@ -35,8 +36,6 @@ public sealed class ConflictsCommandTests : IDisposable
         Hlc.ToDisplayDate(stamp.Hlc.PhysicalMs).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
 
     private static string Full(Stamp stamp) => $"{stamp.Hlc}@{Convert.ToHexStringLower(stamp.Origin)}";
-
-    private static int Count(string text, string part) => text.Split(part).Length - 1;
 
     private static string Hints(string name) =>
         $"  Use it once:  tswap run … '{{{{{name}:discarded}}}}'\n" +
