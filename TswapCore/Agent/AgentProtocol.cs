@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Security.Cryptography;
 
 namespace TswapCore.Agent;
 
@@ -36,6 +37,17 @@ public readonly record struct AgentRequest(byte Op, byte[] VaultId);
 
 /// <summary>A decoded response body.</summary>
 public readonly record struct AgentResponse(AgentStatus Status, byte[] Payload);
+
+/// <summary>How <see cref="AgentProtocol.TryReadFrameAsync"/>'s read of one frame ended.</summary>
+internal enum FrameRead
+{
+    /// <summary>A whole frame: the body is returned.</summary>
+    Whole,
+    /// <summary>The stream ended before the first byte of a length prefix.</summary>
+    Closed,
+    /// <summary>The stream ended inside the length prefix or inside the body.</summary>
+    Truncated,
+}
 
 /// <summary>
 /// The agent's wire protocol, version 1 (brief T17 ruling 8). One request per connection; both
@@ -91,6 +103,39 @@ public static class AgentProtocol
                 .ConfigureAwait(false) < body.Length)
             throw new AgentProtocolException("Agent frame: the connection ended inside the body.");
         return body;
+    }
+
+    /// <summary>
+    /// Reads one frame's body like <see cref="ReadFrameAsync"/>, but reports a stream that ends early
+    /// instead of throwing, and tells an end before any byte (<see cref="FrameRead.Closed"/>: the peer
+    /// closed unanswered) from one part-way through a frame (<see cref="FrameRead.Truncated"/>). A
+    /// length over the cap still throws <see cref="AgentProtocolException"/>; the stream's own
+    /// exceptions and a cancellation pass through. The body is returned only with
+    /// <see cref="FrameRead.Whole"/> and is then the caller's to zero; a body that was not read to its
+    /// end is zeroed here, since an answer's body can hold a vault key.
+    /// </summary>
+    internal static async Task<(FrameRead Outcome, byte[]? Body)> TryReadFrameAsync(Stream stream, CancellationToken cancellationToken)
+    {
+        var prefix = new byte[LengthPrefixSize];
+        var read = await stream.ReadAtLeastAsync(prefix, prefix.Length, throwOnEndOfStream: false, cancellationToken)
+            .ConfigureAwait(false);
+        if (read == 0)
+            return (FrameRead.Closed, null);
+        if (read < prefix.Length)
+            return (FrameRead.Truncated, null);
+        var body = new byte[DecodeLength(prefix)];
+        var whole = false;
+        try
+        {
+            whole = await stream.ReadAtLeastAsync(body, body.Length, throwOnEndOfStream: false, cancellationToken)
+                .ConfigureAwait(false) == body.Length;
+            return whole ? (FrameRead.Whole, body) : (FrameRead.Truncated, null);
+        }
+        finally
+        {
+            if (!whole)
+                CryptographicOperations.ZeroMemory(body);
+        }
     }
 
     private static byte[] Frame(int bodyLength)
