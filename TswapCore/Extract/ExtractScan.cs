@@ -877,7 +877,8 @@ public static class ExtractScan
                     continue;
                 j.RevivedBy = reviver.Other is { } k ? knownAt[reviving[k]] : null;
                 j.RevivedByVault = reviver.VaultName;
-                j.Judgement = j.Judgement.StoredOutcome!;
+                // Brief B6b-3 (#580): revived is a run fact; the table gives the judgement (the setting's cell's).
+                Detection.Relook(j, RunFacts.Revived);
                 demoted = true;
             }
             if (!demoted)

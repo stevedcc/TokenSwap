@@ -151,6 +151,9 @@ and B6b-3 may change only:
 3. the set of display files for `-v` that B6b-3's brief names.
 
 Any other existing file stays unchanged unless its brief says otherwise; tests and docs may change as each brief says.
+
+Brief B6b-3 adds to 1: `TswapCore/Extract/DecisionTable.cs`, the decision table B6b-2 made (new after the base, so not
+among the eight): the frozen copy doesn't call it, so a change there is the live side's alone and the differential sees it.
 Moving a declaration verbatim, keeping its fully qualified name, counts as unchanged. This can be checked with
 `git diff --name-only <base>...HEAD`, and the shared declarations inside the frozen files with
 `TheSharedDeclarations_AreUnchanged`.

@@ -188,16 +188,16 @@ internal static class ExtractConversion
 
     /// <summary>
     /// Decision 4: converts each resolved judgement: a suggestion gets its stored outcome back (as the demotion gives it);
-    /// any other value is judged by <see cref="Detection.Chosen"/>. Returns whether any judgement changed.
+    /// any other value is judged as chosen (<see cref="Detection.Chosen"/>'s lookup). Brief B6b-3 (#580): both are a
+    /// re-lookup with a run fact (<see cref="RunFacts.ChosenSuggestion"/>, <see cref="RunFacts.Chosen"/>). Returns whether
+    /// any judgement changed.
     /// </summary>
     internal static bool Apply(Resolved resolved)
     {
         var changed = false;
         foreach (var j in resolved.Judgements)
         {
-            j.Judgement = j.Judgement.Action is ItemAction.Setting
-                ? j.Judgement.StoredOutcome!
-                : Detection.Chosen(j.Scalar, j.Context!, j.Rules, j.Judgement);
+            Detection.Relook(j, j.Judgement.Action is ItemAction.Setting ? RunFacts.ChosenSuggestion : RunFacts.Chosen);
             // Brief B5g (#557), item 1 (the final review's ruling): a chosen value is secret-like for listing its repeats.
             j.ChosenByConvert = true;
             changed = true;

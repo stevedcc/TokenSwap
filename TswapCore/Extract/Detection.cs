@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace TswapCore.Extract;
@@ -135,13 +136,17 @@ public static class Detection
     /// Brief B6b-2 (#580): a value scalar's decision through the two tables (<see cref="DecisionTable"/>). The hits; with
     /// none, the facts are <see cref="ScalarFacts.HitsNone"/> alone. Otherwise the exclusion row, the winning cell row (the
     /// cell table), the cell's judgement (D6's outcomes, <see cref="Outcome"/>) and the facts. The override table's first
-    /// matching row then decides the judgement.
+    /// matching row then decides the judgement, from the facts and (brief B6b-3) the <paramref name="run"/> facts the run's
+    /// passes established: <see cref="RunFacts.Chosen"/> adds the <see cref="RuleHits.Chosen"/> hit before the cell lookup,
+    /// as <paramref name="f"/> adds F. Pure: it records nothing and changes nothing.
     /// </summary>
-    internal static ScalarDecision Decide(ScannedScalar s, ScalarContext context, DetectionRules rules, bool f = false)
+    internal static ScalarDecision Decide(ScannedScalar s, ScalarContext context, DetectionRules rules, bool f = false, RunFacts run = RunFacts.None)
     {
         var hits = HitsOf(s, context, rules, out var lastKeyWords);
         if (f)
             hits |= RuleHits.F;
+        if ((run & RunFacts.Chosen) != 0)
+            hits |= RuleHits.Chosen;
         var facts = ScalarFacts.HitsNone;
         DecisionTable.CellRow? cellRow = null;
         Judgement? judgement = null;
@@ -160,26 +165,45 @@ public static class Detection
             judgement = new Judgement(hits, row, cell, action, reason, cause && action is ItemAction.Converted);
             facts = DecisionTable.FactsOf(s, hits, row, IsSettingOutcome(action, reason), lastKeyWords);
         }
-        var decided = DecisionTable.Override(facts);
-        return new ScalarDecision(s, facts, cellRow, decided, judgement, decided.Decide(judgement));
+        var decided = DecisionTable.Override(facts, run);
+        return new ScalarDecision(s, facts, run, cellRow, decided, judgement, decided.Decide(judgement));
     }
 
     /// <summary>
     /// Brief B5d (#557), decision 4: the judgement of a value the user chose to store (<c>--convert</c> by full location):
     /// a secret, judged as a converted cell is, whatever its row (a key exclusion or a key-only silencer doesn't stop it).
-    /// Its hits are every hit it has (<paramref name="current"/>'s, F included) plus <see cref="RuleHits.Chosen"/>, so its
+    /// Its hits are every hit it has (<paramref name="current"/>'s F included) plus <see cref="RuleHits.Chosen"/>, so its
     /// value is an S member (containment, its copies too); the outcome is D6's for a converted cell, so a position that
-    /// can't carry a marker leaves it in place with its usual reason.
+    /// can't carry a marker leaves it in place with its usual reason. Brief B6b-3 (#580): a lookup with the
+    /// <see cref="RunFacts.Chosen"/> run fact (the row's chosen cell, converted; <c>override.chosen</c>), not recorded: the
+    /// conversion's trial calls it for a value it may then not choose.
     /// </summary>
-    internal static Judgement Chosen(ScannedScalar s, ScalarContext context, DetectionRules rules, Judgement current)
+    internal static Judgement Chosen(ScannedScalar s, ScalarContext context, DetectionRules rules, Judgement current) =>
+        Decide(s, context, rules, current.Hits.HasFlag(RuleHits.F), RunFacts.Chosen).Judgement;
+
+    /// <summary>
+    /// Brief B6b-3 (#580): the run facts each value scalar's judgement was last looked up with by a pass
+    /// (<see cref="Relook"/>), beside its <see cref="ExtractScan.ScalarJudgement"/> (a shared declaration, which can't carry
+    /// them; the env-name fact can't be read back from the judgement it changed). Keyed by reference, held weakly.
+    /// </summary>
+    private static readonly ConditionalWeakTable<ExtractScan.ScalarJudgement, StrongBox<RunFacts>> RunFactsCarried = new();
+
+    /// <summary>Brief B6b-3 (#580): the run facts <paramref name="j"/>'s judgement was last looked up with (none before any pass's).</summary>
+    internal static RunFacts RunFactsOf(ExtractScan.ScalarJudgement j) =>
+        RunFactsCarried.TryGetValue(j, out var carried) ? carried.Value : RunFacts.None;
+
+    /// <summary>
+    /// Brief B6b-3 (#580), item 1: a pass's re-judgement of a value scalar. The pass adds <paramref name="add"/> to the run
+    /// facts the scalar already has and the scalar is looked up again (<see cref="Decide"/>, its F hit kept as
+    /// <c>f</c>); the decision is recorded (<see cref="DecisionTable.DecidedForTests"/>) and its judgement applied.
+    /// </summary>
+    internal static void Relook(ExtractScan.ScalarJudgement j, RunFacts add)
     {
-        var hits = HitsOf(s, context, rules, out var lastKeyWords) | current.Hits | RuleHits.Chosen;
-        var row = Exclusions.IsValueExclusion(s) ? TableRow.ValueExclusion
-            : Exclusions.IsOperatorKeyExclusion(lastKeyWords, rules.ExcludeKeys) ? TableRow.OperatorExclusion
-            : Exclusions.IsBuiltInKeyExclusion(lastKeyWords) ? TableRow.BuiltInExclusion
-            : TableRow.None;
-        var (action, reason) = Outcome(s, context, TableCell.Converted, hits);
-        return new Judgement(hits, row, TableCell.Converted, action, reason, false);
+        var run = RunFactsOf(j) | add;
+        var decision = Decide(j.Scalar, j.Context!, j.Rules, j.Judgement.Hits.HasFlag(RuleHits.F), run);
+        DecisionTable.DecidedForTests?.Invoke(decision);
+        RunFactsCarried.AddOrUpdate(j, new StrongBox<RunFacts>(run));
+        j.Judgement = decision.Judgement;
     }
 
     /// <summary>Brief B5b (#557), item 1: the outcomes a setting replaces: converted, or left in place for its position or style.</summary>
