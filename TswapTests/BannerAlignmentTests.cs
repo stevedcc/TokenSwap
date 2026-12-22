@@ -63,12 +63,6 @@ public sealed class BannerAlignmentTests : IDisposable
         AssertInitBanners(m.Ok("", "init", "--fido2"));
     }
 
-    /// <summary>
-    /// Every banner comes from <see cref="TswapCli.Banner.Write"/>, so its rows are as wide as its box by construction;
-    /// this pins that for both widths in use (40, and <c>migrate</c>'s 64). <see cref="BannerBytesTests"/> pins each
-    /// banner's bytes where a command prints it. (Until the helper, this was a scan of the banner literals in
-    /// <c>TswapCli</c>'s source.)
-    /// </summary>
     /// <summary>Review round 1 (M2): a title too long for its box is refused before anything is written.</summary>
     [Fact]
     public void TheBannerHelper_RefusesATitleTooLongForItsBox()
@@ -81,6 +75,12 @@ public sealed class BannerAlignmentTests : IDisposable
         TswapCli.Banner.Write(output, new string('x', 38)); // the longest that fits: width - 2
     }
 
+    /// <summary>
+    /// Every banner comes from <see cref="TswapCli.Banner.Write"/>, so its rows are as wide as its box by construction;
+    /// this pins that for both widths in use (40, and <c>migrate</c>'s 64). <see cref="BannerBytesTests"/> pins each
+    /// banner's bytes where a command prints it. (Until the helper, this was a scan of the banner literals in
+    /// <c>TswapCli</c>'s source.)
+    /// </summary>
     [Theory]
     [InlineData("✓ INITIALISATION COMPLETE", 40)]
     [InlineData("", 40)]
