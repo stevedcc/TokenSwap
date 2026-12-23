@@ -80,9 +80,11 @@ public sealed class StoredBlockInnerValueTests
 
     /// <summary>
     /// The B6c final review: the same runs under <c>-v</c> (text and --json), whose explanations and silenced lines name
-    /// key words, exclusion words and equal values: no inner value, in any form, on stdout or stderr.
+    /// key words, exclusion words and equal values: no inner value, in any form, on stdout or stderr. A Fact: nothing here
+    /// reads the setting's rule line (the one part that differs off Unix, where no full location is printed), and the
+    /// rest (judgements, redaction, -v explanations, silenced values, display paths) is the same on every platform.
     /// </summary>
-    [UnixFact("the setting's rule line holds a full location, a POSIX path")]
+    [Fact]
     public void UnderVerbose_NoInnerValue_IsPrinted()
     {
         using var f = new ScanFixture();
@@ -98,7 +100,13 @@ public sealed class StoredBlockInnerValueTests
         Assert.Equal("[key]", S(ItemAt(scan, "b.yaml", 1), "keyPath"));
     }
 
-    /// <summary>A stored block whose inner values aren't secret-like (no secret-named key) changes nothing.</summary>
+    /// <summary>
+    /// A stored block whose inner values aren't secret-like (no secret-named key) changes nothing: the setting's key path
+    /// prints whole on every platform. Its rule line holds a full location, which is a POSIX path: on Windows the file's
+    /// real path is <c>Path.GetFullPath</c>'s (<c>ExtractFileFacts.RealPath</c>), which <c>AttachEntry.Print</c> refuses
+    /// (<c>AttachEntry.LocationReason</c>: a file must start with '/'), so <c>SettingShapes</c> prints no rule there, only
+    /// the no-rule note (the CI failure on windows-latest).
+    /// </summary>
     [Fact]
     public void AStoredBlockWithNoSecretLikeInnerValue_ChangesNothing()
     {
@@ -109,7 +117,13 @@ public sealed class StoredBlockInnerValueTests
         var report = JsonDocument.Parse(text.Out).RootElement;
         var setting = Assert.Single(report.GetProperty("possiblySettings").EnumerateArray());
         Assert.Equal($"{Inner}.token_url", S(setting, "keyPath"));
-        Assert.Contains("attach-setting", S(setting, "rule"), StringComparison.Ordinal);
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Equal(JsonValueKind.Null, setting.GetProperty("rule").ValueKind);
+            Assert.Equal("(no rule can be printed for this location)", S(setting, "ruleNote"));
+        }
+        else
+            Assert.Contains("attach-setting", S(setting, "rule"), StringComparison.Ordinal);
     }
 
     /// <summary>An ordinary key equal to no inner value prints as today.</summary>
