@@ -2689,6 +2689,11 @@ from the v1 suggestion data (which suggestions operators actually accept).
 
 ## Amendment history
 
+- **2026-12-23, brief B6c (#580), item 6: the re-freeze.** The differential's frozen copy
+  (`TswapTests/Extract/Harness/Frozen/`) was made again from B6c's item 5 (`490cedb0`), with `DecisionTable.cs` as a
+  ninth frozen file, so stage B compares against the decided behaviour; the SecretLocator plan
+  (`docs/design/2026-12-secretlocator-plan.md`) now says B6c re-froze the copy rather than deleting it, and that stage
+  B's first brief re-freezes only if an extract change landed since. No outcome changes.
 - **2026-12-23, brief B6c (#580): the owner's decisions on extract's quirks.**
   - Under `## Detection`, "The decision table": `override.keep` no longer notes `totp.secret_size: 32` (a count under a
     PIN word is silenced by `override.silence.count`); `override.reference` and the six silencers name the owner's

@@ -310,6 +310,20 @@ public static class ExtractScan
     /// name is rendered as an item's name is (the vault matcher's RedactName, then D7).
     /// </summary>
     private static Explanation Explain(ExtractItem item, ScalarJudgement? j, IReadOnlyDictionary<InputEntry, ScannedFile> files,
+        OutputRedaction redaction, IExtractVault vault) =>
+        // Brief B6b-3 (#580), item 2: and what decided (the value scalar looked up again with its run facts).
+        Deciders.Named(item, ExplainRules(item, j, files, redaction, vault),
+            item.Source is not ItemSource.Comment && j is { MemberOnly: false, Scalar.IsKey: false, Context: not null } ? Relookup(j) : null);
+
+    /// <summary>
+    /// Brief B6b-3 (#580), item 2: a value scalar's decision, looked up again with the run facts its passes added (pure: it
+    /// records nothing), its F hit kept.
+    /// </summary>
+    private static ScalarDecision Relookup(ScalarJudgement j) =>
+        Detection.Decide(j.Scalar, j.Context!, j.Rules, j.Judgement.Hits.HasFlag(RuleHits.F), Detection.RunFactsOf(j));
+
+    /// <summary>Brief B5g (#557), item 0: <see cref="Explain"/>'s rules, before the rows.</summary>
+    private static Explanation ExplainRules(ExtractItem item, ScalarJudgement? j, IReadOnlyDictionary<InputEntry, ScannedFile> files,
         OutputRedaction redaction, IExtractVault vault)
     {
         if (item.Source is ItemSource.Comment)
@@ -393,7 +407,7 @@ public static class ExtractScan
                 if (judgement.Silencer is null && judgement.Hits is RuleHits.None)
                     continue;
                 silenced.Add(new SilencedValue(byEntry[file.Entry], j.Scalar.Line, j.Scalar.Column, redaction.KeyPath(j.Scalar.Path), j.Scalar.Document,
-                    j.Duplicate, Describe(j.Scalar, judgement, j, byEntry, redaction, vault)));
+                    j.Duplicate, Deciders.Named(Describe(j.Scalar, judgement, j, byEntry, redaction, vault), Relookup(j))));
             }
         }
         return silenced;
@@ -535,11 +549,14 @@ public static class ExtractScan
             var duplicate = counts[key] = counts.GetValueOrDefault(key) + 1;
             // Brief B5c (#557 finding 5), D5: a literal or folded block that reads as configuration with a secret-named key
             // is one suspicious item; its inner values join S through member-only key judgements (and their copies).
+            // Brief B6c (#580), item 4: a block a rule already judges (stored, left in place as a block) is read too; its
+            // inner values join S the same way, and its own judgement doesn't change.
             var inner = (IReadOnlyList<string>)[];
-            if (!judged.IsKey && entry.Format is InputFormat.Yaml && entry.YamlText is { } yamlText && judgement.Action is ItemAction.None
+            if (!judged.IsKey && entry.Format is InputFormat.Yaml && entry.YamlText is { } yamlText
                 && judged.Style is ScannedStyle.Literal or ScannedStyle.Folded && EmbeddedConfig.Judge(judged, yamlText, rules) is (true, var values))
             {
-                judgement = new Judgement(RuleHits.None, TableRow.None, TableCell.Suspicious, ItemAction.Suspicious, EmbeddedConfig.Reason, false);
+                if (judgement.Action is ItemAction.None)
+                    judgement = new Judgement(RuleHits.None, TableRow.None, TableCell.Suspicious, ItemAction.Suspicious, EmbeddedConfig.Reason, false);
                 inner = values;
             }
             scalars.Add(new ScalarJudgement(judged, context, rules, judgement) { Duplicate = duplicate });
@@ -641,7 +658,8 @@ public static class ExtractScan
                     continue;
                 j.RevivedBy = reviver.Other is { } k ? knownAt[reviving[k]] : null;
                 j.RevivedByVault = reviver.VaultName;
-                j.Judgement = j.Judgement.StoredOutcome!;
+                // Brief B6b-3 (#580): revived is a run fact; the table gives the judgement (the setting's cell's).
+                Detection.Relook(j, RunFacts.Revived);
                 demoted = true;
             }
             if (!demoted)

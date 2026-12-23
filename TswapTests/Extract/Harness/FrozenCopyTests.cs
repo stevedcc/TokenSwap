@@ -5,7 +5,8 @@ using Xunit.Abstractions;
 namespace TswapTests.Extract.Harness;
 
 /// <summary>
-/// Brief B6b-1 (#580), item 1: the frozen copy is the eight files at its base with only the allowed edits, and the shared
+/// Brief B6b-1 (#580), item 1: the frozen copy is the frozen files at its base (nine since brief B6c's re-freeze) with only
+/// the allowed edits, and the shared
 /// declarations it binds to are still the base's, verbatim. Both read the base with git, so they skip (with the reason) only
 /// in a clone without the base commit (a depth-1 checkout).
 /// </summary>
@@ -70,7 +71,8 @@ public sealed class FrozenCopyTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// The 22 shared declarations of the brief, by name. <see cref="FrozenCopy.Shared"/> is the one source of both tests above,
+    /// The 27 shared declarations, by name: brief B6b-1's 22 and the five of <c>DecisionTable.cs</c> that brief B6c's re-freeze
+    /// added (FROZEN.md says why). <see cref="FrozenCopy.Shared"/> is the one source of both tests above,
     /// so a changed list must fail here: a name added or dropped against this fixed list, or a file or range that differs
     /// from FROZEN.md's table.
     /// </summary>
@@ -79,16 +81,17 @@ public sealed class FrozenCopyTests(ITestOutputHelper output)
         "RuleHits", "TableRow", "TableCell", "ItemAction", "Silencers", "ItemReasons", "Judgement", "ScalarContext", "CommentJudgement",
         "ExtractRequest", "ScannedFile", "ItemSource", "ExtractItem", "ProvisionalItem", "ExtractNote", "ExtractSuggestion", "WouldAttach",
         "ExtractScanResult", "ExtractScan.JudgedFile", "ExtractScan.ScalarJudgement", "SettingShapes.Target", "SettingShapes.AttachVerdict",
+        "ScalarFacts", "RunFacts", "ScalarDecision", "DecisionTable.CellRow", "DecisionTable.OverrideRow",
     ];
 
     /// <summary>
-    /// MiMo's final review M2: the shared list is pinned. Exactly the 22 declarations of <see cref="SharedNames"/>, in that
+    /// MiMo's final review M2: the shared list is pinned. Exactly the 27 declarations of <see cref="SharedNames"/>, in that
     /// order, and FROZEN.md's shared table names the same files, declarations and lines as <see cref="FrozenCopy.Shared"/>.
     /// </summary>
     [Fact]
-    public void TheSharedList_IsTheBriefsTwentyTwo_AndFrozenMdsTable()
+    public void TheSharedList_IsTheTwentySeven_AndFrozenMdsTable()
     {
-        Assert.Equal(22, FrozenCopy.Shared.Count);
+        Assert.Equal(27, FrozenCopy.Shared.Count);
         Assert.Equal(SharedNames, FrozenCopy.Shared.Select(d => d.Name));
         var md = MarkdownLinks.ReadText(Path.Combine(MarkdownLinks.RepoRoot(), FrozenCopy.CopyFolder, "FROZEN.md"));
         var section = md[md.IndexOf("## Shared declarations", StringComparison.Ordinal)..];
@@ -119,7 +122,7 @@ public sealed class FrozenCopyTests(ITestOutputHelper output)
                 var name = d.Name[(d.Name.LastIndexOf('.') + 1)..];
                 var body = lines[(d.First - 1)..d.Last];
                 var declares = body.Count(l => System.Text.RegularExpressions.Regex.IsMatch(l,
-                    $@"^{indent}(public|internal)\b[\w ]*\b(class|record|enum)\s+{name}\b"));
+                    $@"^{indent}(public|internal)\b[\w ]*\b(class|record|enum|record struct)\s+{name}\b"));
                 var opens = body.Count(l => l.StartsWith(indent, StringComparison.Ordinal) && l.Length > indent.Length && !char.IsWhiteSpace(l[indent.Length])
                     && !l.TrimStart().StartsWith("///", StringComparison.Ordinal) && !l.TrimStart().StartsWith('[') && !l.TrimStart().StartsWith('{')
                     && !l.TrimStart().StartsWith('}'));

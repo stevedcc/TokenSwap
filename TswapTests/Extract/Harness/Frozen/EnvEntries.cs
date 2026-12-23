@@ -126,7 +126,7 @@ internal static class EnvEntries
             var parts = name.Split(['_', '.', '-']);
             if (vault.ContainsStored(name)
                 || planned.Any(v => parts.Contains(v, StringComparer.Ordinal) || (v.Length >= 4 && name.Contains(v, StringComparison.Ordinal))))
-                j.Judgement = j.Judgement with { Action = ItemAction.LeftInPlace, Reason = ItemReasons.Position, CapabilityUrlCause = false };
+                Detection.Relook(j, RunFacts.EnvNameKnown); // Brief B6b-3 (#580): a run fact; the table leaves it in place.
         }
     }
 }

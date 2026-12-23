@@ -69,37 +69,32 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
 
     /// <summary>
     /// Outside the 36 (row, single hit) pairs (no hit, or several flags at once) <see cref="Detection.CellOf"/> is silent:
-    /// the orchestrator's ruling in B6b-2's final review, keeping the brief's "keeps returning silent". That premise was
-    /// wrong: the old switch's wildcard arms gave other results for these inputs, which no caller passes (Judge looks up one
-    /// flag at a time). Against the frozen copy's switch, 1006 of the 2048 (row, any combination of the 9 flags) inputs
-    /// differed: 503 of 512 under the built-in exclusion (suspicious there) and 503 of 512 under no exclusion (converted).
-    /// Brief B6b-3 (#580), item 1 decision 4: the three Chosen cells that changed to converted (value, operator and built-in
-    /// exclusion) each add one input that differs from the old switch: 1 + 1 + 504 + 503 = 1009.
+    /// the orchestrator's ruling in B6b-2's final review. Every (row, any combination of the 9 flags) input outside the 36
+    /// cells is silent: 2048 inputs, 2012 outside. Brief B6c (#580), item 6: the frozen copy now holds the table too, so
+    /// this no longer counts differences from the old switch.
     /// </summary>
     [Fact]
-    public void CellOf_OutsideThe36_IsSilent_WhereTheOldSwitchsWildcardsWereNot()
+    public void CellOf_EveryInputOutsideThe36Cells_IsSilent()
     {
         var singles = Enum.GetValues<RuleHits>().Where(h => h is not RuleHits.None).ToHashSet();
-        var differ = new SortedDictionary<TableRow, int>();
         var inputs = 0;
+        var outside = 0;
         foreach (var row in Enum.GetValues<TableRow>())
         {
-            differ[row] = 0;
             for (var n = 0; n < 1 << singles.Count; n++)
             {
                 inputs++;
                 var hits = (RuleHits)n;
                 // RuleHits' flags are bits 0-8, so n runs over every combination of them.
-                if (!singles.Contains(hits))
-                    Assert.True(Detection.CellOf(row, hits) is TableCell.Silent, $"({row}, {hits}): {Detection.CellOf(row, hits)}");
-                if (Detection.CellOf(row, hits) != Harness.Frozen.Detection.CellOf(row, hits))
-                    differ[row]++;
+                if (singles.Contains(hits))
+                    continue;
+                outside++;
+                Assert.True(Detection.CellOf(row, hits) is TableCell.Silent, $"({row}, {hits}): {Detection.CellOf(row, hits)}");
             }
         }
-        output.WriteLine($"inputs {inputs}; differing from the old switch: {string.Join(", ", differ.Select(d => $"{d.Key} {d.Value}"))}");
+        output.WriteLine($"inputs {inputs}; outside the 36 cells {outside}, every one silent");
         Assert.Equal(2048, inputs);
-        Assert.Equal([1, 1, 504, 503], differ.Values);
-        Assert.Equal(1009, differ.Values.Sum());
+        Assert.Equal(2012, outside);
     }
 
     /// <summary>The YAML the allocation measurement judges: the probes' kinds of value, with and without hits.</summary>

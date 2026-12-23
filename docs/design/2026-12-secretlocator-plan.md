@@ -12,7 +12,8 @@ The plan was read at main `dfc80b6c`. Stage B is written against that code and w
 1. **B6 (#580) restructures the decision path.** Eight files (`Detection`, `Exclusions`, `SettingShapes`,
    `ExtractScan`, `ExtractConversion`, `EnvEntries`, `ElsewhereScan`, `EmbeddedConfig`) have a frozen copy in
    `TswapTests/Extract/Harness/Frozen/`, pinned to `TswapCore/Extract` by path and by line ranges. B6b-2 and B6b-3
-   rewrite them; B6c changes table rows and deletes the copy. Nothing here touches those files before B6c is done.
+   rewrite them; B6c changes table rows and re-froze the copy at its end, with `DecisionTable` as a ninth file. Nothing
+   here touches those files before B6c is done.
 2. **B6 helps the split.** B6b-3 turns the run-level passes into table re-lookups, the form in which they can move
    into a library with a callback for the values the host already knows.
 3. **`DetectionRulesFile` is not library material.** It is the hardened loader of the operator's rules file
@@ -63,11 +64,12 @@ now wrong or point outside the library. Stage C item 3 corrects them:
 
 ## Stage B: the detection layer (after B6c)
 
-Stage B starts after B6c has merged, not after B6b-3: B6c still changes table rows, and it deletes the frozen copy.
+Stage B starts after B6c has merged, not after B6b-3: B6c still changes table rows, and it re-freezes the frozen copy.
 
-**It opens by re-freezing.** The first PR of stage B makes a new frozen copy of the decision path as it stands then,
-by the re-copy procedure in `TswapTests/Extract/Harness/Frozen/FROZEN.md`, so the differential harness proves each
-cut below changes no outcome. The last PR of stage B deletes that copy.
+**B6c re-froze at its end** (base `490cedb0ae895354a1ba3f971264cffc6a03766d`, by the re-copy procedure in
+`TswapTests/Extract/Harness/Frozen/FROZEN.md`), so the differential harness proves each cut below changes no outcome.
+Stage B's first brief checks that the copy is at `develop`'s tip, and re-freezes only if an extract change landed since.
+The last PR of stage B deletes that copy.
 
 Then cuts inside TswapCore, each its own refactor with no outcome change, each a brief in the B series so the
 orchestrator's reviews apply. The table is against today's code:

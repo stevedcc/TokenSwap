@@ -9,15 +9,19 @@ namespace TswapTests.Extract.Harness;
 
 /// <summary>
 /// Brief B6b-1 (#580): the frozen copy of extract's decision path (<c>Frozen/</c>, namespace
-/// <c>TswapTests.Extract.Harness.Frozen</c>) as a list of edits to the eight files at <see cref="Base"/>. Replaying the edits
-/// on each file's text at the base gives the copy, exactly (<see cref="FrozenCopyTests"/>). Only the brief's allowed edits
+/// <c>TswapTests.Extract.Harness.Frozen</c>) as a list of edits to the nine files at <see cref="Base"/> (eight until brief
+/// B6c's re-freeze added <c>DecisionTable.cs</c>). Replaying the edits on each file's text at the base gives the copy,
+/// exactly (<see cref="FrozenCopyTests"/>). Only the brief's allowed edits
 /// can be written here: the namespace line, inserted <c>using</c> lines, the removal of the shared declarations
 /// (<see cref="Shared"/>) and the qualification of a reference to a shared nested declaration. Frozen/FROZEN.md says why.
 /// </summary>
 internal static class FrozenCopy
 {
-    /// <summary>The commit the copy was made from: the branch point of brief B6b-1.</summary>
-    public const string Base = "e3b454c2b3e0503a6e07c7ef1d8f106d100d197b";
+    /// <summary>
+    /// The commit the copy was made from: brief B6c's item 5 (the re-freeze of its item 6; brief B6b-1's copy was made from
+    /// e3b454c2, the branch point of brief B6b-1).
+    /// </summary>
+    public const string Base = "490cedb0ae895354a1ba3f971264cffc6a03766d";
 
     /// <summary>The live files' folder (repository-relative).</summary>
     public const string LiveFolder = "TswapCore/Extract";
@@ -36,15 +40,15 @@ internal static class FrozenCopy
     /// </summary>
     public static readonly IReadOnlyList<SharedDeclaration> Shared =
     [
-        new("Detection.cs", "RuleHits", 5, 24),
-        new("Detection.cs", "TableRow", 26, 27),
-        new("Detection.cs", "TableCell", 29, 30),
-        new("Detection.cs", "ItemAction", 32, 38),
-        new("Detection.cs", "Silencers", 40, 50),
-        new("Detection.cs", "ItemReasons", 52, 71),
-        new("Detection.cs", "Judgement", 73, 99),
-        new("Detection.cs", "ScalarContext", 101, 105),
-        new("Detection.cs", "CommentJudgement", 107, 117),
+        new("Detection.cs", "RuleHits", 6, 25),
+        new("Detection.cs", "TableRow", 27, 28),
+        new("Detection.cs", "TableCell", 30, 31),
+        new("Detection.cs", "ItemAction", 33, 39),
+        new("Detection.cs", "Silencers", 41, 51),
+        new("Detection.cs", "ItemReasons", 53, 72),
+        new("Detection.cs", "Judgement", 74, 100),
+        new("Detection.cs", "ScalarContext", 102, 106),
+        new("Detection.cs", "CommentJudgement", 108, 118),
         new("ExtractScan.cs", "ExtractRequest", 5, 40),
         new("ExtractScan.cs", "ScannedFile", 42, 51),
         new("ExtractScan.cs", "ItemSource", 53, 54),
@@ -55,20 +59,27 @@ internal static class FrozenCopy
         new("ExtractScan.cs", "WouldAttach", 170, 174),
         new("ExtractScan.cs", "ExtractScanResult", 176, 197),
         new("ExtractScan.cs", "ExtractScan.JudgedFile", 216, 221),
-        new("ExtractScan.cs", "ExtractScan.ScalarJudgement", 715, 753),
+        new("ExtractScan.cs", "ExtractScan.ScalarJudgement", 729, 767),
         new("SettingShapes.cs", "SettingShapes.Target", 184, 194),
         new("SettingShapes.cs", "SettingShapes.AttachVerdict", 196, 204),
+        new("DecisionTable.cs", "ScalarFacts", 3, 38),
+        new("DecisionTable.cs", "RunFacts", 40, 58),
+        new("DecisionTable.cs", "ScalarDecision", 60, 70),
+        new("DecisionTable.cs", "DecisionTable.CellRow", 81, 82),
+        new("DecisionTable.cs", "DecisionTable.OverrideRow", 84, 93),
     ];
 
     private const string Core = "using TswapCore;";
     private const string Extract = "using TswapCore.Extract;";
     private const string ScalarJudgement = "ExtractScan.ScalarJudgement";
     private const string AttachVerdict = "SettingShapes.AttachVerdict";
+    private const string CellRow = "DecisionTable.CellRow";
 
-    /// <summary>The eight frozen files and each one's edits beyond the namespace line and the shared declarations' removal.</summary>
+    /// <summary>The nine frozen files and each one's edits beyond the namespace line and the shared declarations' removal.</summary>
     public static readonly IReadOnlyList<FrozenFile> Files =
     [
-        new("Detection.cs", Usings: [Core, Extract], Qualified: []),
+        new("Detection.cs", Usings: [Core, Extract],
+            Qualified: [(151, CellRow), (189, ScalarJudgement), (192, ScalarJudgement), (200, ScalarJudgement)]),
         new("Exclusions.cs", Usings: [Extract], Qualified: []),
         new("SettingShapes.cs", Usings: [Core, Extract,
             "using Target = global::TswapCore.Extract.SettingShapes.Target;",
@@ -76,13 +87,16 @@ internal static class FrozenCopy
         new("ExtractScan.cs", Usings: [Core, Extract,
             "using JudgedFile = global::TswapCore.Extract.ExtractScan.JudgedFile;",
             "using ScalarJudgement = global::TswapCore.Extract.ExtractScan.ScalarJudgement;"],
-            Qualified: [(640, AttachVerdict), (654, AttachVerdict)]),
+            Qualified: [(654, AttachVerdict), (668, AttachVerdict)]),
         new("ExtractConversion.cs", Usings: [Core, Extract],
             Qualified: [(19, ScalarJudgement), (25, ScalarJudgement), (41, ScalarJudgement), (45, ScalarJudgement), (49, ScalarJudgement),
-                (118, AttachVerdict), (142, ScalarJudgement), (184, ScalarJudgement)]),
+                (118, AttachVerdict), (142, ScalarJudgement), (204, ScalarJudgement)]),
         new("EnvEntries.cs", Usings: [Extract], Qualified: [(113, ScalarJudgement)]),
         new("ElsewhereScan.cs", Usings: [Core, Extract], Qualified: []),
         new("EmbeddedConfig.cs", Usings: [Extract], Qualified: []),
+        new("DecisionTable.cs", Usings: [Extract,
+            "using CellRow = global::TswapCore.Extract.DecisionTable.CellRow;",
+            "using OverrideRow = global::TswapCore.Extract.DecisionTable.OverrideRow;"], Qualified: []),
     ];
 
     /// <summary>An inserted using: a namespace of TswapCore, or an alias of one, or of a shared nested declaration.</summary>
@@ -182,7 +196,7 @@ internal static class FrozenCopy
         {
             return Git("cat-file", "-e", Base + "^{commit}").Exit == 0 ? null
                 : $"The frozen copy's base commit {Base} is not in this clone (a shallow checkout, such as release.yml's depth-1 " +
-                  "test job): the fidelity checks read the eight files at the base. ci.yml's test job checks out the full history.";
+                  "test job): the fidelity checks read the nine files at the base. ci.yml's test job checks out the full history.";
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
         {
