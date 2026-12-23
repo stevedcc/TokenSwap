@@ -61,7 +61,7 @@ twin (`DifferentialTests.cs:66`, `:70`), `DecideYaml`'s frozen assertion (`Decis
 probe) and the like. No other test may; list each red test and why in the item's commit message. After each of
 items 1 to 4, run both differentials at the default size and at 20,000 runs and report every differing run,
 classified by the item that explains it (this one or an earlier one). `Differential.Corpus` reports only the first
-differing run: give the harness a test-only way to list them all. A run no item explains is a bug: stop and report.
+differing run: give the harness a test-only way to list them all (in item 1's commit). A run no item explains is a bug: stop and report.
 (GLM's trial at the default size: item 1: 0 runs; item 2: 0; item 3: 2 on the Unix corpus, live refusing where
 frozen reports; item 4: 11 on each corpus, each one added member line.)
 
@@ -74,7 +74,7 @@ rule off (`SettingShapes.IsSetting`, `SettingShapes.cs:64-66`; `HasPinWord` `:68
 
 Do: in `IsCount`, the setting-key exit applies only where the setting rule can apply to the path: no segment has a
 PIN word (`SettingShapes.HasPinWord`) and none a capability word (`CapabilityUrls.HasCapabilityWord`), the two
-conditions that switch `IsSetting` off (`SettingShapes.cs:66`). So where the setting rule is off, a number under a
+conditions that switch `IsSetting` off (`SettingShapes.cs:66`; `HasPinWord` becomes `internal`). So where the setting rule is off, a number under a
 last key with a quantity word is a count, and `override.silence.count` silences it. `EmbeddedConfig.ValueCounts` calls `IsCount` (`EmbeddedConfig.cs:131-132`) and
 gets the same rule. No word list changes. `override.keep`'s source (`DecisionTable.cs:303-304`) becomes
 `T72b D6 (no override applies: the cell's judgement stands)`; the design doc's table follows
@@ -90,7 +90,7 @@ Tests (through `Detection.Judge`, and the first also through the command with `-
 - `totp.secret_size: "32"` (quoted): as today (not a typed number).
 - The exhaustiveness test still decides every combination with no fall-through; quote its row counts.
 - The differential: no differing run expected (the generator makes no key whose last word is both a setting word and
-  a quantity word under a PIN word). Both differentials pass untouched.
+  a quantity word under a PIN word or a capability word). Both differentials pass untouched.
 Break-it-once: restore the unconditional exit; the first test fails.
 
 ## Item 2 (row 6): an explicit choice by ID is not held back
@@ -138,9 +138,9 @@ Break-it-once: remove the refusal; the first test fails.
 
 What the harness reports: property 1 is broken through key paths, names, the advice line and a suggestion's rule
 location. GLM's brief review measured the base: at 20,000 runs 68 violations, 60 of them a key that is part of a
-stored multi-line value's text and 8 a key inside a value the run hits but lists no item for (seed 103612196). For
+stored value's text and 8 a key inside a value the run hits but lists no item for (seed 103612196). For
 both seeds the entry names (19393631, 44259291) the key is part of a stored block's value. GLM then applied this
-item's rule in a scratch copy: 52 of the 68 go. The 16 that stay are a key inside a hit value with no item, inside a
+item's rule in a scratch copy: 52 of the 68 go. The 16 that stay (more shapes show at 100,000 runs) are a key inside a hit value with no item, inside a
 stored single-line value (seed 231915834), or inside a double-quoted multi-line value chosen with `--convert`
 (seed 89270887), which `EmbeddedConfig` never reads.
 
@@ -165,7 +165,8 @@ No other redaction rule is wanted: not a substring rule, not a change to how a s
 breaks property 1 afterwards (the three shapes above; a key inside a value only the vault holds) stays under the
 `:72` entry, which item 5 makes a decided exception.
 
-Tests: step 1's two pass with the key redacted; a block whose inner values are not secret-like changes nothing; an
+Tests: step 1's two pass with the key redacted, the second asserting the setting is still listed as a suggestion
+with its rule line replaced by the note; a block whose inner values are not secret-like changes nothing; an
 ordinary key equal to no inner value prints as today. Quote the `:72` entry's count at 20,000 runs before and after
 (52 of 68 are expected to go; say what the rest are).
 The `:72` entry's two examples (`UndecidedExamplesTests.cs:378`, `:400`) are this fixed shape: replace them with
@@ -176,10 +177,11 @@ Break-it-once: remove the join for a stored block; step 1's tests fail.
 ## Item 5: the decided exceptions and the decided rows
 
 1. Every `Undecided.cs` entry still there (rows 1's remainder, 2, 3, 4, 5, 7, 9, 10, 11 and 12) moves to the decided
-   lists (`Properties.Decided` and a rewrite counterpart beside it). Each keeps its predicate and its `Source` text,
+   lists (`Properties.Decided` and a rewrite counterpart beside it). Each keeps its predicate and its `Source` text
+   (row 1's as item 4 reworded it, its `Example` too),
    gets `Tag = KnownTags.Decided`, and its source gains `; decided by the owner 2026-12-23 (B6c row <n>): <reason>`:
-   - row 1: a key that is part of a value extract doesn't read as an embedded block is a generator's shape; a key
-     path prints.
+   - row 1: a key that is part of a value extract doesn't read as an embedded block, or of a value only the vault
+     holds, is a generator's shape; a key path prints.
    - row 2: a value stored only through a suspicious key is a generator's shape; no new matcher for it.
    - row 3: two records that differ by a final line break; the listing follows the record the matcher resolves to.
    - row 4: the matcher takes the longest value; a short secret inside it is covered by that span.
@@ -237,6 +239,8 @@ By `FROZEN.md`'s re-copy procedure, with the base the commit of item 5:
    (the base's SHA); stage B's first brief checks the copy is at `develop`'s tip and re-freezes only if an extract
    change landed since. The design doc's amendment history gets one entry.
 
+A fix to any of the nine files after this item (a review finding) re-freezes in the same commit.
+
 Tests: `FrozenCopyTests` (all four) and both differentials pass at the default size and at 100,000 runs; the whole
 suite passes.
 Break-it-once: change one cell in the copy's `DecisionTable.cs`; the differential fails with a shrunk run and the
@@ -262,7 +266,7 @@ fidelity test names the line.
 - **Outcome changes only as items 1 to 4 say.** Anything else that changes what a run lists, converts or prints is a
   bug in B6c.
 - **Files:** production changes only in the eight frozen files outside their shared declarations, `DecisionTable.cs`
-  (source texts and `IsQuirk`), `ConvertRequest.cs` and `ExtractReportTemplates.cs` (item 3). Quote
+  (source texts, `IsQuirk`, and the blank line item 6 asks for), `ConvertRequest.cs` and `ExtractReportTemplates.cs` (item 3). Quote
   `git diff --name-only 871769fa...HEAD` in the report.
 - **No new detection rule, word or silencer**; no word list's contents change. `EmbeddedConfig.ValueCounts` keeps
   its own checks.
@@ -282,8 +286,9 @@ sizes. What the 14 `Undecided` entries became, as a table. Timings.
 - GLM and MiMo final reviews; sandboxed verify; CI green on all legs.
 - On the router VM, dry-run scans only (no `--convert`, no second run), B6c's binary against B6b-3's (`ce42053`)
   over the five corpora: exit codes identical; every item or setting that differs is explained by item 1 (a count
-  under a PIN word now silent) or item 4 (a stored block's inner value now redacted in a key path, a name, an advice
-  line or a rule location, or a setting under such a key no longer suggested). Items 2 and 3 can't show in a dry run
+  where the setting rule is off, now silent) or item 4 (a stored block's inner value now redacted in a key path, a
+  name, an advice line or a suggestion's location, and that suggestion's rule line withheld; the suggestion itself
+  stays listed). Items 2 and 3 can't show in a dry run
   without `--convert`. The differences, counted by item, go on #580.
 
 ## Out of scope
