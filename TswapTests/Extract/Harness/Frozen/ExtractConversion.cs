@@ -196,9 +196,15 @@ internal static class ExtractConversion
         return HasTopKey(result, raw.Document, "kind") && HasTopKey(result, raw.Document, "apiVersion");
     }
 
-    /// <summary>Document <paramref name="document"/>'s root mapping has <paramref name="key"/>: a scalar at or under it.</summary>
+    /// <summary>
+    /// Document <paramref name="document"/>'s root mapping has <paramref name="key"/>: a scalar at or under it, or the key
+    /// scalar itself (a root-level key scalar has the root path and the key's text as its value; the B6c final review: a key
+    /// holding an empty sequence or mapping has no other scalar).
+    /// </summary>
     private static bool HasTopKey(ReadResult result, int document, string key) =>
-        result.Scalars.Any(s => s.Document == document && s.Path.Depth >= 1 && s.Path.Segments()[0] is { Index: null } first && first.Text == key);
+        result.Scalars.Any(s => s.Document == document
+            && (s.IsKey && s.Path.Depth == 0 ? s.Value == key
+                : s.Path.Depth >= 1 && s.Path.Segments()[0] is { Index: null } first && first.Text == key));
 
     /// <summary>
     /// Decision 3's refusal of a Compose list entry: its ID when it is a suggestion; round 1 (GLM M2): that this run stores

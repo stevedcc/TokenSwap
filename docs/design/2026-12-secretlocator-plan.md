@@ -66,7 +66,7 @@ now wrong or point outside the library. Stage C item 3 corrects them:
 
 Stage B starts after B6c has merged, not after B6b-3: B6c still changes table rows, and it re-freezes the frozen copy.
 
-**B6c re-froze at its end** (base `490cedb0ae895354a1ba3f971264cffc6a03766d`, by the re-copy procedure in
+**B6c re-froze at its end** (base `7aef586a3631e701d47c63c5c57371874d601ac7`, by the re-copy procedure in
 `TswapTests/Extract/Harness/Frozen/FROZEN.md`), so the differential harness proves each cut below changes no outcome.
 Stage B's first brief checks that the copy is at `develop`'s tip, and re-freezes only if an extract change landed since.
 The last PR of stage B deletes that copy.

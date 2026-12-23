@@ -27,12 +27,9 @@ internal static class DecisionTable
 
     /// <summary>
     /// D6's table as data: 4 rows × 9 hits, no wildcard. Any other (row, hits) input (no hit, or several flags at once) is
-    /// silent (<see cref="Detection.CellOf"/>, the orchestrator's ruling in B6b-2's final review). The old switch's wildcard
-    /// arms gave other results there, for inputs no caller passes: 1006 of the 2048 (row, any combination of the 9 flags)
-    /// inputs differed from it, 503 of 512 under the built-in exclusion (it gave suspicious) and 503 of 512 under no exclusion
-    /// (converted), none under the other two rows. Brief B6b-3 (#580), item 1 decision 4: the Chosen column is converted in
-    /// every row (<see cref="Detection.Chosen"/> looks it up), which the old switch gave only under no exclusion, so 1009
-    /// differ: 1, 1, 504 and 503 (DecisionTableTests pins both).
+    /// silent (<see cref="Detection.CellOf"/>, the orchestrator's ruling in B6b-2's final review; DecisionTableTests pins
+    /// it). Brief B6b-3 (#580), item 1 decision 4: the Chosen column is converted in every row (<see cref="Detection.Chosen"/>
+    /// looks it up).
     /// </summary>
     internal static IReadOnlyList<CellRow> Cells { get; } =
     [

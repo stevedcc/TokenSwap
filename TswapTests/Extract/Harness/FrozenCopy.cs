@@ -18,10 +18,10 @@ namespace TswapTests.Extract.Harness;
 internal static class FrozenCopy
 {
     /// <summary>
-    /// The commit the copy was made from: brief B6c's item 5 (the re-freeze of its item 6; brief B6b-1's copy was made from
-    /// e3b454c2, the branch point of brief B6b-1).
+    /// The commit the copy was made from: brief B6c's final-review fix commit, after its item 6 (re-frozen there; item 6 made
+    /// it from item 5's 490cedb0, and brief B6b-1 from e3b454c2, the branch point of brief B6b-1).
     /// </summary>
-    public const string Base = "490cedb0ae895354a1ba3f971264cffc6a03766d";
+    public const string Base = "7aef586a3631e701d47c63c5c57371874d601ac7";
 
     /// <summary>The live files' folder (repository-relative).</summary>
     public const string LiveFolder = "TswapCore/Extract";
@@ -90,7 +90,7 @@ internal static class FrozenCopy
             Qualified: [(654, AttachVerdict), (668, AttachVerdict)]),
         new("ExtractConversion.cs", Usings: [Core, Extract],
             Qualified: [(19, ScalarJudgement), (25, ScalarJudgement), (41, ScalarJudgement), (45, ScalarJudgement), (49, ScalarJudgement),
-                (118, AttachVerdict), (142, ScalarJudgement), (204, ScalarJudgement)]),
+                (118, AttachVerdict), (142, ScalarJudgement), (210, ScalarJudgement)]),
         new("EnvEntries.cs", Usings: [Extract], Qualified: [(113, ScalarJudgement)]),
         new("ElsewhereScan.cs", Usings: [Core, Extract], Qualified: []),
         new("EmbeddedConfig.cs", Usings: [Extract], Qualified: []),

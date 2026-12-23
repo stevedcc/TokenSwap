@@ -13,13 +13,10 @@ edits, and [FrozenCopyTests](../FrozenCopyTests.cs) proves it on every run that 
 
 ## The base
 
-`490cedb0ae895354a1ba3f971264cffc6a03766d` (brief B6c's item 5, the commit before its re-freeze; `FrozenCopy.Base` in
-[FrozenCopy.cs](../FrozenCopy.cs)). B6b-1's copy was made from `e3b454c2b3e0503a6e07c7ef1d8f106d100d197b`, the branch
-point of B6b-1.
-
-The live files differ from the base by one edit of B6c's item 6, made after the base and not in the copy: the comments
-that quoted the old switch and its counts left `DecisionTable.cs` (the doc comment of `DecisionTable.Cells`) and
-`Detection.cs` (the doc comment of `Detection.CellOf`). Comments only: no code, no line the differential reads.
+`7aef586a3631e701d47c63c5c57371874d601ac7` (brief B6c's final-review fix commit, the commit before its last re-freeze;
+`FrozenCopy.Base` in [FrozenCopy.cs](../FrozenCopy.cs)). B6c's item 6 first re-froze from its item 5
+(`490cedb0ae895354a1ba3f971264cffc6a03766d`); B6b-1's copy was made from `e3b454c2b3e0503a6e07c7ef1d8f106d100d197b`,
+the branch point of B6b-1.
 
 ## The frozen files
 
@@ -34,11 +31,11 @@ the copies):
 | [Exclusions.cs](Exclusions.cs) | `TswapCore/Extract/Exclusions.cs` | 329 | 331 |
 | [SettingShapes.cs](SettingShapes.cs) | `TswapCore/Extract/SettingShapes.cs` | 675 | 658 |
 | [ExtractScan.cs](ExtractScan.cs) | `TswapCore/Extract/ExtractScan.cs` | 1031 | 795 |
-| [ExtractConversion.cs](ExtractConversion.cs) | `TswapCore/Extract/ExtractConversion.cs` | 227 | 230 |
+| [ExtractConversion.cs](ExtractConversion.cs) | `TswapCore/Extract/ExtractConversion.cs` | 233 | 236 |
 | [EnvEntries.cs](EnvEntries.cs) | `TswapCore/Extract/EnvEntries.cs` | 130 | 132 |
 | [ElsewhereScan.cs](ElsewhereScan.cs) | `TswapCore/Extract/ElsewhereScan.cs` | 242 | 245 |
 | [EmbeddedConfig.cs](EmbeddedConfig.cs) | `TswapCore/Extract/EmbeddedConfig.cs` | 139 | 141 |
-| [DecisionTable.cs](DecisionTable.cs) | `TswapCore/Extract/DecisionTable.cs` | 330 | 251 |
+| [DecisionTable.cs](DecisionTable.cs) | `TswapCore/Extract/DecisionTable.cs` | 327 | 248 |
 
 Everything in them that is not a shared declaration (below) is copied: methods, fields, and nested types of any
 visibility (`SettingShapes.Settings`, `SettingShapes.Reviver`, `ExtractConversion.Resolved`, `ExtractConversion.FileScalars`,
@@ -242,7 +239,7 @@ scalar, no vault, no choice: suspicious on one side, converted on the other) and
 B6c's re-freeze, the same check on the table: the copy's `cell.none.entropy` changed from suspicious to converted
 failed both differentials with a shrunk run (`systematic quantity/entropy/Plain`, seed 1000675: one file,
 `db: <an entropy value>`, no vault, no choice: suspicious today, converted in the copy; today's deciding rows
-`cell.none.entropy override.keep`) and failed the fidelity test naming `Frozen/DecisionTable.cs:75`.
+`cell.none.entropy override.keep`) and failed the fidelity test naming `Frozen/DecisionTable.cs:72` (the copy from the final base; 75 in item 6's).
 
 ## Blind spots
 
@@ -279,7 +276,7 @@ By hand, from the repository root:
 ```bash
 TSWAP_TEST_KEY=$(openssl rand -hex 32) dotnet test TswapTests/TswapTests.csproj --filter "FullyQualifiedName~FrozenCopyTests"
 # or one file's edits, as a diff:
-git show 490cedb0ae895354a1ba3f971264cffc6a03766d:TswapCore/Extract/ExtractScan.cs | diff - TswapTests/Extract/Harness/Frozen/ExtractScan.cs
+git show 7aef586a3631e701d47c63c5c57371874d601ac7:TswapCore/Extract/ExtractScan.cs | diff - TswapTests/Extract/Harness/Frozen/ExtractScan.cs
 ```
 
 ## The re-copy procedure
