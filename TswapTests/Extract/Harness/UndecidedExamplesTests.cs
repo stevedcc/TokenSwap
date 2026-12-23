@@ -373,19 +373,35 @@ public sealed class UndecidedExamplesTests(ITestOutputHelper output)
         Assert.StartsWith("a suggestion chosen with --convert by ID", known?.Name);
     }
 
-    /// <summary>Property 1: a key judged not secret prints text that is part of a secret value (10k: seed 19393631).</summary>
+    /// <summary>
+    /// Brief B6c (#580), item 4: the key-text entry's shape that remains (20k: seed 103612196, shrunk): a key that is part of
+    /// a value a rule hits with no item (existingsecret's K hit, silenced by its built-in word). (The shape it was found with,
+    /// a key equal to a stored embedded block's inner value, is item 4's fix: StoredBlockInnerValueTests.)
+    /// </summary>
+    private static GenRun KeyInsideAHitValue(string value) => new()
+    {
+        Seed = 7,
+        Files =
+        [
+            new GenFile
+            {
+                Name = "f1.json", Format = GenFormat.Json, Docs =
+                [
+                    new GenDoc { Root = new GenMap { Entries =
+                    [
+                        new GenEntry { KeyId = 1, Key = "existingsecret", Value = new GenScalar { Id = 2, Text = $"was {value} before", Style = GenStyle.JsonString } },
+                        new GenEntry { KeyId = 3, Key = value, Value = new GenScalar { Id = 4, Text = "was eyJZq9finduCQYrL94.eyJvC5n4aREgnr63Q.zDEnCiHyZq9ygbzi before", Style = GenStyle.JsonString } },
+                    ] } },
+                ],
+            },
+        ],
+    };
+
+    /// <summary>Property 1: a key judged not secret prints text that is part of a value a rule hits with no item.</summary>
     [Fact]
     public void AKeyJudgedNotSecret_PrintsPartOfASecretValue_AsTheQuirkSays()
     {
-        var all = Check(new GenRun
-        {
-            Seed = 7,
-            Files =
-            [
-                F("f2.yaml", D(E("application.yml", "db_password=Zq9hyuaf-hunter!\nhost=db.example.com", GenStyle.Literal, "embedded")), D(E("Zq9hyuaf-hunter!", "Zq9svmwg-hunter!", GenStyle.Single))),
-                F("f0.jsonc", D(E("connectionString", "Zq9svmwg-hunter!", GenStyle.JsonString))),
-            ],
-        });
+        var all = Check(KeyInsideAHitValue("Zq9svmwg-hunter!"));
 
         Assert.Contains(all, x => x.V.Property == 1);
         Assert.All(all.Where(x => x.V.Property == 1), x => Assert.StartsWith("a key judged not secret prints its text as its key path", x.Known?.Name));
@@ -393,33 +409,24 @@ public sealed class UndecidedExamplesTests(ITestOutputHelper output)
 
     /// <summary>
     /// Review R2-I1: the key-text quirk recognises the value's forms only where that not-secret key's path or the name made
-    /// from it is printed. The same run with the whole value, or a redaction form of it, printed on another line (or in
-    /// another JSON field) is an unexplained property 1 violation.
+    /// from it is printed. The same run with the key's text, or a redaction form of the value holding it, printed on another
+    /// line (or in another JSON field) is an unexplained property 1 violation.
     /// </summary>
     [Fact]
     public void AKeyJudgedNotSecret_DoesNotExplain_TheValuePrintedElsewhere()
     {
-        const string Value = "Zq9hyuaf-hunter!";
-        var run = new GenRun
-        {
-            Seed = 7,
-            Files =
-            [
-                F("f2.yaml", D(E("application.yml", $"db_password={Value}\nhost=db.example.com", GenStyle.Literal, "embedded")), D(E(Value, "Zq9svmwg-hunter!", GenStyle.Single))),
-                F("f0.jsonc", D(E("connectionString", "Zq9svmwg-hunter!", GenStyle.JsonString))),
-            ],
-        };
+        const string Value = "Zq9svmwg-hunter!";
         using var ws = new HarnessWorkspace();
         using var vault = new SimVault([]);
-        var r = PropertyRun.Make(ws, run, vault);
-        // The value the run treats as secret is the embedded block; the key's text is its password, whole.
-        var block = Assert.Single(Properties.NeverBurn(r).Select(v => v.Value).Distinct());
-        Assert.Contains(Value, block);
-        var form = TswapCore.Extract.OutputRedaction.Forms(block!).First(f => f.Length >= 8 && !f.Contains(Sentinel.Mark, StringComparison.OrdinalIgnoreCase));
+        var r = PropertyRun.Make(ws, KeyInsideAHitValue(Value), vault);
+        // The value the run treats as secret is existingsecret's; the key's text is part of it.
+        var hit = Assert.Single(Properties.NeverBurn(r).Select(v => v.Value).Distinct());
+        Assert.Contains(Value, hit);
+        var form = TswapCore.Extract.OutputRedaction.Forms(hit!).First(f => f.Length >= 8 && !f.Contains(Sentinel.Mark, StringComparison.OrdinalIgnoreCase));
         var outputs = r.Outputs.Select(o => o.Label switch
         {
             "dry text" => (o.Label, o.Text + $"\n  · line 9  hook: silenced: {Value}"),
-            "dry json" => (o.Label, o.Text.Replace("\"keyPath\": \"connectionString\",", $"\"keyPath\": \"connectionString\", \"value\": \"{Value}\",", StringComparison.Ordinal)),
+            "dry json" => (o.Label, o.Text.Replace("\"line\": 3,", $"\"line\": 3, \"value\": \"{Value}\",", StringComparison.Ordinal)),
             "real text" => (o.Label, o.Text + $"\n  · line 9  hook: silenced: {form}"),
             _ => o,
         }).ToList();

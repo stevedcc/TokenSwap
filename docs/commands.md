@@ -1357,7 +1357,9 @@ by the outer key only. Nothing in it is stored, and its text (inner keys and val
 secrets out by hand and run extract again. Its inner values are redacted wherever they appear in a key path or name,
 even a short one, so a very short value can redact more than itself (an inner value `x` redacts `extraConfig`). A
 placeholder inner value (`-`, `***`) counts for nothing and is not redacted. A block whose text a value rule already matches (`password=v`) is left in
-place, `block`, as before. A mapping key
+place, `block`, as before, and its inner values that count are redacted the same way (a key elsewhere
+equal to one prints as `[key]`, a name made from it as `key`, the advice says to move the value out by hand, and a
+setting under such a key is still listed with its rule withheld). A mapping key
 with a secret's shape (`ghp_…: x`) is listed as left in place: it would be stored, but a marker can't replace a key.
 
 **What exclusions do.** A reference (`${VAR}`, `{{ .Values.x }}`, `vault:…`, `ref+…://…`), an empty value, a YAML

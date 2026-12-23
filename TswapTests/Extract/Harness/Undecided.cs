@@ -72,15 +72,18 @@ internal static class Undecided
         new("a key judged not secret prints its text as its key path and in the name made from it, even where that text is a secret value or part of one: "
             + "when the key's text equals the value (here an embedded block's password), the whole value is printed", 1,
             "brief B6a property 1 (\"a value the run judges not secret may print, as a key path does today\") against its \"no substring of 8 or more characters\"; no brief decides the overlap; "
-            + "a possible whole-secret print for B6c; found at 10k runs (seeds 19393631, 44259291)",
+            + "found at 10k runs (seeds 19393631, 44259291), a key equal to a stored embedded block's inner value, which brief B6c item 4 fixed "
+            + "(a stored block's inner values join S as a flagged block's do); what stays is a key that is part of a value extract doesn't read as "
+            + "an embedded block (a hit value with no item, seed 103612196; a stored single-line value; a double-quoted multi-line value chosen "
+            + "with --convert, seed 89270887) or of a value only the vault holds",
             (v, r) => v.Code is "printed" && v.Value is { } value && v.OutputText is { } text
                 && NotSecretKeys(r).Where(k => Properties.Leak(value, k) is not null).ToList() is { Count: > 0 } keys
                 && Properties.Leak(value, WithoutKeyPrints(text, keys, r)) is null)
         {
             Tag = KnownTags.Quirk,
-            Example = "f2.yaml: application.yml: |\n  db_password=Zq9hyuaf-hunter!\n  host=db.example.com\n---\nZq9hyuaf-hunter!: 'Zq9svmwg-hunter!' / f0.jsonc: {\"connectionString\": \"Zq9svmwg-hunter!\"}   "
-                + "(the block is left in place as a secret; the second document's key, the block's whole password, prints as its key path "
-                + "(\"line 5  Zq9hyuaf-hunter! -> ...\", \"keyPath\": \"Zq9hyuaf-hunter!\") and in the name f2-doc2-zq9hyuaf-hunter)",
+            Example = "f1.json: {\"existingsecret\": \"was Zq9svmwg-hunter! before\", \"Zq9svmwg-hunter!\": \"was eyJZq9finduCQYrL94.eyJvC5n4aREgnr63Q.zDEnCiHyZq9ygbzi before\"}   "
+                + "(existingsecret's K hit is silenced by its built-in word, so its value has no item; the second key, part of that value, prints "
+                + "as its key path (\"line 3  Zq9svmwg-hunter! -> ...\") and in the name f1-zq9svmwg-hunter)",
         },
         new("a --convert choice's repeat, listed on the first real run, is converted by the second (the vault now holds the value)", 5,
             "B5g final review fix 1 (505da47: a --convert choice's repeats are listed) meets the F re-judge against the vault; brief B6a property 5 lets listings differ, not files; found at 10k runs (seeds 74889983, 78310991)",
