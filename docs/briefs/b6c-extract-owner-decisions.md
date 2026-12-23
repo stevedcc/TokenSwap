@@ -1,14 +1,14 @@
-# Brief B6c: the owner's decisions on extract's quirks; the frozen copy goes (#580)
+# Brief B6c: the owner's decisions on extract's quirks; the frozen copy is re-frozen (#580)
 
 Detail: full
 
 Milestone 0.4.1. Branch `brief/b6c`, from `develop` at 871769fa (B6b-3 merged, PR #626). Citations hold there; check
 each before relying on it.
 
-**Orchestrator, 2026-12-23.** The owner decided every row below on 2026-12-23. The rules and their texts are the ones
-to build; the representation (types, where a helper lives) is yours. Where this brief names a cause it has not
-proved, it says so: confirm the cause with a failing test before fixing. If the code doesn't do what this brief says,
-stop and report.
+**Orchestrator, 2026-12-23.** The owner decided every row below on 2026-12-23, and then cut this brief down: three
+small fixes, one redaction fix, everything else a decided exception. The rules and their texts are the ones to
+build; the representation (types, where a helper lives) is yours. If the code doesn't do what this brief says, stop
+and report.
 
 ## Where this sits
 
@@ -16,13 +16,14 @@ stop and report.
 - **B6b-1 to B6b-3 (#617, #625, #626):** the frozen test-only copy, the decision table, the passes as re-lookups, `-v`
   naming the rows. None changed an outcome; the frozen copy proved it.
 - **B6c (this brief):** each `Undecided` entry and each `quirk` row becomes either fixed or a decided exception; the
-  frozen copy is deleted. **This brief changes outcomes**, only where an item says so.
+  frozen copy is made again from this brief's end. **This brief changes outcomes**, only where items 1 to 4 say so.
 - After it: SecretLocator stage B (`docs/design/2026-12-secretlocator-plan.md`). A later brief, not this one, moves
   embedded-configuration blocks onto the table's facts.
 
-The oracle changes with this brief. Until now "frozen equals live" was the proof. From item 1 on, the proof is B6a's
-properties and metamorphic checks: a quirk that is fixed loses its `Undecided` entry, so the property must hold
-without it on every generated run.
+**A change of plan, the orchestrator's:** the SecretLocator plan has B6c delete the frozen copy and stage B open by
+making it again. This brief re-freezes instead (item 6), by `FROZEN.md`'s re-copy procedure, so the harness stays and
+stage B's opening step is done. Until item 6, the differential shows each fix: after each of items 1 to 4 it is run
+and every differing run is accounted for by that item.
 
 ## The decisions
 
@@ -31,197 +32,35 @@ without it on every generated run.
 
 | Row | Entry (its line in `Undecided.cs`, or the table row) | Decision | Item |
 |---|---|---|---|
-| 1 | `:72` a key judged not secret prints its text (property 1) | fix: redaction only | 2 |
-| 2 | `:29` a value stored only as a suspicious key has no matcher (property 2) | decided exception | 7 |
-| 3 | `:38` and rewrite quirk `:155`: a value stored twice, once secret-like and once not | fix | 3 |
-| 4 | `:50` a short secret inside a longer stored value that isn't secret-like | decided exception | 7 |
-| 5 | `:21` a revived setting's short or numeric value is held back as a repeat | decided exception (B5g item 1 stands) | 7 |
-| 6 | `:63` a suggestion chosen by ID is held back as a repeat | fix | 4 |
-| 7 | `:85` a `--convert` choice's repeat, listed first, converted by the next run | decided exception | 7 |
-| 8 | `:102` a Kubernetes Secret's `kind` chosen with `--convert` | fix: refused | 5 |
-| 9 | `:131` a revived setting's suspicious copy is converted by the next run | decided exception | 7 |
-| 10 | `:117` a second consumers line for a path the first run redacted | fix | 6 |
-| 11 | `:13` `-v` prints a header for a file with only silenced lines | decided exception | 7 |
-| 12 | rewrite quirks `:163` and `:173` (quoting) | decided exceptions | 7 |
-| 13 | `override.reference` and the six silencers ignore the exclusion row | decided: stays | 7 |
-| 14 | the silencers' order, and reference before them | decided: stays | 7 |
-| 15 | `override.keep`'s note: `totp.secret_size: 32` is converted | fix | 8 |
+| 1 | `:72` a key judged not secret prints its text (property 1) | fix the embedded-block cause; the rest a decided exception | 4 |
+| 2 | `:29` a value stored only as a suspicious key has no matcher | decided exception | 5 |
+| 3 | `:38` and rewrite quirk `:155`: a value stored twice, once secret-like and once not | decided exception | 5 |
+| 4 | `:50` a short secret inside a longer stored value that isn't secret-like | decided exception | 5 |
+| 5 | `:21` a revived setting's short or numeric value is held back as a repeat | decided exception | 5 |
+| 6 | `:63` a suggestion chosen by ID is held back as a repeat | fix | 2 |
+| 7 | `:85` a `--convert` choice's repeat, listed first, converted by the next run | decided exception | 5 |
+| 8 | `:102` a Kubernetes Secret's `kind` chosen with `--convert` | fix: refused | 3 |
+| 9 | `:131` a revived setting's suspicious copy is converted by the next run | decided exception | 5 |
+| 10 | `:117` a second consumers line for a path the first run redacted | decided exception | 5 |
+| 11 | `:13` `-v` prints a header for a file with only silenced lines | decided exception | 5 |
+| 12 | rewrite quirks `:163` and `:173` (quoting) | decided exceptions | 5 |
+| 13 | `override.reference` and the six silencers ignore the exclusion row | decided: stays | 5 |
+| 14 | the silencers' order, and reference before them | decided: stays | 5 |
+| 15 | `override.keep`'s note: `totp.secret_size: 32` is converted | fix | 1 |
 | 16 | `EmbeddedConfig.ValueCounts`' own copy of four checks | a later brief | none |
 
-Row 7's reason, for the reviewers to challenge: the run where the user chooses one location converts that location
-only and lists its copies; the next run converts them by the standing rule that a value the vault holds is converted
-(D4). Short or numeric copies stay held (row 5). Nothing is converted that a rule doesn't already convert.
+## Before item 1: the base counts
 
-## Item 1: the frozen copy goes
+Run B6a's properties and metamorphic checks and both frozen-against-today differentials at `TSWAP_GEN_RUNS=100000`
+on the base and keep the printed counts. Run them yourself, one class at a time, as long-running shell commands with
+their output in files under `/tmp` (together they pass two hours); never through a subagent.
 
-What exists: `TswapTests/Extract/Harness/Frozen/` (eight `.cs` files and `FROZEN.md`), `FrozenCopy.cs`,
-`FrozenCopyTests.cs`, `FrozenPipeline` (`HarnessRunner.cs:74-97`), `DifferentialTests`' two frozen-against-today
-tests (`:66`, `:70`, private `FrozenAgainstToday` `:72-75`), `RelookupExamplesTests` (`:37` compares with
-`FrozenPipeline`), and four `DecisionTableTests` that call `Harness.Frozen.Detection` (`:80`, `:117`, `:410`, `:436`).
+**The differential between items.** `FrozenAgainstToday_ProjectsTheSameOnEveryRun` and its off-Unix twin
+(`DifferentialTests.cs:66`, `:70`) may fail from the first item that changes an outcome until item 6 re-freezes: no
+other test may. After each of items 1 to 4, run both at the default size and at 20,000 runs and report every
+differing run, each classified as that item's change or not. One that is not is a bug: stop and report.
 
-Do:
-
-1. Delete the `Frozen/` folder, `FrozenCopy.cs`, `FrozenCopyTests.cs`, `FrozenPipeline` and the two
-   frozen-against-today tests. Keep `IDecisionPipeline`, `TodayPipeline`, `PlantedPipeline`, `Differential` and the
-   planted tests (`DifferentialTests.cs:82`, `:86`, `:115`, `:143`): they prove the projection sees a planted change.
-2. `RelookupExamplesTests`' four tests keep their inputs and their own assertions on the judgement (`:64-65`,
-   `:80-82`, `:101-104`, `:119-123`); only the comparison with the frozen side goes. Rename them without `AsFrozen`.
-3. The four `DecisionTableTests`: where one compares with the frozen copy's result, write that result as a literal
-   (run the test once before deleting the copy and take the value it compared against). `CellOf_OutsideThe36…`
-   keeps its counts (`[1, 1, 504, 503]`, 1009) only if it can without the old switch; otherwise it becomes: every
-   input outside the 36 cells is silent (2048 inputs, 2012 outside). Say which in the report.
-   `TheOverrideLookup_AllocatesNothing…` keeps its zero-allocation assertion for the lookup; its comparison with the
-   frozen `Judge`'s allocation becomes a recorded number in the output, not an assertion.
-4. `Explanation.DecidedBy` is always set: remove the empty case in `Deciders.Rendered` (`Deciders.cs:94-99`) and in
-   `Explanation.Text` (`Explanation.cs:201-203`). An explanation rendered without a decider throws
-   `InvalidOperationException`.
-5. The run facts move onto `ExtractScan.ScalarJudgement` as a property; delete `RunFactsCarried` and its
-   `ConditionalWeakTable` (`Detection.cs:184-193`, written at `:205`). `Detection.RunFactsOf` reads the property.
-6. Remove the default-deny rule's remains: comments that cite `FROZEN.md` or "the frozen copy" in production code and
-   tests are reworded or removed. `ci.yml`'s `fetch-depth: 0` stays (not this brief's).
-7. The design doc (`docs/design/2026-12-171-bootstrap-design.md`, amendment history): one entry saying the frozen
-   copy was deleted by B6c and what replaced it as the proof.
-
-Tests: the whole suite passes; `grep -rn "Frozen" TswapTests/Extract TswapCore/Extract` finds nothing (quote it;
-`PlaintextRedactOracle.cs` and `Legacy033MarkerTests.cs` are other oracles and are outside those folders).
-Break-it-once: none (a deletion).
-
-**Before deleting anything**, run B6a's properties and metamorphic checks at `TSWAP_GEN_RUNS=100000` on the base and
-keep the printed counts: every later item quotes its counts against these.
-
-## Item 2 (row 1): a secret's text is not printed as a key
-
-What is wrong: property 1 ("no substring of 8 or more characters of a secret value is printed") is broken through
-key paths and through names made from them, 159 times in 100,000 runs (seeds 19393631, 44259291). The redaction is
-already applied to key segments (`OutputRedaction.KeyPath`, `OutputRedaction.cs:367-424`; `MatchesSegment` `:248`;
-`NameParts`/`NameUnits` `:471-523`); what fails is which texts it knows and how it matches.
-
-**Guessed causes; confirm each with a failing test first:**
-
-- (a) `Find` (`OutputRedaction.cs:294-316`) matches a member inside a segment, never a segment inside a member. A key
-  whose text is 8 or more characters of a longer secret is printed.
-- (b) An embedded block that is itself stored adds only its whole value to the members (`ExtractScan.cs:933-941`);
-  its inner secret values join only when the block's own judgement is `None` (`:789-801`). A key equal to an inner
-  password of a stored block is printed whole.
-
-The rule (the owner's, 2026-12-23): **redaction only.** No key becomes an item, no judgement changes, `JudgeKey` is
-untouched.
-
-1. A key segment is replaced as a matched segment is today (`[key]`, and `key` in a name) when its text is 8 or more
-   characters long and is contained in a secret member (ordinal). Ordinary keys are checked too. The whole rendered
-   path's re-check (`Finish`, `:445-454`) and the name's (`Assemble`, `:526-548`; `Shorten`,
-   `ExtractNaming.cs:114`) get the same test.
-2. The inner values of an embedded configuration block that `EmbeddedConfig` counts as secret-like join the secret
-   members for redaction whether or not the block itself is stored. They join nothing else: not the matchers, not F.
-
-If the failing tests show a third cause, report it before fixing.
-
-Tests (each creates its own files and vault):
-- A file with `apiToken: <32 random characters>` and a map key equal to characters 5 to 20 of that value: the item
-  under the map prints `[key]` in text and `--json`, and its suggested name holds `key`, not the text.
-- A stored embedded block with an inner `password: <value>` and elsewhere a key equal to `<value>`: `[key]`.
-- A 7-character key that is part of a secret prints as today (below the 8).
-- An ordinary key (`replicaCount`, `password`) with no secret holding it prints as today.
-- Remove the `Undecided` entry at `:72` and its example in `UndecidedExamplesTests`; property 1 passes at the default
-  size and at 100,000 runs. If runs still fail it, report the seeds; do not put the entry back.
-
-Break-it-once: revert rule 1's containment test; the first test and property 1 fail.
-
-## Item 3 (row 3): copies are listed when any record of the value is secret-like
-
-What is wrong: two records hold values equal but for a final line break (a block scalar and a plain one); one is
-secret-like, one is not. `ElsewhereScan.cs:133-135` lists a hit only when the hit's own name is in the vault or
-secret-like, and the hit carries one name, the record the matcher resolved to. Which one depends on order
-(`ExtractScan.cs:630-631`), so reordering files changes the listing (rewrite quirk `:155`).
-
-Do: before the scan, close `secretLike` over the planned records: records whose values are equal after
-`TrimEnd('\n')` are one group, and if any name in a group is secret-like, every name in it is. Nothing else changes
-(vault names, attached settings, `:168`'s choice).
-
-Tests: a file storing `key: |` block `<value>\n` under a non-secret-like key and `token: <value>` under a secret-like
-one, with a third copy in a comment: the copy is listed in both file orders. Remove the entries at `:38` and `:155`
-with their examples; property 2 and the reorder check pass at the default size and at 100,000 runs.
-Break-it-once: drop the closure; the test fails in one of the two orders.
-
-## Item 4 (row 6): an explicit choice by ID is not held back
-
-What is wrong: `IsHeldRepeat` (`ExtractScan.cs:703-705`) exempts only a `Chosen` hit. A suggestion chosen by ID gets
-`RunFacts.ChosenSuggestion`, which adds no `Chosen` hit (`DecisionTable.cs:276-279`), so a short or numeric one the
-vault holds is listed, not converted (16 in 100,000; seed 12646643).
-
-Do: `IsHeldRepeat` also exempts a value chosen with `--convert` (`ChosenByConvert`, `ExtractScan.cs:726`). The hits
-don't change.
-
-Tests: a suggestion with value `30`, the vault holding `30`, `--convert <id>`: converted, and the same by full
-location. Without `--convert` it is a suggestion as today. Remove the entry at `:63` and its example; property 4
-passes at both sizes.
-Break-it-once: remove the exemption; the first test fails.
-
-## Item 5 (row 8): `--convert` refuses a manifest's `kind` and `apiVersion`
-
-What is wrong: `AtLocation` (`ExtractConversion.cs:142-178`) refuses five kinds of location (`:165-176`); a
-Kubernetes Secret's `kind` is none of them. Chosen, `kind: Secret` becomes `kind: ""` with a marker, and the next run
-no longer reads a Secret (`Detection.SecretDocuments`, `Detection.cs:475-477`), so it converts the data values again
-under new names.
-
-Do: `AtLocation` refuses a value scalar at depth 1 whose key is `kind` or `apiVersion`, in a document that has both
-keys at depth 1. The refusal is a `TswapException` built in `ConvertRequest` beside the existing ones, with the text:
-`<position> is a Kubernetes manifest's kind or apiVersion, not a value to store`, in the form the neighbouring
-refusals use (read them; match their punctuation and exit code).
-
-Tests: `--convert` at a Secret's `kind`, and at its `apiVersion`: refused, nothing written, the message. A document
-with `kind` but no `apiVersion`: chosen as today. A nested `spec.kind`: chosen as today. Remove the entry at `:102`
-and its example; property 5 passes at both sizes. The generator may choose such a location: where it does, the run
-now ends in the refusal; make the harness treat that refusal as the expected outcome of the run (as it treats the
-other refusals; read how), not as a failure.
-Break-it-once: remove the refusal; the first test fails.
-
-## Item 6 (row 10): one consumers line per consumer
-
-What is wrong: `ConsumerLine` (`ExtractFields.cs:246-256`) writes the key path as rendered, so a path with a redacted
-segment is written `…#[key][0]`. On the next run that member is no longer this run's, the path renders whole
-(`…#secretkeys[0]`), the line differs (`:162`) and a second line is added.
-
-Do: at `:162`, an existing line also counts as this item's when the part before `#` is equal and its key path matches
-the new one with each `[key]`, `[alias]` or `[complex]` in the existing line standing for one or more characters.
-The existing line stays as it is; no line is added. A new line that itself holds a placeholder is compared as today.
-
-Tests: a record whose consumers field holds `file:<f>#[key][0]`, a run whose item renders `secretkeys[0]`: the field
-is unchanged. A different path (`other[0]` against `[key].name`) is added. The two-run sequence from the quirk's
-seed (780187799) as a hand-written case: run twice, one line. Remove the entry at `:117` and its example; property 5
-passes at both sizes.
-Break-it-once: restore the plain comparison; the two-run test has two lines.
-
-## Item 7: the decided exceptions and the decided rows
-
-1. `Undecided.cs` entries for rows 2, 4, 5, 7, 9, 11 and 12 (`:29`, `:50`, `:21`, `:85`, `:131`, `:13`, and rewrite
-   quirks `:163`, `:173`) move to the decided lists (`Properties.Decided` and its rewrite counterpart; if there is no
-   rewrite counterpart, add one beside it). Each keeps its predicate and its seeds, gets `Tag = KnownTags.Decided`,
-   and its citation gains `; decided by the owner 2026-12-23 (B6c row <n>): <reason>`, with these reasons:
-   - row 2: a value stored only through a suspicious key is a generator's shape; no new matcher for it.
-   - row 4: the matcher takes the longest value; a short secret inside it is covered by that span.
-   - row 5: B5g item 1: a short or numeric repeat never spreads.
-   - row 7: the run that chooses one location converts only it; the next converts its copies by D4.
-   - row 9: a demoted value feeds no F pass; the next run converts the copy by D4.
-   - row 11: under `-v` a file with silenced lines is shown.
-   - row 12: quoting changes a scalar's type, and with it the rule.
-2. `Undecided.cs` then holds nothing. Delete it, `KnownTags.Quirk`, and the tests' handling of the quirk tag
-   (`PropertyTests.cs:381`, `:383`, `UndecidedExamplesTests.cs:233`); the examples of the decided entries move to
-   the decided examples and assert `KnownTags.Decided`.
-3. Table rows 13 and 14: in `DecisionTable.cs` the sources of `override.reference` (`:290-291`) and the six
-   silencers (`SilencerQuirk`, `:237-238`) lose the word `quirk` and say instead: `decided B6c row 13: the exclusion
-   row isn't read, both routes are silent` and `decided B6c row 14: the order only chooses the name -v records`.
-   `override.silence.configuration-word`'s note (`:297-298`) becomes `decided B6c: under a PIN word a configuration
-   word is silenced here`. `IsQuirk` and the tests that count quirk rows (`DecisionTableTests.cs:338-341` and the
-   exhaustiveness test's quirk marks) go once no source holds the word (after item 8).
-4. The design doc's decision-table section: the quirk notes become the decisions, and the "A quirk outside the
-   table" paragraph on `EmbeddedConfig.ValueCounts` stays, saying a later brief decides it.
-   `DesignDocTableTests` keeps passing (it compares the source column with the code).
-
-Tests: the properties and metamorphic checks print the same counts for these entries as on the base (quote both).
-Break-it-once: remove one decided entry (row 5's); property 4 fails at the default size.
-
-## Item 8 (row 15): a count is a count under a PIN word too
+## Item 1 (row 15): a count is a count under a PIN word too
 
 What is wrong: for `totp.secret_size: 32` the last word `size` is a setting word, so `Exclusions.IsCount`
 (`Exclusions.cs:271-279`) returns false ("those are item 1's"). But `totp` is a PIN word, which switches the setting
@@ -231,29 +70,166 @@ rule off (`SettingShapes.IsSetting`, `SettingShapes.cs:64-66`; `HasPinWord` `:68
 Do: in `IsCount`, the setting-key exit applies only when no segment of the scalar's path has a PIN word
 (`SettingShapes.HasPinWord`). So under a PIN word, a number under a last key with a quantity word is a count, and
 `override.silence.count` silences it. `EmbeddedConfig.ValueCounts` calls `IsCount` (`EmbeddedConfig.cs:131-132`) and
-gets the same rule. No word list changes. `override.keep`'s source (`DecisionTable.cs:303-304`) loses its quirk note.
+gets the same rule. No word list changes. `override.keep`'s source (`DecisionTable.cs:303-304`) becomes
+`T72b D6 (no override applies: the cell's judgement stands)`; the design doc's table follows
+(`DesignDocTableTests` compares the source column).
 
-Tests (through `Detection.Judge` and one through the command with `-v`):
-- `totp.secret_size: 32`: silenced, `silencedBy` count, `decidedBy` `override.silence.count`.
+Tests (through `Detection.Judge`, and the first also through the command with `-v`):
+- `totp.secret_size: 32`: silenced, `silencedBy` count, `decidedBy` `override.silence.count`. The existing probe row
+  at `DecisionTableTests.cs:169` changes to this; name it in the report.
 - `otp.code: 123456` and `pin: 4821`: converted as today (no quantity word).
 - `cache.secret_size: 32` (no PIN word): a suggestion as today (`override.setting`).
 - `totp.secret_size: "32"` (quoted): as today (not a typed number).
 - The exhaustiveness test still decides every combination with no fall-through; quote its row counts.
+- The differential: no differing run expected (the generator makes no key whose last word is both a setting word and
+  a quantity word under a PIN word). Both differentials pass untouched.
 Break-it-once: restore the unconditional exit; the first test fails.
 
-The metamorphic checks or properties may print different counts after this item: explain each difference by this
-rule in the report.
+## Item 2 (row 6): an explicit choice by ID is not held back
+
+What is wrong: `IsHeldRepeat` (`ExtractScan.cs:703-705`) exempts only a `Chosen` hit. A suggestion chosen by ID gets
+`RunFacts.ChosenSuggestion`, which adds no `Chosen` hit (`DecisionTable.cs:276-279`), so a short or numeric one the
+vault holds is listed, not converted (seed 12646643).
+
+Do: `IsHeldRepeat` also exempts a value chosen with `--convert` (`ChosenByConvert`, `ExtractScan.cs:726`). The hits
+don't change. `docs/commands.md:1494` ("one equal to a short or all-digit value is an `elsewhere` item instead")
+follows: a chosen suggestion is stored whatever its length.
+
+Tests: a suggestion with value `30`, the vault holding `30`, `--convert <id>`: converted; the same by full location
+and by `all`. Without `--convert` it is a suggestion as today. Remove the `Undecided` entry at `:63` and its example;
+property 4 passes at the default size and at 100,000 runs.
+Break-it-once: remove the exemption; the first test fails.
+
+## Item 3 (row 8): `--convert` refuses a manifest's `kind` and `apiVersion`
+
+What is wrong: `AtLocation` (`ExtractConversion.cs:142-178`) has four refusals at `:165-176`; a Kubernetes Secret's
+`kind` meets none. Chosen, `kind: Secret` becomes `kind: ""` with a marker, and the next run no longer reads a Secret
+(`Detection.SecretDocuments`, `Detection.cs:475-477`: `kind` equal to `Secret` at depth 1, no `apiVersion` needed),
+so it converts the data values again under new names.
+
+Do: `AtLocation` refuses a value scalar at depth 1 that is
+- the `kind` of a document `SecretDocuments` reads as a Secret, or
+- the `kind` or `apiVersion` of a document that has both keys at depth 1.
+
+The refusal is a `TswapException` whose message is a new `ConvertRequest` member beside `HoldsMarker`
+(`ConvertRequest.cs:49-50`), verbatim:
+
+`{At(position)} names a Kubernetes manifest's kind or apiVersion, not a value to store. Nothing was changed.`
+
+Same exception type and exit code as `HoldsMarker`. Add it to `BuildExceptions()`
+(`ExtractReportTemplates.cs:468-472`). `docs/commands.md`: `--convert`'s section gains the refusal.
+
+Tests: `--convert` at `kind` of a Secret with `apiVersion`, of a Secret without it (the shape of `ChosenKind()`,
+`UndecidedExamplesTests.cs:516-527`), and at an `apiVersion`: refused, the exact message, no file and no vault
+change. `kind: ConfigMap` with no `apiVersion`: chosen as today. A nested `spec.kind`: chosen as today. Remove the
+entry at `:102` and its example; property 5 passes at both sizes. Where the generator chooses such a location the
+run now ends in the refusal: the harness treats it as it treats the other `--convert` refusals (read how, and say).
+Break-it-once: remove the refusal; the first test fails.
+
+## Item 4 (row 1): a stored block's inner secrets are redacted as a flagged block's are
+
+What the harness reports: property 1 is broken through key paths, names, the advice line and a suggestion's rule
+location. GLM's brief review measured the base: at 20,000 runs 68 violations, 60 of them a key that is part of a
+stored embedded block's text and 8 a key inside a value the run hits but lists no item for (seed 103612196). For both
+seeds the entry names (19393631, 44259291) the key is part of a stored block's value.
+
+Today (`ExtractScan.cs:785-801`): only a block whose own judgement is `None` is read by `EmbeddedConfig.Judge`; its
+inner values then join S through member-only key judgements, so they are redacted wherever they appear
+(`docs/commands.md:1357-1360`). A block a value rule already matches is left in place, `block`, and its inner values
+join nothing.
+
+Step 1: a failing test: a stored block (`application.yml: |` with `db_password=<value>` inside) and in another file
+a map key equal to `<value>`; today the key prints in text, in `--json`, in the suggested name, and in the advice's
+edit line (`Advice`, `ExtractScan.cs:1007-1026`). A second with a setting under that key: today its rule location
+prints the key (`SettingShapes.cs:244-246`).
+
+Step 2: a literal or folded YAML block whose own judgement is not `None` is read by `EmbeddedConfig.Judge` too, and
+the inner values it returns join S exactly as a flagged block's do (the same member-only judgements, `:797-801`).
+The block's own judgement, action and reason don't change. Consequences, all as for a key holding a whole secret
+today: the key is `[key]` and `key`; the advice and the rule location don't print it; a setting under such a key is
+never suggested (`SettingShapes.cs:309`). `docs/commands.md:1357-1360` follows.
+
+No other redaction rule is wanted: not a substring rule, not a change to how a segment is matched. What still
+breaks property 1 afterwards (a key inside a value with a hit and no item; a key inside a value only the vault
+holds) stays under the `:72` entry, which item 5 makes a decided exception.
+
+Tests: step 1's two pass with the key redacted; a block whose inner values are not secret-like changes nothing; an
+ordinary key equal to no inner value prints as today. Quote the `:72` entry's count at 20,000 runs before and after
+(60 of 68 are expected to go; say what the rest are).
+Break-it-once: remove the join for a stored block; step 1's tests fail.
+
+## Item 5: the decided exceptions and the decided rows
+
+1. Every `Undecided.cs` entry still there (rows 1's remainder, 2, 3, 4, 5, 7, 9, 10, 11 and 12) moves to the decided
+   lists (`Properties.Decided` and a rewrite counterpart beside it). Each keeps its predicate and its `Source` text,
+   gets `Tag = KnownTags.Decided`, and its source gains `; decided by the owner 2026-12-23 (B6c row <n>): <reason>`:
+   - row 1: a key that is part of a hit value with no item, or of a vault value, is a generator's shape; it prints.
+   - row 2: a value stored only through a suspicious key is a generator's shape; no new matcher for it.
+   - row 3: two records that differ by a final line break; the listing follows the record the matcher resolves to.
+   - row 4: the matcher takes the longest value; a short secret inside it is covered by that span.
+   - row 5: B5g item 1: a short or numeric repeat never spreads.
+   - row 7: the run that chooses one location converts only it; the next converts its copies by D4.
+   - row 9: a demoted value feeds no F pass; the next run converts the copy by D4.
+   - row 10: cosmetic: the consumers field gains one line.
+   - row 11: under `-v` a file with silenced lines is shown.
+   - row 12: quoting changes a scalar's type, and with it the rule.
+2. `Undecided.cs` then holds nothing. Delete it and `KnownTags.Quirk`; fix every use the compiler finds
+   (`PropertyTests.cs:45`, `:89`, `:381-384`, `Metamorphic.cs:424`, `UndecidedExamplesTests.cs:233` among them). The
+   examples move with their entries and assert `KnownTags.Decided`.
+3. Table rows 13 and 14, in `DecisionTable.cs`:
+   - `override.reference` (`:290-291`): `B5b item 2; B5f item C.2; decided B6c row 13: the exclusion row isn't read
+     (both routes are silent); row 14: it comes before the silencers, so token_key: bearer is recorded as reference`.
+   - `SilencerQuirk` (`:237-238`) becomes: `decided B6c row 13: the exclusion row isn't read (both routes are
+     silent); row 14: the silencers' order only chooses the name -v records`.
+   - `override.silence.configuration-word`'s own note (`:297-298`): `decided B6c: under a PIN word a configuration
+     word that is also a setting shape is silenced here`.
+   No source then holds `quirk`: remove `IsQuirk` and the tests' quirk handling (`DecisionTableTests.cs:338-341`,
+   the exhaustiveness test's quirk marks). Each source still names a brief.
+4. The design doc's decision-table section follows the sources word for word (`DesignDocTableTests`); the "A quirk
+   outside the table" paragraph on `EmbeddedConfig.ValueCounts` stays and says a later brief decides it.
+
+Tests: the properties and metamorphic checks pass at both sizes with only decided entries. Quote each decided
+entry's count, base against end; a count may move because of items 1 to 4: explain each difference by its item.
+Break-it-once: remove one decided entry (row 5's); property 4 fails at the default size.
+
+## Item 6: re-freeze
+
+By `FROZEN.md`'s re-copy procedure, with the base the commit of item 5:
+
+1. Copy the eight files again from that commit and make the same kinds of edits; `TswapCore/Extract/DecisionTable.cs`
+   becomes the ninth frozen file (the decision path now runs through it; a copy that called the live table couldn't
+   see a change to a row). Its types the harness compares or shared code consumes (`ScalarFacts`, `RunFacts`,
+   `ScalarDecision`, and the row records if `Deciders` or the tests need the live ones) are shared declarations: add
+   them to `FrozenCopy.Shared`; say which and why.
+2. Set `FrozenCopy.Base` and `FROZEN.md`'s base; update `FrozenCopy.Shared`, `FrozenCopy.Files`, `FROZEN.md`'s
+   tables, its line citations and its blind-spot table. A replay operation the copy now needs is added to
+   `FrozenCopy.Replay` and named in `FROZEN.md`.
+3. `FROZEN.md`'s default-deny section: B6b-2 and B6b-3's allowances go; it says instead that the nine files outside
+   their shared declarations change only as a stage B brief says, and every other existing production file as
+   before.
+4. Tests that assert a difference from the old copy change: `CellOf_OutsideThe36…`
+   (`DecisionTableTests.cs:80`) becomes "every input outside the 36 cells is silent (2048 inputs, 2012 outside)",
+   and the comments that quote the old switch's counts go (`DecisionTable.cs:113-119`, `Detection.cs:279-281`).
+   Tests that assert equality with the copy stay as they are.
+5. `docs/design/2026-12-secretlocator-plan.md`, stage B: "It opens by re-freezing" becomes: B6c re-froze at its end
+   (the base's SHA); stage B's first brief checks the copy is at `develop`'s tip and re-freezes only if an extract
+   change landed since. The design doc's amendment history gets one entry.
+
+Tests: `FrozenCopyTests` (all four) and both differentials pass at the default size and at 100,000 runs; the whole
+suite passes.
+Break-it-once: change one cell in the copy's `DecisionTable.cs`; the differential fails with a shrunk run and the
+fidelity test names the line.
 
 ## Proof
 
-- Every test passes at the default size. B6a's properties and metamorphic checks pass at `TSWAP_GEN_RUNS=100000`
-  with no `Undecided` list; run the classes one at a time in the background from the start (together they pass two
-  hours). Quote each class's summary line and the counts of each decided entry, base against end.
+- At the end every test passes at the default size, and B6a's properties, metamorphic checks and both differentials
+  pass at `TSWAP_GEN_RUNS=100000` (run as "Before item 1" says). Quote each class's summary line.
 - A property violation that no decided entry covers, at either size: report it with its seed and stop. Do not add an
   entry; that is the owner's.
-- Existing assertions may change only where an item names them, plus line numbers quoted in message texts. List
-  every edited assertion in the report, by item.
-- At the end, run the one full `./runtests.sh` and quote its summary line in an empty final commit.
+- Existing assertions change only where an item names them, plus line numbers quoted in message texts. List every
+  edited assertion in the report, by item.
+- At the end, run the one full `./runtests.sh` and put its summary line in the message of a final commit made with
+  `git commit --allow-empty`.
 
 ## Constraints
 
@@ -261,33 +237,38 @@ rule in the report.
   real vaults.
 - **State lives in temporary folders:** every run, tests and manual checks alike, uses the test fixtures' vaults
   (`HOME` and the vault folder set by the fixture). Never the real `~/.config/tswap`.
-- **Outcome changes only as items 2 to 6 and 8 say.** Anything else that changes what a run lists, converts or
-  prints is a bug in B6c.
+- **Outcome changes only as items 1 to 4 say.** Anything else that changes what a run lists, converts or prints is a
+  bug in B6c.
+- **Files:** production changes only in the eight frozen files outside their shared declarations, `DecisionTable.cs`
+  (source texts and `IsQuirk`), `ConvertRequest.cs` and `ExtractReportTemplates.cs` (item 3). Quote
+  `git diff --name-only 871769fa...HEAD` in the report.
 - **No new detection rule, word or silencer**; no word list's contents change. `EmbeddedConfig.ValueCounts` keeps
   its own checks.
 - Entry points keep their signatures: `Judge`, `Decide`, `HitsOf`, `CellOf`, `Chosen`, `JudgeKey`, `JudgeComments`,
   `EnvEntries.Judge`, `EnvEntries.CheckNames`, `EmbeddedConfig.Judge`, every predicate in `Exclusions` and
   `SettingShapes`.
-- `docs/commands.md`: `--convert`'s section gains the new refusal (item 5); nothing else there changes.
 - Never rebase.
 
 ## Report
 
-Per item: the confirmed cause (item 2 above all), what changed, the tests, the break-it-once result, the edited
-assertions. The base and end counts of every property and metamorphic class at both sizes. What `Undecided.cs`'s
-entries became, as a table of the 14. Timings.
+Per item: what changed, the tests, the break-it-once result, the edited assertions, and for items 1 to 4 the
+differential's differing runs, classified. For item 4: the `:72` entry's counts before and after and what remains. The base and end counts of every property and metamorphic class at both
+sizes. What the 14 `Undecided` entries became, as a table. Timings.
 
 ## Acceptance (the orchestrator's)
 
 - GLM and MiMo final reviews; sandboxed verify; CI green on all legs.
-- On the router VM, B6c's binary against B6b-3's (`ce42053`) over the five corpora: every item or setting that
-  differs is explained by item 2 (a key path or name now redacted), item 3 (a copy now listed) or item 8 (a count
-  under a PIN word now silent); exit codes identical. The differences, counted by item, go on #580.
+- On the router VM, dry-run scans only (no `--convert`, no second run), B6c's binary against B6b-3's (`ce42053`)
+  over the five corpora: exit codes identical; every item or setting that differs is explained by item 1 (a count
+  under a PIN word now silent) or item 4 (a stored block's inner value now redacted in a key path, a name, an advice
+  line or a rule location, or a setting under such a key no longer suggested). Items 2 and 3 can't show in a dry run
+  without `--convert`. The differences, counted by item, go on #580.
 
 ## Out of scope
 
 - Embedded-configuration blocks on the table's facts (row 16): a later brief.
 - Moving detection to `SecretLocator` (stage B).
-- Any word list, any new silencer, `JudgeKey`, `JudgeComments`.
-- `--convert` spreading a choice to its copies in the same run (row 7 stays as decided).
+- Any word list, any new silencer, `JudgeKey`, `JudgeComments`, any other redaction rule.
+- Rows 3 and 10 as fixes; `--convert` spreading a choice to its copies in the same run.
+- Deleting the frozen copy and its harness plumbing (stage B's last brief).
 - `ci.yml`.
