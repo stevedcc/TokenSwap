@@ -1379,7 +1379,9 @@ whole template action with no literal in it (`"{{ .Values.pw | b64enc }}"`, `"{{
 `bearer`, `default`), a duration (`'1 hour and 30 minutes'`, `30s`, `1h30m`; under any key word, so `password: 30s` too),
 a quoted boolean (`"true"`, `'no'`, `"Off"`) and a count under a key such as `maxTokens` or `tokenExpiration` are not
 converted when only the key name matched.
-An exclusion never hides a value with a secret's shape: that is listed, left in place.
+An exclusion never hides a value with a secret's shape: that is listed, left in place. The full rules, as a table of
+rows in the order they apply, are the design doc's "The decision table" (`docs/design/2026-12-171-bootstrap-design.md`,
+under "Detection"); `-v` names the rows that decided each item.
 
 **Why the key words stay strict.** Extract finds secrets mainly by key words: a key whose words name a secret, in
 any casing (`password`, `apiToken`, `client_secret`), words run together included (`dbpassword`). Beside that it finds
@@ -1588,8 +1590,20 @@ prefix, URL, host or length); a key word or exclusion word is printed as the key
 a stored value is `[key]`, and a vault name as an item's name is. With `--json`, each item and suggestion gains a `why`
 object (`hits` as `k`, `v`, `entropy`, `kubernetes`, `capability-url`, `capability-word`, `fallback`, `f`, `chosen`;
 `keyWords`; `row`; `exclusionWord`; `equalTo` with `path`, `line` and `column`; `equalToVault`; `revivedBy` with
-`path`, `line` and `column`; `revivedByVault`; `silencedBy`; `basis` for an item no hit decides alone), an `attached` or
-`would-attach` item its setting's, and the report a `silenced` array. Without `-v` the report is as before. During an
+`path`, `line` and `column`; `revivedByVault`; `silencedBy`; `basis` for an item no hit decides alone; and the three
+below), an `attached` or `would-attach` item its setting's, and the report a `silenced` array.
+Each `why:`, `why, line <n>:` and `silenced:` line ends with what decided, on the same line: `; rows: <cell row> >
+<decider>`, or `; rows: <decider>` with no cell row, such as `; rows: cell.none.k > override.setting`. The cell row is
+the decision table's cell that gave the value's judgement (named when the table decided, or when a pass re-made a
+judgement the table gave); the decider is an override row (`override.keep`, `override.setting`,
+`override.silence.duration` and the like), a pass that stays outside the table (`pass.held-repeat`, `pass.set-aside`,
+`pass.attached`, `pass.type-conflict`, `pass.style-not-exact`, `pass.elsewhere`, `pass.undecodable`,
+`pass.embedded-config`, `pass.changed`, `pass.write-failed`), or `judge.key` or `judge.comment` for a key or comment
+item no pass decided. With `--json` the `why` object carries them as `cellRow` (absent with no cell row), `decidedBy`
+(always) and `facts`: the facts that held, by name (`hits-exactly-k`, `row-is-none`, `chosen-suggestion` and the like;
+absent unless the decider is an override row other than `override.nothing` or `cellRow` is present). They are fixed
+names, never a value. The design doc's "The decision table" (`docs/design/2026-12-171-bootstrap-design.md`, under
+"Detection") lists every row, fact and pass. Without `-v` the report is as before. During an
 extract run, `-v`'s own lines (the hardware-key progress, test mode's line) go to stderr, so stdout with `--json` is one
 JSON document.
 

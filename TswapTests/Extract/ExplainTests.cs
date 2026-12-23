@@ -47,7 +47,10 @@ public sealed class ExplainTests
         return Verbose(f, row, values, "a.yaml");
     }
 
-    /// <summary>A why object as one comparable line: hits | key words | row | exclusion | equalTo | vault | silencedBy | basis.</summary>
+    /// <summary>
+    /// A why object as one comparable line: hits | key words | row | exclusion | equalTo | vault | silencedBy | basis, then
+    /// (brief B6b-3, item 2) | cellRow | decidedBy | facts.
+    /// </summary>
     private static string Why(JsonElement owner)
     {
         var why = owner.GetProperty("why");
@@ -55,7 +58,9 @@ public sealed class ExplainTests
         string L(string name) => string.Join(",", why.GetProperty(name).EnumerateArray().Select(e => e.GetString()));
         var at = why.TryGetProperty("equalTo", out var e) && e.ValueKind is JsonValueKind.Object
             ? $"{e.GetProperty("path").GetString()}:{e.GetProperty("line").GetInt32()}:{e.GetProperty("column").GetInt32()}" : null;
-        return $"{L("hits")}|{L("keyWords")}|{S("row")}|{S("exclusionWord")}|{at}|{S("equalToVault")}|{S("silencedBy")}|{S("basis")}";
+        var facts = why.TryGetProperty("facts", out var fs) ? string.Join(",", fs.EnumerateArray().Select(x => x.GetString())) : "-";
+        return $"{L("hits")}|{L("keyWords")}|{S("row")}|{S("exclusionWord")}|{at}|{S("equalToVault")}|{S("silencedBy")}|{S("basis")}"
+            + $"|{S("cellRow")}|{S("decidedBy")}|{facts}";
     }
 
     private static void HasLine(Scan scan, string line) =>
@@ -68,8 +73,8 @@ public sealed class ExplainTests
     {
         using var f = new ScanFixture();
         var scan = Yaml(f, "K", "apiToken: zq-k-value-77\n", "zq-k-value-77");
-        HasLine(scan, "      why: key word \"token\" (K)");
-        Assert.Equal("k|token|none|||||", Why(scan.Item("apiToken")));
+        HasLine(scan, "      why: key word \"token\" (K); rows: cell.none.k > override.keep");
+        Assert.Equal("k|token|none||||||cell.none.k|override.keep|hits-exactly-k,row-is-none,setting-outcome", Why(scan.Item("apiToken")));
     }
 
     [Fact]
@@ -77,8 +82,8 @@ public sealed class ExplainTests
     {
         using var f = new ScanFixture();
         var scan = Yaml(f, "K pair", "env:\n  - name: DB_PASSWORD\n    value: zq-pair-value-77\n", "zq-pair-value-77");
-        HasLine(scan, "      why: key word \"password\" (K)");
-        Assert.Equal("k|password|none|||||", Why(scan.Item("env[0].value")));
+        HasLine(scan, "      why: key word \"password\" (K); rows: cell.none.k > override.keep");
+        Assert.Equal("k|password|none||||||cell.none.k|override.keep|hits-exactly-k,row-is-none,setting-outcome", Why(scan.Item("env[0].value")));
     }
 
     [Fact]
@@ -87,8 +92,8 @@ public sealed class ExplainTests
         using var f = new ScanFixture();
         const string Value = "glpat-zq-prefix-77-aaaa-aaaa";
         var scan = Yaml(f, "V", $"note: {Value}\n", Value, "zq-prefix-77", "glpat-");
-        HasLine(scan, "      why: a secret's known shape (V)");
-        Assert.Equal("v||none|||||", Why(scan.Item("note")));
+        HasLine(scan, "      why: a secret's known shape (V); rows: cell.none.v > override.keep");
+        Assert.Equal("v||none||||||cell.none.v|override.keep|row-is-none,setting-outcome", Why(scan.Item("note")));
     }
 
     /// <summary>An operator value prefix: the matched prefix itself is never printed.</summary>
@@ -98,8 +103,8 @@ public sealed class ExplainTests
         using var f = new ScanFixture();
         f.Rules.WithFile("{\"value_prefixes\": [\"zqv-\"]}");
         var scan = Yaml(f, "V operator", "note: zqv-abcdefgh12\n", "zqv-abcdefgh12", "zqv-");
-        HasLine(scan, "      why: a secret's known shape (V)");
-        Assert.Equal("v||none|||||", Why(scan.Item("note")));
+        HasLine(scan, "      why: a secret's known shape (V); rows: cell.none.v > override.keep");
+        Assert.Equal("v||none||||||cell.none.v|override.keep|row-is-none,setting-outcome", Why(scan.Item("note")));
     }
 
     [Fact]
@@ -108,8 +113,8 @@ public sealed class ExplainTests
         using var f = new ScanFixture();
         const string Random = "Zq8vR2mW7kT4pX9nB3sL6yH1";
         var scan = Yaml(f, "entropy", $"note: {Random}\n", Random);
-        HasLine(scan, "      why: random-looking value (entropy)");
-        Assert.Equal("entropy||none|||||", Why(scan.Item("note")));
+        HasLine(scan, "      why: random-looking value (entropy); rows: cell.none.entropy > override.keep");
+        Assert.Equal("entropy||none||||||cell.none.entropy|override.keep|row-is-none", Why(scan.Item("note")));
     }
 
     [Fact]
@@ -117,8 +122,8 @@ public sealed class ExplainTests
     {
         using var f = new ScanFixture();
         var scan = Yaml(f, "kubernetes", "kind: Secret\nstringData:\n  db: zq-k8s-value-77\n", "zq-k8s-value-77");
-        HasLine(scan, "      why: Kubernetes Secret data");
-        Assert.Equal("kubernetes||none|||||", Why(scan.Item("stringData.db")));
+        HasLine(scan, "      why: Kubernetes Secret data; rows: cell.none.kubernetes > override.keep");
+        Assert.Equal("kubernetes||none||||||cell.none.kubernetes|override.keep|row-is-none,setting-outcome", Why(scan.Item("stringData.db")));
     }
 
     [Fact]
@@ -127,8 +132,8 @@ public sealed class ExplainTests
         using var f = new ScanFixture();
         const string Url = "https://ntfy.sh/zq-host-77.example";
         var scan = Yaml(f, "C", $"alerts: {Url}\n", Url, "zq-host-77.example", "ntfy.sh");
-        HasLine(scan, "      why: capability URL (C)");
-        Assert.Equal("capability-url||none|||||", Why(scan.Item("alerts")));
+        HasLine(scan, "      why: capability URL (C); rows: cell.none.capability-url > override.keep");
+        Assert.Equal("capability-url||none||||||cell.none.capability-url|override.keep|row-is-none,setting-outcome", Why(scan.Item("alerts")));
     }
 
     [Fact]
@@ -137,8 +142,8 @@ public sealed class ExplainTests
         using var f = new ScanFixture();
         const string Url = "https://zq-host-77.example/x";
         var scan = Yaml(f, "C word", $"notify:\n  target: {Url}\n", Url, "zq-host-77.example");
-        HasLine(scan, "      why: a URL or host under a capability word (C)");
-        Assert.Equal("capability-word||none|||||", Why(scan.Item("notify.target")));
+        HasLine(scan, "      why: a URL or host under a capability word (C); rows: cell.none.capability-word > override.keep");
+        Assert.Equal("capability-word||none||||||cell.none.capability-word|override.keep|row-is-none,setting-outcome", Why(scan.Item("notify.target")));
     }
 
     [Fact]
@@ -146,8 +151,8 @@ public sealed class ExplainTests
     {
         using var f = new ScanFixture();
         var scan = Yaml(f, "fallback", "topic: zqtopicvalue77\n", "zqtopicvalue77");
-        HasLine(scan, "      why: a capability key (fallback)");
-        Assert.Equal("fallback||none|||||", Why(scan.Item("topic")));
+        HasLine(scan, "      why: a capability key (fallback); rows: cell.none.fallback > override.keep");
+        Assert.Equal("fallback||none||||||cell.none.fallback|override.keep|row-is-none", Why(scan.Item("topic")));
     }
 
     [Fact]
@@ -157,8 +162,8 @@ public sealed class ExplainTests
         f.Write("a.yaml", "password: zq-run-value-77\n");
         f.Write("b.yaml", "other: zq-run-value-77\n");
         var scan = Verbose(f, "F run", ["zq-run-value-77"], "a.yaml", "b.yaml");
-        HasLine(scan, "      why: equal to the value stored at a.yaml:1:11");
-        Assert.Equal("f||none||a.yaml:1:11|||", Why(scan.Item("other")));
+        HasLine(scan, "      why: equal to the value stored at a.yaml:1:11; rows: cell.none.f > override.keep");
+        Assert.Equal("f||none||a.yaml:1:11||||cell.none.f|override.keep|row-is-none,setting-outcome", Why(scan.Item("other")));
     }
 
     [Fact]
@@ -167,8 +172,8 @@ public sealed class ExplainTests
         using var f = new ScanFixture();
         f.Machine.Ok("zq-vault-value-77", "ingest", "stored");
         var scan = Yaml(f, "F vault", "other: zq-vault-value-77\n", "zq-vault-value-77");
-        HasLine(scan, "      why: equal to a vault value (stored)");
-        Assert.Equal("f||none|||stored||", Why(scan.Item("other")));
+        HasLine(scan, "      why: equal to a vault value (stored); rows: cell.none.f > override.keep");
+        Assert.Equal("f||none|||stored|||cell.none.f|override.keep|row-is-none,setting-outcome", Why(scan.Item("other")));
     }
 
     /// <summary>A value this run stores and the vault holds: both references.</summary>
@@ -178,8 +183,8 @@ public sealed class ExplainTests
         using var f = new ScanFixture();
         f.Machine.Ok("zq-both-value-77", "ingest", "stored");
         var scan = Yaml(f, "F both", "password: zq-both-value-77\nother: zq-both-value-77\n", "zq-both-value-77");
-        HasLine(scan, "      why: equal to the value stored at a.yaml:1:11; equal to a vault value (stored)");
-        Assert.Equal("f||none||a.yaml:1:11|stored||", Why(scan.Item("other")));
+        HasLine(scan, "      why: equal to the value stored at a.yaml:1:11; equal to a vault value (stored); rows: cell.none.f > override.keep");
+        Assert.Equal("f||none||a.yaml:1:11|stored|||cell.none.f|override.keep|row-is-none,setting-outcome", Why(scan.Item("other")));
     }
 
     /// <summary>A vault name the vault matcher redacts (it holds another secret's value): the sentinel never appears.</summary>
@@ -193,7 +198,7 @@ public sealed class ExplainTests
         var why = Why(scan.Item("other"));
         Assert.StartsWith("f||none|||", why);
         Assert.Contains("[REDACTED: holder]-key", why);
-        HasLine(scan, "      why: equal to a vault value ([REDACTED: holder]-key)");
+        HasLine(scan, "      why: equal to a vault value ([REDACTED: holder]-key); rows: cell.none.f > override.keep");
     }
 
     [UnixFact("full locations are POSIX paths")]
@@ -204,8 +209,8 @@ public sealed class ExplainTests
         f.Write("a.yaml", $"note: {Random}\n");
         var scan = Verbose(f, "chosen", [Random], "--convert", f.Root + "/a.yaml#note@1", "a.yaml");
         Assert.Equal("converted", scan.Item("note").GetProperty("action").GetString());
-        HasLine(scan, "      why: random-looking value (entropy); chosen with --convert");
-        Assert.Equal("entropy,chosen||none|||||", Why(scan.Item("note")));
+        HasLine(scan, "      why: random-looking value (entropy); chosen with --convert; rows: cell.none.chosen > override.chosen");
+        Assert.Equal("entropy,chosen||none||||||cell.none.chosen|override.chosen|row-is-none,setting-outcome,chosen", Why(scan.Item("note")));
     }
 
     // ------------------------------------------------------------------ the other bases
@@ -215,9 +220,9 @@ public sealed class ExplainTests
     {
         using var f = new ScanFixture();
         var scan = Yaml(f, "setting", "token_url: https://auth.zqsetting.example\n", "auth.zqsetting.example");
-        HasLine(scan, "      why: key word \"token\" (K); kept as a setting (a setting word in the key and a setting's shape)");
+        HasLine(scan, "      why: key word \"token\" (K); kept as a setting (a setting word in the key and a setting's shape); rows: cell.none.k > override.setting");
         var setting = scan.Report.GetProperty("possiblySettings").EnumerateArray().Single();
-        Assert.Equal("k|token|none|||||setting", Why(setting));
+        Assert.Equal("k|token|none|||||setting|cell.none.k|override.setting|hits-exactly-k,row-is-none,setting-outcome,is-setting", Why(setting));
         Assert.Empty(scan.Silenced);
         Assert.DoesNotContain("silenced:", scan.Text.Out, StringComparison.Ordinal);
     }
@@ -227,12 +232,12 @@ public sealed class ExplainTests
     {
         using var f = new ScanFixture();
         var scan = Yaml(f, "bases", $"token: {Ghp}\n# was {Ghp}\n# db: postgres://u:zqcommentpw@h/db\n{Ghp}: x\n", Ghp, "zqcommentpw");
-        HasLine(scan, "      why, line 2: holds a value this run or the vault stores");
-        HasLine(scan, "      why: a secret's shape or a capability URL in the comment");
-        Assert.Equal("||none|||||elsewhere", Why(scan.Items.Single(i => i.GetProperty("line").GetInt32() == 2)));
-        Assert.Equal("||none|||||comment", Why(scan.Items.Single(i => i.GetProperty("line").GetInt32() == 3)));
+        HasLine(scan, "      why, line 2: holds a value this run or the vault stores; rows: pass.elsewhere");
+        HasLine(scan, "      why: a secret's shape or a capability URL in the comment; rows: judge.comment");
+        Assert.Equal("||none|||||elsewhere||pass.elsewhere|-", Why(scan.Items.Single(i => i.GetProperty("line").GetInt32() == 2)));
+        Assert.Equal("||none|||||comment||judge.comment|-", Why(scan.Items.Single(i => i.GetProperty("line").GetInt32() == 3)));
         // The key is the stored value and a V shape: both hits (F refers to line 1).
-        Assert.Equal("v,f||none||a.yaml:1:8|||", Why(scan.Items.Single(i => i.GetProperty("line").GetInt32() == 4)));
+        Assert.Equal("v,f||none||a.yaml:1:8|||||judge.key|-", Why(scan.Items.Single(i => i.GetProperty("line").GetInt32() == 4)));
     }
 
     // ------------------------------------------------------------------ one row per exclusion row
@@ -244,8 +249,8 @@ public sealed class ExplainTests
         var value = "vault:" + Ghp;
         var scan = Yaml(f, "value exclusion", $"note: {value}\n", value, Ghp);
         Assert.Equal("left-in-place", scan.Item("note").GetProperty("action").GetString());
-        HasLine(scan, "      why: a secret's known shape (V); excluded: a value exclusion");
-        Assert.Equal("v||value-exclusion|||||", Why(scan.Item("note")));
+        HasLine(scan, "      why: a secret's known shape (V); excluded: a value exclusion; rows: cell.value-exclusion.v > override.keep");
+        Assert.Equal("v||value-exclusion||||||cell.value-exclusion.v|override.keep|", Why(scan.Item("note")));
     }
 
     [Fact]
@@ -254,8 +259,8 @@ public sealed class ExplainTests
         using var f = new ScanFixture();
         f.Rules.WithFile("{\"exclude_keys\": [\"token\"]}");
         var scan = Yaml(f, "operator exclusion", $"token: {Ghp}\n", Ghp);
-        HasLine(scan, "      why: key word \"token\" (K); a secret's known shape (V); excluded: operator exclude_keys \"token\"");
-        Assert.Equal("k,v|token|operator-exclusion|token||||", Why(scan.Item("token")));
+        HasLine(scan, "      why: key word \"token\" (K); a secret's known shape (V); excluded: operator exclude_keys \"token\"; rows: cell.operator-exclusion.v > override.keep");
+        Assert.Equal("k,v|token|operator-exclusion|token|||||cell.operator-exclusion.v|override.keep|", Why(scan.Item("token")));
     }
 
     [Fact]
@@ -263,13 +268,24 @@ public sealed class ExplainTests
     {
         using var f = new ScanFixture();
         var scan = Yaml(f, "built-in exclusion", $"secretName: {Ghp}\nexistingSecret: {Ghp}x\n", Ghp);
-        HasLine(scan, "      why: key word \"secret\" (K); a secret's known shape (V); excluded: built-in last word \"name\"");
-        Assert.Equal("k,v|secret|built-in-exclusion|name||||", Why(scan.Item("secretName")));
-        HasLine(scan, "      why: key word \"secret\" (K); a secret's known shape (V); excluded: built-in word \"existing\"");
-        Assert.Equal("k,v|secret|built-in-exclusion|existing||||", Why(scan.Item("existingSecret")));
+        HasLine(scan, "      why: key word \"secret\" (K); a secret's known shape (V); excluded: built-in last word \"name\"; rows: cell.built-in-exclusion.v > override.keep");
+        Assert.Equal("k,v|secret|built-in-exclusion|name|||||cell.built-in-exclusion.v|override.keep|", Why(scan.Item("secretName")));
+        HasLine(scan, "      why: key word \"secret\" (K); a secret's known shape (V); excluded: built-in word \"existing\"; rows: cell.built-in-exclusion.v > override.keep");
+        Assert.Equal("k,v|secret|built-in-exclusion|existing|||||cell.built-in-exclusion.v|override.keep|", Why(scan.Item("existingSecret")));
     }
 
     // ------------------------------------------------------------------ silenced values
+
+    private static readonly Dictionary<string, (string Cell, string Row, string Facts)> SilencerRows = new()
+    {
+        ["placeholder"] = ("cell.none.k", "override.silence.placeholder", "hits-exactly-k,row-is-none,setting-outcome,placeholder"),
+        ["configuration-word"] = ("cell.none.k", "override.silence.configuration-word", "hits-exactly-k,row-is-none,setting-outcome,configuration-word"),
+        ["count"] = ("cell.none.k", "override.silence.count", "hits-exactly-k,row-is-none,setting-outcome,count"),
+        ["template"] = ("cell.value-exclusion.k", "override.silence.template", "hits-exactly-k,whole-template-action"),
+        ["duration"] = ("cell.none.k", "override.silence.duration", "hits-exactly-k,row-is-none,setting-outcome,duration"),
+        ["quoted-boolean"] = ("cell.none.k", "override.silence.quoted-boolean", "hits-exactly-k,row-is-none,setting-outcome,quoted-boolean"),
+        ["reference"] = ("cell.none.k", "override.reference", "hits-exactly-k,row-is-none,setting-outcome,secret-reference"),
+    };
 
     [Theory]
     [InlineData("password: changeme", "placeholder", "a placeholder", "password")]
@@ -289,8 +305,10 @@ public sealed class ExplainTests
         string[] values = value == "true" ? ["zq-sentinel-value-77"] : [value, "zq-sentinel-value-77"];
         var scan = Yaml(f, silencer, $"{line}\nzqsentinel_password: zq-sentinel-value-77\n", values);
         Assert.DoesNotContain(scan.Items, i => i.GetProperty("keyPath").GetString() == key);
-        HasLine(scan, $"  · line 1  {key}: silenced: key word \"{word}\" (K); a K-only silencer: {text}");
-        Assert.Equal($"k|{word}|none||||{silencer}|", Why(scan.SilencedAt(key)));
+        // Brief B6b-3 (#580), item 2: each silencer's rows (a template action is a value exclusion too) and facts.
+        var (cell, row, facts) = SilencerRows[silencer];
+        HasLine(scan, $"  · line 1  {key}: silenced: key word \"{word}\" (K); a K-only silencer: {text}; rows: {cell} > {row}");
+        Assert.Equal($"k|{word}|none||||{silencer}||{cell}|{row}|{facts}", Why(scan.SilencedAt(key)));
     }
 
     [Fact]
@@ -298,8 +316,8 @@ public sealed class ExplainTests
     {
         using var f = new ScanFixture();
         var scan = Yaml(f, "built-in silenced", "tokenName: zq-token-name-77\n", "zq-token-name-77");
-        HasLine(scan, "  · line 1  tokenName: silenced: key word \"token\" (K); excluded: built-in last word \"name\"");
-        Assert.Equal("k|token|built-in-exclusion|name||||", Why(scan.SilencedAt("tokenName")));
+        HasLine(scan, "  · line 1  tokenName: silenced: key word \"token\" (K); excluded: built-in last word \"name\"; rows: cell.built-in-exclusion.k > override.keep");
+        Assert.Equal("k|token|built-in-exclusion|name|||||cell.built-in-exclusion.k|override.keep|hits-exactly-k", Why(scan.SilencedAt("tokenName")));
     }
 
     [Fact]
@@ -308,8 +326,8 @@ public sealed class ExplainTests
         using var f = new ScanFixture();
         f.Rules.WithFile("{\"exclude_keys\": [\"zqword\"]}");
         var scan = Yaml(f, "operator silenced", "zqword_token: zq-op-value-77\n", "zq-op-value-77");
-        HasLine(scan, "  · line 1  zqword_token: silenced: key word \"token\" (K); excluded: operator exclude_keys \"zqword\"");
-        Assert.Equal("k|token|operator-exclusion|zqword||||", Why(scan.SilencedAt("zqword_token")));
+        HasLine(scan, "  · line 1  zqword_token: silenced: key word \"token\" (K); excluded: operator exclude_keys \"zqword\"; rows: cell.operator-exclusion.k > override.keep");
+        Assert.Equal("k|token|operator-exclusion|zqword|||||cell.operator-exclusion.k|override.keep|hits-exactly-k", Why(scan.SilencedAt("zqword_token")));
     }
 
     /// <summary>The exclusion's word is key text: one that is a stored value is printed as a key path prints it.</summary>
@@ -319,8 +337,8 @@ public sealed class ExplainTests
         using var f = new ScanFixture();
         f.Rules.WithFile("{\"exclude_keys\": [\"zqword\"]}");
         var scan = Yaml(f, "exclusion word redacted", "password: zqword\nzqword_token: zq-op-value-77\n", "zqword", "zq-op-value-77");
-        HasLine(scan, "  · line 2  [key]: silenced: key word \"token\" (K); excluded: operator exclude_keys \"[key]\"");
-        Assert.Equal("k|token|operator-exclusion|[key]||||", Why(scan.SilencedAt("[key]")));
+        HasLine(scan, "  · line 2  [key]: silenced: key word \"token\" (K); excluded: operator exclude_keys \"[key]\"; rows: cell.operator-exclusion.k > override.keep");
+        Assert.Equal("k|token|operator-exclusion|[key]|||||cell.operator-exclusion.k|override.keep|hits-exactly-k", Why(scan.SilencedAt("[key]")));
     }
 
     // ------------------------------------------------------------------ the key-word redaction
@@ -331,8 +349,8 @@ public sealed class ExplainTests
     {
         using var f = new ScanFixture();
         var scan = Yaml(f, "key word redacted", "passphrase: passcode\nadminPasscode: zq-xy-value-77\n", "passcode", "zq-xy-value-77");
-        HasLine(scan, "      why: key word \"[key]\" (K)");
-        Assert.Equal("k|[key]|none|||||", Why(scan.Items.Single(i => i.GetProperty("line").GetInt32() == 2)));
+        HasLine(scan, "      why: key word \"[key]\" (K); rows: cell.none.k > override.keep");
+        Assert.Equal("k|[key]|none||||||cell.none.k|override.keep|hits-exactly-k,row-is-none,setting-outcome", Why(scan.Items.Single(i => i.GetProperty("line").GetInt32() == 2)));
         Assert.DoesNotContain("passcode", scan.Text.Out, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("passcode", scan.Json.Out, StringComparison.OrdinalIgnoreCase);
     }
@@ -343,7 +361,7 @@ public sealed class ExplainTests
     {
         using var f = new ScanFixture();
         var scan = Yaml(f, "key word part", "password: zqpassword77\nother_pass: zq-pass-value-77\n", "zqpassword77", "zq-pass-value-77");
-        HasLine(scan, "      why: key word \"pass\" (K)");
+        HasLine(scan, "      why: key word \"pass\" (K); rows: cell.none.k > override.keep");
     }
 
     // ------------------------------------------------------------------ without -v, and the output streams
@@ -453,12 +471,12 @@ public sealed class ExplainTests
         var dry = f.Run("--dry-run", "--json", "a.yaml");
         AttachRunTests.NoValue(dry, "would-attach -v", "q9z-secret-1");
         var wouldAttach = ScanFixture.Items(JsonDocument.Parse(dry.Out).RootElement).Single(i => i.GetProperty("action").GetString() == "would-attach");
-        Assert.Equal("k|token|none|||||setting", Why(wouldAttach));
+        Assert.Equal("k|token|none|||||setting|cell.none.k|override.setting|hits-exactly-k,row-is-none,setting-outcome,is-setting", Why(wouldAttach));
 
         var real = f.Run("--json", "a.yaml");
         AttachRunTests.NoValue(real, "attached -v", "q9z-secret-1");
         var attached = ScanFixture.Items(JsonDocument.Parse(real.Out).RootElement).Single(i => i.GetProperty("action").GetString() == "attached");
-        Assert.Equal("k|token|none|||||setting", Why(attached));
+        Assert.Equal("k|token|none|||||setting|cell.none.k|pass.attached|hits-exactly-k,row-is-none,setting-outcome,is-setting", Why(attached));
 
         // The text report's attached line gets the same why.
         using var g = new ScanFixture();
@@ -467,7 +485,7 @@ public sealed class ExplainTests
         g.Machine.Verbose = true;
         var text = g.Run("a.yaml");
         AttachRunTests.NoValue(text, "attached -v text", "q9z-secret-1");
-        Assert.Contains(AttachRunTests.AttachedLine + "      why: key word \"token\" (K); kept as a setting (a setting word in the key and a setting's shape)\n",
+        Assert.Contains(AttachRunTests.AttachedLine + "      why: key word \"token\" (K); kept as a setting (a setting word in the key and a setting's shape); rows: cell.none.k > pass.attached\n",
             text.Out, StringComparison.Ordinal);
     }
 
@@ -482,7 +500,7 @@ public sealed class ExplainTests
         Assert.Single(JsonDocument.Parse(f.Run("--dry-run", "--json", "a.yaml").Out).RootElement.GetProperty("possiblySettings").EnumerateArray());
 
         var scan = Yaml(f, "revived run", "password: " + Stored + "\ntoken_url: " + Url + "\n", Stored, Url);
-        HasLine(scan, "      why: key word \"token\" (K); revived from a setting: holds the value at a.yaml:1:11");
+        HasLine(scan, "      why: key word \"token\" (K); revived from a setting: holds the value at a.yaml:1:11; rows: cell.none.k > override.revived");
         var why = scan.Item("token_url").GetProperty("why");
         var by = why.GetProperty("revivedBy");
         Assert.Equal(("a.yaml", 1, 11), (by.GetProperty("path").GetString(), by.GetProperty("line").GetInt32(), by.GetProperty("column").GetInt32()));
@@ -499,7 +517,7 @@ public sealed class ExplainTests
         const string Url = "https://" + Stored + ".example.com/token";
         f.Machine.Ok(Stored, "ingest", "stored");
         var scan = Yaml(f, "revived vault", "token_url: " + Url + "\n", Stored, Url);
-        HasLine(scan, "      why: key word \"token\" (K); revived from a setting: holds a vault value (stored)");
+        HasLine(scan, "      why: key word \"token\" (K); revived from a setting: holds a vault value (stored); rows: cell.none.k > override.revived");
         var why = scan.Item("token_url").GetProperty("why");
         Assert.Equal("stored", why.GetProperty("revivedByVault").GetString());
         Assert.False(why.TryGetProperty("revivedBy", out _));

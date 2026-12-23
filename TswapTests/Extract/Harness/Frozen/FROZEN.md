@@ -151,6 +151,15 @@ and B6b-3 may change only:
 3. the set of display files for `-v` that B6b-3's brief names.
 
 Any other existing file stays unchanged unless its brief says otherwise; tests and docs may change as each brief says.
+
+Brief B6b-3 adds to 1: `TswapCore/Extract/DecisionTable.cs`, the decision table B6b-2 made (new after the base, so not
+among the eight): the frozen copy doesn't call it, so a change there is the live side's alone and the differential sees it.
+Brief B6b-3's display files for `-v` (point 3), by name: `TswapCore/Extract/Explanation.cs`, `TswapCli/CliJson.cs`,
+`TswapCli/ExtractReportTemplates.cs`, and in `TswapCli/Commands/ExtractCommand.cs` only `WhyLines`, `WhyJson`, `WhyOf`
+and the silenced lines. Both sides render through them, so a change there moves both together; the differential's
+projection strips every `why` and `silenced`, and the `-v` goldens and the decider property test them instead. The
+frozen copy's explanations name no rows (`Explanation.DecidedBy` empty): rendered as they are, with no `rows:` suffix.
+`TswapCore/Extract/Deciders.cs` (the item-to-decider function) is new (point 2).
 Moving a declaration verbatim, keeping its fully qualified name, counts as unchanged. This can be checked with
 `git diff --name-only <base>...HEAD`, and the shared declarations inside the frozen files with
 `TheSharedDeclarations_AreUnchanged`.
@@ -211,8 +220,8 @@ reviewers should read changes there against these tests, not against the differe
 | `AttachFields.Withdraw` (`:446`) | `Attached` items never occur in a dry run | `AttachRunTests.ElsewhereInAttachedSpan_Drops`, `AttachRunTests.AWeakPlannedValue_InAttachedSpan_StillDrops` |
 | The real-run refusal without a vault (`:226-227`) | dry runs only | none found by name: the command always passes the vault |
 | Attach entries and operator attach rules: verdicts under an entry, `ExtractConversion.NamedVerdicts`, `SettingShapes.LocationVerdict` | the generator writes no attach entry (`SimVault.cs:86` throws) | `ConvertTests` (`AnAttachEntry_AtAConvertedSuggestion_ConvertOption`, `AnExcludedShapeUnderAnEntry_IsConverted_TheEntrysNoteStays`, `ANonSuggestionUnderAnEntry_ConvertedByLocation_KeepsTodaysNote`, `AMarkerTextValue_NamedUnderAnotherVerdict_KeepsTheNote_NoField`), `AttachLocationReadTests`, `AttachReportTests`, `AttachPolicyTests` |
-| The `-v` explanation (`ExtractScan.cs:502-596`) | the projection reads only a silenced value's hits, row and silencer, and strips `why` and `silenced` | `ExplainTests` |
-| Markers: the `marker-text` reason (`Detection.cs:274-275`), `SettingShapes.Markers` and `MarkerOf`, the elsewhere scan's marker spans, the JSON-marker exclusion | the generator writes no `# tswap:` | `DetectionTests.MarkerStrings_AreDetected_WhereNotJsonMarkers`, `DetectionTests.Outcomes_InD6sOrder`, `SettingShapesTests.Targets`, `SettingShapesTests.TheStem_PicksItsTargets`, `ElsewhereTests.MarkerSpanSkipped`, `ElsewhereJsonTests.MarkerSpanSkipped`, `ElsewhereJsonTests.MarkerSpanSkipped_OnlyJsonWord`, `ExtractJsonPlanTests` (`ExistingMarkerUntouched`, `MalformedExistingMarker`, `StrayMarkerText`), `RuleFTests`, `SettingNotStoredTests` |
+| The `-v` explanation (`ExtractScan.cs:502-610`) | the projection reads only a silenced value's hits, row and silencer, and strips `why` and `silenced` | `ExplainTests` |
+| Markers: the `marker-text` reason (`Detection.cs:298-299`), `SettingShapes.Markers` and `MarkerOf`, the elsewhere scan's marker spans, the JSON-marker exclusion | the generator writes no `# tswap:` | `DetectionTests.MarkerStrings_AreDetected_WhereNotJsonMarkers`, `DetectionTests.Outcomes_InD6sOrder`, `SettingShapesTests.Targets`, `SettingShapesTests.TheStem_PicksItsTargets`, `ElsewhereTests.MarkerSpanSkipped`, `ElsewhereJsonTests.MarkerSpanSkipped`, `ElsewhereJsonTests.MarkerSpanSkipped_OnlyJsonWord`, `ExtractJsonPlanTests` (`ExistingMarkerUntouched`, `MalformedExistingMarker`, `StrayMarkerText`), `RuleFTests`, `SettingNotStoredTests` |
 | What the projection excludes or samples: names, IDs, `why` and `silenced` text, line order, `Records`, `Rewrites`, `Planned`, `Attached`; `Notes` and `WouldAttach` only through `--json` on every 10th run; `PipelineOutcome.Warnings` never | the projection's format ([Projection.cs](../Projection.cs)) | `ExtractNamingTests`, `ExtractPlanTests`, `ExtractJsonPlanTests`, `ExtractCommandTests`, `AttachReportTests`, `ExplainTests`, `DetectionRulesFileTests` (warnings) |
 | Off Unix: `--convert` by location is POSIX-only (#593), so Windows legs don't compare `AtLocation`, `IsEntry`, `ScalarAt` | the off-Unix corpus has no full location | the Unix legs (the off-Unix corpus is also run there); `ConvertTests`' `[UnixTheory]` location cases (`AFullLocation_*`) |
 | The copy's own seams at non-default values (`DemoteForTests`, `RedactedSegmentCauseForTests`, `MatchesForTests`, `VaultForTests`) | the harness sets none; a test setting the live seam doesn't reach the copy | `SettingNotStoredTests.Elsewhere_BeatsSetting`, `SettingShapesTests.TheFieldGate_EvenWithTheRedactedSegmentCauseOff`, `ElsewhereTests.NoCopyEqualToSource`, `AttachMacTests`, `AttachRunTests` |

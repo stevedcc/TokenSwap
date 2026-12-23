@@ -47,6 +47,24 @@ public sealed record Explanation(RuleHits Hits, IReadOnlyList<RedactedText> KeyW
     /// </summary>
     public string? Basis { get; init; }
 
+    /// <summary>
+    /// Brief B6b-3 (#580), item 2: the cell row of the table's judgement (<see cref="DecisionTable.Cells"/>' id) when the
+    /// table decided, or a pass re-made a table judgement; null otherwise.
+    /// </summary>
+    public string? CellRow { get; init; }
+
+    /// <summary>Brief B6b-3 (#580), item 2: the table's override row for the scalar (its re-lookup), or null with none.</summary>
+    public string? OverrideRow { get; init; }
+
+    /// <summary>Brief B6b-3 (#580), item 2: what decided the final outcome (<see cref="Deciders"/>): a row id, a pass id or a judge id.</summary>
+    public string DecidedBy { get; init; } = "";
+
+    /// <summary>
+    /// Brief B6b-3 (#580), item 2: the scalar facts and run facts that held (<see cref="Deciders.FactNames"/>), when the
+    /// decider is an override row other than <c>override.nothing</c> or a cell row is named; null otherwise.
+    /// </summary>
+    public IReadOnlyList<string>? Facts { get; init; }
+
     public override string ToString() => $"Explanation({Hits}, {Row}, {KeyWords.Count} key words, {Basis ?? "hits"})";
 
     /// <summary>The stable names of the bases (<c>--json</c>'s <c>basis</c>).</summary>
@@ -180,6 +198,10 @@ public sealed record Explanation(RuleHits Hits, IReadOnlyList<RedactedText> KeyW
             Clause(BasisTexts[basis]);
         if (parts.Count == 0)
             Clause("no rule");
+        // Brief B6b-3 (#580), item 2: the rows that decided, on the same line (fixed ids, never a value); an explanation
+        // nothing named (only the test harness's frozen copy makes one) has none.
+        if (DecidedBy is not "")
+            parts.Add(new(RedactedPartKind.Generated, "; rows: " + (CellRow is { } cell ? cell + " > " : "") + DecidedBy));
         return OutputRedaction.FromParts(MergeGenerated(parts));
     }
 

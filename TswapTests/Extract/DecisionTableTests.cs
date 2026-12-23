@@ -21,13 +21,15 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
     /// <summary>
     /// D6's 36 cells as <see cref="Detection.CellOf"/> gave them at e3e7e719, one row per <see cref="TableRow"/> and one
     /// column per <see cref="Columns"/> entry: <c>-</c> silent, <c>?</c> suspicious, <c>x</c> excluded-shape, <c>C</c> converted.
+    /// Brief B6b-3 (#580), item 1 decision 4: the Chosen column is converted in every row (<see cref="Detection.Chosen"/>
+    /// looks it up); three of its cells changed (they were today's wildcards, which nothing looked up).
     /// </summary>
     private static readonly (TableRow Row, string Cells)[] Golden =
     [
         //                           K V Ku CU CW Fb En F Ch
-        (TableRow.ValueExclusion,    "- x - C C - - x -"),
-        (TableRow.OperatorExclusion, "- x x ? - - ? x -"),
-        (TableRow.BuiltInExclusion,  "- x x C C ? ? x ?"),
+        (TableRow.ValueExclusion,    "- x - C C - - x C"),
+        (TableRow.OperatorExclusion, "- x x ? - - ? x C"),
+        (TableRow.BuiltInExclusion,  "- x x C C ? ? x C"),
         (TableRow.None,              "C C C C C ? ? C C"),
     ];
 
@@ -70,7 +72,9 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
     /// the orchestrator's ruling in B6b-2's final review, keeping the brief's "keeps returning silent". That premise was
     /// wrong: the old switch's wildcard arms gave other results for these inputs, which no caller passes (Judge looks up one
     /// flag at a time). Against the frozen copy's switch, 1006 of the 2048 (row, any combination of the 9 flags) inputs
-    /// differ: 503 of 512 under the built-in exclusion (suspicious there) and 503 of 512 under no exclusion (converted).
+    /// differed: 503 of 512 under the built-in exclusion (suspicious there) and 503 of 512 under no exclusion (converted).
+    /// Brief B6b-3 (#580), item 1 decision 4: the three Chosen cells that changed to converted (value, operator and built-in
+    /// exclusion) each add one input that differs from the old switch: 1 + 1 + 504 + 503 = 1009.
     /// </summary>
     [Fact]
     public void CellOf_OutsideThe36_IsSilent_WhereTheOldSwitchsWildcardsWereNot()
@@ -94,8 +98,8 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
         }
         output.WriteLine($"inputs {inputs}; differing from the old switch: {string.Join(", ", differ.Select(d => $"{d.Key} {d.Value}"))}");
         Assert.Equal(2048, inputs);
-        Assert.Equal([0, 0, 503, 503], differ.Values);
-        Assert.Equal(1006, differ.Values.Sum());
+        Assert.Equal([1, 1, 504, 503], differ.Values);
+        Assert.Equal(1009, differ.Values.Sum());
     }
 
     /// <summary>The YAML the allocation measurement judges: the probes' kinds of value, with and without hits.</summary>
@@ -113,11 +117,11 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
     public void TheOverrideLookup_AllocatesNothing_AndJudgesAllocationIsMeasured()
     {
         var combinations = Combinations().ToList();
-        foreach (var facts in combinations)
-            DecisionTable.Override(facts);
+        foreach (var (facts, run) in combinations)
+            DecisionTable.Override(facts, run);
         var before = GC.GetAllocatedBytesForCurrentThread();
-        foreach (var facts in combinations)
-            DecisionTable.Override(facts);
+        foreach (var (facts, run) in combinations)
+            DecisionTable.Override(facts, run);
         var lookup = GC.GetAllocatedBytesForCurrentThread() - before;
         var r = DetectionTests.ReadYaml(Measured);
         var values = r.Scalars.Where(x => !x.IsKey).ToList();
@@ -216,13 +220,28 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
 
     // ---------------------------------------------------------------- item 2: exhaustiveness
 
-    /// <summary>Every fact the override table reads: every member of <see cref="ScalarFacts"/> but the empty set.</summary>
+    /// <summary>Every scalar fact the override table reads: every member of <see cref="ScalarFacts"/> but the empty set.</summary>
     private static readonly ScalarFacts[] Facts = [.. Enum.GetValues<ScalarFacts>().Where(f => f is not ScalarFacts.None)];
 
-    /// <summary>Every combination of every fact (over-approximate: no filtering by what the classifiers can return together).</summary>
-    private static IEnumerable<ScalarFacts> Combinations() =>
-        Enumerable.Range(0, 1 << Facts.Length).Select(n =>
-            Facts.Where((_, k) => (n & (1 << k)) != 0).Aggregate(ScalarFacts.None, (a, f) => a | f));
+    /// <summary>Brief B6b-3 (#580): every run fact: every member of <see cref="RunFacts"/> but the empty set.</summary>
+    private static readonly RunFacts[] RunFactsAll = [.. Enum.GetValues<RunFacts>().Where(f => f is not RunFacts.None)];
+
+    /// <summary>The number of facts a combination is made of: the scalar facts, then the run facts.</summary>
+    private static int FactCount => Facts.Length + RunFactsAll.Length;
+
+    /// <summary>Combination <paramref name="n"/>: bit k (k below the scalar facts' count) is scalar fact k, the rest the run facts.</summary>
+    private static (ScalarFacts Facts, RunFacts Run) Combination(int n) =>
+        (Facts.Where((_, k) => (n & (1 << k)) != 0).Aggregate(ScalarFacts.None, (a, f) => a | f),
+            RunFactsAll.Where((_, k) => (n & (1 << (Facts.Length + k))) != 0).Aggregate(RunFacts.None, (a, f) => a | f));
+
+    private static readonly Lazy<(ScalarFacts Facts, RunFacts Run)[]> AllCombinations =
+        new(() => [.. Enumerable.Range(0, 1 << FactCount).Select(Combination)]);
+
+    /// <summary>
+    /// Every combination of every scalar fact and every run fact (over-approximate: no filtering by what the classifiers
+    /// and the passes can establish together).
+    /// </summary>
+    private static IEnumerable<(ScalarFacts Facts, RunFacts Run)> Combinations() => AllCombinations.Value;
 
     /// <summary>A source that names a brief (T72b, B5b, B3a, ...).</summary>
     private static bool NamesABrief(string source) => System.Text.RegularExpressions.Regex.IsMatch(source, @"\b[TB][0-9]+[a-z]?\b");
@@ -237,20 +256,21 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
         var byRow = new Dictionary<string, int>(StringComparer.Ordinal);
         var wrong = new List<string>();
         var count = 0;
-        foreach (var facts in Combinations())
+        foreach (var (facts, run) in Combinations())
         {
             count++;
-            var row = DecisionTable.Override(facts);
+            var row = DecisionTable.Override(facts, run);
             byRow[row.Id] = byRow.GetValueOrDefault(row.Id) + 1;
             if (row.Id == "override.fall-through")
-                wrong.Add($"{facts}: the fall-through");
+                wrong.Add($"{facts}; {run}: the fall-through");
             else if (!NamesABrief(row.Source) && !row.IsQuirk)
-                wrong.Add($"{facts}: {row.Id}, whose source names no brief and is no quirk");
+                wrong.Add($"{facts}; {run}: {row.Id}, whose source names no brief and is no quirk");
         }
-        output.WriteLine($"fact combinations: {count} (2^{Facts.Length}, {Facts.Length} facts)");
+        output.WriteLine($"fact combinations: {count} (2^{FactCount}: {Facts.Length} scalar facts, {RunFactsAll.Length} run facts)");
         foreach (var row in DecisionTable.Overrides)
             output.WriteLine($"  {byRow.GetValueOrDefault(row.Id)} x {row.Id}{(row.IsQuirk ? " (quirk)" : "")}");
-        Assert.Equal(1 << Facts.Length, count);
+        Assert.Equal(1 << FactCount, count);
+        Assert.Equal(131_072, count);
         Assert.True(wrong.Count == 0, $"{wrong.Count} combinations:\n" + string.Join("\n", wrong.Take(50)));
         Assert.Equal(DecisionTable.Overrides.Count, DecisionTable.Overrides.Select(r => r.Id).Distinct().Count());
         Assert.Equal("override.fall-through", DecisionTable.Overrides[^1].Id);
@@ -264,6 +284,14 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
         Assert.True(unread.Count == 0, "facts no row reads: " + string.Join(", ", unread));
     }
 
+    /// <summary>Brief B6b-3 (#580): every run fact is read by at least one row's condition (a new run fact with no row fails).</summary>
+    [Fact]
+    public void EveryRunFact_IsReadBySomeRow()
+    {
+        var unread = RunFactsAll.Where(f => !DecisionTable.Overrides.Any(r => r.RunReads.Contains(f))).ToList();
+        Assert.True(unread.Count == 0, "run facts no row reads: " + string.Join(", ", unread));
+    }
+
     /// <summary>
     /// Each row's declared facts are exactly the facts its condition reads: over every combination, flipping a declared fact
     /// changes the condition somewhere, and flipping any other fact never does.
@@ -275,11 +303,18 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
         foreach (var row in DecisionTable.Overrides)
         {
             Assert.Equal(row.Reads.Count, row.Reads.Distinct().Count());
+            Assert.Equal(row.RunReads.Count, row.RunReads.Distinct().Count());
             foreach (var fact in Facts)
             {
-                var read = Combinations().Any(c => row.Condition(c) != row.Condition(c ^ fact));
+                var read = Combinations().Any(c => row.Condition(c.Facts, c.Run) != row.Condition(c.Facts ^ fact, c.Run));
                 if (read != row.Reads.Contains(fact))
                     wrong.Add($"{row.Id}: {fact} is {(read ? "read but not declared" : "declared but not read")}");
+            }
+            foreach (var fact in RunFactsAll)
+            {
+                var read = Combinations().Any(c => row.Condition(c.Facts, c.Run) != row.Condition(c.Facts, c.Run ^ fact));
+                if (read != row.RunReads.Contains(fact))
+                    wrong.Add($"{row.Id}: run fact {fact} is {(read ? "read but not declared" : "declared but not read")}");
             }
         }
         Assert.True(wrong.Count == 0, string.Join("\n", wrong));
@@ -287,8 +322,8 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
 
     /// <summary>
     /// The cell table holds exactly one entry for every (<see cref="TableRow"/>, single <see cref="RuleHits"/>) pair (a new
-    /// hit or row with no entry fails), each with a unique id, a source naming a brief or a quirk mark; the Chosen column is
-    /// marked quirk (Judge never looks it up).
+    /// hit or row with no entry fails), each with a unique id, a source naming a brief or a quirk mark. Brief B6b-3 (#580),
+    /// item 1 decision 4: the Chosen column is no longer a quirk (<see cref="Detection.Chosen"/> looks it up), and no cell is.
     /// </summary>
     [Fact]
     public void TheCellTable_HasExactlyOneEntryPerRowAndSingleHit()
@@ -302,8 +337,10 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
             wrong.Add($"{c.Id}: ({c.Row}, {c.Hit}) is no (row, single hit) pair");
         foreach (var c in DecisionTable.Cells.Where(c => !NamesABrief(c.Source) && !c.IsQuirk))
             wrong.Add($"{c.Id}: its source names no brief and is no quirk");
-        foreach (var c in DecisionTable.Cells.Where(c => (c.Hit is RuleHits.Chosen) != c.IsQuirk))
+        foreach (var c in DecisionTable.Cells.Where(c => c.IsQuirk))
             wrong.Add($"{c.Id}: quirk {c.IsQuirk}");
+        foreach (var c in DecisionTable.Cells.Where(c => c.Hit is RuleHits.Chosen && (c.Source != "B5d decision 4" || c.Cell is not TableCell.Converted)))
+            wrong.Add($"{c.Id}: {c.Cell}, source {c.Source}");
         output.WriteLine($"cell table: {DecisionTable.Cells.Count} entries for {pairs.Count} pairs");
         Assert.True(wrong.Count == 0, string.Join("\n", wrong));
         Assert.Equal(pairs.Count, DecisionTable.Cells.Count);
@@ -330,6 +367,11 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
             return $"Judgement.Nothing with {{ Silencer = {silencer} }}";
         if (ReferenceEquals(j.StoredOutcome, step4) && j == new Judgement(RuleHits.None, TableRow.None, TableCell.Silent, ItemAction.Setting, null, false) { StoredOutcome = step4 })
             return "Judgement(None, None, Silent, Setting) { StoredOutcome = the cell's judgement }";
+        // Brief B6b-3 (#580): the chosen row and the env-name row (a copy of the cell's judgement, so not the same reference).
+        if (j == (step4 with { CapabilityUrlCause = false }))
+            return "the cell's judgement with { CapabilityUrlCause = false }";
+        if (j == (step4 with { Action = ItemAction.LeftInPlace, Reason = ItemReasons.Position, CapabilityUrlCause = false }))
+            return "the cell's judgement with { Action = LeftInPlace, Reason = position, CapabilityUrlCause = false }";
         return "unrecognised: " + j;
     }
 
@@ -344,5 +386,114 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
         var wrong = DecisionTable.Overrides.Where(r => r.Output != OutputShape(r, step4))
             .Select(r => $"{r.Id}: says \"{r.Output}\", returns \"{OutputShape(r, step4)}\"").ToList();
         Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+    }
+    // ---------------------------------------------------------------- brief B6b-3, item 1: the passes' re-lookups
+
+    /// <summary>The value scalar at <paramref name="path"/> and its context.</summary>
+    private static (ScannedScalar Scalar, ScalarContext Context) ScalarOf(string yaml, string path)
+    {
+        var r = DetectionTests.ReadYaml(yaml);
+        var s = Assert.Single(r.Scalars, x => !x.IsKey && YamlScalarReaderTests.PathText(x.Path) == path);
+        return (s, new ScalarContext(InputFormat.Yaml, Detection.SecretDocuments(r).Contains(s.Document), yaml));
+    }
+
+    /// <summary>
+    /// A setting revived by the demotion, or chosen with <c>--convert</c> as a suggestion, is looked up again with its run
+    /// fact and gets the cell's judgement before any silencer, as the frozen copy's <c>StoredOutcome</c> is
+    /// (<c>password_ttl: 30s</c> holds the duration fact too and is converted, not duration-silenced).
+    /// </summary>
+    [Theory]
+    [InlineData("password_ttl: 30s\n", "password_ttl", (int)RunFacts.Revived, "override.revived")]
+    [InlineData("password_ttl: 30s\n", "password_ttl", (int)RunFacts.ChosenSuggestion, "override.chosen-suggestion")]
+    [InlineData("secret_size: 32\n", "secret_size", (int)RunFacts.Revived, "override.revived")]
+    [InlineData("password_type: none\n", "password_type", (int)RunFacts.ChosenSuggestion, "override.chosen-suggestion")]
+    public void ARevivedOrChosenSetting_GetsTheCellsJudgement_AsTheFrozenStoredOutcome(string yaml, string path, int runFact, string row)
+    {
+        var run = (RunFacts)runFact;
+        var (s, context) = ScalarOf(yaml, path);
+        var frozen = Harness.Frozen.Detection.Judge(s, context, DetectionRules.BuiltIn);
+        Assert.Equal(ItemAction.Setting, frozen.Action);
+        var d = Detection.Decide(s, context, DetectionRules.BuiltIn, run: run);
+        Assert.Equal(row, d.Override.Id);
+        Assert.Equal(run, d.Run);
+        Assert.Equal(frozen.StoredOutcome, d.Judgement);
+        Assert.Equal("Converted hits=K row=None cell=Converted silencer=- stored=-", Shape(d.Judgement));
+    }
+
+    /// <summary>
+    /// A value chosen with <c>--convert</c> is looked up with the chosen run fact: the chosen cell of its row decides (the
+    /// cell row recorded is the chosen one), and the chosen row clears the cause; the judgement equals the frozen copy's
+    /// <c>Chosen</c> over its first judgement, F included.
+    /// </summary>
+    [Theory]
+    [InlineData("password_enabled: true\n", "password_enabled", false, "cell.value-exclusion.chosen")]
+    [InlineData("password_name: Zq9chosenvalue\n", "password_name", false, "cell.built-in-exclusion.chosen")]
+    [InlineData("password_name: Zq9chosenvalue\n", "password_name", true, "cell.built-in-exclusion.chosen")]
+    [InlineData("webhook_name: https://hooks.slack.com/services/T0000/B0000/Zq9aaaaaaaaaaaa\n", "webhook_name", false, "cell.built-in-exclusion.chosen")]
+    [InlineData("hook: https://hooks.slack.com/services/T0000/B0000/Zq9aaaaaaaaaaaa\n", "hook", false, "cell.none.chosen")]
+    [InlineData("replicas: 3\n", "replicas", false, "cell.none.chosen")]
+    [InlineData("items:\n  - Zq9chosenvalue\n", "items[0]", true, "cell.none.chosen")]
+    public void AChosenValue_IsTheChosenCell_AsTheFrozenChosen(string yaml, string path, bool f, string cellRow)
+    {
+        var (s, context) = ScalarOf(yaml, path);
+        var frozen = Harness.Frozen.Detection.Chosen(s, context, DetectionRules.BuiltIn,
+            Harness.Frozen.Detection.Judge(s, context, DetectionRules.BuiltIn, f));
+        var d = Detection.Decide(s, context, DetectionRules.BuiltIn, f, RunFacts.Chosen);
+        Assert.Equal("override.chosen", d.Override.Id);
+        Assert.Equal(cellRow, d.Cell!.Id);
+        Assert.Equal(frozen, d.Judgement);
+        Assert.Equal(frozen.Hits, d.Judgement.Hits);
+        Assert.Equal(frozen, Detection.Chosen(s, context, DetectionRules.BuiltIn, Detection.Judge(s, context, DetectionRules.BuiltIn, f)));
+    }
+
+    /// <summary>
+    /// The env-name check's run fact: a converted split value is left in place (<c>position</c>), its hits, row and cell
+    /// kept and its cause cleared, as the frozen check's <c>with</c> gives, also over a chosen value.
+    /// </summary>
+    [Theory]
+    [InlineData("hook: https://hooks.slack.com/services/T0000/B0000/Zq9aaaaaaaaaaaa\n", "hook", (int)RunFacts.None)]
+    [InlineData("password: Zq9chosenvalue\n", "password", (int)RunFacts.None)]
+    [InlineData("password: Zq9chosenvalue\n", "password", (int)RunFacts.Chosen)]
+    [InlineData("password_ttl: 30s\n", "password_ttl", (int)RunFacts.Revived)]
+    [InlineData("password_ttl: 30s\n", "password_ttl", (int)RunFacts.ChosenSuggestion)]
+    public void TheEnvNameFact_LeavesTheConvertedValueInPlace_AsTheFrozenCheck(string yaml, string path, int beforeFacts)
+    {
+        var before = (RunFacts)beforeFacts;
+        var (s, context) = ScalarOf(yaml, path);
+        var converted = Detection.Decide(s, context, DetectionRules.BuiltIn, run: before).Judgement;
+        Assert.Equal(ItemAction.Converted, converted.Action);
+        var d = Detection.Decide(s, context, DetectionRules.BuiltIn, run: before | RunFacts.EnvNameKnown);
+        Assert.Equal("override.env-name", d.Override.Id);
+        Assert.Equal(converted with { Action = ItemAction.LeftInPlace, Reason = ItemReasons.Position, CapabilityUrlCause = false }, d.Judgement);
+    }
+
+    /// <summary>
+    /// The chosen row and the env-name row clear a capability-url cause the cell's judgement has (a capability URL alone,
+    /// converted under no exclusion): the output shape's "CapabilityUrlCause = false" is shown, not assumed.
+    /// </summary>
+    [Fact]
+    public void TheChosenAndEnvNameRows_ClearTheCause()
+    {
+        var step4 = new Judgement(RuleHits.CapabilityUrl, TableRow.None, TableCell.Converted, ItemAction.Converted, null, true);
+        var chosen = Assert.Single(DecisionTable.Overrides, r => r.Id == "override.chosen").Decide(step4);
+        Assert.Equal(step4 with { CapabilityUrlCause = false }, chosen);
+        var env = Assert.Single(DecisionTable.Overrides, r => r.Id == "override.env-name").Decide(step4);
+        Assert.Equal(step4 with { Action = ItemAction.LeftInPlace, Reason = ItemReasons.Position, CapabilityUrlCause = false }, env);
+        var (s, context) = ScalarOf("hook: https://hooks.slack.com/services/T0000/B0000/Zq9aaaaaaaaaaaa\n", "hook");
+        Assert.True(Detection.Judge(s, context, DetectionRules.BuiltIn).CapabilityUrlCause);
+        Assert.False(Detection.Decide(s, context, DetectionRules.BuiltIn, run: RunFacts.Chosen).Judgement.CapabilityUrlCause);
+    }
+
+    /// <summary>The override table's order, as brief B6b-3 decides it.</summary>
+    [Fact]
+    public void TheOverrideRows_AreInTheBriefsOrder()
+    {
+        Assert.Equal(
+        [
+            "override.nothing", "override.env-name", "override.chosen", "override.chosen-suggestion", "override.revived",
+            "override.setting", "override.reference", "override.silence.placeholder", "override.silence.configuration-word",
+            "override.silence.count", "override.silence.template", "override.silence.duration", "override.silence.quoted-boolean",
+            "override.keep", "override.fall-through",
+        ], DecisionTable.Overrides.Select(r => r.Id));
     }
 }

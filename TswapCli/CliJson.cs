@@ -97,6 +97,18 @@ public sealed record ExtractWhyJson(List<string> Hits, List<string> KeyWords, st
 
     /// <summary>setting, comment, elsewhere, embedded-config, undecodable or short-repeat; omitted for an item its hits decide.</summary>
     public string? Basis { get; init; }
+
+    /// <summary>Brief B6b-3 (#580), item 2: the cell row of the table's judgement; omitted with none.</summary>
+    public string? CellRow { get; init; }
+
+    /// <summary>Brief B6b-3 (#580), item 2: what decided: an override row, a pass or a judge id.</summary>
+    public string DecidedBy { get; init; } = "";
+
+    /// <summary>
+    /// Brief B6b-3 (#580), item 2: the scalar facts and run facts that held; omitted unless the decider is an override row
+    /// other than <c>override.nothing</c> or a cell row is named.
+    /// </summary>
+    public List<string>? Facts { get; init; }
 }
 
 /// <summary>Brief B5g (#557), item 0: where the value an F hit equals is stored in this run (its line as read).</summary>
