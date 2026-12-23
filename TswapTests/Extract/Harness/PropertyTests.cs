@@ -12,7 +12,7 @@ namespace TswapTests.Extract.Harness;
 /// secret), 2 (every copy accounted for), 3 (no silent shape), 6 (B5g's net) and 7 (-v only explains) run on every run of
 /// the corpus; property 4 (the vault only adds) on every <see cref="VaultEvery"/>-th run; property 5 (idempotent) and the
 /// command's own stdout and stderr on the machine, on fewer runs. A violation is a decided exception
-/// (<see cref="Properties.Decided"/>), an undecided quirk (<see cref="Undecided.Quirks"/>), or a failure, printed with the
+/// (<see cref="Properties.Decided"/>, the owner's of brief B6c among them) or a failure, printed with the
 /// seed and the shrunk run.
 /// </summary>
 [Collection(StaticSeamCollection.Name)]
@@ -42,7 +42,7 @@ public sealed class PropertyTests(ITestOutputHelper output)
 
     /// <summary>The known case that recognises <paramref name="v"/>, decided first; null when none does.</summary>
     internal static KnownCase? Known(Violation v, PropertyRun r) =>
-        Properties.Decided.Concat(Undecided.Quirks).FirstOrDefault(k => k.Property == v.Property && k.Matches(v, r));
+        Properties.Decided.FirstOrDefault(k => k.Property == v.Property && k.Matches(v, r));
 
     /// <summary>Property 4's added entry for a run: one of its plantable values, current or previous by the seed.</summary>
     internal static GenVaultEntry? VaultEntry(GenRun run, int k)
@@ -86,7 +86,7 @@ public sealed class PropertyTests(ITestOutputHelper output)
         output.WriteLine($"properties: {runs} runs (property 4 on one run in {VaultEvery}) in {watch.Elapsed.TotalSeconds:F1} s");
         foreach (var (name, n) in counts)
             output.WriteLine($"  {n} x {name}");
-        foreach (var known in Properties.Decided.Concat(Undecided.Quirks).Where(k => !counts.ContainsKey($"[{k.Tag}] {k.Name}")))
+        foreach (var known in Properties.Decided.Where(k => !counts.ContainsKey($"[{k.Tag}] {k.Name}")))
             output.WriteLine($"  0 x [{known.Tag}] {known.Name}");
         var reports = failures.Values.Select(f => Report(ws, f.Run, f.Entry, f.First)).ToList();
         Assert.True(reports.Count == 0, $"{all.Count} unexplained violations, {failures.Count} kinds (property, code):\n" + string.Join("\n", all.Take(300))
@@ -139,7 +139,7 @@ public sealed class PropertyTests(ITestOutputHelper output)
             if (k % MachineEvery != 0)
                 continue;
             runs++;
-            // No decided exception or quirk covers these (the -v header quirk is recognised inside OnTheMachine).
+            // No decided exception covers these (the -v header case is recognised inside OnTheMachine).
             foreach (var v in OnTheMachine(ws, run, counts))
             {
                 all.Add($"{run.Label} (seed {run.Seed}): {v}");
@@ -219,7 +219,7 @@ public sealed class PropertyTests(ITestOutputHelper output)
         var textV = Dry(true, json: false, convert);
         var json = Dry(false, json: true, convert);
         var jsonV = Dry(true, json: true, convert);
-        // The -v header quirk (Undecided.Quirks) is the same quirk here: a header left with no lines is dropped first.
+        // The -v header case (OwnerDecided, B6c row 11) is the same case here: a header left with no lines is dropped first.
         var stripped = Properties.WithoutExplanations(textV.Out);
         if (stripped != text.Out && Properties.WithoutEmptyHeaders(stripped) != text.Out)
             violations.Add(new Violation(7, "text", "machine dry text", "stdout with -v, its why and silenced lines removed, isn't stdout without -v:\n"
@@ -259,7 +259,7 @@ public sealed class PropertyTests(ITestOutputHelper output)
         outputs.Add(("machine real stderr -v", real.Err));
         outputs.Add(("machine real " + (realJson ? "json" : "text"), quiet.Out));
         outputs.Add(("machine real stderr", quiet.Err));
-        // Property 1's known cases (an undecided quirk) recognise theirs here too.
+        // Property 1's known cases (decided exceptions) recognise theirs here too.
         foreach (var v in Properties.NeverBurn(r, outputs))
         {
             if (Known(v, r) is not { } known)
@@ -292,7 +292,7 @@ public sealed class PropertyTests(ITestOutputHelper output)
         var filesAfter = Snapshot(f.Root, ".git");
         var recordsAfter = Snapshot(f.Machine.RecordsDir);
         // A changed file by its path under the root, with its texts; a changed record by its secret's name (review R2-I2: a
-        // quirk checks it is the file or record it describes).
+        // decided case checks it is the file or record it describes).
         // A record's name, read from the record itself (100k rerun: a second run may make a name the first run's items don't
         // hold, such as name-2 or the name a reused value's key path makes); null when it doesn't decode.
         string? RecordName(byte[]? bytes)
@@ -332,7 +332,7 @@ public sealed class PropertyTests(ITestOutputHelper output)
                 After = isFile ? Encoding.UTF8.GetString(filesAfter[name]) : null,
             });
         }
-        // Property 5's known cases (an undecided quirk) recognise theirs.
+        // Property 5's known cases (decided exceptions) recognise theirs.
         foreach (var v in violations.Where(v => v.Property == 5).ToList())
             if (Known(v, r) is { } known)
             {
@@ -373,14 +373,16 @@ public sealed class PropertyTests(ITestOutputHelper output)
         return all;
     }
 
-    /// <summary>Final review GLM M7: every known case carries its mark in the data, decided or quirk, as its list says.</summary>
+    /// <summary>Final review GLM M7: every known case carries its mark in the data, decided (brief B6c item 5 left no quirk).</summary>
     [Fact]
-    public void EveryKnownCase_IsMarkedDecidedOrQuirk()
+    public void EveryKnownCase_IsMarkedDecided()
     {
         Assert.All(Properties.Decided, k => Assert.Equal(KnownTags.Decided, k.Tag));
-        Assert.All(Undecided.Quirks, k => Assert.Equal(KnownTags.Quirk, k.Tag));
-        Assert.All(Undecided.Quirks, k => Assert.False(string.IsNullOrEmpty(k.Example), k.Name + " has no shrunk run"));
-        Assert.All(Undecided.RewriteQuirks, k => Assert.Equal(KnownTags.Quirk, k.Tag));
-        Assert.All(Undecided.RewriteQuirks, k => Assert.False(string.IsNullOrEmpty(k.Example), k.Name + " has no shrunk run"));
+        // Brief B6c (#580), item 5: the owner's decided entries keep the shrunk run they were found with.
+        Assert.All(OwnerDecided.Cases, k => Assert.False(string.IsNullOrEmpty(k.Example), k.Name + " has no shrunk run"));
+        Assert.All(OwnerDecided.Cases, k => Assert.Contains("; decided by the owner 2026-12-23 (B6c row ", k.Source, StringComparison.Ordinal));
+        Assert.All(Properties.DecidedRewrites, k => Assert.Equal(KnownTags.Decided, k.Tag));
+        Assert.All(Properties.DecidedRewrites, k => Assert.False(string.IsNullOrEmpty(k.Example), k.Name + " has no shrunk run"));
+        Assert.All(Properties.DecidedRewrites, k => Assert.Contains("; decided by the owner 2026-12-23 (B6c row ", k.Source, StringComparison.Ordinal));
     }
 }

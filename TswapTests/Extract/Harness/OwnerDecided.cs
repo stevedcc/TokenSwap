@@ -1,72 +1,66 @@
 namespace TswapTests.Extract.Harness;
 
 /// <summary>
-/// Brief B6a (#580), items 3 and 4: the violations today's code shows outside a property's scope (or a rewrite's decided
-/// differences) that no brief decided. Each is a named predicate that recognises that violation, so a larger corpus
-/// doesn't fail again on the same known quirk, with the shrunk run it was found with as its example. They are not fixed
-/// here: with the decided exceptions, they are B6c's decision list (#580).
+/// Brief B6a (#580), items 3 and 4: the violations today's code shows outside a property's scope (or a rewrite's
+/// differences) that B6a found undecided, each a named predicate with the shrunk run it was found with as its example.
+/// Brief B6c (#580), item 5: the owner decided each on 2026-12-23 (its source says why); they are decided exceptions now,
+/// in <see cref="Properties.Decided"/> and <see cref="Properties.DecidedRewrites"/>.
 /// </summary>
-internal static class Undecided
+internal static class OwnerDecided
 {
-    public static readonly IReadOnlyList<KnownCase> Quirks =
+    public static readonly IReadOnlyList<KnownCase> Cases =
     [
         new("-v prints a file header for a file whose only lines are silenced values", 7,
-            "brief B5g item 0's silenced lines (ExtractCommand.TextReport: a file with only silenced lines gets its header under -v)",
+            "brief B5g item 0's silenced lines (ExtractCommand.TextReport: a file with only silenced lines gets its header under -v); decided by the owner 2026-12-23 (B6c row 11): under -v a file with silenced lines is shown",
             (v, r) => v.Code is "text" && r.Outputs.ToDictionary(o => o.Label, o => o.Text) is var o
                 && Properties.WithoutEmptyHeaders(Properties.WithoutExplanations(o[v.Where + " -v"])) == o[v.Where])
         {
-            Tag = KnownTags.Quirk,
             Example = "webhook: ${ZQ9_VAR_1}   (a.yaml; with -v stdout starts \"a.yaml:\", without it has no header)",
         },
         new("a revived setting's short or numeric value, once the vault holds it, is held back as a repeat (listed, not converted)", 4,
-            "brief B5g item 1's net (ExtractScan.IsHeldRepeat) meets brief B5b item 1's revival: the vault's F hit makes the setting a pure repeat",
+            "brief B5g item 1's net (ExtractScan.IsHeldRepeat) meets brief B5b item 1's revival: the vault's F hit makes the setting a pure repeat; decided by the owner 2026-12-23 (B6c row 5): B5g item 1: a short or numeric repeat never spreads",
             (v, _) => v.Code is "vault-took" && v.Judged is { } j && (j.RevivedBy is not null || j.RevivedByVault is not null) && v.Before is { } before && before.StartsWith("Converted", StringComparison.Ordinal)
                 && v.After is "LeftInPlace elsewhere" && v.Value is { } value && TswapCore.Extract.ShortValues.IsShortOrNumeric(value))
         {
-            Tag = KnownTags.Quirk,
             Example = "zq9orevive:\n  token_port: 5432\npassword: zq9orevive   (vault + current \"5432\": token_port converted before, listed after)",
         },
         new("a value stored only as a suspicious key is secret-like, but no matcher holds it, so its copies elsewhere aren't listed", 2,
-            "brief B5f item A (ElsewhereScan.SecretLikeNames) meets ExtractItem.Stored (ExtractScan.cs:121: a key item counts as stored); found by GLM I5 (seed 4276260)",
+            "brief B5f item A (ElsewhereScan.SecretLikeNames) meets ExtractItem.Stored (ExtractScan.cs:121: a key item counts as stored); found by GLM I5 (seed 4276260); decided by the owner 2026-12-23 (B6c row 2): a value stored only through a suspicious key is a generator's shape; no new matcher for it",
             (v, r) => v.Code is "silent-copy" && v.Value is { } value && r.Dry.Result is { } result
                 && result.Items.Any(i => i.Source is TswapCore.Extract.ItemSource.Key && i.Action is TswapCore.Extract.ItemAction.Suspicious && i.Stored && i.StoredValue == value)
                 && !result.Items.Any(i => i.Source is not TswapCore.Extract.ItemSource.Key && i.Stored && i.StoredValue == value))
         {
-            Tag = KnownTags.Quirk,
             Example = "{\"hook\": \"was Zq9FtQdVvvZKsBz1hemE6DnxbE before\", \"Zq9FtQdVvvZKsBz1hemE6DnxbE\": \"Zq9FtQdVvvZKsBz1hemE6DnxbE\"}   (f0.json: the key item is suspicious and stored, the value item suspicious and not; the copy in hook has no item)",
         },
         new("a value stored twice, once secret-like and once not (equal but for a block's final line break), has its copies listed only when the secret-like record is the one the matcher resolves to", 2,
-            "ElsewhereScan.cs:134 (a matcher hit's name is one record's; brief B5f item A lists only secret-like names); found at 10k runs (seeds 33703264, 68451836)",
+            "ElsewhereScan.cs:134 (a matcher hit's name is one record's; brief B5f item A lists only secret-like names); found at 10k runs (seeds 33703264, 68451836); decided by the owner 2026-12-23 (B6c row 3): two records that differ by a final line break; the listing follows the record the matcher resolves to",
             (v, r) => v.Code is "silent-copy" && v.Value is { } value && r.Dry.Result is { } result
                 && result.Items.Any(i => i.Stored && i.StoredValue is { } other && other != value && other.TrimEnd('\n') == value.TrimEnd('\n')
                     && !SecretLikeItem(i))
                 && result.Items.Any(i => i.Stored && i.Reason is not TswapCore.Extract.ItemReasons.Elsewhere && i.StoredValue is { } twin
                     && twin.TrimEnd('\n') == value.TrimEnd('\n') && SecretLikeItem(i)))
         {
-            Tag = KnownTags.Quirk,
             Example = "tokenexpiration: \"was Zq9svmwgYua9ptz1goo2SCohpR before\"\nauthorization: |\n  Zq9svmwgYua9ptz1goo2SCohpR\ntoken-seconds: Zq9svmwgYua9ptz1goo2SCohpR   "
                 + "(the block is K only, token-seconds K and entropy: the copy in tokenexpiration has no item)",
         },
         new("a short secret-like value inside a longer stored value that isn't secret-like has its copies there unlisted: the matcher takes the longer value's span", 2,
             "SecretMatcher.Select (SecretMatcher.cs:933-940 and :959-975: entries longest first, an overlapping span skipped) meets brief B5f item A "
-            + "(ElsewhereScan lists only secret-like names); found at 100k runs (seeds 247516264, 327537759)",
+            + "(ElsewhereScan lists only secret-like names); found at 100k runs (seeds 247516264, 327537759); decided by the owner 2026-12-23 (B6c row 4): the matcher takes the longest value; a short secret inside it is covered by that span",
             (v, r) => v.Code is "silent-copy" && v.Value is { } value && v.Holder is { } holder && r.Dry.Result is { } result
                 && Properties.SecretLike(r) is var secretLike
                 && result.Items.Any(i => i.Stored && i.Reason is not TswapCore.Extract.ItemReasons.Elsewhere && i.StoredValue is { } longer
                     && longer.Length > value.Length && Properties.Holds(longer, value) && !secretLike.Contains(longer)
                     && Properties.Holds(holder, longer) && !Properties.Holds(holder.Replace(longer, "\u0001", StringComparison.Ordinal), value)))
         {
-            Tag = KnownTags.Quirk,
             Example = "f1.yaml: stringData:\n  api-token: \"tls\"\nkind: Secret / f0.json: {\"pincode\": \"was tls.key before\", \"secret\": \"tls.key\"}   "
                 + "(tls is stored and Kubernetes, tls.key stored K only: the copy of tls in pincode has no item)",
         },
         new("a suggestion chosen with --convert by ID whose short or numeric value the vault holds is held back as a repeat (listed, not converted)", 4,
-            "brief B5g item 1's net (ExtractScan.IsHeldRepeat, ExtractScan.cs:703-705: only a Chosen hit, i.e. a choice by full location, exempts) meets brief B5d decision 1's ID choice; found at 10k runs (seed 12646643)",
+            "brief B5g item 1's net (ExtractScan.IsHeldRepeat, ExtractScan.cs:703-705: only a Chosen hit, i.e. a choice by full location, exempts) meets brief B5d decision 1's ID choice; found at 10k runs (seed 12646643); decided by the owner 2026-12-23 (B6c row 6): once the vault holds a short or numeric value, a setting equal to it is a held repeat (row 5) and has no ID; --convert by full location stores it",
             (v, _) => v.Code is "vault-took" && v.Judged is { ChosenByConvert: true } j && !j.Judgement.Hits.HasFlag(TswapCore.Extract.RuleHits.Chosen)
                 && v.Before is { } before && before.StartsWith("Converted", StringComparison.Ordinal)
                 && v.After is "LeftInPlace elsewhere" && v.Value is { } value && TswapCore.Extract.ShortValues.IsShortOrNumeric(value))
         {
-            Tag = KnownTags.Quirk,
             Example = "f0.jsonc: {\"zq9vltsrrevive\": {\"token_port\": 5432}} with --convert of its suggestion's ID; vault + current \"5432\": converted before, listed after",
         },
         new("a key judged not secret prints its text as its key path and in the name made from it, even where that text is a secret value or part of one: "
@@ -75,18 +69,17 @@ internal static class Undecided
             + "found at 10k runs (seeds 19393631, 44259291), a key equal to a stored embedded block's inner value, which brief B6c item 4 fixed "
             + "(a stored block's inner values join S as a flagged block's do); what stays is a key that is part of a value extract doesn't read as "
             + "an embedded block (a hit value with no item, seed 103612196; a stored single-line value; a double-quoted multi-line value chosen "
-            + "with --convert, seed 89270887) or of a value only the vault holds",
+            + "with --convert, seed 89270887) or of a value only the vault holds; decided by the owner 2026-12-23 (B6c row 1): a key that is part of a value extract doesn't read as an embedded block, or of a value only the vault holds, is a generator's shape; a key path prints",
             (v, r) => v.Code is "printed" && v.Value is { } value && v.OutputText is { } text
                 && NotSecretKeys(r).Where(k => Properties.Leak(value, k) is not null).ToList() is { Count: > 0 } keys
                 && Properties.Leak(value, WithoutKeyPrints(text, keys, r)) is null)
         {
-            Tag = KnownTags.Quirk,
             Example = "f1.json: {\"existingsecret\": \"was Zq9svmwg-hunter! before\", \"Zq9svmwg-hunter!\": \"was eyJZq9finduCQYrL94.eyJvC5n4aREgnr63Q.zDEnCiHyZq9ygbzi before\"}   "
                 + "(existingsecret's K hit is silenced by its built-in word, so its value has no item; the second key, part of that value, prints "
                 + "as its key path (\"line 3  Zq9svmwg-hunter! -> ...\") and in the name f1-zq9svmwg-hunter)",
         },
         new("a --convert choice's repeat, listed on the first real run, is converted by the second (the vault now holds the value)", 5,
-            "B5g final review fix 1 (505da47: a --convert choice's repeats are listed) meets the F re-judge against the vault; brief B6a property 5 lets listings differ, not files; found at 10k runs (seeds 74889983, 78310991)",
+            "B5g final review fix 1 (505da47: a --convert choice's repeats are listed) meets the F re-judge against the vault; brief B6a property 5 lets listings differ, not files; found at 10k runs (seeds 74889983, 78310991); decided by the owner 2026-12-23 (B6c row 7): the run that chooses one location converts only it; the next converts its copies by D4",
             (v, r) => v.Code is "changed" && r.Run.Convert.Kind is not GenConvertKind.None && r.Real.Result is { } result
                 && (from c in result.Items
                     where c.ChosenByConvert && c.StoredValue is not null && c.SecretName is not null
@@ -97,28 +90,26 @@ internal static class Undecided
                     ? repeats.Any(x => x.Name == record)
                     : repeats.Any(x => IsRepeatsConversion(v, x.Repeat, x.Name, repeats.Where(y => y.Name == x.Name).Select(y => y.Repeat)))))
         {
-            Tag = KnownTags.Quirk,
             Example = "f1.yml: kind: ConfigMap / f0.yml: kind: ConfigMap, --convert <root>/f0.yml#kind@1: the first run converts f0 and lists f1's copy (exit 3); "
                 + "the second, with no --convert, converts f1 (\"already in the vault\", exit 0), changing f1.yml and the record's consumers "
                 + "(recognised only for the repeat's own file, whose only changed lines are its repeats, now the chosen record's marker, and the chosen record)",
         },
         new("a left-in-place value whose key path the first run redacts (a converted member in a key segment) gets a second consumers line from the second run, which prints the path whole", 5,
             "ExtractFields' consumers (ExtractFields.cs:156-172: a line is added unless the record has it) meets D7's key-path redaction "
-            + "(OutputRedaction.KeyPath: a segment holding this run's member is [key]); found at 100k runs (seed 780187799)",
+            + "(OutputRedaction.KeyPath: a segment holding this run's member is [key]); found at 100k runs (seed 780187799); decided by the owner 2026-12-23 (B6c row 10): cosmetic: the consumers field gains one line",
             (v, r) => v.Code is "changed" && v.Value is { } record && r.Real.Result is { } result
                 && result.Items.Any(i => i.Action is TswapCore.Extract.ItemAction.LeftInPlace && i.SecretName == record
                     && i.KeyPathText.Parts.Any(p => p.Kind is TswapCore.Extract.RedactedPartKind.Generated && p.Text == "[key]")
                     && i.Path.Segments().Any(s => s.Text is { } t && result.Items.Any(c => c.Action is TswapCore.Extract.ItemAction.Converted
                         && c.StoredValue is { Length: > 0 } stored && t.Contains(stored, StringComparison.OrdinalIgnoreCase)))))
         {
-            Tag = KnownTags.Quirk,
             Example = "f1.yml: password: Secret\n---\nsecretkeys:\n  - 3112 (shrunk at 100k with kind: Secret chosen by --convert instead): the first run "
                 + "converts Secret and prints [key][0] -> f1-doc2-key-0 (position, left in place), the second secretkeys[0] (reused: vault) and adds that "
                 + "consumers line to the record",
         },
         new("a revived setting's suspicious copy, left suspicious by the first run (a demoted value feeds no F pass), is converted by the second (the vault now holds it); the setting converted or left in place", 5,
             "brief B5b item 1's revival (ExtractScan.DemoteSettings: a demoted value feeds no F pass) meets D4's F against the vault on the next run; "
-            + "brief B6a property 5 lets listings differ, not files; found at 100k runs (seed 355032527)",
+            + "brief B6a property 5 lets listings differ, not files; found at 100k runs (seed 355032527); decided by the owner 2026-12-23 (B6c row 9): a demoted value feeds no F pass; the next run converts the copy by D4",
             (v, r) => v.Code is "changed" && r.Real.Result is { } result
                 && (from j in r.Real.Judged.SelectMany(f => f.Scalars)
                     where j.RevivedBy is not null || j.RevivedByVault is not null
@@ -131,18 +122,17 @@ internal static class Undecided
                     ? copies.Any(x => x.Name == record)
                     : copies.Any(x => OnlyMarkedLines(v, x.Copy, copies.Where(y => y.Name == x.Name).Select(y => y.Copy), n => n == x.Name))))
         {
-            Tag = KnownTags.Quirk,
             Example = "f2.yml: auth_host: thanos.yaml / f0.json: {\"metadata\": {\"hook\": \"thanos.yaml\"}}: the first run stores auth_host (revived: "
                 + "hook holds it) and leaves hook suspicious; the second converts hook (# tswap: f2-auth_host:json) and adds its consumer",
         },
     ];
 
-    /// <summary>Item 4: differences across a rewrite that no decided rule explains, by the rewrite's name.</summary>
-    public static readonly IReadOnlyList<RewriteQuirk> RewriteQuirks =
+    /// <summary>B6a item 4: differences across a rewrite that no rewrite's own rule explains, by the rewrite's name.</summary>
+    public static readonly IReadOnlyList<DecidedRewrite> Rewrites =
     [
         new("an elsewhere listing of a value stored twice, once secret-like and once not, depends on which record the matcher resolves to (here: the files' order)",
             Metamorphic.Reorder.Name,
-            "ElsewhereScan.cs:134 (a matcher hit's name is the first planned record's; brief B5f item A lists only secret-like names); found by GLM I5 (seed 5828384)",
+            "ElsewhereScan.cs:134 (a matcher hit's name is the first planned record's; brief B5f item A lists only secret-like names); found by GLM I5 (seed 5828384); decided by the owner 2026-12-23 (B6c row 3): two records that differ by a final line break; the listing follows the record the matcher resolves to",
             (p, s) => OnlyElsewhereDiffers(p) && StoredTwice(p.Text, s))
         {
             Example = "f2.yml: secretkeys: |\n  11\ntotp: 11 / f1.json: {\"annotations\": \"was 11 before\"} / f0.yaml: a Secret with data.host: MTE= "
@@ -150,7 +140,7 @@ internal static class Undecided
         },
         new("a short redaction member inside a setting's key path withholds its rule (here plain ON, a value exclusion, against quoted \"ON\", silenced: secret-versiON)",
             Metamorphic.Quoting.Name,
-            "SettingShapes.cs:244 and :490 (LocationMatches: a location the redaction matches prints no rule) meets the plain-only null/boolean exclusion; found by GLM I5 (seed 69109113)",
+            "SettingShapes.cs:244 and :490 (LocationMatches: a location the redaction matches prints no rule) meets the plain-only null/boolean exclusion; found by GLM I5 (seed 69109113); decided by the owner 2026-12-23 (B6c row 12): quoting changes a scalar's type, and with it the rule",
             (p, sides) => OnlyRuleNoteDiffers(p) && KeyOf(sides.Before, p.Id) is { } key
                 && sides.Before.Scalars().Any(s => s.Scalar.Id != p.Id && s.Scalar.Text.Length is > 0 and < 8 && key.Contains(s.Scalar.Text, StringComparison.OrdinalIgnoreCase)
                     && sides.StylesBefore.TryGetValue(s.Scalar.Id, out var b) && sides.StylesAfter.TryGetValue(s.Scalar.Id, out var a) && b.Style != a.Style))
@@ -162,7 +152,7 @@ internal static class Undecided
             Metamorphic.Quoting.Name,
             "SettingShapes.NeverSuggest (SettingShapes.cs:313-324: HoldsKnownValue finds the run's stored values in the setting's value, a short one "
             + "as a substring, not T30's whole token) meets the plain-only null/boolean exclusion; found at 100k runs (seed 143832797). "
-            + "Round 4 (GLM R4-M2): the member must be stored on one side only, its stored value being what NeverSuggest finds",
+            + "Round 4 (GLM R4-M2): the member must be stored on one side only, its stored value being what NeverSuggest finds; decided by the owner 2026-12-23 (B6c row 12): quoting changes a scalar's type, and with it the rule",
             (p, sides) => OnlyRuleNoteDiffers(p)
                 && sides.Before.Scalars().Any(s => s.Scalar.Id != p.Id && s.Scalar.Text.Length is > 0 and < 8 && p.Match.Contains(s.Scalar.Text, StringComparison.OrdinalIgnoreCase)
                     && sides.StylesBefore.TryGetValue(s.Scalar.Id, out var b) && sides.StylesAfter.TryGetValue(s.Scalar.Id, out var a) && b.Style != a.Style
@@ -299,11 +289,11 @@ internal static class Undecided
         run.Entries().FirstOrDefault(e => e.Entry.Value is GenScalar s && s.Id == id).Entry?.Key;
 }
 
-/// <summary>Brief B6a (#580), item 4: an undecided difference across a rewrite, recognised by a predicate, with its shrunk run.</summary>
-internal sealed record RewriteQuirk(string Name, string Rewrite, string Source, Func<Metamorphic.Pair, Metamorphic.Sides, bool> Matches)
+/// <summary>Brief B6a (#580), item 4, decided in B6c item 5: a difference across a rewrite, recognised by a predicate, with its shrunk run.</summary>
+internal sealed record DecidedRewrite(string Name, string Rewrite, string Source, Func<Metamorphic.Pair, Metamorphic.Sides, bool> Matches)
 {
     public string Example { get; init; } = "";
 
-    /// <summary>Always <see cref="KnownTags.Quirk"/>: a rewrite's decided differences are its rule labels, not entries here.</summary>
-    public string Tag => KnownTags.Quirk;
+    /// <summary>Always <see cref="KnownTags.Decided"/>: the owner decided each (brief B6c item 5).</summary>
+    public string Tag => KnownTags.Decided;
 }

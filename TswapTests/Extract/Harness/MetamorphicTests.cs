@@ -8,7 +8,7 @@ namespace TswapTests.Extract.Harness;
 /// <summary>
 /// Brief B6a (#580), item 4: the metamorphic checks. Each run of the corpus gets one rewrite (round robin, the next one whose
 /// domain the run is in), seeded by the run; both sides are scanned dry with today's pipeline and paired by the model's ids.
-/// A difference is a decided rule's, a knock-on of one, an undecided quirk (<see cref="Undecided.RewriteQuirks"/>), or a
+/// A difference is a rewrite's rule's, a knock-on of one, a decided difference (<see cref="Properties.DecidedRewrites"/>), or a
 /// failure, printed with the seed and the shrunk run.
 /// </summary>
 [Collection(StaticSeamCollection.Name)]

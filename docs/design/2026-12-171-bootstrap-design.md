@@ -1580,8 +1580,9 @@ reach it, and a `chosen` hit always takes its row's chosen cell. The **override 
 from the scalar's facts, the run's facts and the cell's judgement: the first matching row in order wins. The run's
 passes that re-make a judgement (the env-name check, `--convert`'s choice, the settings' demotion) do it by looking the
 table up again with one more run fact. `tswap -v extract` names, for each item and each silenced value, the cell row
-and the decider: an override row, a pass id or a judge id (`docs/commands.md`, "Explaining the report"). A source
-holding `quirk` is behaviour no brief decided on purpose. This section is written by hand; `DesignDocTableTests`
+and the decider: an override row, a pass id or a judge id (`docs/commands.md`, "Explaining the report"). Brief B6c
+(#580): the owner decided every row whose source held `quirk` (2026-12-23); each source names the brief that decided
+it. This section is written by hand; `DesignDocTableTests`
 compares its ids, order, cell, facts-read and source columns with the code.
 
 **Cell table** (36 rows, in the code's order):
@@ -1637,13 +1638,13 @@ Any other (row, hits) input, such as no hit, is silent (`Detection.CellOf`).
 | override.chosen-suggestion | hits-exactly-k, row-is-none, setting-outcome, is-setting, chosen-suggestion | the cell's judgement | B5d decision 4 |
 | override.revived | hits-exactly-k, row-is-none, setting-outcome, is-setting, revived | the cell's judgement | B5b item 1 (the fail-closed demotion) |
 | override.setting | hits-exactly-k, row-is-none, setting-outcome, is-setting | Judgement(None, None, Silent, Setting) { StoredOutcome = the cell's judgement } | B5b item 1 |
-| override.reference | hits-exactly-k, secret-reference, key-in-a-secret-name | Judgement.Nothing with { Silencer = reference } | B5b item 2; B5f item C.2; quirk: ignores the exclusion row (override.setting requires none), and comes before the silencers, so token_key: bearer, which holds both, is recorded as reference |
-| override.silence.placeholder | hits-exactly-k, placeholder | Judgement.Nothing with { Silencer = placeholder } | B5b item 5; quirk: ignores the exclusion row (override.setting requires none); the silencers' order is no brief's (B5g item 0 decided only that the first that holds is recorded) |
-| override.silence.configuration-word | hits-exactly-k, configuration-word | Judgement.Nothing with { Silencer = configuration-word } | B5b item 5; quirk: under a PIN word on the path override.setting is off (IsSetting), so a configuration word that is also a setting shape is silenced here; quirk: ignores the exclusion row (override.setting requires none); the silencers' order is no brief's (B5g item 0 decided only that the first that holds is recorded) |
-| override.silence.count | hits-exactly-k, count | Judgement.Nothing with { Silencer = count } | B5b item 5; quirk: ignores the exclusion row (override.setting requires none); the silencers' order is no brief's (B5g item 0 decided only that the first that holds is recorded) |
-| override.silence.template | hits-exactly-k, whole-template-action | Judgement.Nothing with { Silencer = template } | B5f item E; quirk: ignores the exclusion row (override.setting requires none); the silencers' order is no brief's (B5g item 0 decided only that the first that holds is recorded) |
-| override.silence.duration | hits-exactly-k, duration | Judgement.Nothing with { Silencer = duration } | B5f item D.1; quirk: ignores the exclusion row (override.setting requires none); the silencers' order is no brief's (B5g item 0 decided only that the first that holds is recorded) |
-| override.silence.quoted-boolean | hits-exactly-k, quoted-boolean | Judgement.Nothing with { Silencer = quoted-boolean } | B5f item D.3; quirk: ignores the exclusion row (override.setting requires none); the silencers' order is no brief's (B5g item 0 decided only that the first that holds is recorded) |
+| override.reference | hits-exactly-k, secret-reference, key-in-a-secret-name | Judgement.Nothing with { Silencer = reference } | B5b item 2; B5f item C.2; decided B6c row 13: the exclusion row isn't read (both routes are silent); row 14: it comes before the silencers, so token_key: bearer is recorded as reference |
+| override.silence.placeholder | hits-exactly-k, placeholder | Judgement.Nothing with { Silencer = placeholder } | B5b item 5; decided B6c row 13: the exclusion row isn't read (both routes are silent); row 14: the silencers' order only chooses the name -v records |
+| override.silence.configuration-word | hits-exactly-k, configuration-word | Judgement.Nothing with { Silencer = configuration-word } | B5b item 5; decided B6c: under a PIN word a configuration word that is also a setting shape is silenced here; decided B6c row 13: the exclusion row isn't read (both routes are silent); row 14: the silencers' order only chooses the name -v records |
+| override.silence.count | hits-exactly-k, count | Judgement.Nothing with { Silencer = count } | B5b item 5; decided B6c row 13: the exclusion row isn't read (both routes are silent); row 14: the silencers' order only chooses the name -v records |
+| override.silence.template | hits-exactly-k, whole-template-action | Judgement.Nothing with { Silencer = template } | B5f item E; decided B6c row 13: the exclusion row isn't read (both routes are silent); row 14: the silencers' order only chooses the name -v records |
+| override.silence.duration | hits-exactly-k, duration | Judgement.Nothing with { Silencer = duration } | B5f item D.1; decided B6c row 13: the exclusion row isn't read (both routes are silent); row 14: the silencers' order only chooses the name -v records |
+| override.silence.quoted-boolean | hits-exactly-k, quoted-boolean | Judgement.Nothing with { Silencer = quoted-boolean } | B5f item D.3; decided B6c row 13: the exclusion row isn't read (both routes are silent); row 14: the silencers' order only chooses the name -v records |
 | override.keep | hits-none, hits-exactly-k, row-is-none, setting-outcome, is-setting, secret-reference, key-in-a-secret-name, placeholder, configuration-word, count, whole-template-action, duration, quoted-boolean | the cell's judgement | T72b D6 (no override applies: the cell's judgement stands) |
 | override.fall-through | (none) | none: throws | B6b-2 (unreachable: DecisionTableTests decides every combination of facts by an earlier row) |
 
@@ -1692,7 +1693,8 @@ passes establish; a fact about the value is false when the value is null):
 copy of four checks (a placeholder, a configuration word, a count and the setting rule) instead of reading the facts: its
 set differs from the override table's (no reference, template, duration or quoted-boolean silencer, and the setting
 rule without its K-only, row and setting-outcome conditions), so routing it through the facts would change what an
-embedded block counts. No brief decided the difference.
+embedded block counts. No brief decided the difference yet: B6c left it to a later brief, which moves embedded blocks
+onto the table's facts.
 
 ## Parsing
 
@@ -2687,6 +2689,11 @@ from the v1 suggestion data (which suggestions operators actually accept).
 
 ## Amendment history
 
+- **2026-12-23, brief B6c (#580): the owner's decisions on extract's quirks.**
+  - Under `## Detection`, "The decision table": `override.keep` no longer notes `totp.secret_size: 32` (a count under a
+    PIN word is silenced by `override.silence.count`); `override.reference` and the six silencers name the owner's
+    decisions (rows 13 and 14) instead of `quirk`; the `EmbeddedConfig.ValueCounts` paragraph says a later brief
+    decides it.
 - **2026-12-22, brief B6b-3 (#580): extract's run-level passes as table re-lookups; `-v` names the row.**
   - Under `## Detection`, "The decision table": the cell table, the override table in order (with the run facts'
     rows `override.env-name`, `override.chosen`, `override.chosen-suggestion` and `override.revived`), the scalar and

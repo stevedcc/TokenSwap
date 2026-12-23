@@ -9,7 +9,7 @@ namespace TswapTests.Extract.Harness;
 
 /// <summary>
 /// One property's violation on one run: the property (1 to 7), a short code of what broke, where (a location, an output),
-/// and what was seen. The other fields let a decided exception or an <see cref="Undecided"/> predicate recognise it.
+/// and what was seen. The other fields let a decided exception's predicate recognise it.
 /// </summary>
 internal sealed record Violation(int Property, string Code, string Where, string What)
 {
@@ -25,7 +25,7 @@ internal sealed record Violation(int Property, string Code, string Where, string
     /// <summary>For property 1: the form found printed (the value, a redaction form, or a sentinel window).</summary>
     public string? Form { get; init; }
 
-    /// <summary>For property 1: the whole output the form was found in (review R2-I1: a quirk looks at where it is printed).</summary>
+    /// <summary>For property 1: the whole output the form was found in (review R2-I1: a known case looks at where it is printed).</summary>
     public string? OutputText { get; init; }
 
     /// <summary>For property 2: the text holding the copy (the scalar's value or the comment's text).</summary>
@@ -38,13 +38,13 @@ internal sealed record Violation(int Property, string Code, string Where, string
     public override string ToString() => $"property {Property} [{Code}] at {Where}: {What}";
 }
 
-/// <summary>A decided exception or an undecided quirk: a named predicate over a violation, with its source.</summary>
+/// <summary>A decided exception: a named predicate over a violation, with its source.</summary>
 internal sealed record KnownCase(string Name, int Property, string Source, Func<Violation, PropertyRun, bool> Matches)
 {
-    /// <summary>For an undecided quirk: the shrunk run it was found with (inert values), printed in the report.</summary>
+    /// <summary>For a case B6a found and the owner decided (B6c): the shrunk run it was found with (inert values).</summary>
     public string? Example { get; init; }
 
-    /// <summary><see cref="KnownTags.Decided"/> (a brief decided it) or <see cref="KnownTags.Quirk"/> (no brief has: B6c's list).</summary>
+    /// <summary><see cref="KnownTags.Decided"/>: a brief or the owner decided it (B6c item 5 left no undecided case).</summary>
     public string Tag { get; init; } = KnownTags.Decided;
 
     public override string ToString() => $"[{Tag}] {Name} (property {Property}; {Source})";
@@ -54,7 +54,6 @@ internal sealed record KnownCase(string Name, int Property, string Source, Func<
 internal static class KnownTags
 {
     public const string Decided = "decided";
-    public const string Quirk = "quirk";
 }
 
 /// <summary>
@@ -111,8 +110,8 @@ internal sealed class PropertyRun
 
 /// <summary>
 /// Brief B6a (#580), item 3: the owner's goals as properties over generated runs. Each check returns every violation; the
-/// decided exceptions (written here by name, with the brief and decision that made them) and the <see cref="Undecided"/>
-/// list recognise theirs; any other fails the test.
+/// decided exceptions (written here by name, with the brief and decision that made them, and the owner's in
+/// <see cref="OwnerDecided"/>) recognise theirs; any other fails the test.
 /// </summary>
 internal static class Properties
 {
@@ -141,7 +140,15 @@ internal static class Properties
             "brief B5c D3 (EnvEntries.CheckNames, EnvEntries.cs:113-129); GLM r2 I1",
             (v, _) => v.Code is "vault-took" && v.Scalar is { Position: ScalarPosition.EnvEntry } && v.After is { } after
                 && after.Contains("LeftInPlace position", StringComparison.Ordinal)),
+        // Brief B6c (#580), item 5: B6a's undecided entries, each decided by the owner on 2026-12-23 (OwnerDecided.cs).
+        .. OwnerDecided.Cases,
     ];
+
+    /// <summary>
+    /// Brief B6c (#580), item 5: the rewrite counterpart of <see cref="Decided"/>: differences across a rewrite that the
+    /// rewrite's own rule doesn't explain, each decided by the owner on 2026-12-23.
+    /// </summary>
+    public static IReadOnlyList<DecidedRewrite> DecidedRewrites => OwnerDecided.Rewrites;
 
     private static RuleHits HitsOf(ExtractScan.ScalarJudgement? j) =>
         j?.Context is { } context ? Detection.HitsOf(j.Scalar, context, j.Rules, out _) : RuleHits.None;

@@ -67,7 +67,7 @@ internal static class Metamorphic
             + string.Join("\n              ", FactsBefore) + "\n      after:  " + string.Join("\n              ", FactsAfter);
     }
 
-    /// <summary>A difference across a rewrite: the pair, and how it is explained (a decided rule, a knock-on, a quirk) or null.</summary>
+    /// <summary>A difference across a rewrite: the pair, and how it is explained (a decided rule, a knock-on, a decided difference) or null.</summary>
     internal sealed record Difference(Pair Pair, string? Explained)
     {
         public override string ToString() => Pair + (Explained is null ? "" : "\n      explained: " + Explained);
@@ -347,7 +347,7 @@ internal static class Metamorphic
         return all;
     }
 
-    /// <summary>The two sides of a rewrite as an undecided quirk reads them: the runs, their projections and the styles written.</summary>
+    /// <summary>The two sides of a rewrite as a decided difference reads them: the runs, their projections and the styles written.</summary>
     internal sealed record Sides(GenRun Before, GenRun After, Projection PBefore, Projection PAfter,
         IReadOnlyDictionary<int, (GenStyle Style, bool Yaml)> StylesBefore, IReadOnlyDictionary<int, (GenStyle Style, bool Yaml)> StylesAfter);
 
@@ -360,7 +360,7 @@ internal static class Metamorphic
 
     /// <summary>
     /// Every model id present on both sides whose facts differ (names, IDs and <c>reused</c> masked), each explained by
-    /// <paramref name="rewrite"/>'s decided rule, as a knock-on of one, or as an undecided quirk; a refusal on one side only
+    /// <paramref name="rewrite"/>'s decided rule, as a knock-on of one, or as a decided difference; a refusal on one side only
     /// is a difference of the run (id 0).
     /// </summary>
     public static List<Difference> Compare(Rewrite rewrite, GenRun before, Materialised mb, PipelineOutcome ob, GenRun after,
@@ -401,7 +401,7 @@ internal static class Metamorphic
         }
         // Each pair: its rewrite's decided rule; then, to a fixed point, a knock-on of an explained pair by the generator's own
         // copy relation (MiMo M2): the same text (a repeat; an env entry by its value part), or a copy place (longer text, an
-        // env entry, a comment, a key) holding the other's text; then an undecided quirk.
+        // env entry, a comment, a key) holding the other's text; then a decided difference (brief B6c item 5).
         var explained = new Dictionary<int, string>();
         foreach (var p in pairs)
             if (rewrite.Decided(p) is { } rule)
@@ -421,8 +421,8 @@ internal static class Metamorphic
         foreach (var p in pairs)
         {
             var why = explained.GetValueOrDefault(p.Id);
-            if (why is null && Undecided.RewriteQuirks.FirstOrDefault(q => q.Rewrite == rewrite.Name && q.Matches(p, sides)) is { } quirk)
-                why = "quirk: " + quirk.Name;
+            if (why is null && Properties.DecidedRewrites.FirstOrDefault(q => q.Rewrite == rewrite.Name && q.Matches(p, sides)) is { } decided)
+                why = "decided: " + decided.Name;
             differences.Add(new Difference(p, why));
         }
         return differences;

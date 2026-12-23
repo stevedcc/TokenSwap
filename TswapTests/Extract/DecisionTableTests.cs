@@ -247,11 +247,11 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
     private static bool NamesABrief(string source) => System.Text.RegularExpressions.Regex.IsMatch(source, @"\b[TB][0-9]+[a-z]?\b");
 
     /// <summary>
-    /// Every combination of every fact is decided by a row whose source names a brief or by a quirk row, never by the
-    /// fall-through; the combinations each quirk row decides are counted.
+    /// Every combination of every fact is decided by a row whose source names a brief, never by the fall-through; the
+    /// combinations each row decides are counted. Brief B6c (#580), item 5: no source holds a quirk any more.
     /// </summary>
     [Fact]
-    public void EveryCombinationOfFacts_IsDecidedByABriefsOrAQuirkRow_NeverTheFallThrough()
+    public void EveryCombinationOfFacts_IsDecidedByABriefsRow_NeverTheFallThrough()
     {
         var byRow = new Dictionary<string, int>(StringComparer.Ordinal);
         var wrong = new List<string>();
@@ -263,17 +263,18 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
             byRow[row.Id] = byRow.GetValueOrDefault(row.Id) + 1;
             if (row.Id == "override.fall-through")
                 wrong.Add($"{facts}; {run}: the fall-through");
-            else if (!NamesABrief(row.Source) && !row.IsQuirk)
-                wrong.Add($"{facts}; {run}: {row.Id}, whose source names no brief and is no quirk");
+            else if (!NamesABrief(row.Source))
+                wrong.Add($"{facts}; {run}: {row.Id}, whose source names no brief");
         }
         output.WriteLine($"fact combinations: {count} (2^{FactCount}: {Facts.Length} scalar facts, {RunFactsAll.Length} run facts)");
         foreach (var row in DecisionTable.Overrides)
-            output.WriteLine($"  {byRow.GetValueOrDefault(row.Id)} x {row.Id}{(row.IsQuirk ? " (quirk)" : "")}");
+            output.WriteLine($"  {byRow.GetValueOrDefault(row.Id)} x {row.Id}");
         Assert.Equal(1 << FactCount, count);
         Assert.Equal(131_072, count);
         Assert.True(wrong.Count == 0, $"{wrong.Count} combinations:\n" + string.Join("\n", wrong.Take(50)));
         Assert.Equal(DecisionTable.Overrides.Count, DecisionTable.Overrides.Select(r => r.Id).Distinct().Count());
         Assert.Equal("override.fall-through", DecisionTable.Overrides[^1].Id);
+        Assert.DoesNotContain(DecisionTable.Overrides, r => r.Source.Contains("quirk", StringComparison.Ordinal));
     }
 
     /// <summary>Every fact is read by at least one row's condition (a new fact with no row fails).</summary>
@@ -322,8 +323,8 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
 
     /// <summary>
     /// The cell table holds exactly one entry for every (<see cref="TableRow"/>, single <see cref="RuleHits"/>) pair (a new
-    /// hit or row with no entry fails), each with a unique id, a source naming a brief or a quirk mark. Brief B6b-3 (#580),
-    /// item 1 decision 4: the Chosen column is no longer a quirk (<see cref="Detection.Chosen"/> looks it up), and no cell is.
+    /// hit or row with no entry fails), each with a unique id and a source naming a brief. Brief B6b-3 (#580), item 1
+    /// decision 4: the Chosen column is looked up (<see cref="Detection.Chosen"/>); brief B6c (#580), item 5: no source holds a quirk.
     /// </summary>
     [Fact]
     public void TheCellTable_HasExactlyOneEntryPerRowAndSingleHit()
@@ -335,10 +336,10 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
                 wrong.Add($"({row}, {hit}): {n} entries");
         foreach (var c in DecisionTable.Cells.Where(c => !pairs.Contains((c.Row, c.Hit))))
             wrong.Add($"{c.Id}: ({c.Row}, {c.Hit}) is no (row, single hit) pair");
-        foreach (var c in DecisionTable.Cells.Where(c => !NamesABrief(c.Source) && !c.IsQuirk))
-            wrong.Add($"{c.Id}: its source names no brief and is no quirk");
-        foreach (var c in DecisionTable.Cells.Where(c => c.IsQuirk))
-            wrong.Add($"{c.Id}: quirk {c.IsQuirk}");
+        foreach (var c in DecisionTable.Cells.Where(c => !NamesABrief(c.Source)))
+            wrong.Add($"{c.Id}: its source names no brief");
+        foreach (var c in DecisionTable.Cells.Where(c => c.Source.Contains("quirk", StringComparison.Ordinal)))
+            wrong.Add($"{c.Id}: its source holds a quirk");
         foreach (var c in DecisionTable.Cells.Where(c => c.Hit is RuleHits.Chosen && (c.Source != "B5d decision 4" || c.Cell is not TableCell.Converted)))
             wrong.Add($"{c.Id}: {c.Cell}, source {c.Source}");
         output.WriteLine($"cell table: {DecisionTable.Cells.Count} entries for {pairs.Count} pairs");
