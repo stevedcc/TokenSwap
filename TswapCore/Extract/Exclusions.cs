@@ -265,13 +265,16 @@ public static class Exclusions
         ConfigurationWords.Any(w => w.Equals(value, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
-    /// Brief B5b (#557), item 5: a count: a JSON number or a YAML plain scalar typed as a number, under a last key whose
-    /// last word is not a setting word (those are item 1's) and that has a quantity word.
+    /// Brief B5b (#557), item 5: a count: a JSON number or a YAML plain scalar typed as a number, under a last key that has
+    /// a quantity word and whose last word is not a setting word (those are item 1's). Brief B6c (#580), item 1: the
+    /// setting-word exit applies only where the setting rule can apply to the path: under a PIN word or a capability word
+    /// (<see cref="SettingShapes.IsSetting"/> is off there) a number under a quantity word is a count.
     /// </summary>
     public static bool IsCount(ScannedScalar s, IReadOnlyList<string> lastKeyWords)
     {
-        if (s.Value is not { } value || lastKeyWords.Count == 0 || SettingShapes.IsSettingKey(lastKeyWords)
-            || !lastKeyWords.Any(QuantityWords.Contains))
+        if (s.Value is not { } value || lastKeyWords.Count == 0 || !lastKeyWords.Any(QuantityWords.Contains))
+            return false;
+        if (SettingShapes.IsSettingKey(lastKeyWords) && !SettingShapes.HasPinWord(s.Path) && !CapabilityUrls.HasCapabilityWord(s.Path))
             return false;
         if (s.JsonType is { } type)
             return type is JsonTokenType.Number;

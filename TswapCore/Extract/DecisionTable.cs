@@ -300,8 +300,7 @@ internal static class DecisionTable
         Silencer(Silencers.Template, ScalarFacts.WholeTemplateAction, "B5f item E"),
         Silencer(Silencers.Duration, ScalarFacts.Duration, "B5f item D.1"),
         Silencer(Silencers.QuotedBoolean, ScalarFacts.QuotedBoolean, "B5f item D.3"),
-        new("override.keep", D6 + " (no override applies: the cell's judgement stands); quirk: a PIN word on the path switches "
-            + "override.setting off and count skips setting words, so totp.secret_size: 32 is converted",
+        new("override.keep", D6 + " (no override applies: the cell's judgement stands)",
             "the cell's judgement",
             [
                 ScalarFacts.HitsNone, ScalarFacts.HitsExactlyK, ScalarFacts.RowIsNone, ScalarFacts.SettingOutcome, ScalarFacts.IsSetting,

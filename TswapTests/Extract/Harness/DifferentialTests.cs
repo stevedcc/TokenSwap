@@ -69,11 +69,32 @@ public sealed class DifferentialTests(ITestOutputHelper output)
     [UnixFact("off Unix, Corpus() already is the off-Unix corpus, which FrozenAgainstToday_ProjectsTheSameOnEveryRun runs")]
     public void FrozenAgainstToday_OffUnixCorpus_ProjectsTheSameOnEveryRun() => FrozenAgainstToday(Corpus(unix: false), "off Unix");
 
+    /// <summary>
+    /// Brief B6c (#580): with <c>TSWAP_DIFF_LIST=1</c> the differential lists every differing run (unshrunk, each with its
+    /// differing locations and the run itself) before it fails on the first, so a change to an outcome can be accounted
+    /// for run by run.
+    /// </summary>
+    internal static bool ListEveryDifferingRun => Environment.GetEnvironmentVariable("TSWAP_DIFF_LIST") == "1";
+
     private void FrozenAgainstToday(IEnumerable<GenRun> corpus, string which)
     {
         var watch = Stopwatch.StartNew();
-        var failure = Differential.Corpus(TodayPipeline.Instance, FrozenPipeline.Instance, corpus, out var runs);
+        var differing = 0;
+        Action<GenRun, List<string>>? each = ListEveryDifferingRun
+            ? (run, located) =>
+            {
+                differing++;
+                output.WriteLine($"=== differing run {differing}: {run.Label} (seed {run.Seed})");
+                foreach (var line in located)
+                    output.WriteLine("  " + line);
+                output.WriteLine("  --- the run ---");
+                output.WriteLine(run.Describe());
+            }
+            : null;
+        var failure = Differential.Corpus(TodayPipeline.Instance, FrozenPipeline.Instance, corpus, out var runs, each);
         output.WriteLine($"differential ({which}): {runs} runs (each scanned twice, --json on every {Differential.JsonEvery}th) in {watch.Elapsed.TotalSeconds:F1} s");
+        if (each is not null)
+            output.WriteLine($"differential ({which}): {differing} differing runs");
         Assert.True(failure is null, failure);
     }
 
@@ -104,6 +125,26 @@ public sealed class DifferentialTests(ITestOutputHelper output)
         Assert.Matches(@"^judged (a|f[0-9])\.[a-z]+\|d1\|[^|]+\|#1: hits=[^|]*action=Converted[^|]*\| hits=[^|]*action=Suspicious", located[0]);
         Assert.Contains("--- today's projection ---", failure, StringComparison.Ordinal);
         Assert.Contains($"--- {planted.Name}'s projection ---", failure, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Brief B6c (#580): handed a callback, the differential goes on past the first differing run and hands it every
+    /// differing run, in corpus order with its differing locations; the failure report is the first one's, as without.
+    /// </summary>
+    [Fact]
+    public void WithACallback_EveryDifferingRunIsListed_AndTheReportIsTheFirstsAsWithout()
+    {
+        var corpus = Corpus().Take(300).ToList();
+        var without = Differential.Corpus(TodayPipeline.Instance, PlantedPipeline.CellFlip, corpus, out _);
+        var listed = new List<(GenRun Run, List<string> Located)>();
+        var with = Differential.Corpus(TodayPipeline.Instance, PlantedPipeline.CellFlip, corpus, out var runs, (r, l) => listed.Add((r, l)));
+        Assert.Equal(corpus.Count, runs);
+        Assert.True(listed.Count >= 2, $"{listed.Count} differing runs in the first {corpus.Count}");
+        Assert.Equal(without, with);
+        Assert.Contains($"(seed {listed[0].Run.Seed})", with!, StringComparison.Ordinal);
+        Assert.Equal(listed.Select(x => x.Run.Seed).ToList(),
+            corpus.Where(r => listed.Any(x => ReferenceEquals(x.Run, r))).Select(r => r.Seed).ToList());
+        Assert.All(listed, x => Assert.Contains(x.Located, l => l.StartsWith("judged ", StringComparison.Ordinal)));
     }
 
     /// <summary>

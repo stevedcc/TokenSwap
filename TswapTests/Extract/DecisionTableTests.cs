@@ -166,7 +166,7 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
     /// decided by the override row the brief's precedence gives it.
     /// </summary>
     [Theory]
-    [InlineData("totp:\n  secret_size: 32\n", "totp.secret_size", "override.keep", "Converted hits=K row=None cell=Converted silencer=- stored=-")]
+    [InlineData("totp:\n  secret_size: 32\n", "totp.secret_size", "override.silence.count", "None hits=None row=None cell=Silent silencer=count stored=-")]
     [InlineData("secret_size: 32\n", "secret_size", "override.setting", "Setting hits=None row=None cell=Silent silencer=- stored=Converted")]
     [InlineData("password_ttl: 30s\n", "password_ttl", "override.setting", "Setting hits=None row=None cell=Silent silencer=- stored=Converted")]
     [InlineData("password_delay: 30s\n", "password_delay", "override.silence.duration", "None hits=None row=None cell=Silent silencer=duration stored=-")]
