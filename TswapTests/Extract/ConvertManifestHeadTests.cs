@@ -24,6 +24,13 @@ public sealed class ConvertManifestHeadTests
         { "a manifest's apiVersion", "apiVersion: v1\nkind: ConfigMap\ndata:\n  mode: fast\n", "apiVersion@1" },
         { "a manifest's kind", "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\n", "kind@1" },
         { "a Secret's kind, in JSON", "{\"apiVersion\": \"v1\", \"kind\": \"Secret\", \"data\": {\"token\": \"MTI=\"}}", "kind@1" },
+        // The final review (GLM, MiMo): the other key may hold no scalar at all (an empty sequence or mapping); its key
+        // scalar alone says the document has it.
+        { "an apiVersion beside kind: []", "apiVersion: v1\nkind: []\n", "apiVersion@1" },
+        { "an apiVersion beside kind: {}", "apiVersion: v1\nkind: {}\n", "apiVersion@1" },
+        { "a kind beside apiVersion: {}", "kind: ConfigMap\napiVersion: {}\n", "kind@1" },
+        { "an apiVersion beside \"kind\": [], in JSON", "{\"apiVersion\": \"v1\", \"kind\": []}", "apiVersion@1" },
+        { "a kind beside \"apiVersion\": {}, in JSON", "{\"kind\": \"ConfigMap\", \"apiVersion\": {}}", "kind@1" },
     };
 
     [UnixTheory("full locations are POSIX paths")]
@@ -56,6 +63,8 @@ public sealed class ConvertManifestHeadTests
         { "kind: ConfigMap with no apiVersion", "kind: ConfigMap\nmode: fast\n", "kind@1", "kind" },
         { "a nested spec.kind", "apiVersion: v1\nkind: Deployment\nspec:\n  kind: Zqnested\n", "spec.kind@1", "spec.kind" },
         { "kind in the first document, apiVersion only in the second", "kind: Plain\n---\napiVersion: v1\nmode: fast\n", "kind@1", "kind" },
+        { "apiVersion with no kind key", "apiVersion: v1\nmode: fast\n", "apiVersion@1", "apiVersion" },
+        { "kind beside an empty mapping that isn't apiVersion", "kind: ConfigMap\nspec: {}\n", "kind@1", "kind" },
     };
 
     [UnixTheory("full locations are POSIX paths")]

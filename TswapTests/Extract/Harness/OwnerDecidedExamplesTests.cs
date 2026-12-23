@@ -546,7 +546,7 @@ public sealed class OwnerDecidedExamplesTests(ITestOutputHelper output)
 
         Assert.Empty(violations);
         Assert.Equal(1, counts.Refused);
-        Assert.Empty(counts.Known.Where(k => k.Key.Contains("Kubernetes Secret's kind", StringComparison.Ordinal)));
+        Assert.DoesNotContain(counts.Known, k => k.Key.Contains("Kubernetes Secret's kind", StringComparison.Ordinal));
     }
 
     /// <summary>In process the same run's outcome is the refusal, with the item's message.</summary>

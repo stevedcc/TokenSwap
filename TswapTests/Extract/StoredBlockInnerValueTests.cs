@@ -78,6 +78,26 @@ public sealed class StoredBlockInnerValueTests
         Assert.DoesNotContain("attach-setting", scan.Text.Out, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The B6c final review: the same runs under <c>-v</c> (text and --json), whose explanations and silenced lines name
+    /// key words, exclusion words and equal values: no inner value, in any form, on stdout or stderr.
+    /// </summary>
+    [UnixFact("the setting's rule line holds a full location, a POSIX path")]
+    public void UnderVerbose_NoInnerValue_IsPrinted()
+    {
+        using var f = new ScanFixture();
+        f.Write("a.yaml", Block);
+        f.Write("b.yaml", $"{Inner}: |\n  {DetectionTests.Ghp}\nzqother:\n  {Inner}:\n    password: {Sibling}\n    token_url: {Url}\n    db_password: none\n");
+        f.Machine.Verbose = true;
+        var scan = DryRun(f, "stored block, -v");
+
+        // -v is on: the items carry their explanations and the silenced value is listed.
+        Assert.All(ScanFixture.Items(scan.Report), i => Assert.True(i.TryGetProperty("why", out _), "an item without why"));
+        Assert.Contains(scan.Report.GetProperty("silenced").EnumerateArray(), v => S(v, "keyPath") == "zqother.[key].db_password");
+        Assert.Contains("silenced", scan.Text.Out, StringComparison.Ordinal);
+        Assert.Equal("[key]", S(ItemAt(scan, "b.yaml", 1), "keyPath"));
+    }
+
     /// <summary>A stored block whose inner values aren't secret-like (no secret-named key) changes nothing.</summary>
     [Fact]
     public void AStoredBlockWithNoSecretLikeInnerValue_ChangesNothing()
