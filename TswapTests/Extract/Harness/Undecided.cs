@@ -99,21 +99,6 @@ internal static class Undecided
                 + "the second, with no --convert, converts f1 (\"already in the vault\", exit 0), changing f1.yml and the record's consumers "
                 + "(recognised only for the repeat's own file, whose only changed lines are its repeats, now the chosen record's marker, and the chosen record)",
         },
-        new("a Kubernetes Secret's kind chosen with --convert is converted, so the second run no longer reads a Secret and converts its data values (as new records, name-2)", 5,
-            "brief B5d's --convert by full location (any value may be chosen) meets ExtractScan's Kubernetes Secret reading (kind: Secret, ItemReasons.K8sData); "
-            + "no brief decides choosing the kind; found at 100k runs (seeds 81922055, 308848919, 407297927, 648669047)",
-            (v, r) => v.Code is "changed" or "added" && r.Run.Convert.Kind is not GenConvertKind.None && r.Real.Result is { } result
-                && result.Items.Where(c => c.ChosenByConvert && c.StoredValue == "Secret" && c.KeyPathText.Text == "kind").ToList() is { Count: > 0 } kinds
-                && result.Items.Where(i => i.Reason is TswapCore.Extract.ItemReasons.K8sData && i.SecretName is not null && kinds.Any(k => k.File.Entry == i.File.Entry)).ToList() is { Count: > 0 } data
-                && data.Select(d => (Item: d, Names: new[] { d.SecretName!, NewName(d, result) })).ToList() is var named
-                && (v.Value is { } record
-                    ? named.Any(d => d.Names.Any(n => Suffixed(record, n)) || record == d.Names[1])
-                    : v.Code is "changed" && data.Any(d => OnlyMarkedLines(v, d, data, n => named.Any(x => x.Names.Any(m => Suffixed(n, m)) || n == x.Names[1])))))
-        {
-            Tag = KnownTags.Quirk,
-            Example = "f0.yml: data:\n  token: MTI=\nkind: Secret, --convert <root>/f0.yml#kind@1: the first run converts kind and leaves the data value in place "
-                + "(base64 under data:); the second reads no Secret and converts token as f0-data-token-2 (a new record, f0.yml changed)",
-        },
         new("a left-in-place value whose key path the first run redacts (a converted member in a key segment) gets a second consumers line from the second run, which prints the path whole", 5,
             "ExtractFields' consumers (ExtractFields.cs:156-172: a line is added unless the record has it) meets D7's key-path redaction "
             + "(OutputRedaction.KeyPath: a segment holding this run's member is [key]); found at 100k runs (seed 780187799)",
@@ -256,21 +241,6 @@ internal static class Undecided
     }
 
     private static readonly System.Text.RegularExpressions.Regex Marker = new("tswap: (?<name>[A-Za-z0-9_-]+)", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-
-    /// <summary>
-    /// The name a new record for <paramref name="item"/> takes (ExtractScan: the file's prefix, the document and the key
-    /// path's name parts; no collision suffix), whatever name it reused (100k rerun: a vault's record).
-    /// </summary>
-    private static string NewName(TswapCore.Extract.ExtractItem item, TswapCore.Extract.ExtractScanResult result)
-    {
-        var prefix = TswapCore.Extract.ExtractNaming.Part(TswapCore.Extract.ExtractNaming.PrefixSource(null, item.File.Entry.RealPath ?? item.File.Entry.FullPath));
-        var name = TswapCore.Extract.ExtractNaming.Name(prefix, item.Document, result.Redaction.NameParts(item.Path, item.Scalar?.PairName), 1, result.Redaction);
-        return string.Concat(name.Parts.Select(p => p.Text));
-    }
-
-    /// <summary>A name the second run gives a new record beside <paramref name="name"/>'s: <c>name-2</c>, <c>name-3</c>, ...</summary>
-    private static bool Suffixed(string record, string name) =>
-        record.Length > name.Length + 1 && record.StartsWith(name + "-", StringComparison.Ordinal) && record[(name.Length + 1)..].All(char.IsAsciiDigit);
 
     /// <summary>The pair's facts differ only by an <c>elsewhere</c> item on one side.</summary>
     private static bool OnlyElsewhereDiffers(Metamorphic.Pair p) =>

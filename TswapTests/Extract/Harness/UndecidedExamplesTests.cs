@@ -527,57 +527,29 @@ public sealed class UndecidedExamplesTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// 100k review (seeds 81922055, 308848919, 407297927, 648669047): --convert of a Kubernetes Secret's kind: Secret
-    /// converts the kind, so the second run no longer reads a Secret and converts its data value as a new record (name-2).
+    /// Brief B6c (#580), item 3: the chosen-kind entry's example (100k review, seeds 81922055, 308848919, 407297927,
+    /// 648669047) is refused now. On the machine a refused first real run (exit 1) wrote nothing, so the harness counts it
+    /// refused and skips property 5, as for every other --convert refusal; no violation is left.
     /// </summary>
     [UnixFact("--convert by full location is POSIX-only")]
-    public void AChosenKubernetesKind_HasItsDataConvertedByTheSecondRun_AsTheQuirkSays()
+    public void AChosenKubernetesKind_IsRefused_SoTheMachineCountsItRefused()
     {
         var (violations, counts) = Machine(ChosenKind());
 
         Assert.Empty(violations);
-        Assert.Equal(2, counts.Known.Where(k => k.Key.StartsWith("[quirk] a Kubernetes Secret's kind chosen with --convert", StringComparison.Ordinal)).Sum(k => k.Value));
+        Assert.Equal(1, counts.Refused);
+        Assert.Empty(counts.Known.Where(k => k.Key.Contains("Kubernetes Secret's kind", StringComparison.Ordinal)));
     }
 
-    /// <summary>
-    /// 100k rerun (seed 81922055 with a vault entry): the vault holds the data value's decoded text as a previous value, so
-    /// the first run reuses that record's name; the second converts the data value under the name its key path makes.
-    /// </summary>
+    /// <summary>In process the same run's outcome is the refusal, with the item's message.</summary>
     [UnixFact("--convert by full location is POSIX-only")]
-    public void AChosenKubernetesKind_WithItsDataInTheVault_IsTheSameQuirk()
-    {
-        var run = ChosenKind();
-        run.Vault = [new GenVaultEntry("planted-0", "12", GenVaultKind.Previous, "Zq9zeasd-other")];
-
-        var (violations, counts) = Machine(run);
-
-        Assert.Empty(violations);
-        Assert.Equal(2, counts.Known.Where(k => k.Key.StartsWith("[quirk] a Kubernetes Secret's kind chosen with --convert", StringComparison.Ordinal)).Sum(k => k.Value));
-    }
-
-    /// <summary>100k review: the chosen-kind quirk is only the data value's own line (now its marker) and its records.</summary>
-    [UnixFact("--convert by full location is POSIX-only")]
-    public void AChosenKubernetesKind_DoesNotExplain_AnUnrelatedChange()
+    public void AChosenKubernetesKind_InProcess_IsTheRefusal()
     {
         using var ws = new HarnessWorkspace();
         using var vault = new SimVault([]);
         var r = PropertyRun.Make(ws, ChosenKind(), vault);
-        const string Before = "data:\n  token: MTI=\nkind: \"\"  # tswap: f0-kind:plain\n";
-        Violation Changed(string code, string where, string? record = null, string? after = null) =>
-            new(5, code, where, "changed") { Value = record, Before = code is "changed" && record is null ? Before : null, After = after };
-
-        Assert.NotNull(PropertyTests.Known(Changed("changed", "f0.yml", after: "data:\n  token: \"\"  # tswap: f0-data-token-2:plain\nkind: \"\"  # tswap: f0-kind:plain\n"), r));
-        Assert.NotNull(PropertyTests.Known(Changed("added", "hash", "f0-data-token-2"), r));
-        foreach (var v in new[]
-        {
-            Changed("changed", "f0.yml", after: "data:\n  token: MTI=\nkind: Secret\n"),
-            Changed("changed", "f0.yml", after: "data:\n  token: \"\"  # tswap: f0-kind-2:plain\nkind: \"\"  # tswap: f0-kind:plain\n"),
-            Changed("changed", "f1.yml", after: "data:\n  token: \"\"  # tswap: f0-data-token-2:plain\nkind: \"\"  # tswap: f0-kind:plain\n"),
-            Changed("added", "hash", "f0-kind-2"),
-            Changed("added", "hash"),
-            Changed("changed", "hash", "f0-kind"),
-        })
-            Assert.Null(PropertyTests.Known(v, r));
+        Assert.Null(r.Dry.Result);
+        Assert.Equal(TswapCore.Extract.ConvertRequest.ManifestHead(1), r.Dry.Refusal);
     }
 
     private GenRun RedactedKeyPath()

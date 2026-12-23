@@ -49,6 +49,13 @@ public sealed record ConvertRequest(bool All, IReadOnlyList<ConvertTarget> Targe
     public static string HoldsMarker(int position) =>
         $"{At(position)} names a value that holds a tswap marker: it is stored already. Nothing was changed.";
 
+    /// <summary>
+    /// Brief B6c (#580), item 3: a Kubernetes Secret's <c>kind</c>, or the <c>kind</c> or <c>apiVersion</c> of a document
+    /// holding both at depth 1: converting it would stop the next run reading the manifest.
+    /// </summary>
+    public static string ManifestHead(int position) =>
+        $"{At(position)} names a Kubernetes manifest's kind or apiVersion, not a value to store. Nothing was changed.";
+
     public static string NeverStores(int position) =>
         $"{At(position)} names a value extract never stores (empty, a null, a boolean, a reference, a template or a placeholder): a placeholder is not a secret, a template action would break when the file is filled, and storing any other would store that text while the file stays unchanged. Edit the file by hand instead. Nothing was changed.";
 

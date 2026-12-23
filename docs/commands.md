@@ -1483,8 +1483,12 @@ a marker where its position can take one, left in place with its reason, exit 3,
   template, whose storing would leave the file unchanged, a whole template action such as `{{ .Values.pw | b64enc }}`
   that the run doesn't store, which would break when the file is filled, or a placeholder such as `-` or `changeme`
   that the run doesn't store, which is not a secret), one it can't store (too long, or a JSON string it can't
-  decode), and a Compose `environment` or `build.args` list entry (convert a suggested entry by its ID; the error for one the run
-  stores already says so). A value the
+  decode), a Compose `environment` or `build.args` list entry (convert a suggested entry by its ID; the error for one the run
+  stores already says so), and a Kubernetes manifest's `kind` or `apiVersion` at the top of its document (the `kind` of
+  a document read as a Secret, `kind: Secret`, or the `kind` or `apiVersion` of a document that has both): storing it
+  would stop the next run reading the manifest (`--convert's value at position 1 names a Kubernetes manifest's kind or
+  apiVersion, not a value to store. Nothing was changed.`; a `kind` deeper down, such as `spec.kind`, is named as any
+  other value). A value the
   run would store but leave in place for its shape under an excluded key (`excluded-shape`) is converted too, with a
   marker where its position can take one. A value the run converts anyway is unchanged. A value `--convert` names is
   never stored as a field, in a dry run and a real run alike: where no marker fits, it is stored as a secret under its

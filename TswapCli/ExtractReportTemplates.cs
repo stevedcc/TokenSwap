@@ -468,7 +468,8 @@ internal static class ReportTemplates
             ConvertRequest.NotAnId(0), ConvertRequest.LocationNotAlone(0), ConvertRequest.MalformedLocation(0, "<r>"), ConvertRequest.AllMixed(0),
             ConvertRequest.UnknownId(0),
             // Brief B5d (#557), decision 3: a full location's refusals (an env entry's ID a generated hole).
-            ConvertRequest.NamesNothing(0), ConvertRequest.HoldsMarker(0), ConvertRequest.NeverStores(0), ConvertRequest.CantStore(0),
+            ConvertRequest.NamesNothing(0), ConvertRequest.HoldsMarker(0), ConvertRequest.ManifestHead(0), ConvertRequest.NeverStores(0),
+            ConvertRequest.CantStore(0),
             ConvertRequest.EnvEntryWithId(0, X), ConvertRequest.EnvEntryStored(0), ConvertRequest.EnvEntryNoId(0),
             // Brief B5d (#557), decision 6: the prompt's errors.
             ExtractConvertPrompt.TwoBadAnswers, ConvertRequest.ChangedWhileChoosing,
