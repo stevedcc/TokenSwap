@@ -239,7 +239,7 @@ By `FROZEN.md`'s re-copy procedure, with the base the commit of item 5:
    (the base's SHA); stage B's first brief checks the copy is at `develop`'s tip and re-freezes only if an extract
    change landed since. The design doc's amendment history gets one entry.
 
-A fix to any of the nine files after this item (a review finding) re-freezes in the same commit.
+A fix to any of the nine files after this item (a review finding) is one commit, and the re-freeze on that commit as the new base is the next.
 
 Tests: `FrozenCopyTests` (all four) and both differentials pass at the default size and at 100,000 runs; the whole
 suite passes.
