@@ -55,10 +55,15 @@ Run B6a's properties and metamorphic checks and both frozen-against-today differ
 on the base and keep the printed counts. Run them yourself, one class at a time, as long-running shell commands with
 their output in files under `/tmp` (together they pass two hours); never through a subagent.
 
-**The differential between items.** `FrozenAgainstToday_ProjectsTheSameOnEveryRun` and its off-Unix twin
-(`DifferentialTests.cs:66`, `:70`) may fail from the first item that changes an outcome until item 6 re-freezes: no
-other test may. After each of items 1 to 4, run both at the default size and at 20,000 runs and report every
-differing run, each classified as that item's change or not. One that is not is a bug: stop and report.
+**The differential between items.** A test that asserts equality with the frozen copy on something an item changes
+may fail from that item until item 6 re-freezes: `FrozenAgainstToday_ProjectsTheSameOnEveryRun` and its off-Unix
+twin (`DifferentialTests.cs:66`, `:70`), `DecideYaml`'s frozen assertion (`DecisionTableTests.cs:157`, for item 1's
+probe) and the like. No other test may; list each red test and why in the item's commit message. After each of
+items 1 to 4, run both differentials at the default size and at 20,000 runs and report every differing run,
+classified by the item that explains it (this one or an earlier one). `Differential.Corpus` reports only the first
+differing run: give the harness a test-only way to list them all. A run no item explains is a bug: stop and report.
+(GLM's trial at the default size: item 1: 0 runs; item 2: 0; item 3: 2 on the Unix corpus, live refusing where
+frozen reports; item 4: 11 on each corpus, each one added member line.)
 
 ## Item 1 (row 15): a count is a count under a PIN word too
 
@@ -67,9 +72,10 @@ What is wrong: for `totp.secret_size: 32` the last word `size` is a setting word
 rule off (`SettingShapes.IsSetting`, `SettingShapes.cs:64-66`; `HasPinWord` `:68-69`). Neither rule takes it,
 `override.keep` applies and `32` is converted as a secret.
 
-Do: in `IsCount`, the setting-key exit applies only when no segment of the scalar's path has a PIN word
-(`SettingShapes.HasPinWord`). So under a PIN word, a number under a last key with a quantity word is a count, and
-`override.silence.count` silences it. `EmbeddedConfig.ValueCounts` calls `IsCount` (`EmbeddedConfig.cs:131-132`) and
+Do: in `IsCount`, the setting-key exit applies only where the setting rule can apply to the path: no segment has a
+PIN word (`SettingShapes.HasPinWord`) and none a capability word (`CapabilityUrls.HasCapabilityWord`), the two
+conditions that switch `IsSetting` off (`SettingShapes.cs:66`). So where the setting rule is off, a number under a
+last key with a quantity word is a count, and `override.silence.count` silences it. `EmbeddedConfig.ValueCounts` calls `IsCount` (`EmbeddedConfig.cs:131-132`) and
 gets the same rule. No word list changes. `override.keep`'s source (`DecisionTable.cs:303-304`) becomes
 `T72b D6 (no override applies: the cell's judgement stands)`; the design doc's table follows
 (`DesignDocTableTests` compares the source column).
@@ -77,6 +83,8 @@ gets the same rule. No word list changes. `override.keep`'s source (`DecisionTab
 Tests (through `Detection.Judge`, and the first also through the command with `-v`):
 - `totp.secret_size: 32`: silenced, `silencedBy` count, `decidedBy` `override.silence.count`. The existing probe row
   at `DecisionTableTests.cs:169` changes to this; name it in the report.
+- `webhook.secret_size: 32` (a capability word): silenced the same way. `pin_length: 6`: silenced as a count; the
+  existing row `SettingNotStoredTests.StoredAsToday("pin_length: 6")` pinned the opposite and changes (name it).
 - `otp.code: 123456` and `pin: 4821`: converted as today (no quantity word).
 - `cache.secret_size: 32` (no PIN word): a suggestion as today (`override.setting`).
 - `totp.secret_size: "32"` (quoted): as today (not a typed number).
@@ -116,7 +124,7 @@ The refusal is a `TswapException` whose message is a new `ConvertRequest` member
 
 `{At(position)} names a Kubernetes manifest's kind or apiVersion, not a value to store. Nothing was changed.`
 
-Same exception type and exit code as `HoldsMarker`. Add it to `BuildExceptions()`
+Same exception type and exit code as `HoldsMarker`; checked after `HoldsMarker` and before `NeverStores`. Add it to `BuildExceptions()`
 (`ExtractReportTemplates.cs:468-472`). `docs/commands.md`: `--convert`'s section gains the refusal.
 
 Tests: `--convert` at `kind` of a Secret with `apiVersion`, of a Secret without it (the shape of `ChosenKind()`,
@@ -130,8 +138,11 @@ Break-it-once: remove the refusal; the first test fails.
 
 What the harness reports: property 1 is broken through key paths, names, the advice line and a suggestion's rule
 location. GLM's brief review measured the base: at 20,000 runs 68 violations, 60 of them a key that is part of a
-stored embedded block's text and 8 a key inside a value the run hits but lists no item for (seed 103612196). For both
-seeds the entry names (19393631, 44259291) the key is part of a stored block's value.
+stored multi-line value's text and 8 a key inside a value the run hits but lists no item for (seed 103612196). For
+both seeds the entry names (19393631, 44259291) the key is part of a stored block's value. GLM then applied this
+item's rule in a scratch copy: 52 of the 68 go. The 16 that stay are a key inside a hit value with no item, inside a
+stored single-line value (seed 231915834), or inside a double-quoted multi-line value chosen with `--convert`
+(seed 89270887), which `EmbeddedConfig` never reads.
 
 Today (`ExtractScan.cs:785-801`): only a block whose own judgement is `None` is read by `EmbeddedConfig.Judge`; its
 inner values then join S through member-only key judgements, so they are redacted wherever they appear
@@ -143,19 +154,23 @@ a map key equal to `<value>`; today the key prints in text, in `--json`, in the 
 edit line (`Advice`, `ExtractScan.cs:1007-1026`). A second with a setting under that key: today its rule location
 prints the key (`SettingShapes.cs:244-246`).
 
-Step 2: a literal or folded YAML block whose own judgement is not `None` is read by `EmbeddedConfig.Judge` too, and
+Step 2: a literal or folded YAML block whose judgement's action is not `None` (today's gate is
+`judgement.Action is ItemAction.None`, `:789`) is read by `EmbeddedConfig.Judge` too, and
 the inner values it returns join S exactly as a flagged block's do (the same member-only judgements, `:797-801`).
 The block's own judgement, action and reason don't change. Consequences, all as for a key holding a whole secret
-today: the key is `[key]` and `key`; the advice and the rule location don't print it; a setting under such a key is
-never suggested (`SettingShapes.cs:309`). `docs/commands.md:1357-1360` follows.
+today: the key is `[key]` and `key`; the advice falls back to "move it out"; a setting under such a key is still
+listed as a suggestion, with its location redacted and its rule line withheld (`SettingShapes.cs:244`, `:309`). `docs/commands.md:1357-1360` follows.
 
 No other redaction rule is wanted: not a substring rule, not a change to how a segment is matched. What still
-breaks property 1 afterwards (a key inside a value with a hit and no item; a key inside a value only the vault
-holds) stays under the `:72` entry, which item 5 makes a decided exception.
+breaks property 1 afterwards (the three shapes above; a key inside a value only the vault holds) stays under the
+`:72` entry, which item 5 makes a decided exception.
 
 Tests: step 1's two pass with the key redacted; a block whose inner values are not secret-like changes nothing; an
 ordinary key equal to no inner value prints as today. Quote the `:72` entry's count at 20,000 runs before and after
-(60 of 68 are expected to go; say what the rest are).
+(52 of 68 are expected to go; say what the rest are).
+The `:72` entry's two examples (`UndecidedExamplesTests.cs:378`, `:400`) are this fixed shape: replace them with
+a shape that remains (a key that is part of a hit value with no item; seed 103612196's `existingsecret` run,
+shrunk), and reword the entry's `Source` to say which shape item 4 fixed.
 Break-it-once: remove the join for a stored block; step 1's tests fail.
 
 ## Item 5: the decided exceptions and the decided rows
@@ -163,7 +178,8 @@ Break-it-once: remove the join for a stored block; step 1's tests fail.
 1. Every `Undecided.cs` entry still there (rows 1's remainder, 2, 3, 4, 5, 7, 9, 10, 11 and 12) moves to the decided
    lists (`Properties.Decided` and a rewrite counterpart beside it). Each keeps its predicate and its `Source` text,
    gets `Tag = KnownTags.Decided`, and its source gains `; decided by the owner 2026-12-23 (B6c row <n>): <reason>`:
-   - row 1: a key that is part of a hit value with no item, or of a vault value, is a generator's shape; it prints.
+   - row 1: a key that is part of a value extract doesn't read as an embedded block is a generator's shape; a key
+     path prints.
    - row 2: a value stored only through a suspicious key is a generator's shape; no new matcher for it.
    - row 3: two records that differ by a final line break; the listing follows the record the matcher resolves to.
    - row 4: the matcher takes the longest value; a short secret inside it is covered by that span.
@@ -200,7 +216,12 @@ By `FROZEN.md`'s re-copy procedure, with the base the commit of item 5:
    becomes the ninth frozen file (the decision path now runs through it; a copy that called the live table couldn't
    see a change to a row). Its types the harness compares or shared code consumes (`ScalarFacts`, `RunFacts`,
    `ScalarDecision`, and the row records if `Deciders` or the tests need the live ones) are shared declarations: add
-   them to `FrozenCopy.Shared`; say which and why.
+   them to `FrozenCopy.Shared`; say which and why. `TheSharedList_IsTheBriefsTwentyTwo_AndFrozenMdsTable`
+   (`FrozenCopyTests.cs:89`) follows: its fixed list, its count and its name. GLM's trial re-freeze found the
+   existing edit kinds suffice (27 shared declarations), and that `EachSharedRange_IsExactlyItsDeclaration_AtTheBase`
+   rejects two of the new ones: `ScalarDecision` (a `readonly record struct`; the test's pattern knows `class`,
+   `record` and `enum`) and `DecisionTable.CellRow` (no blank line before its doc comment). Widen the pattern for
+   the first; add the blank line for the second in item 5's commit, before it becomes the base.
 2. Set `FrozenCopy.Base` and `FROZEN.md`'s base; update `FrozenCopy.Shared`, `FrozenCopy.Files`, `FROZEN.md`'s
    tables, its line citations and its blind-spot table. A replay operation the copy now needs is added to
    `FrozenCopy.Replay` and named in `FROZEN.md`.
@@ -209,9 +230,10 @@ By `FROZEN.md`'s re-copy procedure, with the base the commit of item 5:
    before.
 4. Tests that assert a difference from the old copy change: `CellOf_OutsideThe36…`
    (`DecisionTableTests.cs:80`) becomes "every input outside the 36 cells is silent (2048 inputs, 2012 outside)",
-   and the comments that quote the old switch's counts go (`DecisionTable.cs:113-119`, `Detection.cs:279-281`).
+   and the comments that quote the old switch or its counts go (`DecisionTable.cs:113-119`, `Detection.cs:279-281`).
    Tests that assert equality with the copy stay as they are.
-5. `docs/design/2026-12-secretlocator-plan.md`, stage B: "It opens by re-freezing" becomes: B6c re-froze at its end
+5. `docs/design/2026-12-secretlocator-plan.md`: every sentence that says B6c deletes the copy (lines 15 and 66
+   among them) says it re-froze; stage B's "It opens by re-freezing" becomes: B6c re-froze at its end
    (the base's SHA); stage B's first brief checks the copy is at `develop`'s tip and re-freezes only if an extract
    change landed since. The design doc's amendment history gets one entry.
 
