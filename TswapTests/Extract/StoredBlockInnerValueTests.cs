@@ -9,7 +9,10 @@ namespace TswapTests.Extract;
 /// <c>EmbeddedConfig.Judge</c> too, and the inner values it returns join S through member-only key judgements; the block's
 /// own judgement doesn't change. So a key elsewhere equal to an inner value is <c>[key]</c> in a key path and <c>key</c>
 /// in a name, the advice falls back to "move it out", and a setting under such a key is still a suggestion with its
-/// location redacted and its rule line withheld. Text and --json, with no value in any output.
+/// location redacted and its rule line withheld. Text and --json, with no value in any output. Brief B6d (#580), the
+/// owner's decision of 2026-12-23: a short inner value (fewer than 8 characters, or all digits, once unwrapped) is a
+/// plain member instead and does not hide an ordinary key name (<see cref="ShortInnerValueTests"/>); the inner values
+/// here are long.
 /// </summary>
 [Collection(StaticSeamCollection.Name)]
 public sealed class StoredBlockInnerValueTests

@@ -77,6 +77,10 @@ public sealed class RedactedText
 /// <see cref="KeyPath"/> and <see cref="NameParts"/> an ordinary key segment (<see cref="IsOrdinaryKey"/>) is judged
 /// against secret members only, and the whole re-check runs secret members over every segment and plain members over
 /// the non-ordinary segments.
+/// Brief B6d (#580), the owner's decision of 2026-12-23: an embedded block's short inner value (fewer than 8 characters,
+/// or all digits, once unwrapped) and its copies are plain members (the short-inner list): still redacted in any other
+/// key, but they don't hide an ordinary key name, and a pair name holding one is refused only when it is not an
+/// ordinary key. A long inner value's copies stay secret, whatever their own length.
 /// </summary>
 public sealed class OutputRedaction
 {
@@ -92,6 +96,9 @@ public sealed class OutputRedaction
     private readonly MemberSet _all = new();
     private readonly MemberSet _secret = new();
     private readonly MemberSet _plain = new();
+
+    /// <summary>Brief B6d (#580): the short-inner members alone (also in <see cref="_plain"/>), for <see cref="UsablePairName"/>.</summary>
+    private readonly MemberSet _shortInner = new();
     private readonly Func<string, bool>? _containsStored;
 
     /// <summary>A run with no members: nothing matches (paths, fixed text).</summary>
@@ -119,11 +126,18 @@ public sealed class OutputRedaction
     /// <param name="shortS">
     /// Brief B5e (#557) item 1: secret members matched by containment as S is, but only as themselves and their NFC and NFD
     /// spellings: their whitespace-stripped, base64 and base64url forms (<c>Ig</c> of <c>"</c>) are left out. The caller
-    /// decides which members these are (ExtractScan.Collect: an embedded block's inner values and copies shorter than
-    /// <see cref="ShortMemberLength"/> characters).
+    /// decides which members these are (ExtractScan.Collect, since brief B6d (#580), the owner's decision of 2026-12-23:
+    /// the copies of an embedded block's long inner values shorter than <see cref="ShortMemberLength"/> characters).
+    /// </param>
+    /// <param name="shortInner">
+    /// Brief B6d (#580), the owner's decision of 2026-12-23: plain members matched by containment, with their encoded forms
+    /// only when they have <see cref="ShortMemberLength"/> characters or more (a shorter one as <paramref name="shortS"/>'s
+    /// are). So an ordinary key segment doesn't hide one; a pair name that is not an ordinary key and holds one is refused
+    /// (<see cref="UsablePairName"/>). A form that is also a secret member stays secret. The caller decides which members
+    /// these are (ExtractScan.Collect: an embedded block's short inner values, as unwrapped, and their copies).
     /// </param>
     public OutputRedaction(IEnumerable<string> s, IEnumerable<string> n, Func<string, bool>? containsStored = null, IEnumerable<string>? quiet = null,
-        IEnumerable<string>? shortS = null)
+        IEnumerable<string>? shortS = null, IEnumerable<string>? shortInner = null)
     {
         _containsStored = containsStored;
         foreach (var member in s.Where(m => m.Length > 0))
@@ -135,6 +149,13 @@ public sealed class OutputRedaction
         {
             Add(_all, member, contained: true, encoded: false);
             Add(_secret, member, contained: true, encoded: false);
+        }
+        foreach (var member in (shortInner ?? []).Where(m => m.Length > 0))
+        {
+            var encoded = member.Length >= ShortMemberLength;
+            Add(_all, member, contained: true, encoded: encoded);
+            Add(_plain, member, contained: true, encoded: encoded);
+            Add(_shortInner, member, contained: true, encoded: encoded);
         }
         foreach (var member in (quiet ?? []).Where(m => m.Length > 0))
         {
@@ -148,12 +169,17 @@ public sealed class OutputRedaction
         }
         // D2: a form in both classes counts as secret (the secret pass sees more of the text than the plain pass).
         _plain.RemoveAll(_secret);
+        _shortInner.RemoveAll(_secret);
         _all.Seal();
         _secret.Seal();
         _plain.Seal();
+        _shortInner.Seal();
     }
 
-    /// <summary>Brief B5e (#557) item 1: an embedded inner member shorter than this is matched without its encoded forms.</summary>
+    /// <summary>
+    /// Brief B5e (#557) item 1: an embedded inner member shorter than this is matched without its encoded forms (brief B6d
+    /// (#580), the owner's decision of 2026-12-23: a short-inner member as a long inner value's copy).
+    /// </summary>
     public const int ShortMemberLength = 4;
 
     private static void Add(MemberSet set, string member, bool contained, bool encoded = true)
@@ -488,12 +514,15 @@ public sealed class OutputRedaction
     /// <summary>
     /// D3's rules 1 to 3: the last segment is <c>value</c>; the pair name matches <see cref="PairNamePattern"/> within
     /// <see cref="PairNameMaxLength"/>; no secret member and no stored value matches it, raw or in its name form (plain
-    /// members are not asked: the pair name's own scalar is normally one).
+    /// members are not asked: the pair name's own scalar is normally one). Brief B6d (#580), the owner's decision of
+    /// 2026-12-23: judged as a key segment is, a pair name that is not an ordinary key is also refused when a short-inner
+    /// member matches it (those alone, not the rest of the plain class).
     /// </summary>
     private bool UsablePairName(IReadOnlyList<KeySegment> segments, string pairName) =>
         segments.Count > 0 && segments[^1].Text is { } last && last.Equals("value", StringComparison.OrdinalIgnoreCase)
         && pairName.Length <= PairNameMaxLength && PairNamePattern.IsMatch(pairName)
-        && !MatchesSecret(pairName) && !MatchesSecret(NameForm(pairName));
+        && !MatchesSecret(pairName) && !MatchesSecret(NameForm(pairName))
+        && (IsOrdinaryKey(pairName) || (!Matches(pairName, _shortInner) && !Matches(NameForm(pairName), _shortInner)));
 
     /// <summary>Each segment's name part and how it was rendered.</summary>
     private List<(RedactedPart Part, SegmentState State)> NameUnits(IEnumerable<KeySegment> segments)

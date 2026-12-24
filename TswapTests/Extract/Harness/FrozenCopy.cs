@@ -18,10 +18,11 @@ namespace TswapTests.Extract.Harness;
 internal static class FrozenCopy
 {
     /// <summary>
-    /// The commit the copy was made from: brief B6c's final-review fix commit, after its item 6 (re-frozen there; item 6 made
-    /// it from item 5's 490cedb0, and brief B6b-1 from e3b454c2, the branch point of brief B6b-1).
+    /// The commit the copy was made from: brief B6d's item 1 (re-frozen at its item 3; brief B6c's re-freeze made it from its
+    /// final-review fix commit 7aef586a, B6c's item 6 from item 5's 490cedb0, and brief B6b-1 from e3b454c2, the branch
+    /// point of brief B6b-1).
     /// </summary>
-    public const string Base = "7aef586a3631e701d47c63c5c57371874d601ac7";
+    public const string Base = "1059f4200c97ddfb34febe70d2e5aa043c648154";
 
     /// <summary>The live files' folder (repository-relative).</summary>
     public const string LiveFolder = "TswapCore/Extract";
@@ -59,7 +60,7 @@ internal static class FrozenCopy
         new("ExtractScan.cs", "WouldAttach", 170, 174),
         new("ExtractScan.cs", "ExtractScanResult", 176, 197),
         new("ExtractScan.cs", "ExtractScan.JudgedFile", 216, 221),
-        new("ExtractScan.cs", "ExtractScan.ScalarJudgement", 729, 767),
+        new("ExtractScan.cs", "ExtractScan.ScalarJudgement", 730, 768),
         new("SettingShapes.cs", "SettingShapes.Target", 184, 194),
         new("SettingShapes.cs", "SettingShapes.AttachVerdict", 196, 204),
         new("DecisionTable.cs", "ScalarFacts", 3, 38),
@@ -87,7 +88,7 @@ internal static class FrozenCopy
         new("ExtractScan.cs", Usings: [Core, Extract,
             "using JudgedFile = global::TswapCore.Extract.ExtractScan.JudgedFile;",
             "using ScalarJudgement = global::TswapCore.Extract.ExtractScan.ScalarJudgement;"],
-            Qualified: [(654, AttachVerdict), (668, AttachVerdict)]),
+            Qualified: [(655, AttachVerdict), (669, AttachVerdict)]),
         new("ExtractConversion.cs", Usings: [Core, Extract],
             Qualified: [(19, ScalarJudgement), (25, ScalarJudgement), (41, ScalarJudgement), (45, ScalarJudgement), (49, ScalarJudgement),
                 (118, AttachVerdict), (142, ScalarJudgement), (210, ScalarJudgement)]),

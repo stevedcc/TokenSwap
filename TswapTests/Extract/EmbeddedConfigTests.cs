@@ -201,15 +201,16 @@ public sealed class EmbeddedConfigTests
     }
 
     /// <summary>
-    /// Brief B5e (#557) item 1, the owner's decision of 2026-12-14 (after MiMo I1 and M1 on B5c): every inner value joins S
-    /// as its raw text, whatever its length, but a member shorter than 4 characters is matched without its
-    /// whitespace-stripped, base64 and base64url forms, so those short encoded forms (base64 of '"' is "Ig") still redact
+    /// Brief B5e (#557) item 1, the owner's decision of 2026-12-14 (after MiMo I1 and M1 on B5c): every inner value joins
+    /// the redaction as its raw text, whatever its length (brief B6d (#580), the owner's decision of 2026-12-23: a short
+    /// one as a plain member, which doesn't hide an ordinary key name), but a member shorter than 4 characters is matched
+    /// without its whitespace-stripped, base64 and base64url forms, so those short encoded forms (base64 of '"' is "Ig") still redact
     /// no unrelated text: the block keeps its key path <c>configuration</c>, and an env entry <c>DIGEST_PASSWORD</c>
     /// elsewhere is named for it, not <c>-key</c>. The short value is still never printed (the block's text never is; '"'
     /// itself can't be checked as text in JSON output, so the block also holds the short <c>Q7z</c>).
     /// </summary>
     [Fact]
-    public void AShortInnerValue_JoinsSWithoutItsEncodedForms()
+    public void AShortInnerValue_IsRedactedWithoutItsEncodedForms()
     {
         using var f = new ScanFixture();
         var yaml = "configuration: |\n  [db]\n  user = app\n  password = \"\n  token = Q7z\n" +
