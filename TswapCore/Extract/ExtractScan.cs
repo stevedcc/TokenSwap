@@ -785,11 +785,14 @@ public static class ExtractScan
             var duplicate = counts[key] = counts.GetValueOrDefault(key) + 1;
             // Brief B5c (#557 finding 5), D5: a literal or folded block that reads as configuration with a secret-named key
             // is one suspicious item; its inner values join S through member-only key judgements (and their copies).
+            // Brief B6c (#580), item 4: a block a rule already judges (stored, left in place as a block) is read too; its
+            // inner values join S the same way, and its own judgement doesn't change.
             var inner = (IReadOnlyList<string>)[];
-            if (!judged.IsKey && entry.Format is InputFormat.Yaml && entry.YamlText is { } yamlText && judgement.Action is ItemAction.None
+            if (!judged.IsKey && entry.Format is InputFormat.Yaml && entry.YamlText is { } yamlText
                 && judged.Style is ScannedStyle.Literal or ScannedStyle.Folded && EmbeddedConfig.Judge(judged, yamlText, rules) is (true, var values))
             {
-                judgement = new Judgement(RuleHits.None, TableRow.None, TableCell.Suspicious, ItemAction.Suspicious, EmbeddedConfig.Reason, false);
+                if (judgement.Action is ItemAction.None)
+                    judgement = new Judgement(RuleHits.None, TableRow.None, TableCell.Suspicious, ItemAction.Suspicious, EmbeddedConfig.Reason, false);
                 inner = values;
             }
             scalars.Add(new ScalarJudgement(judged, context, rules, judgement) { Duplicate = duplicate });

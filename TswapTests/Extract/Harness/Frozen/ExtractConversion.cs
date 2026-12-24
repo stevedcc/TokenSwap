@@ -169,6 +169,8 @@ internal static class ExtractConversion
             throw EnvEntry(position, j, ids);
         if (SettingShapes.HoldsMarker(file.Entry, raw))
             throw new TswapException(ConvertRequest.HoldsMarker(position));
+        if (IsManifestHead(file.Entry.Result!, raw))
+            throw new TswapException(ConvertRequest.ManifestHead(position));
         // Round 3 (the owner's placeholder rule of 2026-12-15): a placeholder the run doesn't store is refused as a value
         // exclusion is; one the run stores anyway (a Kubernetes Secret's value) keeps B5d's outcome.
         // Brief B5f (#557), item E: so is a whole template action the run doesn't store (storing it would break the template).
@@ -181,6 +183,30 @@ internal static class ExtractConversion
     }
 
     /// <summary>
+    /// Brief B6c (#580), item 3: a value scalar at depth 1 that is the <c>kind</c> of a document
+    /// <see cref="Detection.SecretDocuments"/> reads as a Secret, or the <c>kind</c> or <c>apiVersion</c> of a document that
+    /// has both keys at depth 1.
+    /// </summary>
+    private static bool IsManifestHead(ReadResult result, ScannedScalar raw)
+    {
+        if (raw.IsKey || raw.Path.Depth != 1 || raw.Path.Segment is not { Index: null, Text: "kind" or "apiVersion" } segment)
+            return false;
+        if (segment.Text == "kind" && Detection.SecretDocuments(result).Contains(raw.Document))
+            return true;
+        return HasTopKey(result, raw.Document, "kind") && HasTopKey(result, raw.Document, "apiVersion");
+    }
+
+    /// <summary>
+    /// Document <paramref name="document"/>'s root mapping has <paramref name="key"/>: a scalar at or under it, or the key
+    /// scalar itself (a root-level key scalar has the root path and the key's text as its value; the B6c final review: a key
+    /// holding an empty sequence or mapping has no other scalar).
+    /// </summary>
+    private static bool HasTopKey(ReadResult result, int document, string key) =>
+        result.Scalars.Any(s => s.Document == document
+            && (s.IsKey && s.Path.Depth == 0 ? s.Value == key
+                : s.Path.Depth >= 1 && s.Path.Segments()[0] is { Index: null } first && first.Text == key));
+
+    /// <summary>
     /// Decision 3's refusal of a Compose list entry: its ID when it is a suggestion; round 1 (GLM M2): that this run stores
     /// it already when its judgement is stored; else that it has no ID.
     /// </summary>
@@ -191,16 +217,16 @@ internal static class ExtractConversion
 
     /// <summary>
     /// Decision 4: converts each resolved judgement: a suggestion gets its stored outcome back (as the demotion gives it);
-    /// any other value is judged by <see cref="Detection.Chosen"/>. Returns whether any judgement changed.
+    /// any other value is judged as chosen (<see cref="Detection.Chosen"/>'s lookup). Brief B6b-3 (#580): both are a
+    /// re-lookup with a run fact (<see cref="RunFacts.ChosenSuggestion"/>, <see cref="RunFacts.Chosen"/>). Returns whether
+    /// any judgement changed.
     /// </summary>
     internal static bool Apply(Resolved resolved)
     {
         var changed = false;
         foreach (var j in resolved.Judgements)
         {
-            j.Judgement = j.Judgement.Action is ItemAction.Setting
-                ? j.Judgement.StoredOutcome!
-                : Detection.Chosen(j.Scalar, j.Context!, j.Rules, j.Judgement);
+            Detection.Relook(j, j.Judgement.Action is ItemAction.Setting ? RunFacts.ChosenSuggestion : RunFacts.Chosen);
             // Brief B5g (#557), item 1 (the final review's ruling): a chosen value is secret-like for listing its repeats.
             j.ChosenByConvert = true;
             changed = true;

@@ -1357,7 +1357,9 @@ by the outer key only. Nothing in it is stored, and its text (inner keys and val
 secrets out by hand and run extract again. Its inner values are redacted wherever they appear in a key path or name,
 even a short one, so a very short value can redact more than itself (an inner value `x` redacts `extraConfig`). A
 placeholder inner value (`-`, `***`) counts for nothing and is not redacted. A block whose text a value rule already matches (`password=v`) is left in
-place, `block`, as before. A mapping key
+place, `block`, as before, and its inner values that count are redacted the same way (a key elsewhere
+equal to one prints as `[key]`, a name made from it as `key`, the advice says to move the value out by hand, and a
+setting under such a key is still listed with its rule withheld). A mapping key
 with a secret's shape (`ghp_…: x`) is listed as left in place: it would be stored, but a marker can't replace a key.
 
 **What exclusions do.** A reference (`${VAR}`, `{{ .Values.x }}`, `vault:…`, `ref+…://…`), an empty value, a YAML
@@ -1483,8 +1485,12 @@ a marker where its position can take one, left in place with its reason, exit 3,
   template, whose storing would leave the file unchanged, a whole template action such as `{{ .Values.pw | b64enc }}`
   that the run doesn't store, which would break when the file is filled, or a placeholder such as `-` or `changeme`
   that the run doesn't store, which is not a secret), one it can't store (too long, or a JSON string it can't
-  decode), and a Compose `environment` or `build.args` list entry (convert a suggested entry by its ID; the error for one the run
-  stores already says so). A value the
+  decode), a Compose `environment` or `build.args` list entry (convert a suggested entry by its ID; the error for one the run
+  stores already says so), and a Kubernetes manifest's `kind` or `apiVersion` at the top of its document (the `kind` of
+  a document read as a Secret, `kind: Secret`, or the `kind` or `apiVersion` of a document that has both): storing it
+  would stop the next run reading the manifest (`--convert's value at position 1 names a Kubernetes manifest's kind or
+  apiVersion, not a value to store. Nothing was changed.`; a `kind` deeper down, such as `spec.kind`, is named as any
+  other value). A value the
   run would store but leave in place for its shape under an excluded key (`excluded-shape`) is converted too, with a
   marker where its position can take one. A value the run converts anyway is unchanged. A value `--convert` names is
   never stored as a field, in a dry run and a real run alike: where no marker fits, it is stored as a secret under its

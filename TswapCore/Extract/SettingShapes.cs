@@ -65,7 +65,7 @@ public static class SettingShapes
         IsSettingKey(lastKeyWords) && Shape(value, lastKeyWords) is not null && !FieldSecretCheck.LooksRandom(value)
         && !HasPinWord(path) && !CapabilityUrls.HasCapabilityWord(path);
 
-    private static bool HasPinWord(KeyPath path) =>
+    internal static bool HasPinWord(KeyPath path) =>
         path.Segments().Any(s => s.Text is { } t && KeyWords.Words(t).Any(w => PinWords.Any(w.StartsWith)));
 
     /// <summary>Brief B5b (#557), item 1: the judgement a setting would have had (its stored outcome), else the item's own.</summary>

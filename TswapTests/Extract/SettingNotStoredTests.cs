@@ -135,7 +135,6 @@ public sealed class SettingNotStoredTests : IDisposable
     [InlineData("token_url: https://idp.example.com/cb#frag")]
     [InlineData("token_url: https://user@idp.example.com/token")]
     [InlineData("token_ttl: aB3dE6gH9jK2mN5pQ8rStU7v")]
-    [InlineData("pin_length: 6")]
     [InlineData("webhook_url: https://chat.internal/incoming/x")]
     public void StoredAsToday(string row)
     {
@@ -143,6 +142,21 @@ public sealed class SettingNotStoredTests : IDisposable
         var s = DryRun(f, $"token: {M2}\n{row}\n", row, [M2, .. Checked(row)]);
 
         Assert.True(s.Action(2) == "converted", row + ": not converted");
+        Assert.Empty(s.Settings);
+    }
+
+    /// <summary>
+    /// Brief B6c (#580), item 1: <c>pin_length: 6</c> was a row of <see cref="StoredAsToday"/>; under a PIN word the setting
+    /// rule is off, so a number under the quantity word <c>length</c> is a count: silenced, neither stored nor suggested.
+    /// </summary>
+    [Fact]
+    public void APinLength_IsSilencedAsACount()
+    {
+        using var f = new ScanFixture();
+        var s = DryRun(f, $"token: {M2}\npin_length: 6\n", "pin_length: 6", M2);
+
+        Assert.True(s.Action(1) == "converted", "the token: not converted");
+        Assert.DoesNotContain(s.Items, i => i.GetProperty("line").GetInt32() == 2);
         Assert.Empty(s.Settings);
     }
 

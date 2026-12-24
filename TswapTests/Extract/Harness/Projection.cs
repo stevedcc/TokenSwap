@@ -211,28 +211,44 @@ internal static class Differential
         return diff;
     }
 
-    /// <summary>Checks every run; at the first failure, shrinks it and returns the report (null when every run passes).</summary>
-    public static string? Corpus(IDecisionPipeline a, IDecisionPipeline b, IEnumerable<GenRun> runs, out int checkedRuns)
+    /// <summary>
+    /// Checks every run; at the first failure, shrinks it and returns the report (null when every run passes). Brief B6c
+    /// (#580): with <paramref name="eachDiffering"/>, the check goes on past the first failure to the end of the corpus and
+    /// hands each differing run, unshrunk, to it with its differing locations (<see cref="Located"/>); the report is still
+    /// the first one's.
+    /// </summary>
+    public static string? Corpus(IDecisionPipeline a, IDecisionPipeline b, IEnumerable<GenRun> runs, out int checkedRuns,
+        Action<GenRun, List<string>>? eachDiffering = null)
     {
         using var ws = new HarnessWorkspace();
         checkedRuns = 0;
+        (GenRun Run, bool Json)? first = null;
         foreach (var run in runs)
         {
             var json = checkedRuns++ % JsonEvery == 0;
             if (Check(a, b, ws, run, json, out _).Count == 0)
                 continue;
-            var shrunk = GenShrinker.Shrink(run, r => Check(a, b, ws, r, json, out _).Count > 0);
-            var located = Located(a, b, ws, shrunk, json, out var projections);
-            var report = new StringBuilder();
-            report.Append($"{a.Name} and {b.Name} differ on {run.Label} (seed {run.Seed}); shrunk:\n").Append(shrunk.Describe());
-            report.Append("--- differing locations ---\n");
-            foreach (var line in located)
-                report.Append(line).Append('\n');
-            report.Append($"--- {a.Name}'s projection ---\n").Append(projections!.Value.A).Append('\n');
-            report.Append($"--- {b.Name}'s projection ---\n").Append(projections.Value.B).Append('\n');
-            return report.ToString();
+            if (eachDiffering is null)
+                return Report(a, b, ws, run, json);
+            eachDiffering(run, Located(a, b, ws, run, json, out _));
+            first ??= (run, json);
         }
-        return null;
+        return first is { } f ? Report(a, b, ws, f.Run, f.Json) : null;
+    }
+
+    /// <summary>The failure report of a differing run: shrunk, its differing locations and both sides' projection.</summary>
+    private static string Report(IDecisionPipeline a, IDecisionPipeline b, HarnessWorkspace ws, GenRun run, bool json)
+    {
+        var shrunk = GenShrinker.Shrink(run, r => Check(a, b, ws, r, json, out _).Count > 0);
+        var located = Located(a, b, ws, shrunk, json, out var projections);
+        var report = new StringBuilder();
+        report.Append($"{a.Name} and {b.Name} differ on {run.Label} (seed {run.Seed}); shrunk:\n").Append(shrunk.Describe());
+        report.Append("--- differing locations ---\n");
+        foreach (var line in located)
+            report.Append(line).Append('\n');
+        report.Append($"--- {a.Name}'s projection ---\n").Append(projections!.Value.A).Append('\n');
+        report.Append($"--- {b.Name}'s projection ---\n").Append(projections.Value.B).Append('\n');
+        return report.ToString();
     }
 
     /// <summary>

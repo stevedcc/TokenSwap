@@ -204,9 +204,11 @@ public class StderrTemplatesTests
                 f.Write("r.yaml", "flag: true\ntoken: \"\"  # tswap: s1\n");
                 f.Write("r.json", "{\"note\": \"\\ud800\"}");
                 f.Write("c.yaml", ConvertTests.EnvChart);
+                // Brief B6c (#580), item 3: a Kubernetes manifest's kind.
+                f.Write("k.yaml", "apiVersion: v1\nkind: Secret\n");
                 foreach (var (file, part) in new[]
                 {
-                    ("r.yaml", "nosuch@1"), ("r.yaml", "token@1"), ("r.yaml", "flag@1"), ("r.json", "note@1"),
+                    ("r.yaml", "nosuch@1"), ("r.yaml", "token@1"), ("r.yaml", "flag@1"), ("r.json", "note@1"), ("k.yaml", "kind@1"),
                     ("c.yaml", "services.app.environment[1]@1"), ("c.yaml", "services.app.environment[2]@1"),
                     ("c.yaml", "services.app.environment[0]@1"),
                 })

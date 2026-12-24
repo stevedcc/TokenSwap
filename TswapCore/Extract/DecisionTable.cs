@@ -73,16 +73,13 @@ internal readonly record struct ScalarDecision(ScannedScalar Scalar, ScalarFacts
 /// Brief B6b-2 (#580): a value scalar's judgement as data. Two lookups: the cell table (D6's table, one row per exclusion
 /// row and single hit) gives the cell, which <c>Detection.Outcome</c> turns into the cell's judgement; the override table
 /// decides the final judgement from the scalar's facts and that judgement, first matching row in order. Each row has a
-/// stable id, its source (the brief and decision that made it; <c>quirk</c> when no brief decided it on purpose) and its
-/// output.
+/// stable id, its source (the brief and decision that made it, the owner's of brief B6c included) and its output.
 /// </summary>
 internal static class DecisionTable
 {
+
     /// <summary>One cell of D6's table.</summary>
-    internal sealed record CellRow(string Id, TableRow Row, RuleHits Hit, TableCell Cell, string Source)
-    {
-        public bool IsQuirk => Source.Contains("quirk", StringComparison.Ordinal);
-    }
+    internal sealed record CellRow(string Id, TableRow Row, RuleHits Hit, TableCell Cell, string Source);
 
     /// <summary>
     /// One override row: its condition over the scalar facts and the run facts, the facts that condition reads (declared,
@@ -92,8 +89,6 @@ internal static class DecisionTable
     internal sealed record OverrideRow(string Id, string Source, string Output, IReadOnlyList<ScalarFacts> Reads,
         IReadOnlyList<RunFacts> RunReads, Func<ScalarFacts, RunFacts, bool> Condition, Func<Judgement?, Judgement> Decide)
     {
-        public bool IsQuirk => Source.Contains("quirk", StringComparison.Ordinal);
-
         public override string ToString() => $"OverrideRow({Id})";
     }
 
@@ -111,12 +106,9 @@ internal static class DecisionTable
 
     /// <summary>
     /// D6's table as data: 4 rows × 9 hits, no wildcard. Any other (row, hits) input (no hit, or several flags at once) is
-    /// silent (<see cref="Detection.CellOf"/>, the orchestrator's ruling in B6b-2's final review). The old switch's wildcard
-    /// arms gave other results there, for inputs no caller passes: 1006 of the 2048 (row, any combination of the 9 flags)
-    /// inputs differed from it, 503 of 512 under the built-in exclusion (it gave suspicious) and 503 of 512 under no exclusion
-    /// (converted), none under the other two rows. Brief B6b-3 (#580), item 1 decision 4: the Chosen column is converted in
-    /// every row (<see cref="Detection.Chosen"/> looks it up), which the old switch gave only under no exclusion, so 1009
-    /// differ: 1, 1, 504 and 503 (DecisionTableTests pins both).
+    /// silent (<see cref="Detection.CellOf"/>, the orchestrator's ruling in B6b-2's final review; DecisionTableTests pins
+    /// it). Brief B6b-3 (#580), item 1 decision 4: the Chosen column is converted in every row (<see cref="Detection.Chosen"/>
+    /// looks it up).
     /// </summary>
     internal static IReadOnlyList<CellRow> Cells { get; } =
     [
@@ -234,12 +226,12 @@ internal static class DecisionTable
     /// <summary>The setting row's scalar facts, which the revived and chosen-suggestion rows hold too.</summary>
     private static readonly ScalarFacts[] SettingReads = [ScalarFacts.HitsExactlyK, ScalarFacts.RowIsNone, ScalarFacts.SettingOutcome, ScalarFacts.IsSetting];
 
-    private const string SilencerQuirk = "quirk: ignores the exclusion row (override.setting requires none); the silencers' "
-        + "order is no brief's (B5g item 0 decided only that the first that holds is recorded)";
+    private const string SilencerDecided = "decided B6c row 13: the exclusion row isn't read (both routes are silent); row 14: "
+        + "the silencers' order only chooses the name -v records";
 
     /// <summary>One K-only silencer row: hits exactly K and its fact.</summary>
     private static OverrideRow Silencer(string silencer, ScalarFacts fact, string source) =>
-        new($"override.silence.{silencer}", source + "; " + SilencerQuirk, $"Judgement.Nothing with {{ Silencer = {silencer} }}",
+        new($"override.silence.{silencer}", source + "; " + SilencerDecided, $"Judgement.Nothing with {{ Silencer = {silencer} }}",
             [ScalarFacts.HitsExactlyK, fact], [],
             (f, _) => Has(f, ScalarFacts.HitsExactlyK) && Has(f, fact),
             _ => Silenced(silencer));
@@ -287,21 +279,20 @@ internal static class DecisionTable
             SettingReads, [],
             (f, _) => IsSettingRow(f),
             j => new Judgement(RuleHits.None, TableRow.None, TableCell.Silent, ItemAction.Setting, null, false) { StoredOutcome = j }),
-        new("override.reference", "B5b item 2; B5f item C.2; quirk: ignores the exclusion row (override.setting requires none), "
-            + "and comes before the silencers, so token_key: bearer, which holds both, is recorded as reference",
+        new("override.reference", "B5b item 2; B5f item C.2; decided B6c row 13: the exclusion row isn't read (both routes are "
+            + "silent); row 14: it comes before the silencers, so token_key: bearer is recorded as reference",
             "Judgement.Nothing with { Silencer = reference }",
             [ScalarFacts.HitsExactlyK, ScalarFacts.SecretReference, ScalarFacts.KeyInASecretName], [],
             (f, _) => Has(f, ScalarFacts.HitsExactlyK) && (Has(f, ScalarFacts.SecretReference) || Has(f, ScalarFacts.KeyInASecretName)),
             _ => Silenced(Silencers.Reference)),
         Silencer(Silencers.Placeholder, ScalarFacts.Placeholder, "B5b item 5"),
-        Silencer(Silencers.ConfigurationWord, ScalarFacts.ConfigurationWord, "B5b item 5; quirk: under a PIN word on the path "
-            + "override.setting is off (IsSetting), so a configuration word that is also a setting shape is silenced here"),
+        Silencer(Silencers.ConfigurationWord, ScalarFacts.ConfigurationWord, "B5b item 5; decided B6c: under a PIN word a "
+            + "configuration word that is also a setting shape is silenced here"),
         Silencer(Silencers.Count, ScalarFacts.Count, "B5b item 5"),
         Silencer(Silencers.Template, ScalarFacts.WholeTemplateAction, "B5f item E"),
         Silencer(Silencers.Duration, ScalarFacts.Duration, "B5f item D.1"),
         Silencer(Silencers.QuotedBoolean, ScalarFacts.QuotedBoolean, "B5f item D.3"),
-        new("override.keep", D6 + " (no override applies: the cell's judgement stands); quirk: a PIN word on the path switches "
-            + "override.setting off and count skips setting words, so totp.secret_size: 32 is converted",
+        new("override.keep", D6 + " (no override applies: the cell's judgement stands)",
             "the cell's judgement",
             [
                 ScalarFacts.HitsNone, ScalarFacts.HitsExactlyK, ScalarFacts.RowIsNone, ScalarFacts.SettingOutcome, ScalarFacts.IsSetting,

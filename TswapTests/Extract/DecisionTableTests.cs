@@ -69,37 +69,32 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
 
     /// <summary>
     /// Outside the 36 (row, single hit) pairs (no hit, or several flags at once) <see cref="Detection.CellOf"/> is silent:
-    /// the orchestrator's ruling in B6b-2's final review, keeping the brief's "keeps returning silent". That premise was
-    /// wrong: the old switch's wildcard arms gave other results for these inputs, which no caller passes (Judge looks up one
-    /// flag at a time). Against the frozen copy's switch, 1006 of the 2048 (row, any combination of the 9 flags) inputs
-    /// differed: 503 of 512 under the built-in exclusion (suspicious there) and 503 of 512 under no exclusion (converted).
-    /// Brief B6b-3 (#580), item 1 decision 4: the three Chosen cells that changed to converted (value, operator and built-in
-    /// exclusion) each add one input that differs from the old switch: 1 + 1 + 504 + 503 = 1009.
+    /// the orchestrator's ruling in B6b-2's final review. Every (row, any combination of the 9 flags) input outside the 36
+    /// cells is silent: 2048 inputs, 2012 outside. Brief B6c (#580), item 6: the frozen copy now holds the table too, so
+    /// this no longer counts differences from the old switch.
     /// </summary>
     [Fact]
-    public void CellOf_OutsideThe36_IsSilent_WhereTheOldSwitchsWildcardsWereNot()
+    public void CellOf_EveryInputOutsideThe36Cells_IsSilent()
     {
         var singles = Enum.GetValues<RuleHits>().Where(h => h is not RuleHits.None).ToHashSet();
-        var differ = new SortedDictionary<TableRow, int>();
         var inputs = 0;
+        var outside = 0;
         foreach (var row in Enum.GetValues<TableRow>())
         {
-            differ[row] = 0;
             for (var n = 0; n < 1 << singles.Count; n++)
             {
                 inputs++;
                 var hits = (RuleHits)n;
                 // RuleHits' flags are bits 0-8, so n runs over every combination of them.
-                if (!singles.Contains(hits))
-                    Assert.True(Detection.CellOf(row, hits) is TableCell.Silent, $"({row}, {hits}): {Detection.CellOf(row, hits)}");
-                if (Detection.CellOf(row, hits) != Harness.Frozen.Detection.CellOf(row, hits))
-                    differ[row]++;
+                if (singles.Contains(hits))
+                    continue;
+                outside++;
+                Assert.True(Detection.CellOf(row, hits) is TableCell.Silent, $"({row}, {hits}): {Detection.CellOf(row, hits)}");
             }
         }
-        output.WriteLine($"inputs {inputs}; differing from the old switch: {string.Join(", ", differ.Select(d => $"{d.Key} {d.Value}"))}");
+        output.WriteLine($"inputs {inputs}; outside the 36 cells {outside}, every one silent");
         Assert.Equal(2048, inputs);
-        Assert.Equal([1, 1, 504, 503], differ.Values);
-        Assert.Equal(1009, differ.Values.Sum());
+        Assert.Equal(2012, outside);
     }
 
     /// <summary>The YAML the allocation measurement judges: the probes' kinds of value, with and without hits.</summary>
@@ -166,7 +161,7 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
     /// decided by the override row the brief's precedence gives it.
     /// </summary>
     [Theory]
-    [InlineData("totp:\n  secret_size: 32\n", "totp.secret_size", "override.keep", "Converted hits=K row=None cell=Converted silencer=- stored=-")]
+    [InlineData("totp:\n  secret_size: 32\n", "totp.secret_size", "override.silence.count", "None hits=None row=None cell=Silent silencer=count stored=-")]
     [InlineData("secret_size: 32\n", "secret_size", "override.setting", "Setting hits=None row=None cell=Silent silencer=- stored=Converted")]
     [InlineData("password_ttl: 30s\n", "password_ttl", "override.setting", "Setting hits=None row=None cell=Silent silencer=- stored=Converted")]
     [InlineData("password_delay: 30s\n", "password_delay", "override.silence.duration", "None hits=None row=None cell=Silent silencer=duration stored=-")]
@@ -247,11 +242,11 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
     private static bool NamesABrief(string source) => System.Text.RegularExpressions.Regex.IsMatch(source, @"\b[TB][0-9]+[a-z]?\b");
 
     /// <summary>
-    /// Every combination of every fact is decided by a row whose source names a brief or by a quirk row, never by the
-    /// fall-through; the combinations each quirk row decides are counted.
+    /// Every combination of every fact is decided by a row whose source names a brief, never by the fall-through; the
+    /// combinations each row decides are counted. Brief B6c (#580), item 5: no source holds a quirk any more.
     /// </summary>
     [Fact]
-    public void EveryCombinationOfFacts_IsDecidedByABriefsOrAQuirkRow_NeverTheFallThrough()
+    public void EveryCombinationOfFacts_IsDecidedByABriefsRow_NeverTheFallThrough()
     {
         var byRow = new Dictionary<string, int>(StringComparer.Ordinal);
         var wrong = new List<string>();
@@ -263,17 +258,18 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
             byRow[row.Id] = byRow.GetValueOrDefault(row.Id) + 1;
             if (row.Id == "override.fall-through")
                 wrong.Add($"{facts}; {run}: the fall-through");
-            else if (!NamesABrief(row.Source) && !row.IsQuirk)
-                wrong.Add($"{facts}; {run}: {row.Id}, whose source names no brief and is no quirk");
+            else if (!NamesABrief(row.Source))
+                wrong.Add($"{facts}; {run}: {row.Id}, whose source names no brief");
         }
         output.WriteLine($"fact combinations: {count} (2^{FactCount}: {Facts.Length} scalar facts, {RunFactsAll.Length} run facts)");
         foreach (var row in DecisionTable.Overrides)
-            output.WriteLine($"  {byRow.GetValueOrDefault(row.Id)} x {row.Id}{(row.IsQuirk ? " (quirk)" : "")}");
+            output.WriteLine($"  {byRow.GetValueOrDefault(row.Id)} x {row.Id}");
         Assert.Equal(1 << FactCount, count);
         Assert.Equal(131_072, count);
         Assert.True(wrong.Count == 0, $"{wrong.Count} combinations:\n" + string.Join("\n", wrong.Take(50)));
         Assert.Equal(DecisionTable.Overrides.Count, DecisionTable.Overrides.Select(r => r.Id).Distinct().Count());
         Assert.Equal("override.fall-through", DecisionTable.Overrides[^1].Id);
+        Assert.DoesNotContain(DecisionTable.Overrides, r => r.Source.Contains("quirk", StringComparison.Ordinal));
     }
 
     /// <summary>Every fact is read by at least one row's condition (a new fact with no row fails).</summary>
@@ -322,8 +318,8 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
 
     /// <summary>
     /// The cell table holds exactly one entry for every (<see cref="TableRow"/>, single <see cref="RuleHits"/>) pair (a new
-    /// hit or row with no entry fails), each with a unique id, a source naming a brief or a quirk mark. Brief B6b-3 (#580),
-    /// item 1 decision 4: the Chosen column is no longer a quirk (<see cref="Detection.Chosen"/> looks it up), and no cell is.
+    /// hit or row with no entry fails), each with a unique id and a source naming a brief. Brief B6b-3 (#580), item 1
+    /// decision 4: the Chosen column is looked up (<see cref="Detection.Chosen"/>); brief B6c (#580), item 5: no source holds a quirk.
     /// </summary>
     [Fact]
     public void TheCellTable_HasExactlyOneEntryPerRowAndSingleHit()
@@ -335,10 +331,10 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
                 wrong.Add($"({row}, {hit}): {n} entries");
         foreach (var c in DecisionTable.Cells.Where(c => !pairs.Contains((c.Row, c.Hit))))
             wrong.Add($"{c.Id}: ({c.Row}, {c.Hit}) is no (row, single hit) pair");
-        foreach (var c in DecisionTable.Cells.Where(c => !NamesABrief(c.Source) && !c.IsQuirk))
-            wrong.Add($"{c.Id}: its source names no brief and is no quirk");
-        foreach (var c in DecisionTable.Cells.Where(c => c.IsQuirk))
-            wrong.Add($"{c.Id}: quirk {c.IsQuirk}");
+        foreach (var c in DecisionTable.Cells.Where(c => !NamesABrief(c.Source)))
+            wrong.Add($"{c.Id}: its source names no brief");
+        foreach (var c in DecisionTable.Cells.Where(c => c.Source.Contains("quirk", StringComparison.Ordinal)))
+            wrong.Add($"{c.Id}: its source holds a quirk");
         foreach (var c in DecisionTable.Cells.Where(c => c.Hit is RuleHits.Chosen && (c.Source != "B5d decision 4" || c.Cell is not TableCell.Converted)))
             wrong.Add($"{c.Id}: {c.Cell}, source {c.Source}");
         output.WriteLine($"cell table: {DecisionTable.Cells.Count} entries for {pairs.Count} pairs");
