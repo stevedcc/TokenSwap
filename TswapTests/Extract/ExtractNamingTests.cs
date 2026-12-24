@@ -235,6 +235,34 @@ public class ExtractNamingTests
         Assert.Equal(expected, r.Matches("grafana.ini"));
     }
 
+    /// <summary>
+    /// Brief B6d (#580), item 1: a short-inner member is plain. Of 4 to 7 characters it matches a non-ordinary component in
+    /// its base64 form; under 4 it has no encoded forms; neither matches an ordinary key segment.
+    /// </summary>
+    [Fact]
+    public void ShortInnerMembers_ArePlain()
+    {
+        // base64 of "hunterx" is aHVudGVyeA==, base64url aHVudGVyeA; of "Q7z" UTd6.
+        var four = new OutputRedaction([], [], shortInner: ["hunterx"]);
+        Assert.True("[key]" == KP(four, P("x1aHVudGVyeA")), "4 to 7: the base64 form in a non-ordinary component");
+        Assert.True("[key]" == KP(four, P("x1hunterx")), "4 to 7: itself in a non-ordinary component");
+        Assert.True("hunterxUser.password" == KP(four, P("hunterxUser", "password")), "4 to 7: an ordinary key segment");
+        Assert.True("hunterxuser-password" == NP(four, P("hunterxUser", "password")), "4 to 7: an ordinary name part");
+        var three = new OutputRedaction([], [], shortInner: ["Q7z"]);
+        Assert.True("x1UTd6" == KP(three, P("x1UTd6")), "under 4: no base64 form");
+        Assert.True("[key]" == KP(three, P("x1Q7z")), "under 4: itself in a non-ordinary component");
+        var letters = new OutputRedaction([], [], shortInner: ["abc"]);
+        Assert.True("abcUser.password" == KP(letters, P("abcUser", "password")), "under 4: an ordinary key segment");
+        Assert.True("abcuser-password" == NP(letters, P("abcUser", "password")), "under 4: an ordinary name part");
+        // Spelled across ordinary segments, it prints (the brief's known consequence 4).
+        var across = new OutputRedaction([], [], shortInner: ["db.pass"]);
+        Assert.True("db.pass" == KP(across, P("db", "pass")), "across ordinary segments: the key path");
+        Assert.True("db-pass" == NP(across, P("db", "pass")), "across ordinary segments: the name parts");
+        // A text that is also a secret member is secret (_plain.RemoveAll(_secret)).
+        var both = new OutputRedaction(["hunterx"], [], shortInner: ["hunterx"]);
+        Assert.True("[key].password" == KP(both, P("hunterxUser", "password")), "also secret: secret wins");
+    }
+
     /// <summary>Brief B5a, Task 2, D3 rule 3 on its own: the raw pair name is asked of the (case-sensitive) vault check.</summary>
     [Fact]
     public void PairName_HoldingAStoredValue_GivesThePositionalName()

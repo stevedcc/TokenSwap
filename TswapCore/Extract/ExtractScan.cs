@@ -288,12 +288,13 @@ public static class ExtractScan
         var s = new List<string>();
         var n = new List<string>();
         var shortS = new List<string>();
+        var shortInner = new List<string>();
         var quiet = new List<string>();
         var raw = new List<RawItem>();
         foreach (var file in judged)
-            Collect(file, s, shortS, n, quiet, raw);
+            Collect(file, s, shortS, shortInner, n, quiet, raw);
 
-        var redaction = new OutputRedaction(s, n, ReferenceEquals(vault, ExtractVault.Empty) ? null : vault.ContainsStored, quiet, shortS);
+        var redaction = new OutputRedaction(s, n, ReferenceEquals(vault, ExtractVault.Empty) ? null : vault.ContainsStored, quiet, shortS, shortInner);
         var items = new List<ExtractItem>();
         var names = new Dictionary<string, Named>(StringComparer.Ordinal);
         var taken = new HashSet<string>(vault.LiveNames, StringComparer.Ordinal);
@@ -767,7 +768,13 @@ public static class ExtractScan
     }
 
     /// <summary>A read file's judgements: its scalars (keys and values) in file order, and its suspicious comments.</summary>
-    private sealed record FileJudgement(InputEntry Entry, List<ScalarJudgement> Scalars, List<(ScannedComment Comment, CommentJudgement Judged)> Comments);
+    /// <remarks>
+    /// Brief B6d (#580): <paramref name="ShortInner"/> holds the member-only judgements whose text is short-inner (every
+    /// inner value it is a copy of is short once unwrapped); <see cref="Collect"/> hands their texts to OutputRedaction as
+    /// plain members.
+    /// </remarks>
+    private sealed record FileJudgement(InputEntry Entry, List<ScalarJudgement> Scalars, List<(ScannedComment Comment, CommentJudgement Judged)> Comments,
+        IReadOnlySet<ScalarJudgement> ShortInner);
 
     /// <summary>Judges one read file's scalars, keys and comments (the first judgement, before the run-wide F pass).</summary>
     private static FileJudgement JudgeFile(InputEntry entry, DetectionRules rules)
@@ -776,6 +783,7 @@ public static class ExtractScan
         var secrets = Detection.SecretDocuments(result);
         var counts = new Dictionary<(int, string), int>();
         var scalars = new List<ScalarJudgement>();
+        var shortInner = new HashSet<ScalarJudgement>();
         foreach (var scalar in result.Scalars)
         {
             // Brief B5c (#557 finding 3), D3: a Compose list entry is judged, and its duplicate counted, as its mapping form.
@@ -786,7 +794,8 @@ public static class ExtractScan
             // Brief B5c (#557 finding 5), D5: a literal or folded block that reads as configuration with a secret-named key
             // is one suspicious item; its inner values join S through member-only key judgements (and their copies).
             // Brief B6c (#580), item 4: a block a rule already judges (stored, left in place as a block) is read too; its
-            // inner values join S the same way, and its own judgement doesn't change.
+            // inner values join S the same way, and its own judgement doesn't change. Brief B6d (#580), the owner's
+            // decision of 2026-12-23: a short inner value and its copies join the plain short-inner list instead (below).
             var inner = (IReadOnlyList<string>)[];
             if (!judged.IsKey && entry.Format is InputFormat.Yaml && entry.YamlText is { } yamlText
                 && judged.Style is ScannedStyle.Literal or ScannedStyle.Folded && EmbeddedConfig.Judge(judged, yamlText, rules) is (true, var values))
@@ -797,11 +806,30 @@ public static class ExtractScan
             }
             scalars.Add(new ScalarJudgement(judged, context, rules, judgement) { Duplicate = duplicate });
             var member = new Judgement(RuleHits.V, TableRow.None, TableCell.Silent, ItemAction.None, null, false);
-            // Brief B5e (#557) item 1, the owner's decision of 2026-12-14: every inner value and copy joins S, whatever its
-            // length; Collect hands one shorter than 4 characters to OutputRedaction without its encoded forms.
-            foreach (var text in inner.SelectMany(v => ValueShapes.Copies(v).Select(c => c.Text))
-                         .Where(t => t.Length > 0).Distinct(StringComparer.Ordinal))
-                scalars.Add(new ScalarJudgement(judged with { IsKey = true, Value = text }, null, rules, member) { MemberOnly = true });
+            // Brief B5e (#557) item 1, the owner's decision of 2026-12-14: every inner value and copy joins the redaction,
+            // whatever its length. Brief B6d (#580), the owner's decision of 2026-12-23: a text is short-inner (a plain
+            // member, which doesn't hide an ordinary key name) when every inner value it is a copy of is short once
+            // unwrapped (ShortValues.IsShortOrNumeric); a copy of any long inner value is secret, whatever its own length.
+            var texts = new List<string>();
+            var longCopies = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var value in inner)
+            {
+                var isLong = !ShortValues.IsShortOrNumeric(Unwrapped(value));
+                foreach (var text in ValueShapes.Copies(value).Select(c => c.Text).Where(t => t.Length > 0))
+                {
+                    if (!texts.Contains(text, StringComparer.Ordinal))
+                        texts.Add(text);
+                    if (isLong)
+                        longCopies.Add(text);
+                }
+            }
+            foreach (var text in texts)
+            {
+                var memberOnly = new ScalarJudgement(judged with { IsKey = true, Value = text }, null, rules, member) { MemberOnly = true };
+                scalars.Add(memberOnly);
+                if (!longCopies.Contains(text))
+                    shortInner.Add(memberOnly);
+            }
         }
         var comments = new List<(ScannedComment, CommentJudgement)>();
         // Brief B5b (#557), item 8: the file's comments judged together (an own-line PEM header needs a body in its block).
@@ -810,7 +838,19 @@ public static class ExtractScan
             if (judged.Suspicious)
                 comments.Add((comment, judged));
         }
-        return new FileJudgement(entry, scalars, comments);
+        return new FileJudgement(entry, scalars, comments, shortInner);
+    }
+
+    /// <summary>
+    /// Brief B6d (#580): an inner value as its length is judged: surrounding whitespace and line breaks trimmed, then one
+    /// pair of matching <c>"</c> or <c>'</c> removed, then trimmed again (<c>"  root  "</c> is <c>root</c>).
+    /// </summary>
+    private static string Unwrapped(string value)
+    {
+        var trimmed = value.Trim();
+        if (trimmed.Length >= 2 && trimmed[0] is '"' or '\'' && trimmed[^1] == trimmed[0])
+            trimmed = trimmed[1..^1].Trim();
+        return trimmed;
     }
 
     /// <summary>
@@ -913,9 +953,12 @@ public static class ExtractScan
 
     /// <summary>
     /// The run's raw items and S, N and quiet members from one file's judgements (brief B5a, D2: a value with a hit goes
-    /// into S when its judgement is an item, into the quiet list otherwise, each with the same additions).
+    /// into S when its judgement is an item, into the quiet list otherwise, each with the same additions). Brief B6d
+    /// (#580), the owner's decision of 2026-12-23: an embedded block's short-inner member texts go into the short-inner
+    /// list (plain members), a long inner value's copies into S (shorter than 4 characters: the short list).
     /// </summary>
-    private static void Collect(FileJudgement file, List<string> s, List<string> shortS, List<string> n, List<string> quiet, List<RawItem> raw)
+    private static void Collect(FileJudgement file, List<string> s, List<string> shortS, List<string> shortInner, List<string> n, List<string> quiet,
+        List<RawItem> raw)
     {
         var entry = file.Entry;
         var fileItems = new List<RawItem>();
@@ -925,9 +968,12 @@ public static class ExtractScan
             var judgement = j.Judgement;
             if (scalar.IsKey)
             {
-                // Brief B5e (#557) item 1: an embedded block's member text shorter than 4 characters goes to the short list.
+                // Brief B6d (#580), the owner's decision of 2026-12-23: an embedded block's short-inner member text goes to
+                // the plain short-inner list. Brief B5e (#557) item 1: a copy of a long inner value shorter than 4
+                // characters goes to the short list (secret, without its encoded forms).
                 if (judgement.Hits is not RuleHits.None && scalar.Value is { Length: > 0 } text)
-                    (j.MemberOnly && text.Length < OutputRedaction.ShortMemberLength ? shortS : s).Add(text);
+                    (j.MemberOnly && file.ShortInner.Contains(j) ? shortInner
+                        : j.MemberOnly && text.Length < OutputRedaction.ShortMemberLength ? shortS : s).Add(text);
                 if (judgement.IsItem)
                     fileItems.Add(new(entry, ItemSource.Key, scalar.Line, scalar.Column, scalar.Path, scalar.Document, j.Duplicate, judgement,
                         scalar.Value, scalar, scalar.Start) { StoredValue = scalar.Value });

@@ -1355,7 +1355,8 @@ or folded block that reads as configuration (YAML, INI, properties, an embedded 
 name a secret, such as an `extraEnv: |` block with a `- name: …_PASSWORD` entry: one item at the block's line, named
 by the outer key only. Nothing in it is stored, and its text (inner keys and values) is never printed; move its
 secrets out by hand and run extract again. Its inner values are redacted wherever they appear in a key path or name,
-even a short one, so a very short value can redact more than itself (an inner value `x` redacts `extraConfig`). A
+except that an inner value shorter than 8 characters or all digits does not hide an ordinary key name (an inner value
+`root` leaves `rootUser` readable); it is still redacted in any other key (`root9`, `my_root_1`). A
 placeholder inner value (`-`, `***`) counts for nothing and is not redacted. A block whose text a value rule already matches (`password=v`) is left in
 place, `block`, as before, and its inner values that count are redacted the same way (a key elsewhere
 equal to one prints as `[key]`, a name made from it as `key`, the advice says to move the value out by hand, and a
@@ -1555,8 +1556,9 @@ unset it (see [security-model.md](security-model.md#settings-attached-at-fill-ti
 **No value is printed.** No report line, `--json` field, warning or error holds a detected value, a derived form of
 one or the rule that matched (only `capability-url` is named). A key, path part or name that holds a value this run
 treats as secret (one it stores, leaves in place or flags, or a stored vault value) is printed as `[key]` (a name part
-as `key`), at any length; a key that holds any other value of the file as a whole word is printed that way too, unless
-the key is an ordinary key name: at most 40 ASCII letters with single `.`, `_` or `-` between, such as `grafana.ini`.
+as `key`), at any length, except a short inner value of a text block in an ordinary key name (below); a key that holds
+any other value of the file as a whole word is printed that way too, unless the key is an ordinary key name: at most
+40 ASCII letters with single `.`, `_` or `-` between, such as `grafana.ini`.
 What can still show, by design: an undetected secret glued inside a longer key word (`xhunter2y` beside
 `note: hunter2`); a value that spans a position or generated text (`items3` across `items[3]`); text tswap writes
 itself (a line number, a count, a fixed word or a name's hash) that happens to spell a value; a key holding a value in
@@ -1567,7 +1569,10 @@ that an ordinary key's text or name form spells (`grafana.ini` beside `nameOverr
 64 letters and digits with `.`, `_` or `-` between that is itself an undetected secret, which is printed in the name
 of the `value` beside it; an undetected or silenced value spelled across two or more key segments of which at least
 one is an ordinary key, mixed or all ordinary (`db.pass` beside keys `db` and `pass`), which is printed in the path and
-the name; and file and folder names, which are printed as they are.
+the name; an inner value of a text block shorter than 8 characters or all digits (`root` in `wsrep_sst_auth="root:"`)
+that an ordinary key name holds or that ordinary keys spell together (`rootUser`, `db.pass` beside an inner value
+`db.pass`), which is printed in the path and the name, and in the name of the `value` beside a sibling `name:` or `key:`
+that is an ordinary key holding it (`DB_ROOT_PASSWORD`); and file and folder names, which are printed as they are.
 
 **The report and `--json`.** Each file with something to say gets a block (`✓` would convert, `⚠` left in place, `?`
 suspicious), then the summary, a warning when the files are in a git work tree (rewriting them doesn't remove the
