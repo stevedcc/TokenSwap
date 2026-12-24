@@ -13,8 +13,10 @@ edits, and [FrozenCopyTests](../FrozenCopyTests.cs) proves it on every run that 
 
 ## The base
 
-`7aef586a3631e701d47c63c5c57371874d601ac7` (brief B6c's final-review fix commit, the commit before its last re-freeze;
-`FrozenCopy.Base` in [FrozenCopy.cs](../FrozenCopy.cs)). B6c's item 6 first re-froze from its item 5
+`1059f4200c97ddfb34febe70d2e5aa043c648154` (brief B6d's item 1, which changed `ExtractScan.cs`: an embedded block's short inner value is a plain member;
+`FrozenCopy.Base` in [FrozenCopy.cs](../FrozenCopy.cs)). Brief B6d's item 3 re-froze from it:
+[docs/briefs/b6d-short-inner-values.md](../../../../docs/briefs/b6d-short-inner-values.md). Before it, B6c re-froze from
+its final-review fix commit (`7aef586a3631e701d47c63c5c57371874d601ac7`), and B6c's item 6 first from its item 5
 (`490cedb0ae895354a1ba3f971264cffc6a03766d`); B6b-1's copy was made from `e3b454c2b3e0503a6e07c7ef1d8f106d100d197b`,
 the branch point of B6b-1.
 
@@ -30,7 +32,7 @@ the copies):
 | [Detection.cs](Detection.cs) | `TswapCore/Extract/Detection.cs` | 478 | 367 |
 | [Exclusions.cs](Exclusions.cs) | `TswapCore/Extract/Exclusions.cs` | 329 | 331 |
 | [SettingShapes.cs](SettingShapes.cs) | `TswapCore/Extract/SettingShapes.cs` | 675 | 658 |
-| [ExtractScan.cs](ExtractScan.cs) | `TswapCore/Extract/ExtractScan.cs` | 1031 | 795 |
+| [ExtractScan.cs](ExtractScan.cs) | `TswapCore/Extract/ExtractScan.cs` | 1077 | 841 |
 | [ExtractConversion.cs](ExtractConversion.cs) | `TswapCore/Extract/ExtractConversion.cs` | 233 | 236 |
 | [EnvEntries.cs](EnvEntries.cs) | `TswapCore/Extract/EnvEntries.cs` | 130 | 132 |
 | [ElsewhereScan.cs](ElsewhereScan.cs) | `TswapCore/Extract/ElsewhereScan.cs` | 242 | 245 |
@@ -68,7 +70,7 @@ them and shared code consumes them. Lines at the base, doc comment included (`Fr
 | ExtractScan.cs | `WouldAttach` | 170-174 |
 | ExtractScan.cs | `ExtractScanResult` | 176-197 |
 | ExtractScan.cs | `ExtractScan.JudgedFile` (nested) | 216-221 |
-| ExtractScan.cs | `ExtractScan.ScalarJudgement` (nested) | 729-767 |
+| ExtractScan.cs | `ExtractScan.ScalarJudgement` (nested) | 730-768 |
 | SettingShapes.cs | `SettingShapes.Target` (nested) | 184-194 |
 | SettingShapes.cs | `SettingShapes.AttachVerdict` (nested) | 196-204 |
 | DecisionTable.cs | `ScalarFacts` | 3-38 |
@@ -249,11 +251,11 @@ differential.
 
 | Blind spot | Why the differential is silent | Covered today by |
 |------------|--------------------------------|------------------|
-| The real run's settle block (`ExtractScan.cs:399-428`: `AttachTentatively`, `AttachFields.Plan`, the revert) | the harness scans dry runs only | `AttachRunTests` (`Attaches`, `ValueChanged`, `OtherVaultKey`, `NeverSuggest_BlocksEvenWithTheRightMac`), `AttachFieldsTests`, `AttachMacTests`, `ExtractRealRunTests`, `ExtractRealRunInvariantTests`, `ExtractJsonRealRunInvariantTests` |
-| `AttachFields.Withdraw` (`:446`) | `Attached` items never occur in a dry run | `AttachRunTests.ElsewhereInAttachedSpan_Drops`, `AttachRunTests.AWeakPlannedValue_InAttachedSpan_StillDrops` |
+| The real run's settle block (`ExtractScan.cs:400-429`: `AttachTentatively`, `AttachFields.Plan`, the revert) | the harness scans dry runs only | `AttachRunTests` (`Attaches`, `ValueChanged`, `OtherVaultKey`, `NeverSuggest_BlocksEvenWithTheRightMac`), `AttachFieldsTests`, `AttachMacTests`, `ExtractRealRunTests`, `ExtractRealRunInvariantTests`, `ExtractJsonRealRunInvariantTests` |
+| `AttachFields.Withdraw` (`:447`) | `Attached` items never occur in a dry run | `AttachRunTests.ElsewhereInAttachedSpan_Drops`, `AttachRunTests.AWeakPlannedValue_InAttachedSpan_StillDrops` |
 | The real-run refusal without a vault (`:226-227`) | dry runs only | none found by name: the command always passes the vault |
 | Attach entries and operator attach rules: verdicts under an entry, `ExtractConversion.NamedVerdicts`, `SettingShapes.LocationVerdict` | the generator writes no attach entry (`SimVault.cs:86` throws) | `ConvertTests` (`AnAttachEntry_AtAConvertedSuggestion_ConvertOption`, `AnExcludedShapeUnderAnEntry_IsConverted_TheEntrysNoteStays`, `ANonSuggestionUnderAnEntry_ConvertedByLocation_KeepsTodaysNote`, `AMarkerTextValue_NamedUnderAnotherVerdict_KeepsTheNote_NoField`), `AttachLocationReadTests`, `AttachReportTests`, `AttachPolicyTests` |
-| The `-v` explanation (`ExtractScan.cs:502-610`), with the rows it names (`Deciders`, the rows' ids and sources) | the projection reads only a silenced value's hits, row and silencer, and strips `why` and `silenced` | `ExplainTests`, `DeciderPropertyTests`, `DecisionRowTests`, the `-v` goldens |
+| The `-v` explanation (`ExtractScan.cs:503-611`), with the rows it names (`Deciders`, the rows' ids and sources) | the projection reads only a silenced value's hits, row and silencer, and strips `why` and `silenced` | `ExplainTests`, `DeciderPropertyTests`, `DecisionRowTests`, the `-v` goldens |
 | Markers: the `marker-text` reason (`Detection.cs:298-299`), `SettingShapes.Markers` and `MarkerOf`, the elsewhere scan's marker spans, the JSON-marker exclusion | the generator writes no `# tswap:` | `DetectionTests.MarkerStrings_AreDetected_WhereNotJsonMarkers`, `DetectionTests.Outcomes_InD6sOrder`, `SettingShapesTests.Targets`, `SettingShapesTests.TheStem_PicksItsTargets`, `ElsewhereTests.MarkerSpanSkipped`, `ElsewhereJsonTests.MarkerSpanSkipped`, `ElsewhereJsonTests.MarkerSpanSkipped_OnlyJsonWord`, `ExtractJsonPlanTests` (`ExistingMarkerUntouched`, `MalformedExistingMarker`, `StrayMarkerText`), `RuleFTests`, `SettingNotStoredTests` |
 | What the projection excludes or samples: names, IDs, `why` and `silenced` text, line order, `Records`, `Rewrites`, `Planned`, `Attached`; `Notes` and `WouldAttach` only through `--json` on every 10th run; `PipelineOutcome.Warnings` never | the projection's format ([Projection.cs](../Projection.cs)) | `ExtractNamingTests`, `ExtractPlanTests`, `ExtractJsonPlanTests`, `ExtractCommandTests`, `AttachReportTests`, `ExplainTests`, `DetectionRulesFileTests` (warnings) |
 | Off Unix: `--convert` by location is POSIX-only (#593), so Windows legs don't compare `AtLocation`, `IsEntry`, `ScalarAt` | the off-Unix corpus has no full location | the Unix legs (the off-Unix corpus is also run there); `ConvertTests`' `[UnixTheory]` location cases (`AFullLocation_*`) |
@@ -276,7 +278,7 @@ By hand, from the repository root:
 ```bash
 TSWAP_TEST_KEY=$(openssl rand -hex 32) dotnet test TswapTests/TswapTests.csproj --filter "FullyQualifiedName~FrozenCopyTests"
 # or one file's edits, as a diff:
-git show 7aef586a3631e701d47c63c5c57371874d601ac7:TswapCore/Extract/ExtractScan.cs | diff - TswapTests/Extract/Harness/Frozen/ExtractScan.cs
+git show 1059f4200c97ddfb34febe70d2e5aa043c648154:TswapCore/Extract/ExtractScan.cs | diff - TswapTests/Extract/Harness/Frozen/ExtractScan.cs
 ```
 
 ## The re-copy procedure
