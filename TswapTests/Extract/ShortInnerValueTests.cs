@@ -244,16 +244,19 @@ public sealed class ShortInnerValueTests
     /// <summary>
     /// The final review's row: a long inner value's copy shorter than 4 characters keeps the short list's route
     /// (ExtractScan.Collect's <c>shortS</c>): secret, without its encoded forms. <c>%61%62%63</c> decodes to <c>abc</c>: a
-    /// non-ordinary key holding <c>abc</c> is <c>[key]</c>; one holding its base64 form <c>YWJj</c> prints as itself.
+    /// non-ordinary key holding <c>abc</c> is <c>[key]</c>; one holding its base64 form <c>YWJj</c> prints as itself; and,
+    /// since the copy is secret, not plain, an ordinary key holding it (<c>abcUser</c>) is <c>[key]</c> too.
     /// </summary>
     [Fact]
     public void ALongValuesCopyUnderFourCharacters_IsSecret_WithoutItsEncodedForms()
     {
         using var f = new ScanFixture();
-        var yaml = $"configuration: |\n  [db]\n  user = app\n  password = %61%62%63\nother:\n  x1abc_password: {V}\n  x1YWJj_password: {V2}\n";
+        var yaml = $"configuration: |\n  [db]\n  user = app\n  password = %61%62%63\nother:\n  x1abc_password: {V}\n  x1YWJj_password: {V2}\nabcUser:\n  password: {V3}\n";
         var scan = DryRun(f, yaml, "short copy");
         Hidden(scan, 6, "other.[key]", "abc", "short copy, x1abc");
         Printed(scan, 7, "other.x1YWJj_password", "-other-x1ywjj_password", "short copy, x1YWJj");
+        // Secret, not plain: an ordinary key holding the copy is hidden too.
+        Hidden(scan, 9, "[key].password", "abc", "short copy, abcUser");
     }
 
     /// <summary>Row q: a text that is a copy of a long inner value is secret, whatever its other parents.</summary>
