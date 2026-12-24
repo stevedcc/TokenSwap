@@ -149,6 +149,7 @@ public sealed class ShortInnerValueTests
         var real = f.Run("--json", "values.yaml");
         ExtractVaultTests.NoValue(real, "h, real run", Values);
         var item = ScanFixture.Items(JsonDocument.Parse(real.Out).RootElement).Single(i => i.GetProperty("line").GetInt32() == 6);
+        Assert.True(S(item, "keyPath") == "rootUser.password", $"h: key path {S(item, "keyPath")}");
         Assert.True(S(item, "name") is { } name && name.EndsWith("-rootuser-password", StringComparison.Ordinal), $"h: name {S(item, "name")}");
         Assert.Contains(AttachRunTests.Names(f), n => n.EndsWith("-rootuser-password", StringComparison.Ordinal));
     }
@@ -205,6 +206,7 @@ public sealed class ShortInnerValueTests
         using var f = new ScanFixture();
         var scan = DryRun(f, Flagged("hunterx") + $"env:\n  - name: DB_HUNTERX_PASSWORD\n    value: {V}\n", "m");
         var item = ItemAt(scan, 7, "m");
+        Assert.True(S(item, "keyPath") == "env[0].value", $"m: key path {S(item, "keyPath")}");
         Assert.True(S(item, "name") is { } name && name.EndsWith("-env-db_hunterx_password", StringComparison.Ordinal), $"m: name {S(item, "name")}");
     }
 
@@ -219,6 +221,7 @@ public sealed class ShortInnerValueTests
         var yaml = block + $"env:\n  - name: {pairName}\n    value: {Ghp}\n";
         var scan = DryRun(f, yaml, row);
         var item = ItemAt(scan, 7, row);
+        Assert.True(S(item, "keyPath") == "env[0].value", $"{row}: key path {S(item, "keyPath")}");
         Assert.True(S(item, "name") is { } name && name.EndsWith("-0-value", StringComparison.Ordinal), $"{row}: name {S(item, "name")}");
         Assert.All(ScanFixture.Items(scan.Report), i => Assert.False(S(i, "name") is { } n && n.Contains(word, StringComparison.OrdinalIgnoreCase), $"{row}: a name holds {word}"));
         var real = f.Run("values.yaml");
@@ -236,6 +239,21 @@ public sealed class ShortInnerValueTests
         using var f = new ScanFixture();
         var scan = DryRun(f, Mariadb + $"{key}:\n  password: {V}\n", "o " + key);
         Printed(scan, 6, keyPath, nameEnd, "o " + key);
+    }
+
+    /// <summary>
+    /// The final review's row: a long inner value's copy shorter than 4 characters keeps the short list's route
+    /// (ExtractScan.Collect's <c>shortS</c>): secret, without its encoded forms. <c>%61%62%63</c> decodes to <c>abc</c>: a
+    /// non-ordinary key holding <c>abc</c> is <c>[key]</c>; one holding its base64 form <c>YWJj</c> prints as itself.
+    /// </summary>
+    [Fact]
+    public void ALongValuesCopyUnderFourCharacters_IsSecret_WithoutItsEncodedForms()
+    {
+        using var f = new ScanFixture();
+        var yaml = $"configuration: |\n  [db]\n  user = app\n  password = %61%62%63\nother:\n  x1abc_password: {V}\n  x1YWJj_password: {V2}\n";
+        var scan = DryRun(f, yaml, "short copy");
+        Hidden(scan, 6, "other.[key]", "abc", "short copy, x1abc");
+        Printed(scan, 7, "other.x1YWJj_password", "-other-x1ywjj_password", "short copy, x1YWJj");
     }
 
     /// <summary>Row q: a text that is a copy of a long inner value is secret, whatever its other parents.</summary>

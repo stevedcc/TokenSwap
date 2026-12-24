@@ -1359,8 +1359,9 @@ except that an inner value shorter than 8 characters or all digits does not hide
 `root` leaves `rootUser` readable); it is still redacted in any other key (`root9`, `my_root_1`). A
 placeholder inner value (`-`, `***`) counts for nothing and is not redacted. A block whose text a value rule already matches (`password=v`) is left in
 place, `block`, as before, and its inner values that count are redacted the same way (a key elsewhere
-equal to one prints as `[key]`, a name made from it as `key`, the advice says to move the value out by hand, and a
-setting under such a key is still listed with its rule withheld). A mapping key
+equal to one prints as `[key]` and a name made from it as `key`, unless the key is an ordinary key name and the inner
+value is shorter than 8 characters or all digits, as above; either way the advice says to move the value out by hand,
+and a setting under such a key is still listed with its rule withheld). A mapping key
 with a secret's shape (`ghp_…: x`) is listed as left in place: it would be stored, but a marker can't replace a key.
 
 **What exclusions do.** A reference (`${VAR}`, `{{ .Values.x }}`, `vault:…`, `ref+…://…`), an empty value, a YAML

@@ -210,7 +210,7 @@ public sealed class EmbeddedConfigTests
     /// itself can't be checked as text in JSON output, so the block also holds the short <c>Q7z</c>).
     /// </summary>
     [Fact]
-    public void AShortInnerValue_JoinsSWithoutItsEncodedForms()
+    public void AShortInnerValue_IsRedactedWithoutItsEncodedForms()
     {
         using var f = new ScanFixture();
         var yaml = "configuration: |\n  [db]\n  user = app\n  password = \"\n  token = Q7z\n" +
