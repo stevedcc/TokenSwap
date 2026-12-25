@@ -149,7 +149,7 @@ public sealed class EmbeddedConfigTests
     {
         var read = YamlScalarReader.Read(yaml);
         var block = read.Scalars.Single(s => !s.IsKey);
-        var (flag, values) = EmbeddedConfig.Judge(block, yaml, new DetectionRules());
+        var (flag, values) = EmbeddedConfig.Judge(block, yaml, ExtractRules.BuiltIn);
         Assert.False(flag);
         Assert.Empty(values);
         using var f = new ScanFixture();

@@ -336,7 +336,7 @@ public static class SettingShapes
             var marker = MarkerOf(entry, sibling);
             if (marker is null)
                 continue;
-            var words = Exclusions.MarkerWords(marker);
+            var words = TswapMarkers.MarkerWords(marker);
             if (words.Contains("previous") || words.Contains("discarded"))
                 continue;
             var name = marker.Groups["name"].Value;
@@ -440,11 +440,11 @@ public static class SettingShapes
             var lineEnd = text.IndexOfAny(['\n', '\r'], Math.Min(end, text.Length));
             var line = text[..(lineEnd < 0 ? text.Length : lineEnd)].Count(c => c == '\n') + 1;
             var comment = result.Comments.FirstOrDefault(c => c.Line == line && c.Start >= scalar.End);
-            if (comment is not null && Exclusions.YamlMarker.Match(comment.Text) is { Success: true } m)
+            if (comment is not null && TswapMarkers.YamlMarker.Match(comment.Text) is { Success: true } m)
                 return m;
         }
-        else if (entry.Format is InputFormat.Json && scalar.Value is { } value && Exclusions.JsonMarker.Match(value) is { Success: true } m
-                 && Exclusions.MarkerWords(m).Contains("json"))
+        else if (entry.Format is InputFormat.Json && scalar.Value is { } value && TswapMarkers.JsonMarker.Match(value) is { Success: true } m
+                 && TswapMarkers.MarkerWords(m).Contains("json"))
         {
             return m;
         }

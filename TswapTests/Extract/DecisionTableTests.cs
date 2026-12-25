@@ -131,8 +131,8 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
                     judge(s);
             return (GC.GetAllocatedBytesForCurrentThread() - start) / (1000L * values.Count);
         }
-        var live = Bytes(s => Detection.Judge(s, context, DetectionRules.BuiltIn));
-        var frozen = Bytes(s => Harness.Frozen.Detection.Judge(s, context, DetectionRules.BuiltIn));
+        var live = Bytes(s => Detection.Judge(s, context, ExtractRules.BuiltIn));
+        var frozen = Bytes(s => Harness.Frozen.Detection.Judge(s, context, ExtractRules.BuiltIn));
         output.WriteLine($"override lookup: {lookup} bytes for {combinations.Count} lookups");
         output.WriteLine($"Judge, mean bytes per value scalar over {values.Count}: live {live}, frozen {frozen}");
         Assert.Equal(0, lookup);
@@ -146,10 +146,10 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
         var r = DetectionTests.ReadYaml(yaml);
         var s = Assert.Single(r.Scalars, x => !x.IsKey && YamlScalarReaderTests.PathText(x.Path) == path);
         var context = new ScalarContext(InputFormat.Yaml, Detection.SecretDocuments(r).Contains(s.Document), yaml);
-        var decision = Detection.Decide(s, context, DetectionRules.BuiltIn);
-        Assert.Equal(Detection.Judge(s, context, DetectionRules.BuiltIn), decision.Judgement);
+        var decision = Detection.Decide(s, context, ExtractRules.BuiltIn);
+        Assert.Equal(Detection.Judge(s, context, ExtractRules.BuiltIn), decision.Judgement);
         // Today's judgement: the frozen copy of the decision path (brief B6b-1).
-        Assert.Equal(Harness.Frozen.Detection.Judge(s, context, DetectionRules.BuiltIn), decision.Judgement);
+        Assert.Equal(Harness.Frozen.Detection.Judge(s, context, ExtractRules.BuiltIn), decision.Judgement);
         return decision;
     }
 
@@ -407,9 +407,9 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
     {
         var run = (RunFacts)runFact;
         var (s, context) = ScalarOf(yaml, path);
-        var frozen = Harness.Frozen.Detection.Judge(s, context, DetectionRules.BuiltIn);
+        var frozen = Harness.Frozen.Detection.Judge(s, context, ExtractRules.BuiltIn);
         Assert.Equal(ItemAction.Setting, frozen.Action);
-        var d = Detection.Decide(s, context, DetectionRules.BuiltIn, run: run);
+        var d = Detection.Decide(s, context, ExtractRules.BuiltIn, run: run);
         Assert.Equal(row, d.Override.Id);
         Assert.Equal(run, d.Run);
         Assert.Equal(frozen.StoredOutcome, d.Judgement);
@@ -432,14 +432,14 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
     public void AChosenValue_IsTheChosenCell_AsTheFrozenChosen(string yaml, string path, bool f, string cellRow)
     {
         var (s, context) = ScalarOf(yaml, path);
-        var frozen = Harness.Frozen.Detection.Chosen(s, context, DetectionRules.BuiltIn,
-            Harness.Frozen.Detection.Judge(s, context, DetectionRules.BuiltIn, f));
-        var d = Detection.Decide(s, context, DetectionRules.BuiltIn, f, RunFacts.Chosen);
+        var frozen = Harness.Frozen.Detection.Chosen(s, context, ExtractRules.BuiltIn,
+            Harness.Frozen.Detection.Judge(s, context, ExtractRules.BuiltIn, f));
+        var d = Detection.Decide(s, context, ExtractRules.BuiltIn, f, RunFacts.Chosen);
         Assert.Equal("override.chosen", d.Override.Id);
         Assert.Equal(cellRow, d.Cell!.Id);
         Assert.Equal(frozen, d.Judgement);
         Assert.Equal(frozen.Hits, d.Judgement.Hits);
-        Assert.Equal(frozen, Detection.Chosen(s, context, DetectionRules.BuiltIn, Detection.Judge(s, context, DetectionRules.BuiltIn, f)));
+        Assert.Equal(frozen, Detection.Chosen(s, context, ExtractRules.BuiltIn, Detection.Judge(s, context, ExtractRules.BuiltIn, f)));
     }
 
     /// <summary>
@@ -456,9 +456,9 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
     {
         var before = (RunFacts)beforeFacts;
         var (s, context) = ScalarOf(yaml, path);
-        var converted = Detection.Decide(s, context, DetectionRules.BuiltIn, run: before).Judgement;
+        var converted = Detection.Decide(s, context, ExtractRules.BuiltIn, run: before).Judgement;
         Assert.Equal(ItemAction.Converted, converted.Action);
-        var d = Detection.Decide(s, context, DetectionRules.BuiltIn, run: before | RunFacts.EnvNameKnown);
+        var d = Detection.Decide(s, context, ExtractRules.BuiltIn, run: before | RunFacts.EnvNameKnown);
         Assert.Equal("override.env-name", d.Override.Id);
         Assert.Equal(converted with { Action = ItemAction.LeftInPlace, Reason = ItemReasons.Position, CapabilityUrlCause = false }, d.Judgement);
     }
@@ -476,8 +476,8 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
         var env = Assert.Single(DecisionTable.Overrides, r => r.Id == "override.env-name").Decide(step4);
         Assert.Equal(step4 with { Action = ItemAction.LeftInPlace, Reason = ItemReasons.Position, CapabilityUrlCause = false }, env);
         var (s, context) = ScalarOf("hook: https://hooks.slack.com/services/T0000/B0000/Zq9aaaaaaaaaaaa\n", "hook");
-        Assert.True(Detection.Judge(s, context, DetectionRules.BuiltIn).CapabilityUrlCause);
-        Assert.False(Detection.Decide(s, context, DetectionRules.BuiltIn, run: RunFacts.Chosen).Judgement.CapabilityUrlCause);
+        Assert.True(Detection.Judge(s, context, ExtractRules.BuiltIn).CapabilityUrlCause);
+        Assert.False(Detection.Decide(s, context, ExtractRules.BuiltIn, run: RunFacts.Chosen).Judgement.CapabilityUrlCause);
     }
 
     /// <summary>The override table's order, as brief B6b-3 decides it.</summary>

@@ -29,7 +29,7 @@ internal static class EnvEntries
         var judged = Detection.Judge(split, context, rules);
         // Kept whole, rule 2 (GLM r1 C6, r3 ruling): splitting would drop a V hit on a name that isn't a key word.
         if (whole.Hits.HasFlag(RuleHits.V) && judged.Action is ItemAction.None or ItemAction.Suspicious
-            && !KeyWords.Hits(KeyWords.Words(name), rules.KeyWords) && !Exclusions.IsValueExclusion(split))
+            && !KeyWords.Hits(KeyWords.Words(name), rules.KeyWords) && !Exclusions.IsValueExclusion(split, rules.References))
             return (s, whole);
         return (split, judged);
     }

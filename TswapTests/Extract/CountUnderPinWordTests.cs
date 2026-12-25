@@ -18,8 +18,8 @@ public sealed class CountUnderPinWordTests
         var r = DetectionTests.ReadYaml(yaml);
         var s = Assert.Single(r.Scalars, x => !x.IsKey && YamlScalarReaderTests.PathText(x.Path) == path);
         var context = new ScalarContext(InputFormat.Yaml, Detection.SecretDocuments(r).Contains(s.Document), yaml);
-        var decision = Detection.Decide(s, context, DetectionRules.BuiltIn);
-        Assert.Equal(Detection.Judge(s, context, DetectionRules.BuiltIn), decision.Judgement);
+        var decision = Detection.Decide(s, context, ExtractRules.BuiltIn);
+        Assert.Equal(Detection.Judge(s, context, ExtractRules.BuiltIn), decision.Judgement);
         return decision;
     }
 

@@ -151,7 +151,7 @@ public static class Detection
         Judgement? judgement = null;
         if (hits is not RuleHits.None)
         {
-            var row = Exclusions.IsValueExclusion(s) ? TableRow.ValueExclusion
+            var row = Exclusions.IsValueExclusion(s, rules.References) ? TableRow.ValueExclusion
                 : Exclusions.IsOperatorKeyExclusion(lastKeyWords, rules.ExcludeKeys) ? TableRow.OperatorExclusion
                 : Exclusions.IsBuiltInKeyExclusion(lastKeyWords) ? TableRow.BuiltInExclusion
                 : TableRow.None;
@@ -160,7 +160,7 @@ public static class Detection
             var cause = hits.HasFlag(RuleHits.CapabilityUrl) || hits.HasFlag(RuleHits.CapabilityWord);
             // B3a D4 (GLM M1): a stored or planned value prints no capability-url cause.
             cause = cause && (hits & (RuleHits.K | RuleHits.V | RuleHits.Kubernetes | RuleHits.F)) == 0;
-            var (action, reason) = Outcome(s, context, cell, hits);
+            var (action, reason) = Outcome(s, context, rules, cell, hits);
             judgement = new Judgement(hits, row, cell, action, reason, cause && action is ItemAction.Converted);
             facts = DecisionTable.FactsOf(s, hits, row, IsSettingOutcome(action, reason), lastKeyWords);
         }
@@ -257,19 +257,19 @@ public static class Detection
     internal static TableCell CellOf(TableRow row, RuleHits hit) => DecisionTable.CellRowOf(row, hit)?.Cell ?? TableCell.Silent;
 
     /// <summary>D6's outcomes, in order.</summary>
-    private static (ItemAction, string?) Outcome(ScannedScalar s, ScalarContext context, TableCell cell, RuleHits hits)
+    private static (ItemAction, string?) Outcome(ScannedScalar s, ScalarContext context, DetectionRules rules, TableCell cell, RuleHits hits)
     {
         if (cell is TableCell.Silent)
             return (ItemAction.None, null);
         if (cell is TableCell.Suspicious)
             return (ItemAction.Suspicious, null);
-        if (s.Value is null || s.Value.Length > Validation.MaxIngestedLength)
+        if (s.Value is null || s.Value.Length > rules.MaxValueLength)
             return (ItemAction.LeftInPlace, ItemReasons.NotStorable);
         if (cell is TableCell.ExcludedShape)
             return (ItemAction.LeftInPlace, ItemReasons.ExcludedShape);
         if (hits.HasFlag(RuleHits.Kubernetes) && IsKubernetesDataPath(s.Path, out var underData) && underData)
             return (ItemAction.LeftInPlace, ItemReasons.K8sData);
-        if (context.Format is InputFormat.Yaml && context.YamlText is { } text && TouchesMarkerText(text, s.Start, s.End))
+        if (context.Format is InputFormat.Yaml && context.YamlText is { } text && TouchesReference(text, s.Start, s.End, rules.References))
             return (ItemAction.LeftInPlace, ItemReasons.MarkerText);
         if (context.Format is InputFormat.Yaml && s.Style is ScannedStyle.Plain && PlainScalarTypes.IsLeadingZeroInteger(s.Value))
             return (ItemAction.LeftInPlace, ItemReasons.AmbiguousNumber);
@@ -282,8 +282,8 @@ public static class Detection
         return (ItemAction.Converted, null);
     }
 
-    /// <summary>Marker-shaped text anywhere on a line the span <c>[start, end)</c> touches.</summary>
-    internal static bool TouchesMarkerText(string text, int start, int end)
+    /// <summary>What may be one of the host's references anywhere on a line the span <c>[start, end)</c> touches.</summary>
+    private static bool TouchesReference(string text, int start, int end, HostReferences references)
     {
         start = Math.Clamp(start, 0, text.Length);
         end = Math.Clamp(Math.Max(end, start), 0, text.Length);
@@ -291,7 +291,7 @@ public static class Detection
         var lineEnd = text.IndexOfAny(['\n', '\r'], end);
         if (lineEnd < 0)
             lineEnd = text.Length;
-        return Exclusions.MarkerText.IsMatch(text.AsSpan(lineStart, lineEnd - lineStart));
+        return references.IsOnLine(text.AsSpan(lineStart, lineEnd - lineStart));
     }
 
     /// <summary>
@@ -395,8 +395,8 @@ public static class Detection
         !JudgeComment(comment, rules, includePem: false).Suspicious;
 
     /// <summary>
-    /// D4, comments: judged by V and rule C's trigger 1 only, in D4's three copies, after a leading marker is cut off;
-    /// the marker's name is judged by V too. The matches are in the raw comment text.
+    /// D4, comments: judged by V and rule C's trigger 1 only, in D4's three copies, after a leading reference of the host's (tswap's marker) is cut off;
+    /// its name is judged by V too. The matches are in the raw comment text.
     /// </summary>
     public static CommentJudgement JudgeComment(ScannedComment comment, DetectionRules rules) => JudgeComment(comment, rules, includePem: true);
 
@@ -418,16 +418,15 @@ public static class Detection
                 texts.Add(text[(offset + s)..(offset + e)]);
             }
         }
-        if (Exclusions.YamlMarkerPrefix.Match(text) is { Success: true } marker)
+        if (rules.References.AtCommentStart(text) is { } reference)
         {
-            var name = marker.Groups["name"];
-            foreach (var copy in ValueShapes.Copies(name.Value))
+            foreach (var copy in ValueShapes.Copies(text.Substring(reference.NameStart, reference.NameLength)))
                 foreach (var m in ValueShapes.Matches(copy.Text, rules.ValuePrefixes, includePem))
                 {
-                    Add(copy, name.Index, m.Start, m.End);
-                    Add(copy, name.Index, m.SecretStart, m.SecretEnd);
+                    Add(copy, reference.NameStart, m.Start, m.End);
+                    Add(copy, reference.NameStart, m.SecretStart, m.SecretEnd);
                 }
-            from = marker.Length;
+            from = reference.Length;
         }
         foreach (var copy in ValueShapes.Copies(text[from..]))
         {

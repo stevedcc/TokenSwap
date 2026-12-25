@@ -120,7 +120,7 @@ internal static class Metamorphic
 
     /// <summary>The domain of YAML <-> JSON: an untyped string, or a number whose text is a valid JSON number.</summary>
     private static bool PlainTextOk(string text) =>
-        text.Length > 0 && !text.Any(c => char.IsControl(c) || c == '\uFEFF') && !Exclusions.MarkerText.IsMatch(text);
+        text.Length > 0 && !text.Any(c => char.IsControl(c) || c == '\uFEFF') && !TswapMarkers.MarkerText.IsMatch(text);
 
     private static bool YamlInDomain(GenFile file)
     {

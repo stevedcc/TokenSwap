@@ -94,6 +94,27 @@ collection), `DetectionRulesFile`, `OutputRedaction`, `ElsewhereScan`, `ExtractC
 `ExtractFields`, `ExtractVault`, the attach files, `SuggestionIds`, `Explanation`, `NamespaceProbe`, the terminal
 files, `PlainFit` and everything in `TswapCli`.
 
+**Cuts B1 to B6 as made** (one PR; the owner gave stage B to one session instead of a brief per cut):
+
+| Cut | As made |
+|---|---|
+| B1 | `SettingValues` is the shape half; the attach and vault half keeps the name `SettingShapes`, because the frozen copy binds to its nested `Target` and `AttachVerdict`. `FieldSecretCheck.LooksRandom` forwards to `ValueShapes.LooksRandom` |
+| B2 | `HostReferences`, given with the rules (`DetectionRules.References`), answers three questions: a whole JSON value, anywhere on a line, at a comment's start. `TswapMarkers` is tswap's. `${…}`, templates, `ref+` and `vault:` stay built in: they are other tools' conventions, which any host meets |
+| B3 | `DetectionRules.MaxValueLength` |
+| B4 | `InputFormat` is a file of `SecretLocator` |
+| B5 | `ExtractScan.CheckEnvNames` |
+| B6 | `SecretScan.Judge` over a text or UTF-8 bytes; `ExtractScan.JudgeFile` maps its result |
+
+tswap's rule sets all start at `ExtractRules.BuiltIn` (its markers, its length); a test refuses any other start in
+TswapCore and TswapCli, since the library's own default knows no markers.
+
+**What the cuts found.** The table above predates B6b: `DecisionTable` moves with `Detection`, which it needs both ways,
+and `Detection.Relook` with its carried run facts was tswap's (it takes `ExtractScan.ScalarJudgement`), so it is
+`ExtractScan`'s until B7.
+
+**Left stale on purpose, until the frozen copy goes.** The shared declarations must stay verbatim, so the comments of
+`ScalarFacts.IsSetting` and `RunFacts` still name `SettingShapes.IsSetting` and `EnvEntries.CheckNames`.
+
 B7 is not needed for stage B to merge. It is needed before anyone else uses the library (point 5 above).
 
 ## Stage C: close the boundary

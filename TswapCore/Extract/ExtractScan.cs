@@ -231,11 +231,11 @@ public static class ExtractScan
         var operatorRules = DetectionRulesFile.LoadOperator(request.Warn);
         if (operatorRules.Invalid is { } invalid)
             throw new TswapException(invalid);
-        var rules = DetectionRules.BuiltIn;
+        var rules = ExtractRules.BuiltIn;
         if (operatorRules.Status is OperatorRulesStatus.Applied)
         {
             var c = operatorRules.Content;
-            rules = new DetectionRules
+            rules = ExtractRules.BuiltIn with
             {
                 KeyWords = new HashSet<string>(c.KeyWords, StringComparer.Ordinal),
                 ValuePrefixes = c.ValuePrefixes,
@@ -546,7 +546,7 @@ public static class ExtractScan
         IReadOnlyDictionary<InputEntry, ScannedFile> files, OutputRedaction redaction, IExtractVault vault)
     {
         var hits = judgement.Hits;
-        var rules = j?.Rules ?? DetectionRules.BuiltIn;
+        var rules = j?.Rules ?? ExtractRules.BuiltIn;
         var lastKey = scalar is null ? null : KeyWords.LastKey(scalar.Path);
         var lastKeyWords = lastKey is null ? [] : KeyWords.Words(lastKey);
         var keyWords = new List<string>();
@@ -777,81 +777,29 @@ public static class ExtractScan
     private sealed record FileJudgement(InputEntry Entry, List<ScalarJudgement> Scalars, List<(ScannedComment Comment, CommentJudgement Judged)> Comments,
         IReadOnlySet<ScalarJudgement> ShortInner);
 
-    /// <summary>Judges one read file's scalars, keys and comments (the first judgement, before the run-wide F pass).</summary>
+    /// <summary>
+    /// One read file's first judgements (<see cref="SecretScan.Judge(ReadResult, InputFormat, string?, DetectionRules)"/>,
+    /// before the run-wide F pass) as the run holds them: each inner text of an embedded block as a member-only judgement
+    /// after its block's.
+    /// </summary>
     private static FileJudgement JudgeFile(InputEntry entry, DetectionRules rules)
     {
-        var result = entry.Result!;
-        var secrets = Detection.SecretDocuments(result);
-        var counts = new Dictionary<(int, string), int>();
+        var judged = SecretScan.Judge(entry.Result!, entry.Format!.Value, entry.YamlText, rules);
         var scalars = new List<ScalarJudgement>();
         var shortInner = new HashSet<ScalarJudgement>();
-        foreach (var scalar in result.Scalars)
+        var member = new Judgement(RuleHits.V, TableRow.None, TableCell.Silent, ItemAction.None, null, false);
+        foreach (var located in judged.Scalars)
         {
-            // Brief B5c (#557 finding 3), D3: a Compose list entry is judged, and its duplicate counted, as its mapping form.
-            var context = scalar.IsKey ? null : new ScalarContext(entry.Format!.Value, secrets.Contains(scalar.Document), entry.YamlText);
-            var (judged, judgement) = scalar.IsKey ? (scalar, Detection.JudgeKey(scalar, rules)) : EnvEntries.Judge(scalar, context!, rules);
-            var key = (judged.Document, KeyPathText.Canonical(judged.Path) + (judged.IsKey ? ".[key]" : ""));
-            var duplicate = counts[key] = counts.GetValueOrDefault(key) + 1;
-            // Brief B5c (#557 finding 5), D5: a literal or folded block that reads as configuration with a secret-named key
-            // is one suspicious item; its inner values join S through member-only key judgements (and their copies).
-            // Brief B6c (#580), item 4: a block a rule already judges (stored, left in place as a block) is read too; its
-            // inner values join S the same way, and its own judgement doesn't change. Brief B6d (#580), the owner's
-            // decision of 2026-12-23: a short inner value and its copies join the plain short-inner list instead (below).
-            var inner = (IReadOnlyList<string>)[];
-            if (!judged.IsKey && entry.Format is InputFormat.Yaml && entry.YamlText is { } yamlText
-                && judged.Style is ScannedStyle.Literal or ScannedStyle.Folded && EmbeddedConfig.Judge(judged, yamlText, rules) is (true, var values))
+            scalars.Add(new ScalarJudgement(located.Scalar, located.Context, rules, located.Judgement) { Duplicate = located.Duplicate });
+            foreach (var inner in located.InnerTexts)
             {
-                if (judgement.Action is ItemAction.None)
-                    judgement = new Judgement(RuleHits.None, TableRow.None, TableCell.Suspicious, ItemAction.Suspicious, EmbeddedConfig.Reason, false);
-                inner = values;
-            }
-            scalars.Add(new ScalarJudgement(judged, context, rules, judgement) { Duplicate = duplicate });
-            var member = new Judgement(RuleHits.V, TableRow.None, TableCell.Silent, ItemAction.None, null, false);
-            // Brief B5e (#557) item 1, the owner's decision of 2026-12-14: every inner value and copy joins the redaction,
-            // whatever its length. Brief B6d (#580), the owner's decision of 2026-12-23: a text is short-inner (a plain
-            // member, which doesn't hide an ordinary key name) when every inner value it is a copy of is short once
-            // unwrapped (ShortValues.IsShortOrNumeric); a copy of any long inner value is secret, whatever its own length.
-            var texts = new List<string>();
-            var longCopies = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var value in inner)
-            {
-                var isLong = !ShortValues.IsShortOrNumeric(Unwrapped(value));
-                foreach (var text in ValueShapes.Copies(value).Select(c => c.Text).Where(t => t.Length > 0))
-                {
-                    if (!texts.Contains(text, StringComparer.Ordinal))
-                        texts.Add(text);
-                    if (isLong)
-                        longCopies.Add(text);
-                }
-            }
-            foreach (var text in texts)
-            {
-                var memberOnly = new ScalarJudgement(judged with { IsKey = true, Value = text }, null, rules, member) { MemberOnly = true };
+                var memberOnly = new ScalarJudgement(located.Scalar with { IsKey = true, Value = inner.Text }, null, rules, member) { MemberOnly = true };
                 scalars.Add(memberOnly);
-                if (!longCopies.Contains(text))
+                if (inner.Short)
                     shortInner.Add(memberOnly);
             }
         }
-        var comments = new List<(ScannedComment, CommentJudgement)>();
-        // Brief B5b (#557), item 8: the file's comments judged together (an own-line PEM header needs a body in its block).
-        foreach (var (comment, judged) in result.Comments.Zip(Detection.JudgeComments(result.Comments, entry.YamlText, rules)))
-        {
-            if (judged.Suspicious)
-                comments.Add((comment, judged));
-        }
-        return new FileJudgement(entry, scalars, comments, shortInner);
-    }
-
-    /// <summary>
-    /// Brief B6d (#580): an inner value as its length is judged: surrounding whitespace and line breaks trimmed, then one
-    /// pair of matching <c>"</c> or <c>'</c> removed, then trimmed again (<c>"  root  "</c> is <c>root</c>).
-    /// </summary>
-    private static string Unwrapped(string value)
-    {
-        var trimmed = value.Trim();
-        if (trimmed.Length >= 2 && trimmed[0] is '"' or '\'' && trimmed[^1] == trimmed[0])
-            trimmed = trimmed[1..^1].Trim();
-        return trimmed;
+        return new FileJudgement(entry, scalars, [.. judged.Comments.Select(c => (c.Comment, c.Judgement))], shortInner);
     }
 
     /// <summary>

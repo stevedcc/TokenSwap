@@ -121,7 +121,7 @@ public sealed class KubeconfigKeyTests
     {
         var r = DetectionTests.ReadYaml("# " + KeyData + "\nk: v\n");
         var comment = Assert.Single(r.Comments);
-        Assert.False(Detection.JudgeComment(comment, DetectionRules.BuiltIn).Suspicious, "the comment is suspicious");
+        Assert.False(Detection.JudgeComment(comment, ExtractRules.BuiltIn).Suspicious, "the comment is suspicious");
     }
 
     [Fact]

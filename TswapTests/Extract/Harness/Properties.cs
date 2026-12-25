@@ -122,7 +122,7 @@ internal static class Properties
     [
         new("value-exclusion row: entropy and Kubernetes cells are silent", 3,
             "T72b D6 (docs/briefs/t72b-extract-detect.md:324-334); Exclusions.IsValueExclusion's whole domain",
-            (v, _) => v.Code is "silent-shape" && v.Scalar is { } s && Exclusions.IsValueExclusion(s)
+            (v, _) => v.Code is "silent-shape" && v.Scalar is { } s && Exclusions.IsValueExclusion(s, ExtractRules.BuiltIn.References)
                 && (v.Judged!.Judgement.Hits & (RuleHits.V | RuleHits.CapabilityUrl | RuleHits.CapabilityWord)) == 0
                 && (HitsOf(v.Judged) & (RuleHits.V | RuleHits.CapabilityUrl | RuleHits.CapabilityWord)) == 0),
         new("operator-exclusion row: C trigger-3 (capability word) cell is silent", 3,
@@ -137,7 +137,7 @@ internal static class Properties
             (v, r) => v.Code is "vault-took" && v.Value is { } value && r.Vault.Find(value) is { Kind: VaultMatchKind.SetAside }
                 && v.After is { } after && after.StartsWith("LeftInPlace", StringComparison.Ordinal)),
         new("the env-name check leaves a converted entry in place when its name holds a stored value", 4,
-            "brief B5c D3 (EnvEntries.CheckNames, EnvEntries.cs:113-129); GLM r2 I1",
+            "brief B5c D3 (ExtractScan.CheckEnvNames); GLM r2 I1",
             (v, _) => v.Code is "vault-took" && v.Scalar is { Position: ScalarPosition.EnvEntry } && v.After is { } after
                 && after.Contains("LeftInPlace position", StringComparison.Ordinal)),
         // Brief B6c (#580), item 5: B6a's undecided entries, each decided by the owner on 2026-12-23 (OwnerDecided.cs).
