@@ -422,14 +422,21 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
     /// <c>Chosen</c> over its first judgement, F included.
     /// </summary>
     [Theory]
-    [InlineData("password_enabled: true\n", "password_enabled", false, "cell.value-exclusion.chosen")]
-    [InlineData("password_name: Zq9chosenvalue\n", "password_name", false, "cell.built-in-exclusion.chosen")]
-    [InlineData("password_name: Zq9chosenvalue\n", "password_name", true, "cell.built-in-exclusion.chosen")]
-    [InlineData("webhook_name: https://hooks.slack.com/services/T0000/B0000/Zq9aaaaaaaaaaaa\n", "webhook_name", false, "cell.built-in-exclusion.chosen")]
-    [InlineData("hook: https://hooks.slack.com/services/T0000/B0000/Zq9aaaaaaaaaaaa\n", "hook", false, "cell.none.chosen")]
-    [InlineData("replicas: 3\n", "replicas", false, "cell.none.chosen")]
-    [InlineData("items:\n  - Zq9chosenvalue\n", "items[0]", true, "cell.none.chosen")]
-    public void AChosenValue_IsTheChosenCell_AsTheFrozenChosen(string yaml, string path, bool f, string cellRow)
+    [InlineData("password_enabled: true\n", "password_enabled", false, "cell.value-exclusion.chosen",
+        "hits=K, Chosen row=ValueExclusion cell=Converted action=Converted reason=- cause=False silencer=- setting=False stored-outcome=-")]
+    [InlineData("password_name: Zq9chosenvalue\n", "password_name", false, "cell.built-in-exclusion.chosen",
+        "hits=K, Chosen row=BuiltInExclusion cell=Converted action=Converted reason=- cause=False silencer=- setting=False stored-outcome=-")]
+    [InlineData("password_name: Zq9chosenvalue\n", "password_name", true, "cell.built-in-exclusion.chosen",
+        "hits=K, F, Chosen row=BuiltInExclusion cell=Converted action=Converted reason=- cause=False silencer=- setting=False stored-outcome=-")]
+    [InlineData("webhook_name: https://hooks.slack.com/services/T0000/B0000/Zq9aaaaaaaaaaaa\n", "webhook_name", false, "cell.built-in-exclusion.chosen",
+        "hits=CapabilityUrl, Chosen row=BuiltInExclusion cell=Converted action=Converted reason=- cause=False silencer=- setting=False stored-outcome=-")]
+    [InlineData("hook: https://hooks.slack.com/services/T0000/B0000/Zq9aaaaaaaaaaaa\n", "hook", false, "cell.none.chosen",
+        "hits=CapabilityUrl, Chosen row=None cell=Converted action=Converted reason=- cause=False silencer=- setting=False stored-outcome=-")]
+    [InlineData("replicas: 3\n", "replicas", false, "cell.none.chosen",
+        "hits=Chosen row=None cell=Converted action=Converted reason=- cause=False silencer=- setting=False stored-outcome=-")]
+    [InlineData("items:\n  - Zq9chosenvalue\n", "items[0]", true, "cell.none.chosen",
+        "hits=F, Chosen row=None cell=Converted action=LeftInPlace reason=position cause=False silencer=- setting=False stored-outcome=-")]
+    public void AChosenValue_IsTheChosenCell_AsTheFrozenChosen(string yaml, string path, bool f, string cellRow, string judgement)
     {
         var (s, context) = ScalarOf(yaml, path);
         var frozen = Harness.Frozen.Detection.Chosen(s, context, ExtractRules.BuiltIn,
@@ -439,6 +446,7 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
         Assert.Equal(cellRow, d.Cell!.Id);
         Assert.Equal(frozen, d.Judgement);
         Assert.Equal(frozen.Hits, d.Judgement.Hits);
+        Assert.Equal(judgement, Harness.Projection.Judged(d.Judgement));
         Assert.Equal(frozen, Detection.Chosen(s, context, ExtractRules.BuiltIn, Detection.Judge(s, context, ExtractRules.BuiltIn, f)));
     }
 

@@ -31,7 +31,7 @@ public sealed class RelookupExamplesTests(ITestOutputHelper output)
     /// Checks <paramref name="run"/> frozen against live (no difference, <c>--json</c> included) and returns the live
     /// judgement of the value scalar whose model id is <paramref name="id"/>.
     /// </summary>
-    private Judgement Check(GenRun run, int id)
+    private Judgement Check(GenRun run, int id, string judged)
     {
         using var ws = new HarnessWorkspace();
         var diff = Differential.Check(TodayPipeline.Instance, FrozenPipeline.Instance, ws, run, json: true, out _);
@@ -42,7 +42,7 @@ public sealed class RelookupExamplesTests(ITestOutputHelper output)
         var outcome = HarnessRunner.Scan(TodayPipeline.Instance, ws, m, vault);
         var j = Assert.Single(outcome.Judged.SelectMany(f => f.Scalars.Select(j => (f, j))),
             x => !x.j.MemberOnly && !x.j.Scalar.IsKey && m.Files[x.f.Entry.FullPath].Rendered.IdAt(x.j.Scalar.Start, comment: false) == id).j;
-        output.WriteLine($"live: {Projection.Judged(j.Judgement)}");
+        Assert.Equal(judged, Projection.Judged(j.Judgement));
         return j.Judgement;
     }
 
@@ -60,7 +60,8 @@ public sealed class RelookupExamplesTests(ITestOutputHelper output)
             Files = [F("f0.yaml", M("Zq9revivekey", E("password_ttl", ttl)))],
             Vault = [new GenVaultEntry("parent-key", "Zq9revivekey", GenVaultKind.Current, "")],
         };
-        var j = Check(run, ttl.Id);
+        var j = Check(run, ttl.Id,
+            "hits=K row=None cell=Converted action=Converted reason=- cause=False silencer=- setting=False stored-outcome=-");
         Assert.Equal(ItemAction.Converted, j.Action);
         Assert.Equal(RuleHits.K, j.Hits);
     }
@@ -76,7 +77,8 @@ public sealed class RelookupExamplesTests(ITestOutputHelper output)
             Files = [F("f0.yaml", E("password_name", value))],
             Convert = new GenConvert { Kind = GenConvertKind.Locations, Scalars = [value.Id] },
         };
-        var j = Check(run, value.Id);
+        var j = Check(run, value.Id,
+            "hits=K, Chosen row=BuiltInExclusion cell=Converted action=Converted reason=- cause=False silencer=- setting=False stored-outcome=-");
         Assert.Equal(ItemAction.Converted, j.Action);
         Assert.Equal(TableRow.BuiltInExclusion, j.Row);
         Assert.True(j.Hits.HasFlag(RuleHits.Chosen), j.ToString());
@@ -97,7 +99,8 @@ public sealed class RelookupExamplesTests(ITestOutputHelper output)
             Operator = new GenRules { ExcludeKeys = ["widget"] },
             Convert = new GenConvert { Kind = GenConvertKind.Locations, Scalars = [value.Id] },
         };
-        var j = Check(run, value.Id);
+        var j = Check(run, value.Id,
+            "hits=CapabilityUrl, Chosen row=OperatorExclusion cell=Converted action=Converted reason=- cause=False silencer=- setting=False stored-outcome=-");
         Assert.Equal(ItemAction.Converted, j.Action);
         Assert.Equal(RuleHits.CapabilityUrl | RuleHits.Chosen, j.Hits);
         Assert.Equal(TableRow.OperatorExclusion, j.Row);
@@ -115,11 +118,12 @@ public sealed class RelookupExamplesTests(ITestOutputHelper output)
             Files = [F("compose.yaml", M("services", M("app", E("environment", new GenSeq { Items = [entry] }))))],
             Vault = [new GenVaultEntry("env-name", "DB_PASSWORD", GenVaultKind.Current, "")],
         };
-        var j = Check(run, entry.Id);
+        var j = Check(run, entry.Id,
+            "hits=K row=None cell=Converted action=LeftInPlace reason=position cause=False silencer=- setting=False stored-outcome=-");
         Assert.Equal(ItemAction.LeftInPlace, j.Action);
         Assert.Equal(ItemReasons.Position, j.Reason);
         // Without the vault's value the same entry is converted: the env-name check left it in place.
         run.Vault = [];
-        Assert.Equal(ItemAction.Converted, Check(run, entry.Id).Action);
+        Check(run, entry.Id, "hits=K row=None cell=Converted action=Converted reason=- cause=False silencer=- setting=False stored-outcome=-");
     }
 }
