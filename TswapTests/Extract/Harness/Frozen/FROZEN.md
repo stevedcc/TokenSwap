@@ -23,11 +23,12 @@ the branch point of B6b-1.
 ## The frozen files
 
 The eight files B6b-2 and B6b-3 restructured, and the table B6b-2 made from them (`DecisionTable.cs`: the decision path
-runs through it, so a copy that called the live table couldn't see a change to a row), all in `TswapCore/Extract/` (the
-live path), each copied here under the same name into the namespace `TswapTests.Extract.Harness.Frozen` (the links are
+runs through it, so a copy that called the live table couldn't see a change to a row), all in `TswapCore/Extract/` at
+the base (stage B of the [SecretLocator plan](../../../../docs/design/2026-12-secretlocator-plan.md) has since moved
+`Detection`, `Exclusions`, `EnvEntries`, `EmbeddedConfig` and `DecisionTable` to `SecretLocator/Extract/`), each copied here under the same name into the namespace `TswapTests.Extract.Harness.Frozen` (the links are
 the copies):
 
-| Copy | Live file | Lines at the base | Lines in the copy |
+| Copy | File at the base | Lines at the base | Lines in the copy |
 |------|-----------|------------------:|------------------:|
 | [Detection.cs](Detection.cs) | `TswapCore/Extract/Detection.cs` | 478 | 367 |
 | [Exclusions.cs](Exclusions.cs) | `TswapCore/Extract/Exclusions.cs` | 329 | 331 |
@@ -105,13 +106,14 @@ named by a non-frozen production file or by the harness's pipeline seam.
 
 **They are checked too.** `--name-only` can't see an edit to a shared declaration inside a frozen file, and such an edit
 would move both sides together. `FrozenCopyTests.TheSharedDeclarations_AreUnchanged` reads each one's text at the base
-and asserts it is still present verbatim in a file under `TswapCore/`: a move passes, an edit fails naming it. A later
+and asserts it is still present verbatim in a file of the product (`ProductSource.Folders`; stage B moved some to
+`SecretLocator/`): a move passes, an edit fails naming it. A later
 brief may change one, saying so (and updating `FrozenCopy.Shared` with the new base).
 
 ## The shared surface
 
 Members of the frozen files that non-frozen production code calls, found mechanically (every reference from a
-production file outside the nine into them: `grep -rnE '\b(Detection|Exclusions|SettingShapes|ExtractScan|ExtractConversion|EnvEntries|ElsewhereScan|EmbeddedConfig|DecisionTable|ScalarFacts|RunFacts|ScalarDecision)\b' TswapCore TswapCli .github`,
+production file outside the nine into them: `grep -rnE '\b(Detection|Exclusions|SettingShapes|ExtractScan|ExtractConversion|EnvEntries|ElsewhereScan|EmbeddedConfig|DecisionTable|ScalarFacts|RunFacts|ScalarDecision)\b' SecretLocator TswapCore TswapCli .github`,
 doc comments and unrelated words (`Deciders.EmbeddedConfig`, `Explanation.Bases.EmbeddedConfig`) left out):
 
 | Member | Called from (lines at the base) |
@@ -150,7 +152,7 @@ says so.
 | `DecisionTable.DecidedForTests` | `DecisionRowTests`, the harness's `Projection` (`Differential.Located`) |
 | `Exclusions.IsReferenceShaped` | `ReferenceTests` |
 | `Exclusions.IsCount` | the harness's `Metamorphic`, `MetamorphicTests` |
-| `Exclusions.MarkerText` | the harness's `Metamorphic` |
+| `TswapMarkers.MarkerText` (`Exclusions.MarkerText` in the copy) | the harness's `Metamorphic` |
 | `Exclusions.IsValueExclusion` | the harness's `Properties` |
 | `SettingShapes.AttachFieldName`, `SettingShapes.RedactedSegmentCauseForTests` | `SettingShapesTests` |
 | `SettingShapes.Verdicts`, `SettingShapes.AttachVerdict` | `AttachFieldsTests` |
@@ -167,7 +169,7 @@ says so.
 | `ExtractScan.ScalarJudgement` | `ConvertTests`, the harness's `Properties`, `DifferentialTests` |
 | `ExtractConversion.Resolve`, `ExtractConversion.FileScalars`, `ExtractConversion.IsNotASettingKey` | `ConvertTests` |
 | `EnvEntries.Judge` | `EnvEntriesTests` |
-| `EnvEntries.CheckNames` | the harness's `Properties` |
+| `ExtractScan.CheckEnvNames` (`EnvEntries.CheckNames` in the copy) | the harness's `Properties` |
 | `ElsewhereScan.MatchesForTests` | `ElsewhereTests` |
 | `ElsewhereScan.SecretLikeNames` | the harness's `OwnerDecided` |
 | `EmbeddedConfig.Judge` | `EmbeddedConfigTests` |
@@ -179,7 +181,7 @@ line numbers of the commit each text was written at.
 
 ## The default-deny rule
 
-Every existing production file outside the nine (`TswapCore/`, `TswapCli/`, the workflows) is shared: the copy calls
+Every existing production file outside the nine (`SecretLocator/`, `TswapCore/`, `TswapCli/`, the workflows) is shared: the copy calls
 the live one, so a change there moves both sides of the differential together, and it can't see the change. So, from
 B6c's re-freeze on:
 

@@ -893,7 +893,7 @@ public sealed class ConvertTests : IDisposable
     {
         const string yaml = "token_url: zq-hand-built-1\n";
         var scalar = YamlScalarReader.Read(yaml).Scalars.Single(s => !s.IsKey);
-        var j = new ExtractScan.ScalarJudgement(scalar, new ScalarContext(InputFormat.Yaml, false, yaml), new DetectionRules(),
+        var j = new ExtractScan.ScalarJudgement(scalar, new ScalarContext(InputFormat.Yaml, false, yaml), ExtractRules.BuiltIn,
             new Judgement(RuleHits.K, TableRow.None, TableCell.Suspicious, ItemAction.Suspicious, null, false));
         Assert.False(ExtractConversion.IsNotASettingKey(j.Judgement, scalar), "the judgement isn't at a setting key");
         var thrown = Assert.Throws<InvalidOperationException>(() => ExtractConversion.Resolve(new ConvertRequest(true, []),

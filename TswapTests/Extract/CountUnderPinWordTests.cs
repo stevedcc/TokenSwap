@@ -6,7 +6,7 @@ namespace TswapTests.Extract;
 
 /// <summary>
 /// Brief B6c (#580), item 1 (row 15): a count is a count under a PIN word or a capability word too. Where the setting rule
-/// can't apply to the path (<see cref="SettingShapes.IsSetting"/> is off under either word), a typed number under a last
+/// can't apply to the path (<see cref="SettingValues.IsSetting"/> is off under either word), a typed number under a last
 /// key with a quantity word is a count even when that last key's last word is a setting word, and
 /// <c>override.silence.count</c> silences it.
 /// </summary>
@@ -18,8 +18,8 @@ public sealed class CountUnderPinWordTests
         var r = DetectionTests.ReadYaml(yaml);
         var s = Assert.Single(r.Scalars, x => !x.IsKey && YamlScalarReaderTests.PathText(x.Path) == path);
         var context = new ScalarContext(InputFormat.Yaml, Detection.SecretDocuments(r).Contains(s.Document), yaml);
-        var decision = Detection.Decide(s, context, DetectionRules.BuiltIn);
-        Assert.Equal(Detection.Judge(s, context, DetectionRules.BuiltIn), decision.Judgement);
+        var decision = Detection.Decide(s, context, ExtractRules.BuiltIn);
+        Assert.Equal(Detection.Judge(s, context, ExtractRules.BuiltIn), decision.Judgement);
         return decision;
     }
 

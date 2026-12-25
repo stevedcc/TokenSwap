@@ -135,7 +135,7 @@ internal static class ExtractConversion
     internal static bool IsNotASettingKey(Judgement judgement, ScannedScalar scalar)
     {
         var words = KeyWords.LastKey(scalar.Path) is { } last ? KeyWords.Words(last) : [];
-        return !judgement.IsItem || !judgement.Hits.HasFlag(RuleHits.K) || judgement.Row is not TableRow.None || !SettingShapes.IsSettingKey(words);
+        return !judgement.IsItem || !judgement.Hits.HasFlag(RuleHits.K) || judgement.Row is not TableRow.None || !SettingValues.IsSettingKey(words);
     }
 
     /// <summary>Decision 3: the judgement of the value scalar a full location names, or a refusal.</summary>
@@ -171,7 +171,7 @@ internal static class ExtractConversion
         // Round 3 (the owner's placeholder rule of 2026-12-15): a placeholder the run doesn't store is refused as a value
         // exclusion is; one the run stores anyway (a Kubernetes Secret's value) keeps B5d's outcome.
         // Brief B5f (#557), item E: so is a whole template action the run doesn't store (storing it would break the template).
-        if (Exclusions.IsValueExclusion(raw)
+        if (Exclusions.IsValueExclusion(raw, j.Rules.References)
             || (raw.Value is { } text && (Exclusions.IsPlaceholder(text) || Exclusions.IsWholeAction(text)) && !j.Judgement.Stored))
             throw new TswapException(ConvertRequest.NeverStores(position));
         if (raw.Value is not { } value || value.Length > Validation.MaxIngestedLength)
@@ -223,7 +223,7 @@ internal static class ExtractConversion
         var changed = false;
         foreach (var j in resolved.Judgements)
         {
-            Detection.Relook(j, j.Judgement.Action is ItemAction.Setting ? RunFacts.ChosenSuggestion : RunFacts.Chosen);
+            ExtractScan.Relook(j, j.Judgement.Action is ItemAction.Setting ? RunFacts.ChosenSuggestion : RunFacts.Chosen);
             // Brief B5g (#557), item 1 (the final review's ruling): a chosen value is secret-like for listing its repeats.
             j.ChosenByConvert = true;
             changed = true;

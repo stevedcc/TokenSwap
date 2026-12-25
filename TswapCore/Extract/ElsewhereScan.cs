@@ -78,13 +78,13 @@ public static class ElsewhereScan
                 // B4b D7: a string value that is a whole marker with the json word (the value exclusion that silences it).
                 foreach (var token in tokens)
                     if (token.Scalar is { IsKey: false, JsonType: JsonTokenType.String, Value: { } value }
-                        && Exclusions.JsonMarker.Match(value) is { Success: true } marker && Exclusions.MarkerWords(marker).Contains("json"))
+                        && TswapMarkers.JsonMarker.Match(value) is { Success: true } marker && TswapMarkers.MarkerWords(marker).Contains("json"))
                         handled.Add((token.Start, token.End));
             }
             else
             {
                 foreach (var comment in result.Comments)
-                    if (Exclusions.YamlMarkerPrefix.Match(comment.Text) is { Success: true } marker)
+                    if (TswapMarkers.YamlMarkerPrefix.Match(comment.Text) is { Success: true } marker)
                         handled.Add((comment.Start, comment.Start + 1 + marker.Index + marker.Length));
             }
             bool Overlaps(int start, int end) => handled.Any(h => (start < h.End && end > h.Start) || (start == end && start >= h.Start && start < h.End));

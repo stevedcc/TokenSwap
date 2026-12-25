@@ -94,7 +94,7 @@ internal static class DecisionTable
 
     /// <summary>
     /// Brief B6b-2 (#580): when set, <see cref="Detection.Judge"/> hands it every value scalar's decision, and
-    /// <see cref="Detection.Relook"/> every re-lookup (brief B6b-3) (the harness's property and the differential's failure
+    /// the host's passes every re-lookup (brief B6b-3) (the harness's property and the differential's failure
     /// report). Null in production: nothing is recorded.
     /// </summary>
     internal static Action<ScalarDecision>? DecidedForTests;
@@ -192,7 +192,7 @@ internal static class DecisionTable
             facts |= ScalarFacts.SettingOutcome;
         if (s.Value is not { } value)
             return facts;
-        if (SettingShapes.IsSetting(value, s.Path, lastKeyWords))
+        if (SettingValues.IsSetting(value, s.Path, lastKeyWords))
             facts |= ScalarFacts.IsSetting;
         if (Exclusions.IsSecretReference(lastKeyWords, value))
             facts |= ScalarFacts.SecretReference;

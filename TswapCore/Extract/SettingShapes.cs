@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.RegularExpressions;
 using TswapCore.Agent;
 using TswapCore.Fields;
 using TswapCore.Fingerprints;
@@ -11,7 +10,7 @@ namespace TswapCore.Extract;
 /// Brief T72b (#171), D10: settings beside a secret. Brief B5b (#557), item 1: a candidate is a
 /// <see cref="ItemAction.Setting"/> item (a K-only value of a setting shape under a setting key, suggested and not
 /// stored); every candidate is suggested, its rule line replaced by a note when a never-suggest cause holds or it has no
-/// target. The demotion predicates (<see cref="HoldsKnownValue"/>) are shared with <see cref="NeverSuggest"/>.
+/// target. What a setting is (the key and the shape) is <see cref="SettingValues"/>'s. The demotion predicates (<see cref="HoldsKnownValue"/>) are shared with <see cref="NeverSuggest"/>.
 /// </summary>
 public static class SettingShapes
 {
@@ -21,52 +20,7 @@ public static class SettingShapes
     /// <summary>Brief B5b (#557), item 1: test seam, false skips the demotion of settings (the elsewhere-beats-setting row only).</summary>
     internal static bool DemoteForTests = true;
 
-    public static readonly IReadOnlyList<string> SettingWords =
-    [
-        "url", "uri", "endpoint", "host", "hostname", "port", "realm", "region", "issuer", "audience", "scope", "scopes", "ttl",
-        "timeout", "expiry", "expires", "lifetime", "interval", "policy", "rotation", "count", "length", "size", "min", "max",
-        "format", "type", "kind", "algorithm", "alg", "version", "encoding", "mode", "enabled",
-    ];
-
-    private static readonly string[] NumberWords =
-        ["port", "ttl", "timeout", "expiry", "expires", "lifetime", "interval", "count", "length", "size", "min", "max", "version"];
-
-    private static readonly string[] TimeWords = ["ttl", "timeout", "expiry", "expires", "lifetime", "interval"];
-
-    private static readonly string[] Identifiers =
-    [
-        "bearer", "basic", "digest", "jwt", "oauth", "oauth2", "oidc", "saml", "hs256", "hs384", "hs512", "rs256", "rs384", "rs512",
-        "es256", "es384", "es512", "ps256", "eddsa", "sha1", "sha256", "sha512", "aes-128-gcm", "aes-256-gcm", "pbkdf2", "argon2id",
-        "bcrypt", "scrypt", "none", "strict", "lax", "required", "optional",
-        // Brief B5f (#557), item D: the HMAC family.
-        "hmac-md5", "hmac-sha1", "hmac-sha224", "hmac-sha256", "hmac-sha384", "hmac-sha512",
-    ];
-
-    private static readonly string[] PinWords = ["pin", "passcode", "otp", "totp", "hotp", "code", "cvv", "cvc"];
-
     private static readonly string[] ReservedFields = ["consumers", "source", "kind", "expires", "rotate", "plain-type"];
-
-    private const RegexOptions Options = RegexOptions.CultureInvariant | RegexOptions.NonBacktracking;
-    private static readonly Regex Number = new(@"\A[0-9]{1,5}(?:\.[0-9]{1,3})?\z", Options);
-    private static readonly Regex Duration = new(@"\A[0-9]{1,5}(?:[mM][sS]|[sSmMhHdD])\z", Options);
-    private static readonly Regex Word = new(@"\A\.?[a-z]+(?:[-_.][a-z]+)*\z", Options);
-    private static readonly Regex Version = new(@"\Av[0-9]{1,2}(?:\.[0-9]{1,2})?\z", Options);
-    private static readonly Regex KubernetesType = new(@"\Akubernetes\.io/[a-z0-9]+(?:[-.][a-z0-9]+)*\z", Options);
-    private static readonly Regex DottedQuad = new(@"\A[0-9]{1,3}(?:\.[0-9]{1,3}){3}\z", Options);
-
-    /// <summary>The last key's last word is a setting word.</summary>
-    public static bool IsSettingKey(IReadOnlyList<string> lastKeyWords) => lastKeyWords.Count > 0 && SettingWords.Contains(lastKeyWords[^1]);
-
-    /// <summary>
-    /// Brief B5b (#557), item 1: a K-only value that is a setting: a setting key, a setting shape, and none of the
-    /// item-local never-suggest causes (random-looking, a PIN word on the path, a capability word on the path).
-    /// </summary>
-    public static bool IsSetting(string value, KeyPath path, IReadOnlyList<string> lastKeyWords) =>
-        IsSettingKey(lastKeyWords) && Shape(value, lastKeyWords) is not null && !FieldSecretCheck.LooksRandom(value)
-        && !HasPinWord(path) && !CapabilityUrls.HasCapabilityWord(path);
-
-    internal static bool HasPinWord(KeyPath path) =>
-        path.Segments().Any(s => s.Text is { } t && KeyWords.Words(t).Any(w => PinWords.Any(w.StartsWith)));
 
     /// <summary>Brief B5b (#557), item 1: the judgement a setting would have had (its stored outcome), else the item's own.</summary>
     public static Judgement Effective(ExtractItem item) => item.Judgement.StoredOutcome ?? item.Judgement;
@@ -78,95 +32,6 @@ public static class SettingShapes
     public const string NoTargetNote = "(no secret beside it to attach to)";
 
     private const string NoRuleNote = "(no rule can be printed for this location)";
-
-    /// <summary>D10's shape of a value under a key whose last key has <paramref name="lastKeyWords"/>, the first that matches; null for none.</summary>
-    public static string? Shape(string value, IReadOnlyList<string> lastKeyWords)
-    {
-        var last = lastKeyWords.Count > 0 ? lastKeyWords[^1] : "";
-        if (IsUrl(value))
-            return "url";
-        if (NumberWords.Contains(last) && (Number.IsMatch(value) || (TimeWords.Contains(last) && Duration.IsMatch(value))))
-            return "number";
-        if (value.Equals("true", StringComparison.OrdinalIgnoreCase) || value.Equals("false", StringComparison.OrdinalIgnoreCase))
-            return "boolean";
-        if (Identifiers.Any(i => i.Equals(value, StringComparison.OrdinalIgnoreCase)))
-            return "identifier";
-        if (IsHost(value))
-            return "host";
-        // Brief B5b (#557), item 2 (R2-M2): a Kubernetes Secret type, only under a type or kind key.
-        if (last is "type" or "kind" && (value == "Opaque" || KubernetesType.IsMatch(value)))
-            return "kubernetes-type";
-        return null;
-    }
-
-    private static bool HasEndSpace(string value) => value.Length > 0 && (char.IsWhiteSpace(value[0]) || char.IsWhiteSpace(value[^1]));
-
-    private static bool IsUrl(string value)
-    {
-        if (value.Length > 2048 || value.Contains('\\') || HasEndSpace(value) || value.Contains('?') || value.Contains('#'))
-            return false;
-        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || uri.UserInfo.Length > 0)
-            return false;
-        var schemeEnd = value.IndexOf("://", StringComparison.Ordinal);
-        if (schemeEnd < 0)
-            return false;
-        var authorityStart = schemeEnd + 3;
-        var pathStart = value.IndexOf('/', authorityStart);
-        var authority = pathStart < 0 ? value[authorityStart..] : value[authorityStart..pathStart];
-        if (authority.Contains('@') || !HostRule(uri, authority))
-            return false;
-        if (pathStart < 0)
-            return true;
-        foreach (var segment in value[pathStart..].Split('/'))
-        {
-            if (segment.Length == 0)
-                continue;
-            var decoded = ValueShapes.PercentDecodeOnce(segment).Text;
-            if (decoded is "." or ".." || !WordShaped(decoded))
-                return false;
-            if (CapabilityUrls.SegmentWords(decoded.ToLowerInvariant()).Any(w => CapabilityUrls.HookStems.Any(w.StartsWith)))
-                return false;
-        }
-        return true;
-    }
-
-    private static bool IsHost(string value)
-    {
-        if (value.Length == 0 || HasEndSpace(value) || value.Contains('?') || value.Contains('#') || value.Contains('@'))
-            return false;
-        if (!Uri.TryCreate("http://" + value, UriKind.Absolute, out var uri) || uri.AbsolutePath != "/" || uri.UserInfo.Length > 0
-            || uri.Query.Length > 0 || uri.Fragment.Length > 0 || value.Contains('/') || value.Contains('\\'))
-            return false;
-        return HostRule(uri, value);
-    }
-
-    /// <summary>D10's host rule over <see cref="Uri.Host"/>, with the authority's host text as written for the IPv4 fix.</summary>
-    internal static bool HostRule(Uri uri, string authority)
-    {
-        var hostText = authority;
-        var colon = hostText.LastIndexOf(':');
-        if (colon >= 0)
-        {
-            if (!hostText[(colon + 1)..].All(char.IsAsciiDigit) || colon == hostText.Length - 1)
-                return false;
-            hostText = hostText[..colon];
-        }
-        var host = uri.Host;
-        if (host == "localhost")
-            return true;
-        if (uri.HostNameType is UriHostNameType.IPv4)
-            return DottedQuad.IsMatch(hostText) && hostText.Split('.').All(p => int.Parse(p, System.Globalization.CultureInfo.InvariantCulture) <= 255);
-        if (uri.HostNameType is not UriHostNameType.Dns || hostText.EndsWith('.') || CapabilityUrls.IsListed(host.ToLowerInvariant()))
-            return false;
-        var labels = hostText.Split('.');
-        return labels.Length >= 2 && labels.All(l => l.Length > 0 && !l.StartsWith("xn--", StringComparison.OrdinalIgnoreCase) && WordShaped(l))
-            && !labels.All(l => l.All(char.IsAsciiDigit));
-    }
-
-    /// <summary>Word-shaped, case-sensitive: a word run, a <c>vN[.N]</c>, one of four auth names, or at most 3 digits.</summary>
-    internal static bool WordShaped(string text) =>
-        (text.Length <= 32 && Word.IsMatch(text)) || Version.IsMatch(text) || text is "oauth1" or "oauth2" or "saml2" or "auth0"
-        || (text.Length is >= 1 and <= 3 && text.All(char.IsAsciiDigit));
 
     /// <summary>The design's field-name rule (a pure function): lower-case, <c>[^a-z0-9_-]</c> to <c>-</c>, collapsed, trimmed, 64; reserved names get <c>setting-</c>.</summary>
     public static string AttachFieldName(string key)
@@ -260,7 +125,7 @@ public static class SettingShapes
             return null;
         var last = KeyWords.LastKey(item.Path);
         var words = last is null ? [] : KeyWords.Words(last);
-        return IsSettingKey(words) && Shape(value, words) is { } shape ? new Candidate(item, shape, words) : null;
+        return SettingValues.IsSettingKey(words) && SettingValues.Shape(value, words) is { } shape ? new Candidate(item, shape, words) : null;
     }
 
     /// <summary>
@@ -277,7 +142,7 @@ public static class SettingShapes
             return null;
         var last = KeyWords.LastKey(item.Path);
         var words = last is null ? [] : KeyWords.Words(last);
-        return IsSettingKey(words) && Shape(value, words) is { } shape ? new Candidate(item, shape, words) : null;
+        return SettingValues.IsSettingKey(words) && SettingValues.Shape(value, words) is { } shape ? new Candidate(item, shape, words) : null;
     }
 
     /// <summary>Every attach candidate among <paramref name="values"/>: none of them is a target (a setting is no secret).</summary>
@@ -302,7 +167,7 @@ public static class SettingShapes
         if (j.Row is not TableRow.None || item.Value is not { } value || FieldSecretCheck.LooksRandom(value))
             return true;
         var segments = item.Path.Segments();
-        if (HasPinWord(item.Path))
+        if (SettingValues.HasPinWord(item.Path))
             return true;
         if (CapabilityUrls.HasCapabilityWord(item.Path))
             return true;
@@ -471,7 +336,7 @@ public static class SettingShapes
             var marker = MarkerOf(entry, sibling);
             if (marker is null)
                 continue;
-            var words = Exclusions.MarkerWords(marker);
+            var words = TswapMarkers.MarkerWords(marker);
             if (words.Contains("previous") || words.Contains("discarded"))
                 continue;
             var name = marker.Groups["name"].Value;
@@ -533,7 +398,7 @@ public static class SettingShapes
         var words = lastKey is null ? [] : KeyWords.Words(lastKey);
         // Brief B5b (#557), item 1 (R2-I2): a setting is judged on its stored outcome's hits and row.
         var j = item is null ? null : Effective(item);
-        return item is null || !j!.Hits.HasFlag(RuleHits.K) || j.Row is not TableRow.None || !IsSettingKey(words)
+        return item is null || !j!.Hits.HasFlag(RuleHits.K) || j.Row is not TableRow.None || !SettingValues.IsSettingKey(words)
                 ? "not-a-setting-key"
             : NeverSuggest(item, items, redaction, vault) ? "never-suggest"
             : AttachCandidateOf(item) is null ? "no-shape"
@@ -575,11 +440,11 @@ public static class SettingShapes
             var lineEnd = text.IndexOfAny(['\n', '\r'], Math.Min(end, text.Length));
             var line = text[..(lineEnd < 0 ? text.Length : lineEnd)].Count(c => c == '\n') + 1;
             var comment = result.Comments.FirstOrDefault(c => c.Line == line && c.Start >= scalar.End);
-            if (comment is not null && Exclusions.YamlMarker.Match(comment.Text) is { Success: true } m)
+            if (comment is not null && TswapMarkers.YamlMarker.Match(comment.Text) is { Success: true } m)
                 return m;
         }
-        else if (entry.Format is InputFormat.Json && scalar.Value is { } value && Exclusions.JsonMarker.Match(value) is { Success: true } m
-                 && Exclusions.MarkerWords(m).Contains("json"))
+        else if (entry.Format is InputFormat.Json && scalar.Value is { } value && TswapMarkers.JsonMarker.Match(value) is { Success: true } m
+                 && TswapMarkers.MarkerWords(m).Contains("json"))
         {
             return m;
         }

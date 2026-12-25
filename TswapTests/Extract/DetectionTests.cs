@@ -51,7 +51,7 @@ public class DetectionTests
         Assert.True(values.Count == 1, $"expected one value scalar at the path, found {values.Count}");
         var secrets = Detection.SecretDocuments(r);
         var s = values[0];
-        return Detection.Judge(s, new ScalarContext(format, secrets.Contains(s.Document), text), rules ?? DetectionRules.BuiltIn);
+        return Detection.Judge(s, new ScalarContext(format, secrets.Contains(s.Document), text), rules ?? ExtractRules.BuiltIn);
     }
 
     private static string Y(string yaml, string? path = null, DetectionRules? rules = null) => Describe(JudgeYaml(yaml, path, rules));
@@ -59,7 +59,7 @@ public class DetectionTests
     private static string J(string json, string? path = null, DetectionRules? rules = null) => Describe(JudgeJson(json, path, rules));
 
     private static bool V(string value, DetectionRules? rules = null) =>
-        ValueShapes.Hits(value, (rules ?? DetectionRules.BuiltIn).ValuePrefixes);
+        ValueShapes.Hits(value, (rules ?? ExtractRules.BuiltIn).ValuePrefixes);
 
     private static string Quoted(string value) => "'" + value.Replace("'", "''") + "'";
 
@@ -101,7 +101,7 @@ public class DetectionTests
         Assert.Equal("converted", Y("x:\n  password: abcdefghijklmnop\n", "x.password"));
         Assert.Equal("left:position", Y("passwords:\n  - a\n  - abcdefghijklmnop\n", "passwords[1]"));
         Assert.Equal("converted", Y("env:\n  - name: DB_PASSWORD\n    value: abcdefghijklmnop\n", "env[0].value"));
-        var repo = DetectionRules.BuiltIn.WithKeyWords(["zz"]);
+        var repo = ExtractRules.BuiltIn.WithKeyWords(["zz"]);
         Assert.Equal("converted", Y("zz: abcdefghijklmnop\n", "zz", repo));
     }
 
@@ -213,9 +213,9 @@ public class DetectionTests
     [Fact]
     public void V_OperatorPrefix_OnlyWhenApplied()
     {
-        var applied = DetectionRules.BuiltIn with { ValuePrefixes = ["acme_"] };
+        var applied = ExtractRules.BuiltIn with { ValuePrefixes = ["acme_"] };
         Assert.True(V("acme_" + Chars(8), applied));
-        Assert.False(V("acme_" + Chars(8), DetectionRules.BuiltIn));
+        Assert.False(V("acme_" + Chars(8), ExtractRules.BuiltIn));
     }
 
     // ---------------------------------------------------------------- assignment
@@ -243,7 +243,7 @@ public class DetectionTests
     [Fact]
     public void Assignment_RepositoryWords_NeverCount()
     {
-        var repo = DetectionRules.BuiltIn.WithKeyWords(["zz"]);
+        var repo = ExtractRules.BuiltIn.WithKeyWords(["zz"]);
         Assert.Equal("silent", Y("note: zz=v\n", "note", repo));
     }
 
@@ -330,7 +330,7 @@ public class DetectionTests
     [Fact]
     public void Table_OneRowPerCell()
     {
-        var excludeToken = DetectionRules.BuiltIn with { ExcludeKeys = new HashSet<string> { "token" } };
+        var excludeToken = ExtractRules.BuiltIn with { ExcludeKeys = new HashSet<string> { "token" } };
         const string entropy = "aB3dE6gH9jK2mN5pQ8rS";
         // K
         Assert.Equal("silent", Y("token: ${X}\n"));
@@ -386,7 +386,7 @@ public class DetectionTests
         const string yaml = "--- \"password=abcdefgh\"\n";
         var root = ReadYaml(yaml).Scalars.Single();
         Assert.Equal(ScalarPosition.DocumentRoot, root.Position);
-        Assert.Equal("left:position", Describe(Detection.Judge(root, new ScalarContext(InputFormat.Yaml, false, yaml), DetectionRules.BuiltIn)));
+        Assert.Equal("left:position", Describe(Detection.Judge(root, new ScalarContext(InputFormat.Yaml, false, yaml), ExtractRules.BuiltIn)));
     }
 
     [Fact]
@@ -403,7 +403,7 @@ public class DetectionTests
     {
         var r = json is null ? ReadYaml(yaml) : ReadJson(json);
         var c = Assert.Single(r.Comments);
-        return Detection.JudgeComment(c, DetectionRules.BuiltIn).Suspicious;
+        return Detection.JudgeComment(c, ExtractRules.BuiltIn).Suspicious;
     }
 
     [Fact]
@@ -438,7 +438,7 @@ public class DetectionTests
     {
         var r = json ? ReadJson(text) : ReadYaml(text);
         var key = r.Scalars.Single(s => s.IsKey);
-        return Describe(Detection.JudgeKey(key, DetectionRules.BuiltIn));
+        return Describe(Detection.JudgeKey(key, ExtractRules.BuiltIn));
     }
 
     [Fact]
@@ -448,6 +448,6 @@ public class DetectionTests
         Assert.Equal("suspicious", KeyOutcome("aB3dE6gH9jK2mN5pQ8rS: x\n"));
         Assert.Equal("silent", KeyOutcome("password: x\n"));
         var undecodable = ReadJson("{\"\\ud800\": \"x\"}");
-        Assert.Equal("silent", Describe(Detection.JudgeKey(undecodable.Scalars.Single(s => s.IsKey), DetectionRules.BuiltIn)));
+        Assert.Equal("silent", Describe(Detection.JudgeKey(undecodable.Scalars.Single(s => s.IsKey), ExtractRules.BuiltIn)));
     }
 }

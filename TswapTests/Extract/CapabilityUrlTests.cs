@@ -10,7 +10,7 @@ public class CapabilityUrlTests
         DetectionTests.Describe(DetectionTests.JudgeYaml(yaml, path, rules));
 
     private static DetectionRules Excluding(string word) =>
-        DetectionRules.BuiltIn with { ExcludeKeys = new HashSet<string> { word } };
+        ExtractRules.BuiltIn with { ExcludeKeys = new HashSet<string> { word } };
 
     [Fact]
     public void Triggers()
@@ -123,6 +123,6 @@ public class CapabilityUrlTests
     public void Comment_ListedHost_IsSuspicious()
     {
         var r = DetectionTests.ReadYaml("# docs at https://docs.ntfy.sh/\nk: v\n");
-        Assert.True(Detection.JudgeComment(Assert.Single(r.Comments), DetectionRules.BuiltIn).Suspicious);
+        Assert.True(Detection.JudgeComment(Assert.Single(r.Comments), ExtractRules.BuiltIn).Suspicious);
     }
 }
