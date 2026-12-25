@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace TswapCore.Extract;
@@ -518,7 +517,7 @@ public static class ExtractScan
     /// records nothing), its F hit kept.
     /// </summary>
     private static ScalarDecision Relookup(ScalarJudgement j) =>
-        Detection.Decide(j.Scalar, j.Context!, j.Rules, j.Judgement.Hits.HasFlag(RuleHits.F), RunFactsOf(j));
+        Detection.Decide(j.Scalar, j.Context!, j.Rules, j.Judgement.Hits.HasFlag(RuleHits.F), j.Run);
 
     /// <summary>Brief B5g (#557), item 0: <see cref="Explain"/>'s rules, before the rows.</summary>
     private static Explanation ExplainRules(ExtractItem item, ScalarJudgement? j, IReadOnlyDictionary<InputEntry, ScannedFile> files,
@@ -738,6 +737,12 @@ public static class ExtractScan
         public int Duplicate { get; init; }
 
         /// <summary>
+        /// Brief B6b-3 (#580): the run facts the judgement was last looked up with by a pass (<see cref="Relook"/>), none
+        /// before any. The env-name fact can't be read back from the judgement it changed.
+        /// </summary>
+        public RunFacts Run { get; set; }
+
+        /// <summary>
         /// Brief B5g (#557), item 1: a value scalar the F pass judged again whose judgement before it stored nothing (a
         /// silenced K hit and a setting count as nothing) and whose hits hold no V, entropy, Kubernetes or C hit.
         /// </summary>
@@ -893,27 +898,15 @@ public static class ExtractScan
     }
 
     /// <summary>
-    /// Brief B6b-3 (#580): the run facts each value scalar's judgement was last looked up with by a pass
-    /// (<see cref="Relook"/>), beside its <see cref="ScalarJudgement"/> (a shared declaration, which can't carry
-    /// them; the env-name fact can't be read back from the judgement it changed). Keyed by reference, held weakly.
-    /// </summary>
-    private static readonly ConditionalWeakTable<ScalarJudgement, StrongBox<RunFacts>> RunFactsCarried = new();
-
-    /// <summary>Brief B6b-3 (#580): the run facts <paramref name="j"/>'s judgement was last looked up with (none before any pass's).</summary>
-    internal static RunFacts RunFactsOf(ScalarJudgement j) =>
-        RunFactsCarried.TryGetValue(j, out var carried) ? carried.Value : RunFacts.None;
-
-    /// <summary>
     /// Brief B6b-3 (#580), item 1: a pass's re-judgement of a value scalar. The pass adds <paramref name="add"/> to the run
     /// facts the scalar already has and the scalar is looked up again (<see cref="Detection.Decide"/>, its F hit kept as
     /// <c>f</c>); the decision is recorded (<see cref="DecisionTable.DecidedForTests"/>) and its judgement applied.
     /// </summary>
     internal static void Relook(ScalarJudgement j, RunFacts add)
     {
-        var run = RunFactsOf(j) | add;
-        var decision = Detection.Decide(j.Scalar, j.Context!, j.Rules, j.Judgement.Hits.HasFlag(RuleHits.F), run);
+        j.Run |= add;
+        var decision = Detection.Decide(j.Scalar, j.Context!, j.Rules, j.Judgement.Hits.HasFlag(RuleHits.F), j.Run);
         DecisionTable.DecidedForTests?.Invoke(decision);
-        RunFactsCarried.AddOrUpdate(j, new StrongBox<RunFacts>(run));
         j.Judgement = decision.Judgement;
     }
 

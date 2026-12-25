@@ -198,10 +198,8 @@ public sealed record Explanation(RuleHits Hits, IReadOnlyList<RedactedText> KeyW
             Clause(BasisTexts[basis]);
         if (parts.Count == 0)
             Clause("no rule");
-        // Brief B6b-3 (#580), item 2: the rows that decided, on the same line (fixed ids, never a value); an explanation
-        // nothing named (only the test harness's frozen copy makes one) has none.
-        if (DecidedBy is not "")
-            parts.Add(new(RedactedPartKind.Generated, "; rows: " + (CellRow is { } cell ? cell + " > " : "") + DecidedBy));
+        // Brief B6b-3 (#580), item 2: the rows that decided, on the same line (fixed ids, never a value).
+        parts.Add(new(RedactedPartKind.Generated, "; rows: " + (CellRow is { } cell ? cell + " > " : "") + DecidedBy));
         return OutputRedaction.FromParts(MergeGenerated(parts));
     }
 

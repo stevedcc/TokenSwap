@@ -1657,7 +1657,7 @@ passes establish; a fact about the value is false when the value is null):
 | hits-exactly-k | the hits are exactly K (the K-only condition every silencer shares) |
 | row-is-none | the exclusion row is none |
 | setting-outcome | the cell's outcome is one a setting replaces (converted, or left in place for flow, position, block or ambiguous-number) |
-| is-setting | `SettingShapes.IsSetting` on the value, its path and its last key's words |
+| is-setting | `SettingValues.IsSetting` on the value, its path and its last key's words |
 | secret-reference | `Exclusions.IsSecretReference` |
 | key-in-a-secret-name | `Exclusions.IsKeyInASecretName` |
 | placeholder | `Exclusions.IsPlaceholder` |
@@ -1669,7 +1669,7 @@ passes establish; a fact about the value is false when the value is null):
 | chosen | `--convert` chose the value (B5d decision 4): a chosen hit |
 | chosen-suggestion | `--convert` chose a suggestion (a setting): its hits stay exactly K, with no chosen hit |
 | revived | the settings' demotion found a known value in the setting (`SettingShapes.RevivingValue`, B5b item 1) |
-| env-name-known | the env-name check's condition (`EnvEntries.CheckNames`, B5c D3): a converted split env value whose name holds a known value |
+| env-name-known | the env-name check's condition (`ExtractScan.CheckEnvNames`, B5c D3): a converted split env value whose name holds a known value |
 
 **Passes and judges outside the table** (the deciders `-v` names when no override row decided; one production function,
 `Deciders.Of`, picks them):
@@ -1679,7 +1679,7 @@ passes establish; a fact about the value is false when the value is null):
 | pass.embedded-config | an embedded configuration block's item is judged on the block's inner entries (`EmbeddedConfig.Judge`), not on one scalar's facts |
 | pass.held-repeat | it depends on the run's other items and the vault (a short or numeric pure repeat, B5g item 1), not on the scalar |
 | pass.set-aside | it depends on the vault, not on the scalar: the vault holds the value as set aside by a merge, so the run leaves it in place, not stored, unless this run stores it already (B3a D3.2; `vault.Find` in `ExtractScan`'s naming) |
-| pass.attached | a real run's write: the setting is attached as a field by `AttachFields`, shared code outside the frozen files |
+| pass.attached | a real run's write: the setting is attached as a field by `AttachFields` |
 | pass.type-conflict | the plain-type checks against the vault's recorded plain type (shared code: `ExtractFields.cs`), mechanics of quoting |
 | pass.style-not-exact | the plain-type checks' (shared code: `ExtractFields.cs`) or the style trial's (shared code: `ExtractPlan.cs`, `MarkerFill.cs`) result on the planned write; the two leave identical items |
 | pass.elsewhere | a listing: the elsewhere scan finds copies of stored values by the matcher, in naming order, not by a scalar's facts |
@@ -2689,6 +2689,9 @@ from the v1 suggestion data (which suggestions operators actually accept).
 
 ## Amendment history
 
+- **2026-12-25, SecretLocator stage B (#580): the frozen copy is deleted.** The differential compared every cut of stage
+  B with it and found no changed outcome. The generator, metamorphic, property and decider checks stay. The facts table
+  names the moved members (`SettingValues.IsSetting`, `ExtractScan.CheckEnvNames`). No outcome changes.
 - **2026-12-24, brief B6d (#580): a short inner value doesn't hide an ordinary key name; the re-freeze.** The owner's
   decision of 2026-12-23: an embedded block's inner value shorter than 8 characters or all digits (once unwrapped) is
   still redacted wherever it appears, except in an ordinary key name (`docs/commands.md`). Item 3 made the

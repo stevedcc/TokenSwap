@@ -17,7 +17,7 @@ internal enum ScalarFacts
     RowIsNone = 1 << 2,
     /// <summary>The cell's outcome is one a setting replaces (converted, or left in place for flow, position, block or ambiguous-number).</summary>
     SettingOutcome = 1 << 3,
-    /// <summary><see cref="SettingShapes.IsSetting"/> on the value, its path and its last key's words.</summary>
+    /// <summary><see cref="SettingValues.IsSetting"/> on the value, its path and its last key's words.</summary>
     IsSetting = 1 << 4,
     /// <summary><see cref="Exclusions.IsSecretReference"/>.</summary>
     SecretReference = 1 << 5,
@@ -51,9 +51,9 @@ internal enum RunFacts
     Chosen = 1 << 0,
     /// <summary><c>--convert</c> chose a suggestion (a setting): its hits stay exactly K, with no <see cref="RuleHits.Chosen"/> hit.</summary>
     ChosenSuggestion = 1 << 1,
-    /// <summary>The demotion found a known value in the setting (<see cref="SettingShapes.RevivingValue"/>, brief B5b item 1).</summary>
+    /// <summary>The demotion found a known value in the setting (the host's <c>SettingShapes.RevivingValue</c>, brief B5b item 1).</summary>
     Revived = 1 << 2,
-    /// <summary>The env-name check's condition (<c>EnvEntries.CheckNames</c>, brief B5c D3): a converted split env value whose name holds a known value.</summary>
+    /// <summary>The env-name check's condition (the host's <c>ExtractScan.CheckEnvNames</c>, brief B5c D3): a converted split env value whose name holds a known value.</summary>
     EnvNameKnown = 1 << 3,
 }
 
@@ -94,8 +94,7 @@ internal static class DecisionTable
 
     /// <summary>
     /// Brief B6b-2 (#580): when set, <see cref="Detection.Judge"/> hands it every value scalar's decision, and
-    /// the host's passes every re-lookup (brief B6b-3) (the harness's property and the differential's failure
-    /// report). Null in production: nothing is recorded.
+    /// the host's passes every re-lookup (brief B6b-3) (the harness's property). Null in production: nothing is recorded.
     /// </summary>
     internal static Action<ScalarDecision>? DecidedForTests;
 

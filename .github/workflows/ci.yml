@@ -26,11 +26,7 @@ jobs:
         os: [ubuntu-24.04, ubuntu-26.04, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      # Brief B6b-1 (#580): the full history, so the frozen copy's fidelity tests find their base commit (they skip
-      # without it, as in release.yml's depth-1 checkout).
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       # Brief T18 and its addendum (owner, 2026-11-09): what the shipped binary's `tswap --version` must report, for the
       # smoke tests (package.sh --smoke reads TSWAP_EXPECT_VERSION; the Windows smoke checks it itself). A release
