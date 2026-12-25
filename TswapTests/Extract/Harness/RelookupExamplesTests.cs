@@ -5,10 +5,9 @@ using Xunit.Abstractions;
 namespace TswapTests.Extract.Harness;
 
 /// <summary>
-/// Brief B6b-3 (#580), item 1: hand-built runs, frozen against live, for the passes' re-lookups the default corpus reaches
-/// rarely or never (the generator is not changed: a new run shifts every random run's seed). Each run is checked by the
-/// differential (projections and <c>--json</c>) and shows the case it is for in the live judgement, so a break of the row
-/// it is for fails here: the revived row below the duration silencer, the built-in exclusion's chosen cell, the chosen
+/// Brief B6b-3 (#580), item 1: hand-built runs for the passes' re-lookups the default corpus reaches
+/// rarely or never (the generator is not changed: a new run shifts every random run's seed). Each run's
+/// judgement is pinned whole, so a break of the row it is for fails here: the revived row below the duration silencer, the built-in exclusion's chosen cell, the chosen
 /// row's cause-clearing, the env-name row.
 /// </summary>
 [Collection(StaticSeamCollection.Name)]
@@ -28,18 +27,16 @@ public sealed class RelookupExamplesTests(ITestOutputHelper output)
         new() { Name = name, Format = GenFormat.Yaml, Docs = [new GenDoc { Root = new GenMap { Entries = [.. entries] } }] };
 
     /// <summary>
-    /// Checks <paramref name="run"/> frozen against live (no difference, <c>--json</c> included) and returns the live
-    /// judgement of the value scalar whose model id is <paramref name="id"/>.
+    /// Scans <paramref name="run"/>, checks that the value scalar whose model id is <paramref name="id"/> is judged
+    /// <paramref name="judged"/> (<see cref="Projection.Judged"/>), and returns that judgement.
     /// </summary>
     private Judgement Check(GenRun run, int id, string judged)
     {
         using var ws = new HarnessWorkspace();
-        var diff = Differential.Check(TodayPipeline.Instance, FrozenPipeline.Instance, ws, run, json: true, out _);
         output.WriteLine(run.Describe());
-        Assert.True(diff.Count == 0, "frozen and live differ:\n" + string.Join("\n", diff));
         var m = ws.Write(run);
         using var vault = new SimVault(run.Vault);
-        var outcome = HarnessRunner.Scan(TodayPipeline.Instance, ws, m, vault);
+        var outcome = HarnessRunner.Scan(ws, m, vault);
         var j = Assert.Single(outcome.Judged.SelectMany(f => f.Scalars.Select(j => (f, j))),
             x => !x.j.MemberOnly && !x.j.Scalar.IsKey && m.Files[x.f.Entry.FullPath].Rendered.IdAt(x.j.Scalar.Start, comment: false) == id).j;
         Assert.Equal(judged, Projection.Judged(j.Judgement));
@@ -51,7 +48,7 @@ public sealed class RelookupExamplesTests(ITestOutputHelper output)
     /// duration can't hold a reviving value, which is 8 characters or longer), is converted, not duration-silenced.
     /// </summary>
     [Fact]
-    public void ARevivedDurationSetting_IsConverted_AsFrozen()
+    public void ARevivedDurationSetting_IsConverted()
     {
         var ttl = S("30s");
         var run = new GenRun
@@ -68,7 +65,7 @@ public sealed class RelookupExamplesTests(ITestOutputHelper output)
 
     /// <summary>A value chosen with <c>--convert</c> by location under a built-in key exclusion is converted.</summary>
     [UnixFact("--convert by full location is POSIX-only (#593)")]
-    public void AChosenValue_UnderABuiltInExclusion_IsConverted_AsFrozen()
+    public void AChosenValue_UnderABuiltInExclusion_IsConverted()
     {
         var value = S("Zq9chosenvalue");
         var run = new GenRun
@@ -89,7 +86,7 @@ public sealed class RelookupExamplesTests(ITestOutputHelper output)
     /// exclusion, so not stored before the choice) is converted with no capability-url cause.
     /// </summary>
     [UnixFact("--convert by full location is POSIX-only (#593)")]
-    public void AChosenCapabilityUrl_HasNoCause_AsFrozen()
+    public void AChosenCapabilityUrl_HasNoCause()
     {
         var value = S("https://hooks.slack.com/services/T0000/B0000/Zq9aaaaaaaaaaaa");
         var run = new GenRun
@@ -109,7 +106,7 @@ public sealed class RelookupExamplesTests(ITestOutputHelper output)
 
     /// <summary>A converted split env value whose name holds a value the vault stores is left in place (<c>position</c>).</summary>
     [Fact]
-    public void ASplitEnvValue_WhoseNameTheVaultHolds_IsLeftInPlace_AsFrozen()
+    public void ASplitEnvValue_WhoseNameTheVaultHolds_IsLeftInPlace()
     {
         var entry = S("DB_PASSWORD=Zq9envsecretvalue");
         var run = new GenRun

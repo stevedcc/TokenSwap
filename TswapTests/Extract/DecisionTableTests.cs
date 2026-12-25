@@ -70,8 +70,7 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
     /// <summary>
     /// Outside the 36 (row, single hit) pairs (no hit, or several flags at once) <see cref="Detection.CellOf"/> is silent:
     /// the orchestrator's ruling in B6b-2's final review. Every (row, any combination of the 9 flags) input outside the 36
-    /// cells is silent: 2048 inputs, 2012 outside. Brief B6c (#580), item 6: the frozen copy now holds the table too, so
-    /// this no longer counts differences from the old switch.
+    /// cells is silent: 2048 inputs, 2012 outside.
     /// </summary>
     [Fact]
     public void CellOf_EveryInputOutsideThe36Cells_IsSilent()
@@ -106,7 +105,7 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
 
     /// <summary>
     /// Final review M2: the override lookup allocates nothing (it walks an array), and the bytes one value scalar's
-    /// judgement allocates, live against the frozen copy, are measured and printed.
+    /// judgement allocates are measured and printed.
     /// </summary>
     [Fact]
     public void TheOverrideLookup_AllocatesNothing_AndJudgesAllocationIsMeasured()
@@ -132,9 +131,8 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
             return (GC.GetAllocatedBytesForCurrentThread() - start) / (1000L * values.Count);
         }
         var live = Bytes(s => Detection.Judge(s, context, ExtractRules.BuiltIn));
-        var frozen = Bytes(s => Harness.Frozen.Detection.Judge(s, context, ExtractRules.BuiltIn));
         output.WriteLine($"override lookup: {lookup} bytes for {combinations.Count} lookups");
-        output.WriteLine($"Judge, mean bytes per value scalar over {values.Count}: live {live}, frozen {frozen}");
+        output.WriteLine($"Judge, mean bytes per value scalar over {values.Count}: {live}");
         Assert.Equal(0, lookup);
     }
 
@@ -148,8 +146,6 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
         var context = new ScalarContext(InputFormat.Yaml, Detection.SecretDocuments(r).Contains(s.Document), yaml);
         var decision = Detection.Decide(s, context, ExtractRules.BuiltIn);
         Assert.Equal(Detection.Judge(s, context, ExtractRules.BuiltIn), decision.Judgement);
-        // Today's judgement: the frozen copy of the decision path (brief B6b-1).
-        Assert.Equal(Harness.Frozen.Detection.Judge(s, context, ExtractRules.BuiltIn), decision.Judgement);
         return decision;
     }
 
@@ -395,7 +391,7 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
 
     /// <summary>
     /// A setting revived by the demotion, or chosen with <c>--convert</c> as a suggestion, is looked up again with its run
-    /// fact and gets the cell's judgement before any silencer, as the frozen copy's <c>StoredOutcome</c> is
+    /// fact and gets the cell's judgement before any silencer, as its first judgement's <c>StoredOutcome</c> is
     /// (<c>password_ttl: 30s</c> holds the duration fact too and is converted, not duration-silenced).
     /// </summary>
     [Theory]
@@ -403,23 +399,23 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
     [InlineData("password_ttl: 30s\n", "password_ttl", (int)RunFacts.ChosenSuggestion, "override.chosen-suggestion")]
     [InlineData("secret_size: 32\n", "secret_size", (int)RunFacts.Revived, "override.revived")]
     [InlineData("password_type: none\n", "password_type", (int)RunFacts.ChosenSuggestion, "override.chosen-suggestion")]
-    public void ARevivedOrChosenSetting_GetsTheCellsJudgement_AsTheFrozenStoredOutcome(string yaml, string path, int runFact, string row)
+    public void ARevivedOrChosenSetting_GetsTheCellsJudgement(string yaml, string path, int runFact, string row)
     {
         var run = (RunFacts)runFact;
         var (s, context) = ScalarOf(yaml, path);
-        var frozen = Harness.Frozen.Detection.Judge(s, context, ExtractRules.BuiltIn);
-        Assert.Equal(ItemAction.Setting, frozen.Action);
+        var first = Detection.Judge(s, context, ExtractRules.BuiltIn);
+        Assert.Equal(ItemAction.Setting, first.Action);
         var d = Detection.Decide(s, context, ExtractRules.BuiltIn, run: run);
         Assert.Equal(row, d.Override.Id);
         Assert.Equal(run, d.Run);
-        Assert.Equal(frozen.StoredOutcome, d.Judgement);
+        Assert.Equal(first.StoredOutcome, d.Judgement);
         Assert.Equal("Converted hits=K row=None cell=Converted silencer=- stored=-", Shape(d.Judgement));
     }
 
     /// <summary>
     /// A value chosen with <c>--convert</c> is looked up with the chosen run fact: the chosen cell of its row decides (the
-    /// cell row recorded is the chosen one), and the chosen row clears the cause; the judgement equals the frozen copy's
-    /// <c>Chosen</c> over its first judgement, F included.
+    /// cell row recorded is the chosen one), and the chosen row clears the cause; <see cref="Detection.Chosen"/>
+    /// over its first judgement, F included, gives the same.
     /// </summary>
     [Theory]
     [InlineData("password_enabled: true\n", "password_enabled", false, "cell.value-exclusion.chosen",
@@ -436,23 +432,19 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
         "hits=Chosen row=None cell=Converted action=Converted reason=- cause=False silencer=- setting=False stored-outcome=-")]
     [InlineData("items:\n  - Zq9chosenvalue\n", "items[0]", true, "cell.none.chosen",
         "hits=F, Chosen row=None cell=Converted action=LeftInPlace reason=position cause=False silencer=- setting=False stored-outcome=-")]
-    public void AChosenValue_IsTheChosenCell_AsTheFrozenChosen(string yaml, string path, bool f, string cellRow, string judgement)
+    public void AChosenValue_IsTheChosenCell(string yaml, string path, bool f, string cellRow, string judgement)
     {
         var (s, context) = ScalarOf(yaml, path);
-        var frozen = Harness.Frozen.Detection.Chosen(s, context, ExtractRules.BuiltIn,
-            Harness.Frozen.Detection.Judge(s, context, ExtractRules.BuiltIn, f));
         var d = Detection.Decide(s, context, ExtractRules.BuiltIn, f, RunFacts.Chosen);
         Assert.Equal("override.chosen", d.Override.Id);
         Assert.Equal(cellRow, d.Cell!.Id);
-        Assert.Equal(frozen, d.Judgement);
-        Assert.Equal(frozen.Hits, d.Judgement.Hits);
         Assert.Equal(judgement, Harness.Projection.Judged(d.Judgement));
-        Assert.Equal(frozen, Detection.Chosen(s, context, ExtractRules.BuiltIn, Detection.Judge(s, context, ExtractRules.BuiltIn, f)));
+        Assert.Equal(d.Judgement, Detection.Chosen(s, context, ExtractRules.BuiltIn, Detection.Judge(s, context, ExtractRules.BuiltIn, f)));
     }
 
     /// <summary>
     /// The env-name check's run fact: a converted split value is left in place (<c>position</c>), its hits, row and cell
-    /// kept and its cause cleared, as the frozen check's <c>with</c> gives, also over a chosen value.
+    /// kept and its cause cleared, also over a chosen value.
     /// </summary>
     [Theory]
     [InlineData("hook: https://hooks.slack.com/services/T0000/B0000/Zq9aaaaaaaaaaaa\n", "hook", (int)RunFacts.None)]
@@ -460,7 +452,7 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
     [InlineData("password: Zq9chosenvalue\n", "password", (int)RunFacts.Chosen)]
     [InlineData("password_ttl: 30s\n", "password_ttl", (int)RunFacts.Revived)]
     [InlineData("password_ttl: 30s\n", "password_ttl", (int)RunFacts.ChosenSuggestion)]
-    public void TheEnvNameFact_LeavesTheConvertedValueInPlace_AsTheFrozenCheck(string yaml, string path, int beforeFacts)
+    public void TheEnvNameFact_LeavesTheConvertedValueInPlace(string yaml, string path, int beforeFacts)
     {
         var before = (RunFacts)beforeFacts;
         var (s, context) = ScalarOf(yaml, path);

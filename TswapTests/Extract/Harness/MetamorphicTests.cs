@@ -7,7 +7,7 @@ namespace TswapTests.Extract.Harness;
 
 /// <summary>
 /// Brief B6a (#580), item 4: the metamorphic checks. Each run of the corpus gets one rewrite (round robin, the next one whose
-/// domain the run is in), seeded by the run; both sides are scanned dry with today's pipeline and paired by the model's ids.
+/// domain the run is in), seeded by the run; both sides are scanned dry and paired by the model's ids.
 /// A difference is a rewrite's rule's, a knock-on of one, a decided difference (<see cref="Properties.DecidedRewrites"/>), or a
 /// failure, printed with the seed and the shrunk run.
 /// </summary>
@@ -34,7 +34,7 @@ public sealed class MetamorphicTests(ITestOutputHelper output)
     private static (Materialised, PipelineOutcome) Scan(HarnessWorkspace ws, GenRun run, SimVault vault)
     {
         var m = ws.Write(run);
-        return (m, HarnessRunner.Scan(TodayPipeline.Instance, ws, m, vault, new HarnessRunner.ScanOptions(Real: false, Explain: false)));
+        return (m, HarnessRunner.Scan(ws, m, vault, new HarnessRunner.ScanOptions(Real: false, Explain: false)));
     }
 
     /// <summary>The rewrite run <paramref name="k"/> of the corpus gets: the first, from <c>k</c> round robin, whose domain it is in.</summary>
@@ -52,7 +52,7 @@ public sealed class MetamorphicTests(ITestOutputHelper output)
         var all = new List<string>();
         var runs = 0;
         using var ws = new HarnessWorkspace();
-        foreach (var run in DifferentialTests.Corpus())
+        foreach (var run in RunGenerator.Corpus())
         {
             var k = runs++;
             foreach (var rewrite in Order(k))
@@ -156,9 +156,9 @@ public sealed class MetamorphicTests(ITestOutputHelper output)
         using var vb = new SimVault(before.Vault);
         using var va = new SimVault(after.Vault);
         var mb = ws.Write(before);
-        var ob = HarnessRunner.Scan(TodayPipeline.Instance, ws, mb, vb, new HarnessRunner.ScanOptions(Real: false, Explain: false));
+        var ob = HarnessRunner.Scan(ws, mb, vb, new HarnessRunner.ScanOptions(Real: false, Explain: false));
         var ma = ws.Write(after);
-        var oa = HarnessRunner.Scan(TodayPipeline.Instance, ws, ma, va, new HarnessRunner.ScanOptions(Real: false, Explain: false));
+        var oa = HarnessRunner.Scan(ws, ma, va, new HarnessRunner.ScanOptions(Real: false, Explain: false));
         var differences = Metamorphic.Compare(Metamorphic.Quoting, before, mb, ob, after, ma, oa);
         output.WriteLine(string.Join("\n", differences));
         return differences;
@@ -294,9 +294,9 @@ public sealed class MetamorphicTests(ITestOutputHelper output)
         using var vb = new SimVault([]);
         using var va = new SimVault([]);
         var mb = ws.Write(before);
-        var ob = HarnessRunner.Scan(TodayPipeline.Instance, ws, mb, vb, new HarnessRunner.ScanOptions(Real: false, Explain: false));
+        var ob = HarnessRunner.Scan(ws, mb, vb, new HarnessRunner.ScanOptions(Real: false, Explain: false));
         var ma = ws.Write(after);
-        var oa = HarnessRunner.Scan(TodayPipeline.Instance, ws, ma, va, new HarnessRunner.ScanOptions(Real: false, Explain: false));
+        var oa = HarnessRunner.Scan(ws, ma, va, new HarnessRunner.ScanOptions(Real: false, Explain: false));
 
         var differences = Metamorphic.Compare(Metamorphic.Quoting, before, mb, ob, after, ma, oa);
 

@@ -34,9 +34,9 @@ public sealed class OwnerDecidedExamplesTests(ITestOutputHelper output)
         using var vb = new SimVault(before.Vault);
         using var va = new SimVault(after.Vault);
         var mb = ws.Write(before);
-        var ob = HarnessRunner.Scan(TodayPipeline.Instance, ws, mb, vb, new HarnessRunner.ScanOptions(Real: false, Explain: false));
+        var ob = HarnessRunner.Scan(ws, mb, vb, new HarnessRunner.ScanOptions(Real: false, Explain: false));
         var ma = ws.Write(after);
-        var oa = HarnessRunner.Scan(TodayPipeline.Instance, ws, ma, va, new HarnessRunner.ScanOptions(Real: false, Explain: false));
+        var oa = HarnessRunner.Scan(ws, ma, va, new HarnessRunner.ScanOptions(Real: false, Explain: false));
         return Metamorphic.Compare(rewrite, before, mb, ob, after, ma, oa);
     }
 
@@ -47,9 +47,9 @@ public sealed class OwnerDecidedExamplesTests(ITestOutputHelper output)
         using var vb = new SimVault(before.Vault);
         using var va = new SimVault(after.Vault);
         var mb = ws.Write(before);
-        var ob = HarnessRunner.Scan(TodayPipeline.Instance, ws, mb, vb, new HarnessRunner.ScanOptions(Real: false, Explain: false));
+        var ob = HarnessRunner.Scan(ws, mb, vb, new HarnessRunner.ScanOptions(Real: false, Explain: false));
         var ma = ws.Write(after);
-        var oa = HarnessRunner.Scan(TodayPipeline.Instance, ws, ma, va, new HarnessRunner.ScanOptions(Real: false, Explain: false));
+        var oa = HarnessRunner.Scan(ws, ma, va, new HarnessRunner.ScanOptions(Real: false, Explain: false));
         return Metamorphic.SidesOf(before, mb, ob, after, ma, oa);
     }
 

@@ -64,7 +64,7 @@ public sealed class DecisionRowTests(ITestOutputHelper output)
         var byRun = new SortedDictionary<string, int>(StringComparer.Ordinal);
         var failures = new List<string>();
         using var ws = new HarnessWorkspace();
-        foreach (var run in DifferentialTests.Corpus())
+        foreach (var run in RunGenerator.Corpus())
         {
             runs++;
             var recorded = new List<ScalarDecision>();
@@ -74,7 +74,7 @@ public sealed class DecisionRowTests(ITestOutputHelper output)
             DecisionTable.DecidedForTests = recorded.Add;
             try
             {
-                outcome = HarnessRunner.Scan(TodayPipeline.Instance, ws, m, vault);
+                outcome = HarnessRunner.Scan(ws, m, vault);
             }
             finally
             {

@@ -147,8 +147,8 @@ public class SecretScanTests
     }
 
     /// <summary>
-    /// tswap's own marker at a comment's start: a secret in its name or after it is found at its place in the comment. The
-    /// frozen comparison can't see this path (its inputs hold no marker).
+    /// tswap's own marker at a comment's start: a secret in its name or after it is found at its place in the comment.
+    /// The generated runs never show this (they hold no marker).
     /// </summary>
     [Theory]
     [InlineData("# tswap: {token}\n")]

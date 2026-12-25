@@ -76,9 +76,9 @@ internal sealed class PropertyRun
     public static PropertyRun Make(HarnessWorkspace ws, GenRun run, SimVault vault)
     {
         var m = ws.Write(run);
-        var dry = HarnessRunner.Scan(TodayPipeline.Instance, ws, m, vault, new HarnessRunner.ScanOptions(Real: false, Explain: true));
-        var quiet = HarnessRunner.Scan(TodayPipeline.Instance, ws, m, vault, new HarnessRunner.ScanOptions(Real: false, Explain: false));
-        var real = HarnessRunner.Scan(TodayPipeline.Instance, ws, m, vault, new HarnessRunner.ScanOptions(Real: true, Explain: true));
+        var dry = HarnessRunner.Scan(ws, m, vault, new HarnessRunner.ScanOptions(Real: false, Explain: true));
+        var quiet = HarnessRunner.Scan(ws, m, vault, new HarnessRunner.ScanOptions(Real: false, Explain: false));
+        var real = HarnessRunner.Scan(ws, m, vault, new HarnessRunner.ScanOptions(Real: true, Explain: true));
         var outputs = new List<(string, string)>();
         void Render(string label, PipelineOutcome o, bool isReal, bool verbose)
         {
@@ -389,7 +389,7 @@ internal static class Properties
     {
         var before = Levels(r.Dry, r.Files);
         using var vault = new SimVault([.. r.Run.Vault, entry]);
-        var after = HarnessRunner.Scan(TodayPipeline.Instance, ws, r.Files, vault, new HarnessRunner.ScanOptions(Real: false, Explain: false));
+        var after = HarnessRunner.Scan(ws, r.Files, vault, new HarnessRunner.ScanOptions(Real: false, Explain: false));
         var levels = Levels(after, r.Files);
         // A run refused before (a --convert location that names a value it never stores) has nothing to compare.
         if (r.Dry.Result is null)

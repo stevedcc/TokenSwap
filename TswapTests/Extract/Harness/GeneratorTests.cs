@@ -47,11 +47,11 @@ public sealed class GeneratorTests(ITestOutputHelper output)
         var coverage = new Coverage();
         var scans = 0;
         using var ws = new HarnessWorkspace();
-        foreach (var run in DifferentialTests.Corpus(unix))
+        foreach (var run in RunGenerator.Corpus(unix))
         {
             var m = ws.Write(run);
             using var vault = new SimVault(run.Vault);
-            coverage.Add(HarnessRunner.Scan(TodayPipeline.Instance, ws, m, vault));
+            coverage.Add(HarnessRunner.Scan(ws, m, vault));
             scans++;
         }
         output.WriteLine($"coverage ({(unix ? "Unix" : "off Unix")}): {scans} runs in {watch.Elapsed.TotalSeconds:F1} s; {coverage.Text()}");
@@ -135,8 +135,8 @@ public sealed class GeneratorTests(ITestOutputHelper output)
                 try
                 {
                     Compare(real, sim, run, probes, differences);
-                    var withReal = HarnessRunner.Scan(TodayPipeline.Instance, ws, m, real);
-                    var withSim = HarnessRunner.Scan(TodayPipeline.Instance, ws, m, sim);
+                    var withReal = HarnessRunner.Scan(ws, m, real);
+                    var withSim = HarnessRunner.Scan(ws, m, sim);
                     if (Summary(withReal) != Summary(withSim))
                         differences.Add($"the scan differs:\nreal:\n{Summary(withReal)}\nsimulated:\n{Summary(withSim)}");
                     // Item 2: the whole projection too.
@@ -248,7 +248,7 @@ public sealed class GeneratorTests(ITestOutputHelper output)
     [Fact]
     public void EverySentinel_StartsAWindowOnlyOneValueOfItsRunHolds()
     {
-        foreach (var run in DifferentialTests.Corpus())
+        foreach (var run in RunGenerator.Corpus())
         {
             var texts = run.Scalars().Select(s => s.Scalar.Text).Concat(run.Vault.SelectMany(v => new[] { v.Value, v.Other }))
                 .Concat(run.Entries().SelectMany(e => new[] { e.Entry.Key, e.Entry.Comment, e.Entry.Trailing }).OfType<string>())
