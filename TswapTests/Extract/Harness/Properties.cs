@@ -420,7 +420,7 @@ internal static class Properties
         foreach (var file in r.Dry.Judged)
             foreach (var j in file.Scalars.Where(j => !j.MemberOnly && !j.Scalar.IsKey && j.PureRepeat && j.Judgement.Stored))
             {
-                if (ExtractScan.StoredValueOf(j.Scalar, j.Context!) is not { } value || !ShortValues.IsShortOrNumeric(value) || j.ChosenByConvert)
+                if (ExtractScan.StoredValueOf(j) is not { } value || !ShortValues.IsShortOrNumeric(value) || j.ChosenByConvert)
                     continue;
                 var items = result.Items.Where(i => ReferenceEquals(i.Scalar, j.Scalar) && i.Action is ItemAction.Converted).ToList();
                 if (items.Count > 0)

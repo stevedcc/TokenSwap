@@ -7,8 +7,8 @@ public sealed class RunScalar(ScannedScalar scalar, ScalarContext? context, Dete
 {
     public ScannedScalar Scalar { get; } = scalar;
 
-    /// <summary>What a value scalar was judged with; null for a key.</summary>
-    public ScalarContext? Context { get; } = context;
+    /// <summary>What a value scalar was judged with (required); null for a key.</summary>
+    public ScalarContext? Context { get; } = scalar.IsKey ? context : context ?? throw new ArgumentNullException(nameof(context));
 
     /// <summary>The rules of its text.</summary>
     public DetectionRules Rules { get; } = rules;
@@ -41,7 +41,10 @@ public static class RunScan
     /// D4: the run-wide F pass. A value scalar whose whole stored value (D5) the host holds, or the run stores at another
     /// scalar, gets F and is judged again; a key the same. One pass: an F hit adds no new value.
     /// </summary>
-    /// <param name="scalars">Every text's scalars, in the run's order.</param>
+    /// <param name="scalars">
+    /// Every text's scalars, in the run's order. One the host keeps only as part of another (a value inside an embedded
+    /// configuration block) is left out: it is no item, so the pass has nothing to judge.
+    /// </param>
     /// <param name="heldByHost">The host's name for a value it holds whole, or null.</param>
     public static void JudgeRepeats(IReadOnlyList<RunScalar> scalars, Func<string, string?> heldByHost)
     {

@@ -78,6 +78,17 @@ public class RunScanTests
         Assert.Equal(!repeat, asked.Contains(data));
     }
 
+    /// <summary>A value without its context is refused where it is made, not in the pass; a key needs none.</summary>
+    [Fact]
+    public void AValueWithoutItsContext_IsRefused()
+    {
+        var run = Run(DetectionRules.BuiltIn, $"password: {Secret}\n");
+        var value = run.Single(s => !s.Scalar.IsKey);
+        Assert.Throws<ArgumentNullException>("context", () => new RunScalar(value.Scalar, null, value.Rules, value.Judgement));
+        var key = run.Single(s => s.Scalar.IsKey);
+        Assert.Null(new RunScalar(key.Scalar, null, key.Rules, key.Judgement).Context);
+    }
+
     [Fact]
     public void ToString_PrintsNoText() =>
         Assert.All(Run(DetectionRules.BuiltIn, $"password: {Secret}\n"), s =>

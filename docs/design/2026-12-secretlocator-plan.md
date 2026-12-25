@@ -64,12 +64,11 @@ now wrong or point outside the library. Stage C item 3 corrects them:
 
 ## Stage B: the detection layer (after B6c)
 
-Stage B starts after B6c has merged, not after B6b-3: B6c still changes table rows, and it re-freezes the frozen copy.
+Stage B started after B6c had merged, not after B6b-3: B6c still changed table rows, and it re-froze the frozen copy.
 
 **B6c re-froze at its end** (base `7aef586a3631e701d47c63c5c57371874d601ac7`, by the re-copy procedure in
-`TswapTests/Extract/Harness/Frozen/FROZEN.md`), and brief B6d (#580) re-froze after its extract fix (base
-`1059f4200c97ddfb34febe70d2e5aa043c648154`, its item 1), so the differential harness proves each cut below changes no outcome.
-Stage B's first brief checks that the copy is at `develop`'s tip, and re-freezes only if an extract change landed since.
+`TswapTests/Extract/Harness/Frozen/FROZEN.md`, deleted with the copy), and brief B6d (#580) re-froze after its extract fix (base
+`1059f4200c97ddfb34febe70d2e5aa043c648154`, its item 1), so the differential harness proved that each cut below changed no outcome.
 The last PR of stage B, B7's, deleted that copy, after the differential had passed on B7 itself.
 
 Then cuts inside TswapCore, each its own refactor with no outcome change, each a brief in the B series so the
@@ -112,7 +111,7 @@ TswapCore and TswapCli, since the library's own default knows no markers.
 
 **What the cuts found.** The table above predates B6b: `DecisionTable` moves with `Detection`, which it needs both ways,
 and `Detection.Relook` with its carried run facts was tswap's (it takes `ExtractScan.ScalarJudgement`), so it is
-`ExtractScan`'s until B7. `EnvEntries.FlowInsertAt`, which finds where a marker would go, moved with the entry's split that
+`ExtractScan.Relook`, and stays there: the passes that still look a scalar up again are the host's. `EnvEntries.FlowInsertAt`, which finds where a marker would go, moved with the entry's split that
 needs it; it is the host's rewriting, for stage C to separate.
 
 **What the copy's deletion freed.** Its shared declarations had to stay verbatim. Since then the comments of

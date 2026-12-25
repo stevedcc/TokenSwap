@@ -11,9 +11,10 @@ namespace TswapTests.Extract.Harness;
 /// docs/design/2026-12-secretlocator-plan.md ended, a frozen copy of it ran beside it and the two were compared.
 /// <para>
 /// The decision path is: <c>Detection</c> (Judge, HitsOf, CellOf, Outcome, Chosen, JudgeKey, JudgeComments),
-/// <c>KeyWords</c>, <c>Exclusions</c>, <c>SettingShapes</c> (IsSetting, Shape, the demotion's RevivingValue, NeverSuggest and the
+/// <c>KeyWords</c>, <c>Exclusions</c>, <c>SettingValues</c> (IsSetting, Shape),
+/// <c>SettingShapes</c> (the demotion's RevivingValue, NeverSuggest and the
 /// suggestions), <c>CapabilityUrls.Judge</c>, <c>ShortValues</c>, <c>PlainScalarTypes</c>, <c>ValueShapes</c>' hit tests (V,
-/// entropy), <c>ExtractScan</c>'s passes (JudgeFile, RuleF, DemoteSettings, Collect, the naming loop's held repeats and set-aside
+/// entropy), <c>ExtractScan</c>'s passes (JudgeFile, RuleF over <c>RunScan.JudgeRepeats</c>, DemoteSettings, Collect, the naming loop's held repeats and set-aside
 /// rule, Silenced), <c>ExtractConversion</c>, <c>EnvEntries</c>, <c>ElsewhereScan</c>, <c>EmbeddedConfig</c> and the plan's style
 /// trial (<c>ExtractPlan</c>'s trial fill: <c>MarkerFill</c>, <c>JsonMarkerFill</c>). Shared mechanics, not part of it: parsing
 /// (<c>YamlScalarReader</c>, <c>JsonScalarReader</c>, <c>ExtractInputs</c>), the rules files (<c>DetectionRulesFile</c>), naming
