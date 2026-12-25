@@ -105,7 +105,8 @@ named by a non-frozen production file or by the harness's pipeline seam.
 
 **They are checked too.** `--name-only` can't see an edit to a shared declaration inside a frozen file, and such an edit
 would move both sides together. `FrozenCopyTests.TheSharedDeclarations_AreUnchanged` reads each one's text at the base
-and asserts it is still present verbatim in a file under `TswapCore/`: a move passes, an edit fails naming it. A later
+and asserts it is still present verbatim in a file of the product (`ProductSource.Folders`; stage B moved some to
+`SecretLocator/`): a move passes, an edit fails naming it. A later
 brief may change one, saying so (and updating `FrozenCopy.Shared` with the new base).
 
 ## The shared surface

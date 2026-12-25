@@ -86,8 +86,8 @@ orchestrator's reviews apply. The table is against today's code:
 | B7 | The run-level passes, in the form B6b-3 left them: the "equal to a value this run stores" half moves, with a callback for the values the host knows (tswap answers from the vault and the fingerprints) |
 
 Then one PR of pure moves, checked as stage A's was: `KeyWords`, `ValueShapes`, `DetectionRules`, `CapabilityUrls`,
-`ShortValues`, `Exclusions`, `Detection`, `EmbeddedConfig`, the judging half of `EnvEntries`, the shape half of
-`SettingShapes`.
+`ShortValues`, `Exclusions`, `Detection`, `DecisionTable`, `EmbeddedConfig`, the judging half of `EnvEntries`, the shape
+half of `SettingShapes` (`SettingValues`), and B2's and B6's new files, `HostReferences` and `SecretScan`.
 
 **Stays in tswap:** `ExtractScan` (orchestration, naming, vault matching), `ExtractInputs` (the hardened file
 collection), `DetectionRulesFile`, `OutputRedaction`, `ElsewhereScan`, `ExtractConversion`, `ExtractPlan`,

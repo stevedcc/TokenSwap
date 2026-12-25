@@ -338,8 +338,8 @@ test mode) for the unlocker and `CommandContext.Fido2`; the PIN comes from `Fido
 automated test may create a credential or ask for a PIN on a real key; the owner's checks are in
 [docs/superpowers/fido2-owner-checks.md](docs/superpowers/fido2-owner-checks.md).
 
-`TswapCore/` holds shared library types: `Config`, `Secret`, `SecretsDb` records, `Crypto`, `Storage`, `Prompt`, `InstallScript`, and the `JsonSerializerContext` (source-generated, required for NativeAOT). `SecretLocator/` is the reading layer below TswapCore, a project of its own that references nothing of tswap's
-(TswapCore references it, never the reverse; stage A of [docs/design/2026-12-secretlocator-plan.md](docs/design/2026-12-secretlocator-plan.md)).
+`TswapCore/` holds shared library types: `Config`, `Secret`, `SecretsDb` records, `Crypto`, `Storage`, `Prompt`, `InstallScript`, and the `JsonSerializerContext` (source-generated, required for NativeAOT). `SecretLocator/` is the reading and detection layer below TswapCore, a project of its own that references nothing of tswap's
+(TswapCore references it, never the reverse; stages A and B of [docs/design/2026-12-secretlocator-plan.md](docs/design/2026-12-secretlocator-plan.md)).
 Its files keep their `TswapCore.*` namespaces until that plan's stage C, and its internals are visible to TswapCore and TswapTests.
 `SecretLocator/Yaml/` (brief T72, #171) is the YAML layer over YamlDotNet's low-level Scanner and Parser
 (`YamlSource`, `SpanRecordingScanner`): structure comes from a comments-off parse and comments from
@@ -353,6 +353,10 @@ model (`ScannedModel.cs`):
 every scalar with its exact span, key path and position, and every comment. They never throw for anything in the
 input, and no parser, reader or decoder message ever leaves them (such a message can hold the input): a failure is a
 `ReadFailure` with a fixed reason (`parse-error`, `too-deep` or `internal-error`) and at most a line and column.
+Beside them is the detection: `SecretScan.Judge` judges every scalar, key and comment of one text (`Detection` over
+`DecisionTable`, `KeyWords`, `ValueShapes`, `CapabilityUrls`, `Exclusions`, `SettingValues`, `EnvEntries`, `EmbeddedConfig`) under
+`DetectionRules`. It knows no tswap marker: tswap's rules start at `ExtractRules.BuiltIn` (`TswapCore/Extract/`), which adds
+`TswapMarkers` and the vault's longest value; what reads the vault or the other files of a run is `ExtractScan`'s.
 `SecretLocator/Markers/YamlTypes.cs` is YAML's plain-scalar typing (the 1.2 core schema and the 1.1 type pages); whether a
 value fits a `plain-type` when written is the fill's question (`TswapCore/Markers/PlainFit.cs`).
 

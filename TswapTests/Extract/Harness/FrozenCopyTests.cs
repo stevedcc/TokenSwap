@@ -45,16 +45,14 @@ public sealed class FrozenCopyTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// Every shared declaration's text at the base is still present, verbatim, in a file under TswapCore/: a move passes, an
+    /// Every shared declaration's text at the base is still present, verbatim, in a file of the product (<see cref="ProductSource"/>): a move passes, an
     /// edit (which would move the copy and the live path together) fails, naming the declaration.
     /// </summary>
     [FrozenBaseFact]
     public void TheSharedDeclarations_AreUnchanged()
     {
         var root = MarkdownLinks.RepoRoot();
-        var live = Directory.EnumerateFiles(Path.Combine(root, "TswapCore"), "*.cs", SearchOption.AllDirectories)
-            .Where(p => !p.Split(Path.DirectorySeparatorChar).Any(s => s is "bin" or "obj"))
-            .Select(MarkdownLinks.ReadText).ToList();
+        var live = ProductSource.Files(root).Select(MarkdownLinks.ReadText).ToList();
         var failures = new List<string>();
         foreach (var group in FrozenCopy.Shared.GroupBy(d => d.File))
         {
@@ -63,7 +61,7 @@ public sealed class FrozenCopyTests(ITestOutputHelper output)
             {
                 var text = FrozenCopy.SharedText(d, baseText);
                 if (!live.Any(l => l.Contains(text, StringComparison.Ordinal)))
-                    failures.Add($"{d.Name} ({d.File}:{d.First}-{d.Last} at the base) is no longer present verbatim under TswapCore/");
+                    failures.Add($"{d.Name} ({d.File}:{d.First}-{d.Last} at the base) is no longer present verbatim in the product");
             }
         }
         output.WriteLine($"{FrozenCopy.Shared.Count} shared declarations checked");
