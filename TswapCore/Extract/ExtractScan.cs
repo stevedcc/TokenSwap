@@ -803,54 +803,32 @@ public static class ExtractScan
     }
 
     /// <summary>
-    /// D4: the run-wide F pass. A value scalar whose whole stored value (D5) is a current or previous vault value, or a
-    /// value this run stores, gets F and is judged again; a key the same. One pass: an F hit adds no new value.
+    /// D4: the run-wide F pass (<see cref="RunScan.JudgeRepeats"/>), over every file's scalars and the vault's current and
+    /// previous values. An embedded block's member-only judgements store nothing and are never judged again.
     /// </summary>
     private static void RuleF(List<FileJudgement> files, IExtractVault vault)
     {
-        // The values this run stores (each stored item's stored value), with the scalars storing them in file order, so a
-        // scalar is never F by its own value. Brief B5g (#557), item 0: the first other one is the explanation's reference.
-        var planned = new Dictionary<string, List<(InputEntry Entry, ScannedScalar Scalar)>>(StringComparer.Ordinal);
+        var run = new List<RunScalar>();
+        var judged = new List<ScalarJudgement>();
+        var entryOf = new Dictionary<RunScalar, InputEntry>(ReferenceEqualityComparer.Instance);
         foreach (var file in files)
-            foreach (var j in file.Scalars)
-                if (StoredBy(j) is { } value)
-                {
-                    if (!planned.TryGetValue(value, out var at))
-                        planned[value] = at = [];
-                    at.Add((file.Entry, j.Scalar));
-                }
-        bool IsF(ScalarJudgement j, string value, bool own)
-        {
-            if (value.Length == 0)
-                return false;
-            var stores = planned.GetValueOrDefault(value);
-            var inVault = vault.Find(value) is { Kind: VaultMatchKind.Current or VaultMatchKind.Previous } match ? match.Name : null;
-            if ((stores?.Count ?? 0) - (own ? 1 : 0) <= 0 && inVault is null)
-                return false;
-            j.EqualTo = stores?.FirstOrDefault(s => !ReferenceEquals(s.Scalar, j.Scalar)) is { Scalar: not null } other ? other : null;
-            j.EqualToVault = inVault;
-            return true;
-        }
-        foreach (var file in files)
-        {
             foreach (var j in file.Scalars)
             {
-                if (j.MemberOnly) continue;
-                var own = StoredBy(j);
-                if (j.Scalar.IsKey)
-                {
-                    if (j.Scalar.Value is { } text && IsF(j, text, own is not null))
-                        j.Judgement = Detection.JudgeKey(j.Scalar, j.Rules, f: true);
+                if (j.MemberOnly)
                     continue;
-                }
-                if (StoredValueOf(j.Scalar, j.Context!) is { } value && IsF(j, value, own is not null))
-                {
-                    // Brief B5g (#557), item 1: whether it would be stored without its F hit (judged before F, from its own hits).
-                    var first = j.Judgement;
-                    j.Judgement = Detection.Judge(j.Scalar, j.Context!, j.Rules, f: true);
-                    j.PureRepeat = !first.Stored && (j.Judgement.Hits & ShortValues.ShapeHits) == 0;
-                }
+                var scalar = new RunScalar(j.Scalar, j.Context, j.Rules, j.Judgement);
+                run.Add(scalar);
+                judged.Add(j);
+                entryOf[scalar] = file.Entry;
             }
+        RunScan.JudgeRepeats(run, value => vault.Find(value) is { Kind: VaultMatchKind.Current or VaultMatchKind.Previous } match ? match.Name : null);
+        for (var i = 0; i < run.Count; i++)
+        {
+            var (from, j) = (run[i], judged[i]);
+            j.Judgement = from.Judgement;
+            j.PureRepeat = from.PureRepeat;
+            j.EqualTo = from.EqualTo is { } other ? (entryOf[other], other.Scalar) : null;
+            j.EqualToVault = from.EqualToHost;
         }
     }
 
@@ -939,13 +917,8 @@ public static class ExtractScan
         j.Judgement = decision.Judgement;
     }
 
-    /// <summary>The value a scalar's first judgement stores, or null: a stored value item's stored value (D5), a key item's text.</summary>
-    private static string? StoredBy(ScalarJudgement j)
-    {
-        if (j.Scalar.IsKey)
-            return j.Judgement.IsItem && j.Judgement.Action is ItemAction.LeftInPlace ? j.Scalar.Value : null;
-        return j.Judgement.Stored ? StoredValueOf(j.Scalar, j.Context!) : null;
-    }
+    /// <summary><see cref="RunScan.StoredBy(ScannedScalar, ScalarContext?, Judgement, int)"/> for a run's judgement.</summary>
+    private static string? StoredBy(ScalarJudgement j) => RunScan.StoredBy(j.Scalar, j.Context, j.Judgement, Validation.MaxIngestedLength);
 
     /// <summary>
     /// The run's raw items and S, N and quiet members from one file's judgements (brief B5a, D2: a value with a hit goes
@@ -985,7 +958,7 @@ public static class ExtractScan
                         if (copy.Text != value && copy.Text.Length > 0)
                             members.Add(copy.Text);
                     if (judgement.Hits.HasFlag(RuleHits.Kubernetes) && Detection.IsKubernetesDataPath(scalar.Path, out var underData) && underData
-                        && StrictBase64Utf8(value) is { Length: > 0 } decoded)
+                        && RunScan.StrictBase64Utf8(value) is { Length: > 0 } decoded)
                         members.Add(decoded);
                 }
                 else
@@ -1010,38 +983,13 @@ public static class ExtractScan
         raw.AddRange(fileItems.OrderBy(i => i.Line).ThenBy(i => i.Column));
     }
 
-    /// <summary>
-    /// D5: the value a value scalar's item stores: for a <c>data:</c> value of a Kubernetes Secret its strict base64
-    /// decoding when that is text the vault accepts (non-empty, at most <see cref="Validation.MaxIngestedLength"/>
-    /// characters, no U+0000: B3a's fail-closed addition of import's NUL rule), otherwise the scalar's value as written.
-    /// </summary>
+    /// <summary>D5: the value a value scalar's item stores (<see cref="RunScan.StoredValueOf"/>), at most <see cref="Validation.MaxIngestedLength"/> characters when decoded.</summary>
     internal static string? StoredValueOf(ScannedScalar scalar, ScalarContext context) =>
-        DecodedData(scalar, context) ?? scalar.Value;
+        RunScan.StoredValueOf(scalar, context, Validation.MaxIngestedLength);
 
     /// <summary>D5's decoded value of a <c>data:</c> scalar, or null when it is stored as written (or isn't one).</summary>
-    internal static string? DecodedData(ScannedScalar scalar, ScalarContext context)
-    {
-        if (!context.KubernetesSecret || !Detection.IsKubernetesDataPath(scalar.Path, out var underData) || !underData
-            || scalar.Value is not { } value)
-            return null;
-        return StrictBase64Utf8(value) is { Length: > 0 and <= Validation.MaxIngestedLength } decoded && !decoded.Contains('\0') ? decoded : null;
-    }
-
-    /// <summary>A <c>data:</c> value's strict base64 decoding (RFC 4648 with padding, no white space), when valid UTF-8.</summary>
-    internal static string? StrictBase64Utf8(string value)
-    {
-        if (value.Length == 0 || value.Length % 4 != 0 || value.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '+' or '/' or '=')))
-            return null;
-        try
-        {
-            var bytes = Convert.FromBase64String(value);
-            return new UTF8Encoding(false, true).GetString(bytes);
-        }
-        catch (Exception ex) when (ex is FormatException or DecoderFallbackException)
-        {
-            return null;
-        }
-    }
+    internal static string? DecodedData(ScannedScalar scalar, ScalarContext context) =>
+        RunScan.DecodedData(scalar, context, Validation.MaxIngestedLength);
 
     /// <summary>
     /// D11's <c>&lt;k&gt;</c>: the last key's raw text, in YAML as written when it is a simple key, else double-quoted; in JSON

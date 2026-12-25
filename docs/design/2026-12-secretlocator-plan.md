@@ -94,7 +94,7 @@ collection), `DetectionRulesFile`, `OutputRedaction`, `ElsewhereScan`, `ExtractC
 `ExtractFields`, `ExtractVault`, the attach files, `SuggestionIds`, `Explanation`, `NamespaceProbe`, the terminal
 files, `PlainFit` and everything in `TswapCli`.
 
-**Cuts B1 to B6 as made** (one PR with the move, which is a commit of its own; the owner gave stage B to one session
+**The cuts as made** (B1 to B6 in one PR with the move, which is a commit of its own, B7 in the next; the owner gave stage B to one session
 instead of a brief per cut):
 
 | Cut | As made |
@@ -105,6 +105,7 @@ instead of a brief per cut):
 | B4 | `InputFormat` is a file of `SecretLocator` |
 | B5 | `ExtractScan.CheckEnvNames` |
 | B6 | `SecretScan.Judge` over a text or UTF-8 bytes; `ExtractScan.JudgeFile` maps its result. Given a text, the positions index that text; given bytes, JSON's are bytes and YAML's index the decoded text |
+| B7 | `RunScan.JudgeRepeats`: a value equal to one the run stores, or to one the host holds (a callback: tswap asks the vault for current and previous values). The two passes that look for a known value *inside* a text, the settings' demotion and the env-name check, stay in `ExtractScan`: they match with the vault's fingerprints |
 
 tswap's rule sets all start at `ExtractRules.BuiltIn` (its markers, its length); a test refuses any other start in
 TswapCore and TswapCli, since the library's own default knows no markers.

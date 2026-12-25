@@ -56,7 +56,8 @@ public static class SecretScan
 
     /// <summary>
     /// Reads and judges UTF-8 bytes (a BOM allowed). Bytes that aren't UTF-8 are a <c>parse-error</c>. The positions are the
-    /// readers' (<see cref="ScannedScalar"/>): UTF-16 code units of the decoded text for YAML, bytes for JSON.
+    /// readers' (<see cref="ScannedScalar"/>): UTF-16 code units of the decoded text for YAML, bytes for JSON. There is no
+    /// size limit: the caller decides how much it reads.
     /// </summary>
     public static SecretScanResult Judge(ReadOnlySpan<byte> utf8, InputFormat format, DetectionRules rules)
     {

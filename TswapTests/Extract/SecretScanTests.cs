@@ -164,6 +164,15 @@ public class SecretScanTests
         Assert.Equal([Token], located.Judgement.MatchTexts);
     }
 
+    /// <summary>A secret straight after the marker's words (it can't be one of them: a word is lower-case) keeps its first character.</summary>
+    [Fact]
+    public void ASecretAttachedToTswapsMarker_IsFoundWhole()
+    {
+        var key = "AKIA" + "IOSFODNN7EXAMPLE";
+        var located = Assert.Single(SecretScan.Judge($"# tswap: db-password:json{key}\na: 1\n", InputFormat.Yaml, ExtractRules.BuiltIn).Comments);
+        Assert.Contains(key, located.Judgement.Matches.Select(m => located.Comment.Text[m.Start..m.End]));
+    }
+
     /// <summary>A capability URL after tswap's marker is found at its place too.</summary>
     [Fact]
     public void ACapabilityUrlAfterTswapsMarker_IsFoundAtItsPlace()
@@ -173,13 +182,18 @@ public class SecretScanTests
         Assert.Contains(url, located.Judgement.Matches.Select(m => located.Comment.Text[m.Start..m.End]));
     }
 
-    /// <summary>The check of <see cref="TswapMakesItsRules_FromExtractRulesOnly"/> sees every way to write one.</summary>
+    /// <summary>
+    /// The check of <see cref="TswapMakesItsRules_FromExtractRulesOnly"/> sees the usual ways to write one, on one line; a
+    /// <c>new()</c> whose type stands on another line it can't see.
+    /// </summary>
     [Theory]
     [InlineData("var r = new DetectionRules { };", true)]
     [InlineData("var r = new TswapCore.Extract.DetectionRules();", true)]
     [InlineData("DetectionRules rules = new() { };", true)]
     [InlineData("private static DetectionRules Rules { get; } = new();", true)]
     [InlineData("static DetectionRules Rules => new();", true)]
+    [InlineData("static DetectionRules Make() => new();", true)]
+    [InlineData("static DetectionRules Rules { get => new(); }", true)]
     [InlineData("var r = DetectionRules.BuiltIn;", true)]
     [InlineData("var d = new DetectionRulesDocument();", false)]
     [InlineData("var r = ExtractRules.BuiltIn;", false)]
@@ -239,7 +253,7 @@ public class SecretScanTests
 
     // ------------------------------------------------------------------ tswap's rules
 
-    private static readonly Regex RulesMade = new Regex(@"\bnew\s+(?:[\w.]+\.)?DetectionRules\b|\bDetectionRules\??\s+\w+\s*(?:=>?|\{[^}]*\}\s*=)\s*new\s*\(|\bDetectionRules\.BuiltIn\b", RegexOptions.CultureInvariant);
+    private static readonly Regex RulesMade = new Regex(@"\bnew\s+(?:[\w.]+\.)?DetectionRules\b|\bDetectionRules\??\s+\w+\s*(?:\([^)]*\)|\{[^}]*?)?[^;]*?=>?\s*new\s*\(|\bDetectionRules\.BuiltIn\b", RegexOptions.CultureInvariant);
 
     /// <summary>
     /// <see cref="DetectionRules.BuiltIn"/> knows no tswap marker, so a rule set of tswap's made from it (or from nothing)
