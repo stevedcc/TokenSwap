@@ -105,26 +105,4 @@ internal static class EnvEntries
         }
         return insertAt;
     }
-
-    /// <summary>
-    /// D3 (GLM r2 I1): a converted split entry whose name holds a stored vault value or a value this run stores is left in
-    /// place (<c>position</c>), as at cbcc4e2; called once after every step that can still make a judgement Converted.
-    /// </summary>
-    internal static void CheckNames(IEnumerable<ExtractScan.ScalarJudgement> judgements, IExtractVault vault)
-    {
-        var all = judgements.ToList();
-        var planned = all.Where(j => j.Judgement.Stored)
-            .Select(j => j.Scalar.IsKey ? j.Scalar.Value : ExtractScan.StoredValueOf(j.Scalar, j.Context!))
-            .OfType<string>().Where(v => v.Length > 0).Distinct(StringComparer.Ordinal).ToList();
-        foreach (var j in all)
-        {
-            if (j.Scalar.IsKey || j.Scalar.Env is null || j.Judgement.Action is not ItemAction.Converted
-                || j.Scalar.Path.Segment is not { Text: { } name })
-                continue;
-            var parts = name.Split(['_', '.', '-']);
-            if (vault.ContainsStored(name)
-                || planned.Any(v => parts.Contains(v, StringComparer.Ordinal) || (v.Length >= 4 && name.Contains(v, StringComparison.Ordinal))))
-                Detection.Relook(j, RunFacts.EnvNameKnown); // Brief B6b-3 (#580): a run fact; the table leaves it in place.
-        }
-    }
 }

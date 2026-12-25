@@ -1,4 +1,4 @@
-using System.Buffers;
+using TswapCore.Extract;
 using TswapCore.Fingerprints;
 using TswapCore.Keyring;
 
@@ -18,11 +18,7 @@ namespace TswapCore.Fields;
 public static class FieldSecretCheck
 {
     /// <summary>The fewest characters a value needs to look random (<see cref="LooksRandom"/>).</summary>
-    public const int RandomMinLength = 20;
-
-    // The base64 and base64url alphabets together; the hex digits are part of them.
-    private static readonly SearchValues<char> RandomAlphabet =
-        SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=_-");
+    public const int RandomMinLength = ValueShapes.RandomMinLength;
 
     /// <summary>
     /// The refusal for field <paramref name="field"/> of secret <paramref name="name"/> when
@@ -67,8 +63,7 @@ public static class FieldSecretCheck
     /// <see cref="RandomMinLength"/> characters, every one of the base64 or base64url alphabet
     /// (<c>A-Z a-z 0-9 + / = _ -</c>, which holds the hex digits too), so no space.
     /// </summary>
-    public static bool LooksRandom(string value) =>
-        value.Length >= RandomMinLength && !value.AsSpan().ContainsAnyExcept(RandomAlphabet);
+    public static bool LooksRandom(string value) => ValueShapes.LooksRandom(value);
 
     /// <summary>The warning for a value that <see cref="LooksRandom"/> (stderr; the write goes ahead).</summary>
     public static string RandomLookingWarning(string name, string field) =>

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -41,6 +42,20 @@ public sealed record DecodedCopy(string Text, int[] Map)
 /// </summary>
 public static class ValueShapes
 {
+    /// <summary>The fewest characters a value needs to look random (<see cref="LooksRandom"/>).</summary>
+    public const int RandomMinLength = 20;
+
+    // The base64 and base64url alphabets together; the hex digits are part of them.
+    private static readonly SearchValues<char> RandomAlphabet =
+        SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=_-");
+
+    /// <summary>
+    /// The value looks like a generated secret: at least <see cref="RandomMinLength"/> characters, every one of the base64
+    /// or base64url alphabet (which holds the hex digits too), so no space.
+    /// </summary>
+    public static bool LooksRandom(string value) =>
+        value.Length >= RandomMinLength && !value.AsSpan().ContainsAnyExcept(RandomAlphabet);
+
     private const RegexOptions Options = RegexOptions.CultureInvariant | RegexOptions.NonBacktracking;
 
     /// <summary>D4's vendor prefixes that take no boundary.</summary>

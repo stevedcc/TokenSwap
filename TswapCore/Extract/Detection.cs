@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace TswapCore.Extract;
@@ -180,31 +179,6 @@ public static class Detection
     /// </summary>
     internal static Judgement Chosen(ScannedScalar s, ScalarContext context, DetectionRules rules, Judgement current) =>
         Decide(s, context, rules, current.Hits.HasFlag(RuleHits.F), RunFacts.Chosen).Judgement;
-
-    /// <summary>
-    /// Brief B6b-3 (#580): the run facts each value scalar's judgement was last looked up with by a pass
-    /// (<see cref="Relook"/>), beside its <see cref="ExtractScan.ScalarJudgement"/> (a shared declaration, which can't carry
-    /// them; the env-name fact can't be read back from the judgement it changed). Keyed by reference, held weakly.
-    /// </summary>
-    private static readonly ConditionalWeakTable<ExtractScan.ScalarJudgement, StrongBox<RunFacts>> RunFactsCarried = new();
-
-    /// <summary>Brief B6b-3 (#580): the run facts <paramref name="j"/>'s judgement was last looked up with (none before any pass's).</summary>
-    internal static RunFacts RunFactsOf(ExtractScan.ScalarJudgement j) =>
-        RunFactsCarried.TryGetValue(j, out var carried) ? carried.Value : RunFacts.None;
-
-    /// <summary>
-    /// Brief B6b-3 (#580), item 1: a pass's re-judgement of a value scalar. The pass adds <paramref name="add"/> to the run
-    /// facts the scalar already has and the scalar is looked up again (<see cref="Decide"/>, its F hit kept as
-    /// <c>f</c>); the decision is recorded (<see cref="DecisionTable.DecidedForTests"/>) and its judgement applied.
-    /// </summary>
-    internal static void Relook(ExtractScan.ScalarJudgement j, RunFacts add)
-    {
-        var run = RunFactsOf(j) | add;
-        var decision = Decide(j.Scalar, j.Context!, j.Rules, j.Judgement.Hits.HasFlag(RuleHits.F), run);
-        DecisionTable.DecidedForTests?.Invoke(decision);
-        RunFactsCarried.AddOrUpdate(j, new StrongBox<RunFacts>(run));
-        j.Judgement = decision.Judgement;
-    }
 
     /// <summary>Brief B5b (#557), item 1: the outcomes a setting replaces: converted, or left in place for its position or style.</summary>
     private static bool IsSettingOutcome(ItemAction action, string? reason) =>

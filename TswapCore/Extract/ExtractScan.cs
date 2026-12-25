@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace TswapCore.Extract;
@@ -282,7 +283,7 @@ public static class ExtractScan
             if (ExtractConversion.Apply(chosen))
                 DemoteSettings(judged, vault);
         }
-        EnvEntries.CheckNames(judged.SelectMany(f => f.Scalars), vault);
+        CheckEnvNames(judged.SelectMany(f => f.Scalars), vault);
         JudgedForTests?.Invoke([.. judged.Select(f => new JudgedFile(f.Entry, f.Scalars, f.Comments))]);
 
         var s = new List<string>();
@@ -517,7 +518,7 @@ public static class ExtractScan
     /// records nothing), its F hit kept.
     /// </summary>
     private static ScalarDecision Relookup(ScalarJudgement j) =>
-        Detection.Decide(j.Scalar, j.Context!, j.Rules, j.Judgement.Hits.HasFlag(RuleHits.F), Detection.RunFactsOf(j));
+        Detection.Decide(j.Scalar, j.Context!, j.Rules, j.Judgement.Hits.HasFlag(RuleHits.F), RunFactsOf(j));
 
     /// <summary>Brief B5g (#557), item 0: <see cref="Explain"/>'s rules, before the rows.</summary>
     private static Explanation ExplainRules(ExtractItem item, ScalarJudgement? j, IReadOnlyDictionary<InputEntry, ScannedFile> files,
@@ -935,12 +936,59 @@ public static class ExtractScan
                 j.RevivedBy = reviver.Other is { } k ? knownAt[reviving[k]] : null;
                 j.RevivedByVault = reviver.VaultName;
                 // Brief B6b-3 (#580): revived is a run fact; the table gives the judgement (the setting's cell's).
-                Detection.Relook(j, RunFacts.Revived);
+                Relook(j, RunFacts.Revived);
                 demoted = true;
             }
             if (!demoted)
                 break;
         }
+    }
+
+    /// <summary>
+    /// D3 (GLM r2 I1): a converted split entry whose name holds a stored vault value or a value this run stores is left in
+    /// place (<c>position</c>), as at cbcc4e2; called once after every step that can still make a judgement Converted.
+    /// </summary>
+    private static void CheckEnvNames(IEnumerable<ScalarJudgement> judgements, IExtractVault vault)
+    {
+        var all = judgements.ToList();
+        var planned = all.Where(j => j.Judgement.Stored)
+            .Select(j => j.Scalar.IsKey ? j.Scalar.Value : StoredValueOf(j.Scalar, j.Context!))
+            .OfType<string>().Where(v => v.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+        foreach (var j in all)
+        {
+            if (j.Scalar.IsKey || j.Scalar.Env is null || j.Judgement.Action is not ItemAction.Converted
+                || j.Scalar.Path.Segment is not { Text: { } name })
+                continue;
+            var parts = name.Split(['_', '.', '-']);
+            if (vault.ContainsStored(name)
+                || planned.Any(v => parts.Contains(v, StringComparer.Ordinal) || (v.Length >= 4 && name.Contains(v, StringComparison.Ordinal))))
+                Relook(j, RunFacts.EnvNameKnown); // Brief B6b-3 (#580): a run fact; the table leaves it in place.
+        }
+    }
+
+    /// <summary>
+    /// Brief B6b-3 (#580): the run facts each value scalar's judgement was last looked up with by a pass
+    /// (<see cref="Relook"/>), beside its <see cref="ScalarJudgement"/> (a shared declaration, which can't carry
+    /// them; the env-name fact can't be read back from the judgement it changed). Keyed by reference, held weakly.
+    /// </summary>
+    private static readonly ConditionalWeakTable<ScalarJudgement, StrongBox<RunFacts>> RunFactsCarried = new();
+
+    /// <summary>Brief B6b-3 (#580): the run facts <paramref name="j"/>'s judgement was last looked up with (none before any pass's).</summary>
+    internal static RunFacts RunFactsOf(ScalarJudgement j) =>
+        RunFactsCarried.TryGetValue(j, out var carried) ? carried.Value : RunFacts.None;
+
+    /// <summary>
+    /// Brief B6b-3 (#580), item 1: a pass's re-judgement of a value scalar. The pass adds <paramref name="add"/> to the run
+    /// facts the scalar already has and the scalar is looked up again (<see cref="Detection.Decide"/>, its F hit kept as
+    /// <c>f</c>); the decision is recorded (<see cref="DecisionTable.DecidedForTests"/>) and its judgement applied.
+    /// </summary>
+    internal static void Relook(ScalarJudgement j, RunFacts add)
+    {
+        var run = RunFactsOf(j) | add;
+        var decision = Detection.Decide(j.Scalar, j.Context!, j.Rules, j.Judgement.Hits.HasFlag(RuleHits.F), run);
+        DecisionTable.DecidedForTests?.Invoke(decision);
+        RunFactsCarried.AddOrUpdate(j, new StrongBox<RunFacts>(run));
+        j.Judgement = decision.Judgement;
     }
 
     /// <summary>The value a scalar's first judgement stores, or null: a stored value item's stored value (D5), a key item's text.</summary>

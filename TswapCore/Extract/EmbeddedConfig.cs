@@ -129,7 +129,7 @@ public static class EmbeddedConfig
         // name/value pair is judged at its name, as a Compose list entry NAME=value is judged as NAME: value.
         var inner = block with { Value = u, Style = quoted ? ScannedStyle.DoubleQuoted : ScannedStyle.Plain, Path = KeyPath.Root.Append(new KeySegment(key, null)) };
         if (Exclusions.IsPlaceholder(u) || Exclusions.IsConfigurationWord(u) || Exclusions.IsCount(inner, words)
-            || SettingShapes.IsSetting(u, inner.Path, words))
+            || SettingValues.IsSetting(u, inner.Path, words))
             return false;
         values.Add(u);
         if (quoted)

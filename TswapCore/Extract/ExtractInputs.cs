@@ -54,9 +54,6 @@ public interface IExtractFileFacts
     Stream OpenRead(string path);
 }
 
-/// <summary>The input format of a file that is read.</summary>
-public enum InputFormat { Yaml, Json }
-
 /// <summary>
 /// One input of the report: a file or folder not read (<see cref="Reason"/> set) or a file read
 /// (<see cref="Result"/> set, its <see cref="ReadResult.Failure"/> possibly set). <see cref="YamlText"/> is the decoded
