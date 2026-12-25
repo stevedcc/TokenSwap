@@ -83,7 +83,7 @@ public sealed class KeyPath
 
 /// <summary>
 /// One scalar of a read file. Start/End: YAML, UTF-16 code units in the decoded text (BOM included); JSON, bytes of the
-/// input (BOM included). Line and Column are 1-based; Column counts UTF-16 code units and never the BOM.
+/// input (BOM included), or UTF-16 code units of the text when <see cref="SecretScan"/> was given one. Line and Column are 1-based; Column counts UTF-16 code units and never the BOM.
 /// </summary>
 public sealed record ScannedScalar(int Start, int End, int Line, int Column, int Document, KeyPath Path, bool IsKey,
     string? Value, bool Empty, ScannedStyle? Style, string? Tag, string? Anchor, ScalarPosition Position,

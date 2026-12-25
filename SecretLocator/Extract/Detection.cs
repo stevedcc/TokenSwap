@@ -395,8 +395,8 @@ public static class Detection
         !JudgeComment(comment, rules, includePem: false).Suspicious;
 
     /// <summary>
-    /// D4, comments: judged by V and rule C's trigger 1 only, in D4's three copies, after a leading reference of the host's (tswap's marker) is cut off;
-    /// its name is judged by V too. The matches are in the raw comment text.
+    /// D4, comments: judged by V and rule C's trigger 1 only, in D4's three copies, after a leading reference of the host's is cut off; its name
+    /// is judged by V too. The matches are in the raw comment text.
     /// </summary>
     public static CommentJudgement JudgeComment(ScannedComment comment, DetectionRules rules) => JudgeComment(comment, rules, includePem: true);
 
@@ -418,7 +418,7 @@ public static class Detection
                 texts.Add(text[(offset + s)..(offset + e)]);
             }
         }
-        if (rules.References.AtCommentStart(text) is { } reference)
+        if (rules.References.AtCommentStart(text) is { } reference && reference.FitsIn(text))
         {
             foreach (var copy in ValueShapes.Copies(text.Substring(reference.NameStart, reference.NameLength)))
                 foreach (var m in ValueShapes.Matches(copy.Text, rules.ValuePrefixes, includePem))

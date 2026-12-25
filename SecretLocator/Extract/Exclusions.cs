@@ -35,7 +35,7 @@ public static class Exclusions
             return true;
         if (DollarBrace.IsMatch(value) || Template.IsMatch(value) || VaultRef.IsMatch(value) || RefPlus.IsMatch(value))
             return true;
-        return s.JsonType is JsonTokenType.String && references.IsWholeValue(value);
+        return s.JsonType is JsonTokenType.String && references.IsWholeJsonString(value);
     }
 
     private static readonly Regex ReferenceShape = new(@"\A[a-z0-9](?:[a-z0-9._-]{0,251}[a-z0-9])?\z", Options);

@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Unicode;
 
 namespace TswapCore.Extract;
 
@@ -60,27 +61,24 @@ public static class SecretScan
     public static SecretScanResult Judge(ReadOnlySpan<byte> utf8, InputFormat format, DetectionRules rules)
     {
         ArgumentNullException.ThrowIfNull(rules);
-        string text;
-        try
-        {
-            text = StrictUtf8.GetString(utf8);
-        }
-        catch (DecoderFallbackException)
-        {
+        RequireKnown(format);
+        if (!Utf8.IsValid(utf8))
             return NotUnicode();
-        }
-        return format is InputFormat.Yaml ? Judge(YamlScalarReader.Read(text), format, text, rules)
-            : Judge(JsonScalarReader.Read(utf8), format, null, rules);
+        if (format is InputFormat.Json)
+            return Judge(JsonScalarReader.Read(utf8), format, null, rules);
+        var text = Encoding.UTF8.GetString(utf8);
+        return Judge(YamlScalarReader.Read(text), format, text, rules);
     }
 
     /// <summary>
-    /// Reads and judges a text. For JSON the positions are bytes of its UTF-8 form; a JSON text with half of a surrogate
-    /// pair has none and is a <c>parse-error</c>.
+    /// Reads and judges a text. The positions index <paramref name="text"/> itself (UTF-16 code units), for JSON too. A JSON
+    /// text with half of a surrogate pair has no UTF-8 form and is a <c>parse-error</c>; in YAML such a half is read as it is.
     /// </summary>
     public static SecretScanResult Judge(string text, InputFormat format, DetectionRules rules)
     {
         ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(rules);
+        RequireKnown(format);
         if (format is InputFormat.Yaml)
             return Judge(YamlScalarReader.Read(text), format, text, rules);
         byte[] utf8;
@@ -94,11 +92,54 @@ public static class SecretScan
         }
         try
         {
-            return Judge(JsonScalarReader.Read(utf8), format, null, rules);
+            return Judge(InTextPositions(JsonScalarReader.Read(utf8), text), format, null, rules);
         }
         finally
         {
             CryptographicOperations.ZeroMemory(utf8);
+        }
+    }
+
+    private static void RequireKnown(InputFormat format)
+    {
+        if (format is not (InputFormat.Yaml or InputFormat.Json))
+            throw new ArgumentOutOfRangeException(nameof(format));
+    }
+
+    /// <summary>A JSON read's byte positions as positions of the text its bytes were made from.</summary>
+    private static ReadResult InTextPositions(ReadResult read, string text)
+    {
+        if (read.Failure is not null || Ascii.IsValid(text))
+            return read;
+        var scalars = new TextPosition(text);
+        var comments = new TextPosition(text);
+        return read with
+        {
+            Scalars = read.Scalars.Select(s => s with { Start = scalars.Of(s.Start), End = scalars.Of(s.End) }).ToList(),
+            Comments = read.Comments.Select(c => c with { Start = comments.Of(c.Start), End = comments.Of(c.End) }).ToList(),
+        };
+    }
+
+    /// <summary>
+    /// Turns byte offsets of a text's UTF-8 form into the text's own, in one pass: the offsets asked for must not go down
+    /// (the JSON reader returns its scalars, and its comments, in order and without overlap).
+    /// </summary>
+    private sealed class TextPosition(string text)
+    {
+        private int _bytes;
+        private int _chars;
+
+        public int Of(int bytes)
+        {
+            if (bytes < _bytes)
+                throw new InvalidOperationException("The offsets go down.");
+            while (_bytes < bytes)
+            {
+                Rune.DecodeFromUtf16(text.AsSpan(_chars), out var rune, out var consumed);
+                _bytes += rune.Utf8SequenceLength;
+                _chars += consumed;
+            }
+            return _chars;
         }
     }
 

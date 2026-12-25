@@ -24,7 +24,10 @@ internal static class FrozenCopy
     /// </summary>
     public const string Base = "1059f4200c97ddfb34febe70d2e5aa043c648154";
 
-    /// <summary>The live files' folder (repository-relative).</summary>
+    /// <summary>
+    /// The live files' folder at <see cref="Base"/> (repository-relative). Stage B of
+    /// docs/design/2026-12-secretlocator-plan.md has since moved five of them to <c>SecretLocator/Extract</c>.
+    /// </summary>
     public const string LiveFolder = "TswapCore/Extract";
 
     /// <summary>The copy's folder (repository-relative).</summary>

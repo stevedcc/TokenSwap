@@ -36,7 +36,7 @@ public sealed class TswapMarkers : HostReferences
         marker.Groups["words"].Value.Split(':', StringSplitOptions.RemoveEmptyEntries);
 
     /// <summary>A valid marker string with the word <c>json</c>.</summary>
-    public override bool IsWholeValue(string value) =>
+    public override bool IsWholeJsonString(string value) =>
         JsonMarker.Match(value) is { Success: true } marker && MarkerWords(marker).Contains("json");
 
     /// <summary><see cref="MarkerText"/> anywhere on the line.</summary>

@@ -20,6 +20,8 @@ public class SecretScanTests
     [Theory]
     [InlineData(InputFormat.Yaml, "db:\n  password: Xk29fLq81mZ\n  port: 5432\n")]
     [InlineData(InputFormat.Json, "{\"db\": {\"password\": \"Xk29fLq81mZ\", \"port\": 5432}}")]
+    [InlineData(InputFormat.Yaml, "\uFEFFdb:\n  password: Xk29fLq81mZ\n  port: 5432\n")]
+    [InlineData(InputFormat.Json, "\uFEFF{\"db\": {\"password\": \"Xk29fLq81mZ\", \"port\": 5432}}")]
     public void ATextAndItsBytes_GiveTheSameJudgements(InputFormat format, string text)
     {
         var fromText = SecretScan.Judge(text, format, DetectionRules.BuiltIn);
@@ -27,7 +29,9 @@ public class SecretScanTests
         Assert.Null(fromText.Failure);
         Assert.Equal(ItemAction.Converted, At(fromText, "password").Judgement.Action);
         Assert.Equal(ItemAction.None, At(fromText, "port").Judgement.Action);
-        Assert.Equal(fromText.Scalars.Select(s => (s.Scalar.Start, s.Scalar.End, s.Judgement, s.Duplicate)),
+        // A BOM is one character of the text and three bytes; a YAML text's bytes are positioned by the decoded text.
+        var shift = format is InputFormat.Json && text[0] == '\uFEFF' ? 2 : 0;
+        Assert.Equal(fromText.Scalars.Select(s => (s.Scalar.Start + shift, s.Scalar.End + shift, s.Judgement, s.Duplicate)),
             fromBytes.Scalars.Select(s => (s.Scalar.Start, s.Scalar.End, s.Judgement, s.Duplicate)));
     }
 
@@ -51,6 +55,32 @@ public class SecretScanTests
     [Fact]
     public void AJsonTextWithHalfASurrogatePair_IsAParseError_NotASubstitutedValue() =>
         Assert.Equal("parse-error", SecretScan.Judge("{\"password\": \"a\uD800b\"}", InputFormat.Json, DetectionRules.BuiltIn).Failure?.Reason);
+
+    /// <summary>Given a text, JSON's positions index it, not its UTF-8 form: a BOM, two-, three- and four-byte characters before, between and in the values.</summary>
+    [Theory]
+    [InlineData("{\"k\": \"\u00e9\u00e9\", \"password\": \"Xk29fLq81mZ\"}", "\"Xk29fLq81mZ\"")]
+    [InlineData("\uFEFF{\"\u20ac\": [\"\U0001F511\"], \"password\": \"Xk\u00e929\U0001F511fLq81mZ\", \"z\": \"\u00e9\"}", "\"Xk\u00e929\U0001F511fLq81mZ\"")]
+    [InlineData("{\"k\": \"plain\", \"password\": \"Xk29fLq81mZ\"}", "\"Xk29fLq81mZ\"")]
+    public void AJsonTextsPositions_IndexTheText_AndItsBytesPositionsTheBytes(string text, string raw)
+    {
+        var fromText = At(SecretScan.Judge(text, InputFormat.Json, DetectionRules.BuiltIn), "password");
+        Assert.Equal(raw, text[fromText.Scalar.Start..fromText.Scalar.End]);
+        var utf8 = Encoding.UTF8.GetBytes(text);
+        var fromBytes = At(SecretScan.Judge(utf8, InputFormat.Json, DetectionRules.BuiltIn), "password");
+        Assert.Equal(raw, Encoding.UTF8.GetString(utf8.AsSpan(fromBytes.Scalar.Start..fromBytes.Scalar.End)));
+        Assert.Equal(fromBytes.Judgement, fromText.Judgement);
+    }
+
+    [Fact]
+    public void AnUnknownFormat_IsRefused()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => SecretScan.Judge("a: 1", (InputFormat)9, DetectionRules.BuiltIn));
+        Assert.Throws<ArgumentOutOfRangeException>(() => SecretScan.Judge("a: 1"u8, (InputFormat)9, DetectionRules.BuiltIn));
+    }
+
+    [Fact]
+    public void AYamlTextWithHalfASurrogatePair_IsReadAsItIs() =>
+        Assert.Equal("a\uD800b", At(SecretScan.Judge("password: \"a\uD800b\"\n", InputFormat.Yaml, DetectionRules.BuiltIn), "password").Scalar.Value);
 
     [Fact]
     public void Duplicates_InnerTexts_AndComments_AreReturned()
@@ -116,12 +146,74 @@ public class SecretScanTests
         Assert.Contains(located.Judgement.Matches, m => located.Comment.Text[m.Start..m.End] == Token);
     }
 
+    /// <summary>
+    /// tswap's own marker at a comment's start: a secret in its name or after it is found at its place in the comment. The
+    /// frozen comparison can't see this path (its inputs hold no marker).
+    /// </summary>
+    [Theory]
+    [InlineData("# tswap: {token}\n")]
+    [InlineData("#tswap:{token}:json\n")]
+    [InlineData("#   tswap :  {token} trailing words\n")]
+    [InlineData("# tswap: db-password {token}\n")]
+    [InlineData("# tswap: db-password:b64:json  {token} trailing words\n")]
+    public void ASecretInOrAfterTswapsMarker_IsFoundAtItsPlace(string comment)
+    {
+        var yaml = comment.Replace("{token}", Token, StringComparison.Ordinal) + "a: 1\n";
+        var located = Assert.Single(SecretScan.Judge(yaml, InputFormat.Yaml, ExtractRules.BuiltIn).Comments);
+        Assert.Equal([Token], located.Judgement.Matches.Select(m => located.Comment.Text[m.Start..m.End]));
+        Assert.Equal([Token], located.Judgement.MatchTexts);
+    }
+
+    /// <summary>A capability URL after tswap's marker is found at its place too.</summary>
+    [Fact]
+    public void ACapabilityUrlAfterTswapsMarker_IsFoundAtItsPlace()
+    {
+        var url = "https://hooks.slack.com/services/" + "T01ABCDEF/B01ABCDEF/" + "a1B2c3D4e5F6g7H8i9J0k1L2";
+        var located = Assert.Single(SecretScan.Judge($"# tswap: db-password {url}\na: 1\n", InputFormat.Yaml, ExtractRules.BuiltIn).Comments);
+        Assert.Contains(url, located.Judgement.Matches.Select(m => located.Comment.Text[m.Start..m.End]));
+    }
+
+    /// <summary>The check of <see cref="TswapMakesItsRules_FromExtractRulesOnly"/> sees every way to write one.</summary>
+    [Theory]
+    [InlineData("var r = new DetectionRules { };", true)]
+    [InlineData("var r = new TswapCore.Extract.DetectionRules();", true)]
+    [InlineData("DetectionRules rules = new() { };", true)]
+    [InlineData("private static DetectionRules Rules { get; } = new();", true)]
+    [InlineData("static DetectionRules Rules => new();", true)]
+    [InlineData("var r = DetectionRules.BuiltIn;", true)]
+    [InlineData("var d = new DetectionRulesDocument();", false)]
+    [InlineData("var r = ExtractRules.BuiltIn;", false)]
+    public void TheRulesCheck_SeesEveryStart(string line, bool made) => Assert.Equal(made, RulesMade.IsMatch(line));
+
+    /// <summary>A host's spans that don't fit the comment are no reference: nothing throws, and the whole comment is judged.</summary>
+    [Theory]
+    [InlineData(-1, 2, 5)]
+    [InlineData(2, -1, 5)]
+    [InlineData(0, 0, -1)]
+    [InlineData(0, 2, 1000)]
+    [InlineData(4, 2, 5)]
+    [InlineData(6, 0, 5)]
+    [InlineData(1, int.MaxValue, 5)]
+    public void AHostsReferenceThatDoesNotFit_IsNoReference(int nameStart, int nameLength, int length)
+    {
+        var rules = DetectionRules.BuiltIn with { References = new Fixed(new(nameStart, nameLength, length)) };
+        var located = Assert.Single(SecretScan.Judge($"# {Token}\na: 1\n", InputFormat.Yaml, rules).Comments);
+        Assert.Contains(located.Judgement.Matches, m => located.Comment.Text[m.Start..m.End] == Token);
+    }
+
+    private sealed class Fixed(HostReferencePrefix prefix) : HostReferences
+    {
+        public override bool IsWholeJsonString(string value) => false;
+        public override bool IsOnLine(ReadOnlySpan<char> line) => false;
+        public override HostReferencePrefix? AtCommentStart(string comment) => prefix;
+    }
+
     /// <summary>Another host's references: <c>&lt;&lt;name&gt;&gt;</c>.</summary>
     private sealed class Angled : HostReferences
     {
         private static readonly Regex Reference = new(@"\A\s*<<(?<name>[^>]+)>>", RegexOptions.CultureInvariant);
 
-        public override bool IsWholeValue(string value) => Reference.Match(value) is { Success: true } m && m.Length == value.Length;
+        public override bool IsWholeJsonString(string value) => Reference.Match(value) is { Success: true } m && m.Length == value.Length;
         public override bool IsOnLine(ReadOnlySpan<char> line) => line.Contains("<<", StringComparison.Ordinal);
         public override HostReferencePrefix? AtCommentStart(string comment) =>
             Reference.Match(comment) is { Success: true } m ? new(m.Groups["name"].Index, m.Groups["name"].Length, m.Length) : null;
@@ -147,6 +239,8 @@ public class SecretScanTests
 
     // ------------------------------------------------------------------ tswap's rules
 
+    private static readonly Regex RulesMade = new Regex(@"\bnew\s+(?:[\w.]+\.)?DetectionRules\b|\bDetectionRules\??\s+\w+\s*(?:=>?|\{[^}]*\}\s*=)\s*new\s*\(|\bDetectionRules\.BuiltIn\b", RegexOptions.CultureInvariant);
+
     /// <summary>
     /// <see cref="DetectionRules.BuiltIn"/> knows no tswap marker, so a rule set of tswap's made from it (or from nothing)
     /// would judge tswap's own markers as text. Only <see cref="ExtractRules"/> may start there.
@@ -155,10 +249,9 @@ public class SecretScanTests
     public void TswapMakesItsRules_FromExtractRulesOnly()
     {
         var root = Docs.MarkdownLinks.RepoRoot();
-        var made = new Regex(@"\bnew DetectionRules\b(?!\w)|\bDetectionRules\.BuiltIn\b", RegexOptions.CultureInvariant);
         var found = ProductSource.Files(root).Select(f => Path.GetRelativePath(root, f).Replace('\\', '/'))
             .Where(f => !f.StartsWith("SecretLocator/", StringComparison.Ordinal))
-            .Where(f => File.ReadLines(Path.Combine(root, f)).Any(l => !l.TrimStart().StartsWith("//", StringComparison.Ordinal) && made.IsMatch(l)));
+            .Where(f => File.ReadLines(Path.Combine(root, f)).Any(l => !l.TrimStart().StartsWith("//", StringComparison.Ordinal) && RulesMade.IsMatch(l)));
         Assert.Equal(["TswapCore/Extract/ExtractRules.cs"], found);
         Assert.IsType<TswapMarkers>(ExtractRules.BuiltIn.References);
     }
