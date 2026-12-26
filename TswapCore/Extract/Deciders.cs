@@ -93,11 +93,10 @@ public static class Deciders
 
     /// <summary>
     /// The item's explanation as rendered: its decider again (<see cref="Of"/>), since the write's outcome (pass 15) exists
-    /// only after the scan. An explanation nothing named (<see cref="Explanation.DecidedBy"/> empty: only the test harness's
-    /// frozen copy makes one) is rendered as it is.
+    /// only after the scan.
     /// </summary>
     public static Explanation Rendered(ExtractItem item, Explanation why) =>
-        why.DecidedBy is "" ? why : why with { DecidedBy = Of(item, why) };
+        why with { DecidedBy = Of(item, why) };
 
     /// <summary>
     /// The facts that held, by name (an enum member's name in lower case with hyphens between words), in the enums' order,

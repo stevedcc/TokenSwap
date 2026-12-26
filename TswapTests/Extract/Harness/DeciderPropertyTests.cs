@@ -116,12 +116,12 @@ public sealed class DeciderPropertyTests(ITestOutputHelper output)
         var byDecider = new SortedDictionary<string, int>(StringComparer.Ordinal);
         var failures = new List<string>();
         using var ws = new HarnessWorkspace();
-        foreach (var run in DifferentialTests.Corpus())
+        foreach (var run in RunGenerator.Corpus())
         {
             runs++;
             var m = ws.Write(run);
             using var vault = new SimVault(run.Vault);
-            var outcome = HarnessRunner.Scan(TodayPipeline.Instance, ws, m, vault, new HarnessRunner.ScanOptions(Real: false, Explain: true));
+            var outcome = HarnessRunner.Scan(ws, m, vault, new HarnessRunner.ScanOptions(Real: false, Explain: true));
             if (outcome.Result is not { } result)
                 continue;
             var judged = outcome.Judged.SelectMany(f => f.Scalars).Where(j => !j.MemberOnly)

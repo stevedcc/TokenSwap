@@ -47,8 +47,8 @@ public sealed record SecretScanResult(IReadOnlyList<LocatedScalar> Scalars, IRea
 /// <summary>
 /// The entry point of the detection (stage B of docs/design/2026-12-secretlocator-plan.md, cut B6): judges every scalar, key
 /// and comment of one text. It takes a text, a format and rules, never a path. These are first judgements, each made
-/// from its own text alone: tswap's run then judges again every value equal to one it stores or its vault holds, and every
-/// setting that holds one.
+/// from its own text alone: <see cref="RunScan.JudgeRepeats"/> then judges again every value equal to one the run stores or
+/// its host holds. tswap also judges again every setting that holds such a value inside a longer text.
 /// </summary>
 public static class SecretScan
 {
@@ -56,7 +56,8 @@ public static class SecretScan
 
     /// <summary>
     /// Reads and judges UTF-8 bytes (a BOM allowed). Bytes that aren't UTF-8 are a <c>parse-error</c>. The positions are the
-    /// readers' (<see cref="ScannedScalar"/>): UTF-16 code units of the decoded text for YAML, bytes for JSON.
+    /// readers' (<see cref="ScannedScalar"/>): UTF-16 code units of the decoded text for YAML, bytes for JSON. There is no
+    /// size limit: the caller decides how much it reads.
     /// </summary>
     public static SecretScanResult Judge(ReadOnlySpan<byte> utf8, InputFormat format, DetectionRules rules)
     {

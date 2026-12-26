@@ -356,7 +356,8 @@ input, and no parser, reader or decoder message ever leaves them (such a message
 Beside them is the detection: `SecretScan.Judge` judges every scalar, key and comment of one text (`Detection` over
 `DecisionTable`, `KeyWords`, `ValueShapes`, `CapabilityUrls`, `Exclusions`, `SettingValues`, `EnvEntries`, `EmbeddedConfig`) under
 `DetectionRules`. It knows no tswap marker: tswap's rules start at `ExtractRules.BuiltIn` (`TswapCore/Extract/`), which adds
-`TswapMarkers` and the vault's longest value; what reads the vault or the other files of a run is `ExtractScan`'s.
+`TswapMarkers` and the vault's longest value. `RunScan.JudgeRepeats` then judges again every value equal to one the run
+stores, or to one its host holds: tswap answers from the vault. Every other pass over a run or the vault is `ExtractScan`'s.
 `SecretLocator/Markers/YamlTypes.cs` is YAML's plain-scalar typing (the 1.2 core schema and the 1.1 type pages); whether a
 value fits a `plain-type` when written is the fill's question (`TswapCore/Markers/PlainFit.cs`).
 

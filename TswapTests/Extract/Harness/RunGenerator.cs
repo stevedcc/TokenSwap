@@ -15,6 +15,13 @@ internal sealed class RunGenerator
     private readonly List<(string Text, string Kind)> _values = [];
     private readonly int _seed;
 
+    /// <summary>The runs every check of the harness goes over, for this machine: <see cref="Systematic"/>'s, then the budget's random ones.</summary>
+    public static IEnumerable<GenRun> Corpus() => Corpus(!OperatingSystem.IsWindows());
+
+    /// <summary>The corpus as the generator makes it on Unix (with --convert by full location) or off it (without).</summary>
+    public static IEnumerable<GenRun> Corpus(bool unix) =>
+        Systematic().Concat(Enumerable.Range(0, GenBudget.RandomRuns).Select(k => Random(GenBudget.Seed(k), unix)));
+
     private RunGenerator(int seed)
     {
         _seed = seed;

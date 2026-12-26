@@ -66,7 +66,7 @@ public sealed class PropertyTests(ITestOutputHelper output)
         // Every unexplained violation, by seed (so one kind's failure never hides another's).
         var all = new List<string>();
         using var ws = new HarnessWorkspace();
-        foreach (var run in DifferentialTests.Corpus())
+        foreach (var run in RunGenerator.Corpus())
         {
             var k = runs++;
             var entry = k % VaultEvery == 0 ? VaultEntry(run, k) : null;
@@ -134,7 +134,7 @@ public sealed class PropertyTests(ITestOutputHelper output)
         var all = new List<string>();
         var firsts = new Dictionary<(int, string), (GenRun Run, Violation First)>();
         using var ws = new HarnessWorkspace();
-        foreach (var (run, k) in DifferentialTests.Corpus().Select((r, k) => (r, k)))
+        foreach (var (run, k) in RunGenerator.Corpus().Select((r, k) => (r, k)))
         {
             if (k % MachineEvery != 0)
                 continue;

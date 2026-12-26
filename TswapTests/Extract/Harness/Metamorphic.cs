@@ -510,7 +510,7 @@ internal static class Metamorphic
             fs.WithFile(rules.Json());
         using (new RulesSeams(RulesSeams.Fake(fs), FakeNamespaceCalls.Proved()))
         {
-            var dry = TodayPipeline.Instance.Run(new ExtractRequest(m.Paths, ws.Root, null, ExtractFileFacts.Instance, _ => { }) { Vault = vault });
+            var dry = DecisionPipeline.Run(new ExtractRequest(m.Paths, ws.Root, null, ExtractFileFacts.Instance, _ => { }) { Vault = vault });
             var suggestions = dry.Result?.Suggestions ?? [];
             copy.Convert.Suggested = suggestions.Count == 0 ? [] :
                 [.. copy.Convert.Picks.Select(p => HarnessRunner.ModelIdOf(m, suggestions[p % suggestions.Count].Item)).OfType<int>().Distinct()];

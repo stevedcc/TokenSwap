@@ -10,10 +10,10 @@ The plan was read at main `dfc80b6c`. Stage B is written against that code and w
 ## What shapes the plan
 
 1. **B6 (#580) restructures the decision path.** Eight files (`Detection`, `Exclusions`, `SettingShapes`,
-   `ExtractScan`, `ExtractConversion`, `EnvEntries`, `ElsewhereScan`, `EmbeddedConfig`) have a frozen copy in
+   `ExtractScan`, `ExtractConversion`, `EnvEntries`, `ElsewhereScan`, `EmbeddedConfig`) had a frozen copy in
    `TswapTests/Extract/Harness/Frozen/`, pinned to `TswapCore/Extract` by path and by line ranges. B6b-2 and B6b-3
    rewrite them; B6c changes table rows and re-froze the copy at its end, with `DecisionTable` as a ninth file. Nothing
-   here touches those files before B6c is done.
+   here touches those files before B6c is done. (Stage B's last PR deleted the copy.)
 2. **B6 helps the split.** B6b-3 turns the run-level passes into table re-lookups, the form in which they can move
    into a library with a callback for the values the host already knows.
 3. **`DetectionRulesFile` is not library material.** It is the hardened loader of the operator's rules file
@@ -64,13 +64,12 @@ now wrong or point outside the library. Stage C item 3 corrects them:
 
 ## Stage B: the detection layer (after B6c)
 
-Stage B starts after B6c has merged, not after B6b-3: B6c still changes table rows, and it re-freezes the frozen copy.
+Stage B started after B6c had merged, not after B6b-3: B6c still changed table rows, and it re-froze the frozen copy.
 
 **B6c re-froze at its end** (base `7aef586a3631e701d47c63c5c57371874d601ac7`, by the re-copy procedure in
-`TswapTests/Extract/Harness/Frozen/FROZEN.md`), and brief B6d (#580) re-froze after its extract fix (base
-`1059f4200c97ddfb34febe70d2e5aa043c648154`, its item 1), so the differential harness proves each cut below changes no outcome.
-Stage B's first brief checks that the copy is at `develop`'s tip, and re-freezes only if an extract change landed since.
-The last PR of stage B deletes that copy.
+`TswapTests/Extract/Harness/Frozen/FROZEN.md`, deleted with the copy), and brief B6d (#580) re-froze after its extract fix (base
+`1059f4200c97ddfb34febe70d2e5aa043c648154`, its item 1), so the differential harness proved that each cut below changed no outcome.
+The last PR of stage B, B7's, deleted that copy, after the differential had passed on B7 itself.
 
 Then cuts inside TswapCore, each its own refactor with no outcome change, each a brief in the B series so the
 orchestrator's reviews apply. The table is against today's code:
@@ -94,30 +93,32 @@ collection), `DetectionRulesFile`, `OutputRedaction`, `ElsewhereScan`, `ExtractC
 `ExtractFields`, `ExtractVault`, the attach files, `SuggestionIds`, `Explanation`, `NamespaceProbe`, the terminal
 files, `PlainFit` and everything in `TswapCli`.
 
-**Cuts B1 to B6 as made** (one PR with the move, which is a commit of its own; the owner gave stage B to one session
-instead of a brief per cut):
+**The cuts as made** (B1 to B6 in one PR with the move, which is a commit of its own, B7 in the next; the owner gave
+stage B to one session instead of a brief per cut):
 
 | Cut | As made |
 |---|---|
-| B1 | `SettingValues` is the shape half; the attach and vault half keeps the name `SettingShapes`, because the frozen copy binds to its nested `Target` and `AttachVerdict`. `FieldSecretCheck.LooksRandom` forwards to `ValueShapes.LooksRandom` |
+| B1 | `SettingValues` is the shape half; the attach and vault half keeps the name `SettingShapes`, because the frozen copy bound to its nested `Target` and `AttachVerdict`. `FieldSecretCheck.LooksRandom` forwards to `ValueShapes.LooksRandom` |
 | B2 | `HostReferences`, given with the rules (`DetectionRules.References`), answers three questions: a whole JSON string (YAML is asked by line), anywhere on a line, at a comment's start. `TswapMarkers` is tswap's. `${…}`, templates, `ref+` and `vault:` stay built in: they are other tools' conventions, which any host meets |
 | B3 | `DetectionRules.MaxValueLength` |
 | B4 | `InputFormat` is a file of `SecretLocator` |
 | B5 | `ExtractScan.CheckEnvNames` |
 | B6 | `SecretScan.Judge` over a text or UTF-8 bytes; `ExtractScan.JudgeFile` maps its result. Given a text, the positions index that text; given bytes, JSON's are bytes and YAML's index the decoded text |
+| B7 | `RunScan.JudgeRepeats`: a value equal to one the run stores, or to one the host holds (a callback: tswap asks the vault for current and previous values). The two passes that look for a known value *inside* a text, the settings' demotion and the env-name check, stay in `ExtractScan`: they match with the vault's fingerprints |
 
 tswap's rule sets all start at `ExtractRules.BuiltIn` (its markers, its length); a test refuses any other start in
 TswapCore and TswapCli, since the library's own default knows no markers.
 
 **What the cuts found.** The table above predates B6b: `DecisionTable` moves with `Detection`, which it needs both ways,
 and `Detection.Relook` with its carried run facts was tswap's (it takes `ExtractScan.ScalarJudgement`), so it is
-`ExtractScan`'s until B7. `EnvEntries.FlowInsertAt`, which finds where a marker would go, moved with the entry's split that
+`ExtractScan.Relook`, and stays there: the passes that still look a scalar up again are the host's. `EnvEntries.FlowInsertAt`, which finds where a marker would go, moved with the entry's split that
 needs it; it is the host's rewriting, for stage C to separate.
 
-**Left stale on purpose, until the frozen copy goes.** The shared declarations must stay verbatim, so the comments of
-`ScalarFacts.IsSetting` and `RunFacts` still name `SettingShapes.IsSetting` and `EnvEntries.CheckNames`.
+**What the copy's deletion freed.** Its shared declarations had to stay verbatim. Since then the comments of
+`ScalarFacts.IsSetting` and `RunFacts` name the moved members, and `ExtractScan.ScalarJudgement` carries its run facts
+itself instead of through a weak table beside it.
 
-B7 is not needed for stage B to merge. It is needed before anyone else uses the library (point 5 above).
+**Stage B is done.** From here an outcome is compared by the chart corpus and the harness's own checks (below).
 
 ## Stage C: close the boundary
 
@@ -134,7 +135,7 @@ B7 is not needed for stage B to merge. It is needed before anyone else uses the 
 ## What proves "no outcome change" in a PR of this plan
 
 - The full unit suite as a non-root user, against main's result.
-- B6a's differential, metamorphic and property harness (in stage B against the re-frozen copy).
+- B6a's metamorphic and property harness (in stage B also its differential, against the frozen copy).
 - The owner's chart corpus (about 2,000 charts): `tswap extract --dry-run --json` with the binary before and after,
   compared byte for byte.
 - A NativeAOT publish of `TswapCli` before and after: the warning count and the binary's size.
