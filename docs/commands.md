@@ -1331,7 +1331,7 @@ device or socket, a temporary file a crashed tswap write left, a Helm template (
 beside `Chart.yaml`), a config file of another kind (`.toml`, `.env`, `.properties`, `.xml`, `values.yaml.bak`, …), a
 file with more than one hard link, one you don't own, a read-only one, one larger than 4 MiB (checked before it is
 parsed), one that isn't valid UTF-8, and one that isn't valid YAML or JSON (with the line and column when known). One
-known limit: YamlDotNet 18.1.1 refuses an anchored value inside a flow mapping followed by another entry
+known limit: YamlDotNet 18.1.2 refuses an anchored value inside a flow mapping followed by another entry
 (`{a: &x v, b: c}`), so such a file is listed as not valid YAML and not read; tswap refuses the file rather than guess.
 Other files met in a walk are only counted.
 
