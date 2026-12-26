@@ -146,11 +146,22 @@ public static class SecretScan
 
     private static SecretScanResult NotUnicode() => new([], [], ReadResult.Failed(FailureReasons.ParseError).Failure);
 
-    /// <summary>Judges a text already read: <paramref name="yamlText"/> is the text <paramref name="read"/> is of for YAML, null for JSON.</summary>
-    internal static SecretScanResult Judge(ReadResult read, InputFormat format, string? yamlText, DetectionRules rules)
+    /// <summary>
+    /// Judges a text the caller read itself (<see cref="YamlScalarReader"/>, <see cref="JsonScalarReader"/>), for one that
+    /// needs the read too. The positions are the read's.
+    /// </summary>
+    /// <param name="yamlText">For YAML the text <paramref name="read"/> is of (required, unless the read failed); null for JSON.</param>
+    public static SecretScanResult Judge(ReadResult read, InputFormat format, string? yamlText, DetectionRules rules)
     {
+        ArgumentNullException.ThrowIfNull(read);
+        ArgumentNullException.ThrowIfNull(rules);
+        RequireKnown(format);
         if (read.Failure is { } failure)
             return new SecretScanResult([], [], failure);
+        if (format is InputFormat.Yaml)
+            ArgumentNullException.ThrowIfNull(yamlText);
+        else if (yamlText is not null)
+            throw new ArgumentException("A JSON read has no YAML text.", nameof(yamlText)); // its positions are bytes: read against a text, they judge comments wrongly
         var secrets = Detection.SecretDocuments(read);
         var counts = new Dictionary<(int, string), int>();
         var scalars = new List<LocatedScalar>();

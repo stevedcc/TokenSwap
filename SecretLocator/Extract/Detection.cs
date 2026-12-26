@@ -121,12 +121,16 @@ public sealed record CommentJudgement(bool Suspicious, IReadOnlyList<(int Start,
 /// </summary>
 public static class Detection
 {
-    /// <summary>D6: the judgement of a value scalar (a key goes to <see cref="JudgeKey"/>); <paramref name="f"/> adds B3a's F hit (D4).</summary>
-    public static Judgement Judge(ScannedScalar s, ScalarContext context, DetectionRules rules, bool f = false)
+    /// <summary>
+    /// D6: the judgement of a value scalar (a key goes to <see cref="JudgeKey"/>); <paramref name="f"/> adds B3a's F hit (D4).
+    /// <paramref name="run"/>: the facts the run's passes, the host's among them, established since its first judgement (none
+    /// for a key).
+    /// </summary>
+    public static Judgement Judge(ScannedScalar s, ScalarContext context, DetectionRules rules, bool f = false, RunFacts run = RunFacts.None)
     {
         if (s.IsKey)
             return JudgeKey(s, rules, f);
-        var decision = Decide(s, context, rules, f);
+        var decision = Decide(s, context, rules, f, run);
         DecisionTable.DecidedForTests?.Invoke(decision);
         return decision.Judgement;
     }
@@ -139,8 +143,10 @@ public static class Detection
     /// passes established: <see cref="RunFacts.Chosen"/> adds the <see cref="RuleHits.Chosen"/> hit before the cell lookup,
     /// as <paramref name="f"/> adds F. Pure: it records nothing and changes nothing.
     /// </summary>
-    internal static ScalarDecision Decide(ScannedScalar s, ScalarContext context, DetectionRules rules, bool f = false, RunFacts run = RunFacts.None)
+    public static ScalarDecision Decide(ScannedScalar s, ScalarContext context, DetectionRules rules, bool f = false, RunFacts run = RunFacts.None)
     {
+        if (s.IsKey)
+            throw new ArgumentException("A key has no decision: JudgeKey judges it.", nameof(s));
         var hits = HitsOf(s, context, rules, out var lastKeyWords);
         if (f)
             hits |= RuleHits.F;
@@ -177,7 +183,7 @@ public static class Detection
     /// <see cref="RunFacts.Chosen"/> run fact (the row's chosen cell, converted; <c>override.chosen</c>), not recorded: the
     /// conversion's trial calls it for a value it may then not choose.
     /// </summary>
-    internal static Judgement Chosen(ScannedScalar s, ScalarContext context, DetectionRules rules, Judgement current) =>
+    public static Judgement Chosen(ScannedScalar s, ScalarContext context, DetectionRules rules, Judgement current) =>
         Decide(s, context, rules, current.Hits.HasFlag(RuleHits.F), RunFacts.Chosen).Judgement;
 
     /// <summary>Brief B5b (#557), item 1: the outcomes a setting replaces: converted, or left in place for its position or style.</summary>

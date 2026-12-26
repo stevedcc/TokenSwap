@@ -39,11 +39,11 @@ internal enum ScalarFacts
 
 /// <summary>
 /// Brief B6b-3 (#580): the facts the run's passes establish about one value scalar, after its first judgement; the override
-/// table reads them beside the <see cref="ScalarFacts"/>. What makes each true stays in its pass (it reads the run and the
+/// table reads them beside the scalar's own facts (<see cref="ScalarFacts"/>). What makes each true stays in its pass (it reads the run and the
 /// vault); the judgement that follows is the table's.
 /// </summary>
 [Flags]
-internal enum RunFacts
+public enum RunFacts
 {
     /// <summary>The empty set (not a fact).</summary>
     None = 0,
@@ -61,11 +61,43 @@ internal enum RunFacts
 /// Brief B6b-2 (#580): one value scalar's decision, as <see cref="Detection.Decide"/> returns it and
 /// <see cref="Detection.Judge"/> wraps it: its facts, the run facts it was looked up with (brief B6b-3), the cell row that
 /// gave the winning cell (null with no hit), the override row that decided, the cell's judgement before any override (null
-/// with no hit) and the final judgement. A value type: building it allocates nothing beyond today's judgements.
+/// with no hit) and the final judgement. A value type: building it allocates nothing beyond today's judgements. A host sees
+/// the judgement and the names of what decided it; the rows themselves are the library's.
 /// </summary>
-internal readonly record struct ScalarDecision(ScannedScalar Scalar, ScalarFacts Facts, RunFacts Run, DecisionTable.CellRow? Cell,
-    DecisionTable.OverrideRow Override, Judgement? Step4, Judgement Judgement)
+public readonly record struct ScalarDecision
 {
+    internal ScalarDecision(ScannedScalar scalar, ScalarFacts facts, RunFacts run, DecisionTable.CellRow? cell,
+        DecisionTable.OverrideRow @override, Judgement? step4, Judgement judgement) =>
+        (Scalar, Facts, Run, Cell, Override, Step4, Judgement) = (scalar, facts, run, cell, @override, step4, judgement);
+
+    public ScannedScalar Scalar { get; }
+    internal ScalarFacts Facts { get; }
+
+    /// <summary>The run facts it was looked up with.</summary>
+    public RunFacts Run { get; }
+
+    internal DecisionTable.CellRow? Cell { get; }
+    internal DecisionTable.OverrideRow Override { get; }
+    internal Judgement? Step4 { get; }
+    public Judgement Judgement { get; }
+
+    /// <summary>The stable id of the override row that decided (<c>override.*</c>).</summary>
+    public string OverrideId => Override.Id;
+
+    /// <summary>The stable id of the cell row that gave the winning cell (<c>cell.*</c>); null with no hit.</summary>
+    public string? CellId => Cell?.Id;
+
+    /// <summary>
+    /// The facts that held, by name (an enum member's name in lower case with hyphens between words), in the enums' order,
+    /// the scalar's own first.
+    /// </summary>
+    public IReadOnlyList<string> FactNames()
+    {
+        var (facts, run) = (Facts, Run);
+        return [.. Enum.GetValues<ScalarFacts>().Where(f => f is not ScalarFacts.None && facts.HasFlag(f)).Select(f => DecisionTable.FactName(f.ToString())),
+            .. Enum.GetValues<RunFacts>().Where(f => f is not RunFacts.None && run.HasFlag(f)).Select(f => DecisionTable.FactName(f.ToString()))];
+    }
+
     public override string ToString() => $"ScalarDecision({Facts}, {Run}, {Cell?.Id ?? "no cell"}, {Override.Id}, {Judgement})";
 }
 
@@ -77,6 +109,9 @@ internal readonly record struct ScalarDecision(ScannedScalar Scalar, ScalarFacts
 /// </summary>
 internal static class DecisionTable
 {
+    /// <summary>A member name in lower case with hyphens between words (<c>HitsExactlyK</c>: <c>hits-exactly-k</c>).</summary>
+    internal static string FactName(string member) =>
+        string.Concat(member.Select((c, i) => char.IsUpper(c) && i > 0 ? "-" + char.ToLowerInvariant(c) : char.ToLowerInvariant(c).ToString()));
 
     /// <summary>One cell of D6's table.</summary>
     internal sealed record CellRow(string Id, TableRow Row, RuleHits Hit, TableCell Cell, string Source);

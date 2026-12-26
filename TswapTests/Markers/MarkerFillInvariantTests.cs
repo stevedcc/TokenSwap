@@ -3,8 +3,8 @@ using TswapCore;
 using TswapCore.Markers;
 using Xunit;
 using Xunit.Abstractions;
-using YamlDotNet.Core;
-using YEvents = YamlDotNet.Core.Events;
+using TswapCore.Extract;
+using TswapCore.Yaml;
 
 namespace TswapTests.Markers;
 
@@ -142,8 +142,8 @@ public class MarkerFillInvariantTests(ITestOutputHelper output)
         }) { KeepsPreviousValues = true };
     }
 
-    private static int NodeAt(MarkerYamlDocument d, int start) =>
-        d.Nodes.ToList().FindIndex(n => n.Event is YEvents.Scalar && n.Start == start);
+    private static int NodeAt(YamlStructure d, int start) =>
+        d.Nodes.ToList().FindIndex(n => n.Kind is YamlNodeKind.Scalar && n.Start == start);
 
     [Fact]
     public void EveryCase_FillsExactly_OrIsRefusedNamingNothing()
@@ -178,12 +178,12 @@ public class MarkerFillInvariantTests(ITestOutputHelper output)
                 var wordless = NodeAt(before, b.WordlessPlaceholder);
                 var sibling = NodeAt(before, b.SiblingPlaceholder);
                 Assert.True(target >= 0 && wordless >= 0 && sibling >= 0, $"{label}: placeholders found");
-                var t = (YEvents.Scalar)after.Nodes[target].Event;
+                var t = after.Nodes[target];
                 var expectedStyle = c.Word switch
                 {
-                    "plain" => ScalarStyle.Plain,
-                    "single" => ScalarStyle.SingleQuoted,
-                    _ => b.Quote == '\'' && !Apply.HasControlCharacter(c.Value) ? ScalarStyle.SingleQuoted : ScalarStyle.DoubleQuoted,
+                    "plain" => ScannedStyle.Plain,
+                    "single" => ScannedStyle.SingleQuoted,
+                    _ => b.Quote == '\'' && !Apply.HasControlCharacter(c.Value) ? ScannedStyle.SingleQuoted : ScannedStyle.DoubleQuoted,
                 };
                 Assert.True(t.Value == c.Value, $"{label}: the target holds the stored value");
                 Assert.True(t.Style == expectedStyle, $"{label}: the word's style");
@@ -193,11 +193,11 @@ public class MarkerFillInvariantTests(ITestOutputHelper output)
                 for (var i = 0; i < before.Nodes.Count; i++)
                 {
                     if (i == target) continue;
-                    if (before.Nodes[i].Event is YEvents.Scalar s0 && after.Nodes[i].Event is YEvents.Scalar s1)
+                    if (before.Nodes[i] is { Kind: YamlNodeKind.Scalar } s0 && after.Nodes[i] is { Kind: YamlNodeKind.Scalar } s1)
                         Assert.True(i == wordless ? s1.Value == Wordless : i == sibling ? s1.Value == Sibling : s0.Value == s1.Value && s0.Style == s1.Style,
                             $"{label}: scalar {i} as in the template");
                     else
-                        Assert.True(before.Nodes[i].Event.GetType() == after.Nodes[i].Event.GetType(), $"{label}: event {i}");
+                        Assert.True(before.Nodes[i].Kind == after.Nodes[i].Kind, $"{label}: event {i}");
                 }
                 var a = after.Nodes[target];
                 var w = after.Nodes[wordless];
