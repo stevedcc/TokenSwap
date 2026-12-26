@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace TswapCore.Markers;
+namespace SecretLocator.Yaml;
 
 /// <summary>
 /// Brief T73 (#171), D9 (ruling R3): the type a plain YAML scalar resolves to under YAML 1.2.2's core schema

@@ -1,7 +1,8 @@
 using System.Text;
 using System.Text.Json;
+using SecretLocator.Yaml;
 
-namespace TswapCore.Extract;
+namespace SecretLocator;
 
 /// <summary>
 /// Brief T72 (#171), D4 and D5: every scalar of a JSON or JSONC file (property names included) with its exact byte
@@ -176,7 +177,7 @@ public static class JsonScalarReader
                     }
                     case JsonTokenType.StartObject or JsonTokenType.StartArray:
                     {
-                        if (frames.Count + 1 > TswapCore.Yaml.YamlSource.MaxDepth)
+                        if (frames.Count + 1 > YamlSource.MaxDepth)
                             return ReadResult.Failed(FailureReasons.TooDeep, line, column);
                         var path = PlaceValue(frames, null);
                         frames.Push(new Frame { IsObject = type == JsonTokenType.StartObject, Path = path,

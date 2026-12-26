@@ -1,10 +1,10 @@
 using System.Globalization;
 using System.Numerics;
 using System.Text.RegularExpressions;
+using SecretLocator.Yaml;
 using TswapCore;
 using TswapCore.Fields;
 using TswapCore.Markers;
-using TswapCore.Yaml;
 using Xunit;
 using YamlDotNet.Core;
 using YEvents = YamlDotNet.Core.Events;

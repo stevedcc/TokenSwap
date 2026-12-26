@@ -1,7 +1,7 @@
 using System.Reflection;
 using System.Text;
-using TswapCore.Extract;
-using TswapCore.Yaml;
+using SecretLocator.Yaml;
+using SecretLocator;
 using Xunit;
 using YamlDotNet.Core;
 using YTokens = YamlDotNet.Core.Tokens;

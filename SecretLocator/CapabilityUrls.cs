@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace TswapCore.Extract;
+namespace SecretLocator;
 
 /// <summary>
 /// Brief T72b (#171), D5: rule C, capability URLs. C searches every value scalar's decoded text, not only whole values

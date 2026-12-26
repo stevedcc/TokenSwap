@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace TswapCore.Extract;
+namespace SecretLocator;
 
 /// <summary>The rules that hit one value scalar (D6's table columns).</summary>
 [Flags]

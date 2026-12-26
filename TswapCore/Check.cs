@@ -142,10 +142,10 @@ public static class Check
     private static List<MarkerRef> ScanJson(string filePath, string content)
     {
         var bytes = System.Text.Encoding.UTF8.GetBytes(content);
-        Extract.ReadResult read;
+        SecretLocator.ReadResult read;
         try
         {
-            read = Extract.JsonScalarReader.Read(bytes);
+            read = SecretLocator.JsonScalarReader.Read(bytes);
         }
         finally
         {

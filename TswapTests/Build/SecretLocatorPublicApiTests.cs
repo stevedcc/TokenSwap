@@ -1,7 +1,7 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
-using TswapCore.Extract;
+using SecretLocator;
 using TswapTests.Docs;
 using Xunit;
 
@@ -39,7 +39,7 @@ public class SecretLocatorPublicApiTests
     public void NoTypeOfTheYamlParser_IsOnTheSurface()
     {
         var surface = Surface();
-        Assert.Contains("TswapCore.Yaml.YamlNode", surface);
+        Assert.Contains("SecretLocator.Yaml.YamlNode", surface);
         Assert.DoesNotContain("YamlDotNet", surface);
     }
 

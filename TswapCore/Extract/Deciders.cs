@@ -1,3 +1,5 @@
+using SecretLocator;
+
 namespace TswapCore.Extract;
 
 /// <summary>
@@ -60,7 +62,7 @@ public static class Deciders
             ItemReasons.TypeConflict => TypeConflict,
             _ when item.SetAsideOn is not null => SetAside,
             _ when why.Basis is Explanation.Bases.Undecodable => Undecodable,
-            _ when item.Reason == global::TswapCore.Extract.EmbeddedConfig.Reason => EmbeddedConfig,
+            _ when item.Reason == SecretLocator.EmbeddedConfig.Reason => EmbeddedConfig,
             _ when item.Source is ItemSource.Comment => Comment,
             _ when item.Source is ItemSource.Key => Key,
             _ => why.OverrideRow ?? throw new InvalidOperationException("A value item without its table decision."),

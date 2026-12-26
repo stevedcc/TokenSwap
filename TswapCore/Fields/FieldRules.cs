@@ -99,7 +99,7 @@ public static partial class FieldRules
             "expires" when !IsExpires(normalised) =>
                 $"Refused field 'expires': {shown} is not a date; use YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ (UTC).",
             // Brief T73 (#171, D9): <1.2 type>/<1.1 type>, read by parsing it.
-            PlainTypeField when !Markers.YamlTypes.TryParsePlainType(normalised, out _, out _) =>
+            PlainTypeField when !SecretLocator.Yaml.YamlTypes.TryParsePlainType(normalised, out _, out _) =>
                 $"Refused field 'plain-type': {shown} is not a plain-type (use <1.2 type>/<1.1 type>, such as int/int or " +
                 "str/str; the types are str, int and float, and timestamp in the YAML 1.1 part).",
             _ => null,

@@ -1,4 +1,4 @@
-using TswapCore.Extract;
+using SecretLocator;
 using TswapCore.Fingerprints;
 using TswapCore.Keyring;
 

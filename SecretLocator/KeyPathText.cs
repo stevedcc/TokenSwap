@@ -1,10 +1,10 @@
 using System.Text;
 
-namespace TswapCore.Extract;
+namespace SecretLocator;
 
 /// <summary>
-/// Brief T72b (#171), D7: the key-path text's form, unredacted: the canonical text duplicates are counted on (the
-/// rendered text, <see cref="OutputRedaction.KeyPath"/>, is the same form with D7's output rule applied).
+/// Brief T72b (#171), D7: the key-path text's form, unredacted: the canonical text duplicates are counted on (what
+/// tswap prints is the same form with its own output rule applied).
 /// </summary>
 public static class KeyPathText
 {

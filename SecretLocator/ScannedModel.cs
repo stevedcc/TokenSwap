@@ -1,10 +1,8 @@
 using System.Text.Json;
 
-namespace TswapCore.Extract;
+namespace SecretLocator;
 
-// Brief T72 (#171, tswap extract), D2: what YamlScalarReader and JsonScalarReader return. Public because T72b's command
-// lives in TswapCli, and TswapCore's internals are visible to TswapTests only; the YAML layer in TswapCore/Yaml stays
-// internal. No type here holds an exception, a message or a byte buffer, and each ToString() prints positions and kinds
+// Brief T72 (#171, tswap extract), D2: what YamlScalarReader and JsonScalarReader return. No type here holds an exception, a message or a byte buffer, and each ToString() prints positions and kinds
 // only, never a value, a comment's text, a pair name, a tag, an anchor or a key's text, so a failing assertion can't
 // print one.
 
@@ -21,7 +19,7 @@ public sealed record EnvEntrySpan(int ValueStart, int ValueEnd, int? InsertAt)
 }
 
 /// <summary>
-/// YamlDotNet's ScalarStyle mapped to tswap's own enum, so no YamlDotNet type is on TswapCore's public surface. Mapped by
+/// YamlDotNet's ScalarStyle mapped to the library's own enum, so no YamlDotNet type is on its public surface. Mapped by
 /// name, never by number (YamlDotNet's enum starts with Any): Plain, SingleQuoted, DoubleQuoted, Literal and Folded to
 /// the same names; Any and ForcePlain to Plain (the 18.1.0 parser emits neither; pinned by a direct test). Null for JSON.
 /// </summary>

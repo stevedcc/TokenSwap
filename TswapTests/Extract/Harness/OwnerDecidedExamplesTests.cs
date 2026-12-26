@@ -249,7 +249,7 @@ public sealed class OwnerDecidedExamplesTests(ITestOutputHelper output)
         var r = PropertyRun.Make(ws, run, vault);
         var key = Assert.Single(r.Dry.Result!.Items, i => i.Source is TswapCore.Extract.ItemSource.Key);
         Assert.True(key.Stored);
-        Assert.Equal(TswapCore.Extract.ItemAction.LeftInPlace, key.Action);
+        Assert.Equal(SecretLocator.ItemAction.LeftInPlace, key.Action);
 
         var silent = new Violation(2, "silent-copy", "f0.json 2:11 (value)", "a copy is neither converted nor listed") { Value = Key };
 
@@ -267,7 +267,7 @@ public sealed class OwnerDecidedExamplesTests(ITestOutputHelper output)
         var run = new GenRun
         {
             Seed = 5,
-            Files = [F("f0.yaml", D(E("tokenexpiration", $"was {Value} before", GenStyle.Double), E(TswapCore.Extract.KeyWords.BuiltInWords[^1], Value, GenStyle.Literal), E("password", Value)))],
+            Files = [F("f0.yaml", D(E("tokenexpiration", $"was {Value} before", GenStyle.Double), E(SecretLocator.KeyWords.BuiltInWords[^1], Value, GenStyle.Literal), E("password", Value)))],
         };
         using var ws = new HarnessWorkspace();
         using var vault = new SimVault([]);
@@ -275,7 +275,7 @@ public sealed class OwnerDecidedExamplesTests(ITestOutputHelper output)
         var twins = r.Dry.Result!.Items.Where(i => i.Stored && i.StoredValue?.TrimEnd('\n') == Value).ToList();
         output.WriteLine(string.Join("\n", twins.Select(i => $"{i.Action} hits={i.Judgement.Hits} [{i.StoredValue}]")));
         Assert.Equal(2, twins.Count);
-        Assert.All(twins, i => Assert.Equal(TswapCore.Extract.RuleHits.None, i.Judgement.Hits & Properties.SecretLikeHits));
+        Assert.All(twins, i => Assert.Equal(SecretLocator.RuleHits.None, i.Judgement.Hits & Properties.SecretLikeHits));
 
         var silent = new Violation(2, "silent-copy", "f0.yaml 1:18 (value)", "a copy is neither converted nor listed") { Value = Value };
 
@@ -348,7 +348,7 @@ public sealed class OwnerDecidedExamplesTests(ITestOutputHelper output)
         var all = Check(new GenRun
         {
             Seed = 5,
-            Files = [F("f0.yaml", D(E("tokenexpiration", $"was {Value} before", GenStyle.Double), E(TswapCore.Extract.KeyWords.BuiltInWords[^1], Value, GenStyle.Literal), E("token-seconds", Value)))],
+            Files = [F("f0.yaml", D(E("tokenexpiration", $"was {Value} before", GenStyle.Double), E(SecretLocator.KeyWords.BuiltInWords[^1], Value, GenStyle.Literal), E("token-seconds", Value)))],
         });
 
         var (v, known) = Assert.Single(all, x => x.V.Property == 2);
@@ -491,7 +491,7 @@ public sealed class OwnerDecidedExamplesTests(ITestOutputHelper output)
         using var vault = new SimVault([]);
         var r = PropertyRun.Make(ws, run, vault);
         var name = Assert.Single(r.Real.Result!.Items, i => i.ChosenByConvert).SecretName!;
-        Assert.Contains(r.Real.Result.Items, i => i.Reason is TswapCore.Extract.ItemReasons.Elsewhere && i.File.Entry.FullPath.EndsWith("f1.yml", StringComparison.Ordinal));
+        Assert.Contains(r.Real.Result.Items, i => i.Reason is SecretLocator.ItemReasons.Elsewhere && i.File.Entry.FullPath.EndsWith("f1.yml", StringComparison.Ordinal));
         Violation Changed(string where, string? record = null, string? before = null, string? after = null) =>
             new(5, "changed", where, "the second real run changed its bytes") { Value = record, Before = before, After = after };
         const string F1 = "kind: ConfigMap\nother: 1\n";
@@ -591,8 +591,8 @@ public sealed class OwnerDecidedExamplesTests(ITestOutputHelper output)
         using var ws = new HarnessWorkspace();
         using var vault = new SimVault([]);
         var r = PropertyRun.Make(ws, RedactedKeyPath(), vault);
-        var left = Assert.Single(r.Real.Result!.Items, i => i.Action is TswapCore.Extract.ItemAction.LeftInPlace).SecretName!;
-        var converted = Assert.Single(r.Real.Result.Items, i => i.Action is TswapCore.Extract.ItemAction.Converted).SecretName!;
+        var left = Assert.Single(r.Real.Result!.Items, i => i.Action is SecretLocator.ItemAction.LeftInPlace).SecretName!;
+        var converted = Assert.Single(r.Real.Result.Items, i => i.Action is SecretLocator.ItemAction.Converted).SecretName!;
 
         Assert.NotNull(PropertyTests.Known(new Violation(5, "changed", "hash", "changed") { Value = left }, r));
         Assert.Null(PropertyTests.Known(new Violation(5, "changed", "hash", "changed") { Value = converted }, r));

@@ -1,10 +1,10 @@
+using SecretLocator.Yaml;
 using TswapCli;
 using TswapCore;
 using TswapCore.Markers;
 using TswapCore.Vault;
 using TswapTests.Markers;
 using Xunit;
-using TswapCore.Yaml;
 using static TswapTests.Markers.MarkerFillTests;
 
 namespace TswapTests.Markers

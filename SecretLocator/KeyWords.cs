@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace TswapCore.Extract;
+namespace SecretLocator;
 
 /// <summary>Brief T72b (#171), D3: a key's words, the last key, and K, the key-name rule.</summary>
 public static class KeyWords

@@ -1,3 +1,5 @@
+using SecretLocator;
+
 namespace TswapCore.Extract;
 
 /// <summary>What a scan is asked to do.</summary>

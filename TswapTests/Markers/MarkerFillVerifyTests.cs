@@ -1,6 +1,6 @@
+using SecretLocator;
 using TswapCore.Markers;
 using Xunit;
-using TswapCore.Extract;
 
 namespace TswapTests.Markers;
 

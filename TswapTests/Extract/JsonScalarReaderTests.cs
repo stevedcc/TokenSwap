@@ -1,6 +1,6 @@
 using System.Text;
 using System.Text.Json;
-using TswapCore.Extract;
+using SecretLocator;
 using Xunit;
 using static TswapTests.Extract.YamlScalarReaderTests;
 

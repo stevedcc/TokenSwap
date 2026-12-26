@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using SecretLocator;
 using TswapCli.Commands;
 using TswapCore.Extract;
 using Xunit;

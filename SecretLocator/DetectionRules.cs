@@ -1,4 +1,4 @@
-namespace TswapCore.Extract;
+namespace SecretLocator;
 
 /// <summary>
 /// Brief T72b (#171), D3-D6 and D9: the rules a judgement applies beyond the built-in lists (<see cref="KeyWords"/>,

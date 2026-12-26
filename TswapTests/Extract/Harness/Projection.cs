@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json.Nodes;
+using SecretLocator;
 using TswapCli.Commands;
 using TswapCore.Extract;
 

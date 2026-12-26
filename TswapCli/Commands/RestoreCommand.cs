@@ -38,7 +38,7 @@ public sealed class RestoreCommand : ICliCommand
             // Brief T73 (D9): for a valid stored plain-type, the bytes Restore decrypts anyway are checked (no second decryption).
             var plainType = PlainTypeWrites.Stored(writer, name);
             var fits = true;
-            if (plainType is not null && TswapCore.Markers.YamlTypes.TryParsePlainType(plainType, out _, out _))
+            if (plainType is not null && SecretLocator.Yaml.YamlTypes.TryParsePlainType(plainType, out _, out _))
                 writer.Restore(name, previous => fits = TswapCore.Markers.PlainFit.FitsPlain(System.Text.Encoding.UTF8.GetString(previous), plainType));
             else
                 writer.Restore(name);

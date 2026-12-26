@@ -1,5 +1,5 @@
 using System.Text;
-using TswapCore.Extract;
+using SecretLocator;
 
 namespace TswapTests.Extract.Harness;
 

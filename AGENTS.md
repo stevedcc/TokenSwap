@@ -341,8 +341,8 @@ automated test may create a credential or ask for a PIN on a real key; the owner
 `TswapCore/` holds shared library types: `Config`, `Secret`, `SecretsDb` records, `Crypto`, `Storage`, `Prompt`, `InstallScript`, and the `JsonSerializerContext` (source-generated, required for NativeAOT). `SecretLocator/` is the reading and detection layer below TswapCore, a project of its own that references nothing of tswap's
 (TswapCore references it, never the reverse; stages A and B, and the closed boundary of stage C, of [docs/design/2026-12-secretlocator-plan.md](docs/design/2026-12-secretlocator-plan.md)).
 Its internals are visible to TswapTests only: tswap uses what is public, which `TswapTests/Build/SecretLocator.PublicApi.txt` lists (a
-change to it fails `SecretLocatorPublicApiTests` until that text is changed too). Its files keep their `TswapCore.*` namespaces until
-stage C's rename.
+change to it fails `SecretLocatorPublicApiTests` until that text is changed too). Its namespaces
+are `SecretLocator` and, for `Yaml/`, `SecretLocator.Yaml`.
 `SecretLocator/Yaml/` (brief T72, #171) is the YAML layer over YamlDotNet's low-level Scanner and Parser
 (`YamlSource`, `SpanRecordingScanner`): structure comes from a comments-off parse and comments from
 `YamlSource.ScanComments`, a guarded second pass, because YamlDotNet's Parser with comments on fails on valid YAML or
@@ -351,7 +351,7 @@ YamlDotNet (`YamlDotNetUsageTests`). `YamlStructure.Read` is that layer for a ho
 `TswapCore/Extract/` holds the scan (`ExtractScan`), the vault's view of it (`IExtractVault`; `TswapCli/ExtractVaultView`),
 the fields (`ExtractFields`), the plan, its trial fill and verification (`ExtractPlan`, over `MarkerFill.FillInserted` and `JsonMarkerFill.FillInserted`) and
 the `elsewhere` scan; `TswapCli/ExtractWrite.cs` writes the vault and the files (`DirectoryOwnerMatcher.ReplaceUserFile`).
-`SecretLocator/Extract/` holds the two readers `extract` reads files through, `YamlScalarReader` and `JsonScalarReader`, with their
+`SecretLocator/` itself holds the two readers `extract` reads files through, `YamlScalarReader` and `JsonScalarReader`, with their
 model (`ScannedModel.cs`):
 every scalar with its exact span, key path and position, and every comment. They never throw for anything in the
 input, and no parser, reader or decoder message ever leaves them (such a message can hold the input): a failure is a
@@ -361,7 +361,7 @@ Beside them is the detection: `SecretScan.Judge` judges every scalar, key and co
 `DetectionRules`. It knows no tswap marker: tswap's rules start at `ExtractRules.BuiltIn` (`TswapCore/Extract/`), which adds
 `TswapMarkers` and the vault's longest value. `RunScan.JudgeRepeats` then judges again every value equal to one the run
 stores, or to one its host holds: tswap answers from the vault. Every other pass over a run or the vault is `ExtractScan`'s.
-`SecretLocator/Markers/YamlTypes.cs` is YAML's plain-scalar typing (the 1.2 core schema and the 1.1 type pages); whether a
+`SecretLocator/Yaml/YamlTypes.cs` is YAML's plain-scalar typing (the 1.2 core schema and the 1.1 type pages); whether a
 value fits a `plain-type` when written is the fill's question (`TswapCore/Markers/PlainFit.cs`).
 
 **The vault password (brief T17, v0.2.0):** `TswapCore/VaultPassword/` (stretching with Argon2id, the

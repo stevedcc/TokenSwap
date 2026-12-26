@@ -1,3 +1,4 @@
+using SecretLocator;
 using TswapCli;
 using TswapCore.Extract;
 using Xunit;

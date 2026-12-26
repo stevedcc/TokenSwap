@@ -150,6 +150,10 @@ sequence is `EnvEntry`, and so converted, only when nothing but `,`, `]` and `}`
 `EnvEntrySpan.InsertAt` is that scan's result: where text can be added after the entry, a fact about the file, with nothing of
 tswap's marker in it. Moving the offset to tswap would mean the same scan in two places, which could then disagree.
 
+**Item 3 as made** (its own mechanical PR). Two namespaces: `SecretLocator`, at the project's root, and `SecretLocator.Yaml` with
+`YamlTypes` in it. `Extract/` and `Markers/` were tswap's names for its own layers. The paths under stages A and B are the ones of their
+time. The comments stage A listed are corrected.
+
 The surface is `TswapTests/Build/SecretLocator.PublicApi.txt`. It is wider than a published library needs: much of it (the word
 lists, `Exclusions`, `ValueShapes`) is public because tswap's explanations and attach rules ask it.
 

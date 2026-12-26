@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace TswapCore.Extract;
+namespace SecretLocator;
 
 /// <summary>One scalar of a run over several texts: its first judgement, then the run's (<see cref="RunScan.JudgeRepeats"/>).</summary>
 public sealed class RunScalar(ScannedScalar scalar, ScalarContext? context, DetectionRules rules, Judgement judgement)

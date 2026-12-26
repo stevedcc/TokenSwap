@@ -4,7 +4,6 @@ using TswapCli;
 using TswapCli.Commands;
 using TswapCore;
 using TswapCore.Agent;
-using TswapCore.Extract;
 using Xunit;
 
 namespace TswapTests.Extract;

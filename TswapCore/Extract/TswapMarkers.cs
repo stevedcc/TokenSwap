@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using SecretLocator;
 
 namespace TswapCore.Extract;
 

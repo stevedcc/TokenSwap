@@ -20,14 +20,14 @@ internal static class OwnerDecided
         new("a revived setting's short or numeric value, once the vault holds it, is held back as a repeat (listed, not converted)", 4,
             "brief B5g item 1's net (ExtractScan.IsHeldRepeat) meets brief B5b item 1's revival: the vault's F hit makes the setting a pure repeat; decided by the owner 2026-12-23 (B6c row 5): B5g item 1: a short or numeric repeat never spreads",
             (v, _) => v.Code is "vault-took" && v.Judged is { } j && (j.RevivedBy is not null || j.RevivedByVault is not null) && v.Before is { } before && before.StartsWith("Converted", StringComparison.Ordinal)
-                && v.After is "LeftInPlace elsewhere" && v.Value is { } value && TswapCore.Extract.ShortValues.IsShortOrNumeric(value))
+                && v.After is "LeftInPlace elsewhere" && v.Value is { } value && SecretLocator.ShortValues.IsShortOrNumeric(value))
         {
             Example = "zq9orevive:\n  token_port: 5432\npassword: zq9orevive   (vault + current \"5432\": token_port converted before, listed after)",
         },
         new("a value stored only as a suspicious key is secret-like, but no matcher holds it, so its copies elsewhere aren't listed", 2,
             "brief B5f item A (ElsewhereScan.SecretLikeNames) meets ExtractItem.Stored (ExtractScan.cs:121: a key item counts as stored); found by GLM I5 (seed 4276260); decided by the owner 2026-12-23 (B6c row 2): a value stored only through a suspicious key is a generator's shape; no new matcher for it",
             (v, r) => v.Code is "silent-copy" && v.Value is { } value && r.Dry.Result is { } result
-                && result.Items.Any(i => i.Source is TswapCore.Extract.ItemSource.Key && i.Action is TswapCore.Extract.ItemAction.Suspicious && i.Stored && i.StoredValue == value)
+                && result.Items.Any(i => i.Source is TswapCore.Extract.ItemSource.Key && i.Action is SecretLocator.ItemAction.Suspicious && i.Stored && i.StoredValue == value)
                 && !result.Items.Any(i => i.Source is not TswapCore.Extract.ItemSource.Key && i.Stored && i.StoredValue == value))
         {
             Example = "{\"hook\": \"was Zq9FtQdVvvZKsBz1hemE6DnxbE before\", \"Zq9FtQdVvvZKsBz1hemE6DnxbE\": \"Zq9FtQdVvvZKsBz1hemE6DnxbE\"}   (f0.json: the key item is suspicious and stored, the value item suspicious and not; the copy in hook has no item)",
@@ -37,7 +37,7 @@ internal static class OwnerDecided
             (v, r) => v.Code is "silent-copy" && v.Value is { } value && r.Dry.Result is { } result
                 && result.Items.Any(i => i.Stored && i.StoredValue is { } other && other != value && other.TrimEnd('\n') == value.TrimEnd('\n')
                     && !SecretLikeItem(i))
-                && result.Items.Any(i => i.Stored && i.Reason is not TswapCore.Extract.ItemReasons.Elsewhere && i.StoredValue is { } twin
+                && result.Items.Any(i => i.Stored && i.Reason is not SecretLocator.ItemReasons.Elsewhere && i.StoredValue is { } twin
                     && twin.TrimEnd('\n') == value.TrimEnd('\n') && SecretLikeItem(i)))
         {
             Example = "tokenexpiration: \"was Zq9svmwgYua9ptz1goo2SCohpR before\"\nauthorization: |\n  Zq9svmwgYua9ptz1goo2SCohpR\ntoken-seconds: Zq9svmwgYua9ptz1goo2SCohpR   "
@@ -48,7 +48,7 @@ internal static class OwnerDecided
             + "(ElsewhereScan lists only secret-like names); found at 100k runs (seeds 247516264, 327537759); decided by the owner 2026-12-23 (B6c row 4): the matcher takes the longest value; a short secret inside it is covered by that span",
             (v, r) => v.Code is "silent-copy" && v.Value is { } value && v.Holder is { } holder && r.Dry.Result is { } result
                 && Properties.SecretLike(r) is var secretLike
-                && result.Items.Any(i => i.Stored && i.Reason is not TswapCore.Extract.ItemReasons.Elsewhere && i.StoredValue is { } longer
+                && result.Items.Any(i => i.Stored && i.Reason is not SecretLocator.ItemReasons.Elsewhere && i.StoredValue is { } longer
                     && longer.Length > value.Length && Properties.Holds(longer, value) && !secretLike.Contains(longer)
                     && Properties.Holds(holder, longer) && !Properties.Holds(holder.Replace(longer, "\u0001", StringComparison.Ordinal), value)))
         {
@@ -57,9 +57,9 @@ internal static class OwnerDecided
         },
         new("a suggestion chosen with --convert by ID whose short or numeric value the vault holds is held back as a repeat (listed, not converted)", 4,
             "brief B5g item 1's net (ExtractScan.IsHeldRepeat, ExtractScan.cs:703-705: only a Chosen hit, i.e. a choice by full location, exempts) meets brief B5d decision 1's ID choice; found at 10k runs (seed 12646643); decided by the owner 2026-12-23 (B6c row 6): once the vault holds a short or numeric value, a setting equal to it is a held repeat (row 5) and has no ID; --convert by full location stores it",
-            (v, _) => v.Code is "vault-took" && v.Judged is { ChosenByConvert: true } j && !j.Judgement.Hits.HasFlag(TswapCore.Extract.RuleHits.Chosen)
+            (v, _) => v.Code is "vault-took" && v.Judged is { ChosenByConvert: true } j && !j.Judgement.Hits.HasFlag(SecretLocator.RuleHits.Chosen)
                 && v.Before is { } before && before.StartsWith("Converted", StringComparison.Ordinal)
-                && v.After is "LeftInPlace elsewhere" && v.Value is { } value && TswapCore.Extract.ShortValues.IsShortOrNumeric(value))
+                && v.After is "LeftInPlace elsewhere" && v.Value is { } value && SecretLocator.ShortValues.IsShortOrNumeric(value))
         {
             Example = "f0.jsonc: {\"zq9vltsrrevive\": {\"token_port\": 5432}} with --convert of its suggestion's ID; vault + current \"5432\": converted before, listed after",
         },
@@ -84,7 +84,7 @@ internal static class OwnerDecided
                 && (from c in result.Items
                     where c.ChosenByConvert && c.StoredValue is not null && c.SecretName is not null
                     from i in result.Items
-                    where i.Reason is TswapCore.Extract.ItemReasons.Elsewhere && i.Value is { } copy && copy.Contains(c.StoredValue!, StringComparison.Ordinal)
+                    where i.Reason is SecretLocator.ItemReasons.Elsewhere && i.Value is { } copy && copy.Contains(c.StoredValue!, StringComparison.Ordinal)
                     select (Name: c.SecretName!, Repeat: i)).ToList() is { Count: > 0 } repeats
                 && (v.Value is { } record
                     ? repeats.Any(x => x.Name == record)
@@ -98,9 +98,9 @@ internal static class OwnerDecided
             "ExtractFields' consumers (ExtractFields.cs:156-172: a line is added unless the record has it) meets D7's key-path redaction "
             + "(OutputRedaction.KeyPath: a segment holding this run's member is [key]); found at 100k runs (seed 780187799); decided by the owner 2026-12-23 (B6c row 10): cosmetic: the consumers field gains one line",
             (v, r) => v.Code is "changed" && v.Value is { } record && r.Real.Result is { } result
-                && result.Items.Any(i => i.Action is TswapCore.Extract.ItemAction.LeftInPlace && i.SecretName == record
+                && result.Items.Any(i => i.Action is SecretLocator.ItemAction.LeftInPlace && i.SecretName == record
                     && i.KeyPathText.Parts.Any(p => p.Kind is TswapCore.Extract.RedactedPartKind.Generated && p.Text == "[key]")
-                    && i.Path.Segments().Any(s => s.Text is { } t && result.Items.Any(c => c.Action is TswapCore.Extract.ItemAction.Converted
+                    && i.Path.Segments().Any(s => s.Text is { } t && result.Items.Any(c => c.Action is SecretLocator.ItemAction.Converted
                         && c.StoredValue is { Length: > 0 } stored && t.Contains(stored, StringComparison.OrdinalIgnoreCase)))))
         {
             Example = "f1.yml: password: Secret\n---\nsecretkeys:\n  - 3112 (shrunk at 100k with kind: Secret chosen by --convert instead): the first run "
@@ -114,9 +114,9 @@ internal static class OwnerDecided
                 && (from j in r.Real.Judged.SelectMany(f => f.Scalars)
                     where j.RevivedBy is not null || j.RevivedByVault is not null
                     from i in result.Items
-                    where ReferenceEquals(i.Scalar, j.Scalar) && i.Stored && i.Reason is not TswapCore.Extract.ItemReasons.Elsewhere && i.SecretName is not null && i.StoredValue is not null
+                    where ReferenceEquals(i.Scalar, j.Scalar) && i.Stored && i.Reason is not SecretLocator.ItemReasons.Elsewhere && i.SecretName is not null && i.StoredValue is not null
                     from c in result.Items
-                    where c.Action is TswapCore.Extract.ItemAction.Suspicious && c.Value == i.StoredValue
+                    where c.Action is SecretLocator.ItemAction.Suspicious && c.Value == i.StoredValue
                     select (Name: i.SecretName!, Copy: c)).ToList() is { Count: > 0 } copies
                 && (v.Value is { } record
                     ? copies.Any(x => x.Name == record)
@@ -169,7 +169,7 @@ internal static class OwnerDecided
     /// <summary>The texts of the keys the run judges not secret (no rule hit), in the dry and the real scan.</summary>
     private static IEnumerable<string> NotSecretKeys(PropertyRun r) =>
         new[] { r.Dry, r.Real }.SelectMany(o => o.Judged).SelectMany(f => f.Scalars)
-            .Where(j => j.Scalar.IsKey && j.Judgement.Hits is TswapCore.Extract.RuleHits.None && j.Scalar.Value is { Length: > 0 })
+            .Where(j => j.Scalar.IsKey && j.Judgement.Hits is SecretLocator.RuleHits.None && j.Scalar.Value is { Length: > 0 })
             .Select(j => j.Scalar.Value!).Distinct(StringComparer.Ordinal);
 
     /// <summary>
@@ -259,7 +259,7 @@ internal static class OwnerDecided
             if (!fact.StartsWith("item ", StringComparison.Ordinal) || fact.Contains(" elsewhere ", StringComparison.Ordinal) || !fact.Contains(" stored=True ", StringComparison.Ordinal))
                 continue;
             var at = fact.IndexOf(" hits=", StringComparison.Ordinal) + " hits=".Length;
-            var hits = Enum.Parse<TswapCore.Extract.RuleHits>(fact[at..fact.IndexOf(" row=", at, StringComparison.Ordinal)]);
+            var hits = Enum.Parse<SecretLocator.RuleHits>(fact[at..fact.IndexOf(" row=", at, StringComparison.Ordinal)]);
             result = result is true || (hits & Properties.SecretLikeHits) != 0 || fact.Contains(" chosen=True ", StringComparison.Ordinal);
         }
         return result;

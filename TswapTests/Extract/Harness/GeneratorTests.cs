@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using SecretLocator;
 using TswapCore.Extract;
 using Xunit;
 using Xunit.Abstractions;

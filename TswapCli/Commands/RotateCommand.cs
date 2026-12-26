@@ -58,7 +58,7 @@ public sealed class RotateCommand : ICliCommand
             }
             else
             {
-                if (!TswapCore.Markers.YamlTypes.TryParsePlainType(plainType, out _, out _))
+                if (!SecretLocator.Yaml.YamlTypes.TryParsePlainType(plainType, out _, out _))
                     throw PlainTypeWrites.Unreadable(name, plainType);
                 if (CreateCommand.RangeFor(plainType) is not var (min, max, _))
                     throw new TswapException(

@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Unicode;
 
-namespace TswapCore.Extract;
+namespace SecretLocator;
 
 /// <summary>One scalar (a key or a value) of a judged text.</summary>
 /// <param name="Scalar">The scalar; a Compose list entry <c>NAME=value</c> as its mapping form (<see cref="ScannedScalar.Env"/> set).</param>

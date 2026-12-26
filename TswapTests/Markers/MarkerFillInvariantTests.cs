@@ -1,10 +1,10 @@
 using System.Text.Json;
+using SecretLocator.Yaml;
+using SecretLocator;
 using TswapCore;
 using TswapCore.Markers;
 using Xunit;
 using Xunit.Abstractions;
-using TswapCore.Extract;
-using TswapCore.Yaml;
 
 namespace TswapTests.Markers;
 

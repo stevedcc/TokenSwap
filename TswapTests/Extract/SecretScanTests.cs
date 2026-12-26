@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using SecretLocator;
 using TswapCore;
 using TswapCore.Extract;
 using Xunit;
@@ -222,7 +223,7 @@ public class SecretScanTests
     /// </summary>
     [Theory]
     [InlineData("var r = new DetectionRules { };", true)]
-    [InlineData("var r = new TswapCore.Extract.DetectionRules();", true)]
+    [InlineData("var r = new SecretLocator.DetectionRules();", true)]
     [InlineData("DetectionRules rules = new() { };", true)]
     [InlineData("private static DetectionRules Rules { get; } = new();", true)]
     [InlineData("static DetectionRules Rules => new();", true)]
