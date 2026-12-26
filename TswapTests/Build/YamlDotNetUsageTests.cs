@@ -160,8 +160,8 @@ public partial class YamlDotNetUsageTests
             where name.StartsWith("YamlDotNet", StringComparison.OrdinalIgnoreCase)
             let version = (string?)e.Attribute("Version") ?? e.Elements().FirstOrDefault(v => v.Name.LocalName == "Version")?.Value
             select $"{p}: {e.Name.LocalName} {name} {version}").ToList();
-        Assert.True(references is ["SecretLocator/SecretLocator.csproj: PackageReference YamlDotNet [18.1.1]"],
-            "YamlDotNet is referenced once, by SecretLocator/SecretLocator.csproj, as Version=\"[18.1.1]\" (brief T72); found: " +
+        Assert.True(references is ["SecretLocator/SecretLocator.csproj: PackageReference YamlDotNet [18.1.2]"],
+            "YamlDotNet is referenced once, by SecretLocator/SecretLocator.csproj, as Version=\"[18.1.2]\" (brief T72); found: " +
             string.Join("; ", references));
     }
 }

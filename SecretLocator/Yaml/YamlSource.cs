@@ -15,7 +15,7 @@ internal static class YamlSource
 
     /// <summary>
     /// A Parser over a <see cref="SpanRecordingScanner"/> over a Scanner of <paramref name="textWithoutBom"/>, with
-    /// comments off. Comments are never parsed: YamlDotNet's Parser (18.1.0 and 18.1.1) fails on valid YAML with them, or drops one
+    /// comments off. Comments are never parsed: YamlDotNet's Parser (18.1.0 to 18.1.2) fails on valid YAML with them, or drops one
     /// silently (see <see cref="ScanComments"/>). The token spans index <paramref name="textWithoutBom"/>: a consumer
     /// adds <see cref="WithoutBom"/>'s Offset itself.
     /// </summary>
@@ -31,7 +31,7 @@ internal static class YamlSource
     /// </summary>
     internal static Func<IScanner, IScanner>? CommentScannerForTests;
 
-    // WORKAROUND for YamlDotNet/YamlDotNet#1171 (related: #1004, open; #260, closed), YamlDotNet 18.1.0 and 18.1.1. A Parser over a
+    // WORKAROUND for YamlDotNet/YamlDotNet#1171 (related: #1004, open; #260, closed), YamlDotNet 18.1.0 to 18.1.2. A Parser over a
     // Scanner with skipComments: false throws SemanticErrorException on valid YAML when a comment token is the next
     // token one of three look-aheads reads, bypassing the Parser's comment handling: after a flow sequence's `]`
     // (`q: [x, y] # c`, `q: [x]⏎# c⏎r: x`, `args: ["--port", "80"]  # the port`: brief T72 rows F1-F9), after a
