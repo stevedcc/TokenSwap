@@ -160,7 +160,7 @@ nothing of tswap's and alone sees the internals. `TswapTests` keeps what goes th
 - `ExtractRulesTests`: tswap's markers and longest value. The library's tests have a sample host of their own (`SampleHost`).
 - The harness no longer watches each decision through a seam (`DecisionTable.DecidedForTests` is gone). That a decision is the
   table's first matching row and its output is now the library's `DecisionRowTests`, over every combination of run facts; that
-  every judgement tswap hands out is such a decision, and that `-v` names the one that decided, stay with tswap.
+  every judgement tswap hands out is the decision for the run facts its passes recorded, and that `-v` names the one that decided, stay with tswap.
 - The decision table's document is `docs/secretlocator-decision-table.md`; tswap's passes outside the table stay in its design doc.
 - `EvilValues`' cases and a few sample values are in both: two repositories can't share them.
 

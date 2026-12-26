@@ -40,6 +40,7 @@ public class PlainScalarTypesTests
         [
             "", "~", "null", "Null", "NULL", "true", "True", "y", "Yes", "on", "OFF", "0", "-0", "+12", "0o17", "0x1F", "0b101", "1_000",
             "1,000", "685.230_15e+03", "2001-12-14", "2001-12-14 21:59:43.10 -5", "2001-12-14t21:59:43.10-05:00", "1e5", "1E+5", ".5", "5.",
+            "\"&echo INJECTED>marker.txt&\"", "a\" & echo INJECTED>marker.txt & \"", "%PATH%", "^&echo INJECTED>marker.txt", "a\"&echo INJECTED>marker.txt", "x&echo.>marker.txt",
             "-.inf", ".NaN", ".nan", "0123", "+0123", "-01", "190:20:30", "<<", "=", "1.2.3", "v1", "abc", "0.", "00",
         ];
         var values = SpecValues().Concat(extra).Concat(EvilValues.Cases.Select(c => c.Value)).Distinct().ToList();
