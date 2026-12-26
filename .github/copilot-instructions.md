@@ -17,7 +17,7 @@ TokenSwap (tswap) is a C# NativeAOT CLI that intercepts command execution to red
 
 - Tests use `TSWAP_TEST_KEY` (64-hex-char env var) to bypass YubiKey; each test gets an isolated temp config dir.
 - The `Run_FirstLineOfStdoutNotDropped_UnixPty` test opens an outer PTY via `openpty()` P/Invoke so tswap inherits a real slave fd and `Pty.Create()` selects `LinuxPty` rather than `FallbackPty`.
-- Run tests with: `TSWAP_TEST_KEY=$(openssl rand -hex 32) dotnet test ./TswapTests/TswapTests.csproj`
+- Run tests with: `TSWAP_TEST_KEY=$(openssl rand -hex 32) dotnet test ./TokenSwap.slnx --filter "Category!=SecureEnclave&Category!=Tpm&Category!=TpmWindows&Category!=YubiKey&Category!=Perf"`
 - There is no linter configured.
 
 ## Conventions

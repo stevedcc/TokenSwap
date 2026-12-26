@@ -492,6 +492,18 @@ public sealed class DecisionTableTests(ITestOutputHelper output)
         ], DecisionTable.Overrides.Select(r => r.Id));
     }
 
+    /// <summary>The names a host prints: the scalar's facts in the enum's order, then the run's.</summary>
+    [Theory]
+    [InlineData("password_ttl: 30s\n", "password_ttl", (int)RunFacts.None, "hits-exactly-k, row-is-none, setting-outcome, is-setting, duration")]
+    [InlineData("password_ttl: 30s\n", "password_ttl", (int)RunFacts.Revived, "hits-exactly-k, row-is-none, setting-outcome, is-setting, duration, revived")]
+    [InlineData("replicas: 3\n", "replicas", (int)RunFacts.None, "hits-none")]
+    [InlineData("password: Zq9chosenvalue\n", "password", (int)(RunFacts.Chosen | RunFacts.EnvNameKnown), "row-is-none, setting-outcome, chosen, env-name-known")]
+    public void FactNames_AreTheFactsThatHeld_InOrder(string yaml, string path, int run, string names)
+    {
+        var (s, context) = ScalarOf(yaml, path);
+        Assert.Equal(names, string.Join(", ", Detection.Decide(s, context, DetectionRules.BuiltIn, run: (RunFacts)run).FactNames()));
+    }
+
     private static string Judged(Judgement j) =>
         $"hits={j.Hits} row={j.Row} cell={j.Cell} action={j.Action} reason={j.Reason ?? "-"} cause={j.CapabilityUrlCause} " +
         $"silencer={j.Silencer ?? "-"} setting={j.Action is ItemAction.Setting} stored-outcome=" + (j.StoredOutcome is { } so ? "(" + Judged(so) + ")" : "-");

@@ -25,6 +25,7 @@ The plan was read at main `dfc80b6c`. Stage B is written against that code and w
    to one this run stores, or to a vault value, is judged again) and the setting demotion (a fixed point over the
    vault and the fingerprints). A library with `Detection.Judge` alone gives another host weaker results than tswap.
 6. **The tests are not split.** `TswapTests` references both projects. Tests move only if the library does.
+   (Split in stage C, below.)
 7. **The dependency direction is the easy one.** The readers and their model are used by `MarkerFill`,
    `JsonMarkerFill`, `Check`, `PlaintextScan` and the broker's header sniffer: a layer below TswapCore. TswapCore
    references the library, never the reverse; the compiler proves it.

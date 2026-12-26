@@ -1383,7 +1383,7 @@ whole template action with no literal in it (`"{{ .Values.pw | b64enc }}"`, `"{{
 `bearer`, `default`), a duration (`'1 hour and 30 minutes'`, `30s`, `1h30m`; under any key word, so `password: 30s` too),
 a quoted boolean (`"true"`, `'no'`, `"Off"`) and a count under a key such as `maxTokens` or `tokenExpiration` are not
 converted when only the key name matched.
-An exclusion never hides a value with a secret's shape: that is listed, left in place. The full rules, as a table of
+An exclusion never hides a value with a secret's shape: that is listed, left in place. The rules for one value, as a table of
 rows in the order they apply, are [the decision table](secretlocator-decision-table.md); `-v` names the rows that decided
 each item.
 

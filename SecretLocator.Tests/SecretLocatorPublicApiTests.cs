@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Xml.Linq;
 using Xunit;
 
 namespace SecretLocator.Tests;
@@ -50,6 +51,12 @@ public class SecretLocatorPublicApiTests
     [Fact]
     public void ItReferences_NothingOfTswaps() =>
         Assert.DoesNotContain(Library.GetReferencedAssemblies(), a => a.Name!.StartsWith("Tswap", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Nor behind these tests: the library is the one project they reference.</summary>
+    [Fact]
+    public void TheseTests_ReferenceTheLibraryAlone() =>
+        Assert.Equal(["SecretLocator.csproj"], XDocument.Load(Path.Combine(Repository.Root(), "SecretLocator.Tests", "SecretLocator.Tests.csproj"))
+            .Descendants("ProjectReference").Select(r => r.Attribute("Include")!.Value.Split('/', '\\')[^1]));
 
     public interface ISample;
 
