@@ -99,6 +99,12 @@ public class MarkerYamlTests
         Assert.Null(e.InnerException);
     }
 
+    /// <summary>The pair that nests too deep has no position of its own (`[a: b]`), so the refusal names none.</summary>
+    [Fact]
+    public void AnImplicitPairPastTheDepth_IsTooDeep_WithoutAPosition() =>
+        Assert.Equal("The file nests deeper than 64 levels; nothing was filled.",
+            Refused(new string('[', 64) + "a: b" + new string(']', 64)).Message);
+
     [Fact]
     public void ValidUtf16_LoneSurrogate_IsRead()
     {
@@ -143,7 +149,7 @@ public class MarkerYamlTests
 
     /// <summary>
     /// The value sits where the scanner fails (an unterminated double-quoted scalar). The expected position is the one
-    /// T72's reader reports for the same text (the same rule, YamlScalarReader.ParseFailure).
+    /// T72's reader reports for the same text (the same rule, YamlSource.ParseFailure).
     /// </summary>
     [Theory]
     [MemberData(nameof(EvilNames))]

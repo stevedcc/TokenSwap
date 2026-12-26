@@ -145,6 +145,11 @@ itself instead of through a weak table beside it.
 | `EnvEntries.IsEntry`, `SettingValues.HasPinWord`, `KeyPath.Depth`, `FailureReasons` | public |
 | `YamlTypes.LeadingZero` | gone: the fill asks `PlainScalarTypes.IsLeadingZeroInteger`, the same pattern |
 
+**`EnvEntries.FlowInsertAt` stays** (stage B left it for stage C to separate). The judgement needs the scan itself: an entry in a flow
+sequence is `EnvEntry`, and so converted, only when nothing but `,`, `]` and `}` follows it on its line. The offset in
+`EnvEntrySpan.InsertAt` is that scan's result: where text can be added after the entry, a fact about the file, with nothing of
+tswap's marker in it. Moving the offset to tswap would mean the same scan in two places, which could then disagree.
+
 The surface is `TswapTests/Build/SecretLocator.PublicApi.txt`. It is wider than a published library needs: much of it (the word
 lists, `Exclusions`, `ValueShapes`) is public because tswap's explanations and attach rules ask it.
 

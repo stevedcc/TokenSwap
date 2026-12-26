@@ -5,7 +5,7 @@ namespace TswapCore.Markers;
 
 /// <summary>
 /// Brief T73 (#171), D5: the marker fill's read of a YAML text (<see cref="YamlStructure.Read"/>), its failures in D4.1's
-/// fixed texts. Throws <see cref="TswapException"/> only: no parser message and no exception is ever kept (the input can
+/// fixed texts. For anything in a text it throws <see cref="TswapException"/> only: no parser message and no exception is ever kept (the input can
 /// hold secret values).
 /// </summary>
 internal static class MarkerYaml

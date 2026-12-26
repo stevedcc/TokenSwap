@@ -53,15 +53,51 @@ public class SecretLocatorPublicApiTests
     public void ItReferences_NothingOfTswaps() =>
         Assert.DoesNotContain(Library.GetReferencedAssemblies(), a => a.Name!.StartsWith("Tswap", StringComparison.OrdinalIgnoreCase));
 
-    private static string Surface()
+    public interface ISample;
+
+    public class Sample<T> : ISample, IDisposable where T : class
+    {
+        public event EventHandler? Changed;
+        public int this[string name, in int at] => name.Length + at;
+        public int Count { get; protected set; }
+        public static implicit operator string(Sample<T> s) => s.ToString();
+        public void Add<TItem>(params TItem[] items) where TItem : struct => Changed?.Invoke(items, EventArgs.Empty);
+        public void Dispose() => GC.SuppressFinalize(this);
+        public override string ToString() => "sample";
+    }
+
+    /// <summary>What the library has none of today is listed too, so that its first event or operator is a diff (PR #632 review).</summary>
+    [Fact]
+    public void TheListing_ShowsEveryKindOfMember()
+    {
+        var lines = Surface([typeof(Sample<>)]).Split('\n').Select(l => l.Trim().Replace("TswapTests.Build.SecretLocatorPublicApiTests.", "")).ToList();
+        Assert.Equal("class Sample<T> : IDisposable, ISample where T : ReferenceTypeConstraint", lines[0]);
+        foreach (var member in new[]
+                 {
+                     "event EventHandler Changed", "Int32 Item[String name, in Int32 at] { get; }", "Int32 Count { get; protected set; }",
+                     "static String op_Implicit(Sample<T> s)", "override String ToString()", "Void Dispose()",
+                 })
+            Assert.Contains(member, lines);
+        Assert.Contains(lines, l => l.StartsWith("Void Add<TItem>(params TItem[] items) where TItem : ", StringComparison.Ordinal));
+    }
+
+    private static string Surface() => Surface(Library.GetExportedTypes());
+
+    private static string Surface(IEnumerable<Type> types)
     {
         var text = new StringBuilder();
-        foreach (var type in Library.GetExportedTypes().OrderBy(t => t.FullName, StringComparer.Ordinal))
+        foreach (var type in types.OrderBy(t => t.FullName, StringComparer.Ordinal))
         {
             text.Append(Kind(type)).Append(' ').Append(Name(type));
+            var bases = new List<string>();
             if (type.BaseType is { } b && b != typeof(object) && b != typeof(ValueType) && b != typeof(Enum) && !typeof(Delegate).IsAssignableFrom(type))
-                text.Append(" : ").Append(Name(b));
-            text.Append('\n');
+                bases.Add(Name(b));
+            // A record's own IEquatable is part of being a record; an enum's interfaces and a delegate's are the runtime's.
+            if (!type.IsEnum && !typeof(Delegate).IsAssignableFrom(type))
+                bases.AddRange(type.GetInterfaces().Where(i => !(IsRecord(type) && i == typeof(IEquatable<>).MakeGenericType(type))).Select(Name).Order(StringComparer.Ordinal));
+            if (bases.Count > 0)
+                text.Append(" : ").Append(string.Join(", ", bases));
+            text.Append(Constraints(type.IsGenericType ? type.GetGenericArguments() : [])).Append('\n');
             foreach (var line in Members(type).Order(StringComparer.Ordinal))
                 text.Append("    ").Append(line).Append('\n');
         }
@@ -101,24 +137,40 @@ public class SecretLocatorPublicApiTests
             if (!get && !set)
                 continue;
             var init = set && p.SetMethod!.ReturnParameter.GetRequiredCustomModifiers().Contains(typeof(IsExternalInit));
-            yield return $"{Modifiers((p.GetMethod ?? p.SetMethod)!)}{Typed(nullability.Create(p))} {p.Name} {{{(get ? " get;" : "")}{(set ? init ? " init;" : " set;" : "")} }}";
+            var (getter, setter) = (get ? Access(p.GetMethod!) + "get; " : "", set ? Access(p.SetMethod!) + (init ? "init; " : "set; ") : "");
+            var index = p.GetIndexParameters() is { Length: > 0 } ? "[" + Parameters(p.GetIndexParameters(), nullability) + "]" : "";
+            yield return $"{Kinds((get ? p.GetMethod : p.SetMethod)!)}{Typed(nullability.Create(p))} {p.Name}{index} {{ {getter}{setter}}}";
         }
+        foreach (var e in type.GetEvents(Declared).Where(e => Visible(e.AddMethod)))
+            yield return $"{Access(e.AddMethod!)}{Kinds(e.AddMethod!)}event {Name(e.EventHandlerType!)} {e.Name}";
         foreach (var c in type.GetConstructors(Declared).Where(c => Visible(c) && !c.IsStatic))
             if (!(record && c.GetParameters() is [var only] && only.ParameterType == type))
-                yield return $"{(c.IsFamily ? "protected " : "")}new({Parameters(c, nullability)})";
-        foreach (var m in type.GetMethods(Declared).Where(m => Visible(m) && !m.IsSpecialName))
-            if (!m.IsDefined(typeof(CompilerGeneratedAttribute)) && m.Name is not ("ToString" or "<Clone>$"))
-                yield return $"{Modifiers(m)}{Typed(nullability.Create(m.ReturnParameter))} {m.Name}({Parameters(m, nullability)})";
+                yield return $"{(c.IsFamily ? "protected " : "")}new({Parameters(c.GetParameters(), nullability)})";
+        foreach (var m in type.GetMethods(Declared).Where(m => Visible(m) && (!m.IsSpecialName || m.Name.StartsWith("op_", StringComparison.Ordinal))))
+            if (!m.IsDefined(typeof(CompilerGeneratedAttribute)) && m.Name is not "<Clone>$")
+                yield return $"{Access(m)}{Kinds(m)}{Typed(nullability.Create(m.ReturnParameter))} {m.Name}{Generic(m)}({Parameters(m.GetParameters(), nullability)})" +
+                             Constraints(m.IsGenericMethod ? m.GetGenericArguments() : []);
     }
 
     private static bool Visible(MethodBase? m) => m is not null && (m.IsPublic || m.IsFamily || m.IsFamilyOrAssembly);
 
-    private static string Modifiers(MethodInfo m) =>
-        (m.IsPublic ? "" : "protected ") + (m.IsStatic ? "static " : m.IsAbstract ? "abstract " : m.IsVirtual && !m.IsFinal ? "virtual " : "");
+    private static string Access(MethodBase m) => m.IsPublic ? "" : "protected ";
 
-    private static string Parameters(MethodBase m, NullabilityInfoContext nullability) =>
-        string.Join(", ", m.GetParameters().Select(p =>
-            (p.IsOut ? "out " : p.ParameterType.IsByRef ? "ref " : "") + Typed(nullability.Create(p)) + " " + p.Name +
+    /// <summary>An override is named as one: dropping a ToString that hides a value is a change of the surface.</summary>
+    private static string Kinds(MethodInfo m) =>
+        m.IsStatic ? "static " : m.IsAbstract ? "abstract " : m.GetBaseDefinition() != m ? "override " : m.IsVirtual && !m.IsFinal ? "virtual " : "";
+
+    private static string Generic(MethodInfo m) =>
+        m.IsGenericMethod ? "<" + string.Join(", ", m.GetGenericArguments().Select(a => a.Name)) + ">" : "";
+
+    private static string Constraints(Type[] arguments) =>
+        string.Concat(arguments.Where(a => a.GetGenericParameterConstraints().Length > 0 || a.GenericParameterAttributes != GenericParameterAttributes.None)
+            .Select(a => $" where {a.Name} : {string.Join(", ", a.GetGenericParameterConstraints().Select(Name).Prepend(a.GenericParameterAttributes.ToString()))}"));
+
+    private static string Parameters(ParameterInfo[] parameters, NullabilityInfoContext nullability) =>
+        string.Join(", ", parameters.Select(p =>
+            (p.IsDefined(typeof(ParamArrayAttribute)) || p.IsDefined(typeof(ParamCollectionAttribute)) ? "params " : "") +
+            (p.IsOut ? "out " : p.ParameterType.IsByRef ? p.IsDefined(typeof(IsReadOnlyAttribute)) ? "in " : "ref " : "") + Typed(nullability.Create(p)) + " " + p.Name +
             (p.HasDefaultValue ? " = " + Literal(p.RawDefaultValue) : "")));
 
     private static string Literal(object? value) => value switch

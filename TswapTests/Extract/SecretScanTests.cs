@@ -89,6 +89,15 @@ public class SecretScanTests
         Assert.Equal(FailureReasons.ParseError, SecretScan.Judge(YamlScalarReader.Read("}\n"), InputFormat.Yaml, null, DetectionRules.BuiltIn).Failure!.Reason);
     }
 
+    /// <summary>A text beside a JSON read would judge its comments by the wrong positions: this one's key header went unseen.</summary>
+    [Fact]
+    public void AJsonRead_RefusesAText()
+    {
+        var read = JsonScalarReader.Read("{\n// -----BEGIN PRIVATE KEY-----\n\"a\": \"b\"\n}\n"u8);
+        Assert.Single(SecretScan.Judge(read, InputFormat.Json, null, DetectionRules.BuiltIn).Comments);
+        Assert.Throws<ArgumentException>(() => SecretScan.Judge(read, InputFormat.Json, "a: b\n", DetectionRules.BuiltIn));
+    }
+
     [Fact]
     public void AKey_HasNoDecision()
     {

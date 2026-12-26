@@ -339,7 +339,7 @@ automated test may create a credential or ask for a PIN on a real key; the owner
 [docs/superpowers/fido2-owner-checks.md](docs/superpowers/fido2-owner-checks.md).
 
 `TswapCore/` holds shared library types: `Config`, `Secret`, `SecretsDb` records, `Crypto`, `Storage`, `Prompt`, `InstallScript`, and the `JsonSerializerContext` (source-generated, required for NativeAOT). `SecretLocator/` is the reading and detection layer below TswapCore, a project of its own that references nothing of tswap's
-(TswapCore references it, never the reverse; stages A to C of [docs/design/2026-12-secretlocator-plan.md](docs/design/2026-12-secretlocator-plan.md)).
+(TswapCore references it, never the reverse; stages A and B, and the closed boundary of stage C, of [docs/design/2026-12-secretlocator-plan.md](docs/design/2026-12-secretlocator-plan.md)).
 Its internals are visible to TswapTests only: tswap uses what is public, which `TswapTests/Build/SecretLocator.PublicApi.txt` lists (a
 change to it fails `SecretLocatorPublicApiTests` until that text is changed too). Its files keep their `TswapCore.*` namespaces until
 stage C's rename.
