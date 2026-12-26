@@ -98,7 +98,7 @@ internal sealed class ScanFixture : IDisposable
 [Collection(StaticSeamCollection.Name)]
 public class ExtractCommandTests
 {
-    private static readonly string Ghp = DetectionTests.Ghp;
+    private static readonly string Ghp = Samples.Ghp;
 
     [Fact]
     public void Privileged_Refuses()

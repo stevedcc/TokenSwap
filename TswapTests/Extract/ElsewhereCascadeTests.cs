@@ -41,7 +41,7 @@ public sealed class ElsewhereCascadeTests
         }
 
         Assert.True(items.Count == 4, $"{items.Count} items: " + string.Join(", ", items.Select(i => $"{i.Action}:{i.Judgement.Reason}@{i.Line}")));
-        var converted = items.Where(i => i.Action is ItemAction.Converted).Select(i => YamlScalarReaderTests.PathText(i.Path)).Order(StringComparer.Ordinal).ToList();
+        var converted = items.Where(i => i.Action is ItemAction.Converted).Select(i => Samples.PathText(i.Path)).Order(StringComparer.Ordinal).ToList();
         Assert.True(converted.SequenceEqual(["cache.password", "db.password"]),
             "converted: " + string.Join(", ", converted));
         var elsewhere = items.Where(i => i.Judgement.Reason == ItemReasons.Elsewhere).ToList();

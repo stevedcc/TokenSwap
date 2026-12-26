@@ -46,7 +46,8 @@ equal); `dotnet restore -r <rid>` replaces that list and fails a locked restore,
 `dotnet publish --runtime <rid>` doesn't. NU1403 on a package nobody changed is a swapped package: stop and report it,
 never regenerate the lock file to make it pass.
 
-Tests live in `TswapTests/`. On Linux/macOS use
+Tests live in `TswapTests/`, and the `SecretLocator` library's own in `SecretLocator.Tests/` (seconds; they reference nothing of
+tswap's). On Linux/macOS use
 `./runtests.sh` (`--unit` for in-process tests: 13 to 15 minutes on an idle machine, longer on a busy one, since
 the suite runs on one thread; `--e2e` for the end-to-end smoke tests that spawn the built binary; no flag runs
 both). While working, run a filtered `dotnet test --filter`, and `./runtests.sh --unit` once per task. `--perf` runs `Category=Perf`, the wall-clock
@@ -340,7 +341,7 @@ automated test may create a credential or ask for a PIN on a real key; the owner
 
 `TswapCore/` holds shared library types: `Config`, `Secret`, `SecretsDb` records, `Crypto`, `Storage`, `Prompt`, `InstallScript`, and the `JsonSerializerContext` (source-generated, required for NativeAOT). `SecretLocator/` is the reading and detection layer below TswapCore, a project of its own that references nothing of tswap's
 (TswapCore references it, never the reverse; stages A and B, and the closed boundary of stage C, of [docs/design/2026-12-secretlocator-plan.md](docs/design/2026-12-secretlocator-plan.md)).
-Its internals are visible to TswapTests only: tswap uses what is public, which `TswapTests/Build/SecretLocator.PublicApi.txt` lists (a
+Its internals are visible to SecretLocator.Tests only: tswap and its tests use what is public, which `SecretLocator.Tests/SecretLocator.PublicApi.txt` lists (a
 change to it fails `SecretLocatorPublicApiTests` until that text is changed too). Its namespaces
 are `SecretLocator` and, for `Yaml/`, `SecretLocator.Yaml`.
 `SecretLocator/Yaml/` (brief T72, #171) is the YAML layer over YamlDotNet's low-level Scanner and Parser

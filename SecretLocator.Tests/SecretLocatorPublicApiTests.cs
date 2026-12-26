@@ -1,11 +1,9 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
-using SecretLocator;
-using TswapTests.Docs;
 using Xunit;
 
-namespace TswapTests.Build;
+namespace SecretLocator.Tests;
 
 /// <summary>
 /// Stage C of docs/design/2026-12-secretlocator-plan.md, item 2: SecretLocator's public surface as a checked-in text, so a
@@ -14,7 +12,7 @@ namespace TswapTests.Build;
 /// </summary>
 public class SecretLocatorPublicApiTests
 {
-    private const string Snapshot = "TswapTests/Build/SecretLocator.PublicApi.txt";
+    private const string Snapshot = "SecretLocator.Tests/SecretLocator.PublicApi.txt";
 
     private static readonly Assembly Library = typeof(SecretScan).Assembly;
 
@@ -24,7 +22,7 @@ public class SecretLocatorPublicApiTests
     public void ThePublicSurface_IsTheCheckedInText()
     {
         var actual = Surface();
-        var expected = File.ReadAllText(Path.Combine(MarkdownLinks.RepoRoot(), Snapshot)).Replace("\r\n", "\n");
+        var expected = File.ReadAllText(Path.Combine(Repository.Root(), Snapshot)).Replace("\r\n", "\n");
         if (actual == expected)
             return;
         var written = Path.Combine(AppContext.BaseDirectory, "SecretLocator.PublicApi.actual.txt");
@@ -46,7 +44,7 @@ public class SecretLocatorPublicApiTests
     /// <summary>The library is the host's to use by its public surface alone.</summary>
     [Fact]
     public void OnlyTheTests_SeeTheInternals() =>
-        Assert.Equal(["TswapTests"], Library.GetCustomAttributes<InternalsVisibleToAttribute>().Select(a => a.AssemblyName));
+        Assert.Equal(["SecretLocator.Tests"], Library.GetCustomAttributes<InternalsVisibleToAttribute>().Select(a => a.AssemblyName));
 
     /// <summary>It stands alone: no tswap assembly is behind it.</summary>
     [Fact]
@@ -62,6 +60,7 @@ public class SecretLocatorPublicApiTests
         public int Count { get; protected set; }
         public static implicit operator string(Sample<T> s) => s.ToString();
         public void Add<TItem>(params TItem[] items) where TItem : struct => Changed?.Invoke(items, EventArgs.Empty);
+        public void Take<TSample>(TSample sample) where TSample : ISample => Changed?.Invoke(sample, EventArgs.Empty);
         public void Dispose() => GC.SuppressFinalize(this);
         public override string ToString() => "sample";
     }
@@ -70,7 +69,7 @@ public class SecretLocatorPublicApiTests
     [Fact]
     public void TheListing_ShowsEveryKindOfMember()
     {
-        var lines = Surface([typeof(Sample<>)]).Split('\n').Select(l => l.Trim().Replace("TswapTests.Build.SecretLocatorPublicApiTests.", "")).ToList();
+        var lines = Surface([typeof(Sample<>)]).Split('\n').Select(l => l.Trim().Replace("SecretLocator.Tests.SecretLocatorPublicApiTests.", "")).ToList();
         Assert.Equal("class Sample<T> : IDisposable, ISample where T : ReferenceTypeConstraint", lines[0]);
         foreach (var member in new[]
                  {
@@ -78,6 +77,7 @@ public class SecretLocatorPublicApiTests
                      "static String op_Implicit(Sample<T> s)", "override String ToString()", "Void Dispose()",
                  })
             Assert.Contains(member, lines);
+        Assert.Contains("Void Take<TSample>(TSample sample) where TSample : ISample", lines);
         Assert.Contains(lines, l => l.StartsWith("Void Add<TItem>(params TItem[] items) where TItem : ", StringComparison.Ordinal));
     }
 

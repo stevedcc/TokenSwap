@@ -40,8 +40,8 @@ public sealed class WholeActionTemplateTests
     [Fact]
     public void AVHit_InsideAnAction_IsStillConverted()
     {
-        var value = "{{ .Values." + DetectionTests.Ghp + " | b64enc }}";
-        Assert.Equal("converted", ChartNoiseRows.Outcome($"password: \"{value}\"\n", "password", value, DetectionTests.Ghp));
+        var value = "{{ .Values." + Samples.Ghp + " | b64enc }}";
+        Assert.Equal("converted", ChartNoiseRows.Outcome($"password: \"{value}\"\n", "password", value, Samples.Ghp));
     }
 
     /// <summary>A Kubernetes Secret's <c>stringData</c> value (K and Kubernetes hits) is still stored.</summary>

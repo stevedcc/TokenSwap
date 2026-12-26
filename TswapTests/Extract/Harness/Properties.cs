@@ -128,7 +128,7 @@ internal static class Properties
                 && (HitsOf(v.Judged) & (RuleHits.V | RuleHits.CapabilityUrl | RuleHits.CapabilityWord)) == 0),
         new("operator-exclusion row: C trigger-3 (capability word) cell is silent", 3,
             "T72b D6; DecisionTable.cs:129; pinned by CapabilityUrlTests.cs:103",
-            (v, _) => v.Code is "silent-shape" && v.Judged is { } j && Detection.CellOf(TableRow.OperatorExclusion, RuleHits.CapabilityWord) is TableCell.Silent
+            (v, _) => v.Code is "silent-shape" && v.Judged is { } j && j.Judgement.Cell is TableCell.Silent
                 && j.Judgement.Row is TableRow.OperatorExclusion
                 && (HitsOf(j) & (RuleHits.V | RuleHits.Entropy | RuleHits.Kubernetes | RuleHits.CapabilityUrl)) == 0),
         // Final review GLM M3: kept because the brief names it, but property 4 can't reach it as generated. Property 4 adds

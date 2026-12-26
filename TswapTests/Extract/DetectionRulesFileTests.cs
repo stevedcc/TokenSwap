@@ -373,7 +373,7 @@ public class DetectionRulesFileTests
     [Fact]
     public void RulesFile_AHostilePropertyName_IsNeverPrinted()
     {
-        var token = "ghp_" + DetectionTests.Rest36;
+        var token = "ghp_" + Samples.Rest36;
         foreach (var json in new[] { $"{{\"{token}\": []}}", "{\"hunter2\": []}" })
         {
             var (m, root) = WorkTree(json);

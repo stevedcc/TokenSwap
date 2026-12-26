@@ -51,7 +51,7 @@ public sealed class NotSecretValuesTests
 
     [Fact]
     public void D1_AJwt_IsStillConverted() =>
-        Assert.Equal("converted", Outcome("access_token", DetectionTests.Jwt, "'" + DetectionTests.Jwt + "'"));
+        Assert.Equal("converted", Outcome("access_token", Samples.Jwt, "'" + Samples.Jwt + "'"));
 
     [Fact]
     public void D1_AKubernetesSecret_StillStoresADuration() =>
@@ -112,7 +112,7 @@ public sealed class NotSecretValuesTests
 
     [Fact]
     public void D4_AVHit_IsLeftInPlace_ExcludedShape() =>
-        Assert.Equal("left-in-place:excluded-shape", Outcome("authRole", DetectionTests.Ghp));
+        Assert.Equal("left-in-place:excluded-shape", Outcome("authRole", Samples.Ghp));
 
     // ---------------------------------------------------------------- the HMAC identifiers
 

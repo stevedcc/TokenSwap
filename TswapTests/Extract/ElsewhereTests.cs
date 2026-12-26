@@ -114,7 +114,7 @@ public sealed class ElsewhereTests
     {
         using var f = new ScanFixture();
         Stored(f, Long, "a-password");
-        var ghp = DetectionTests.Ghp;
+        var ghp = Samples.Ghp;
         var (items, _) = Scan(f, $"password: {Long}\n# {ghp} {Long}\n", Long, ghp);
         Assert.Equal([Elsewhere(2, "(comment)", "a-password")], items.Where(i => i.Line == 2));
     }

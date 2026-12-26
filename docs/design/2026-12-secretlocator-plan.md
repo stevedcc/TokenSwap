@@ -138,7 +138,7 @@ itself instead of through a weak table beside it.
 |---|---|
 | `YamlSource`, `SpanRecordingScanner` (the marker fill's own walk over YamlDotNet's events) | `YamlStructure.Read`: the walk moved into the library and returns its own types, so no type of the parser's is public and tswap no longer names YamlDotNet. The two reads now share the code that places a failure and an empty scalar, of which the fill held a copy |
 | `ScalarDecision`, `ScalarFacts`, the table's rows | `ScalarDecision` is public with the ids and fact names an explanation prints; the facts and rows stay internal |
-| `DecisionTable.DecidedForTests`, invoked by `ExtractScan.Relook` | internal: `Detection.Judge` takes the run facts and records the decision itself |
+| `DecisionTable.DecidedForTests`, invoked by `ExtractScan.Relook` | internal: `Detection.Judge` takes the run facts and records the decision itself (gone since the tests were split) |
 | `RunFacts`, `Detection.Decide`, `Detection.Chosen` | public: the host's passes establish these facts |
 | `RunScan.StoredBy`, `StoredValueOf`, `DecodedData`, `StrictBase64Utf8` | public; the first three take the rules, not a length |
 | `SecretScan.Judge` over a `ReadResult` | public, with its arguments checked: tswap needs the read as well as the judgements |
@@ -154,7 +154,17 @@ tswap's marker in it. Moving the offset to tswap would mean the same scan in two
 `YamlTypes` in it. `Extract/` and `Markers/` were tswap's names for its own layers. The paths under stages A and B are the ones of their
 time. The comments stage A listed are corrected.
 
-The surface is `TswapTests/Build/SecretLocator.PublicApi.txt`. It is wider than a published library needs: much of it (the word
+**The tests as split** (before the library moves out). `SecretLocator.Tests` has the tests of the library alone; it references
+nothing of tswap's and alone sees the internals. `TswapTests` keeps what goes through tswap, over the public surface:
+
+- `ExtractRulesTests`: tswap's markers and longest value. The library's tests have a sample host of their own (`SampleHost`).
+- The harness no longer watches each decision through a seam (`DecisionTable.DecidedForTests` is gone). That a decision is the
+  table's first matching row and its output is now the library's `DecisionRowTests`, over every combination of run facts; that
+  every judgement tswap hands out is such a decision, and that `-v` names the one that decided, stay with tswap.
+- The decision table's document is `docs/secretlocator-decision-table.md`; tswap's passes outside the table stay in its design doc.
+- `EvilValues`' cases and a few sample values are in both: two repositories can't share them.
+
+The surface is `SecretLocator.Tests/SecretLocator.PublicApi.txt`. It is wider than a published library needs: much of it (the word
 lists, `Exclusions`, `ValueShapes`) is public because tswap's explanations and attach rules ask it.
 
 ## What proves "no outcome change" in a PR of this plan

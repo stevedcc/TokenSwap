@@ -1,5 +1,5 @@
-using SecretLocator.Yaml;
 using SecretLocator;
+using SecretLocator.Yaml;
 
 namespace TswapCore.Markers;
 
@@ -19,9 +19,11 @@ internal static class MarkerYaml
     public static YamlStructure Read(string text)
     {
         var read = YamlStructure.Read(text);
-        if (read.Failure is not { } failure)
-            return read;
-        throw new TswapException((failure.Reason, failure.Line, failure.Column) switch
+        return read.Failure is { } failure ? throw new TswapException(Refusal(failure)) : read;
+    }
+
+    internal static string Refusal(ReadFailure failure) =>
+        (failure.Reason, failure.Line, failure.Column) switch
         {
             (FailureReasons.ParseError, { } line, { } column) =>
                 $"Line {line}, column {column}: the file isn't valid YAML, so its marker words can't be filled; nothing was filled.",
@@ -30,6 +32,5 @@ internal static class MarkerYaml
                 $"Line {line}, column {column}: the file nests deeper than 64 levels; nothing was filled.",
             (FailureReasons.TooDeep, _, _) => TooDeepText,
             _ => IncompleteText,
-        });
-    }
+        };
 }

@@ -1,4 +1,4 @@
-namespace TswapTests.Markers;
+namespace SecretLocator.Tests.Yaml;
 
 /// <summary>
 /// Brief T73 Task 3 (#171): the examples D9's resolvers are tested against, verbatim from their pages (checked against

@@ -1,7 +1,6 @@
-using SecretLocator;
 using Xunit;
 
-namespace TswapTests.Extract;
+namespace SecretLocator.Tests;
 
 /// <summary>
 /// Brief B5b (#557, #171), item 2: references to Secrets and their keys are not stored. A K-only value under a strong
@@ -102,27 +101,4 @@ public sealed class ReferenceTests
     [InlineData("abcdefghijklmnopqrstuvwx-tls", true)]
     public void IsReferenceShaped(string value, bool expected) =>
         Assert.True(Exclusions.IsReferenceShaped(value) == expected, value);
-
-    // ---------------------------------------------------------------- the settings row, through the command
-
-    private const string Mark = "B5B-MARK-21-tls-key";
-
-    [Fact]
-    public void AKubernetesSecretType_BesideASecret_IsSuggestedNotStored()
-    {
-        using var f = new ScanFixture();
-        f.Write("a.yaml", $"tls:\n  password: {Mark}\n  secretType: kubernetes.io/tls\n");
-        var json = f.Run("--dry-run", "--json", "a.yaml");
-        var text = f.Run("--dry-run", "a.yaml");
-        foreach (var run in new[] { json, text })
-            ExtractVaultTests.NoValue(run, "kubernetes-type", Mark);
-
-        var report = System.Text.Json.JsonDocument.Parse(json.Out).RootElement;
-        var items = ScanFixture.Items(report);
-        Assert.True(items.Count == 1 && items[0].GetProperty("line").GetInt32() == 2, "not one item, at the password");
-        var setting = Assert.Single(report.GetProperty("possiblySettings").EnumerateArray());
-        Assert.True(setting.GetProperty("shape").GetString() == "kubernetes-type", "shape");
-        Assert.True(setting.GetProperty("keyPath").GetString() == "tls.secretType", "key path");
-        Assert.True(text.Out.Contains("  a.yaml line 3: tls.secretType@1 (kubernetes-type)\n", StringComparison.Ordinal), "no setting line");
-    }
 }

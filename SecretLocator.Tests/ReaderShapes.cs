@@ -2,9 +2,8 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using SecretLocator;
 
-namespace TswapTests.Extract;
+namespace SecretLocator.Tests;
 
 /// <summary>One comment the generator planted: its span, line and column, and the reader's expected text.</summary>
 internal sealed record PlantedComment(int Start, int End, int Line, int Column, string Text);

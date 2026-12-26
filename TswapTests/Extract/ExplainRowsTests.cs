@@ -134,7 +134,7 @@ public sealed class ExplainRowsTests : IDisposable
     public void AKeyItem_AndACommentItem_AreJudgeKeyAndJudgeComment()
     {
         using var f = new ScanFixture();
-        var ghp = DetectionTests.Ghp;
+        var ghp = Samples.Ghp;
         f.Write("a.yaml", $"# db: postgres://u:zqcommentpw@h/db\n{ghp}: x\n");
         var scan = Verbose(f, "key and comment", [ghp, "zqcommentpw"], "--dry-run", "a.yaml");
         Assert.Equal("-|judge.comment|-", Rows(ItemAt(scan, 1)));
@@ -206,7 +206,7 @@ public sealed class ExplainRowsTests : IDisposable
     public void AnElsewhereItem_IsPassElsewhere()
     {
         using var f = new ScanFixture();
-        var ghp = DetectionTests.Ghp;
+        var ghp = Samples.Ghp;
         f.Write("a.yaml", $"token: {ghp}\n# was {ghp}\n");
         var scan = Verbose(f, "elsewhere", [ghp], "--dry-run", "a.yaml");
         Assert.Equal("-|pass.elsewhere|-", Rows(ItemAt(scan, 2)));

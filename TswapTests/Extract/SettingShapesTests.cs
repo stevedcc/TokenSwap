@@ -354,7 +354,7 @@ public class SettingShapesTests
     {
         // GLM r3 M-1: the rows that need no attach entry run on every host.
         using var f = new ScanFixture();
-        var ghp = DetectionTests.Ghp;
+        var ghp = Samples.Ghp;
         f.Write("s.yaml", $"token: \"\"  # tswap: {ghp}\ntoken_url: https://a.example\n");
         var s = f.Json("s.yaml");
         // Brief B5b (#557), item 1: a marker that can't be printed is no target, so the setting gets the no-target note.
@@ -374,7 +374,7 @@ public class SettingShapesTests
     public void NoValue_InSettingsNotesOrWouldAttach()
     {
         using var f = new ScanFixture();
-        var ghp = DetectionTests.Ghp;
+        var ghp = Samples.Ghp;
         f.Rules.WithFile($$"""
             {"attach_settings": [
               {"id": "0123456789abcdef", "location": "{{f.Root}}/s.yaml#token_url@1", "value_mac": "{{Mac}}"},

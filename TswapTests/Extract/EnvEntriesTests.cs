@@ -183,7 +183,7 @@ public sealed class EnvEntriesTests
     /// </summary>
     public static TheoryData<string, string, string, string?> ValueShapedNames => new()
     {
-        { "ghp", DetectionTests.Ghp + "_TOKEN", "left-in-place", "position" },
+        { "ghp", Samples.Ghp + "_TOKEN", "left-in-place", "position" },
         { "akia", "AKIA" + "ZQ9X2HS7WM4PT8RV" + "_PASSWORD", "left-in-place", "position" },
         { "mixed", "aB3dE6gH9jK2mN5pQ8rS", "suspicious", null },
     };
@@ -296,10 +296,10 @@ public sealed class EnvEntriesTests
     {
         var read = YamlScalarReader.Read(yaml);
         Assert.True(read.Failure is null, row + ": reads");
-        foreach (var s in read.Scalars.Where(s => !s.IsKey))
+        foreach (var (s, judged) in read.Scalars.Zip(SecretScan.Judge(read, InputFormat.Yaml, yaml, ExtractRules.BuiltIn).Scalars).Where(p => !p.First.IsKey))
         {
             var context = new ScalarContext(InputFormat.Yaml, false, yaml);
-            var (scalar, judgement) = EnvEntries.Judge(s, context, ExtractRules.BuiltIn);
+            var (scalar, judgement) = (judged.Scalar, judged.Judgement);
             Assert.True(ReferenceEquals(scalar, s), row + ": not split");
             Assert.True(judgement == Detection.Judge(s, context, ExtractRules.BuiltIn), row + ": today's judgement");
         }
@@ -329,8 +329,7 @@ public sealed class EnvEntriesTests
     private static (ScannedScalar Split, string Text) SplitOf(string yaml)
     {
         var read = YamlScalarReader.Read(yaml);
-        var s = read.Scalars.Single(s => !s.IsKey && s.Value is { } v && v.StartsWith("A_PASSWORD=", StringComparison.Ordinal));
-        var (split, _) = EnvEntries.Judge(s, new ScalarContext(InputFormat.Yaml, false, yaml), ExtractRules.BuiltIn);
+        var split = SecretScan.Judge(read, InputFormat.Yaml, yaml, ExtractRules.BuiltIn).Scalars.Select(s => s.Scalar).Single(s => s.Env is not null);
         Assert.NotNull(split.Env);
         return (split, yaml);
     }

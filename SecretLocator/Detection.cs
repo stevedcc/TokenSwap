@@ -130,9 +130,7 @@ public static class Detection
     {
         if (s.IsKey)
             return JudgeKey(s, rules, f);
-        var decision = Decide(s, context, rules, f, run);
-        DecisionTable.DecidedForTests?.Invoke(decision);
-        return decision.Judgement;
+        return Decide(s, context, rules, f, run).Judgement;
     }
 
     /// <summary>

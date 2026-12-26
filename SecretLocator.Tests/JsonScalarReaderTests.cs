@@ -1,10 +1,9 @@
 using System.Text;
 using System.Text.Json;
-using SecretLocator;
 using Xunit;
-using static TswapTests.Extract.YamlScalarReaderTests;
+using static SecretLocator.Tests.YamlScalarReaderTests;
 
-namespace TswapTests.Extract;
+namespace SecretLocator.Tests;
 
 /// <summary>
 /// Brief T72 Task 3 (#171): <see cref="JsonScalarReader"/>, row by row (D4, D5). Values, slices and key texts are

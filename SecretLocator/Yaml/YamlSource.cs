@@ -4,7 +4,7 @@ using YTokens = YamlDotNet.Core.Tokens;
 
 namespace SecretLocator.Yaml;
 
-/// <summary>Brief T72 (#171): how both reads of a YAML text open it and reads its comments (D3, A1-A3).</summary>
+/// <summary>Brief T72 (#171): how both reads of a YAML text open it and read its comments (D3, A1-A3).</summary>
 internal static class YamlSource
 {
     /// <summary>The deepest nesting of mappings and sequences read; both reads' depth checks use it.</summary>

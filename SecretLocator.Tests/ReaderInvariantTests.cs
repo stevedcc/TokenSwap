@@ -1,7 +1,6 @@
-using SecretLocator;
 using Xunit;
 
-namespace TswapTests.Extract;
+namespace SecretLocator.Tests;
 
 /// <summary>
 /// Brief T72 Task 4 (#171): the readers' generated invariant. One deterministic generator (<see cref="ReaderShapes"/>,

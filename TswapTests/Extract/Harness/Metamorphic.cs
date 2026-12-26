@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
-using SecretLocator.Yaml;
 using SecretLocator;
+using SecretLocator.Yaml;
 using TswapCli;
 using TswapCore.Extract;
 using TswapCore.Markers;

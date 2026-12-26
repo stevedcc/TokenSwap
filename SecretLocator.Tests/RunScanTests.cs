@@ -1,7 +1,6 @@
-using SecretLocator;
 using Xunit;
 
-namespace TswapTests.Extract;
+namespace SecretLocator.Tests;
 
 /// <summary>
 /// Stage B of docs/design/2026-12-secretlocator-plan.md, cut B7: a value equal to one the run stores, or to one the host
