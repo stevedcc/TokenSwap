@@ -2,7 +2,7 @@ namespace TswapCore.Extract;
 
 /// <summary>
 /// Brief B6b-3 (#580), item 2: what decided an item's final outcome, as <c>tswap -v extract</c> names it: an override row of
-/// <see cref="DecisionTable"/> (its id), a pass that stays outside the table (a <c>pass.*</c> id), or <c>judge.key</c> or
+/// the library's decision table (<see cref="ScalarDecision.OverrideId"/>), a pass that stays outside the table (a <c>pass.*</c> id), or <c>judge.key</c> or
 /// <c>judge.comment</c> for a key or comment item no pass decided. <see cref="Of"/> is the one place a pass id is chosen.
 /// Names only, never a value.
 /// </summary>
@@ -74,20 +74,20 @@ public static class Deciders
     /// </summary>
     internal static Explanation Named(ExtractItem item, Explanation why, ScalarDecision? decision)
     {
-        why = why with { OverrideRow = decision?.Override.Id };
+        why = why with { OverrideRow = decision?.OverrideId };
         var decider = Of(item, why);
-        return Rows(why, decider, decision, decider == decision?.Override.Id || KeepTheCellRow.Contains(decider));
+        return Rows(why, decider, decision, decider == decision?.OverrideId || KeepTheCellRow.Contains(decider));
     }
 
     /// <summary>A silenced value's explanation: the table decided it (<paramref name="decision"/>, its re-lookup).</summary>
     internal static Explanation Named(Explanation why, ScalarDecision decision) =>
-        Rows(why with { OverrideRow = decision.Override.Id }, decision.Override.Id, decision, true);
+        Rows(why with { OverrideRow = decision.OverrideId }, decision.OverrideId, decision, true);
 
     private static Explanation Rows(Explanation why, string decider, ScalarDecision? decision, bool cell)
     {
-        var cellRow = cell ? decision?.Cell?.Id : null;
-        var facts = decision is { } d && (cellRow is not null || (decider == d.Override.Id && decider != "override.nothing"))
-            ? FactNames(d.Facts, d.Run) : null;
+        var cellRow = cell ? decision?.CellId : null;
+        var facts = decision is { } d && (cellRow is not null || (decider == d.OverrideId && decider != "override.nothing"))
+            ? d.FactNames() : null;
         return why with { DecidedBy = decider, CellRow = cellRow, Facts = facts };
     }
 
@@ -97,16 +97,4 @@ public static class Deciders
     /// </summary>
     public static Explanation Rendered(ExtractItem item, Explanation why) =>
         why with { DecidedBy = Of(item, why) };
-
-    /// <summary>
-    /// The facts that held, by name (an enum member's name in lower case with hyphens between words), in the enums' order,
-    /// scalar facts first.
-    /// </summary>
-    internal static IReadOnlyList<string> FactNames(ScalarFacts facts, RunFacts run) =>
-        [.. Enum.GetValues<ScalarFacts>().Where(f => f is not ScalarFacts.None && facts.HasFlag(f)).Select(f => FactName(f.ToString())),
-            .. Enum.GetValues<RunFacts>().Where(f => f is not RunFacts.None && run.HasFlag(f)).Select(f => FactName(f.ToString()))];
-
-    /// <summary>A member name in lower case with hyphens between words (<c>HitsExactlyK</c>: <c>hits-exactly-k</c>).</summary>
-    internal static string FactName(string member) =>
-        string.Concat(member.Select((c, i) => char.IsUpper(c) && i > 0 ? "-" + char.ToLowerInvariant(c) : char.ToLowerInvariant(c).ToString()));
 }

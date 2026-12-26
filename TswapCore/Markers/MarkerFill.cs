@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
-using YamlDotNet.Core;
-using YamlDotNet.Core.Events;
+using TswapCore.Extract;
+using TswapCore.Yaml;
 
 namespace TswapCore.Markers;
 
@@ -49,7 +49,7 @@ internal static class MarkerFill
     /// One write: the placeholder's span in the original text, the text written over it (quotes included), the style
     /// it reads back as, and the value it must read back as.
     /// </summary>
-    internal sealed record FillTarget(int Start, int End, string Written, ScalarStyle Style, string Value);
+    internal sealed record FillTarget(int Start, int End, string Written, ScannedStyle Style, string Value);
 
     private sealed record Marker(int Line, string Tail, MarkerSyntax.ParsedMarker Parsed, int CommentStart, string RestOfLine);
 
@@ -178,11 +178,11 @@ internal static class MarkerFill
         }
 
         // 4. Targets.
-        var scalars = doc.Nodes.Select((n, i) => (Node: n, Index: i)).Where(x => x.Node.Event is Scalar).ToList();
-        var placeholders = new List<MarkerYamlNode>();
+        var scalars = doc.Nodes.Select((n, i) => (Node: n, Index: i)).Where(x => x.Node.Kind is YamlNodeKind.Scalar).ToList();
+        var placeholders = new List<YamlNode>();
         foreach (var marker in markers)
         {
-            MarkerYamlNode? target = null;
+            YamlNode? target = null;
             foreach (var (node, _) in scalars)
                 if (node.End <= marker.CommentStart && (target is null || node.End >= target.End))
                     target = node;
@@ -219,25 +219,24 @@ internal static class MarkerFill
 
             var placeholder = placeholders[i];
             string written, form;
-            ScalarStyle style;
+            ScannedStyle style;
             string? plainType = null;
             string value;
             if (parsed.Words.Contains("env"))
             {
                 // Brief B5c D2: the value goes after '=' inside the entry, in the entry's own quoting.
-                var entry = (Scalar)placeholder.Event;
                 var raw = content[placeholder.Start..placeholder.End];
-                style = entry.Style;
+                style = placeholder.Style!.Value;
                 value = db.ResolveToken(token, where);
                 switch (style)
                 {
-                    case ScalarStyle.Plain:
+                    case ScannedStyle.Plain:
                         if (!EnvPlainSafe(value, IsInFlowSequence(doc, placeholder)))
                             throw EnvPlainRefusal(line, tail, token, typed);
                         form = value;
                         written = raw + value;
                         break;
-                    case ScalarStyle.SingleQuoted:
+                    case ScannedStyle.SingleQuoted:
                         if (!SingleSafe(value))
                             throw EnvSingleRefusal(line, tail, token, typed);
                         form = value.Replace("'", "''");
@@ -248,7 +247,7 @@ internal static class MarkerFill
                         written = raw[..^1] + form + "\"";
                         break;
                 }
-                targets.Add(new FillTarget(placeholder.Start, placeholder.End, written, style, entry.Value + value));
+                targets.Add(new FillTarget(placeholder.Start, placeholder.End, written, style, placeholder.Value! + value));
                 reports.Add((token, value, form));
                 burned.Add(db.IsBurnedToken(token));
                 plainTypes.Add(null);
@@ -267,7 +266,7 @@ internal static class MarkerFill
                 value = db.ResolveToken(token, where);
                 if (!PlainFit.FitsPlain(value, plainType))
                     throw PlainRefusal(line, tail, token, plainType, typed);
-                (written, form, style) = (value, value, ScalarStyle.Plain);
+                (written, form, style) = (value, value, ScannedStyle.Plain);
             }
             else if (parsed.Words.Contains("single"))
             {
@@ -275,7 +274,7 @@ internal static class MarkerFill
                 if (!SingleSafe(value))
                     throw SingleRefusal(line, tail, token, typed);
                 form = value.Replace("'", "''");
-                (written, style) = ($"'{form}'", ScalarStyle.SingleQuoted);
+                (written, style) = ($"'{form}'", ScannedStyle.SingleQuoted);
             }
             else
             {
@@ -284,12 +283,12 @@ internal static class MarkerFill
                 if (content[placeholder.Start] == '\'' && !Apply.HasControlCharacter(value))
                 {
                     form = value.Replace("'", "''");
-                    (written, style) = ($"'{form}'", ScalarStyle.SingleQuoted);
+                    (written, style) = ($"'{form}'", ScannedStyle.SingleQuoted);
                 }
                 else
                 {
                     form = Apply.EscapeForDoubleQuotes(value);
-                    (written, style) = ($"\"{form}\"", ScalarStyle.DoubleQuoted);
+                    (written, style) = ($"\"{form}\"", ScannedStyle.DoubleQuoted);
                 }
             }
             targets.Add(new FillTarget(placeholder.Start, placeholder.End, written, style, value));
@@ -309,9 +308,9 @@ internal static class MarkerFill
             if (parsed.Words.Contains("env"))
             {
                 // Brief B5c D2: by the placeholder's style; double-quoted gives the structure text.
-                if (targets[culprit].Style == ScalarStyle.Plain)
+                if (targets[culprit].Style == ScannedStyle.Plain)
                     throw EnvPlainRefusal(line, tail, parsed.Token, typed);
-                if (targets[culprit].Style == ScalarStyle.SingleQuoted)
+                if (targets[culprit].Style == ScannedStyle.SingleQuoted)
                     throw EnvSingleRefusal(line, tail, parsed.Token, typed);
                 throw Style(StructureRefusal(line, tail), typed);
             }
@@ -335,13 +334,12 @@ internal static class MarkerFill
     }
 
     /// <summary>D4.4: an empty quoted value, no properties, a block-mapping value, after 'key:' on its line, only spaces or tabs to the comment.</summary>
-    private static bool IsPlaceholder(string content, MarkerYamlDocument doc, MarkerYamlNode? node, int commentStart)
+    private static bool IsPlaceholder(string content, YamlStructure doc, YamlNode? node, int commentStart)
     {
-        if (node?.Event is not Scalar { IsKey: false, Value.Length: 0 } s
-            || s.Style is not (ScalarStyle.DoubleQuoted or ScalarStyle.SingleQuoted)
-            || !s.Anchor.IsEmpty || !s.Tag.IsEmpty)
+        if (node is not { Kind: YamlNodeKind.Scalar, IsKey: false, Value: "", Anchor: null, Tag: null,
+                Style: ScannedStyle.DoubleQuoted or ScannedStyle.SingleQuoted })
             return false;
-        if (node.Parent < 0 || doc.Nodes[node.Parent].Event is not MappingStart { Style: MappingStyle.Block })
+        if (node.Parent < 0 || doc.Nodes[node.Parent] is not { Kind: YamlNodeKind.MappingStart, IsFlow: false })
             return false;
         var lineStart = LineStart(content, node.Start);
         if (!KeyBefore.IsMatch(content.AsSpan(lineStart, node.Start - lineStart).ToString()))
@@ -354,22 +352,21 @@ internal static class MarkerFill
     /// sequence, whose decoded value is a variable's name and '=' with nothing after, ending on the comment's line with
     /// only spaces or tabs (and in a flow sequence ',', ']' and '}') before the comment.
     /// </summary>
-    private static bool IsEnvPlaceholder(string content, MarkerYamlDocument doc, MarkerYamlNode? node, int commentStart)
+    private static bool IsEnvPlaceholder(string content, YamlStructure doc, YamlNode? node, int commentStart)
     {
-        if (node?.Event is not Scalar { IsKey: false } s
-            || s.Style is not (ScalarStyle.Plain or ScalarStyle.SingleQuoted or ScalarStyle.DoubleQuoted)
-            || !s.Anchor.IsEmpty || !s.Tag.IsEmpty)
+        if (node is not { Kind: YamlNodeKind.Scalar, IsKey: false, Value: { } value, Anchor: null, Tag: null,
+                Style: ScannedStyle.Plain or ScannedStyle.SingleQuoted or ScannedStyle.DoubleQuoted })
             return false;
-        if (node.Parent < 0 || doc.Nodes[node.Parent].Event is not SequenceStart)
+        if (node.Parent < 0 || doc.Nodes[node.Parent].Kind is not YamlNodeKind.SequenceStart)
             return false;
-        if (!EnvPlaceholderValue.IsMatch(s.Value))
+        if (!EnvPlaceholderValue.IsMatch(value))
             return false;
         var between = content.AsSpan(node.End, commentStart - node.End);
         return IsInFlowSequence(doc, node) ? !between.ContainsAnyExcept(" \t,]}") : !between.ContainsAnyExcept(" \t");
     }
 
-    private static bool IsInFlowSequence(MarkerYamlDocument doc, MarkerYamlNode node) =>
-        node.Parent >= 0 && doc.Nodes[node.Parent].Event is SequenceStart { Style: SequenceStyle.Flow };
+    private static bool IsInFlowSequence(YamlStructure doc, YamlNode node) =>
+        node.Parent >= 0 && doc.Nodes[node.Parent] is { Kind: YamlNodeKind.SequenceStart, IsFlow: true };
 
     private static bool IsBreak(char c) => c is '\n' or '\r' or '\u0085' or '\u2028' or '\u2029';
 
@@ -403,7 +400,7 @@ internal static class MarkerFill
     /// </summary>
     internal static int Verify(string original, string filled, IReadOnlyList<FillTarget> targets)
     {
-        MarkerYamlDocument before;
+        YamlStructure before;
         try
         {
             before = MarkerYaml.Read(original);
@@ -420,13 +417,9 @@ internal static class MarkerFill
         return 0;
     }
 
-    private static string? Anchor(AnchorName a) => a.IsEmpty ? null : a.Value;
-
-    private static string? Tag(TagName t) => t.IsEmpty ? null : t.Value;
-
-    private static bool Holds(string original, MarkerYamlDocument before, string filled, IReadOnlyList<FillTarget> targets)
+    private static bool Holds(string original, YamlStructure before, string filled, IReadOnlyList<FillTarget> targets)
     {
-        MarkerYamlDocument after;
+        YamlStructure after;
         try
         {
             after = MarkerYaml.Read(filled);
@@ -439,7 +432,7 @@ internal static class MarkerFill
         var byNode = new Dictionary<int, FillTarget>();
         foreach (var t in targets)
         {
-            var index = before.Nodes.ToList().FindIndex(n => n.Event is Scalar && n.Start == t.Start && n.End == t.End);
+            var index = before.Nodes.ToList().FindIndex(n => n.Kind is YamlNodeKind.Scalar && n.Start == t.Start && n.End == t.End);
             if (index < 0) return false;
             byNode[index] = t;
         }
@@ -449,33 +442,20 @@ internal static class MarkerFill
         for (var i = 0; i < before.Nodes.Count; i++)
         {
             var (b, a) = (before.Nodes[i], after.Nodes[i]);
-            if (b.Event.GetType() != a.Event.GetType()) return false;
-            switch (b.Event, a.Event)
+            // Everything that must hold for every event: its kind, properties, collection style and, for an alias, its name.
+            if (b.Kind != a.Kind || b.Anchor != a.Anchor || b.Tag != a.Tag || b.IsFlow != a.IsFlow) return false;
+            if (b.Kind is YamlNodeKind.Alias && b.Value != a.Value) return false;
+            if (b.Kind is not YamlNodeKind.Scalar) continue;
+            // (b) Scalars.
+            if (b.IsKey != a.IsKey || b.Line != a.Line) return false;
+            if (byNode.TryGetValue(i, out var t))
             {
-                // (b) Scalars.
-                case (Scalar s0, Scalar s1):
-                    if (s0.IsKey != s1.IsKey || Anchor(s0.Anchor) != Anchor(s1.Anchor) || Tag(s0.Tag) != Tag(s1.Tag) || b.Line != a.Line)
-                        return false;
-                    if (byNode.TryGetValue(i, out var t))
-                    {
-                        if (s1.Value != t.Value || s1.Style != t.Style) return false;
-                        if (t.Style == ScalarStyle.Plain && filled[a.Start..a.End] != t.Value) return false;
-                    }
-                    else if (s0.Value != s1.Value || s0.Style != s1.Style)
-                    {
-                        return false;
-                    }
-                    break;
-                // (c) Collections and aliases.
-                case (MappingStart m0, MappingStart m1):
-                    if (m0.Style != m1.Style || Anchor(m0.Anchor) != Anchor(m1.Anchor) || Tag(m0.Tag) != Tag(m1.Tag)) return false;
-                    break;
-                case (SequenceStart q0, SequenceStart q1):
-                    if (q0.Style != q1.Style || Anchor(q0.Anchor) != Anchor(q1.Anchor) || Tag(q0.Tag) != Tag(q1.Tag)) return false;
-                    break;
-                case (AnchorAlias l0, AnchorAlias l1):
-                    if (l0.Value.Value != l1.Value.Value) return false;
-                    break;
+                if (a.Value != t.Value || a.Style != t.Style) return false;
+                if (t.Style == ScannedStyle.Plain && filled[a.Start..a.End] != t.Value) return false;
+            }
+            else if (b.Value != a.Value || b.Style != a.Style)
+            {
+                return false;
             }
         }
 

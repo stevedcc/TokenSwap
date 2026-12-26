@@ -8,7 +8,7 @@ namespace TswapCore.Extract;
 /// may be a value or splitting would drop a V hit (then it is kept whole, as at cbcc4e2). The reader is untouched: only
 /// extract's scan sees the split scalar. Nothing here prints or keeps a value.
 /// </summary>
-internal static class EnvEntries
+public static class EnvEntries
 {
     private static readonly Regex Entry = new(@"\A(?<name>[A-Za-z_][A-Za-z0-9_.-]*)=(?<value>.*)\z",
         RegexOptions.Singleline | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
@@ -35,7 +35,7 @@ internal static class EnvEntries
     }
 
     /// <summary>Brief B5d (#557), decision 3: <paramref name="s"/> is a list-form env entry (split or kept whole).</summary>
-    internal static bool IsEntry(ScannedScalar s, ScalarContext context) => Split(s, context) is not null;
+    public static bool IsEntry(ScannedScalar s, ScalarContext context) => Split(s, context) is not null;
 
     /// <summary>D3's qualification and split, or null when <paramref name="s"/> isn't a qualifying entry.</summary>
     private static (ScannedScalar Split, string Name)? Split(ScannedScalar s, ScalarContext context)

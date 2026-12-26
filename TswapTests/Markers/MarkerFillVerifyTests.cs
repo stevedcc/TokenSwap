@@ -1,6 +1,6 @@
 using TswapCore.Markers;
 using Xunit;
-using YamlDotNet.Core;
+using TswapCore.Extract;
 
 namespace TswapTests.Markers;
 
@@ -9,7 +9,7 @@ public class MarkerFillVerifyTests
 {
     private const string One = "pin: \"\"  # tswap: pin:plain\n";
 
-    private static MarkerFill.FillTarget Plain(int start, string value) => new(start, start + 2, value, ScalarStyle.Plain, value);
+    private static MarkerFill.FillTarget Plain(int start, string value) => new(start, start + 2, value, ScannedStyle.Plain, value);
 
     [Fact]
     public void HashAfterSpace_WrittenPlain_IsIndex0() =>
@@ -30,7 +30,7 @@ public class MarkerFillVerifyTests
     [Fact]
     public void MarkerCommentMovedByTheWrittenText_IsRefused() =>
         Assert.NotEqual(-1, MarkerFill.Verify(One, "pin: \"12\n  34\"  # tswap: pin:plain\n",
-            [new MarkerFill.FillTarget(5, 7, "\"12\n  34\"", ScalarStyle.DoubleQuoted, "12 34")]));
+            [new MarkerFill.FillTarget(5, 7, "\"12\n  34\"", ScannedStyle.DoubleQuoted, "12 34")]));
 
     [Fact]
     public void UntouchedScalarChanged_IsRefused() =>

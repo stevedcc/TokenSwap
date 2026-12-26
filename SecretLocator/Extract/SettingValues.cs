@@ -51,7 +51,7 @@ public static class SettingValues
         IsSettingKey(lastKeyWords) && Shape(value, lastKeyWords) is not null && !ValueShapes.LooksRandom(value)
         && !HasPinWord(path) && !CapabilityUrls.HasCapabilityWord(path);
 
-    internal static bool HasPinWord(KeyPath path) =>
+    public static bool HasPinWord(KeyPath path) =>
         path.Segments().Any(s => s.Text is { } t && KeyWords.Words(t).Any(w => PinWords.Any(w.StartsWith)));
 
     /// <summary>D10's shape of a value under a key whose last key has <paramref name="lastKeyWords"/>, the first that matches; null for none.</summary>

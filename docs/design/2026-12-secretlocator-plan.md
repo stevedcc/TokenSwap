@@ -132,6 +132,22 @@ itself instead of through a weak table beside it.
    `net12.0` when released. Nothing older, and never an STS release.
 5. XML is written against the public interface only. If it needs an internal, the interface is wrong.
 
+**Items 1 and 2 as made** (one PR). tswap used about 20 internals. What each became:
+
+| Internal | Became |
+|---|---|
+| `YamlSource`, `SpanRecordingScanner` (the marker fill's own walk over YamlDotNet's events) | `YamlStructure.Read`: the walk moved into the library and returns its own types, so no type of the parser's is public and tswap no longer names YamlDotNet. The two reads now share the code that places a failure and an empty scalar, of which the fill held a copy |
+| `ScalarDecision`, `ScalarFacts`, the table's rows | `ScalarDecision` is public with the ids and fact names an explanation prints; the facts and rows stay internal |
+| `DecisionTable.DecidedForTests`, invoked by `ExtractScan.Relook` | internal: `Detection.Judge` takes the run facts and records the decision itself |
+| `RunFacts`, `Detection.Decide`, `Detection.Chosen` | public: the host's passes establish these facts |
+| `RunScan.StoredBy`, `StoredValueOf`, `DecodedData`, `StrictBase64Utf8` | public; the first three take the rules, not a length |
+| `SecretScan.Judge` over a `ReadResult` | public, with its arguments checked: tswap needs the read as well as the judgements |
+| `EnvEntries.IsEntry`, `SettingValues.HasPinWord`, `KeyPath.Depth`, `FailureReasons` | public |
+| `YamlTypes.LeadingZero` | gone: the fill asks `PlainScalarTypes.IsLeadingZeroInteger`, the same pattern |
+
+The surface is `TswapTests/Build/SecretLocator.PublicApi.txt`. It is wider than a published library needs: much of it (the word
+lists, `Exclusions`, `ValueShapes`) is public because tswap's explanations and attach rules ask it.
+
 ## What proves "no outcome change" in a PR of this plan
 
 - The full unit suite as a non-root user, against main's result.

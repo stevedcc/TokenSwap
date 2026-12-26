@@ -897,19 +897,17 @@ public static class ExtractScan
 
     /// <summary>
     /// Brief B6b-3 (#580), item 1: a pass's re-judgement of a value scalar. The pass adds <paramref name="add"/> to the run
-    /// facts the scalar already has and the scalar is looked up again (<see cref="Detection.Decide"/>, its F hit kept as
-    /// <c>f</c>); the decision is recorded (<see cref="DecisionTable.DecidedForTests"/>) and its judgement applied.
+    /// facts the scalar already has and the scalar is judged again with them (<see cref="Detection.Judge"/>, its F hit kept as
+    /// <c>f</c>).
     /// </summary>
     internal static void Relook(ScalarJudgement j, RunFacts add)
     {
         j.Run |= add;
-        var decision = Detection.Decide(j.Scalar, j.Context!, j.Rules, j.Judgement.Hits.HasFlag(RuleHits.F), j.Run);
-        DecisionTable.DecidedForTests?.Invoke(decision);
-        j.Judgement = decision.Judgement;
+        j.Judgement = Detection.Judge(j.Scalar, j.Context!, j.Rules, j.Judgement.Hits.HasFlag(RuleHits.F), j.Run);
     }
 
-    /// <summary><see cref="RunScan.StoredBy(ScannedScalar, ScalarContext?, Judgement, int)"/> for a run's judgement.</summary>
-    private static string? StoredBy(ScalarJudgement j) => RunScan.StoredBy(j.Scalar, j.Context, j.Judgement, j.Rules.MaxValueLength);
+    /// <summary><see cref="RunScan.StoredBy(ScannedScalar, ScalarContext?, Judgement, DetectionRules)"/> for a run's judgement.</summary>
+    private static string? StoredBy(ScalarJudgement j) => RunScan.StoredBy(j.Scalar, j.Context, j.Judgement, j.Rules);
 
     /// <summary>
     /// The run's raw items and S, N and quiet members from one file's judgements (brief B5a, D2: a value with a hit goes
@@ -975,10 +973,10 @@ public static class ExtractScan
     }
 
     /// <summary>D5: the value a value scalar's item stores (<see cref="RunScan.StoredValueOf"/>), at most its rules' longest value when decoded.</summary>
-    internal static string? StoredValueOf(ScalarJudgement j) => RunScan.StoredValueOf(j.Scalar, j.Context!, j.Rules.MaxValueLength);
+    internal static string? StoredValueOf(ScalarJudgement j) => RunScan.StoredValueOf(j.Scalar, j.Context!, j.Rules);
 
     /// <summary>D5's decoded value of a <c>data:</c> scalar, or null when it is stored as written (or isn't one).</summary>
-    private static string? DecodedData(ScalarJudgement j) => RunScan.DecodedData(j.Scalar, j.Context!, j.Rules.MaxValueLength);
+    private static string? DecodedData(ScalarJudgement j) => RunScan.DecodedData(j.Scalar, j.Context!, j.Rules);
 
     /// <summary>
     /// D11's <c>&lt;k&gt;</c>: the last key's raw text, in YAML as written when it is a simple key, else double-quoted; in JSON

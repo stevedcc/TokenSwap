@@ -69,7 +69,7 @@ public static class RunScan
                     j.Judgement = Detection.JudgeKey(j.Scalar, j.Rules, f: true);
                 continue;
             }
-            if (StoredValueOf(j.Scalar, j.Context!, j.Rules.MaxValueLength) is { } value && IsRepeat(j, value, own))
+            if (StoredValueOf(j.Scalar, j.Context!, j.Rules) is { } value && IsRepeat(j, value, own))
             {
                 // Brief B5g (#557), item 1: whether it would be stored without its F hit (judged before F, from its own hits).
                 var first = j.Judgement;
@@ -92,35 +92,35 @@ public static class RunScan
         }
     }
 
-    private static string? StoredBy(RunScalar j) => StoredBy(j.Scalar, j.Context, j.Judgement, j.Rules.MaxValueLength);
+    private static string? StoredBy(RunScalar j) => StoredBy(j.Scalar, j.Context, j.Judgement, j.Rules);
 
     /// <summary>The value a judgement stores, or null: a stored value item's stored value (D5), a key item's text.</summary>
-    internal static string? StoredBy(ScannedScalar scalar, ScalarContext? context, Judgement judgement, int maxLength)
+    public static string? StoredBy(ScannedScalar scalar, ScalarContext? context, Judgement judgement, DetectionRules rules)
     {
         if (scalar.IsKey)
             return judgement.IsItem && judgement.Action is ItemAction.LeftInPlace ? scalar.Value : null;
-        return judgement.Stored ? StoredValueOf(scalar, context!, maxLength) : null;
+        return judgement.Stored ? StoredValueOf(scalar, context!, rules) : null;
     }
 
     /// <summary>
     /// D5: the value a value scalar's item stores: for a <c>data:</c> value of a Kubernetes Secret its strict base64
-    /// decoding when that is text the host accepts (non-empty, at most <paramref name="maxLength"/> characters, no U+0000:
+    /// decoding when that is text the host accepts (non-empty, at most <see cref="DetectionRules.MaxValueLength"/> characters, no U+0000:
     /// B3a's fail-closed addition of import's NUL rule), otherwise the scalar's value as written.
     /// </summary>
-    internal static string? StoredValueOf(ScannedScalar scalar, ScalarContext context, int maxLength) =>
-        DecodedData(scalar, context, maxLength) ?? scalar.Value;
+    public static string? StoredValueOf(ScannedScalar scalar, ScalarContext context, DetectionRules rules) =>
+        DecodedData(scalar, context, rules) ?? scalar.Value;
 
     /// <summary>D5's decoded value of a <c>data:</c> scalar, or null when it is stored as written (or isn't one).</summary>
-    internal static string? DecodedData(ScannedScalar scalar, ScalarContext context, int maxLength)
+    public static string? DecodedData(ScannedScalar scalar, ScalarContext context, DetectionRules rules)
     {
         if (!context.KubernetesSecret || !Detection.IsKubernetesDataPath(scalar.Path, out var underData) || !underData
             || scalar.Value is not { } value)
             return null;
-        return StrictBase64Utf8(value) is { Length: > 0 } decoded && decoded.Length <= maxLength && !decoded.Contains('\0') ? decoded : null;
+        return StrictBase64Utf8(value) is { Length: > 0 } decoded && decoded.Length <= rules.MaxValueLength && !decoded.Contains('\0') ? decoded : null;
     }
 
     /// <summary>A <c>data:</c> value's strict base64 decoding (RFC 4648 with padding, no white space), when valid UTF-8.</summary>
-    internal static string? StrictBase64Utf8(string value)
+    public static string? StrictBase64Utf8(string value)
     {
         if (value.Length == 0 || value.Length % 4 != 0 || value.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '+' or '/' or '=')))
             return null;

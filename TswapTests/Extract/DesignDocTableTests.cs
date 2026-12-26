@@ -59,7 +59,7 @@ public class DesignDocTableTests
         Assert.Equal(DecisionTable.Overrides.Select(o => o.Id), doc.Select(r => r[0]));
         static string Reads(DecisionTable.OverrideRow o) =>
             o.Reads.Count + o.RunReads.Count == 0 ? "(none)"
-                : string.Join(", ", o.Reads.Select(f => Deciders.FactName(f.ToString())).Concat(o.RunReads.Select(f => Deciders.FactName(f.ToString()))));
+                : string.Join(", ", o.Reads.Select(f => DecisionTable.FactName(f.ToString())).Concat(o.RunReads.Select(f => DecisionTable.FactName(f.ToString()))));
         Assert.Equal(DecisionTable.Overrides.Select(o => (Reads(o), o.Source)), doc.Select(r => (r[1], r[3])));
     }
 
@@ -68,8 +68,8 @@ public class DesignDocTableTests
     {
         var doc = Table("| name | meaning |");
         Assert.All(doc, r => Assert.True(r.Length == 2 && r[1].Length > 0, "a fact without its meaning: " + r[0]));
-        var code = Enum.GetValues<ScalarFacts>().Where(f => f is not ScalarFacts.None).Select(f => Deciders.FactName(f.ToString()))
-            .Concat(Enum.GetValues<RunFacts>().Where(f => f is not RunFacts.None).Select(f => Deciders.FactName(f.ToString())));
+        var code = Enum.GetValues<ScalarFacts>().Where(f => f is not ScalarFacts.None).Select(f => DecisionTable.FactName(f.ToString()))
+            .Concat(Enum.GetValues<RunFacts>().Where(f => f is not RunFacts.None).Select(f => DecisionTable.FactName(f.ToString())));
         Assert.Equal(code, doc.Select(r => r[0]));
     }
 

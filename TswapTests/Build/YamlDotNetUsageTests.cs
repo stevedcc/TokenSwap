@@ -9,7 +9,7 @@ namespace TswapTests.Build;
 /// Brief T72 (#171): YamlDotNet is used for its low-level parser only. Its reflection serialiser gives trim and AOT
 /// warnings (the #171 spike measured 35) and is never referenced, so the only lines of product code that may name
 /// YamlDotNet are usings of <c>YamlDotNet.Core</c>, <c>YamlDotNet.Core.Events</c> and <c>YamlDotNet.Core.Tokens</c>
-/// (an alias allowed), in <c>SecretLocator/</c> and <c>TswapCore/</c> only; and the package is referenced once, by SecretLocator, at the exact
+/// (an alias allowed), in <c>SecretLocator/</c> only; and the package is referenced once, by SecretLocator, at the exact
 /// version. File reads only (<see cref="MarkdownLinks.AllTracked"/>, which also lists untracked, not ignored files);
 /// each forbidden form has a row proving the scan finds it.
 /// </summary>
@@ -42,12 +42,12 @@ public partial class YamlDotNetUsageTests
     internal static IEnumerable<string> Violations(string path, string text)
     {
         var lines = text.Replace("\r\n", "\n").Split('\n');
-        var inCli = path.StartsWith("TswapCli/", StringComparison.Ordinal);
+        var inLibrary = path.StartsWith("SecretLocator/", StringComparison.Ordinal);
         for (var i = 0; i < lines.Length; i++)
         {
             var line = lines[i];
             if (!line.Contains("YamlDotNet", StringComparison.Ordinal) || IsWholeLineComment(line)) continue;
-            if (inCli || !ParserUsing().IsMatch(line)) yield return $"{path}:{i + 1}";
+            if (!inLibrary || !ParserUsing().IsMatch(line)) yield return $"{path}:{i + 1}";
         }
     }
 
@@ -62,22 +62,23 @@ public partial class YamlDotNetUsageTests
         var found = files.SelectMany(f => Violations(f, File.ReadAllText(Path.Combine(Root, f)))).ToList();
         Assert.True(found.Count == 0,
             "Product code may name YamlDotNet only in `using YamlDotNet.Core;`, `.Core.Events;` or `.Core.Tokens;` (an alias " +
-            $"allowed), in SecretLocator and TswapCore only (brief T72): {string.Join("; ", found)}");
+            $"allowed), in SecretLocator only (brief T72): {string.Join("; ", found)}");
     }
 
     [Theory]
-    [InlineData("TswapCore/X.cs", "using YamlDotNet.Serialization;")]
-    [InlineData("TswapCore/X.cs", "var d = new YamlDotNet.Serialization.DeserializerBuilder();")]
-    [InlineData("TswapCore/X.cs", "using Y = YamlDotNet;")]
-    [InlineData("TswapCore/X.cs", "global::YamlDotNet.RepresentationModel.YamlStream s;")]
-    [InlineData("TswapCore/X.cs", "using YamlDotNet.Core2;")]
-    [InlineData("TswapCore/X.cs", "using YamlDotNet.Core.ObjectPool;")]
-    [InlineData("TswapCore/X.cs", "var s = new YamlDotNet.Core.Scanner(r); // YamlDotNet scanner")]
-    [InlineData("TswapCore/X.cs", "using YamlDotNet.Core; // the parser")]
+    [InlineData("SecretLocator/X.cs", "using YamlDotNet.Serialization;")]
+    [InlineData("SecretLocator/X.cs", "var d = new YamlDotNet.Serialization.DeserializerBuilder();")]
+    [InlineData("SecretLocator/X.cs", "using Y = YamlDotNet;")]
+    [InlineData("SecretLocator/X.cs", "global::YamlDotNet.RepresentationModel.YamlStream s;")]
+    [InlineData("SecretLocator/X.cs", "using YamlDotNet.Core2;")]
+    [InlineData("SecretLocator/X.cs", "using YamlDotNet.Core.ObjectPool;")]
+    [InlineData("SecretLocator/X.cs", "var s = new YamlDotNet.Core.Scanner(r); // YamlDotNet scanner")]
+    [InlineData("SecretLocator/X.cs", "using YamlDotNet.Core; // the parser")]
     [InlineData("TswapCli/X.cs", "using YamlDotNet.Core;")]
-    [InlineData("TswapCore/X.cs", "global using YamlDotNet.Core;")]
-    [InlineData("TswapCore/X.cs", "var p = new YamlDotNet.Core.Parser(r);")]
-    [InlineData("TswapCore/X.cs", "/* x */ using YamlDotNet.Serialization;")]
+    [InlineData("TswapCore/Y.cs", "using YamlDotNet.Core;")]
+    [InlineData("SecretLocator/X.cs", "global using YamlDotNet.Core;")]
+    [InlineData("SecretLocator/X.cs", "var p = new YamlDotNet.Core.Parser(r);")]
+    [InlineData("SecretLocator/X.cs", "/* x */ using YamlDotNet.Serialization;")]
     public void Scan_FindsEachForbiddenForm(string path, string line) =>
         Assert.Equal([$"{path}:2"], Violations(path, "namespace X;\n" + line + "\n").ToList());
 
@@ -90,7 +91,7 @@ public partial class YamlDotNetUsageTests
     [InlineData("/// <see> YamlDotNet docs")]
     [InlineData(" * YamlDotNet")]
     public void Scan_AllowsTheParserUsings(string line) =>
-        Assert.Empty(Violations("TswapCore/X.cs", "namespace X;\n" + line + "\n"));
+        Assert.Empty(Violations("SecretLocator/X.cs", "namespace X;\n" + line + "\n"));
 
     /// <summary>
     /// Brief T72 amendment 1: the lines of <paramref name="text"/> that name YamlDotNet's <c>Scanner</c> as a word, as
