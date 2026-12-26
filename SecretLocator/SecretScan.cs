@@ -156,12 +156,12 @@ public static class SecretScan
         ArgumentNullException.ThrowIfNull(read);
         ArgumentNullException.ThrowIfNull(rules);
         RequireKnown(format);
+        if (format is InputFormat.Json && yamlText is not null)
+            throw new ArgumentException("A JSON read has no YAML text.", nameof(yamlText)); // its positions are bytes: read against a text, they judge comments wrongly
         if (read.Failure is { } failure)
             return new SecretScanResult([], [], failure);
         if (format is InputFormat.Yaml)
             ArgumentNullException.ThrowIfNull(yamlText);
-        else if (yamlText is not null)
-            throw new ArgumentException("A JSON read has no YAML text.", nameof(yamlText)); // its positions are bytes: read against a text, they judge comments wrongly
         var secrets = Detection.SecretDocuments(read);
         var counts = new Dictionary<(int, string), int>();
         var scalars = new List<LocatedScalar>();

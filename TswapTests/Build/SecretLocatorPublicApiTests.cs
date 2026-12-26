@@ -165,7 +165,7 @@ public class SecretLocatorPublicApiTests
 
     private static string Constraints(Type[] arguments) =>
         string.Concat(arguments.Where(a => a.GetGenericParameterConstraints().Length > 0 || a.GenericParameterAttributes != GenericParameterAttributes.None)
-            .Select(a => $" where {a.Name} : {string.Join(", ", a.GetGenericParameterConstraints().Select(Name).Prepend(a.GenericParameterAttributes.ToString()))}"));
+            .Select(a => $" where {a.Name} : {string.Join(", ", (a.GenericParameterAttributes == GenericParameterAttributes.None ? Array.Empty<string>() : [a.GenericParameterAttributes.ToString()]).Concat(a.GetGenericParameterConstraints().Select(Name)))}"));
 
     private static string Parameters(ParameterInfo[] parameters, NullabilityInfoContext nullability) =>
         string.Join(", ", parameters.Select(p =>
