@@ -1,5 +1,4 @@
 using TswapCore;
-using TswapCore.Markers;
 using Xunit;
 
 namespace TswapTests.Markers;

@@ -1,4 +1,4 @@
-namespace TswapCore.Extract;
+namespace SecretLocator;
 
 /// <summary>
 /// Brief B5g (#557), item 1 (the owner's decision of 2026-12-15): the values a repeat alone never converts, and that

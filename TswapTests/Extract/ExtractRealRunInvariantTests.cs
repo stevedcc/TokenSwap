@@ -1,5 +1,7 @@
 using System.Text;
 using System.Text.Json;
+using SecretLocator.Yaml;
+using SecretLocator;
 using TswapCli;
 using TswapCli.Commands;
 using TswapCore;

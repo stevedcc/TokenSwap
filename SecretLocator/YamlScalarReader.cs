@@ -1,8 +1,8 @@
-using TswapCore.Yaml;
+using SecretLocator.Yaml;
 using YamlDotNet.Core;
 using YEvents = YamlDotNet.Core.Events;
 
-namespace TswapCore.Extract;
+namespace SecretLocator;
 
 /// <summary>
 /// Brief T72 (#171), D3 and D5: every scalar of a YAML text with its exact span, line, column, key path and position,

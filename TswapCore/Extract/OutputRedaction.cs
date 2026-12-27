@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Text;
 using System.Text.RegularExpressions;
+using SecretLocator;
 using TswapCore.Fingerprints;
 
 namespace TswapCore.Extract;
@@ -453,7 +454,7 @@ public sealed class OutputRedaction
     /// Brief B5g (#557), item 0: a key word (or an exclusion word) of an explanation, rendered as a one-segment key path is:
     /// itself, or <c>[key]</c> when D7's comparisons match it (a word equal to or holding a stored value).
     /// </summary>
-    public RedactedText KeyWord(string word) => KeyPath(Extract.KeyPath.Root.Append(new KeySegment(word, null)));
+    public RedactedText KeyWord(string word) => KeyPath(SecretLocator.KeyPath.Root.Append(new KeySegment(word, null)));
 
     private static void Add(List<RedactedPart> parts, StringBuilder masked, StringBuilder plainMasked, RedactedPartKind kind, string text,
         bool plainVisible)

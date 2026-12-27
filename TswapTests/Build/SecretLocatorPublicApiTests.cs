@@ -1,7 +1,7 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
-using TswapCore.Extract;
+using SecretLocator;
 using TswapTests.Docs;
 using Xunit;
 
@@ -39,7 +39,7 @@ public class SecretLocatorPublicApiTests
     public void NoTypeOfTheYamlParser_IsOnTheSurface()
     {
         var surface = Surface();
-        Assert.Contains("TswapCore.Yaml.YamlNode", surface);
+        Assert.Contains("SecretLocator.Yaml.YamlNode", surface);
         Assert.DoesNotContain("YamlDotNet", surface);
     }
 
@@ -165,7 +165,7 @@ public class SecretLocatorPublicApiTests
 
     private static string Constraints(Type[] arguments) =>
         string.Concat(arguments.Where(a => a.GetGenericParameterConstraints().Length > 0 || a.GenericParameterAttributes != GenericParameterAttributes.None)
-            .Select(a => $" where {a.Name} : {string.Join(", ", a.GetGenericParameterConstraints().Select(Name).Prepend(a.GenericParameterAttributes.ToString()))}"));
+            .Select(a => $" where {a.Name} : {string.Join(", ", (a.GenericParameterAttributes == GenericParameterAttributes.None ? Array.Empty<string>() : [a.GenericParameterAttributes.ToString()]).Concat(a.GetGenericParameterConstraints().Select(Name)))}"));
 
     private static string Parameters(ParameterInfo[] parameters, NullabilityInfoContext nullability) =>
         string.Join(", ", parameters.Select(p =>

@@ -1,3 +1,5 @@
+using SecretLocator;
+
 namespace TswapCore.Extract;
 
 /// <summary>

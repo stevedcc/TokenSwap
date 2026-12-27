@@ -1,4 +1,5 @@
-using TswapCore.Extract;
+using SecretLocator.Yaml;
+using SecretLocator;
 
 namespace TswapCore.Markers;
 

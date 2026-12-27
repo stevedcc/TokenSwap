@@ -1,4 +1,5 @@
 using System.Text;
+using SecretLocator;
 using TswapCore.Markers;
 
 namespace TswapTests.Extract.Harness;

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using SecretLocator;
 using TswapCli;
 using TswapCli.Commands;
 using TswapCore;
@@ -79,7 +80,7 @@ public sealed class ExtractRealRunTests : IDisposable
         Assert.Equal(before.Count, after.Count);
         for (var i = 0; i < before.Count; i++)
             Assert.True(before[i].Value == after[i].Value && before[i].Style == after[i].Style
-                && (before[i].Style is not ScannedStyle.Plain || TswapCore.Markers.YamlTypes.PlainTypeOf(before[i].Value!) == TswapCore.Markers.YamlTypes.PlainTypeOf(after[i].Value!)),
+                && (before[i].Style is not ScannedStyle.Plain || SecretLocator.Yaml.YamlTypes.PlainTypeOf(before[i].Value!) == SecretLocator.Yaml.YamlTypes.PlainTypeOf(after[i].Value!)),
                 $"scalar {i} differs after the fill");
         Assert.Contains("  ✓ line 2  db.password -> app-values-prod-db-password (new)\n", run.Out);
         Assert.DoesNotContain("would", run.Out);

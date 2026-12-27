@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace TswapCore.Extract;
+namespace SecretLocator;
 
 /// <summary>
 /// Whether a value is a setting rather than a secret (brief T72b D10, brief B5b item 1): the setting words, the shapes and

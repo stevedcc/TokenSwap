@@ -1,4 +1,5 @@
 using System.Text.Json;
+using SecretLocator;
 using TswapCore.Extract;
 
 namespace TswapTests.Extract.Harness;

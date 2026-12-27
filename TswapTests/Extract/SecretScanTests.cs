@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using SecretLocator;
 using TswapCore;
 using TswapCore.Extract;
 using Xunit;
@@ -96,6 +97,7 @@ public class SecretScanTests
         var read = JsonScalarReader.Read("{\n// -----BEGIN PRIVATE KEY-----\n\"a\": \"b\"\n}\n"u8);
         Assert.Single(SecretScan.Judge(read, InputFormat.Json, null, DetectionRules.BuiltIn).Comments);
         Assert.Throws<ArgumentException>(() => SecretScan.Judge(read, InputFormat.Json, "a: b\n", DetectionRules.BuiltIn));
+        Assert.Throws<ArgumentException>(() => SecretScan.Judge(JsonScalarReader.Read("}"u8), InputFormat.Json, "a: b\n", DetectionRules.BuiltIn));
     }
 
     [Fact]
@@ -222,7 +224,7 @@ public class SecretScanTests
     /// </summary>
     [Theory]
     [InlineData("var r = new DetectionRules { };", true)]
-    [InlineData("var r = new TswapCore.Extract.DetectionRules();", true)]
+    [InlineData("var r = new SecretLocator.DetectionRules();", true)]
     [InlineData("DetectionRules rules = new() { };", true)]
     [InlineData("private static DetectionRules Rules { get; } = new();", true)]
     [InlineData("static DetectionRules Rules => new();", true)]

@@ -1,7 +1,8 @@
 using System.Text;
 using System.Text.Json;
+using SecretLocator.Yaml;
+using SecretLocator;
 using TswapCore;
-using TswapCore.Extract;
 using TswapCore.Markers;
 using Xunit;
 

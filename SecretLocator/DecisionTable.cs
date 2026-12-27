@@ -1,4 +1,4 @@
-namespace TswapCore.Extract;
+namespace SecretLocator;
 
 /// <summary>
 /// Brief B6b-2 (#580): the facts the override table reads about one value scalar, computed once per scalar before the

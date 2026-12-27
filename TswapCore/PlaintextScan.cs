@@ -1,7 +1,7 @@
 using System.Text;
 using System.Text.Json;
+using SecretLocator;
 using TswapCore.Broker;
-using TswapCore.Extract;
 
 namespace TswapCore;
 

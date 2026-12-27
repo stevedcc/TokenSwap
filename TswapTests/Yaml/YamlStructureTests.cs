@@ -1,5 +1,5 @@
-using TswapCore.Extract;
-using TswapCore.Yaml;
+using SecretLocator.Yaml;
+using SecretLocator;
 using Xunit;
 
 namespace TswapTests.Yaml;

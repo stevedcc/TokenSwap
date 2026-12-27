@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using SecretLocator;
 using TswapCli;
 using TswapCli.Commands;
 using TswapCore;

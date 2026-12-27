@@ -1,7 +1,6 @@
 using System.Text.Json;
 using TswapCli;
 using TswapCore;
-using TswapCore.Extract;
 using Xunit;
 
 namespace TswapTests.Extract;

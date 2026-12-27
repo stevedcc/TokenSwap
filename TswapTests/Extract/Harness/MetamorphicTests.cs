@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using SecretLocator;
 using Xunit;
 using Xunit.Abstractions;
 

@@ -1,4 +1,5 @@
 using System.Reflection;
+using SecretLocator;
 using TswapCore.Extract;
 using TswapTests.Docs;
 using Xunit;

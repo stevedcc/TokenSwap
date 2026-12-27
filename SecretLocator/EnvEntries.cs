@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace TswapCore.Extract;
+namespace SecretLocator;
 
 /// <summary>
 /// Brief B5c (#557 finding 3), D3: a Compose list entry <c>NAME=value</c> under <c>environment</c> or <c>build.args</c>

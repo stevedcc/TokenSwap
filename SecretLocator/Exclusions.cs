@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace TswapCore.Extract;
+namespace SecretLocator;
 
 /// <summary>
 /// Brief T72b (#171), D6: the value exclusions (the whole value only), and the key exclusions. The host's own

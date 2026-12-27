@@ -1,4 +1,4 @@
-namespace TswapCore.Extract;
+namespace SecretLocator;
 
 /// <summary>
 /// How the host's own references look (stage B of docs/design/2026-12-secretlocator-plan.md, cut B2): text the host wrote in

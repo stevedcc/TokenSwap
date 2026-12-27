@@ -1,8 +1,7 @@
-using TswapCore.Extract;
 using YamlDotNet.Core;
 using YamlDotNet.Core.Events;
 
-namespace TswapCore.Yaml;
+namespace SecretLocator.Yaml;
 
 /// <summary>What a <see cref="YamlNode"/> is: one of the parser's events, by the library's own name.</summary>
 public enum YamlNodeKind

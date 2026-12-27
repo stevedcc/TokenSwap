@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace TswapCore.Extract;
+namespace SecretLocator;
 
 /// <summary>
 /// Brief B5c (#557 finding 5), D5: a literal or folded block whose content reads as configuration and holds a key that

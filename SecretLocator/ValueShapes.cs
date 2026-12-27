@@ -2,7 +2,7 @@ using System.Buffers;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace TswapCore.Extract;
+namespace SecretLocator;
 
 /// <summary>One V match in a text: the whole matched text and its secret-bearing part (D7's comment matches).</summary>
 public readonly record struct ShapeMatch(int Start, int End, int SecretStart, int SecretEnd)

@@ -1,5 +1,5 @@
 using System.Text.Json;
-using TswapCore.Extract;
+using SecretLocator;
 using Xunit;
 
 namespace TswapTests.Extract;

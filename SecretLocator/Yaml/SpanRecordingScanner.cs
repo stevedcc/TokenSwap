@@ -1,7 +1,7 @@
 using YamlDotNet.Core;
 using YTokens = YamlDotNet.Core.Tokens;
 
-namespace TswapCore.Yaml;
+namespace SecretLocator.Yaml;
 
 // Brief T72 (#171): the shared YAML layer that the extract readers, the marker fill (T73) and tocomment on the parser
 // (B7) read through. YamlDotNet's low-level Scanner and Parser only; its serialiser is never used
