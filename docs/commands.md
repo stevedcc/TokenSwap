@@ -1384,7 +1384,7 @@ whole template action with no literal in it (`"{{ .Values.pw | b64enc }}"`, `"{{
 a quoted boolean (`"true"`, `'no'`, `"Off"`) and a count under a key such as `maxTokens` or `tokenExpiration` are not
 converted when only the key name matched.
 An exclusion never hides a value with a secret's shape: that is listed, left in place. The rules for one value, as a table of
-rows in the order they apply, are [the decision table](https://github.com/stevedcc/SecretLocator/blob/main/docs/secretlocator-decision-table.md); `-v` names the rows that decided
+rows in the order they apply, are [the decision table](https://github.com/stevedcc/SecretLocator/blob/084e54d0b6bb03c782362ea0705f8d05024657af/docs/secretlocator-decision-table.md); `-v` names the rows that decided
 each item.
 
 **Why the key words stay strict.** Extract finds secrets mainly by key words: a key whose words name a secret, in
@@ -1614,7 +1614,7 @@ judgement the table gave); the decider is an override row (`override.keep`, `ove
 item no pass decided. With `--json` the `why` object carries them as `cellRow` (absent with no cell row), `decidedBy`
 (always) and `facts`: the facts that held, by name (`hits-exactly-k`, `row-is-none`, `chosen-suggestion` and the like;
 absent unless the decider is an override row other than `override.nothing` or `cellRow` is present). They are fixed
-names, never a value. [The decision table](https://github.com/stevedcc/SecretLocator/blob/main/docs/secretlocator-decision-table.md) lists every row and fact, and the design doc
+names, never a value. [The decision table](https://github.com/stevedcc/SecretLocator/blob/084e54d0b6bb03c782362ea0705f8d05024657af/docs/secretlocator-decision-table.md) lists every row and fact, and the design doc
 (`docs/design/2026-12-171-bootstrap-design.md`, under "Detection") every pass. Without `-v` the report is as before. During an
 extract run, `-v`'s own lines (the hardware-key progress, test mode's line) go to stderr, so stdout with `--json` is one
 JSON document.

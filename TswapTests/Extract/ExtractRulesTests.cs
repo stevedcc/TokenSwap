@@ -8,7 +8,7 @@ namespace TswapTests.Extract;
 
 /// <summary>
 /// tswap's own rules for the SecretLocator library (<see cref="ExtractRules"/>): its markers and the longest value its
-/// vault takes. The library's side of both is in SecretLocator.Tests (SecretScanTests), with another host's references.
+/// vault takes. The library's side of both is in its repository (SecretScanTests), with another host's references.
 /// </summary>
 public class ExtractRulesTests
 {

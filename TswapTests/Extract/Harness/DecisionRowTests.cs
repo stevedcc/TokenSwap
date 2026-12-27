@@ -11,7 +11,7 @@ namespace TswapTests.Extract.Harness;
 /// is the one <see cref="Detection.Decide"/> makes of it with the run facts tswap's passes recorded for it: no pass changes a
 /// judgement by hand. An
 /// embedded configuration block's is the one exception (pass 7, outside the table). That each decision is the table's first
-/// matching row and its output is the library's own test (SecretLocator.Tests, DecisionRowTests); that <c>-v</c> names the
+/// matching row and its output is the library's own test (DecisionRowTests, in its repository); that <c>-v</c> names the
 /// facts and row that decided is <see cref="DeciderPropertyTests"/>.
 /// </summary>
 [Collection(StaticSeamCollection.Name)]

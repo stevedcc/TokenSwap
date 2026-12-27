@@ -1585,7 +1585,7 @@ and the decider: an override row, a pass id or a judge id (`docs/commands.md`, "
 it. This section and the library's tables are written by hand; `DesignDocTableTests` (tswap's here, the library's there)
 compares their ids, order, cell, facts-read and source columns with the code.
 
-The three tables (cells, overrides and facts) are the library's: [the decision table](https://github.com/stevedcc/SecretLocator/blob/main/docs/secretlocator-decision-table.md).
+The three tables (cells, overrides and facts) are the library's: [the decision table](https://github.com/stevedcc/SecretLocator/blob/084e54d0b6bb03c782362ea0705f8d05024657af/docs/secretlocator-decision-table.md).
 
 **Passes and judges outside the table** (the deciders `-v` names when no override row decided; one production function,
 `Deciders.Of`, picks them):

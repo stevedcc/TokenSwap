@@ -345,7 +345,7 @@ automated test may create a credential or ask for a PIN on a real key; the owner
 `external/SecretLocator` ([docs/design/2026-12-secretlocator-plan.md](docs/design/2026-12-secretlocator-plan.md)). `SecretLocator/SecretLocator.csproj` compiles its source with
 tswap's SDK and lock file. **Change the library in its own repository**, with its tests; then move the submodule to the new commit here
 (`git -C external/SecretLocator fetch && git -C external/SecretLocator checkout <commit>`, then `git add external/SecretLocator`), only to a
-commit on its `main`, and run tswap's suite. A YamlDotNet bump goes into both projects. tswap uses what is public in it. Its namespaces
+commit on its `main` (ci.yml checks), point the docs' links at it (`SubmoduleTests` names them), and run tswap's suite. A YamlDotNet bump goes into both projects. tswap uses what is public in it. Its namespaces
 are `SecretLocator` and, for `Yaml/`, `SecretLocator.Yaml`; the paths below are the library's.
 `SecretLocator/Yaml/` (brief T72, #171) is the YAML layer over YamlDotNet's low-level Scanner and Parser
 (`YamlSource`, `SpanRecordingScanner`): structure comes from a comments-off parse and comments from

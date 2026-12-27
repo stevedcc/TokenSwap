@@ -3,7 +3,7 @@ using Xunit;
 
 namespace TswapTests.Extract;
 
-/// <summary>A count under a PIN word, through the command (the rule itself: SecretLocator.Tests, CountUnderPinWordTests).</summary>
+/// <summary>A count under a PIN word, through the command (the rule itself: the library's CountUnderPinWordTests, in its repository).</summary>
 [Collection(StaticSeamCollection.Name)]
 public class CountUnderPinWordCommandTests
 {
