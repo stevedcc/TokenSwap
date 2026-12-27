@@ -282,21 +282,25 @@ jobs:
         run: dotnet test TokenSwap.slnx --no-build --blame-hang --blame-hang-timeout 10m --filter "Category!=E2E&Category!=SecureEnclave&Category!=Tpm&Category!=TpmWindows&Category!=YubiKey&Category!=Perf&(${{ matrix.filter }})"
 
   # The check that ruleset 27270067 requires, under the name it had when one job ran everything on Windows. always():
-  # without it a failed part would skip this job, and GitHub counts a skipped required check as passed. (needs can't name
-  # one leg of a matrix, so this also waits for build-test-publish's other legs.)
+  # without it a failed part would skip this job, and GitHub counts a skipped required check as passed. needs can't name
+  # one leg of a matrix, and its result covers every leg: a red Ubuntu 26.04 leg, which isn't required (T37), would fail
+  # this check too. So the Windows leg's own result is read from the run.
   windows:
     name: build-test-publish (windows-latest)
     if: always()
     needs: [build-test-publish, windows-unit-tests]
     runs-on: ubuntu-24.04
+    permissions:
+      actions: read
     steps:
       - name: Every Windows part passed
         env:
-          PUBLISH: ${{ needs.build-test-publish.result }}
+          GH_TOKEN: ${{ github.token }}
           UNIT: ${{ needs.windows-unit-tests.result }}
         run: |
-          echo "build-test-publish: $PUBLISH; windows-unit-tests: $UNIT"
-          [ "$PUBLISH" = success ] && [ "$UNIT" = success ]
+          publish=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --jq '.jobs[] | select(.name == "windows-publish-e2e") | .conclusion')
+          echo "windows-publish-e2e: ${publish:-not found}; windows-unit-tests: $UNIT"
+          [ "$publish" = success ] && [ "$UNIT" = success ]
 
   # #265: the Secure Enclave dylib was built for the SDK's macOS (minos 26.0) while tswap itself needed 12.0 (14.0 since .NET 11), so on an
   # older macOS dyld refused to load it. This job unpacks the archive the macOS leg packed and loads the dylib on the

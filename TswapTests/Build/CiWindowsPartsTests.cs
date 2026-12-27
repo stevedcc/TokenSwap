@@ -56,13 +56,18 @@ public partial class CiWindowsPartsTests
         var problems = Problems(parts, tests);
         Assert.True(problems.Count == 0, $"{problems.Count} tests not in exactly one part:\n{string.Join('\n', problems.Take(20))}");
         Assert.All(parts, p => Assert.Contains(tests, t => Selects(p.Filter, t)));
+        // The brackets matter: & binds tighter than |, so without them a part with | would run the excluded categories.
+        Assert.Contains("&Category!=Perf&(${{ matrix.filter }})\"\n", Ci);
 
         // Break it once: a part removed, and a part twice.
         Assert.NotEmpty(Problems(parts[1..], tests));
         Assert.NotEmpty(Problems([.. parts, parts[0]], tests));
     }
 
-    /// <summary>The required check runs whatever its needs did (GitHub counts a skipped one as passed) and reads both results.</summary>
+    /// <summary>
+    /// The required check runs whatever its needs did (GitHub counts a skipped one as passed), reads the results of the
+    /// Windows jobs only, and nothing lets a failure through: no other <c>if:</c>, no <c>continue-on-error</c>.
+    /// </summary>
     [Fact]
     public void TheRequiredWindowsCheck_NeedsEveryPart()
     {
@@ -73,9 +78,14 @@ public partial class CiWindowsPartsTests
         foreach (var line in new[]
                  {
                      "    name: build-test-publish (windows-latest)", "    if: always()", "    needs: [build-test-publish, windows-unit-tests]",
-                     "          PUBLISH: ${{ needs.build-test-publish.result }}", "          UNIT: ${{ needs.windows-unit-tests.result }}",
-                     "          [ \"$PUBLISH\" = success ] && [ \"$UNIT\" = success ]",
+                     "          UNIT: ${{ needs.windows-unit-tests.result }}",
+                     "          [ \"$publish\" = success ] && [ \"$UNIT\" = success ]",
                  })
             Assert.Contains(line + "\n", job);
+        Assert.Contains("select(.name == \"windows-publish-e2e\") | .conclusion", job);
+        Assert.Contains("    name: ${{ matrix.os == 'windows-latest' && 'windows-publish-e2e' || format('build-test-publish ({0})', matrix.os) }}\n", Ci);
+        Assert.DoesNotContain("needs.build-test-publish.result", Ci);
+        Assert.Single(Regex.Matches(job, @"^\s*(- )?if:", RegexOptions.Multiline));
+        Assert.DoesNotContain("continue-on-error", Ci);
     }
 }
