@@ -330,7 +330,7 @@ def tswap(call):
         print("\n".join(burned) if burned else "No burned secrets.")
         call.finish(0)
     if command == "burn":
-        if not rest or any(a.startswith("--") or a == "-h" for a in rest):
+        if not rest or any(a.startswith("--") for a in rest):
             fail(call, "Usage: tswap burn <name> [reason]")
         secret = need(rest[0])
         if secret.get("burned"):

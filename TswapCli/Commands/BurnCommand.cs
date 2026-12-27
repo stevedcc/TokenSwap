@@ -11,9 +11,9 @@ public sealed class BurnCommand : ICliCommand
 
     public int Execute(CommandContext ctx, string[] args)
     {
-        // #503: a reason is free text, but a word such as --dry-run or --help is a flag burn doesn't have, never a reason:
+        // #503: a reason is free text, but a word such as --dry-run is a flag burn doesn't have, never a reason:
         // the burn would stay, with that text as its record. A quoted reason that holds such a word is one argument.
-        if (args is not [var name, ..] || args.Any(a => a.StartsWith("--", StringComparison.Ordinal) || a == "-h"))
+        if (args is not [var name, ..] || args.Any(a => a.StartsWith("--", StringComparison.Ordinal)))
             throw new UsageException($"{ctx.Prefix} burn <name> [reason]");
         var reason = args.Length >= 2 ? string.Join(" ", args.Skip(1)) : null;
 
