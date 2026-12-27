@@ -12,6 +12,7 @@ public sealed class InstallScriptCommand : ICliCommand
 
     public int Execute(CommandContext ctx, string[] args)
     {
+        CliArgs.None(args, $"{ctx.Prefix} installscript");
         var binaryPath = Environment.ProcessPath
             ?? throw new TswapException("Cannot determine the path of the current binary.");
 

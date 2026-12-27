@@ -259,25 +259,18 @@ public sealed class VersionCommandTests
     // ------------------------------------------------------------------ contract line 5 (pinned before T18)
 
     /// <summary>
-    /// <c>--version</c> after another command is that command's unknown option, as before T18: <c>names</c> ignores an
-    /// option it doesn't know, so <c>names --version</c> lists the names exactly as <c>names</c> does.
+    /// <c>--version</c> after another command is that command's unknown option: refused (#503), never the version line.
     /// </summary>
     [Fact]
-    public void VersionAfterAnotherCommand_IsThatCommandsUnknownOption_NamesIgnoresIt()
+    public void VersionAfterAnotherCommand_IsThatCommandsUnknownOption_AndRefused()
     {
-        using var m = new FleetMachine("version-names", SimulatedYubiKeyService.WithKeys(11111111)) { Sudo = false };
-        m.Keys.PluggedIn = [11111111];
-        m.Ok("", "init", "--yubikey", "--no-password", "--no-recovery");
-        m.Ok("", "create", "t18-secret");
-        var names = m.Run("", "names");
+        using var m = new FleetMachine("version-names") { Sudo = false };
 
         var (exit, stdout, stderr) = m.Run("", "names", "--version");
 
-        Assert.Equal(0, exit);
-        Assert.Equal(names.Out, stdout);
-        Assert.Equal(names.Err, stderr);
-        Assert.Contains("t18-secret", stdout);
-        Assert.DoesNotContain($"tswap {CsprojVersion()}", stdout); // the plain Version is a prefix of the -pre form
+        Assert.Equal(1, exit);
+        Assert.Equal("", stdout);
+        Assert.Contains("Usage: tswap names ", stderr);
     }
 
     // ------------------------------------------------------------------ contract line 6

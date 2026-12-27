@@ -14,8 +14,7 @@ public sealed class ApplyCommand : ICliCommand
 
     public int Execute(CommandContext ctx, string[] args)
     {
-        if (args is not [var filePath, ..])
-            throw new UsageException($"{ctx.Prefix} apply <file>");
+        var filePath = CliArgs.Only(args, $"{ctx.Prefix} apply <file>");
 
         ctx.RequireSudo("apply",
             $"Agents: do not use sudo. To use a file with secrets in a command, run:\n  {ctx.Prefix} run … {{{{@file}}}}\n(for Helm: {ctx.Prefix} run helm upgrade --install app ./chart -f {{{{@values.yaml}}}})");

@@ -40,8 +40,7 @@ public sealed class ExportCommand : ICliCommand
 
     public int Execute(CommandContext ctx, string[] args)
     {
-        if (args is not [var path, ..])
-            throw new UsageException($"sudo {ctx.Prefix} export <file>");
+        var path = CliArgs.Only(args, $"sudo {ctx.Prefix} export <file>");
 
         ctx.RequireSudo("export");
 

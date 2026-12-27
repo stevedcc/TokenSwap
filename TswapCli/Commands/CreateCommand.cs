@@ -66,7 +66,7 @@ public sealed class CreateCommand : ICliCommand
     public int Execute(CommandContext ctx, string[] args)
     {
         using var fields = ValueCommandFields.Take(args, () => new UsageException($"{ctx.Prefix} create <name> [length]"), out args);
-        if (args is [])
+        if (args.Length is < 1 or > 2 || args.Any(a => a.StartsWith("--", StringComparison.Ordinal)))
             throw new UsageException($"{ctx.Prefix} create <name> [length]");
         int? given = null;
         if (args.Length >= 2)
