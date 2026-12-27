@@ -157,24 +157,33 @@ internal static class MarkerFill
 
         // 3. Safety net: every marker-shaped match on every line starts exactly where a marker comment starts.
         var starts = markers.Select(m => m.CommentStart).ToHashSet();
-        var at = 0;
-        var lineNumber = 1;
-        foreach (var line in content.Split('\n'))
+        void CheckLine(string line, int at, int lineNumber)
         {
-            // B3a: FillInserted checks only the lines of the markers it fills.
-            if (only is not null && !starts.Any(st => st >= at && st <= at + line.Length))
-            {
-                at += line.Length + 1;
-                lineNumber++;
-                continue;
-            }
             foreach (var regex in new[] { MarkerSyntax.AnyMarker, MarkerSyntax.DottedMarker })
                 foreach (Match m in regex.Matches(line))
                     if (!starts.Contains(at + m.Index))
                         throw new TswapException(
                             $"Line {lineNumber}: '# tswap:' text that isn't a marker comment after a value (inside a value, a second marker in one comment, or a comment on its own line); nothing was filled.");
-            at += line.Length + 1;
-            lineNumber++;
+        }
+        if (only is null)
+        {
+            var at = 0;
+            var lineNumber = 1;
+            foreach (var line in content.Split('\n'))
+            {
+                CheckLine(line, at, lineNumber++);
+                at += line.Length + 1;
+            }
+        }
+        else
+        {
+            // B3a: FillInserted checks only the lines of the markers it fills; #533: their YAML lines, so an existing
+            // marker elsewhere in a file whose only line break is CR is not on them.
+            foreach (var marker in markers)
+            {
+                var at = LineStart(content, marker.CommentStart);
+                CheckLine(content[at..LineEnd(content, marker.CommentStart)], at, marker.Line);
+            }
         }
 
         // 4. Targets.
