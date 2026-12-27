@@ -159,7 +159,7 @@ public sealed class DirectoryOwnerMatcher(IUnixOwnership? ownership = null, Time
     /// #524: over an existing file on Windows this is <c>File.Replace</c> with a backup name, by
     /// <see cref="ReplaceUserFile"/>'s rule: a failure that may have moved the file away deletes nothing, and the
     /// <see cref="IOException"/> says where each copy is. A failure that left the file in place throws as it always did. After
-    /// a replace the backup is deleted, best effort: one that stays holds what the file held before.
+    /// a replace the backup is deleted; one that can't be stays, and <see cref="KeptBackupWarning"/> names it.
     /// </para>
     /// </summary>
     public void WriteAtomic(string path, ReadOnlySpan<byte> bytes, bool keepMode = true)
@@ -200,19 +200,28 @@ public sealed class DirectoryOwnerMatcher(IUnixOwnership? ownership = null, Time
     /// <summary>The system calls of <see cref="WriteAtomic"/>'s Windows path (tests set this matcher's own).</summary>
     internal ReplaceCalls WriteAtomicCalls { get; init; } = ReplaceCalls.Real;
 
+    /// <summary>Told of a backup <see cref="WriteAtomic"/> couldn't delete after a replace (it holds what the file held before).</summary>
+    internal Action<string> KeptBackupWarning { get; init; } = Console.Error.WriteLine;
+
     /// <summary>
     /// <see cref="WriteAtomic"/> over an existing file on Windows. <c>File.Replace</c> keeps the destination's ACLs and
     /// attributes (no symlink-follow concern there: nothing runs as another account). The backup's name ends in
     /// <c>.bak</c>, not <c>.tmp</c>: <see cref="SweepOrphanTempFiles"/> must never delete the only copy of the file.
     /// </summary>
-    private static void ReplaceExisting(string path, string temporary, ReplaceCalls calls)
+    private void ReplaceExisting(string path, string temporary, ReplaceCalls calls)
     {
         var backup = $"{path}.{calls.RandomHex()}.bak";
         var outcome = ReplaceByName(path, temporary, backup, calls, out var error);
         switch (outcome.Status)
         {
             case ReplaceStatus.Replaced:
+                // A second try: a scanner can hold a file that has just been renamed. Also after a replace that finished although
+                // it reported an error: the new version is in place, so the backup has done its work.
+                if (outcome.BackupLeft && !calls.TryDelete(backup))
+                    KeptBackupWarning($"Warning: {path} was written, but tswap couldn't delete {backup}, which holds what it held before. Delete it by hand.");
                 return;
+            case ReplaceStatus.Unchanged when outcome.TemporaryLeft:
+                throw new IOException($"{error!.Message} {path} is unchanged; the version that wasn't saved is left in {temporary}.", error);
             case ReplaceStatus.Unchanged:
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error!);
                 return;
@@ -221,6 +230,10 @@ public sealed class DirectoryOwnerMatcher(IUnixOwnership? ownership = null, Time
                     $"Replacing {path} failed half-way ({error!.Message}), and there is no file at that name now. Nothing was deleted: " +
                     $"what it held before is in {backup}, and the new version is in {temporary}. Rename the one you want back to " +
                     $"{Path.GetFileName(path)}.", error);
+            case ReplaceStatus.Unknown when calls.Probe(path) is ProbeResult.Absent && calls.Probe(backup) is ProbeResult.Absent:
+                throw new IOException(
+                    $"Replacing {path} failed ({error!.Message}): the file is gone, and there is no copy of what it held before. " +
+                    $"Nothing was deleted by tswap: the new version is in {temporary}.", error);
             default:
                 throw new IOException(
                     $"Replacing {path} failed ({error!.Message}), and tswap can't tell which copy is where. Nothing was deleted: " +

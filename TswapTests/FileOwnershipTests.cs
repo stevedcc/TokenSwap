@@ -606,7 +606,9 @@ public sealed class WriteAtomicWindowsTests : IDisposable
     private string Backup => _target + ".000000000002.bak";
     private string[] Names() => [.. Directory.GetFiles(_dir).Select(Path.GetFileName).Order(StringComparer.Ordinal)!];
     private static IOException Win32(int code) => new($"Win32 {code}", unchecked((int)0x80070000) | code);
-    private void Write(FakeReplaceCalls calls) => new DirectoryOwnerMatcher { WriteAtomicCalls = calls }.WriteAtomic(_target, After);
+    private readonly List<string> _warned = [];
+    private void Write(FakeReplaceCalls calls) =>
+        new DirectoryOwnerMatcher { WriteAtomicCalls = calls, KeptBackupWarning = _warned.Add }.WriteAtomic(_target, After);
 
     [Fact]
     public void Success_ReplacesAndLeavesNoOtherFile()
@@ -614,6 +616,7 @@ public sealed class WriteAtomicWindowsTests : IDisposable
         Write(new FakeReplaceCalls { WindowsPath = true });
         Assert.Equal(After, File.ReadAllBytes(_target));
         Assert.Equal(["config.json"], Names());
+        Assert.Empty(_warned);
     }
 
     [Fact]
@@ -681,8 +684,7 @@ public sealed class WriteAtomicWindowsTests : IDisposable
             },
         }));
         Assert.Equal(After, File.ReadAllBytes(Temporary));
-        Assert.Contains(Temporary, ex.Message);
-        Assert.Contains("Nothing was deleted", ex.Message);
+        Assert.Contains($"the file is gone, and there is no copy of what it held before. Nothing was deleted by tswap: the new version is in {Temporary}.", ex.Message);
     }
 
     [Fact]
@@ -700,11 +702,42 @@ public sealed class WriteAtomicWindowsTests : IDisposable
     }
 
     [Fact]
-    public void ABackupThatCantBeDeleted_IsStillASuccess()
+    public void ABackupThatCantBeDeleted_IsASuccess_AndIsNamed()
     {
         Write(new FakeReplaceCalls { WindowsPath = true, OnDelete = _ => false });
         Assert.Equal(After, File.ReadAllBytes(_target));
         Assert.Equal(Before, File.ReadAllBytes(Backup));
+        Assert.Equal([$"Warning: {_target} was written, but tswap couldn't delete {Backup}, which holds what it held before. Delete it by hand."], _warned);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AReplaceThatFinishedDespiteItsError_IsASuccess_AndItsBackupGoesOrIsNamed(bool deletable)
+    {
+        Write(new FakeReplaceCalls
+        {
+            WindowsPath = true,
+            OnReplace = (source, target, backup) =>
+            {
+                File.Move(target, backup);
+                File.Move(source, target);
+                throw Win32(5);
+            },
+            OnDelete = _ => deletable ? null : false,
+        });
+        Assert.Equal(After, File.ReadAllBytes(_target));
+        Assert.Equal(!deletable, File.Exists(Backup));
+        Assert.Equal(deletable ? 0 : 1, _warned.Count);
+    }
+
+    [Fact]
+    public void ATemporaryThatCantBeDeleted_IsNamed()
+    {
+        var ex = Assert.Throws<IOException>(() =>
+            Write(new FakeReplaceCalls { WindowsPath = true, OnReplace = (_, _, _) => throw Win32(32), OnDelete = _ => false }));
+        Assert.Equal(Before, File.ReadAllBytes(_target));
+        Assert.Contains($"{_target} is unchanged; the version that wasn't saved is left in {Temporary}.", ex.Message);
     }
 
     /// <summary>The orphan sweep of a later durable write removes old <c>.tmp</c> files; the kept original isn't one.</summary>
@@ -732,8 +765,6 @@ public sealed class WriteAtomicWindowsTests : IDisposable
     [WindowsFact]
     public void TheRealReplace_KeepsAttributes_AndLeavesNoOtherFile()
     {
-        if (!OperatingSystem.IsWindows())
-            return;
         File.SetAttributes(_target, File.GetAttributes(_target) | FileAttributes.Hidden);
         new DirectoryOwnerMatcher().WriteAtomic(_target, After);
         Assert.Equal(After, File.ReadAllBytes(_target));
@@ -744,10 +775,8 @@ public sealed class WriteAtomicWindowsTests : IDisposable
     [WindowsFact]
     public void TheRealReplace_OfAFileHeldOpen_LeavesItInPlace()
     {
-        if (!OperatingSystem.IsWindows())
-            return;
         using (new FileStream(_target, FileMode.Open, FileAccess.Read, FileShare.None))
-            Assert.ThrowsAny<Exception>(() => new DirectoryOwnerMatcher().WriteAtomic(_target, After));
+            Assert.Throws<IOException>(() => new DirectoryOwnerMatcher().WriteAtomic(_target, After));
         Assert.Equal(Before, File.ReadAllBytes(_target));
         Assert.Equal(["config.json"], Names());
     }
