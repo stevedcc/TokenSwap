@@ -12,8 +12,7 @@ public sealed class RedactCommand : ICliCommand
 
     public int Execute(CommandContext ctx, string[] args)
     {
-        if (args is not [var filePath, ..])
-            throw new UsageException($"{ctx.Prefix} redact <file>");
+        var filePath = CliArgs.Only(args, $"{ctx.Prefix} redact <file>");
 
         if (!File.Exists(filePath))
             throw new TswapException($"File not found: {filePath}");

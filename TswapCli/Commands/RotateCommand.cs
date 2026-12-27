@@ -18,7 +18,7 @@ public sealed class RotateCommand : ICliCommand
     public int Execute(CommandContext ctx, string[] args)
     {
         using var fields = ValueCommandFields.Take(args, () => new UsageException($"{ctx.Prefix} rotate <name> [length]"), out args);
-        if (args.Length is < 1 or > 2 || args[0].StartsWith("--"))
+        if (args.Length is < 1 or > 2 || args.Any(a => a.StartsWith("--", StringComparison.Ordinal)))
             throw new UsageException($"{ctx.Prefix} rotate <name> [length]");
         var name = args[0];
         int? given = null;

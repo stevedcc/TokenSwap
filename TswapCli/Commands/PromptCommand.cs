@@ -12,6 +12,7 @@ public sealed class PromptCommand : ICliCommand
 
     public int Execute(CommandContext ctx, string[] args)
     {
+        CliArgs.None(args, $"{ctx.Prefix} prompt");
         ctx.Console.Out.WriteLine(Prompt.GetText(ctx.Prefix));
         return 0;
     }

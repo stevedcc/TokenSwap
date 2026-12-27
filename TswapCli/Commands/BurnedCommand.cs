@@ -14,6 +14,7 @@ public sealed class BurnedCommand : ICliCommand
     public int Execute(CommandContext ctx, string[] args)
     {
         var json = JsonFlag.Consume(ref args);
+        CliArgs.None(args, $"{ctx.Prefix} burned [--json]");
 
         var config = ctx.Storage.LoadConfig();
         var key = ctx.Unlock(config, warnIfNoTouch: false);

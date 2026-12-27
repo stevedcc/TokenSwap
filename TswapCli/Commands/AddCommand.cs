@@ -12,8 +12,7 @@ public sealed class AddCommand : ICliCommand
     public int Execute(CommandContext ctx, string[] args)
     {
         using var fields = ValueCommandFields.Take(args, () => new UsageException($"{ctx.Prefix} add <name>"), out args);
-        if (args is not [var name, ..])
-            throw new UsageException($"{ctx.Prefix} add <name>");
+        var name = CliArgs.Only(args, $"{ctx.Prefix} add <name>");
 
         Validation.ValidateName(name);
         ctx.RequireSudo("add");

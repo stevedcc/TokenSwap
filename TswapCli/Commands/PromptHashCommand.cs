@@ -12,6 +12,7 @@ public sealed class PromptHashCommand : ICliCommand
 
     public int Execute(CommandContext ctx, string[] args)
     {
+        CliArgs.None(args, $"{ctx.Prefix} prompt-hash");
         ctx.Console.Out.WriteLine(Prompt.GetHash(ctx.Prefix));
         return 0;
     }

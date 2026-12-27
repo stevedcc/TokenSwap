@@ -12,8 +12,7 @@ public sealed class GetCommand : ICliCommand
 
     public int Execute(CommandContext ctx, string[] args)
     {
-        if (args is not [var name, ..])
-            throw new UsageException($"{ctx.Prefix} get <name>");
+        var name = CliArgs.Only(args, $"{ctx.Prefix} get <name>");
 
         Validation.ValidateName(name);
         ctx.RequireSudo("get");

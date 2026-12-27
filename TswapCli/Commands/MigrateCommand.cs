@@ -17,6 +17,8 @@ public sealed class MigrateCommand : ICliCommand
         // Brief T6 decision 8: the record store conversion.
         if (args.Contains("--to-records") || args.Contains("--vault-dir"))
             return RecordMigration.Run(ctx, args);
+        // #503: '--to-record' must not run the other migration.
+        CliArgs.None(args, $"{ctx.Prefix} migrate [--to-records [--vault-dir <dir>]]");
 
         var c = ctx.Console;
 
