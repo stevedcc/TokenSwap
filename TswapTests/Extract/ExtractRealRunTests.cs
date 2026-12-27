@@ -87,6 +87,41 @@ public sealed class ExtractRealRunTests : IDisposable
         NoValue(run, "converts", "single-Zq9-value", "ghp_abcdefghijklmnopqrstuvwxyz0123456789", "https://ntfy.sh/our-team-Zq9");
     }
 
+    /// <summary>#536: a new secret never takes the name of a marker already in the inputs, so a dangling one stays dangling.</summary>
+    [Theory]
+    [InlineData("a.yaml", "old: \"\"  # tswap: a-password\npassword: hunter2-Zq9\n", null)]
+    [InlineData("a.yaml", "old: \"\"  # tswap: a-password:plain\npassword: hunter2-Zq9\n", null)]
+    [InlineData("a.yaml", "old: \"\"  # tswap: a-password.user\npassword: hunter2-Zq9\n", null)]
+    [InlineData("a.yaml", "password: hunter2-Zq9\n", "old: \"\"  #tswap:a-password\n")]
+    [InlineData("a.json", "{\"old\": \"# tswap: a-password:json\", \"password\": \"hunter2-Zq9\"}", null)]
+    [InlineData("a.json", "{\"old\": \"\\u0023 tswap: a-password:json\", \"password\": \"hunter2-Zq9\"}", null)]
+    public void ANewName_IsNeverADanglingMarkersName(string file, string content, string? other)
+    {
+        using var f = new ScanFixture();
+        var path = f.Write(file, content);
+        string[] files = [file];
+        if (other is not null)
+        {
+            f.Write("z.yaml", other);
+            files = [file, "z.yaml"];
+        }
+
+        var run = f.Run(files);
+
+        Assert.True(run.Exit == 0, run.Err);
+        Assert.Equal(["a-password-2"], Names(f));
+        Assert.Contains("# tswap: a-password-2", File.ReadAllText(path));
+        NoValue(run, "dangling");
+        if (other is null && !content.Contains(".user", StringComparison.Ordinal) && !content.Contains("u0023", StringComparison.Ordinal))
+        {
+            var check = f.Machine.Run("", "check", path);
+            Assert.Equal(1, check.Exit);
+            Assert.Contains("a-password", check.Out);
+            Assert.Contains("NOT FOUND", check.Out);
+            Assert.Contains("1 ok, 0 warning(s), 1 missing", check.Out);
+        }
+    }
+
     [Fact]
     public void Rerun_IsIdempotent()
     {

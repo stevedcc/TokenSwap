@@ -1305,7 +1305,8 @@ advised to move to `stringData` with a JSON marker (`"key": "# tswap: NAME:json"
 **Reuse.** A value already in the vault keeps its secret's name: `-> NAME (already in the vault)`, or
 `-> NAME:previous (already in the vault as the value before NAME's last rotation)` for the value a rotation replaced,
 with `burned: rotate it` when that secret is burned. A value a merge set aside on a secret is left in place, not
-stored (see `tswap conflicts NAME`). A new name never takes one the vault already holds (`-2`, `-3`, …). A value
+stored (see `tswap conflicts NAME`). A new name never takes one the vault already holds, nor one that a
+marker in the files read already names (`-2`, `-3`, …): a marker whose secret is missing stays missing. A value
 anywhere in the files equal to one the vault holds or the run stores is converted even under a key with no secret
 word, and a key holding one is printed as `[key]`. A value shorter than 8 characters or made only of digits (`-30`,
 `3.5`, `5432`) is not converted on that match alone: a repeat of it with nothing else to convert it (no secret word,
