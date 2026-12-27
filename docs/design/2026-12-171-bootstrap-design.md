@@ -1883,7 +1883,7 @@ the redacted path and adds the within-run suffixes; B3 adds reuse from the vault
   untruncated (redacted) name.
 
 **Collisions:** a name the vault or this run already holds for another value gets `-2`, `-3`, and so on, in file
-order.
+order. So does a name that a marker in the files read already names (#536), whether or not its secret exists.
 
 **Dedupe.**
 

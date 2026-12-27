@@ -1,4 +1,5 @@
 using SecretLocator;
+using TswapCore.Markers;
 
 namespace TswapCore.Extract;
 
@@ -298,6 +299,7 @@ public static class ExtractScan
         var items = new List<ExtractItem>();
         var names = new Dictionary<string, Named>(StringComparer.Ordinal);
         var taken = new HashSet<string>(vault.LiveNames, StringComparer.Ordinal);
+        AddMarkerNames(collected.Entries, taken);
         var byEntry = new Dictionary<InputEntry, ScannedFile>();
         foreach (var entry in collected.Entries)
             byEntry[entry] = new ScannedFile(entry, OutputRedaction.Path(entry.DisplayPath), "not-read");
@@ -379,7 +381,7 @@ public static class ExtractScan
                         : redaction.NameParts(r.Path, r.Scalar?.PairName);
                     RedactedText name;
                     var collision = 1;
-                    // D3.3: the collision check starts with the vault's live names.
+                    // D3.3: the collision check starts with the vault's live names, and the markers' (#536).
                     do
                         name = ExtractNaming.Name(prefix, r.Document, keyParts, collision++, redaction);
                     while (!taken.Add(Plain(name)));
@@ -694,6 +696,27 @@ public static class ExtractScan
             attached.Reused = null;
             items[at] = attached;
             verdicts[k] = v with { Item = attached };
+        }
+    }
+
+    /// <summary>
+    /// #536: the names the markers in the files read already hold, so that no new secret takes one: a marker whose secret is
+    /// missing would become live with an unrelated value. From the text (every form <c>apply</c> and <c>run</c> can match),
+    /// and for JSON also from the decoded strings, where a marker can be written with escapes.
+    /// </summary>
+    private static void AddMarkerNames(IEnumerable<InputEntry> entries, HashSet<string> names)
+    {
+        foreach (var entry in entries)
+        {
+            if (!entry.Read)
+                continue;
+            if ((entry.YamlText ?? entry.JsonText) is { } text)
+                MarkerSyntax.AddNames(text, names);
+            if (entry.JsonText is null)
+                continue;
+            foreach (var scalar in entry.Result!.Scalars)
+                if (scalar.Value is { } value)
+                    MarkerSyntax.AddNames(value, names);
         }
     }
 

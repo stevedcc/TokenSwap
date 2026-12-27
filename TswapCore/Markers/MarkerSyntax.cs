@@ -32,6 +32,19 @@ public static class MarkerSyntax
     /// <summary>The design's marker-shaped text: the prefix alone.</summary>
     internal static readonly Regex MarkerShaped = new(@"#\s*tswap\s*:");
 
+    // #536: the name after a marker's prefix, whatever follows it (a bad marker's too), over a whole text. The
+    // same white space as AnyMarker, line breaks included: a decoded JSON string or a stray CR can put one inside a marker.
+    // Over raw text this can also take a name from the next line, which only costs a new secret that name.
+    private static readonly Regex MarkerName = new(@"#\s*tswap\s*:\s*(?<name>[a-zA-Z0-9_-]+)",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    /// <summary>#536: adds the name of every marker in <paramref name="text"/> to <paramref name="names"/>, well-formed or not.</summary>
+    internal static void AddNames(string text, ISet<string> names)
+    {
+        for (var m = MarkerName.Match(text); m.Success; m = m.NextMatch())
+            names.Add(m.Groups["name"].Value);
+    }
+
     internal const string EmptyPartReason = "Every ':' must be followed by a suffix or a word.";
     internal const string SuffixOutOfPlaceReason = "One suffix at most, right after the name.";
     internal const string RepeatedWordReason = "Each word may appear once.";
