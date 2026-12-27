@@ -100,7 +100,8 @@ public sealed class BrokerContainerGateEndToEndTests : IClassFixture<TswapBinary
 
     /// <summary>
     /// Sends <paramref name="request"/> and reads until the broker closes. A gate refusal can close the connection
-    /// before the request is written (EPIPE/ECONNRESET on the send): that is zero response bytes too.
+    /// before the request is written (EPIPE, ECONNRESET or, seen on macOS, ENOTCONN on the send): that is zero
+    /// response bytes too. The seam tests below run on macOS as well.
     /// </summary>
     internal static async Task<byte[]> ExchangeAsync(Socket socket, string request)
     {
@@ -108,7 +109,7 @@ public sealed class BrokerContainerGateEndToEndTests : IClassFixture<TswapBinary
         {
             await socket.SendAsync(Encoding.ASCII.GetBytes(request));
         }
-        catch (SocketException ex) when (ex.SocketErrorCode is SocketError.Shutdown or SocketError.ConnectionReset)
+        catch (SocketException ex) when (ex.SocketErrorCode is SocketError.Shutdown or SocketError.ConnectionReset or SocketError.NotConnected)
         {
             return [];
         }
@@ -122,8 +123,9 @@ public sealed class BrokerContainerGateEndToEndTests : IClassFixture<TswapBinary
             {
                 n = await socket.ReceiveAsync(buffer, SocketFlags.None, guard.Token);
             }
-            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionReset)
+            catch (SocketException ex) when (ex.SocketErrorCode is SocketError.ConnectionReset or SocketError.NotConnected)
             {
+                // ENOTCONN: after a successful connect it can only be the same close (seen on sends only so far).
                 break;
             }
             if (n == 0)

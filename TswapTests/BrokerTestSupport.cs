@@ -443,9 +443,9 @@ public sealed class BrokerHarness : IAsyncDisposable
         {
             await client.SendAsync(Encoding.Latin1.GetBytes(request));
         }
-        catch (SocketException ex) when (ex.SocketErrorCode is SocketError.Shutdown or SocketError.ConnectionReset)
+        catch (SocketException ex) when (ex.SocketErrorCode is SocketError.Shutdown or SocketError.ConnectionReset or SocketError.NotConnected)
         {
-            // EPIPE/ECONNRESET: the broker refused the connection at accept and closed it before the request was
+            // EPIPE/ECONNRESET, or ENOTCONN (seen on macOS): the broker refused the connection at accept and closed it before the request was
             // written. Nothing was answered: zero bytes, the same outcome as a close after the write.
             return [];
         }
@@ -459,8 +459,9 @@ public sealed class BrokerHarness : IAsyncDisposable
             {
                 n = await client.ReceiveAsync(buffer, SocketFlags.None, guard.Token);
             }
-            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionReset)
+            catch (SocketException ex) when (ex.SocketErrorCode is SocketError.ConnectionReset or SocketError.NotConnected)
             {
+                // ENOTCONN: after a successful connect it can only be the same close (seen on sends only so far).
                 break;
             }
             if (n == 0)
