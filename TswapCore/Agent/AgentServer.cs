@@ -294,12 +294,14 @@ public sealed partial class AgentServer : IAsyncDisposable
     }
 
     /// <summary>
-    /// True when the agent has stopped or its timeout has ended (<see cref="TimeoutBound"/>); in the second case it
-    /// stops now, as the timer would have (which may not have fired yet after a suspend).
+    /// True when the agent has begun to stop or its timeout has ended (<see cref="TimeoutBound"/>); in the second case
+    /// it stops now, as the timer would have (which may not have fired yet after a suspend). It asks
+    /// <see cref="_stopState"/>, which <see cref="BeginStop"/> sets first: <see cref="_stopping"/> is cancelled last, and
+    /// an unlock that got the gate in between would still start.
     /// </summary>
     private bool StopIfPastDeadline()
     {
-        if (_stopping.IsCancellationRequested)
+        if (Volatile.Read(ref _stopState) != 0)
             return true;
         if (_timeout is not { Ended: true })
             return false;

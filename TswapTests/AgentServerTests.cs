@@ -784,6 +784,51 @@ public class AgentServerTests : IAsyncLifetime
         }
     }
 
+    /// <summary>
+    /// A stop that has begun but not finished: while it disposes the held password, the unlock in UnlockVault returns
+    /// its key and gives the gate to the one waiting. Neither may answer with a key, and the second may not start.
+    /// </summary>
+    [UnixFact]
+    public async Task OnceStoppingHasBegun_NoUnlockStarts_AndNoKeyIsSent()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        _h.Unlock = () => { entered.TrySetResult(); release.Wait(); return _h.Key.ToArray(); };
+        var queued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<AgentResponse?>? running = null, waiting = null;
+        var answeredDuringTheStop = false;
+        var held = new OnDispose(() =>
+        {
+            release.Set();
+            answeredDuringTheStop = Task.WaitAll([running!, waiting!], TimeSpan.FromSeconds(30));
+        });
+        try
+        {
+            var server = await _h.StartAsync(_h.Options() with { Held = held });
+            running = _h.RawAsync(AgentOp.Unlock);
+            await entered.Task;
+            AgentServer.UnlockQueuedObserver = () => queued.TrySetResult();
+            waiting = _h.RawAsync(AgentOp.Unlock);
+            await queued.Task;
+
+            await Task.Run(server.StopAsync);
+
+            Assert.True(answeredDuringTheStop);
+            Assert.Equal(AgentStatus.Expired, (await running)?.Status);
+            Assert.Equal(AgentStatus.Expired, (await waiting)?.Status);
+            Assert.Equal(1, _h.UnlockCalls);
+        }
+        finally
+        {
+            release.Set();
+        }
+    }
+
+    private sealed class OnDispose(Action action) : IDisposable
+    {
+        public void Dispose() => action();
+    }
+
     [UnixFact]
     public async Task SeventeenthConnection_ClosedAtAccept()
     {
