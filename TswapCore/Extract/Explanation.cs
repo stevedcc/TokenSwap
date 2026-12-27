@@ -40,6 +40,9 @@ public sealed record Explanation(RuleHits Hits, IReadOnlyList<RedactedText> KeyW
     /// <summary>The final review's fix 2: a setting the demotion revived by a vault value: the secret's name, rendered.</summary>
     public RedactedText? RevivedByVault { get; init; }
 
+    /// <summary>#580: a suggestion chosen with <c>--convert</c> by its ID: its hits are the suggestion's own, so they don't say it.</summary>
+    public bool ChosenByConvert { get; init; }
+
     /// <summary>The K-only silencer that silenced the value (<see cref="Silencers"/>), or null.</summary>
     public string? Silencer { get; init; }
 
@@ -113,7 +116,7 @@ public sealed record Explanation(RuleHits Hits, IReadOnlyList<RedactedText> KeyW
 
     private static readonly Dictionary<string, string> BasisTexts = new(StringComparer.Ordinal)
     {
-        [Bases.Setting] = "kept as a setting (a setting word in the key and a setting's shape)",
+        [Bases.Setting] = "read as a setting (a setting word in the key and a setting's shape)",
         [Bases.Comment] = "a secret's shape or a capability URL in the comment",
         [Bases.Elsewhere] = "holds a value this run or the vault stores",
         [Bases.EmbeddedConfig] = "a text block that reads as configuration, with a key that may name a secret",
@@ -175,7 +178,7 @@ public sealed record Explanation(RuleHits Hits, IReadOnlyList<RedactedText> KeyW
             if (EqualTo is null && EqualToVault is null)
                 Clause("equal to a stored value");
         }
-        if (Hits.HasFlag(RuleHits.Chosen))
+        if (Hits.HasFlag(RuleHits.Chosen) || ChosenByConvert)
             Clause("chosen with --convert");
         if (RevivedBy is { } by)
             Clause("revived from a setting: holds the value at ", by.Path, $":{by.Line}:{by.Column}");
