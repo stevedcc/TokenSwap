@@ -143,6 +143,20 @@ public sealed class ExtractPlanTests
         using var f = new ScanFixture();
         var plan = Scan(f, "password: 1,000\n");
         Assert.Equal([("left-in-place", ItemReasons.StyleNotExact)], Items(plan));
+        Assert.Null(PlainType(plan, "a-password")); // #531: nothing of this run is filled plain
+    }
+
+    /// <summary>#533: a file whose only line break is CR, with a marker already on another line.</summary>
+    [Theory]
+    [InlineData("\r")]
+    [InlineData("\r\n")]
+    [InlineData("\n")]
+    public void AnExistingMarkerOnAnotherLine_AnyLineBreak(string nl)
+    {
+        using var f = new ScanFixture();
+        var plan = Scan(f, $"user: \"\"  # tswap: db-user{nl}password: Zq9-cr{nl}");
+        Assert.Equal("", plan.Run.Err);
+        Assert.Equal($"user: \"\"  # tswap: db-user{nl}password: \"\"  # tswap: a-password:plain{nl}", Rewritten(plan));
     }
 
     [Fact]

@@ -210,6 +210,18 @@ public static class ExtractFields
     }
 
     /// <summary>
+    /// #531: after D7's trial, a planned <c>plain-type</c> whose every plain occurrence was refused (a number-shaped
+    /// string, a file too long to rewrite) is dropped: no marker of this run fills it plain.
+    /// </summary>
+    internal static void DropUnusedPlainTypes(List<PlannedRecord> records, IReadOnlyList<ExtractItem> items)
+    {
+        var used = items.Where(IsPlain).Select(i => i.SecretName).ToHashSet(StringComparer.Ordinal);
+        for (var i = 0; i < records.Count; i++)
+            if (!used.Contains(records[i].Name) && records[i].Edits.Any(e => e.Name == FieldRules.PlainTypeField))
+                records[i] = records[i] with { Edits = [.. records[i].Edits.Where(e => e.Name != FieldRules.PlainTypeField)] };
+    }
+
+    /// <summary>
     /// D6's caps trial: <see cref="FieldEdits.Apply"/>, pure, caps on; a cap refusal is false (its text dropped). A field
     /// rule refusal can't happen after D6's own checks, so it is an internal error.
     /// </summary>

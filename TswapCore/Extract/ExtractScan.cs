@@ -431,6 +431,7 @@ public static class ExtractScan
             }
             // D7: the plan, its trial fill and D9's verification.
             var rewrites = ExtractPlan.Build(items, fields.Records, vault);
+            ExtractFields.DropUnusedPlainTypes(fields.Records, items);
             // D8: a stored or planned value elsewhere in a YAML file; then the items in report order (file, line, column).
             ElsewhereScan.Run(items, collected.Entries, byEntry, vault, planned, redaction);
             // Brief B5c D3 (GLM r1 I7): an elsewhere item on a split env entry replaces its suspicious value item.

@@ -206,7 +206,7 @@ internal sealed class ExtractCommand : ICliCommand
 
     /// <summary>
     /// D1, after the vault commit (GLM C1, MiMo F3, controller ruling on MiMo r4 F1): the writer and the view disposed, the
-    /// files written (D10), the held lines flushed, the report rendered again and printed. Any exception from here is
+    /// held lines flushed, the files written (D10; also when that flush fails, #532), the report rendered again and printed. Any exception from here is
     /// caught here, never by T72b's wrapper: exit 3 and <see cref="ExtractWrite.PartialLine"/> on stderr, then step 10's
     /// report only when nothing was printed, the failure was not in writing stdout, and every planned file was rewritten.
     /// </summary>
@@ -215,6 +215,7 @@ internal sealed class ExtractCommand : ICliCommand
     {
         var writes = new List<FileWrite>();
         var printing = false;
+        Exception? flushFailure = null;
         try
         {
             try
@@ -232,12 +233,18 @@ internal sealed class ExtractCommand : ICliCommand
                 {
                     FlushAll(ctx, held, opened, matcher);
                 }
+                catch (Exception e)
+                {
+                    flushFailure = e; // #532: the vault holds the values, so the files are written first.
+                }
                 finally
                 {
                     opened?.Dispose();
                 }
             }
             ExtractWrite.WriteFiles(result.Rewrites, Facts, writes);
+            if (flushFailure is not null)
+                throw flushFailure; // the notices weren't all shown: exit 3, below
             var final = Apply(result, writes);
             var report = Render(final, json, new Rendering(true, writes.ToDictionary(w => w.Rewrite.File.Entry))
                 { RedactName = matcher.RedactName, Verbose = ctx.Verbose }, 2);

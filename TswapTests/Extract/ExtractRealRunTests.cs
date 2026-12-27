@@ -628,6 +628,33 @@ public sealed class ExtractRealRunTests : IDisposable
         public void SetForeground(ConsoleColor colour) => inner.SetForeground(colour);
     }
 
+    /// <summary>A console whose stderr throws once <see cref="Closed"/>.</summary>
+    private sealed class StderrClosedAfterCommit(FakeConsole inner, string file) : IConsole
+    {
+        public bool Closed { get; set; }
+        /// <summary>The file's text when stderr was first used after closing.</summary>
+        public string? FileAtFirstUse { get; private set; }
+        public TextWriter Out => inner.Out;
+        public TextWriter Error
+        {
+            get
+            {
+                if (!Closed)
+                    return inner.Error;
+                FileAtFirstUse ??= File.ReadAllText(file);
+                return new ThrowingOut();
+            }
+        }
+        public TextReader In => inner.In;
+        public bool IsInputRedirected => inner.IsInputRedirected;
+        public bool IsOutputRedirected => inner.IsOutputRedirected;
+        public string? ReadLine() => inner.ReadLine();
+        public string ReadPassword(TextWriter? echo = null) => inner.ReadPassword(echo);
+        public string? ReadLineWithoutEcho() => inner.ReadLineWithoutEcho();
+        public void ResetColor() => inner.ResetColor();
+        public void SetForeground(ConsoleColor colour) => inner.SetForeground(colour);
+    }
+
     [Fact]
     public void StdoutFails_AfterCommit()
     {
@@ -642,6 +669,27 @@ public sealed class ExtractRealRunTests : IDisposable
         Assert.Contains(ExtractWrite.PartialLine(1, 1, 1), console.ErrorText.ReplaceLineEndings("\n"));
         Assert.DoesNotContain("nothing was changed", console.ErrorText);
         Assert.Equal("password: \"\"  # tswap: a-password:plain\n", File.ReadAllText(path));
+    }
+
+    /// <summary>#532: stderr closed after the commit: the held notice can't be shown, but the file is still rewritten.</summary>
+    [Fact]
+    public void StderrFails_AfterCommit_TheFilesAreStillWritten()
+    {
+        using var f = new ScanFixture();
+        ExtractVaultTests.SetAsideOn(f, "db-pass", aside: "hunter2-aside", current: "hunter2-current"); // a notice to flush
+        var path = f.Write("a.yaml", "password: " + Pw + "\n");
+        using var seam = new RulesSeams(RulesSeams.Fake(f.Rules, f.Platform), f.Calls);
+        var console = new FakeConsole("");
+        var broken = new StderrClosedAfterCommit(console, path);
+        string[] args = ["extract", "a.yaml"];
+        int exit;
+        using (FakeVaultWriter.Arm(w => new FakeVaultWriter(w) { AfterCommit = () => broken.Closed = true }))
+            exit = CliRunner.Run(f.Machine.Context(console, args) with { Console = broken, ElevationLookup = () => false }, args);
+
+        Assert.Equal("password: " + Pw + "\n", broken.FileAtFirstUse); // the flush failed, before any file was written
+        Assert.Equal(3, exit);
+        Assert.Equal("password: \"\"  # tswap: a-password:plain\n", File.ReadAllText(path));
+        Assert.Contains("password -> a-password (new)", console.OutText);
     }
 
     [Fact]
