@@ -198,10 +198,10 @@ public sealed class FingerprintScanner
 
     /// <summary>
     /// What one scan of a stream leaves for the next: the window, its prefix hashes and whitespace
-    /// counts, its hits (before the per-start deduplication, each with its view and entry length), and the pending
+    /// counts, its hits (after the per-start deduplication, before the whole-token filter, each with its view and entry length), and the pending
     /// point <see cref="PendingFrom(ReadOnlySpan{char}, ScanState?)"/> returned for it. A streaming redactor's next
-    /// window usually continues it up to <c>held</c> (the last window without a trailing <c>\r</c>); when it does
-    /// (checked on the text, character by character), that part is neither hashed nor scanned again. Not thread-safe: one per stream (the stream matcher keeps one per thread).
+    /// window usually starts with a part of it (its held end); what the two have in common (compared as text; without a
+    /// trailing <c>\r</c>) is neither hashed nor scanned again, but for its last <see cref="MaxRawLength"/> characters (#547). Not thread-safe: one per stream (the stream matcher keeps one per thread).
     /// It holds the last window's text, i.e. output, until the next scan replaces it.
     /// </summary>
     public sealed class ScanState
@@ -211,6 +211,15 @@ public sealed class FingerprintScanner
         internal int[] Counts = [];
         internal List<ScanHit> Hits = [];
         internal int Pending = -1;
+
+        /// <summary>#547, for tests: the first start the last scan walked.</summary>
+        internal int WalkedFrom;
+
+        /// <summary>
+        /// #547: where the next window is expected to start in the last one, when another matcher holds more than the
+        /// scanner's own <see cref="PendingFrom(ReadOnlySpan{char}, ScanState?)"/>. A guess: the text is compared.
+        /// </summary>
+        public void ExpectFrom(int start) => Pending = start;
 
         /// <summary>Forgets the last window (its text and arrays), so nothing of the output stays behind.</summary>
         public void Clear()
@@ -246,15 +255,36 @@ public sealed class FingerprintScanner
         if (text.Length == 0 || _candidates.Count == 0)
             return;
 
-        // The carried part: the previous window from its pending point up to held, if this window starts with it.
-        // Brief T65 (#434): a trailing \r is never carried; the next window decides it (it may be the \r of a \r\n,
-        // which a view hit ending at it took for a whole line break).
-        var carried = 0;
-        var held = state is null ? 0 : state.Text.Length - (state.Text.EndsWith('\r') ? 1 : 0);
-        if (state is { Pending: >= 0 } && state.Pending <= held
-            && held - state.Pending <= text.Length
-            && text[..(held - state.Pending)].SequenceEqual(state.Text.AsSpan(state.Pending, held - state.Pending)))
-            carried = held - state.Pending;
+        // The carried part: what this window has in common with the previous one, read from where this one starts in it.
+        // #547: that is the pending point, or the previous window's start when another matcher held all of it; the text
+        // is compared, so a wrong guess costs a scan and never a hit. Brief T65 (#434): a \r at the end of it is never
+        // carried: what follows it decides it (it may be the \r of a \r\n, which a view hit ending at it took for a
+        // whole line break).
+        int origin = 0, carried = 0;
+        if (state is { Text.Length: > 0 })
+        {
+            carried = Common(text, state.Text);
+            // Never from between a \r and its \n: the previous window read the two as one break, this one has a lone \n.
+            if (state.Pending > 0 && state.Pending < state.Text.Length
+                && !(state.Text[state.Pending] == '\n' && state.Text[state.Pending - 1] == '\r')
+                && Common(text, state.Text.AsSpan(state.Pending)) is var other && other > carried)
+                (origin, carried) = (state.Pending, other);
+        }
+        var held = origin + carried;
+
+        static int Common(ReadOnlySpan<char> text, ReadOnlySpan<char> previous)
+        {
+            var common = text.CommonPrefixLength(previous);
+            return common > 0 && previous[common - 1] == '\r' ? common - 1 : common;
+        }
+
+        // #547: a hit the previous window didn't have ends at or after carried and is at most MaxRawLength long, so no
+        // start before this can give one; the starts before it are not walked again. Never between a \r and its \n.
+        var from = Math.Max(0, carried - MaxRawLength);
+        if (from > 0 && text[from] == '\n' && text[from - 1] == '\r')
+            from--;
+        if (state is not null)
+            state.WalkedFrom = from;
 
         var found = new FoundHits();
         var prefix = ArrayPool<ulong>.Shared.Rent(text.Length + 1);
@@ -266,12 +296,12 @@ public sealed class FingerprintScanner
             {
                 // Hashes and counts keep the previous window's origin: a window's hash and count are
                 // differences, so any common origin gives the same values.
-                state!.Prefix.AsSpan(state.Pending, carried + 1).CopyTo(prefix);
+                state!.Prefix.AsSpan(origin, carried + 1).CopyTo(prefix);
                 if (counts is not null)
-                    state.Counts.AsSpan(state.Pending, carried + 1).CopyTo(counts);
+                    state.Counts.AsSpan(origin, carried + 1).CopyTo(counts);
                 foreach (var hit in state.Hits)
-                    if (hit.Hit.Start >= state.Pending && hit.Hit.Start + hit.Hit.Length <= held)
-                        found.Items.Add(hit with { Hit = hit.Hit with { Start = hit.Hit.Start - state.Pending } });
+                    if (hit.Hit.Start >= origin && hit.Hit.Start + hit.Hit.Length <= held)
+                        found.Items.Add(hit with { Hit = hit.Hit with { Start = hit.Hit.Start - origin } });
             }
             else
             {
@@ -287,34 +317,37 @@ public sealed class FingerprintScanner
             // Each hit carries its view's index: 0 raw, 1 folded (the whitespace-run hits of TryFoldedWhitespaceRun
             // too), 2 unfolded, 3 every break as \n, 4 as \r\n, 5 as \r (brief T65, #434), the order they are scanned.
             if (_runLengths.Length > 0)
-                ScanRuns(text, prefix, b, carried, found);
+                ScanRuns(text, prefix, b, from, carried, found);
             if (_freeShapes.Length > 0)
             {
                 found.View = 0;
-                ScanFree(text, prefix, counts!, b, carried, rawStart: null, rawEnd: null, found);
-                if (LineEndingViews.HasCrLf(text))
+                ScanFree(text, prefix, counts!, b, from, carried, rawStart: null, rawEnd: null, found);
+                var viewed = text[from..];
+                found.Offset = from;
+                if (LineEndingViews.HasCrLf(viewed))
                 {
                     found.View = 1;
-                    ScanFolded(text, b, found);
+                    ScanFolded(viewed, b, found);
                 }
-                if (LineEndingViews.HasBareLf(text))
+                if (LineEndingViews.HasBareLf(viewed))
                 {
                     found.View = 2;
-                    ScanUnfolded(text, b, found);
+                    ScanUnfolded(viewed, b, found);
                 }
                 // Brief T65 (#434): each new view only when it can differ from the views already scanned.
-                if (LineEndingViews.HasLoneCr(text))
+                if (LineEndingViews.HasLoneCr(viewed))
                 {
                     found.View = 3;
-                    ScanBreaks(text, "\n", b, found);
+                    ScanBreaks(viewed, "\n", b, found);
                     found.View = 4;
-                    ScanBreaks(text, "\r\n", b, found);
+                    ScanBreaks(viewed, "\r\n", b, found);
                 }
-                if (text.Contains('\n'))
+                if (viewed.Contains('\n'))
                 {
                     found.View = 5;
-                    ScanBreaks(text, "\r", b, found);
+                    ScanBreaks(viewed, "\r", b, found);
                 }
+                found.Offset = 0;
             }
 
             if (state is not null)
@@ -356,6 +389,9 @@ public sealed class FingerprintScanner
             else if (hit.View < unique[at].View)
                 unique[at] = hit;
         }
+        // #547: without the duplicates, or a hit in a long held tail would be carried once more with every window.
+        if (state is not null)
+            state.Hits = unique;
         List<FingerprintHit> deduplicated = [.. unique.Select(static h => h.Hit)];
         deduplicated.Sort(FingerprintHit.ScanOrder);
         // Brief T30: the state keeps the raw hits (a carried one is filtered again against the next window,
@@ -438,14 +474,14 @@ public sealed class FingerprintScanner
 
     // ── scanning ─────────────────────────────────────────────────────────────────────
 
-    private void ScanRuns(ReadOnlySpan<char> text, ulong[] prefix, ulong b, int carried, FoundHits found)
+    private void ScanRuns(ReadOnlySpan<char> text, ulong[] prefix, ulong b, int from, int carried, FoundHits found)
     {
         found.View = 0;
         var powers = PowersOf(b, _runLengths.Select(r => r.Length));
         var n = text.Length;
         // The end of the current run of each class; recomputed when a start passes it.
         int whitespaceFreeEnd = 0, base64End = 0, base64UrlEnd = 0, whitespaceEnd = 0;
-        for (var s = 0; s < n; s++)
+        for (var s = from; s < n; s++)
         {
             if (IsWhitespace(text[s]))
             {
@@ -526,11 +562,11 @@ public sealed class FingerprintScanner
     /// indices (folded, unfolded, or with every break written as <c>\n</c>, <c>\r\n</c> or <c>\r</c>) back to the
     /// raw text (null: the view is the raw text); a window whose raw span would be empty is not tried.
     /// </summary>
-    private void ScanFree(ReadOnlySpan<char> view, ulong[] prefix, int[] counts, ulong b, int carried, int[]? rawStart, int[]? rawEnd, FoundHits found)
+    private void ScanFree(ReadOnlySpan<char> view, ulong[] prefix, int[] counts, ulong b, int from, int carried, int[]? rawStart, int[]? rawEnd, FoundHits found)
     {
         var powers = PowersOf(b, _freeShapes.Select(f => f.Length));
         var n = view.Length;
-        for (var s = 0; s < n; s++)
+        for (var s = from; s < n; s++)
         {
             for (var k = 0; k < _freeShapes.Length; k++)
             {
@@ -566,7 +602,7 @@ public sealed class FingerprintScanner
             counts[0] = 0;
             for (var i = 0; i < m; i++)
                 counts[i + 1] = counts[i] + (IsWhitespace(view[i]) ? 1 : 0);
-            ScanFree(view, prefix, counts, b, carried: 0, rawStart, rawEnd, found);
+            ScanFree(view, prefix, counts, b, from: 0, carried: 0, rawStart, rawEnd, found);
         }
         finally
         {
@@ -600,7 +636,7 @@ public sealed class FingerprintScanner
             counts[0] = 0;
             for (var i = 0; i < m; i++)
                 counts[i + 1] = counts[i] + (IsWhitespace(view[i]) ? 1 : 0);
-            ScanFree(view, prefix, counts, b, carried: 0, rawStart, rawEnd, found);
+            ScanFree(view, prefix, counts, b, from: 0, carried: 0, rawStart, rawEnd, found);
         }
         finally
         {
@@ -635,7 +671,7 @@ public sealed class FingerprintScanner
             counts[0] = 0;
             for (var i = 0; i < m; i++)
                 counts[i + 1] = counts[i] + (IsWhitespace(view[i]) ? 1 : 0);
-            ScanFree(view, prefix, counts, b, carried: 0, rawStart, rawEnd, found);
+            ScanFree(view, prefix, counts, b, from: 0, carried: 0, rawStart, rawEnd, found);
         }
         finally
         {
@@ -656,6 +692,9 @@ public sealed class FingerprintScanner
         public List<ScanHit> Items { get; } = [];
 
         public int View { get; set; }
+
+        /// <summary>#547: where the text now being scanned starts in the window (the views may be built of its end only).</summary>
+        public int Offset { get; set; }
     }
 
     private void Try(ReadOnlySpan<char> view, ulong[] prefix, ulong power, int start, int length, int hitStart, int hitLength, FoundHits found)
@@ -681,7 +720,7 @@ public sealed class FingerprintScanner
             foreach (var c in candidates)
             {
                 if (CryptographicOperations.FixedTimeEquals(mac, c.Hmac))
-                    found.Items.Add(new ScanHit(new FingerprintHit(c.Name, c.IsPrevious, c.Kind, hitStart, hitLength), found.View, length));
+                    found.Items.Add(new ScanHit(new FingerprintHit(c.Name, c.IsPrevious, c.Kind, found.Offset + hitStart, hitLength), found.View, length));
             }
         }
         finally

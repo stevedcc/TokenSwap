@@ -762,6 +762,83 @@ public class FingerprintScannerTests
     }
 
     /// <summary>
+    /// #547: windows much longer than any value, short values that are found everywhere (line breaks and white space
+    /// only among them), and a window that starts at the last one's start, at its pending point, at a place another matcher
+    /// chose (told or not), or between a <c>\r</c> and its <c>\n</c>: the hits are those of a fresh scan, in both modes.
+    /// </summary>
+    [Fact]
+    public void Scan_LongHeldWindows_SameHitsAsFreshScan()
+    {
+        const string alphabet = "ab\r\n \r\n";
+        var rng = new Random(547);
+        using var keys = NewKeys();
+        long compared = 0;
+        for (var round = 0; round < 150; round++)
+        {
+            List<(string, bool, FingerprintSet)> sets = [];
+            for (var i = rng.Next(1, 4); i > 0; i--)
+                sets.Add(($"s{i}", false, Set(RandomString(rng, rng.Next(1, 8), alphabet), keys)));
+            var scanner = FingerprintScanner.Build(sets, keys, round % 2 == 0 ? ShortValueMatching.Anywhere : ShortValueMatching.WholeToken);
+            var state = new FingerprintScanner.ScanState();
+            var window = "";
+            for (var step = 0; step < 40; step++)
+            {
+                window += RandomString(rng, rng.Next(1, 25), alphabet);
+                List<FingerprintHit> carried = [], fresh = [];
+                scanner.Scan(window, carried, state);
+                scanner.Scan(window, fresh);
+                Assert.Equal(fresh, carried);
+                compared += fresh.Count;
+                var pending = scanner.PendingFrom(window, state);
+                switch (rng.Next(12))
+                {
+                    case 0:
+                        window = window[pending..];
+                        break;
+                    case 1:
+                        var from = rng.Next(0, window.Length);
+                        state.ExpectFrom(from);
+                        window = window[from..];
+                        break;
+                    case 2:
+                        window = window[rng.Next(0, window.Length)..];
+                        break;
+                    case 3 when window.IndexOf("\r\n", window.Length / 2, StringComparison.Ordinal) is >= 0 and var at:
+                        state.ExpectFrom(at + 1);
+                        window = window[(at + 1)..];
+                        break;
+                    case 4:
+                        state.ExpectFrom(rng.Next(0, window.Length)); // a wrong guess: the window stays
+                        break;
+                }
+            }
+        }
+        Assert.True(compared > 10_000, $"only {compared} hits compared");
+    }
+
+    /// <summary>
+    /// #547: a long held tail fed one character at a time is not walked from its start with every character (that made
+    /// the split matrix's 8,000 and 10,000 character rows take most of the suite's time).
+    /// </summary>
+    [Fact]
+    public void Scan_ALongHeldTail_WalksOnlyItsEnd()
+    {
+        using var keys = NewKeys();
+        var scanner = FingerprintScanner.Build([("s", false, Set("two words\nhere", keys))], keys);
+        var state = new FingerprintScanner.ScanState();
+        var window = new string(' ', 5_000);
+        for (var i = 0; i < 20; i++)
+        {
+            scanner.Scan(window, [], state);
+            scanner.PendingFrom(window, state);
+            state.ExpectFrom(0); // another matcher holds all of it
+            if (i > 0)
+                Assert.InRange(state.WalkedFrom, window.Length - 1 - scanner.MaxRawLength, window.Length);
+            window += ' ';
+        }
+    }
+
+    /// <summary>
     /// Brief T65 (#434): <c>run</c>'s matcher, carrying state through the real redactor, masks a value printed with lone
     /// <c>\r</c> breaks for every chunk size, each occurrence's span taking its final break.
     /// </summary>
