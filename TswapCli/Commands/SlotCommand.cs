@@ -812,6 +812,7 @@ public sealed partial class SlotCommand : ICliCommand
         }
         if (path.StartsWith("--") || receiptPath?.StartsWith("--") == true)
             throw new UsageException(acceptUsage);
+        var receiptGiven = receiptPath is not null;
         receiptPath ??= path + ".receipt.json";
         // Brief T74 D6 step 1: the receipt is written after the approve file is deleted; it can't be the same file.
         if (NamesTheSameFile(path, receiptPath))
@@ -827,6 +828,11 @@ public sealed partial class SlotCommand : ICliCommand
             throw new TswapException(
                 $"{vaultDir} has no keyring, so it is not a shared vault folder. Nothing was changed. Point --vault-dir at the " +
                 "folder the enrolled machines share (its 'keyring' file must be there).");
+
+        // #507: before anything changes, and after --vault-dir is known to be a vault folder. The default name, the approve
+        // file's with ".receipt.json" added, is never one of tswap's own files.
+        if (receiptGiven)
+            RequireReceiptOutsideTheVault(ctx, receiptPath, vaultDir);
 
         // Brief T74 D6 step 2: a 0.3.3 plain pending key is removed first, whatever happens next.
         LegacyKeySweep.Run(ctx);

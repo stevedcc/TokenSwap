@@ -118,6 +118,54 @@ public sealed partial class SlotCommand
                || (rTarget is not null && string.Equals(rTarget, a, comparison));
     }
 
+    /// <summary>
+    /// #507: refuses a <c>--receipt</c> path that is, or leads through links to, a place in the config folder or the vault folder (the
+    /// machine's own, or <paramref name="vaultDir"/>): the receipt would replace config.json, the keyring or a record, or
+    /// be one more file in a synced folder. Whole folders, not only existing files: accept itself creates files there before it
+    /// writes the receipt. The one place allowed is <c>&lt;config dir&gt;/enrol/</c>, where <c>slot enrol</c> keeps its files.
+    /// Best effort as <see cref="NamesTheSameFile"/>: 8.3 names aren't seen, and hard links needn't be (the write replaces the name).
+    /// </summary>
+    private static void RequireReceiptOutsideTheVault(CommandContext ctx, string receipt, string? vaultDir)
+    {
+        if (ctx.Storage is not IFileVaultStore store)
+            return;
+        var given = Path.GetFullPath(receipt);
+        var real = ThroughLinks(given);
+        if (RecoveryKeyFile.IsInside(real, ThroughLinks(Path.Combine(store.ConfigDir, "enrol"))))
+            return;
+        string?[] folders = [store.ConfigDir, vaultDir, (ctx.Storage as RecordVaultStore)?.VaultDir];
+        foreach (var folder in folders)
+            if (folder is not null && (RecoveryKeyFile.IsInside(given, folder) || RecoveryKeyFile.IsInside(real, ThroughLinks(folder))))
+                throw new TswapException(
+                    $"The receipt can't be written to {given}: that is in {Path.GetFullPath(folder)}, which holds this machine's tswap config " +
+                    "or vault. Nothing was changed. Give another place with --receipt <file>.");
+    }
+
+    /// <summary>
+    /// <paramref name="path"/> with every link in it followed, its missing parts kept as they are (a link to a missing file
+    /// gives that file). A link that can't be followed (a loop) stays as written.
+    /// </summary>
+    private static string ThroughLinks(string path)
+    {
+        var full = Path.GetFullPath(path);
+        var root = Path.GetPathRoot(full)!;
+        var real = root;
+        foreach (var part in full[root.Length..].Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
+        {
+            real = Path.Combine(real, part);
+            try
+            {
+                if (new FileInfo(real).LinkTarget is not null && File.ResolveLinkTarget(real, returnFinalTarget: true) is { } target)
+                    real = ThroughLinks(target.FullName);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Not followed: compared as written.
+            }
+        }
+        return real;
+    }
+
     private static string? FinalTarget(string path) =>
         new FileInfo(path).LinkTarget is null ? null : File.ResolveLinkTarget(path, returnFinalTarget: true)?.FullName;
 }

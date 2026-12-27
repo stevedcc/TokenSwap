@@ -214,7 +214,9 @@ public class SlotReceiptTests : IDisposable
     {
         RouterVaultAndDesktopRequest();
         Approve();
-        var receiptPath = Path.Combine(_desktopDir, "elsewhere.json");
+        var elsewhere = Path.Combine(_routerDir, "files");
+        Directory.CreateDirectory(elsewhere);
+        var receiptPath = Path.Combine(elsewhere, "elsewhere.json");
 
         var (exit, _, err) = OnDesktop("", "slot", "accept", ApproveFile, "--receipt", receiptPath);
 
