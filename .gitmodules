@@ -1,0 +1,3 @@
+[submodule "external/SecretLocator"]
+	path = external/SecretLocator
+	url = https://github.com/stevedcc/SecretLocator.git

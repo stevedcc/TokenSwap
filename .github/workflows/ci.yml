@@ -27,6 +27,20 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true # external/SecretLocator
+
+      # The library tswap compiles is a reviewed commit: one on the main branch of its own repository. (The checkout is shallow.)
+      - name: The SecretLocator submodule is on its main
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          cd external/SecretLocator
+          git log -1 --format='pinned: %H %cs %s'
+          git fetch --quiet --depth=2147483647 origin main
+          if ! git merge-base --is-ancestor HEAD FETCH_HEAD; then
+            echo "::error::external/SecretLocator is not on the main branch of its repository" >&2
+            exit 1
+          fi
 
       # Brief T18 and its addendum (owner, 2026-11-09): what the shipped binary's `tswap --version` must report, for the
       # smoke tests (package.sh --smoke reads TSWAP_EXPECT_VERSION; the Windows smoke checks it itself). A release
@@ -284,6 +298,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true # external/SecretLocator
 
       - uses: actions/setup-dotnet@v4
         with:

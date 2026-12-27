@@ -5,6 +5,11 @@ XML later) and reports where they are, leaving what happens to them to its host.
 vault, the naming, the markers and the rewrite. The library lives in this solution until its interface has survived
 XML; only then is a repository of its own considered.
 
+**Since 2026-12-27** the library has a repository of its own, https://github.com/stevedcc/SecretLocator (the owner's decision,
+before XML), with its tests and the decision table's document. It targets `net10.0`. tswap has it as a git submodule in
+`external/SecretLocator` and compiles its source in `SecretLocator/SecretLocator.csproj`, for `net11.0`. Paths below are
+those of their time.
+
 The plan was read at main `dfc80b6c`. Stage B is written against that code and will be revised when it starts.
 
 ## What shapes the plan

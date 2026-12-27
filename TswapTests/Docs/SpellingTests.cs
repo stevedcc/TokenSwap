@@ -4,7 +4,8 @@ using Xunit;
 namespace TswapTests.Docs;
 
 /// <summary>
-/// Brief T33 (#254): tswap is written in British English. These guards read every text file git tracks, apart
+/// Brief T33 (#254): tswap is written in British English. These guards read every text file git tracks and the
+/// SecretLocator submodule's source, apart
 /// from the historical records (<c>docs/briefs/</c>, <c>docs/superpowers/</c>, <c>docs/release-notes/</c>) and
 /// the allowlist itself, and fail on a US form. A line that must keep one (a released anchor, a name another
 /// tool owns, the US synonym of <c>slot enrol</c>) is listed in <c>TswapTests/Docs/us-spellings-allowed.txt</c>
@@ -50,7 +51,7 @@ public partial class SpellingTests
 
     private static IEnumerable<ScannedLine> ScannedLines()
     {
-        foreach (var path in MarkdownLinks.AllTracked().Where(IsInScope))
+        foreach (var path in MarkdownLinks.AllTracked().Union(ProductSource.RelativeFiles(Root)).Where(IsInScope))
         {
             var full = Path.Combine(Root, path);
             if (!File.Exists(full)) continue; // deleted in the working tree, not yet staged

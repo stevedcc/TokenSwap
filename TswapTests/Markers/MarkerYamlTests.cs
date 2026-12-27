@@ -167,7 +167,7 @@ public class MarkerYamlTests
             Assert.False(e.Message.Contains(v, StringComparison.Ordinal), $"case {caseName}: no form of the value");
     }
 
-    /// <summary>The library's read failing inside (its comment pass, say: SecretLocator.Tests, YamlSourceTests) is an incomplete read.</summary>
+    /// <summary>The library's read failing inside (its comment pass, say: its own YamlSourceTests) is an incomplete read.</summary>
     [Fact]
     public void AnInternalFailure_IsAnIncompleteRead() =>
         Assert.Equal(Incomplete, MarkerYaml.Refusal(new ReadFailure(FailureReasons.InternalError, null, null)));

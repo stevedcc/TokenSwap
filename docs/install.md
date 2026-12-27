@@ -265,7 +265,12 @@ xattr -dr com.apple.quarantine <folder>
 
 The compiled binary is a native executable with ~20ms startup. No .NET runtime is needed at run
 time. You need exactly the .NET SDK version that `global.json` names (.NET 11) to build it
-([Prerequisites](#prerequisites)).
+([Prerequisites](#prerequisites)), and a git clone with its submodule (GitHub's source archives leave it out):
+
+```bash
+git clone --recurse-submodules https://github.com/stevedcc/TokenSwap.git
+# in a clone you already have: git submodule update --init
+```
 
 ### Linux (x64)
 

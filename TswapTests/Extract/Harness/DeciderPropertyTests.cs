@@ -81,7 +81,7 @@ public sealed class DeciderPropertyTests(ITestOutputHelper output)
 
     /// <summary>
     /// Why an override row's naming is wrong, or null: the scalar decided again with the run facts <c>-v</c> names must give
-    /// the row, the cell row, the facts and the judgement it explains. (The rows themselves: SecretLocator.Tests.)
+    /// the row, the cell row, the facts and the judgement it explains. (The rows themselves: the library's tests, in its repository.)
     /// </summary>
     private static string? RowDisagreement(Explanation why, ExtractScan.ScalarJudgement j, Judgement explained)
     {

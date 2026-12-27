@@ -2,7 +2,7 @@ using Xunit;
 
 namespace TswapTests.Extract;
 
-/// <summary>A Kubernetes Secret type beside a secret, through the command (the rule itself: SecretLocator.Tests, ReferenceTests).</summary>
+/// <summary>A Kubernetes Secret type beside a secret, through the command (the rule itself: the library's ReferenceTests, in its repository).</summary>
 [Collection(StaticSeamCollection.Name)]
 public class ReferenceCommandTests
 {

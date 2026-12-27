@@ -10,11 +10,11 @@ namespace TswapTests;
 /// </summary>
 internal static class ProductSource
 {
-    /// <summary>The product's projects, by folder at the repository root (ordinal order).</summary>
-    public static readonly IReadOnlyList<string> Folders = ["SecretLocator", "TswapCli", "TswapCore"];
+    /// <summary>The product's source, by folder (ordinal order): the last is the SecretLocator submodule's.</summary>
+    public static readonly IReadOnlyList<string> Folders = ["TswapCli", "TswapCore", "external/SecretLocator/SecretLocator"];
 
     /// <summary>A file every scan must reach: the newest project's, so a list that lost it fails here.</summary>
-    public const string Witness = "SecretLocator/Yaml/YamlSource.cs";
+    public const string Witness = "external/SecretLocator/SecretLocator/Yaml/YamlSource.cs";
 
     /// <summary>Every <c>.cs</c> file under <see cref="Folders"/> below <paramref name="root"/>, as full paths, without bin and obj.</summary>
     public static IReadOnlyList<string> Files(string root)
@@ -27,12 +27,12 @@ internal static class ProductSource
         return files;
     }
 
-    /// <summary>True for a repository-relative path (forward slashes) under one of <see cref="Folders"/>.</summary>
-    public static bool Holds(string repoRelativePath) =>
-        Folders.Any(folder => repoRelativePath.StartsWith(folder + "/", StringComparison.Ordinal));
+    /// <summary><see cref="Files"/> as repository-relative paths (forward slashes). (git's own list has no submodule file.)</summary>
+    public static IReadOnlyList<string> RelativeFiles(string root) =>
+        [.. Files(root).Select(file => Path.GetRelativePath(root, file).Replace('\\', '/'))];
 
     /// <summary>The scan's files (repository-relative, forward slashes) include <see cref="Witness"/>.</summary>
-    public static void AssertReaches(IEnumerable<string> repoRelativePaths) =>
+    private static void AssertReaches(IEnumerable<string> repoRelativePaths) =>
         Assert.True(repoRelativePaths.Contains(Witness, StringComparer.Ordinal),
-            $"the product-source scan does not reach {Witness}: it would pass without reading SecretLocator/");
+            $"the product-source scan does not reach {Witness}: it would pass without reading the library");
 }

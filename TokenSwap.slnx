@@ -1,5 +1,4 @@
 <Solution>
-  <Project Path="SecretLocator.Tests/SecretLocator.Tests.csproj" />
   <Project Path="SecretLocator/SecretLocator.csproj" />
   <Project Path="TswapCli/TswapCli.csproj" />
   <Project Path="TswapCore/TswapCore.csproj" />

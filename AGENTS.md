@@ -14,6 +14,9 @@ C# application with a single entry point:
 ## Building and Running
 
 ```bash
+# Once per clone, and after a pull that moves it: the SecretLocator library's source (external/SecretLocator)
+git submodule update --init
+
 # Build
 dotnet publish TswapCli/TswapCli.csproj -c Release
 # Linux:   cp TswapCli/bin/Release/net11.0/linux-x64/publish/tswap ~/.local/bin/
@@ -46,14 +49,13 @@ equal); `dotnet restore -r <rid>` replaces that list and fails a locked restore,
 `dotnet publish --runtime <rid>` doesn't. NU1403 on a package nobody changed is a swapped package: stop and report it,
 never regenerate the lock file to make it pass.
 
-Tests live in `TswapTests/`, and the `SecretLocator` library's own in `SecretLocator.Tests/` (seconds; they reference nothing of
-tswap's). On Linux/macOS use
+Tests live in `TswapTests/`; the `SecretLocator` library's own are in its repository and run there. On Linux/macOS use
 `./runtests.sh` (`--unit` for in-process tests: 13 to 15 minutes on an idle machine, longer on a busy one, since
 the suite runs on one thread; `--e2e` for the end-to-end smoke tests that spawn the built binary; no flag runs
 both). While working, run a filtered `dotnet test --filter`, and `./runtests.sh --unit` once per task. `--perf` runs `Category=Perf`, the wall-clock
 budgets (the Argon2 KDFs; the redaction throughput also needs `TSWAP_PERF=1`), which every default
 and CI run leaves out (#300): run it on the owner's machines before a release and after any change
-to `VaultPasswordParams` or the KDFs. Or run directly (`TswapTests` alone; `SecretLocator.Tests` needs no key):
+to `VaultPasswordParams` or the KDFs. Or run directly:
 ```shell
 # Linux/macOS:
 TSWAP_TEST_KEY=$(openssl rand -hex 32) dotnet test ./TswapTests/TswapTests.csproj
@@ -339,11 +341,12 @@ test mode) for the unlocker and `CommandContext.Fido2`; the PIN comes from `Fido
 automated test may create a credential or ask for a PIN on a real key; the owner's checks are in
 [docs/superpowers/fido2-owner-checks.md](docs/superpowers/fido2-owner-checks.md).
 
-`TswapCore/` holds shared library types: `Config`, `Secret`, `SecretsDb` records, `Crypto`, `Storage`, `Prompt`, `InstallScript`, and the `JsonSerializerContext` (source-generated, required for NativeAOT). `SecretLocator/` is the reading and detection layer below TswapCore, a project of its own that references nothing of tswap's
-(TswapCore references it, never the reverse; stages A and B, and the closed boundary of stage C, of [docs/design/2026-12-secretlocator-plan.md](docs/design/2026-12-secretlocator-plan.md)).
-Its internals are visible to SecretLocator.Tests only: tswap and its tests use what is public, which `SecretLocator.Tests/SecretLocator.PublicApi.txt` lists (a
-change to it fails `SecretLocatorPublicApiTests` until that text is changed too). Its namespaces
-are `SecretLocator` and, for `Yaml/`, `SecretLocator.Yaml`.
+`TswapCore/` holds shared library types: `Config`, `Secret`, `SecretsDb` records, `Crypto`, `Storage`, `Prompt`, `InstallScript`, and the `JsonSerializerContext` (source-generated, required for NativeAOT). The reading and detection layer below TswapCore is a library of its own, https://github.com/stevedcc/SecretLocator, as a git submodule in
+`external/SecretLocator` ([docs/design/2026-12-secretlocator-plan.md](docs/design/2026-12-secretlocator-plan.md)). `SecretLocator/SecretLocator.csproj` compiles its source with
+tswap's SDK and lock file. **Change the library in its own repository**, with its tests; then move the submodule to the new commit here
+(`git -C external/SecretLocator fetch && git -C external/SecretLocator checkout <commit>`, then `git add external/SecretLocator`), only to a
+commit on its `main` (ci.yml checks), point the docs' links at it (`SubmoduleTests` names them), and run tswap's suite. A YamlDotNet bump goes into both projects. tswap uses what is public in it. Its namespaces
+are `SecretLocator` and, for `Yaml/`, `SecretLocator.Yaml`; the paths below are the library's.
 `SecretLocator/Yaml/` (brief T72, #171) is the YAML layer over YamlDotNet's low-level Scanner and Parser
 (`YamlSource`, `SpanRecordingScanner`): structure comes from a comments-off parse and comments from
 `YamlSource.ScanComments`, a guarded second pass, because YamlDotNet's Parser with comments on fails on valid YAML or
