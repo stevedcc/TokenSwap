@@ -8,8 +8,8 @@ namespace TswapTests.Extract;
 
 /// <summary>
 /// Brief B6b-3 (#580), item 3: the design doc's "The decision table" section (written by hand, under <c>## Detection</c>)
-/// against the code: the passes and judges (<c>id | why it is outside the table</c>). The library's own tables are in
-/// docs/secretlocator-decision-table.md, compared by SecretLocator.Tests.
+/// against the code: the passes and judges (<c>id | why it is outside the table</c>). The library's own tables are
+/// in its repository, compared there.
 /// </summary>
 public class DesignDocTableTests
 {

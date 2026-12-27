@@ -1573,7 +1573,7 @@ can write may hold one.
 
 ### The decision table (brief B6b-3, #580)
 
-A value scalar's judgement is data (`SecretLocator/DecisionTable.cs`): two lookups, then the passes outside the
+A value scalar's judgement is data (`SecretLocator/DecisionTable.cs` in the library): two lookups, then the passes outside the
 table. The **cell table** (T72b D6's table: 4 exclusion rows × 9 single hits, no wildcard) gives the cell, which
 `Detection.Outcome` turns into the cell's judgement; with several hits the highest cell wins, the first in hit order to
 reach it, and a `chosen` hit always takes its row's chosen cell. The **override table** then decides the final judgement
@@ -1585,7 +1585,7 @@ and the decider: an override row, a pass id or a judge id (`docs/commands.md`, "
 it. This section and the library's tables are written by hand; `DesignDocTableTests` (tswap's here, the library's there)
 compares their ids, order, cell, facts-read and source columns with the code.
 
-The three tables (cells, overrides and facts) are the library's: [the decision table](../secretlocator-decision-table.md).
+The three tables (cells, overrides and facts) are the library's: [the decision table](https://github.com/stevedcc/SecretLocator/blob/main/docs/secretlocator-decision-table.md).
 
 **Passes and judges outside the table** (the deciders `-v` names when no override row decided; one production function,
 `Deciders.Of`, picks them):

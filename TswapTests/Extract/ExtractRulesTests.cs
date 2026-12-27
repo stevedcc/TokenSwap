@@ -107,8 +107,8 @@ public class ExtractRulesTests
     public void TswapMakesItsRules_FromExtractRulesOnly()
     {
         var root = Docs.MarkdownLinks.RepoRoot();
-        var found = ProductSource.Files(root).Select(f => Path.GetRelativePath(root, f).Replace('\\', '/'))
-            .Where(f => !f.StartsWith("SecretLocator/", StringComparison.Ordinal))
+        var found = ProductSource.RelativeFiles(root)
+            .Where(f => !f.StartsWith("external/SecretLocator/", StringComparison.Ordinal))
             .Where(f => File.ReadLines(Path.Combine(root, f)).Any(l => !l.TrimStart().StartsWith("//", StringComparison.Ordinal) && RulesMade.IsMatch(l)));
         Assert.Equal(["TswapCore/Extract/ExtractRules.cs"], found);
         Assert.IsType<TswapMarkers>(ExtractRules.BuiltIn.References);
