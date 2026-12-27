@@ -420,9 +420,12 @@ public sealed class AttachRuleChecksTests : IDisposable
         using var child = Process.Start(psi)!;
         try
         {
-            var facts = new LinuxProcessTable().Read(child.Id);
-            Assert.NotNull(facts);
-            Assert.Equal(Environment.ProcessId, facts.ParentPid);
+            // A child that has only just been started can still have an empty environ, which the table rightly calls
+            // unreadable; it has one within moments.
+            ProcessFacts? facts = null;
+            Assert.True(SpinWait.SpinUntil(() => (facts = new LinuxProcessTable().Read(child.Id)) is not null, TimeSpan.FromSeconds(10)),
+                "the child's facts stayed unreadable");
+            Assert.Equal(Environment.ProcessId, facts!.ParentPid);
             Assert.True(AttachRuleChecks.Marked(facts), "TMUX found in the child's environ");
         }
         finally
