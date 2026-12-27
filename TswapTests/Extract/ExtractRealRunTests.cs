@@ -95,6 +95,9 @@ public sealed class ExtractRealRunTests : IDisposable
     [InlineData("a.yaml", "password: hunter2-Zq9\n", "old: \"\"  #tswap:a-password\n")]
     [InlineData("a.json", "{\"old\": \"# tswap: a-password:json\", \"password\": \"hunter2-Zq9\"}", null)]
     [InlineData("a.json", "{\"old\": \"\\u0023 tswap: a-password:json\", \"password\": \"hunter2-Zq9\"}", null)]
+    [InlineData("a.json", "{\"old\": \"# tswap\\u000d: a-password:json\", \"password\": \"hunter2-Zq9\"}", null)]
+    [InlineData("a.json", "{\"old\": \"\\u0023\\n tswap: a-password:json\", \"password\": \"hunter2-Zq9\"}", null)]
+    [InlineData("a.yaml", "password: hunter2-Zq9\n", "old: \"\"  #\rtswap: a-password\n")]
     public void ANewName_IsNeverADanglingMarkersName(string file, string content, string? other)
     {
         using var f = new ScanFixture();
@@ -112,7 +115,8 @@ public sealed class ExtractRealRunTests : IDisposable
         Assert.Equal(["a-password-2"], Names(f));
         Assert.Contains("# tswap: a-password-2", File.ReadAllText(path));
         NoValue(run, "dangling");
-        if (other is null && !content.Contains(".user", StringComparison.Ordinal) && !content.Contains("u0023", StringComparison.Ordinal))
+        // A field marker is a bad marker, not a missing one.
+        if (other is null && !content.Contains(".user", StringComparison.Ordinal))
         {
             var check = f.Machine.Run("", "check", path);
             Assert.Equal(1, check.Exit);
