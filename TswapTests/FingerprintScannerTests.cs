@@ -764,7 +764,7 @@ public class FingerprintScannerTests
     /// <summary>
     /// #547: windows much longer than any value, short values that are found everywhere (line breaks and white space
     /// only among them), and a window that starts at the last one's start, at its pending point, at a place another matcher
-    /// chose (told or not), or between a <c>\r</c> and its <c>\n</c>: the hits are those of a fresh scan, in both modes.
+    /// chose (told or not), or right after a <c>\r</c>, or whose text differs from some point on: the hits are those of a fresh scan, in both modes.
     /// </summary>
     [Fact]
     public void Scan_LongHeldWindows_SameHitsAsFreshScan()
@@ -773,7 +773,7 @@ public class FingerprintScannerTests
         var rng = new Random(547);
         using var keys = NewKeys();
         long compared = 0;
-        for (var round = 0; round < 150; round++)
+        for (var round = 0; round < 600; round++)
         {
             List<(string, bool, FingerprintSet)> sets = [];
             for (var i = rng.Next(1, 4); i > 0; i--)
@@ -783,6 +783,8 @@ public class FingerprintScannerTests
             var window = "";
             for (var step = 0; step < 40; step++)
             {
+                if (rng.Next(6) == 0)
+                    window = window[..rng.Next(0, window.Length + 1)]; // the text goes another way from here
                 window += RandomString(rng, rng.Next(1, 25), alphabet);
                 List<FingerprintHit> carried = [], fresh = [];
                 scanner.Scan(window, carried, state);
@@ -803,7 +805,7 @@ public class FingerprintScannerTests
                     case 2:
                         window = window[rng.Next(0, window.Length)..];
                         break;
-                    case 3 when window.IndexOf("\r\n", window.Length / 2, StringComparison.Ordinal) is >= 0 and var at:
+                    case 3 when window.IndexOf('\r', window.Length / 2) is >= 0 and var at && at + 1 < window.Length:
                         state.ExpectFrom(at + 1);
                         window = window[(at + 1)..];
                         break;
@@ -814,6 +816,29 @@ public class FingerprintScannerTests
             }
         }
         Assert.True(compared > 10_000, $"only {compared} hits compared");
+    }
+
+    /// <summary>
+    /// #547: a hit that depends on a character outside its own span is not carried into a window without it. The first
+    /// two: <c>b b\r</c> is found in <c>b b\n</c> by the <c>\r</c> the unfolded view writes before the <c>\n</c>. The last:
+    /// <c>\nb\t</c> is found after a lone <c>\r</c> by the <c>\n</c> the <c>\r\n</c> view writes after it.
+    /// </summary>
+    [Theory]
+    [InlineData("b b\r", "b b\nXY", 0, "b bZ")]
+    [InlineData("b b\r", "QQb b\nXY", 2, "b bZ")]
+    [InlineData("\nb\t", "Qx\rb\tccccc", 3, "b\tcccccQ")]
+    public void Scan_AHitThatNeedsItsNeighbour_IsNotCarriedWithoutIt(string value, string previous, int from, string window)
+    {
+        using var keys = NewKeys();
+        var scanner = FingerprintScanner.Build([("s", false, Set(value, keys))], keys);
+        var state = new FingerprintScanner.ScanState();
+        List<FingerprintHit> before = [], carried = [], fresh = [];
+        scanner.Scan(previous, before, state);
+        state.ExpectFrom(from);
+        scanner.Scan(window, carried, state);
+        scanner.Scan(window, fresh);
+        Assert.Contains(before, h => h.Kind is VariantKind.Plain); // it was a hit, and could have been carried
+        Assert.Equal(fresh, carried);
     }
 
     /// <summary>

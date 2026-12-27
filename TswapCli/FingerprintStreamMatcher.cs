@@ -11,7 +11,7 @@ namespace TswapCli;
 /// <c>[REDACTED: name]</c>, or <c>[REDACTED: name:previous]</c> for a previous value, for every kind of
 /// variant. Each thread carries its own <see cref="FingerprintScanner.ScanState"/> (one per decoded view, #547) from one window to
 /// the next, so the held end of the output is not hashed and scanned again with every chunk; the state
-/// is used only when the next window starts with that held text (checked on the text), so the results
+/// is used only for what the next window has in common with the last (compared as text), so the results
 /// are those of a fresh scan, and one matcher still serves both of the pipe runner's drain threads.
 /// <para>
 /// Brief T30 (#314): a value version shorter than 8 characters is masked only where it stands as a whole

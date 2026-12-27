@@ -245,8 +245,8 @@ public sealed class FingerprintScanner
 
     /// <summary>
     /// <see cref="Scan(ReadOnlySpan{char}, List{FingerprintHit})"/>, reusing what <paramref name="state"/>
-    /// carries from the previous window of the same stream when this window continues it from its pending
-    /// point; the hits are the same either way. Updates <paramref name="state"/> for the next window.
+    /// carries from the previous window of the same stream when this window starts with a part of it
+    /// (compared as text); the hits are the same either way. Updates <paramref name="state"/> for the next window.
     /// </summary>
     public void Scan(ReadOnlySpan<char> text, List<FingerprintHit> hits, ScanState? state)
     {
@@ -264,9 +264,9 @@ public sealed class FingerprintScanner
         if (state is { Text.Length: > 0 })
         {
             carried = Common(text, state.Text);
-            // Never from between a \r and its \n: the previous window read the two as one break, this one has a lone \n.
-            if (state.Pending > 0 && state.Pending < state.Text.Length
-                && !(state.Text[state.Pending] == '\n' && state.Text[state.Pending - 1] == '\r')
+            // Never from right after a \r, which this window doesn't have: a view hit there may have begun with the \n that
+            // the \r\n view writes after a lone \r, and a \n that followed it was half of one break.
+            if (state.Pending > 0 && state.Pending < state.Text.Length && state.Text[state.Pending - 1] != '\r'
                 && Common(text, state.Text.AsSpan(state.Pending)) is var other && other > carried)
                 (origin, carried) = (state.Pending, other);
         }
@@ -278,10 +278,11 @@ public sealed class FingerprintScanner
             return common > 0 && previous[common - 1] == '\r' ? common - 1 : common;
         }
 
-        // #547: a hit the previous window didn't have ends at or after carried and is at most MaxRawLength long, so no
-        // start before this can give one; the starts before it are not walked again. Never between a \r and its \n.
+        // #547: a hit that isn't carried ends at or after carried and is at most MaxRawLength long, so no start before this
+        // can give one; the starts before it are not walked again. A \r just before it is walked too: the views read
+        // what follows a \r by it.
         var from = Math.Max(0, carried - MaxRawLength);
-        if (from > 0 && text[from] == '\n' && text[from - 1] == '\r')
+        if (from > 0 && text[from - 1] == '\r')
             from--;
         if (state is not null)
             state.WalkedFrom = from;
@@ -299,8 +300,11 @@ public sealed class FingerprintScanner
                 state!.Prefix.AsSpan(origin, carried + 1).CopyTo(prefix);
                 if (counts is not null)
                     state.Counts.AsSpan(origin, carried + 1).CopyTo(counts);
+                // A hit of a view that writes line breaks anew (2 and up) may end with a \r it wrote before the \n that
+                // comes next, so one that ends at held is not carried: the view is scanned again there and finds it if it
+                // still holds.
                 foreach (var hit in state.Hits)
-                    if (hit.Hit.Start >= origin && hit.Hit.Start + hit.Hit.Length <= held)
+                    if (hit.Hit.Start >= origin && hit.Hit.Start + hit.Hit.Length is var end && (hit.View >= 2 ? end < held : end <= held))
                         found.Items.Add(hit with { Hit = hit.Hit with { Start = hit.Hit.Start - origin } });
             }
             else
@@ -394,7 +398,7 @@ public sealed class FingerprintScanner
             state.Hits = unique;
         List<FingerprintHit> deduplicated = [.. unique.Select(static h => h.Hit)];
         deduplicated.Sort(FingerprintHit.ScanOrder);
-        // Brief T30: the state keeps the raw hits (a carried one is filtered again against the next window,
+        // Brief T30: the state keeps the hits before this filter (a carried one is filtered again against the next window,
         // where its right neighbour may be known); the filter runs before the equal-span dedupe.
         var kept = deduplicated;
         if (_short is not null)
