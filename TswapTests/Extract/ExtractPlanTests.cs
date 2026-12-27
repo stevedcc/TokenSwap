@@ -146,6 +146,17 @@ public sealed class ExtractPlanTests
         Assert.Null(PlainType(plan, "a-password")); // #531: nothing of this run is filled plain
     }
 
+    /// <summary>#531: a marker already in a file may need the field, though no value of this run is filled plain.</summary>
+    [Fact]
+    public void NumberShapedStr_NameAlreadyMarked_KeepsPlainType()
+    {
+        using var f = new ScanFixture();
+        f.Machine.Ok("1,000", "ingest", "db-pass");
+        var plan = Scan(f, "old: \"\"  # tswap: db-pass:plain\npassword: 1,000\n");
+        Assert.Equal([("left-in-place", ItemReasons.StyleNotExact)], Items(plan));
+        Assert.Equal("str/str", PlainType(plan, "db-pass"));
+    }
+
     /// <summary>#533: a file whose only line break is CR, with a marker already on another line.</summary>
     [Theory]
     [InlineData("\r")]
@@ -218,6 +229,7 @@ public sealed class ExtractPlanTests
         Assert.Equal([("left-in-place", ItemReasons.StyleNotExact), ("left-in-place", ItemReasons.StyleNotExact)], Items(plan));
         Assert.Empty(plan.Result!.Rewrites);
         Assert.Equal(2, plan.Result.Records.Count);
+        Assert.All(plan.Result.Records, r => Assert.DoesNotContain(r.Edits, e => e.Name == FieldRules.PlainTypeField)); // #531
         Assert.Contains("Written back with markers, the file would be over 4 MiB, the largest file tswap fills.", plan.Run.Out);
     }
 
