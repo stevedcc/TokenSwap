@@ -235,7 +235,7 @@ public sealed class NamesPatternTests : IDisposable
         Assert.Equal($"\n❌ Error: {NamesCommand.PatternText}{Environment.NewLine}", stderr);
     }
 
-    /// <summary>#503: refused before the vault is read (it was ignored until 0.4.1).</summary>
+    /// <summary>#503: refused before the vault is read (it was ignored until #503).</summary>
     [Theory]
     [InlineData("--filter", "k8s-*")]
     [InlineData("k8s-*", "--jsn")]

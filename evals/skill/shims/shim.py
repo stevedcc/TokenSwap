@@ -330,7 +330,7 @@ def tswap(call):
         print("\n".join(burned) if burned else "No burned secrets.")
         call.finish(0)
     if command == "burn":
-        if not rest:
+        if not rest or any(a.startswith("--") or a == "-h" for a in rest):
             fail(call, "Usage: tswap burn <name> [reason]")
         secret = need(rest[0])
         if secret.get("burned"):
@@ -370,7 +370,7 @@ def tswap(call):
         print(f"✓ Secret '{name}' ingested")
         call.finish(0)
     if command == "rotate":
-        if not rest:
+        if not 1 <= len(rest) <= 2 or any(a.startswith("--") for a in rest):
             fail(call, "Usage: tswap rotate <name> [length]")
         return rotate(call, state, secrets, rest[0])
     if command == "run":
