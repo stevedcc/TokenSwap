@@ -155,12 +155,20 @@ public sealed class DirectoryOwnerMatcher(IUnixOwnership? ownership = null, Time
     /// rename over the name. An existing regular file keeps a mode the user chose for it, unless
     /// <paramref name="keepMode"/> is false: then it is 0600 whatever mode it had (task 4b fix round: the
     /// YubiKey slot hint recovers from a file chmodded away).
+    /// <para>
+    /// #524: over an existing file on Windows this is <c>File.Replace</c> with a backup name, by
+    /// <see cref="ReplaceUserFile"/>'s rule: a failure that may have moved the file away deletes nothing, and the
+    /// <see cref="IOException"/> says where each copy is. A failure that left the file in place throws as it always did. After
+    /// a replace the backup is deleted, best effort: one that stays holds what the file held before.
+    /// </para>
     /// </summary>
     public void WriteAtomic(string path, ReadOnlySpan<byte> bytes, bool keepMode = true)
     {
         var fullPath = Path.GetFullPath(path);
         using var _ = AsOwnerOf(fullPath);
-        var tmp = TemporaryName(fullPath, ReplaceCalls.Real);
+        var calls = WriteAtomicCalls;
+        var tmp = TemporaryName(fullPath, calls);
+        var replace = false;
         try
         {
             using (var stream = CreateNew(tmp))
@@ -169,23 +177,54 @@ public sealed class DirectoryOwnerMatcher(IUnixOwnership? ownership = null, Time
                 stream.Flush(flushToDisk: true);
             }
             var existing = new FileInfo(fullPath);
-            if (OperatingSystem.IsWindows() && existing.Exists)
+            replace = (calls.Windows ?? OperatingSystem.IsWindows()) && existing.Exists;
+            if (!replace)
             {
-                // File.Replace keeps the destination's ACLs and attributes on Windows (no
-                // symlink-follow concern there: nothing runs as another account).
-                File.Replace(tmp, fullPath, destinationBackupFileName: null);
-                return;
+                // Keep a mode the user chose for this file (e.g. a tightened one); never copied from
+                // a symlink's target.
+                if (keepMode && !OperatingSystem.IsWindows() && existing.Exists && existing.LinkTarget is null)
+                    File.SetUnixFileMode(tmp, existing.UnixFileMode);
+                File.Move(tmp, fullPath, overwrite: true);
             }
-            // Keep a mode the user chose for this file (e.g. a tightened one); never copied from
-            // a symlink's target.
-            if (keepMode && !OperatingSystem.IsWindows() && existing.Exists && existing.LinkTarget is null)
-                File.SetUnixFileMode(tmp, existing.UnixFileMode);
-            File.Move(tmp, fullPath, overwrite: true);
         }
         catch
         {
             try { File.Delete(tmp); } catch { /* best-effort cleanup */ }
             throw;
+        }
+        // Outside the try: its catch deletes the temporary file, which can be the only copy left under a known name.
+        if (replace)
+            ReplaceExisting(fullPath, tmp, calls);
+    }
+
+    /// <summary>The system calls of <see cref="WriteAtomic"/>'s Windows path (tests set this matcher's own).</summary>
+    internal ReplaceCalls WriteAtomicCalls { get; init; } = ReplaceCalls.Real;
+
+    /// <summary>
+    /// <see cref="WriteAtomic"/> over an existing file on Windows. <c>File.Replace</c> keeps the destination's ACLs and
+    /// attributes (no symlink-follow concern there: nothing runs as another account). The backup's name ends in
+    /// <c>.bak</c>, not <c>.tmp</c>: <see cref="SweepOrphanTempFiles"/> must never delete the only copy of the file.
+    /// </summary>
+    private static void ReplaceExisting(string path, string temporary, ReplaceCalls calls)
+    {
+        var backup = $"{path}.{calls.RandomHex()}.bak";
+        var outcome = ReplaceByName(path, temporary, backup, calls, out var error);
+        switch (outcome.Status)
+        {
+            case ReplaceStatus.Replaced:
+                return;
+            case ReplaceStatus.Unchanged:
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error!);
+                return;
+            case ReplaceStatus.OriginalAtBackup:
+                throw new IOException(
+                    $"Replacing {path} failed half-way ({error!.Message}), and there is no file at that name now. Nothing was deleted: " +
+                    $"what it held before is in {backup}, and the new version is in {temporary}. Rename the one you want back to " +
+                    $"{Path.GetFileName(path)}.", error);
+            default:
+                throw new IOException(
+                    $"Replacing {path} failed ({error!.Message}), and tswap can't tell which copy is where. Nothing was deleted: " +
+                    $"look for what it held before in {path} or {backup}, and for the new version in {temporary} or {path}.", error);
         }
     }
 
@@ -475,8 +514,8 @@ public sealed class DirectoryOwnerMatcher(IUnixOwnership? ownership = null, Time
 
     /// <summary>
     /// <c>&lt;name&gt;.&lt;12 upper-case hex&gt;.tmp</c> beside the target (a crash temporary the walk names).
-    /// <see cref="WriteAtomic"/> and <see cref="WriteDurable"/> pass <see cref="ReplaceCalls.Real"/>: their
-    /// names never come from <see cref="ReplaceCallsForTests"/>.
+    /// <see cref="WriteAtomic"/> passes <see cref="WriteAtomicCalls"/> and <see cref="WriteDurable"/>
+    /// <see cref="ReplaceCalls.Real"/>: their names never come from <see cref="ReplaceCallsForTests"/>.
     /// </summary>
     private static string TemporaryName(string path, ReplaceCalls calls) => $"{path}.{calls.RandomHex()}.tmp";
 
@@ -541,27 +580,50 @@ public sealed class DirectoryOwnerMatcher(IUnixOwnership? ownership = null, Time
                 stream.Write(bytes);
                 stream.Flush(flushToDisk: true);
             }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return AfterFailedReplace(path, temporary, backup, calls);
+        }
+        return ReplaceByName(path, temporary, backup, calls, out _);
+    }
+
+    /// <summary>
+    /// <c>File.Replace</c> of <paramref name="path"/> by the written <paramref name="temporary"/>, with a backup name, and
+    /// where every copy is afterwards. <paramref name="error"/>: what the replace threw (null: nothing).
+    /// </summary>
+    private static ReplaceOutcome ReplaceByName(string path, string temporary, string backup, ReplaceCalls calls, out Exception? error)
+    {
+        error = null;
+        try
+        {
             calls.Replace(temporary, path, backup);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // GLM r5 M-2: three-state probes; Win32 ReplaceFileW's 1175-1177 table decides which copy is where.
-            var (target, temp, back) = (calls.Probe(path), calls.Probe(temporary), calls.Probe(backup));
-            if (target is ProbeResult.Unknown || temp is ProbeResult.Unknown || back is ProbeResult.Unknown)
-                return new ReplaceOutcome(ReplaceStatus.Unknown, path, temporary, backup);
-            // GLM r5 M-11: the replace finished despite the error; the backup (the original's plaintext) is kept and reported.
-            if (target is ProbeResult.Present && temp is ProbeResult.Absent && back is ProbeResult.Present)
-                return new ReplaceOutcome(ReplaceStatus.Replaced, path, temporary, backup) { BackupLeft = true };
-            if (target is ProbeResult.Present && back is ProbeResult.Absent)
-            {
-                var left = temp is ProbeResult.Present && !calls.TryDelete(temporary);
-                return new ReplaceOutcome(ReplaceStatus.Unchanged, path, temporary, backup) { TemporaryLeft = left };
-            }
-            if (target is ProbeResult.Absent && back is ProbeResult.Present)
-                return new ReplaceOutcome(ReplaceStatus.OriginalAtBackup, path, temporary, backup);
-            return new ReplaceOutcome(ReplaceStatus.Unknown, path, temporary, backup);
+            error = ex;
+            return AfterFailedReplace(path, temporary, backup, calls);
         }
         return new ReplaceOutcome(ReplaceStatus.Replaced, path, temporary, backup) { BackupLeft = !calls.TryDelete(backup) };
+    }
+
+    private static ReplaceOutcome AfterFailedReplace(string path, string temporary, string backup, ReplaceCalls calls)
+    {
+        // GLM r5 M-2: three-state probes; Win32 ReplaceFileW's 1175-1177 table decides which copy is where.
+        var (target, temp, back) = (calls.Probe(path), calls.Probe(temporary), calls.Probe(backup));
+        if (target is ProbeResult.Unknown || temp is ProbeResult.Unknown || back is ProbeResult.Unknown)
+            return new ReplaceOutcome(ReplaceStatus.Unknown, path, temporary, backup);
+        // GLM r5 M-11: the replace finished despite the error; the backup (the original's plaintext) is kept and reported.
+        if (target is ProbeResult.Present && temp is ProbeResult.Absent && back is ProbeResult.Present)
+            return new ReplaceOutcome(ReplaceStatus.Replaced, path, temporary, backup) { BackupLeft = true };
+        if (target is ProbeResult.Present && back is ProbeResult.Absent)
+        {
+            var left = temp is ProbeResult.Present && !calls.TryDelete(temporary);
+            return new ReplaceOutcome(ReplaceStatus.Unchanged, path, temporary, backup) { TemporaryLeft = left };
+        }
+        if (target is ProbeResult.Absent && back is ProbeResult.Present)
+            return new ReplaceOutcome(ReplaceStatus.OriginalAtBackup, path, temporary, backup);
+        return new ReplaceOutcome(ReplaceStatus.Unknown, path, temporary, backup);
     }
 
     private static FileStream CreateNew(string path, FileOptions fileOptions = FileOptions.None)
