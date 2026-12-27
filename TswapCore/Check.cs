@@ -15,8 +15,9 @@ public static class Check
     public record MarkerRef(string FilePath, int LineNumber, string SecretName, bool UnderSecretData = false, string Tail = "",
         IReadOnlyList<string>? Words = null, string? Problem = null)
     {
-        /// <summary>What check prints for the marker: its tail, printable ASCII only.</summary>
-        public string Shown => Validation.Printable(Tail.Length > 0 || Problem is not null ? Tail : SecretName);
+        /// <summary>What check prints for a marker without a <see cref="Problem"/>: its tail, printable ASCII only. A bad
+        /// marker's tail is never printed (#523).</summary>
+        public string Shown => Validation.Printable(Tail.Length > 0 ? Tail : SecretName);
     }
 
     internal const string FieldProblem = "Fields aren't substituted.";

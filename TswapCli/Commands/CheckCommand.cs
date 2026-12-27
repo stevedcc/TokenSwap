@@ -310,9 +310,9 @@ public sealed class CheckCommand : ICliCommand
                         missingCount++;
                         break;
                     case Check.SecretStatus.BadMarker:
-                        // Brief T73 (D8): counted with the missing ones (exit 1); a whole-file problem has no tail.
-                        var shown = result.Marker.Shown.Length > 0 ? result.Marker.Shown + " " : "";
-                        ctx.Console.Out.WriteLine($"  ✗ {shown}(line {result.Marker.LineNumber}) — BAD MARKER: {result.Marker.Problem}");
+                        // Brief T73 (D8): counted with the missing ones (exit 1). #523: no tail, as --plaintext; it can hold a
+                        // stored value, and plain check has no matcher to redact it with.
+                        ctx.Console.Out.WriteLine($"  ✗ (line {result.Marker.LineNumber}) — BAD MARKER: {result.Marker.Problem}");
                         missingCount++;
                         break;
                 }
@@ -342,7 +342,7 @@ public sealed class CheckCommand : ICliCommand
             var status = JsonStatus(r.Status);
             Count(r.Status, ref ok, ref warning, ref missing);
             entries.Add(r.Status == Check.SecretStatus.BadMarker
-                ? new CheckEntry(r.Marker.FilePath, r.Marker.LineNumber, r.Marker.Shown, status, Problem: r.Marker.Problem)
+                ? new CheckEntry(r.Marker.FilePath, r.Marker.LineNumber, "", status, Problem: r.Marker.Problem)
                 : new CheckEntry(r.Marker.FilePath, r.Marker.LineNumber, r.Marker.SecretName, status,
                     r.Marker.Words is { Count: > 0 } words ? string.Join(':', words) : null));
         }

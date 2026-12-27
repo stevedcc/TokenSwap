@@ -206,6 +206,7 @@ Each pull request changes no output, exit code, file format, record, flag or JSO
   - The plain path has no matcher. Building one as `--plaintext` does would make plain `check` refuse a vault with
     records that have no fingerprints.
   - Decision (owner, 18 December): leave it as designed.
+  - Since #523, plain `check` prints no tail for a bad marker either, in text or `--json`.
   - What the look did find: the plain text output printed a file's path as it is, where `--plaintext` passes it
     through `Validation.TerminalSafeLine`. Fixed in #601 (section 5).
 - **`VaultBrokerSecretSource.ReadMany` skips `Read`'s CR/LF/NUL check** (`BrokerSecrets.cs:104-108`). That is probably

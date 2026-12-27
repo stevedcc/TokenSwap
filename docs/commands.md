@@ -405,7 +405,8 @@ line), so a JSON file with markers fails loudly there instead of being filled wr
 
 `check` reads the same grammar. A marker it refuses (a bad tail, a dotted field marker, `json` outside a JSON file, a
 JSON file's marker without `json`, a JSON-family file that isn't JSON) is a `BAD MARKER` line (`"status":
-"bad-marker"` with `"problem"` in `--json`) and counts with the missing ones (exit 1); a worded marker's words are in
+"bad-marker"` with `"problem"` in `--json`) and counts with the missing ones (exit 1). It is shown by its line and
+problem only, with an empty `"name"` in `--json`: its text can hold a stored value. A worded marker's words are in
 `"words"`. `check` decrypts nothing: it doesn't test a `:plain` secret's `plain-type`, and it doesn't check where a
 marker stands. So `apply` and `run` also refuse a marker in a JSON property name and stray `# tswap:` text in a JSON
 string or comment, which `check` doesn't report.
