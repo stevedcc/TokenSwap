@@ -40,7 +40,7 @@ public sealed record Explanation(RuleHits Hits, IReadOnlyList<RedactedText> KeyW
     /// <summary>The final review's fix 2: a setting the demotion revived by a vault value: the secret's name, rendered.</summary>
     public RedactedText? RevivedByVault { get; init; }
 
-    /// <summary>#580: a suggestion chosen with <c>--convert</c> by its ID: its hits are the suggestion's own, so they don't say it.</summary>
+    /// <summary>#580: chosen with <c>--convert</c>, in any way. A chosen suggestion's hits are its own, so they don't say it.</summary>
     public bool ChosenByConvert { get; init; }
 
     /// <summary>The K-only silencer that silenced the value (<see cref="Silencers"/>), or null.</summary>
