@@ -375,6 +375,41 @@ public sealed class VaultMoveTests : IDisposable
         KeyMaterial.AssertNone(run.Err);
     }
 
+    /// <summary>#524: Windows' ReplaceFile error 1177, which leaves no config.json: the message says so, and which file to put back.</summary>
+    [Fact]
+    public void Move_ConfigWriteFailsHalfWay_SaysThereIsNoConfig_AndWhichBackupToRename()
+    {
+        var config = File.ReadAllBytes(_m.ConfigPath);
+        _m.Ownership = new DirectoryOwnerMatcher
+        {
+            WriteAtomicCalls = new FakeReplaceCalls
+            {
+                WindowsPath = true,
+                OnReplace = (source, target, backup) =>
+                {
+                    if (target != _m.ConfigPath)
+                    {
+                        File.Replace(source, target, backup);
+                        return;
+                    }
+                    File.Move(target, backup);
+                    throw new IOException("Win32 1177");
+                },
+            },
+        };
+
+        var (exit, _, stderr) = _m.Run("", "vault", "move", Target);
+
+        Assert.Equal(1, exit);
+        var backup = Assert.Single(_m.Backups);
+        Assert.Equal(config, File.ReadAllBytes(backup));
+        Assert.Contains($"There is no config.json now: rename its backup {backup} to {_m.ConfigPath} ", stderr);
+        Assert.DoesNotContain("config.json is unchanged", stderr);
+        Assert.False(File.Exists(_m.ConfigPath));
+        Assert.False(Directory.Exists(Target));
+        Assert.True(Directory.Exists(DefaultFolder));
+    }
+
     [Fact]
     public void Move_ConfigWriteFails_TargetRemoved_ConfigUnchanged_BackupKept()
     {

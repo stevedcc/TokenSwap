@@ -17,7 +17,8 @@ public sealed class LegacyKeySweepSeams
 /// whose name starts with <c>config</c>, as the folder's owner, rewriting each 0600. The live file refuses (a
 /// <see cref="TswapException"/> with one of the texts here) when it can't be cleaned or checked; an old copy only gets a
 /// note, so an old backup can't block the command that would clean the live file. It never backs a file up before
-/// stripping it (a backup would copy the key it removes). The texts are D7's; the CLI shows them through
+/// stripping it (a backup would copy the key it removes). On Windows the replace itself makes one for a moment (#524); if it
+/// can't be deleted it is named in a warning, and, its name starting with <c>config</c>, the next sweep strips it too. The texts are D7's; the CLI shows them through
 /// <c>TswapCli.LegacyKeySweep</c>.
 /// </summary>
 public static class LegacyKeySweeper

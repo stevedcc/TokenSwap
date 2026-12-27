@@ -584,6 +584,205 @@ public sealed class FakeReplaceCalls : ReplaceCalls
 }
 
 /// <summary>
+/// #524: <see cref="DirectoryOwnerMatcher.WriteAtomic"/> over an existing file on Windows, for each outcome of Win32's
+/// <c>ReplaceFileW</c>, on every OS through the matcher's own <see cref="FakeReplaceCalls"/>. No failure may lose the file.
+/// </summary>
+public sealed class WriteAtomicWindowsTests : IDisposable
+{
+    private readonly string _dir = Directory.CreateTempSubdirectory("tswap-atomic-win-").FullName;
+    private readonly string _target;
+    private static readonly byte[] Before = "before"u8.ToArray();
+    private static readonly byte[] After = "after"u8.ToArray();
+
+    public WriteAtomicWindowsTests()
+    {
+        _target = Path.Combine(_dir, "config.json");
+        File.WriteAllBytes(_target, Before);
+    }
+
+    public void Dispose() => Directory.Delete(_dir, true);
+
+    private string Temporary => _target + ".000000000001.tmp";
+    private string Backup => _target + ".000000000002.bak";
+    private string[] Names() => [.. Directory.GetFiles(_dir).Select(Path.GetFileName).Order(StringComparer.Ordinal)!];
+    private static IOException Win32(int code) => new($"Win32 {code}", unchecked((int)0x80070000) | code);
+    private readonly List<string> _warned = [];
+    private void Write(FakeReplaceCalls calls) =>
+        new DirectoryOwnerMatcher { WriteAtomicCalls = calls, KeptBackupWarning = _warned.Add }.WriteAtomic(_target, After);
+
+    [Fact]
+    public void Success_ReplacesAndLeavesNoOtherFile()
+    {
+        Write(new FakeReplaceCalls { WindowsPath = true });
+        Assert.Equal(After, File.ReadAllBytes(_target));
+        Assert.Equal(["config.json"], Names());
+        Assert.Empty(_warned);
+    }
+
+    [Fact]
+    public void ANewFile_IsMovedIntoPlace_NotReplaced()
+    {
+        File.Delete(_target);
+        Write(new FakeReplaceCalls { WindowsPath = true, OnReplace = (_, _, _) => throw Win32(2) });
+        Assert.Equal(After, File.ReadAllBytes(_target));
+        Assert.Equal(["config.json"], Names());
+    }
+
+    [Theory]
+    [InlineData(1175)]
+    [InlineData(1176)]
+    [InlineData(32)]
+    public void AFailureThatLeavesTheFileInPlace_ThrowsAsIs_AndRemovesTheTemporary(int code)
+    {
+        var thrown = Win32(code);
+        var ex = Assert.Throws<IOException>(() => Write(new FakeReplaceCalls { WindowsPath = true, OnReplace = (_, _, _) => throw thrown }));
+        Assert.Same(thrown, ex);
+        Assert.Equal(Before, File.ReadAllBytes(_target));
+        Assert.Equal(["config.json"], Names());
+    }
+
+    [Fact]
+    public void AnAccessFailure_KeepsItsType()
+    {
+        Assert.Throws<UnauthorizedAccessException>(() =>
+            Write(new FakeReplaceCalls { WindowsPath = true, OnReplace = (_, _, _) => throw new UnauthorizedAccessException("denied") }));
+        Assert.Equal(Before, File.ReadAllBytes(_target));
+        Assert.Equal(["config.json"], Names());
+    }
+
+    [Fact]
+    public void Error1177_DeletesNothing_AndSaysWhereEachCopyIs()
+    {
+        var ex = Assert.Throws<IOException>(() => Write(new FakeReplaceCalls
+        {
+            WindowsPath = true,
+            OnReplace = (_, target, backup) =>
+            {
+                File.Move(target, backup);
+                throw Win32(1177);
+            },
+        }));
+
+        Assert.Equal(Before, File.ReadAllBytes(Backup));
+        Assert.Equal(After, File.ReadAllBytes(Temporary));
+        Assert.Equal(["config.json.000000000001.tmp", "config.json.000000000002.bak"], Names());
+        Assert.Contains($"what it held before is in {Backup}, and the new version is in {Temporary}.", ex.Message);
+        Assert.Contains("Win32 1177", ex.Message);
+    }
+
+    /// <summary>What a replace without a backup name did on 1176: the file is gone, the new version is the one copy.</summary>
+    [Fact]
+    public void TheFileGone_NoBackup_TheNewVersionIsKept()
+    {
+        var ex = Assert.Throws<IOException>(() => Write(new FakeReplaceCalls
+        {
+            WindowsPath = true,
+            OnReplace = (_, target, _) =>
+            {
+                File.Delete(target);
+                throw Win32(1176);
+            },
+        }));
+        Assert.Equal(After, File.ReadAllBytes(Temporary));
+        Assert.Contains($"the file is gone, and there is no copy of what it held before. Nothing was deleted by tswap: the new version is in {Temporary}.", ex.Message);
+    }
+
+    [Fact]
+    public void ACopyThatCantBeExamined_DeletesNothing()
+    {
+        var ex = Assert.Throws<IOException>(() => Write(new FakeReplaceCalls
+        {
+            WindowsPath = true,
+            OnReplace = (_, _, _) => throw Win32(5),
+            AttributesThrow = p => p == _target,
+        }));
+        Assert.Equal(Before, File.ReadAllBytes(_target));
+        Assert.Equal(After, File.ReadAllBytes(Temporary));
+        Assert.Contains(Backup, ex.Message);
+    }
+
+    [Fact]
+    public void ABackupThatCantBeDeleted_IsASuccess_AndIsNamed()
+    {
+        Write(new FakeReplaceCalls { WindowsPath = true, OnDelete = _ => false });
+        Assert.Equal(After, File.ReadAllBytes(_target));
+        Assert.Equal(Before, File.ReadAllBytes(Backup));
+        Assert.Equal([$"Warning: {_target} was written, but tswap couldn't delete {Backup}, which holds what it held before. Delete it by hand."], _warned);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AReplaceThatFinishedDespiteItsError_IsASuccess_AndItsBackupGoesOrIsNamed(bool deletable)
+    {
+        Write(new FakeReplaceCalls
+        {
+            WindowsPath = true,
+            OnReplace = (source, target, backup) =>
+            {
+                File.Move(target, backup);
+                File.Move(source, target);
+                throw Win32(5);
+            },
+            OnDelete = _ => deletable ? null : false,
+        });
+        Assert.Equal(After, File.ReadAllBytes(_target));
+        Assert.Equal(!deletable, File.Exists(Backup));
+        Assert.Equal(deletable ? 0 : 1, _warned.Count);
+    }
+
+    [Fact]
+    public void ATemporaryThatCantBeDeleted_IsNamed()
+    {
+        var ex = Assert.Throws<IOException>(() =>
+            Write(new FakeReplaceCalls { WindowsPath = true, OnReplace = (_, _, _) => throw Win32(32), OnDelete = _ => false }));
+        Assert.Equal(Before, File.ReadAllBytes(_target));
+        Assert.Contains($"{_target} is unchanged; the version that wasn't saved is left in {Temporary}.", ex.Message);
+    }
+
+    /// <summary>The orphan sweep of a later durable write removes old <c>.tmp</c> files; the kept original isn't one.</summary>
+    [Fact]
+    public void TheKeptOriginal_SurvivesTheOrphanSweep()
+    {
+        Assert.Throws<IOException>(() => Write(new FakeReplaceCalls
+        {
+            WindowsPath = true,
+            OnReplace = (_, target, backup) =>
+            {
+                File.Move(target, backup);
+                throw Win32(1177);
+            },
+        }));
+        foreach (var file in Directory.GetFiles(_dir))
+            File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddHours(-3));
+
+        new DirectoryOwnerMatcher().WriteDurable(Path.Combine(_dir, "other"), [1]);
+
+        Assert.False(File.Exists(Temporary), "the sweep didn't run");
+        Assert.Equal(Before, File.ReadAllBytes(Backup));
+    }
+
+    [WindowsFact]
+    public void TheRealReplace_KeepsAttributes_AndLeavesNoOtherFile()
+    {
+        File.SetAttributes(_target, File.GetAttributes(_target) | FileAttributes.Hidden);
+        new DirectoryOwnerMatcher().WriteAtomic(_target, After);
+        Assert.Equal(After, File.ReadAllBytes(_target));
+        Assert.True(File.GetAttributes(_target).HasFlag(FileAttributes.Hidden));
+        Assert.Single(Directory.GetFileSystemEntries(_dir));
+    }
+
+    [WindowsFact]
+    public void TheRealReplace_OfAFileHeldOpen_LeavesItInPlace()
+    {
+        using (new FileStream(_target, FileMode.Open, FileAccess.Read, FileShare.None))
+            Assert.Throws<IOException>(() => new DirectoryOwnerMatcher().WriteAtomic(_target, After));
+        Assert.Equal(Before, File.ReadAllBytes(_target));
+        Assert.Equal(["config.json"], Names());
+    }
+}
+
+/// <summary>
 /// Brief B3a (#171), D10: <see cref="DirectoryOwnerMatcher.ReplaceUserFile"/>'s outcome table, through
 /// <see cref="FakeReplaceCalls"/>. The Windows rows drive the Windows path on every OS (its system calls are the seam's);
 /// the rows that need the real Windows file system are [WindowsFact].

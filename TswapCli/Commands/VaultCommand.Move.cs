@@ -160,7 +160,12 @@ public sealed partial class VaultCommand
             var where = failedAt is null ? "" : $" at {Describe(failedAt)}";
             var what = step switch { 2 => "copying the vault folder", 3 => "checking the copy", _ => "switching this machine's config" };
             var message = $"Step {step} ({what}) failed{where}: {HideRecordNames(ex.Message).TrimEnd('.')}.";
-            message += backup is null ? " config.json is unchanged." : $" config.json is unchanged; its backup {backup} stays.";
+            // #524: a config write that failed half-way (Windows) can leave no config.json. The backup is the one to put back:
+            // the new version names the folder that was just removed.
+            message += backup is null ? " config.json is unchanged."
+                : store.Owner.FileExists(store.ConfigFile) ? $" config.json is unchanged; its backup {backup} stays."
+                : $" There is no config.json now: rename its backup {backup} to {store.ConfigFile} (not the new version, which names " +
+                  "the new folder).";
             message += cleanup ?? $" The copy in {target} was removed; nothing was moved.";
             throw new TswapException(message, inner: ex);
         }
