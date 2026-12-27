@@ -58,9 +58,9 @@ public sealed class CheckMarkerWordTests : IDisposable
     public void Bogus_BadMarker()
     {
         var r = Check("a.yaml", "k: \"\"  # tswap: pin:bogus\n");
-        Assert.Contains($"  ✗ pin:bogus (line 1) — BAD MARKER: {MarkerSyntax.UnknownPartReason}\n", r.Text);
+        Assert.Contains($"  ✗ (line 1) — BAD MARKER: {MarkerSyntax.UnknownPartReason}\n", r.Text);
         Assert.Equal((1, 1), (r.Exit, r.JsonExit));
-        Assert.Equal(("pin:bogus", "bad-marker", MarkerSyntax.UnknownPartReason, null),
+        Assert.Equal(("", "bad-marker", MarkerSyntax.UnknownPartReason, null),
             (Prop(r.Entry, "name"), Prop(r.Entry, "status"), Prop(r.Entry, "problem"), Prop(r.Entry, "words")));
     }
 
@@ -68,7 +68,7 @@ public sealed class CheckMarkerWordTests : IDisposable
     public void Dotted_OneEntry()
     {
         var r = Check("a.yaml", "k: \"\"  # tswap: db.username\n");
-        Assert.Contains("  ✗ db.username (line 1) — BAD MARKER: Fields aren't substituted.\n", r.Text);
+        Assert.Contains("  ✗ (line 1) — BAD MARKER: Fields aren't substituted.\n", r.Text);
         Assert.Equal((1, 1, 1), (r.Exit, r.JsonExit, r.Entries));
         Assert.Equal("bad-marker", Prop(r.Entry, "status"));
     }
@@ -77,7 +77,7 @@ public sealed class CheckMarkerWordTests : IDisposable
     public void JsonWord_InYaml()
     {
         var r = Check("a.yaml", "k: \"\"  # tswap: pin:json\n");
-        Assert.Contains($"  ✗ pin:json (line 1) — BAD MARKER: {JsonInOther}\n", r.Text);
+        Assert.Contains($"  ✗ (line 1) — BAD MARKER: {JsonInOther}\n", r.Text);
         Assert.Equal((1, "bad-marker"), (r.JsonExit, Prop(r.Entry, "status")));
     }
 
@@ -85,7 +85,7 @@ public sealed class CheckMarkerWordTests : IDisposable
     public void Json_Wordless()
     {
         var r = Check("a.json", "{\"k\": \"# tswap: pin\"}");
-        Assert.Contains($"  ✗ pin (line 1) — BAD MARKER: {JsonProblem}\n", r.Text);
+        Assert.Contains($"  ✗ (line 1) — BAD MARKER: {JsonProblem}\n", r.Text);
         Assert.Equal((1, "bad-marker"), (r.JsonExit, Prop(r.Entry, "status")));
     }
 
@@ -110,7 +110,7 @@ public sealed class CheckMarkerWordTests : IDisposable
     public void Json_Dotted()
     {
         var r = Check("a.json", "{\"k\": \"# tswap: db.username\"}");
-        Assert.Contains("  ✗ db.username (line 1) — BAD MARKER: Fields aren't substituted.\n", r.Text);
+        Assert.Contains("  ✗ (line 1) — BAD MARKER: Fields aren't substituted.\n", r.Text);
         Assert.Equal((1, "bad-marker"), (r.JsonExit, Prop(r.Entry, "status")));
     }
 
@@ -118,8 +118,8 @@ public sealed class CheckMarkerWordTests : IDisposable
     public void Json_NoName()
     {
         var r = Check("a.json", "{\"k\": \"# tswap: :plain\"}");
-        Assert.Contains($"  ✗ :plain (line 1) — BAD MARKER: {MarkerSyntax.UnknownPartReason}\n", r.Text);
-        Assert.Equal((1, ":plain", "bad-marker", MarkerSyntax.UnknownPartReason, null),
+        Assert.Contains($"  ✗ (line 1) — BAD MARKER: {MarkerSyntax.UnknownPartReason}\n", r.Text);
+        Assert.Equal((1, "", "bad-marker", MarkerSyntax.UnknownPartReason, null),
             (r.JsonExit, Prop(r.Entry, "name"), Prop(r.Entry, "status"), Prop(r.Entry, "problem"), Prop(r.Entry, "words")));
     }
 
@@ -145,11 +145,37 @@ public sealed class CheckMarkerWordTests : IDisposable
             json);
     }
 
+    /// <summary>#523: a bad marker's text can hold a stored value; neither output prints any of it.</summary>
+    [Theory]
+    [InlineData("a.yaml", "k: \"\"  # tswap: pin:hunter2-Zq9\n")]
+    [InlineData("a.yaml", "k: \"\"  # tswap: hunter2-Zq9:\n")]
+    [InlineData("a.yaml", "k: \"\"  # tswap: db.hunter2-Zq9\n")]
+    [InlineData("a.yaml", "k: \"\"  # tswap: hunter2-Zq9:json\n")]
+    [InlineData("a.json", "{\"k\": \"# tswap: hunter2-Zq9\"}")]
+    [InlineData("a.json", "{\"k\": \"# tswap: :hunter2-Zq9\"}")]
+    [InlineData("a.json", "{\"k\": \"# tswap: db.hunter2-Zq9\"}")]
+    public void ABadMarkerHoldingAStoredValue_IsNotPrinted(string file, string content)
+    {
+        _m.Ok("hunter2-Zq9", "ingest", "db");
+        var path = _m.PathOf(file);
+        File.WriteAllText(path, content);
+
+        foreach (var run in new[] { _m.Run("", "check", path), _m.Run("", "check", path, "--json") })
+        {
+            Assert.Equal(1, run.Exit);
+            Assert.False((run.Out + run.Err).Contains("hunter2", StringComparison.Ordinal), "the value was printed");
+        }
+        var r = Check(file, content);
+        Assert.Contains("  ✗ (line 1) — BAD MARKER: ", r.Text);
+        Assert.Equal(("", "bad-marker"), (Prop(r.Entry, "name"), Prop(r.Entry, "status")));
+        Assert.False(string.IsNullOrEmpty(Prop(r.Entry, "problem")), "the problem is given");
+    }
+
     [Fact]
     public void ControlCharacters_PrintedSafely()
     {
         var r = Check("a.yaml", "k: \"\"  # tswap: pin:x\u001b[2J\n");
-        Assert.Contains("  ✗ pin:x?[2J (line 1) — BAD MARKER:", r.Text);
+        Assert.Contains("  ✗ (line 1) — BAD MARKER:", r.Text);
         Assert.False(r.Text.Contains('\u001b'), "no escape character printed");
         Assert.Equal(1, r.Exit);
     }
