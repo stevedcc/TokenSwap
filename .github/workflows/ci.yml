@@ -16,7 +16,10 @@ env:
   TSWAP_TEST_KEY: "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"
 
 jobs:
+  # The Windows leg of this job builds, publishes and runs the E2E tests; its unit tests run in windows-unit-tests, in
+  # parallel. The required check "build-test-publish (windows-latest)" is the windows job below, which needs both.
   build-test-publish:
+    name: ${{ matrix.os == 'windows-latest' && 'windows-publish-e2e' || format('build-test-publish ({0})', matrix.os) }}
     strategy:
       fail-fast: false
       matrix:
@@ -74,8 +77,10 @@ jobs:
         with:
           global-json-file: global.json
 
+      # An optimised build: it stays Debug (the tests need its TSWAP_TEST_KEY bypass), and the
+      # slowest unit tests (RunEscapedOutputTests' long runs, #547) are more than five times faster.
       - name: Build
-        run: dotnet build TokenSwap.slnx
+        run: dotnet build TokenSwap.slnx -p:Optimize=true
 
       # The skill eval (evals/skill, SkillEvalTests in the unit tests) runs agents in a bubblewrap
       # sandbox, and the broker's command templates (BrokerSandboxTests, BrokerTemplateCallTests)
@@ -122,6 +127,7 @@ jobs:
         run: brew install libfido2
 
       - name: Unit tests (in-process)
+        if: runner.os != 'Windows' # windows-unit-tests runs them
         # CI_REQUIRE_BWRAP=1 on Linux: the eval and template sandbox tests fail instead of skipping when bwrap is unusable.
         # CI_REQUIRE_SE=1 on macOS only (it means "this machine must have a Secure Enclave", so never
         # workflow-wide): SecureEnclaveNoTouchRoundTripTests fail instead of skipping when the
@@ -243,6 +249,58 @@ jobs:
           name: tswap-${{ matrix.os }}
           path: TswapCli/bin/Release/net11.0/*/publish/tswap*
           if-no-files-found: error
+
+  # The Windows unit tests, in parts that run at the same time: in one job they took 45 minutes. Every test class is in
+  # exactly one part (CiWindowsPartsTests); the last part is what no other one names, so a new class can't be left out.
+  windows-unit-tests:
+    name: windows-unit-tests (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: extract
+            filter: FullyQualifiedName~TswapTests.Extract.
+          - part: a-c-and-r
+            filter: FullyQualifiedName~TswapTests.A|FullyQualifiedName~TswapTests.B|FullyQualifiedName~TswapTests.C|FullyQualifiedName~TswapTests.R
+          - part: rest
+            filter: FullyQualifiedName!~TswapTests.Extract.&FullyQualifiedName!~TswapTests.A&FullyQualifiedName!~TswapTests.B&FullyQualifiedName!~TswapTests.C&FullyQualifiedName!~TswapTests.R
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true # external/SecretLocator
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      # The optimised build and --blame-hang: as in build-test-publish.
+      - name: Build
+        run: dotnet build TokenSwap.slnx -p:Optimize=true
+
+      - name: Unit tests (in-process)
+        run: dotnet test TokenSwap.slnx --no-build --blame-hang --blame-hang-timeout 10m --filter "Category!=E2E&Category!=SecureEnclave&Category!=Tpm&Category!=TpmWindows&Category!=YubiKey&Category!=Perf&(${{ matrix.filter }})"
+
+  # The check that ruleset 27270067 requires, under the name it had when one job ran everything on Windows. always():
+  # without it a failed part would skip this job, and GitHub counts a skipped required check as passed. needs can't name
+  # one leg of a matrix, and its result covers every leg: a red Ubuntu 26.04 leg, which isn't required (T37), would fail
+  # this check too. So the Windows leg's own result is read from the run.
+  windows:
+    name: build-test-publish (windows-latest)
+    if: always()
+    needs: [build-test-publish, windows-unit-tests]
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    steps:
+      - name: Every Windows part passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UNIT: ${{ needs.windows-unit-tests.result }}
+        run: |
+          publish=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --jq '.jobs[] | select(.name == "windows-publish-e2e") | .conclusion')
+          echo "windows-publish-e2e: ${publish:-not found}; windows-unit-tests: $UNIT"
+          [ "$publish" = success ] && [ "$UNIT" = success ]
 
   # #265: the Secure Enclave dylib was built for the SDK's macOS (minos 26.0) while tswap itself needed 12.0 (14.0 since .NET 11), so on an
   # older macOS dyld refused to load it. This job unpacks the archive the macOS leg packed and loads the dylib on the

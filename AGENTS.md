@@ -52,7 +52,8 @@ never regenerate the lock file to make it pass.
 Tests live in `TswapTests/`; the `SecretLocator` library's own are in its repository and run there. On Linux/macOS use
 `./runtests.sh` (`--unit` for in-process tests: 13 to 15 minutes on an idle machine, longer on a busy one, since
 the suite runs on one thread; `--e2e` for the end-to-end smoke tests that spawn the built binary; no flag runs
-both). While working, run a filtered `dotnet test --filter`, and `./runtests.sh --unit` once per task. `--perf` runs `Category=Perf`, the wall-clock
+both). ci.yml's unit tests run on an optimised Debug build; to reproduce a failure only CI shows, build
+as its Build step does and test with `--no-build`. While working, run a filtered `dotnet test --filter`, and `./runtests.sh --unit` once per task. `--perf` runs `Category=Perf`, the wall-clock
 budgets (the Argon2 KDFs; the redaction throughput also needs `TSWAP_PERF=1`), which every default
 and CI run leaves out (#300): run it on the owner's machines before a release and after any change
 to `VaultPasswordParams` or the KDFs. Or run directly:
