@@ -1,8 +1,6 @@
-using SecretLocator;
-using TswapCore.Extract;
 using Xunit;
 
-namespace TswapTests.Extract;
+namespace SecretLocator.Tests;
 
 /// <summary>Brief T72b (#171), Task 3: rule C (D5) and its columns in D6's table, under keys without a K word unless named.</summary>
 public class CapabilityUrlTests
@@ -11,7 +9,7 @@ public class CapabilityUrlTests
         DetectionTests.Describe(DetectionTests.JudgeYaml(yaml, path, rules));
 
     private static DetectionRules Excluding(string word) =>
-        ExtractRules.BuiltIn with { ExcludeKeys = new HashSet<string> { word } };
+        DetectionRules.BuiltIn with { ExcludeKeys = new HashSet<string> { word } };
 
     [Fact]
     public void Triggers()
@@ -124,6 +122,6 @@ public class CapabilityUrlTests
     public void Comment_ListedHost_IsSuspicious()
     {
         var r = DetectionTests.ReadYaml("# docs at https://docs.ntfy.sh/\nk: v\n");
-        Assert.True(Detection.JudgeComment(Assert.Single(r.Comments), ExtractRules.BuiltIn).Suspicious);
+        Assert.True(Detection.JudgeComment(Assert.Single(r.Comments), DetectionRules.BuiltIn).Suspicious);
     }
 }

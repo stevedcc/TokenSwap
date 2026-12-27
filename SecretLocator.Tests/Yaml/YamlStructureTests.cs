@@ -1,8 +1,7 @@
 using SecretLocator.Yaml;
-using SecretLocator;
 using Xunit;
 
-namespace TswapTests.Yaml;
+namespace SecretLocator.Tests.Yaml;
 
 /// <summary>
 /// Stage C of docs/design/2026-12-secretlocator-plan.md: the structure read a host rewrites a YAML text by. Its spans and

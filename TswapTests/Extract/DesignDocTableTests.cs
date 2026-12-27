@@ -8,9 +8,8 @@ namespace TswapTests.Extract;
 
 /// <summary>
 /// Brief B6b-3 (#580), item 3: the design doc's "The decision table" section (written by hand, under <c>## Detection</c>)
-/// against the code: the cell table (<c>id | row | hit | cell | source</c>), the override table
-/// (<c>id | facts read | output | source</c>), the facts (<c>name | meaning</c>) and the passes and judges
-/// (<c>id | why it is outside the table</c>): ids and order everywhere, and the cell, facts-read and source columns.
+/// against the code: the passes and judges (<c>id | why it is outside the table</c>). The library's own tables are in
+/// docs/secretlocator-decision-table.md, compared by SecretLocator.Tests.
 /// </summary>
 public class DesignDocTableTests
 {
@@ -42,39 +41,6 @@ public class DesignDocTableTests
     }
 
     [Fact]
-    public void TheCellTable_IsTheCodes()
-    {
-        var doc = Table("| id | row | hit | cell | source |");
-        Assert.Equal(36, doc.Count);
-        Assert.All(doc, r => Assert.Equal(5, r.Length));
-        Assert.Equal(DecisionTable.Cells.Select(c => c.Id), doc.Select(r => r[0]));
-        Assert.Equal(DecisionTable.Cells.Select(c => (c.Row.ToString(), c.Hit.ToString(), c.Cell.ToString(), c.Source)),
-            doc.Select(r => (r[1], r[2], r[3], r[4])));
-    }
-
-    [Fact]
-    public void TheOverrideTable_IsTheCodes_InOrder()
-    {
-        var doc = Table("| id | facts read | output | source |");
-        Assert.All(doc, r => Assert.Equal(4, r.Length));
-        Assert.Equal(DecisionTable.Overrides.Select(o => o.Id), doc.Select(r => r[0]));
-        static string Reads(DecisionTable.OverrideRow o) =>
-            o.Reads.Count + o.RunReads.Count == 0 ? "(none)"
-                : string.Join(", ", o.Reads.Select(f => DecisionTable.FactName(f.ToString())).Concat(o.RunReads.Select(f => DecisionTable.FactName(f.ToString()))));
-        Assert.Equal(DecisionTable.Overrides.Select(o => (Reads(o), o.Source)), doc.Select(r => (r[1], r[3])));
-    }
-
-    [Fact]
-    public void TheFacts_AreTheCodes_ScalarFirst()
-    {
-        var doc = Table("| name | meaning |");
-        Assert.All(doc, r => Assert.True(r.Length == 2 && r[1].Length > 0, "a fact without its meaning: " + r[0]));
-        var code = Enum.GetValues<ScalarFacts>().Where(f => f is not ScalarFacts.None).Select(f => DecisionTable.FactName(f.ToString()))
-            .Concat(Enum.GetValues<RunFacts>().Where(f => f is not RunFacts.None).Select(f => DecisionTable.FactName(f.ToString())));
-        Assert.Equal(code, doc.Select(r => r[0]));
-    }
-
-    [Fact]
     public void ThePassesAndJudges_AreTheDecidersIds()
     {
         var doc = Table("| id | why it is outside the table |");
@@ -84,13 +50,5 @@ public class DesignDocTableTests
         var constants = typeof(Deciders).GetFields(BindingFlags.Public | BindingFlags.Static)
             .Where(f => f.IsLiteral && f.FieldType == typeof(string)).Select(f => (string)f.GetRawConstantValue()!);
         Assert.Equal(constants.Order(StringComparer.Ordinal), Deciders.Ids.Order(StringComparer.Ordinal));
-    }
-
-    [Fact]
-    public void TheSection_NamesEmbeddedConfigsValueCounts_AsAQuirk()
-    {
-        var text = string.Join("\n", Section());
-        Assert.Contains("`EmbeddedConfig.ValueCounts`", text);
-        Assert.Contains("A quirk outside the table", text);
     }
 }

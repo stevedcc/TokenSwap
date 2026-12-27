@@ -1,12 +1,11 @@
 using System.Reflection;
 using System.Text;
 using SecretLocator.Yaml;
-using SecretLocator;
 using Xunit;
 using YamlDotNet.Core;
 using YTokens = YamlDotNet.Core.Tokens;
 
-namespace TswapTests.Extract;
+namespace SecretLocator.Tests;
 
 /// <summary>
 /// Brief T72 Task 2 (#171): <see cref="YamlScalarReader"/>, row by row (D3, D5). Values, slices, key texts and comment

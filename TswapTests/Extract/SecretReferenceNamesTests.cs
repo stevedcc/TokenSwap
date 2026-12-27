@@ -31,7 +31,7 @@ public sealed class SecretReferenceNamesTests
 
     [Fact]
     public void C1_AVHit_IsLeftInPlace_ExcludedShape() =>
-        Assert.Equal("left-in-place:excluded-shape", Outcome("secretNamespace", DetectionTests.Ghp));
+        Assert.Equal("left-in-place:excluded-shape", Outcome("secretNamespace", Samples.Ghp));
 
     [Fact]
     public void C1_AnEntropyHit_StaysSuspicious() =>
@@ -69,7 +69,7 @@ public sealed class SecretReferenceNamesTests
     {
         var akia = "AKIA" + new string('C', 16);
         Assert.Equal("converted", Outcome("accessKeyIdKey", akia));
-        Assert.Equal("converted", Outcome("secretKey", DetectionTests.Ghp + ".json"));
+        Assert.Equal("converted", Outcome("secretKey", Samples.Ghp + ".json"));
     }
 
     // ---------------------------------------------------------------- C.3, …Secret keys

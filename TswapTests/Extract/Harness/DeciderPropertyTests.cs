@@ -9,8 +9,8 @@ namespace TswapTests.Extract.Harness;
 
 /// <summary>
 /// Brief B6b-3 (#580), item 2 decision 6: on every generated run with <c>-v</c>, the row <c>-v</c> names is the row that
-/// decided. For an item (or silenced value) whose decider is an override row, that row is the first whose condition holds
-/// over the named facts (the test's own walk), the named facts are the scalar's, and the row's output, unwrapped as
+/// decided. For an item (or silenced value) whose decider is an override row, the library's decision of that scalar with
+/// the named run facts names that row, those facts and that cell row, and its judgement, unwrapped as
 /// <c>Explain</c> unwraps (a setting's stored outcome), is the judgement <c>-v</c> explains. For any other item the id is the
 /// one this test's own table expects for that kind of item; the table is written by hand and total.
 /// </summary>
@@ -72,41 +72,30 @@ public sealed class DeciderPropertyTests(ITestOutputHelper output)
         Assert.True(missing.Count == 0, "the kind table has no row for: " + string.Join(", ", missing));
     }
 
-    /// <summary>Facts by name back to the enums (the names are fixed: the enum members', hyphenated).</summary>
-    private static (ScalarFacts Facts, RunFacts Run) Parse(IReadOnlyList<string> names)
+    /// <summary>The run facts among the names (fixed: the enum members', hyphenated).</summary>
+    private static RunFacts RunOf(IReadOnlyList<string> names)
     {
         static string Name(string member) => string.Concat(member.Select((c, i) => char.IsUpper(c) && i > 0 ? "-" + char.ToLowerInvariant(c) : char.ToLowerInvariant(c).ToString()));
-        var facts = ScalarFacts.None;
-        var run = RunFacts.None;
-        foreach (var name in names)
-        {
-            if (Enum.GetValues<ScalarFacts>().FirstOrDefault(f => f is not ScalarFacts.None && Name(f.ToString()) == name) is var sf and not ScalarFacts.None)
-                facts |= sf;
-            else if (Enum.GetValues<RunFacts>().FirstOrDefault(f => f is not RunFacts.None && Name(f.ToString()) == name) is var rf and not RunFacts.None)
-                run |= rf;
-            else
-                throw new InvalidOperationException("an unknown fact name " + name);
-        }
-        return (facts, run);
+        return Enum.GetValues<RunFacts>().Where(f => f is not RunFacts.None && names.Contains(Name(f.ToString()))).Aggregate(RunFacts.None, (a, f) => a | f);
     }
 
-    /// <summary>Why an override row's naming is wrong, or null: the walk, the facts, the output against the explained judgement.</summary>
+    /// <summary>
+    /// Why an override row's naming is wrong, or null: the scalar decided again with the run facts <c>-v</c> names must give
+    /// the row, the cell row, the facts and the judgement it explains. (The rows themselves: SecretLocator.Tests.)
+    /// </summary>
     private static string? RowDisagreement(Explanation why, ExtractScan.ScalarJudgement j, Judgement explained)
     {
         if (why.Facts is not { } names)
             return $"{why.DecidedBy}: no facts named";
-        var (facts, run) = Parse(names);
-        var first = DecisionTable.Overrides.FirstOrDefault(r => r.Condition(facts, run));
-        if (first?.Id != why.DecidedBy)
-            return $"named {why.DecidedBy}, the first row matching the named facts ({string.Join(",", names)}) is {first?.Id}";
-        var d = Detection.Decide(j.Scalar, j.Context!, j.Rules, j.Judgement.Hits.HasFlag(RuleHits.F), run);
-        if (d.Facts != facts)
-            return $"named facts {facts}, the scalar's are {d.Facts}";
-        if (why.CellRow != d.Cell?.Id)
-            return $"named cell row {why.CellRow}, the decision's is {d.Cell?.Id}";
-        var output = first.Decide(d.Step4);
-        var unwrapped = output.Action is ItemAction.Setting && output.StoredOutcome is { } stored ? stored : output;
-        return Equals(unwrapped, explained) ? null : $"{first.Id}'s output {unwrapped}, the explained judgement {explained}";
+        var d = Detection.Decide(j.Scalar, j.Context!, j.Rules, j.Judgement.Hits.HasFlag(RuleHits.F), RunOf(names));
+        if (d.OverrideId != why.DecidedBy)
+            return $"named {why.DecidedBy}, the named facts ({string.Join(",", names)}) decide {d.OverrideId}";
+        if (!d.FactNames().SequenceEqual(names))
+            return $"named facts {string.Join(",", names)}, the scalar's are {string.Join(",", d.FactNames())}";
+        if (why.CellRow != d.CellId)
+            return $"named cell row {why.CellRow}, the decision's is {d.CellId}";
+        var unwrapped = d.Judgement.Action is ItemAction.Setting && d.Judgement.StoredOutcome is { } stored ? stored : d.Judgement;
+        return Equals(unwrapped, explained) ? null : $"{d.OverrideId}'s output {unwrapped}, the explained judgement {explained}";
     }
 
     [Fact]

@@ -183,7 +183,7 @@ public sealed class EnvEntriesTests
     /// </summary>
     public static TheoryData<string, string, string, string?> ValueShapedNames => new()
     {
-        { "ghp", DetectionTests.Ghp + "_TOKEN", "left-in-place", "position" },
+        { "ghp", Samples.Ghp + "_TOKEN", "left-in-place", "position" },
         { "akia", "AKIA" + "ZQ9X2HS7WM4PT8RV" + "_PASSWORD", "left-in-place", "position" },
         { "mixed", "aB3dE6gH9jK2mN5pQ8rS", "suspicious", null },
     };
@@ -280,32 +280,7 @@ public sealed class EnvEntriesTests
         Assert.True(lines[4] == $"      - {Stored}_TOKEN_URL=https://auth.example.com/token", "the entry is not rewritten");
     }
 
-    // ---------------------------------------------------------------- not entries
-
-    [Theory]
-    [InlineData("no =", "services:\n  app:\n    environment:\n      - DB_PASSWORD\n")]
-    [InlineData("an option", "services:\n  app:\n    environment:\n      - --password=x\n")]
-    [InlineData("under command", "services:\n  app:\n    command:\n      - DB_PASSWORD=hunter2pw\n")]
-    [InlineData("a literal block", "services:\n  app:\n    environment:\n      - |\n        DB_PASSWORD=hunter2pw\n")]
-    [InlineData("anchored block entry", "services:\n  app:\n    environment:\n      - &a DB_PASSWORD=hunter2pw\n")]
-    [InlineData("anchored flow entry", "services:\n  app:\n    environment: [&a \"DB_PASSWORD=hunter2pw\"]\n")]
-    [InlineData("tagged flow entry", "services:\n  app:\n    environment: [!!str \"DB_PASSWORD=hunter2pw\"]\n")]
-    [InlineData("an escape in the name", "services:\n  app:\n    environment:\n      - \"DB\\x5FPASSWORD=hunter2pw\"\n")]
-    [InlineData("an escaped =", "services:\n  app:\n    environment:\n      - \"DB_PASSWORD\\x3Dhunter2pw\"\n")]
-    public void NotEntries_KeepTodaysJudgement(string row, string yaml)
-    {
-        var read = YamlScalarReader.Read(yaml);
-        Assert.True(read.Failure is null, row + ": reads");
-        foreach (var s in read.Scalars.Where(s => !s.IsKey))
-        {
-            var context = new ScalarContext(InputFormat.Yaml, false, yaml);
-            var (scalar, judgement) = EnvEntries.Judge(s, context, ExtractRules.BuiltIn);
-            Assert.True(ReferenceEquals(scalar, s), row + ": not split");
-            Assert.True(judgement == Detection.Judge(s, context, ExtractRules.BuiltIn), row + ": today's judgement");
-        }
-    }
-
-    // ---------------------------------------------------------------- duplicates, build args, flow InsertAt, spans
+    // ---------------------------------------------------------------- duplicates, build args
 
     [Fact]
     public void Duplicates_OnOneKeyPath()
@@ -324,41 +299,6 @@ public sealed class EnvEntriesTests
         using var f = new ScanFixture();
         var scan = DryRun(f, yaml, "build args", Pw);
         Assert.True(scan.Outcomes().SequenceEqual(["converted||services.app.build.args.NPM_TOKEN"]), "converted");
-    }
-
-    private static (ScannedScalar Split, string Text) SplitOf(string yaml)
-    {
-        var read = YamlScalarReader.Read(yaml);
-        var s = read.Scalars.Single(s => !s.IsKey && s.Value is { } v && v.StartsWith("A_PASSWORD=", StringComparison.Ordinal));
-        var (split, _) = EnvEntries.Judge(s, new ScalarContext(InputFormat.Yaml, false, yaml), ExtractRules.BuiltIn);
-        Assert.NotNull(split.Env);
-        return (split, yaml);
-    }
-
-    [Theory]
-    [InlineData("environment: [\"A_PASSWORD=v\"]  # note [x]\n", "]")]
-    [InlineData("environment: [\n  \"A_PASSWORD=v\"\n]\n", "")]
-    [InlineData("environment: [ \"A_PASSWORD=v\" , ]\n", " , ]")]
-    public void Flow_InsertAt(string yaml, string keptAfterTheQuote)
-    {
-        var (split, text) = SplitOf(yaml);
-        Assert.Equal(ScalarPosition.EnvEntry, split.Position);
-        Assert.Equal(keptAfterTheQuote, text[split.End..split.Env!.InsertAt!.Value]);
-    }
-
-    [Theory]
-    [InlineData("environment:\n  - A_PASSWORD=v1\n", ScannedStyle.Plain)]
-    [InlineData("environment:\n  - 'A_PASSWORD=v1'\n", ScannedStyle.SingleQuoted)]
-    [InlineData("environment:\n  - \"A_PASSWORD=v1\"\n", ScannedStyle.DoubleQuoted)]
-    public void Span_IsTheRawValuePart(string yaml, ScannedStyle style)
-    {
-        var (split, text) = SplitOf(yaml);
-        Assert.Equal(style, split.Style);
-        Assert.Equal("v1", text[split.Env!.ValueStart..split.Env.ValueEnd]);
-        if (style is not ScannedStyle.Plain)
-            Assert.Equal(text[split.Start], text[split.Env.ValueEnd]);
-        Assert.Equal(split.End, split.Env.InsertAt);
-        Assert.Equal(ScalarPosition.EnvEntry, split.Position);
     }
 
     // ---------------------------------------------------------------- advice and elsewhere

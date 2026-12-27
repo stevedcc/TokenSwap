@@ -48,7 +48,7 @@ public sealed class ElsewhereSecretLikeTests
     public void ASecretLikeValue_RepeatedInTwoComments_IsOneCollapsedLine()
     {
         using var f = new ScanFixture();
-        var ghp = DetectionTests.Ghp;
+        var ghp = Samples.Ghp;
         var (items, text, jsonExit) = Scan(f, $"token: {ghp}\n# was {ghp}\nmode: fast\n# old {ghp}\n", ghp);
 
         Assert.Equal([new Row(1, "converted", null, null), new Row(2, "left-in-place", ItemReasons.Elsewhere, 2),
@@ -65,7 +65,7 @@ public sealed class ElsewhereSecretLikeTests
     public void OneRepeat_IsSaidInTheSingular()
     {
         using var f = new ScanFixture();
-        var ghp = DetectionTests.Ghp;
+        var ghp = Samples.Ghp;
         var (_, text, _) = Scan(f, $"token: {ghp}\n# was {ghp}\n", ghp);
         Assert.Contains("  ⚠ a-token: repeated 1 time elsewhere (line 2): plaintext secret would be left in place", text.Out, StringComparison.Ordinal);
     }
@@ -109,7 +109,7 @@ public sealed class ElsewhereSecretLikeTests
     public void ARepeatWithItsOwnJudgement_KeepsItsItem()
     {
         using var f = new ScanFixture();
-        var ghp = DetectionTests.Ghp;
+        var ghp = Samples.Ghp;
         var (items, text, _) = Scan(f, $"password: superset\n# superset {ghp}\n", "superset", ghp);
 
         Assert.Equal([new Row(1, "converted", null, null), new Row(2, "suspicious", null, null)], items);

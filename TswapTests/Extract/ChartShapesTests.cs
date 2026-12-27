@@ -18,7 +18,7 @@ public class ChartShapesTests
     internal const string Mark3 = "B5B-MARK-3-smtp-relay";
 
     /// <summary>A <c>ghp_</c> fixture: the prefix and 36 letters and digits, holding a marker.</summary>
-    internal static readonly string Mark5 = "ghp_" + "B5BMARK5" + DetectionTests.Rest36[..28];
+    internal static readonly string Mark5 = "ghp_" + "B5BMARK5" + Samples.Rest36[..28];
 
     /// <summary>
     /// A fixture PEM private key, its body from a fixed byte pattern holding a marker. The base64 of ASCII text holds a

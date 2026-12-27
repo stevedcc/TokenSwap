@@ -130,9 +130,7 @@ public static class Detection
     {
         if (s.IsKey)
             return JudgeKey(s, rules, f);
-        var decision = Decide(s, context, rules, f, run);
-        DecisionTable.DecidedForTests?.Invoke(decision);
-        return decision.Judgement;
+        return Decide(s, context, rules, f, run).Judgement;
     }
 
     /// <summary>
@@ -180,8 +178,8 @@ public static class Detection
     /// Its hits are every hit it has (<paramref name="current"/>'s F included) plus <see cref="RuleHits.Chosen"/>, so its
     /// value is an S member (containment, its copies too); the outcome is D6's for a converted cell, so a position that
     /// can't carry a marker leaves it in place with its usual reason. Brief B6b-3 (#580): a lookup with the
-    /// <see cref="RunFacts.Chosen"/> run fact (the row's chosen cell, converted; <c>override.chosen</c>), not recorded: the
-    /// conversion's trial calls it for a value it may then not choose.
+    /// <see cref="RunFacts.Chosen"/> run fact (the row's chosen cell, converted; <c>override.chosen</c>), for a
+    /// host that may then not choose the value.
     /// </summary>
     public static Judgement Chosen(ScannedScalar s, ScalarContext context, DetectionRules rules, Judgement current) =>
         Decide(s, context, rules, current.Hits.HasFlag(RuleHits.F), RunFacts.Chosen).Judgement;

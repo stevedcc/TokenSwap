@@ -13,7 +13,7 @@ public sealed class LabelKeysTests
 {
     private const string Mark = "B5B-MARK-41-annotation";
 
-    private static string Y(string yaml) => DetectionTests.Describe(DetectionTests.JudgeYaml(yaml));
+    private static string Y(string yaml) => Samples.Describe(Samples.JudgeYaml(yaml));
 
     [Theory]
     [InlineData("metadata:\n  labels:\n    argocd.argoproj.io/secret-type: repository\n")]
@@ -35,11 +35,11 @@ public sealed class LabelKeysTests
 
     [Fact]
     public void AVHit_UnderAnAnnotation_IsConverted() =>
-        Assert.True(Y("metadata:\n  annotations:\n    note: " + DetectionTests.Ghp + "\n") == "converted", "not converted");
+        Assert.True(Y("metadata:\n  annotations:\n    note: " + Samples.Ghp + "\n") == "converted", "not converted");
 
     [Fact]
     public void AVHit_UnderAQualifiedAnnotation_IsConverted() =>
-        Assert.True(Y("metadata:\n  annotations:\n    x.example/token: " + DetectionTests.Ghp + "\n") == "converted", "not converted");
+        Assert.True(Y("metadata:\n  annotations:\n    x.example/token: " + Samples.Ghp + "\n") == "converted", "not converted");
 
     /// <summary>
     /// The flow form (GLM r1 I1): before item 4 left in place (<c>flow</c>), exit 3; its key ends in no excluded or setting

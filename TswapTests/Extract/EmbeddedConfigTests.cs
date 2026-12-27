@@ -148,11 +148,9 @@ public sealed class EmbeddedConfigTests
     [InlineData("oidc: |\n  token_url: https://auth.example.com/token\n  token_ttl: 300\n")]
     public void Settings_AreNotCounted(string yaml)
     {
-        var read = YamlScalarReader.Read(yaml);
-        var block = read.Scalars.Single(s => !s.IsKey);
-        var (flag, values) = EmbeddedConfig.Judge(block, yaml, ExtractRules.BuiltIn);
-        Assert.False(flag);
-        Assert.Empty(values);
+        var block = SecretScan.Judge(yaml, InputFormat.Yaml, ExtractRules.BuiltIn).Scalars.Single(s => !s.Scalar.IsKey);
+        Assert.NotEqual(EmbeddedConfig.Reason, block.Judgement.Reason);
+        Assert.Empty(block.InnerTexts);
         using var f = new ScanFixture();
         Assert.True(DryRun(f, yaml, "setting").Items.Count == 0, "no item");
     }

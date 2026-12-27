@@ -17,7 +17,7 @@ public sealed class ShortInnerValueTests
     private const string V2 = "Zq9-short-inner-two-77";
     private const string V3 = "Zq9-short-inner-three-77";
     private const string Url = "https://auth.zqsetting.example";
-    private static readonly string Ghp = DetectionTests.Ghp;
+    private static readonly string Ghp = Samples.Ghp;
 
     /// <summary>The report's shape: a stored block (left in place, <c>block</c>) holding <c>wsrep_sst_auth="root:"</c>.</summary>
     private const string Mariadb = "mariadbConfiguration: |-\n  [mysqld]\n  wsrep_sst_auth=\"root:\"\n  bind-address=0.0.0.0\n";

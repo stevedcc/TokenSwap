@@ -1,7 +1,6 @@
-using SecretLocator;
 using Xunit;
 
-namespace TswapTests.Extract;
+namespace SecretLocator.Tests;
 
 /// <summary>
 /// Brief B5b (#557, #171), item 5: placeholders, configuration words and counts are K-only silencers (not value

@@ -1,8 +1,6 @@
-using SecretLocator;
-using TswapCore.Extract;
 using Xunit;
 
-namespace TswapTests.Extract;
+namespace SecretLocator.Tests;
 
 /// <summary>
 /// Brief T72b (#171), Task 2: D3-D6 (K, V, Kubernetes, entropy, exclusions, comments, keys, outcomes). Values are test
@@ -52,7 +50,7 @@ public class DetectionTests
         Assert.True(values.Count == 1, $"expected one value scalar at the path, found {values.Count}");
         var secrets = Detection.SecretDocuments(r);
         var s = values[0];
-        return Detection.Judge(s, new ScalarContext(format, secrets.Contains(s.Document), text), rules ?? ExtractRules.BuiltIn);
+        return Detection.Judge(s, new ScalarContext(format, secrets.Contains(s.Document), text), rules ?? SampleHost.Rules);
     }
 
     private static string Y(string yaml, string? path = null, DetectionRules? rules = null) => Describe(JudgeYaml(yaml, path, rules));
@@ -60,7 +58,7 @@ public class DetectionTests
     private static string J(string json, string? path = null, DetectionRules? rules = null) => Describe(JudgeJson(json, path, rules));
 
     private static bool V(string value, DetectionRules? rules = null) =>
-        ValueShapes.Hits(value, (rules ?? ExtractRules.BuiltIn).ValuePrefixes);
+        ValueShapes.Hits(value, (rules ?? SampleHost.Rules).ValuePrefixes);
 
     private static string Quoted(string value) => "'" + value.Replace("'", "''") + "'";
 
@@ -102,7 +100,7 @@ public class DetectionTests
         Assert.Equal("converted", Y("x:\n  password: abcdefghijklmnop\n", "x.password"));
         Assert.Equal("left:position", Y("passwords:\n  - a\n  - abcdefghijklmnop\n", "passwords[1]"));
         Assert.Equal("converted", Y("env:\n  - name: DB_PASSWORD\n    value: abcdefghijklmnop\n", "env[0].value"));
-        var repo = ExtractRules.BuiltIn.WithKeyWords(["zz"]);
+        var repo = SampleHost.Rules.WithKeyWords(["zz"]);
         Assert.Equal("converted", Y("zz: abcdefghijklmnop\n", "zz", repo));
     }
 
@@ -214,9 +212,9 @@ public class DetectionTests
     [Fact]
     public void V_OperatorPrefix_OnlyWhenApplied()
     {
-        var applied = ExtractRules.BuiltIn with { ValuePrefixes = ["acme_"] };
+        var applied = SampleHost.Rules with { ValuePrefixes = ["acme_"] };
         Assert.True(V("acme_" + Chars(8), applied));
-        Assert.False(V("acme_" + Chars(8), ExtractRules.BuiltIn));
+        Assert.False(V("acme_" + Chars(8), SampleHost.Rules));
     }
 
     // ---------------------------------------------------------------- assignment
@@ -244,7 +242,7 @@ public class DetectionTests
     [Fact]
     public void Assignment_RepositoryWords_NeverCount()
     {
-        var repo = ExtractRules.BuiltIn.WithKeyWords(["zz"]);
+        var repo = SampleHost.Rules.WithKeyWords(["zz"]);
         Assert.Equal("silent", Y("note: zz=v\n", "note", repo));
     }
 
@@ -305,7 +303,7 @@ public class DetectionTests
     public void ValueExclusions_Json_AreSilent()
     {
         Assert.Equal("silent", J("{\"password\": null}"));
-        Assert.Equal("silent", J("{\"password\": \"# tswap: db:json\"}"));
+        Assert.Equal("silent", J("{\"password\": \"# app: db:json\"}"));
     }
 
     /// <remarks>Brief B5f (#557), item D.3: <c>password: "yes"</c> (a quoted boolean) is silent now (NotSecretValuesTests).</remarks>
@@ -322,8 +320,8 @@ public class DetectionTests
     public void MarkerStrings_AreDetected_WhereNotJsonMarkers()
     {
         // YAML: a double-quoted marker-shaped value sits on its own line text: marker-text, still detected.
-        Assert.Equal("left:marker-text", Y("password: \"# tswap: other\"\n"));
-        Assert.Equal("converted", J("{\"password\": \"# tswap: db\"}"));
+        Assert.Equal("left:marker-text", Y("password: \"# app: other\"\n"));
+        Assert.Equal("converted", J("{\"password\": \"# app: db\"}"));
     }
 
     // ---------------------------------------------------------------- the table
@@ -331,7 +329,7 @@ public class DetectionTests
     [Fact]
     public void Table_OneRowPerCell()
     {
-        var excludeToken = ExtractRules.BuiltIn with { ExcludeKeys = new HashSet<string> { "token" } };
+        var excludeToken = SampleHost.Rules with { ExcludeKeys = new HashSet<string> { "token" } };
         const string entropy = "aB3dE6gH9jK2mN5pQ8rS";
         // K
         Assert.Equal("silent", Y("token: ${X}\n"));
@@ -363,8 +361,8 @@ public class DetectionTests
         Assert.Equal("left:not-storable", J("{\"password\": \"\\ud800\"}"));
         Assert.Equal("left:not-storable", Y($"password: {new string('a', 65_537)}\n"));
         Assert.Equal("converted", Y($"password: {new string('a', 65_536)}\n"));
-        Assert.Equal("left:marker-text", Y("password: hunter2  # tswap: old\n"));
-        Assert.Equal("left:marker-text", Y("password: \"a # tswap: x\"\n"));
+        Assert.Equal("left:marker-text", Y("password: hunter2  # app: old\n"));
+        Assert.Equal("left:marker-text", Y("password: \"a # app: x\"\n"));
         Assert.Equal("left:ambiguous-number", Y("pin: 0123\n"));
         Assert.Equal("left:flow", Y("{password: x}\n"));
         Assert.Equal("left:position", Y("password:\n  - x\n", "password[0]"));
@@ -387,14 +385,14 @@ public class DetectionTests
         const string yaml = "--- \"password=abcdefgh\"\n";
         var root = ReadYaml(yaml).Scalars.Single();
         Assert.Equal(ScalarPosition.DocumentRoot, root.Position);
-        Assert.Equal("left:position", Describe(Detection.Judge(root, new ScalarContext(InputFormat.Yaml, false, yaml), ExtractRules.BuiltIn)));
+        Assert.Equal("left:position", Describe(Detection.Judge(root, new ScalarContext(InputFormat.Yaml, false, yaml), SampleHost.Rules)));
     }
 
     [Fact]
     public void Outcomes_Precedence()
     {
         Assert.Equal("left:ambiguous-number", Y("{password: 0123}\n"));
-        Assert.Equal("left:marker-text", Y("password: |\n  x # tswap: y\n"));
+        Assert.Equal("left:marker-text", Y("password: |\n  x # app: y\n"));
         Assert.Equal("left:excluded-shape", Y($"{{existingSecret: {Ghp}}}\n"));
     }
 
@@ -404,7 +402,7 @@ public class DetectionTests
     {
         var r = json is null ? ReadYaml(yaml) : ReadJson(json);
         var c = Assert.Single(r.Comments);
-        return Detection.JudgeComment(c, ExtractRules.BuiltIn).Suspicious;
+        return Detection.JudgeComment(c, SampleHost.Rules).Suspicious;
     }
 
     [Fact]
@@ -412,9 +410,9 @@ public class DetectionTests
     {
         Assert.True(Comment($"# old token: {Ghp}\nk: v\n"));
         Assert.False(Comment("# a note\nk: v\n"));
-        Assert.False(Comment("# tswap: db\nk: v\n"));
-        Assert.True(Comment($"# tswap: db  {Ghp}\nk: v\n"));
-        Assert.True(Comment($"# tswap: {Ghp}\nk: v\n"));
+        Assert.False(Comment("# app: db\nk: v\n"));
+        Assert.True(Comment($"# app: db  {Ghp}\nk: v\n"));
+        Assert.True(Comment($"# app: {Ghp}\nk: v\n"));
         Assert.True(Comment("", "// AccountKey=abc\n{\"k\": 1}"));
         // PR #521 review (GLM r1 M-1): a token wholly inside one percent-escape run is still a hit.
         Assert.True(Comment("# old %67%68%70%5F%61%62%63%64%65%66%67%68%2Ex\nk: v\n"));
@@ -439,7 +437,7 @@ public class DetectionTests
     {
         var r = json ? ReadJson(text) : ReadYaml(text);
         var key = r.Scalars.Single(s => s.IsKey);
-        return Describe(Detection.JudgeKey(key, ExtractRules.BuiltIn));
+        return Describe(Detection.JudgeKey(key, SampleHost.Rules));
     }
 
     [Fact]
@@ -449,6 +447,6 @@ public class DetectionTests
         Assert.Equal("suspicious", KeyOutcome("aB3dE6gH9jK2mN5pQ8rS: x\n"));
         Assert.Equal("silent", KeyOutcome("password: x\n"));
         var undecodable = ReadJson("{\"\\ud800\": \"x\"}");
-        Assert.Equal("silent", Describe(Detection.JudgeKey(undecodable.Scalars.Single(s => s.IsKey), ExtractRules.BuiltIn)));
+        Assert.Equal("silent", Describe(Detection.JudgeKey(undecodable.Scalars.Single(s => s.IsKey), SampleHost.Rules)));
     }
 }

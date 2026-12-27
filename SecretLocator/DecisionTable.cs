@@ -127,12 +127,6 @@ internal static class DecisionTable
         public override string ToString() => $"OverrideRow({Id})";
     }
 
-    /// <summary>
-    /// Brief B6b-2 (#580): when set, <see cref="Detection.Judge"/> hands it every value scalar's decision, and
-    /// the host's passes every re-lookup (brief B6b-3) (the harness's property). Null in production: nothing is recorded.
-    /// </summary>
-    internal static Action<ScalarDecision>? DecidedForTests;
-
     private const string D6 = "T72b D6";
     private const string F = "B3a D4 (F takes V's column)";
     /// <summary>Brief B6b-3 (#580), item 1 decision 4: a chosen value is converted whatever its row (B5d decision 4).</summary>

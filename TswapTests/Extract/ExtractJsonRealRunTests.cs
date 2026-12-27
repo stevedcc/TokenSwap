@@ -31,7 +31,7 @@ public sealed class ExtractJsonRealRunTests : IDisposable
         DirectoryOwnerMatcher.ReplaceCallsForTests = null;
     }
 
-    private static readonly string Ghp = DetectionTests.Ghp;
+    private static readonly string Ghp = Samples.Ghp;
 
     private static string Write(ScanFixture f, string relative, string text) => WriteBytes(f, relative, Encoding.UTF8.GetBytes(text));
 

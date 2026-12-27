@@ -24,7 +24,7 @@ public sealed class StoredBlockInnerValueTests
     private const string Sibling = "zq-sibling-pw-77";
 
     /// <summary>Every form of the inner value an output could hold: whole, without its '!', and lower case (a name's).</summary>
-    private static readonly string[] Values = [Inner, "Zq9hyuaf-hunter", "zq9hyuaf-hunter", Other, Sibling, DetectionTests.Ghp];
+    private static readonly string[] Values = [Inner, "Zq9hyuaf-hunter", "zq9hyuaf-hunter", Other, Sibling, Samples.Ghp];
 
     private sealed record Scan((int Exit, string Out, string Err) Text, JsonElement Report);
 
@@ -47,7 +47,7 @@ public sealed class StoredBlockInnerValueTests
     {
         using var f = new ScanFixture();
         f.Write("a.yaml", Block);
-        f.Write("b.yaml", $"{Inner}: |\n  {DetectionTests.Ghp}\n");
+        f.Write("b.yaml", $"{Inner}: |\n  {Samples.Ghp}\n");
         var scan = DryRun(f, "stored block, key elsewhere");
 
         // The block itself is unchanged: stored, left in place as a block.
@@ -92,7 +92,7 @@ public sealed class StoredBlockInnerValueTests
     {
         using var f = new ScanFixture();
         f.Write("a.yaml", Block);
-        f.Write("b.yaml", $"{Inner}: |\n  {DetectionTests.Ghp}\nzqother:\n  {Inner}:\n    password: {Sibling}\n    token_url: {Url}\n    db_password: none\n");
+        f.Write("b.yaml", $"{Inner}: |\n  {Samples.Ghp}\nzqother:\n  {Inner}:\n    password: {Sibling}\n    token_url: {Url}\n    db_password: none\n");
         f.Machine.Verbose = true;
         var scan = DryRun(f, "stored block, -v");
 

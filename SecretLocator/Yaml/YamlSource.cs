@@ -4,7 +4,7 @@ using YTokens = YamlDotNet.Core.Tokens;
 
 namespace SecretLocator.Yaml;
 
-/// <summary>Brief T72 (#171): how both reads of a YAML text open it and reads its comments (D3, A1-A3).</summary>
+/// <summary>Brief T72 (#171): how both reads of a YAML text open it and read its comments (D3, A1-A3).</summary>
 internal static class YamlSource
 {
     /// <summary>The deepest nesting of mappings and sequences read; both reads' depth checks use it.</summary>
@@ -57,7 +57,7 @@ internal static class YamlSource
     // structure comes from a comments-off parse (Open) and comments from this second pass over the same text, run only
     // after that parse and the caller's walk succeeded. A bare Scanner yields Error tokens without end on malformed
     // input, so this pass stops at the first Error token, at any exception and after 8 × length + 64 moves, and
-    // returns null for each: the caller fails the whole read. TswapTests/Yaml/YamlSourceTests.cs'
+    // returns null for each: the caller fails the whole read. SecretLocator.Tests/Yaml/YamlSourceTests.cs'
     // ParserWithComments_StillFails and ParserWithComments_StillDropsAComment are the tripwires for an upstream fix.
 
     /// <summary>

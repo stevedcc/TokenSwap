@@ -2,8 +2,8 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using SecretLocator.Yaml;
 using SecretLocator;
+using SecretLocator.Yaml;
 
 namespace TswapCore.Markers;
 

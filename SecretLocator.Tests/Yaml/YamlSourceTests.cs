@@ -1,12 +1,10 @@
 using SecretLocator.Yaml;
-using SecretLocator;
-using TswapTests.Extract;
 using Xunit;
 using YamlDotNet.Core;
 using YEvents = YamlDotNet.Core.Events;
 using YTokens = YamlDotNet.Core.Tokens;
 
-namespace TswapTests.Yaml;
+namespace SecretLocator.Tests.Yaml;
 
 /// <summary>
 /// Brief T72 Task 2 (#171): the shared YAML layer (D3, A1-A3, amendment 1). Values and comment texts are compared,
@@ -289,6 +287,15 @@ public class YamlSourceSeamTests
         var r = With(s => { built++; return s; }, () => YamlScalarReader.Read(text));
         Assert.Equal(new ReadFailure(input == "too-deep" ? "too-deep" : "parse-error", line, column), r.Failure);
         Assert.Equal(0, built);
+    }
+
+    /// <summary>The comment pass throwing fails the structure read too, with nothing of the exception kept.</summary>
+    [Fact]
+    public void CommentPassThrows_TheStructureReadFails()
+    {
+        var read = With(_ => new Fake(Comment, 10, throwOnMove: 1), () => YamlStructure.Read("pin: \"\"  # c\n"));
+        Assert.Equal(new ReadFailure(FailureReasons.InternalError, null, null), read.Failure);
+        Assert.Empty(read.Nodes);
     }
 
     [Fact]

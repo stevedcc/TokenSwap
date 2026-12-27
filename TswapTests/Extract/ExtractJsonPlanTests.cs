@@ -21,7 +21,7 @@ namespace TswapTests.Extract;
 [Collection(StaticSeamCollection.Name)]
 public sealed class ExtractJsonPlanTests
 {
-    private static readonly string Ghp = DetectionTests.Ghp;
+    private static readonly string Ghp = Samples.Ghp;
 
     private sealed record Plan((int Exit, string Out, string Err) Run, ExtractScanResult? Result, JsonElement? Json);
 

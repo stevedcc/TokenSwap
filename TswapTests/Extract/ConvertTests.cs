@@ -413,7 +413,7 @@ public sealed class ConvertTests : IDisposable
     {
         using var f = new ScanFixture();
         f.Rules.WithFile("{\"exclude_keys\": [\"password\"]}");
-        var text = "client_secret: " + Secret + "\npassword: " + DetectionTests.Ghp + "\n";
+        var text = "client_secret: " + Secret + "\npassword: " + Samples.Ghp + "\n";
         var path = f.Write("a.yaml", text);
         var before = f.Run("--dry-run", "--json", "a.yaml");
         Assert.True(before.Exit == 3 && ActionAt(Report(before), "password") == "left-in-place", "without --convert: not excluded-shape");
@@ -429,13 +429,13 @@ public sealed class ConvertTests : IDisposable
         Assert.Contains("a-password", AttachRunTests.Names(f));
         var written = File.ReadAllText(path);
         Assert.True(Regex.IsMatch(written, @"(?m)^password: """"  # tswap: a-password(:plain)?$"), "no marker on password");
-        Assert.True(!written.Contains(DetectionTests.Ghp, StringComparison.Ordinal), "the value is still in the file");
+        Assert.True(!written.Contains(Samples.Ghp, StringComparison.Ordinal), "the value is still in the file");
 
         var filled = f.Machine.Run("", "apply", path);
         Assert.True(filled.Exit == 0, "the fill");
         Assert.True(Parsed(filled.Out.ReplaceLineEndings("\n")).SequenceEqual(Parsed(text)), "the filled file's scalars differ from the original's");
         foreach (var r in new[] { before, dry, run })
-            NoValue(r, "excluded-shape", DetectionTests.Ghp);
+            NoValue(r, "excluded-shape", Samples.Ghp);
     }
 
     [UnixFact("full locations are POSIX paths; the operator's rules are applied on Unix only")]
@@ -443,7 +443,7 @@ public sealed class ConvertTests : IDisposable
     {
         using var f = new ScanFixture();
         f.Rules.WithFile("{\"exclude_keys\": [\"password\"]}");
-        var text = "client_secret: " + Secret + "\nlogin: {password: " + DetectionTests.Ghp + "}\n";
+        var text = "client_secret: " + Secret + "\nlogin: {password: " + Samples.Ghp + "}\n";
         var path = f.Write("a.yaml", text);
         var before = f.Run("--dry-run", "--json", "a.yaml");
 
@@ -454,9 +454,9 @@ public sealed class ConvertTests : IDisposable
         var was = Assert.Single(ItemsAt(Report(before), "login.password"));
         Assert.True(item.GetProperty("action").GetString() == "left-in-place"
             && item.GetProperty("reason").GetString() == was.GetProperty("reason").GetString(), "not today's outcome");
-        Assert.Contains(DetectionTests.Ghp, File.ReadAllText(path), StringComparison.Ordinal);
-        NoValue(before, "flow before", DetectionTests.Ghp);
-        NoValue(run, "flow", DetectionTests.Ghp);
+        Assert.Contains(Samples.Ghp, File.ReadAllText(path), StringComparison.Ordinal);
+        NoValue(before, "flow before", Samples.Ghp);
+        NoValue(run, "flow", Samples.Ghp);
     }
 
     [UnixFact("full locations are POSIX paths")]
@@ -685,14 +685,14 @@ public sealed class ConvertTests : IDisposable
     [UnixFact(AttachRunTests.Unix)]
     public void ASecretShapedValueUnderAnEntry_TheWarningComesFirst_AsWithoutConvert()
     {
-        var chart = "client_secret: " + Secret + "\ntoken_url: " + DetectionTests.Ghp + "\n";
+        var chart = "client_secret: " + Secret + "\ntoken_url: " + Samples.Ghp + "\n";
         (int Exit, string Out, string Text, List<string> Names, string? Field) Real(bool convert)
         {
             using var f = new ScanFixture();
             f.Write("a.yaml", chart);
-            AttachRunTests.Plant(f, DetectionTests.Ghp);
+            AttachRunTests.Plant(f, Samples.Ghp);
             var run = f.Run(convert ? ["--json", "--convert", Loc(f, "a.yaml", "token_url@1"), "a.yaml"] : ["--json", "a.yaml"]);
-            NoValue(run, "ghp, convert " + convert, DetectionTests.Ghp);
+            NoValue(run, "ghp, convert " + convert, Samples.Ghp);
             var notes = AttachRunTests.Notes(Report(run));
             Assert.Contains(("attach-refused", (string?)"never-suggest"), notes);
             Assert.DoesNotContain(("attach-refused", (string?)"convert-option"), notes);
@@ -718,8 +718,8 @@ public sealed class ConvertTests : IDisposable
     public void AnExcludedShapeUnderAnEntry_IsConverted_TheEntrysNoteStays()
     {
         using var f = new ScanFixture();
-        var path = f.Write("a.yaml", "client_secret: " + Secret + "\ntoken_url: " + DetectionTests.Ghp + "\n");
-        f.Rules.WithFile($"{{\"attach_settings\": [{AttachRunTests.EntryJson(f, DetectionTests.Ghp)}], \"exclude_keys\": [\"token url\"]}}");
+        var path = f.Write("a.yaml", "client_secret: " + Secret + "\ntoken_url: " + Samples.Ghp + "\n");
+        f.Rules.WithFile($"{{\"attach_settings\": [{AttachRunTests.EntryJson(f, Samples.Ghp)}], \"exclude_keys\": [\"token url\"]}}");
         var before = f.Run("--dry-run", "--json", "a.yaml");
         Assert.True(ActionAt(Report(before), "token_url") == "left-in-place", "without --convert: not left in place");
         Assert.Equal([("attach-refused", (string?)"not-a-setting-key")], AttachRunTests.Notes(Report(before)));
@@ -731,9 +731,9 @@ public sealed class ConvertTests : IDisposable
         Assert.True(ActionAt(report, "token_url") == "converted", "not converted");
         Assert.Equal([("attach-refused", (string?)"not-a-setting-key")], AttachRunTests.Notes(report));
         Assert.Null(AttachRunTests.Field(f, "a-client_secret", "token_url"));
-        Assert.True(!File.ReadAllText(path).Contains(DetectionTests.Ghp, StringComparison.Ordinal), "the value is still in the file");
-        NoValue(before, "excluded under an entry, before", DetectionTests.Ghp);
-        NoValue(run, "excluded under an entry", DetectionTests.Ghp);
+        Assert.True(!File.ReadAllText(path).Contains(Samples.Ghp, StringComparison.Ordinal), "the value is still in the file");
+        NoValue(before, "excluded under an entry, before", Samples.Ghp);
+        NoValue(run, "excluded under an entry", Samples.Ghp);
     }
 
     /// <summary>

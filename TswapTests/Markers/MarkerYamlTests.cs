@@ -1,5 +1,5 @@
-using SecretLocator.Yaml;
 using SecretLocator;
+using SecretLocator.Yaml;
 using TswapCore;
 using TswapCore.Markers;
 using Xunit;
@@ -166,34 +166,9 @@ public class MarkerYamlTests
         foreach (var v in Redaction.Variants(value))
             Assert.False(e.Message.Contains(v, StringComparison.Ordinal), $"case {caseName}: no form of the value");
     }
-}
 
-/// <summary>Brief T73 Task 1: the comment pass failing, through <see cref="YamlSource.CommentScannerForTests"/>.</summary>
-[Collection(StaticSeamCollection.Name)]
-public class MarkerYamlSeamTests
-{
-    private sealed class Throwing : IScanner
-    {
-        public Mark CurrentPosition => Mark.Empty;
-        public YTokens.Token? Current => null;
-        public bool MoveNext() => throw new InvalidOperationException("MARKER-SCAN");
-        public bool MoveNextWithoutConsuming() => MoveNext();
-        public void ConsumeCurrent() { }
-    }
-
+    /// <summary>The library's read failing inside (its comment pass, say: SecretLocator.Tests, YamlSourceTests) is an incomplete read.</summary>
     [Fact]
-    public void CommentPassFails_IsAnIncompleteRead()
-    {
-        YamlSource.CommentScannerForTests = _ => new Throwing();
-        try
-        {
-            var e = Assert.Throws<TswapException>(() => MarkerYaml.Read("pin: \"\"  # tswap: pin:plain\n"));
-            Assert.Equal(MarkerYamlTests.Incomplete, e.Message);
-            Assert.Null(e.InnerException);
-        }
-        finally
-        {
-            YamlSource.CommentScannerForTests = null;
-        }
-    }
+    public void AnInternalFailure_IsAnIncompleteRead() =>
+        Assert.Equal(Incomplete, MarkerYaml.Refusal(new ReadFailure(FailureReasons.InternalError, null, null)));
 }

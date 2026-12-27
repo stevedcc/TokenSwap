@@ -1383,9 +1383,9 @@ whole template action with no literal in it (`"{{ .Values.pw | b64enc }}"`, `"{{
 `bearer`, `default`), a duration (`'1 hour and 30 minutes'`, `30s`, `1h30m`; under any key word, so `password: 30s` too),
 a quoted boolean (`"true"`, `'no'`, `"Off"`) and a count under a key such as `maxTokens` or `tokenExpiration` are not
 converted when only the key name matched.
-An exclusion never hides a value with a secret's shape: that is listed, left in place. The full rules, as a table of
-rows in the order they apply, are the design doc's "The decision table" (`docs/design/2026-12-171-bootstrap-design.md`,
-under "Detection"); `-v` names the rows that decided each item.
+An exclusion never hides a value with a secret's shape: that is listed, left in place. The rules for one value, as a table of
+rows in the order they apply, are [the decision table](secretlocator-decision-table.md); `-v` names the rows that decided
+each item.
 
 **Why the key words stay strict.** Extract finds secrets mainly by key words: a key whose words name a secret, in
 any casing (`password`, `apiToken`, `client_secret`), words run together included (`dbpassword`). Beside that it finds
@@ -1614,8 +1614,8 @@ judgement the table gave); the decider is an override row (`override.keep`, `ove
 item no pass decided. With `--json` the `why` object carries them as `cellRow` (absent with no cell row), `decidedBy`
 (always) and `facts`: the facts that held, by name (`hits-exactly-k`, `row-is-none`, `chosen-suggestion` and the like;
 absent unless the decider is an override row other than `override.nothing` or `cellRow` is present). They are fixed
-names, never a value. The design doc's "The decision table" (`docs/design/2026-12-171-bootstrap-design.md`, under
-"Detection") lists every row, fact and pass. Without `-v` the report is as before. During an
+names, never a value. [The decision table](secretlocator-decision-table.md) lists every row and fact, and the design doc
+(`docs/design/2026-12-171-bootstrap-design.md`, under "Detection") every pass. Without `-v` the report is as before. During an
 extract run, `-v`'s own lines (the hardware-key progress, test mode's line) go to stderr, so stdout with `--json` is one
 JSON document.
 

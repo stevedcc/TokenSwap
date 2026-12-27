@@ -16,7 +16,7 @@ namespace TswapTests.Extract;
 [Collection(StaticSeamCollection.Name)]
 public sealed class ExplainTests
 {
-    private static readonly string Ghp = DetectionTests.Ghp;
+    private static readonly string Ghp = Samples.Ghp;
 
     /// <summary>One verbose scan, in text and --json, each checked for every value given.</summary>
     private sealed record Scan((int Exit, string Out, string Err) Text, (int Exit, string Out, string Err) Json, JsonElement Report)
