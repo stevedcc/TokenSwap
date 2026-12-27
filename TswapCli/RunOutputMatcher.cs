@@ -130,7 +130,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
                     var n = EscapeView.Decode(window, state, view, rawStart, rawEnd, codes.AsSpan(0, window.Length + 1), null, out _, out var stateAllText, merge);
                     allText &= stateAllText;
                     hits.Clear();
-                    _copy.FindMatches(view.AsSpan(0, n), hits);
+                    _copy.FindMatches(view.AsSpan(0, n), hits, recorded.Count - 1);
                     _forms.FindMatches(view.AsSpan(0, n), hits);
                     foreach (var hit in hits)
                     {
@@ -209,7 +209,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
                 var m = n;
                 while (m > 0 && rawStart[m - 1] >= incompleteFrom)
                     m--;
-                var q = Math.Min(_copy.PendingFrom(view.AsSpan(0, m)), _forms.PendingFrom(view.AsSpan(0, m)));
+                var q = Math.Min(_copy.PendingFrom(view.AsSpan(0, m), runsPerState.Count - 1), _forms.PendingFrom(view.AsSpan(0, m)));
                 pending = Math.Min(pending, q >= m ? incompleteFrom : Math.Max(rawStart[q], 0));
             }
             finally
@@ -234,7 +234,10 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         }
         CheckHeldTail(window.Length, pending);
         if (known)
+        {
             context.Pending = pending;
+            _raw.ExpectNextFrom(pending); // #547: the views may hold more than the raw matcher did
+        }
         return pending;
     }
 
