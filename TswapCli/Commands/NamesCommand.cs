@@ -28,9 +28,11 @@ public sealed partial class NamesCommand : ICliCommand
     public int Execute(CommandContext ctx, string[] args)
     {
         var json = JsonFlag.Consume(ref args);
-        // Brief T32 (#7): the arguments that aren't options are patterns (other options ignored, as always), each
-        // checked before anything is loaded or unlocked.
-        var patterns = args.Where(a => !a.StartsWith('-')).ToArray();
+        // Brief T32 (#7): the arguments are patterns, each checked before anything is loaded or unlocked. #503: any other
+        // option is refused (a pattern can't start with '-').
+        if (args.Any(a => a.StartsWith('-')))
+            throw new UsageException($"{ctx.Prefix} names [<pattern>...] [--json]");
+        var patterns = args;
         if (patterns.Any(p => !PatternShape().IsMatch(p)))
             throw new TswapException(PatternText);
 

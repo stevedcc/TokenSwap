@@ -11,6 +11,7 @@ public sealed class ListCommand : ICliCommand
 
     public int Execute(CommandContext ctx, string[] args)
     {
+        CliArgs.None(args, $"sudo {ctx.Prefix} list");
         ctx.RequireSudo("list");
         var config = ctx.Storage.LoadConfig();
         var key = ctx.Unlock(config);

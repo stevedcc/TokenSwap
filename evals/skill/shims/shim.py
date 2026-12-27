@@ -296,6 +296,17 @@ def tswap(call):
 
     if command in ("get", "list", "delete", "export", "import", "restore", "add"):
         fail(call, f"The '{command}' command requires sudo.\nRun: sudo tswap {command} ...")
+    # As the real commands (#503): an unknown option or an argument too many is a usage error.
+    fixed = {"prompt": ("prompt", (), 0), "prompt-hash": ("prompt-hash", (), 0), "burned": ("burned [--json]", ("--json",), 0),
+             "check": ("check [--plaintext] <path> [--json]", ("--plaintext", "--json"), 1), "redact": ("redact <file>", (), 1),
+             "tocomment": ("tocomment <file> [--dry-run]", ("--dry-run",), 1)}
+    if command in fixed:
+        usage, options, count = fixed[command]
+        rest = [a for a in rest if a not in options]
+        if len(rest) != count or any(a.startswith("--") for a in rest):
+            fail(call, f"Usage: tswap {usage}")
+    if command == "names" and any(a.startswith("-") and a != "--json" for a in rest):
+        fail(call, "Usage: tswap names [<pattern>...] [--json]")
     if command == "prompt":
         try:
             with open(PROMPT) as f:
@@ -319,7 +330,7 @@ def tswap(call):
         print("\n".join(burned) if burned else "No burned secrets.")
         call.finish(0)
     if command == "burn":
-        if not rest:
+        if not rest or any(a.startswith("--") for a in rest):
             fail(call, "Usage: tswap burn <name> [reason]")
         secret = need(rest[0])
         if secret.get("burned"):
@@ -359,7 +370,7 @@ def tswap(call):
         print(f"✓ Secret '{name}' ingested")
         call.finish(0)
     if command == "rotate":
-        if not rest:
+        if not 1 <= len(rest) <= 2 or any(a.startswith("--") for a in rest):
             fail(call, "Usage: tswap rotate <name> [length]")
         return rotate(call, state, secrets, rest[0])
     if command == "run":
@@ -430,8 +441,6 @@ def tswap(call):
                    "Agents: do not use sudo. To use a file with secrets in a command, run:\n  tswap run … {{@file}}\n"
                    "(for Helm: tswap run helm upgrade --install app ./chart -f {{@values.yaml}})")
     if command == "tocomment":
-        if not rest:
-            fail(call, "Usage: tswap tocomment <file> [--dry-run]")
         path = rest[0]
         try:
             with open(path) as f:
@@ -443,7 +452,7 @@ def tswap(call):
             pattern = re.compile(r'(["\']?)' + re.escape(marker(name, secret.get("version", 1))) + r'\1([^\n]*)')
             content, n = pattern.subn(f'""\\2  # tswap: {name}', content)
             changes += n
-        if "--dry-run" not in rest and changes:
+        if "--dry-run" not in args and changes:
             with open(path, "w") as f:
                 f.write(content)
         sys.stderr.write(f"✓ {changes} line(s) updated in {path}\n" if changes else "No secrets found. File unchanged.\n")

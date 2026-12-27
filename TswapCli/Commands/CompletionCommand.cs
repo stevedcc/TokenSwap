@@ -19,10 +19,7 @@ public sealed class CompletionCommand : ICliCommand
 
     public int Execute(CommandContext ctx, string[] args)
     {
-        if (args is [])
-            throw new UsageException($"{ctx.Prefix} completion <bash|zsh|fish|powershell>");
-
-        var shell = args[0].ToLowerInvariant();
+        var shell = CliArgs.Only(args, $"{ctx.Prefix} completion <bash|zsh|fish|powershell>").ToLowerInvariant();
         var prog = ctx.Prefix;
         var commands = CommandRegistry.All;
 

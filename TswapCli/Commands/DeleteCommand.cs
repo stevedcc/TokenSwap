@@ -12,8 +12,7 @@ public sealed class DeleteCommand : ICliCommand
 
     public int Execute(CommandContext ctx, string[] args)
     {
-        if (args is not [var name, ..])
-            throw new UsageException($"{ctx.Prefix} delete <name>");
+        var name = CliArgs.Only(args, $"{ctx.Prefix} delete <name>");
 
         Validation.ValidateName(name);
         ctx.RequireSudo("delete");

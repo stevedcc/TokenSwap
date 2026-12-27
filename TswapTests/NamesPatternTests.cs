@@ -202,11 +202,11 @@ public sealed class NamesPatternTests : IDisposable
     {
         var m = Vault();
         string[][] runs = [[], ["--json"], ["k8s-*"], ["k8s-*", "*-pg-*", "k8s-authentik-*"], ["db?"], ["DB*"], ["pg"], ["*pg*"],
-            ["--json", "k8s-*"], ["k8s-*", "--json"], ["nothing-*"], ["--json", "nothing-*"], ["--filter", "k8s-*"], ["--version"]];
+            ["--json", "k8s-*"], ["k8s-*", "--json"], ["nothing-*"], ["--json", "nothing-*"]];
         foreach (var args in runs)
             Assert.Equal(0, Names(m, args).Exit);
 
-        Assert.Equal(28, _outputs.Count);
+        Assert.Equal(24, _outputs.Count);
         foreach (var text in _outputs)
             foreach (var (_, value) in Stored)
                 Assert.DoesNotContain(value, text, StringComparison.Ordinal);
@@ -235,20 +235,21 @@ public sealed class NamesPatternTests : IDisposable
         Assert.Equal($"\n❌ Error: {NamesCommand.PatternText}{Environment.NewLine}", stderr);
     }
 
-    [Fact]
-    public void UnknownOption_StillIgnored()
+    /// <summary>#503: refused before the vault is read (it was ignored until #503).</summary>
+    [Theory]
+    [InlineData("--filter", "k8s-*")]
+    [InlineData("k8s-*", "--jsn")]
+    [InlineData("--version")]
+    [InlineData("-x")]
+    public void UnknownOption_IsAUsageError(params string[] args)
     {
-        var m = Vault();
-        var plain = Names(m);
-        var pattern = Names(m, "k8s-*");
+        var m = NewMachine("names-option"); // no init
 
-        var filter = Names(m, "--filter", "k8s-*");
-        var version = Names(m, "--version");
+        var (exit, stdout, stderr) = Names(m, args);
 
-        Assert.Equal((pattern.Exit, pattern.Out), (filter.Exit, filter.Out));
-        Assert.Equal(3, Lines(filter.Out).Length);
-        Assert.Equal((plain.Exit, plain.Out), (version.Exit, version.Out));
-        Assert.Equal(Stored.Length, Lines(version.Out).Length);
+        Assert.Equal(1, exit);
+        Assert.Equal("", stdout);
+        Assert.Equal($"\n❌ Error: Usage: tswap names [<pattern>...] [--json]{Environment.NewLine}", stderr);
     }
 
     [Fact]

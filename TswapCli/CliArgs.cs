@@ -25,4 +25,18 @@ internal static class CliArgs
             throw new UsageException(usage);
         return (count == 0 ? args : [.. args.Where(a => a != name)], count == 1);
     }
+
+    /// <summary>
+    /// The one argument of a command that takes exactly one and no (other) option; anything else is a usage error
+    /// (#503: a mistyped option must not be dropped and the command run without it). A file named <c>--x</c> is <c>./--x</c>.
+    /// </summary>
+    public static string Only(string[] args, string usage) =>
+        args is [var only] && !only.StartsWith("--", StringComparison.Ordinal) ? only : throw new UsageException(usage);
+
+    /// <summary>A command that takes no (other) argument: any is a usage error (#503).</summary>
+    public static void None(string[] args, string usage)
+    {
+        if (args is not [])
+            throw new UsageException(usage);
+    }
 }
