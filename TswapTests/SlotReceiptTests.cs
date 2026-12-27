@@ -214,17 +214,23 @@ public class SlotReceiptTests : IDisposable
     {
         RouterVaultAndDesktopRequest();
         Approve();
-        var elsewhere = Path.Combine(_routerDir, "files");
-        Directory.CreateDirectory(elsewhere);
-        var receiptPath = Path.Combine(elsewhere, "elsewhere.json");
+        var elsewhere = NewDir();
+        try
+        {
+            var receiptPath = Path.Combine(elsewhere, "elsewhere.json");
 
-        var (exit, _, err) = OnDesktop("", "slot", "accept", ApproveFile, "--receipt", receiptPath);
+            var (exit, _, err) = OnDesktop("", "slot", "accept", ApproveFile, "--receipt", receiptPath);
 
-        Assert.True(exit == 0, err);
-        Assert.True(File.Exists(receiptPath));
-        Assert.False(File.Exists(ApproveFile + ".receipt.json"));
-        Assert.Equal(LoadConfig(_desktopDir).KeyringSlotId,
-            Convert.ToBase64String(SlotReceiptCodec.Deserialize(File.ReadAllText(receiptPath)).Slot.SlotId));
+            Assert.True(exit == 0, err);
+            Assert.True(File.Exists(receiptPath));
+            Assert.False(File.Exists(ApproveFile + ".receipt.json"));
+            Assert.Equal(LoadConfig(_desktopDir).KeyringSlotId,
+                Convert.ToBase64String(SlotReceiptCodec.Deserialize(File.ReadAllText(receiptPath)).Slot.SlotId));
+        }
+        finally
+        {
+            Directory.Delete(elsewhere, true);
+        }
     }
 
     [Fact]

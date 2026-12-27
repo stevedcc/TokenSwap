@@ -30,7 +30,7 @@ that already opens the vault.
 |---|---|---|---|
 | 1 | there | `tswap slot request request.json` | Enrols one plugged-in YubiKey; `--tpm` or `--secure-enclave --with-touch\|--no-touch` enrols that machine's own TPM or Secure Enclave instead. It prints the new slot's fingerprint |
 | 2 | here | `sudo tswap slot approve request.json approve.json` | Unlocks the vault and writes the approve file. Compare the fingerprint it prints with step 1's |
-| 3 | there | `tswap slot accept approve.json` | Finishes the slot and writes a receipt, `approve.json.receipt.json` (or the path given with `--receipt <file>`) |
+| 3 | there | `tswap slot accept approve.json` | Finishes the slot and writes a receipt, `approve.json.receipt.json` (or the path given with `--receipt <file>`, which can't be in the config or vault folder) |
 | 4 | here | `sudo tswap slot merge approve.json.receipt.json` | Adds the new slot to this machine's keyring, so this copy opens with the new device too |
 
 - **Move the files yourself** (scp, USB, a paste). Don't drop them in a sync folder: a request

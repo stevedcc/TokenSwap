@@ -327,6 +327,7 @@ public class ApproveFileDeletionTests : IDisposable
     [InlineData("vault/keyring")]
     [InlineData("new-file.json")]
     [InlineData("enrol/../config.json")]
+    [InlineData("enrol")]
     public void AReceiptInTheConfigFolder_IsRefused(string name) => AssertReceiptInVaultRefused(_joiner.PathOf(name));
 
     [SymlinkTheory]
@@ -390,6 +391,63 @@ public class ApproveFileDeletionTests : IDisposable
         Assert.Contains($"that is in {shared}", err);
         Assert.True(File.ReadAllBytes(Path.Combine(shared, "keyring")).AsSpan().SequenceEqual(keyring), "the keyring changed");
         Assert.Equal(config, _joiner.ConfigText);
+        Assert.True(File.Exists(ApprovePath), "the approve file is gone");
+    }
+
+    /// <summary>A link at <c>enrol</c> is no way around the check: its permission holds for the folder itself.</summary>
+    [SymlinkTheory]
+    [InlineData("config folder", "config.json")]
+    [InlineData("shared vault", "keyring")]
+    public void AReceiptThroughALinkedEnrolFolder_IsRefused(string to, string name)
+    {
+        RequestAndApprove();
+        var shared = _approver.PathOf("vault");
+        Directory.CreateSymbolicLink(EnrolRoot, to == "shared vault" ? shared : _joiner.PathOf("."));
+        var keyring = File.ReadAllBytes(Path.Combine(shared, "keyring"));
+        var config = _joiner.ConfigText;
+
+        var (exit, _, err) = Accept("--vault-dir", shared, "--receipt", Path.Combine(EnrolRoot, name));
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains("The receipt can't be written to", err);
+        Assert.Equal(config, _joiner.ConfigText);
+        Assert.True(File.ReadAllBytes(Path.Combine(shared, "keyring")).AsSpan().SequenceEqual(keyring), "the keyring changed");
+        Assert.True(File.Exists(ApprovePath), "the approve file is gone");
+    }
+
+    [SymlinkTheory]
+    [InlineData("itself")]
+    [InlineData("each other's insides")]
+    public void AReceiptWhoseLinksCantBeFollowed_IsRefused(string loop)
+    {
+        RequestAndApprove();
+        var config = _joiner.ConfigText;
+        File.CreateSymbolicLink(F("loop"), loop == "itself" ? F("loop") : Path.Combine(F("other"), "x"));
+        if (loop != "itself")
+            File.CreateSymbolicLink(F("other"), Path.Combine(F("loop"), "y"));
+
+        var (exit, _, err) = Accept("--receipt", Path.Combine(F("loop"), "receipt.json"));
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains("Nothing was changed.", err);
+        Assert.Equal(config, _joiner.ConfigText);
+        Assert.True(File.Exists(ApprovePath), "the approve file is gone");
+    }
+
+    /// <summary>A record-store machine's own vault folder, outside its config folder, without --vault-dir.</summary>
+    [Fact]
+    public void AReceiptInARecordStoreMachinesOwnVaultFolder_IsRefused()
+    {
+        var shared = _approver.PathOf("vault");
+        _joiner.Ok("", "init", "--vault-dir", shared);
+        RequestAndApprove(requestStdin: "yes\n");
+        var keyring = File.ReadAllBytes(Path.Combine(shared, "keyring"));
+
+        var (exit, _, err) = Accept("--receipt", Path.Combine(shared, "keyring"));
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains($"that is in {shared}", err);
+        Assert.True(File.ReadAllBytes(Path.Combine(shared, "keyring")).AsSpan().SequenceEqual(keyring), "the keyring changed");
         Assert.True(File.Exists(ApprovePath), "the approve file is gone");
     }
 

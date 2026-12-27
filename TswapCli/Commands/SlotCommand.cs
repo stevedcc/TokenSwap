@@ -829,8 +829,9 @@ public sealed partial class SlotCommand : ICliCommand
                 $"{vaultDir} has no keyring, so it is not a shared vault folder. Nothing was changed. Point --vault-dir at the " +
                 "folder the enrolled machines share (its 'keyring' file must be there).");
 
-        // #507: before anything changes, and after --vault-dir is known to be a vault folder. The default name, the approve
-        // file's with ".receipt.json" added, is never one of tswap's own files.
+        // #507: before anything changes, and after --vault-dir is known to be a vault folder. The default name isn't
+        // checked: it is the approve file's with ".receipt.json" added, never one of tswap's own files, and an approve file
+        // saved in the config folder must still work.
         if (receiptGiven)
             RequireReceiptOutsideTheVault(ctx, receiptPath, vaultDir);
 
