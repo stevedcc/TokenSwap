@@ -29,6 +29,20 @@ public class SshAgentTestClientTests
         }
     }
 
+    /// <summary>
+    /// macOS can fail the send with ENOTCONN when the close comes first (CI run 52123394042). An unconnected socket gives
+    /// the same error every time.
+    /// </summary>
+    [UnixFact("Unix sockets")]
+    public async Task SendFrameUnlessClosed_NotConnected_ReturnsFalse()
+    {
+        using var client = new SshAgentTestClient(new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified));
+        var error = await Assert.ThrowsAsync<SocketException>(() => client.SendFrameAsync([11]));
+        Assert.Equal(SocketError.NotConnected, error.SocketErrorCode);
+
+        Assert.False(await client.SendFrameUnlessClosedAsync([11]));
+    }
+
     [UnixFact("Unix sockets")]
     public async Task SendFrameUnlessClosed_ToAnOpenPeer_ReturnsTrue_AndThePeerGetsTheFrame()
     {
