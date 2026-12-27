@@ -47,7 +47,7 @@ public sealed record ConvertRequest(bool All, IReadOnlyList<ConvertTarget> Targe
         $"{At(position)} names no value extract read: no file read in this run has that real path, or nothing there has that key path, document and ordinal. Nothing was changed.";
 
     public static string HoldsMarker(int position) =>
-        $"{At(position)} names a value that holds a tswap marker: it is stored already. Nothing was changed.";
+        $"{At(position)} names a value that already has a tswap marker, and a value takes only one: if that marker is wrong, take it out of the file first. Nothing was changed.";
 
     /// <summary>
     /// Brief B6c (#580), item 3: a Kubernetes Secret's <c>kind</c>, or the <c>kind</c> or <c>apiVersion</c> of a document

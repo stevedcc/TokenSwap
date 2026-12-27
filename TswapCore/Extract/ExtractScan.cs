@@ -564,7 +564,7 @@ public static class ExtractScan
             hits |= RuleHits.K;
         var why = new Explanation(hits, [.. keyWords.Distinct(StringComparer.Ordinal).Select(redaction.KeyWord)], judgement.Row)
         {
-            Silencer = judgement.Silencer,
+            Silencer = judgement.Silencer, ChosenByConvert = j?.ChosenByConvert ?? false,
         };
         if (judgement.Row is TableRow.OperatorExclusion && Exclusions.OperatorExclusionWord(lastKeyWords, rules.ExcludeKeys) is { } op)
             why = why with { ExclusionWord = redaction.KeyWord(op) };

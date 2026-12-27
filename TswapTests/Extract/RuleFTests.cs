@@ -258,7 +258,8 @@ public sealed class RuleFTests
         for (var i = 0; i < cases.Count; i++)
         {
             // Brief B5g (#557), item 1: a short or all-digit value (no hit but F) is listed, not converted.
-            if (ShortValues.IsShortOrNumeric(cases[i].Value.TrimEnd()))
+            // #580: the one such case by name, not by the predicate the code under test uses.
+            if (cases[i].Name is "one-character")
             {
                 Assert.True(items[i].Reason == "elsewhere" && items[i].Reused is null, $"case {cases[i].Name}: a short repeat not listed");
                 Assert.True(items[i].Name == $"case-{i}", $"case {cases[i].Name}: another name");

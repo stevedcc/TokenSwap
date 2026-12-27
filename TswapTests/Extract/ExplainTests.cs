@@ -212,6 +212,18 @@ public sealed class ExplainTests
         Assert.Equal("entropy,chosen||none||||||cell.none.chosen|override.chosen|row-is-none,setting-outcome,chosen", Why(scan.Item("note")));
     }
 
+    /// <summary>#580: a suggestion chosen by its ID says so too, though its hits are only the suggestion's own.</summary>
+    [Fact]
+    public void ChosenByItsId_NamesTheChoice()
+    {
+        using var f = new ScanFixture();
+        f.Write("a.yaml", "token_url: https://auth.zqsetting.example\n");
+        var id = ConvertTests.Ids(JsonDocument.Parse(f.Run("--dry-run", "--json", "a.yaml").Out).RootElement)["token_url"];
+        var scan = Verbose(f, "chosen by ID", ["auth.zqsetting.example"], "--convert", id, "a.yaml");
+        Assert.Equal("converted", scan.Item("token_url").GetProperty("action").GetString());
+        HasLine(scan, "      why: key word \"token\" (K); chosen with --convert; rows: cell.none.k > override.chosen-suggestion");
+    }
+
     // ------------------------------------------------------------------ the other bases
 
     [Fact]
@@ -219,7 +231,7 @@ public sealed class ExplainTests
     {
         using var f = new ScanFixture();
         var scan = Yaml(f, "setting", "token_url: https://auth.zqsetting.example\n", "auth.zqsetting.example");
-        HasLine(scan, "      why: key word \"token\" (K); kept as a setting (a setting word in the key and a setting's shape); rows: cell.none.k > override.setting");
+        HasLine(scan, "      why: key word \"token\" (K); read as a setting (a setting word in the key and a setting's shape); rows: cell.none.k > override.setting");
         var setting = scan.Report.GetProperty("possiblySettings").EnumerateArray().Single();
         Assert.Equal("k|token|none|||||setting|cell.none.k|override.setting|hits-exactly-k,row-is-none,setting-outcome,is-setting", Why(setting));
         Assert.Empty(scan.Silenced);
@@ -484,7 +496,7 @@ public sealed class ExplainTests
         g.Machine.Verbose = true;
         var text = g.Run("a.yaml");
         AttachRunTests.NoValue(text, "attached -v text", "q9z-secret-1");
-        Assert.Contains(AttachRunTests.AttachedLine + "      why: key word \"token\" (K); kept as a setting (a setting word in the key and a setting's shape); rows: cell.none.k > pass.attached\n",
+        Assert.Contains(AttachRunTests.AttachedLine + "      why: key word \"token\" (K); read as a setting (a setting word in the key and a setting's shape); rows: cell.none.k > pass.attached\n",
             text.Out, StringComparison.Ordinal);
     }
 

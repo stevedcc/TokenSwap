@@ -545,7 +545,7 @@ public sealed class AttachRunTests : IDisposable
     }
 
     [UnixFact(Unix)]
-    public void EntryRemoved_NextRunConverts()
+    public void EntryRemoved_NextRunSuggestsTheSetting()
     {
         using var f = new ScanFixture();
         Plant(f, Url);
