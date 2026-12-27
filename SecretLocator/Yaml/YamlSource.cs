@@ -1,4 +1,6 @@
+using TswapCore.Extract;
 using YamlDotNet.Core;
+using YamlDotNet.Core.Events;
 using YTokens = YamlDotNet.Core.Tokens;
 
 namespace TswapCore.Yaml;
@@ -6,7 +8,7 @@ namespace TswapCore.Yaml;
 /// <summary>Brief T72 (#171): how every YAML reader in tswap opens a text and reads its comments (D3, A1-A3).</summary>
 internal static class YamlSource
 {
-    /// <summary>The deepest nesting of mappings and sequences read; the readers' and T73's depth checks use it.</summary>
+    /// <summary>The deepest nesting of mappings and sequences read; both reads' depth checks use it.</summary>
     public const int MaxDepth = 64;
 
     /// <summary>Strips one leading U+FEFF; Offset (0 or 1) is added to every index reported against the original text.</summary>
@@ -24,6 +26,22 @@ internal static class YamlSource
         scanner = new SpanRecordingScanner(new Scanner(new StringReader(textWithoutBom), skipComments: true));
         return new Parser(scanner);
     }
+
+    /// <summary>A parse-pass exception as a failure: positioned unless both marks are <see cref="Mark.Empty"/> or it isn't a YamlException.</summary>
+    public static ReadFailure ParseFailure(Exception ex) =>
+        ex is YamlException y && !(y.Start.Equals(Mark.Empty) && y.End.Equals(Mark.Empty))
+            ? new ReadFailure(FailureReasons.ParseError, checked((int)y.Start.Line), checked((int)y.Start.Column))
+            : new ReadFailure(FailureReasons.ParseError, null, null);
+
+    /// <summary>
+    /// The failure at the collection start that nests past <see cref="MaxDepth"/>. An implicit single-pair mapping in a flow
+    /// sequence (<c>[a: b]</c>) is built without marks (<see cref="Mark.Empty"/>): its position is unknown, not line 1,
+    /// column 1 (PR #516 review, GLM r1 M6).
+    /// </summary>
+    public static ReadFailure TooDeep(ParsingEvent start) =>
+        start.Start.Equals(Mark.Empty) && start.End.Equals(Mark.Empty)
+            ? new ReadFailure(FailureReasons.TooDeep, null, null)
+            : new ReadFailure(FailureReasons.TooDeep, checked((int)start.Start.Line), checked((int)start.Start.Column));
 
     /// <summary>
     /// Test seam (Debug and Release alike, like the readers' WalkFaultForTests): when set, <see cref="ScanComments"/>

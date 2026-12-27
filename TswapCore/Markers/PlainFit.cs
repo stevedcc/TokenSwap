@@ -1,3 +1,5 @@
+using TswapCore.Extract;
+
 namespace TswapCore.Markers;
 
 /// <summary>
@@ -16,7 +18,7 @@ public static class PlainFit
     {
         if (!YamlTypes.TryParsePlainType(plainType, out var v12, out var v11))
             return false;
-        if (!MarkerFill.PlainSafe(value) || YamlTypes.LeadingZero.IsMatch(value))
+        if (!MarkerFill.PlainSafe(value) || PlainScalarTypes.IsLeadingZeroInteger(value))
             return false;
         if (YamlTypes.Resolve12(value) != v12 || YamlTypes.Resolve11(value) != v11)
             return false;

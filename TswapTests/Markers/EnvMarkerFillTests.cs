@@ -4,7 +4,7 @@ using TswapCore.Markers;
 using TswapCore.Vault;
 using TswapTests.Markers;
 using Xunit;
-using YamlDotNet.Core.Events;
+using TswapCore.Yaml;
 using static TswapTests.Markers.MarkerFillTests;
 
 namespace TswapTests.Markers
@@ -112,7 +112,7 @@ namespace TswapTests.Markers
 
         /// <summary>Every scalar value of a YAML text (MarkerYaml's comments-off read).</summary>
         internal static List<string> Values(string yaml) =>
-            MarkerYaml.Read(yaml).Nodes.Select(n => n.Event).OfType<Scalar>().Select(s => s.Value).ToList();
+            MarkerYaml.Read(yaml).Nodes.Where(n => n.Kind is YamlNodeKind.Scalar).Select(s => s.Value!).ToList();
 
         // ---- refusals ----
 

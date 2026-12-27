@@ -45,11 +45,7 @@ public static class YamlScalarReader
         _ => ScannedStyle.Plain,
     };
 
-    /// <summary>A parse-pass exception as a failure: positioned unless both marks are <see cref="Mark.Empty"/> or it isn't a YamlException.</summary>
-    private static ReadResult ParseFailure(Exception ex) =>
-        ex is YamlException y && !(y.Start.Equals(Mark.Empty) && y.End.Equals(Mark.Empty))
-            ? ReadResult.Failed(FailureReasons.ParseError, checked((int)y.Start.Line), checked((int)y.Start.Column))
-            : ReadResult.Failed(FailureReasons.ParseError);
+    private static ReadResult ParseFailure(Exception ex) => new([], [], YamlSource.ParseFailure(ex));
 
     private sealed class Builder
     {
@@ -145,13 +141,7 @@ public static class YamlScalarReader
                         break;
                     case YEvents.MappingStart or YEvents.SequenceStart:
                         if (frames.Count + 1 > YamlSource.MaxDepth)
-                        {
-                            // An implicit single-pair mapping in a flow sequence (`[a: b]`) is built without marks
-                            // (Mark.Empty): its position is unknown, not line 1, column 1 (PR #516 review, GLM r1 M6).
-                            return current.Start.Equals(Mark.Empty) && current.End.Equals(Mark.Empty)
-                                ? ReadResult.Failed(FailureReasons.TooDeep)
-                                : ReadResult.Failed(FailureReasons.TooDeep, checked((int)current.Start.Line), checked((int)current.Start.Column));
-                        }
+                            return new ReadResult([], [], YamlSource.TooDeep(current));
                         OnCollectionStart(current, frames);
                         break;
                     case YEvents.MappingEnd or YEvents.SequenceEnd:
@@ -244,7 +234,7 @@ public static class YamlScalarReader
             var token = scanner.Tokens[tokenIndex];
             (start, end, line, column) = (token.Start, token.End, token.Line, token.Column);
         }
-        else if (s.Start.Index != s.End.Index && LastProperty(scanner, s.Start.Index, s.End.Index) is { } p)
+        else if (s.Start.Index != s.End.Index && scanner.LastProperty(s.Start.Index, s.End.Index) is { } p)
         {
             // An empty scalar with properties: its event spans to the next token (`key: &a`); it sits where its last
             // property token ends.
@@ -286,18 +276,6 @@ public static class YamlScalarReader
         };
         scalars.Add(builder);
         OnNode(frames, isScalar: true, isAlias: false, keyText: s.Value, value: isKey ? null : builder);
-    }
-
-    /// <summary>The last Anchor or Tag token inside [start, end), the scalar event's span.</summary>
-    private static YamlTokenSpan? LastProperty(SpanRecordingScanner scanner, long start, long end)
-    {
-        for (var i = scanner.Tokens.Count - 1; i >= 0; i--)
-        {
-            var t = scanner.Tokens[i];
-            if (t.Start < start) break;
-            if (t.Kind is YamlTokenKind.Anchor or YamlTokenKind.Tag && t.End <= end) return t;
-        }
-        return null;
     }
 
     /// <summary>

@@ -64,7 +64,7 @@ public sealed class KeyPath
     public KeySegment? Segment { get; }
 
     /// <summary>The number of segments (0 for <see cref="Root"/>).</summary>
-    internal int Depth { get; }
+    public int Depth { get; }
 
     public KeyPath Append(KeySegment segment) => new(this, segment, Depth + 1);
 
@@ -120,7 +120,7 @@ public sealed record ReadFailure(string Reason, int? Line, int? Column)
 }
 
 /// <summary>The three <see cref="ReadFailure.Reason"/>s (kept off ReadFailure, whose only string is its Reason).</summary>
-internal static class FailureReasons
+public static class FailureReasons
 {
     public const string ParseError = "parse-error";
     public const string TooDeep = "too-deep";

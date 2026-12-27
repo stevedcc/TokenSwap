@@ -48,7 +48,7 @@ public sealed record Explanation(RuleHits Hits, IReadOnlyList<RedactedText> KeyW
     public string? Basis { get; init; }
 
     /// <summary>
-    /// Brief B6b-3 (#580), item 2: the cell row of the table's judgement (<see cref="DecisionTable.Cells"/>' id) when the
+    /// Brief B6b-3 (#580), item 2: the cell row of the table's judgement (<see cref="ScalarDecision.CellId"/>) when the
     /// table decided, or a pass re-made a table judgement; null otherwise.
     /// </summary>
     public string? CellRow { get; init; }
@@ -60,7 +60,7 @@ public sealed record Explanation(RuleHits Hits, IReadOnlyList<RedactedText> KeyW
     public string DecidedBy { get; init; } = "";
 
     /// <summary>
-    /// Brief B6b-3 (#580), item 2: the scalar facts and run facts that held (<see cref="Deciders.FactNames"/>), when the
+    /// Brief B6b-3 (#580), item 2: the scalar facts and run facts that held (<see cref="ScalarDecision.FactNames"/>), when the
     /// decider is an override row other than <c>override.nothing</c> or a cell row is named; null otherwise.
     /// </summary>
     public IReadOnlyList<string>? Facts { get; init; }

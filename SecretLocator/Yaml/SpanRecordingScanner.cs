@@ -71,6 +71,18 @@ internal sealed class SpanRecordingScanner(IScanner inner) : IScanner
         return false;
     }
 
+    /// <summary>The last Anchor or Tag token inside [start, end), a scalar event's span.</summary>
+    public YamlTokenSpan? LastProperty(long start, long end)
+    {
+        for (var i = tokens.Count - 1; i >= 0; i--)
+        {
+            var t = tokens[i];
+            if (t.Start < start) break;
+            if (t.Kind is YamlTokenKind.Anchor or YamlTokenKind.Tag && t.End <= end) return t;
+        }
+        return null;
+    }
+
     private void Record(YTokens.Token token)
     {
         var kind = token switch

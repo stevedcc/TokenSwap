@@ -71,6 +71,40 @@ public class SecretScanTests
         Assert.Equal(fromBytes.Judgement, fromText.Judgement);
     }
 
+    /// <summary>Stage C: the entry point for a host that needs the read too gives what the text's own gives.</summary>
+    [Fact]
+    public void ATextTheHostRead_IsJudgedAsTheTextIs()
+    {
+        const string text = "password: Xk29fLq81mZ\nenvironment:\n  - DB_PASSWORD=Xk29fLq81mZ\n";
+        var whole = SecretScan.Judge(text, InputFormat.Yaml, DetectionRules.BuiltIn);
+        var read = SecretScan.Judge(YamlScalarReader.Read(text), InputFormat.Yaml, text, DetectionRules.BuiltIn);
+        Assert.Equal(whole.Scalars.Select(s => (s.Scalar.Start, s.Judgement, s.Duplicate)), read.Scalars.Select(s => (s.Scalar.Start, s.Judgement, s.Duplicate)));
+        Assert.Contains(read.Scalars, s => s.Judgement.Stored);
+    }
+
+    [Fact]
+    public void AYamlRead_NeedsItsText_UnlessItFailed()
+    {
+        Assert.Throws<ArgumentNullException>(() => SecretScan.Judge(YamlScalarReader.Read("a: b\n"), InputFormat.Yaml, null, DetectionRules.BuiltIn));
+        Assert.Equal(FailureReasons.ParseError, SecretScan.Judge(YamlScalarReader.Read("}\n"), InputFormat.Yaml, null, DetectionRules.BuiltIn).Failure!.Reason);
+    }
+
+    /// <summary>A text beside a JSON read would judge its comments by the wrong positions: this one's key header went unseen.</summary>
+    [Fact]
+    public void AJsonRead_RefusesAText()
+    {
+        var read = JsonScalarReader.Read("{\n// -----BEGIN PRIVATE KEY-----\n\"a\": \"b\"\n}\n"u8);
+        Assert.Single(SecretScan.Judge(read, InputFormat.Json, null, DetectionRules.BuiltIn).Comments);
+        Assert.Throws<ArgumentException>(() => SecretScan.Judge(read, InputFormat.Json, "a: b\n", DetectionRules.BuiltIn));
+    }
+
+    [Fact]
+    public void AKey_HasNoDecision()
+    {
+        var key = YamlScalarReader.Read("password: x\n").Scalars.First(s => s.IsKey);
+        Assert.Throws<ArgumentException>(() => Detection.Decide(key, new ScalarContext(InputFormat.Yaml, false, "password: x\n"), DetectionRules.BuiltIn));
+    }
+
     [Fact]
     public void AnUnknownFormat_IsRefused()
     {

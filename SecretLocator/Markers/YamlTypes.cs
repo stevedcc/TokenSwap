@@ -48,10 +48,6 @@ public static class YamlTypes
     private static readonly string[] Allowed12 = ["str", "int", "float"];
     private static readonly string[] Allowed11 = ["str", "int", "float", "timestamp"];
 
-    // The design's leading-zero rule: YAML 1.2 reads such a value as decimal, 1.1 as octal or a string.
-    // Internal for PlainFit.FitsPlain, which holds the one rule here that asks the fill (MarkerFill.PlainSafe).
-    internal static readonly Regex LeadingZero = Anchored("[-+]?0[0-9]+");
-
     // The number-shape rule (brief T73 D9, MiMo r3 C2): spellings readers in use take as numbers, after every '_' and ','
     // is removed.
     private static readonly Regex NumberShape = new(
