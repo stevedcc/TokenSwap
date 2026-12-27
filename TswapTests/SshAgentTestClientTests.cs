@@ -6,7 +6,7 @@ namespace TswapTests;
 /// <summary>
 /// Brief T37 (#332): <see cref="SshAgentTestClient.SendFrameUnlessClosedAsync"/>, the send for tests where the broker
 /// may refuse the connection at accept. A send that meets the peer's close counts as closed; anything else still throws.
-/// Against a plain listener on a Unix socket in a temp folder, no broker.
+/// No broker: a plain listener on a Unix socket in a temp folder, or a socket that never connected.
 /// </summary>
 public class SshAgentTestClientTests
 {
@@ -18,7 +18,7 @@ public class SshAgentTestClientTests
         {
             using var listener = Listen(dir);
             using var client = await ConnectAsync(dir);
-            (await listener.AcceptAsync()).Dispose(); // the peer closes first: the send below fails with EPIPE every time
+            (await listener.AcceptAsync()).Dispose(); // the peer closes first: the send below meets that close every time
 
             Assert.False(await client.SendFrameUnlessClosedAsync([11]));
             Assert.True(await client.ClosedWithoutReplyAsync());

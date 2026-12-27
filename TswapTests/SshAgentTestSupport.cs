@@ -93,8 +93,9 @@ public sealed class SshAgentTestClient(Socket socket) : IDisposable
 
     /// <summary>
     /// Sends as <see cref="SendFrameAsync"/> does and returns true, or returns false when the send fails with EPIPE,
-    /// ECONNRESET or, on macOS, ENOTCONN (.NET reports EPIPE as <see cref="SocketError.Shutdown"/>): the broker closed the
-    /// connection before the frame was written (#332). Use it only where the broker may refuse the connection at accept, before reading
+    /// ECONNRESET or ENOTCONN (.NET reports EPIPE as <see cref="SocketError.Shutdown"/>; ENOTCONN was seen on macOS): the
+    /// broker closed the connection before the frame was written (#332). A socket that never connected reads the same way.
+    /// Use it only where the broker may refuse the connection at accept, before reading
     /// anything; everywhere else use <see cref="SendFrameAsync"/>, so an early close fails loudly. Any other exception
     /// propagates.
     /// </summary>
@@ -146,6 +147,7 @@ public sealed class SshAgentTestClient(Socket socket) : IDisposable
             }
             catch (SocketException ex) when (ex.SocketErrorCode is SocketError.ConnectionReset or SocketError.NotConnected)
             {
+                // ENOTCONN: after a successful connect it can only be the same close (seen on sends only so far).
                 n = 0;
             }
             if (n == 0)
