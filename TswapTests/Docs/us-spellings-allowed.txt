@@ -70,3 +70,6 @@ TswapCore/Validation.cs	"tokenize", // spelt as the program spells it	external n
 external/SecretLocator/SecretLocator/KeyWords.cs	"credentials", "dsn", "auth", "otp", "totp", "hotp", "cvv", "cvc", "authorization",	data: the key word matched in files (the HTTP Authorization header), spelt as files spell it
 external/SecretLocator/SecretLocator/KeyWords.cs	["password", "passwd", "passphrase", "passcode", "token", "secret", "apikey", "credential", "credentials", "authorization"];	data: brief B5f item H's long key words, matched in files (the HTTP Authorization header), spelt as files spell it
 docs/design/2026-12-171-bootstrap-design.md	`secret`, `apikey`, `credential`, `credentials`, `authorization`) is read as what comes before it and that word	data: brief B5f item H's long key words, matched in files (the HTTP Authorization header), spelt as files spell it
+
+# The Windows CI parts: MSBuild's own property name
+.github/workflows/ci.yml	run: dotnet build TokenSwap.slnx -p:Optimize=true	MSBuild spells the property this way
