@@ -534,6 +534,23 @@ public sealed class ConvertTests : IDisposable
         NoValue((1, "", err), row, "S1-zq-json", "S1-zq-ph", "B5D-MARK-env-01");
     }
 
+    /// <summary>A marker on a later line isn't the value's, whatever YAML line break lies between.</summary>
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r")]
+    [InlineData("\u0085")]
+    [InlineData("\u2028")]
+    [InlineData("\u2029")]
+    public void AMarkerOnTheNextLine_IsNotTheValues(string lineBreak)
+    {
+        var text = "mode: v" + lineBreak + "# tswap: s1\nb: w  # tswap: s2" + lineBreak;
+        var read = YamlScalarReader.Read(text);
+        var entry = new InputEntry("/x/a.yaml", "a.yaml", null, null, false, null, null, null, InputFormat.Yaml, read, text);
+
+        Assert.False(SettingShapes.HoldsMarker(entry, read.Scalars.Single(s => s.Value == "v")));
+        Assert.True(SettingShapes.HoldsMarker(entry, read.Scalars.Single(s => s.Value == "w")));
+    }
+
     /// <summary>
     /// Brief B5f (#557), item E: a whole template action the run doesn't store is refused with the "never stores" error,
     /// whose template clause says why: storing it would break the template when the file is filled.
