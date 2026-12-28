@@ -437,7 +437,7 @@ public sealed class ExtractInvariantTests
 
     private static readonly string[] Marked = ["path", "keyPath", "name", "field"];
 
-    /// <summary>A note's reason; brief B3a's consumers-skipped note has none (D6), so it is read with TryGetProperty.</summary>
+    /// <summary>A note's reason; a consumers-skipped note has none (D6) but for a line break (#534), so it is read with TryGetProperty.</summary>
     private static string? Reason(JsonElement note) => note.TryGetProperty("reason", out var r) ? r.GetString() : null;
 
     private static bool WhollyMarked(string s) => s.Length >= 2 && s[0] == '\u0001' && s[^1] == '\u0002' && s.IndexOf('\u0002') == s.Length - 1;

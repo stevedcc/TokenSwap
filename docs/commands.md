@@ -315,7 +315,7 @@ included:
   pin:env`); any other target for `env` is refused;
 - marker-shaped text anywhere else (inside a value, on a comment-only line, a second marker in one comment) is
   refused;
-- line endings (CRLF too) and a byte-order mark are kept, and everything outside the placeholders is left as it
+- line endings (CRLF too) and a UTF-8 byte-order mark are kept, and everything outside the placeholders is left as it
   was;
 - the filled file is read again and compared with the original (its structure, every other value and every
   comment); if anything differs, nothing is filled.
