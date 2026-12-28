@@ -433,20 +433,20 @@ internal static class RecordMigration
             problems.Add("reading the records back gave warnings: " + warnings.ToString().Trim());
 
         foreach (var name in expected.Secrets.Keys.Except(actual.Secrets.Keys).Order(StringComparer.Ordinal))
-            problems.Add($"'{name}' is missing");
+            problems.Add($"'{Validation.Printable(name)}' is missing");
         foreach (var name in actual.Secrets.Keys.Except(expected.Secrets.Keys).Order(StringComparer.Ordinal))
-            problems.Add($"'{name}' appeared from nowhere");
+            problems.Add($"'{Validation.Printable(name)}' appeared from nowhere");
         foreach (var (name, secret) in expected.Secrets.OrderBy(kv => kv.Key, StringComparer.Ordinal))
         {
             if (!actual.Secrets.TryGetValue(name, out var got))
                 continue;
             if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(secret.Value)), SHA256.HashData(Encoding.UTF8.GetBytes(got.Value))))
-                problems.Add($"'{name}' has a different value");
+                problems.Add($"'{Validation.Printable(name)}' has a different value");
             if ((secret.BurnedAt is not null) != (got.BurnedAt is not null) || secret.BurnReason != got.BurnReason
                 || (secret.BurnedAt is { } burned && got.BurnedAt is { } gotBurned && Ms(burned) != Ms(gotBurned)))
-                problems.Add($"'{name}' has a different burned state");
+                problems.Add($"'{Validation.Printable(name)}' has a different burned state");
             if (Ms(secret.Created) != Ms(got.Created))
-                problems.Add($"'{name}' has a different creation time");
+                problems.Add($"'{Validation.Printable(name)}' has a different creation time");
         }
 
         if (checkSlots)

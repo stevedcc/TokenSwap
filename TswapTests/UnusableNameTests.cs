@@ -231,6 +231,7 @@ public sealed class UnusableNameTests : IDisposable
     [InlineData("slot", "accept", "PATH")]
     [InlineData("slot", "merge", "PATH")]
     [InlineData("vault", "merge", "PATH")]
+    [InlineData("check", "PATH")]
     public void APathInAnError_IsPrintedOnOneLine(params string[] args)
     {
         var (exit, stdout, stderr) = _m.Run("", [.. args.Select(a => a == "PATH" ? "no\nforged\u001b[31mé" : a)]);
@@ -243,6 +244,34 @@ public sealed class UnusableNameTests : IDisposable
     /// <summary>The broker doesn't run on Windows, where the command is refused before it reads its file.</summary>
     [UnixFact]
     public void ABrokerTemplatePathInAnError_IsPrintedOnOneLine() => APathInAnError_IsPrintedOnOneLine("broker", "template", "add", "PATH");
+
+    /// <summary>A JSON error names the key it failed at, decoded; a regex error quotes the pattern.</summary>
+    [UnixTheory]
+    [InlineData("""{"name":"x","argv":["/bin/true"],"args":{"no\nforged\u001b[31m":42}}""")]
+    [InlineData("""{"name":"x","argv":["/bin/true","{a}"],"args":{"a":{"pattern":"no\nforged\u001b[31m("}}}""")]
+    public void ABrokerTemplatesTextInAnError_IsPrintedOnOneLine(string json)
+    {
+        var file = _m.PathOf("template.json");
+        File.WriteAllText(file, json);
+
+        var (exit, _, stderr) = _m.Run("", "broker", "template", "add", file);
+
+        Assert.Equal(1, exit);
+        Assert.Contains("no?forged?[31m", stderr);
+        AssertOneLine(stderr);
+    }
+
+    [Fact]
+    public void ARecoveryKeyFilesPathInAnError_IsPrintedOnOneLine()
+    {
+        using var m = new FleetMachine("unusable-names-init", SimulatedYubiKeyService.WithKeys(SerialA));
+
+        var (exit, stdout, stderr) = m.Run("", "init", "--yubikey", "--no-password", "--recovery-key-out", m.PathOf(Path.Combine("no\nforged\u001b[31m", "key.txt")));
+
+        Assert.Equal(1, exit);
+        Assert.Contains("no?forged?[31m", stderr);
+        AssertOneLine(stdout + stderr);
+    }
 
     [Fact]
     public void AFieldFileInAnError_IsPrintedOnOneLine()

@@ -113,7 +113,7 @@ public sealed class BrokerPolicy
         }
         catch (JsonException ex)
         {
-            throw new BrokerConfigException($"broker.json can't be read: {ex.Message}");
+            throw new BrokerConfigException($"broker.json can't be read: {Validation.TerminalSafeLine(ex.Message)}");
         }
     }
 
@@ -484,7 +484,7 @@ public sealed class BrokerPolicy
         }
         catch (ArgumentException ex)
         {
-            throw new BrokerConfigException($"Route '{routeName}': the path regex is invalid: {ex.Message}");
+            throw new BrokerConfigException($"Route '{routeName}': the path regex is invalid: {Validation.TerminalSafeLine(ex.Message)}");
         }
     }
 
