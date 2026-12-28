@@ -218,6 +218,13 @@ public class BrokerEscapedRedactionTests
 
         var other = BrokerRedactor.ForSecret(U(Value), null);
         Assert.Throws<BrokerRedactionException>(() => other.Process(U("nothing" + gap), new MemoryStream()));
+        var rest = new MemoryStream();
+        other.Flush(rest);
+        Assert.Equal(0, rest.Length);
+
+        var toTemplate = new BrokerTemplateOutput([U(Value)], 1 << 20, (_, _) => ValueTask.CompletedTask);
+        await toTemplate.WriteAsync(BrokerOutputKind.Stdout, U("nothing" + gap));
+        Assert.True(toTemplate is { Truncated: true, Unredactable: true });
     }
 
     /// <summary>A byte that isn't UTF-8 is no character of a value that holds U+FFFD.</summary>

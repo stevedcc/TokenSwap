@@ -403,7 +403,12 @@ public sealed class BrokerRedactor
         _carry = data[Math.Max(i, emitted)..];
         CryptographicOperations.ZeroMemory(data);
         if (_carry.Length > Math.Max(Window, Escaped.MaxHeld))
+        {
+            // What is held may begin the value: nothing is left for a Flush.
+            CryptographicOperations.ZeroMemory(_carry);
+            _carry = [];
             throw new BrokerRedactionException();
+        }
     }
 
     /// <summary>Redacts and writes the held-back bytes (the end of the body).</summary>

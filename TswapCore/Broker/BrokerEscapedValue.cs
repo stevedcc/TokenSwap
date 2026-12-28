@@ -34,6 +34,7 @@ internal sealed class BrokerEscapedValue
     public BrokerEscapedValue(IEnumerable<char[]> spellings)
     {
         _spellings = [.. spellings.Where(static s => s.Length > 0)];
+        Span<byte> first = stackalloc byte[4];
         foreach (var s in _spellings)
         {
             var units = s.Length;
@@ -44,7 +45,6 @@ internal sealed class BrokerEscapedValue
             _firstByte['\\'] = true;
             if (BreakAt(s, 0) > 0)
                 _firstByte['\r'] = _firstByte['\n'] = true;
-            Span<byte> first = stackalloc byte[4];
             if (Rune.DecodeFromUtf16(s, out var rune, out _) == OperationStatus.Done)
                 _firstByte[first[..rune.EncodeToUtf8(first)][0]] = true;
         }

@@ -175,7 +175,7 @@ public class BrokerResponseTests : IAsyncLifetime
 
         Assert.DoesNotContain(Secret[..4], response);
         Assert.DoesNotContain(Secret[4..], response);
-        Assert.Contains("reason=unredactable", _h.LogText.ToString());
+        await _h.WaitForLogAsync("reason=unredactable"); // logged after the connection is cut
     }
 
     [UnixFact]

@@ -69,8 +69,9 @@ its end, more is held back: as many characters as the value has in its longest U
 as two), up to ten bytes each, and up to 4 KiB more for YAML's escaped line breaks and their indentation. How much
 depends on the output and that length only, never on whether the output matches the value so far, so a delay confirms no
 part of a guess. An escaped line break that runs on further than that can't be redacted, so the output stops there,
-whatever it holds: the connection is cut (`reason=unredactable`), and a template's output is reported as truncated. No
-JSON or YAML emitter writes one. Response headers are
+whatever it holds: the connection is cut (`reason=unredactable`), and a template's output is reported as truncated
+(the log gives the same reason). Where it stops shows the length in the value's longest Unicode spelling, as the delay
+does, and nothing else about it. No JSON or YAML emitter writes one. Response headers are
 never held back. A response with any `Content-Encoding` other than
 `identity` can't be redacted, so it fails closed: `502`, the body is not forwarded, and it is
 logged (the broker asks every upstream for `Accept-Encoding: identity`).

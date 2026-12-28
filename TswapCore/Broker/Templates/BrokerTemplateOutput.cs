@@ -65,6 +65,9 @@ public sealed class BrokerTemplateOutput
     /// <summary>True when output was cut: at the limit, or where it could no longer be redacted (#537).</summary>
     public bool Truncated { get; private set; }
 
+    /// <summary>#537: whether it was truncated because it couldn't be redacted any further, not for its length.</summary>
+    public bool Unredactable { get; private set; }
+
     /// <summary>Takes a chunk the child wrote to <paramref name="kind"/>.</summary>
     public async ValueTask WriteAsync(BrokerOutputKind kind, ReadOnlyMemory<byte> chunk)
     {
@@ -100,7 +103,9 @@ public sealed class BrokerTemplateOutput
         var keepFrom = Math.Max(Math.Max(i, emitted), safeEnd < 0 ? 0 : Math.Min(safeEnd, data.Length));
         if (!Truncated)
             await EmitRunsAsync(data, kinds, emitted, keepFrom).ConfigureAwait(false);
-        Truncated |= data.Length - keepFrom > _maxHeld; // #537: an escaped line break runs on further than can be held back: cut there
+        // #537: an escaped line break runs on further than can be held back: cut there.
+        Unredactable = !Truncated && data.Length - keepFrom > _maxHeld;
+        Truncated |= Unredactable;
         if (Truncated)
         {
             // The cut: the held-back window is dropped, never flushed.
