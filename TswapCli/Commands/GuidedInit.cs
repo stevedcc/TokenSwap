@@ -476,7 +476,7 @@ internal static class GuidedInit
         {
             // On every exit path: K_v (also zeroed by the password's Dispose), the copy AssembleKeyring
             // returned, and the recovery private key, which lives only in memory until it is shown.
-            CryptographicOperations.ZeroMemory(vaultKey);
+            ReleasedSecrets.Zero("guided init's own vault key", vaultKey);
             if (assembledKey is not null)
                 ReleasedSecrets.Zero("init vault key", assembledKey);
             if (recoveryPrivateKey is not null)

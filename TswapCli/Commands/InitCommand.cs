@@ -678,11 +678,13 @@ public sealed class InitCommand : ICliCommand
 
         var slots = new List<Slot> { machineSlot };
         byte[]? recoveryPrivateKey = null;
+        using var recoveryKeyOnFailure = new ZeroedAtEnd("unreturned recovery key");
         if (includeRecovery)
         {
             var recoverySlotId = RandomNumberGenerator.GetBytes(KeyringFormat.SlotIdSize);
             (recoveryPrivateKey, var ephemeralPublicKey, var recoveryWrapped) = RecoverySlotWrap.WrapToNewKey(
                 vaultKey, KeyringFormat.KeyringFormatVersion, vaultId, k, recoverySlotId);
+            recoveryKeyOnFailure.Secret = recoveryPrivateKey;
             slots.Add(new Slot(recoverySlotId, ephemeralPublicKey, recoveryWrapped, SlotKind.Recovery));
         }
 
@@ -698,6 +700,7 @@ public sealed class InitCommand : ICliCommand
         };
 
         vaultKeyOnFailure.Secret = null;
+        recoveryKeyOnFailure.Secret = null;
         return (config, vaultKey, recoveryPrivateKey);
     }
 
@@ -811,7 +814,7 @@ public sealed class InitCommand : ICliCommand
         }
         catch
         {
-            CryptographicOperations.ZeroMemory(vaultKey);
+            ReleasedSecrets.Zero("new password's vault key", vaultKey);
             throw;
         }
     }
@@ -822,7 +825,7 @@ public sealed class InitCommand : ICliCommand
         public void Dispose()
         {
             Stretched.Dispose();
-            CryptographicOperations.ZeroMemory(VaultKey);
+            ReleasedSecrets.Zero("new password's vault key", VaultKey);
         }
     }
 

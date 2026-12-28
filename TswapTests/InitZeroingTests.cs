@@ -9,13 +9,14 @@ namespace TswapTests;
 
 /// <summary>
 /// #505: <c>init</c> and <c>slot add</c> zero the key material they made: <c>KEK_slot</c>, the slot's private key, the
-/// encoded slot payload, <c>init</c>'s copy of K_v and its recovery key. Each buffer is seen filled through
+/// encoded slot payload, their copies of K_v and the recovery key, made or typed. Each buffer is seen filled through
 /// <see cref="ReleasedSecrets.Observe"/> and is zero when the command returns.
 /// </summary>
 public sealed class InitZeroingTests : IDisposable
 {
     private const int Serial = 11111111;
     private const int SecondSerial = 22222222;
+    private const string Password = "a long enough vault password 47";
 
     private static readonly string[] NewSlotSecrets = ["new slot KEK_slot", "new slot private key", "slot payload"];
 
@@ -86,7 +87,7 @@ public sealed class InitZeroingTests : IDisposable
             m.Os = System.Runtime.InteropServices.OSPlatform.Linux;
         }
 
-        AssertZeroed(["init KEK_slot", "init vault key", "init recovery key", "new slot private key", "slot payload"], () =>
+        AssertZeroed(["init KEK_slot", "init vault key", "guided init's own vault key", "init recovery key", "new slot private key", "slot payload"], () =>
         {
             var (exit, stdout, stderr) = m.RunOnTerminal(answers, "init", "--no-password");
             Assert.True(exit == 0, stderr + stdout);
@@ -100,7 +101,7 @@ public sealed class InitZeroingTests : IDisposable
         _machine.Keys.PluggedIn = [Serial, SecondSerial];
 
         // The unlock zeroes a payload too, so only the new slot's own names are counted here.
-        AssertZeroed(NewSlotSecrets[..2], () => AssertOk("slot", "add", "--yubikey"));
+        AssertZeroed([.. NewSlotSecrets[..2], "slot add vault key"], () => AssertOk("slot", "add", "--yubikey"));
     }
 
     [Fact]
@@ -108,8 +109,40 @@ public sealed class InitZeroingTests : IDisposable
     {
         InitWithTheFirstKey();
 
-        AssertZeroed(NewSlotSecrets[..2], () => AssertOk("slot", "add", "--fido2"));
+        AssertZeroed([.. NewSlotSecrets[..2], "slot add vault key"], () => AssertOk("slot", "add", "--fido2"));
     }
+
+    [Theory]
+    [InlineData("--tpm")]
+    [InlineData("--secure-enclave", "--with-touch")]
+    public void SlotAdd_Hardware_ZeroesTheVaultKeyAndTheTypedRecoveryKey(params string[] slot)
+    {
+        var recoveryKey = RecordVaultTestSupport.RecoveryKeyFrom(_machine.Ok("", "init", "--yubikey", "--no-password"));
+
+        AssertZeroed(["slot add vault key", "typed recovery key"], () =>
+            _machine.Ok(recoveryKey + "\n", ["slot", "add", .. slot, "--no-password", "--recovery-key-stdin"]));
+    }
+
+    /// <summary>Here the recovery key is read before the check of the own slot, which refuses: the chip was cleared.</summary>
+    [Fact]
+    public void SlotAdd_WhenTheOwnSlotCantBeChecked_ZeroesTheTypedRecoveryKey()
+    {
+        var recoveryKey = RecordVaultTestSupport.RecoveryKeyFrom(_machine.Ok($"{Password}\n{Password}\n", "init", "--tpm", "--password"));
+        _machine.Tpm = RandomNumberGenerator.GetBytes(32);
+
+        AssertZeroed(["typed recovery key"], () =>
+            Assert.NotEqual(0, _machine.Run($"{recoveryKey}\n{Password}\n", "slot", "add", "--tpm", "--password", "--recovery-key-stdin").Exit));
+    }
+
+    /// <summary>With a password, init draws K_v before the slot, to key the password's file to it.</summary>
+    [Fact]
+    public void Init_WithAPassword_ZeroesTheKeyDrawnForIt() =>
+        AssertZeroed(["new password's vault key", "init vault key"], () => _machine.Ok($"{Password}\n{Password}\n", "init", "--tpm", "--password"));
+
+    [Fact]
+    public void Init_WhenThePasswordIsRefused_ZeroesTheKeyDrawnForIt() =>
+        AssertZeroed(["new password's vault key"], () =>
+            Assert.NotEqual(0, _machine.Run($"{Password}\nanother-{Password}\n", "init", "--tpm", "--password").Exit));
 
     [Fact]
     public void NewSlotWrap_ZeroesTheKekAndThePrivateKey_AlsoWhenTheWrapFails()
