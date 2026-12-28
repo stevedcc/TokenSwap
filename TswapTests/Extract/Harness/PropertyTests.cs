@@ -23,8 +23,6 @@ public sealed class PropertyTests(ITestOutputHelper output)
     /// <summary>The machine test (property 5, and properties 1 and 7 on the command's own output) runs on every this many runs.</summary>
     public const int MachineEvery = 24;
 
-    private static bool Unix => !OperatingSystem.IsWindows();
-
     /// <summary>Every fast property's violations on one run (property 4 when <paramref name="vault"/> is given).</summary>
     internal static List<Violation> Violations(HarnessWorkspace ws, PropertyRun r, GenVaultEntry? vault)
     {

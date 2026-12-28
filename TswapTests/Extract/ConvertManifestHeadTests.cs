@@ -33,7 +33,7 @@ public sealed class ConvertManifestHeadTests
         { "a kind beside \"apiVersion\": {}, in JSON", "{\"kind\": \"ConfigMap\", \"apiVersion\": {}}", "kind@1" },
     };
 
-    [UnixTheory("full locations are POSIX paths")]
+    [Theory]
     [MemberData(nameof(RefusedRows))]
     public void AManifestsKindOrApiVersion_IsRefused(string row, string text, string keyPart)
     {
@@ -49,7 +49,7 @@ public sealed class ConvertManifestHeadTests
     }
 
     /// <summary>In a later document, the location's document number names the manifest (its own keys, not the first's).</summary>
-    [UnixFact("full locations are POSIX paths")]
+    [Fact]
     public void ASecretsKind_InTheSecondDocument_IsRefused()
     {
         using var f = new ScanFixture();
@@ -67,7 +67,7 @@ public sealed class ConvertManifestHeadTests
         { "kind beside an empty mapping that isn't apiVersion", "kind: ConfigMap\nspec: {}\n", "kind@1", "kind" },
     };
 
-    [UnixTheory("full locations are POSIX paths")]
+    [Theory]
     [MemberData(nameof(ChosenRows))]
     public void AnyOtherKind_IsChosen_AsToday(string row, string text, string keyPart, string keyPath)
     {

@@ -19,7 +19,7 @@ public sealed class ChosenRepeatTests
 
     private sealed record Row(int Line, string? KeyPath, string Action, string? Reason);
 
-    /// <summary>The rows by <c>all</c> and ID (every platform), or by a full location (POSIX paths: Unix only).</summary>
+    /// <summary>The rows by <c>all</c> and ID, or by a full location.</summary>
     public static TheoryData<string, string> Rows(bool location)
     {
         var rows = new TheoryData<string, string>();
@@ -35,7 +35,7 @@ public sealed class ChosenRepeatTests
     [MemberData(nameof(Rows), false)]
     public void AChosenSuggestion_ItsRepeats_AreListed_NeverConverted(string form, string kind) => ChosenSuggestion(form, kind);
 
-    [UnixTheory("full locations are POSIX paths")]
+    [Theory]
     [MemberData(nameof(Rows), true)]
     public void AChosenSuggestion_ByLocation_ItsRepeats_AreListed_NeverConverted(string form, string kind) => ChosenSuggestion(form, kind);
 
@@ -83,7 +83,7 @@ public sealed class ChosenRepeatTests
     [Fact]
     public void ARepeatThatIsASuggestion_ById_IsListed() => RepeatThatIsASuggestion("id");
 
-    [UnixFact("full locations are POSIX paths")]
+    [Fact]
     public void ARepeatThatIsASuggestion_ByLocation_IsListed() => RepeatThatIsASuggestion("location");
 
     private static void RepeatThatIsASuggestion(string form)

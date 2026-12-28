@@ -33,41 +33,30 @@ public sealed class GeneratorTests(ITestOutputHelper output)
     /// flag, every exclusion row, every K-only silencer and each named path at least once.
     /// </summary>
     [Fact]
-    public void TheSeededCorpus_ReachesEveryRuleTheCoverageListNames() => ReachesEverything(Unix);
-
-    /// <summary>
-    /// C1 of the final review: the generator's Windows mode (no --convert by full location) run here, so the Windows leg's
-    /// coverage assertion is proved on every platform.
-    /// </summary>
-    [Fact]
-    public void OffUnix_TheSeededCorpus_ReachesEveryRuleTheCoverageListNamesThere() => ReachesEverything(unix: false);
-
-    private void ReachesEverything(bool unix)
+    public void TheSeededCorpus_ReachesEveryRuleTheCoverageListNames()
     {
         var watch = Stopwatch.StartNew();
         var coverage = new Coverage();
         var scans = 0;
         using var ws = new HarnessWorkspace();
-        foreach (var run in RunGenerator.Corpus(unix))
+        foreach (var run in RunGenerator.Corpus())
         {
             var m = ws.Write(run);
             using var vault = new SimVault(run.Vault);
             coverage.Add(HarnessRunner.Scan(ws, m, vault));
             scans++;
         }
-        output.WriteLine($"coverage ({(unix ? "Unix" : "off Unix")}): {scans} runs in {watch.Elapsed.TotalSeconds:F1} s; {coverage.Text()}");
-        var missing = coverage.Missing(unix);
+        output.WriteLine($"coverage: {scans} runs in {watch.Elapsed.TotalSeconds:F1} s; {coverage.Text()}");
+        var missing = coverage.Missing();
         Assert.True(missing.Count == 0, "never reached: " + string.Join(", ", missing) + "\n" + coverage.Text());
     }
-
-    private static bool Unix => !OperatingSystem.IsWindows();
 
     /// <summary>The same seed gives the same run, text for text.</summary>
     [Fact]
     public void TheSameSeed_MakesTheSameRun()
     {
         for (var k = 0; k < 20; k++)
-            Assert.Equal(RunGenerator.Random(GenBudget.Seed(k), true).Describe(), RunGenerator.Random(GenBudget.Seed(k), true).Describe());
+            Assert.Equal(RunGenerator.Random(GenBudget.Seed(k)).Describe(), RunGenerator.Random(GenBudget.Seed(k)).Describe());
         Assert.Equal(RunGenerator.Systematic().Take(50).Select(r => r.Describe()), RunGenerator.Systematic().Take(50).Select(r => r.Describe()));
     }
 
@@ -78,7 +67,7 @@ public sealed class GeneratorTests(ITestOutputHelper output)
     [Fact]
     public void TheRenderedFiles_ReadBackAsTheModel()
     {
-        foreach (var run in RunGenerator.Systematic().Concat(Enumerable.Range(0, 200).Select(k => RunGenerator.Random(GenBudget.Seed(k), true))))
+        foreach (var run in RunGenerator.Systematic().Concat(Enumerable.Range(0, 200).Select(k => RunGenerator.Random(GenBudget.Seed(k)))))
             foreach (var file in run.Files)
             {
                 var rendered = GenRender.Render(file);
@@ -108,7 +97,7 @@ public sealed class GeneratorTests(ITestOutputHelper output)
     [Fact]
     public void TheSimulatedVault_BehavesAsTheRealView()
     {
-        var runs = Enumerable.Range(0, 400).Select(k => RunGenerator.Random(GenBudget.Seed(k), Unix)).Where(r => r.Vault.Count > 0)
+        var runs = Enumerable.Range(0, 400).Select(k => RunGenerator.Random(GenBudget.Seed(k))).Where(r => r.Vault.Count > 0)
             .Take(8).ToList();
         // Every kind of vault entry, a short value among them.
         var kinds = new GenRun { Label = "every kind", Files = runs[0].Files };
@@ -216,7 +205,7 @@ public sealed class GeneratorTests(ITestOutputHelper output)
     [Fact]
     public void AFailure_ShrinksToWhatItNeeds()
     {
-        var run = Enumerable.Range(0, 400).Select(k => RunGenerator.Random(GenBudget.Seed(k), true))
+        var run = Enumerable.Range(0, 400).Select(k => RunGenerator.Random(GenBudget.Seed(k)))
             .First(r => r.Files.Count >= 2 && r.Vault.Count >= 2 && r.Operator?.KeyWords.Count > 0 && r.Scalars().Count() > 6);
         var needle = run.Scalars().Last(s => s.Scalar.Kind is not "companion").Scalar;
         var vault = run.Vault[0];

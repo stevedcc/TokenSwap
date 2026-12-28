@@ -69,7 +69,7 @@ public sealed class ExplainRowsTests : IDisposable
         Assert.Equal("cell.none.k|override.setting|hits-exactly-k,row-is-none,setting-outcome,is-setting", Rows(setting));
     }
 
-    [UnixFact("full locations are POSIX paths")]
+    [Fact]
     public void AChosenValue_IsOverrideChosen_WithTheChosenCell()
     {
         using var f = new ScanFixture();
