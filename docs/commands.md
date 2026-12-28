@@ -1583,7 +1583,7 @@ suspicious), then the summary, a warning when the files are in a git work tree (
 values from history: treat them as exposed, rotate them, and mark each one burned), and, in a dry run, `Nothing was
 changed`. A real run prints its lines without "would" and gives the line of each item in the file as written. `--json`
 prints one object: `dryRun`, `gitWorkTree`, `operatorRules` (`applied`, `none`, `ignored`, `unverified`,
-`unsupported`) and its reason, `files`, `items`, `notes` (with `consumers-skipped`, whose `reason` is `line-break` when the path or key has a line break, and, for a file whose copies need
+`unsupported`) and its reason, `files`, `items`, `notes` (with `consumers-skipped`, whose `reason` is `line-break` when the file's path has a line break, and, for a file whose copies need
 you, `backup-left`, `original-at-backup`, `replace-unknown`, `temporary-left`, `group-not-kept`, `mode-not-kept`),
 `possiblySettings` and `summary`; an `elsewhere` item also has `repeats`. A real run's `items` may hold `attached` items, and its `notes` the field codes
 (`field-kept`, `field-name-collision`, `field-skipped-name`, `field-skipped-value`, `field-skipped-label`,
