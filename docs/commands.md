@@ -169,7 +169,7 @@ about 7% of a run (a 10,000-line file, 500 stored values: 1.43 s against 1.33 s)
 never ends with `No secrets found.`
 
 Since 0.4.1 `tocomment` also looks for values spelled with JSON escapes or YAML's double-quoted ones (`"\u0041bc"`), as
-`redact` does, and warns about each. It converts none: whether such text is the value depends on how the file is read.
+`redact` does, and warns about them, once per secret and line. It converts none: whether such text is the value depends on how the file is read.
 
 Since 0.3.3 a value found in its other Unicode spelling (an accented letter composed, NFC, or
 decomposed, NFD, the other way from how it is stored) is replaced too, by the whole-value rules below. `apply` and

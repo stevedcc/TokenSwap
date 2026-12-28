@@ -34,7 +34,7 @@ public sealed class EscapedToCommentTests
 
     /// <summary>A value holding a backslash that is written as it is: replaced, and not reported as an escaped one.</summary>
     [Theory]
-    [InlineData(@"C:\new\table-9")]
+    [InlineData(@"C:\new\table-9xyz")] // read as escapes it holds the other value, but its text was replaced
     [InlineData(@"pa\qss-word")]
     public void AValueWithItsOwnBackslash_IsReplacedOnly(string value)
     {
@@ -61,6 +61,60 @@ public sealed class EscapedToCommentTests
 
         Assert.Equal([new SkippedValue(1, 1, "a", SkippedReason.Escaped)], report.Skipped);
     }
+
+    /// <summary>A live name before a burned one, as <c>redact</c> labels it.</summary>
+    [Fact]
+    public void OneValueUnderALiveAndABurnedName_TheLiveOneIsReported()
+    {
+        var report = ToCommentDiscardedTests.Matcher(["a"], ("a", "secret-value"), ("b", "secret-value")).ToCommentReport("k: \"sec\\u0072et-value\"\n");
+
+        Assert.Equal([new SkippedValue(1, 1, "b", SkippedReason.Escaped)], report.Skipped);
+    }
+
+    [Fact]
+    public void AValueAMergeSetAside_GetsItsOwnReport()
+    {
+        var report = ToCommentDiscardedTests.Matcher([], ("a:discarded", "secret-value")).ToCommentReport("k: \"sec\\u0072et-value\"\n");
+
+        Assert.Equal([new SkippedValue(1, 1, "a:discarded", SkippedReason.SetAside)], report.Skipped);
+    }
+
+    /// <summary>The comment after a replaced multi-line value stays in the file, moved up to the value's first line.</summary>
+    [Fact]
+    public void InTheTextKeptAfterAMultiLineValue_IsReported()
+    {
+        var report = Report("k: \"aa11\nbb22\"  # tswap: v  # see \"sec\\u0072et-value\"\n", ("v", "aa11\nbb22"), ("s", "secret-value"));
+
+        Assert.Single(report.Changes);
+        Assert.Contains("sec\\u0072et-value", report.Content, StringComparison.Ordinal);
+        Assert.Equal([new SkippedValue(2, 2, "s", SkippedReason.Escaped)], report.Skipped);
+    }
+
+    /// <summary>In a block that is replaced whole, the escaped spelling goes with it.</summary>
+    [Fact]
+    public void InARemovedBlock_IsNotReported()
+    {
+        const string value = "one-line-here\nsec\\u0072et-value";
+        var report = Report("k: |-\n  one-line-here\n  sec\\u0072et-value\nz: 1\n", ("v", value), ("s", "secret-value"));
+
+        Assert.DoesNotContain("et-value", report.Content, StringComparison.Ordinal);
+        Assert.Empty(report.Skipped);
+    }
+
+    /// <summary>The value's own backslash and a CR LF for its LF are no escapes: the other paths report it, once.</summary>
+    [Fact]
+    public void AValueWithABackslash_OverALineBreakWrittenOtherwise_IsNoEscapedOne()
+    {
+        var report = Report("see q\\w11\r\nbb22 done\r\nj: \"\\u0041\"\r\n", ("a", "q\\w11\nbb22"));
+
+        Assert.Equal([new SkippedValue(1, 2, "a", SkippedReason.NotWholeValue)], report.Skipped);
+    }
+
+    /// <summary>Inside a longer word it isn't the value, however the word is written.</summary>
+    [Theory]
+    [InlineData("k: \"a\\x62cdef-ghij\"\n")]
+    [InlineData("k: \"abcdef-ghij\"\n")]
+    public void InsideALongerWord_IsNotReported(string content) => Assert.Empty(Report(content, ("s", "bcdef-ghij")).Skipped);
 
     [Theory]
     [InlineData("k: \"x\\nab12\"\n", 1)]
