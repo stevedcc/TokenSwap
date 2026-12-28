@@ -217,6 +217,22 @@ public sealed partial class RunFileTokenTests : IDisposable
         Assert.Contains(Value, seen);
     }
 
+    /// <summary>#527: the copy starts with the file's UTF-8 byte order mark, and only when the file has one.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RunFileToken_KeepsTheFilesBom(bool bom)
+    {
+        File.WriteAllText(Path.Combine(_work, "values.yaml"), ValuesYaml, new UTF8Encoding(bom));
+        byte[] seen = [];
+        _pty.During = argv => seen = File.ReadAllBytes(CopyPath(argv));
+
+        var (exit, _, err) = Run("run", "helm", "template", "-f", "{{@values.yaml}}");
+
+        Assert.True(exit == 0, err);
+        Assert.Equal([.. bom ? Encoding.UTF8.GetPreamble() : [], .. Encoding.UTF8.GetBytes(Apply.ApplySecrets(ValuesYaml, Db()))], seen);
+    }
+
     [Fact]
     public void RunFileToken_ChildOutputIsRedacted()
     {

@@ -28,14 +28,14 @@ public sealed class ApplyCommand : ICliCommand
         using var view = ctx.OpenVault(key);
         try
         {
-            var content = File.ReadAllText(filePath);
+            var (content, bom) = MarkerFile.Read(filePath);
             // Brief T58 (D7): markers are filled as run's {{@file}} fills them (codes for otpauth records); the seed is get's.
             var values = new CommandValues(view, ctx.Time.GetUtcNow(), ctx.Prefix, ctx.Os == OSPlatform.Windows)
             {
                 Using = n => ConflictWarnings.ForSecret(ctx, view.Record(n)),
             };
             var applied = Apply.ApplySecrets(content, values, warnings: ctx.Console.Error, fileName: filePath);
-            ctx.Console.Out.Write(applied);
+            ctx.Console.Out.Write(bom + applied);
             return 0;
         }
         finally

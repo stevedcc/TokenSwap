@@ -653,7 +653,8 @@ internal sealed class ExtractCommand : ICliCommand
     private static string NoteLine(ExtractNote note, int line)
     {
         if (note.Code == ExtractFields.ConsumersSkipped)
-            return ReportTemplates.Fill(ReportTemplates.ConsumersSkipped, line, note.KeyPathText, note.Name!);
+            return ReportTemplates.Fill(
+                note.Reason == ExtractFields.LineBreak ? ReportTemplates.ConsumersLineBreak : ReportTemplates.ConsumersSkipped, line, note.KeyPathText, note.Name!);
         // Brief B3b (#171), D5.8: the seven field codes, before NoteTexts is indexed.
         if (ReportTemplates.FieldNoteTexts.TryGetValue(note.Code, out var fieldText))
         {
@@ -838,7 +839,7 @@ internal sealed class ExtractCommand : ICliCommand
         }
         var notes = result.Notes.Select(n => n.Code == ExtractFields.ConsumersSkipped
             ? new ExtractNoteJson(n.Code, n.File.DisplayPath.Text, LineOf(result, rendering, n.File, n.Line!.Value), n.KeyPathText.Text, n.Document,
-                n.Duplicate, null, n.Name!.Text)
+                n.Duplicate, n.Reason == ExtractFields.LineBreak ? n.Reason : null, n.Name!.Text)
             : ReportTemplates.FieldNoteTexts.ContainsKey(n.Code)
                 // Brief B3b (#171), D7: a field note names its target, field and (field-kept) label; no reason.
                 ? new ExtractNoteJson(n.Code, n.File.DisplayPath.Text, LineOf(result, rendering, n.File, n.Line!.Value), n.KeyPathText.Text,
