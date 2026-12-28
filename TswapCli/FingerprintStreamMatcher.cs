@@ -114,6 +114,10 @@ internal sealed class FingerprintStreamMatcher : IStreamMatcher, IDisposable
     /// <summary>The scanner's longest raw span (fold slack included) or the longest short form, at least 1.</summary>
     public int MaxMatchLength { get; }
 
+    /// <summary>#543: whether some value or short form holds white space.</summary>
+    internal bool HasValuesWithWhitespace =>
+        _scanner.HasValuesWithWhitespace || _discarded is { HasValuesWithWhitespace: true } || _shortHoldWithWhitespace > 0;
+
     public void FindMatches(ReadOnlySpan<char> window, ICollection<StreamMatch> matches) => FindMatches(window, matches, view: 0);
 
     /// <summary>

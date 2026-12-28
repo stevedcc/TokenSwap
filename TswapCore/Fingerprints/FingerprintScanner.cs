@@ -119,6 +119,9 @@ public sealed class FingerprintScanner
     /// </summary>
     public int MaxRawLength { get; }
 
+    /// <summary>#543: whether some indexed value holds white space, so it may be printed folded over lines.</summary>
+    public bool HasValuesWithWhitespace => _capFree > 0;
+
     /// <summary>
     /// Indexes every entry of every set; sets computed under other keys simply never match. With
     /// <see cref="ShortValueMatching.WholeToken"/> (brief T30, <c>run</c>) a short value version

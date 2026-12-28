@@ -33,6 +33,12 @@ namespace TswapCli;
 /// (fail closed).
 /// </para>
 /// <para>
+/// #543: a value written as a plain, single-quoted or block YAML scalar (folded over lines, indented, its <c>'</c>
+/// doubled) is found in two more views of the raw window, one per reading of a line break (<see cref="FoldView"/>). They
+/// need no state. They are built only for a window with a doubled quote or, when some value holds white space, a line
+/// break with indentation after it. Not combined with escapes.
+/// </para>
+/// <para>
 /// Each thread's state holds output (the last window and its codes) until the next window replaces it or
 /// <see cref="Dispose"/> clears it; the views are pooled buffers returned cleared.
 /// </para>
@@ -51,6 +57,10 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
     private readonly FingerprintStreamMatcher _raw, _copy;
     private readonly PlaintextFormsMatcher _forms;
     private readonly int _maxStartStates;
+    private readonly bool _folds; // some value may be printed folded over lines
+
+    /// <summary>The views of <see cref="FoldView"/> have the first ordinals of <see cref="_copy"/>'s, the decoded ones the rest.</summary>
+    private const int FoldedOrdinal = 0, LiteralOrdinal = 1, FirstDecodedOrdinal = 2;
     private readonly ThreadLocal<EscapeContext> _escape = new(() => new(), trackAllValues: true);
 
     private RunOutputMatcher(FingerprintStreamMatcher raw, IReadOnlyList<StreamReplacement> longForms, int maxStartStates)
@@ -59,6 +69,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         _copy = raw.SharingScanners();
         _forms = new PlaintextFormsMatcher(longForms);
         _maxStartStates = maxStartStates;
+        _folds = raw.HasValuesWithWhitespace || longForms.Any(f => f.Find.AsSpan().ContainsAny(" \t\r\n"));
         long m = Math.Max(_copy.MaxMatchLength, _forms.MaxMatchLength);
         long r = EscapeView.BreakRunLimit;
         MaxMatchLength = (int)Math.Min(int.MaxValue, Math.Max(raw.MaxMatchLength, EscapeView.MaxRawPerUnit * m + r * (m - 1)));
@@ -90,6 +101,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
     public void FindMatches(ReadOnlySpan<char> window, ICollection<StreamMatch> matches)
     {
         _raw.FindMatches(window, matches);
+        FindFolded(window, matches);
         var context = _escape.Value!;
         var states = CandidateStates(context, window);
         if (states.Count == 0 && !EscapeView.HoldsEscape(window))
@@ -128,7 +140,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
             {
                 var record = new DecodedView(state, clamp, merge, window.Length);
                 recorded.Add(record);
-                var ordinal = 2 * (recorded.Count - 1);
+                var ordinal = FirstDecodedOrdinal + 2 * (recorded.Count - 1);
                 var capacity = state.Outer.Carried.Length + window.Length;
                 var rawEnd = ArrayPool<int>.Shared.Rent(capacity);
                 var view = record.Text = ArrayPool<char>.Shared.Rent(capacity);
@@ -226,14 +238,19 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
 
     public int PendingFrom(ReadOnlySpan<char> window)
     {
-        var pending = _raw.PendingFrom(window);
+        var rawPending = _raw.PendingFrom(window);
+        var pending = Math.Min(rawPending, FoldedPendingFrom(window));
         var context = _escape.Value!;
         var known = context.Has && window.SequenceEqual(context.Text);
         if (known ? context.Gated : !EscapeView.HoldsEscape(window))
         {
             CheckHeldTail(window.Length, pending);
             if (known)
+            {
                 context.Pending = pending;
+                if (pending < rawPending)
+                    _raw.ExpectNextFrom(pending); // #547
+            }
             return pending;
         }
 
@@ -258,11 +275,11 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
                 var m = n;
                 while (m > 0 && rawStart[m - 1] >= incompleteFrom)
                     m--;
-                var q = Math.Min(_copy.PendingFrom(view.AsSpan(0, m), 2 * index), _forms.PendingFrom(view.AsSpan(0, m)));
+                var q = Math.Min(_copy.PendingFrom(view.AsSpan(0, m), FirstDecodedOrdinal + 2 * index), _forms.PendingFrom(view.AsSpan(0, m)));
                 if (state.Inner != EscapeState.Start || EscapeView.HoldsEscape(view.AsSpan(0, m)))
                 {
                     List<(int Start, int End)> innerRuns = [];
-                    q = Math.Min(q, InnerPendingFrom(view.AsSpan(0, m), state.Inner, 2 * index + 1, merge, innerRuns));
+                    q = Math.Min(q, InnerPendingFrom(view.AsSpan(0, m), state.Inner, FirstDecodedOrdinal + 2 * index + 1, merge, innerRuns));
                     runsPerState.Add([.. innerRuns.Where(r => r.End > r.Start).Select(r => (Math.Max(rawStart[r.Start], 0), rawEnd[r.End - 1]))]);
                 }
                 pending = Math.Min(pending, q >= m ? incompleteFrom : Math.Max(rawStart[q], 0));
@@ -294,6 +311,91 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
             _raw.ExpectNextFrom(pending); // #547: the views may hold more than the raw matcher did
         }
         return pending;
+    }
+
+    /// <summary>#543: the values in <paramref name="window"/> read as YAML's plain, single-quoted and block scalars.</summary>
+    private void FindFolded(ReadOnlySpan<char> window, ICollection<StreamMatch> matches)
+    {
+        var indented = _folds && FoldView.HoldsIndentedBreak(window);
+        if (!indented && !FoldView.HoldsDoubledQuote(window))
+            return;
+        var view = ArrayPool<char>.Shared.Rent(window.Length);
+        var rawStart = ArrayPool<int>.Shared.Rent(window.Length);
+        var rawEnd = ArrayPool<int>.Shared.Rent(window.Length);
+        List<StreamMatch> hits = [];
+        HashSet<(int Start, int Length, string Label)> reported = [];
+        try
+        {
+            // Without an indented line break the two readings are the same.
+            for (var ordinal = indented ? FoldedOrdinal : LiteralOrdinal; ordinal <= LiteralOrdinal; ordinal++)
+            {
+                var n = FoldView.Decode(window, ordinal == FoldedOrdinal, view, rawStart, rawEnd);
+                hits.Clear();
+                _copy.FindMatches(view.AsSpan(0, n), hits, ordinal);
+                _forms.FindMatches(view.AsSpan(0, n), hits);
+                foreach (var hit in hits)
+                {
+                    var last = hit.Start + hit.Length - 1;
+                    if (hit.Length < 1 || hit.Start < 0 || last >= n)
+                        continue;
+                    var (start, end) = (rawStart[hit.Start], rawEnd[last]);
+                    if (window[start..end].SequenceEqual(view.AsSpan(hit.Start, hit.Length)))
+                        continue; // written as it is: the raw matcher's
+                    if (end - start > MaxMatchLength)
+                        throw new InvalidOperationException(BreakRunMessage);
+                    if (reported.Add((start, end - start, hit.Replacement)))
+                        matches.Add(new StreamMatch(start, end - start, hit.Replacement));
+                }
+            }
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(view, clearArray: true);
+            ArrayPool<int>.Shared.Return(rawStart, clearArray: true);
+            ArrayPool<int>.Shared.Return(rawEnd, clearArray: true);
+        }
+    }
+
+    /// <summary>
+    /// #543: where a value written that way may have begun that <paramref name="window"/> doesn't hold whole. A line break
+    /// at its end is read in every way the text to come can decide: as a space, or as one line feed more or less.
+    /// </summary>
+    private int FoldedPendingFrom(ReadOnlySpan<char> window)
+    {
+        var indented = _folds && FoldView.HoldsIndentedBreak(window);
+        var trailing = _folds ? FoldView.TrailingRun(window) : window.Length;
+        var pending = window.Length;
+        if (!indented && trailing == window.Length && !FoldView.HoldsDoubledQuote(window))
+            return pending;
+        var view = ArrayPool<char>.Shared.Rent(window.Length + 1);
+        var rawStart = ArrayPool<int>.Shared.Rent(window.Length + 1);
+        var rawEnd = ArrayPool<int>.Shared.Rent(window.Length + 1);
+        try
+        {
+            var breaks = FoldView.Breaks(window[trailing..]);
+            for (var ordinal = FoldedOrdinal; ordinal <= LiteralOrdinal; ordinal++)
+            {
+                var n = FoldView.Decode(window[..trailing], ordinal == FoldedOrdinal, view, rawStart, rawEnd);
+                pending = Math.Min(pending, From(breaks, '\n', ordinal));
+                if (breaks > 0 && ordinal == FoldedOrdinal)
+                    pending = Math.Min(pending, breaks == 1 ? From(1, ' ', ordinal) : From(breaks - 1, '\n', ordinal));
+
+                int From(int units, char unit, int ordinal)
+                {
+                    view.AsSpan(n, units).Fill(unit);
+                    var text = view.AsSpan(0, n + units);
+                    var q = Math.Min(_copy.PendingFrom(text, ordinal), _forms.PendingFrom(text));
+                    return q < n ? rawStart[q] : q < text.Length ? trailing : int.MaxValue;
+                }
+            }
+            return pending;
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(view, clearArray: true);
+            ArrayPool<int>.Shared.Return(rawStart, clearArray: true);
+            ArrayPool<int>.Shared.Return(rawEnd, clearArray: true);
+        }
     }
 
     /// <summary>#539: D4 for the view decoded once more: what its hits may still need, as an index into <paramref name="view"/>.</summary>
