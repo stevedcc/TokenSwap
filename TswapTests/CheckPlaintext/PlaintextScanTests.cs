@@ -227,7 +227,7 @@ public sealed class PlaintextScanTests : IDisposable
         var actual = result.Findings.Select(f => (f.FilePath, f.Line, f.Token, f.Problem)).ToList();
         var notYaml = Problem(root, "y.yaml", PlaintextScan.NotYaml);
         var decoded = Hit(root, "y.yaml", 2);
-        Assert.True(actual.SequenceEqual([notYaml]) || actual.SequenceEqual([decoded]), "y.yaml: " + Describe(actual));
+        Assert.True(actual.SequenceEqual([notYaml, decoded]) || actual.SequenceEqual([decoded]), "y.yaml: " + Describe(actual));
         Assert.Equal(1, result.FilesScanned);
     }
 
@@ -273,7 +273,7 @@ public sealed class PlaintextScanTests : IDisposable
         PlaintextScan.MaxParseBytesForTests = 256;
         var root = NewRoot();
         var (big, bigLine) = Sized(257, "k: Kv8-moth-Rain-27");
-        var (big2, _) = Sized(257, $"k: \"Kv8-moth-R{Bs}x61in-27\"");
+        var (big2, big2Line) = Sized(257, $"k: \"Kv8-moth-R{Bs}x61in-27\"");
         var (ok, okLine) = Sized(256, $"k: \"Kv8-moth-R{Bs}x61in-27\"");
         Put(root, "big.yaml", big);
         Put(root, "big2.yaml", big2);
@@ -281,7 +281,7 @@ public sealed class PlaintextScanTests : IDisposable
 
         Expect(Scan(root), "parse limit", 3, 0, 0,
             Problem(root, "big.yaml", PlaintextScan.TooLargeToParse), Hit(root, "big.yaml", bigLine),
-            Problem(root, "big2.yaml", PlaintextScan.TooLargeToParse),
+            Problem(root, "big2.yaml", PlaintextScan.TooLargeToParse), Hit(root, "big2.yaml", big2Line),
             Hit(root, "ok.yaml", okLine));
     }
 
@@ -544,7 +544,7 @@ public sealed class PlaintextScanTests : IDisposable
         Put(root, "b.json", $"{{\"{Bs}uDC00x\":1}}");
 
         Expect(Scan(root), "surrogates", 2, 0, 0,
-            Problem(root, "a.json", PlaintextScan.NotJson), Problem(root, "b.json", PlaintextScan.NotJson));
+            Problem(root, "a.json", PlaintextScan.NotJson), Hit(root, "a.json", 1), Problem(root, "b.json", PlaintextScan.NotJson));
     }
 
     [Fact]
@@ -717,9 +717,9 @@ public sealed class PlaintextScanTests : IDisposable
     public void ADecodedHit_IsReportedOnlyForATokenTheRawScanMissed()
     {
         var root = NewRoot();
-        Put(root, "a.yaml", $"x: 1\na: \"Kv8-moth-R{Bs}x61in-27\"\ny: 2\nb: Kv8-moth-Rain-27\n");
+        Put(root, "a.yaml", "x: 1\na: 'it''s-Kv8-moth-27'\ny: 2\nb: it's-Kv8-moth-27\n");
 
-        Expect(Scan(root), "D3", 1, 0, 0, Hit(root, "a.yaml", 4));
+        Expect(Scan(root), "D3", 1, 0, 0, Hit(root, "a.yaml", 4, "quoted"));
     }
 
     [Fact]

@@ -97,6 +97,10 @@ other Unicode spellings (NFC and NFD); a record of an ASCII value needs nothing.
 `redact` masks a value with line breaks whatever the line breaks of the value and of the file (`\r\n`, `\n` or,
 since 0.3.3, a lone `\r`, in any mix); a value whose own breaks are mixed is found in its own spelling only.
 
+Since 0.4.1 `redact` also masks a value spelled with JSON escapes or YAML's double-quoted ones (`\"`, `\n`, `\x61`,
+`\u0061`, a surrogate pair, a backslash at a line's end), in any file. It decodes once: a value inside a JSON string
+inside another JSON string stays, and so does one YAML folds over lines or writes with doubled single quotes.
+
 `redact` also masks a value that looks like a credential it doesn't know (a keyword such as
 `password`, `token`, `secret` or `key`, then `:` or `=`, then 12 or more characters) as
 `[POSSIBLE SECRET]`, with a warning on stderr naming the line and the keyword, never the value. A
@@ -425,7 +429,8 @@ under `<path>` where a value the vault holds is written out in plain text. Use i
 (`extract`, `tocomment`) to find what was left behind.
 
 **What counts.** A span `redact` would label: the same fingerprint matcher, every variant it knows (the value as is,
-with its white space removed, its base64 and base64url, its line-ending forms), longest match first. Every value
+with its white space removed, its base64 and base64url, its line-ending forms and, since 0.4.1, its spellings with
+JSON or YAML backslash escapes, in any file), longest match first. Every value
 version counts: the current value (`NAME`), the previous one (`NAME:previous`) and a value a merge set aside
 (`NAME:discarded`), burned ones included (a burned value is still a stored value in plain text). The finding names
 that token and the line, as `redact`'s labels already do; it never prints a value.
@@ -455,7 +460,8 @@ not scanned`, `disappeared during the scan; not scanned`, `not a regular file; n
 followed`, `a link into a .git objects or lfs folder; not followed`, `larger than 16 MiB; not scanned`, `larger than 4
 MiB; escaped spellings not checked`, and `not valid YAML as tswap reads it` or `not valid JSON as tswap reads it`
 (`; escaped spellings not checked`). The last three are YAML or JSON files whose raw text was scanned (its findings are
-reported) but whose escaped spellings couldn't be looked for.
+reported, one with backslash escapes included) but whose other spellings (doubled single quotes, folded or block
+scalars) couldn't be looked for.
 
 The exit code, over the whole run:
 
