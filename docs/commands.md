@@ -848,6 +848,10 @@ field of the secret it belongs to. The line names the secret and the reason only
 still succeeds and its exit code doesn't change. `restore`, `import`, `vault merge` and `migrate` write
 values that were already stored and don't warn.
 
+`import` skips a name in the file that isn't a secret name (1 to 64 letters, digits, `_` and `-`), with a line saying so.
+Before 0.4.1 it didn't check names. If your vault holds such a name, `names --json` shows it exactly (other listings print
+`?` for its odd characters) and `delete` still takes it.
+
 <!-- BEGIN GENERATED: commands (TswapTests/Docs/CommandReference.cs) -->
 
 ### init

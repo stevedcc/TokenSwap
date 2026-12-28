@@ -46,7 +46,7 @@ public sealed class ExportCommand : ICliCommand
 
         if (File.Exists(path))
         {
-            var overwrite = YesNo.Ask(ctx.Console.Error.Write, ctx.Console.ReadLine, $"File '{path}' already exists. Overwrite?", defaultAnswer: null);
+            var overwrite = YesNo.Ask(ctx.Console.Error.Write, ctx.Console.ReadLine, $"File '{Validation.TerminalSafeLine(path)}' already exists. Overwrite?", defaultAnswer: null);
             if (ctx.Console.IsInputRedirected) ctx.Console.Error.WriteLine();
             if (!overwrite)
                 throw new TswapException("Export cancelled.");
@@ -118,9 +118,9 @@ public sealed class ExportCommand : ICliCommand
 
         var nonBurned = db.Secrets.Count(kv => kv.Value.BurnedAt is null);
         var burned = db.Secrets.Count(kv => kv.Value.BurnedAt is not null);
-        ctx.Console.Out.WriteLine($"\n✓ Exported {nonBurned} secret(s) to: {path}");
+        ctx.Console.Out.WriteLine($"\n✓ Exported {nonBurned} secret(s) to: {Validation.TerminalSafeLine(path)}");
         if (burned > 0)
-            ctx.Console.Out.WriteLine($"  ({burned} burned secret(s) included — skipped on import by default; use 'sudo {ctx.Prefix} import --include-burned {path}' to preserve them)");
+            ctx.Console.Out.WriteLine($"  ({burned} burned secret(s) included — skipped on import by default; use 'sudo {ctx.Prefix} import --include-burned {Validation.TerminalSafeLine(path)}' to preserve them)");
         ctx.Console.Out.WriteLine("  Keep this file and its passphrase secure.");
         return 0;
     }

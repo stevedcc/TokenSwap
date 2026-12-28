@@ -205,6 +205,28 @@ public sealed class VaultMergeTests : IDisposable
         Assert.Equal("v", _home.Get("s"));
     }
 
+    /// <summary>#458 item 2: the refusal says nothing was written, so the new slot isn't saved either.</summary>
+    [Fact]
+    public void ANewerFormatMarker_RefusesBeforeTheNewSlotIsSaved()
+    {
+        LaptopCopiesTheFolder();
+        _keys.PluggedIn = [SerialA, SerialB];
+        _laptop.Ok("", "slot", "add", "--yubikey");
+        _keys.PluggedIn = [SerialA];
+        _laptop.Ok("laptop-only", "ingest", "only-laptop");
+        File.WriteAllText(Path.Combine(_home.VaultDir!, RecordVaultStore.RecordFormatMarkerFileName), "4\n");
+        var before = FolderBytes(_home.VaultDir!);
+        var config = _home.ConfigText;
+
+        var refused = _home.Run("", "vault", "merge", _laptop.VaultDir!, "--yes");
+
+        Assert.Equal(1, refused.Exit);
+        Assert.Contains("nothing was written", refused.Err);
+        Assert.Equal(before, FolderBytes(_home.VaultDir!));
+        Assert.Equal(config, _home.ConfigText);
+        Assert.Empty(_home.Backups);
+    }
+
     [NonRootFact]
     public void WithoutSudo_IsRefused()
     {

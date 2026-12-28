@@ -212,7 +212,7 @@ public sealed class FieldCommand : ICliCommand
     /// </summary>
     internal static string AdoptHolderRefusal(string name, string field, IReadOnlyList<FieldSecretCheck.SecretHolder> holders) =>
         $"Refused: the value for '{name}.{field}' contains a stored secret value. Fields are visible; a secret never goes in one. " +
-        $"It contains the value of {string.Join(", ", holders.Select(h => h.PreviousOnly ? $"'{h.Name}' (its previous value)" : $"'{h.Name}'"))}. " +
+        $"It contains the value of {string.Join(", ", holders.Select(h => h.PreviousOnly ? $"'{Validation.Printable(h.Name)}' (its previous value)" : $"'{Validation.Printable(h.Name)}'"))}. " +
         "If those hold the same setting (one username for two services, say), adopt them in the same command, " +
         "one NAME FIELD --from SECRET group each; otherwise change them first.";
 

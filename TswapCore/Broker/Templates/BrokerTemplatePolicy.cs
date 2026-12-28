@@ -933,7 +933,7 @@ public static class BrokerTemplateValidator
         }
         catch (ArgumentException ex)
         {
-            throw new BrokerConfigException($"Template '{template}': argument '{arg}': the pattern is invalid: {ex.Message}");
+            throw new BrokerConfigException($"Template '{template}': argument '{arg}': the pattern is invalid: {Validation.TerminalSafeLine(ex.Message)}");
         }
     }
 

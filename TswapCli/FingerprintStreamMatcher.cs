@@ -216,5 +216,5 @@ internal sealed class FingerprintStreamMatcher : IStreamMatcher, IDisposable
     }
 
     private static string Label(FingerprintHit hit) =>
-        hit.IsPrevious ? $"[REDACTED: {hit.Name}:previous]" : $"[REDACTED: {hit.Name}]";
+        hit.IsPrevious ? $"[REDACTED: {Validation.Printable(hit.Name)}:previous]" : $"[REDACTED: {Validation.Printable(hit.Name)}]";
 }

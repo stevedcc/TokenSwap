@@ -95,8 +95,9 @@ public sealed class BurnedCommand : ICliCommand
 
         ctx.Console.Out.WriteLine($"{"STATE".PadRight(stateWidth)}  {"NAME".PadRight(nameWidth)}  {"BURNED AT".PadRight(dateWidth)}  REASON");
         ctx.Console.Out.WriteLine("".PadRight(Math.Max(headerWidth, 60), '-'));
-        foreach (var (name, burnedAt, burnReason) in rows)
+        foreach (var (stored, burnedAt, burnReason) in rows)
         {
+            var name = Validation.Printable(stored);
             var reason = OneLine(burnReason ?? "(no reason given)");
             var when = TswapCore.Keyring.Hlc.Display(burnedAt).PadRight(dateWidth);
             if (name.Length <= nameWidth)
@@ -118,8 +119,8 @@ public sealed class BurnedCommand : ICliCommand
     /// private-use and unassigned code points and unpaired surrogates), so a reason can't print a row without a state
     /// (#396) or reorder one on screen. A surrogate pair is judged by its scalar (an emoji is kept; a refused astral code
     /// point gives two spaces, so the length is unchanged). Other characters, non-ASCII ones included, are kept; the
-    /// stored reason and <c>--json</c> are unchanged. <c>conflicts</c> and <c>restore --discarded</c> print a burn reason
-    /// through it too (brief T60).
+    /// stored reason and <c>--json</c> are unchanged. <c>conflicts</c>, <c>restore</c> and <c>burn</c> print a burn reason
+    /// through it too (brief T60, #458).
     /// </summary>
     internal static string OneLine(string reason) =>
         string.Create(reason.Length, reason, static (span, text) =>

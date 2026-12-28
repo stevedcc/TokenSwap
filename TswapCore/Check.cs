@@ -242,7 +242,7 @@ public static class Check
             return results;
         }
 
-        throw new Exception($"Path not found: {path}");
+        throw new Exception($"Path not found: {Validation.TerminalSafeLine(path)}");
     }
 
     private static IEnumerable<string> EnumerateFiles(string root)

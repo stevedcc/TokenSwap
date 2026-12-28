@@ -66,7 +66,7 @@ public sealed partial class VaultCommand : ICliCommand
                 Path.TrimEndingDirectorySeparator(Path.GetFullPath(store.VaultDir)), comparison))
             throw new TswapException("That is this vault's own folder; give the folder of the other copy.");
         if (!store.Owner.AsOwner(otherDir, () => Directory.Exists(otherDir)))
-            throw new TswapException($"Folder not found: {otherDir}");
+            throw new TswapException($"Folder not found: {Validation.TerminalSafeLine(otherDir)}");
 
         // The other copy, read only, through a store over the bare folder.
         var other = RecordVaultStore.ForFolder(otherDir, config, store.Owner, ctx.Time);
@@ -89,7 +89,7 @@ public sealed partial class VaultCommand : ICliCommand
         if (ownVaultPassword is not null && otherVaultPassword is not null
             && !ownVaultPassword.AsSpan().SequenceEqual(otherVaultPassword))
             throw new TswapException(
-                $"This vault folder and {otherDir} have different vault-password files. Keep one (delete the other) " +
+                $"This vault folder and {Validation.TerminalSafeLine(otherDir)} have different vault-password files. Keep one (delete the other) " +
                 "before merging. Nothing was merged.");
         var vaultPasswordToCopy = ownVaultPassword is null && otherVaultPassword is not null
             ? VaultPasswordFile.Decode(otherVaultPassword, keyring.VaultId)
@@ -163,10 +163,10 @@ public sealed partial class VaultCommand : ICliCommand
 
             if (toAdd.Count == 0 && written == 0 && !markerCopied && vaultPasswordToCopy is null)
             {
-                c.Out.WriteLine($"Nothing to merge: this vault already has everything in {otherDir}.");
+                c.Out.WriteLine($"Nothing to merge: this vault already has everything in {Validation.TerminalSafeLine(otherDir)}.");
                 return 0;
             }
-            c.Out.WriteLine($"\n✓ Merged {otherDir} into this vault: {written} record(s) written, {toAdd.Count} slot(s) added.");
+            c.Out.WriteLine($"\n✓ Merged {Validation.TerminalSafeLine(otherDir)} into this vault: {written} record(s) written, {toAdd.Count} slot(s) added.");
             c.Out.WriteLine("The other copy was only read. To bring it up to date too, run this merge the other way round there.");
             return 0;
         }

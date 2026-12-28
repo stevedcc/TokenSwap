@@ -26,12 +26,12 @@ internal static class RecoveryKeyFile
         var fullPath = Path.GetFullPath(path);
         if (IsInside(fullPath, vaultDir) || IsInside(fullPath, configDir))
             throw new TswapException(
-                $"{fullPath} is inside the vault or config folder, which may be synced or backed up: write the recovery key somewhere else.");
+                $"{Validation.TerminalSafeLine(fullPath)} is inside the vault or config folder, which may be synced or backed up: write the recovery key somewhere else.");
         if (File.Exists(fullPath) || Directory.Exists(fullPath))
             throw new TswapException(AlreadyExists(fullPath));
         var folder = Path.GetDirectoryName(fullPath);
         if (folder is null || !Directory.Exists(folder))
-            throw new TswapException($"{folder ?? fullPath} doesn't exist: --recovery-key-out writes a new file into an existing folder.");
+            throw new TswapException($"{Validation.TerminalSafeLine(folder ?? fullPath)} doesn't exist: --recovery-key-out writes a new file into an existing folder.");
         return fullPath;
     }
 
@@ -104,14 +104,14 @@ internal static class RecoveryKeyFile
         {
             if (!DeleteOwnFile(fullPath))
                 throw new TswapException(
-                    $"{CouldNotWrite(fullPath, ex.Message)} The partly written file couldn't be removed either: delete {fullPath}.");
+                    $"{CouldNotWrite(fullPath, ex.Message)} The partly written file couldn't be removed either: delete {Validation.TerminalSafeLine(fullPath)}.");
             throw ex is TswapException ? ex : new TswapException(CouldNotWrite(fullPath, ex.Message));
         }
         return true;
     }
 
     private static string CouldNotWrite(string fullPath, string reason) =>
-        $"Couldn't write the recovery key to {fullPath} ({reason.TrimEnd('.')}). No vault was created.";
+        $"Couldn't write the recovery key to {Validation.TerminalSafeLine(fullPath)} ({Validation.TerminalSafeLine(reason.TrimEnd('.'))}). No vault was created.";
 
     /// <summary>Unix: exclusive, mode 0600 from the start (the caller runs it as the folder's owner).</summary>
     [UnsupportedOSPlatform("windows")]
@@ -145,7 +145,7 @@ internal static class RecoveryKeyFile
             return;
         if (File.GetAttributes(fullPath).HasFlag(FileAttributes.ReparsePoint)
             || !WindowsPrivateFolder.IsCurrentUserOnly(stream.GetAccessControl(), CurrentUser()))
-            throw new TswapException($"{fullPath} isn't private to you after creating it; the recovery key was not written.");
+            throw new TswapException($"{Validation.TerminalSafeLine(fullPath)} isn't private to you after creating it; the recovery key was not written.");
     }
 
     [SupportedOSPlatform("windows")]
@@ -182,12 +182,12 @@ internal static class RecoveryKeyFile
     }
 
     public static string NotDeleted(string fullPath, string vaultError) =>
-        $"The vault was not created ({vaultError.TrimEnd('.')}); delete {fullPath}, it holds the recovery key of a vault that doesn't exist.";
+        $"The vault was not created ({vaultError.TrimEnd('.')}); delete {Validation.TerminalSafeLine(fullPath)}, it holds the recovery key of a vault that doesn't exist.";
 
     /// <summary>Review I1: the vault folder was written before the failure, so the key may open what is there.</summary>
     public static string KeptAfterPartialVault(string fullPath, string vaultDir, string vaultError) =>
-        $"The vault was not fully created ({vaultError.TrimEnd('.')}). Its folder {vaultDir} was partly written, and the recovery " +
-        $"key in {fullPath} was kept: it opens what was written there. Move it offline as usual, or delete it once you have removed {vaultDir}.";
+        $"The vault was not fully created ({vaultError.TrimEnd('.')}). Its folder {Validation.TerminalSafeLine(vaultDir)} was partly written, and the recovery " +
+        $"key in {Validation.TerminalSafeLine(fullPath)} was kept: it opens what was written there. Move it offline as usual, or delete it once you have removed {Validation.TerminalSafeLine(vaultDir)}.";
 
-    private static string AlreadyExists(string fullPath) => $"{fullPath} already exists; {Flag} never overwrites a file.";
+    private static string AlreadyExists(string fullPath) => $"{Validation.TerminalSafeLine(fullPath)} already exists; {Flag} never overwrites a file.";
 }
