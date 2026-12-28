@@ -160,7 +160,9 @@ public sealed class UnusableNameTests : IDisposable
         var file = _m.PathOf("a.yaml");
         File.WriteAllText(file, $"token: {Value}\n");
 
+        _m.Sudo = false; // extract refuses elevation
         var stdout = _m.Ok("", "extract", file);
+        _m.Sudo = true;
 
         Assert.Equal("token: \"\"  # tswap: a-token:plain\n", File.ReadAllText(file));
         Assert.Equal(Value, _m.Get("a-token"));
