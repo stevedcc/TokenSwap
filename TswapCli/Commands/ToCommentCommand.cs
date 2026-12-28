@@ -18,7 +18,7 @@ public sealed class ToCommentCommand : ICliCommand
             throw new UsageException($"{ctx.Prefix} tocomment <file> [--dry-run]");
 
         if (!File.Exists(filePath))
-            throw new TswapException($"File not found: {filePath}");
+            throw new TswapException($"File not found: {Validation.TerminalSafeLine(filePath)}");
         // Brief T75 (#496): a JSON or XML name is refused before the vault is opened (no key is asked).
         if (CommentlessFiles.ByName(filePath) is { } byName)
             throw Refusal(ctx, filePath, byName, byContent: false);
@@ -38,6 +38,12 @@ public sealed class ToCommentCommand : ICliCommand
             throw Refusal(ctx, filePath, byContent, byContent: true);
         var report = Redact.ToCommentReport(content, matcher);
         var changes = report.Changes;
+
+        // #459: a marker with such a name could never be filled, and a line break in it would add lines to the file.
+        if (report.ReplacedNames.FirstOrDefault(static n => !Validation.HasNameCharacters(n)) is { } unusable)
+            throw new TswapException(
+                $"The file holds the value of '{Validation.Printable(unusable)}', whose name no marker can hold (only letters, digits, " +
+                "underscores and hyphens). File unchanged. Store the value under another name, delete the old one, then run tocomment again.");
 
         // Brief T50b (owner decision 6): a note per replaced secret whose name marks it as a username, never its value.
         foreach (var name in report.ReplacedNames.Where(ToCommentProcessor.IsUsernameName))
@@ -109,7 +115,7 @@ public sealed class ToCommentCommand : ICliCommand
         }
 
         File.WriteAllText(filePath, report.Content);
-        ctx.Console.Error.WriteLine($"\n✓ {changes.Count} line(s) updated in {filePath}");
+        ctx.Console.Error.WriteLine($"\n✓ {changes.Count} line(s) updated in {Validation.TerminalSafeLine(filePath)}");
         return 0;
     }
 
@@ -122,7 +128,7 @@ public sealed class ToCommentCommand : ICliCommand
         var f = file.Format;
         var tail = byContent && f == "JSON" ? "; if the file is YAML, give it a name ending in .yaml or .yml" : "";
         return new TswapException(
-            $"{f} files are not supported by tocomment: '{filePath}' looks like {f} ({file.Reason}). {f} has no '#' comments, " +
+            $"{f} files are not supported by tocomment: '{Validation.TerminalSafeLine(filePath)}' looks like {f} ({file.Reason}). {f} has no '#' comments, " +
             $"so a '# tswap:' marker would break the file. File unchanged. If a program reads the file as {f}, keep the secret " +
             $"out of it and pass the value with `{ctx.Prefix} run … {{{{name}}}}` (as an argument or an environment variable){tail}.");
     }
@@ -141,7 +147,7 @@ public sealed class ToCommentCommand : ICliCommand
             {
                 // Brief T63 (#419): commented out, not left in place as it was.
                 ctx.Console.Error.WriteLine(
-                    $"Warning: {where}: the value of '{value.Token}' (or an encoded form of it) is on a continuation line of a replaced value; tocomment commented that line out ('# ' after its indentation) instead of removing it, because it holds a stored value. Move the value out by hand.");
+                    $"Warning: {where}: the value of '{Validation.Printable(value.Token)}' (or an encoded form of it) is on a continuation line of a replaced value; tocomment commented that line out ('# ' after its indentation) instead of removing it, because it holds a stored value. Move the value out by hand.");
                 continue;
             }
             // Controller ruling (T60 Task 4 r6): a block tswap didn't read as a whole (no token).
@@ -181,7 +187,7 @@ public sealed class ToCommentCommand : ICliCommand
                 ? "it is inside a YAML block scalar"
                 : "it is not a whole value that apply fills back ('key: value', or 'KEY=value' without control characters)";
             ctx.Console.Error.WriteLine(
-                $"Warning: {where}: the value of '{value.Token}' (or an encoded form of it) was left in place: {reason}. If it is the secret there, move it out by hand.");
+                $"Warning: {where}: the value of '{Validation.Printable(value.Token)}' (or an encoded form of it) was left in place: {reason}. If it is the secret there, move it out by hand.");
         }
     }
 
@@ -193,7 +199,7 @@ public sealed class ToCommentCommand : ICliCommand
     {
         foreach (var line in unreplaced)
             ctx.Console.Error.WriteLine(
-                $"Warning: line {line.LineNumber} holds an encoded form (base64 or similar) of the value of '{line.Token}' inside a YAML block scalar. " +
+                $"Warning: line {line.LineNumber} holds an encoded form (base64 or similar) of the value of '{Validation.Printable(line.Token)}' inside a YAML block scalar. " +
                 "A '# tswap:' marker is filled with the plain value, so it was not replaced: move the value out of the block by hand, or keep the block as a whole secret.");
     }
 }

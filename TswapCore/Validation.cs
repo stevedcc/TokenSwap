@@ -128,7 +128,7 @@ public static class Validation
         $"'{shown}' is a field: fields aren't substituted into commands. " +
         $"Read it with 'tswap field show {name}' and write the value into the command.";
 
-    private static readonly Regex ValidNameRegex = new(@"^[a-zA-Z0-9_-]+$");
+    private static readonly Regex ValidNameRegex = new(@"\A[a-zA-Z0-9_-]+\z"); // not '$', which also matches before a final LF (#459)
     private const int MaxNameLength = 64;
     /// <summary>The longest value create and rotate generate (brief T73: also the str/str range's maximum).</summary>
     public const int MaxGeneratedLength = 4096;
@@ -136,6 +136,15 @@ public static class Validation
 
     private static readonly HashSet<string> BlockedCommands = new(StringComparer.OrdinalIgnoreCase)
         { "echo", "printf", "cat", "env", "printenv", "set", "tee" };
+
+    /// <summary>
+    /// #459: whether every character of <paramref name="name"/> is one a secret name can have. False only for a name an
+    /// older version stored (import didn't check names); no marker or token can name such a secret.
+    /// </summary>
+    public static bool HasNameCharacters(string name) => ValidNameRegex.IsMatch(name);
+
+    /// <summary>#459: whether <see cref="ValidateName"/> accepts <paramref name="name"/>.</summary>
+    public static bool IsName(string name) => name.Length <= MaxNameLength && HasNameCharacters(name);
 
     /// <summary>
     /// Validate a secret name: must be non-empty and contain only [a-zA-Z0-9_-].

@@ -207,7 +207,7 @@ public static class SlotEnrolmentFileCodec
         }
         catch (JsonException ex)
         {
-            throw new TswapException($"Slot request file is not valid JSON: {ex.Message}");
+            throw new TswapException($"Slot request file is not valid JSON: {Validation.TerminalSafeLine(ex.Message)}");
         }
 
         if (file is null)
@@ -251,7 +251,7 @@ public static class SlotEnrolmentFileCodec
         }
         catch (JsonException ex)
         {
-            throw new TswapException($"Slot approve file is not valid JSON: {ex.Message}");
+            throw new TswapException($"Slot approve file is not valid JSON: {Validation.TerminalSafeLine(ex.Message)}");
         }
 
         if (file is null)

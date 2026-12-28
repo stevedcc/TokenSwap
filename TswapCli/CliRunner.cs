@@ -28,7 +28,8 @@ public static class CliRunner
         }
         catch (Exception ex)
         {
-            PrintError(ctx.Console, ex.Message);
+            // #482: a file error's text names the path as given, and Unix allows a line feed in one.
+            PrintError(ctx.Console, ex is IOException or UnauthorizedAccessException ? Validation.TerminalSafeLine(ex.Message) : ex.Message);
             WriteIfFolderGone(ctx);
             return 1;
         }

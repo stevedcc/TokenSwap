@@ -15,7 +15,7 @@ public sealed class RedactCommand : ICliCommand
         var filePath = CliArgs.Only(args, $"{ctx.Prefix} redact <file>");
 
         if (!File.Exists(filePath))
-            throw new TswapException($"File not found: {filePath}");
+            throw new TswapException($"File not found: {Validation.TerminalSafeLine(filePath)}");
 
         var config = ctx.Storage.LoadConfig();
         var key = ctx.Unlock(config);

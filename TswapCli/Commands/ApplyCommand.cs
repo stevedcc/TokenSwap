@@ -20,7 +20,7 @@ public sealed class ApplyCommand : ICliCommand
             $"Agents: do not use sudo. To use a file with secrets in a command, run:\n  {ctx.Prefix} run … {{{{@file}}}}\n(for Helm: {ctx.Prefix} run helm upgrade --install app ./chart -f {{{{@values.yaml}}}})");
 
         if (!File.Exists(filePath))
-            throw new TswapException($"File not found: {filePath}");
+            throw new TswapException($"File not found: {Validation.TerminalSafeLine(filePath)}");
 
         var config = ctx.Storage.LoadConfig();
         var key = ctx.Unlock(config);

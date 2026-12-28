@@ -49,6 +49,6 @@ public sealed class ListCommand : ICliCommand
         ctx.Console.Out.WriteLine("".PadRight(lineWidth, '-'));
 
         foreach (var secret in secrets.OrderBy(s => s.Name))
-            ctx.Console.Out.WriteLine($"{secret.Name.PadRight(nameWidth)}  {secret.Created:yyyy-MM-dd HH:mm}  {secret.Modified:yyyy-MM-dd HH:mm}");
+            ctx.Console.Out.WriteLine($"{Validation.Printable(secret.Name).PadRight(nameWidth)}  {secret.Created:yyyy-MM-dd HH:mm}  {secret.Modified:yyyy-MM-dd HH:mm}");
     }
 }
