@@ -196,7 +196,6 @@ public sealed class UnusableNameTests : IDisposable
     [InlineData("slot", "accept", "PATH")]
     [InlineData("slot", "merge", "PATH")]
     [InlineData("vault", "merge", "PATH")]
-    [InlineData("broker", "template", "add", "PATH")]
     public void APathInAnError_IsPrintedOnOneLine(params string[] args)
     {
         var (exit, stdout, stderr) = _m.Run("", [.. args.Select(a => a == "PATH" ? "no\nforged\u001b[31mé" : a)]);
@@ -205,6 +204,10 @@ public sealed class UnusableNameTests : IDisposable
         Assert.Contains("no?forged?[31mé", stderr);
         AssertOneLine(stdout + stderr);
     }
+
+    /// <summary>The broker doesn't run on Windows, where the command is refused before it reads its file.</summary>
+    [UnixFact]
+    public void ABrokerTemplatePathInAnError_IsPrintedOnOneLine() => APathInAnError_IsPrintedOnOneLine("broker", "template", "add", "PATH");
 
     [Fact]
     public void AFieldFileInAnError_IsPrintedOnOneLine()
