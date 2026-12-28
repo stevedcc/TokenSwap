@@ -59,6 +59,11 @@ public class BrokerEscapedRedactionTests
         { "line breaks the other way", "one-Kv8\r\ntwo-Rain", @"one-Kv8\ntwo\u002dRain" },
         { "escaped line break", Value, "Kv8/mo\\\n    th\\\"Rain-27" },
         { "escaped line break, CR LF", Value, "Kv8/mo\\\r\n    th\\\"Rain-27" },
+        { "escaped line break, NEL", Value, "Kv8/mo\\\u0085    th\\\"Rain-27" },
+        { "escaped line break, LS", Value, "Kv8/mo\\\u2028    th\\\"Rain-27" },
+        { "escaped line break, PS", Value, "Kv8/mo\\\u2029    th\\\"Rain-27" },
+        { "empty line, NEL", "one-Kv8\ntwo-Rain", "one-Kv8\\\u0085\u0085  two-Rain" },
+        { "empty line, LS", "one-Kv8\u2028two-Rain", "one-Kv8\\\n\u2028  two-Rain" },
         { "empty line", "one-Kv8\ntwo-Rain", "one-Kv8\\\n\n  two-Rain" },
     };
 

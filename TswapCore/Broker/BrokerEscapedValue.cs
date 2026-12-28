@@ -66,7 +66,7 @@ internal sealed class BrokerEscapedValue
 
     private static int MatchLength(ReadOnlySpan<char> value, ReadOnlySpan<byte> data, int at)
     {
-        if (BreakAt(value, 0) == 0 && data[at] == '\\' && at + 1 < data.Length && (data[at + 1] is (byte)'\r' or (byte)'\n'))
+        if (BreakAt(value, 0) == 0 && data[at] == '\\' && BreakAt(data, at + 1, out _) > 0)
             return 0; // the value starts after the escaped line break, not at it
         var reader = new Reader(data, at);
         for (var f = 0; f < value.Length;)
@@ -153,6 +153,37 @@ internal sealed class BrokerEscapedValue
         _ => 0,
     };
 
+    /// <summary>
+    /// The bytes of the line break at <paramref name="at"/>, or 0; -1 when the data ends inside what may be one. The
+    /// breaks are <see cref="Fingerprints.EscapeView"/>'s: CR LF, CR, LF, and as PyYAML and libyaml read them NEL, LS
+    /// and PS. <paramref name="unit"/>: what an empty line ending in it gives.
+    /// </summary>
+    private static int BreakAt(ReadOnlySpan<byte> data, int at, out char unit)
+    {
+        unit = '\n';
+        var rest = data[Math.Min(at, data.Length)..];
+        if (rest.IsEmpty)
+            return -1;
+        switch (rest[0])
+        {
+            case (byte)'\r':
+                return rest.Length > 1 && rest[1] == '\n' ? 2 : 1;
+            case (byte)'\n':
+                return 1;
+            case 0xC2:
+                return rest.Length == 1 ? -1 : rest[1] == 0x85 ? 2 : 0;
+            case 0xE2:
+                if (rest.Length > 1 && rest[1] != 0x80)
+                    return 0;
+                if (rest.Length < 3)
+                    return -1;
+                unit = (char)(0x2000 + (rest[2] & 0x3F));
+                return rest[2] is 0xA8 or 0xA9 ? 3 : 0;
+            default:
+                return 0;
+        }
+    }
+
     private enum ReadStep { Character, Skipped, Incomplete }
 
     /// <summary>Reads the data one decoded character at a time.</summary>
@@ -193,10 +224,12 @@ internal sealed class BrokerEscapedValue
                 Position++;
                 return ReadStep.Skipped;
             }
-            if (InBreak && (c is (byte)'\r' or (byte)'\n'))
+            if (InBreak && BreakAt(_data, Position, out var emptyLine) is var empty and not 0)
             {
-                unit = '\n';
-                SkipBreak();
+                if (empty < 0)
+                    return ReadStep.Incomplete;
+                unit = emptyLine;
+                Position += empty;
                 return ReadStep.Character;
             }
             if (c != '\\')
@@ -204,21 +237,18 @@ internal sealed class BrokerEscapedValue
                 InBreak = false;
                 return Literal(out unit, out low) ? ReadStep.Character : ReadStep.Incomplete;
             }
-            if (Position + 1 == _data.Length)
+            var folded = BreakAt(_data, Position + 1, out _);
+            if (folded < 0)
                 return ReadStep.Incomplete;
-            if (_data[Position + 1] is (byte)'\r' or (byte)'\n')
+            if (folded > 0)
             {
-                Position++;
-                SkipBreak();
+                Position += 1 + folded;
                 InBreak = true;
                 return ReadStep.Skipped;
             }
             InBreak = false;
             return Escape(out unit, out low) ? ReadStep.Character : ReadStep.Incomplete;
         }
-
-        private void SkipBreak() =>
-            Position += _data[Position] == '\r' && Position + 1 < _data.Length && _data[Position + 1] == '\n' ? 2 : 1;
 
         private bool Literal(out char unit, out char low)
         {
