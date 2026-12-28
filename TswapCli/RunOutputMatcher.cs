@@ -280,7 +280,9 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
                 if (state == EscapeState.Start)
                     continue;
                 var clamped = clamp || (h == 0 && startClamp);
-                var known = states.FindIndex(s => s.State == state);
+                var known = states.Count - 1;
+                while (known >= 0 && states[known].State != state)
+                    known--;
                 if (known < 0)
                     states.Add((state, clamped));
                 else if (clamped)

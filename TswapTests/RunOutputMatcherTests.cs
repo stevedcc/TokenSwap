@@ -233,6 +233,7 @@ public sealed class RunOutputMatcherTests : IDisposable
     [InlineData(@"\x41", "bcdefgh", false)]
     [InlineData(@"\U00000041", @"bcd\u0065fgh", false)]
     [InlineData(@"\u0041", "bcdefgh", true)]
+    [InlineData(@"\x41", "bcdefgh", true)]
     [InlineData(@"\U00000041", @"bcd\u0065fgh", true)]
     public void C9_AfterAReleaseInTheFirstEscape_TheRestIsMasked_InAnyReads(string escape, string rest, bool fingerprinted)
     {
@@ -250,6 +251,25 @@ public sealed class RunOutputMatcherTests : IDisposable
                     Message("C9", $"{way.Length} reads, the first of {way[0].Length}", cut.ToString(), "a8", "the rest isn't masked"));
             }
         }
+    }
+
+    /// <summary>
+    /// #555: a first character spelled as a surrogate pair. A release inside the first escape leaves the rest masked; one
+    /// after it, or inside the second, prints the rest, as a release inside any later character does.
+    /// </summary>
+    [Theory]
+    [InlineData(5, true)]
+    [InlineData(6, false)]
+    [InlineData(9, false)]
+    public void C11_OfASurrogatePair_OnlyTheFirstEscapeCounts(int cut, bool masked)
+    {
+        const string spelled = @"\ud83d\ude00bcdefgh";
+        var forms = Forms(("\U0001F600bcdefgh", "a8"));
+        var redactor = new StreamRedactor(forms, [Composite(EmptyIndex(), forms)]);
+        var printed = redactor.ProcessChunk("x " + spelled[..cut]) + redactor.Release();
+        var output = string.Concat(Pieces(redactor, [spelled[cut..(cut + 1)], spelled[(cut + 1)..] + " z"]));
+        Assert.True(printed == "x " + spelled[..cut] && output == (masked ? Label("a8") : spelled[cut..]) + " z",
+            Message("C11", "2 reads", cut.ToString(), "a8", masked ? "the rest isn't masked" : "the rest is masked: update the docs"));
     }
 
     /// <summary>#555: two releases inside the same escape.</summary>
