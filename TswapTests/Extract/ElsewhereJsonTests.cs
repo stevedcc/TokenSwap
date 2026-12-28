@@ -58,7 +58,7 @@ public sealed class ElsewhereJsonTests
     [Fact]
     public void EscapedSpelling()
     {
-        // Only the decoded scalar holds the value (the file holds \u002d for '-').
+        // The file holds \u002d for '-': the decoded scalar holds the value, and so does the raw text once decoded (#538).
         using var f = new ScanFixture();
         Stored(f, Hl, "a-password");
         var (items, run) = Scan(f, $"{{\"password\": \"{Hl}\", \"note\": \"see hunter2\\u002dlong-value\"}}");

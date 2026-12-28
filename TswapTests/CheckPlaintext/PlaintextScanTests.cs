@@ -722,6 +722,29 @@ public sealed class PlaintextScanTests : IDisposable
         Expect(Scan(root), "D3", 1, 0, 0, Hit(root, "a.yaml", 4, "quoted"));
     }
 
+    /// <summary>#538: a value as it is and one with backslash escapes are both reported, once each.</summary>
+    [Fact]
+    public void APlainAndAnEscapedSpelling_AreBothReported()
+    {
+        var root = NewRoot();
+        Put(root, "a.yaml", $"x: 1\na: \"Kv8-moth-R{Bs}x61in-27\"\ny: 2\nb: Kv8-moth-Rain-27\n");
+        Put(root, "b.env", $"A=\"Kv8-moth-R{Bs}x61in-27\"\nB=Kv8-moth-Rain-27\n");
+
+        Expect(Scan(root), "both", 2, 0, 0, Hit(root, "a.yaml", 2), Hit(root, "a.yaml", 4), Hit(root, "b.env", 1), Hit(root, "b.env", 2));
+    }
+
+    /// <summary>Escapes are decoded once, whether or not the file parses, as <c>redact</c> does (#539).</summary>
+    [Fact]
+    public void AValueEscapedTwice_IsNotReported()
+    {
+        var root = NewRoot();
+        Put(root, "a.yaml", $"k: \"Kv8-moth-R{Bs}{Bs}u0061in-27\"\n");
+        Put(root, "b.json", $"{{\"k\": \"Kv8-moth-R{Bs}{Bs}u0061in-27\"}}");
+        Put(root, "c.txt", $"k: \"Kv8-moth-R{Bs}{Bs}u0061in-27\"\n");
+
+        Expect(Scan(root), "twice", 3, 0, 0);
+    }
+
     [Fact]
     public void CrOnlyFiles_CountLinesOnOneRule()
     {

@@ -461,10 +461,9 @@ The problems: `couldn't be read; not scanned`, `a folder that couldn't be listed
 not scanned`, `disappeared during the scan; not scanned`, `not a regular file; not read` (a FIFO, socket or device),
 `a link to a path outside the folder; not followed`, `a link whose target couldn't be resolved or doesn't exist; not
 followed`, `a link into a .git objects or lfs folder; not followed`, `larger than 16 MiB; not scanned`, `larger than 4
-MiB; escaped spellings not checked`, and `not valid YAML as tswap reads it` or `not valid JSON as tswap reads it`
-(`; escaped spellings not checked`). The last three are YAML or JSON files whose raw text was scanned (its findings are
-reported, one with backslash escapes included) but whose other spellings (doubled single quotes, folded or block
-scalars) couldn't be looked for.
+MiB; some spellings not checked`, and `not valid YAML as tswap reads it` or `not valid JSON as tswap reads it`
+(`; some spellings not checked`). The last three are YAML or JSON files whose raw text was scanned, backslash escapes
+included (its findings are reported), but in which doubled single quotes and folded or block scalars couldn't be read.
 
 The exit code, over the whole run:
 
@@ -493,11 +492,12 @@ seen state, a missing vault id in `config.json`, the seen keyring, and file mode
 - It finds only values the vault holds: not a secret that was never stored, and not one already deleted (a deleted
   secret's values aren't fingerprinted any more, as for `redact`), so check before deleting a leaked secret.
 - A stored value under 8 characters is found only as a whole word or number (`pin: 7139` yes, `ab7139cd` no).
-- Escaped spellings are decoded only in YAML files (`.yaml`, `.yml`) and the JSON family `check` already knows
+- Backslash escapes are decoded in every file, once. Doubled single quotes and folded or block scalars are read only in
+  YAML files (`.yaml`, `.yml`), and strings are decoded by a parser there and in the JSON family `check` already knows
   (`.json`, `.jsonc`, `.json5`, `.jsonl`, `.ndjson`, `.json-seq` anywhere in the name; JSON Lines line by line). Such a
   file that doesn't parse (JSON5 syntax, templates) or is over 4 MiB is reported `unreadable`, so a Helm chart's
   templates never pass: check the rendered output, or the values files alone. `.env`, `.toml`, XML and other formats
-  are read as raw text only.
+  are scanned as text, so their own escapes (XML's `&#97;`) aren't read.
 - A file (Linux, macOS) whose name holds U+FFFD is reported `unreadable` (`couldn't be examined`), whatever its bytes,
   because tswap can't tell it from a name that isn't valid UTF-8.
 - Git history isn't checked: a value committed once and removed later lives only in `objects`, where every committed
