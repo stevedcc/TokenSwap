@@ -91,18 +91,18 @@ public static class ElsewhereScan
             bool Overlaps(int start, int end) => handled.Any(h => (start < h.End && end > h.Start) || (start == end && start >= h.Start && start < h.End));
 
             var hits = new List<Hit>();
-            IEnumerable<(SecretMatcher.MatchedSpan Span, bool InVault)> Matches(string s)
+            IEnumerable<(SecretMatcher.MatchedSpan Span, bool InVault)> Matches(string s, bool decodeEscapes = false)
             {
                 foreach (var matcher in matchers)
                 {
                     MatchesForTests?.Invoke();
-                    foreach (var span in matcher.Matches(s))
+                    foreach (var span in matcher.Matches(s, decodeEscapes))
                         yield return (span, ReferenceEquals(matcher, vault.Matcher));
                 }
             }
 
             // The raw text and its decoded copies, mapped back to raw offsets.
-            foreach (var (span, inVault) in Matches(text))
+            foreach (var (span, inVault) in Matches(text, decodeEscapes: true))
                 hits.Add(new Hit(span.Start, span.End, null, span.Token, inVault));
             foreach (var copy in ValueShapes.Copies(text).Skip(1).Where(c => c.Text != text))
                 foreach (var (span, inVault) in Matches(copy.Text))

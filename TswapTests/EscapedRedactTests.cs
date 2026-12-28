@@ -21,6 +21,9 @@ public sealed class EscapedRedactTests
     [InlineData("line-one\nline-two", """{"k": "line-one\nline-two"}""", """{"k": "[REDACTED: s]"}""")]
     [InlineData("line-one\r\nline-two", """{"k": "line-one\nline-two"}""", """{"k": "[REDACTED: s]"}""")]
     [InlineData("line-one\nline-two", """{"k": "line-one\r\nline-two"}""", """{"k": "[REDACTED: s]"}""")]
+    [InlineData("line-one\rline-two", """{"k": "line-one\nline-two"}""", """{"k": "[REDACTED: s]"}""")]
+    [InlineData("line-oneline-two", "k: \"line-one\\\r\r\n    line-two\"\n", "k: \"[REDACTED: s]\"\n")] // a PTY's CR CR LF, one break
+    [InlineData("line-one\nline-two", "k: \"line-one\\\r\r\n    line-two\"\n", "k: \"[REDACTED: s]\"\n")] // or two
     [InlineData("folded-secret-value", "k: \"folded-\\\n    secret-value\"\nn: 1\n", "k: \"[REDACTED: s]\"\nn: 1\n")]
     [InlineData("folded-secret-value", "k: \"folded-\\\r\n    secret-value\"\r\nn: 1\r\n", "k: \"[REDACTED: s]\"\nn: 1\n")]
     public void AnEscapedSpelling_IsMasked(string value, string content, string expected) =>
@@ -42,6 +45,7 @@ public sealed class EscapedRedactTests
     [InlineData("""{"k": "x\nab12\ty"}""", """{"k": "x\n[REDACTED: s]\ty"}""")]
     [InlineData("""{"k": "\u0061b12"}""", """{"k": "[REDACTED: s]"}""")]
     [InlineData("""{"k": "x\u0061b12"}""", """{"k": "x\u0061b12"}""")]
+    [InlineData("""{"k": "ab12\u0063"}""", """{"k": "[REDACTED: s]\u0063"}""")] // as written it stands alone: '\' follows it
     [InlineData("""{"k": "\u0061b12\u0063"}""", """{"k": "\u0061b12\u0063"}""")]
     public void AShortValue_IsMaskedOnlyWhereItStandsAlone(string content, string expected) =>
         Assert.Equal(expected, Redacted(content, ("s", "ab12")));
@@ -65,4 +69,12 @@ public sealed class EscapedRedactTests
     [Fact]
     public void TheLongerOfTwoValues_WinsAnOverlap() =>
         Assert.Equal("k: [REDACTED: long]!", Redacted(@"k: abcdefgh\u002dijklmnop!", ("short", "abcdefgh"), ("long", "abcdefgh-ijklmnop")));
+
+    /// <summary>A name printed in a message is masked in an escaped spelling too.</summary>
+    [Fact]
+    public void ANameInAMessage_IsMasked()
+    {
+        using var m = new CheckPlaintext.PlaintextTestMatcher();
+        Assert.Equal("x [REDACTED: db] y", m.Matcher.RedactName(@"x Kv8-moth-R\u0061in-27 y"));
+    }
 }
