@@ -363,7 +363,7 @@ public sealed class InitCommand : ICliCommand
             }
             finally
             {
-                CryptographicOperations.ZeroMemory(vaultKey); // on a failed write too (fix round 1)
+                ReleasedSecrets.Zero("init vault key", vaultKey); // on a failed write too (fix round 1)
             }
 
             Banner.Write(c.Out, "✓ INITIALISATION COMPLETE");
@@ -382,9 +382,9 @@ public sealed class InitCommand : ICliCommand
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(kekSlot);
+            ReleasedSecrets.Zero("init KEK_slot", kekSlot);
             if (recoveryPrivateKey is not null)
-                CryptographicOperations.ZeroMemory(recoveryPrivateKey); // printed or written to the key file by now
+                ReleasedSecrets.Zero("init recovery key", recoveryPrivateKey); // printed or written to the key file by now
         }
     }
 
@@ -429,7 +429,7 @@ public sealed class InitCommand : ICliCommand
             }
             finally
             {
-                CryptographicOperations.ZeroMemory(vaultKey);
+                ReleasedSecrets.Zero("init vault key", vaultKey);
             }
 
             var name = Fido2SlotEnrolment.EnrolledName(fido2, key, blob);
@@ -448,9 +448,9 @@ public sealed class InitCommand : ICliCommand
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(kekSlot);
+            ReleasedSecrets.Zero("init KEK_slot", kekSlot);
             if (recoveryPrivateKey is not null)
-                CryptographicOperations.ZeroMemory(recoveryPrivateKey); // printed or written to the key file by now
+                ReleasedSecrets.Zero("init recovery key", recoveryPrivateKey); // printed or written to the key file by now
         }
     }
 
@@ -644,19 +644,21 @@ public sealed class InitCommand : ICliCommand
         if (vaultId is not null && vaultId.Length != KeyringFormat.VaultIdSize)
             throw new ArgumentException($"vaultId must be {KeyringFormat.VaultIdSize} bytes", nameof(vaultId));
 
-        vaultKey = vaultKey is null ? RandomNumberGenerator.GetBytes(KeyringFormat.VaultKeySize) : (byte[])vaultKey.Clone();
-        var slotKeyPair = SlotKeyPair.Generate();
-        vaultId ??= RandomNumberGenerator.GetBytes(KeyringFormat.VaultIdSize);
         // A one-key YubiKey slot's KEK_slot is derived with its slot id (brief T4), so the caller
         // picks the id first; every other backend lets this method draw it.
         if (slotId is not null && slotId.Length != KeyringFormat.SlotIdSize)
             throw new ArgumentException($"slotId must be {KeyringFormat.SlotIdSize} bytes", nameof(slotId));
         slotId ??= RandomNumberGenerator.GetBytes(KeyringFormat.SlotIdSize);
+        vaultId ??= RandomNumberGenerator.GetBytes(KeyringFormat.VaultIdSize);
+        vaultKey = vaultKey is null ? RandomNumberGenerator.GetBytes(KeyringFormat.VaultKeySize) : (byte[])vaultKey.Clone();
+        // The caller zeroes the key returned; on a failure before the return it has none to zero.
+        using var vaultKeyOnFailure = new ZeroedAtEnd("unreturned vault key") { Secret = vaultKey };
         const byte k = 1;
 
         // Issue #121: extracted into MachineSlotWrap so 'slot accept' (functionally "the
         // enrolment half of a keyring init" for a second machine) builds its own final slot with
         // the exact same construction, not a re-derived copy.
+        var slotKeyPair = SlotKeyPair.Generate();
         Slot machineSlot;
         try
         {
@@ -671,7 +673,7 @@ public sealed class InitCommand : ICliCommand
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(slotKeyPair.PrivateKey); // it lives only inside the wrap now
+            ReleasedSecrets.Zero("new slot private key", slotKeyPair.PrivateKey); // it lives only inside the wrap now
         }
 
         var slots = new List<Slot> { machineSlot };
@@ -695,6 +697,7 @@ public sealed class InitCommand : ICliCommand
             KeyringSlotId = Convert.ToBase64String(slotId),
         };
 
+        vaultKeyOnFailure.Secret = null;
         return (config, vaultKey, recoveryPrivateKey);
     }
 
@@ -757,7 +760,7 @@ public sealed class InitCommand : ICliCommand
             }
             finally
             {
-                CryptographicOperations.ZeroMemory(vaultKey); // on a failed write too (fix round 1)
+                ReleasedSecrets.Zero("init vault key", vaultKey); // on a failed write too (fix round 1)
             }
 
             Banner.Write(c.Out, "✓ INITIALISATION COMPLETE");
@@ -783,8 +786,8 @@ public sealed class InitCommand : ICliCommand
         finally
         {
             if (recoveryPrivateKey is not null)
-                CryptographicOperations.ZeroMemory(recoveryPrivateKey); // printed or written to the key file by now
-            CryptographicOperations.ZeroMemory(kekSlot); // the slot is wrapped under it by now, or the init failed
+                ReleasedSecrets.Zero("init recovery key", recoveryPrivateKey); // printed or written to the key file by now
+            ReleasedSecrets.Zero("init KEK_slot", kekSlot); // the slot is wrapped under it by now, or the init failed
         }
     }
 

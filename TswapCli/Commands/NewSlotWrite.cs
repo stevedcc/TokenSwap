@@ -7,7 +7,7 @@ using TswapCore.VaultPassword;
 namespace TswapCli.Commands;
 
 /// <summary>
-/// Brief T24: the steps <c>recover</c> and <c>slot add</c> share when a new slot goes into this machine's keyring: the
+/// Brief T24: the steps <c>recover</c>, <c>slot add</c> and the guided <c>init</c> share when a new slot goes into this machine's keyring: the
 /// slot's wrap (a fresh X25519 keypair, <c>KEK_slot</c> and the private key zeroed), a TPM or Secure Enclave slot made
 /// this machine's own (<see cref="EnrolOwnSlot"/>, <see cref="AsOwnSlot"/>), and the one write (<see cref="Save"/>).
 /// </summary>
@@ -31,12 +31,12 @@ internal static class NewSlotWrite
             }
             finally
             {
-                CryptographicOperations.ZeroMemory(slotKeyPair.PrivateKey);
+                ReleasedSecrets.Zero("new slot private key", slotKeyPair.PrivateKey);
             }
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(kekSlot);
+            ReleasedSecrets.Zero("new slot KEK_slot", kekSlot);
         }
     }
 

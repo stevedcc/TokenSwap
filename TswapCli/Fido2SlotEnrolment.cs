@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Security.Cryptography;
+using TswapCli.Commands;
 using TswapCore;
 using TswapCore.Keyring;
 using TswapCore.Vault;
@@ -179,25 +180,7 @@ internal static class Fido2SlotEnrolment
     {
         var slotId = RandomNumberGenerator.GetBytes(KeyringFormat.SlotIdSize);
         var (blob, kekSlot) = Enrol(ctx, key, slotId, VaultFido2Slots(keyring), password, credentialMade);
-        try
-        {
-            var slotKeyPair = SlotKeyPair.Generate();
-            try
-            {
-                var slot = MachineSlotWrap.Wrap(
-                    vaultKey, slotKeyPair.PrivateKey, slotKeyPair.PublicKey, slotId, kekSlot,
-                    keyring.FormatVersion, keyring.VaultId, keyring.K) with { HwBlob = blob.Encode() };
-                return (slot, blob);
-            }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(slotKeyPair.PrivateKey); // it lives only inside the wrap now
-            }
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(kekSlot);
-        }
+        return (NewSlotWrite.Wrap(vaultKey, keyring, slotId, kekSlot, blob.Encode()), blob);
     }
 
     /// <summary>

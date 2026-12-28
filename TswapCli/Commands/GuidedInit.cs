@@ -266,7 +266,7 @@ internal static class GuidedInit
                 }
                 finally
                 {
-                    CryptographicOperations.ZeroMemory(kekSlot);
+                    ReleasedSecrets.Zero("init KEK_slot", kekSlot);
                 }
                 chipSlot.Enrolled = true;
                 newSlotIds.Add(config.KeyringSlotId!);
@@ -325,7 +325,7 @@ internal static class GuidedInit
                     }
                     finally
                     {
-                        CryptographicOperations.ZeroMemory(kekSlot);
+                        ReleasedSecrets.Zero("init KEK_slot", kekSlot);
                     }
                     newSlotIds.Add(Convert.ToBase64String(slotId));
                 }
@@ -391,7 +391,7 @@ internal static class GuidedInit
                     }
                     finally
                     {
-                        CryptographicOperations.ZeroMemory(kekSlot);
+                        ReleasedSecrets.Zero("init KEK_slot", kekSlot);
                     }
                     newSlotIds.Add(Convert.ToBase64String(slotId));
                 }
@@ -478,9 +478,9 @@ internal static class GuidedInit
             // returned, and the recovery private key, which lives only in memory until it is shown.
             CryptographicOperations.ZeroMemory(vaultKey);
             if (assembledKey is not null)
-                CryptographicOperations.ZeroMemory(assembledKey);
+                ReleasedSecrets.Zero("init vault key", assembledKey);
             if (recoveryPrivateKey is not null)
-                CryptographicOperations.ZeroMemory(recoveryPrivateKey);
+                ReleasedSecrets.Zero("init recovery key", recoveryPrivateKey);
         }
     }
 
