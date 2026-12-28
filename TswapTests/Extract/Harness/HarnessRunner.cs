@@ -202,7 +202,7 @@ internal static class HarnessRunner
             {
                 if (model.Rendered.IdAt(j.Scalar.Start, comment: false) is not { } id || !convert.Scalars.Contains(id))
                     continue;
-                if (AttachEntry.Print(real, j.Scalar.Path, j.Scalar.Document, j.Duplicate) is { } location)
+                if (AttachEntry.Print(real, j.Scalar.Path, j.Scalar.Document, j.Duplicate, windows: OperatingSystem.IsWindows()) is { } location)
                     targets.Add(new ConvertTarget(targets.Count + 1, null, location));
             }
         }

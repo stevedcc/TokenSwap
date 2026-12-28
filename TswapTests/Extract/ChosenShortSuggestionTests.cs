@@ -54,7 +54,7 @@ public sealed class ChosenShortSuggestionTests
         Assert.Empty(report.GetProperty("possiblySettings").EnumerateArray());
     }
 
-    [UnixFact("full locations are POSIX paths")]
+    [Fact]
     public void OnceTheVaultHoldsAShortValue_ConvertByFullLocation_StoresTheSettingEqualToIt()
     {
         using var f = WithTheVaultHoldingTheValue();

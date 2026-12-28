@@ -77,13 +77,15 @@ public sealed record ConvertRequest(bool All, IReadOnlyList<ConvertTarget> Targe
         "A file changed while you were choosing: a suggestion you chose is gone or has another ID now. Nothing was written; run extract again.";
 
     /// <summary>
-    /// Decision 2: parses the <c>--convert</c> values in order. A value whose text, trimmed, starts with <c>/</c> is one
-    /// full location (never split; checked against the attach entries' grammar); any other is split on commas and white
-    /// space into pieces, each an ID or <c>all</c> (lower case only), a piece starting with <c>/</c> refused. The same ID
-    /// or location twice counts once; <c>all</c> twice is <c>all</c>; <c>all</c> with anything else is refused.
+    /// Decision 2: parses the <c>--convert</c> values in order. A value whose text, trimmed, starts as a full path does
+    /// (<see cref="StartsAPath"/>) is one full location (never split; checked against the attach entries' grammar); any
+    /// other is split on commas and white space into pieces, each an ID or <c>all</c> (lower case only), a piece starting
+    /// as a full path refused. The same ID or location twice counts once; <c>all</c> twice is <c>all</c>; <c>all</c> with
+    /// anything else is refused. <paramref name="windows"/>: a seam; null is this machine.
     /// </summary>
-    public static ConvertRequest Parse(IReadOnlyList<string> values)
+    public static ConvertRequest Parse(IReadOnlyList<string> values, bool? windows = null)
     {
+        var onWindows = windows ?? OperatingSystem.IsWindows();
         var all = false;
         var targets = new List<ConvertTarget>();
         var seenIds = new HashSet<string>(StringComparer.Ordinal);
@@ -94,9 +96,12 @@ public sealed record ConvertRequest(bool All, IReadOnlyList<ConvertTarget> Targe
             var position = k + 1;
             var value = values[k];
             var trimmed = value.Trim();
-            if (trimmed.StartsWith('/'))
+            if (StartsAPath(trimmed, onWindows))
             {
-                if (AttachEntry.LocationReason(trimmed) is { } reason)
+                // #593: only the file's separators change; in the key part a backslash is an escape.
+                if (onWindows && trimmed.IndexOf('#') is var hash and >= 0)
+                    trimmed = AttachEntry.WindowsFile(trimmed[..hash]) + trimmed[hash..];
+                if (AttachEntry.LocationReason(trimmed, onWindows) is { } reason)
                     throw new TswapException(MalformedLocation(position, reason));
                 firstNamed ??= position;
                 if (seenLocations.Add(trimmed))
@@ -108,7 +113,7 @@ public sealed record ConvertRequest(bool All, IReadOnlyList<ConvertTarget> Targe
                 throw new TswapException(NotAnId(position));
             foreach (var piece in pieces)
             {
-                if (piece.StartsWith('/'))
+                if (StartsAPath(piece, onWindows))
                     throw new TswapException(LocationNotAlone(position));
                 if (piece == "all")
                 {
@@ -125,6 +130,39 @@ public sealed record ConvertRequest(bool All, IReadOnlyList<ConvertTarget> Targe
         if (all && firstNamed is { } named)
             throw new TswapException(AllMixed(named));
         return new ConvertRequest(all, targets);
+    }
+
+    /// <summary>
+    /// Whether a value is meant as a full location: it starts with <c>/</c> or, on Windows (#593), with <c>\</c>, <c>C:\</c>
+    /// or <c>C:/</c>.
+    /// </summary>
+    private static bool StartsAPath(string text, bool windows) =>
+        text.StartsWith('/') || (windows && (text.StartsWith('\\') || (text is [var drive, ':', '/' or '\\', ..] && char.IsAsciiLetter(drive))));
+
+    /// <summary>
+    /// The index in <paramref name="realPaths"/> of the file a location names, or -1. On Windows (#593) a real path's
+    /// separators are read as <c>/</c> and its case is ignored, as Windows does; where files differ only in case (a
+    /// case-sensitive folder), only the exact spelling names one.
+    /// </summary>
+    internal static int FileNamed(IReadOnlyList<string?> realPaths, string file, bool windows)
+    {
+        int? other = null;
+        var others = 0;
+        for (var i = 0; i < realPaths.Count; i++)
+        {
+            if (realPaths[i] is not { } real)
+                continue;
+            if (windows)
+                real = AttachEntry.WindowsFile(real);
+            if (string.Equals(real, file, StringComparison.Ordinal))
+                return i;
+            if (windows && string.Equals(real, file, StringComparison.OrdinalIgnoreCase))
+            {
+                other ??= i;
+                others++;
+            }
+        }
+        return others == 1 ? other!.Value : -1;
     }
 
     /// <summary>The pieces of a value split on commas and white space (any Unicode white space), empty pieces dropped.</summary>

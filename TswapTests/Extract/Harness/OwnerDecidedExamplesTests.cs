@@ -76,19 +76,6 @@ public sealed class OwnerDecidedExamplesTests(ITestOutputHelper output)
         Assert.False(DecidedRewriteNamed(Metamorphic.Reorder.Name, "an elsewhere listing of a value stored twice").Matches(pair, sides));
     }
 
-    /// <summary>
-    /// The location examples (the quoting case's printed rule, a --convert by full location) run on Unix only: a full
-    /// location's file must start with <c>/</c> (AttachEntry.LocationReason), so a Windows path (<c>D:\...</c>) prints no
-    /// attach-setting rule and takes no location choice (CI's windows-latest leg).
-    /// </summary>
-    [Fact]
-    public void AFullLocation_IsPosixOnly_SoTheLocationExamplesRunOnUnixOnly()
-    {
-        Assert.Null(TswapCore.Extract.AttachEntry.LocationReason("/tmp/tswap-gen-x/f0.yaml#secret-version@1"));
-        Assert.NotNull(TswapCore.Extract.AttachEntry.LocationReason(@"D:\a\tswap-gen-x\f0.yaml#secret-version@1"));
-        Assert.NotNull(TswapCore.Extract.AttachEntry.LocationReason("D:/a/tswap-gen-x/f0.yaml#secret-version@1"));
-    }
-
     /// <summary>Reordering: whether "was 11 before" is listed elsewhere depends on the files' order (seed 5828384).</summary>
     [Fact]
     public void ReorderingFiles_ChangesAnElsewhereListing_AsDecided()
@@ -106,7 +93,7 @@ public sealed class OwnerDecidedExamplesTests(ITestOutputHelper output)
     }
 
     /// <summary>Quoting ON elsewhere in the run changes whether a setting under secret-version prints its rule (seed 69109113).</summary>
-    [UnixFact("an attach-setting rule is printed only for a full location, which is POSIX-only")]
+    [UnixFact("an attach-setting rule is printed only where the operator's rules are supported")]
     public void QuotingAnotherValue_ChangesASettingsRule_AsDecided()
     {
         GenRun Run(GenStyle on)
@@ -131,7 +118,7 @@ public sealed class OwnerDecidedExamplesTests(ITestOutputHelper output)
     /// Review R2-M1: the quoting case needs the short member's own quoting to change. The same pair (the setting's rule
     /// withheld on one side) over two runs where ON is quoted alike is not the case.
     /// </summary>
-    [UnixFact("an attach-setting rule is printed only for a full location, which is POSIX-only")]
+    [UnixFact("an attach-setting rule is printed only where the operator's rules are supported")]
     public void ARuleNoteDifference_WithTheMembersQuotingUnchanged_IsNotTheQuotingCase()
     {
         GenRun Run(GenStyle on)
@@ -448,7 +435,7 @@ public sealed class OwnerDecidedExamplesTests(ITestOutputHelper output)
     /// Property 5, on the machine: a --convert choice's repeat is listed by the first real run and converted by the second
     /// (10k: seeds 74889983, 78310991).
     /// </summary>
-    [UnixFact("--convert by full location is POSIX-only")]
+    [Fact]
     public void AChoicesListedRepeat_IsConvertedByTheSecondRun_AsDecided()
     {
         _id = 0;
@@ -475,7 +462,7 @@ public sealed class OwnerDecidedExamplesTests(ITestOutputHelper output)
     /// marker) and the chosen record. In the same run, another changed record, the chosen value's own file, and another line
     /// of the repeat's file are unexplained.
     /// </summary>
-    [UnixFact("--convert by full location is POSIX-only")]
+    [Fact]
     public void AChoicesListedRepeat_DoesNotExplain_AnUnrelatedChange()
     {
         _id = 0;
@@ -539,7 +526,7 @@ public sealed class OwnerDecidedExamplesTests(ITestOutputHelper output)
     /// 648669047) is refused now. On the machine a refused first real run (exit 1) wrote nothing, so the harness counts it
     /// refused and skips property 5, as for every other --convert refusal; no violation is left.
     /// </summary>
-    [UnixFact("--convert by full location is POSIX-only")]
+    [Fact]
     public void AChosenKubernetesKind_IsRefused_SoTheMachineCountsItRefused()
     {
         var (violations, counts) = Machine(ChosenKind());
@@ -550,7 +537,7 @@ public sealed class OwnerDecidedExamplesTests(ITestOutputHelper output)
     }
 
     /// <summary>In process the same run's outcome is the refusal, with the item's message.</summary>
-    [UnixFact("--convert by full location is POSIX-only")]
+    [Fact]
     public void AChosenKubernetesKind_InProcess_IsTheRefusal()
     {
         using var ws = new HarnessWorkspace();

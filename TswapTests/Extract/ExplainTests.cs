@@ -200,7 +200,7 @@ public sealed class ExplainTests
         HasLine(scan, "      why: equal to a vault value ([REDACTED: holder]-key); rows: cell.none.f > override.keep");
     }
 
-    [UnixFact("full locations are POSIX paths")]
+    [Fact]
     public void Chosen_NamesTheChoice()
     {
         using var f = new ScanFixture();

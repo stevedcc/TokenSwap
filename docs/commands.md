@@ -1484,7 +1484,8 @@ a marker where its position can take one, left in place with its reason, exit 3,
   suggestion of the run (`all` with an ID or a location is refused; repeats of `all` count once, here as at the prompt,
   and so does the same ID or location given twice). IDs and `all` are lower case;
 - a **full location**, alone in its own `--convert`: `'<real path>#<key path>@<document>[~<n>]'`, the attach entries'
-  form (a path may hold commas and spaces). It names any value the run read that holds no marker, a suggestion or not
+  form (a path may hold commas and spaces). On Windows the path is `C:\charts\values.yaml` or `C:/charts/values.yaml`
+  (or a share's, `\\server\share\…`), ignoring case. It names any value the run read that holds no marker, a suggestion or not
   (a silent or suspicious value too), except a value extract never stores (empty, null, a boolean, a reference or
   template, whose storing would leave the file unchanged, a whole template action such as `{{ .Values.pw | b64enc }}`
   that the run doesn't store, which would break when the file is filled, or a placeholder such as `-` or `changeme`
