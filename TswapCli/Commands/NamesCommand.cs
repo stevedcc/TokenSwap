@@ -133,7 +133,7 @@ public sealed partial class NamesCommand : ICliCommand
             };
             // Brief T60 (#312), Task 4: after the date and T58's mark, before the burn.
             var conflict = conflicts.Contains(secret.Name) ? " [CONFLICT]" : "";
-            ctx.Console.Out.WriteLine($"{secret.Name.PadRight(width)}  {TswapCore.Keyring.Hlc.Display(secret.Modified)}{kind}{conflict}{burned}");
+            ctx.Console.Out.WriteLine($"{Validation.Printable(secret.Name).PadRight(width)}  {TswapCore.Keyring.Hlc.Display(secret.Modified)}{kind}{conflict}{burned}");
         }
     }
 }

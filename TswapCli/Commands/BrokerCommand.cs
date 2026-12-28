@@ -855,7 +855,7 @@ public sealed class BrokerCommand : ICliCommand
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            throw new TswapException($"Can't read the template file {file}: {ex.Message}");
+            throw new TswapException($"Can't read the template file {Validation.TerminalSafeLine(file)}: {Validation.TerminalSafeLine(ex.Message)}");
         }
         BrokerTemplateConfig template;
         try

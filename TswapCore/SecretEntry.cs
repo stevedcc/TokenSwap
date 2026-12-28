@@ -10,7 +10,7 @@ namespace TswapCore;
 /// instead, which names the hashed <see cref="FileName"/>.
 /// </summary>
 public sealed class UnreadableRecordException(string name, string fileName, string reason, string? message = null)
-    : TswapException(message ?? $"The record of '{name}' can't be read ({reason}).")
+    : TswapException(message ?? $"The record of '{Validation.Printable(name)}' can't be read ({reason}).")
 {
     /// <summary>The secret's name.</summary>
     public string Name { get; } = name;

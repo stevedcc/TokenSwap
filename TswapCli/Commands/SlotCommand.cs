@@ -221,7 +221,7 @@ public sealed partial class SlotCommand : ICliCommand
         if (vaultPassword is not null)
             c.Out.WriteLine("This slot needs the vault password: 'slot accept' asks for it again.");
         PrintFingerprint(c, "This machine's slot", slotKeyPair.PublicKey, hooks?.FingerprintNote);
-        c.Out.WriteLine($"\nRequest file written to: {path}");
+        c.Out.WriteLine($"\nRequest file written to: {Validation.TerminalSafeLine(path)}");
         c.Out.WriteLine(RequestValidUntilLine(times));
         // Brief T34 (#337.1): 'slot enrol' carries the files itself.
         if (hooks is not null)
@@ -319,7 +319,7 @@ public sealed partial class SlotCommand : ICliCommand
                 c.Out.WriteLine("The approving machine can't see that this slot needs no presence: tell whoever approves it.");
         }
         PrintFingerprint(c, "This machine's slot", slotKeyPair.PublicKey, hooks?.FingerprintNote);
-        c.Out.WriteLine($"\nRequest file written to: {path}");
+        c.Out.WriteLine($"\nRequest file written to: {Validation.TerminalSafeLine(path)}");
         c.Out.WriteLine(RequestValidUntilLine(times));
         // Brief T34 (#337.1): 'slot enrol' carries the files itself.
         if (hooks is not null)
@@ -570,7 +570,7 @@ public sealed partial class SlotCommand : ICliCommand
         else if (requestPath == StdioPath)
             requestText = ReadStdinFile(ctx, "slot approve", "request file");
         else if (!File.Exists(requestPath))
-            throw new TswapException($"Slot request file not found: {requestPath}");
+            throw new TswapException($"Slot request file not found: {Validation.TerminalSafeLine(requestPath)}");
         else
             requestText = File.ReadAllText(requestPath);
 
@@ -718,7 +718,7 @@ public sealed partial class SlotCommand : ICliCommand
             c.Out.WriteLine("✓ Approved. Approve file written to stdout.");
         }
         else
-            c.Out.WriteLine($"✓ Approved. Approve file written to: {approvePath}");
+            c.Out.WriteLine($"✓ Approved. Approve file written to: {Validation.TerminalSafeLine(approvePath)}");
         c.Out.WriteLine(ApproveValidUntilLine(approveTimes));
         c.Out.WriteLine("This machine's own keyring is unchanged until the requesting machine's receipt is merged:");
         c.Out.WriteLine("'slot accept' there writes a receipt; bring it back here and run");
@@ -820,7 +820,7 @@ public sealed partial class SlotCommand : ICliCommand
         var c = ctx.Console;
 
         if (!File.Exists(path))
-            throw new TswapException($"Slot approve file not found: {path}");
+            throw new TswapException($"Slot approve file not found: {Validation.TerminalSafeLine(path)}");
 
         // Fix round 1 (A6): --vault-dir joins an existing shared folder only.
         if (vaultDir is not null && ctx.Storage is IFileVaultStore joinStore
@@ -1116,16 +1116,16 @@ public sealed partial class SlotCommand : ICliCommand
         {
             c.Out.WriteLine($"\nThe new slot is in the keyring of the vault folder {folder}: every machine that shares that folder has it, with no merge.");
             c.Out.WriteLine(fromEnrol
-                ? $"Receipt written to: {receiptPath} ('slot enrol' has the host merge it next)."
-                : $"Receipt written to: {receiptPath} (only for a machine with its own copy of the vault, not this folder: there, run sudo {ctx.Prefix} slot merge <receipt-file>).");
+                ? $"Receipt written to: {Validation.TerminalSafeLine(receiptPath)} ('slot enrol' has the host merge it next)."
+                : $"Receipt written to: {Validation.TerminalSafeLine(receiptPath)} (only for a machine with its own copy of the vault, not this folder: there, run sudo {ctx.Prefix} slot merge <receipt-file>).");
             return 0;
         }
         if (fromEnrol)
         {
-            c.Out.WriteLine($"\nReceipt written to: {receiptPath} ('slot enrol' has the host merge it next).");
+            c.Out.WriteLine($"\nReceipt written to: {Validation.TerminalSafeLine(receiptPath)} ('slot enrol' has the host merge it next).");
             return 0;
         }
-        c.Out.WriteLine($"\nReceipt written to: {receiptPath}");
+        c.Out.WriteLine($"\nReceipt written to: {Validation.TerminalSafeLine(receiptPath)}");
         c.Out.WriteLine("Carry it back to the approving machine yourself (scp/USB/paste) and run there:");
         c.Out.WriteLine($"  sudo {ctx.Prefix} slot merge <receipt-file>");
         c.Out.WriteLine("Until then, only this machine's copy of the vault has the new slot.");
@@ -2030,9 +2030,9 @@ public sealed partial class SlotCommand : ICliCommand
     private static (TswapCore.Keyring.Keyring Keyring, string Source) ReadMergeFile(string path, string prefix)
     {
         if (!File.Exists(path))
-            throw new TswapException($"File not found: {path}");
+            throw new TswapException($"File not found: {Validation.TerminalSafeLine(path)}");
         if (new FileInfo(path).Length > MaxMergeFileSize)
-            throw new TswapException($"{path} is too large to be a slot receipt or a config.json (over {MaxMergeFileSize} bytes).");
+            throw new TswapException($"{Validation.TerminalSafeLine(path)} is too large to be a slot receipt or a config.json (over {MaxMergeFileSize} bytes).");
         return ReadMergeText(File.ReadAllText(path), path, prefix);
     }
 
@@ -2050,7 +2050,7 @@ public sealed partial class SlotCommand : ICliCommand
         }
         catch (System.Text.Json.JsonException ex)
         {
-            throw new TswapException($"{path} is not valid JSON: {ex.Message}");
+            throw new TswapException($"{Validation.TerminalSafeLine(path)} is not valid JSON: {ex.Message}");
         }
 
         if (root is not null && root.ContainsKey(nameof(SlotReceiptFile.ReceiptFormatVersion)))
@@ -2068,23 +2068,23 @@ public sealed partial class SlotCommand : ICliCommand
             }
             catch (System.Text.Json.JsonException ex)
             {
-                throw new TswapException($"{path} is not a valid config.json: {ex.Message}");
+                throw new TswapException($"{Validation.TerminalSafeLine(path)} is not a valid config.json: {ex.Message}");
             }
             if (other?.Keyring is null)
-                throw new TswapException($"{path} has no keyring to merge from.");
+                throw new TswapException($"{Validation.TerminalSafeLine(path)} has no keyring to merge from.");
             return (DecodeKeyringOrCorrupt(other, "the other copy's config.json"), "other copy's config.json");
         }
 
         if (root is not null && RecordVaultConfig(json) is { } record)
         {
-            var folder = record.VaultDir is null ? "" : $" ({record.VaultDir})";
+            var folder = record.VaultDir is null ? "" : $" ({Validation.TerminalSafeLine(record.VaultDir)})";
             throw new TswapException(
-                $"{path} is a record vault's config.json, which holds no slots: they are in its vault folder{folder}. " +
+                $"{Validation.TerminalSafeLine(path)} is a record vault's config.json, which holds no slots: they are in its vault folder{folder}. " +
                 $"Copy that folder here and run 'sudo {prefix} vault merge <the copied folder>'.");
         }
 
         throw new TswapException(
-            $"{path} is neither a slot receipt (from 'slot accept') nor a keyring vault's config.json.");
+            $"{Validation.TerminalSafeLine(path)} is neither a slot receipt (from 'slot accept') nor a keyring vault's config.json.");
     }
 
     /// <summary>

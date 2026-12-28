@@ -2670,6 +2670,9 @@ public sealed partial class RecordVaultStore : IFileVaultStore
                 continue;
             writes.Add((fileName, merged));
         }
+        // #458: WriteAll refuses a newer marker too, but only after beforeWrite has saved the keyring.
+        if (writes.Count > 0 && _markerFormat > KeyringFormat.RecordFormatVersion)
+            throw NewerFormatMarker();
         CheckUnchanged(writes, loaded);
         // Brief T60 (#312), Task 3, before beforeWrite (the keyring save), so a refusal writes nothing at all: ruling R8
         // from this folder's inputs and the incoming record's own list; then the entries sealed as they will be written

@@ -319,7 +319,7 @@ public static class ExtractScan
         {
             var value = r.StoredValue!;
             var heldName = names.TryGetValue(value, out var reused) ? reused
-                : vault.Find(value) is { Kind: VaultMatchKind.Current or VaultMatchKind.Previous } match
+                : FindUsable(value) is { Kind: VaultMatchKind.Current or VaultMatchKind.Previous } match
                     ? new Named(redaction.VaultName(vault.Matcher.RedactName(match.Name)), match.Name, match.Kind is VaultMatchKind.Previous, match.Burned)
                     : null;
             if (heldName is null)
@@ -337,13 +337,16 @@ public static class ExtractScan
                 Value = r.Value, Scalar = r.Scalar, Name = heldName.Name, SecretName = heldName.SecretName, HeldRepeat = true,
             });
         }
+        // #459: a stored name no marker can hold (import once let any name in) isn't reused: the value gets a new name.
+        VaultMatch? FindUsable(string value) =>
+            vault.Find(value) is { } found && (found.Kind is VaultMatchKind.SetAside || Validation.HasNameCharacters(found.Name)) ? found : null;
         void NameItem(RawItem r)
         {
             var judgement = r.Judgement;
             var stored = r.Source is ItemSource.Key || judgement.Stored;
             VaultMatch? match = null;
             // D3.2: a value a merge set aside is left in place, not stored (as tocomment), unless this run stores it already.
-            if (stored && r.StoredValue is { } candidate && !names.ContainsKey(candidate) && vault.Find(candidate) is { } found)
+            if (stored && r.StoredValue is { } candidate && !names.ContainsKey(candidate) && FindUsable(candidate) is { } found)
             {
                 match = found;
                 if (found.Kind is VaultMatchKind.SetAside)
