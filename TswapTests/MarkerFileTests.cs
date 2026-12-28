@@ -50,6 +50,16 @@ public sealed class MarkerFileTests : IDisposable
         Assert.Equal([.. bom ? Encoding.UTF8.GetPreamble() : [], .. "key: \"\"  # tswap: a\nnext: x\n"u8], File.ReadAllBytes(path));
     }
 
+    [Fact]
+    public void ToComment_WritesAUtf16FileAsUtf8WithoutABom()
+    {
+        var path = Write($"key: {Value}\n", Encoding.Unicode);
+
+        _m.Ok("", "tocomment", path);
+
+        Assert.Equal("key: \"\"  # tswap: a\n"u8.ToArray(), File.ReadAllBytes(path));
+    }
+
     /// <summary>Decoded as before: a UTF-16 file by its byte order mark, which is not a UTF-8 one to keep.</summary>
     [Fact]
     public void Read_DecodesAsReadAllText()

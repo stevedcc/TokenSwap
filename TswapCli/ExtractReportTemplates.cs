@@ -55,9 +55,9 @@ internal static class ReportTemplates
     /// <summary>B3a D6: a <c>consumers</c> line not recorded (the key path and the record's name, never the line).</summary>
     public const string ConsumersSkipped =
         "  · line <n>  <x>: not recorded in <x>'s consumers field (too long, a character a field can't hold, or a stored value in it)";
-    /// <summary>#534: the same note for a file path or key with a line break in it: the field has one entry per line.</summary>
+    /// <summary>#534: the same note for a file path with a line break in it: the field has one entry per line.</summary>
     public const string ConsumersLineBreak =
-        "  · line <n>  <x>: not recorded in <x>'s consumers field (a line break in the file's path or the key; the field has one entry per line)";
+        "  · line <n>  <x>: not recorded in <x>'s consumers field (a line break in the file's path; the field has one entry per line)";
     /// <summary>Brief B3b (#171), D7: a real run's attached item, then one line per surviving attachment.</summary>
     public const string Attached = "  ✓ line <n>  <x>: kept in place as a setting (an operator rule; not stored)";
     public const string AttachedTo = "      attached to <x> as field <x>";

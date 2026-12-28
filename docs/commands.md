@@ -824,7 +824,7 @@ ignored, and a UTF-16 or UTF-32 BOM switches to that encoding (Windows PowerShel
 Windows PowerShell 5.1 pipes text to programs as ASCII by default (é arrives as `?`, which tswap can't detect): set
 `$OutputEncoding = [System.Text.UTF8Encoding]::new($false)` first, or use PowerShell 7, which pipes UTF-8.
 
-On Windows, `get` and `apply` write UTF-8 (without a BOM, except that `apply` keeps the file's) when their output is redirected to a file or pipe, whatever the
+On Windows, `get` and `apply` write UTF-8 (without a BOM, except that `apply` keeps the file's UTF-8 one) when their output is redirected to a file or pipe, whatever the
 console code page; their messages on stderr stay in the console's code page. In cmd, `tswap get n > f` and
 `tswap get n | other-program` carry the value's exact UTF-8 bytes (the receiving program must read UTF-8; `clip` and
 tools that assume the OEM code page don't). PowerShell (Windows PowerShell 5.1 and PowerShell 7) decodes a program's

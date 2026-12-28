@@ -199,7 +199,7 @@ public sealed class ExtractFieldsTests
         Assert.False(HasEdit(Assert.Single(scan.Result.Records), ExtractFields.Consumers));
         // #534: the note says what is wrong with it, not the reasons that don't apply.
         Assert.Equal("line-break", Assert.Single(Notes(scan, "consumers-skipped")).GetProperty("reason").GetString());
-        Assert.Contains("  · line 1  password: not recorded in a-password's consumers field (a line break in the file's path or the key; the field has one entry per line)",
+        Assert.Contains("  · line 1  password: not recorded in a-password's consumers field (a line break in the file's path; the field has one entry per line)",
             scan.Run.Out, StringComparison.Ordinal);
         Assert.DoesNotContain("too long, a character", scan.Run.Out, StringComparison.Ordinal);
         Assert.Equal("converted", ScanFixture.Items(scan.Json)[0].GetProperty("action").GetString());
