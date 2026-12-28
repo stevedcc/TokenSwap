@@ -10,5 +10,6 @@ macho_minos() {
   if [ -z "${out:-}" ]; then
     out=$(otool -l "$1" 2> /dev/null) || out=
   fi
-  printf '%s\n' "$out" | awk '$1 == "minos" { print $2; exit }'
+  # A here-string, no pipe: awk stops at the first match, and under pipefail a writer it leaves behind fails the script.
+  awk '$1 == "minos" { print $2; exit }' <<<"$out"
 }
