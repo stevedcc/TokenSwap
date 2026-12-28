@@ -439,8 +439,8 @@ public static class SettingShapes
         {
             var end = Math.Max(scalar.End - 1, scalar.Start);
             var lineEnd = text.IndexOfAny(['\n', '\r'], Math.Min(end, text.Length));
-            var line = text[..(lineEnd < 0 ? text.Length : lineEnd)].Count(c => c == '\n') + 1;
-            var comment = result.Comments.FirstOrDefault(c => c.Line == line && c.Start >= scalar.End);
+            // By position, not by a count of LFs: a lone CR ends a line too.
+            var comment = result.Comments.FirstOrDefault(c => c.Start >= scalar.End && (lineEnd < 0 || c.Start < lineEnd));
             if (comment is not null && TswapMarkers.YamlMarker.Match(comment.Text) is { Success: true } m)
                 return m;
         }

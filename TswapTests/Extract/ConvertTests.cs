@@ -513,6 +513,7 @@ public sealed class ConvertTests : IDisposable
         { "a marker", "a.yaml", "token: \"\"  # tswap: s1\n", "token@1", "names a value that already has a tswap marker, and a value takes only one: if that marker is wrong, take it out" },
         { "relative", "a.yaml", "mode: fast\n", Typed + "/a.yaml#mode@1", "isn't a suggestion ID (s- and lower-case hex), 'all', or a full location given as its own --convert value" },
         { "no hash", "a.yaml", "mode: fast\n", "/" + Typed + "/a.yaml", "isn't a well-formed full location: it has a location without '#'" },
+        { "a marker, CR only", "a.yaml", "a: 1\rmode: zqcr01  # tswap: s1\rb: 2\r", "mode@1", "names a value that already has a tswap marker" },
         { "undecodable", "a.json", "{\"note\": \"\\ud800\"}", "note@1", "names a value extract can't store" },
     };
 
