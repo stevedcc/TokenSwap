@@ -435,6 +435,7 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
             .. setAsideBlocks.Select(static b => (b.Start, b.End, b.Token)),
         ];
         SafetyNet(content, lineStarts, blockContent, replacedRanges, skipped, unreplaced, lineSpans, reportedSpans);
+        ReportEscaped(content, lineStarts, linesToRemove, replacedRanges, skipped, unreplaced);
         List<SkippedValue> ordered = [.. skipped.OrderBy(static s => s.FirstLine).ThenBy(static s => s.LastLine)
             .ThenBy(static s => s.Token, StringComparer.Ordinal)];
         return new ToCommentReport(string.Join('\n', lines.Where((_, i) => !linesToRemove.Contains(i))), diffs, unreplaced,
@@ -848,6 +849,42 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
             while (j < blockContent.Length && blockContent[j])
                 j++;
             return j - 1;
+        }
+    }
+
+    /// <summary>
+    /// #538: the values spelled with JSON or YAML escapes (<see cref="AddDecodedHits"/>), which no other path looks for:
+    /// reported, never replaced. Whether such text is that value depends on how the file is read (<c>\u0041</c> is an A in
+    /// a double-quoted scalar and six characters in any other). Not reported: one whose text was replaced or removed, and
+    /// one of a token with a report on all its lines. Of overlapping ones the leftmost, then the longest, then the
+    /// ordinally first token (a value a merge set aside last), as <c>redact</c> prefers.
+    /// </summary>
+    private void ReportEscaped(string content, List<int> lineStarts, HashSet<int> removed, List<(int Start, int End)> replacedRanges,
+        List<SkippedValue> skipped, List<UnreplacedLine> unreplaced)
+    {
+        List<ViewHit> hits = [];
+        AddDecodedHits(content, hits);
+        var next = 0;
+        foreach (var (hit, matched, start, end, neighbours) in hits.OrderBy(static h => h.RawStart).ThenByDescending(static h => h.RawEnd)
+                     .ThenBy(static h => IsDiscardedHit(h.Hit)).ThenBy(static h => h.Hit.Name, StringComparer.Ordinal).ThenBy(static h => h.Hit.IsPrevious))
+        {
+            var raw = content.AsSpan(start, end - start);
+            var delimited = neighbours is { } n && TokenBoundary.IsDelimited(n.Text, n.Start, n.Length);
+            if (start < next || (index.IsShortValue(hit) && !delimited))
+                continue;
+            // Written as it is: the other paths see it, except where only an escape beside it sets it apart (in "x\nab12"
+            // they read the n as part of the word).
+            if ((!raw.Contains('\\') || raw.SequenceEqual(matched)) && (!delimited || TokenBoundary.IsDelimited(content, start, end - start)))
+                continue;
+            next = end;
+            var (first, last) = (LineIndex(lineStarts, start), LineIndex(lineStarts, end - 1));
+            var token = hit.IsPrevious ? hit.Name + SecretsDb.PreviousSuffix : hit.Name;
+            if (replacedRanges.Exists(r => r.Start <= start && end <= r.End)
+                || Enumerable.Range(first, last - first + 1).All(removed.Contains)
+                || skipped.Exists(r => r.Token == token && r.FirstLine <= first + 1 && last + 1 <= r.LastLine)
+                || unreplaced.Exists(u => u.Token == token && first == last && u.LineNumber == first + 1))
+                continue;
+            skipped.Add(new SkippedValue(first + 1, last + 1, token, IsDiscardedHit(hit) ? SkippedReason.SetAside : SkippedReason.Escaped));
         }
     }
 
