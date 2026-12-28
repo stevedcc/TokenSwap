@@ -292,6 +292,52 @@ public sealed class RunOutputMatcherTests : IDisposable
     }
 
     /// <summary>#555: two releases inside the same escape.</summary>
+    /// <summary>#539: C9 for an escape applied twice: the release falls inside the value's first escape, at either level.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(6)]
+    public void C13_AfterAReleaseInAnEscapeAppliedTwice_TheRestIsMasked(int cut)
+    {
+        var value = E9 + "-secret-" + Grin;
+        const string Escape = @"\\u00e9", Rest = @"-secret-\\ud83d\\ude00";
+        var forms = Forms((value, "e9"));
+        foreach (var size in new[] { 1, 3, 100 })
+        {
+            var r = new StreamRedactor(forms, [Composite(EmptyIndex(), forms)]);
+            var before = r.ProcessChunk("x " + Escape[..cut]) + r.Release();
+            var after = string.Concat(Pieces(r, Chunks(Escape[cut..] + Rest + " y", size)));
+            var where = Message("C13", $"reads of {size}", cut.ToString(), "e9", "");
+            Assert.True(before == "x " + Escape[..cut], where + "the release didn't print what was held");
+            Assert.True(after == Label("e9") + " y", where + "the rest isn't masked");
+        }
+    }
+
+    /// <summary>#539: every character as itself or as an escape, at random at each level, and cut at random.</summary>
+    [Fact]
+    public void C14_RandomSpellingsAppliedTwice_RandomCuts_Masked()
+    {
+        var random = new Random(539);
+        string Spell(string text) => string.Concat(text.Select(c => random.Next(3) == 0
+            ? $@"\u{(int)c:x4}"
+            : c switch { '\\' => @"\\", '"' => @"\""", '\n' => @"\n", _ => c.ToString() }));
+        foreach (var value in new[] { Tok, L2, L3 })
+        {
+            var forms = Forms((value, "v"));
+            for (var i = 0; i < 300; i++)
+            {
+                var text = "x=" + Spell(Spell(value)) + " y";
+                List<string> chunks = [];
+                for (var at = 0; at < text.Length; at += chunks[^1].Length)
+                    chunks.Add(text.Substring(at, Math.Min(random.Next(1, 12), text.Length - at)));
+                var r = new StreamRedactor(forms, [Composite(EmptyIndex(), forms)]);
+                Assert.True(string.Concat(Pieces(r, chunks)) == "x=" + Label("v") + " y",
+                    Message("C14", "random", i.ToString(), "v", "the output is not the expected masking"));
+            }
+        }
+    }
+
     [Fact]
     public void C10_ASecondReleaseInTheSameEscape_TheRestIsMasked()
     {
@@ -454,10 +500,24 @@ public sealed class RunOutputMatcherTests : IDisposable
         ("R12d", "l2", @"y: ""caf\xe9-sec\" + CR + LF + "    " + @"ret-\U0001F600""", @"y: ""[REDACTED: l2]"""),
     ];
 
+    /// <summary>#539: escapes applied twice.</summary>
+    private static readonly (string Row, string Fixture, string Input, string Expected)[] TwiceRows =
+    [
+        ("D1", "l2", @"j=""{\""k\"":\""caf\\u00e9-secret-\\ud83d\\ude00\""}""", @"j=""{\""k\"":\""[REDACTED: l2]\""}"""), // JSON in JSON
+        ("D2", "l2", @"j=""{\u0022k\u0022:\u0022caf\\u00E9-secret-\\uD83D\\uDE00\u0022}""", @"j=""{\u0022k\u0022:\u0022[REDACTED: l2]\u0022}"""), // as System.Text.Json writes it
+        ("D3", "tok", @"p=\""s3cr\\\""et/va\\\\lue\""", @"p=\""[REDACTED: tok]\"""), // a quote and a backslash, twice
+        ("D4", "tok", @"p=\""s3cr\\u0022et\\/va\\\\lue\""", @"p=\""[REDACTED: tok]\"""),
+        ("D5", "l2", @"y=""caf\\xe9-sec\\\n    ret-\\U0001F600""", @"y=""[REDACTED: l2]"""), // YAML's escaped line break, in JSON
+        ("D6", "l2", @"y: ""caf\\u00e9-sec\" + LF + "    " + @"ret-\\ud83d\\ude00""", @"y: ""[REDACTED: l2]"""), // JSON, in YAML that breaks the line
+        ("D7", "l2", @"j=""caf\u005cu00e9-secret-\u005Cud83d\x5cude00""", @"j=""[REDACTED: l2]"""), // the backslash itself as an escape
+        ("D8", "l2", @"j=""caf\\u00e9-secret-\ud83d\ude00""", @"j=""[REDACTED: l2]"""), // one half twice, the other once
+    ];
+
     /// <summary>Review r1 (GLM I1): R12 as a PTY prints a child's CR LF escaped break, CR CR LF (built from R12's input).</summary>
     private static readonly (string Row, string Fixture, string Input, string Expected)[] AllSplitRows =
     [
         .. SplitRows,
+        .. TwiceRows,
         ("R12e", "l2", SplitRows.Single(r => r.Row == "R12").Input.Replace(LF, CR + CR + LF), SplitRows.Single(r => r.Row == "R12").Expected),
         // Review r2 (MiMo F1): a value with two line breaks, printed through a pipe as a lone-CR escaped break and a CR LF
         // empty line (R13f: only the strict reading masks it), and the same child bytes through ONLCR (R13g: only the

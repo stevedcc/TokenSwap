@@ -183,7 +183,16 @@ public sealed class RunEscapedOutputTests : IDisposable
         new("R19", ["nb"], @"k: ""pass\_word-99""", @"k: ""[REDACTED: nb]"""),
         RunRow("R20", ["v"], @"k: \" + LF + LF, 8000, @"hello world""", @"k: \" + LF + @"[REDACTED: v]"""),
         new("N1", ["sv"], @"x=""xab\/cd""", @"x=""xab\/cd""", IsN: true),
-        new("N2", ["l2"], @"caf\\u00e9-secret-\\ud83d\\ude00", @"caf\\u00e9-secret-\\ud83d\\ude00", IsN: true),
+        // #539: escapes applied twice are decoded twice; three times stays a limit (N2).
+        new("D1", ["l2"], @"j=""{\""k\"":\""caf\\u00e9-secret-\\ud83d\\ude00\""}""", @"j=""{\""k\"":\""[REDACTED: l2]\""}"""), // JSON in JSON
+        new("D2", ["l2"], @"j=""{\u0022k\u0022:\u0022caf\\u00E9-secret-\\uD83D\\uDE00\u0022}""", @"j=""{\u0022k\u0022:\u0022[REDACTED: l2]\u0022}"""), // as System.Text.Json writes it
+        new("D3", ["tok"], @"p=\""s3cr\\\""et/va\\\\lue\""", @"p=\""[REDACTED: tok]\"""), // a quote and a backslash, twice
+        new("D4", ["tok"], @"p=\""s3cr\\u0022et\\/va\\\\lue\""", @"p=\""[REDACTED: tok]\"""),
+        new("D5", ["l2"], @"y=""caf\\xe9-sec\\\n    ret-\\U0001F600""", @"y=""[REDACTED: l2]"""), // YAML's escaped line break, in JSON
+        new("D6", ["l2"], @"y: ""caf\\u00e9-sec\" + LF + "    " + @"ret-\\ud83d\\ude00""", @"y: ""[REDACTED: l2]"""), // JSON, in YAML that breaks the line
+        new("D7", ["l2"], @"j=""caf\u005cu00e9-secret-\u005Cud83d\x5cude00""", @"j=""[REDACTED: l2]"""), // the backslash itself as an escape
+        new("D8", ["l2"], @"j=""caf\\u00e9-secret-\ud83d\ude00""", @"j=""[REDACTED: l2]"""), // one half twice, the other once
+        new("N2", ["l2"], @"caf\\\\u00e9-secret-\\\\ud83d\\\\ude00", @"caf\\\\u00e9-secret-\\\\ud83d\\\\ude00", IsN: true),
         new("N3", ["l2"], @"caf\u00g9-secret-, \U00110000, \x, C:\Users\q", @"caf\u00g9-secret-, \U00110000, \x, C:\Users\q", IsN: true),
         new("N4", [], @"\ud83d x \ude00 \ude00\ud83d", @"\ud83d x \ude00 \ude00\ud83d", IsN: true),
         new("N5", [], @"\u0041\u0042", @"\u0041\u0042", IsN: true),

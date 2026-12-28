@@ -18,6 +18,13 @@ namespace TswapCli;
 /// state other than a fresh start and no escape in the window, the result is exactly the raw matcher's.
 /// </para>
 /// <para>
+/// #539: a view that itself holds an escape (a JSON string inside a JSON string: <c>\\u00e9</c>) is decoded once more,
+/// and the hits of that inner view are mapped back through both. A state is therefore a pair (<see cref="ViewState"/>):
+/// where the raw text's decoder stands, and where the inner one stands in the outer view. D5's and D8's bounds are the
+/// same: only escapes nobody writes (an escape's own characters escaped as <c>\UXXXXXXXX</c>) or long runs exceed
+/// them, and that throws. Three levels are not decoded.
+/// </para>
+/// <para>
 /// D4: <see cref="PendingFrom"/> is the minimum of the raw matcher's hold and, per start state, the decoded copy's and
 /// the forms' hold over the view up to a trailing incomplete escape, mapped to raw. D5: <see cref="MaxMatchLength"/>
 /// bounds a hit spanning no escaped-break run longer than <see cref="EscapeView.BreakRunLimit"/>. D8: a hit longer
@@ -90,8 +97,8 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
             context.Replace(window, [], allText: true, gated: true);
             return;
         }
-        if (!states.Exists(s => s.State == EscapeState.Start))
-            states.Add((EscapeState.Start, false));
+        if (!states.Exists(s => s.State == ViewState.Start))
+            states.Add((ViewState.Start, false));
         if (states.Count > _maxStartStates)
         {
             context.Clear();
@@ -102,15 +109,15 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         // the window can make them differ, the merged reading (a child's CR LF printed through ONLCR: one break). The
         // text cannot tell which applies, so both are matched: only more masking. The merged view is an extra view of the
         // same start state; the cap counts states, so a window has at most twice the capped number of views.
-        List<(EscapeState State, bool Clamp, bool Merge)> views = [];
+        List<(ViewState State, bool Clamp, bool Merge)> views = [];
         foreach (var (state, clamp) in states)
         {
             views.Add((state, clamp, false));
-            if (MayMerge(window, state))
+            if (MayMerge(window, state.Outer))
                 views.Add((state, clamp, true));
         }
 
-        List<(EscapeState Start, bool Clamp, bool Merge, int[] Codes)> recorded = [];
+        List<DecodedView> recorded = [];
         HashSet<(int Start, int Length, string Label)> reported = [];
         List<StreamMatch> hits = [];
         var allText = true;
@@ -119,46 +126,28 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         {
             foreach (var (state, clamp, merge) in views)
             {
-                var capacity = state.Carried.Length + window.Length;
-                var codes = ArrayPool<int>.Shared.Rent(window.Length + 1);
-                recorded.Add((state, clamp, merge, codes));
-                var view = ArrayPool<char>.Shared.Rent(capacity);
-                var rawStart = ArrayPool<int>.Shared.Rent(capacity);
+                var record = new DecodedView(state, clamp, merge, window.Length);
+                recorded.Add(record);
+                var ordinal = 2 * (recorded.Count - 1);
+                var capacity = state.Outer.Carried.Length + window.Length;
                 var rawEnd = ArrayPool<int>.Shared.Rent(capacity);
+                var view = record.Text = ArrayPool<char>.Shared.Rent(capacity);
+                var rawStart = record.RawStart = ArrayPool<int>.Shared.Rent(capacity);
                 try
                 {
-                    var n = EscapeView.Decode(window, state, view, rawStart, rawEnd, codes.AsSpan(0, window.Length + 1), null, out _, out var stateAllText, merge);
-                    allText &= stateAllText;
-                    hits.Clear();
-                    _copy.FindMatches(view.AsSpan(0, n), hits, recorded.Count - 1);
-                    _forms.FindMatches(view.AsSpan(0, n), hits);
-                    foreach (var hit in hits)
+                    var n = record.Length = EscapeView.Decode(window, state.Outer, view, rawStart, rawEnd,
+                        record.Codes.AsSpan(0, window.Length + 1), null, out _, out var outerAllText, merge);
+                    allText &= outerAllText;
+                    Report(view.AsSpan(0, n), ordinal, rawStart, rawEnd, clamp);
+                    if (state.Inner == EscapeState.Start && !EscapeView.HoldsEscape(view.AsSpan(0, n)))
                     {
-                        var last = hit.Start + hit.Length - 1;
-                        if (hit.Length < 1 || hit.Start < 0 || last >= n)
-                            continue;
-                        var start = rawStart[hit.Start];
-                        if (start < 0)
-                        {
-                            // Begun before the window (D1): a carried character left literal never starts a hit; a unit
-                            // the carried escape completed does only after a Release or Flush, clamped to raw 0.
-                            if (rawEnd[hit.Start] == 0 || !clamp)
-                                continue;
-                            start = 0;
-                        }
-                        var end = rawEnd[last];
-                        if (end <= start)
-                            continue;
-                        if (end - start > MaxMatchLength)
-                            throw new InvalidOperationException(BreakRunMessage); // D8 T1
-                        if (reported.Add((start, end - start, hit.Replacement)))
-                            matches.Add(new StreamMatch(start, end - start, hit.Replacement));
+                        record.ReturnView(); // no inner view: its state is a fresh start everywhere
+                        continue;
                     }
+                    allText &= FindInner(record, view.AsSpan(0, n), ordinal + 1, rawStart, rawEnd);
                 }
                 finally
                 {
-                    ArrayPool<char>.Shared.Return(view, clearArray: true);
-                    ArrayPool<int>.Shared.Return(rawStart, clearArray: true);
                     ArrayPool<int>.Shared.Return(rawEnd, clearArray: true);
                 }
             }
@@ -169,9 +158,68 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         {
             if (!kept)
             {
-                foreach (var (_, _, _, codes) in recorded)
-                    ArrayPool<int>.Shared.Return(codes, clearArray: true);
+                foreach (var record in recorded)
+                    record.Return();
                 context.Clear();
+            }
+        }
+
+        // #539: the view decoded once more; returns whether the inner decoder stood in plain text throughout.
+        bool FindInner(DecodedView record, ReadOnlySpan<char> view, int ordinal, int[] rawStart, int[] rawEnd)
+        {
+            var inner = record.Start.Inner;
+            var capacity = inner.Carried.Length + view.Length;
+            var text = ArrayPool<char>.Shared.Rent(capacity);
+            var start = ArrayPool<int>.Shared.Rent(capacity);
+            var end = ArrayPool<int>.Shared.Rent(capacity);
+            try
+            {
+                var codes = record.InnerCodes = ArrayPool<int>.Shared.Rent(view.Length + 1);
+                var n = EscapeView.Decode(view, inner, text, start, end, codes.AsSpan(0, view.Length + 1), null, out _, out var allInner, record.Merge);
+                for (var i = 0; i < n; i++)
+                {
+                    // The outer view's units to raw characters; what began before the window stays -1, a carried
+                    // character left literal keeps the end 0 (D1).
+                    start[i] = start[i] < 0 ? -1 : rawStart[start[i]];
+                    end[i] = end[i] == 0 ? 0 : rawEnd[end[i] - 1];
+                }
+                Report(text.AsSpan(0, n), ordinal, start, end, record.Clamp);
+                return allInner;
+            }
+            finally
+            {
+                ArrayPool<char>.Shared.Return(text, clearArray: true);
+                ArrayPool<int>.Shared.Return(start, clearArray: true);
+                ArrayPool<int>.Shared.Return(end, clearArray: true);
+            }
+        }
+
+        void Report(ReadOnlySpan<char> view, int ordinal, int[] rawStart, int[] rawEnd, bool clamp)
+        {
+            hits.Clear();
+            _copy.FindMatches(view, hits, ordinal);
+            _forms.FindMatches(view, hits);
+            foreach (var hit in hits)
+            {
+                var last = hit.Start + hit.Length - 1;
+                if (hit.Length < 1 || hit.Start < 0 || last >= view.Length)
+                    continue;
+                var start = rawStart[hit.Start];
+                if (start < 0)
+                {
+                    // Begun before the window (D1): a carried character left literal never starts a hit; a unit
+                    // the carried escape completed does only after a Release or Flush, clamped to raw 0.
+                    if (rawEnd[hit.Start] == 0 || !clamp)
+                        continue;
+                    start = 0;
+                }
+                var end = rawEnd[last];
+                if (end <= start)
+                    continue;
+                if (end - start > MaxMatchLength)
+                    throw new InvalidOperationException(BreakRunMessage); // D8 T1
+                if (reported.Add((start, end - start, hit.Replacement)))
+                    matches.Add(new StreamMatch(start, end - start, hit.Replacement));
             }
         }
     }
@@ -190,26 +238,33 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         }
 
         // A window FindMatches did not see is decoded from a fresh start only.
-        (EscapeState State, bool Merge)[] states = known
+        (ViewState State, bool Merge)[] states = known
             ? [.. context.States.Select(s => (s.Start, s.Merge))]
-            : MayMerge(window, EscapeState.Start) ? [(EscapeState.Start, false), (EscapeState.Start, true)] : [(EscapeState.Start, false)];
+            : MayMerge(window, EscapeState.Start) ? [(ViewState.Start, false), (ViewState.Start, true)] : [(ViewState.Start, false)];
         List<List<(int Start, int End)>> runsPerState = [];
-        foreach (var (state, merge) in states)
+        for (var index = 0; index < states.Length; index++)
         {
-            var capacity = state.Carried.Length + window.Length;
+            var (state, merge) = states[index];
+            var capacity = state.Outer.Carried.Length + window.Length;
             var view = ArrayPool<char>.Shared.Rent(capacity);
             var rawStart = ArrayPool<int>.Shared.Rent(capacity);
             var rawEnd = ArrayPool<int>.Shared.Rent(capacity);
             try
             {
                 List<(int Start, int End)> runs = [];
-                var n = EscapeView.Decode(window, state, view, rawStart, rawEnd, [], runs, out var incompleteFrom, out _, merge);
+                var n = EscapeView.Decode(window, state.Outer, view, rawStart, rawEnd, [], runs, out var incompleteFrom, out _, merge);
                 runsPerState.Add(runs);
                 // D4 step 2: the view of window[..k], k the start of a trailing incomplete escape.
                 var m = n;
                 while (m > 0 && rawStart[m - 1] >= incompleteFrom)
                     m--;
-                var q = Math.Min(_copy.PendingFrom(view.AsSpan(0, m), runsPerState.Count - 1), _forms.PendingFrom(view.AsSpan(0, m)));
+                var q = Math.Min(_copy.PendingFrom(view.AsSpan(0, m), 2 * index), _forms.PendingFrom(view.AsSpan(0, m)));
+                if (state.Inner != EscapeState.Start || EscapeView.HoldsEscape(view.AsSpan(0, m)))
+                {
+                    List<(int Start, int End)> innerRuns = [];
+                    q = Math.Min(q, InnerPendingFrom(view.AsSpan(0, m), state.Inner, 2 * index + 1, merge, innerRuns));
+                    runsPerState.Add([.. innerRuns.Where(r => r.End > r.Start).Select(r => (Math.Max(rawStart[r.Start], 0), rawEnd[r.End - 1]))]);
+                }
                 pending = Math.Min(pending, q >= m ? incompleteFrom : Math.Max(rawStart[q], 0));
             }
             finally
@@ -241,6 +296,29 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         return pending;
     }
 
+    /// <summary>#539: D4 for the view decoded once more: what its hits may still need, as an index into <paramref name="view"/>.</summary>
+    private int InnerPendingFrom(ReadOnlySpan<char> view, EscapeState state, int ordinal, bool merge, List<(int Start, int End)> runs)
+    {
+        var capacity = state.Carried.Length + view.Length;
+        var text = ArrayPool<char>.Shared.Rent(capacity);
+        var start = ArrayPool<int>.Shared.Rent(capacity);
+        var end = ArrayPool<int>.Shared.Rent(capacity);
+        try
+        {
+            var m = EscapeView.Decode(view, state, text, start, end, [], runs, out var incompleteFrom, out _, merge);
+            while (m > 0 && start[m - 1] >= incompleteFrom)
+                m--;
+            var q = Math.Min(_copy.PendingFrom(text.AsSpan(0, m), ordinal), _forms.PendingFrom(text.AsSpan(0, m)));
+            return q >= m ? incompleteFrom : Math.Max(start[q], 0);
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(text, clearArray: true);
+            ArrayPool<int>.Shared.Return(start, clearArray: true);
+            ArrayPool<int>.Shared.Return(end, clearArray: true);
+        }
+    }
+
     /// <summary>
     /// Review r2 (MiMo F1): whether the merged reading of <paramref name="window"/> from <paramref name="state"/> can
     /// differ from the strict one: it needs a CR right after a CR, inside the window or across its start. Otherwise the
@@ -266,23 +344,23 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
     /// Flush resolved it). The flag stays with a state while the stream continues from the start of the window it began
     /// in (#555): the escape it carries is still the one the release cut, and what follows it may arrive in many reads.
     /// </summary>
-    private static List<(EscapeState State, bool Clamp)> CandidateStates(EscapeContext context, ReadOnlySpan<char> window)
+    private static List<(ViewState State, bool Clamp)> CandidateStates(EscapeContext context, ReadOnlySpan<char> window)
     {
-        List<(EscapeState State, bool Clamp)> states = [];
+        List<(ViewState State, bool Clamp)> states = [];
         if (!context.Has || context.AllText)
             return states;
         var previous = context.Text;
-        void Add(int h, bool clamp, List<(EscapeState State, bool Clamp)> states)
+        void Add(int h, bool clamp, List<(ViewState State, bool Clamp)> states)
         {
-            foreach (var (start, startClamp, _, codes) in context.States)
+            foreach (var record in context.States)
             {
-                var state = EscapeView.StateFromCode(previous, start, h, codes[h]);
-                if (state == EscapeState.Start)
+                var state = record.StateAt(previous, h);
+                if (state == ViewState.Start)
                     continue;
                 // Also when this matcher had nothing pending: the redactor may hold the window for a reason of its own (a
                 // plaintext form that could begin there). The price is a mask too many when the output repeats a window
                 // that held a value cut by a release.
-                var clamped = clamp || (h == 0 && startClamp);
+                var clamped = clamp || (h == 0 && record.Clamp);
                 var known = states.Count - 1;
                 while (known >= 0 && states[known].State != state)
                     known--;
@@ -349,15 +427,76 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         _raw.Dispose();
     }
 
+    /// <summary>#539: where the decoder of the raw text stands, and where the decoder of its view (<see cref="Inner"/>) does.</summary>
+    private readonly record struct ViewState(EscapeState Outer, EscapeState Inner)
+    {
+        public static readonly ViewState Start = new(EscapeState.Start, EscapeState.Start);
+    }
+
+    /// <summary>
+    /// One decoding of a window: its start state and the state codes that give the state at any of its characters. The
+    /// view's text and map are kept only when it was decoded once more. All of it is pooled, and returned cleared.
+    /// </summary>
+    private sealed class DecodedView(ViewState start, bool clamp, bool merge, int windowLength)
+    {
+        public ViewState Start { get; } = start;
+        public bool Clamp { get; } = clamp;
+        public bool Merge { get; } = merge;
+        public int[] Codes { get; } = ArrayPool<int>.Shared.Rent(windowLength + 1);
+        public char[]? Text;
+        public int[]? RawStart, InnerCodes;
+        public int Length;
+
+        /// <summary>The pair of states before raw index <paramref name="h"/> of <paramref name="window"/>, the text this decoded.</summary>
+        public ViewState StateAt(string window, int h)
+        {
+            var code = Codes[h];
+            var outer = EscapeView.StateFromCode(window, Start.Outer, h, code);
+            if (InnerCodes is null)
+                return new(outer, EscapeState.Start);
+            // The inner decoder has read the units before h, or before the escape that h is inside of.
+            var before = code == -1 ? int.MinValue : code >= 3 ? code - 3 : h;
+            int low = 0, high = Length;
+            while (low < high)
+            {
+                var middle = (low + high) / 2;
+                if (RawStart![middle] < before)
+                    low = middle + 1;
+                else
+                    high = middle;
+            }
+            return new(outer, EscapeView.StateFromCode(Text.AsSpan(0, Length), Start.Inner, low, InnerCodes[low]));
+        }
+
+        public void ReturnView()
+        {
+            if (Text is not null)
+                ArrayPool<char>.Shared.Return(Text, clearArray: true);
+            if (RawStart is not null)
+                ArrayPool<int>.Shared.Return(RawStart, clearArray: true);
+            Text = null;
+            RawStart = null;
+        }
+
+        public void Return()
+        {
+            ReturnView();
+            if (InnerCodes is not null)
+                ArrayPool<int>.Shared.Return(InnerCodes, clearArray: true);
+            InnerCodes = null;
+            ArrayPool<int>.Shared.Return(Codes, clearArray: true);
+        }
+    }
+
     /// <summary>D3: one thread's previous window, its start states with their state codes, and its last hold.</summary>
     private sealed class EscapeContext
     {
         public string Text = "";
         public bool Has, Gated, AllText = true;
         public int Pending = -1;
-        public List<(EscapeState Start, bool Clamp, bool Merge, int[] Codes)> States = [];
+        public List<DecodedView> States = [];
 
-        public void Replace(ReadOnlySpan<char> window, List<(EscapeState Start, bool Clamp, bool Merge, int[] Codes)> states, bool allText, bool gated)
+        public void Replace(ReadOnlySpan<char> window, List<DecodedView> states, bool allText, bool gated)
         {
             Clear();
             Text = window.ToString();
@@ -369,8 +508,8 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
 
         public void Clear()
         {
-            foreach (var (_, _, _, codes) in States)
-                ArrayPool<int>.Shared.Return(codes, clearArray: true);
+            foreach (var record in States)
+                record.Return();
             States = [];
             Text = "";
             Has = Gated = false;

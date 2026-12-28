@@ -362,7 +362,7 @@ re-serialisers print it with their default options: .NET's `System.Text.Json` (d
 Python's `json.dumps` (`ensure_ascii` on), Go's `encoding/json` (so Helm's `toJson` and kubectl), PHP's `json_encode`,
 JavaScript's `JSON.stringify`, and tswap's own YAML double-quoted spelling. Since 0.3.5 `run` also decodes JSON and
 YAML escapes in the output before matching, for its own values and every fingerprinted value, so another library's
-or option's escaping is masked too, except escapes applied twice (#539) and YAML's line folding and single-quote
+or option's escaping is masked too, applied once or twice, except YAML's line folding and single-quote
 doubling (#543); see Limits, "Escaped output". The spellings above stay as a fast path.
 
 | Output contains | Masked |
@@ -371,7 +371,7 @@ doubling (#543); see Limits, "Escaped output". The spellings above stay as a fas
 | Any other vault value, current or previous, burned included, and since 0.3.3 a value a merge set aside (labelled `x:discarded`; one another secret also holds is labelled with that secret): verbatim, whitespace-stripped, base64 padded, base64url unpadded | yes¹ (a value made only of whitespace: when it arrives in one read, see below) |
 | … base64url with padding | the unpadded core¹; the `=` stay visible |
 | … JSON- or YAML-escaped (any mix of JSON's and YAML's double-quoted escapes, either hex case, surrogate pairs, YAML's escaped line breaks), for `run`'s own values and every fingerprinted value | yes¹ |
-| … base64 with its padding removed; wrapped base64; a re-indented PEM (YAML block); URL or hex encodings; escapes applied twice (a JSON string inside a JSON string, #539); inside a larger base64 blob | no (a later variant-set version) |
+| … base64 with its padding removed; wrapped base64; a re-indented PEM (YAML block); URL or hex encodings; escapes applied three times or more; inside a larger base64 blob | no (a later variant-set version) |
 | … multi-line, through a pipe (line breaks as stored, or all written as `\n`, `\r\n` or a lone `\r`; a value whose own breaks are all one kind is found whatever the output's mix) or a PTY (`\n` printed as `\r\n`), except a value made only of whitespace (see Limits) | yes¹ |
 | Records not fully fingerprinted, or unreadable | no; warned before and after the child |
 | A secret added while the child runs | no (the matcher is built at the start) |
@@ -423,7 +423,8 @@ Limits:
   in the output, and YAML's escaped line breaks, before matching, for its own values and every fingerprinted value.
   Inside an escaped line break, a CR followed by a CR LF is read both ways: as two line breaks (a pipe), and as one
   (a terminal prints a program's CR LF that way); a value found in either reading is masked.
-  Decoding is once only: escapes applied twice (a JSON string inside a JSON string) are not decoded (#539). A
+  Since 0.4.1 escapes applied twice (a JSON string inside a JSON string) are decoded too (#539); applied three times
+  they are not. A
   malformed or unknown escape is left as it is. An escape cut off at the end of the output shows as printed, like
   any incomplete occurrence. A prompt release splits a value like any input wait: the part printed before it stays
   printed, and the rest may show too. When the release falls inside the escape that spells the value's first character,
@@ -503,8 +504,8 @@ only your account can open (`0700`, in `$XDG_RUNTIME_DIR` when that is a folder 
 symlink and not writable by others, else the temporary folder; on Windows an access list for the current user only). tswap
 redacts every form it wrote (plain, quoted, base64 and base64url, and for a multi-line value its
 `\r\n`, `\n` and lone-`\r` forms and the form a terminal prints), and, since 0.3.5, any of them JSON- or
-YAML-escaped as a program re-serialising the file prints it (escapes applied twice and YAML line folding excepted,
-#539, #543), from the output, overwrites the copy with zeros and deletes the folder when the
+YAML-escaped as a program re-serialising the file prints it (escapes applied twice since 0.4.1; YAML line folding excepted,
+#543), from the output, overwrites the copy with zeros and deletes the folder when the
 command ends, also after Ctrl+C, and removes stale folders of crashed runs at the next `run` with a
 file token. Only a copy that is still a plain file with its one name is overwritten: one the command
 replaced with a link (symbolic or hard) or gave a second name is only removed, so tswap never
