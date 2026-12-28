@@ -73,8 +73,10 @@ public static class Apply
             return (filled, applied.Select(r => (r.Name, r.Raw, (IReadOnlyList<string>)r.WrittenForms)).ToList());
         }
 
+        // A lone CR ends a line too, as YAML and check read it: in a file with no other line break, only the first marker was
+        // filled, and nothing said so. It is written back as it was.
         content = content.Replace("\r\n", "\n");
-        var lines = content.Split('\n');
+        var lines = content.Split('\n', '\r');
 
         for (int i = 0; i < lines.Length; i++)
         {
@@ -184,7 +186,13 @@ public static class Apply
             }
         }
 
-        return (string.Join('\n', lines),
+        var text = new System.Text.StringBuilder(content.Length + 64);
+        var at = 0;
+        foreach (var ch in content)
+            if (ch is '\n' or '\r')
+                text.Append(lines[at++]).Append(ch);
+        text.Append(lines[at]);
+        return (text.ToString(),
             applied.Select(r => (r.Name, r.Raw, (IReadOnlyList<string>)r.WrittenForms)).ToList());
     }
 

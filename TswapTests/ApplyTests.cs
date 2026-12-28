@@ -46,6 +46,30 @@ public class ApplyTests
         Assert.Equal(expected, result);
     }
 
+    /// <summary>
+    /// A lone CR ends a line, as YAML and check read it: every marker of a file with no other line break is filled (only the
+    /// first was, with nothing said), each break is kept, and messages count its lines. CRLF still becomes LF.
+    /// </summary>
+    [Theory]
+    [InlineData("a: \"\"  # tswap: s1\rb: \"\"  # tswap: s2\r", "a: \"v1\"  # tswap: s1\rb: \"v2\"  # tswap: s2\r")]
+    [InlineData("x: 1\ra: # tswap: s1\rb: ''  # tswap: s2", "x: 1\ra: \"v1\"  # tswap: s1\rb: 'v2'  # tswap: s2")]
+    [InlineData("a: \"\"  # tswap: s1\r\nx: 1\rb: \"\"  # tswap: s2\n", "a: \"v1\"  # tswap: s1\nx: 1\rb: \"v2\"  # tswap: s2\n")]
+    public void ApplySecrets_LoneCr_EndsALine(string input, string expected)
+    {
+        var db = new SecretsDb(new Dictionary<string, Secret>
+        {
+            ["s1"] = new Secret("v1", TestTime.Fixed, TestTime.Fixed, null, null),
+            ["s2"] = new Secret("v2", TestTime.Fixed, TestTime.Fixed, null, null)
+        });
+
+        var (content, applied) = Apply.ApplySecretsReporting(input, db, null);
+
+        Assert.Equal(expected, content);
+        Assert.Equal(["s1", "s2"], applied.Select(a => a.Name));
+        var missing = Assert.ThrowsAny<Exception>(() => Apply.ApplySecrets("x: 1\ra: \"\"  # tswap: s1\rb: \"\"  # tswap: nosuch", db));
+        Assert.Contains("(line 3)", missing.Message);
+    }
+
     [Fact]
     public void ApplySecrets_MultipleSecrets()
     {

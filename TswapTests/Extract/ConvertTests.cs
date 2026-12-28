@@ -513,6 +513,7 @@ public sealed class ConvertTests : IDisposable
         { "a marker", "a.yaml", "token: \"\"  # tswap: s1\n", "token@1", "names a value that already has a tswap marker, and a value takes only one: if that marker is wrong, take it out" },
         { "relative", "a.yaml", "mode: fast\n", Typed + "/a.yaml#mode@1", "isn't a suggestion ID (s- and lower-case hex), 'all', or a full location given as its own --convert value" },
         { "no hash", "a.yaml", "mode: fast\n", "/" + Typed + "/a.yaml", "isn't a well-formed full location: it has a location without '#'" },
+        { "a marker, CR only", "a.yaml", "a: 1\rmode: zqcr01  # tswap: s1\rb: 2\r", "mode@1", "names a value that already has a tswap marker" },
         { "undecodable", "a.json", "{\"note\": \"\\ud800\"}", "note@1", "names a value extract can't store" },
     };
 
@@ -531,6 +532,23 @@ public sealed class ConvertTests : IDisposable
 
         Assert.True(err.Contains("--convert's value at position 1 " + message, StringComparison.Ordinal), row + ": the message");
         NoValue((1, "", err), row, "S1-zq-json", "S1-zq-ph", "B5D-MARK-env-01");
+    }
+
+    /// <summary>A marker on a later line isn't the value's, whatever YAML line break lies between.</summary>
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r")]
+    [InlineData("\u0085")]
+    [InlineData("\u2028")]
+    [InlineData("\u2029")]
+    public void AMarkerOnTheNextLine_IsNotTheValues(string lineBreak)
+    {
+        var text = "mode: v" + lineBreak + "# tswap: s1\nb: w  # tswap: s2" + lineBreak;
+        var read = YamlScalarReader.Read(text);
+        var entry = new InputEntry("/x/a.yaml", "a.yaml", null, null, false, null, null, null, InputFormat.Yaml, read, text);
+
+        Assert.False(SettingShapes.HoldsMarker(entry, read.Scalars.Single(s => s.Value == "v")));
+        Assert.True(SettingShapes.HoldsMarker(entry, read.Scalars.Single(s => s.Value == "w")));
     }
 
     /// <summary>

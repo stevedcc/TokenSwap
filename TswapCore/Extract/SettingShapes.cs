@@ -438,9 +438,9 @@ public static class SettingShapes
         if (entry.Format is InputFormat.Yaml && entry.YamlText is { } text)
         {
             var end = Math.Max(scalar.End - 1, scalar.Start);
-            var lineEnd = text.IndexOfAny(['\n', '\r'], Math.Min(end, text.Length));
-            var line = text[..(lineEnd < 0 ? text.Length : lineEnd)].Count(c => c == '\n') + 1;
-            var comment = result.Comments.FirstOrDefault(c => c.Line == line && c.Start >= scalar.End);
+            var lineEnd = text.IndexOfAny(['\n', '\r', '\u0085', '\u2028', '\u2029'], Math.Min(end, text.Length));
+            // By position, not by a count of LFs: a lone CR ends a line too, as do YAML 1.1's NEL, LS and PS.
+            var comment = result.Comments.FirstOrDefault(c => c.Start >= scalar.End && (lineEnd < 0 || c.Start < lineEnd));
             if (comment is not null && TswapMarkers.YamlMarker.Match(comment.Text) is { Success: true } m)
                 return m;
         }
