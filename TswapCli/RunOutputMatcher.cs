@@ -272,8 +272,6 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         if (!context.Has || context.AllText)
             return states;
         var previous = context.Text;
-        // Nothing of the previous window was held: a window that starts like it repeats it and doesn't continue it.
-        var held = previous.Length == 0 || context.Pending < previous.Length;
         void Add(int h, bool clamp, List<(EscapeState State, bool Clamp)> states)
         {
             foreach (var (start, startClamp, _, codes) in context.States)
@@ -281,7 +279,10 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
                 var state = EscapeView.StateFromCode(previous, start, h, codes[h]);
                 if (state == EscapeState.Start)
                     continue;
-                var clamped = clamp || (h == 0 && held && startClamp);
+                // Also when this matcher had nothing pending: the redactor may hold the window for a reason of its own (a
+                // plaintext form that could begin there). The price is a mask too many when the output repeats a window
+                // that held a value cut by a release.
+                var clamped = clamp || (h == 0 && startClamp);
                 var known = states.Count - 1;
                 while (known >= 0 && states[known].State != state)
                     known--;

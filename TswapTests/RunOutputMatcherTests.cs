@@ -272,14 +272,23 @@ public sealed class RunOutputMatcherTests : IDisposable
             Message("C11", "2 reads", cut.ToString(), "a8", masked ? "the rest isn't masked" : "the rest is masked: update the docs"));
     }
 
-    /// <summary>#555: output that repeats the text just printed after a masked value isn't that value again.</summary>
+    /// <summary>
+    /// #555, review: the redactor holds the whole window for another form that could begin in it, though this matcher found
+    /// the value complete and nothing pending: the value is still masked when the next read, or the end, resolves it.
+    /// </summary>
     [Fact]
-    public void C12_ARepeatOfTheTextAfterARelease_IsNotMasked()
+    public void C12_AWindowHeldForAnotherForm_IsStillMasked()
     {
-        var forms = Forms(("A", "a1"));
-        var redactor = new StreamRedactor(forms, [Composite(EmptyIndex(), forms)]);
-        var output = redactor.ProcessChunk(@"x \u00") + redactor.Release() + "|" + redactor.ProcessChunk("41 ") + "|" + redactor.ProcessChunk("41 ") + redactor.Flush();
-        Assert.Equal(@"x \u00|" + Label("a1") + " |41 ", output);
+        var forms = Forms(("Abcdefgh", "a8"), ("62cdefghij", "b10"));
+        string[][] ways = [[@"41\u0062cdefgh", " z"], ["41", @"\u0062cdefgh", " z"], [@"41\u0062cdefgh"], [@"41\u0062cdefgh z"]];
+        foreach (var way in ways)
+        {
+            var redactor = new StreamRedactor(forms, [Composite(EmptyIndex(), forms)]);
+            var printed = redactor.ProcessChunk(@"x \u00") + redactor.Release();
+            var output = string.Concat(Pieces(redactor, way));
+            Assert.True(printed == @"x \u00" && output == Label("a8") + (way[^1].EndsWith('z') ? " z" : ""),
+                Message("C12", $"{way.Length} reads", "-", "a8", "the rest isn't masked"));
+        }
     }
 
     /// <summary>#555: two releases inside the same escape.</summary>
