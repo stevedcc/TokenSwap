@@ -173,6 +173,16 @@ public sealed class ElsewhereJsonTests
         Assert.Equal(3, run.Exit);
     }
 
+    /// <summary>#538: escapes are decoded once, so a value escaped twice gives no item (#539).</summary>
+    [Fact]
+    public void AValueEscapedTwice_GivesNoItem()
+    {
+        using var f = new ScanFixture();
+        f.Machine.Ok(Hl, "ingest", "stored");
+        var (items, _) = Scan(f, "{\"note\": \"\\\\u0068unter2-long-value\"}");
+        Assert.DoesNotContain(items, i => i.Reason == ItemReasons.Elsewhere);
+    }
+
     [Fact]
     public void Undecodable_Key()
     {
