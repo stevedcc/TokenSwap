@@ -370,6 +370,7 @@ public sealed class BrokerRedactor
     }
 
     /// <summary>Redacts <paramref name="input"/> into <paramref name="output"/>, holding back <see cref="Window"/> bytes, or more where escapes are near the end (#537).</summary>
+    /// <exception cref="BrokerRedactionException">Escaped line breaks run on further than can be held back: nothing more may be sent.</exception>
     public void Process(ReadOnlySpan<byte> input, Stream output)
     {
         if (input.IsEmpty)
@@ -378,7 +379,7 @@ public sealed class BrokerRedactor
         _carry.CopyTo(data, 0);
         input.CopyTo(data.AsSpan(_carry.Length));
         CryptographicOperations.ZeroMemory(_carry);
-        var safeEnd = Math.Min(data.Length - Window, Escaped.HoldFrom(data, 0)); // a match starting before this fits in data
+        var safeEnd = Math.Min(data.Length - Window, Escaped.HoldFrom(data)); // a match starting before this fits in data
         var i = 0;
         var emitted = 0;
         while (i < safeEnd)
@@ -401,6 +402,8 @@ public sealed class BrokerRedactor
         output.Write(data, emitted, Math.Max(i, emitted) - emitted);
         _carry = data[Math.Max(i, emitted)..];
         CryptographicOperations.ZeroMemory(data);
+        if (_carry.Length > Math.Max(Window, Escaped.MaxHeld))
+            throw new BrokerRedactionException();
     }
 
     /// <summary>Redacts and writes the held-back bytes (the end of the body).</summary>
@@ -445,3 +448,6 @@ public sealed class BrokerRedactor
         _carry = [];
     }
 }
+
+/// <summary>#537: the output can't be redacted (<see cref="BrokerEscapedValue.MaxHeld"/>), so the rest of it must not be sent.</summary>
+public sealed class BrokerRedactionException() : IOException("The output can't be redacted: an escaped line break runs on too long.");

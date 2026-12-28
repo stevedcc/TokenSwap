@@ -136,25 +136,94 @@ public class BrokerEscapedRedactionTests
         Assert.Equal(Emitted(new string('z', Value.Length - 1) + "!"), right);
     }
 
-    /// <summary>Text without escapes near its end is held back by the window alone, and escapes never hold more than the bound.</summary>
+    /// <summary>
+    /// The way back from the end of the data counts what can be read from every index, as reading forward from each does:
+    /// 3,000 random texts of the pieces that matter, each cut short.
+    /// </summary>
     [UnixFact("the broker is Unix only")]
-    public void WhatIsHeldBack_IsBounded()
+    public void WhatIsHeldBack_IsWhatReadingForwardFinds()
+    {
+        string[] pieces = ["\\", "\n", "\r\n", "\r", " ", "\t", "u", "x", "U", "0041", "00000041", "a", "\u00e9", "\U0001F600", "\\u0041", "\\\n   ", "\\\r\n", "\\x4"];
+        var random = new Random(537);
+        var escaped = new BrokerEscapedValue(["abcdef".ToCharArray()]);
+        var held = 0;
+        for (var n = 0; n < 3000; n++)
+        {
+            var bytes = U(string.Concat(Enumerable.Range(0, random.Next(1, 40)).Select(_ => pieces[random.Next(pieces.Length)])));
+            var data = bytes[..random.Next(1, bytes.Length + 1)];
+            var last = Array.LastIndexOf(data, (byte)'\\');
+            var expected = Enumerable.Range(0, last + 1).Where(at => BrokerEscapedValue.CharactersFrom(data, at) < 6).Append(data.Length).First();
+            Assert.True(expected == escaped.HoldFrom(data), $"text {n}: held from {escaped.HoldFrom(data)}, not {expected}");
+            held += expected < data.Length ? 1 : 0;
+        }
+        Assert.InRange(held, 1000, 2999);
+    }
+
+    /// <summary>Text without escapes near its end is held back by the window alone.</summary>
+    [UnixFact("the broker is Unix only")]
+    public void TextWithoutEscapesNearItsEnd_IsHeldBackByTheWindow()
     {
         var redactor = BrokerRedactor.ForSecret(U(Value), null);
         var output = new MemoryStream();
         redactor.Process(U("\\u0041" + new string('x', 1000)), output);
         Assert.Equal(1006 - redactor.Window, output.Length);
+    }
 
-        redactor = BrokerRedactor.ForSecret(U(Value), null);
-        output = new MemoryStream();
-        var input = U("\\\n" + new string(' ', 100_000));
-        foreach (var chunk in input.Chunk(1000))
+    public static TheoryData<string> LongBreaks => new()
+    {
+        "\\\n" + new string(' ', 5000),
+        string.Concat(Enumerable.Repeat("\\\n", 3000)),
+        string.Concat(Enumerable.Repeat("\\\r\n\t", 2000)),
+    };
+
+    /// <summary>
+    /// An escaped line break longer than can be held back, inside the value: masked when it arrives whole; cut anywhere, it
+    /// is masked or the output stops before the value's start, never printed. With no value there, it stops all the same.
+    /// </summary>
+    [UnixTheory("the broker is Unix only")]
+    [MemberData(nameof(LongBreaks))]
+    public async Task ALongEscapedLineBreak_StopsTheOutput_RatherThanPrintTheValue(string gap)
+    {
+        var input = U("k: \"Kv8/mo" + gap + "th\\\"Rain-27\"\n");
+        Assert.Equal("k: \"[REDACTED]\"\n", Through(Value, [input]));
+
+        var (masked, stopped) = (0, 0);
+        for (var cut = 1; cut < input.Length; cut += cut is < 20 or > 4200 and < 4400 ? 1 : 97)
         {
-            var before = output.Length;
-            redactor.Process(chunk, output);
-            Assert.True(output.Length >= before);
+            byte[][] chunks = [input[..cut], input[cut..]];
+            var redactor = BrokerRedactor.ForSecret(U(Value), null);
+            var output = new MemoryStream();
+            try
+            {
+                foreach (var chunk in chunks)
+                    redactor.Process(chunk, output);
+                redactor.Flush(output);
+                Assert.True("k: \"[REDACTED]\"\n" == Encoding.UTF8.GetString(output.ToArray()), $"cut at {cut}: not masked");
+                masked++;
+            }
+            catch (BrokerRedactionException)
+            {
+                Assert.True("k: \"".StartsWith(Encoding.UTF8.GetString(output.ToArray()), StringComparison.Ordinal), $"cut at {cut}: part of the value is out");
+                stopped++;
+            }
+            var template = await ThroughTemplate(Value, chunks);
+            Assert.True(template == "k: \"[REDACTED]\"\n" || "k: \"".StartsWith(template, StringComparison.Ordinal), $"cut at {cut}: template output isn't masked");
         }
-        Assert.Equal(input.Length - redactor.Window, output.Length);
-        Assert.Equal(Value.Length * 10 + BrokerEscapedValue.MaxFoldBytes, redactor.Escaped.MaxHeld);
+        Assert.True(masked > 0 && stopped > 0, $"{masked} masked, {stopped} stopped");
+
+        var other = BrokerRedactor.ForSecret(U(Value), null);
+        Assert.Throws<BrokerRedactionException>(() => other.Process(U("nothing" + gap), new MemoryStream()));
+    }
+
+    /// <summary>A byte that isn't UTF-8 is no character of a value that holds U+FFFD.</summary>
+    [UnixFact("the broker is Unix only")]
+    public void AnInvalidByte_IsNotAReplacementCharacter()
+    {
+        byte[] input = [.. U(@"\u0061b"), 0xff, .. U("cdefgh")];
+        var redactor = BrokerRedactor.ForSecret(U("ab\uFFFDcdefgh"), null);
+        var output = new MemoryStream();
+        redactor.Process(input, output);
+        redactor.Flush(output);
+        Assert.Equal(input, output.ToArray());
     }
 }

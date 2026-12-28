@@ -25,6 +25,7 @@ public sealed class BrokerTemplateOutput
     private readonly bool[] _firstByte = new bool[256];
     private readonly List<BrokerEscapedValue> _escaped = [];
     private readonly int _window;
+    private readonly int _maxHeld;
     private readonly long _max;
     private readonly Func<BrokerOutputKind, ReadOnlyMemory<byte>, ValueTask> _emit;
     private byte[] _carry = [];
@@ -50,6 +51,7 @@ public sealed class BrokerTemplateOutput
         foreach (var f in _forms)
             BrokerRedactor.MarkFirstBytes(f, _firstByte);
         _window = _forms.Length == 0 ? 0 : _forms[0].Length - 1;
+        _maxHeld = _escaped.Select(static e => e.MaxHeld).Append(_window).Max();
         _max = maxBytes;
         _emit = emit;
     }
@@ -60,7 +62,7 @@ public sealed class BrokerTemplateOutput
     /// <summary>Bytes passed on (after redaction, at most the limit).</summary>
     public long BytesOut { get; private set; }
 
-    /// <summary>True when output was cut at the limit.</summary>
+    /// <summary>True when output was cut: at the limit, or where it could no longer be redacted (#537).</summary>
     public bool Truncated { get; private set; }
 
     /// <summary>Takes a chunk the child wrote to <paramref name="kind"/>.</summary>
@@ -79,7 +81,7 @@ public sealed class BrokerTemplateOutput
 
         var safeEnd = data.Length - _window; // a match starting before this fits in data
         foreach (var escaped in _escaped)
-            safeEnd = Math.Min(safeEnd, escaped.HoldFrom(data, 0));
+            safeEnd = Math.Min(safeEnd, escaped.HoldFrom(data));
         var i = 0;
         var emitted = 0;
         while (i < safeEnd && !Truncated)
@@ -98,6 +100,7 @@ public sealed class BrokerTemplateOutput
         var keepFrom = Math.Max(Math.Max(i, emitted), safeEnd < 0 ? 0 : Math.Min(safeEnd, data.Length));
         if (!Truncated)
             await EmitRunsAsync(data, kinds, emitted, keepFrom).ConfigureAwait(false);
+        Truncated |= data.Length - keepFrom > _maxHeld; // #537: an escaped line break runs on further than can be held back: cut there
         if (Truncated)
         {
             // The cut: the held-back window is dropped, never flushed.

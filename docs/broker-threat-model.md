@@ -65,9 +65,12 @@ form of a long value is the longest; each form's spelling with every line break 
 as a form), so a stream of small
 pieces (server-sent events from a model API, a progress feed) reaches the client up to that many
 bytes late: each piece arrives once more data follows it, or at the end. Where the output holds backslash escapes near
-its end, more is held back: as many characters as the value has, up to ten bytes each, and up to 4 KiB more for YAML's
-escaped line breaks and their indentation. How much depends on the output and the value's length only, never on whether
-the output matches the value so far, so a delay confirms no part of a guess. Response headers are
+its end, more is held back: as many characters as the value has in its longest Unicode spelling (a line break counting
+as two), up to ten bytes each, and up to 4 KiB more for YAML's escaped line breaks and their indentation. How much
+depends on the output and that length only, never on whether the output matches the value so far, so a delay confirms no
+part of a guess. An escaped line break that runs on further than that can't be redacted, so the output stops there,
+whatever it holds: the connection is cut (`reason=unredactable`), and a template's output is reported as truncated. No
+JSON or YAML emitter writes one. Response headers are
 never held back. A response with any `Content-Encoding` other than
 `identity` can't be redacted, so it fails closed: `502`, the body is not forwarded, and it is
 logged (the broker asks every upstream for `Accept-Encoding: identity`).

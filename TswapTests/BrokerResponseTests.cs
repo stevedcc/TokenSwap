@@ -152,6 +152,32 @@ public class BrokerResponseTests : IAsyncLifetime
         Assert.Equal("identity", Assert.Single(_up.Hits).Header("Accept-Encoding"));
     }
 
+    /// <summary>#537: a body that can't be redacted any further (an endless escaped line break) is cut, not passed on.</summary>
+    [UnixFact]
+    public async Task ABodyThatCantBeRedacted_IsCut()
+    {
+        _up.Respond = async (http, _) =>
+        {
+            await http.Response.WriteAsync("start " + Secret[..4] + "\\\n" + new string(' ', 20_000));
+            await http.Response.Body.FlushAsync();
+            await http.Response.WriteAsync(Secret[4..] + " end");
+        };
+
+        string response;
+        try
+        {
+            response = await _h.GetAsync("lane1", "/bearer/fold");
+        }
+        catch (IOException)
+        {
+            response = "";
+        }
+
+        Assert.DoesNotContain(Secret[..4], response);
+        Assert.DoesNotContain(Secret[4..], response);
+        Assert.Contains("reason=unredactable", _h.LogText.ToString());
+    }
+
     [UnixFact]
     public async Task IdentityContentEncoding_Passes()
     {

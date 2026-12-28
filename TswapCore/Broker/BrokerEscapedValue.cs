@@ -20,6 +20,9 @@ internal sealed class BrokerEscapedValue
     /// <summary>The longest escape: <c>\UXXXXXXXX</c>.</summary>
     private const int MaxEscape = 10;
 
+    /// <summary>More than <see cref="MaxEscape"/>, so an index and every index one step after it have places of their own.</summary>
+    private const int Ring = 16;
+
     /// <summary>Bytes of escaped line breaks and their indentation held back at most, over the longest spelling without them.</summary>
     internal const int MaxFoldBytes = 4096;
 
@@ -47,7 +50,7 @@ internal sealed class BrokerEscapedValue
         }
     }
 
-    /// <summary>The most bytes held back (<see cref="HoldFrom"/>).</summary>
+    /// <summary>The most bytes held back (<see cref="HoldFrom"/>); output that needs more is stopped.</summary>
     internal int MaxHeld => _units == 0 ? 0 : _units * MaxEscape + MaxFoldBytes;
 
     /// <summary>The bytes of the longest match of the value at <paramref name="at"/>, or 0; one that runs past the end is none.</summary>
@@ -89,26 +92,52 @@ internal sealed class BrokerEscapedValue
     }
 
     /// <summary>
-    /// The first index of <paramref name="data"/>, at or after <paramref name="from"/>, where a match could start that
-    /// the data doesn't hold whole; its length when there is none. Only escapes are looked at: a spelling without any is
-    /// one of the redactor's forms, which its window holds. Nothing more than <see cref="MaxHeld"/> bytes from the end is held.
+    /// The first index of <paramref name="data"/> where a match could start that the data doesn't hold whole, or its length
+    /// when there is none: where fewer characters than the value has can be read before the end. Only escapes are looked
+    /// at: a spelling without any is one of the redactor's forms, which its window holds. When more than
+    /// <see cref="MaxHeld"/> bytes would be held, the output can't be redacted and the caller must stop it.
     /// </summary>
-    public int HoldFrom(ReadOnlySpan<byte> data, int from)
+    public int HoldFrom(ReadOnlySpan<byte> data)
     {
-        if (_units == 0)
+        var lastEscape = _units == 0 ? -1 : data.LastIndexOf((byte)'\\');
+        if (lastEscape < 0)
             return data.Length;
-        var lastEscape = data.LastIndexOf((byte)'\\');
-        // Without an escaped line break a match is at most the longest escape for every character.
-        var tail = data[Math.Max(0, data.Length - MaxHeld)..];
-        var held = tail.IndexOf("\\\n"u8) >= 0 || tail.IndexOf("\\\r"u8) >= 0 ? MaxHeld : _units * MaxEscape;
-        for (var i = Math.Max(from, data.Length - held); i <= lastEscape; i++)
+        // From the end back: how many characters can be read from each index, plainly and inside an escaped line break,
+        // is one step more than from the index that step leads to. No step is longer than an escape, so once that many
+        // indexes in a row have enough, every earlier one has.
+        Span<int> plain = stackalloc int[Ring], inBreak = stackalloc int[Ring];
+        plain.Clear();
+        inBreak.Clear();
+        var hold = data.Length;
+        var enough = 0;
+        for (var i = data.Length - 1; i >= 0 && enough < MaxEscape; i--)
         {
-            var reader = new Reader(data, i);
-            for (var n = 0; n < _units; n++)
-                if (!reader.Next(out _, out _))
-                    return i;
+            int Count(bool startInBreak, ReadOnlySpan<byte> data, ReadOnlySpan<int> plain, ReadOnlySpan<int> inBreak)
+            {
+                var reader = new Reader(data, i, startInBreak);
+                var step = reader.Step(out _, out _);
+                if (step == ReadStep.Incomplete)
+                    return 0;
+                var rest = reader.Position == data.Length ? 0 : (reader.InBreak ? inBreak : plain)[reader.Position % Ring];
+                return Math.Min(_units, rest + (step == ReadStep.Character ? 1 : 0));
+            }
+            var (a, b) = (Count(false, data, plain, inBreak), Count(true, data, plain, inBreak));
+            (plain[i % Ring], inBreak[i % Ring]) = (a, b);
+            enough = a == _units && b == _units ? enough + 1 : 0;
+            if (a < _units && i <= lastEscape)
+                hold = i;
         }
-        return data.Length;
+        return hold;
+    }
+
+    /// <summary>For tests: how many characters can be read from <paramref name="at"/> before the data ends.</summary>
+    internal static int CharactersFrom(ReadOnlySpan<byte> data, int at)
+    {
+        var reader = new Reader(data, at);
+        var n = 0;
+        while (reader.Next(out _, out _))
+            n++;
+        return n;
     }
 
     public void Clear()
@@ -124,54 +153,68 @@ internal sealed class BrokerEscapedValue
         _ => 0,
     };
 
+    private enum ReadStep { Character, Skipped, Incomplete }
+
     /// <summary>Reads the data one decoded character at a time.</summary>
-    private ref struct Reader(ReadOnlySpan<byte> data, int at)
+    private ref struct Reader(ReadOnlySpan<byte> data, int at, bool inBreak = false)
     {
         private readonly ReadOnlySpan<byte> _data = data;
-        private bool _inBreak; // after an escaped line break: indentation is dropped, each further break is an empty line
 
         /// <summary>The first byte not read.</summary>
         public int Position { get; private set; } = at;
 
-        /// <summary>
-        /// The next character (<paramref name="low"/>: its low surrogate when one spelling gives both, else 0). False when
-        /// the data ends before it is whole. A backslash that starts no escape is itself; so is a byte that isn't UTF-8.
-        /// </summary>
+        /// <summary>After an escaped line break: indentation is dropped, and each further line break is an empty line.</summary>
+        public bool InBreak { get; private set; } = inBreak;
+
+        /// <summary>The next character, or false when the data ends before it is whole (<see cref="Step"/>).</summary>
         public bool Next(out char unit, out char low)
         {
-            (unit, low) = ('\0', '\0');
-            while (Position < _data.Length)
+            while (true)
             {
-                var c = _data[Position];
-                if (_inBreak && (c is (byte)' ' or (byte)'\t'))
-                {
-                    Position++;
-                    continue;
-                }
-                if (_inBreak && (c is (byte)'\r' or (byte)'\n'))
-                {
-                    unit = '\n';
-                    SkipBreak();
-                    return true;
-                }
-                if (c != '\\')
-                {
-                    _inBreak = false;
-                    return Literal(out unit, out low);
-                }
-                if (Position + 1 == _data.Length)
-                    return false;
-                if (_data[Position + 1] is (byte)'\r' or (byte)'\n')
-                {
-                    Position++;
-                    SkipBreak();
-                    _inBreak = true;
-                    continue;
-                }
-                _inBreak = false;
-                return Escape(out unit, out low);
+                var step = Step(out unit, out low);
+                if (step != ReadStep.Skipped)
+                    return step == ReadStep.Character;
             }
-            return false;
+        }
+
+        /// <summary>
+        /// One step of at most <see cref="MaxEscape"/> bytes: a character (<paramref name="low"/>: its low surrogate when
+        /// one spelling gives both, else 0), or bytes that spell none. A backslash that starts no escape is itself; a byte
+        /// that isn't UTF-8 is a character no value has (a high surrogate followed by none).
+        /// </summary>
+        public ReadStep Step(out char unit, out char low)
+        {
+            (unit, low) = ('\0', '\0');
+            if (Position >= _data.Length)
+                return ReadStep.Incomplete;
+            var c = _data[Position];
+            if (InBreak && (c is (byte)' ' or (byte)'\t'))
+            {
+                Position++;
+                return ReadStep.Skipped;
+            }
+            if (InBreak && (c is (byte)'\r' or (byte)'\n'))
+            {
+                unit = '\n';
+                SkipBreak();
+                return ReadStep.Character;
+            }
+            if (c != '\\')
+            {
+                InBreak = false;
+                return Literal(out unit, out low) ? ReadStep.Character : ReadStep.Incomplete;
+            }
+            if (Position + 1 == _data.Length)
+                return ReadStep.Incomplete;
+            if (_data[Position + 1] is (byte)'\r' or (byte)'\n')
+            {
+                Position++;
+                SkipBreak();
+                InBreak = true;
+                return ReadStep.Skipped;
+            }
+            InBreak = false;
+            return Escape(out unit, out low) ? ReadStep.Character : ReadStep.Incomplete;
         }
 
         private void SkipBreak() =>
@@ -184,7 +227,10 @@ internal sealed class BrokerEscapedValue
             if (status is OperationStatus.NeedMoreData)
                 return false;
             Position += read;
-            Split(status is OperationStatus.Done ? rune.Value : 0xFFFD, out unit, out low);
+            if (status is OperationStatus.Done)
+                Split(rune.Value, out unit, out low);
+            else
+                unit = (char)0xD800;
             return true;
         }
 
