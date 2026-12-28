@@ -272,6 +272,16 @@ public sealed class RunOutputMatcherTests : IDisposable
             Message("C11", "2 reads", cut.ToString(), "a8", masked ? "the rest isn't masked" : "the rest is masked: update the docs"));
     }
 
+    /// <summary>#555: output that repeats the text just printed after a masked value isn't that value again.</summary>
+    [Fact]
+    public void C12_ARepeatOfTheTextAfterARelease_IsNotMasked()
+    {
+        var forms = Forms(("A", "a1"));
+        var redactor = new StreamRedactor(forms, [Composite(EmptyIndex(), forms)]);
+        var output = redactor.ProcessChunk(@"x \u00") + redactor.Release() + "|" + redactor.ProcessChunk("41 ") + "|" + redactor.ProcessChunk("41 ") + redactor.Flush();
+        Assert.Equal(@"x \u00|" + Label("a1") + " |41 ", output);
+    }
+
     /// <summary>#555: two releases inside the same escape.</summary>
     [Fact]
     public void C10_ASecondReleaseInTheSameEscape_TheRestIsMasked()
