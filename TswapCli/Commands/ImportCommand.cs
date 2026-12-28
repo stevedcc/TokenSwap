@@ -37,7 +37,7 @@ public sealed class ImportCommand : ICliCommand
         }
         catch (JsonException ex)
         {
-            throw new TswapException($"Export file is not valid JSON: {ex.Message}");
+            throw new TswapException($"Export file is not valid JSON: {Validation.TerminalSafeLine(ex.Message)}");
         }
 
         // A version 1 file (PBKDF2) may have been made with an empty passphrase and still imports; Argon2id has none.
@@ -81,7 +81,7 @@ public sealed class ImportCommand : ICliCommand
             }
             catch (JsonException ex)
             {
-                throw new TswapException($"Export data is corrupted (decrypted payload is not valid JSON): {ex.Message}");
+                throw new TswapException($"Export data is corrupted (decrypted payload is not valid JSON): {Validation.TerminalSafeLine(ex.Message)}");
             }
         }
 

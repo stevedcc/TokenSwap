@@ -2050,7 +2050,7 @@ public sealed partial class SlotCommand : ICliCommand
         }
         catch (System.Text.Json.JsonException ex)
         {
-            throw new TswapException($"{Validation.TerminalSafeLine(path)} is not valid JSON: {ex.Message}");
+            throw new TswapException($"{Validation.TerminalSafeLine(path)} is not valid JSON: {Validation.TerminalSafeLine(ex.Message)}");
         }
 
         if (root is not null && root.ContainsKey(nameof(SlotReceiptFile.ReceiptFormatVersion)))
@@ -2068,7 +2068,7 @@ public sealed partial class SlotCommand : ICliCommand
             }
             catch (System.Text.Json.JsonException ex)
             {
-                throw new TswapException($"{Validation.TerminalSafeLine(path)} is not a valid config.json: {ex.Message}");
+                throw new TswapException($"{Validation.TerminalSafeLine(path)} is not a valid config.json: {Validation.TerminalSafeLine(ex.Message)}");
             }
             if (other?.Keyring is null)
                 throw new TswapException($"{Validation.TerminalSafeLine(path)} has no keyring to merge from.");

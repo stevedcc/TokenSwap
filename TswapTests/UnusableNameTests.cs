@@ -13,9 +13,9 @@ namespace TswapTests;
 /// </summary>
 public sealed class UnusableNameTests : IDisposable
 {
-    private const string BadName = "db\nforged  2026-01-01 00:00\u001b[31m";
+    internal const string BadName = "db\nforged  2026-01-01 00:00\u001b[31m";
     private const string Shown = "db?forged  2026-01-01 00:00?[31m";
-    private const string Value = "Vq7-unusable-name-value-93";
+    internal const string Value = "Vq7-unusable-name-value-93";
 
     private readonly FleetMachine _m = new("unusable-names", SimulatedYubiKeyService.WithKeys(SerialA));
     private readonly byte[] _vaultKey;
@@ -25,14 +25,16 @@ public sealed class UnusableNameTests : IDisposable
     public void Dispose() => _m.Dispose();
 
     /// <summary>Stores the value under <paramref name="name"/> as an older import did, without a check.</summary>
-    private void Plant(string name, DateTime? burnedAt = null)
+    private void Plant(string name, DateTime? burnedAt = null) => Plant(_m, _vaultKey, name, burnedAt);
+
+    internal static void Plant(FleetMachine m, byte[] vaultKey, string name, DateTime? burnedAt = null)
     {
-        using var writer = new VaultWriter(new RecordVaultStore(_m.Dir, warnings: TextWriter.Null), _vaultKey, TextWriter.Null);
+        using var writer = new VaultWriter(new RecordVaultStore(m.Dir, warnings: TextWriter.Null), vaultKey, TextWriter.Null);
         writer.SetValue(name, Value, TestTime.Fixed, importedBurnAt: burnedAt, importedBurnReason: burnedAt is null ? null : "seen");
         writer.Commit();
     }
 
-    private static void AssertOneLine(string text)
+    internal static void AssertOneLine(string text)
     {
         Assert.DoesNotContain("\u001b", text, StringComparison.Ordinal); // the default comparison ignores control characters (#480)
         Assert.DoesNotContain(text.Split('\n'), l => l.StartsWith("forged", StringComparison.Ordinal));
@@ -153,20 +155,51 @@ public sealed class UnusableNameTests : IDisposable
         Assert.Equal($"key: {Value}\n", File.ReadAllText(file));
     }
 
+    /// <summary>Nothing is replaced here, so the refusal above doesn't apply: the warning names the secret.</summary>
     [Fact]
-    public void Extract_StoresTheValueUnderANewName()
+    public void ToComment_WarnsOnOneLine_WhenItLeavesTheValueInPlace()
     {
         Plant(BadName);
         var file = _m.PathOf("a.yaml");
-        File.WriteAllText(file, $"token: {Value}\n");
+        File.WriteAllText(file, $"key: {Value} trailing\n");
 
-        _m.Sudo = false; // extract refuses elevation
-        var stdout = _m.Ok("", "extract", file);
-        _m.Sudo = true;
+        var (exit, stdout, stderr) = _m.Run("", "tocomment", file);
 
-        Assert.Equal("token: \"\"  # tswap: a-token:plain\n", File.ReadAllText(file));
-        Assert.Equal(Value, _m.Get("a-token"));
-        AssertOneLine(stdout);
+        Assert.Equal(0, exit);
+        Assert.Contains($"the value of '{Shown}' (or an encoded form of it) was left in place", stderr);
+        AssertOneLine(stdout + stderr);
+    }
+
+    [Fact]
+    public void Delete_OfADamagedRecord_IsRefusedOnOneLine()
+    {
+        Plant(BadName);
+        File.WriteAllBytes(RecordFile(_m, _vaultKey, BadName), [1, 2, 3, 4, 5, 6, 7, 8]);
+
+        var (exit, _, stderr) = _m.Run("", "delete", BadName);
+
+        Assert.Equal(1, exit);
+        Assert.Contains($"The record holding '{Shown}'", stderr);
+        AssertOneLine(stderr);
+    }
+
+    /// <summary>#482: the text of a file error is the system's, with the path as given.</summary>
+    [UnixNonRootFact]
+    public void AFileThatCannotBeRead_IsNamedOnOneLine()
+    {
+        var file = _m.PathOf("no\nforged\u001b[31m");
+        File.WriteAllText(file, "x");
+#pragma warning disable CA1416 // skipped on Windows
+        File.SetUnixFileMode(file, UnixFileMode.None);
+#pragma warning restore CA1416
+
+        foreach (var command in new[] { "redact", "apply", "tocomment", "import" })
+        {
+            var (exit, _, stderr) = _m.Run("pass\n", command, file);
+            Assert.Equal(1, exit);
+            Assert.Contains("no?forged?[31m", stderr);
+            AssertOneLine(stderr);
+        }
     }
 
     /// <summary>#458 item 1: burn takes any text as its reason, without sudo.</summary>
@@ -226,4 +259,27 @@ public sealed class UnusableNameTests : IDisposable
     [Fact]
     public void AnUnreadableRecordsName_IsPrintedOnOneLine() =>
         Assert.Contains(Shown, new UnreadableRecordException(BadName, "file", "damaged").Message);
+}
+
+/// <summary>#459 for <c>extract</c>, apart: a proved user namespace is a static seam.</summary>
+[Collection(StaticSeamCollection.Name)]
+public sealed class UnusableNameExtractTests
+{
+    [Fact]
+    public void Extract_StoresTheValueUnderANewName()
+    {
+        using var seams = new Extract.RulesSeams(Extract.RulesSeams.Fake(new Extract.FakeRulesFileSystem()));
+        using var m = new FleetMachine("unusable-names-extract", SimulatedYubiKeyService.WithKeys(SerialA));
+        UnusableNameTests.Plant(m, VaultKey(m, InitRecordVault(m)), UnusableNameTests.BadName);
+        var file = m.PathOf("a.yaml");
+        File.WriteAllText(file, $"token: {UnusableNameTests.Value}\n");
+
+        m.Sudo = false; // extract refuses elevation
+        var stdout = m.Ok("", "extract", file);
+        m.Sudo = true;
+
+        Assert.Equal("token: \"\"  # tswap: a-token:plain\n", File.ReadAllText(file));
+        Assert.Equal(UnusableNameTests.Value, m.Get("a-token"));
+        UnusableNameTests.AssertOneLine(stdout);
+    }
 }

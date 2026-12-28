@@ -387,7 +387,7 @@ public record SecretsDb(Dictionary<string, Secret> Secrets) : ISecretLookup
     /// (hashed name), shared with <see cref="VaultView"/>, so every command names the file alike.
     /// </summary>
     public static string UnreadableRecordText(string name, string file) =>
-        $"The record holding '{name}' ({file}) can't be read: it is damaged, truncated, or still being synced. " +
+        $"The record holding '{Validation.Printable(name)}' ({file}) can't be read: it is damaged, truncated, or still being synced. " +
         "Restore that file from a backup or another copy, or wait for the sync to finish; nothing was changed.";
 }
 

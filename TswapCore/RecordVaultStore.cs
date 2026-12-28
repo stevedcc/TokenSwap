@@ -1030,7 +1030,7 @@ public sealed partial class RecordVaultStore : IFileVaultStore
                 WarnNewerLineage(fileName, _warnings);
             var reason = $"its copies can't be merged ({ex.Message})";
             throw new UnreadableRecordException(name, fileName, reason,
-                $"The record of '{name}' can't be read: {reason}. Remove the damaged conflicted copy.");
+                $"The record of '{Validation.Printable(name)}' can't be read: {reason}. Remove the damaged conflicted copy.");
         }
         // Brief T60 (#312), Task 4: a copy whose current version became a new entry gets the conflict warning, not a note.
         var newEntries = CreatedEntries(inputs.Select(i => i.Item1.Extensions), merged.Metadata.Extensions);
@@ -2708,7 +2708,7 @@ public sealed partial class RecordVaultStore : IFileVaultStore
     }
 
     private static TswapException Unreadable(string name, string fileName) => new(
-        $"The record holding '{name}' ({fileName}) can't be read: it is damaged, truncated, or still being synced. " +
+        $"The record holding '{Validation.Printable(name)}' ({fileName}) can't be read: it is damaged, truncated, or still being synced. " +
         "Restore that file from a backup or another copy, or wait for the sync to finish; nothing was changed.");
 
     /// <summary>
