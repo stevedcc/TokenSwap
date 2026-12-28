@@ -143,7 +143,7 @@ public sealed class OwnerDecidedExamplesTests(ITestOutputHelper output)
     /// setting thanos.yaml holds it as a substring, so it is never suggested: "(no rule can be printed for this location)"
     /// where it had no target before. Not the target knock-on (no rule is printed on either side).
     /// Round 4 (MiMo M1): it runs on every platform: both notes are decided before any location is printed
-    /// (SettingShapes.cs:237-238), and it passes with full locations refused as on Windows.
+    /// (SettingShapes.cs:237-238), and it passes with no rule line printed, as on Windows.
     /// </summary>
     [Fact]
     public void QuotingAShortValue_HeldInASettingsValue_WithholdsItsRule_AsDecided()
