@@ -156,10 +156,21 @@ public sealed class ElsewhereJsonTests
     {
         using var f = new ScanFixture();
         f.Machine.Ok(Hl, "ingest", "stored");
-        var (items, run) = Scan(f, "{\"note\": \"\\u0068unter2-long-value\\ud800\"}");
+        var (items, run) = Scan(f, "{\"note\": \"\\u0068unter3-long-value\\ud800\"}");
         Assert.Equal([Suspicious(1, "note")], items);
         Assert.Equal(2, run.Exit);
         Assert.Contains("  ? line 1  note", run.Out);
+    }
+
+    /// <summary>#538: a stored value spelled with escapes in a string that can't be decoded is found in the raw text, and named.</summary>
+    [Fact]
+    public void Undecodable_AnEscapedStoredValue_IsElsewhere()
+    {
+        using var f = new ScanFixture();
+        f.Machine.Ok(Hl, "ingest", "stored");
+        var (items, run) = Scan(f, "{\"note\": \"\\u0068unter2-long-value\\ud800\"}");
+        Assert.Equal([Elsewhere(1, "note", "stored")], items);
+        Assert.Equal(3, run.Exit);
     }
 
     [Fact]
