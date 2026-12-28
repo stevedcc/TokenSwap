@@ -39,7 +39,7 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
     /// <c>\r\n</c> left in the output turned into <c>\n</c>. Brief T50a (#398): values are matched on the raw
     /// content and on its line-ending views (T50a), and with every line break written as <c>\n</c>,
     /// <c>\r\n</c> or <c>\r</c> (brief T65, #434) (<see cref="ViewHits"/>), so a value is found whatever its line
-    /// endings and the file's; the raw span is what is replaced.
+    /// endings and the file's; the raw span is what is replaced. #538: a value spelled with JSON or YAML escapes too.
     /// </summary>
     public string Redact(string content)
     {
@@ -51,14 +51,22 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
     public readonly record struct MatchedSpan(int Start, int End, string Token, VariantKind Kind);
 
     /// <summary>Brief B6: the spans <see cref="Redact"/> replaces in <paramref name="content"/>, left to right (its own selection).</summary>
-    public IReadOnlyList<MatchedSpan> Matches(string content) =>
-        [.. Select(content).Values.Select(static s => new MatchedSpan(s.Start, s.End, s.Token, s.Kind))];
+    /// <param name="decodeEscapes">
+    /// False for text that was decoded already (a YAML or JSON scalar's value): #538 decodes once, and a value escaped twice
+    /// is one <c>redact</c> doesn't label (#539).
+    /// </param>
+    public IReadOnlyList<MatchedSpan> Matches(string content, bool decodeEscapes = true) =>
+        [.. Select(content, decodeEscapes: decodeEscapes).Values.Select(static s => new MatchedSpan(s.Start, s.End, s.Token, s.Kind))];
 
     /// <summary>Brief B6: <see cref="Redact"/> with every value version matched anywhere, short ones included: for names (D11).</summary>
     public string RedactName(string text) => Replace(text, Select(text, wholeTokenShortValues: false)).Replace("\r\n", "\n");
 
-    /// <summary>A hit with the text it matched (in its view) and its span in the raw text.</summary>
-    private readonly record struct ViewHit(FingerprintHit Hit, string Text, int RawStart, int RawEnd);
+    /// <summary>
+    /// A hit with the text it matched (in its view) and its span in the raw text. <c>Neighbours</c>: the text and span a
+    /// short value's boundaries are read in when that isn't the raw text (a decoded view, <see cref="AddDecodedHits"/>).
+    /// </summary>
+    private readonly record struct ViewHit(FingerprintHit Hit, string Text, int RawStart, int RawEnd,
+        (string Text, int Start, int Length)? Neighbours = null);
 
     /// <summary>The hits of <paramref name="text"/> itself, each with its own span.</summary>
     private List<ViewHit> RawHits(string text) =>
@@ -119,6 +127,36 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
             if (text.AsSpan(start, end - start).SequenceEqual(hitText))
                 continue;
             hits.Add(new ViewHit(hit, hitText, start, end));
+        }
+    }
+
+    /// <summary>
+    /// #538: the hits of <paramref name="text"/> with JSON's and YAML's double-quoted escapes and YAML's escaped line
+    /// breaks decoded once (<see cref="EscapeView"/>, as <c>run</c> does), in every line-ending view of the decoded text,
+    /// each mapped back to the raw span of its first and last character. Both readings of CR CR LF, where they can differ.
+    /// A short value's neighbours are the decoded ones: in <c>\nab</c> the character before <c>ab</c> is a line feed.
+    /// </summary>
+    private void AddDecodedHits(string text, List<ViewHit> hits)
+    {
+        if (!EscapeView.HoldsEscape(text))
+            return;
+        Decoded(mergeCrCrLf: false);
+        if (text.Contains("\r\r\n", StringComparison.Ordinal))
+            Decoded(mergeCrCrLf: true);
+
+        void Decoded(bool mergeCrCrLf)
+        {
+            var view = new char[text.Length];
+            var rawStart = new int[text.Length];
+            var rawEnd = new int[text.Length];
+            var n = EscapeView.Decode(text, EscapeState.Start, view, rawStart, rawEnd, [], null, out _, out _, mergeCrCrLf);
+            var viewText = new string(view, 0, n);
+            foreach (var (hit, matched, start, end, _) in ViewHits(viewText, anyLineBreak: true))
+            {
+                // One without an escape in it is a raw hit again, with the same span: Entries keeps the first. It is added
+                // all the same: for a short value the escape beside it can decide whether it stands alone.
+                hits.Add(new ViewHit(hit, matched, rawStart[start], rawEnd[end - 1], (viewText, start, end - start)));
+            }
         }
     }
 
@@ -483,7 +521,7 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
     private List<SetAsideOccurrence> DiscardedOccurrences(string text)
     {
         List<SetAsideOccurrence> found = [];
-        foreach (var (hit, matched, rawStart, rawEnd) in RawHits(text))
+        foreach (var (hit, matched, rawStart, rawEnd, _) in RawHits(text))
         {
             if (!IsDiscardedHit(hit) || (index.IsShortValue(hit) && !TokenBoundary.IsDelimited(text, rawStart, rawEnd - rawStart)))
                 continue;
@@ -904,9 +942,10 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
     private List<(Entry Entry, List<(int Start, int End)> Spans)> Entries(string text, List<ViewHit> hits, bool wholeTokenShortValues)
     {
         Dictionary<Entry, List<(int Start, int End)>> byEntry = [];
-        foreach (var (hit, matched, rawStart, rawEnd) in hits)
+        foreach (var (hit, matched, rawStart, rawEnd, neighbours) in hits)
         {
-            if (wholeTokenShortValues && index.IsShortValue(hit) && !TokenBoundary.IsDelimited(text, rawStart, rawEnd - rawStart))
+            if (wholeTokenShortValues && index.IsShortValue(hit)
+                && !(neighbours is { } n ? TokenBoundary.IsDelimited(n.Text, n.Start, n.Length) : TokenBoundary.IsDelimited(text, rawStart, rawEnd - rawStart)))
                 continue;
             var token = hit.IsPrevious ? hit.Name + SecretsDb.PreviousSuffix : hit.Name;
             var entry = new Entry(hit.Length, matched, !hit.IsPrevious && burned.Contains(hit.Name),
@@ -952,11 +991,15 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
     /// Selection for <c>redact</c>: each occurrence's raw span, replaced by its label (short values whole-token
     /// only, brief T30). Overlaps and an entry's previous taken occurrence are checked on raw positions.
     /// </summary>
+    /// <param name="decodeEscapes">#538: whether values spelled with JSON or YAML escapes are found too.</param>
     /// <param name="wholeTokenShortValues">Brief B6 (D11): false for <see cref="RedactName"/>, which matches short values anywhere.</param>
-    private SortedList<int, Span> Select(string text, bool wholeTokenShortValues = true)
+    private SortedList<int, Span> Select(string text, bool wholeTokenShortValues = true, bool decodeEscapes = true)
     {
         SortedList<int, Span> taken = [];
-        foreach (var (entry, spans) in Entries(text, ViewHits(text, anyLineBreak: true), wholeTokenShortValues))
+        var hits = ViewHits(text, anyLineBreak: true);
+        if (decodeEscapes)
+            AddDecodedHits(text, hits);
+        foreach (var (entry, spans) in Entries(text, hits, wholeTokenShortValues))
         {
             var replacement = RedactProcessor.Label(entry.Token, entry.Kind);
             var position = 0;
