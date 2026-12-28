@@ -4,9 +4,10 @@ namespace TswapCore;
 
 /// <summary>
 /// Zeroes a secret buffer that is no longer needed, at the places a test pins: the unlock path's slot payload, slot
-/// private key and <c>KEK_slot</c>, and the payload <see cref="Keyring.MachineSlotWrap"/> encodes.
+/// private key and <c>KEK_slot</c>, the payload <see cref="Keyring.MachineSlotWrap"/> encodes, and what <c>init</c>
+/// and a new slot's wrap are done with.
 /// </summary>
-internal static class ReleasedSecrets
+public static class ReleasedSecrets
 {
     private static readonly AsyncLocal<Action<string, byte[]>?> Observer = new();
 
@@ -15,7 +16,7 @@ internal static class ReleasedSecrets
     /// <paramref name="observer"/> with what the buffer is and the buffer itself, still filled, so a test can keep the
     /// reference and see it zeroed afterwards. Flow-local, so parallel tests don't see each other.
     /// </summary>
-    public static IDisposable Observe(Action<string, byte[]> observer)
+    internal static IDisposable Observe(Action<string, byte[]> observer)
     {
         var previous = Observer.Value;
         Observer.Value = observer;

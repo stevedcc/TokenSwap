@@ -396,12 +396,12 @@ internal static class RecordMigration
                 }
                 finally
                 {
-                    CryptographicOperations.ZeroMemory(keyPair.PrivateKey); // it lives only inside the wrap now
+                    ReleasedSecrets.Zero("new slot private key", keyPair.PrivateKey); // it lives only inside the wrap now
                 }
             }
             finally
             {
-                CryptographicOperations.ZeroMemory(kekSlot);
+                ReleasedSecrets.Zero("new slot KEK_slot", kekSlot);
             }
         }
         var recoverySlotId = RandomNumberGenerator.GetBytes(KeyringFormat.SlotIdSize);

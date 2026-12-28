@@ -1328,7 +1328,7 @@ public sealed partial class SlotCommand : ICliCommand
         finally
         {
             password?.Dispose();
-            CryptographicOperations.ZeroMemory(vaultKey);
+            ReleasedSecrets.Zero("slot add vault key", vaultKey);
         }
 
         var extended = SaveWithNewSlot(ctx, config, keyring, newSlot, password);
@@ -1378,7 +1378,7 @@ public sealed partial class SlotCommand : ICliCommand
         finally
         {
             password?.Dispose();
-            CryptographicOperations.ZeroMemory(vaultKey);
+            ReleasedSecrets.Zero("slot add vault key", vaultKey);
         }
 
         var extended = SaveWithNewSlot(ctx, config, keyring, newSlot, password);
@@ -1508,9 +1508,9 @@ public sealed partial class SlotCommand : ICliCommand
             typed?.Dispose();
             asked?.Dispose();
             if (recoveryKey is not null)
-                CryptographicOperations.ZeroMemory(recoveryKey);
+                ReleasedSecrets.Zero("typed recovery key", recoveryKey);
             if (vaultKey is not null)
-                CryptographicOperations.ZeroMemory(vaultKey);
+                ReleasedSecrets.Zero("slot add vault key", vaultKey);
         }
 
         var extended = keyring with { Slots = [.. keyring.Slots, newSlot] };
@@ -1839,9 +1839,9 @@ public sealed partial class SlotCommand : ICliCommand
             typed?.Dispose();
             askedByUnlock?.Dispose();
             if (recoveryKey is not null)
-                CryptographicOperations.ZeroMemory(recoveryKey);
+                ReleasedSecrets.Zero("typed recovery key", recoveryKey);
             if (vaultKey is not null)
-                CryptographicOperations.ZeroMemory(vaultKey);
+                ReleasedSecrets.Zero("slot add vault key", vaultKey);
         }
     }
 
@@ -2277,7 +2277,7 @@ public sealed partial class SlotCommand : ICliCommand
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(recoveryKey);
+            ReleasedSecrets.Zero("typed recovery key", recoveryKey);
         }
     }
 
