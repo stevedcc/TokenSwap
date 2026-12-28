@@ -590,7 +590,7 @@ public sealed partial class SlotCommand
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             bytes = [];
-            return $"couldn't read {path}: {OneLine(ex.Message)}";
+            return $"couldn't read {Validation.TerminalSafeLine(path)}: {OneLine(ex.Message)}";
         }
     }
 
@@ -605,7 +605,7 @@ public sealed partial class SlotCommand
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return $"couldn't write {path}: {OneLine(ex.Message)}";
+            return $"couldn't write {Validation.TerminalSafeLine(path)}: {OneLine(ex.Message)}";
         }
     }
 

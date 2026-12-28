@@ -11,16 +11,16 @@ namespace TswapCli.Commands;
 public sealed partial class SlotCommand
 {
     internal static string ApproveDeletedLine(string fullPath) =>
-        $"Approve file deleted: {fullPath} (it isn't needed any more; delete any other copies of it).";
+        $"Approve file deleted: {Validation.TerminalSafeLine(fullPath)} (it isn't needed any more; delete any other copies of it).";
 
-    internal static string KeptApproveDeletedLine(string fullPath) => $"Deleted the kept enrolment file: {fullPath}.";
+    internal static string KeptApproveDeletedLine(string fullPath) => $"Deleted the kept enrolment file: {Validation.TerminalSafeLine(fullPath)}.";
 
     internal static string ApproveNotDeletedText(string fullPath, string reason) =>
-        $"Note: couldn't delete the approve file {fullPath} ({reason}). Delete it yourself, and any other copies: it holds the " +
+        $"Note: couldn't delete the approve file {Validation.TerminalSafeLine(fullPath)} ({reason}). Delete it yourself, and any other copies: it holds the " +
         "vault key, wrapped to this machine's slot, and a copy of the vault-password file.";
 
     internal static string ApproveLinkNote(string fullPath, string target) =>
-        $"Note: {fullPath} was a link; only the link was deleted. Delete the file it pointed to yourself: {target}.";
+        $"Note: {Validation.TerminalSafeLine(fullPath)} was a link; only the link was deleted. Delete the file it pointed to yourself: {Validation.TerminalSafeLine(target)}.";
 
     internal static string KeptApproveFolderNote(string folder, string reason) =>
         $"Note: couldn't look in {folder} for kept approve files ({reason}); delete any approve.json in it yourself.";
@@ -154,7 +154,7 @@ public sealed partial class SlotCommand
         static bool Below(string path, string folder) => RecoveryKeyFile.IsInside(path, folder) && !RecoveryKeyFile.IsInside(folder, path);
 
         static TswapException LinksNotFollowed(string path) =>
-            new($"tswap can't follow the links in {path}, so it can't tell where the receipt would go. Nothing was changed. " +
+            new($"tswap can't follow the links in {Validation.TerminalSafeLine(path)}, so it can't tell where the receipt would go. Nothing was changed. " +
                 "Give another place with --receipt <file>.");
     }
 

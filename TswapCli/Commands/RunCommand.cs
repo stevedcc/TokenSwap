@@ -219,14 +219,15 @@ public sealed partial class RunCommand : ICliCommand
                     var source = FullSourcePath(token, filesEnv.CurrentDirectory);
                     if (!bySource.TryGetValue(source, out var content))
                     {
-                        var (text, applied) = Apply.ApplySecretsReporting(ReadSource(token, source), values, ctx.Console.Error, source);
+                        var file = ReadSource(token, source);
+                        var (text, applied) = Apply.ApplySecretsReporting(file.Text, values, ctx.Console.Error, source);
                         foreach (var (name, raw, written) in applied)
                         {
                             Redact(name, raw, written);
                             foreach (var form in values.StoredForms(name))
                                 Redact(name, form, []);
                         }
-                        bySource[source] = content = text;
+                        bySource[source] = content = file.Bom + text;
                     }
                     filled.Add((token, source, content));
                 }
@@ -517,13 +518,13 @@ public sealed partial class RunCommand : ICliCommand
     }
 
     // #474: the token, the path and the OS's message (which names the path) are shown printable ASCII only (R24).
-    private static string ReadSource(string token, string path)
+    private static MarkerFile ReadSource(string token, string path)
     {
         var shown = Validation.Printable(token);
-        string content;
+        MarkerFile content;
         try
         {
-            content = File.ReadAllText(path);
+            content = MarkerFile.Read(path);
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -533,7 +534,7 @@ public sealed partial class RunCommand : ICliCommand
         {
             throw new TswapException($"Can't read '{shown}' ({Validation.Printable(path)}): {Validation.Printable(ex.Message)}");
         }
-        if (!Apply.HasMarkers(content))
+        if (!Apply.HasMarkers(content.Text))
             throw new TswapException(
                 $"'{shown}' has no '# tswap:' markers, so there is nothing to fill: pass the file to the program as it is.");
         return content;

@@ -34,7 +34,7 @@ public sealed class BurnCommand : ICliCommand
 
             if (existing.BurnedAt.HasValue)
             {
-                var originalReason = existing.BurnReason ?? "(no reason given)";
+                var originalReason = BurnedCommand.OneLine(existing.BurnReason ?? "(no reason given)");
                 throw new TswapException($"Secret '{name}' is already burned (since {existing.BurnedAt:yyyy-MM-dd HH:mm}: {originalReason})");
             }
 

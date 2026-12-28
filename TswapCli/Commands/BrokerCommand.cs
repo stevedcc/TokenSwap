@@ -855,7 +855,7 @@ public sealed class BrokerCommand : ICliCommand
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            throw new TswapException($"Can't read the template file {file}: {ex.Message}");
+            throw new TswapException($"Can't read the template file {Validation.TerminalSafeLine(file)}: {Validation.TerminalSafeLine(ex.Message)}");
         }
         BrokerTemplateConfig template;
         try
@@ -865,7 +865,7 @@ public sealed class BrokerCommand : ICliCommand
         }
         catch (System.Text.Json.JsonException ex)
         {
-            throw new TswapException($"The template can't be read: {ex.Message}");
+            throw new TswapException($"The template can't be read: {Validation.TerminalSafeLine(ex.Message)}");
         }
         BrokerPolicy.ValidateName(template.Name, "template");
         using var editLock = BrokerConfigFile.LockForEdit(Owner(ctx), ctx.Env.ConfigDir);

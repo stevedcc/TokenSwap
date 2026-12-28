@@ -14,7 +14,8 @@ public sealed class DeleteCommand : ICliCommand
     {
         var name = CliArgs.Only(args, $"{ctx.Prefix} delete <name>");
 
-        Validation.ValidateName(name);
+        // #459: a name no command accepts any more can still be stored (import didn't check names), and delete is the way
+        // out: such a name is refused only once the vault turns out not to hold it.
         ctx.RequireSudo("delete");
 
         var config = ctx.Storage.LoadConfig();
@@ -32,6 +33,7 @@ public sealed class DeleteCommand : ICliCommand
             if (writer.Find(name) is null)
             {
                 writer.ThrowIfUnreadable(name);
+                Validation.ValidateName(name);
                 throw new TswapException($"Secret '{name}' not found");
             }
 
@@ -44,7 +46,7 @@ public sealed class DeleteCommand : ICliCommand
             writer.Delete(name);
             writer.Commit();
 
-            ctx.Console.Out.WriteLine($"\n✓ Secret '{name}' deleted");
+            ctx.Console.Out.WriteLine($"\n✓ Secret '{Validation.Printable(name)}' deleted");
             if (dropped > 0)
             {
                 var values = dropped == 1 ? "1 value" : $"{dropped} values";

@@ -160,6 +160,7 @@ public sealed class ExtractFieldsTests
         // PR #530 r1 (MiMo M6): the other fields stay, and the note's line and JSON are pinned.
         Assert.Equal(["kind", "plain-type"], record.Edits.Select(e => e.Name));
         var note = Assert.Single(Notes(scan, "consumers-skipped"));
+        Assert.False(note.TryGetProperty("reason", out _)); // #534: only a line break has one
         Assert.Equal(("password", "a-password"), (note.GetProperty("keyPath").GetString(), note.GetProperty("name").GetString()));
         Assert.Contains("  · line 1  password: not recorded in a-password's consumers field (too long, a character a field can't hold, or a stored value in it)",
             scan.Run.Out);
@@ -196,7 +197,11 @@ public sealed class ExtractFieldsTests
         var scan = Run(f, Path.Combine(folder, "a.yaml"));
 
         Assert.False(HasEdit(Assert.Single(scan.Result.Records), ExtractFields.Consumers));
-        Assert.Single(Notes(scan, "consumers-skipped"));
+        // #534: the note says what is wrong with it, not the reasons that don't apply.
+        Assert.Equal("line-break", Assert.Single(Notes(scan, "consumers-skipped")).GetProperty("reason").GetString());
+        Assert.Contains("  · line 1  password: not recorded in a-password's consumers field (a line break in the file's path; the field has one entry per line)",
+            scan.Run.Out, StringComparison.Ordinal);
+        Assert.DoesNotContain("too long, a character", scan.Run.Out, StringComparison.Ordinal);
         Assert.Equal("converted", ScanFixture.Items(scan.Json)[0].GetProperty("action").GetString());
         Assert.Equal(0, scan.Run.Exit);
     }

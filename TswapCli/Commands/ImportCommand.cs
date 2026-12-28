@@ -24,7 +24,7 @@ public sealed class ImportCommand : ICliCommand
         ctx.RequireSudo("import");
 
         if (!File.Exists(path))
-            throw new TswapException($"Export file not found: {path}");
+            throw new TswapException($"Export file not found: {Validation.TerminalSafeLine(path)}");
 
         ctx.Console.Error.Write("Import passphrase: ");
         var passphrase = ctx.Console.ReadPassword(ctx.Console.Error);
@@ -37,7 +37,7 @@ public sealed class ImportCommand : ICliCommand
         }
         catch (JsonException ex)
         {
-            throw new TswapException($"Export file is not valid JSON: {ex.Message}");
+            throw new TswapException($"Export file is not valid JSON: {Validation.TerminalSafeLine(ex.Message)}");
         }
 
         // A version 1 file (PBKDF2) may have been made with an empty passphrase and still imports; Argon2id has none.
@@ -81,7 +81,7 @@ public sealed class ImportCommand : ICliCommand
             }
             catch (JsonException ex)
             {
-                throw new TswapException($"Export data is corrupted (decrypted payload is not valid JSON): {ex.Message}");
+                throw new TswapException($"Export data is corrupted (decrypted payload is not valid JSON): {Validation.TerminalSafeLine(ex.Message)}");
             }
         }
 
@@ -96,14 +96,21 @@ public sealed class ImportCommand : ICliCommand
         var who = FieldWhoSource.Current(ctx, by: null);
         try
         {
-            int imported = 0, skippedExisting = 0, skippedBurned = 0, skippedNul = 0;
+            int imported = 0, skippedExisting = 0, skippedBurned = 0, skippedNul = 0, skippedNames = 0;
             // Brief T73 (D9): each imported secret's value and plain-type, warned about after the commit.
             List<(string Name, string Value, string? PlainType)> written = [];
             foreach (var (name, secret) in exportedDb.Secrets.OrderBy(kv => kv.Key))
             {
+                // #459: a name no command accepts could forge a line in a listing, and no marker or token could use it.
+                if (!Validation.IsName(name))
+                {
+                    ctx.Console.Out.WriteLine($"  ⚠ Skipped '{Validation.Printable(name)}' (not a secret name: 1 to 64 letters, digits, underscores and hyphens)");
+                    skippedNames++;
+                    continue;
+                }
                 if (secret.BurnedAt is not null && !includeBurned)
                 {
-                    ctx.Console.Out.WriteLine($"  ⚠ Skipped '{name}' (was burned in source vault; use --include-burned to import)");
+                    ctx.Console.Out.WriteLine($"  ⚠ Skipped '{Validation.Printable(name)}' (was burned in source vault; use --include-burned to import)");
                     skippedBurned++;
                     continue;
                 }
@@ -111,7 +118,7 @@ public sealed class ImportCommand : ICliCommand
                 ConflictWarnings.ForSecret(ctx, writer.Record(name));
                 if (writer.Find(name) is not null)
                 {
-                    ctx.Console.Out.WriteLine($"  ⚠ Skipped '{name}' (already exists)");
+                    ctx.Console.Out.WriteLine($"  ⚠ Skipped '{Validation.Printable(name)}' (already exists)");
                     skippedExisting++;
                     continue;
                 }
@@ -120,14 +127,14 @@ public sealed class ImportCommand : ICliCommand
                     // System.Text.Json can produce null for non-nullable string properties when the
                     // source JSON has "Value": null or omits the field entirely (e.g. a tampered file).
                     // Treat null the same as NUL: reject rather than propagate a bad value.
-                    ctx.Console.Out.WriteLine($"  ⚠ Skipped '{name}' (value is null or contains a NUL byte — cannot be used as a process argument)");
+                    ctx.Console.Out.WriteLine($"  ⚠ Skipped '{Validation.Printable(name)}' (value is null or contains a NUL byte — cannot be used as a process argument)");
                     skippedNul++;
                     continue;
                 }
                 if (secret.Fields?.FirstOrDefault(f => f.Value is null) is { Key: { } nullField })
                 {
                     // As for a null Value above: a JSON null for a field value is a tampered file, never an unset.
-                    ctx.Console.Out.WriteLine($"  ⚠ Skipped '{name}' (field '{FieldRules.Escape(nullField)}' is null — the export file was altered)");
+                    ctx.Console.Out.WriteLine($"  ⚠ Skipped '{Validation.Printable(name)}' (field '{FieldRules.Escape(nullField)}' is null — the export file was altered)");
                     skippedNul++;
                     continue;
                 }
@@ -146,6 +153,7 @@ public sealed class ImportCommand : ICliCommand
                 PlainTypeWrites.WarnIfNotFitting(ctx, name, plainType, value);
             if (skippedBurned > 0)   ctx.Console.Out.WriteLine($"  Skipped {skippedBurned} burned secret(s)");
             if (skippedExisting > 0) ctx.Console.Out.WriteLine($"  Skipped {skippedExisting} already-existing secret(s)");
+            if (skippedNames > 0)    ctx.Console.Out.WriteLine($"  Skipped {skippedNames} secret(s) whose name isn't a secret name");
             if (skippedNul > 0)      ctx.Console.Out.WriteLine($"  Skipped {skippedNul} secret(s) with null or NUL-byte values, or null fields (re-export from source after fixing values)");
             return 0;
         }
