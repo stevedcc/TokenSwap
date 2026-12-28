@@ -274,12 +274,14 @@ public sealed class UnusableNameExtractTests
         var file = m.PathOf("a.yaml");
         File.WriteAllText(file, $"token: {UnusableNameTests.Value}\n");
 
-        m.Sudo = false; // extract refuses elevation
-        var stdout = m.Ok("", "extract", file);
-        m.Sudo = true;
+        // extract refuses real elevation too, which a Windows CI runner has: as ScanFixture.RunOn does.
+        var console = new FakeConsole("");
+        string[] args = ["extract", file];
+        var exit = TswapCli.CliRunner.Run(m.Context(console, args) with { ElevationLookup = () => false }, args);
+        Assert.True(exit == 0, console.ErrorText);
 
         Assert.Equal("token: \"\"  # tswap: a-token:plain\n", File.ReadAllText(file));
         Assert.Equal(UnusableNameTests.Value, m.Get("a-token"));
-        UnusableNameTests.AssertOneLine(stdout);
+        UnusableNameTests.AssertOneLine(console.OutText);
     }
 }
