@@ -115,8 +115,7 @@ public sealed class ToCommentCommand : ICliCommand
         }
 
         File.WriteAllText(filePath, bom + report.Content);
-        ctx.Console.Error.WriteLine($"
-✓ {changes.Count} line(s) updated in {Validation.TerminalSafeLine(filePath)}");
+        ctx.Console.Error.WriteLine($"\n✓ {changes.Count} line(s) updated in {Validation.TerminalSafeLine(filePath)}");
         return 0;
     }
 
