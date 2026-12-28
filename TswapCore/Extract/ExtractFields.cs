@@ -164,11 +164,12 @@ public static class ExtractFields
                     continue;
                 var joined = string.Join('\n', lines.Concat(added.Select(a => a.Line)).Append(line));
                 // PR #530 r1 (GLM M1): a line break in a path would make one line two, and a rerun would add it again.
-                if (line.IndexOfAny(['\n', '\r']) >= 0
+                var lineBreak = line.IndexOfAny(['\n', '\r']) >= 0;
+                if (lineBreak
                     || FieldRules.ValidateValue(joined) is not null || FieldRules.ValidateValue(line) is not null
                     || FieldSecretCheck.Refusal(vault.Index, planned.Index, name, Consumers, line) is not null)
                 {
-                    notes.Add(Skipped(items[i], first));
+                    notes.Add(Skipped(items[i], first, lineBreak ? LineBreak : ConsumersSkipped));
                     continue;
                 }
                 added.Add((line, i));
@@ -247,11 +248,14 @@ public static class ExtractFields
     private static ExtractItem LeftInPlace(ExtractItem item, string reason) =>
         item with { Judgement = item.Judgement with { Action = ItemAction.LeftInPlace, Reason = reason, CapabilityUrlCause = false } };
 
-    private static ExtractNote Skipped(ExtractItem item, ExtractItem named) =>
-        new(item.File, item.Line, item.KeyPathText, item.Document, item.Duplicate, ConsumersSkipped, null)
+    private static ExtractNote Skipped(ExtractItem item, ExtractItem named, string reason = ConsumersSkipped) =>
+        new(item.File, item.Line, item.KeyPathText, item.Document, item.Duplicate, reason, null)
         { Code = ConsumersSkipped, Name = named.Name };
 
     public const string ConsumersSkipped = "consumers-skipped";
+
+    /// <summary>#534: a <see cref="ConsumersSkipped"/> note's reason when the line itself holds a line break (the field is one entry per line).</summary>
+    public const string LineBreak = "line-break";
 
     /// <summary>
     /// D6's line: <c>file:&lt;repo&gt;/&lt;path&gt;#&lt;key path&gt;</c> (the work tree root's folder name and the real path

@@ -824,7 +824,7 @@ ignored, and a UTF-16 or UTF-32 BOM switches to that encoding (Windows PowerShel
 Windows PowerShell 5.1 pipes text to programs as ASCII by default (é arrives as `?`, which tswap can't detect): set
 `$OutputEncoding = [System.Text.UTF8Encoding]::new($false)` first, or use PowerShell 7, which pipes UTF-8.
 
-On Windows, `get` and `apply` write UTF-8 (no BOM) when their output is redirected to a file or pipe, whatever the
+On Windows, `get` and `apply` write UTF-8 (without a BOM, except that `apply` keeps the file's) when their output is redirected to a file or pipe, whatever the
 console code page; their messages on stderr stay in the console's code page. In cmd, `tswap get n > f` and
 `tswap get n | other-program` carry the value's exact UTF-8 bytes (the receiving program must read UTF-8; `clip` and
 tools that assume the OEM code page don't). PowerShell (Windows PowerShell 5.1 and PowerShell 7) decodes a program's
@@ -1583,7 +1583,7 @@ suspicious), then the summary, a warning when the files are in a git work tree (
 values from history: treat them as exposed, rotate them, and mark each one burned), and, in a dry run, `Nothing was
 changed`. A real run prints its lines without "would" and gives the line of each item in the file as written. `--json`
 prints one object: `dryRun`, `gitWorkTree`, `operatorRules` (`applied`, `none`, `ignored`, `unverified`,
-`unsupported`) and its reason, `files`, `items`, `notes` (with `consumers-skipped` and, for a file whose copies need
+`unsupported`) and its reason, `files`, `items`, `notes` (with `consumers-skipped`, whose `reason` is `line-break` when the path or key has a line break, and, for a file whose copies need
 you, `backup-left`, `original-at-backup`, `replace-unknown`, `temporary-left`, `group-not-kept`, `mode-not-kept`),
 `possiblySettings` and `summary`; an `elsewhere` item also has `repeats`. A real run's `items` may hold `attached` items, and its `notes` the field codes
 (`field-kept`, `field-name-collision`, `field-skipped-name`, `field-skipped-value`, `field-skipped-label`,

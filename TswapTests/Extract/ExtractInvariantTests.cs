@@ -415,6 +415,7 @@ public sealed class ExtractInvariantTests
         "hard-link", "not-owner", "read-only", "too-large", "not-utf8", "parse-error", "too-deep", "internal-error",
         // Brief B3a (owner-sanctioned 2026-12-07): what a dry run can now print.
         "vault", "previous", "style-not-exact", "type-conflict", "elsewhere", "consumers-skipped",
+        "line-break", // #534: a consumers-skipped note's reason
         // Brief B3a (owner-sanctioned 2026-12-07, round 5): the outcome notes' codes and their copies' keys.
         "backup-left", "original-at-backup", "replace-unknown", "temporary-left", "group-not-kept", "mode-not-kept",
         "target", "temporary", "backup",

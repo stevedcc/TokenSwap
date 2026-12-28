@@ -31,7 +31,7 @@ public sealed class ToCommentCommand : ICliCommand
         var matcher = FingerprintRedaction.Matcher(ctx, view, keys, "tocomment", changesFile: true);
         ConflictWarnings.Summary(ctx, view.LoadAll(FormatTwoRecords.Skip).Records);
 
-        var content = File.ReadAllText(filePath);
+        var (content, bom) = MarkerFile.Read(filePath);
         // Brief T75: by content only here, where the file is read (after the "not fingerprinted" refusal, which says
         // the file was not read), and before anything is converted or printed.
         if (CommentlessFiles.ByContent(filePath, content) is { } byContent)
@@ -108,7 +108,7 @@ public sealed class ToCommentCommand : ICliCommand
             return 0;
         }
 
-        File.WriteAllText(filePath, report.Content);
+        File.WriteAllText(filePath, bom + report.Content);
         ctx.Console.Error.WriteLine($"\n✓ {changes.Count} line(s) updated in {filePath}");
         return 0;
     }
