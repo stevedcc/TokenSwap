@@ -64,7 +64,7 @@ internal static class RecoveryKeyFile
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(content);
+            ReleasedSecrets.Zero("recovery key file's text", content);
         }
     }
 

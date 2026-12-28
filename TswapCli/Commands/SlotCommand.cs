@@ -1839,9 +1839,9 @@ public sealed partial class SlotCommand : ICliCommand
             typed?.Dispose();
             askedByUnlock?.Dispose();
             if (recoveryKey is not null)
-                CryptographicOperations.ZeroMemory(recoveryKey);
+                ReleasedSecrets.Zero("typed recovery key", recoveryKey);
             if (vaultKey is not null)
-                CryptographicOperations.ZeroMemory(vaultKey);
+                ReleasedSecrets.Zero("slot add vault key", vaultKey);
         }
     }
 

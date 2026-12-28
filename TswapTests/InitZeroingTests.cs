@@ -134,6 +134,45 @@ public sealed class InitZeroingTests : IDisposable
             Assert.NotEqual(0, _machine.Run($"{recoveryKey}\n{Password}\n", "slot", "add", "--tpm", "--password", "--recovery-key-stdin").Exit));
     }
 
+    /// <summary>A key whose slot no longer opens (its slot 2 was programmed again) is enrolled anew, on a path of its own.</summary>
+    [Fact]
+    public void SlotAdd_ReenrollingAKey_ZeroesEveryKeyItHeld()
+    {
+        var recoveryKey = RecordVaultTestSupport.RecoveryKeyFrom(_machine.Ok("", "init", "--yubikey", "--no-password"));
+        _machine.Keys.ProgramSlot2(Serial, true);
+
+        AssertZeroed([.. NewSlotSecrets[..2], "slot add vault key", "typed recovery key"], () =>
+            _machine.Ok(recoveryKey + "\n", "slot", "add", "--yubikey", "--no-password", "--recovery-key-stdin"));
+    }
+
+    [Fact]
+    public void Init_WithARecoveryKeyFile_ZeroesTheTextWritten()
+    {
+        var folder = Directory.CreateTempSubdirectory("tswap-init-zero-"); // init refuses the config folder for it
+        try
+        {
+            AssertZeroed(["recovery key file's text", "init recovery key"], () =>
+                _machine.Ok("", "init", "--tpm", "--no-password", "--recovery-key-out", Path.Combine(folder.FullName, "recovery.txt")));
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>The guided flow's own K_v is then the password's, which zeroes it (once).</summary>
+    [Fact]
+    public void GuidedInit_WithAPassword_ZeroesTheKeyDrawnForIt()
+    {
+        using var m = new FleetMachine("guided-zero", SimulatedYubiKeyService.WithKeys(Serial));
+
+        AssertZeroed(["new password's vault key", "init vault key"], () =>
+        {
+            var (exit, stdout, stderr) = m.RunOnTerminal($"\n1\n{Password}\n{Password}\n\nn\n", "init", "--password");
+            Assert.True(exit == 0, stderr + stdout);
+        });
+    }
+
     /// <summary>With a password, init draws K_v before the slot, to key the password's file to it.</summary>
     [Fact]
     public void Init_WithAPassword_ZeroesTheKeyDrawnForIt() =>
