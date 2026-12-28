@@ -87,7 +87,7 @@ public static class SlotReceiptCodec
         }
         catch (JsonException ex)
         {
-            throw new TswapException($"Slot receipt is not valid JSON: {ex.Message}");
+            throw new TswapException($"Slot receipt is not valid JSON: {Validation.TerminalSafeLine(ex.Message)}");
         }
 
         if (file is null)

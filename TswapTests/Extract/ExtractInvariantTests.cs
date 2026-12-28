@@ -415,6 +415,7 @@ public sealed class ExtractInvariantTests
         "hard-link", "not-owner", "read-only", "too-large", "not-utf8", "parse-error", "too-deep", "internal-error",
         // Brief B3a (owner-sanctioned 2026-12-07): what a dry run can now print.
         "vault", "previous", "style-not-exact", "type-conflict", "elsewhere", "consumers-skipped",
+        "line-break", // #534: a consumers-skipped note's reason
         // Brief B3a (owner-sanctioned 2026-12-07, round 5): the outcome notes' codes and their copies' keys.
         "backup-left", "original-at-backup", "replace-unknown", "temporary-left", "group-not-kept", "mode-not-kept",
         "target", "temporary", "backup",
@@ -436,7 +437,7 @@ public sealed class ExtractInvariantTests
 
     private static readonly string[] Marked = ["path", "keyPath", "name", "field"];
 
-    /// <summary>A note's reason; brief B3a's consumers-skipped note has none (D6), so it is read with TryGetProperty.</summary>
+    /// <summary>A note's reason; a consumers-skipped note has none (D6) but for a line break (#534), so it is read with TryGetProperty.</summary>
     private static string? Reason(JsonElement note) => note.TryGetProperty("reason", out var r) ? r.GetString() : null;
 
     private static bool WhollyMarked(string s) => s.Length >= 2 && s[0] == '\u0001' && s[^1] == '\u0002' && s.IndexOf('\u0002') == s.Length - 1;

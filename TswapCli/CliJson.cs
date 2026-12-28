@@ -131,7 +131,7 @@ public sealed record ExtractItemJson(string Path, int Line, int Column, string K
     public ExtractWhyJson? Why { get; init; }
 }
 
-/// <param name="Code"><c>attach-refused</c>, or B3a's <c>consumers-skipped</c> (with <paramref name="Name"/>, no reason), or one of B3b's seven
+/// <param name="Code"><c>attach-refused</c>, or B3a's <c>consumers-skipped</c> (with <paramref name="Name"/>; the reason <c>line-break</c> or none), or one of B3b's seven
 /// field codes (with <paramref name="Name"/>, a field and maybe a label, no reason).</param>
 public sealed record ExtractNoteJson(string Code, string Path, int? Line, string? KeyPath, int? Document, int? Duplicate, string? Reason,
     string? Name = null)

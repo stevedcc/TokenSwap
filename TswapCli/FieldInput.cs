@@ -120,7 +120,7 @@ public static class FieldInput
         if (path.Length == 0)
             throw new TswapException("'@' names no file: give @FILE, e.g. @fields.json.");
         if (!File.Exists(path))
-            throw new TswapException($"File not found: {path}");
+            throw new TswapException($"File not found: {Validation.TerminalSafeLine(path)}");
         try
         {
             // A UTF-8 BOM is detected and dropped; bytes that aren't UTF-8 are refused, never replaced.
@@ -128,11 +128,11 @@ public static class FieldInput
         }
         catch (DecoderFallbackException)
         {
-            throw new TswapException($"{path} is not UTF-8 text.");
+            throw new TswapException($"{Validation.TerminalSafeLine(path)} is not UTF-8 text.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            throw new TswapException($"{path} can't be read: {ex.Message}");
+            throw new TswapException($"{Validation.TerminalSafeLine(path)} can't be read: {Validation.TerminalSafeLine(ex.Message)}");
         }
     }
 
