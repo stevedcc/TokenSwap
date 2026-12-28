@@ -64,7 +64,7 @@ public sealed class RelookupExamplesTests(ITestOutputHelper output)
     }
 
     /// <summary>A value chosen with <c>--convert</c> by location under a built-in key exclusion is converted.</summary>
-    [UnixFact("--convert by full location is POSIX-only (#593)")]
+    [Fact]
     public void AChosenValue_UnderABuiltInExclusion_IsConverted()
     {
         var value = S("Zq9chosenvalue");
@@ -85,7 +85,7 @@ public sealed class RelookupExamplesTests(ITestOutputHelper output)
     /// A value chosen with <c>--convert</c> whose only other hit is a capability URL (suspicious under an operator key
     /// exclusion, so not stored before the choice) is converted with no capability-url cause.
     /// </summary>
-    [UnixFact("--convert by full location is POSIX-only (#593)")]
+    [Fact]
     public void AChosenCapabilityUrl_HasNoCause()
     {
         var value = S("https://hooks.slack.com/services/T0000/B0000/Zq9aaaaaaaaaaaa");

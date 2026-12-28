@@ -60,8 +60,12 @@ public sealed record AttachEntry(string Id, string Location, string ValueMac)
 
     private static bool IsHex(string text, int length) => text.Length == length && text.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
 
-    /// <summary>The reason a location breaks D9's grammar, or null when it is well formed.</summary>
-    public static string? LocationReason(string location)
+    /// <summary>
+    /// The reason a location breaks D9's grammar, or null when it is well formed. An entry's file is a POSIX path (the
+    /// operator rules file isn't supported on Windows); <paramref name="windows"/> (#593, for <c>--convert</c>) takes a
+    /// Windows path instead, in <see cref="WindowsFile"/>'s form.
+    /// </summary>
+    public static string? LocationReason(string location, bool windows = false)
     {
         if (location.Length > 512 || location.Any(c => c is < ' ' or > '~'))
             return BadLocationText;
@@ -69,10 +73,19 @@ public sealed record AttachEntry(string Id, string Location, string ValueMac)
         if (hash < 0)
             return NoHash;
         var file = location[..hash];
-        if (!file.StartsWith('/') || file.EndsWith('/') || file[1..].Split('/').Any(s => s is "" or "." or ".."))
+        var root = windows ? WindowsRoot(file) : file.StartsWith('/') ? 1 : 0;
+        if (root == 0 || file[root..].Split('/').Any(s => s is "" or "." or ".."))
             return BadFile;
         return ParseKeyPart(location[(hash + 1)..]) is null ? BadKeyPart : null;
     }
+
+    /// <summary>#593: a Windows path as a location holds and prints it: with <c>/</c>, so <c>\</c> only ever escapes in the key part.</summary>
+    public static string WindowsFile(string path) => path.Replace('\\', '/');
+
+    /// <summary>The length of <c>C:/</c>, or of the <c>//</c> before a share's server, share and path; 0 for neither.</summary>
+    private static int WindowsRoot(string file) =>
+        file is [var drive, ':', '/', ..] && char.IsAsciiLetter(drive) ? 3
+        : file.StartsWith("//", StringComparison.Ordinal) && file.Count(c => c == '/') >= 4 ? 2 : 0;
 
     /// <summary>One element of a key part: a key's unescaped text, or an index.</summary>
     public readonly record struct Element(string? Key, int? Index)
@@ -178,10 +191,12 @@ public sealed record AttachEntry(string Id, string Location, string ValueMac)
     /// The printed form of a location key (a file's real path and a scalar's key path, document and duplicate), or null
     /// when the file holds <c>#</c> or a character outside <c>[ -~]</c>, or the key path holds a redacted,
     /// undecodable, complex, alias or empty segment, or a key with white space or outside <c>[!-~]</c>, or the printed
-    /// form doesn't read back to the same file and key part.
+    /// form doesn't read back to the same file and key part. <paramref name="windows"/>: a Windows path, printed with <c>/</c>.
     /// </summary>
-    public static string? Print(string realPath, KeyPath path, int document, int duplicate, Func<KeySegment, bool>? redacted = null)
+    public static string? Print(string realPath, KeyPath path, int document, int duplicate, Func<KeySegment, bool>? redacted = null, bool windows = false)
     {
+        if (windows)
+            realPath = WindowsFile(realPath);
         if (realPath.Any(c => c is '#' or < ' ' or > '~'))
             return null;
         var segments = path.Segments();
@@ -216,7 +231,7 @@ public sealed record AttachEntry(string Id, string Location, string ValueMac)
         if (duplicate >= 2)
             text.Append('~').Append(duplicate.ToString(System.Globalization.CultureInfo.InvariantCulture));
         var location = realPath + "#" + text;
-        if (LocationReason(location) is not null)
+        if (LocationReason(location, windows) is not null)
             return null;
         var back = ParseKeyPart(text.ToString());
         var expected = new KeyPartValue(elements, document, Math.Max(duplicate, 1));

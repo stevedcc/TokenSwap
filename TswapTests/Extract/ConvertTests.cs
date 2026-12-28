@@ -380,7 +380,7 @@ public sealed class ConvertTests : IDisposable
 
     private static string Loc(ScanFixture f, string file, string keyPart) => f.Root + "/" + file + "#" + keyPart;
 
-    [UnixTheory("full locations are POSIX paths")]
+    [Theory]
     [InlineData("silent", "mode: zqsilent01\n", "zqsilent01", 0)]
     [InlineData("suspicious", "blob: aB3dE6gH9jK2mN5pQ8rStU7vWxYz12\n", "aB3dE6gH9jK2mN5pQ8rStU7vWxYz12", 2)]
     public void AFullLocation_ConvertsASilentOrSuspiciousValue(string row, string line, string value, int exitBefore)
@@ -408,7 +408,7 @@ public sealed class ConvertTests : IDisposable
     /// leaves in place for its shape under an excluded key is converted where its position takes a marker; where it can't,
     /// it keeps today's outcome.
     /// </summary>
-    [UnixFact("full locations are POSIX paths; the operator's rules are applied on Unix only")]
+    [UnixFact("the operator's rules are applied on Unix only")]
     public void AnExcludedShape_ConvertedByFullLocation_IsMarked_AndTheFillGivesTheSameScalars()
     {
         using var f = new ScanFixture();
@@ -438,7 +438,7 @@ public sealed class ConvertTests : IDisposable
             NoValue(r, "excluded-shape", Samples.Ghp);
     }
 
-    [UnixFact("full locations are POSIX paths; the operator's rules are applied on Unix only")]
+    [UnixFact("the operator's rules are applied on Unix only")]
     public void AnExcludedShape_WhereNoMarkerFits_KeepsTodaysOutcome()
     {
         using var f = new ScanFixture();
@@ -459,7 +459,7 @@ public sealed class ConvertTests : IDisposable
         NoValue(run, "flow", Samples.Ghp);
     }
 
-    [UnixFact("full locations are POSIX paths")]
+    [Fact]
     public void AFullLocation_WithACommaAndASpaceInItsPath_IsOneValue()
     {
         using var f = new ScanFixture();
@@ -473,7 +473,7 @@ public sealed class ConvertTests : IDisposable
         NoValue(run, "comma path", "zqsilent02");
     }
 
-    [UnixFact("full locations are POSIX paths")]
+    [Fact]
     public void AFullLocation_NamesTheSecondOfTwoByItsOrdinal()
     {
         using var f = new ScanFixture();
@@ -508,7 +508,7 @@ public sealed class ConvertTests : IDisposable
         { "env, stored, by name", "c.yaml", EnvChart, "services.app.environment.DB_PASSWORD@1", "names a Compose list entry this run already stores as a secret: drop this --convert value" },
         { "nothing", "a.yaml", "mode: fast\n", "nosuch@1", "names no value extract read" },
         { "typed key", "a.yaml", "mode: fast\n", Typed + "@1", "names no value extract read" },
-        { "a file not read", "a.yaml", "mode: fast\n", "/" + Typed + "/a.yaml#mode@1", "names no value extract read" },
+        { "a file not read", "a.yaml", "mode: fast\n", (OperatingSystem.IsWindows() ? "C:/" : "/") + Typed + "/a.yaml#mode@1", "names no value extract read" },
         { "a JSON marker", "a.json", "{\"token\": \"# tswap: s1:json\"}", "token@1", "names a value that already has a tswap marker" },
         { "a marker", "a.yaml", "token: \"\"  # tswap: s1\n", "token@1", "names a value that already has a tswap marker, and a value takes only one: if that marker is wrong, take it out" },
         { "relative", "a.yaml", "mode: fast\n", Typed + "/a.yaml#mode@1", "isn't a suggestion ID (s- and lower-case hex), 'all', or a full location given as its own --convert value" },
@@ -519,7 +519,7 @@ public sealed class ConvertTests : IDisposable
     internal const string EnvChart = "services:\n  app:\n    environment:\n      - DB_PASSWORD=B5D-MARK-env-01\n      - TOKEN_URL=" + Url + "\n" +
         "      - MODE=batch\n";
 
-    [UnixTheory("full locations are POSIX paths")]
+    [Theory]
     [MemberData(nameof(RefusedRows))]
     public void AFullLocation_Refused(string row, string file, string text, string keyPart, string message)
     {
@@ -537,7 +537,7 @@ public sealed class ConvertTests : IDisposable
     /// Brief B5f (#557), item E: a whole template action the run doesn't store is refused with the "never stores" error,
     /// whose template clause says why: storing it would break the template when the file is filled.
     /// </summary>
-    [UnixFact("full locations are POSIX paths")]
+    [Fact]
     public void AWholeTemplateAction_IsRefused_NeverStores()
     {
         using var f = new ScanFixture();
@@ -554,7 +554,7 @@ public sealed class ConvertTests : IDisposable
     /// Brief B5f (#557), item G (GLM Minor on B5e): a placeholder is refused because it is not a secret, not because the file
     /// would stay unchanged.
     /// </summary>
-    [UnixFact("full locations are POSIX paths")]
+    [Fact]
     public void APlaceholder_IsRefused_AsNoSecret()
     {
         using var f = new ScanFixture();
@@ -567,7 +567,7 @@ public sealed class ConvertTests : IDisposable
         NoValue((1, "", err), "placeholder clause", "S1-zq-ph", "changeme");
     }
 
-    [UnixFact("full locations are POSIX paths")]
+    [Fact]
     public void ASuggestedEnvEntry_ConvertsByItsId_WithTheEnvMarker()
     {
         using var f = new ScanFixture();
@@ -587,7 +587,7 @@ public sealed class ConvertTests : IDisposable
 
     // ---------------------------------------------------------------- 4b: a conversion is safe
 
-    [UnixFact("full locations are POSIX paths")]
+    [Fact]
     public void AConvertedSilentValue_IsRedactedInEveryKeyPath_ThatSpellsOrHoldsIt()
     {
         using var f = new ScanFixture();
@@ -626,7 +626,7 @@ public sealed class ConvertTests : IDisposable
         NoValue(run, "flow by id");
     }
 
-    [UnixFact("full locations are POSIX paths")]
+    [Fact]
     public void ASilentValueInAFlowMapping_ConvertedByLocation_IsStoredLeftInPlace()
     {
         using var f = new ScanFixture();
@@ -642,7 +642,7 @@ public sealed class ConvertTests : IDisposable
         NoValue(run, "flow by location", "zqflow0001");
     }
 
-    [UnixFact("full locations are POSIX paths")]
+    [Fact]
     public void TheSameValueInACommentElsewhere_IsStillAnElsewhereItem()
     {
         using var f = new ScanFixture();
@@ -984,7 +984,7 @@ public sealed class ConvertTests : IDisposable
     /// Round 3 ruling: a placeholder the run stores anyway (a Kubernetes Secret's <c>stringData</c> value is stored whatever it
     /// holds) is not refused: --convert keeps B5d's outcome for a value already converted.
     /// </summary>
-    [UnixFact("full locations are POSIX paths")]
+    [Fact]
     public void AStoredPlaceholder_ByFullLocation_IsNotRefused()
     {
         using var f = new ScanFixture();

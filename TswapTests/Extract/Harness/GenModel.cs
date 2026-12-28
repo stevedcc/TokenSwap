@@ -145,7 +145,7 @@ internal sealed class GenRules
 
 /// <summary>
 /// The <c>--convert</c> choice: none, <c>all</c>, suggestion IDs from a first dry run (by their index in its suggestions),
-/// or full locations of value scalars (by model id; Unix only, as full locations are POSIX paths).
+/// or full locations of value scalars (by model id).
 /// </summary>
 internal enum GenConvertKind { None, All, Ids, Locations }
 

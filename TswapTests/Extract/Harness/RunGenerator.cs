@@ -15,12 +15,9 @@ internal sealed class RunGenerator
     private readonly List<(string Text, string Kind)> _values = [];
     private readonly int _seed;
 
-    /// <summary>The runs every check of the harness goes over, for this machine: <see cref="Systematic"/>'s, then the budget's random ones.</summary>
-    public static IEnumerable<GenRun> Corpus() => Corpus(!OperatingSystem.IsWindows());
-
-    /// <summary>The corpus as the generator makes it on Unix (with --convert by full location) or off it (without).</summary>
-    public static IEnumerable<GenRun> Corpus(bool unix) =>
-        Systematic().Concat(Enumerable.Range(0, GenBudget.RandomRuns).Select(k => Random(GenBudget.Seed(k), unix)));
+    /// <summary>The runs every check of the harness goes over: <see cref="Systematic"/>'s, then the budget's random ones.</summary>
+    public static IEnumerable<GenRun> Corpus() =>
+        Systematic().Concat(Enumerable.Range(0, GenBudget.RandomRuns).Select(k => Random(GenBudget.Seed(k))));
 
     private RunGenerator(int seed)
     {
@@ -86,9 +83,9 @@ internal sealed class RunGenerator
 
     // ------------------------------------------------------------------ random
 
-    public static GenRun Random(int seed, bool locations) => new RunGenerator(seed).Make(locations);
+    public static GenRun Random(int seed) => new RunGenerator(seed).Make();
 
-    private GenRun Make(bool locations)
+    private GenRun Make()
     {
         var run = new GenRun { Seed = _seed, Label = $"random {_seed}" };
         if (P(0.3))
@@ -131,7 +128,7 @@ internal sealed class RunGenerator
         var c = _r.NextDouble();
         run.Convert = c < 0.6 ? new GenConvert()
             : c < 0.7 ? new GenConvert { Kind = GenConvertKind.All }
-            : c < 0.85 || !locations ? new GenConvert { Kind = GenConvertKind.Ids, Picks = [.. Enumerable.Range(0, 1 + _r.Next(2)).Select(_ => _r.Next(8))] }
+            : c < 0.85 ? new GenConvert { Kind = GenConvertKind.Ids, Picks = [.. Enumerable.Range(0, 1 + _r.Next(2)).Select(_ => _r.Next(8))] }
             : new GenConvert
             {
                 Kind = GenConvertKind.Locations,

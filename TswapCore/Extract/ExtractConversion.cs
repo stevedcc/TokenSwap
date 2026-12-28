@@ -148,8 +148,10 @@ internal static class ExtractConversion
         var path = location[..hash];
         var part = AttachEntry.ParseKeyPart(location[(hash + 1)..]) ?? throw new InvalidOperationException("A parsed location doesn't parse.");
         var position = target.Position;
-        var file = files.FirstOrDefault(f => f.Entry.Read && string.Equals(f.Entry.RealPath, path, StringComparison.Ordinal))
-            ?? throw new TswapException(ConvertRequest.NamesNothing(position));
+        var at = ConvertRequest.FileNamed([.. files.Select(f => f.Entry.Read ? f.Entry.RealPath : null)], path, OperatingSystem.IsWindows());
+        if (at < 0)
+            throw new TswapException(ConvertRequest.NamesNothing(position));
+        var file = files[at];
         var raw = SettingShapes.ScalarAt(file.Entry, part);
         if (raw is null)
         {
