@@ -245,8 +245,8 @@ public sealed class UnusableNameTests : IDisposable
     [UnixFact]
     public void ABrokerTemplatePathInAnError_IsPrintedOnOneLine() => APathInAnError_IsPrintedOnOneLine("broker", "template", "add", "PATH");
 
-    /// <summary>A JSON error names the key it failed at, decoded; a regex error quotes the pattern.</summary>
-    [UnixTheory]
+    /// <summary>A JSON error names the key it failed at, decoded; a regex error quotes the pattern. Templates need Linux.</summary>
+    [LinuxTheory]
     [InlineData("""{"name":"x","argv":["/bin/true"],"args":{"no\nforged\u001b[31m":42}}""")]
     [InlineData("""{"name":"x","argv":["/bin/true","{a}"],"args":{"a":{"pattern":"no\nforged\u001b[31m("}}}""")]
     public void ABrokerTemplatesTextInAnError_IsPrintedOnOneLine(string json)
