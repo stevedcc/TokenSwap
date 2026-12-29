@@ -784,21 +784,76 @@ public sealed class AgentCommandTests : IDisposable
     }
 
     [Fact]
-    public void MixedVault_AgentRunning_NeverContacted()
+    public void MixedVault_AgentRunning_AnswersWithNoYubiKeyListed()
     {
-        // Review focus 2: a TPM password slot beside a plugged-in YubiKey slot without the password.
-        var (m, _) = TpmPasswordVault("mixed", RecordVaultTestSupport.SerialA);
+        // #484: a TPM password slot beside a plugged-in YubiKey slot without the password. The agent answers with the TPM
+        // slot, so no plugged-in key is talked to (until 0.4.0 the YubiKey slot opened it and the agent wasn't asked).
+        var (m, vaultKey) = TpmPasswordVault("mixed", RecordVaultTestSupport.SerialA);
         var (addExit, _, addErr) = m.RunOnTerminal(Password + "\n", "slot", "add", "--yubikey", "--no-password");
         Assert.True(addExit == 0, addErr);
-        FakeAgent(m, () => throw new InvalidOperationException("must not be asked"));
-        var connects = RecordConnects();
+        FakeAgent(m, () => vaultKey.ToArray());
+        var listed = 0;
+        m.Keys.OnListSerials = () => listed++;
 
         var (exit, stdout, stderr) = m.Run("", "get", "db");
 
         Assert.True(exit == 0, stderr);
         Assert.False(string.IsNullOrWhiteSpace(stdout));
-        Assert.Empty(connects);
-        Assert.DoesNotContain(AskingLine, stderr);
+        Assert.Contains(AskingLine + Environment.NewLine, stderr);
+        Assert.Equal(0, listed);
+    }
+
+    /// <summary>The same with the real agent: its own unlock leaves the keys alone as well.</summary>
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public void MixedVault_TheRealAgent_TalksToNoYubiKey(bool keySlotPassword, bool pluggedIn)
+    {
+        var (m, _) = TpmPasswordVault("mixed-real", RecordVaultTestSupport.SerialA);
+        AddKeySlot(m, keySlotPassword);
+        if (!pluggedIn)
+            m.Keys.PluggedIn = [];
+        var started = Start(m);
+        Assert.True(started.Exit == 0, started.Err);
+        m.Keys.Challenges.Clear();
+        var listed = 0;
+        m.Keys.OnListSerials = () => listed++;
+
+        var (exit, stdout, stderr) = m.Run("", "get", "db");
+
+        Assert.True(exit == 0, stderr);
+        Assert.False(string.IsNullOrWhiteSpace(stdout));
+        Assert.Contains(AskingLine, stderr);
+        Assert.Equal(0, listed);
+        Assert.Empty(m.Keys.Challenges);
+    }
+
+    /// <summary>The hint can't say whether the password key is plugged in without listing the keys, so it doesn't.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AskingLine_OwnSlotAndAPasswordYubiKeySlot_SaysTouch_WithoutListing(bool pluggedIn)
+    {
+        var (m, vaultKey) = TpmPasswordVault("asking-mixed", RecordVaultTestSupport.SerialA);
+        AddKeySlot(m, password: true);
+        if (!pluggedIn)
+            m.Keys.PluggedIn = [];
+        FakeAgent(m, () => vaultKey.ToArray());
+        var listed = 0;
+        m.Keys.OnListSerials = () => listed++;
+
+        var (exit, _, stderr) = m.Run("", "get", "db");
+
+        Assert.True(exit == 0, stderr);
+        Assert.Contains(AskingLine + " (touch your YubiKey if it flashes)" + Environment.NewLine, stderr);
+        Assert.Equal(0, listed);
+    }
+
+    private static void AddKeySlot(FleetMachine m, bool password)
+    {
+        var (exit, _, err) = m.RunOnTerminal($"{Password}\n{Password}\n{Password}\n", "slot", "add", "--yubikey", password ? "--password" : "--no-password");
+        Assert.True(exit == 0, err);
     }
 
     [Fact]
