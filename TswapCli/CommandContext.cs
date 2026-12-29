@@ -280,7 +280,7 @@ public sealed record CommandContext(
         : new(Env.ConfigDir, TswapCore.DirectoryOwnerMatcher.Default);
 
     /// <summary>
-    /// Brief T17 task 11: how <see cref="Unlock"/> asks a running <c>tswap agent</c> (ruling 13's pass 2,
+    /// Brief T17 task 11: how <see cref="Unlock"/> asks a running <c>tswap agent</c> (ruling 13's pass 2, or before pass 1: #484,
     /// <see cref="AgentUnlock"/>). <c>agent serve</c> and <c>broker serve</c> never come here: their own unlocks
     /// pass no agent source, so an agent never asks itself.
     /// </summary>

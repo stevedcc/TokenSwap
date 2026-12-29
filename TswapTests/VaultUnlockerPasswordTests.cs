@@ -623,6 +623,17 @@ public class VaultUnlockerPasswordTests
     }
 
     [Fact]
+    public void AgentAskedFirstHasNothing_ThePromptIsNext_AgentNotAskedAgain()
+    {
+        var (vault, config, keys, log) = OwnPasswordSlotAndKeys(keySlotPassword: true);
+
+        var key = Unlock(Unlocker(keys), config, new UnlockSources(() => { log.Add("agent"); return null; }, Prompt(Password)));
+
+        Assert.Equal(vault.VaultKey, key);
+        Assert.Single(log, "agent");
+    }
+
+    [Fact]
     public void AgentAskedFirstHasNothing_ThePasswordFreeKeyOpens_AgentNotAskedAgain()
     {
         var (vault, config, keys, log) = OwnPasswordSlotAndKeys(keySlotPassword: false);
@@ -666,21 +677,50 @@ public class VaultUnlockerPasswordTests
     }
 
     /// <summary>A password the own slot refused isn't tried on it again: a TPM counts wrong passwords.</summary>
-    [Fact]
-    public void HeldPassword_RefusedByTheOwnSlot_IsNotTriedAgain()
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void HeldPassword_RefusedByTheOwnSlot_IsNotTriedAgain(bool keySlotPassword, bool pluggedIn)
     {
-        var (_, config, keys, _) = OwnPasswordSlotAndKeys(keySlotPassword: false);
-        keys.PluggedIn = [];
-        List<string> tries = [];
+        var (_, config, keys, _) = OwnPasswordSlotAndKeys(keySlotPassword);
+        keys.PluggedIn = pluggedIn ? [SerialA] : [];
+        List<string> hardwareCalls = [];
 
-        var ex = Assert.ThrowsAny<TswapException>(() => Unlock(Unlocker(keys), config,
-            new UnlockSources(null, Prompt([.. Password.Reverse()], tries)) { PasswordHeld = true }));
+        TswapException ex;
+        using (SimulatedHardwareService.ObserveCalls((backend, call) => hardwareCalls.Add($"{backend.DisplayName} {call}")))
+            ex = Assert.ThrowsAny<TswapException>(() => Unlock(Unlocker(keys), config,
+                new UnlockSources(null, Prompt([.. Password.Reverse()])) { PasswordHeld = true }));
 
         Assert.Contains(WrongPasswordText, ex.Message);
-        Assert.Equal(2, tries.Count); // the own slot, and pass 3, which has no other slot to try it on
+        Assert.Equal([$"{HardwareBackend.Tpm.DisplayName} Unlock"], hardwareCalls);
+    }
 
-        keys.PluggedIn = [SerialA];
-        Assert.NotNull(Unlock(Unlocker(keys), config, new UnlockSources(null, Prompt([.. Password.Reverse()])) { PasswordHeld = true }));
+    /// <summary>With that password, a plugged-in password-free key still opens the vault.</summary>
+    [Fact]
+    public void HeldPassword_RefusedByTheOwnSlot_ThePasswordFreeKeyOpens()
+    {
+        var (vault, config, keys, _) = OwnPasswordSlotAndKeys(keySlotPassword: false);
+
+        Assert.Equal(vault.VaultKey,
+            Unlock(Unlocker(keys), config, new UnlockSources(null, Prompt([.. Password.Reverse()])) { PasswordHeld = true }));
+    }
+
+    /// <summary>The agent asked first fails: a password-free key opens without a word; a password key's slot takes the typed one.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AgentAskedFirstFails_APluggedInKeyStillOpens(bool keySlotPassword)
+    {
+        var (vault, config, keys, log) = OwnPasswordSlotAndKeys(keySlotPassword);
+
+        var key = Unlock(Unlocker(keys), config, new UnlockSources(
+            () => { log.Add("agent"); throw new AgentUnlockFailedException("the TPM is busy"); },
+            keySlotPassword ? Prompt(Password) : PromptMustNotBeCalled));
+
+        Assert.Equal(vault.VaultKey, key);
+        Assert.Equal("agent", log[0]);
+        Assert.Single(log, "agent");
     }
 
     [Fact]
