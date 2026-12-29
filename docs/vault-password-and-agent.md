@@ -139,7 +139,8 @@ Details:
 A command that opens a vault whose slot on this machine has the password tries, in this order:
 
 1. every slot that has **no** password (a plugged-in YubiKey slot without the password opens the
-   vault silently, without asking anyone);
+   vault silently, without asking anyone). When this machine's own slot has the password and its hardware asks for no
+   touch, a running agent comes before this (since 0.4.1, see [below](#which-agent-a-command-asks));
 2. a running **tswap agent**;
 3. a prompt on the terminal (`tswap vault password (vault in <vault folder>): `, once per command; under
    `sudo` the folder shown is the invoking user's). Pressing Enter without typing a
@@ -223,9 +224,10 @@ password needs a human to type it.
   password slots never contacts an agent.
 - **YubiKeys are left alone where the agent can answer without one** (since 0.4.1, #484). When this
   machine's own slot (the TPM, or a Secure Enclave slot without Touch ID) needs the vault password, a
-  running agent is asked before any YubiKey. Otherwise a vault with YubiKey slots makes tswap read the serial number
-  of every plugged-in YubiKey at each unlock, which can cut short another program's use of a key. Naming a
-  key with `TSWAP_YUBIKEY_SERIAL` still uses that key first.
+  running agent is asked before any YubiKey, and the agent tries that slot before any YubiKey too. Without an agent, or
+  when only YubiKey slots can open the vault here, tswap still reads the serial number of every plugged-in YubiKey at each
+  unlock, which can cut short another program's use of a key: a key's serial number can't be read without talking to
+  the key. Naming a key with `TSWAP_YUBIKEY_SERIAL` still uses that key first.
 - **Each answer is checked:** the vault key the agent returns must match the `vault-password`
   file's key check, or the command refuses it.
 

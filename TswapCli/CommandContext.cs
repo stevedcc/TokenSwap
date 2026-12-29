@@ -228,7 +228,7 @@ public sealed record CommandContext(
         // last acknowledged.
         if (warnIfNoTouch && TestKey is null)
             SecurityWarnings.NoticeIfChanged(Console, config);
-        // Brief T17 ruling 13: pass 2 asks the agent (task 11 fills AgentSource), pass 3 the terminal.
+        // Brief T17 ruling 13: pass 2 (before pass 1 in the case of #484) asks the agent, pass 3 the terminal.
         // Task 4b: each key's remembered slot first, and the slot that opens is remembered.
         // FIDO2 plan, task 7: pass 4's PIN at the terminal and its touch line on stderr.
         return Tracked(Unlocker.Unlock(config, UnlockSelection(),

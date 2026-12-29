@@ -10,8 +10,9 @@ namespace TswapCli;
 
 /// <summary>
 /// Brief T17 task 11: the CLI asking a running <c>tswap agent</c> for the vault key, the unlocker's pass 2
-/// (ruling 13). The unlocker calls it only when no password-free slot opened the vault and a password slot is
-/// reachable here, so a password-free vault never contacts an agent (Goal 4).
+/// (ruling 13). The unlocker calls it only when a password slot is reachable here and no password-free slot opened the
+/// vault, or before those when this machine's own slot has the password (#484). So a password-free vault never contacts
+/// an agent (Goal 4).
 /// <list type="bullet">
 /// <item><b>Where:</b> the vault owner's agent socket (<see cref="AgentSocketPath.For(uint, byte[], Func{string, string?})"/>):
 /// the owner is the owner of the config folder, so <c>sudo tswap get</c> finds it although sudo drops the

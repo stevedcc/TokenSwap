@@ -647,6 +647,42 @@ public class VaultUnlockerPasswordTests
         Assert.Contains("the TPM is busy", ex.Message);
     }
 
+    /// <summary>The agent's own unlock: it holds the password, so the own slot needs nobody and goes first.</summary>
+    [Theory]
+    [InlineData(HardwareBackend.Tpm, false, false)]
+    [InlineData(HardwareBackend.Tpm, true, false)]
+    [InlineData(HardwareBackend.SecureEnclave, false, false)]
+    [InlineData(HardwareBackend.SecureEnclave, false, true)] // Touch ID: the password-free key first, as before
+    public void HeldPassword_OwnSlotFirst_NoYubiKeyIsListed(HardwareBackend backend, bool keySlotPassword, bool presence)
+    {
+        var (vault, config, keys, log) = OwnPasswordSlotAndKeys(keySlotPassword, backend);
+
+        var key = Unlock(Unlocker(keys, backend), config with { RequiresTouch = presence },
+            new UnlockSources(null, Prompt(Password)) { PasswordHeld = true });
+
+        Assert.Equal(vault.VaultKey, key);
+        Assert.Equal(presence ? ["list"] : [], log);
+        Assert.Equal(presence ? 1 : 0, keys.Challenges.Count);
+    }
+
+    /// <summary>A password the own slot refused isn't tried on it again: a TPM counts wrong passwords.</summary>
+    [Fact]
+    public void HeldPassword_RefusedByTheOwnSlot_IsNotTriedAgain()
+    {
+        var (_, config, keys, _) = OwnPasswordSlotAndKeys(keySlotPassword: false);
+        keys.PluggedIn = [];
+        List<string> tries = [];
+
+        var ex = Assert.ThrowsAny<TswapException>(() => Unlock(Unlocker(keys), config,
+            new UnlockSources(null, Prompt([.. Password.Reverse()], tries)) { PasswordHeld = true }));
+
+        Assert.Contains(WrongPasswordText, ex.Message);
+        Assert.Equal(2, tries.Count); // the own slot, and pass 3, which has no other slot to try it on
+
+        keys.PluggedIn = [SerialA];
+        Assert.NotNull(Unlock(Unlocker(keys), config, new UnlockSources(null, Prompt([.. Password.Reverse()])) { PasswordHeld = true }));
+    }
+
     [Fact]
     public void ANamedKey_IsUsedBeforeTheAgent()
     {

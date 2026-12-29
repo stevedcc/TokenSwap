@@ -728,7 +728,8 @@ reports (`t17-impl-report*.md`) and in the docs Task 14 wrote.
    Tests in Task 3 (`MixedVault_NoPasswordYubiKeyFirst_ProviderAndAgentNeverCalled`) and Task 11 (the same, with an
    agent running).
    *Changed 2026-12-29 (#484, 0.4.1):* a running agent is asked before pass 1 when this machine's own TPM slot (or a
-   Secure Enclave slot without presence) needs the password, so that no YubiKey is listed.
+   Secure Enclave slot without presence) needs the password, so that no YubiKey is listed; the agent tries that slot first
+   too. The first test is now `MixedVault_NoAgent_NoPasswordYubiKeyOpens_NoPrompt`.
 3. **A sync conflict copy of `vault-password`.** Password operations refuse with the exact message, while unlocks of
    password-free slots keep working. Test in Task 4.
 4. **The agent killed mid-request, or a stale socket file left behind.** The CLI falls back to the prompt within its

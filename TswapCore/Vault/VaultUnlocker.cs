@@ -216,9 +216,15 @@ public sealed class VaultUnlocker
         // #484: listing the plugged-in YubiKeys talks to every one of them, also keys that aren't this vault's, and can
         // cut short another program's challenge. Where the agent can answer with this machine's own slot, it is asked
         // before pass 1 lists them. Not when a key was named, nor for a Secure Enclave slot that asks for presence.
-        if (plan.YubiKeySlotCount > 0 && selection.Serial is null && AgentOpensOwnSlotSilently(config, plan)
-            && AskAgent() is { } ownSlotAgentKey)
+        var ownSlotFirst = plan.YubiKeySlotCount > 0 && selection.Serial is null && AgentOpensOwnSlotSilently(config, plan);
+        if (ownSlotFirst && AskAgent() is { } ownSlotAgentKey)
             return ownSlotAgentKey;
+        // The agent itself does the same with the password it holds. When that fails, pass 3 doesn't try it again (a TPM
+        // counts wrong passwords).
+        (TswapException Error, bool Refuted)? heldFailure = null;
+        if (ownSlotFirst && sources is { PasswordHeld: true, Prompt: { } held }
+            && TryOwnPasswordSlot(config, selection, held, out heldFailure) is { } heldKey)
+            return heldKey;
 
         // ---- Pass 1: password-free candidates only.
         TswapException? ownError = null;
@@ -354,7 +360,7 @@ public sealed class VaultUnlocker
             // Still say why the agent, the deferred slots and the FIDO2 slots failed.
             throw new VaultPasswordUnavailableException(unavailable.Message + AgentSuffix() + DeferredSuffix() + Pass4Suffix());
         }
-        var opened = TryPasswordCandidates(config, selection, keyring, plan, plugged, typed.Clone, out var pass3Error, out var refuted, trace)
+        var opened = TryPasswordCandidates(config, selection, keyring, plan, plugged, typed.Clone, out var pass3Error, out var refuted, trace, heldFailure)
             ?? TryDeferred();
         if (opened is not null)
             return opened;
@@ -646,23 +652,15 @@ public sealed class VaultUnlocker
     /// </summary>
     private byte[]? TryPasswordCandidates(Config config, YubiKeySelection selection, Keyring.Keyring keyring,
         UnlockPlan plan, PluggedInKeys plugged, VaultPasswordProvider provider, out TswapException? error, out bool refuted,
-        SlotTrace? trace = null)
+        SlotTrace? trace = null, (TswapException Error, bool Refuted)? ownFailure = null)
     {
-        error = null;
-        refuted = false;
-        if (plan.OwnPath && plan.OwnKind == SlotPasswordKind.Password)
+        if (ownFailure is null && plan.OwnPath && plan.OwnKind == SlotPasswordKind.Password
+            && TryOwnPasswordSlot(config, selection, provider, out ownFailure) is { } ownKey)
         {
-            try
-            {
-                return OwnBackend(config, selection, provider);
-            }
-            catch (TswapException ex) when (ex is not OwnerSwitchException and not SlotPublicKeyMismatchException)
-            {
-                error = ex;
-                refuted = config.Backend is HardwareBackend.Tpm or HardwareBackend.SecureEnclave
-                    && ex is VaultPasswordRefusedException { Reason: VaultPasswordRefusal.WrongPassword };
-            }
+            (error, refuted) = (null, false);
+            return ownKey;
         }
+        (error, refuted) = (ownFailure?.Error, ownFailure?.Refuted ?? false);
         if (plan.PasswordSerials.Count > 0 && plugged.TryGet().Any(plan.PasswordSerials.Contains))
         {
             try
@@ -678,6 +676,23 @@ public sealed class VaultUnlocker
             }
         }
         return null;
+    }
+
+    /// <summary>This machine's own slot with the password; null with why it didn't open, and whether that was a definite wrong password.</summary>
+    private byte[]? TryOwnPasswordSlot(Config config, YubiKeySelection selection, VaultPasswordProvider provider,
+        out (TswapException Error, bool Refuted)? failure)
+    {
+        failure = null;
+        try
+        {
+            return OwnBackend(config, selection, provider);
+        }
+        catch (TswapException ex) when (ex is not OwnerSwitchException and not SlotPublicKeyMismatchException)
+        {
+            failure = (ex, config.Backend is HardwareBackend.Tpm or HardwareBackend.SecureEnclave
+                && ex is VaultPasswordRefusedException { Reason: VaultPasswordRefusal.WrongPassword });
+            return null;
+        }
     }
 
     /// <summary>
