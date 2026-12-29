@@ -1,4 +1,5 @@
-# #480: string.StartsWith, EndsWith and IndexOf without a StringComparison compare with the current culture, which
-# ignores control and format characters (Assert.cs says the same of the assertions).
+# #480: string.StartsWith, EndsWith, IndexOf, LastIndexOf, Compare and CompareTo without a
+# StringComparison compare with the current culture, which ignores control and format characters (Assert.cs says the same
+# of the assertions).
 [*.cs]
 dotnet_diagnostic.CA1310.severity = error

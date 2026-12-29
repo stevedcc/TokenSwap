@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.RegularExpressions;
 using Xunit.Sdk;
 using Xunit;
 
@@ -25,27 +26,78 @@ public sealed class OrdinalAssertTests
     [Fact]
     public void AControlCharacter_IsSearchedFor()
     {
-        Assert.DoesNotContain("\u001b", "plain", StringComparison.Ordinal);
-        Assert.Throws<DoesNotContainException>(() => Assert.DoesNotContain("\u001b[", "x \u001b[31m", StringComparison.Ordinal));
+        var escape = ((char)27).ToString();
+        var coloured = $"x {escape}[31m";
+
+        Assert.Throws<ContainsException>(() => Assert.Contains(escape, "plain"));
+        Assert.Throws<StartsWithException>(() => Assert.StartsWith(escape, "plain"));
+        Assert.Throws<EndsWithException>(() => Assert.EndsWith(escape, "plain"));
+        Assert.DoesNotContain(escape, "plain");
+        Assert.Contains(escape, coloured);
+        Assert.Throws<DoesNotContainException>(() => Assert.DoesNotContain(escape, coloured));
+    }
+
+    /// <summary>Each looks for the first text in the second, not the other way round, and finds it.</summary>
+    [Fact]
+    public void ATextThatIsThere_IsFound()
+    {
+        Assert.Contains("b c", "a b c d");
+        Assert.StartsWith("a b", "a b c d");
+        Assert.EndsWith("c d", "a b c d");
+        Assert.Throws<DoesNotContainException>(() => Assert.DoesNotContain("b c", "a b c d"));
+        Assert.Contains("b c".AsSpan(), "a b c d".AsSpan());
+        Assert.StartsWith("a b".AsSpan(), "a b c d".AsSpan());
+        Assert.EndsWith("c d".AsSpan(), "a b c d".AsSpan());
+        Assert.Throws<DoesNotContainException>(() => Assert.DoesNotContain("b c".AsSpan(), "a b c d".AsSpan()));
+        Assert.Contains("b c".AsMemory(), "a b c d".AsMemory());
+        Assert.StartsWith("a b".AsMemory(), "a b c d".AsMemory());
+        Assert.EndsWith("c d".AsMemory(), "a b c d".AsMemory());
+        Assert.Throws<DoesNotContainException>(() => Assert.DoesNotContain("b c".AsMemory(), "a b c d".AsMemory()));
+    }
+
+    /// <summary>The same for spans and memories, writable ones included.</summary>
+    [Fact]
+    public void SpansAndMemories_CompareOrdinallyToo()
+    {
+        var (expected, actual) = ("a b", $"a {(char)27}b");
+
+        Assert.Throws<ContainsException>(() => Assert.Contains(expected.AsSpan(), actual.AsSpan()));
+        Assert.Throws<StartsWithException>(() => Assert.StartsWith(expected.AsSpan(), actual.AsSpan()));
+        Assert.Throws<EndsWithException>(() => Assert.EndsWith(expected.AsSpan(), actual.AsSpan()));
+        Assert.DoesNotContain(expected.AsSpan(), actual.AsSpan());
+        Assert.Throws<ContainsException>(() => Assert.Contains(expected.AsMemory(), actual.AsMemory()));
+        Assert.Throws<StartsWithException>(() => Assert.StartsWith(expected.AsMemory(), actual.AsMemory()));
+        Assert.Throws<EndsWithException>(() => Assert.EndsWith(expected.AsMemory(), actual.AsMemory()));
+        Assert.DoesNotContain(expected.AsMemory(), actual.AsMemory());
+
+        Assert.DoesNotContain(expected.ToCharArray().AsSpan(), actual.ToCharArray().AsSpan());
+        Assert.DoesNotContain(expected.ToCharArray().AsSpan(), actual.AsSpan());
+        Assert.DoesNotContain(expected.AsSpan(), actual.ToCharArray().AsSpan());
+        Assert.DoesNotContain(expected.ToCharArray().AsMemory(), actual.ToCharArray().AsMemory());
+        Assert.DoesNotContain(expected.ToCharArray().AsMemory(), actual.AsMemory());
+        Assert.DoesNotContain(expected.AsMemory(), actual.ToCharArray().AsMemory());
     }
 
     /// <summary>
-    /// Every xUnit assertion that takes two strings and has an overload with a <see cref="StringComparison"/> is one
-    /// <see cref="Assert"/> hides: an xUnit update that adds another fails here.
+    /// Every xUnit assertion that compares two texts (strings, or spans or memories of characters) and takes a
+    /// <see cref="StringComparison"/>, so that a call without one gets the culture's, is one <see cref="Assert"/> hides,
+    /// for all three kinds of text: an xUnit update that adds another fails here.
     /// </summary>
     [Fact]
     public void EveryCultureSensitiveAssertion_IsHidden()
     {
-        static bool TakesTwoStrings(MethodInfo m) => m.GetParameters() is [var a, var b]
-            && a.ParameterType == typeof(string) && b.ParameterType == typeof(string);
+        Type[] texts = [typeof(string), typeof(ReadOnlySpan<char>), typeof(Span<char>), typeof(ReadOnlyMemory<char>), typeof(Memory<char>)];
+        Type[] hidden = [typeof(string), typeof(ReadOnlySpan<char>), typeof(ReadOnlyMemory<char>)];
         const BindingFlags Own = BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly;
-        var xunit = typeof(Xunit.Assert).GetMethods(Own);
-        var sensitive = xunit.Where(TakesTwoStrings).Select(m => m.Name)
-            .Where(n => xunit.Any(m => m.Name == n && m.GetParameters().Any(p => p.ParameterType == typeof(StringComparison))))
-            .Order(StringComparer.Ordinal);
+        var sensitive = typeof(Xunit.Assert).GetMethods(Own)
+            .Where(m => m.GetParameters() is [var a, var b, .. var rest] && texts.Contains(a.ParameterType) && texts.Contains(b.ParameterType)
+                && rest.Any(p => p.ParameterType == typeof(StringComparison)))
+            .Select(m => m.Name).Distinct().Order(StringComparer.Ordinal);
 
         Assert.Equal(["Contains", "DoesNotContain", "EndsWith", "StartsWith"], sensitive);
-        Assert.Equal(sensitive, typeof(Assert).GetMethods(Own).Where(TakesTwoStrings).Select(m => m.Name).Order(StringComparer.Ordinal));
+        foreach (var name in sensitive)
+            foreach (var text in hidden)
+                Assert.NotNull(typeof(Assert).GetMethod(name, Own, [text, text]));
     }
 
     /// <summary>
@@ -55,17 +107,23 @@ public sealed class OrdinalAssertTests
     [Fact]
     public void EveryTest_UsesIt()
     {
-        Assert.Empty(typeof(OrdinalAssertTests).Assembly.GetTypes()
-            .Where(t => t.GetMethods().Any(m => m.GetCustomAttributes<FactAttribute>().Any()))
-            .Where(t => t.Namespace != "TswapTests" && t.Namespace?.StartsWith("TswapTests.", StringComparison.Ordinal) != true));
+        const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
+        var outside = typeof(OrdinalAssertTests).Assembly.GetTypes()
+            .Where(t => t.GetMethods(All).Any(m => m.GetCustomAttributes<FactAttribute>(inherit: true).Any()))
+            .Where(t => t.Namespace != "TswapTests" && t.Namespace?.StartsWith("TswapTests.", StringComparison.Ordinal) != true)
+            .Select(t => t.FullName).ToList();
+        Assert.Equal([], outside);
 
         var tests = Path.Combine(Docs.MarkdownLinks.RepoRoot(), "TswapTests");
         var files = Directory.EnumerateFiles(tests, "*.cs", SearchOption.AllDirectories)
             .Where(f => !Path.GetRelativePath(tests, f).Split(Path.DirectorySeparatorChar).Any(p => p is "bin" or "obj")
-                && Path.GetFileName(f) is not ("Assert.cs" or "OrdinalAssertTests.cs"))
+                && Path.GetRelativePath(tests, f) is not ("Assert.cs" or "OrdinalAssertTests.cs" or "OrdinalControlCharacterScanTests.cs")) // the last names one in a comment
             .ToList();
         Assert.NotEmpty(files);
-        Assert.Empty(files.Where(f => File.ReadAllText(f) is var text
-            && (text.Contains("Xunit.Assert", StringComparison.Ordinal) || text.Contains("using static Xunit", StringComparison.Ordinal))));
+        var round = new Regex(@"\bXunit\s*\.\s*Assert\b|\busing\s+static\s+(global\s*::\s*)?Xunit\b|\bStringComparison\s*\.\s*CurrentCulture");
+        // A using inside a namespace is looked at before the names of the namespaces around it: xUnit's Assert again.
+        var inner = new Regex(@"^\s*namespace\b[\s\S]*^\s*using\s+(static\s+)?(global\s*::\s*)?Xunit\s*[;.]", RegexOptions.Multiline);
+        Assert.Equal([], files.Where(f => inner.IsMatch(File.ReadAllText(f))).Select(f => Path.GetRelativePath(tests, f)));
+        Assert.Equal([], files.Where(f => round.IsMatch(File.ReadAllText(f))).Select(f => Path.GetRelativePath(tests, f)));
     }
 }
