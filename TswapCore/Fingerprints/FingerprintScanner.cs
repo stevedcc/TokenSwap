@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 using System.Security.Cryptography;
@@ -69,6 +70,8 @@ public sealed class FingerprintScanner
     private readonly Dictionary<(string Name, bool IsPrevious), bool>? _short;
     // Brief T79, step 4: whether TryStarts may take four starts at a time (where AVX2 is there); false only in tests.
     private readonly bool _vectors;
+    // Whether some entry is whitespace-only (TryFoldedWhitespaceRun has work).
+    private readonly bool _hasWhitespaceOnly;
 
     [Flags]
     private enum Classes : byte
@@ -82,7 +85,7 @@ public sealed class FingerprintScanner
         WhitespaceOnly = 8,
     }
 
-    private sealed record Candidate(string Name, bool IsPrevious, VariantKind Kind, byte[] Hmac);
+    internal sealed record Candidate(string Name, bool IsPrevious, VariantKind Kind, byte[] Hmac);
 
     private FingerprintScanner(
         FingerprintKeys keys,
@@ -98,6 +101,7 @@ public sealed class FingerprintScanner
         _candidates = candidates;
         _runLengths = runLengths;
         _freeShapes = freeShapes;
+        _hasWhitespaceOnly = runLengths.Any(r => (r.Item2 & Classes.WhitespaceOnly) != 0);
         var bits = (int)Math.Clamp(BitOperations.RoundUpToPowerOf2((ulong)Math.Max(1, candidates.Count) * FilterBitsPerEntry), MinFilterBits, MaxFilterBits);
         _filter = new ulong[bits / 64];
         _filterShift = 64 - BitOperations.Log2((uint)bits);
@@ -228,18 +232,61 @@ public sealed class FingerprintScanner
     /// point <see cref="PendingFrom(ReadOnlySpan{char}, ScanState?)"/> returned for it. A streaming redactor's next
     /// window usually starts with a part of it (its held end); what the two have in common (compared as text; without a
     /// trailing <c>\r</c>) is neither hashed nor scanned again, but for its last <see cref="MaxRawLength"/> characters (#547). Not thread-safe: one per stream (the stream matcher keeps one per thread).
-    /// It holds the last window's text, i.e. output, until the next scan replaces it.
+    /// It holds the last window's text, i.e. output, until the next scan replaces it. Brief T79 (#686): in buffers of its own,
+    /// reused from window to window, with the lists of the scan, so that a scan with a state allocates nothing; what a
+    /// shorter window leaves unused is zeroed, and <see cref="Clear"/> zeroes everything (as does a scan that throws).
     /// </summary>
     public sealed class ScanState
     {
-        internal string Text = "";
+        // Brief T79 (#686): the last window's text, prefix hashes and whitespace counts live in buffers of the state's own,
+        // reused from window to window: what a shorter window leaves unused is zeroed, a buffer that grows is zeroed before
+        // it is let go, and Clear zeroes them all. Each holds output, or values derived from it and the key.
+        private char[] _text = [];
+        private int _length;
         internal ulong[] Prefix = [];
+        internal int PrefixUsed;
         internal int[] Counts = [];
+        internal int CountsUsed;
+        // The last scan's hits, and the list the next one fills (they swap), with the scan's other lists: reused, so a scan
+        // with a state allocates nothing for them.
         internal List<ScanHit> Hits = [];
+        internal List<ScanHit> Spare = [];
+        internal readonly FoundHits Found = new();
+        internal readonly Dictionary<(int Start, string Name, bool IsPrevious, VariantKind Kind, int EntryLength), int> First = [];
+        internal readonly List<ScanHit> Unique = [];
         internal int Pending = -1;
 
         /// <summary>#547, for tests: the first start the last scan walked.</summary>
         internal int WalkedFrom;
+
+        /// <summary>The last window's text.</summary>
+        internal ReadOnlySpan<char> Text => _text.AsSpan(0, _length);
+
+        /// <summary>Brief T79, for tests: the whole of each buffer, and the number of hits kept.</summary>
+        internal ReadOnlySpan<char> TextBuffer => _text;
+
+        internal ReadOnlySpan<ulong> PrefixBuffer => Prefix;
+
+        internal ReadOnlySpan<int> CountsBuffer => Counts;
+
+        internal int HitCount => Hits.Count + Spare.Count + Found.Items.Count + Unique.Count + First.Count;
+
+        /// <summary>Keeps <paramref name="text"/> as the last window: copied into the buffer, the rest of it zeroed.</summary>
+        internal void SetText(ReadOnlySpan<char> text)
+        {
+            if (_text.Length < text.Length)
+            {
+                _text.AsSpan().Clear();
+                _text = new char[Grown(_text.Length, text.Length)];
+            }
+            text.CopyTo(_text);
+            if (_length > text.Length)
+                _text.AsSpan(text.Length, _length - text.Length).Clear();
+            _length = text.Length;
+        }
+
+        /// <summary>A new buffer's size: at least <paramref name="needed"/>, and at least twice the old one, so that it grows rarely.</summary>
+        internal static int Grown(int old, int needed) => Math.Max(needed, (int)Math.Min(Array.MaxLength, 2L * old));
 
         /// <summary>
         /// #547: where the next window is expected to start in the last one, when another matcher holds more than the
@@ -247,15 +294,22 @@ public sealed class FingerprintScanner
         /// </summary>
         public void ExpectFrom(int start) => Pending = start;
 
-        /// <summary>Forgets the last window (its text and arrays), so nothing of the output stays behind.</summary>
+        /// <summary>Forgets the last window (its text and arrays, all zeroed), so nothing of the output stays behind.</summary>
         public void Clear()
         {
-            if (Prefix.Length > 0) ArrayPool<ulong>.Shared.Return(Prefix);
-            if (Counts.Length > 0) ArrayPool<int>.Shared.Return(Counts);
-            Text = "";
-            Prefix = [];
-            Counts = [];
-            Hits = [];
+            _text.AsSpan().Clear();
+            _length = 0;
+            Prefix.AsSpan().Clear();
+            PrefixUsed = 0;
+            Counts.AsSpan().Clear();
+            CountsUsed = 0;
+            Hits.Clear();
+            Spare.Clear();
+            Found.Items.Clear();
+            Found.View = 0;
+            Found.Offset = 0;
+            First.Clear();
+            Unique.Clear();
             Pending = -1;
         }
     }
@@ -287,13 +341,14 @@ public sealed class FingerprintScanner
         // carried: what follows it decides it (it may be the \r of a \r\n, which a view hit ending at it took for a
         // whole line break).
         int origin = 0, carried = 0;
-        if (state is { Text.Length: > 0 })
+        if (state is not null && state.Text.Length > 0)
         {
-            carried = Common(text, state.Text);
+            var previous = state.Text;
+            carried = Common(text, previous);
             // Never from right after a \r, which this window doesn't have: a view hit there may have begun with the \n that
             // the \r\n view writes after a lone \r, and a \n that followed it was half of one break.
-            if (state.Pending > 0 && state.Pending < state.Text.Length && state.Text[state.Pending - 1] != '\r'
-                && Common(text, state.Text.AsSpan(state.Pending)) is var other && other > carried)
+            if (state.Pending > 0 && state.Pending < previous.Length && previous[state.Pending - 1] != '\r'
+                && Common(text, previous[state.Pending..]) is var other && other > carried)
                 (origin, carried) = (state.Pending, other);
         }
         var held = origin + carried;
@@ -313,46 +368,75 @@ public sealed class FingerprintScanner
         if (state is not null)
             state.WalkedFrom = from;
 
-        var found = new FoundHits();
-        var prefix = ArrayPool<ulong>.Shared.Rent(text.Length + 1);
-        var counts = _freeShapes.Length > 0 ? ArrayPool<int>.Shared.Rent(text.Length + 1) : null;
-        var handedOver = false;
+        // Brief T79 (#686): a scan without a state works in a state of its own, cleared at the end.
+        var work = state ?? new ScanState();
         try
         {
-            if (carried > 0)
-            {
-                // Hashes and counts keep the previous window's origin: a window's hash and count are
-                // differences, so any common origin gives the same values.
-                state!.Prefix.AsSpan(origin, carried + 1).CopyTo(prefix);
-                if (counts is not null)
-                    state.Counts.AsSpan(origin, carried + 1).CopyTo(counts);
-                // A hit of a view that writes line breaks anew (2 and up) may end with a \r it wrote before the \n that
-                // comes next, so one that ends at held is not carried: the view is scanned again there and finds it if it
-                // still holds.
-                foreach (var hit in state.Hits)
-                    if (hit.Hit.Start >= origin && hit.Hit.Start + hit.Hit.Length is var end && (hit.View >= 2 ? end < held : end <= held))
-                        found.Items.Add(hit with { Hit = hit.Hit with { Start = hit.Hit.Start - origin } });
-            }
-            else
-            {
-                prefix[0] = 0;
-                if (counts is not null) counts[0] = 0;
-            }
-            for (var i = carried; i < text.Length; i++)
-                prefix[i + 1] = MultiplyAdd(prefix[i], b, text[i]);
-            if (counts is not null)
-                for (var i = carried; i < text.Length; i++)
-                    counts[i + 1] = counts[i] + (IsWhitespace(text[i]) ? 1 : 0);
+            ScanCore(text, hits, work, b, origin, carried, held, from);
+        }
+        catch
+        {
+            // Never half written: the next scan with this state starts as a fresh one would.
+            work.Clear();
+            throw;
+        }
+        if (state is null)
+            work.Clear();
+    }
 
-            // Each hit carries its view's index: 0 raw, 1 folded (the whitespace-run hits of TryFoldedWhitespaceRun
-            // too), 2 unfolded, 3 every break as \n, 4 as \r\n, 5 as \r (brief T65, #434), the order they are scanned.
-            if (_runLengths.Length > 0)
-                ScanRuns(text, prefix, b, from, carried, found);
-            if (_freeShapes.Length > 0)
+    private void ScanCore(ReadOnlySpan<char> text, List<FingerprintHit> hits, ScanState work, ulong b, int origin, int carried, int held, int from)
+    {
+        var n = text.Length;
+        var found = work.Found;
+        found.View = 0;
+        found.Offset = 0;
+        var items = work.Spare;
+        items.Clear();
+        found.Items = items;
+
+        // Hashes and counts keep the previous window's origin: a window's hash and count are differences, so any common
+        // origin gives the same values. The carried part moves to the front of the state's own arrays.
+        var prefix = Carry(ref work.Prefix, ref work.PrefixUsed, origin, carried, n + 1);
+        var counts = _freeShapes.Length > 0 ? Carry(ref work.Counts, ref work.CountsUsed, origin, carried, n + 1) : null;
+        if (counts is null && work.CountsUsed > 0)
+        {
+            work.Counts.AsSpan(0, work.CountsUsed).Clear();
+            work.CountsUsed = 0;
+        }
+        if (carried > 0)
+        {
+            // A hit of a view that writes line breaks anew (2 and up) may end with a \r it wrote before the \n that
+            // comes next, so one that ends at held is not carried: the view is scanned again there and finds it if it
+            // still holds.
+            foreach (var hit in work.Hits)
+                if (hit.Start >= origin && hit.Start + hit.Length is var end && (hit.View >= 2 ? end < held : end <= held))
+                    items.Add(hit with { Start = hit.Start - origin });
+        }
+        else
+        {
+            prefix[0] = 0;
+            if (counts is not null) counts[0] = 0;
+        }
+        for (var i = carried; i < n; i++)
+            prefix[i + 1] = MultiplyAdd(prefix[i], b, text[i]);
+        if (counts is not null)
+            for (var i = carried; i < n; i++)
+                counts[i + 1] = counts[i] + (IsWhitespace(text[i]) ? 1 : 0);
+
+        // Each hit carries its view's index: 0 raw, 1 folded (the whitespace-run hits of TryFoldedWhitespaceRun
+        // too), 2 unfolded, 3 every break as \n, 4 as \r\n, 5 as \r (brief T65, #434), the order they are scanned.
+        if (_runLengths.Length > 0)
+            ScanRuns(text, prefix, b, from, carried, found);
+        if (_freeShapes.Length > 0)
+        {
+            found.View = 0;
+            // The powers of the base are derived from the key: on the stack or in a pooled array, cleared before it goes back.
+            var count = _freeShapes.Length;
+            ulong[]? rentedPowers = count <= StackPowers ? null : ArrayPool<ulong>.Shared.Rent(count);
+            var powers = (rentedPowers is null ? stackalloc ulong[StackPowers] : rentedPowers).Slice(0, count);
+            try
             {
-                found.View = 0;
-                Span<ulong> powers = _freeShapes.Length <= 64 ? stackalloc ulong[_freeShapes.Length] : new ulong[_freeShapes.Length];
-                for (var k = 0; k < powers.Length; k++)
+                for (var k = 0; k < count; k++)
                     powers[k] = RollingHash.Power(b, _freeShapes[k].Length);
                 ScanFree(text, prefix, counts!, powers, from, carried, found);
                 var viewed = text[from..];
@@ -374,28 +458,22 @@ public sealed class FingerprintScanner
                     ScanView(viewed, view: 5, b, powers, done, found);
                 found.Offset = 0;
             }
-
-            if (state is not null)
+            finally
             {
-                state.Clear();
-                state.Text = text.ToString();
-                state.Prefix = prefix;
-                state.Counts = counts ?? [];
-                state.Hits = found.Items;
-                handedOver = true;
-            }
-        }
-        finally
-        {
-            // Unless the state took them, the arrays go back (also when the scan threw).
-            if (!handedOver)
-            {
-                ArrayPool<ulong>.Shared.Return(prefix);
-                if (counts is not null) ArrayPool<int>.Shared.Return(counts);
+                powers.Clear();
+                if (rentedPowers is not null)
+                    ArrayPool<ulong>.Shared.Return(rentedPowers);
             }
         }
 
-        if (found.Items.Count == 0)
+        // The window and its hits are the state's now; the last window's hit list is the next scan's to fill.
+        work.SetText(text);
+        work.Pending = -1;
+        work.Spare = work.Hits;
+        work.Spare.Clear();
+        work.Hits = items;
+
+        if (items.Count == 0)
             return;
 
         // Brief T65 (#434): one hit per raw start and candidate (start, name, previous, kind and entry length), the
@@ -404,27 +482,69 @@ public sealed class FingerprintScanner
         // The view order is load-bearing: for abc def-gh\r in x: abc def-gh\n the unfolded view gives (3, 10) and the
         // \r view (3, 11); the unfolded one is kept, so run keeps the line feed as redact does
         // (FingerprintScannerTests.Scan_LineEndings_ExactlyOneHit).
-        var unique = found.Items.Count == 1 ? found.Items : EarliestViews(found.Items);
-        List<FingerprintHit> deduplicated = [.. unique.Select(static h => h.Hit)];
-        deduplicated.Sort(FingerprintHit.ScanOrder);
+        var unique = work.Unique;
+        unique.Clear();
+        if (items.Count == 1)
+            unique.Add(items[0]);
+        else
+            EarliestViews(items, work.First, unique);
+        CollectionsMarshal.AsSpan(unique).Sort(ScanOrder);
         // Brief T30: the state keeps the hits before this filter (a carried one is filtered again against the next window,
-        // where its right neighbour may be known); the filter runs before the equal-span dedupe.
-        var kept = deduplicated;
-        if (_short is not null)
+        // where its right neighbour may be known); the filter runs before the equal-span dedupe. Of hits with an equal span,
+        // the first kept is reported.
+        int lastStart = -1, lastLength = -1;
+        foreach (var hit in unique)
         {
-            kept = new List<FingerprintHit>(deduplicated.Count);
-            foreach (var hit in deduplicated)
-                if (!(_short.TryGetValue((hit.Name, hit.IsPrevious), out var isShort) && isShort)
-                    || TokenBoundary.IsDelimited(text, hit.Start, hit.Length))
-                    kept.Add(hit);
-        }
-        for (var i = 0; i < kept.Count; i++)
-        {
-            if (i > 0 && kept[i].Start == kept[i - 1].Start && kept[i].Length == kept[i - 1].Length)
+            if (_short is not null && _short.TryGetValue((hit.Candidate.Name, hit.Candidate.IsPrevious), out var isShort) && isShort
+                && !TokenBoundary.IsDelimited(text, hit.Start, hit.Length))
                 continue;
-            hits.Add(kept[i]);
+            if (hit.Start == lastStart && hit.Length == lastLength)
+                continue;
+            (lastStart, lastLength) = (hit.Start, hit.Length);
+            hits.Add(new FingerprintHit(hit.Candidate.Name, hit.Candidate.IsPrevious, hit.Candidate.Kind, hit.Start, hit.Length));
         }
+        unique.Clear();
     }
+
+    /// <summary>
+    /// The state's array of prefix hashes or counts, at least <paramref name="needed"/> long, with the carried
+    /// <paramref name="carried"/> + 1 values from <paramref name="origin"/> moved to its front. A buffer that grows is
+    /// zeroed before it is let go; of one that doesn't, what the new window won't use is zeroed.
+    /// </summary>
+    private static T[] Carry<T>(ref T[] buffer, ref int used, int origin, int carried, int needed) where T : struct
+    {
+        var old = buffer;
+        if (old.Length < needed)
+        {
+            var bigger = new T[ScanState.Grown(old.Length, needed)];
+            if (carried > 0)
+                old.AsSpan(origin, carried + 1).CopyTo(bigger);
+            old.AsSpan().Clear();
+            buffer = bigger;
+        }
+        else
+        {
+            if (carried > 0 && origin > 0)
+                old.AsSpan(origin, carried + 1).CopyTo(old);
+            if (used > needed)
+                old.AsSpan(needed, used - needed).Clear();
+        }
+        used = needed;
+        return buffer;
+    }
+
+    /// <summary>The order hits are reported in, <see cref="FingerprintHit.ScanOrder"/>'s on a found hit's fields.</summary>
+    private static readonly Comparison<ScanHit> ScanOrder = static (x, y) =>
+    {
+        var cmp = x.Start.CompareTo(y.Start);
+        if (cmp != 0) return cmp;
+        cmp = y.Length.CompareTo(x.Length);
+        if (cmp != 0) return cmp;
+        cmp = string.CompareOrdinal(x.Candidate.Name, y.Candidate.Name);
+        if (cmp != 0) return cmp;
+        cmp = x.Candidate.IsPrevious.CompareTo(y.Candidate.IsPrevious);
+        return cmp != 0 ? cmp : x.Candidate.Kind.CompareTo(y.Candidate.Kind);
+    };
 
     /// <summary>
     /// The smallest index from which an occurrence could still start in <paramref name="text"/> and end
@@ -706,11 +826,31 @@ public sealed class FingerprintScanner
     private void TryFoldedWhitespaceRun(ReadOnlySpan<char> text, int start, int end, ulong b, int carried, FoundHits found)
     {
         var run = text[start..end];
-        if (!run.Contains("\r\n", StringComparison.Ordinal) || !_runLengths.Any(r => (r.Classes & Classes.WhitespaceOnly) != 0))
+        if (!_hasWhitespaceOnly || !run.Contains("\r\n", StringComparison.Ordinal))
             return;
-        Span<char> folded = run.Length <= 512 ? stackalloc char[run.Length] : new char[run.Length];
-        Span<int> rawStart = run.Length <= 512 ? stackalloc int[run.Length] : new int[run.Length];
-        Span<int> rawEnd = run.Length <= 512 ? stackalloc int[run.Length] : new int[run.Length];
+        // Long runs in pooled arrays, cleared before they go back (the folded one holds output).
+        char[]? rentedFolded = null;
+        int[]? rentedStart = null, rentedEnd = null;
+        Span<char> folded = run.Length <= 512 ? stackalloc char[run.Length] : (rentedFolded = ArrayPool<char>.Shared.Rent(run.Length)).AsSpan(0, run.Length);
+        Span<int> rawStart = run.Length <= 512 ? stackalloc int[run.Length] : (rentedStart = ArrayPool<int>.Shared.Rent(run.Length)).AsSpan(0, run.Length);
+        Span<int> rawEnd = run.Length <= 512 ? stackalloc int[run.Length] : (rentedEnd = ArrayPool<int>.Shared.Rent(run.Length)).AsSpan(0, run.Length);
+        try
+        {
+            TryFolded(run, start, folded, rawStart, rawEnd, b, carried, found);
+        }
+        finally
+        {
+            folded.Clear();
+            rawStart.Clear();
+            rawEnd.Clear();
+            if (rentedFolded is not null) ArrayPool<char>.Shared.Return(rentedFolded);
+            if (rentedStart is not null) ArrayPool<int>.Shared.Return(rentedStart);
+            if (rentedEnd is not null) ArrayPool<int>.Shared.Return(rentedEnd);
+        }
+    }
+
+    private void TryFolded(ReadOnlySpan<char> run, int start, Span<char> folded, Span<int> rawStart, Span<int> rawEnd, ulong b, int carried, FoundHits found)
+    {
         var m = 0;
         for (var i = 0; i < run.Length; i++)
         {
@@ -805,12 +945,21 @@ public sealed class FingerprintScanner
         }
         finally
         {
-            ArrayPool<char>.Shared.Return(written, clearArray: true);
+            // Brief T79: every rented array is cleared before it goes back: the view's text, its hashes, and what was read
+            // off the output (positions and counts).
+            written.AsSpan(0, capacity).Clear();
+            rawStart.AsSpan(0, capacity).Clear();
+            rawEnd.AsSpan(0, capacity).Clear();
+            counts.AsSpan(0, capacity + 1).Clear();
+            ArrayPool<char>.Shared.Return(written);
             ArrayPool<int>.Shared.Return(rawStart);
             ArrayPool<int>.Shared.Return(rawEnd);
             ArrayPool<int>.Shared.Return(counts);
             if (prefix is not null)
+            {
+                prefix.AsSpan(0, capacity + 1).Clear();
                 ArrayPool<ulong>.Shared.Return(prefix);
+            }
         }
     }
 
@@ -852,14 +1001,13 @@ public sealed class FingerprintScanner
         return -1;
     }
 
-    /// <summary>One hit per raw start and candidate, the earliest view's (the first found on a tie).</summary>
-    private static List<ScanHit> EarliestViews(List<ScanHit> hits)
+    /// <summary>One hit per raw start and candidate, the earliest view's (the first found on a tie), into <paramref name="unique"/>.</summary>
+    private static void EarliestViews(List<ScanHit> hits, Dictionary<(int, string, bool, VariantKind, int), int> first, List<ScanHit> unique)
     {
-        var first = new Dictionary<(int Start, string Name, bool IsPrevious, VariantKind Kind, int EntryLength), int>();
-        var unique = new List<ScanHit>(hits.Count);
+        first.Clear();
         foreach (var hit in hits)
         {
-            var key = (hit.Hit.Start, hit.Hit.Name, hit.Hit.IsPrevious, hit.Hit.Kind, hit.EntryLength);
+            var key = (hit.Start, hit.Candidate.Name, hit.Candidate.IsPrevious, hit.Candidate.Kind, hit.EntryLength);
             if (!first.TryGetValue(key, out var at))
             {
                 first[key] = unique.Count;
@@ -868,16 +1016,22 @@ public sealed class FingerprintScanner
             else if (hit.View < unique[at].View)
                 unique[at] = hit;
         }
-        return unique;
+        first.Clear();
     }
 
-    /// <summary>A found hit with the index of the view it was found in and its entry's length (brief T65, #434).</summary>
-    internal readonly record struct ScanHit(FingerprintHit Hit, int View, int EntryLength);
+    /// <summary>
+    /// A found hit: its candidate, raw span, the index of the view it was found in and its entry's length (brief T65, #434).
+    /// Brief T79: a struct, so that carrying it to the next window allocates nothing.
+    /// </summary>
+    internal readonly record struct ScanHit(Candidate Candidate, int Start, int Length, int View, int EntryLength);
 
-    /// <summary>The hits of one scan, and the view now being scanned (one per scan, so concurrent scans stay safe).</summary>
+    /// <summary>
+    /// The hits of one scan, and the view now being scanned (one per state, never in the scanner, so concurrent scans
+    /// stay safe).
+    /// </summary>
     internal sealed class FoundHits
     {
-        public List<ScanHit> Items { get; } = [];
+        public List<ScanHit> Items { get; set; } = [];
 
         public int View { get; set; }
 
@@ -918,7 +1072,7 @@ public sealed class FingerprintScanner
             foreach (var c in candidates)
             {
                 if (CryptographicOperations.FixedTimeEquals(mac, c.Hmac))
-                    found.Items.Add(new ScanHit(new FingerprintHit(c.Name, c.IsPrevious, c.Kind, found.Offset + hitStart, hitLength), found.View, length));
+                    found.Items.Add(new ScanHit(c, found.Offset + hitStart, hitLength, found.View, length));
             }
         }
         finally

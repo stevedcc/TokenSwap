@@ -52,6 +52,8 @@ internal sealed class FingerprintStreamMatcher : IStreamMatcher, IDisposable
     private readonly int _shortHoldWhitespaceFree, _shortHoldWithWhitespace;
     // Per thread, a scan state per view of the output (#547): the plain window's is the first and only one.
     private readonly ThreadLocal<List<FingerprintScanner.ScanState>> _state = new(() => [], trackAllValues: true);
+    // Brief T79 (#686): per thread, the lists of FindMatches, reused from window to window (never shared between threads).
+    private readonly ThreadLocal<Scratch> _scratch = new(() => new());
     private readonly ThreadLocal<List<FingerprintScanner.ScanState>>? _discardedState;
 
     private FingerprintStreamMatcher(FingerprintScanner scanner, FingerprintScanner? discarded, IReadOnlyDictionary<string, string>? shortForms)
@@ -94,6 +96,14 @@ internal sealed class FingerprintStreamMatcher : IStreamMatcher, IDisposable
             shortForms);
     }
 
+    /// <summary>The lists one call of <see cref="FindMatches(ReadOnlySpan{char}, ICollection{StreamMatch}, int)"/> fills, emptied after it.</summary>
+    private sealed class Scratch
+    {
+        public readonly List<FingerprintHit> Hits = [];
+        public readonly List<StreamMatch> Found = [];
+        public readonly HashSet<(int Start, int Length)> Named = [];
+    }
+
     private FingerprintStreamMatcher(FingerprintStreamMatcher other)
     {
         _scanner = other._scanner;
@@ -127,8 +137,23 @@ internal sealed class FingerprintStreamMatcher : IStreamMatcher, IDisposable
     /// </summary>
     internal void FindMatches(ReadOnlySpan<char> window, ICollection<StreamMatch> matches, int view)
     {
-        List<StreamMatch> found = [];
-        List<FingerprintHit> hits = [];
+        var scratch = _scratch.Value!;
+        var (found, hits, named) = (scratch.Found, scratch.Hits, scratch.Named);
+        try
+        {
+            FindMatches(window, matches, view, found, hits, named);
+        }
+        finally
+        {
+            found.Clear();
+            hits.Clear();
+            named.Clear();
+        }
+    }
+
+    private void FindMatches(ReadOnlySpan<char> window, ICollection<StreamMatch> matches, int view, List<StreamMatch> found,
+        List<FingerprintHit> hits, HashSet<(int, int)> named)
+    {
         _scanner.Scan(window, hits, StateOf(_state, view));
         if (_discarded is not null)
             _discarded.Scan(window, hits, StateOf(_discardedState!, view));
@@ -146,7 +171,11 @@ internal sealed class FingerprintStreamMatcher : IStreamMatcher, IDisposable
             }
         }
         // Brief T60 (#312), Task 4: a value a merge set aside never labels a span another name's match has.
-        var named = found.Where(m => !IsDiscardedLabel(m.Replacement)).Select(m => (m.Start, m.Length)).ToHashSet();
+        foreach (var match in found)
+        {
+            if (!IsDiscardedLabel(match.Replacement))
+                named.Add((match.Start, match.Length));
+        }
         foreach (var match in found)
         {
             if (!IsDiscardedLabel(match.Replacement) || !named.Contains((match.Start, match.Length)))
@@ -203,6 +232,7 @@ internal sealed class FingerprintStreamMatcher : IStreamMatcher, IDisposable
             state.Clear();
         _state.Dispose();
         _discardedState?.Dispose();
+        _scratch.Dispose();
     }
 
     /// <summary>
