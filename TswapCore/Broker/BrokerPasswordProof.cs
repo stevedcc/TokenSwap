@@ -19,7 +19,8 @@ public static class BrokerPasswordProof
     /// The sources of every unlock <c>serve</c> makes for a request (a route's secret, an ssh key): no agent
     /// (ruling 13: a broker's behaviour never depends on whether an agent runs), and
     /// <paramref name="password"/> as the password, or none for a password-free broker. The broker holds that password, so
-    /// this machine's own password slot is tried before the plugged-in YubiKeys are listed (#682, as the agent does: #484).
+    /// this machine's own password slot is tried before the plugged-in YubiKeys are listed (#682, as the agent does: #484);
+    /// not a Secure Enclave slot with Touch ID, which would ask for a finger at every request.
     /// </summary>
     public static UnlockSources SourcesFor(VaultPasswordProvider? password) =>
         new(AskAgent: null, Prompt: password) { PasswordHeld = password is not null };

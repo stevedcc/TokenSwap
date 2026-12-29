@@ -397,7 +397,10 @@ sudo -iu vault tswap broker lock
 - **The proof.** `serve` checks the password with one real unlock through **this machine's password
   slot only** (never a password-free slot, never an agent), then the `vault-password` verifier, and
   holds a copy of the stretched password. Every later unlock (a route's secret, an ssh key, a
-  template) uses that copy; `serve` never asks a tswap agent, so its behaviour doesn't depend on one.
+  template) uses that copy; `serve` never asks a tswap agent, so its behaviour doesn't depend on one. Since 0.4.1 that
+  slot also comes first when the vault has YubiKey slots, so no plugged-in YubiKey is read or used while it works. The
+  exception is a Secure Enclave slot with Touch ID, which would ask for a finger at every request: there a plugged-in
+  YubiKey whose slot needs no password still comes first.
 - **Wrong passwords** answer with the backend's wrong-password text and the broker stays locked. A
   password this machine's slot accepts but the `vault-password` file refuses is not a wrong password:
   `broker unlock` (like `agent start`) answers `The vault password opened this machine's slot but does

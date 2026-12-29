@@ -1426,7 +1426,9 @@ public class BrokerLockedTests : IAsyncLifetime
         var sources = BrokerPasswordProof.SourcesFor(held.Clone);
         Assert.Null(sources.AskAgent);
         Assert.NotNull(sources.Prompt);
+        Assert.True(sources.PasswordHeld); // what that does for each kind of slot: VaultUnlockerPasswordTests.HeldPassword_*
         Assert.Null(BrokerPasswordProof.SourcesFor(null).AskAgent);
+        Assert.False(BrokerPasswordProof.SourcesFor(null).PasswordHeld);
 
         // And the real proof on a password vault, with any agent connection failing the test.
         using var m = new FleetMachine("bk-agent") { Tpm = RandomNumberGenerator.GetBytes(32) };
@@ -1595,9 +1597,9 @@ public class BrokerLockedTests : IAsyncLifetime
 
         Assert.Equal("route-value"u8.ToArray(), value);
         Assert.Equal(1, tpmUnlocks);
+        Assert.Equal(rightPassword ? 0 : 1, listings);
         if (rightPassword)
         {
-            Assert.Equal(0, listings);
             Assert.Empty(m.Keys.Challenges);
         }
         else

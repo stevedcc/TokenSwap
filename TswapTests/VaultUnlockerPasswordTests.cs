@@ -658,7 +658,7 @@ public class VaultUnlockerPasswordTests
         Assert.Contains("the TPM is busy", ex.Message);
     }
 
-    /// <summary>The agent's own unlock: it holds the password, so the own slot needs nobody and goes first.</summary>
+    /// <summary>The agent's own unlock, and a password broker's (#682): it holds the password, so the own slot needs nobody and goes first.</summary>
     [Theory]
     [InlineData(HardwareBackend.Tpm, false, false)]
     [InlineData(HardwareBackend.Tpm, true, false)]

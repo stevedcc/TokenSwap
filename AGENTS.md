@@ -376,7 +376,7 @@ four passes: every password-free slot, then the agent (`UnlockSources.AskAgent`)
 prompt (`UnlockSources.Prompt`), then (pass 4) the FIDO2 slots, last because PIN tries are limited
 (`UnlockSources.Fido2Pin`, null without a terminal); a vault without password slots never contacts an agent, and
 one without password or FIDO2 slots never prompts. When the vault has YubiKey slots and this machine's own slot has the password and asks for no touch, the agent
-comes first, and the agent tries that slot first (`UnlockSources.PasswordHeld`), so no YubiKey is listed (#484).
+comes first, and the agent and a password broker try that slot first (`UnlockSources.PasswordHeld`), so no YubiKey is listed (#484, #682).
 `VaultUnlocker.UnlockWithPasswordSlots` is the proof of `agent start` and `broker unlock`: only this
 machine's password slots, with a given stretched password. `agent serve` and `broker serve` never ask
 an agent (they pass `AskAgent: null`).
