@@ -189,7 +189,7 @@ public static class PlaintextScan
     }
 
     /// <summary>D3: the start of every line; breaks are <c>\r\n</c>, <c>\n</c> and a lone <c>\r</c>.</summary>
-    private static List<int> LineStarts(string text)
+    internal static List<int> LineStarts(string text)
     {
         List<int> starts = [0];
         for (var i = 0; i < text.Length; i++)

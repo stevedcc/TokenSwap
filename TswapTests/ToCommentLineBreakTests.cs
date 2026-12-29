@@ -220,4 +220,44 @@ public sealed class ToCommentLineBreakTests
         Assert.Equal(new[] { new LineDiff(1, "token: line-one-x", "token: \"\"  # tswap: s") }, report.Changes);
         Assert.Empty(report.Skipped);
     }
+
+    /// <summary>
+    /// #452: a value written with lone <c>\r</c>s as its line breaks is reported, never converted:
+    /// <c>tocomment</c> ends a line at <c>\n</c> only. The lines are the ones <c>check</c> and an editor count.
+    /// </summary>
+    [Theory]
+    [InlineData(Two, "token: line-one\rline-two\rnext: 1\r", 1, 2)]
+    [InlineData(Two, "a: 1\rtoken: line-one\rline-two\rnext: 1\r", 2, 3)]
+    [InlineData(Two, "a: 1\rtoken: line-one\rline-two\r\nnext: 1\r\n", 2, 3)]
+    [InlineData(Two, "a: 1\n\rtoken: line-one\rline-two\n", 3, 4)]
+    [InlineData(Two, "z: 1\ry: 1\na: >\n  line-one\n  line-two\n", 4, 5)]
+    [InlineData(Two, "token: line-one\rline-two", 1, 2)]
+    [InlineData(Two, "a: 1\ntoken: \"line-one\rline-two\"\nnext: 1\n", 2, 3)]
+    [InlineData(Two, "a: 1\ntoken: |\r  line-one\r  line-two\rnext: 1\n", 3, 4)]
+    [InlineData(Two, "a: 1\ntoken: |\n  line-one\r  line-two\nnext: 1\n", 3, 4)]
+    [InlineData("line-one\r\nline-two", "a: 1\r\ntoken: line-one\rline-two\r\n", 2, 3)]
+    [InlineData("line-one\nline-two\nline-three", "a: 1\ntoken: line-one\rline-two\nline-three\n", 2, 4)]
+    [InlineData("line-one\nline-two\nline-three", "a: 1\r\ntoken: line-one\rline-two\r\nline-three\r\n", 2, 4)]
+    public void AValueWrittenWithLoneCarriageReturns_IsReported(string stored, string content, int first, int last)
+    {
+        var report = Report(content, Db(("s", stored)));
+
+        AssertUnchanged(report, content, (first, last, "s", SkippedReason.UnconvertedValue));
+    }
+
+    /// <summary>#452: another value in such a file is still converted, and the rest of the file stays as it is.</summary>
+    [Fact]
+    public void AValueWrittenWithLoneCarriageReturns_LeavesTheOtherLinesAlone()
+    {
+        var report = Report("k: whole-value-1\ntoken: line-one\rline-two\nz: a\rb\n", Db(("s", Two), ("w", "whole-value-1")));
+
+        Assert.Equal("k: \"\"  # tswap: w\ntoken: line-one\rline-two\nz: a\rb\n", report.Content);
+        Assert.Equal([(2, 3, "s", SkippedReason.UnconvertedValue)], Skipped(report));
+    }
+
+    /// <summary>#452: words that only stand on one line, with no lone <c>\r</c> between them, are not the value.</summary>
+    [Theory]
+    [InlineData("token: line-one line-two\rnext: 1\r")]
+    [InlineData("a: 1\rtoken: line-one line-two\n")]
+    public void WordsOnOneLine_NotReported(string content) => AssertUnchanged(Report(content, Db(("s", Two))), content);
 }
