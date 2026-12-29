@@ -946,13 +946,15 @@ public sealed partial class SlotCommand : ICliCommand
         var (approveVaultPassword, passwordFile) = CheckAcceptVaultPasswords(
             config, approve, targetStore, vaultId, new Slot(pendingSlotId, pendingPublicKey, [], SlotKind.Machine, pendingHwBlob));
 
-        // Brief T74 D6 step 10: a password slot asks for the password once. It can't be checked against the verifier
-        // yet (that needs K_v, which needs the pending key, which needs KEK_slot): a TPM sees a mistyped one once.
+        // Brief T74 D6 step 10: a password slot asks for the password. It can't be checked against the verifier yet
+        // (that needs K_v, which needs the pending key, which needs KEK_slot), and a TPM counts a wrong one against its
+        // lockout: for a TPM it is typed twice (#506), so a typo doesn't get that far.
         if (passwordFile is not null)
             VaultPasswordChoice.PrintTpmLockoutNotice(ctx, backend);
         using var stretched = passwordFile is null
             ? null
-            : VaultPasswordChoice.AskUnverified(ctx, passwordFile, vaultDir ?? (ctx.Storage as RecordVaultStore)?.VaultDir);
+            : VaultPasswordChoice.AskUnverified(ctx, passwordFile, vaultDir ?? (ctx.Storage as RecordVaultStore)?.VaultDir,
+                twice: backend == HardwareBackend.Tpm);
 
         // Steps 11-15: KEK_slot, the unsealed private key and K_v are released on every path out of here.
         byte[]? kekSlot = null, pendingPrivateKey = null, vaultKey = null;

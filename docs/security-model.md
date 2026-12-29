@@ -195,8 +195,9 @@ Brief T74 (#498, #499). What protects a machine's slot request between `slot req
   writes anything.
 - **The password at accept.** A password slot's `slot accept` can no longer check the password against
   the vault's verifier before the device sees it: the verifier needs `K_v`, and `K_v` now needs the
-  unsealed key. A mistyped password at accept therefore counts once against a TPM's dictionary-attack
-  lockout, as every unlock of the finished slot already does.
+  unsealed key. A wrong password at accept therefore counts once against a TPM's dictionary-attack
+  lockout, as at every unlock of the finished slot. With a TPM, `slot accept` has it typed twice at a
+  terminal, so a typo is refused before the TPM sees it.
 - **0.3.3 files and keys.** Requests and approve files made by 0.3.3 (format version 2) are refused,
   and a request pending since 0.3.3 can't be finished: request again. No 0.3.4 code writes the plain
   key, and every config backup leaves it out. The enrolment commands, `init` and `tswap slots` remove it

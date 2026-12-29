@@ -711,8 +711,9 @@ config) and seals a TPM / Secure Enclave request with the typed password; the pe
 copy of the file (`PendingVaultPassword`). `slot approve` puts the approver's file into the approve
 file (`VaultPassword`, an optional member when it was added; the approve file is version 3 since brief
 T74 for its expiry). Since T74 a YubiKey request asks for the password too and seals the pending key
-with the v2 `KEK_slot`. `slot accept` refuses unless the three copies are byte-identical, asks once,
-recovers `KEK_slot` with the password (a TPM or Secure Enclave refusing it: `That password doesn't
+with the v2 `KEK_slot`. `slot accept` refuses unless the three copies are byte-identical, asks once
+(twice for a TPM at a terminal, since the TPM counts a wrong one: #506), recovers `KEK_slot` with the password
+(a TPM or Secure Enclave refusing it: `That password doesn't
 open this machine's pending slot request.`), unseals the pending key (on a YubiKey password slot a
 wrong password shows here, with the same text), unwraps `K_v`, and only then checks the verifier: the
 verifier needs `K_v`, which needs the unsealed key. A password that opens the pending key but isn't

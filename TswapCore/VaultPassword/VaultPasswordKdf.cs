@@ -53,6 +53,18 @@ public static class VaultPasswordKdf
     /// <summary>Test seam: sees the password's UTF-8 bytes after stretching, once zeroed.</summary>
     internal static Action<ReadOnlySpan<byte>>? PasswordBytesObserver;
 
+    /// <summary>
+    /// The form of a vault password that is stretched and compared: NFC. Brief T54: normalising throws .NET's
+    /// ArgumentException on a lone surrogate; it is refused in tswap's words (<see cref="LoneSurrogateText"/>).
+    /// </summary>
+    public static string Normalise(string password)
+    {
+        ArgumentNullException.ThrowIfNull(password);
+        if (UnicodeText.FindLoneSurrogate(password) is not null)
+            throw new TswapException(LoneSurrogateText);
+        return password.Normalize(NormalizationForm.FormC);
+    }
+
     public static StretchedPassword Stretch(string password, byte[] salt, VaultPasswordParams p) =>
         Stretch(password, salt, p, warnings: null);
 
@@ -68,10 +80,7 @@ public static class VaultPasswordKdf
         if (p.OutOfBounds() is { } bad)
             throw new TswapException($"The vault password's Argon2id parameters are out of bounds: {bad}.");
 
-        // Brief T54: normalising throws .NET's ArgumentException on a lone surrogate; refuse it in tswap's words.
-        if (UnicodeText.FindLoneSurrogate(password) is not null)
-            throw new TswapException(LoneSurrogateText);
-        var passwordBytes = Encoding.UTF8.GetBytes(password.Normalize(NormalizationForm.FormC));
+        var passwordBytes = Encoding.UTF8.GetBytes(Normalise(password));
         var output = new byte[StretchedPassword.Size];
         try
         {
