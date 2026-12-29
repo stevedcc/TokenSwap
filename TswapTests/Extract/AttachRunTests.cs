@@ -104,7 +104,7 @@ public sealed class AttachRunTests : IDisposable
         Assert.Contains(AttachedLine, run.Out);
         Assert.Contains("      attached to a-token as field token_url\n", run.Out);
         Assert.True(Text(f).EndsWith("\ntoken_url: " + Url + "\n", StringComparison.Ordinal), "the span changed");
-        Assert.DoesNotContain("q9z-secret-1", Text(f));
+        Assert.True(!Text(f).Contains("q9z-secret-1", StringComparison.Ordinal), "the token is still in the file");
         Assert.DoesNotContain("a-token_url", Names(f));
         Assert.True(Field(f, "a-token", "token_url") == Url, "the field holds another value");
         Assert.Equal(Label, Assert.Single(History(f, "a-token", "token_url")).GetProperty("by").GetString());
