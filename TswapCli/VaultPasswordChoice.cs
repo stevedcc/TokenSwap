@@ -276,7 +276,7 @@ internal static class VaultPasswordChoice
     {
         c.Error.Write("Repeat the vault password: ");
         var second = c.ReadPassword(c.Error);
-        if (!string.Equals(first.Normalize(NormalizationForm.FormC), second.Normalize(NormalizationForm.FormC), StringComparison.Ordinal))
+        if (!string.Equals(VaultPasswordKdf.Normalise(first), VaultPasswordKdf.Normalise(second), StringComparison.Ordinal))
             throw new TswapException(RepeatMismatchText);
     }
 

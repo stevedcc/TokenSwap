@@ -4,6 +4,7 @@ using TswapCli;
 using TswapCli.Ssh;
 using TswapCore;
 using TswapCore.Keyring;
+using TswapCore.Vault;
 using TswapCore.VaultPassword;
 using Xunit;
 using static TswapTests.TextCount;
@@ -175,11 +176,7 @@ public class SlotEnrolTests : IDisposable
     public void PasswordAndVaultDir_BothStepsGetTheFolder()
     {
         // The host opens with its password-free YubiKey slot; its folder has a vault-password file.
-        var vaultKey = RecordVaultTestSupport.VaultKey(_host, RecordVaultTestSupport.RecoveryKeyFrom(_hostInitOutput));
-        var salt = RandomNumberGenerator.GetBytes(VaultPasswordKdf.SaltSize);
-        using (var stretched = VaultPasswordKdf.Stretch(Password, salt, PasswordVaultTestSupport.Cheap))
-            new RecordVaultStore(_host.Dir, time: _clock).WriteVaultPassword(
-                VaultPasswordFile.Create(vaultKey, _host.Keyring.VaultId, stretched, salt, PasswordVaultTestSupport.Cheap));
+        GiveTheHostAVaultPassword();
         var folder = _host.VaultDir!;
 
         // stdin: request's vault password (brief T74 D4), its entropy question (default), then accept's vault password.
@@ -193,6 +190,41 @@ public class SlotEnrolTests : IDisposable
         var (getExit, getOut, getErr) = _joiner.RunOnTerminal(Password + "\n", "get", "on-host");
         Assert.True(getExit == 0, getErr);
         Assert.Equal(HostSecret, getOut.Trim());
+    }
+
+    private void GiveTheHostAVaultPassword()
+    {
+        var vaultKey = RecordVaultTestSupport.VaultKey(_host, RecordVaultTestSupport.RecoveryKeyFrom(_hostInitOutput));
+        var salt = RandomNumberGenerator.GetBytes(VaultPasswordKdf.SaltSize);
+        using var stretched = VaultPasswordKdf.Stretch(Password, salt, PasswordVaultTestSupport.Cheap);
+        new RecordVaultStore(_host.Dir, time: _clock).WriteVaultPassword(
+            VaultPasswordFile.Create(vaultKey, _host.Keyring.VaultId, stretched, salt, PasswordVaultTestSupport.Cheap));
+    }
+
+    /// <summary>#506: enrol's accept asks for a TPM slot's password twice at a terminal; two that differ never reach the TPM.</summary>
+    [Theory]
+    [InlineData(Password, true)]
+    [InlineData("a typo", false)]
+    public void Interactive_TpmPassword_IsRepeatedAtAccept(string repeat, bool enrols)
+    {
+        _joiner.Tpm = RandomNumberGenerator.GetBytes(32);
+        GiveTheHostAVaultPassword();
+        _joiner.Ssh = InteractiveSsh();
+        List<string> calls = [];
+
+        (int Exit, string Out, string Err) run;
+        using (SimulatedHardwareService.ObserveCalls((backend, call) => calls.Add($"{backend}:{call}")))
+            run = EnrolOnTerminal($"{Password}\n\n{Password}\n{repeat}\n", "--tpm", "--password", "--vault-dir", _host.VaultDir!);
+
+        Assert.True(run.Exit == 0 == enrols, run.Err + run.Out);
+        Assert.Contains("Repeat the vault password: ", run.Err);
+        if (enrols)
+        {
+            Assert.Contains("Tpm:Unlock", calls);
+            return;
+        }
+        Assert.Contains(TswapCli.VaultPasswordChoice.RepeatMismatchText, run.Err);
+        Assert.DoesNotContain("Tpm:Unlock", calls);
     }
 
     [Fact]

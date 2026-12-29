@@ -381,22 +381,37 @@ public class PendingSlotKeyCustodyTests : IDisposable
 
     /// <summary>#506: at a terminal a TPM slot's password is typed twice; a typo in either never reaches the TPM.</summary>
     [Theory]
-    [InlineData("not the password", Password)]
-    [InlineData(Password, "not the password")]
-    [InlineData(Password, "")]
-    public void P2b_TpmPassword_TwoThatDiffer_AreRefusedBeforeTheTpm(string first, string second)
+    [InlineData("not the password", Password, false)]
+    [InlineData(Password, "not the password", false)]
+    [InlineData(Password, "", false)]
+    [InlineData("half #", Password, true)]
+    [InlineData(Password, "half #", true)]
+    public void P2b_TpmPassword_TwoThatDiffer_AreRefusedBeforeTheTpm(string first, string second, bool halfACharacter)
     {
         var approve = RequestedAndApproved(Shape.TpmPassword);
         var before = Before(approve);
+        // An attribute can't hold half a character: its text is stored as UTF-8.
+        if (halfACharacter)
+            (first, second) = (first.Replace('#', '\ud800'), second.Replace('#', '\ud800'));
         List<string> calls = [];
+        var stretched = false;
 
         (int Exit, string Out, string Err) run;
-        using (SimulatedHardwareService.ObserveCalls((backend, call) => calls.Add($"{backend}:{call}")))
-            run = _joiner.RunOnTerminal($"{first}\n{second}\n", "slot", "accept", approve);
+        TswapCore.VaultPassword.VaultPasswordKdf.PasswordBytesObserver = _ => stretched = true;
+        try
+        {
+            using (SimulatedHardwareService.ObserveCalls((backend, call) => calls.Add($"{backend}:{call}")))
+                run = _joiner.RunOnTerminal($"{first}\n{second}\n", "slot", "accept", approve);
+        }
+        finally
+        {
+            TswapCore.VaultPassword.VaultPasswordKdf.PasswordBytesObserver = null;
+        }
 
         Assert.NotEqual(0, run.Exit);
         Assert.Contains(Repeat, run.Err);
-        Assert.Contains(TswapCli.VaultPasswordChoice.RepeatMismatchText, run.Err);
+        Assert.Contains(halfACharacter ? TswapCore.VaultPassword.VaultPasswordKdf.LoneSurrogateText : TswapCli.VaultPasswordChoice.RepeatMismatchText, run.Err);
+        Assert.False(stretched);
         Assert.DoesNotContain("Tpm:Unlock", calls);
         AssertNothingWritten(before, approve);
 
