@@ -32,6 +32,23 @@ public sealed class EscapedToCommentTests
         Assert.Equal([new SkippedValue(2, 2, "s", SkippedReason.Escaped)], report.Skipped);
     }
 
+    /// <summary>One warning for a secret and line: a plain occurrence that is reported there stands for the escaped one too.</summary>
+    [Fact]
+    public void OnALineWithAReportOfTheSameSecret_NoSecondReport()
+    {
+        var report = Report("a: secret-value extra \"sec\\u0072et-value\"\n", ("s", "secret-value"));
+
+        Assert.Equal([new SkippedValue(1, 1, "s", SkippedReason.NotWholeValue)], report.Skipped);
+    }
+
+    [Fact]
+    public void TwoEscapedSpellingsOnOneLine_AreReportedOnce()
+    {
+        var report = Report("k: [\"sec\\u0072et-value\", \"\\u0073ecret-value\"]\n", ("s", "secret-value"));
+
+        Assert.Equal([new SkippedValue(1, 1, "s", SkippedReason.Escaped)], report.Skipped);
+    }
+
     /// <summary>A value holding a backslash that is written as it is: replaced, and not reported as an escaped one.</summary>
     [Theory]
     [InlineData(@"C:\new\table-9xyz")] // read as escapes it holds the other value, but its text was replaced

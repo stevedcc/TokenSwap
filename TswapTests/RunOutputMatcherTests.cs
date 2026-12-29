@@ -450,6 +450,41 @@ public sealed class RunOutputMatcherTests : IDisposable
         Assert.Empty(Find(m, @"x \" + LF + new string(' ', 70_000) + "y"));
     }
 
+    /// <summary>A long value whose every character is escaped twice: masked while it can be held back, else the output stops, and says why.</summary>
+    [Theory]
+    [InlineData(2_000, false)]
+    [InlineData(4_000, true)]
+    public void T5_ALongValueEscapedTwice(int length, bool stops)
+    {
+        var value = string.Concat(Enumerable.Range(0, length).Select(i => (char)('a' + i * 7 % 26)));
+        static string Escaped(string s) => string.Concat(s.Select(c => $"\\u{(int)c:x4}"));
+        Assert.Equal(stops ? HeldTailText : "k: \"[REDACTED: v]\"", Relayed(value, "k: \"" + Escaped(Escaped(value)) + "\""));
+    }
+
+    /// <summary>The same stop without an escape: read as folded, each long line is two characters, and a vault value could be that long.</summary>
+    [Fact]
+    public void T6_LongFoldedOutput_StopsWithTheSameMessage() =>
+        Assert.Equal(HeldTailText, Relayed("xyz" + new string(' ', 300) + "wxy",
+            string.Concat(Enumerable.Repeat(LF + new string(' ', 255) + "a", 460)), fingerprinted: true));
+
+    private const string HeldTailText =
+        "More output than can be held back may begin a secret value written with escapes or folded lines; redaction stopped.";
+
+    /// <summary>What a redactor holding <paramref name="value"/> prints for <paramref name="text"/> read 4,096 characters at a time, or the message it stops with.</summary>
+    private string Relayed(string value, string text, bool fingerprinted = false)
+    {
+        var forms = fingerprinted ? [] : Forms((value, "v"));
+        var redactor = new StreamRedactor(forms, [Composite(fingerprinted ? Fingerprinted(("v", value)) : EmptyIndex(), forms)]);
+        try
+        {
+            return string.Concat(Pieces(redactor, Chunks(text, 4096)));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return ex.Message;
+        }
+    }
+
     [Fact]
     public void T4_HeldTailLimit() =>
         Assert.Equal(65536 + 10 * (8 + 512), Composite(EmptyIndex(), Forms(("abcdefgh", "a8"))).HeldTailLimit);

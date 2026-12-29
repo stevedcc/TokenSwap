@@ -158,7 +158,7 @@ public class BrokerResponseTests : IAsyncLifetime
     {
         _up.Respond = async (http, _) =>
         {
-            // Longer than any one read: in a single read the value would be masked and nothing cut.
+            // Longer than a read (64 KiB) plus what may be held back: read whole, the value would be masked and nothing cut.
             await http.Response.WriteAsync("start " + Secret[..4] + "\\\n" + new string(' ', 200_000));
             await http.Response.Body.FlushAsync();
             await http.Response.WriteAsync(Secret[4..] + " end");

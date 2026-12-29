@@ -371,7 +371,7 @@ public sealed class BrokerRedactor
     }
 
     /// <summary>Redacts <paramref name="input"/> into <paramref name="output"/>, holding back <see cref="Window"/> bytes, or more where escapes are near the end (#537).</summary>
-    /// <exception cref="BrokerRedactionException">Escaped line breaks run on further than can be held back: nothing more may be sent, and every later call throws too.</exception>
+    /// <exception cref="BrokerRedactionException">Escaped line breaks run on further than can be held back: nothing more may be sent. Every later call throws too, and <see cref="Flush"/> writes nothing.</exception>
     public void Process(ReadOnlySpan<byte> input, Stream output)
     {
         if (_stopped)
@@ -415,7 +415,7 @@ public sealed class BrokerRedactor
         }
     }
 
-    /// <summary>Redacts and writes the held-back bytes (the end of the body).</summary>
+    /// <summary>Redacts and writes the held-back bytes (the end of the body); none are left once <see cref="Process"/> has thrown a <see cref="BrokerRedactionException"/>.</summary>
     public void Flush(Stream output)
     {
         ReadOnlySpan<byte> data = _carry;
