@@ -53,7 +53,10 @@ tswap run curl 'http://example.com/?key={{db-password}}' '|' cat
 ```
 
 tswap checks the command it is given. A pipe or redirect your own shell handles (an unquoted `|` or
-`>`) never reaches tswap: the shell applies it to tswap's output.
+`>`) never reaches tswap: the shell applies it to tswap's output. A `|` that is only part of an argument, as in the
+regular expression `"^(data|stringData)$"`, is not a pipe and is allowed. The argument may hold no space, no token,
+no `||` and no `|&`, may not start or end with the `|`, and may not be the program itself; the command may not name a
+batch file or `cmd` anywhere.
 
 What the blocklist covers, and what it doesn't: [security-model.md](security-model.md#threat-model-and-non-goals).
 
@@ -178,3 +181,34 @@ sudo tswap apply values.yaml > "$f"
 helm upgrade myapp ./chart -f "$f"
 rm "$f"
 ```
+
+### GitOps: Flux and Argo CD
+
+Flux and Argo CD read their manifests from git, so a secret has to be committed encrypted. Keep a manifest that holds
+only markers, and let the encrypting tool read the copy `run` fills in:
+
+```yaml
+# secret.tswap.yaml: no secret values, safe to commit
+apiVersion: v1
+kind: Secret
+metadata: { name: app, namespace: app }
+stringData:
+  db-password: ""  # tswap: app-db-password
+```
+
+**Sealed Secrets** (works with both, with no plugin; needs a `kubeseal` that has `--secret-file`):
+
+```bash
+tswap run kubeseal --cert sealed-secrets.pem --format yaml --secret-file {{@secret.tswap.yaml}} > secret.sealed.yaml
+```
+
+**SOPS with age** (Flux decrypts it itself; Argo CD needs a plugin such as KSOPS):
+
+```bash
+tswap run sops --encrypt --age <age-public-key> --encrypted-regex "^(data|stringData)$" \
+  --input-type yaml --output-type yaml {{@secret.tswap.yaml}} > secret.sops.yaml
+```
+
+In PowerShell quote the file token: `'{{@secret.tswap.yaml}}'`. Commit the encrypted file. After a `tswap rotate`, run
+the same line again and commit the result: each run encrypts every value anew, so every encrypted line changes even
+where the value didn't.

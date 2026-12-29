@@ -65,7 +65,7 @@ public class SlotsRsaPrimaryNoteTests
         // Exactly the text, once: the slot's short id is its only variable part (no blob bytes, no secret).
         Assert.Equal(1, lines.Count(l => l == Note(slots[0].SlotId)));
         Assert.Single(lines, l => l.StartsWith("Note: this machine's TPM slot", StringComparison.Ordinal));
-        Assert.True(lines.ToList().IndexOf(Note(slots[0].SlotId)) > lines.ToList().FindLastIndex(l => l.StartsWith(Convert.ToHexStringLower(slots[1].SlotId)[..8])),
+        Assert.True(lines.ToList().IndexOf(Note(slots[0].SlotId)) > lines.ToList().FindLastIndex(l => l.StartsWith(Convert.ToHexStringLower(slots[1].SlotId)[..8], StringComparison.Ordinal)),
             $"{what}: the note follows the table");
     }
 

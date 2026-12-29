@@ -170,12 +170,11 @@ public sealed partial class SlotCommand : ICliCommand
 
         // Brief T17 ruling 16, brief T74 D4: a YubiKey password request reads the folder's vault-password file and asks
         // for the password now, so the pending key is sealed with the v2 KEK_slot the finished slot will have.
-        byte[]? vaultPassword = null;
+        byte[]? vaultPassword = null, vaultId = null;
         StretchedPassword? stretched = null;
         if (VaultPasswordChoice.Decide(ctx, passwordFlag, HardwareBackend.YubiKey))
         {
-            var (bytes, file, vaultDir) = ReadRequestVaultPassword(ctx, passwordFolder);
-            vaultPassword = bytes;
+            (vaultPassword, var file, var vaultDir, vaultId) = ReadRequestVaultPassword(ctx, passwordFolder);
             stretched = VaultPasswordChoice.AskUnverified(ctx, file, vaultDir);
         }
         using var stretchedScope = stretched;
@@ -211,7 +210,7 @@ public sealed partial class SlotCommand : ICliCommand
         DeleteApproveFiles(ctx, approvePath: null);
 
         path = SavedRequest(hooks, path, slotId);
-        WriteRequestFile(ctx, path, slotId, slotKeyPair.PublicKey, hwBlob, times);
+        WriteRequestFile(ctx, path, slotId, slotKeyPair.PublicKey, hwBlob, times, vaultId);
         if (hooks is not null)
             hooks.Written = true;
 
@@ -263,7 +262,7 @@ public sealed partial class SlotCommand : ICliCommand
 
         // Brief T17 ruling 16: a TPM or Secure Enclave request asks for the password now and seals with it
         // (unchecked: there is no K_v here; 'slot accept' checks it against the verifier).
-        byte[]? vaultPassword = null;
+        byte[]? vaultPassword = null, vaultId = null;
         byte[]? kekSlot = null;
         byte[] sealedBlob;
         var slotKeyPair = SlotKeyPair.Generate();
@@ -277,8 +276,7 @@ public sealed partial class SlotCommand : ICliCommand
         {
             if (VaultPasswordChoice.Decide(ctx, passwordFlag, backend))
             {
-                var (bytes, file, vaultDir) = ReadRequestVaultPassword(ctx, passwordFolder);
-                vaultPassword = bytes;
+                (vaultPassword, var file, var vaultDir, vaultId) = ReadRequestVaultPassword(ctx, passwordFolder);
                 using var stretched = VaultPasswordChoice.AskUnverified(ctx, file, vaultDir);
                 (kekSlot, sealedBlob) = enrolment.Enrol(stretched);
             }
@@ -303,7 +301,7 @@ public sealed partial class SlotCommand : ICliCommand
         DeleteApproveFiles(ctx, approvePath: null);
 
         path = SavedRequest(hooks, path, slotId);
-        WriteRequestFile(ctx, path, slotId, slotKeyPair.PublicKey, hwBlob, times, backend);
+        WriteRequestFile(ctx, path, slotId, slotKeyPair.PublicKey, hwBlob, times, vaultId, backend);
         if (hooks is not null)
             hooks.Written = true;
 
@@ -456,7 +454,7 @@ public sealed partial class SlotCommand : ICliCommand
     /// <c>vault-password</c> file, no vault password yet. Conflict copies keep ruling 2's message (they are refused
     /// while the file is read, before the last two).
     /// </summary>
-    private static (byte[] Bytes, VaultPasswordFile File, string VaultDir) ReadRequestVaultPassword(CommandContext ctx, string? folder)
+    private static (byte[] Bytes, VaultPasswordFile File, string VaultDir, byte[] VaultId) ReadRequestVaultPassword(CommandContext ctx, string? folder)
     {
         var fileStore = ctx.Storage as IFileVaultStore;
         var vaultDir = folder is not null ? Path.GetFullPath(folder) : (ctx.Storage as RecordVaultStore)?.VaultDir;
@@ -474,7 +472,7 @@ public sealed partial class SlotCommand : ICliCommand
             throw new TswapException(keyring.Slots.Any(s => s.Kind == SlotKind.Machine && SlotPassword.Requires(s))
                 ? RequestPasswordFileMissingText(vaultDir)
                 : RequestNoPasswordYetText(vaultDir, ctx.Prefix));
-        return (bytes, VaultPasswordFile.Decode(bytes, keyring.VaultId), vaultDir);
+        return (bytes, VaultPasswordFile.Decode(bytes, keyring.VaultId), vaultDir, keyring.VaultId);
     }
 
     /// <summary>A record store for the shared vault folder <paramref name="vaultDir"/>, for reading and writing its files.</summary>
@@ -483,8 +481,20 @@ public sealed partial class SlotCommand : ICliCommand
             new Config([], "", ctx.Time.GetUtcNow().UtcDateTime, Store: RecordVaultStore.StoreName, VaultDir: vaultDir, OriginId: RecordVaultStore.NewOriginId()),
             owner, ctx.Time);
 
+    /// <summary>#504: <c>slot approve</c>'s refusal of a request that names another vault than this machine's.</summary>
+    internal const string RequestForAnotherVaultText =
+        "This slot request is for another vault than this machine's: it was made with another vault's folder and password. " +
+        "Nothing was changed. Approve it on a machine that uses that vault, or have the slot requested again with this " +
+        "vault's folder.";
+
+    /// <summary>#504: <c>slot accept</c>'s refusal of an approve file of another vault than the folder this machine uses.</summary>
+    internal const string ApproveOfAnotherVaultText =
+        "This approve file is for another vault than the vault folder this machine uses. Nothing was changed. To join " +
+        "that vault, name its folder with --vault-dir; to add this machine to the vault it uses, have its request approved on " +
+        "a machine that uses the same one.";
+
     private static void WriteRequestFile(CommandContext ctx, string path, byte[] slotId, byte[] publicKey, string hwBlob,
-        EnrolmentTimes times, HardwareBackend? backend = null)
+        EnrolmentTimes times, byte[]? vaultId, HardwareBackend? backend = null)
     {
         var file = new SlotRequestFile(
             SlotRequestFile.CurrentFormatVersion,
@@ -493,7 +503,8 @@ public sealed partial class SlotCommand : ICliCommand
             hwBlob,
             backend,
             times.CreatedAt,
-            times.ValidForSeconds);
+            times.ValidForSeconds,
+            vaultId is null ? null : Convert.ToBase64String(vaultId));
         ctx.WriteOutputFile(path, SlotEnrolmentFileCodec.SerializeRequest(file));
     }
 
@@ -636,6 +647,11 @@ public sealed partial class SlotCommand : ICliCommand
 
         var keyring = DecodeKeyringOrCorrupt(config);
         RequireKeyringThatTakesYubiKeySlots(keyring);
+        // #504: before the unlock, so no key of this vault is wrapped for a machine that asked for another one.
+        if (request.VaultId is not null
+            && !SlotEnrolmentFileCodec.DecodeFixed(request.VaultId, KeyringFormat.VaultIdSize, "slot request file's vault id")
+                .AsSpan().SequenceEqual(keyring.VaultId))
+            throw new TswapException(RequestForAnotherVaultText);
 
         // Brief T17 ruling 16: the approve file carries this vault's vault-password file. A request for a
         // password slot needs it; any other request gets it too when the folder has one, because the new
@@ -921,6 +937,11 @@ public sealed partial class SlotCommand : ICliCommand
             KeyringUnion.RequireSameVault(
                 targetStore!.ReadKeyring(), new TswapCore.Keyring.Keyring(approve.KeyringFormatVersion, vaultId, approve.K, []),
                 "The shared folder's keyring");
+        // #504: the folder this machine already uses, too; the save would refuse it only after the hardware was used and
+        // the approve file's vault-password file written there.
+        else if (targetStore is not null && owner.FileExists(targetStore.KeyringFile)
+                 && !targetStore.ReadKeyring().VaultId.AsSpan().SequenceEqual(vaultId))
+            throw new TswapException(ApproveOfAnotherVaultText);
         var hasVaultPasswordData = false;
         var (approveVaultPassword, passwordFile) = CheckAcceptVaultPasswords(
             config, approve, targetStore, vaultId, new Slot(pendingSlotId, pendingPublicKey, [], SlotKind.Machine, pendingHwBlob));

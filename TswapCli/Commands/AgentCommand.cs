@@ -413,7 +413,7 @@ public sealed class AgentCommand : ICliCommand
 
     /// <summary>Ruling 13: <c>UnlockSources(AskAgent: null, Prompt: held password)</c>, never through <see cref="CommandContext.Unlock"/>.</summary>
     private static byte[] Unlock(CommandContext ctx, Config config, StretchedPassword held) =>
-        ctx.Unlocker.Unlock(config, ctx.UnlockSelection() with { Ask = null }, new UnlockSources(AskAgent: null, Prompt: held.Clone));
+        ctx.Unlocker.Unlock(config, ctx.UnlockSelection() with { Ask = null }, new UnlockSources(AskAgent: null, Prompt: held.Clone) { PasswordHeld = true });
 
     private static StretchedPassword ReadHeld(Stream input, TextWriter warnings)
     {

@@ -228,7 +228,7 @@ public sealed record CommandContext(
         // last acknowledged.
         if (warnIfNoTouch && TestKey is null)
             SecurityWarnings.NoticeIfChanged(Console, config);
-        // Brief T17 ruling 13: pass 2 asks the agent (task 11 fills AgentSource), pass 3 the terminal.
+        // Brief T17 ruling 13: pass 2 (before pass 1 in the case of #484) asks the agent, pass 3 the terminal.
         // Task 4b: each key's remembered slot first, and the slot that opens is remembered.
         // FIDO2 plan, task 7: pass 4's PIN at the terminal and its touch line on stderr.
         return Tracked(Unlocker.Unlock(config, UnlockSelection(),
@@ -280,7 +280,7 @@ public sealed record CommandContext(
         : new(Env.ConfigDir, TswapCore.DirectoryOwnerMatcher.Default);
 
     /// <summary>
-    /// Brief T17 task 11: how <see cref="Unlock"/> asks a running <c>tswap agent</c> (ruling 13's pass 2,
+    /// Brief T17 task 11: how <see cref="Unlock"/> asks a running <c>tswap agent</c> (ruling 13's pass 2, or before pass 1: #484,
     /// <see cref="AgentUnlock"/>). <c>agent serve</c> and <c>broker serve</c> never come here: their own unlocks
     /// pass no agent source, so an agent never asks itself.
     /// </summary>

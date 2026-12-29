@@ -60,17 +60,17 @@ public sealed class RecordStoreFileLayerTests : IDisposable
         _m.Ok("1\n", "migrate", "--to-records");
         var paths = fake.Switches.Select(s => s.Path).ToList();
         var tempDirs = paths.Where(p => p.Contains("vault.tmp-")).ToList();
-        Assert.Contains(tempDirs, p => p.EndsWith("/keyring"));
+        Assert.Contains(tempDirs, p => p.EndsWith("/keyring", StringComparison.Ordinal));
         Assert.Contains(tempDirs, p => p.Contains("/records/"));
         Assert.Contains(Full(_m.VaultDir!), paths); // the rename into place
         Assert.Contains(Full(Assert.Single(_m.Backups)), paths);
-        Assert.Contains(paths, p => p.StartsWith(Full(_m.SecretsPath) + ".bak-"));
+        Assert.Contains(paths, p => p.StartsWith(Full(_m.SecretsPath) + ".bak-", StringComparison.Ordinal));
 
         // A record write, a keyring write (slot add) and its config backup.
         fake.Switches.Clear();
         _keys.PluggedIn = [SerialA];
         _m.Ok("w", "ingest", "t");
-        Assert.Contains(paths = fake.Switches.Select(s => s.Path).ToList(), p => p.StartsWith(Full(_m.RecordsDir) + "/") && p.Length > _m.RecordsDir.Length + 60);
+        Assert.Contains(paths = fake.Switches.Select(s => s.Path).ToList(), p => p.StartsWith(Full(_m.RecordsDir) + "/", StringComparison.Ordinal) && p.Length > _m.RecordsDir.Length + 60);
         Assert.Contains(Full(_m.ConfigPath), paths); // LastHlc
         Assert.All(fake.Switches, s => Assert.Equal((UserUid, UserGid), (s.Uid, s.Gid)));
 
@@ -79,7 +79,7 @@ public sealed class RecordStoreFileLayerTests : IDisposable
         {
             fake.Switches.Clear();
             _m.Ok("", command);
-            Assert.Contains(paths = fake.Switches.Select(s => s.Path).ToList(), p => p.StartsWith(Full(_m.RecordsDir) + "/") && p.Length > _m.RecordsDir.Length + 60);
+            Assert.Contains(paths = fake.Switches.Select(s => s.Path).ToList(), p => p.StartsWith(Full(_m.RecordsDir) + "/", StringComparison.Ordinal) && p.Length > _m.RecordsDir.Length + 60);
             Assert.Contains(Full(_m.ConfigPath), paths);
             Assert.All(fake.Switches, s => Assert.Equal((UserUid, UserGid), (s.Uid, s.Gid)));
         }

@@ -52,6 +52,8 @@ public sealed class FoldedOutputTests : IDisposable
         { "folded at a space, white space before the break", Words, "k: correct horse \t\n  battery staple\nz: 1\n", "k: [REDACTED: v]\nz: 1\n" },
         { "white space before every break", Lines, "k: 'line-one-Kv8  \n \n  line-two-Rain'\nz: 1\n", "k: '[REDACTED: v]'\nz: 1\n" },
         { "a block keeps white space before a break", "one-Kv8 \ntwo-Rain-x", "k: >-\n  one-Kv8 \n\n  two-Rain-x\nz: 1\n", "k: >-\n  [REDACTED: v]\nz: 1\n" },
+        { "'' in a literal block is two", "x = ''a''\ny-Rain", "k: |-\n  x = ''a''\n  y-Rain\nz: 1\n", "k: |-\n  [REDACTED: v]\nz: 1\n" },
+        { "'' in a double-quoted value is two, folded", "it''s: a pass-word", "k: \"it''s: a \n  pass-word\"\nz: 1\n", "k: \"[REDACTED: v]\"\nz: 1\n" },
         { "folded twice", Words, "k: correct\n      horse battery\n      staple\nz: 1\n", "k: [REDACTED: v]\nz: 1\n" },
     };
 
@@ -67,6 +69,158 @@ public sealed class FoldedOutputTests : IDisposable
                 for (var cut = 1; cut < text.Length; cut++)
                     Assert.True(want == Through(value, own, [text[..cut], text[cut..]]), $"{name}, own {own}: not masked when cut at {cut}");
             }
+    }
+
+    private const string Accents = "Qz7v caf\u00e9 au lait Wq9End", Spaces = "Qz7v two   three Wq9End", Quotes = "Qz7v \"it\" isn't \\n Wq9End",
+        TrailingSpace = "Qz7v end  \n next\tWq9End", FirstBreak = "\nQz7v\u00e9a Wq9End";
+
+    /// <summary>#671: folded and escaped in one value, as libyaml, Psych and PyYAML print it.</summary>
+    public static TheoryData<string, string, string, string> EscapedSpellings => new()
+    {
+        { "libyaml, a character it escapes", Accents, "k: \"Qz7v caf\\xE9 au\n  lait Wq9End\"\nz: 1\n", "k: \"[REDACTED: v]\"\nz: 1\n" },
+        { "a character it escapes at the fold", Accents, "k: \"Qz7v\n  caf\\u00e9\n  au lait Wq9End\"\nz: 1\n", "k: \"[REDACTED: v]\"\nz: 1\n" },
+        { "libyaml, an escaped space after the fold", Spaces, "k: \"Qz7v two\n  \\  three Wq9End\"\nz: 1\n", "k: \"[REDACTED: v]\"\nz: 1\n" },
+        { "PyYAML, an escaped break and a fold", Accents, "k: \"Qz7v caf\\xE9\\\n  \\ au\n  lait Wq9End\"\nz: 1\n", "k: \"[REDACTED: v]\"\nz: 1\n" },
+        { "a backslash of the value before the fold", "Qz7v end\\ next Wq9End", "k: \"Qz7v end\\\\\n  next Wq9End\"\nz: 1\n", "k: \"[REDACTED: v]\"\nz: 1\n" },
+        { "a backslash of the value before an escaped break", "Qz7v end\\ next Wq9End", "k: \"Qz7v end\\\\\\\n  \\ next\n  Wq9End\"\nz: 1\n", "k: \"[REDACTED: v]\"\nz: 1\n" },
+        { "two backslashes of the value before the fold", "Qz7v end\\\\ next Wq9End", "k: \"Qz7v end\\\\\\\\\n  next Wq9End\"\nz: 1\n", "k: \"[REDACTED: v]\"\nz: 1\n" },
+        { "two backslashes of the value before an escaped break", "Qz7v end\\\\ next Wq9End", "k: \"Qz7v end\\\\\\\\\\\n  \\ next\n  Wq9End\"\nz: 1\n", "k: \"[REDACTED: v]\"\nz: 1\n" },
+        { "Psych, a line break and a tab", TrailingSpace, "k: \"Qz7v end  \\n\n  next\\tWq9End\"\nz: 1\n", "k: \"[REDACTED: v]\"\nz: 1\n" },
+        { "'' in a double-quoted value is two", "Qz7v a''b \"c\" Wq9End", "k: \"Qz7v a''b\n  \\\"c\\\" Wq9End\"\nz: 1\n", "k: \"[REDACTED: v]\"\nz: 1\n" },
+        { "JSON in a single-quoted value", Quotes, "k: '{\"p\": \"Qz7v \\\"it\\\" isn''t\n  \\\\n Wq9End\"}'\nz: 1\n", "k: '{\"p\": \"[REDACTED: v]\"}'\nz: 1\n" },
+        { "JSON in a single-quoted value, not folded", Quotes, "k: '{\"p\": \"Qz7v \\\"it\\\" isn''t \\\\n Wq9End\"}'\nz: 1\n", "k: '{\"p\": \"[REDACTED: v]\"}'\nz: 1\n" },
+        { "JSON in a double-quoted value", Quotes, "k: \"{\\\"p\\\": \\\"Qz7v \\\\\\\"it\\\\\\\" isn't\n  \\\\\\\\n Wq9End\\\"}\"\nz: 1\n", "k: \"{\\\"p\\\": \\\"[REDACTED: v]\\\"}\"\nz: 1\n" },
+        { "a key as JSON in a folded value", "-----BEGIN KEY-----\nMIIBOg\n-----END KEY-----", "k: '{\"p\": \"-----BEGIN\n  KEY-----\\nMIIBOg\\n-----END\n  KEY-----\"}'\nz: 1\n", "k: '{\"p\": \"[REDACTED: v]\"}'\nz: 1\n" },
+    };
+
+    /// <summary>
+    /// Whole, character by character, cut in two and cut in three: every pair of places for the command's own values, and
+    /// places near each other for the other line breaks and for fingerprints (whose windows this short are held whole;
+    /// <see cref="ManyFolds_FingerprintHold"/> has long ones).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(EscapedSpellings))]
+    public void FoldedAndEscaped_IsMasked_WhereverTheReadsCutIt(string name, string value, string printed, string expected)
+    {
+        IsMasked_WhereverTheReadsCutIt(name, value, printed, expected);
+        foreach (var own in new[] { true, false })
+            foreach (var ending in new[] { "\n", "\r\n", "\r\r\n" })
+            {
+                var (text, want, apart) = (printed.Replace("\n", ending), expected.Replace("\n", ending), own && ending == "\n" ? printed.Length : 4);
+                for (var a = 1; a < text.Length; a++)
+                    for (var b = a + 1; b < Math.Min(text.Length, a + apart); b++)
+                        Assert.True(want == Through(value, own, [text[..a], text[a..b], text[b..]]), $"{name}, own {own}: not masked when cut at {a} and {b}");
+            }
+    }
+
+    /// <summary>A prompt before the value makes the relay print what it holds; the value after it is still masked.</summary>
+    [Theory]
+    [MemberData(nameof(EscapedSpellings))]
+    public void FoldedAndEscaped_IsMasked_AfterARelease(string name, string value, string printed, string expected)
+    {
+        var begins = expected.IndexOf('[');
+        foreach (var own in new[] { true, false })
+            foreach (var ending in new[] { "\n", "\r\n" })
+            {
+                var (text, want) = (printed.Replace("\n", ending), expected.Replace("\n", ending));
+                for (var cut = 1; cut <= begins; cut++)
+                {
+                    using var matcher = Matcher(value, own, out var forms);
+                    var redactor = new StreamRedactor(forms, [matcher]);
+                    var output = redactor.ProcessChunk(text[..cut]) + redactor.Release() + redactor.ProcessChunk(text[cut..]) + redactor.Flush();
+                    Assert.True(want == output, $"{name}, own {own}: not masked when released at {cut}: {output}");
+                }
+            }
+    }
+
+    /// <summary>
+    /// A fingerprinted value with more folds than the scanner allows for white space of its own (256): only the hold of the
+    /// folded and decoded view keeps its first word back.
+    /// </summary>
+    [Fact]
+    public void ManyFolds_FingerprintHold()
+    {
+        var words = Enumerable.Range(0, 100).Select(i => $"w{i}\u00e9").ToArray();
+        var value = string.Join(' ', words);
+        var text = "k: \"" + string.Join("\n    ", words).Replace("\u00e9", "\\xE9") + "\"\nz: 1\n";
+        for (var size = 1; size < text.Length; size = size * 3 / 2 + 1)
+            Assert.True("k: \"[REDACTED: v]\"\nz: 1\n" == Through(value, own: false, text.Chunk(size).Select(c => new string(c))), $"not masked in chunks of {size}");
+    }
+
+    /// <summary>
+    /// A value that begins with a line break, after an escaped one: the mask may take the escaped break in, never less than the
+    /// value. Released anywhere up to the last character of the line break that spells its first character, between a CR and
+    /// its LF included.
+    /// </summary>
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 1)]
+    [InlineData(true, 2)]
+    [InlineData(false, 2)]
+    public void ALineBreakFirst_AfterAnEscapedOne_IsMasked(bool own, int breaks)
+    {
+        var value = new string('\n', breaks) + FirstBreak[1..];
+        foreach (var ending in new[] { "\n", "\r\n", "\r\r\n" })
+        {
+            var text = ("k: \"x\\\n" + value[..breaks] + "  Qz7v\\xE9a\n  Wq9End\"\nz: 1\n").Replace("\n", ending);
+            for (var cut = 1; cut < text.Length; cut++)
+            {
+                Check([text[..cut], text[cut..]], release: false, cut);
+                if (cut >= text.IndexOf("x\\", StringComparison.Ordinal) + 2 + 2 * ending.Length)
+                    continue;
+                Check([text[..cut], text[cut..]], release: true, cut);
+                Check([text[..cut], .. text[cut..].Select(c => c.ToString())], release: true, cut);
+            }
+            Check(text.Select(c => c.ToString()), release: false, 0);
+
+            void Check(IEnumerable<string> chunks, bool release, int cut)
+            {
+                using var matcher = Matcher(value, own, out var forms);
+                var redactor = new StreamRedactor(forms, [matcher]);
+                // Released once, after the first chunk.
+                var output = string.Concat(chunks.Select((c, i) => redactor.ProcessChunk(c) + (release && i == 0 ? redactor.Release() : ""))) + redactor.Flush();
+                Assert.True(output.StartsWith("k: \"x\\", StringComparison.Ordinal) && output.EndsWith("[REDACTED: v]\"" + ending + "z: 1" + ending, StringComparison.Ordinal),
+                    $"cut {cut}, release {release}, ending {ending.Length}: {output}");
+            }
+        }
+    }
+
+    /// <summary>The matcher alone: a window that begins inside an escaped line break after a release.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AWindowThatBeginsInsideAnEscapedBreak_IsNotFoldedThere(bool own)
+    {
+        using var matcher = Matcher(FirstBreak, own, out _);
+        List<StreamMatch> matches = [];
+        const string First = "k: \"x\\\n", Second = "\n  Qz7v\\xE9a\n  Wq9End\"\nz: 1\n";
+        matcher.FindMatches(First, matches);
+        Assert.Empty(matches); // no PendingFrom: all of it was printed, as after a prompt
+        matcher.FindMatches(Second, matches);
+        var match = Assert.Single(matches);
+        Assert.Equal((0, Second.IndexOf('"')), (match.Start, match.Length));
+    }
+
+    /// <summary>Folded and escaped text that isn't the value is printed as it came, one that begins like it included.</summary>
+    [Fact]
+    public void FoldedAndEscaped_OtherText_IsUnchanged()
+    {
+        const string Key = "-----BEGIN KEY-----\nMIIBOgIBAAJB\nAKj34GkxFhD9\n-----END KEY-----\n";
+        foreach (var text in new[]
+                 {
+                     "k: \"Qz7v caf\\xE9 au\n  lait Wq9Enx\"\nz: 1\n",
+                     "k: \"-----BEGIN KEY-----\\nMIIC\n  AKj34\\n-----END KEY-----\\n\"\nz: 1\n",
+                     "a: |\n  -----BEGIN KEY-----\n  MIIC\n  -----END KEY-----\nb: \"C:\\\\x\n  \\ y\"\n",
+                     string.Concat(Enumerable.Repeat("  - it''s a \\\"line\\\" of\n    ordinary\\\n    \\ output\r\n", 40)),
+                 })
+            foreach (var own in new[] { true, false })
+                foreach (var value in new[] { Accents, Key, "Qz7v a''b \"c\" Wq9End", "it's an 'x'" })
+                {
+                    for (var cut = 1; cut < Math.Min(text.Length, 200); cut++)
+                        Assert.Equal(text, Through(value, own, [text[..cut], text[cut..]]));
+                    Assert.Equal(text, Through(value, own, [text]));
+                    Assert.Equal(text, Through(value, own, text.Select(c => c.ToString())));
+                }
     }
 
     /// <summary>The views need no state between reads: every way to cut a value into three.</summary>

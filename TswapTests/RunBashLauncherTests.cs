@@ -210,7 +210,7 @@ public sealed class RunBashLauncherTests : IDisposable
     {
         Secrets(("pw", Value));
 
-        var (exit, stdout, stderr) = Run(OSPlatform.Windows, WslProbe(), "\"wsl.exe\"", "./deploy.sh", "{{pw}}");
+        var (exit, stdout, stderr) = Run(OSPlatform.Windows, WslProbe(), "\"wsl.exe\"", "-e", "./deploy.sh", "{{pw}}");
 
         AssertRefusedBeforeUnlock(exit, stdout, stderr, BashLauncherRefusalTests.PaddedWslReason, windows: true);
     }
@@ -257,7 +257,7 @@ public sealed class RunBashLauncherTests : IDisposable
     {
         Secrets(("pw", Value));
 
-        var (exit, stdout, stderr) = Run(OSPlatform.Windows, WslProbe(), "\"wslg.exe\"", "./deploy.sh", "{{pw}}");
+        var (exit, stdout, stderr) = Run(OSPlatform.Windows, WslProbe(), "\"wslg.exe\"", "--shell-type", "none", "./deploy.sh", "{{pw}}");
 
         AssertRefusedBeforeUnlock(exit, stdout, stderr, WslgWalkTests.PaddedWslg, windows: true);
     }

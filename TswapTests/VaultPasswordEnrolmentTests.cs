@@ -409,8 +409,8 @@ public class VaultPasswordEnrolmentTests : IDisposable
         var stdout = m.Ok("", "slots");
 
         var lines = stdout.ReplaceLineEndings("\n").Split('\n');
-        Assert.Contains(lines, l => l.StartsWith(tpmId) && l.EndsWith("TPM (Linux, ECC P-256), sealed to this machine's TPM, vault password"));
-        Assert.Contains(lines, l => l.Contains($"YubiKey {SerialA}, ") && l.EndsWith(", no password"));
+        Assert.Contains(lines, l => l.StartsWith(tpmId, StringComparison.Ordinal) && l.EndsWith("TPM (Linux, ECC P-256), sealed to this machine's TPM, vault password", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.Contains($"YubiKey {SerialA}, ") && l.EndsWith(", no password", StringComparison.Ordinal));
         Assert.Contains("1 slot(s) open without the password: keep them away from shared machines.", lines);
     }
 
