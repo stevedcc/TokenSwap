@@ -22,11 +22,12 @@ a password slot without the password. How hard it is to guess depends on the har
 - The password is compared in Unicode normal form C (NFC), so an accented letter such as `é` works typed
   either way (composed or decomposed) on every OS. The limit: a character newer than a machine's Unicode
   library may be normalised differently there, and the vault may not open on that machine with it. Keep
-  vault passwords to characters a few years old. A machine without a Unicode library (.NET's invariant
-  mode, `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`; without ICU and without that setting tswap stops at start
-  and says to install it) stretches the password as typed: there an accented
-  letter must be typed composed (NFC, as almost every keyboard types it), or the password won't match what
-  other machines stretch.
+  vault passwords to characters a few years old. tswap refuses to run where it can't
+  normalise text: without ICU on Linux, and in .NET's invariant mode
+  (`DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`). Up to 0.4.0 it ran in that mode and stretched the password as
+  typed. If you set a password there with a decomposed accented letter, which hardly any keyboard types, the
+  password doesn't match elsewhere, and from 0.4.1 not there either: move to a new vault with the older version first
+  ([Changing the password](#changing-the-password)).
 
 ## Setting up a password
 
