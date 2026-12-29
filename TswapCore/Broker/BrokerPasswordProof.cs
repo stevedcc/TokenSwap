@@ -18,9 +18,11 @@ public static class BrokerPasswordProof
     /// <summary>
     /// The sources of every unlock <c>serve</c> makes for a request (a route's secret, an ssh key): no agent
     /// (ruling 13: a broker's behaviour never depends on whether an agent runs), and
-    /// <paramref name="password"/> as the password, or none for a password-free broker.
+    /// <paramref name="password"/> as the password, or none for a password-free broker. The broker holds that password, so
+    /// this machine's own password slot is tried before the plugged-in YubiKeys are listed (#682, as the agent does: #484).
     /// </summary>
-    public static UnlockSources SourcesFor(VaultPasswordProvider? password) => new(AskAgent: null, Prompt: password);
+    public static UnlockSources SourcesFor(VaultPasswordProvider? password) =>
+        new(AskAgent: null, Prompt: password) { PasswordHeld = password is not null };
 
     /// <summary>
     /// <c>broker unlock</c>'s proof (ruling 14): one real unlock through this machine's password slots only

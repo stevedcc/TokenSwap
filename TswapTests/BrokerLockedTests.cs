@@ -1562,6 +1562,48 @@ public class BrokerLockedTests : IAsyncLifetime
         Assert.Empty(m.Keys.Challenges);
     }
 
+    /// <summary>
+    /// #682: a request on a mixed vault opens this machine's password slot with the password the broker holds: the plugged-in
+    /// YubiKeys are neither listed nor challenged. A refused password is tried on the TPM once a request; the key then opens.
+    /// </summary>
+    [UnixTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Request_MixedVault_TheOwnPasswordSlotFirst(bool rightPassword)
+    {
+        using var m = new FleetMachine("bk-mixed-request", SimulatedYubiKeyService.WithKeys(RecordVaultTestSupport.SerialA))
+            { Tpm = RandomNumberGenerator.GetBytes(32) };
+        MixedVault(m);
+        var (added, _, addErr) = m.RunOnTerminal("route-value\nroute-value\n" + Password + "\n", "add", "tok");
+        Assert.True(added == 0, addErr);
+        m.Keys.Challenges.Clear();
+        var store = new RecordVaultStore(m.Dir);
+        var unlocker = new VaultUnlocker(m.Keys, overrideKey: null, additionalBackends: [new SimulatedHardwareService(HardwareBackend.Tpm, m.Tpm!)]);
+        var file = store.ReadVaultPassword(m.Keyring.VaultId)!;
+        using var held = VaultPasswordKdf.Stretch(rightPassword ? Password : "not the password", file.Salt, file.Params);
+        int listings = 0, tpmUnlocks = 0;
+        m.Keys.OnListSerials = () => listings++;
+
+        byte[] value;
+        using (SimulatedHardwareService.ObserveCalls((backend, call) =>
+               {
+                   if (backend == HardwareBackend.Tpm && call == "Unlock")
+                       tpmUnlocks++;
+               }))
+        using (var secret = new VaultBrokerSecretSource(store, unlocker, held.Clone).Read("tok"))
+            value = secret.Value.ToArray();
+
+        Assert.Equal("route-value"u8.ToArray(), value);
+        Assert.Equal(1, tpmUnlocks);
+        if (rightPassword)
+        {
+            Assert.Equal(0, listings);
+            Assert.Empty(m.Keys.Challenges);
+        }
+        else
+            Assert.NotEmpty(m.Keys.Challenges);
+    }
+
     // ================================================================== ssh keys load after the first unlock
 
     [Fact]
