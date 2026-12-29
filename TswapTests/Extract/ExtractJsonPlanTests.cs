@@ -88,6 +88,20 @@ public sealed class ExtractJsonPlanTests
         Assert.Equal("int/int", PlainType(plan, "a-pin"));
     }
 
+    /// <summary>#541: D5's pairs for tokens that YAML's core schema and 1.1 may read differently, each stored as its token text.</summary>
+    [Theory]
+    [InlineData("-0", "int/int")]
+    [InlineData("0.0", "float/float")]
+    [InlineData("1E400", "float/str")]
+    public void Number_Pairs(string token, string pair)
+    {
+        using var f = new ScanFixture();
+        var plan = Scan(f, $"{{\"pin\": {token}}}");
+        Assert.True(RewriteOf(plan)?.Rewritten == "{\"pin\": \"# tswap: a-pin:json:plain\"}", token);
+        Assert.Equal(pair, PlainType(plan, "a-pin"));
+        Assert.True(Item(plan, "pin").StoredValue == token, token + " stored as its token text");
+    }
+
     [Fact]
     public void Number_FloatStr()
     {
@@ -297,6 +311,7 @@ public sealed class ExtractJsonPlanTests
             Assert.Equal(1, plan.Run.Exit);
             Assert.Equal("", plan.Run.Out);
             Assert.Contains(ExtractPlan.VerifyFailed("a.json"), plan.Run.Err);
+            Assert.DoesNotContain("not found (line 1)", plan.Run.Err);
         }
         finally
         {
@@ -369,6 +384,27 @@ public sealed class ExtractJsonPlanTests
         public string ResolveToken(string token, string? where = null) => "Zq9-another";
         public void ThrowIfUnreadable(string name) { }
         public string? FieldValue(string name, string field) => inner.FieldValue(name, field);
+    }
+
+    /// <summary>#541: (b) alone refuses an edit whose span isn't its value's, at either end; (a), (c) and the fill don't read the span.</summary>
+    [Theory]
+    [InlineData(1, 0)]
+    [InlineData(0, 1)]
+    [InlineData(0, -1)]
+    public void Verify_B_EditSpan(int start, int end)
+    {
+        using var f = new ScanFixture();
+        ExtractPlan.EditsForTests = edits => edits[0] = edits[0] with { Start = edits[0].Start + start, End = edits[0].End + end };
+        try
+        {
+            var plan = Scan(f, "{\"password\": \"Zq9-verify\"}");
+            Assert.Equal(1, plan.Run.Exit);
+            Assert.Contains(ExtractPlan.VerifyFailed("a.json"), plan.Run.Err);
+        }
+        finally
+        {
+            ExtractPlan.EditsForTests = null;
+        }
     }
 
     [Fact]

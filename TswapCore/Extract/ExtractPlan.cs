@@ -507,7 +507,7 @@ public static class ExtractPlan
             || before.Comments.Count != after.Comments.Count)
             return false;
         var chars = JsonCharOffsets(original, before);
-        var markers = edits.ToDictionary(e => e.Start, e => e.Marker);
+        var markers = edits.ToDictionary(e => (e.Start, e.End), e => e.Marker);
         var matched = 0;
         for (var i = 0; i < before.Scalars.Count; i++)
         {
@@ -515,7 +515,7 @@ public static class ExtractPlan
             if (b.Document != a.Document || !b.Path.Segments().SequenceEqual(a.Path.Segments()) || b.IsKey != a.IsKey
                 || b.DuplicateKey != a.DuplicateKey)
                 return false;
-            if (!b.IsKey && markers.TryGetValue(chars[b.Start], out var marker))
+            if (!b.IsKey && markers.TryGetValue((chars[b.Start], chars[b.End]), out var marker))
             {
                 if (a.JsonType is not JsonTokenType.String || !string.Equals(a.Value, "# tswap: " + marker, StringComparison.Ordinal))
                     return false;

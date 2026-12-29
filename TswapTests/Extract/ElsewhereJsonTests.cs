@@ -66,6 +66,28 @@ public sealed class ElsewhereJsonTests
         Assert.Equal(3, run.Exit);
     }
 
+    /// <summary>#541: a whole value that repeats the secret in an escaped spelling is converted too (rule F), under one name.</summary>
+    [Fact]
+    public void EscapedSpelling_WholeValue()
+    {
+        using var f = new ScanFixture();
+        Stored(f, Hl, "a-password");
+        var (items, run) = Scan(f, $"{{\"password\": \"{Hl}\", \"note\": \"hunter2\\u002dlong-value\"}}");
+        Assert.Equal([Converted(), new Row(1, "note", "converted", null, "a-password")], items);
+        Assert.Equal(0, run.Exit);
+    }
+
+    /// <summary>#541: byte offsets as characters: repeats after text of two, three and four bytes a character are found at their own values.</summary>
+    [Fact]
+    public void AfterNonAsciiText()
+    {
+        using var f = new ScanFixture();
+        Stored(f, Hl, "a-password");
+        var (items, run) = Scan(f, $"{{\"password\": \"{Hl}\",\n\"é\": \"ü€😀\", \"cmd\": \"€ {Hl} 😀\", \"z\": 1, // é€😀 {Hl}\n\"ok\": \"é\"}}", "a.jsonc");
+        Assert.Equal([Converted(), Elsewhere(2, "cmd", "a-password"), Elsewhere(2, "(comment)", "a-password")], items);
+        Assert.Equal(3, run.Exit);
+    }
+
     [Fact]
     public void SlashEscape()
     {
