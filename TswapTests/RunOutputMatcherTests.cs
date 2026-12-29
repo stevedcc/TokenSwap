@@ -223,6 +223,86 @@ public sealed class RunOutputMatcherTests : IDisposable
         Assert.Contains(new StreamMatch(0, 9, Label("a8")), Find(m, "41bcdefgh z"));
     }
 
+    /// <summary>
+    /// #555: a release (a prompt) inside the escape of a value's first character, then the rest in any number of reads: the
+    /// part printed before the release stays, and everything after it is masked. Every place in the escape, and the rest
+    /// whole, cut once at each place, and one character at a time.
+    /// </summary>
+    [Theory]
+    [InlineData(@"\u0041", "bcdefgh", false)]
+    [InlineData(@"\x41", "bcdefgh", false)]
+    [InlineData(@"\U00000041", @"bcd\u0065fgh", false)]
+    [InlineData(@"\u0041", "bcdefgh", true)]
+    [InlineData(@"\x41", "bcdefgh", true)]
+    [InlineData(@"\U00000041", @"bcd\u0065fgh", true)]
+    public void C9_AfterAReleaseInTheFirstEscape_TheRestIsMasked_InAnyReads(string escape, string rest, bool fingerprinted)
+    {
+        var forms = fingerprinted ? [] : Forms(("Abcdefgh", "a8"));
+        for (var cut = 1; cut < escape.Length; cut++)
+        {
+            var after = escape[cut..] + rest + " z";
+            List<string[]> ways = [[after], [.. after.Select(c => c.ToString())]];
+            ways.AddRange(Enumerable.Range(1, after.Length - 1).Select(i => new[] { after[..i], after[i..] }));
+            foreach (var way in ways)
+            {
+                var redactor = new StreamRedactor(forms, [Composite(fingerprinted ? Fingerprinted(("a8", "Abcdefgh")) : EmptyIndex(), forms)]);
+                var output = redactor.ProcessChunk("x " + escape[..cut]) + redactor.Release() + string.Concat(Pieces(redactor, way));
+                Assert.True(output == "x " + escape[..cut] + Label("a8") + " z",
+                    Message("C9", $"{way.Length} reads, the first of {way[0].Length}", cut.ToString(), "a8", "the rest isn't masked"));
+            }
+        }
+    }
+
+    /// <summary>
+    /// #555: a first character spelled as a surrogate pair. A release inside the first escape leaves the rest masked; one
+    /// after it, or inside the second, prints the rest, as a release inside any later character does.
+    /// </summary>
+    [Theory]
+    [InlineData(5, true)]
+    [InlineData(6, false)]
+    [InlineData(9, false)]
+    public void C11_OfASurrogatePair_OnlyTheFirstEscapeCounts(int cut, bool masked)
+    {
+        const string spelled = @"\ud83d\ude00bcdefgh";
+        var forms = Forms(("\U0001F600bcdefgh", "a8"));
+        var redactor = new StreamRedactor(forms, [Composite(EmptyIndex(), forms)]);
+        var printed = redactor.ProcessChunk("x " + spelled[..cut]) + redactor.Release();
+        var output = string.Concat(Pieces(redactor, [spelled[cut..(cut + 1)], spelled[(cut + 1)..] + " z"]));
+        Assert.True(printed == "x " + spelled[..cut] && output == (masked ? Label("a8") : spelled[cut..]) + " z",
+            Message("C11", "2 reads", cut.ToString(), "a8", masked ? "the rest isn't masked" : "the rest is masked: update the docs"));
+    }
+
+    /// <summary>
+    /// #555, review: the redactor holds the whole window for another form that could begin in it, though this matcher found
+    /// the value complete and nothing pending: the value is still masked when the next read, or the end, resolves it.
+    /// </summary>
+    [Fact]
+    public void C12_AWindowHeldForAnotherForm_IsStillMasked()
+    {
+        var forms = Forms(("Abcdefgh", "a8"), ("62cdefghij", "b10"));
+        string[][] ways = [[@"41\u0062cdefgh", " z"], ["41", @"\u0062cdefgh", " z"], [@"41\u0062cdefgh"], [@"41\u0062cdefgh z"]];
+        foreach (var way in ways)
+        {
+            var redactor = new StreamRedactor(forms, [Composite(EmptyIndex(), forms)]);
+            var printed = redactor.ProcessChunk(@"x \u00") + redactor.Release();
+            var output = string.Concat(Pieces(redactor, way));
+            Assert.True(printed == @"x \u00" && output == Label("a8") + (way[^1].EndsWith('z') ? " z" : ""),
+                Message("C12", $"{way.Length} reads", "-", "a8", "the rest isn't masked"));
+        }
+    }
+
+    /// <summary>#555: two releases inside the same escape.</summary>
+    [Fact]
+    public void C10_ASecondReleaseInTheSameEscape_TheRestIsMasked()
+    {
+        var forms = Forms(("Abcdefgh", "a8"));
+        var redactor = new StreamRedactor(forms, [Composite(EmptyIndex(), forms)]);
+        var printed = redactor.ProcessChunk(@"x \u") + redactor.Release() + redactor.ProcessChunk("0") + redactor.Release();
+        var output = string.Concat(Pieces(redactor, ["04", "1bcd", "efgh z"]));
+        Assert.Equal(@"x \u0", printed);
+        Assert.True(output == Label("a8") + " z", Message("C10", "3 reads", "-", "a8", "the rest isn't masked"));
+    }
+
     [Fact]
     public void S1_MoreStartStatesThanTheCap_Throws()
     {
