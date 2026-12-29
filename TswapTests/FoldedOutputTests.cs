@@ -223,6 +223,108 @@ public sealed class FoldedOutputTests : IDisposable
                 }
     }
 
+    /// <summary>#672: a value with indentation of its own in a block, as Psych, PyYAML and go-yaml print it.</summary>
+    public static TheoryData<string, string, string, string> OwnIndentation => new()
+    {
+        { "the first line has none", "Qz7v:\n  Mid: 1\n    deep\n Wq9End", "k:\n  - p: |-\n      Qz7v:\n        Mid: 1\n          deep\n       Wq9End\n    q: 2\n", "k:\n  - p: |-\n      [REDACTED: v]\n    q: 2\n" },
+        { "blank lines", "Qz7v:\n\n  Mid\n\n\n  Wq9End", "k: |-\n    Qz7v:\n\n      Mid\n\n\n      Wq9End\nz: 1\n", "k: |-\n    [REDACTED: v]\nz: 1\n" },
+        { "a blank line with spaces of its own", "Qz7v:\n   \n  Wq9End", "k: |-\n  Qz7v:\n     \n    Wq9End\nz: 1\n", "k: |-\n  [REDACTED: v]\nz: 1\n" },
+        { "the first line has some", "  Qz7v:\n    Mid: 1\nlast Wq9End", "k:\n  in:\n  - p: |2-\n        Qz7v:\n          Mid: 1\n      last Wq9End\n    q: 2\n", "k:\n  in:\n  - p: |2-\n      [REDACTED: v]\n    q: 2\n" },
+        { "every line has some", "  Qz7v:\n    Mid: 1\n   Wq9End", "k:\n  in:\n  - p: |2-\n        Qz7v:\n          Mid: 1\n         Wq9End\n    q: 2\n", "k:\n  in:\n  - p: |2-\n      [REDACTED: v]\n    q: 2\n" },
+        { "every line has some, go-yaml v3", "  Qz7v:\n   Wq9End", "k:\n    in:\n        - p: |4-\n              Qz7v:\n               Wq9End\n          q: 2\n", "k:\n    in:\n        - p: |4-\n            [REDACTED: v]\n          q: 2\n" },
+        { "every line has some, a sequence in a sequence", "  Qz7v:\n   Wq9End", "- - |-2 # note\n      Qz7v:\n       Wq9End\n---\nz\n", "- - |-2 # note\n    [REDACTED: v]\n---\nz\n" },
+        { "a tab before the comment", "  Qz7v:\n   Wq9End", "k: |2-\t# note\n    Qz7v:\n     Wq9End\nz: 1\n", "k: |2-\t# note\n  [REDACTED: v]\nz: 1\n" },
+        { "many spaces after the header", "  Qz7v:\n   Wq9End", "k: |2-                    \n    Qz7v:\n     Wq9End\nz: 1\n", "k: |2-                    \n  [REDACTED: v]\nz: 1\n" },
+        { "a tab first", "\tQz7v:\n  Wq9End", "k: |-\n  \tQz7v:\n    Wq9End\nz: 1\n", "k: |-\n  [REDACTED: v]\nz: 1\n" },
+        { "a tab first, no line further in", "\tQz7v:\n\tWq9End", "k: |-\n  \tQz7v:\n  \tWq9End\nz: 1\n", "k: |-\n  [REDACTED: v]\nz: 1\n" },
+        { "a first line of spaces", "  \n  Qz7v:\n   Wq9End", "k: |2-\n    \n    Qz7v:\n     Wq9End\nz: 1\n", "k: |2-\n  [REDACTED: v]\nz: 1\n" },
+        { "it begins with a line feed", "\n  Qz7v:\n Mid\nWq9End", "k: |2-\n\n    Qz7v:\n   Mid\n  Wq9End\nz: 1\n", "k: |2-\n[REDACTED: v]\nz: 1\n" },
+    };
+
+    [Theory]
+    [MemberData(nameof(OwnIndentation))]
+    public void OwnIndentation_IsMasked_WhereverTheReadsCutIt(string name, string value, string printed, string expected)
+    {
+        IsMasked_WhereverTheReadsCutIt(name, value, printed, expected);
+        foreach (var own in new[] { true, false })
+            foreach (var ending in new[] { "\n", "\r\n", "\r\r\n" })
+            {
+                var (text, want, apart) = (printed.Replace("\n", ending), expected.Replace("\n", ending), ending == "\n" ? printed.Length : 4);
+                for (var a = 1; a < text.Length; a++)
+                    for (var b = a + 1; b < Math.Min(text.Length, a + apart); b++)
+                        Assert.True(want == Through(value, own, [text[..a], text[a..b], text[b..]]), $"{name}, own {own}: not masked when cut at {a} and {b}");
+            }
+    }
+
+    /// <summary>As <see cref="FoldedAndEscaped_IsMasked_AfterARelease"/>: a prompt before the block, or inside its header.</summary>
+    [Theory]
+    [MemberData(nameof(OwnIndentation))]
+    public void OwnIndentation_IsMasked_AfterARelease(string name, string value, string printed, string expected) =>
+        FoldedAndEscaped_IsMasked_AfterARelease(name, value, printed, expected);
+
+    /// <summary>As for <see cref="AKeyInABlock_IsMasked"/>, the value's final line feed may stay.</summary>
+    [Fact]
+    public void OwnIndentation_WithAFinalLineFeed_IsMasked()
+    {
+        const string Value = "Qz7v:\n\n  Mid\n  Wq9End\n", Text = "k: |\n    Qz7v:\n\n      Mid\n      Wq9End\nz: 1\n";
+        foreach (var own in new[] { true, false })
+            for (var a = 0; a < Text.Length; a++)
+                for (var b = a; b < Text.Length; b++)
+                    Assert.True(Through(Value, own, [Text[..a], Text[a..b], Text[b..]]) is "k: |\n    [REDACTED: v]z: 1\n" or "k: |\n    [REDACTED: v]\nz: 1\n", $"own {own}: cut at {a} and {b}");
+    }
+
+    /// <summary>Indented text that isn't the value: its lines indented otherwise, or one of them different.</summary>
+    [Fact]
+    public void OwnIndentation_OtherText_IsUnchanged()
+    {
+        const string Value = "Qz7v:\n  Mid: 1\n    deep\n Wq9End";
+        foreach (var text in new[]
+                 {
+                     "k: |-\n  Qz7v:\n     Mid: 1\n      deep\n   Wq9End\n", "k: |-\n  Qz7v:\n    Mid: 1\n      deep\n  Wq9End\n",
+                     "k: |-\n  Qz7v:\n    Mid: 1\n      deep\n   Wq9Enx\n", "k: |-\n  Qz7v:\n    Mid: 1\n  \t    deep\n   Wq9End\n",
+                     "a-\n  x\n", "@@ -1,3 +1 @@\n a\n--\n-\n+\n  b\n", "1+\n  :-\n  |-\n    +-\n",
+                     string.Concat(Enumerable.Range(0, 60).Select(i => new string(' ', 2 * (i % 7)) + $"- Qz7v: {i}\r\n")),
+                 })
+            foreach (var own in new[] { true, false })
+            {
+                Assert.Equal(text, Through(Value, own, [text]));
+                Assert.Equal(text, Through(Value, own, text.Select(c => c.ToString())));
+            }
+    }
+
+    /// <summary>What is remembered of the text before a window is the same however that text was cut.</summary>
+    [Fact]
+    public void Head_IsTheSameHoweverTheTextWasCut()
+    {
+        foreach (var text in new[]
+                 {
+                     "a: 1\n  - - key: |2- # why\n\n      x", "k: |+3\n", "k:  >1+   \n    ", "- |2\n   ", "a #b |2\n  c", "  -x |2-\n -", "a|b|2-\n ", "k: |2-                    \n ", "k: |2\t# x\n ", "k:\t|2 \t x\n ", "k: x\t#|2\n ", "k: |2 -\n ", "- |2- x # |3\n ", "x # y # |3\n  ",
+                     "a-\n  x\n", "--\n+x", "1+\n", " -\n -", "+\n-\n+-", "|-\n |", "2\n-2\n", "a: -\n  +-",
+                     new string(' ', 400) + "k: |2\n   ", "k: |2\n" + new string('\n', 300) + "  ", new string('k', 3000) + ": |2-\n   ", "k: |2-" + new string(' ', 300) + "\n  ", "k: |2-" + new string(' ', 300) + "\n \n  ",
+                 })
+        {
+            var whole = BlockView.Head(text);
+            for (var a = 0; a <= text.Length; a++)
+                Assert.True(whole == BlockView.Head(BlockView.Head(text.AsSpan(0, a)), text.AsSpan(a)), $"{text.Trim()}: cut at {a}");
+            if (text.Length < 100)
+                Assert.Equal(whole, text.Aggregate("", (head, c) => BlockView.Head(head, [c])));
+        }
+    }
+
+    /// <summary>The same for random texts of the characters a header is made of.</summary>
+    [Fact]
+    public void Head_OfRandomText_IsTheSameHoweverItWasCut()
+    {
+        var random = new Random(672);
+        for (var n = 0; n < 20_000; n++)
+        {
+            var text = string.Concat(Enumerable.Range(0, random.Next(1, 24)).Select(_ => " -#|>+129k:x\r\n\t \n -"[random.Next(19)]));
+            var whole = BlockView.Head(text);
+            for (var a = 0; a <= text.Length; a++)
+                Assert.True(whole == BlockView.Head(BlockView.Head(text.AsSpan(0, a)), text.AsSpan(a)), $"text {n}, {text.Replace("\n", "\\n").Replace("\r", "\\r").Replace("\t", "\\t")}: cut at {a}");
+        }
+    }
+
     /// <summary>The views need no state between reads: every way to cut a value into three.</summary>
     [Theory]
     [InlineData(true)]
@@ -246,18 +348,52 @@ public sealed class FoldedOutputTests : IDisposable
     [InlineData(false)]
     public void AKeyInABlock_IsMasked(bool own)
     {
+        foreach (var ending in new[] { "\n", "\r\n", "\r\r\n" })
+            KeyInABlock(own, ending);
+    }
+
+    private void KeyInABlock(bool own, string ending)
+    {
         var block = "tls.key: |\n" + string.Concat(Pem.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => "  " + l + "\n"));
         const string Masked = "tls.key: |\n  [REDACTED: v]";
-        foreach (var (after, wants) in new (string, string[])[]
+        foreach (var (after, whole) in new (string, string[])[]
                  {
                      ("", [Masked]), ("  \n", [Masked + "  \n"]), ("other: 1\n", [Masked + "other: 1\n"]), ("  z: 1\n", [Masked + "z: 1\n", Masked + "  z: 1\n"]),
                  })
-            for (var cut = 0; cut < block.Length + after.Length; cut++)
+            for (var cut = 0; cut < (block + after).Replace("\n", ending).Length; cut++)
             {
-                var text = block + after;
-                var output = Through(Pem, own, [text[..cut], text[cut..]]);
+                var text = (block + after).Replace("\n", ending);
+                var output = Through(Pem, own, [text[..cut], text[cut..]]).Replace(ending, "\n").Replace("\r\n", "\n");
                 var printed = Pem.Split('\n', StringSplitOptions.RemoveEmptyEntries).Any(l => output.Contains(l, StringComparison.Ordinal));
-                Assert.True(wants.Contains(output), $"own {own}, cut at {cut}: " + (printed ? "a line of the key is printed" : output.Replace("\n", "$")));
+                var wants = whole;
+                // A read that ends inside the final CR LF leaves the rest of it.
+                if (ending != "\n")
+                    wants = [.. whole, .. whole.Select(w => w.Replace(Masked, Masked + "\n"))];
+                Assert.True(wants.Contains(output), $"own {own}, line breaks of {ending.Length}, cut at {cut}: " + (printed ? "a line of the key is printed" : output.Replace("\n", "$")));
+            }
+    }
+
+    /// <summary>Values that end in a line feed, in a block or not, however the line breaks are printed; that line feed may stay.</summary>
+    [Theory]
+    [InlineData("tok-Kv8-Rain\n", "tok-Kv8-Rain\nz: 1\n", "")]
+    [InlineData("tok-Kv8-Rain\n", "k: |\n  tok-Kv8-Rain\nz: 1\n", "k: |\n  ")]
+    [InlineData("one-Kv8\ntwo-Rain\n", "one-Kv8\ntwo-Rain\nz: 1\n", "")]
+    [InlineData("one-Kv8\ntwo-Rain\n", "k: |\n  one-Kv8\n  two-Rain\nz: 1\n", "k: |\n  ")]
+    [InlineData("correct horse battery\n", "k: >\n  correct horse\n  battery\nz: 1\n", "k: >\n  ")]
+    [InlineData("one-Kv8\ntwo-Rain\n\n", "k: |+\n  one-Kv8\n  two-Rain\n\nz: 1\n", "k: |+\n  ")]
+    public void AValueThatEndsInALineFeed_IsMasked(string value, string printed, string before)
+    {
+        foreach (var own in new[] { true, false })
+            foreach (var ending in new[] { "\n", "\r\n", "\r\r\n" })
+            {
+                var text = printed.Replace("\n", ending);
+                for (var a = 0; a < text.Length; a++)
+                    for (var b = a; b < text.Length; b++)
+                    {
+                        var output = Through(value, own, [text[..a], text[a..b], text[b..]]);
+                        Assert.True(output.StartsWith((before + "[REDACTED: v]").Replace("\n", ending), StringComparison.Ordinal) && output.EndsWith("z: 1" + ending, StringComparison.Ordinal),
+                            $"own {own}, line breaks of {ending.Length}, cut at {a} and {b}: {output}");
+                    }
             }
     }
 

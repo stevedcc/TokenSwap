@@ -219,10 +219,7 @@ internal static class VaultPasswordChoice
         var first = c.ReadPassword(c.Error);
         if (first.Length == 0)
             throw new UsageException($"{ctx.Prefix} {command} {PasswordFlag} needs a non-empty vault password, or use {NoPasswordFlag} for a slot without one");
-        c.Error.Write("Repeat the vault password: ");
-        var second = c.ReadPassword(c.Error);
-        if (!string.Equals(first.Normalize(NormalizationForm.FormC), second.Normalize(NormalizationForm.FormC), StringComparison.Ordinal))
-            throw new TswapException(RepeatMismatchText);
+        AskAgain(c, first);
         WarnIfShort(c, first);
 
         var salt = RandomNumberGenerator.GetBytes(VaultPasswordKdf.SaltSize);
@@ -259,15 +256,28 @@ internal static class VaultPasswordChoice
     /// without checking it (<c>slot request</c> has no <c>K_v</c> to check it with). Refuses an empty one. The prompt
     /// (<see cref="TerminalPasswordProvider.Prompt"/>) names <paramref name="vaultFolder"/>, the folder whose
     /// <c>vault-password</c> file <paramref name="file"/> is (#493); null gives the prompt without a folder.
+    /// <para>#506: with <paramref name="twice"/> it is asked again at a terminal, and two that differ are refused
+    /// (<see cref="RepeatMismatchText"/>) before anything uses them. Input from a pipe or file isn't typed: read once.</para>
     /// </summary>
-    public static StretchedPassword AskUnverified(CommandContext ctx, VaultPasswordFile file, string? vaultFolder)
+    public static StretchedPassword AskUnverified(CommandContext ctx, VaultPasswordFile file, string? vaultFolder, bool twice = false)
     {
         var c = ctx.Console;
         c.Error.Write(TerminalPasswordProvider.Prompt(vaultFolder));
         var password = c.ReadPassword(c.Error);
         if (password.Length == 0)
             throw new TswapException($"An empty vault password can't be this vault's password. Run the command again, or use {NoPasswordFlag}.");
+        if (twice && !c.IsInputRedirected)
+            AskAgain(c, password);
         return VaultPasswordKdf.Stretch(password, file.Salt, file.Params, c.Error);
+    }
+
+    /// <summary>Asks for the password a second time; one that differs from <paramref name="first"/> (in NFC) is refused.</summary>
+    private static void AskAgain(IConsole c, string first)
+    {
+        c.Error.Write("Repeat the vault password: ");
+        var second = c.ReadPassword(c.Error);
+        if (!string.Equals(VaultPasswordKdf.Normalise(first), VaultPasswordKdf.Normalise(second), StringComparison.Ordinal))
+            throw new TswapException(RepeatMismatchText);
     }
 
     private static void WarnIfShort(IConsole c, string password)

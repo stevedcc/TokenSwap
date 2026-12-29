@@ -195,8 +195,9 @@ Brief T74 (#498, #499). What protects a machine's slot request between `slot req
   writes anything.
 - **The password at accept.** A password slot's `slot accept` can no longer check the password against
   the vault's verifier before the device sees it: the verifier needs `K_v`, and `K_v` now needs the
-  unsealed key. A mistyped password at accept therefore counts once against a TPM's dictionary-attack
-  lockout, as every unlock of the finished slot already does.
+  unsealed key. A wrong password at accept therefore counts once against a TPM's dictionary-attack
+  lockout, as at every unlock of the finished slot. With a TPM, `slot accept` has it typed twice at a
+  terminal, so a typo is refused before the TPM sees it.
 - **0.3.3 files and keys.** Requests and approve files made by 0.3.3 (format version 2) are refused,
   and a request pending since 0.3.3 can't be finished: request again. No 0.3.4 code writes the plain
   key, and every config backup leaves it out. The enrolment commands, `init` and `tswap slots` remove it
@@ -448,13 +449,15 @@ Limits:
   quoted and `>` text), indented in a `|` block (a PEM key), or wrote with each `'` doubled. It reads a line break with
   indentation after it both ways: as a space (or one line break less; white space before
   it may be dropped), and as a line break; and a doubled `'` both ways too, as one and as two (what a block means by it).
+  A value whose lines have indentation of their own (a config file kept as a secret) is found in a `|` block as well (#672).
   Folding and escapes in one value are found together (#671): a double-quoted value that a YAML writer folded, and JSON
   text inside a folded or quoted one. `redact`, `check` and the broker don't read output this way. After a
   value that ends in a line break, the next line's indentation may be masked with it. Not found: a value folded
   with no indentation (YAML at the top level), more than 256 characters of white space in one place (line breaks, the
   white space before them and the indentation after them),
-  indentation that is itself part of the value, and YAML text with folded or indented values inside a JSON or
-  double-quoted string. When a value
+  indentation of the value's own in a `>` block that also folds lines, or in a block whose header (`|2-`) stands on a line
+  of its own, and YAML text with folded or indented values
+  inside a JSON or double-quoted string. When a value
   holds white space, `run` keeps back more of indented output than of other output, as it can't tell where one ends.
 - **A secret split between stdout and stderr** is not recognised when output is redirected
   (RedactingPty's pipe runner redacts each stream on its own).
@@ -531,7 +534,10 @@ That holds on Linux and macOS, where the check is made on the opened file; on Wi
 (a symbolic link or junction) is left alone, checked just before the open, and a hard link is not detected. Before anything is written, `run` refuses a command with a printer, encoder, copier,
 shell or interpreter as any word (`cat`, `cp`, `base64`, `sh`, `python`, … see the blocklist in
 `Validation.cs`); `install` is refused only as the program (also behind a wrapper such as `nice`,
-or as the command of `find -exec`, `-execdir`, `-ok` or `-okdir`), so `helm install` works. The check runs again on what the
+or as the command of `find -exec`, `-execdir`, `-ok` or `-okdir`), so `helm install` works, and so is a
+lower-case `r` (R's own name, `R`, is refused as any word). After a wrapper such as `strace` or `npx` with an
+option tswap doesn't know, which may take the next word as its value, every later word counts as the program
+(since 0.4.1). The check runs again on what the
 `{{name}}` tokens expand to, before anything is written; that refusal names the token, not the
 word. A refusal can be a false one, for a file named like a refused word: rename the file, or pass
 the secret with a plain `{{name}}` token.

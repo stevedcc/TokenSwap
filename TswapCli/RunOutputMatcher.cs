@@ -46,6 +46,11 @@ namespace TswapCli;
 /// folded there (<see cref="FoldView.ContinuesEscapedBreak"/>).
 /// </para>
 /// <para>
+/// #672: a value whose lines have indentation of their own, in a <c>|</c> block, is found by <see cref="BlockView"/>, with each
+/// indentation a block in the window may have. These views do need to know what was printed before the window: the line it
+/// begins in, kept as <see cref="EscapeContext.Heads"/>.
+/// </para>
+/// <para>
 /// Each thread's state holds output (the last window and its codes) until the next window replaces it or
 /// <see cref="Dispose"/> clears it; the views are pooled buffers returned cleared.
 /// </para>
@@ -78,7 +83,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
 
     /// <summary>#671: two for each of the <see cref="FoldSources"/> (its view, decoded once and twice), one for their other start states.</summary>
     private const int FirstFoldedEscapeOrdinal = 2 * UnpairedOrdinal, FoldSources = 4, OtherFoldedEscapeOrdinal = FirstFoldedEscapeOrdinal + 2 * FoldSources,
-        FirstDecodedOrdinal = OtherFoldedEscapeOrdinal + 1;
+        FirstBlockOrdinal = OtherFoldedEscapeOrdinal + 1, BlockOrdinals = 16, FirstDecodedOrdinal = FirstBlockOrdinal + BlockOrdinals;
     private readonly ThreadLocal<EscapeContext> _escape = new(() => new(), trackAllValues: true);
 
     private RunOutputMatcher(FingerprintStreamMatcher raw, IReadOnlyList<StreamReplacement> longForms, int maxStartStates)
@@ -121,10 +126,13 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         _raw.FindMatches(window, matches);
         FindFolded(window, matches);
         var context = _escape.Value!;
+        var heads = CandidateHeads(context, window);
+        foreach (var head in heads)
+            FindInBlocks(head, window, matches);
         var states = CandidateStates(context, window);
         if (states.Count == 0 && !EscapeView.HoldsEscape(window))
         {
-            context.Replace(window, [], allText: true, gated: true);
+            context.Replace(window, [], heads, allText: true, gated: true);
             return;
         }
         if (!states.Exists(s => s.State == ViewState.Start))
@@ -187,7 +195,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
                 }
             }
             FindFoldedEscapes(window, states, reported, matches);
-            context.Replace(window, recorded, allText, gated: false);
+            context.Replace(window, recorded, heads, allText, gated: false);
             kept = true;
         }
         finally
@@ -444,6 +452,8 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         var pending = Math.Min(rawPending, FoldedPendingFrom(window));
         var context = _escape.Value!;
         var known = context.Has && window.SequenceEqual(context.Text);
+        foreach (var head in known ? context.Heads : [""])
+            pending = Math.Min(pending, BlocksPendingFrom(head, window));
         if (known ? context.Gated : !EscapeView.HoldsEscape(window))
         {
             CheckHeldTail(window.Length, pending);
@@ -522,7 +532,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
     /// <summary>#543: the values in <paramref name="window"/> read as YAML's plain, single-quoted and block scalars.</summary>
     private void FindFolded(ReadOnlySpan<char> window, ICollection<StreamMatch> matches)
     {
-        var indented = _folds && FoldView.HoldsIndentedBreak(window);
+        var indented = _folds && FoldView.HoldsBreakToRead(window);
         if (!indented && !FoldView.HoldsDoubledQuote(window))
             return;
         var view = ArrayPool<char>.Shared.Rent(window.Length);
@@ -572,7 +582,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
     /// </summary>
     private int FoldedPendingFrom(ReadOnlySpan<char> window)
     {
-        var indented = _folds && FoldView.HoldsIndentedBreak(window);
+        var indented = _folds && FoldView.HoldsBreakToRead(window);
         var trailing = _folds ? FoldView.TrailingRun(window) : window.Length;
         // White space at the end may come before a line break, which drops it.
         var trimmedFrom = _folds ? FoldView.TrailingSpace(window) : window.Length;
@@ -617,6 +627,98 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
             ArrayPool<int>.Shared.Return(rawStart, clearArray: true);
             ArrayPool<int>.Shared.Return(rawEnd, clearArray: true);
         }
+    }
+
+    /// <summary>#672: the <see cref="BlockView.Head"/>s of what was printed before <paramref name="window"/>; an empty one when it goes on from nothing.</summary>
+    private List<string> CandidateHeads(EscapeContext context, ReadOnlySpan<char> window)
+    {
+        if (!_folds || !context.Has)
+            return [""];
+        List<string> heads = [];
+        foreach (var h in context.Pending < 0 ? [context.Text.Length] : Continuations(context.Text, window, context.Pending))
+        {
+            foreach (var before in context.Heads)
+            {
+                var head = BlockView.Head(before, context.Text.AsSpan(0, h));
+                if (!heads.Contains(head))
+                    heads.Add(head);
+            }
+        }
+        return heads.Count == 0 ? [""] : heads;
+    }
+
+    /// <summary>#672: the values with indentation of their own that stand in a block in <paramref name="window"/>, printed after <paramref name="head"/>.</summary>
+    private void FindInBlocks(string head, ReadOnlySpan<char> window, ICollection<StreamMatch> matches)
+    {
+        if (!_folds || !FoldView.HoldsIndentedBreak(window))
+            return;
+        using var joined = new PooledView(head.Length + window.Length);
+        var text = Join(head, window, joined);
+        var lines = BlockView.Lines(text);
+        List<StreamMatch> hits = [];
+        using var pooled = new PooledView(text.Length);
+        foreach (var indent in BlockView.Indentations(text, lines))
+        {
+            foreach (var group in BlockView.Groups(text, lines, indent))
+            {
+                var view = pooled.Text.AsSpan(0, BlockView.Decode(text, lines, group, indent, pooled.Text, pooled.Start, pooled.End));
+                hits.Clear();
+                _copy.FindMatches(view, hits, FirstBlockOrdinal + indent % BlockOrdinals);
+                _forms.FindMatches(view, hits);
+                foreach (var hit in hits)
+                {
+                    if (hit.Length < 1 || hit.Start < 0 || hit.Start + hit.Length > view.Length)
+                        continue;
+                    var (start, end) = (pooled.Start[hit.Start] - head.Length, pooled.End[hit.Start + hit.Length - 1] - head.Length);
+                    if (start < 0 || window[start..end].SequenceEqual(view.Slice(hit.Start, hit.Length)))
+                        continue; // begun before the window, or written as it is: the raw matcher's
+                    if (end - start > MaxMatchLength)
+                        throw new InvalidOperationException(BreakRunMessage);
+                    matches.Add(new StreamMatch(start, end - start, hit.Replacement));
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// #672: where such a value may have begun that <paramref name="window"/> doesn't hold whole. While every line of it so far
+    /// is indented alike, <see cref="FoldedPendingFrom"/> holds it.
+    /// </summary>
+    private int BlocksPendingFrom(string head, ReadOnlySpan<char> window)
+    {
+        var pending = window.Length;
+        if (!_folds || !FoldView.HoldsIndentedBreak(window))
+            return pending;
+        using var joined = new PooledView(head.Length + window.Length);
+        var text = Join(head, window, joined);
+        var trailing = FoldView.TrailingRun(text);
+        var lines = BlockView.Lines(text[..trailing]);
+        using var pooled = new PooledView(text.Length + 1);
+        foreach (var indent in BlockView.Indentations(text, lines))
+        {
+            // White space right after a header may be a value's first, more of it in the text to come.
+            if (trailing < text.Length && BlockView.EndsInHeader(text[..trailing], indent))
+                pending = Math.Min(pending, Math.Max(0, trailing - head.Length));
+            var groups = BlockView.Groups(text, lines, indent);
+            if (groups.Count == 0 || groups[^1].Last != lines.Count - 1)
+                continue; // the text to come can't go on with it
+            var n = BlockView.Decode(text[..trailing], lines, groups[^1], indent, pooled.Text, pooled.Start, pooled.End);
+            var length = n;
+            if (trailing < text.Length)
+                pooled.Text[length++] = '\n'; // more white space may follow: a value that goes on has this much of it
+            var view = pooled.Text.AsSpan(0, length);
+            var q = Math.Min(_copy.PendingFrom(view, FirstBlockOrdinal + indent % BlockOrdinals), _forms.PendingFrom(view));
+            if (q < length)
+                pending = Math.Min(pending, Math.Max(0, (q < n ? pooled.Start[q] : trailing) - head.Length));
+        }
+        return pending;
+    }
+
+    private static ReadOnlySpan<char> Join(string head, ReadOnlySpan<char> window, PooledView into)
+    {
+        head.CopyTo(into.Text);
+        window.CopyTo(into.Text.AsSpan(head.Length));
+        return into.Text.AsSpan(0, head.Length + window.Length);
     }
 
     /// <summary>#539: D4 for the view decoded once more: what its hits may still need, as an index into <paramref name="view"/>.</summary>
@@ -820,12 +922,16 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         public int Pending = -1;
         public List<DecodedView> States = [];
 
-        public void Replace(ReadOnlySpan<char> window, List<DecodedView> states, bool allText, bool gated)
+        /// <summary>#672: what was printed right before the window (<see cref="BlockView.Head"/>), in each way the window may go on from the last.</summary>
+        public List<string> Heads = [""];
+
+        public void Replace(ReadOnlySpan<char> window, List<DecodedView> states, List<string> heads, bool allText, bool gated)
         {
             Clear();
             Text = window.ToString();
             Has = true;
             States = states;
+            Heads = heads;
             AllText = allText;
             Gated = gated;
         }
@@ -835,6 +941,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
             foreach (var record in States)
                 record.Return();
             States = [];
+            Heads = [""];
             Text = "";
             Has = Gated = false;
             AllText = true;

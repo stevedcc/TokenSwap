@@ -42,9 +42,15 @@ public class RunuserWalkTests
         Assert.StartsWith("'install' copies files", refusal.Reason);
     }
 
-    // Known miss (round 6 M-1): in a '-lu USER' cluster the walk can't see that 'u' takes the next word, so it takes
-    // 'app' for the command and stops. Unknown and clustered wrapper options are tracked in #438.
+    // #491 (was a known miss, round 6 M-1): in a '-lu USER' cluster the walk can't see that 'u' takes the next word, so
+    // every later word may be the program.
     [Fact]
-    public void GetFileTokenRefusal_InstallBehindRunuserLuCluster_IsAKnownMiss() =>
-        Assert.Null(Validation.GetFileTokenRefusal(["runuser", "-lu", "app", "install", "{{@f}}", "/tmp/x"]));
+    public void GetFileTokenRefusal_InstallBehindRunuserLuCluster_IsRefused()
+    {
+        var refusal = Validation.GetFileTokenRefusal(["runuser", "-lu", "app", "install", "{{@f}}", "/tmp/x"]);
+
+        Assert.NotNull(refusal);
+        Assert.Equal("install", refusal.Program);
+        Assert.Contains("'runuser' has an option tswap doesn't know", refusal.Reason);
+    }
 }

@@ -298,7 +298,7 @@ public static class Validation
     /// and as the command <c>find -exec</c> runs;
     /// and any word (the basename of each argument as typed, a file token counting as its
     /// file's basename) that is a printer, encoder or copier, in the existing blocklist, or a shell or
-    /// interpreter (sed included). Null when allowed.
+    /// interpreter (sed included; a lower-case <c>r</c> only as the program, #491). Null when allowed.
     /// </summary>
     public static BlockedInvocation? GetFileTokenRefusal(IReadOnlyList<string> argv)
     {
@@ -306,12 +306,16 @@ public static class Validation
             return null;
         if (FileTokenRegex.IsMatch(argv[0]))
             return new(argv[0], "A {{@file}} token can't be the program: the file is data for a tool, never a program to run.");
-        foreach (var program in ProgramWords(argv))
-            if (FileProgramPrinters.Contains(program))
+        var programs = FileProgramPositions(argv);
+        foreach (var (position, wrapper) in programs)
+            if (ProgramName(argv[position]) is var program && FileProgramPrinters.Contains(program))
                 return new(program, $"'{program}' copies files, which would expose the filled copy of a {{{{@file}}}} token. " +
-                    "The file is data for a tool, never something to copy.");
-        foreach (var arg in argv)
+                    "The file is data for a tool, never something to copy." +
+                    (wrapper is null ? "" : $" '{wrapper}' has an option tswap doesn't know, so it can't tell whether '{program}' " +
+                        "is the program or an argument: put the command in a script."));
+        for (var i = 0; i < argv.Count; i++)
         {
+            var arg = argv[i];
             var files = FileTokenRegex.Matches(arg).Select(m => ProgramName(m.Groups[1].Value));
             var words = FileTokenRegex.Match(arg) is { Success: true } whole && whole.Length == arg.Length
                 ? files
@@ -321,12 +325,43 @@ public static class Validation
                 if (FilePrinters.Contains(word) || BlockedCommands.Contains(word))
                     return new(word, $"'{word}' prints, encodes or copies files, which would expose the filled copy of a {{{{@file}}}} token. " +
                         FileTokenWayOut(word));
+                // #491: 'r' is a common argument ('helm upgrade r ./chart'), so, like 'install', it counts only as the program.
+                // 'R', the name of R's own binary, counts anywhere.
+                if (word == "r" && !programs.ContainsKey(i))
+                    continue;
                 if (IsInterpreter(word) || word.Equals("sed", StringComparison.OrdinalIgnoreCase))
                     return new(word, $"'{word}' is a shell or interpreter, which can print the filled copy of a {{{{@file}}}} token past redaction. " +
                         FileTokenWayOut(word));
             }
         }
         return null;
+    }
+
+    /// <summary>
+    /// #491: the positions in <paramref name="argv"/> of the words that are, or may be, a program for
+    /// <see cref="GetFileTokenRefusal"/>: those of <see cref="ProgramPositions"/> (value null), and every word after a wrapper
+    /// <c>run</c> doesn't trust (<see cref="TrustedWrappers"/>) that has an option its table doesn't explain
+    /// (<see cref="WrapperOptionExplained"/>), with that wrapper's name: the option may take the next word as its value, so
+    /// where the command starts can't be told. The tools with subcommands end the walk as before, and wsl and wslg have
+    /// complete tables. The broker's rules keep reading <see cref="ProgramPositions"/>.
+    /// </summary>
+    private static SortedDictionary<int, string?> FileProgramPositions(IReadOnlyList<string> argv)
+    {
+        SortedDictionary<int, string?> positions = [];
+        foreach (var position in ProgramPositions(argv))
+            positions.TryAdd(position, null);
+        foreach (var position in positions.Keys.ToList())
+        {
+            var program = ProgramName(argv[position]);
+            if (!Wrappers.Contains(program) || TrustedWrappers.Contains(program) || SubcommandTools.Contains(program)
+                || program.Equals("wsl", StringComparison.OrdinalIgnoreCase) || program.Equals("wslg", StringComparison.OrdinalIgnoreCase)
+                || OwnOptionWords(program, argv, position + 1, argv.Count).All(o => WrapperOptionExplained(program, o.Word)))
+                continue;
+            for (var i = position + 1; i < argv.Count; i++)
+                positions.TryAdd(i, program);
+            break;
+        }
+        return positions;
     }
 
     // argv[0] and, through simple wrappers (nice, timeout, sudo, ...: their options and leading
