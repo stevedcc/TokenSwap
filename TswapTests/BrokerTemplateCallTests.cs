@@ -178,7 +178,7 @@ public class BrokerTemplateCallTests(ITestOutputHelper output) : IAsyncLifetime
     {
         if (!SandboxBed.CanRun(output))
             return;
-        // Longer than any one read: in a single read the value would be masked and nothing cut.
+        // Longer than a read (16 KiB) plus what may be held back: read whole, the value would be masked and nothing cut.
         await StartAsync(Config(TemplateJson("""printf 'start \\\n%200000s%s' '' "$S" """.TrimEnd())));
 
         var (stdout, _, last) = Frames(await PostAsync("lane1", "/_template/t", Args()));

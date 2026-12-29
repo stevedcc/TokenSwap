@@ -54,6 +54,10 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
     internal static string BreakRunMessage =>
         $"Escaped line break longer than {EscapeView.BreakRunLimit} characters inside or after a possible secret value; redaction stopped.";
 
+    /// <summary>No figure in it: the limit follows from the longest value's length.</summary>
+    internal const string HeldTailMessage =
+        "More output than can be held back is spelled in escapes and may begin a secret value; redaction stopped.";
+
     private readonly FingerprintStreamMatcher _raw, _copy;
     private readonly PlaintextFormsMatcher _forms;
     private readonly int _maxStartStates;
@@ -449,7 +453,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         if (length - pending > HeldTailLimit)
         {
             _escape.Value!.Clear();
-            throw new InvalidOperationException(BreakRunMessage);
+            throw new InvalidOperationException(HeldTailMessage);
         }
     }
 

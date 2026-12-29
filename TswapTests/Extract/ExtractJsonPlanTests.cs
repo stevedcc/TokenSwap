@@ -297,6 +297,7 @@ public sealed class ExtractJsonPlanTests
         Assert.True(verbose.Exit == 2, verbose.Err);
         Assert.Contains("silenced:", verbose.Out); // the marker with json that the run wrote
         Assert.DoesNotContain("password: silenced:", verbose.Out);
+        Assert.DoesNotContain("list[0]: silenced:", verbose.Out);
     }
 
     /// <summary>#662: a string that only begins like a marker, one in YAML, a key and one with the word stay as they were.</summary>

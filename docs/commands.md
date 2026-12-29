@@ -390,7 +390,8 @@ Refused, and nothing in the file is filled until it is edited:
   could take for a marker; a `settings.json` value holding a shell snippet with `# tswap:` in it stops the fill of that
   file;
 - a marker without `json`, as before (the message says which word to add). Since 0.4.1 `extract` leaves such a string
-  as it is and says so (`marker-without-json`, exit 2); before, it stored the marker's text as a secret.
+  as it is and says so (`marker-without-json`, exit 2); before, it stored the marker's text as a secret. A name with a
+  secret's known shape (a token pasted there) is still stored, and is reported as a secret left in place (exit 3).
 
 A value that itself holds `# tswap:` text fills once; the filled file then holds marker-shaped text, so an `apply` or
 `run` of that output is refused, and when the value starts with `# tswap: NAME:json` it is a marker there and a re-fill

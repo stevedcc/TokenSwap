@@ -450,6 +450,23 @@ public sealed class RunOutputMatcherTests : IDisposable
         Assert.Empty(Find(m, @"x \" + LF + new string(' ', 70_000) + "y"));
     }
 
+    /// <summary>A value whose every character is escaped twice: masked while it can be held back, else the output stops, and says why.</summary>
+    [Theory]
+    [InlineData(2_000, false)]
+    [InlineData(4_000, true)]
+    public void T5_ALongValueEscapedTwice(int length, bool stops)
+    {
+        var value = string.Concat(Enumerable.Range(0, length).Select(i => (char)('a' + i * 7 % 26)));
+        var m = Composite(EmptyIndex(), Forms((value, "v")));
+        var once = string.Concat(value.Select(c => $"\\u{(int)c:x4}"));
+        var twice = string.Concat(once.Select(c => $"\\u{(int)c:x4}"));
+        var held = twice[..^36]; // all but the last character
+        if (stops)
+            Assert.Equal(RunOutputMatcher.HeldTailMessage, Assert.Throws<InvalidOperationException>(() => m.PendingFrom(held)).Message);
+        else
+            Assert.Equal(0, m.PendingFrom(held));
+    }
+
     [Fact]
     public void T4_HeldTailLimit() =>
         Assert.Equal(65536 + 10 * (8 + 512), Composite(EmptyIndex(), Forms(("abcdefgh", "a8"))).HeldTailLimit);

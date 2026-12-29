@@ -29,7 +29,10 @@ public enum FoldReading
 /// </summary>
 public static class FoldView
 {
-    /// <summary>The longest run read as a line break inside a value: deeper than any indentation an emitter writes.</summary>
+    /// <summary>
+    /// The longest run read as a line break inside a value (<see cref="FoldReading.Trimmed"/> counts the white space before
+    /// it too): longer than any an emitter writes.
+    /// </summary>
     public const int RunLimit = 256;
 
     /// <summary>Whether a view of <paramref name="text"/> differs from it by a doubled quote.</summary>
