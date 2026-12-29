@@ -194,7 +194,7 @@ public sealed class HttpBrokerForwarder : IBrokerForwarder, IDisposable
         {
             // Mid-body: the headers are out, so the only honest signal is a cut connection. The
             // reason is read first: Abort() itself cancels the client's token.
-            var reason = idle.IsCancellationRequested ? "idle-timeout" : clientAborted.IsCancellationRequested ? "client-closed" : "upstream-error";
+            var reason = ex is BrokerRedactionException ? "unredactable" : idle.IsCancellationRequested ? "idle-timeout" : clientAborted.IsCancellationRequested ? "client-closed" : "upstream-error";
             http.Abort();
             return new BrokerForwardOutcome(status, requestBody.Count, bytesOut, reason);
         }

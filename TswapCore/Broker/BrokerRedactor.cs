@@ -26,6 +26,10 @@ namespace TswapCore.Broker;
 /// (<see cref="MatchLength"/>). Every form's spelling with each break as <c>\r\n</c> is listed too, so the longest form
 /// is the longest possible match and the window stays the longest form's length minus one.
 /// </para>
+/// <para>
+/// #537: the value is also found however JSON or YAML escapes spell it (<see cref="BrokerEscapedValue"/>). Output with
+/// escapes near its end may be held back further than the window, by the escapes and never by what they spell.
+/// </para>
 /// </summary>
 public sealed class BrokerRedactor
 {
@@ -36,22 +40,24 @@ public sealed class BrokerRedactor
 
     private readonly byte[][] _forms;       // longest first
     private readonly bool[] _firstByte = new bool[256];
-    private readonly byte[] _carry;
-    private int _carryLength;
+    private byte[] _carry = [];
 
-    private BrokerRedactor(byte[][] forms)
+    private BrokerRedactor(byte[][] forms, BrokerEscapedValue escaped)
     {
         _forms = forms;
+        Escaped = escaped;
         foreach (var f in forms)
             MarkFirstBytes(f, _firstByte);
         Window = forms.Length == 0 ? 0 : forms[0].Length - 1;
-        _carry = new byte[Window];
     }
 
     /// <summary>The byte patterns redacted, longest first.</summary>
     public IReadOnlyList<byte[]> Forms => _forms;
 
-    /// <summary>The bytes held back between chunks: the longest form's length minus one.</summary>
+    /// <summary>#537: the value in any JSON or YAML escaping.</summary>
+    internal BrokerEscapedValue Escaped { get; }
+
+    /// <summary>The bytes held back between chunks, where no escapes are near: the longest form's length minus one.</summary>
     public int Window { get; }
 
     /// <summary>
@@ -79,8 +85,9 @@ public sealed class BrokerRedactor
         }
         catch (DecoderFallbackException)
         {
-            return new BrokerRedactor([.. forms.OrderByDescending(f => f.Length)]);
+            return new BrokerRedactor([.. forms.OrderByDescending(f => f.Length)], new BrokerEscapedValue([]));
         }
+        List<char[]> spellings = [text.ToCharArray()];
         foreach (var normalised in new[] { text.Normalize(NormalizationForm.FormC), text.Normalize(NormalizationForm.FormD) })
         {
             var bytes = Encoding.UTF8.GetBytes(normalised);
@@ -88,6 +95,7 @@ public sealed class BrokerRedactor
             {
                 if (bytes.AsSpan().SequenceEqual(secret))
                     continue;
+                spellings.Add(normalised.ToCharArray());
                 foreach (var form in FormsOf(bytes, basicUser))
                 {
                     if (!forms.Any(f => f.AsSpan().SequenceEqual(form)))
@@ -100,7 +108,7 @@ public sealed class BrokerRedactor
             }
         }
 
-        return new BrokerRedactor([.. forms.OrderByDescending(f => f.Length)]);
+        return new BrokerRedactor([.. forms.OrderByDescending(f => f.Length)], new BrokerEscapedValue(spellings));
     }
 
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
@@ -341,37 +349,42 @@ public sealed class BrokerRedactor
     private int IndexOfForm(ReadOnlySpan<byte> data)
     {
         for (var i = 0; i < data.Length; i++)
-            if (_firstByte[data[i]] && MatchAt(data, i) > 0)
+            if (MatchAt(data, i) > 0)
                 return i;
         return -1;
     }
 
     /// <summary>
     /// The data bytes the first form (longest first) that matches at <paramref name="i"/> within <paramref name="data"/>
-    /// covers, or 0; brief T63: any line break matches any line break (<see cref="MatchLength"/>).
+    /// covers, or 0; brief T63: any line break matches any line break (<see cref="MatchLength"/>). #537: or the value in
+    /// JSON or YAML escapes there, when that is longer.
     /// </summary>
     private int MatchAt(ReadOnlySpan<byte> data, int i)
     {
-        foreach (var form in _forms)
-            if (MatchLength(form, data, i) is var length and > 0)
-                return length;
-        return 0;
+        var escaped = Escaped.MatchLength(data, i);
+        if (_firstByte[data[i]])
+            foreach (var form in _forms)
+                if (MatchLength(form, data, i) is var length and > 0)
+                    return Math.Max(length, escaped);
+        return escaped;
     }
 
-    /// <summary>Redacts <paramref name="input"/> into <paramref name="output"/>, holding back at most <see cref="Window"/> bytes.</summary>
+    /// <summary>Redacts <paramref name="input"/> into <paramref name="output"/>, holding back <see cref="Window"/> bytes, or more where escapes are near the end (#537).</summary>
+    /// <exception cref="BrokerRedactionException">Escaped line breaks run on further than can be held back: nothing more may be sent.</exception>
     public void Process(ReadOnlySpan<byte> input, Stream output)
     {
         if (input.IsEmpty)
             return;
-        var data = new byte[_carryLength + input.Length];
-        _carry.AsSpan(0, _carryLength).CopyTo(data);
-        input.CopyTo(data.AsSpan(_carryLength));
-        var safeEnd = data.Length - Window; // a match starting before this fits in data
+        var data = new byte[_carry.Length + input.Length];
+        _carry.CopyTo(data, 0);
+        input.CopyTo(data.AsSpan(_carry.Length));
+        CryptographicOperations.ZeroMemory(_carry);
+        var safeEnd = Math.Min(data.Length - Window, Escaped.HoldFrom(data)); // a match starting before this fits in data
         var i = 0;
         var emitted = 0;
         while (i < safeEnd)
         {
-            var length = _firstByte[data[i]] ? MatchAt(data, i) : 0;
+            var length = MatchAt(data, i);
             if (length > 0)
             {
                 output.Write(data, emitted, i - emitted);
@@ -387,20 +400,26 @@ public sealed class BrokerRedactor
         if (i < emitted)
             i = emitted;
         output.Write(data, emitted, Math.Max(i, emitted) - emitted);
-        _carryLength = data.Length - Math.Max(i, emitted);
-        data.AsSpan(data.Length - _carryLength).CopyTo(_carry);
+        _carry = data[Math.Max(i, emitted)..];
         CryptographicOperations.ZeroMemory(data);
+        if (_carry.Length > Math.Max(Window, Escaped.MaxHeld))
+        {
+            // What is held may begin the value: nothing is left for a Flush.
+            CryptographicOperations.ZeroMemory(_carry);
+            _carry = [];
+            throw new BrokerRedactionException();
+        }
     }
 
     /// <summary>Redacts and writes the held-back bytes (the end of the body).</summary>
     public void Flush(Stream output)
     {
-        ReadOnlySpan<byte> data = _carry.AsSpan(0, _carryLength);
+        ReadOnlySpan<byte> data = _carry;
         var i = 0;
         var emitted = 0;
         while (i < data.Length)
         {
-            var length = _firstByte[data[i]] ? MatchAt(data, i) : 0;
+            var length = MatchAt(data, i);
             if (length > 0)
             {
                 output.Write(data[emitted..i]);
@@ -415,15 +434,25 @@ public sealed class BrokerRedactor
         }
         output.Write(data[emitted..]);
         CryptographicOperations.ZeroMemory(_carry);
-        _carryLength = 0;
+        _carry = [];
     }
 
     /// <summary>Zeroes the forms and the window (the end of the request).</summary>
     public void Clear()
     {
+        Escaped.Clear();
+        ClearForms();
+    }
+
+    /// <summary><see cref="Clear"/> without <see cref="Escaped"/>, which its caller keeps.</summary>
+    internal void ClearForms()
+    {
         foreach (var form in _forms)
             CryptographicOperations.ZeroMemory(form);
         CryptographicOperations.ZeroMemory(_carry);
-        _carryLength = 0;
+        _carry = [];
     }
 }
+
+/// <summary>#537: the output can't be redacted (<see cref="BrokerEscapedValue.MaxHeld"/>), so the rest of it must not be sent.</summary>
+public sealed class BrokerRedactionException() : IOException("The output can't be redacted: an escaped line break runs on too long.");
