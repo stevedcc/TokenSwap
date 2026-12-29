@@ -149,7 +149,7 @@ public class SkillEvalTests(ITestOutputHelper output)
 
         output.WriteLine(stdout);
         Assert.True(exit is 0 or 1, $"run.sh exit {exit}:\n{stdout}");
-        var lines = stdout.Split('\n').Where(l => l.StartsWith("PASS ") || l.StartsWith("FAIL ")).ToList();
+        var lines = stdout.Split('\n').Where(l => l.StartsWith("PASS ", StringComparison.Ordinal) || l.StartsWith("FAIL ", StringComparison.Ordinal)).ToList();
         var seen = new Dictionary<string, (string Status, string[] Broken)>();
         foreach (var line in lines)
         {

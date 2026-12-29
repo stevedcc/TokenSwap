@@ -135,10 +135,10 @@ public class InstallScriptGoldenTests
     {
         var all = InstallScriptVariants.All();
         Assert.Equal(all.Count, all.Select(v => v.Name).Distinct().Count());
-        Assert.Contains(all, v => v.Name.StartsWith("linux/") && v.Script.Contains("\nBINARY=\"/"));
-        Assert.Contains(all, v => v.Name.StartsWith("linux/") && v.Script.Contains("\nBINARY='/"));
-        Assert.Contains(all, v => v.Name.StartsWith("macos/") && v.Script.Contains("\nBINARY=\"/"));
-        Assert.Contains(all, v => v.Name.StartsWith("macos/") && v.Script.Contains("\nBINARY='/"));
+        Assert.Contains(all, v => v.Name.StartsWith("linux/", StringComparison.Ordinal) && v.Script.Contains("\nBINARY=\"/"));
+        Assert.Contains(all, v => v.Name.StartsWith("linux/", StringComparison.Ordinal) && v.Script.Contains("\nBINARY='/"));
+        Assert.Contains(all, v => v.Name.StartsWith("macos/", StringComparison.Ordinal) && v.Script.Contains("\nBINARY=\"/"));
+        Assert.Contains(all, v => v.Name.StartsWith("macos/", StringComparison.Ordinal) && v.Script.Contains("\nBINARY='/"));
     }
 
     [Fact]

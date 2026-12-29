@@ -131,7 +131,7 @@ public sealed class RecordConflictTests : IDisposable
 
         Assert.Equal("v2", _m.Get("s"));
         var (_, names, err) = _m.Run("", "names");
-        Assert.Single(names.Split('\n'), l => l.StartsWith("s "));
+        Assert.Single(names.Split('\n'), l => l.StartsWith("s ", StringComparison.Ordinal));
         Assert.Contains(tool, err);
         Assert.Contains(Path.GetFileName(Rec("s")), err);
     }

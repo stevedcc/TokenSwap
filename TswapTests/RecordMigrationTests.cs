@@ -72,7 +72,7 @@ public sealed class RecordMigrationTests : IDisposable
 
         var check = RecordMigration.CheckSlots(_keys, slots.Keyring, slots.VaultKey, recoveryPrivateKey: null);
 
-        Assert.Contains(check.Problems, p => p.StartsWith($"slot {Fido2TestSlots.Id8(otp)} does not open"));
+        Assert.Contains(check.Problems, p => p.StartsWith($"slot {Fido2TestSlots.Id8(otp)} does not open", StringComparison.Ordinal));
         Assert.Empty(check.Notes);
     }
 }

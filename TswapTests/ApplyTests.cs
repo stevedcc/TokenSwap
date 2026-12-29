@@ -341,6 +341,6 @@ public sealed class ApplySudoTests : IDisposable
         Assert.DoesNotContain("<(", help);
         Assert.Contains("run helm upgrade --install app ./chart -f {{@values.yaml}}", help);
         foreach (var line in help.Split('\n').Where(l => l.Contains("tswap apply") || l.Contains("apply <file>")))
-            Assert.True(line.TrimStart().StartsWith("sudo ") || line.TrimStart().StartsWith("[sudo]"), $"apply without sudo: {line}");
+            Assert.True(line.TrimStart().StartsWith("sudo ", StringComparison.Ordinal) || line.TrimStart().StartsWith("[sudo]", StringComparison.Ordinal), $"apply without sudo: {line}");
     }
 }
