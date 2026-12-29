@@ -894,4 +894,27 @@ public class FingerprintScannerTests
         Assert.Empty(Scan(scanner, "anything at all\r\n"));
         Assert.Equal(16, scanner.PendingFrom("anything at all\r"));
     }
+
+    /// <summary>
+    /// Brief T79 (#686), item 3: the bitset over (length, hash) is the smallest power of two that is at least 64 bits per
+    /// distinct (length, hash) entry, at least 2^15 bits (4 KiB) and at most 2^20, so that a small vault's fits a
+    /// first-level cache.
+    /// </summary>
+    [Theory]
+    [InlineData(1, 1 << 15)]
+    [InlineData(512, 1 << 15)]
+    [InlineData(513, 1 << 16)]
+    [InlineData(1000, 1 << 16)]
+    [InlineData(1024, 1 << 16)]
+    [InlineData(1025, 1 << 17)]
+    [InlineData(16384, 1 << 20)]
+    [InlineData(20000, 1 << 20)]
+    public void FilterBits_SizedByEntries(int entries, int bits)
+    {
+        using var keys = NewKeys();
+        var sets = Enumerable.Range(0, entries).Select(i => ($"s{i}", false, new FingerprintSet(SecretVariants.CurrentSetVersion,
+            [new FingerprintEntry(VariantKind.Plain, 8 + i % 50, (ulong)i * 7919, new byte[FingerprintEntry.HmacLength])])));
+
+        Assert.Equal(bits, FingerprintScanner.Build(sets, keys).FilterBitCount);
+    }
 }

@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 
 namespace TswapCore.Fingerprints;
@@ -49,11 +50,14 @@ namespace TswapCore.Fingerprints;
 public sealed class FingerprintScanner
 {
     private const int Quantum = 256;
-    private const int FilterBits = 1 << 20;
+    // Brief T79 (#686): the bitset has at least 64 bits per (length, hash) entry, between 2^15 bits (4 KiB) and 2^20.
+    private const int MinFilterBits = 1 << 15, MaxFilterBits = 1 << 20, FilterBitsPerEntry = 64;
 
     private readonly FingerprintKeys _keys;
     private readonly Dictionary<(int Length, ulong Hash), Candidate[]> _candidates;
-    private readonly ulong[] _filter = new ulong[FilterBits / 64];
+    private readonly ulong[] _filter;
+    // FilterIndex takes the top log2(bits) bits of a 64-bit product.
+    private readonly int _filterShift;
     // Pruned classes: distinct lengths ascending, each with the classes that have an entry that long.
     private readonly (int Length, Classes Classes)[] _runLengths;
     // Free entries: distinct (length, whitespace count); a count of -1 means any (an unknown kind).
@@ -88,6 +92,9 @@ public sealed class FingerprintScanner
         _candidates = candidates;
         _runLengths = runLengths;
         _freeShapes = freeShapes;
+        var bits = (int)Math.Clamp(BitOperations.RoundUpToPowerOf2((ulong)Math.Max(1, candidates.Count) * FilterBitsPerEntry), MinFilterBits, MaxFilterBits);
+        _filter = new ulong[bits / 64];
+        _filterShift = 64 - BitOperations.Log2((uint)bits);
         foreach (var (length, hash) in candidates.Keys)
             SetFilter(length, hash);
 
@@ -119,6 +126,9 @@ public sealed class FingerprintScanner
     /// <c>\r</c>). 0 for an empty index.
     /// </summary>
     public int MaxRawLength { get; }
+
+    /// <summary>Brief T79, for tests: the bits of the (length, hash) bitset.</summary>
+    internal int FilterBitCount => _filter.Length * 64;
 
     /// <summary>#543: whether some indexed value holds white space, so it may be printed folded over lines.</summary>
     public bool HasValuesWithWhitespace => _capFree > 0;
@@ -317,7 +327,7 @@ public sealed class FingerprintScanner
                 if (counts is not null) counts[0] = 0;
             }
             for (var i = carried; i < text.Length; i++)
-                prefix[i + 1] = Reduce((UInt128)prefix[i] * b + text[i]);
+                prefix[i + 1] = MultiplyAdd(prefix[i], b, text[i]);
             if (counts is not null)
                 for (var i = carried; i < text.Length; i++)
                     counts[i + 1] = counts[i] + (IsWhitespace(text[i]) ? 1 : 0);
@@ -465,46 +475,175 @@ public sealed class FingerprintScanner
 
     // ── scanning ─────────────────────────────────────────────────────────────────────
 
+    /// <summary>
+    /// The run classes over the raw text (view 0). Brief T79 (#686): it walks runs, then lengths, then starts. Each run of
+    /// whitespace is tried as before (its whitespace-only entries at every start, and folded on its own). In each maximal
+    /// run without whitespace, each stored length that fits is tried at every start when some whitespace-free entry has it,
+    /// and otherwise only at the starts inside the run's base64 or base64url runs that are at least that long (a start in
+    /// both kinds of run once). A window that ends by <paramref name="carried"/> was tried in the previous one, and no start
+    /// is before <paramref name="from"/>.
+    /// </summary>
     private void ScanRuns(ReadOnlySpan<char> text, ulong[] prefix, ulong b, int from, int carried, FoundHits found)
     {
         found.View = 0;
-        var powers = PowersOf(b, _runLengths.Select(r => r.Length));
-        var n = text.Length;
-        // The end of the current run of each class; recomputed when a start passes it.
-        int whitespaceFreeEnd = 0, base64End = 0, base64UrlEnd = 0, whitespaceEnd = 0;
-        for (var s = from; s < n; s++)
+        var count = _runLengths.Length;
+        // The powers of the base are derived from the key: they live for this call only, on the stack or in a pooled array
+        // that is cleared before it goes back.
+        ulong[]? rentedPowers = count <= StackPowers ? null : ArrayPool<ulong>.Shared.Rent(count);
+        var powers = (rentedPowers is null ? stackalloc ulong[StackPowers] : rentedPowers).Slice(0, count);
+        int[]? runs = null;
+        try
         {
-            if (IsWhitespace(text[s]))
+            for (var k = 0; k < count; k++)
+                powers[k] = RollingHash.Power(b, _runLengths[k].Length);
+            var n = text.Length;
+            for (var s = from; s < n;)
             {
-                if (whitespaceEnd <= s)
+                if (IsWhitespace(text[s]))
                 {
-                    whitespaceEnd = RunEnd(text, s, IsWhitespace);
-                    TryFoldedWhitespaceRun(text, s, whitespaceEnd, b, carried, found);
+                    var other = text[s..].IndexOfAnyExcept(Whitespace);
+                    var end = other < 0 ? n : s + other;
+                    TryFoldedWhitespaceRun(text, s, end, b, carried, found);
+                    for (; s < end; s++)
+                    {
+                        for (var k = 0; k < count && _runLengths[k].Length <= end - s; k++)
+                        {
+                            if ((_runLengths[k].Classes & Classes.WhitespaceOnly) != 0 && s + _runLengths[k].Length > carried)
+                                TryStarts(text, prefix, powers[k], _runLengths[k].Length, s, s, found);
+                        }
+                    }
+                    continue;
                 }
-                for (var k = 0; k < _runLengths.Length && _runLengths[k].Length <= whitespaceEnd - s; k++)
-                {
-                    if ((_runLengths[k].Classes & Classes.WhitespaceOnly) != 0 && s + _runLengths[k].Length > carried)
-                        Try(text, prefix, powers[k], s, _runLengths[k].Length, s, _runLengths[k].Length, found);
-                }
+                var space = text[s..].IndexOfAny(Whitespace);
+                var runEnd = space < 0 ? n : s + space;
+                ScanWhitespaceFreeRun(text, prefix, powers, s, runEnd, carried, ref runs, found);
+                s = runEnd;
+            }
+        }
+        finally
+        {
+            powers.Clear();
+            if (rentedPowers is not null)
+                ArrayPool<ulong>.Shared.Return(rentedPowers);
+            if (runs is not null)
+            {
+                runs.AsSpan().Clear();
+                ArrayPool<int>.Shared.Return(runs);
+            }
+        }
+    }
+
+    private const int StackPowers = 256;
+
+    /// <summary>
+    /// One run without whitespace, <c>[start, end)</c>, for every stored length that fits. <paramref name="runs"/> holds the
+    /// bounds of its base64 and base64url runs once a length needs them (rented once per scan, sized for the whole text).
+    /// </summary>
+    private void ScanWhitespaceFreeRun(ReadOnlySpan<char> text, ulong[] prefix, ReadOnlySpan<ulong> powers, int start, int end, int carried,
+        ref int[]? runs, FoundHits found)
+    {
+        var length = end - start;
+        // Each kind's runs as (start, end) pairs: at most one run per two characters, so length + 1 ints are enough.
+        var half = length + 1;
+        int base64Runs = -1, base64UrlRuns = 0;
+        for (var k = 0; k < _runLengths.Length; k++)
+        {
+            var (l, classes) = _runLengths[k];
+            if (l > length)
+                break;
+            var first = Math.Max(start, carried - l + 1);
+            if ((classes & Classes.WhitespaceFree) != 0)
+            {
+                TryStarts(text, prefix, powers[k], l, first, end - l, found);
                 continue;
             }
-            if (whitespaceFreeEnd <= s) whitespaceFreeEnd = RunEnd(text, s, IsWhitespaceFree);
-            if (base64End <= s) base64End = IsBase64(text[s]) ? RunEnd(text, s, IsBase64) : s;
-            if (base64UrlEnd <= s) base64UrlEnd = IsBase64Url(text[s]) ? RunEnd(text, s, IsBase64Url) : s;
-            int whitespaceFreeRun = whitespaceFreeEnd - s, base64Run = base64End - s, base64UrlRun = base64UrlEnd - s;
-
-            for (var k = 0; k < _runLengths.Length; k++)
+            var base64 = (classes & Classes.Base64) != 0;
+            var base64Url = (classes & Classes.Base64Url) != 0;
+            if (!base64 && !base64Url)
+                continue;
+            if (base64Runs < 0)
             {
-                var (length, classes) = _runLengths[k];
-                if (length > whitespaceFreeRun)
-                    break;
-                if (s + length <= carried)
-                    continue; // tried in the previous window; its hits are carried
-                if ((classes & Classes.WhitespaceFree) != 0
-                    || ((classes & Classes.Base64) != 0 && length <= base64Run)
-                    || ((classes & Classes.Base64Url) != 0 && length <= base64UrlRun))
-                    Try(text, prefix, powers[k], s, length, s, length, found);
+                runs ??= ArrayPool<int>.Shared.Rent(2 * (text.Length + 1));
+                base64Runs = FindRuns(text, start, end, Base64Chars, runs.AsSpan(0, half));
+                base64UrlRuns = FindRuns(text, start, end, Base64UrlChars, runs.AsSpan(half, half));
             }
+            // The starts of both kinds' runs at least l long, merged by start; a start in both is tried once.
+            var a = base64 ? runs.AsSpan(0, 2 * base64Runs) : [];
+            var u = base64Url ? runs.AsSpan(half, 2 * base64UrlRuns) : [];
+            var next = first;
+            int i = 0, j = 0;
+            while (true)
+            {
+                while (i < a.Length && a[i + 1] - a[i] < l) i += 2;
+                while (j < u.Length && u[j + 1] - u[j] < l) j += 2;
+                ReadOnlySpan<int> pick;
+                if (i < a.Length && (j >= u.Length || a[i] <= u[j]))
+                {
+                    pick = a.Slice(i, 2);
+                    i += 2;
+                }
+                else if (j < u.Length)
+                {
+                    pick = u.Slice(j, 2);
+                    j += 2;
+                }
+                else
+                    break;
+                var last = pick[1] - l;
+                var from = Math.Max(next, pick[0]);
+                if (from <= last)
+                {
+                    TryStarts(text, prefix, powers[k], l, from, last, found);
+                    next = last + 1;
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The maximal runs of <paramref name="allowed"/> characters in <c>[start, end)</c> of <paramref name="text"/>, written
+    /// to <paramref name="bounds"/> as (start, end) pairs; returns how many.
+    /// </summary>
+    private static int FindRuns(ReadOnlySpan<char> text, int start, int end, SearchValues<char> allowed, Span<int> bounds)
+    {
+        var runs = 0;
+        for (var p = start; p < end;)
+        {
+            var at = text[p..end].IndexOfAny(allowed);
+            if (at < 0)
+                break;
+            var runStart = p + at;
+            var stop = text[runStart..end].IndexOfAnyExcept(allowed);
+            var runEnd = stop < 0 ? end : runStart + stop;
+            bounds[2 * runs] = runStart;
+            bounds[2 * runs + 1] = runEnd;
+            runs++;
+            p = runEnd;
+        }
+        return runs;
+    }
+
+    /// <summary>
+    /// Brief T79 (#686): the windows of <paramref name="length"/> at every start from <paramref name="first"/> to
+    /// <paramref name="last"/> (both included) of the raw text, hashed from prefix hashes and checked in the bitset; the rest
+    /// (<see cref="Confirm"/>) only on a bitset hit.
+    /// </summary>
+    private void TryStarts(ReadOnlySpan<char> text, ulong[] prefix, ulong power, int length, int first, int last, FoundHits found)
+    {
+        if (first > last)
+            return;
+        var filter = _filter;
+        var shift = _filterShift;
+        var mixed = (ulong)length * LengthMix;
+        var ends = prefix.AsSpan(length, last + 1);
+        var starts = prefix.AsSpan(0, last + 1);
+        for (var s = first; s <= last; s++)
+        {
+            var hash = ends[s] + RollingHash.Modulus - Multiply(starts[s], power);
+            if (hash >= RollingHash.Modulus) hash -= RollingHash.Modulus;
+            var i = (int)(((hash ^ mixed) * IndexMix) >> shift);
+            if ((filter[i >> 6] & (1UL << (i & 63))) != 0)
+                Confirm(text.Slice(s, length), hash, s, length, found);
         }
     }
 
@@ -695,18 +834,28 @@ public sealed class FingerprintScanner
         public int Offset { get; set; }
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void Try(ReadOnlySpan<char> view, ulong[] prefix, ulong power, int start, int length, int hitStart, int hitLength, FoundHits found)
     {
         // The window's hash from prefix hashes: H[s+L] − H[s]·b^L, the same value as RollingHash.Of.
-        var hash = prefix[start + length] + RollingHash.Modulus - Reduce((UInt128)prefix[start] * power);
+        var hash = prefix[start + length] + RollingHash.Modulus - Multiply(prefix[start], power);
         if (hash >= RollingHash.Modulus) hash -= RollingHash.Modulus;
-        TryHash(view.Slice(start, length), hash, hitStart, hitLength, found);
+        if (FilterHas(length, hash))
+            Confirm(view.Slice(start, length), hash, hitStart, hitLength, found);
     }
 
     private void TryHash(ReadOnlySpan<char> window, ulong hash, int hitStart, int hitLength, FoundHits found)
     {
+        if (FilterHas(window.Length, hash))
+            Confirm(window, hash, hitStart, hitLength, found);
+    }
+
+    /// <summary>Brief T79 (#686): what follows a bitset hit (the dictionary, the surrogate check, the HMAC), kept out of the loops.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void Confirm(ReadOnlySpan<char> window, ulong hash, int hitStart, int hitLength, FoundHits found)
+    {
         var length = window.Length;
-        if (!FilterHas(length, hash) || !_candidates.TryGetValue((length, hash), out var candidates))
+        if (!_candidates.TryGetValue((length, hash), out var candidates))
             return;
         // A window that cuts a surrogate pair is never confirmed: UTF-8 is not injective on it.
         if (FingerprintIndex.SplitsASurrogatePair(window))
@@ -731,21 +880,44 @@ public sealed class FingerprintScanner
     {
         prefix[0] = 0;
         for (var i = 0; i < view.Length; i++)
-            prefix[i + 1] = Reduce((UInt128)prefix[i] * b + view[i]);
+            prefix[i + 1] = MultiplyAdd(prefix[i], b, view[i]);
     }
 
-    private static ulong[] PowersOf(ulong b, IEnumerable<int> lengths) => [.. lengths.Select(l => RollingHash.Power(b, l))];
-
-    /// <summary><c>x mod p</c> for <c>p = 2^61 − 1</c>, reduced as <see cref="RollingHash"/> does (inputs below 2^123).</summary>
-    private static ulong Reduce(UInt128 x)
+    /// <summary><c>a·b mod p</c> for <c>p = 2^61 − 1</c> and residues <c>a</c>, <c>b</c>, through <see cref="Math.BigMul(ulong, ulong, out ulong)"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ulong Multiply(ulong a, ulong b)
     {
-        var folded = (ulong)(x & RollingHash.Modulus) + (ulong)(x >> 61);
+        var high = Math.BigMul(a, b, out var low);
+        return Reduce(high, low);
+    }
+
+    /// <summary><c>(a·b + c) mod p</c>: one step of a prefix hash (<paramref name="c"/> a UTF-16 code unit).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ulong MultiplyAdd(ulong a, ulong b, char c)
+    {
+        var high = Math.BigMul(a, b, out var low);
+        var sum = low + c;
+        if (sum < low) high++;
+        return Reduce(high, sum);
+    }
+
+    /// <summary>
+    /// <c>x mod p</c> for <c>x = high·2^64 + low</c>, reduced as <see cref="RollingHash"/> does (inputs below 2^123):
+    /// <c>x &amp; p</c> is <c>low &amp; p</c>, and <c>x &gt;&gt; 61</c> is <c>high &lt;&lt; 3 | low &gt;&gt; 61</c>.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ulong Reduce(ulong high, ulong low)
+    {
+        var folded = (low & RollingHash.Modulus) + ((high << 3) | (low >> 61));
         folded = (folded & RollingHash.Modulus) + (folded >> 61);
         return folded >= RollingHash.Modulus ? folded - RollingHash.Modulus : folded;
     }
 
-    private static int FilterIndex(int length, ulong hash) =>
-        (int)(((hash ^ ((ulong)length * 0x9E3779B97F4A7C15UL)) * 0xBF58476D1CE4E5B9UL) >> 44);
+    private const ulong LengthMix = 0x9E3779B97F4A7C15UL, IndexMix = 0xBF58476D1CE4E5B9UL;
+
+    /// <summary>The bitset's index of (length, hash): the top bits of the product, as many as the bitset needs.</summary>
+    private int FilterIndex(int length, ulong hash) =>
+        (int)(((hash ^ ((ulong)length * LengthMix)) * IndexMix) >> _filterShift);
 
     private void SetFilter(int length, ulong hash)
     {
@@ -770,12 +942,11 @@ public sealed class FingerprintScanner
 
     private static bool IsBase64Url(char c) => char.IsAsciiLetterOrDigit(c) || c is '-' or '_';
 
-    private static int RunEnd(ReadOnlySpan<char> text, int from, Func<char, bool> allowed)
-    {
-        var end = from;
-        while (end < text.Length && allowed(text[end])) end++;
-        return end;
-    }
+    private static readonly SearchValues<char> Whitespace = SearchValues.Create("\r\n \t");
+    private static readonly SearchValues<char> Base64Chars =
+        SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=");
+    private static readonly SearchValues<char> Base64UrlChars =
+        SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_");
 
     private static int TrailingRun(ReadOnlySpan<char> text, Func<char, bool> allowed)
     {
