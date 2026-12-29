@@ -221,7 +221,7 @@ public sealed class ExtractJsonRealRunInvariantTests
             }
         }
         if (i % 13 == 3)
-            Member("\"password_w\": \"# tswap: db\"", Expect.Item, "wordless marker under K");
+            Plain("\"password_w\": \"# tswap: db\"", ownLine: true, setAside: "# tswap: db"); // #662: under K, a note and no item
         if (i % 6 == 0)
             Member("\"pw_password\": \"\\ud800\"", Expect.Item, "undecodable under K");
         if (i % 6 == 3)
@@ -590,8 +590,10 @@ public sealed class ExtractJsonRealRunInvariantTests
         }
 
         // I6: the exit code follows the counts.
+        var noWord = c.SetAside.Contains("# tswap: db");
         var exit = items.Any(i => i.Action is ItemAction.LeftInPlace) ? 3
-            : items.Any(i => i.Action is ItemAction.Suspicious) || result.Files.Any(x => !x.Read) ? 2 : 0;
+            : items.Any(i => i.Action is ItemAction.Suspicious) || result.Files.Any(x => !x.Read) || noWord ? 2 : 0;
+        Assert.True(result.Notes.Count(n => n.Code == ExtractNote.MarkerWithoutJson) == (noWord ? 1 : 0), $"{label}: notes on markers without json");
         Assert.True(run.Exit == exit, $"{label}: exit {run.Exit}, the counts give {exit}");
 
         // IA (B3b, the design's I8): every K hit is stored unless an applied entry attaches it (or an elsewhere hit withdrew

@@ -153,13 +153,14 @@ public sealed class ExtractInvariantTests
                 var line = y ? Add(f, $"password: {YamlQuote(c.Value)}") : Member("password", Quote(c.Value));
                 f.S.Add(c.Value);
                 // Brief B5f (#557), item E: {{other-secret}} is one whole template action, a K-only silencer.
-                if (c.Name == "token-syntax")
+                // #662: in JSON a marker without the word json is a note, not an item.
+                if (c.Name == "token-syntax" || (!y && c.Name == "marker-syntax"))
                 {
                     f.Plants.Add(new(line, "none", null));
                     break;
                 }
-                f.Plants.Add(new(line, y && c.Name == "marker-syntax" ? "left-in-place" : "converted",
-                    y && c.Name == "marker-syntax" ? "marker-text" : null, Column: Col("password"), K: true));
+                f.Plants.Add(new(line, c.Name == "marker-syntax" ? "left-in-place" : "converted",
+                    c.Name == "marker-syntax" ? "marker-text" : null, Column: Col("password"), K: true));
                 break;
             }
             case 1:
@@ -415,6 +416,7 @@ public sealed class ExtractInvariantTests
         "hard-link", "not-owner", "read-only", "too-large", "not-utf8", "parse-error", "too-deep", "internal-error",
         // Brief B3a (owner-sanctioned 2026-12-07): what a dry run can now print.
         "vault", "previous", "style-not-exact", "type-conflict", "elsewhere", "consumers-skipped",
+        "marker-without-json", // #662
         "line-break", // #534: a consumers-skipped note's reason
         // Brief B3a (owner-sanctioned 2026-12-07, round 5): the outcome notes' codes and their copies' keys.
         "backup-left", "original-at-backup", "replace-unknown", "temporary-left", "group-not-kept", "mode-not-kept",

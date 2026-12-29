@@ -426,10 +426,12 @@ public static class SettingShapes
     /// marker after it, found as <see cref="Markers"/> finds one, whatever its words (<c>:previous</c> and <c>:discarded</c>
     /// included): YAML, a marker comment on the scalar's last line; JSON, the value a marker string with <c>json</c>.
     /// </summary>
-    public static bool HoldsMarker(ScannedFile file, ScannedScalar scalar) => MarkerOf(file.Entry, scalar) is not null;
+    public static bool HoldsMarker(ScannedFile file, ScannedScalar scalar) => HoldsMarker(file.Entry, scalar);
 
     /// <summary>Brief B5d (#557), decision 3: <see cref="HoldsMarker(ScannedFile, ScannedScalar)"/> over a read entry.</summary>
-    internal static bool HoldsMarker(InputEntry entry, ScannedScalar scalar) => MarkerOf(entry, scalar) is not null;
+    /// <remarks>#662: a JSON marker without <c>json</c> counts too: it names no target, but converting it would store its text.</remarks>
+    internal static bool HoldsMarker(InputEntry entry, ScannedScalar scalar) => MarkerOf(entry, scalar) is not null
+        || entry.Format is InputFormat.Json && scalar.Value is { } value && TswapMarkers.IsJsonMarkerWithoutWord(value);
 
     /// <summary>The marker on <paramref name="scalar"/>'s line (YAML) or in its value (JSON), or null.</summary>
     private static System.Text.RegularExpressions.Match? MarkerOf(InputEntry entry, ScannedScalar scalar)

@@ -386,7 +386,8 @@ Refused, and nothing in the file is filled until it is edited:
   decoded. A marker is a whole string value, so any other `# tswap:` text is either a mistake or text a later fill
   could take for a marker; a `settings.json` value holding a shell snippet with `# tswap:` in it stops the fill of that
   file;
-- a marker without `json`, as before (the message says which word to add).
+- a marker without `json`, as before (the message says which word to add). Since 0.4.1 `extract` leaves such a string
+  as it is and says so (`marker-without-json`, exit 2); before, it stored the marker's text as a secret.
 
 A value that itself holds `# tswap:` text fills once; the filled file then holds marker-shaped text, so an `apply` or
 `run` of that output is refused, and when the value starts with `# tswap: NAME:json` it is a marker there and a re-fill
@@ -1594,7 +1595,7 @@ values from history: treat them as exposed, rotate them, and mark each one burne
 changed`. A real run prints its lines without "would" and gives the line of each item in the file as written. `--json`
 prints one object: `dryRun`, `gitWorkTree`, `operatorRules` (`applied`, `none`, `ignored`, `unverified`,
 `unsupported`) and its reason, `files`, `items`, `notes` (with `consumers-skipped`, whose `reason` is `line-break` when the file's path has a line break, and, for a file whose copies need
-you, `backup-left`, `original-at-backup`, `replace-unknown`, `temporary-left`, `group-not-kept`, `mode-not-kept`),
+you, `backup-left`, `original-at-backup`, `replace-unknown`, `temporary-left`, `group-not-kept`, `mode-not-kept`, and `marker-without-json` for a JSON marker that lacks the word),
 `possiblySettings` and `summary`; an `elsewhere` item also has `repeats`. A real run's `items` may hold `attached` items, and its `notes` the field codes
 (`field-kept`, `field-name-collision`, `field-skipped-name`, `field-skipped-value`, `field-skipped-label`,
 `field-skipped-secret`, `field-skipped-cap`).
@@ -1634,7 +1635,7 @@ JSON document.
 
 **Exit codes.** 1: a usage error, sudo, a missing path, a rules file that isn't valid, the vault, a vault write that failed, or an internal error; nothing is written (stdout stays empty). 3: a value is
 (or would be) left in place, a backup is left beside a file, or a failure after the vault write. 2: otherwise, a
-suspicious value, a file not read, or the operator's rules not applied. 0: otherwise. **For agents:** only a real run
+suspicious value, a JSON marker without the word `json`, a file not read, or the operator's rules not applied. 0: otherwise. **For agents:** only a real run
 that exits 0 makes the files it read safe to read; after anything else, check them with `tswap check --plaintext
 --json <path>` first.
 

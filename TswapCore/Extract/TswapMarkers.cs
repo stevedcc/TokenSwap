@@ -36,9 +36,15 @@ public sealed class TswapMarkers : HostReferences
     public static IReadOnlyList<string> MarkerWords(Match marker) =>
         marker.Groups["words"].Value.Split(':', StringSplitOptions.RemoveEmptyEntries);
 
-    /// <summary>A valid marker string with the word <c>json</c>.</summary>
-    public override bool IsWholeJsonString(string value) =>
-        JsonMarker.Match(value) is { Success: true } marker && MarkerWords(marker).Contains("json");
+    /// <summary>
+    /// A marker string, with the word <c>json</c> or (#662) without it: that one can't be filled, but its text is no secret,
+    /// so it is left as it is and reported (<see cref="IsJsonMarkerWithoutWord"/>).
+    /// </summary>
+    public override bool IsWholeJsonString(string value) => JsonMarker.IsMatch(value);
+
+    /// <summary>#662: a JSON string that is a marker but for the word <c>json</c>, which <c>apply</c> and <c>run</c> refuse.</summary>
+    public static bool IsJsonMarkerWithoutWord(string value) =>
+        JsonMarker.Match(value) is { Success: true } marker && !MarkerWords(marker).Contains("json");
 
     /// <summary><see cref="MarkerText"/> anywhere on the line.</summary>
     public override bool IsOnLine(ReadOnlySpan<char> line) => MarkerText.IsMatch(line);

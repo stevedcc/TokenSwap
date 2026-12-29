@@ -1,3 +1,4 @@
+using System.Text.Json;
 using SecretLocator;
 using TswapCore.Markers;
 
@@ -143,6 +144,9 @@ public sealed record ExtractNote(ScannedFile File, int? Line, RedactedText KeyPa
     /// <summary>Brief B3a (#171): the note's code (<c>attach-refused</c>, or D6's <c>consumers-skipped</c>).</summary>
     public string Code { get; init; } = "attach-refused";
 
+    /// <summary>#662: the code of a note on a JSON marker without the word <c>json</c> (left as it is; exit 2).</summary>
+    public const string MarkerWithoutJson = "marker-without-json";
+
     /// <summary>Brief B3a (#171), D6: the record a <c>consumers-skipped</c> note names; from B3b also a field note's target.</summary>
     public RedactedText? Name { get; init; }
 
@@ -152,7 +156,7 @@ public sealed record ExtractNote(ScannedFile File, int? Line, RedactedText KeyPa
     /// <summary>Brief B3b (#171), D5.8: a <c>field-kept</c> note's existing label (rendered), or null for none.</summary>
     public RedactedText? Label { get; init; }
 
-    public override string ToString() => $"ExtractNote({Reason})";
+    public override string ToString() => $"ExtractNote({(Reason.Length > 0 ? Reason : Code)})";
 }
 
 /// <summary>A possible setting (D10; Task 7).</summary>
@@ -481,7 +485,8 @@ public static class ExtractScan
             })];
             // In report order: files as listed, then by line (B3b D5.11: the field notes are among them).
             var entryOrder = collected.Entries.Select((e, i) => (e, i)).ToDictionary(x => x.e, x => x.i);
-            var notes = fields.Notes.Concat(attach.Notes).OrderBy(n => entryOrder[n.File.Entry]).ThenBy(n => n.Line)
+            var notes = fields.Notes.Concat(attach.Notes).Concat(MarkersWithoutWord(judged, byEntry, redaction))
+                .OrderBy(n => entryOrder[n.File.Entry]).ThenBy(n => n.Line)
                 .Select(n => n with { File = byEntry[n.File.Entry] }).ToList();
             var git = items.Any(i => i.Stored && i.File.Entry.WorkTreeRoot is not null);
             // B3b D5.11: the verdicts and the attachments re-pointed to the final items and files.
@@ -725,6 +730,18 @@ public static class ExtractScan
                     MarkerSyntax.AddNames(value, names);
         }
     }
+
+    /// <summary>
+    /// #662: a note for each JSON string that is a marker without the word <c>json</c>: it isn't stored, and <c>apply</c> and
+    /// <c>run</c> refuse the file until it is corrected. One that is an item (its "name" has a secret's shape) gets none. The note holds the key path and line, never the marker's text.
+    /// </summary>
+    private static IEnumerable<ExtractNote> MarkersWithoutWord(IEnumerable<FileJudgement> judged, Dictionary<InputEntry, ScannedFile> byEntry,
+        OutputRedaction redaction) =>
+        from file in judged
+        from j in file.Scalars
+        where !j.MemberOnly && j.Judgement.Action is ItemAction.None && j.Scalar is { IsKey: false, JsonType: JsonTokenType.String, Value: { } value } && TswapMarkers.IsJsonMarkerWithoutWord(value)
+        select new ExtractNote(byEntry[file.Entry], j.Scalar.Line, redaction.KeyPath(j.Scalar.Path), j.Scalar.Document, j.Duplicate, "", null)
+            { Code = ExtractNote.MarkerWithoutJson };
 
     /// <summary>
     /// Brief B5g (#557), item 1: a value item that is a pure repeat (<see cref="ScalarJudgement.PureRepeat"/>), stored only
