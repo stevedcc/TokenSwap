@@ -99,11 +99,13 @@ public sealed partial class RunCommand : ICliCommand
         // Block shell output redirection in the command template (secrets could be written
         // to readable files). Note: this check runs before token substitution. Secret values
         // that contain '|' or '>' are safe when exec'd directly because no shell interprets
-        // them; only the command template itself is scanned here.
-        if (Validation.HasPipeOrRedirect(commandJoined))
+        // them; only the command template itself is scanned here. A '|' that is only part of an argument passes (#559).
+        if (Validation.HasPipeOrRedirect(commandArgs))
             throw new TswapException(
                 "Pipes and output redirection are not allowed in 'run' commands.\n" +
                 "Secrets could be captured to files or piped to other programs.\n" +
+                "(A '|' inside one argument, as in 'a|b', is allowed if the argument holds no space, token, '||' or '|&', " +
+                "doesn't start or end with the '|', and the command names no batch file or cmd.)\n" +
                 RetrieveSecretLine(windows));
 
         var filesEnv = fileTokens.Count > 0 ? ctx.FilledFilesEnvironment ?? FilledFilesEnvironment.FromSystem() : null;
@@ -287,6 +289,14 @@ public sealed partial class RunCommand : ICliCommand
                         "which came from a secret's value.\n" +
                         ViewSecretLine(windows));
                 }
+
+                // #559 (review): the check for pipes ran on the command as written, before a value could name a batch file.
+                if (Validation.HasPipeToABatchFile(commandArgs, argv))
+                    throw new TswapException(
+                        $"After substitution, {NameCulprit(commandArgs, secretValues, filePaths, a => Validation.HasPipeToABatchFile(commandArgs, a), "names", "together name")} " +
+                        "a batch file or cmd in a command with a '|' in an argument: cmd.exe would read it as a pipe. " +
+                        "The refusal doesn't repeat the name, which came from a secret's value.\n" +
+                        ViewSecretLine(windows));
 
                 // Brief T47: batch files re-parse arguments. cmd.exe parses a batch file's command line by its own
                 // rules, so on Windows no substituted value or filled copy's path holding a character it interprets

@@ -225,7 +225,8 @@ password needs a human to type it.
   password slots never contacts an agent.
 - **YubiKeys are left alone where the agent can answer without one** (since 0.4.1, #484). When this
   machine's own slot (the TPM, or a Secure Enclave slot without Touch ID) needs the vault password, a
-  running agent is asked before any YubiKey, and the agent tries that slot before any YubiKey too. Without an agent, or
+  running agent is asked before any YubiKey, and the agent tries that slot before any YubiKey too, as does a broker
+  that holds the password. Without an agent, or
   when only YubiKey slots can open the vault here, tswap still reads the serial number of every plugged-in YubiKey at each
   unlock, which can cut short another program's use of a key: a key's serial number can't be read without talking to
   the key. Naming a key with `TSWAP_YUBIKEY_SERIAL` still uses that key first.
