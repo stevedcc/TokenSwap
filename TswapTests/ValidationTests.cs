@@ -220,6 +220,11 @@ public class ValidationTests
     [InlineData("deploy.cmd", "a|b")]
     [InlineData("timeout", "5", "deploy.BAT", "a|b")]
     [InlineData("cmd.exe", "a|b")]
+    [InlineData("\"cmd.exe\"", "a|b")]
+    [InlineData("\"cm\"d.exe", "a|b")]
+    [InlineData("\"C:\\x\\deploy.cmd\"", "a|b")]
+    [InlineData("timeout", "5", " \"deploy.cmd\"", "a|b")]
+    [InlineData("tool", "a|b\u0007c")]
     public void HasPipeOrRedirect_Refused(params string[] argv) => Assert.True(Validation.HasPipeOrRedirect(argv));
 
     /// <summary>#559: a <c>|</c> that is only part of an argument is no pipe: the program gets it as it is.</summary>

@@ -54,8 +54,9 @@ tswap run curl 'http://example.com/?key={{db-password}}' '|' cat
 
 tswap checks the command it is given. A pipe or redirect your own shell handles (an unquoted `|` or
 `>`) never reaches tswap: the shell applies it to tswap's output. A `|` that is only part of an argument, as in the
-regular expression `"^(data|stringData)$"`, is not a pipe and is allowed. The argument may hold no space and no token,
-may not start or end with the `|`, and the command may not name a batch file.
+regular expression `"^(data|stringData)$"`, is not a pipe and is allowed. The argument may hold no space, no token,
+no `||` and no `|&`, may not start or end with the `|`, and may not be the program itself; the command may not name a
+batch file or `cmd` anywhere.
 
 What the blocklist covers, and what it doesn't: [security-model.md](security-model.md#threat-model-and-non-goals).
 
@@ -204,7 +205,7 @@ tswap run kubeseal --cert sealed-secrets.pem --format yaml --secret-file {{@secr
 **SOPS with age** (Flux decrypts it itself; Argo CD needs a plugin such as KSOPS):
 
 ```bash
-tswap run sops --encrypt --age <the cluster's age public key> --encrypted-regex "^(data|stringData)$" \
+tswap run sops --encrypt --age <age-public-key> --encrypted-regex "^(data|stringData)$" \
   --input-type yaml --output-type yaml {{@secret.tswap.yaml}} > secret.sops.yaml
 ```
 
