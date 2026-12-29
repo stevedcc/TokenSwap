@@ -440,7 +440,8 @@ Limits:
 - **YAML's plain and block text** (since 0.4.1, #543). `run` also finds a value a YAML writer folded over lines (plain,
   quoted and `>` text), indented in a `|` block (a PEM key), or wrote with each `'` doubled. It reads a line break with
   indentation after it both ways: as a space (or one line break less; white space before
-  it may be dropped), and as a line break. `redact`, `check` and the broker don't read output this way. Not found: a value folded
+  it may be dropped), and as a line break. `redact`, `check` and the broker don't read output this way. After a
+  value that ends in a line break, the next line's indentation may be masked with it. Not found: a value folded
   with no indentation (YAML at the top level), more than 256 characters of line breaks and indentation in one place,
   indentation that is itself part of the value, and folding combined with escapes inside the same value. When a value
   holds white space, `run` keeps back more of indented output than of other output, as it can't tell where one ends.

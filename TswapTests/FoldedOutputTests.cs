@@ -86,7 +86,7 @@ public sealed class FoldedOutputTests : IDisposable
                     Assert.True(want == Through(value, own, [text[..a], text[a..b], text[b..]]), $"own {own}: not masked when cut at {a} and {b}");
     }
 
-    /// <summary>A key in a block: the final line feed, with or without the next key's line, is no reason to miss it. An indented next line loses its indentation to it.</summary>
+    /// <summary>A key in a block: the final line feed, with or without the next key's line, is no reason to miss it (it is the value's, so it goes too). An indented next line may lose its indentation to it.</summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -96,7 +96,7 @@ public sealed class FoldedOutputTests : IDisposable
         const string Masked = "tls.key: |\n  [REDACTED: v]";
         foreach (var (after, wants) in new (string, string[])[]
                  {
-                     ("", [Masked + "\n", Masked]), ("  \n", [Masked + "  \n"]), ("other: 1\n", [Masked + "\nother: 1\n"]), ("  z: 1\n", [Masked + "z: 1\n"]),
+                     ("", [Masked]), ("  \n", [Masked + "  \n"]), ("other: 1\n", [Masked + "other: 1\n"]), ("  z: 1\n", [Masked + "z: 1\n", Masked + "  z: 1\n"]),
                  })
             for (var cut = 0; cut < block.Length + after.Length; cut++)
             {
