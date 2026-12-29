@@ -441,17 +441,20 @@ Limits:
   error) rather than risk printing it, and so does such a run with no value near it, across reads, when the vault
   holds a value with white space in it (a passphrase, a PEM key: the one case where ordinary-looking output is cut
   off; no YAML or JSON emitter writes such a run). Output also stops when more of it than can be held back
-  may begin a value: a value of several thousand characters with every one escaped twice, or, when a value holds a long
-  run of spaces, a great many folded lines. When a masked span covers two overlapping values, its label is
+  may begin a value: a value of several thousand characters with every one escaped twice, or, when a value holds
+  hundreds of spaces or line breaks, as many folded lines with very long indentation. When a masked span covers two overlapping values, its label is
   the one whose printed spelling is longer.
 - **YAML's plain and block text** (since 0.4.1, #543). `run` also finds a value a YAML writer folded over lines (plain,
   quoted and `>` text), indented in a `|` block (a PEM key), or wrote with each `'` doubled. It reads a line break with
   indentation after it both ways: as a space (or one line break less; white space before
-  it may be dropped), and as a line break. `redact`, `check` and the broker don't read output this way. After a
+  it may be dropped), and as a line break; and a doubled `'` both ways too, as one and as two (what a block means by it).
+  Folding and escapes in one value are found together (#671): a double-quoted value that a YAML writer folded, and JSON
+  text inside a folded or quoted one. `redact`, `check` and the broker don't read output this way. After a
   value that ends in a line break, the next line's indentation may be masked with it. Not found: a value folded
   with no indentation (YAML at the top level), more than 256 characters of white space in one place (line breaks, the
   white space before them and the indentation after them),
-  indentation that is itself part of the value, and folding combined with escapes inside the same value. When a value
+  indentation that is itself part of the value, and YAML text with folded or indented values inside a JSON or
+  double-quoted string. When a value
   holds white space, `run` keeps back more of indented output than of other output, as it can't tell where one ends.
 - **A secret split between stdout and stderr** is not recognised when output is redirected
   (RedactingPty's pipe runner redacts each stream on its own).

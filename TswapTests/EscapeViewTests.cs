@@ -202,6 +202,21 @@ public sealed class EscapeViewTests
     public void Decode_FromInRunAfterCr_TheLineFeedCompletesTheCrLf() =>
         SpansFrom(LF + "b", InRun(true), "b", (1, 2));
 
+    /// <summary>#671: the CR was an empty line's, so the line feed it gave began before the window; the escaped break's own gave none.</summary>
+    [Fact]
+    public void Decode_FromInRunAfterAnEmptyLinesCr_ItsLineFeedBeganBeforeTheWindow()
+    {
+        var own = @"a\" + CR;
+        var empty = @"a\" + CR + LF + CR;
+        Assert.Equal(InRun(true), EscapeView.StateAt(own + LF, EscapeState.Start, own.Length));
+        var state = EscapeView.StateAt(empty + LF, EscapeState.Start, empty.Length);
+        Assert.Equal(InRun(true) with { CrGaveLineFeed = true }, state);
+        SpansFrom(LF + " " + LF + "b", state, "\n\nb", (-1, 1), (2, 3), (3, 4));
+        SpansFrom("b", state, "b", (0, 1));
+        MergedSpansFrom(CR + LF + "b", state, "\nb", (-1, 2), (2, 3));
+        SpansFrom(CR + LF + "b", state, "\nb", (0, 2), (2, 3));
+    }
+
     [Fact]
     public void Decode_FromInRunWithoutCr_ALineFeedIsAnEmptyLine() =>
         SpansFrom(LF + "b", InRun(false), "\nb", (0, 1), (1, 2));

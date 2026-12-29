@@ -148,7 +148,7 @@ public sealed class RunRedactionThroughputTests(ITestOutputHelper output)
         var periodic = PeriodicEscapes();
         var twice = System.Text.Json.JsonSerializer.Serialize(json); // #539
         IReadOnlyList<IStreamMatcher> run = [wrapped];
-        foreach (var (textName, block) in new[] { ("log", log), ("base64", base64), ("JSON", json), ("periodic escapes", periodic), ("JSON in JSON", twice) })
+        foreach (var (textName, block) in new[] { ("log", log), ("base64", base64), ("JSON", json), ("periodic escapes", periodic), ("JSON in JSON", twice), ("YAML", YamlText(rng, escapes: false)), ("folded YAML with escapes", YamlText(rng, escapes: true)) })
         {
             var (rate, held) = Measure(plaintext, run, block);
             output.WriteLine($"T77 run matcher (A wrapped): MaxMatchLength {wrapped.MaxMatchLength}; {textName} {rate:0.00} Mchars/s (mean held {held:0.0})");
@@ -172,6 +172,17 @@ public sealed class RunRedactionThroughputTests(ITestOutputHelper output)
               .Append($@"""msg"":""user \""{RandomString(rng, rng.Next(4, 10), Word).ToLowerInvariant()}\"" fetched \/api\/v1\/items\/{rng.Next(10000)}\n")
               .Append($@"took {rng.Next(1, 500)} ms caf\u00{rng.Next(0xC0, 0x100):x2}"",""id"":""{RandomString(rng, 8, Word)}""}}")
               .Append('\n');
+        return sb.ToString();
+    }
+
+    /// <summary>#671: about 4 MB of YAML, each entry folded once or twice; with escapes and doubled quotes, or none.</summary>
+    private static string YamlText(Random rng, bool escapes)
+    {
+        var sb = new StringBuilder();
+        while (sb.Length < 4_000_000)
+            sb.Append($"- name: {RandomString(rng, 8, Word)}\n  message: ").Append(escapes ? @"""user \""" : "user ")
+              .Append(RandomString(rng, rng.Next(4, 10), Word)).Append(escapes ? @"\"" isn''t" : " isnt").Append(" known to the\n    server and waited ")
+              .Append(rng.Next(1, 500)).Append(escapes ? @" ms in caf\xE9" : " ms in cafe").Append(" before the\n    next try\n");
         return sb.ToString();
     }
 
