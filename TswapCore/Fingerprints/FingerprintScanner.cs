@@ -72,6 +72,9 @@ public sealed class FingerprintScanner
     private readonly bool _vectors;
     // Whether some entry is whitespace-only (TryFoldedWhitespaceRun has work).
     private readonly bool _hasWhitespaceOnly;
+    // Brief T79, for tests only (null otherwise): called in Confirm before each HMAC, so that a test can make a scan throw
+    // after it has written part of its state.
+    private readonly Action? _beforeHmac;
 
     [Flags]
     private enum Classes : byte
@@ -93,10 +96,12 @@ public sealed class FingerprintScanner
         (int, Classes)[] runLengths,
         (int, int)[] freeShapes,
         Dictionary<(string, bool), bool>? isShort,
-        bool vectors)
+        bool vectors,
+        Action? beforeHmac)
     {
         _keys = keys;
         _vectors = vectors;
+        _beforeHmac = beforeHmac;
         _short = isShort;
         _candidates = candidates;
         _runLengths = runLengths;
@@ -154,10 +159,13 @@ public sealed class FingerprintScanner
         IEnumerable<(string Name, bool IsPrevious, FingerprintSet Set)> sets, FingerprintKeys keys,
         ShortValueMatching shortValues = ShortValueMatching.Anywhere) => Build(sets, keys, shortValues, vectors: true);
 
-    /// <summary>Brief T79, step 4, for tests: <paramref name="vectors"/> false keeps the scanner to its scalar loop.</summary>
+    /// <summary>
+    /// Brief T79, for tests: <paramref name="vectors"/> false keeps the scanner to its scalar loop (step 4);
+    /// <paramref name="beforeHmac"/> is called before each HMAC a scan computes (a test's way to make a scan throw part-way).
+    /// </summary>
     internal static FingerprintScanner Build(
         IEnumerable<(string Name, bool IsPrevious, FingerprintSet Set)> sets, FingerprintKeys keys,
-        ShortValueMatching shortValues, bool vectors)
+        ShortValueMatching shortValues, bool vectors, Action? beforeHmac = null)
     {
         ArgumentNullException.ThrowIfNull(sets);
         ArgumentNullException.ThrowIfNull(keys);
@@ -217,7 +225,8 @@ public sealed class FingerprintScanner
             [.. runLengths.OrderBy(kv => kv.Key).Select(kv => (kv.Key, kv.Value))],
             [.. freeShapes.OrderBy(f => f.Item1).ThenBy(f => f.Item2)],
             isShort,
-            vectors);
+            vectors,
+            beforeHmac);
 
         static void AddRun(Dictionary<int, Classes> runs, int length, Classes c) =>
             runs[length] = runs.GetValueOrDefault(length) | c;
@@ -331,57 +340,58 @@ public sealed class FingerprintScanner
     public void Scan(ReadOnlySpan<char> text, List<FingerprintHit> hits, ScanState? state)
     {
         ArgumentNullException.ThrowIfNull(hits);
-        var b = _keys.RollingBase;
-        if (text.Length == 0 || _candidates.Count == 0)
-            return;
-
-        // The carried part: what this window has in common with the previous one, read from where this one starts in it.
-        // #547: that is the pending point, or the previous window's start when another matcher held all of it; the text
-        // is compared, so a wrong guess costs a scan and never a hit. Brief T65 (#434): a \r at the end of it is never
-        // carried: what follows it decides it (it may be the \r of a \r\n, which a view hit ending at it took for a
-        // whole line break).
-        int origin = 0, carried = 0;
-        if (state is not null && state.Text.Length > 0)
+        // Brief T79 (#686): a scan without a state works in a state of its own, cleared at the end.
+        ScanState? own = null;
+        try
         {
-            var previous = state.Text;
-            carried = Common(text, previous);
-            // Never from right after a \r, which this window doesn't have: a view hit there may have begun with the \n that
-            // the \r\n view writes after a lone \r, and a \n that followed it was half of one break.
-            if (state.Pending > 0 && state.Pending < previous.Length && previous[state.Pending - 1] != '\r'
-                && Common(text, previous[state.Pending..]) is var other && other > carried)
-                (origin, carried) = (state.Pending, other);
+            var b = _keys.RollingBase;
+            if (text.Length == 0 || _candidates.Count == 0)
+                return;
+
+            // The carried part: what this window has in common with the previous one, read from where this one starts in it.
+            // #547: that is the pending point, or the previous window's start when another matcher held all of it; the text
+            // is compared, so a wrong guess costs a scan and never a hit. Brief T65 (#434): a \r at the end of it is never
+            // carried: what follows it decides it (it may be the \r of a \r\n, which a view hit ending at it took for a
+            // whole line break).
+            int origin = 0, carried = 0;
+            if (state is not null && state.Text.Length > 0)
+            {
+                var previous = state.Text;
+                carried = Common(text, previous);
+                // Never from right after a \r, which this window doesn't have: a view hit there may have begun with the \n that
+                // the \r\n view writes after a lone \r, and a \n that followed it was half of one break.
+                if (state.Pending > 0 && state.Pending < previous.Length && previous[state.Pending - 1] != '\r'
+                    && Common(text, previous[state.Pending..]) is var other && other > carried)
+                    (origin, carried) = (state.Pending, other);
+            }
+            var held = origin + carried;
+
+            // #547: a hit that isn't carried ends at or after carried and is at most MaxRawLength long, so no start before this
+            // can give one; the starts before it are not walked again. A \r just before it is walked too: the views read
+            // what follows a \r by it.
+            var from = Math.Max(0, carried - MaxRawLength);
+            if (from > 0 && text[from - 1] == '\r')
+                from--;
+            if (state is not null)
+                state.WalkedFrom = from;
+
+            ScanCore(text, hits, state ?? (own = new ScanState()), b, origin, carried, held, from);
         }
-        var held = origin + carried;
+        catch
+        {
+            // Never half written: whatever threw (the keys disposed, before or in the middle of the scan), the next scan
+            // with this state starts as a fresh one would.
+            state?.Clear();
+            own?.Clear();
+            throw;
+        }
+        own?.Clear();
 
         static int Common(ReadOnlySpan<char> text, ReadOnlySpan<char> previous)
         {
             var common = text.CommonPrefixLength(previous);
             return common > 0 && previous[common - 1] == '\r' ? common - 1 : common;
         }
-
-        // #547: a hit that isn't carried ends at or after carried and is at most MaxRawLength long, so no start before this
-        // can give one; the starts before it are not walked again. A \r just before it is walked too: the views read
-        // what follows a \r by it.
-        var from = Math.Max(0, carried - MaxRawLength);
-        if (from > 0 && text[from - 1] == '\r')
-            from--;
-        if (state is not null)
-            state.WalkedFrom = from;
-
-        // Brief T79 (#686): a scan without a state works in a state of its own, cleared at the end.
-        var work = state ?? new ScanState();
-        try
-        {
-            ScanCore(text, hits, work, b, origin, carried, held, from);
-        }
-        catch
-        {
-            // Never half written: the next scan with this state starts as a fresh one would.
-            work.Clear();
-            throw;
-        }
-        if (state is null)
-            work.Clear();
     }
 
     private void ScanCore(ReadOnlySpan<char> text, List<FingerprintHit> hits, ScanState work, ulong b, int origin, int carried, int held, int from)
@@ -781,32 +791,39 @@ public sealed class FingerprintScanner
             var p0 = Vector256.Create(power & 0xFFFF_FFFFUL);
             var p1 = Vector256.Create(power >> 32);
             Span<ulong> hashes = stackalloc ulong[4];
-            for (; s + 3 <= last; s += 4)
+            try
             {
-                var a = Vector256.Create(starts.Slice(s, 4));
-                var e = Vector256.Create(ends.Slice(s, 4));
-                var a0 = a & low32;
-                var a1 = Vector256.ShiftRightLogical(a, 32);
-                var ll = Avx2.Multiply(a0.AsUInt32(), p0.AsUInt32());
-                var mid = Avx2.Multiply(a0.AsUInt32(), p1.AsUInt32()) + Avx2.Multiply(a1.AsUInt32(), p0.AsUInt32());
-                var hh = Avx2.Multiply(a1.AsUInt32(), p1.AsUInt32());
-                // a·b = hh·2^64 + mid·2^32 + ll, and 2^61 ≡ 1: 2^64 ≡ 8, mid·2^32 ≡ (mid >> 29) + (mid mod 2^29)·2^32.
-                var sum = Vector256.ShiftLeft(hh, 3) + Vector256.ShiftRightLogical(mid, 29) + Vector256.ShiftLeft(mid & low29, 32)
-                          + (ll & modulus) + Vector256.ShiftRightLogical(ll, 61);
-                var product = (sum & modulus) + Vector256.ShiftRightLogical(sum, 61);
-                product -= Vector256.GreaterThanOrEqual(product, modulus) & modulus;
-                var hash = e + modulus - product;
-                hash -= Vector256.GreaterThanOrEqual(hash, modulus) & modulus;
-                hash.CopyTo(hashes);
-                for (var lane = 0; lane < 4; lane++)
+                for (; s + 3 <= last; s += 4)
                 {
-                    var h = hashes[lane];
-                    var i = (int)(((h ^ mixed) * IndexMix) >> shift);
-                    if ((filter[i >> 6] & (1UL << (i & 63))) != 0)
-                        Confirm(text.Slice(s + lane, length), h, s + lane, length, found);
+                    var a = Vector256.Create(starts.Slice(s, 4));
+                    var e = Vector256.Create(ends.Slice(s, 4));
+                    var a0 = a & low32;
+                    var a1 = Vector256.ShiftRightLogical(a, 32);
+                    var ll = Avx2.Multiply(a0.AsUInt32(), p0.AsUInt32());
+                    var mid = Avx2.Multiply(a0.AsUInt32(), p1.AsUInt32()) + Avx2.Multiply(a1.AsUInt32(), p0.AsUInt32());
+                    var hh = Avx2.Multiply(a1.AsUInt32(), p1.AsUInt32());
+                    // a·b = hh·2^64 + mid·2^32 + ll, and 2^61 ≡ 1: 2^64 ≡ 8, mid·2^32 ≡ (mid >> 29) + (mid mod 2^29)·2^32.
+                    var sum = Vector256.ShiftLeft(hh, 3) + Vector256.ShiftRightLogical(mid, 29) + Vector256.ShiftLeft(mid & low29, 32)
+                              + (ll & modulus) + Vector256.ShiftRightLogical(ll, 61);
+                    var product = (sum & modulus) + Vector256.ShiftRightLogical(sum, 61);
+                    product -= Vector256.GreaterThanOrEqual(product, modulus) & modulus;
+                    var hash = e + modulus - product;
+                    hash -= Vector256.GreaterThanOrEqual(hash, modulus) & modulus;
+                    hash.CopyTo(hashes);
+                    for (var lane = 0; lane < 4; lane++)
+                    {
+                        var h = hashes[lane];
+                        var i = (int)(((h ^ mixed) * IndexMix) >> shift);
+                        if ((filter[i >> 6] & (1UL << (i & 63))) != 0)
+                            Confirm(text.Slice(s + lane, length), h, s + lane, length, found);
+                    }
                 }
             }
-            hashes.Clear();
+            finally
+            {
+                // The window hashes are derived from the output and the key: never left on the stack (also when Confirm throws).
+                hashes.Clear();
+            }
         }
         for (; s <= last; s++)
         {
@@ -1066,6 +1083,7 @@ public sealed class FingerprintScanner
         if (FingerprintIndex.SplitsASurrogatePair(window))
             return;
 
+        _beforeHmac?.Invoke();
         var mac = Fingerprinter.Hmac(window, _keys);
         try
         {

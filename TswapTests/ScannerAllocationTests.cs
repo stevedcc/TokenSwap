@@ -71,17 +71,25 @@ public sealed class ScannerAllocationTests
     {
         using var keys = FingerprintKeys.Derive(RandomNumberGenerator.GetBytes(32));
         // A value with white space, so that the state keeps whitespace counts too.
-        var scanner = FingerprintScanner.Build([("v", false, Fingerprinter.Compute(Encoding.UTF8.GetBytes("one two\nthree"), keys))], keys);
+        const string Value = "one two\nthree";
+        var scanner = FingerprintScanner.Build([("v", false, Fingerprinter.Compute(Encoding.UTF8.GetBytes(Value), keys))], keys);
         var rng = new Random(7941);
         var state = new FingerprintScanner.ScanState();
-        var longWindow = RandomString(rng, 5000, "QZ \n");
-        scanner.Scan(longWindow, [], state);
+        // The stored value planted in both windows, so that the state holds hits too, and Clear is seen to drop them.
+        var longWindow = RandomString(rng, 2500, "QZ \n") + " " + Value + " " + RandomString(rng, 2500 - Value.Length - 2, "QZ \n");
+        List<FingerprintHit> hits = [];
+        scanner.Scan(longWindow, hits, state);
         scanner.PendingFrom(longWindow, state);
+        Assert.Contains(hits, h => h.Name == "v");
+        Assert.True(state.HitCount > 0);
         Assert.True(state.TextBuffer.Length >= 5000);
         Assert.Contains('Q', state.TextBuffer.ToArray());
 
-        var shortWindow = RandomString(rng, 300, "ab ");
-        scanner.Scan(shortWindow, [], state);
+        var shortWindow = RandomString(rng, 100, "ab ") + " " + Value + " " + RandomString(rng, 200 - Value.Length - 2, "ab ");
+        hits.Clear();
+        scanner.Scan(shortWindow, hits, state);
+        Assert.Contains(hits, h => h.Name == "v");
+        Assert.True(state.HitCount > 0);
         Assert.Equal(shortWindow, state.TextBuffer[..300].ToString());
         AssertZero(state.TextBuffer[300..], "text after a shorter window");
         AssertZero(state.PrefixBuffer[301..], "prefix hashes after a shorter window");
@@ -101,8 +109,9 @@ public sealed class ScannerAllocationTests
     }
 
     /// <summary>
-    /// A scan that throws (its keys disposed), then a scan with the same state by a scanner with live keys: the same hits as
-    /// a fresh state's, window after window.
+    /// A scan that throws (its keys disposed), then a scan with the same state by a scanner with live keys: the throw leaves
+    /// the state as a fresh one (every buffer zero, no hit kept, the next scan walking from where a fresh state's does),
+    /// and the hits are a fresh state's, window after window.
     /// </summary>
     [Fact]
     public void ScanThatThrows_ThenLiveKeys_SameHitsAsAFreshState()
@@ -117,31 +126,91 @@ public sealed class ScannerAllocationTests
         var scanner = FingerprintScanner.Build(Sets(values, live), live);
 
         var state = new FingerprintScanner.ScanState();
-        var fresh = new FingerprintScanner.ScanState();
         // A first window, so that the state holds something to carry.
         var first = text[..Chunk];
         scanner.Scan(first, [], state);
         var pending = scanner.PendingFrom(first, state);
+        Assert.True(state.HitCount > 0);
         disposed.Dispose();
         Assert.ThrowsAny<ObjectDisposedException>(() => dead.Scan(first, [], state));
+        AssertFresh(state);
 
-        var window = first[pending..];
-        for (var at = Chunk; at < text.Length; at += Chunk)
+        StreamAfterwards(scanner, state, first[pending..], text, Chunk);
+    }
+
+    /// <summary>
+    /// A scan that throws after it has written part of its state (its carried hashes moved, some hits found): the state is
+    /// left as a fresh one, and the scans after it give a fresh state's hits. The throw comes from the scanner's test seam,
+    /// called before each HMAC, armed for the second window only.
+    /// </summary>
+    [Fact]
+    public void ScanThatThrowsPartWay_LeavesAFreshState()
+    {
+        var rng = new Random(7944);
+        using var keys = FingerprintKeys.Derive(RandomNumberGenerator.GetBytes(32));
+        var values = Values(rng, 20, 8, 40, 2);
+        var text = PlantedText(rng, values, 30_000);
+        var armed = false;
+        var hmacs = 0;
+        var sets = Sets(values, keys).ToList();
+        var failing = FingerprintScanner.Build(sets, keys, ShortValueMatching.Anywhere, vectors: true, beforeHmac: () =>
         {
-            window += text.Substring(at, Math.Min(Chunk, text.Length - at));
+            // The third HMAC of the armed window: some hits are in the state's lists by then.
+            if (armed && ++hmacs == 3)
+                throw new InvalidOperationException("thrown part-way");
+        });
+        var scanner = FingerprintScanner.Build(sets, keys);
+
+        var state = new FingerprintScanner.ScanState();
+        var first = text[..Chunk];
+        failing.Scan(first, [], state);
+        var pending = failing.PendingFrom(first, state);
+        Assert.True(state.HitCount > 0);
+        var second = first[pending..] + text.Substring(Chunk, Chunk);
+        armed = true;
+        var thrown = Assert.Throws<InvalidOperationException>(() => failing.Scan(second, [], state));
+        Assert.Equal("thrown part-way", thrown.Message);
+        Assert.Equal(3, hmacs);
+        AssertFresh(state);
+
+        StreamAfterwards(scanner, state, second, text, 2 * Chunk);
+    }
+
+    /// <summary>Every buffer of <paramref name="state"/> zero, and no hit kept.</summary>
+    private static void AssertFresh(FingerprintScanner.ScanState state)
+    {
+        Assert.True(state.TextBuffer.IndexOfAnyExcept('\0') < 0, "text left after the throw");
+        Assert.True(state.PrefixBuffer.IndexOfAnyExcept(0UL) < 0, "prefix hashes left after the throw");
+        Assert.True(state.CountsBuffer.IndexOfAnyExcept(0) < 0, "whitespace counts left after the throw");
+        Assert.Equal(0, state.HitCount);
+    }
+
+    /// <summary>
+    /// Streams <paramref name="text"/> from <paramref name="at"/> on, <paramref name="window"/> first, with
+    /// <paramref name="state"/> and with a fresh state side by side: the same hits, pending points and first starts walked.
+    /// </summary>
+    private static void StreamAfterwards(FingerprintScanner scanner, FingerprintScanner.ScanState state, string window, string text, int at)
+    {
+        var fresh = new FingerprintScanner.ScanState();
+        for (var round = 0; ; round++)
+        {
             List<FingerprintHit> hits = [], expected = [];
             scanner.Scan(window, hits, state);
             scanner.Scan(window, expected, fresh);
             Assert.Equal(expected, hits);
-            pending = scanner.PendingFrom(window, state);
+            Assert.True(fresh.WalkedFrom == state.WalkedFrom, $"window {round}: WalkedFrom {state.WalkedFrom}, a fresh state's {fresh.WalkedFrom}");
+            var pending = scanner.PendingFrom(window, state);
             Assert.Equal(scanner.PendingFrom(window, fresh), pending);
-            window = window[pending..];
+            if (at >= text.Length)
+                break;
+            window = window[pending..] + text.Substring(at, Math.Min(Chunk, text.Length - at));
+            at += Chunk;
         }
     }
 
     /// <summary>Two threads scanning different texts with one matcher at once, 200 rounds: the same matches as each alone.</summary>
     [Fact]
-    public void OneMatcher_TwoThreads_SameMatchesAsAlone()
+    public async Task OneMatcher_TwoThreads_SameMatchesAsAlone()
     {
         var rng = new Random(7943);
         using var keys = FingerprintKeys.Derive(RandomNumberGenerator.GetBytes(32));
@@ -179,14 +248,17 @@ public sealed class ScannerAllocationTests
         }
 
         // Alone: each text on a thread of its own, one after the other (each thread has its own states).
-        var alone = texts.Select(t => Task.Factory.StartNew(() => Stream(t, null), TaskCreationOptions.LongRunning).Result).ToArray();
+        List<List<string>> alone = [];
+        foreach (var t in texts)
+            alone.Add(await Task.Factory.StartNew(() => Stream(t, null), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default));
         using var barrier = new Barrier(2);
-        var together = texts.Select(t => Task.Factory.StartNew(() => Stream(t, barrier), TaskCreationOptions.LongRunning)).ToArray();
-        Task.WaitAll(together);
+        // Together: dedicated threads, since each blocks at the barrier every round.
+        var together = await Task.WhenAll(texts.Select(t =>
+            Task.Factory.StartNew(() => Stream(t, barrier), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)));
 
         Assert.Contains(alone[0], r => r.Contains('='));
         for (var i = 0; i < 2; i++)
-            Assert.Equal(alone[i], together[i].Result);
+            Assert.Equal(alone[i], together[i]);
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────────────
