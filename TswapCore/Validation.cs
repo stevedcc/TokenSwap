@@ -3196,12 +3196,24 @@ public static class Validation
     }
 
     /// <summary>
-    /// Check if a command string contains pipes or output redirection.
+    /// Whether the command's words hold a pipe or an output redirection: any <c>></c>, and any <c>|</c> except one that
+    /// is only part of an argument (#559, owner decision 2026-12-10: <c>^(data|stringData)$</c>), which no shell sees.
+    /// <para><c>run</c> starts the program with these words, so a <c>|</c> pipes only where the program hands an argument
+    /// to a shell. So it passes only in an argument that has no white space and no token, neither starts nor ends with a
+    /// <c>|</c>, and has no <c>||</c> or <c>|&amp;</c>; never in the program's own word, and never where a word names a
+    /// batch file or cmd (<see cref="IsBatchTarget"/>), whose arguments cmd.exe parses again.</para>
     /// </summary>
-    public static bool HasPipeOrRedirect(string command)
+    public static bool HasPipeOrRedirect(IReadOnlyList<string> argv)
     {
-        return Regex.IsMatch(command, @"[|>]");
+        var batch = argv.Any(a => a.Contains('|')) && BatchTargets(argv).Any();
+        return argv.Where((a, i) => a.Contains('>') || (a.Contains('|') && (batch || i == 0 || !IsPlainAlternation(a)))).Any();
     }
+
+    /// <summary>See <see cref="HasPipeOrRedirect"/>: whether every <c>|</c> of <paramref name="argument"/> is only part of it.</summary>
+    private static bool IsPlainAlternation(string argument) =>
+        argument[0] != '|' && argument[^1] != '|'
+        && !argument.Contains("||", StringComparison.Ordinal) && !argument.Contains("|&", StringComparison.Ordinal)
+        && !argument.Contains("{{", StringComparison.Ordinal) && !argument.Any(char.IsWhiteSpace);
 
     /// <summary>
     /// Substitute tokens in each argument with raw secret values.

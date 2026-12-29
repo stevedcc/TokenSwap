@@ -99,8 +99,8 @@ public sealed partial class RunCommand : ICliCommand
         // Block shell output redirection in the command template (secrets could be written
         // to readable files). Note: this check runs before token substitution. Secret values
         // that contain '|' or '>' are safe when exec'd directly because no shell interprets
-        // them; only the command template itself is scanned here.
-        if (Validation.HasPipeOrRedirect(commandJoined))
+        // them; only the command template itself is scanned here. A '|' that is only part of an argument passes (#559).
+        if (Validation.HasPipeOrRedirect(commandArgs))
             throw new TswapException(
                 "Pipes and output redirection are not allowed in 'run' commands.\n" +
                 "Secrets could be captured to files or piped to other programs.\n" +
