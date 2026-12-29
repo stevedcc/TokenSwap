@@ -31,7 +31,7 @@ public sealed class AttachWarningTemplatesTests : IDisposable
     public void EachProduced_NoneExtra()
     {
         var produced = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var bytes in new[] { new byte[] { 0x30, 0x0a }, null })
+        foreach (var bytes in new[] { new byte[] { 0x30, 0x0a }, null, "4\n"u8.ToArray() })
             produced.UnionWith(Warnings("{\"attach_ptrace_check\": \"warn\"}", _ => AttachRuleChecks.PtraceScope = () => bytes));
         // Task 4 (GLM r1 I-2): each of the thirteen names allowed alone, with one of its markers on one ancestor: the first of
         // its name-only variables and value markers (D3's order) as an environ entry, or (dtach) its first comm prefix.

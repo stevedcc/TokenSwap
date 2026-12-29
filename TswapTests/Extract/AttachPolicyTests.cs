@@ -52,8 +52,8 @@ public sealed class AttachPolicyTests : IDisposable
     public static TheoryData<string?, int?> YamaRows() => new()
     {
         { "300a", 0 }, { "310a", 1 }, { "320a", 2 }, { "330a", 3 }, { null, null },
-        { "", 0 }, { "31", 0 }, { "310d0a", 0 }, { "310a310a", 0 }, { "20310a", 0 }, { "2b310a", 0 }, { "2d310a", 0 }, { "30310a", 0 },
-        { "3100", 0 }, { "340a", 0 }, { "390a", 0 }, { string.Concat(Enumerable.Repeat("31", 17)), 0 },
+        { "", AttachRuleChecks.UnknownScope }, { "31", AttachRuleChecks.UnknownScope }, { "310d0a", AttachRuleChecks.UnknownScope }, { "310a310a", AttachRuleChecks.UnknownScope }, { "20310a", AttachRuleChecks.UnknownScope }, { "2b310a", AttachRuleChecks.UnknownScope }, { "2d310a", AttachRuleChecks.UnknownScope }, { "30310a", AttachRuleChecks.UnknownScope },
+        { "3100", AttachRuleChecks.UnknownScope }, { "340a", AttachRuleChecks.UnknownScope }, { "390a", AttachRuleChecks.UnknownScope }, { string.Concat(Enumerable.Repeat("31", 17)), AttachRuleChecks.UnknownScope },
     };
 
     [Theory]
@@ -68,39 +68,50 @@ public sealed class AttachPolicyTests : IDisposable
     [Fact]
     public void Ptrace_Table()
     {
-        var scopes = new (string Name, byte[]? Bytes)[] { ("0", Zero), ("1", One), ("2", [0x32, 0x0a]), ("3", [0x33, 0x0a]), ("null", null) };
+        var scopes = new (string Name, byte[]? Bytes)[]
+        {
+            ("0", Zero), ("1", One), ("2", [0x32, 0x0a]), ("3", [0x33, 0x0a]), ("null", null),
+            ("other", [0x34, 0x0a]), ("long", new byte[17]),
+        };
         foreach (var setting in new[] { "off", "warn", "refuse" })
         {
             foreach (var (name, bytes) in scopes)
             {
-                var row = $"{setting} at {name}";
                 using var s = new AttachSeams(Rules($"{{\"attach_ptrace_check\": \"{setting}\"}}"));
                 var asked = 0;
                 AttachRuleChecks.PtraceScope = () => { asked++; return bytes; };
                 var (result, error) = Check();
-                switch (setting, name)
+
+                var (warning, refusal) = (setting, name) switch
                 {
-                    case ("off", _):
-                        Assert.True(asked == 0 && error is null && result!.Warnings.Count == 0, row);
-                        break;
-                    case (_, "1" or "2" or "3"):
-                        Assert.True(asked == 1 && error is null && result!.Warnings.Count == 0, row);
-                        break;
-                    case ("warn", "0"):
-                        Assert.True(error is null && result!.Warnings.SequenceEqual([AttachRuleChecks.PtraceWarning]), row);
-                        break;
-                    case ("warn", "null"):
-                        Assert.True(error is null && result!.Warnings.SequenceEqual([AttachRuleChecks.YamaAbsentWarning]), row);
-                        break;
-                    case ("refuse", "0"):
-                        Assert.True(error?.Message == AttachRuleChecks.PtraceRefusal, row);
-                        break;
-                    default:
-                        Assert.True(error?.Message == AttachRuleChecks.YamaAbsentRefusal, row);
-                        break;
-                }
+                    ("off", _) or (_, "1" or "2" or "3") => ((string?)null, (string?)null),
+                    ("warn", "0") => (AttachRuleChecks.PtraceWarning, null),
+                    ("warn", "null") => (AttachRuleChecks.YamaAbsentWarning, null),
+                    ("warn", _) => (AttachRuleChecks.YamaUnknownWarning, null),
+                    (_, "0") => (null, AttachRuleChecks.PtraceRefusal),
+                    (_, "null") => (null, AttachRuleChecks.YamaAbsentRefusal),
+                    _ => (null, AttachRuleChecks.YamaUnknownRefusal),
+                };
+                var row = $"{setting} at {name}";
+                Assert.Equal((row, "asked", setting == "off" ? 0 : 1), (row, "asked", asked));
+                Assert.Equal((row, "refusal", refusal), (row, "refusal", error?.Message));
+                Assert.Equal((row, "warnings", warning ?? ""), (row, "warnings", result is null ? "" : string.Join("\n", result.Warnings)));
             }
         }
+    }
+
+    /// <summary>#551: the reader hands a too long file on as such (17 bytes), so it isn't taken for a missing one.</summary>
+    [Theory]
+    [InlineData(2, 2)]
+    [InlineData(16, 16)]
+    [InlineData(17, 17)]
+    [InlineData(40, 17)]
+    public void Yama_ReadsAtMost17Bytes(int size, int read)
+    {
+        var path = Path.Combine(_machine.Dir, "ptrace_scope");
+        File.WriteAllBytes(path, new byte[size]);
+        Assert.Equal(read, AttachRuleChecks.YamaFileRead(path)?.Length);
+        Assert.Null(AttachRuleChecks.YamaFileRead(path + "-absent"));
     }
 
     [Fact]
@@ -155,12 +166,13 @@ public sealed class AttachPolicyTests : IDisposable
     public void Scope_ThrowsOnRealRead()
     {
         // Scope()'s own guard alone: the module initialiser's is off here, and the read is a fake (never the real file).
+        // #551: the guard is off only while the reader is the fake.
         var read = AttachRuleChecks.YamaFileRead;
+        AttachRuleChecks.YamaFileRead = _ => One;
 #if DEBUG
         var forbidden = AttachRuleChecks.RealYamaReadForbidden;
         AttachRuleChecks.RealYamaReadForbidden = false;
 #endif
-        AttachRuleChecks.YamaFileRead = _ => One;
         try
         {
             using var _ = AttachRuleChecks.Scope();
@@ -168,10 +180,10 @@ public sealed class AttachPolicyTests : IDisposable
         }
         finally
         {
-            AttachRuleChecks.YamaFileRead = read;
 #if DEBUG
             AttachRuleChecks.RealYamaReadForbidden = forbidden;
 #endif
+            AttachRuleChecks.YamaFileRead = read;
         }
     }
 
@@ -261,7 +273,7 @@ public sealed class AttachPolicyTests : IDisposable
         {
             var facts = new ProcessFacts(900, 1, System.Text.Encoding.ASCII.GetBytes(comm), System.Text.Encoding.UTF8.GetBytes(environ));
             var builtin = AttachRuleChecks.Matches(facts, TerminalPolicy.Default).Any(m => m.Kind is AttachRuleChecks.MatchKind.Builtin);
-            Assert.True(AttachRuleChecks.Marked(facts) == builtin, $"row {comm}");
+            Assert.Equal((comm, environ, builtin), (comm, environ, AttachRuleChecks.Marked(facts)));
         }
     }
 
@@ -323,9 +335,9 @@ public sealed class AttachPolicyTests : IDisposable
     {
         var json = Policy(variables: "\"FOOTERM_SOCKET\"");
         foreach (var environ in new[] { "FOOTERM_SOCKET=x\0", "FOOTERM_SOCKET=\0", "FOOTERM_SOCKET\0" })
-            Assert.True(Chain(json, Ancestors(("bash", environ))).Error?.Message == Variable("FOOTERM_SOCKET"), $"refuses {environ.Length}");
+            Assert.Equal((environ, Variable("FOOTERM_SOCKET")), (environ, Chain(json, Ancestors(("bash", environ))).Error?.Message));
         foreach (var environ in new[] { "footerm_socket=x\0", "FOOTERM_SOCKETX=1\0", "XFOOTERM_SOCKET=1\0" })
-            Assert.True(Chain(json, Ancestors(("bash", environ))).Error is null, $"passes {environ.Length}");
+            Assert.Equal((environ, null), (environ, Chain(json, Ancestors(("bash", environ))).Error?.Message));
     }
 
     [Fact]
@@ -333,9 +345,9 @@ public sealed class AttachPolicyTests : IDisposable
     {
         var json = Policy(programs: "\"foot\"");
         foreach (var comm in new[] { "foot", "FOOT", "footclient" })
-            Assert.True(Chain(json, Ancestors((comm, "PATH=/usr/bin\0"))).Error?.Message == Program("foot"), $"refuses {comm}");
+            Assert.Equal((comm, Program("foot")), (comm, Chain(json, Ancestors((comm, "PATH=/usr/bin\0"))).Error?.Message));
         foreach (var comm in new[] { "xfoot", "fo" })
-            Assert.True(Chain(json, Ancestors((comm, "PATH=/usr/bin\0"))).Error is null, $"passes {comm}");
+            Assert.Equal((comm, null), (comm, Chain(json, Ancestors((comm, "PATH=/usr/bin\0"))).Error?.Message));
     }
 
     [Fact]
@@ -348,10 +360,10 @@ public sealed class AttachPolicyTests : IDisposable
             "TERM_PROGRAM=WarpTerminal2\0", "TERM_PROGRAM=Warp\0", "TERM_PROGRAM=WarpTerminal \0", "TERM_PROGRAM\0",
             "term_program=WarpTerminal\0", "TERM_PROGRAM=Warp\u00e9Terminal\0",
         ];
-        for (var i = 0; i < refused.Length; i++)
-            Assert.True(Chain(json, Ancestors(("bash", refused[i]))).Error?.Message == Variable("TERM_PROGRAM=WarpTerminal"), $"refused row {i}");
-        for (var i = 0; i < passed.Length; i++)
-            Assert.True(Chain(json, Ancestors(("bash", passed[i]))).Error is null, $"passing row {i}");
+        foreach (var environ in refused)
+            Assert.Equal((environ, Variable("TERM_PROGRAM=WarpTerminal")), (environ, Chain(json, Ancestors(("bash", environ))).Error?.Message));
+        foreach (var environ in passed)
+            Assert.Equal((environ, null), (environ, Chain(json, Ancestors(("bash", environ))).Error?.Message));
     }
 
     [Fact]
@@ -359,9 +371,9 @@ public sealed class AttachPolicyTests : IDisposable
     {
         var json = Policy(variables: "\"X=a=b\"");
         foreach (var environ in new[] { "X=a=b\0", "X=A=B\0" })
-            Assert.True(Chain(json, Ancestors(("bash", environ))).Error?.Message == Variable("X=a=b"), $"refuses {environ.Length}");
+            Assert.Equal((environ, Variable("X=a=b")), (environ, Chain(json, Ancestors(("bash", environ))).Error?.Message));
         foreach (var environ in new[] { "X=a\0", "X=a=b=c\0" })
-            Assert.True(Chain(json, Ancestors(("bash", environ))).Error is null, $"passes {environ.Length}");
+            Assert.Equal((environ, null), (environ, Chain(json, Ancestors(("bash", environ))).Error?.Message));
     }
 
     [Fact]

@@ -28,4 +28,13 @@
     <None Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- Release compiles only the throughput measurement and the helpers it uses (#451). The Debug-only seams the other
+       tests call don't exist there, and neither does TSWAP_TEST_KEY: a test that expects simulated hardware would reach
+       the YubiKey that is really plugged in. -->
+  <ItemGroup Condition="'$(Configuration)' == 'Release'">
+    <Compile Remove="**/*.cs" />
+    <Compile Include="RunRedactionThroughputTests.cs;PlatformFacts.cs;RandomText.cs;FleetMachine.cs" />
+    <Compile Include="RecordVaultTestSupport.cs;SimulatedYubiKeyService.cs;FakeConsole.cs;FakeTerminal.cs;FakeFido2Keys.cs" />
+  </ItemGroup>
+
 </Project>

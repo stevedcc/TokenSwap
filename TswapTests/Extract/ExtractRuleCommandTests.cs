@@ -344,6 +344,11 @@ public class ExtractRuleCommandTests
             Attach(f, then: () => AttachRuleChecks.PtraceScope = () => null);
             f.WriteRules("{\"attach_ptrace_check\": \"refuse\"}");
         }, AttachRuleChecks.YamaAbsentRefusal),
+        new("yama-unknown-refuse", AttachAdd, f =>
+        {
+            Attach(f, then: () => AttachRuleChecks.PtraceScope = () => [0x34, 0x0a]);
+            f.WriteRules("{\"attach_ptrace_check\": \"refuse\"}");
+        }, AttachRuleChecks.YamaUnknownRefusal),
         // Brief B3d (#171), D4: one built-in marker per name, nothing allowed; the operator's entries (input only).
         TerminalChainRow("tmux", "tmux", "bash", "TMUX=x\0"),
         TerminalChainRow("screen", "GNU Screen", "bash", "STY=x\0"),
@@ -950,8 +955,20 @@ public class ExtractRuleCommandTests
         using var m = new FleetMachine("rule-win");
         using var _ = new RulesSeams(DetectionRulesFile.Default());
         Assert.Contains("(not supported on Windows)", ExtractTestText.Run(m, "extract", "rule", "list").Out);
-        Assert.Contains(ExtractCommand.WindowsRefusal, ExtractTestText.Run(m, "extract", "rule", "add", "key-word", "zz").Err);
-        Assert.Contains(ExtractCommand.WindowsRefusal, ExtractTestText.Run(m, "extract", "rule", "remove", "key-word", "zz").Err);
+        string[][] changes =
+        [
+            ["add", "key-word", "zz"], ["remove", "key-word", "zz"],
+            ["add", "allow-terminal", "kitty"], ["remove", "allow-terminal", "kitty"],
+            ["add", "terminal-variable", "FOO"], ["remove", "terminal-variable", "FOO"],
+            ["add", "terminal-program", "foot"], ["remove", "terminal-program", "foot"],
+            ["set", "ptrace-check", "refuse"],
+        ];
+        foreach (var change in changes)
+        {
+            var run = ExtractTestText.Run(m, ["extract", "rule", .. change]);
+            Assert.Equal((string.Join(' ', change), 1), (string.Join(' ', change), run.Exit));
+            Assert.Contains(ExtractCommand.WindowsRefusal, run.Err);
+        }
     }
 
     // ---------------------------------------------------------------- help

@@ -278,6 +278,14 @@ internal static class AttachRuleChecks
     public const string YamaAbsentRefusal =
         "rule add|move attach-setting refuses: /proc/sys/kernel/yama/ptrace_scope can't be read, so Yama is probably off in this kernel and any program running as you can attach to your terminal emulator or shell and type into it. Fix: run a kernel with the Yama security module enabled (yama listed in /sys/kernel/security/lsm), then set kernel.yama.ptrace_scope to 1; or, if you accept this, sudo tswap extract rule set ptrace-check warn makes this a warning. Nothing was recorded.";
 
+    /// <summary>#551: the file is there, but what it holds isn't a value Yama prints (a longer file included).</summary>
+    public const string YamaUnknownWarning =
+        "Warning: /proc/sys/kernel/yama/ptrace_scope holds something other than 0, 1, 2 or 3, so tswap takes it as 0: any program running as you may be able to attach to your terminal emulator or shell and type into it, and the terminal checks prove nothing. Fix: sudo sysctl -w kernel.yama.ptrace_scope=1, and keep it in a file under /etc/sysctl.d/ (for example kernel.yama.ptrace_scope = 1 in /etc/sysctl.d/90-ptrace.conf). The operator sets this check with sudo tswap extract rule set ptrace-check off|warn|refuse.";
+
+    /// <summary><see cref="YamaUnknownWarning"/>'s case under <c>refuse</c>.</summary>
+    public const string YamaUnknownRefusal =
+        "rule add|move attach-setting refuses: /proc/sys/kernel/yama/ptrace_scope holds something other than 0, 1, 2 or 3, so tswap takes it as 0: any program running as you may be able to attach to your terminal emulator or shell and type into it, so the terminal checks would prove nothing. Fix: sudo sysctl -w kernel.yama.ptrace_scope=1, and keep it in a file under /etc/sysctl.d/ (for example kernel.yama.ptrace_scope = 1 in /etc/sysctl.d/90-ptrace.conf). The operator's rules set attach_ptrace_check to refuse; sudo tswap extract rule set ptrace-check warn makes this a warning. Nothing was recorded.";
+
     /// <summary>D7: <c>rule move</c> with one location twice, refused before anything is read.</summary>
     public const string MoveSameRefusal = "rule move needs two different locations; to confirm a location's value again, use rule add.";
 
@@ -289,7 +297,7 @@ internal static class AttachRuleChecks
     internal static IProcessTable Processes = new LinuxProcessTable();
     internal static Func<Architecture> Architecture = DefaultArchitecture;
 
-    /// <summary>Brief B3d (#171), D2: <c>/proc/sys/kernel/yama/ptrace_scope</c>'s bytes (at most 16), null when it can't be read.</summary>
+    /// <summary>Brief B3d (#171), D2: <c>/proc/sys/kernel/yama/ptrace_scope</c>'s bytes (at most 17), null when it can't be read.</summary>
     internal static Func<byte[]?> PtraceScope = DefaultPtraceScope;
 
     /// <summary>Brief B3d (#171), D2: the default reader's whole-file read of a path (a seam, so a test can count it).</summary>
@@ -312,7 +320,10 @@ internal static class AttachRuleChecks
         return YamaFileRead(YamaPath);
     }
 
-    /// <summary>The whole file, at most 16 bytes (more is null); null on any failure (missing, unreadable).</summary>
+    /// <summary>
+    /// The file's first 17 bytes (Yama prints two, so a longer file is no value of Yama's, whatever follows); null on any
+    /// failure (missing, unreadable).
+    /// </summary>
     private static byte[]? DefaultYamaFileRead(string path)
     {
         try
@@ -323,7 +334,7 @@ internal static class AttachRuleChecks
             int n;
             while (count < buffer.Length && (n = stream.Read(buffer, count, buffer.Length - count)) > 0)
                 count += n;
-            return count > 16 ? null : buffer[..count];
+            return buffer[..count];
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {
@@ -516,7 +527,7 @@ internal static class AttachRuleChecks
     }
 
     /// <summary>
-    /// Brief B3d (#171), D2 (step 11): <c>off</c> never reads the seam; at 1-3 nothing; at 0 (or with the file unreadable)
+    /// Brief B3d (#171), D2 (step 11): <c>off</c> never reads the seam; at 1-3 nothing; at 0 (or with the file unreadable or holding anything else)
     /// <c>warn</c> adds its warning and <c>refuse</c> throws.
     /// </summary>
     private static void Ptrace(TerminalPolicy policy, List<string> warnings)
@@ -527,22 +538,27 @@ internal static class AttachRuleChecks
         if (scope is > 0)
             return;
         if (policy.Ptrace is PtraceCheck.Refuse)
-            throw new TswapException(scope is null ? YamaAbsentRefusal : PtraceRefusal);
-        warnings.Add(scope is null ? YamaAbsentWarning : PtraceWarning);
+            throw new TswapException(scope switch { null => YamaAbsentRefusal, 0 => PtraceRefusal, _ => YamaUnknownRefusal });
+        warnings.Add(scope switch { null => YamaAbsentWarning, 0 => PtraceWarning, _ => YamaUnknownWarning });
     }
 
     /// <summary>
-    /// Brief B3d (#171), D2, parser-first: Yama's handler prints the value (0-3) and a line feed, so only <c>31 0a</c>,
-    /// <c>32 0a</c> and <c>33 0a</c> are 1, 2 and 3; null bytes (the file missing or unreadable) are null; anything else is 0.
+    /// Brief B3d (#171), D2, parser-first: Yama's handler prints the value (0-3) and a line feed, so only <c>30 0a</c>,
+    /// <c>31 0a</c>, <c>32 0a</c> and <c>33 0a</c> are 0, 1, 2 and 3; null bytes (the file missing or unreadable) are null;
+    /// anything else is <see cref="UnknownScope"/>, which counts as 0 with its own text (#551).
     /// </summary>
     internal static int? PtraceScopeValue(byte[]? bytes) => bytes switch
     {
         null => null,
+        [0x30, 0x0a] => 0,
         [0x31, 0x0a] => 1,
         [0x32, 0x0a] => 2,
         [0x33, 0x0a] => 3,
-        _ => 0,
+        _ => UnknownScope,
     };
+
+    /// <summary>What <see cref="PtraceScopeValue"/> makes of a file that holds no value of Yama's.</summary>
+    internal const int UnknownScope = -1;
 
     /// <summary>
     /// D3: the own chain (this process's parent up to PID 1) and the session chain (the terminal's session leader up to PID

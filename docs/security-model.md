@@ -687,10 +687,11 @@ and `rule add` refuses a process without a terminal anyway. If an agent works in
   it work there and after a `rule add` (see above).
 - **When sudo starts the command in the background.** sudo's `exec_pty.c` backgrounds the command when sudo isn't its
   job's leader **and** its standard input isn't the terminal; also when sudo itself runs in the background, when its
-  standard input is a pipe or socket, and under `sudo -b`. So `env sudo …`, `nice sudo …`, a shell function or a script
-  run with the terminal on its standard input prompt normally, while `… &`, a pipeline, `sudo -b`, and a wrapper that
+  standard input **or output** is a pipe, when a sudo I/O plugin logs either of them while it isn't the terminal, and
+  under `sudo -b`. So `env sudo …`, `nice sudo …`, a shell function or a script run with the terminal on its standard
+  input and output prompt normally, while `… &`, a pipeline (`script.sh | cat` too), `sudo -b`, and a wrapper that
   isn't the leader and feeds standard input from a pipe or a file (`make`, `xargs`, `script.sh < file`) refuse. Running
-  `sudo tswap extract rule add …` at the shell prompt always works.
+  `sudo tswap extract rule add …` at the shell prompt, with no redirection, always works.
 - **sudo's I/O logging.** Where `log_input`, `log_output`, `log_ttyin` or `log_ttyout` is set in sudoers, sudo records the session,
   and with it the typed value and the record line that shows it; tswap can't prevent that. Leave them off for this
   command, or treat the I/O logs as holding the setting values typed.

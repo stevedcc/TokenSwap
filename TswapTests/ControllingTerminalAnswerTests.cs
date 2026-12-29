@@ -39,6 +39,19 @@ public sealed class ControllingTerminalAnswerTests : IDisposable
 
     private Pty Terminal => _pty ?? throw new InvalidOperationException("no pty on this OS");
 
+    /// <summary>What a descriptor of this process is open on (<c>/proc/self/fd</c>'s link); null when it isn't open.</summary>
+    private static string? FdTarget(int fd)
+    {
+        try
+        {
+            return new FileInfo($"/proc/self/fd/{fd}").LinkTarget;
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+    }
+
     private static uint Flag(byte[] t, int offset) => BitConverter.ToUInt32(t, offset);
 
     [LinuxFact]
@@ -94,6 +107,28 @@ public sealed class ControllingTerminalAnswerTests : IDisposable
         Assert.Equal(AnswerOutcome.EndOfInput, answer.Outcome);
         Assert.Null(answer.Line);
         TextAssert.Has(Terminal.Shown(Wait, PasteOff), PasteOff);
+    }
+
+    /// <summary>
+    /// #549: Ctrl+D in the middle of a line only hands over what was typed so far, so Enter still ends the line; a second
+    /// Ctrl+D ends it as Enter would. Either way the whole line is compared with the setting, never a part of it.
+    /// </summary>
+    [LinuxTheory]
+    [InlineData("abc\u0004\r")]
+    [InlineData("abc\u0004def\r")]
+    [InlineData("abc\u0004\u0004")]
+    public async Task EndOfInput_MidLine(string typed)
+    {
+        var calls = new ObservedTermios();
+        using var tty = ControllingTerminal.UnixTty.OpenPath(Terminal.TerminalPath, calls, foreground: () => true)!;
+
+        var read = Task.Run(() => tty.ReadAnswer(Prompt));
+        Assert.True(calls.FirstSet.Wait(Wait), "the read never set its terminal mode");
+        Terminal.Type(typed);
+
+        var answer = await read.WaitAsync(Wait);
+        Assert.Equal(AnswerOutcome.Line, answer.Outcome);
+        Assert.Equal(string.Concat(typed.Where(char.IsAsciiLetter)), Encoding.ASCII.GetString(answer.Line!));
     }
 
     [LinuxTheory]
@@ -239,7 +274,9 @@ public sealed class ControllingTerminalAnswerTests : IDisposable
             && shown.IndexOf(PasteOff, StringComparison.Ordinal) > on, "paste off after paste on");
         Assert.True(Flag(before, 0) == Flag(Terminal.Attr(), 0) && Flag(before, 12) == Flag(Terminal.Attr(), 12), "flags put back");
         Assert.Equal(2, calls.Pipe.Count);
-        Assert.All(calls.Pipe, fd => Assert.Equal(-1, fcntl(fd, FGetFd, 0)));
+        // #549: by the pipe's identity, not its number, which another thread may have been given meanwhile.
+        Assert.StartsWith("pipe:[", calls.PipeId, StringComparison.Ordinal);
+        Assert.All(calls.Pipe, fd => Assert.NotEqual(calls.PipeId, FdTarget(fd)));
     }
 
     [LinuxFact]
@@ -440,13 +477,18 @@ public sealed class ControllingTerminalAnswerTests : IDisposable
     {
         private readonly ControllingTerminal.UnixTty.IAnswerCalls _inner = ControllingTerminal.UnixTty.LibcAnswerCalls.Instance;
         public readonly List<int> Pipe = [];
+        /// <summary>The pipe behind both descriptors, <c>pipe:[inode]</c>.</summary>
+        public string? PipeId;
         public bool ThrowOnRead;
 
         public int Pipe2(Span<int> fds, int flags)
         {
             var result = _inner.Pipe2(fds, flags);
             if (result == 0)
+            {
                 Pipe.AddRange([fds[0], fds[1]]);
+                PipeId = FdTarget(fds[0]);
+            }
             return result;
         }
 
