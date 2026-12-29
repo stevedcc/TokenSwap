@@ -1314,8 +1314,9 @@ public class InlineCodeBlockTests
         "-e: 'wsl -e ./deploy.sh {{secret}}'. " + UnixWayOut;
 
     private const string WslUnknownReason =
-        "'wsl': an option this check doesn't know (wsl.exe matches its options exactly), so it can't tell what wsl " +
-        "runs. Give the command after -e: 'wsl -e ./deploy.sh {{secret}}'. " + UnixWayOut;
+        "'wsl': an option or a value this check doesn't know (wsl.exe matches its options exactly, and --shell-type takes " +
+        "login, standard or none), so it can't tell what wsl runs. Give the command after -e: " +
+        "'wsl -e ./deploy.sh {{secret}}'. " + UnixWayOut;
 
     /// <summary>
     /// wsl.exe compares its own words exactly: valued run options skip their value, <c>--shell-type</c> picks the mode,
@@ -1338,6 +1339,7 @@ public class InlineCodeBlockTests
     [InlineData(WslShell, "wsl", "--shell-type", "none", "--shell-type", "standard", "./x.sh", "{{x}}")]
     [InlineData(WslUnknown, "wsl", "-D", "Ubuntu", "-e", "./x.sh", "{{x}}")]
     [InlineData(WslUnknown, "wsl", "--shell-type", "bogus")]
+    [InlineData(WslUnknown, "wsl", "--shell-type")]
     [InlineData(WslInner, "wsl", "-e", "python3", "/dev/stdin")]
     [InlineData(WslInner, "wsl", "--shell-type", "none", "bash", "-c", "echo {{x}}")]
     [InlineData(WslInner, "wsl", "-e", "bash")]
@@ -1403,8 +1405,9 @@ public class InlineCodeBlockTests
             "'run ./script.sh {{secret}}' (the script reads the value as $1).",
             Validation.GetBlockedInvocation(["wsl", "./x.sh", "{{x}}"])?.Reason);
         Assert.Equal(
-            "'wsl': an option this check doesn't know (wsl.exe matches its options exactly), so it can't tell what wsl " +
-            "runs. Give the command after -e: 'wsl -e ./deploy.sh {{secret}}'. Put the commands in a script file and run " +
+            "'wsl': an option or a value this check doesn't know (wsl.exe matches its options exactly, and --shell-type " +
+            "takes login, standard or none), so it can't tell what wsl runs. Give the command after -e: " +
+            "'wsl -e ./deploy.sh {{secret}}'. Put the commands in a script file and run " +
             "that instead, e.g. 'run ./script.sh {{secret}}' (the script reads the value as $1).",
             Validation.GetBlockedInvocation(["wsl", "--exec=bash"])?.Reason);
     }

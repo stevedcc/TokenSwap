@@ -2008,7 +2008,7 @@ public static class Validation
         // Brief T51 Task 4 (#405): wsl by wsl.exe's own walk, terminal (A6): nothing below runs for wsl. Brief T65
         // (#448): wslg by wslg.exe's walk, the same way.
         if (program.Equals("wsl", StringComparison.OrdinalIgnoreCase) || program.Equals("wslg", StringComparison.OrdinalIgnoreCase))
-            return CheckWsl(program, args, word);
+            return CheckWsl(program, args, word ?? program);
 
         // sudo -s/-i run a shell (with any command through its -c), npx -c and flock -c run shell
         // code. Only the wrapper's own options count, before its command (sudo mv -i a b passes).
@@ -2154,8 +2154,9 @@ public static class Validation
         "'wsl -e ./deploy.sh {{secret}}'. " + WayOut;
 
     private const string WslUnknownReason =
-        "'wsl': an option this check doesn't know (wsl.exe matches its options exactly), so it can't tell what wsl runs. " +
-        "Give the command after -e: 'wsl -e ./deploy.sh {{secret}}'. " + WayOut;
+        "'wsl': an option or a value this check doesn't know (wsl.exe matches its options exactly, and --shell-type takes " +
+        "login, standard or none), so it can't tell what wsl runs. Give the command after -e: " +
+        "'wsl -e ./deploy.sh {{secret}}'. " + WayOut;
 
     private const string WslgShellModeReason =
         "'wslg' without --shell-type none runs its command line through the Linux shell (the user's login shell by " +
@@ -2194,17 +2195,18 @@ public static class Validation
     /// exec mode it runs the command directly, which is checked as what it runs. Brief T65 (#448): <c>wslg</c> by
     /// wslg.exe's walk (<c>WslgMain</c>, f753835d5464): <c>WslgValued</c>, <c>--shell-type</c> and <c>--</c>, any other
     /// <c>-</c> word unknown (it has no <c>-e</c>). For both, a valued option's value that is empty or holds white space
-    /// or a <c>"</c> is refused: wsl.exe reads its options' values only up to a space or tab and keeps quotes
-    /// (<c>ParseArgument</c>), taking what follows as its command line, so it can't be told which words it runs.
+    /// or a <c>"</c> is refused: wsl.exe and wslg.exe read a value other than <c>--cd</c>'s only up to its first space
+    /// or tab (<c>ParseArgument</c>) and take the rest as their command line, so it can't be told which words they run;
+    /// every such value is refused, by one rule, also where it would be read whole.
     /// </summary>
-    private static BlockedInvocation? CheckWsl(string program, List<string> args, string? word = null)
+    private static BlockedInvocation? CheckWsl(string program, List<string> args, string word)
     {
         var wslg = program.Equals("wslg", StringComparison.OrdinalIgnoreCase);
         // Code review r1 (MiMo Minor 2): a wslg word whose stem isn't wslg (wslg.exe.) starts wslg.exe, but its
         // dispatcher runs WslMain, so the shell-mode text is wsl's: its remedy (-e, which WslMain takes) is the one for
         // the shell-mode case. Code review r2 (MiMo Minor 1): the walk stays wslg's on purpose (fail closed), so -e
         // after such a word is still refused as unknown, an over-refusal declared in docs/security-model.md.
-        var wslgText = wslg && (word is null || WslStem(word).Equals("wslg", StringComparison.OrdinalIgnoreCase));
+        var wslgText = wslg && WslStem(word).Equals("wslg", StringComparison.OrdinalIgnoreCase);
         var walk = WalkWsl(program, args);
         if (walk.Ended)
             return walk.Verdict;
@@ -2290,7 +2292,8 @@ public static class Validation
     /// (code review r3: microsoft/STL <c>stl/inc/filesystem</c>, <c>_Parse_stem</c> and <c>_Find_extension</c>): the file
     /// name (after the last <c>\</c> or <c>/</c>, and after an <c>X:</c> drive), with an alternate data stream from its
     /// first <c>:</c> stripped ("strip alternate data streams in intra-filename decomposition"), then cut at its last
-    /// <c>.</c> unless that is its first character; <c>..</c> stays whole. <c>wslg.exe.</c> gives <c>wslg.exe</c>;
+    /// <c>.</c> unless that is its first character (the STL also keeps <c>..</c> whole, which is no <c>wslg</c>
+    /// word and never gets here). <c>wslg.exe.</c> gives <c>wslg.exe</c>;
     /// <c>wslg.</c>, <c>wslg.exe:x</c> and <c>wslg.exe:x.y</c> give <c>wslg</c>.
     /// </summary>
     private static string WslStem(string word)
@@ -2299,8 +2302,6 @@ public static class Validation
         name = name[(name.LastIndexOfAny(['\\', '/']) + 1)..];
         if (name.IndexOf(':') is var colon and >= 0)
             name = name[..colon];
-        if (name == "..")
-            return name;
         var dot = name.LastIndexOf('.');
         return dot > 0 ? name[..dot] : name;
     }

@@ -60,8 +60,8 @@ public class FingerprintStreamMatcherTests
     /// <summary>
     /// Code review r1 (MiMo Minor 7): a short value (whole-token matching) ending in <c>\r</c>, printed with <c>\n</c> and
     /// a word right after it. The unfolded view's hit <c>ab</c> (delimited by the line feed) and the <c>\r</c> view's
-    /// <c>ab\n</c> (not delimited: <c>q</c> follows) share a start; the per-start deduplication keeps the earlier view's
-    /// before the whole-token filter runs, so the value is masked and the line feed kept.
+    /// <c>ab\n</c> (delimited too: an end in a line feed constrains nothing) share a start; the per-start deduplication
+    /// keeps the earlier view's, so the line feed isn't masked with the value (<c>x [REDACTED: s]q</c> otherwise).
     /// </summary>
     [Fact]
     public void Matcher_AShortValueEndingInACr_PrintedWithLfBeforeAWord_Masked()

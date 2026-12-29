@@ -38,15 +38,17 @@ public sealed class BrokerTotpTests : IDisposable
 
     [UnixTheory("the broker is Unix-only (Unix sockets and kernel peer credentials)")]
     [MemberData(nameof(OtpauthValues))]
-    public void Route_Template_AndSshKey_RefuseAnOtpauthRecord_AndStillServeAPlainOne(string value)
+    public void Route_Template_AndSshKey_RefuseAnOtpauthRecord_AndStillServeAPlainOne(string value) => AssertRefused(value, Refusal);
+
+    private void AssertRefused(string value, string refusal)
     {
         var store = Vault(value);
         var source = new VaultBrokerSecretSource(store, Unlocker());
         var keys = new VaultSshKeySource(store, Unlocker());
 
-        Assert.Equal(Refusal, Assert.Throws<BrokerSecretException>(() => source.Read("t")).Message);
-        Assert.Equal(Refusal, Assert.Throws<BrokerSecretException>(() => source.ReadMany(["plain", "t"])).Message);
-        Assert.Equal(Refusal, Assert.Throws<BrokerSecretException>(() => keys.ReadKey("t")).Message);
+        Assert.Equal(refusal, Assert.Throws<BrokerSecretException>(() => source.Read("t")).Message);
+        Assert.Equal(refusal, Assert.Throws<BrokerSecretException>(() => source.ReadMany(["plain", "t"])).Message);
+        Assert.Equal(refusal, Assert.Throws<BrokerSecretException>(() => keys.ReadKey("t")).Message);
 
         using (var plain = source.Read("plain"))
             Assert.Equal("plain-value", Encoding.UTF8.GetString(plain.Value));
@@ -60,7 +62,8 @@ public sealed class BrokerTotpTests : IDisposable
     /// <summary>Brief T65 (#436): an authenticator export link is refused as every otpauth record is.</summary>
     [UnixFact("the broker is Unix-only (Unix sockets and kernel peer credentials)")]
     public void Broker_RefusesAnExportLink() =>
-        Route_Template_AndSshKey_RefuseAnOtpauthRecord_AndStillServeAPlainOne(ExportLinkTests.Link);
+        AssertRefused(ExportLinkTests.Link,
+            "secret 't' is an authenticator export link (otpauth-migration:), which holds the seeds of several accounts; the broker doesn't hand out TOTP seeds");
 
     [Theory]
     [InlineData("otpauth:", true)]
@@ -79,5 +82,6 @@ public sealed class BrokerTotpTests : IDisposable
     {
         Assert.Equal(expected, TswapCore.Totp.OtpAuthUri.IsOtpAuth(value));
         Assert.Equal(expected, TswapCore.Totp.OtpAuthUri.IsOtpAuth(Encoding.UTF8.GetBytes(value)));
+        Assert.Equal(TswapCore.Totp.OtpAuthUri.IsExportLink(value), TswapCore.Totp.OtpAuthUri.IsExportLink(Encoding.UTF8.GetBytes(value)));
     }
 }

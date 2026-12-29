@@ -78,7 +78,10 @@ public sealed class ExportLinkTests : IDisposable
         return System.Text.RegularExpressions.Regex.Match(line, @"(?: \[[^\]]*\])*$").Value;
     }
 
-    private const string RotateRefusal = "'t' holds a TOTP seed, which comes from the issuer";
+    private const string RotateRefusal = 
+        "'t' holds an authenticator export link (otpauth-migration:), which holds the seeds of several accounts: 'rotate' would " +
+        "replace it with a random value. Store each account's otpauth://totp/ URI on its own, with " +
+        "'<source> | tswap ingest <name>', or put one of them in its place with '<source> | tswap ingest --rotate t'.";
 
     [Fact]
     public void ExportLink_InEveryForm_IsRefused()

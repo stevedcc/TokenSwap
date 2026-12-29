@@ -168,8 +168,9 @@ internal static class UnlockedVaultRead
         // Brief T58 (D8): the broker hands out neither a TOTP seed nor a code.
         if (TswapCore.Totp.OtpAuthUri.IsOtpAuth(value))
         {
+            var exportLink = TswapCore.Totp.OtpAuthUri.IsExportLink(value);
             CryptographicOperations.ZeroMemory(value);
-            throw new BrokerSecretException(TswapCore.Totp.OtpAuthUri.BrokerRefusal(secretName));
+            throw new BrokerSecretException(TswapCore.Totp.OtpAuthUri.BrokerRefusal(secretName, exportLink));
         }
         return value;
     }

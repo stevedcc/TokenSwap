@@ -110,6 +110,12 @@ public sealed class RotateCommand : ICliCommand
             return;
         try
         {
+            // #454: an export link is no seed, and its accounts belong in secrets of their own.
+            if (TswapCore.Totp.OtpAuthUri.IsExportLink(value))
+                throw new TswapException(
+                    $"'{name}' holds {TswapCore.Totp.OtpAuthUri.ExportLinkText}: 'rotate' would replace it with a random value. " +
+                    $"Store each account's otpauth://totp/ URI on its own, with '<source> | {ctx.Prefix} ingest <name>', " +
+                    $"or put one of them in its place with '<source> | {ctx.Prefix} ingest --rotate {name}'.");
             if (TswapCore.Totp.ValueKinds.Classify(value) != TswapCore.Totp.ValueKind.None)
                 throw new TswapException(
                     $"'{name}' holds a TOTP seed, which comes from the issuer: 'rotate' would replace it with a random value. " +
