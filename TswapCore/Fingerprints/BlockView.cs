@@ -8,7 +8,7 @@ namespace TswapCore.Fingerprints;
 /// </summary>
 /// <remarks>
 /// A <em>group</em> is consecutive lines indented at least that far, blank ones included. Only a group with a line indented
-/// further is read: in any other the lines have no indentation of their own (<see cref="FoldReading.Literal"/>).
+/// further, or whose text begins with a tab, is read: in any other the lines have no indentation of their own (<see cref="FoldReading.Literal"/>).
 /// </remarks>
 public static class BlockView
 {
@@ -73,13 +73,17 @@ public static class BlockView
             for (; i < lines.Count && Belongs(lines[i], indent); i++)
             {
                 begins |= !lines[i].IsBlank && lines[i].Indent == indent;
-                deeper |= lines[i].Indent > indent;
+                deeper |= lines[i].Indent > indent || (!lines[i].IsBlank && text[lines[i].Content] == '\t');
             }
             if (begins && deeper)
                 groups.Add(new(first, i - 1));
         }
         return groups;
     }
+
+    /// <summary>Whether the line that ends <paramref name="text"/> is the header of a block indented by <paramref name="indent"/>, by its digit.</summary>
+    public static bool EndsInHeader(ReadOnlySpan<char> text, int indent) =>
+        HeaderIndentations(text[(text.LastIndexOfAny('\r', '\n') + 1)..]).Contains(indent);
 
     private static bool Belongs(Line line, int indent) => line.Indent <= FoldView.RunLimit && (line.IsBlank || line.Indent >= indent);
 
@@ -110,8 +114,10 @@ public static class BlockView
         var start = text.LastIndexOfAny('\r', '\n') + 1;
         var before = text[..start].TrimEnd(" \r\n");
         var header = before[(before.LastIndexOfAny('\r', '\n') + 1)..];
-        return HeaderIndentations(header).Count > 0 && text.Length - before.Length <= FoldView.RunLimit
-            ? string.Concat(Shorten(header), text[before.Length..start], Shorten(text[start..]))
+        // White space a header's line ends in makes no difference: from its line break on.
+        var gap = before.Length + Math.Max(0, text[before.Length..].IndexOfAny('\r', '\n'));
+        return HeaderIndentations(header).Count > 0 && text.Length - gap <= FoldView.RunLimit
+            ? string.Concat(Shorten(header).TrimEnd(' '), text[gap..start], Shorten(text[start..]))
             : Shorten(text[start..]);
     }
 
@@ -125,7 +131,7 @@ public static class BlockView
         if (content.ContainsAny('\r', '\n'))
             return Head(text);
         var line = Shorten(text[start..]);
-        return start - content.Length > FoldView.RunLimit ? line
+        return start - content.Length - text[content.Length..].IndexOfAny('\r', '\n') > FoldView.RunLimit ? line
             : Head(string.Concat(before, content.IsEmpty ? "" : Piece(content), text[content.Length..start], line));
     }
 
@@ -138,7 +144,7 @@ public static class BlockView
         const int Beginning = FoldView.RunLimit + 64, End = 64;
         if (text.Length <= Beginning + End)
             return text.ToString();
-        return string.Concat(text[..Beginning], text[Beginning..^End].Contains(" #", StringComparison.Ordinal) ? " #" : "x", text[^End..]);
+        return string.Concat(text[..Beginning], Comment(text[Beginning..^End]) >= 0 ? " #" : "x", text[^End..]);
     }
 
     /// <summary>The line's spaces and <c>- </c>s, one character for its key or text, and what may be the beginning of a header's end.</summary>
@@ -158,16 +164,31 @@ public static class BlockView
         if (from == line.Length || line[from..] is "-")
             return line.ToString();
         var rest = line[from..];
-        var comment = rest.IndexOf(" #");
-        var end = comment < 0 ? rest : rest[..comment];
+        var comment = Comment(rest);
+        var end = (comment < 0 ? rest : rest[..comment]).TrimEnd(" \t");
         var mark = end.LastIndexOfAny('|', '>');
-        var tail = mark >= 0 && end.Length - mark <= HeaderEnd && end[(mark + 1)..].IndexOfAnyExcept("+-123456789 ") < 0 ? end[mark..] : "";
+        var tail = mark >= 0 && end.Length - mark <= HeaderEnd && end[(mark + 1)..].IndexOfAnyExcept("+-123456789") < 0 ? end[mark..] : "";
         // At a mark that begins the text (- |2-) nothing stands before it.
-        return string.Concat(line[..from], mark == 0 && tail.Length > 0 ? "" : rest[0] == '#' ? "#" : "x", tail, comment < 0 ? rest[^1] == ' ' && tail.Length == 0 ? " " : "" : " #");
+        return string.Concat(line[..from], mark == 0 && tail.Length > 0 ? "" : rest[0] == '#' ? "#" : "x", tail, comment >= 0 ? " #" : rest[^1] is ' ' or '\t' ? " " : "");
     }
 
-    /// <summary>More than a mark, a sign, a digit, a sign and a few spaces.</summary>
-    private const int HeaderEnd = 16;
+    /// <summary>A mark, a digit and a sign, and one more.</summary>
+    private const int HeaderEnd = 4;
+
+    /// <summary>Where a comment begins, at the space or tab before its <c>#</c>, or -1.</summary>
+    private static int Comment(ReadOnlySpan<char> line)
+    {
+        for (var from = 1; from < line.Length;)
+        {
+            var at = line[from..].IndexOf('#');
+            if (at < 0)
+                return -1;
+            if (line[from + at - 1] is ' ' or '\t')
+                return from + at - 1;
+            from += at + 1;
+        }
+        return -1;
+    }
 
     /// <summary>
     /// The indentations the block after <paramref name="line"/> may have by its header's digit: counted from the line's own
@@ -177,9 +198,9 @@ public static class BlockView
     {
         List<int> result = [];
         var end = line.Length;
-        if (line.IndexOf(" #") is var comment and >= 0)
+        if (Comment(line) is var comment and >= 0)
             end = comment;
-        var header = line[..end].TrimEnd(' ');
+        var header = line[..end].TrimEnd(" \t");
         if (header.Length < 2)
             return result;
         // The mark, then the digit, with a + or - on either side of it or none.

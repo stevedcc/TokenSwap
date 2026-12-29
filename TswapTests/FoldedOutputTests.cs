@@ -232,7 +232,12 @@ public sealed class FoldedOutputTests : IDisposable
         { "the first line has some", "  Qz7v:\n    Mid: 1\nlast Wq9End", "k:\n  in:\n  - p: |2-\n        Qz7v:\n          Mid: 1\n      last Wq9End\n    q: 2\n", "k:\n  in:\n  - p: |2-\n      [REDACTED: v]\n    q: 2\n" },
         { "every line has some", "  Qz7v:\n    Mid: 1\n   Wq9End", "k:\n  in:\n  - p: |2-\n        Qz7v:\n          Mid: 1\n         Wq9End\n    q: 2\n", "k:\n  in:\n  - p: |2-\n      [REDACTED: v]\n    q: 2\n" },
         { "every line has some, go-yaml v3", "  Qz7v:\n   Wq9End", "k:\n    in:\n        - p: |4-\n              Qz7v:\n               Wq9End\n          q: 2\n", "k:\n    in:\n        - p: |4-\n            [REDACTED: v]\n          q: 2\n" },
-        { "every line has some, a sequence in a sequence", "  Qz7v:\n   Wq9End", "- - |-2 # note\n      Qz7v:\n       Wq9End\nz\n", "- - |-2 # note\n    [REDACTED: v]\nz\n" },
+        { "every line has some, a sequence in a sequence", "  Qz7v:\n   Wq9End", "- - |-2 # note\n      Qz7v:\n       Wq9End\n---\nz\n", "- - |-2 # note\n    [REDACTED: v]\n---\nz\n" },
+        { "a tab before the comment", "  Qz7v:\n   Wq9End", "k: |2-\t# note\n    Qz7v:\n     Wq9End\nz: 1\n", "k: |2-\t# note\n  [REDACTED: v]\nz: 1\n" },
+        { "many spaces after the header", "  Qz7v:\n   Wq9End", "k: |2-                    \n    Qz7v:\n     Wq9End\nz: 1\n", "k: |2-                    \n  [REDACTED: v]\nz: 1\n" },
+        { "a tab first", "\tQz7v:\n  Wq9End", "k: |-\n  \tQz7v:\n    Wq9End\nz: 1\n", "k: |-\n  [REDACTED: v]\nz: 1\n" },
+        { "a tab first, no line further in", "\tQz7v:\n\tWq9End", "k: |-\n  \tQz7v:\n  \tWq9End\nz: 1\n", "k: |-\n  [REDACTED: v]\nz: 1\n" },
+        { "a first line of spaces", "  \n  Qz7v:\n   Wq9End", "k: |2-\n    \n    Qz7v:\n     Wq9End\nz: 1\n", "k: |2-\n  [REDACTED: v]\nz: 1\n" },
         { "it begins with a line feed", "\n  Qz7v:\n Mid\nWq9End", "k: |2-\n\n    Qz7v:\n   Mid\n  Wq9End\nz: 1\n", "k: |2-\n[REDACTED: v]\nz: 1\n" },
     };
 
@@ -293,16 +298,30 @@ public sealed class FoldedOutputTests : IDisposable
     {
         foreach (var text in new[]
                  {
-                     "a: 1\n  - - key: |2- # why\n\n      x", "k: |+3\n", "k:  >1+   \n    ", "- |2\n   ", "a #b |2\n  c", "  -x |2-\n -", "a|b|2-\n ", "x # y # |3\n  ",
+                     "a: 1\n  - - key: |2- # why\n\n      x", "k: |+3\n", "k:  >1+   \n    ", "- |2\n   ", "a #b |2\n  c", "  -x |2-\n -", "a|b|2-\n ", "k: |2-                    \n ", "k: |2\t# x\n ", "k:\t|2 \t x\n ", "k: x\t#|2\n ", "k: |2 -\n ", "- |2- x # |3\n ", "x # y # |3\n  ",
                      "a-\n  x\n", "--\n+x", "1+\n", " -\n -", "+\n-\n+-", "|-\n |", "2\n-2\n", "a: -\n  +-",
-                     new string(' ', 400) + "k: |2\n   ", "k: |2\n" + new string('\n', 300) + "  ", new string('k', 3000) + ": |2-\n   ",
+                     new string(' ', 400) + "k: |2\n   ", "k: |2\n" + new string('\n', 300) + "  ", new string('k', 3000) + ": |2-\n   ", "k: |2-" + new string(' ', 300) + "\n  ", "k: |2-" + new string(' ', 300) + "\n \n  ",
                  })
         {
             var whole = BlockView.Head(text);
             for (var a = 0; a <= text.Length; a++)
-                Assert.True(whole == BlockView.Head(BlockView.Head(text.AsSpan(0, a)), text.AsSpan(a)), $"cut at {a}");
+                Assert.True(whole == BlockView.Head(BlockView.Head(text.AsSpan(0, a)), text.AsSpan(a)), $"{text.Trim()}: cut at {a}");
             if (text.Length < 100)
                 Assert.Equal(whole, text.Aggregate("", (head, c) => BlockView.Head(head, [c])));
+        }
+    }
+
+    /// <summary>The same for random texts of the characters a header is made of.</summary>
+    [Fact]
+    public void Head_OfRandomText_IsTheSameHoweverItWasCut()
+    {
+        var random = new Random(672);
+        for (var n = 0; n < 20_000; n++)
+        {
+            var text = string.Concat(Enumerable.Range(0, random.Next(1, 24)).Select(_ => " -#|>+129k:x\r\n\t \n -"[random.Next(19)]));
+            var whole = BlockView.Head(text);
+            for (var a = 0; a <= text.Length; a++)
+                Assert.True(whole == BlockView.Head(BlockView.Head(text.AsSpan(0, a)), text.AsSpan(a)), $"text {n}, {text.Replace("\n", "\\n").Replace("\r", "\\r").Replace("\t", "\\t")}: cut at {a}");
         }
     }
 

@@ -696,6 +696,9 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         using var pooled = new PooledView(text.Length + 1);
         foreach (var indent in BlockView.Indentations(text, lines))
         {
+            // White space right after a header may be a value's first, more of it in the text to come.
+            if (trailing < text.Length && BlockView.EndsInHeader(text[..trailing], indent))
+                pending = Math.Min(pending, Math.Max(0, trailing - head.Length));
             var groups = BlockView.Groups(text, lines, indent);
             if (groups.Count == 0 || groups[^1].Last != lines.Count - 1)
                 continue; // the text to come can't go on with it
