@@ -616,7 +616,8 @@ Residual risks, stated:
   operator typed that exact spelling at `rule add`;
 - **a field outlives its entry.** Removing the entry stops future attaching, and the next run suggests the setting
   again and leaves it in the file, but the field written earlier keeps it: tswap can't take back what a field has
-  already shown. The field keeps the value in plain sight until you unset it (`tswap field unset NAME FIELD`); if the
+  already shown. The field keeps the value in plain sight until you unset it (`tswap field unset NAME FIELD`), and its
+  history keeps it after that (`tswap field show NAME --history` prints it), so treat the value as exposed; if the
   setting is then stored as a secret (`--convert`), the field shows a stored secret's value. The same follows whenever
   a later run stops attaching the value while the field stays: after a clone moves without `rule move` (the entry no
   longer matches), or on a machine where the operator rules aren't applied (Windows, or an unverified or ignored rules

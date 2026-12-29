@@ -470,8 +470,7 @@ public sealed class ExtractJsonRealRunInvariantTests
             yield break;
         foreach (var form in OutputRedaction.Forms(value).Where(x => x.Length >= 4))
             yield return form;
-        if (UnicodeText.FindLoneSurrogate(value) is null)
-            yield return JsonEncodedText.Encode(value).ToString();
+        yield return ExtractVaultTests.JsonForm(value);
         foreach (var upper in new[] { true, false })
             yield return string.Concat(value.Select(ch => Hex(ch, upper)));
     }

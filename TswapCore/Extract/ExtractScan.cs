@@ -149,6 +149,9 @@ public sealed record ExtractNote(ScannedFile File, int? Line, RedactedText KeyPa
     /// <summary>Brief B3b (#171), D5.8: a field note's field name (rendered).</summary>
     public RedactedText? Field { get; init; }
 
+    /// <summary>A field note's item, by its scalar: on a one-line document its line doesn't tell it from another's (#544).</summary>
+    internal ScannedScalar? Scalar { get; init; }
+
     /// <summary>Brief B3b (#171), D5.8: a <c>field-kept</c> note's existing label (rendered), or null for none.</summary>
     public RedactedText? Label { get; init; }
 
@@ -421,8 +424,7 @@ public static class ExtractScan
                 {
                     // The first pass's notes of the items it reverted say why (the second pass no longer sees them as attached).
                     var reverted = attach.Reverted;
-                    var whyReverted = attach.Notes.Where(n => reverted.Any(r => r.File.Entry == n.File.Entry && r.Line == n.Line
-                        && r.Document == n.Document && r.Duplicate == n.Duplicate)).ToList();
+                    var whyReverted = attach.Notes.Where(n => reverted.Any(r => ReferenceEquals(r.Scalar, n.Scalar))).ToList();
                     var first = planned;
                     planned = null;
                     first.Dispose();

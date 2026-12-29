@@ -104,7 +104,7 @@ public sealed class AttachRunTests : IDisposable
         Assert.Contains(AttachedLine, run.Out);
         Assert.Contains("      attached to a-token as field token_url\n", run.Out);
         Assert.True(Text(f).EndsWith("\ntoken_url: " + Url + "\n", StringComparison.Ordinal), "the span changed");
-        Assert.DoesNotContain("q9z-secret-1", Text(f));
+        Assert.True(!Text(f).Contains("q9z-secret-1", StringComparison.Ordinal), "the token is still in the file");
         Assert.DoesNotContain("a-token_url", Names(f));
         Assert.True(Field(f, "a-token", "token_url") == Url, "the field holds another value");
         Assert.Equal(Label, Assert.Single(History(f, "a-token", "token_url")).GetProperty("by").GetString());
@@ -481,6 +481,33 @@ public sealed class AttachRunTests : IDisposable
         Assert.True(items.All(i => i.GetProperty("action").GetString() != "would-attach"), "a would-attach item");
         NoValue(run, "no would attach", "q9z-secret-1");
         NoValue(json, "no would attach (json)", "q9z-secret-1");
+    }
+
+    /// <summary>
+    /// #544: on one line, a setting that attaches to one secret and is kept off another has its note once, though a second
+    /// setting on that line reverts (the first pass's notes were found again by line, not by item).
+    /// </summary>
+    [UnixFact(Unix)]
+    public void OneLine_EachNoteOnce()
+    {
+        using var f = new ScanFixture();
+        foreach (var (name, value) in new[] { ("kept-a", "q9z-secret-2"), ("kept-b", "q9z-secret-3") })
+        {
+            f.Machine.Ok(value, "ingest", name);
+            f.Machine.Ok("", "field", "set", name, "token_url=https://old.example.com/x");
+        }
+        const string OtherId = "fedcba9876543210";
+        const string OtherUrl = "https://login.example.org/token";
+        f.Rules.WithFile($"{{\"attach_settings\": [{EntryJson(f, Url, "o.token_url@1", "a.json")}, {EntryJson(f, OtherUrl, "p.token_url@1", "a.json", OtherId)}]}}");
+        f.Write("a.json", $"{{\"o\": {{\"token\": \"q9z-secret-1\", \"token_password\": \"q9z-secret-2\", \"token_url\": \"{Url}\"}}, "
+            + $"\"p\": {{\"token\": \"q9z-secret-3\", \"token_url\": \"{OtherUrl}\"}}}}\n");
+
+        var report = Json(f, "a.json");
+
+        Assert.Single(ItemsAt(report, "o.token_url"), i => i.GetProperty("action").GetString() == "attached");
+        Assert.Equal(["o.token_url kept-a", "p.token_url kept-b"], report.GetProperty("notes").EnumerateArray()
+            .Where(n => n.GetProperty("code").GetString() == "field-kept")
+            .Select(n => n.GetProperty("keyPath").GetString() + " " + n.GetProperty("name").GetString()).Order(StringComparer.Ordinal));
     }
 
     [UnixFact(Unix)]

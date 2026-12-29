@@ -183,7 +183,7 @@ public sealed class ExtractRealRunInvariantTests
             yield break;
         foreach (var form in OutputRedaction.Forms(value).Where(x => x.Length >= 4))
             yield return form;
-        yield return JsonEncodedText.Encode(value).ToString();
+        yield return ExtractVaultTests.JsonForm(value);
     }
 
     private sealed class Floors

@@ -80,7 +80,7 @@ internal static class AttachFields
                 var recordName = target.SecretName!;
                 void Note(string code, RedactedText? label = null) =>
                     result.Notes.Add(new ExtractNote(item.File, item.Line, item.KeyPathText, item.Document, item.Duplicate, code, null)
-                        { Code = code, Name = target.Name, Field = field, Label = label });
+                        { Code = code, Name = target.Name, Field = field, Label = label, Scalar = item.Scalar });
 
                 // D5.3: the attachment's own checks, each dropping this attachment only.
                 if (FieldRules.ValidateName(fieldName) is not null)
@@ -152,7 +152,8 @@ internal static class AttachFields
                 mine.RemoveAt(mine.Count - 1);
                 pending.Remove(dropped);
                 result.Notes.Add(new ExtractNote(dropped.Item.File, dropped.Item.Line, dropped.Item.KeyPathText, dropped.Item.Document,
-                    dropped.Item.Duplicate, FieldSkippedCap, null) { Code = FieldSkippedCap, Name = dropped.Target.Name, Field = dropped.Field });
+                    dropped.Item.Duplicate, FieldSkippedCap, null)
+                    { Code = FieldSkippedCap, Name = dropped.Target.Name, Field = dropped.Field, Scalar = dropped.Item.Scalar });
             }
         }
 

@@ -21,8 +21,8 @@ public sealed class ExtractVaultTests
     {
         foreach (var v in values)
         {
-            // PR #530 r1: and the value as --json escapes it (r2: a value with a lone surrogate has no JSON form; skipped).
-            foreach (var form in new[] { v, Convert.ToBase64String(Encoding.UTF8.GetBytes(v)), JsonForm(v) }.OfType<string>())
+            // PR #530 r1: and the value as --json escapes it (#535: one with a lone surrogate too).
+            foreach (var form in new[] { v, Convert.ToBase64String(Encoding.UTF8.GetBytes(v)), JsonForm(v) })
             {
                 Assert.True(!run.Out.Contains(form, StringComparison.Ordinal), row + ": stdout holds a value");
                 Assert.True(!run.Err.Contains(form, StringComparison.Ordinal), row + ": stderr holds a value");
@@ -30,18 +30,8 @@ public sealed class ExtractVaultTests
         }
     }
 
-    /// <summary>The value as --json escapes it, or null for an ill-formed string (a lone surrogate) that has none.</summary>
-    private static string? JsonForm(string value)
-    {
-        try
-        {
-            return JsonEncodedText.Encode(value).ToString();
-        }
-        catch (ArgumentException)
-        {
-            return null;
-        }
-    }
+    /// <summary>The value as --json writes it (#535: a lone surrogate, which no encoder takes, as the serialiser puts it).</summary>
+    internal static string JsonForm(string value) => JsonSerializer.Serialize(value)[1..^1];
 
     /// <summary>
     /// I4 over every output of a row (PR #530 r1, MiMo I3): a dry run's text and its --json, stdout and stderr each.
@@ -52,12 +42,13 @@ public sealed class ExtractVaultTests
         NoValue(f.Run(["--dry-run", "--json", .. paths]), row + " (json)", values);
     }
 
-    /// <summary>PR #530 r2 (MiMo): I4's check takes a value with a lone surrogate (no JSON form) without throwing.</summary>
+    /// <summary>PR #530 r2 (MiMo): I4's check takes a value with a lone surrogate, and finds it as --json writes it (#535).</summary>
     [Fact]
     public void NoValue_TakesALoneSurrogate()
     {
         NoValue((0, "clean", "clean"), "lone surrogate", "ab\uD800cdef");
         Assert.Throws<Xunit.Sdk.TrueException>(() => NoValue((0, "x ab\uD800cdef y", ""), "lone surrogate", "ab\uD800cdef"));
+        Assert.Throws<Xunit.Sdk.TrueException>(() => NoValue((0, JsonSerializer.Serialize(new { v = "x ab\uD800cdef y" }), ""), "lone surrogate", "ab\uD800cdef"));
     }
 
     /// <summary>Records the first time each named seam fires, in order.</summary>

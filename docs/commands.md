@@ -215,8 +215,8 @@ refusal by content comes after the vault is unlocked (a key touch, PIN or passwo
 
 What to do instead, as the message says: if a program reads the file as JSON or XML, keep the secret out of it and pass
 the value with `tswap run … {{name}}` (as an argument or an environment variable); for a JSON refusal by content, a
-YAML file is given a name ending in `.yaml` or `.yml`. A marker form for JSON is tracked in
-[#171](https://github.com/stevedcc/TokenSwap/issues/171). There is no option to override a refusal.
+YAML file is given a name ending in `.yaml` or `.yml`. `tocomment` writes no JSON marker;
+[`extract`](#finding-secrets-in-config-files-extract) does, and `apply` fills it. There is no option to override a refusal.
 
 Known gaps, processed as before: JSON- or XML-family text whose first significant character is none of `{`, `[`,
 U+001E or `<` and an XML start, in a file whose name has no listed part, such as a JSON template starting with
@@ -1564,7 +1564,8 @@ don't attach:
 A setting whose attachments were all dropped stays in the file, suggested, not stored (a stored value, such as one on a
 marker-text line, keeps its stored outcome); one with an attachment left stays
 attached to the secrets that took it. A stored value that begins inside an attached value (a match across tokens)
-withdraws the attachment: the value is left in place as `elsewhere`. The real summary adds `, N kept as settings`
+withdraws the attachment: the value is left in place as `elsewhere` (exit 3). A dry run can't foresee that and prints
+`would attach`. The real summary adds `, N kept as settings`
 after the converted count when a setting was attached. In `--json`, each attachment is an item with `action`
 `attached`, `name` the secret and `field`; the value's own item isn't listed. Field notes carry their `code`, `name`,
 `field` and, for `field-kept`, `label`. Removing an entry stops it attaching, but the field it wrote stays until you

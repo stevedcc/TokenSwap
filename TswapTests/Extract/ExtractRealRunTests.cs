@@ -235,15 +235,6 @@ public sealed class ExtractRealRunTests : IDisposable
 
     private static (uint Gid, UnixFileMode Mode) Stat(string path) => UnixStat.Of(path)!.Value;
 
-    private static uint[] Groups()
-    {
-        var psi = new ProcessStartInfo("id", "-G") { RedirectStandardOutput = true };
-        using var p = Process.Start(psi)!;
-        var text = p.StandardOutput.ReadToEnd();
-        p.WaitForExit();
-        return [.. text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(uint.Parse)];
-    }
-
     private static void Chgrp(string path, uint gid)
     {
         using var p = Process.Start(new ProcessStartInfo("chgrp", [gid.ToString(System.Globalization.CultureInfo.InvariantCulture), path]))!;
@@ -284,8 +275,6 @@ public sealed class ExtractRealRunTests : IDisposable
     [UnixFact]
     public void ModeKept()
     {
-        if (OperatingSystem.IsWindows())
-            return;
         using var f = new ScanFixture();
         var path = f.Write("a.yaml", "password: " + Pw + "\n");
         File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead);

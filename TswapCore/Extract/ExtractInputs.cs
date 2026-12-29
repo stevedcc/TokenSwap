@@ -77,6 +77,9 @@ public sealed record InputEntry(string FullPath, string DisplayPath, string? Rea
 
     public bool Read => Reason is null && Result is { Failure: null };
 
+    /// <summary>By the path alone: an entry is a dictionary key, and the texts it holds (megabytes) would be hashed at every lookup.</summary>
+    public override int GetHashCode() => string.GetHashCode(FullPath, StringComparison.Ordinal);
+
     public override string ToString() =>
         $"InputEntry({(IsFolder ? "folder" : "file")}, {Reason ?? (Result?.Failure is { } f ? f.ToString() : "read")})";
 }

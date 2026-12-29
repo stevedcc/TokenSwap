@@ -182,6 +182,7 @@ public sealed class ExtractPlanTests
             Assert.Equal("", plan.Run.Out);
             Assert.Contains(ExtractPlan.VerifyFailed("a.yaml"), plan.Run.Err);
             Assert.DoesNotContain("style-not-exact", plan.Run.Err);
+            Assert.DoesNotContain("not found (line 1)", plan.Run.Err);
         }
         finally
         {
