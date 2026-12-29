@@ -348,6 +348,8 @@ public class BrokerSandboxTests(ITestOutputHelper output) : IDisposable
         {
             var script = _bed.Script($$"""
                 /usr/bin/sleep 30 & p=$!
+                # Until the exec, the child is still a copy of bash, with its descriptor 255 (this script, close-on-exec).
+                until [ "$(cat /proc/$p/comm)" = sleep ]; do sleep 0.01; done
                 ls /proc/$p/fd | sort -n | tr '\n' ' '; echo
                 kill $p
                 touch {{_bed.Out}}/ready

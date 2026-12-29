@@ -188,6 +188,11 @@ Brief T74 (#498, #499). What protects a machine's slot request between `slot req
   folder) whose key check doesn't match the `K_v` it unwrapped, before it writes anything. The slot
   list is taken as it comes, so `slot accept` prints how many slots this copy's keyring has now and
   warns when no recovery slot is among them: a list edited on the way could drop it.
+- **The vault a request is for.** A request for a password slot names the vault whose `vault-password`
+  file it read, and `slot approve` refuses it on a machine of another vault, before the unlock. A
+  request without the password names none: it can be accepted into any vault's folder. `slot accept`
+  refuses an approve file of another vault than its target folder's, before it uses the hardware or
+  writes anything.
 - **The password at accept.** A password slot's `slot accept` can no longer check the password against
   the vault's verifier before the device sees it: the verifier needs `K_v`, and `K_v` now needs the
   unsealed key. A mistyped password at accept therefore counts once against a TPM's dictionary-attack
