@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Numerics;
 using System.Security.Cryptography;
 
 namespace TswapCore.Fingerprints;
@@ -201,7 +202,7 @@ public sealed class FingerprintScanner
 
     /// <summary>
     /// What one scan of a stream leaves for the next: the window, its prefix hashes and whitespace
-    /// counts, its hits (after the per-start deduplication, before the whole-token filter, each with its view and entry length), and the pending
+    /// counts, its hits (every view's, before the per-start deduplication and the whole-token filter, each with its view and entry length), and the pending
     /// point <see cref="PendingFrom(ReadOnlySpan{char}, ScanState?)"/> returned for it. A streaming redactor's next
     /// window usually starts with a part of it (its held end); what the two have in common (compared as text; without a
     /// trailing <c>\r</c>) is neither hashed nor scanned again, but for its last <see cref="MaxRawLength"/> characters (#547). Not thread-safe: one per stream (the stream matcher keeps one per thread).
@@ -328,32 +329,27 @@ public sealed class FingerprintScanner
             if (_freeShapes.Length > 0)
             {
                 found.View = 0;
-                ScanFree(text, prefix, counts!, b, from, carried, rawStart: null, rawEnd: null, found);
+                Span<ulong> powers = _freeShapes.Length <= 64 ? stackalloc ulong[_freeShapes.Length] : new ulong[_freeShapes.Length];
+                for (var k = 0; k < powers.Length; k++)
+                    powers[k] = RollingHash.Power(b, _freeShapes[k].Length);
+                ScanFree(text, prefix, counts!, powers, from, carried, found);
                 var viewed = text[from..];
                 found.Offset = from;
+                // #450: what the views don't try again. A hit that ends before this was found in the previous window and is
+                // carried (above); one in the folded view, which writes no break of its own, also when it ends there.
+                var done = carried - from;
                 if (LineEndingViews.HasCrLf(viewed))
-                {
-                    found.View = 1;
-                    ScanFolded(viewed, b, found);
-                }
+                    ScanView(viewed, view: 1, b, powers, done + 1, found);
                 if (LineEndingViews.HasBareLf(viewed))
-                {
-                    found.View = 2;
-                    ScanUnfolded(viewed, b, found);
-                }
+                    ScanView(viewed, view: 2, b, powers, done, found);
                 // Brief T65 (#434): each new view only when it can differ from the views already scanned.
                 if (LineEndingViews.HasLoneCr(viewed))
                 {
-                    found.View = 3;
-                    ScanBreaks(viewed, "\n", b, found);
-                    found.View = 4;
-                    ScanBreaks(viewed, "\r\n", b, found);
+                    ScanView(viewed, view: 3, b, powers, done, found);
+                    ScanView(viewed, view: 4, b, powers, done, found);
                 }
                 if (viewed.Contains('\n'))
-                {
-                    found.View = 5;
-                    ScanBreaks(viewed, "\r", b, found);
-                }
+                    ScanView(viewed, view: 5, b, powers, done, found);
                 found.Offset = 0;
             }
 
@@ -377,28 +373,16 @@ public sealed class FingerprintScanner
             }
         }
 
+        if (found.Items.Count == 0)
+            return;
+
         // Brief T65 (#434): one hit per raw start and candidate (start, name, previous, kind and entry length), the
         // earliest view's (the first found on a tie), as redact's Entries keeps the first span per raw start. Two such
         // hits are the same entry over the same value text and differ only in which break characters the span takes.
         // The view order is load-bearing: for abc def-gh\r in x: abc def-gh\n the unfolded view gives (3, 10) and the
         // \r view (3, 11); the unfolded one is kept, so run keeps the line feed as redact does
         // (FingerprintScannerTests.Scan_LineEndings_ExactlyOneHit).
-        var first = new Dictionary<(int Start, string Name, bool IsPrevious, VariantKind Kind, int EntryLength), int>();
-        var unique = new List<ScanHit>(found.Items.Count);
-        foreach (var hit in found.Items)
-        {
-            var key = (hit.Hit.Start, hit.Hit.Name, hit.Hit.IsPrevious, hit.Hit.Kind, hit.EntryLength);
-            if (!first.TryGetValue(key, out var at))
-            {
-                first[key] = unique.Count;
-                unique.Add(hit);
-            }
-            else if (hit.View < unique[at].View)
-                unique[at] = hit;
-        }
-        // #547: without the duplicates, or a hit in a long held tail would be carried once more with every window.
-        if (state is not null)
-            state.Hits = unique;
+        var unique = found.Items.Count == 1 ? found.Items : EarliestViews(found.Items);
         List<FingerprintHit> deduplicated = [.. unique.Select(static h => h.Hit)];
         deduplicated.Sort(FingerprintHit.ScanOrder);
         // Brief T30: the state keeps the hits before this filter (a carried one is filtered again against the next window,
@@ -564,130 +548,137 @@ public sealed class FingerprintScanner
         }
     }
 
-    /// <summary>
-    /// Free entries over one view. <paramref name="rawStart"/>/<paramref name="rawEnd"/> map a line-ending view's
-    /// indices (folded, unfolded, or with every break written as <c>\n</c>, <c>\r\n</c> or <c>\r</c>) back to the
-    /// raw text (null: the view is the raw text); a window whose raw span would be empty is not tried.
-    /// </summary>
-    private void ScanFree(ReadOnlySpan<char> view, ulong[] prefix, int[] counts, ulong b, int from, int carried, int[]? rawStart, int[]? rawEnd, FoundHits found)
+    /// <summary>Free entries over the raw text; a window that ends by <paramref name="carried"/> was tried in the previous one.</summary>
+    private void ScanFree(ReadOnlySpan<char> text, ulong[] prefix, int[] counts, ReadOnlySpan<ulong> powers, int from, int carried, FoundHits found)
     {
-        var powers = PowersOf(b, _freeShapes.Select(f => f.Length));
-        var n = view.Length;
-        for (var s = from; s < n; s++)
+        for (var k = 0; k < _freeShapes.Length; k++)
         {
-            for (var k = 0; k < _freeShapes.Length; k++)
-            {
-                var (length, whitespace) = _freeShapes[k];
-                if (s + length > n)
-                    break;
-                if (s + length <= carried)
-                    continue; // tried in the previous window; its hits are carried
-                if (whitespace >= 0 && counts[s + length] - counts[s] != whitespace)
-                    continue;
-                if (rawStart is null)
-                    Try(view, prefix, powers[k], s, length, s, length, found);
-                else if (rawEnd![s + length - 1] > rawStart[s])
-                    Try(view, prefix, powers[k], s, length, rawStart[s], rawEnd[s + length - 1] - rawStart[s], found);
-            }
-        }
-    }
-
-    /// <summary>Free entries on the view with each <c>\r\n</c> folded to <c>\n</c>.</summary>
-    private void ScanFolded(ReadOnlySpan<char> text, ulong b, FoundHits found)
-    {
-        var n = text.Length;
-        var folded = ArrayPool<char>.Shared.Rent(n);
-        var rawStart = ArrayPool<int>.Shared.Rent(n);
-        var rawEnd = ArrayPool<int>.Shared.Rent(n);
-        var prefix = ArrayPool<ulong>.Shared.Rent(n + 1);
-        var counts = ArrayPool<int>.Shared.Rent(n + 1);
-        try
-        {
-            var m = LineEndingViews.Fold(text, folded, rawStart, rawEnd);
-            var view = folded.AsSpan(0, m);
-            PrefixHashes(view, b, prefix);
-            counts[0] = 0;
-            for (var i = 0; i < m; i++)
-                counts[i + 1] = counts[i] + (IsWhitespace(view[i]) ? 1 : 0);
-            ScanFree(view, prefix, counts, b, from: 0, carried: 0, rawStart, rawEnd, found);
-        }
-        finally
-        {
-            ArrayPool<char>.Shared.Return(folded, clearArray: true);
-            ArrayPool<int>.Shared.Return(rawStart);
-            ArrayPool<int>.Shared.Return(rawEnd);
-            ArrayPool<ulong>.Shared.Return(prefix);
-            ArrayPool<int>.Shared.Return(counts);
+            var (length, whitespace) = _freeShapes[k];
+            for (var s = Math.Max(from, carried - length + 1); (s = NextWithCount(counts, text.Length, s, length, whitespace)) >= 0; s++)
+                Try(text, prefix, powers[k], s, length, s, length, found);
         }
     }
 
     /// <summary>
-    /// Brief T50a (#398): free entries on the view with each <c>\n</c> not preceded by <c>\r</c> unfolded to
-    /// <c>\r\n</c> (<see cref="LineEndingViews.Unfold"/>). An inserted <c>\r</c> maps to the empty raw position
-    /// before its <c>\n</c>, so a hit's raw span is never longer than its entry: <see cref="MaxRawLength"/>, the
-    /// caps and <see cref="PendingFrom(ReadOnlySpan{char})"/> are unchanged. A hit with an empty raw span is dropped.
+    /// Free entries over one line-ending view of <paramref name="text"/>: 1 folded (<see cref="LineEndingViews.Fold"/>), 2
+    /// unfolded (brief T50a, #398, <see cref="LineEndingViews.Unfold"/>), or every line break written as <c>\n</c> (3),
+    /// <c>\r\n</c> (4) or <c>\r</c> (5) (brief T65, #434, <see cref="LineEndingViews.WriteBreaks"/>). Only windows whose raw
+    /// end is at least <paramref name="end"/> are tried; the previous window's scan tried the others (#450), and no hit of
+    /// theirs is lost, because the scan state keeps every view's.
+    /// <para>
+    /// A character a view inserts maps to an empty raw position, so an unfolded hit's raw span is never longer than its
+    /// entry, and one of views 3 to 5 is at most <c>L + W</c> long and holds at most <c>W</c> counted whitespace:
+    /// <see cref="MaxRawLength"/>, the caps and <see cref="PendingFrom(ReadOnlySpan{char})"/> need nothing more. A window
+    /// whose raw span would be empty isn't tried. The view is hashed only once a window has an entry's whitespace count.
+    /// </para>
     /// </summary>
-    private void ScanUnfolded(ReadOnlySpan<char> text, ulong b, FoundHits found)
+    private void ScanView(ReadOnlySpan<char> text, int view, ulong b, ReadOnlySpan<ulong> powers, int end, FoundHits found)
     {
-        var capacity = 2 * text.Length;
-        var unfolded = ArrayPool<char>.Shared.Rent(capacity);
-        var rawStart = ArrayPool<int>.Shared.Rent(capacity);
-        var rawEnd = ArrayPool<int>.Shared.Rent(capacity);
-        var prefix = ArrayPool<ulong>.Shared.Rent(capacity + 1);
-        var counts = ArrayPool<int>.Shared.Rent(capacity + 1);
-        try
-        {
-            var m = LineEndingViews.Unfold(text, unfolded, rawStart, rawEnd);
-            var view = unfolded.AsSpan(0, m);
-            PrefixHashes(view, b, prefix);
-            counts[0] = 0;
-            for (var i = 0; i < m; i++)
-                counts[i + 1] = counts[i] + (IsWhitespace(view[i]) ? 1 : 0);
-            ScanFree(view, prefix, counts, b, from: 0, carried: 0, rawStart, rawEnd, found);
-        }
-        finally
-        {
-            ArrayPool<char>.Shared.Return(unfolded, clearArray: true);
-            ArrayPool<int>.Shared.Return(rawStart);
-            ArrayPool<int>.Shared.Return(rawEnd);
-            ArrayPool<ulong>.Shared.Return(prefix);
-            ArrayPool<int>.Shared.Return(counts);
-        }
-    }
-
-    /// <summary>
-    /// Brief T65 (#434): free entries on the view with every line break (<c>\r\n</c>, a lone <c>\r</c>, <c>\n</c>)
-    /// written as <paramref name="lineBreak"/> (<see cref="LineEndingViews.WriteBreaks"/>), built as
-    /// <see cref="ScanUnfolded"/> is. A hit's raw span is at most <c>L + W</c> long (<c>L</c> in the <c>\r\n</c> view) and
-    /// holds at most <c>W</c> counted whitespace, so <see cref="MaxRawLength"/>, the caps and
-    /// <see cref="PendingFrom(ReadOnlySpan{char})"/> need nothing more. A hit with an empty raw span is dropped.
-    /// </summary>
-    private void ScanBreaks(ReadOnlySpan<char> text, string lineBreak, ulong b, FoundHits found)
-    {
-        var capacity = 2 * text.Length;
+        found.View = view;
+        var capacity = view == 1 ? text.Length : 2 * text.Length;
         var written = ArrayPool<char>.Shared.Rent(capacity);
         var rawStart = ArrayPool<int>.Shared.Rent(capacity);
         var rawEnd = ArrayPool<int>.Shared.Rent(capacity);
-        var prefix = ArrayPool<ulong>.Shared.Rent(capacity + 1);
         var counts = ArrayPool<int>.Shared.Rent(capacity + 1);
+        ulong[]? prefix = null;
         try
         {
-            var m = LineEndingViews.WriteBreaks(text, lineBreak, written, rawStart, rawEnd);
-            var view = written.AsSpan(0, m);
-            PrefixHashes(view, b, prefix);
+            var n = view switch
+            {
+                1 => LineEndingViews.Fold(text, written, rawStart, rawEnd),
+                2 => LineEndingViews.Unfold(text, written, rawStart, rawEnd),
+                _ => LineEndingViews.WriteBreaks(text, view switch { 3 => "\n", 4 => "\r\n", _ => "\r" }, written, rawStart, rawEnd),
+            };
+            var chars = written.AsSpan(0, n);
             counts[0] = 0;
-            for (var i = 0; i < m; i++)
-                counts[i + 1] = counts[i] + (IsWhitespace(view[i]) ? 1 : 0);
-            ScanFree(view, prefix, counts, b, from: 0, carried: 0, rawStart, rawEnd, found);
+            for (var i = 0; i < n; i++)
+                counts[i + 1] = counts[i] + (IsWhitespace(chars[i]) ? 1 : 0);
+
+            // The raw ends never fall, so the windows to try are those whose last character is at or after this one.
+            var last = FirstAtLeast(rawEnd.AsSpan(0, n), end);
+            for (var k = 0; k < _freeShapes.Length; k++)
+            {
+                var (length, whitespace) = _freeShapes[k];
+                for (var s = Math.Max(0, last - length + 1); (s = NextWithCount(counts, n, s, length, whitespace)) >= 0; s++)
+                {
+                    var (hitStart, hitEnd) = (rawStart[s], rawEnd[s + length - 1]);
+                    if (hitEnd <= hitStart)
+                        continue;
+                    if (prefix is null)
+                    {
+                        prefix = ArrayPool<ulong>.Shared.Rent(capacity + 1);
+                        PrefixHashes(chars, b, prefix);
+                    }
+                    Try(chars, prefix, powers[k], s, length, hitStart, hitEnd - hitStart, found);
+                }
+            }
         }
         finally
         {
             ArrayPool<char>.Shared.Return(written, clearArray: true);
             ArrayPool<int>.Shared.Return(rawStart);
             ArrayPool<int>.Shared.Return(rawEnd);
-            ArrayPool<ulong>.Shared.Return(prefix);
             ArrayPool<int>.Shared.Return(counts);
+            if (prefix is not null)
+                ArrayPool<ulong>.Shared.Return(prefix);
         }
+    }
+
+    /// <summary>The index of the first of <paramref name="ascending"/>'s values that is at least <paramref name="value"/>, or its length.</summary>
+    private static int FirstAtLeast(ReadOnlySpan<int> ascending, int value)
+    {
+        int low = 0, high = ascending.Length;
+        while (low < high)
+        {
+            var middle = (low + high) >>> 1;
+            if (ascending[middle] < value) low = middle + 1;
+            else high = middle;
+        }
+        return low;
+    }
+
+    /// <summary>
+    /// The first start from <paramref name="s"/> on of a window of <paramref name="length"/> characters that holds
+    /// <paramref name="whitespace"/> counted whitespace (any number when that is negative), or -1. <paramref name="counts"/>
+    /// are the running counts of a text of <paramref name="n"/> characters. This is the scan's innermost loop: nearly every
+    /// window fails here, so it compares a vector of windows at a time (#450).
+    /// </summary>
+    private static int NextWithCount(int[] counts, int n, int s, int length, int whitespace)
+    {
+        var starts = n - length + 1;
+        if (s >= starts)
+            return -1;
+        if (whitespace < 0)
+            return s;
+        var before = counts.AsSpan(0, starts);
+        var after = counts.AsSpan(length, starts);
+        var wanted = new Vector<int>(whitespace);
+        for (; s <= starts - Vector<int>.Count; s += Vector<int>.Count)
+            if (Vector.EqualsAny(new Vector<int>(after[s..]) - new Vector<int>(before[s..]), wanted))
+                break;
+        for (; s < starts; s++)
+            if (after[s] - before[s] == whitespace)
+                return s;
+        return -1;
+    }
+
+    /// <summary>One hit per raw start and candidate, the earliest view's (the first found on a tie).</summary>
+    private static List<ScanHit> EarliestViews(List<ScanHit> hits)
+    {
+        var first = new Dictionary<(int Start, string Name, bool IsPrevious, VariantKind Kind, int EntryLength), int>();
+        var unique = new List<ScanHit>(hits.Count);
+        foreach (var hit in hits)
+        {
+            var key = (hit.Hit.Start, hit.Hit.Name, hit.Hit.IsPrevious, hit.Hit.Kind, hit.EntryLength);
+            if (!first.TryGetValue(key, out var at))
+            {
+                first[key] = unique.Count;
+                unique.Add(hit);
+            }
+            else if (hit.View < unique[at].View)
+                unique[at] = hit;
+        }
+        return unique;
     }
 
     /// <summary>A found hit with the index of the view it was found in and its entry's length (brief T65, #434).</summary>
