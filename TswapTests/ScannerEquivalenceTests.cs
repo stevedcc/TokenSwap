@@ -25,12 +25,17 @@ public sealed class ScannerEquivalenceTests(ITestOutputHelper output)
     private const string TwoLetters = "ab";
     private static readonly string[] Breaks = ["\n", "\r\n", "\r", "\r\r\n"];
 
-    /// <summary>The unit suite's cases: at least 6,000, from a fixed first seed.</summary>
-    [Fact]
-    public void RandomCases_SameAsReference()
+    /// <summary>
+    /// The unit suite's cases: at least 6,000, from a fixed first seed; with the scanner's vector loop (brief T79 item 3,
+    /// step 4; where the processor has AVX2) and with its scalar loop only.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RandomCases_SameAsReference(bool vectors)
     {
         var watch = Stopwatch.StartNew();
-        var (cases, windows) = RunCases(firstSeed: 79_000_000, count: 6_000);
+        var (cases, windows) = RunCases(firstSeed: 79_000_000, count: 6_000, vectors);
         output.WriteLine($"{cases} cases, {windows} windows, {watch.Elapsed.TotalSeconds:0.0} s");
     }
 
@@ -41,17 +46,22 @@ public sealed class ScannerEquivalenceTests(ITestOutputHelper output)
     {
         var first = Random.Shared.Next(1, int.MaxValue - 100_000);
         output.WriteLine($"first seed {first}");
-        var watch = Stopwatch.StartNew();
-        var (cases, windows) = RunCases(first, count: 60_000);
-        output.WriteLine($"{cases} cases, {windows} windows, {watch.Elapsed.TotalSeconds:0.0} s");
+        foreach (var vectors in new[] { true, false })
+        {
+            var watch = Stopwatch.StartNew();
+            var (cases, windows) = RunCases(first, count: 60_000, vectors);
+            output.WriteLine($"vectors {vectors}: {cases} cases, {windows} windows, {watch.Elapsed.TotalSeconds:0.0} s");
+        }
     }
 
     /// <summary>
     /// A fixed row: a value whose printed form ends at the window's last character, for every class (whitespace-free,
     /// base64, base64url, free, folded, whitespace-only and short), on every path: whole and streamed at every chunk size.
     /// </summary>
-    [Fact]
-    public void ValueEndingAtWindowEnd_SameOnEveryPath()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ValueEndingAtWindowEnd_SameOnEveryPath(bool vectors)
     {
         var rng = new Random(7901);
         foreach (var mode in new[] { ShortValueMatching.Anywhere, ShortValueMatching.WholeToken })
@@ -60,7 +70,7 @@ public sealed class ScannerEquivalenceTests(ITestOutputHelper output)
             {
                 using var keys = Keys(rng);
                 var sets = new List<(string, bool, FingerprintSet)> { ("v", false, Set(value, keys)) };
-                var (scanner, reference) = (FingerprintScanner.Build(sets, keys, mode), ReferenceFingerprintScanner.Build(sets, keys, mode));
+                var (scanner, reference) = (FingerprintScanner.Build(sets, keys, mode, vectors), ReferenceFingerprintScanner.Build(sets, keys, mode));
                 foreach (var (_, form) in SecretVariants.For(value).Concat(value.Contains('\n') ? [(VariantKind.Plain, value.Replace("\n", "\r\n"))] : []))
                 {
                     var text = "log line 42 " + form;
@@ -78,8 +88,10 @@ public sealed class ScannerEquivalenceTests(ITestOutputHelper output)
     /// A fixed row: a run (of whitespace-free characters, or of base64 or base64url ones inside a longer whitespace-free
     /// run) exactly a stored length long, one shorter and one longer, on every path.
     /// </summary>
-    [Fact]
-    public void RunOfStoredLength_MinusOneAndPlusOne_SameOnEveryPath()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RunOfStoredLength_MinusOneAndPlusOne_SameOnEveryPath(bool vectors)
     {
         var rng = new Random(7902);
         foreach (var mode in new[] { ShortValueMatching.Anywhere, ShortValueMatching.WholeToken })
@@ -90,7 +102,7 @@ public sealed class ScannerEquivalenceTests(ITestOutputHelper output)
                 // A value whose base64 and base64url forms differ from it and from each other (bytes over 0x3E give + and /).
                 var value = RandomString(rng, rng.Next(round < 2 ? 3 : 9, 40), Word + "~?>") + "~?>";
                 var sets = new List<(string, bool, FingerprintSet)> { ("v", false, Set(value, keys)) };
-                var (scanner, reference) = (FingerprintScanner.Build(sets, keys, mode), ReferenceFingerprintScanner.Build(sets, keys, mode));
+                var (scanner, reference) = (FingerprintScanner.Build(sets, keys, mode, vectors), ReferenceFingerprintScanner.Build(sets, keys, mode));
                 foreach (var (kind, form) in SecretVariants.For(value))
                 {
                     var outside = kind.BaseKind() == VariantKind.Plain ? " " : "!";
@@ -131,7 +143,7 @@ public sealed class ScannerEquivalenceTests(ITestOutputHelper output)
     /// Runs the cases of seeds <paramref name="firstSeed"/> on, spread over the processors (each case depends on its seed
     /// only); on a failure, reports the lowest failing seed's.
     /// </summary>
-    private static (int Cases, long Windows) RunCases(int firstSeed, int count)
+    private static (int Cases, long Windows) RunCases(int firstSeed, int count, bool vectors)
     {
         long windows = 0;
         var failures = new System.Collections.Concurrent.ConcurrentBag<(int Seed, Exception Error)>();
@@ -139,7 +151,7 @@ public sealed class ScannerEquivalenceTests(ITestOutputHelper output)
         {
             try
             {
-                Interlocked.Add(ref windows, RunCase(firstSeed + i));
+                Interlocked.Add(ref windows, RunCase(firstSeed + i, vectors));
             }
             catch (Exception e)
             {
@@ -155,16 +167,16 @@ public sealed class ScannerEquivalenceTests(ITestOutputHelper output)
     }
 
     /// <summary>One case: its vault, mode and text from <paramref name="seed"/>; returns the number of windows compared.</summary>
-    private static int RunCase(int seed)
+    private static int RunCase(int seed, bool vectors)
     {
         var rng = new Random(seed);
         using var keys = Keys(rng);
         var style = (Style)rng.Next(4);
         var (sets, values) = Vault(rng, keys, style);
         var mode = rng.Next(2) == 0 ? ShortValueMatching.Anywhere : ShortValueMatching.WholeToken;
-        var scanner = FingerprintScanner.Build(sets, keys, mode);
+        var scanner = FingerprintScanner.Build(sets, keys, mode, vectors);
         var reference = ReferenceFingerprintScanner.Build(sets, keys, mode);
-        var context = $"seed {seed} ({style}, {mode}, {values.Count} value versions)";
+        var context = $"seed {seed} ({style}, {mode}, {values.Count} value versions{(vectors ? "" : ", scalar only")})";
         Assert.True(scanner.MaxRawLength == reference.MaxRawLength, $"{context}: MaxRawLength {scanner.MaxRawLength}, reference {reference.MaxRawLength}");
         Assert.True(scanner.HasValuesWithWhitespace == reference.HasValuesWithWhitespace, $"{context}: HasValuesWithWhitespace differs");
 

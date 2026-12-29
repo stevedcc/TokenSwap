@@ -1,6 +1,8 @@
 using System.Buffers;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 using System.Security.Cryptography;
 
 namespace TswapCore.Fingerprints;
@@ -65,6 +67,8 @@ public sealed class FingerprintScanner
     private readonly int _capWhitespaceFree, _capBase64, _capBase64Url, _capFree, _maxFreeWhitespace;
     // Brief T30: null in Anywhere mode; in WholeToken mode, whether each value version (name, previous) is short.
     private readonly Dictionary<(string Name, bool IsPrevious), bool>? _short;
+    // Brief T79, step 4: whether TryStarts may take four starts at a time (where AVX2 is there); false only in tests.
+    private readonly bool _vectors;
 
     [Flags]
     private enum Classes : byte
@@ -85,9 +89,11 @@ public sealed class FingerprintScanner
         Dictionary<(int, ulong), Candidate[]> candidates,
         (int, Classes)[] runLengths,
         (int, int)[] freeShapes,
-        Dictionary<(string, bool), bool>? isShort)
+        Dictionary<(string, bool), bool>? isShort,
+        bool vectors)
     {
         _keys = keys;
+        _vectors = vectors;
         _short = isShort;
         _candidates = candidates;
         _runLengths = runLengths;
@@ -142,7 +148,12 @@ public sealed class FingerprintScanner
     /// </summary>
     public static FingerprintScanner Build(
         IEnumerable<(string Name, bool IsPrevious, FingerprintSet Set)> sets, FingerprintKeys keys,
-        ShortValueMatching shortValues = ShortValueMatching.Anywhere)
+        ShortValueMatching shortValues = ShortValueMatching.Anywhere) => Build(sets, keys, shortValues, vectors: true);
+
+    /// <summary>Brief T79, step 4, for tests: <paramref name="vectors"/> false keeps the scanner to its scalar loop.</summary>
+    internal static FingerprintScanner Build(
+        IEnumerable<(string Name, bool IsPrevious, FingerprintSet Set)> sets, FingerprintKeys keys,
+        ShortValueMatching shortValues, bool vectors)
     {
         ArgumentNullException.ThrowIfNull(sets);
         ArgumentNullException.ThrowIfNull(keys);
@@ -201,7 +212,8 @@ public sealed class FingerprintScanner
             candidates.ToDictionary(kv => kv.Key, kv => kv.Value.ToArray()),
             [.. runLengths.OrderBy(kv => kv.Key).Select(kv => (kv.Key, kv.Value))],
             [.. freeShapes.OrderBy(f => f.Item1).ThenBy(f => f.Item2)],
-            isShort);
+            isShort,
+            vectors);
 
         static void AddRun(Dictionary<int, Classes> runs, int length, Classes c) =>
             runs[length] = runs.GetValueOrDefault(length) | c;
@@ -626,7 +638,9 @@ public sealed class FingerprintScanner
     /// <summary>
     /// Brief T79 (#686): the windows of <paramref name="length"/> at every start from <paramref name="first"/> to
     /// <paramref name="last"/> (both included) of the raw text, hashed from prefix hashes and checked in the bitset; the rest
-    /// (<see cref="Confirm"/>) only on a bitset hit.
+    /// (<see cref="Confirm"/>) only on a bitset hit. Step 4: where AVX2 is there (<see cref="Avx2.IsSupported"/>), four
+    /// starts at a time, the product from 32-bit halves; elsewhere, and for the starts left over, the scalar loop, which
+    /// gives the same hashes (ScannerEquivalenceTests runs both).
     /// </summary>
     private void TryStarts(ReadOnlySpan<char> text, ulong[] prefix, ulong power, int length, int first, int last, FoundHits found)
     {
@@ -637,7 +651,44 @@ public sealed class FingerprintScanner
         var mixed = (ulong)length * LengthMix;
         var ends = prefix.AsSpan(length, last + 1);
         var starts = prefix.AsSpan(0, last + 1);
-        for (var s = first; s <= last; s++)
+        var s = first;
+        if (_vectors && Avx2.IsSupported && last - first + 1 >= Vector256<ulong>.Count)
+        {
+            // Four starts at a time: a·b^L mod p from 32-bit halves (vpmuludq), then the bitset per lane.
+            var modulus = Vector256.Create(RollingHash.Modulus);
+            var low32 = Vector256.Create(0xFFFF_FFFFUL);
+            var low29 = Vector256.Create((1UL << 29) - 1);
+            var p0 = Vector256.Create(power & 0xFFFF_FFFFUL);
+            var p1 = Vector256.Create(power >> 32);
+            Span<ulong> hashes = stackalloc ulong[4];
+            for (; s + 3 <= last; s += 4)
+            {
+                var a = Vector256.Create(starts.Slice(s, 4));
+                var e = Vector256.Create(ends.Slice(s, 4));
+                var a0 = a & low32;
+                var a1 = Vector256.ShiftRightLogical(a, 32);
+                var ll = Avx2.Multiply(a0.AsUInt32(), p0.AsUInt32());
+                var mid = Avx2.Multiply(a0.AsUInt32(), p1.AsUInt32()) + Avx2.Multiply(a1.AsUInt32(), p0.AsUInt32());
+                var hh = Avx2.Multiply(a1.AsUInt32(), p1.AsUInt32());
+                // a·b = hh·2^64 + mid·2^32 + ll, and 2^61 ≡ 1: 2^64 ≡ 8, mid·2^32 ≡ (mid >> 29) + (mid mod 2^29)·2^32.
+                var sum = Vector256.ShiftLeft(hh, 3) + Vector256.ShiftRightLogical(mid, 29) + Vector256.ShiftLeft(mid & low29, 32)
+                          + (ll & modulus) + Vector256.ShiftRightLogical(ll, 61);
+                var product = (sum & modulus) + Vector256.ShiftRightLogical(sum, 61);
+                product -= Vector256.GreaterThanOrEqual(product, modulus) & modulus;
+                var hash = e + modulus - product;
+                hash -= Vector256.GreaterThanOrEqual(hash, modulus) & modulus;
+                hash.CopyTo(hashes);
+                for (var lane = 0; lane < 4; lane++)
+                {
+                    var h = hashes[lane];
+                    var i = (int)(((h ^ mixed) * IndexMix) >> shift);
+                    if ((filter[i >> 6] & (1UL << (i & 63))) != 0)
+                        Confirm(text.Slice(s + lane, length), h, s + lane, length, found);
+                }
+            }
+            hashes.Clear();
+        }
+        for (; s <= last; s++)
         {
             var hash = ends[s] + RollingHash.Modulus - Multiply(starts[s], power);
             if (hash >= RollingHash.Modulus) hash -= RollingHash.Modulus;
