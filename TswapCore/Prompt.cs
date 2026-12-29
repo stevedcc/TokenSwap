@@ -155,6 +155,9 @@ Rules for fields:
   `%CMD% run ... {{@file}}`. tswap fills the file into a private temporary folder, passes the copy's path,
   hides every secret in the output and deletes the copy when the command ends
 - For Helm deployments: `%CMD% run helm upgrade --install app ./chart -f {{@values.yaml}}`
+- For Flux or Argo CD, commit only an encrypted manifest, made from one with markers: `%CMD% run kubeseal --cert <pem>
+  --format yaml --secret-file {{@secret.tswap.yaml}}` (or `sops --encrypt --age <key> ...`, for Flux); your shell's own
+  `> secret.sealed.yaml` after it writes the encrypted output to a file
 - With a `{{@file}}` token `run` refuses a command containing a printer, encoder, copier, shell or interpreter
   (`cat`, `cp`, `base64`, `sh`, `python`, ...): the file is data for a tool, never a program. The refusal
   names the word (or, after `{{name}}` values are substituted, the token); rename the file, or pass a single secret with a plain `{{name}}` token instead

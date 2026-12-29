@@ -1350,6 +1350,18 @@ public sealed partial class RunFileTokenTests : IDisposable
         Assert.Empty(RunFolders());
     }
 
+    /// <summary>#559: the SOPS recipe of docs/examples.md; the regular expression reaches the program as it is.</summary>
+    [Fact]
+    public void RunFileToken_APipeInsideAnArgument_Runs()
+    {
+        WriteFile("f.yaml", ValuesYaml);
+
+        var (exit, _, err) = Run("run", "sops", "--encrypt", "--encrypted-regex", "^(data|stringData)$", "{{@f.yaml}}");
+
+        Assert.True(exit == 0, err);
+        Assert.Equal("^(data|stringData)$", _pty.Argv![3]);
+    }
+
     [UnixFact("the stat seam is Unix-only")]
     public void RunFileToken_SignalBeforeTheChildStarts_NoChildAndFolderRemoved()
     {

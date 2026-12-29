@@ -195,29 +195,45 @@ public class ValidationTests
 
     // --- Pipe/redirect detection ---
 
-    [Fact]
-    public void HasPipeOrRedirect_DetectsPipe()
-    {
-        Assert.True(Validation.HasPipeOrRedirect("cmd | other"));
-    }
+    [Theory]
+    [InlineData("tool", "|", "other")]
+    [InlineData("tool", "||", "other")]
+    [InlineData("tool", "|other")]
+    [InlineData("tool|", "other")]
+    [InlineData("tool", "x|")]
+    [InlineData("tool|other")]
+    [InlineData("tool", "x | other")]
+    [InlineData("tool", "x|other arg")]
+    [InlineData("tool", "x|other\targ")]
+    [InlineData("tool", "x\n|other")]
+    [InlineData("tool", "x||other")]
+    [InlineData("tool", "x|&other")]
+    [InlineData("tool", "a|b", "x|")]
+    [InlineData("tool", "{{s}}|other")]
+    [InlineData("tool", "x|{{@f}}")]
+    [InlineData("tool", ">", "file.txt")]
+    [InlineData("tool", ">>", "file.txt")]
+    [InlineData("tool", ">file.txt")]
+    [InlineData("tool", "2>&1")]
+    [InlineData("tool", "a>b")]
+    [InlineData("tool", "a|b>c")]
+    [InlineData("deploy.cmd", "a|b")]
+    [InlineData("timeout", "5", "deploy.BAT", "a|b")]
+    [InlineData("cmd.exe", "a|b")]
+    [InlineData("\"cmd.exe\"", "a|b")]
+    [InlineData("\"cm\"d.exe", "a|b")]
+    [InlineData("\"C:\\x\\deploy.cmd\"", "a|b")]
+    [InlineData("timeout", "5", " \"deploy.cmd\"", "a|b")]
+    [InlineData("tool", "a|b\u0007c")]
+    public void HasPipeOrRedirect_Refused(params string[] argv) => Assert.True(Validation.HasPipeOrRedirect(argv));
 
-    [Fact]
-    public void HasPipeOrRedirect_DetectsRedirect()
-    {
-        Assert.True(Validation.HasPipeOrRedirect("cmd > file.txt"));
-    }
-
-    [Fact]
-    public void HasPipeOrRedirect_DetectsAppend()
-    {
-        Assert.True(Validation.HasPipeOrRedirect("cmd >> file.txt"));
-    }
-
-    [Fact]
-    public void HasPipeOrRedirect_NormalCommandAllowed()
-    {
-        Assert.False(Validation.HasPipeOrRedirect("curl --password secret http://example.com"));
-    }
+    /// <summary>#559: a <c>|</c> that is only part of an argument is no pipe: the program gets it as it is.</summary>
+    [Theory]
+    [InlineData("curl", "--password", "secret", "http://example.com")]
+    [InlineData("sops", "--encrypted-regex", "^(data|stringData)$", "{{@f}}")]
+    [InlineData("tool", "--match=a|b|c", "{{s}}")]
+    [InlineData("tool", "")]
+    public void HasPipeOrRedirect_Allowed(params string[] argv) => Assert.False(Validation.HasPipeOrRedirect(argv));
 
     // --- Token substitution ---
 
