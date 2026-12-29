@@ -272,9 +272,9 @@ public class BrokerSandboxTests(ITestOutputHelper output) : IDisposable
             Exited0(run);
             var lines = run.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries);
             // PWD is bwrap's own (it sets it for --chdir): part of the fixed baseline.
-            Assert.Equal(["DB_PW=" + Secret, "GREETING=hello", "LC_ALL=C", "PATH=/usr/bin:/bin", "PWD=" + _bed.Out], lines.Where(l => l.Contains('=') && !l.StartsWith("umask=")).Order(StringComparer.Ordinal));
+            Assert.Equal(["DB_PW=" + Secret, "GREETING=hello", "LC_ALL=C", "PATH=/usr/bin:/bin", "PWD=" + _bed.Out], lines.Where(l => l.Contains('=') && !l.StartsWith("umask=", StringComparison.Ordinal)).Order(StringComparer.Ordinal));
             Assert.Contains("umask=0077", lines);
-            Assert.DoesNotContain(lines, l => l.StartsWith("HOME=") || l.Contains("TSWAP_SANDBOX_LEAK_CHECK"));
+            Assert.DoesNotContain(lines, l => l.StartsWith("HOME=", StringComparison.Ordinal) || l.Contains("TSWAP_SANDBOX_LEAK_CHECK"));
         }
         finally
         {

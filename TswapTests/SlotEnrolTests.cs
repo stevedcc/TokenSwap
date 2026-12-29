@@ -680,7 +680,7 @@ public class SlotEnrolTests : IDisposable
         var (exit, stdout, stderr) = EnrolOnTerminal(TerminalAnswers);
 
         Assert.True(exit == 0, stderr + stdout);
-        var hostLine = Assert.Single(ssh.InteractiveOutput.ToString().Split('\n'), l => l.StartsWith("Approve file fingerprint: ")).TrimEnd('\r');
+        var hostLine = Assert.Single(ssh.InteractiveOutput.ToString().Split('\n'), l => l.StartsWith("Approve file fingerprint: ", StringComparison.Ordinal)).TrimEnd('\r');
         var fingerprint = hostLine["Approve file fingerprint: ".Length..];
         Assert.Matches("^[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$", fingerprint);
         var id = ShortIdOf(_joiner.Config.KeyringSlotId!);
@@ -740,9 +740,9 @@ public class SlotEnrolTests : IDisposable
         Assert.DoesNotContain("Move this file", stdout);
         Assert.DoesNotContain("Carry it back", stdout);
         const string Mine = "This machine's slot fingerprint: ";
-        var mine = Assert.Single(stdout.Split('\n'), l => l.StartsWith(Mine)).TrimEnd('\r')[Mine.Length..];
+        var mine = Assert.Single(stdout.Split('\n'), l => l.StartsWith(Mine, StringComparison.Ordinal)).TrimEnd('\r')[Mine.Length..];
         var hostLabel = $"[{Via}] Requesting machine's slot fingerprint: ";
-        var hosts = Assert.Single(stderr.Split('\n'), l => l.StartsWith(hostLabel)).TrimEnd('\r')[hostLabel.Length..];
+        var hosts = Assert.Single(stderr.Split('\n'), l => l.StartsWith(hostLabel, StringComparison.Ordinal)).TrimEnd('\r')[hostLabel.Length..];
         Assert.Equal(mine, hosts);
     }
 
@@ -888,7 +888,7 @@ public class SlotEnrolTests : IDisposable
         var (exit, stdout, stderr) = EnrolOnTerminal("\n\n\n"); // request's answers; then EOF at the Enter
 
         Assert.NotEqual(0, exit);
-        var hostLine = Assert.Single(ssh.InteractiveOutput.ToString().Split('\n'), l => l.StartsWith("Approve file fingerprint: ")).TrimEnd('\r');
+        var hostLine = Assert.Single(ssh.InteractiveOutput.ToString().Split('\n'), l => l.StartsWith("Approve file fingerprint: ", StringComparison.Ordinal)).TrimEnd('\r');
         var received = TswapCli.Commands.SlotCommand.ApproveFileFingerprint(Encoding.UTF8.GetBytes(crafted));
         Assert.Contains($"Approve file received: {received}.", stdout);
         Assert.NotEqual($"Approve file fingerprint: {received}", hostLine);
@@ -1100,7 +1100,7 @@ public class SlotEnrolTests : IDisposable
         Assert.Equal(hostKeyring, HostKeyringBytes());
         Assert.DoesNotContain(Marker, stdout + stderr);
         AssertJoinerReadsTheHostsSecret();
-        Assert.DoesNotContain(ssh.Log, l => l.EndsWith(" clean"));
+        Assert.DoesNotContain(ssh.Log, l => l.EndsWith(" clean", StringComparison.Ordinal));
     }
 
     [Fact]

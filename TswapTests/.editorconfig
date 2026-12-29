@@ -1,0 +1,4 @@
+# #480: string.StartsWith, EndsWith and IndexOf without a StringComparison compare with the current culture, which
+# ignores control and format characters (Assert.cs says the same of the assertions).
+[*.cs]
+dotnet_diagnostic.CA1310.severity = error
