@@ -235,7 +235,8 @@ reports (`t17-impl-report*.md`) and in the docs Task 14 wrote.
      on a classic config.
 4. **Where the stretched password comes from.**
    - `public delegate StretchedPassword VaultPasswordProvider();` is called **at most once per unlock**. The unlocker
-     calls it only in pass 3 of ruling 13.
+     calls it only in pass 3 of ruling 13. (Since #484 also before pass 1 in the agent's own unlock, which holds the
+     password.)
    - It throws `VaultPasswordUnavailableException : TswapException` when no password can be had (for example, no
      terminal).
    - The unlocker zeroes what it gets, through `StretchedPassword.Dispose`.
