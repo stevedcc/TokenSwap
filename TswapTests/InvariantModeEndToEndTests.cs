@@ -17,7 +17,7 @@ public class InvariantModeEndToEndTests(TswapBinaryFixture binary) : IClassFixtu
     [InlineData("TRUE", true)]
     [InlineData("0", false)]
     [InlineData(null, false)]
-    public void InvariantMode_Refuses(string? variable, bool refuses)
+    public async Task InvariantMode_Refuses(string? variable, bool refuses)
     {
         var psi = new ProcessStartInfo(binary.BinaryPath, "--version")
         {
@@ -27,12 +27,13 @@ public class InvariantModeEndToEndTests(TswapBinaryFixture binary) : IClassFixtu
         if (variable is not null)
             psi.Environment["DOTNET_SYSTEM_GLOBALIZATION_INVARIANT"] = variable;
         using var p = Process.Start(psi)!;
-        var error = p.StandardError.ReadToEndAsync();
-        var stdout = p.StandardOutput.ReadToEnd();
-        p.WaitForExit();
+        var reading = p.StandardError.ReadToEndAsync();
+        var stdout = await p.StandardOutput.ReadToEndAsync();
+        var error = await reading;
+        await p.WaitForExitAsync();
 
-        Assert.True(p.ExitCode == (refuses ? 1 : 0), $"exit {p.ExitCode}\nstdout: {stdout}\nstderr: {error.Result}");
-        Assert.Equal(refuses ? IcuStartupCheck.InvariantText + "\n" : "", error.Result);
+        Assert.True(p.ExitCode == (refuses ? 1 : 0), $"exit {p.ExitCode}\nstdout: {stdout}\nstderr: {error}");
+        Assert.Equal(refuses ? IcuStartupCheck.InvariantText + "\n" : "", error);
         Assert.Equal(refuses, stdout.Length == 0);
     }
 }
