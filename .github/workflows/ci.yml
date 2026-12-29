@@ -151,6 +151,11 @@ jobs:
           sudo apt-get remove -y libpcsclite1
           if ldconfig -p | grep -q 'libpcsclite.so.1 '; then echo 'libpcsclite.so.1 is still installed'; exit 1; fi
 
+      # #451: only the throughput measurement (RunRedactionThroughputTests) is compiled in Release, and nothing else builds it.
+      - name: The throughput test compiles in Release (Linux)
+        if: runner.os == 'Linux'
+        run: dotnet build TswapTests/TswapTests.csproj -c Release
+
       # NativeAOT publish is the tripwire for AOT-incompatible changes
       # (reflection, unsupported patterns) that a plain build won't catch.
       - name: AOT publish

@@ -162,8 +162,10 @@ After every other check, `tocomment` also looks for each stored multi-line value
 (spaces, tabs, line breaks) removed, so it finds one whatever the block's header, indentation, chomping or folding
 (a folded `>` block included); a value shorter than 8 characters only where it stands alone. Such a value over
 several lines that nothing replaced or reported is reported, never converted:
-`Warning: lines N-M hold a value tswap has ('<token>') that it couldn't convert. Check it by hand.` For a block that
-holds such a value this line takes the place of the block's header warning; a block holding no stored value keeps
+`Warning: lines N-M hold a value tswap has ('<token>') that it couldn't convert. Check it by hand.`
+The same goes for one written with lone carriage returns as its line breaks (old Mac text): `tocomment` ends a line
+at `\n` only, so it has no place for a marker there. This warning counts lines as `check` does, lone carriage returns included. For a block that holds a
+reported value, the report takes the place of the block's header warning; a block holding no stored value keeps
 its warning. Each occurrence is reported once, also where it lies inside another report's lines. The extra scan costs
 about 7% of a run (a 10,000-line file, 500 stored values: 1.43 s against 1.33 s). With any of these warnings the run
 never ends with `No secrets found.`
@@ -564,7 +566,9 @@ tswap field show opnsense-root --json       # one JSON object of the fields: the
 tswap field show opnsense-root --history    # each field's last changes, removed fields included
 ```
 
-- **Only the fields given change**, like an object initialiser; every other field keeps its value. In JSON,
+- **Only the fields given change**, like an object initialiser; every other field keeps its value. A `field set` of
+  the value a field already holds changes nothing, unless it gives a `--by` label other than the field's: then the
+  label changes, with one history entry (since 0.4.1, #545). In JSON,
   `null` removes a field (`{"url": null}`); in the key=value form only `field unset` removes one, and an empty
   `FIELD=` is refused. key=value splits at the first `=`, so a value may contain `=`; a value with a line break
   needs JSON. JSON is one flat object whose values are strings or `null` (anything else, or a key given twice, is
@@ -1679,10 +1683,11 @@ these pass, in this order:
 - `dev.tty.legacy_tiocsti` is `0`, so no process but root can push keystrokes into a terminal: run
   `sudo sysctl -w dev.tty.legacy_tiocsti=0` and keep it in a file under `/etc/sysctl.d/`;
 - a controlling terminal, and this command in its foreground: run it directly from an interactive shell, not in the
-  background (`&`), not in a pipeline (`… | cat`, `echo … |`), not with `sudo -b`, and not under a wrapper that isn't
-  the job's leader and feeds standard input from a pipe or a file (`make`, `xargs`, `script.sh < file`): sudo starts
-  the command in the background then. `env sudo`, `nice sudo`, a shell function or a script run with the terminal on
-  its standard input prompt normally; running `sudo tswap …` at the prompt itself always works;
+  background (`&`), not in a pipeline (`… | cat`, `echo … |`, `script.sh | cat`), not with `sudo -b`, and not under a
+  wrapper that isn't the job's leader and feeds standard input from a pipe or a file (`make`, `xargs`,
+  `script.sh < file`): sudo starts the command in the background then. `env sudo`, `nice sudo`, a shell function or a
+  script run with the terminal on its standard input and output prompt normally; running `sudo tswap …` at the prompt
+  itself, with no redirection, always works;
 - the operator rules file, read now (it must be trusted and valid): it holds the policy of the next two checks (see
   [The operator's attach policy](#the-operators-attach-policy-ptrace-and-terminals));
 - `kernel.yama.ptrace_scope` 1 or more: at 0 (or with Yama off) the operator's `attach_ptrace_check` decides; by
@@ -1738,8 +1743,8 @@ typed value and the record line. These sudo facts are classic sudo's; sudo-rs ha
 **After a clone moved.** Before any run at the new place, `rule move` keeps the label and the next run attaches. If you
 `rule add` the new location instead, the field the old entry wrote keeps its label `extract:<old id>` and the run keeps
 it (`field-kept`); the value stays in the file, not stored, and each later run says the same. To hand the field over
-first, `tswap field unset NAME FIELD`, then `tswap field set NAME FIELD=<value> --by extract:<new id>` (a `field set`
-of the value the field already holds changes nothing, so it doesn't hand the label over on its own). After a run has
+first, `tswap field set NAME FIELD=<value> --by extract:<new id>` with the value it already holds (up to 0.4.0, `field
+unset` it first: there the same value changed nothing, the label included). After a run has
 stored the value at the new place, take it back first (below).
 
 **What the checks establish, and what they can't.** An entry is recorded only after its value was typed on a terminal,
@@ -1795,8 +1800,8 @@ list` shows the four settings (`warn (the default)` when the key is absent) and,
 A hand edit is validated on every load like any other entry: a malformed one stops every `extract` run with exit 1. A
 repeated entry, or one equal to a built-in marker, loads with a warning; an entry equal to a built-in marker is kept,
 and an allow entry never lifts it. An empty list reads as absent and is dropped at the next write. A tswap built before
-these keys refuses a rules file that holds any of them (exit 1 on every `extract` and every `rule` command): a loud,
-fail-closed failure. A file without them is unchanged, so going back to an older tswap is safe until one is set.
+these keys refuses a rules file that holds any of them: exit 1 on every `extract` run and every command that changes a
+rule, a loud, fail-closed failure (`rule list` shows the file as `(invalid: …)` and exits 0). A file without them is unchanged, so going back to an older tswap is safe until one is set.
 
 The entries are public, like every rule: an allow, variable or program entry, and a `NAME=value` value above all, sits
 in argv, your shell history and the world-readable rules file. Never use a secret's value as a marker.
@@ -1813,7 +1818,8 @@ At 1 or more nothing is printed. The fix: `sudo sysctl -w kernel.yama.ptrace_sco
 `/etc/sysctl.d/` whose name sorts after Fedora's `/usr/lib/sysctl.d/10-default-yama-scope.conf` (which sets 0), for
 example `kernel.yama.ptrace_scope = 1` in `/etc/sysctl.d/90-ptrace.conf`. A missing or unreadable
 `/proc/sys/kernel/yama/ptrace_scope` counts as 0 (Yama is probably not in the kernel); its text says to run a kernel
-with the Yama module enabled (`yama` listed in `/sys/kernel/security/lsm`). tswap reads Yama only: SELinux's
+with the Yama module enabled (`yama` listed in `/sys/kernel/security/lsm`). A file that holds anything but 0, 1, 2 or 3
+counts as 0 too, and its text says so. tswap reads Yama only: SELinux's
 `deny_ptrace` boolean, a seccomp filter or another LSM's policy aren't seen, so an operator who relies on one sets
 `off`. Raising the scope acts on new attaches only: a tracer attached while it was 0 stays attached, so restart the
 terminal and the shell (or log in again) after raising it. At 1, a process your own shell started can still attach to

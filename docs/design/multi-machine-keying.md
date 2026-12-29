@@ -698,6 +698,9 @@ candidate in the usual order (the own backend's slot if it has no password, then
 YubiKey slots); pass 2, only if nothing opened and a password slot is reachable here, asks the agent;
 pass 3 prompts once and tries the password slots with clones of that one password. A password-free
 vault runs pass 1 only, with the same calls and errors as before, and never contacts an agent.
+Since 0.4.1 (#484) the agent is asked before pass 1 when the vault has YubiKey slots, this machine's own slot has the
+password and its hardware asks for no touch, and no key is named; the agent tries that slot before its own pass 1. So
+no YubiKey is talked to.
 `agent serve` and `broker serve` pass no agent source, so neither asks an agent (or itself). The
 proofs of `agent start` and `broker unlock` use `VaultUnlocker.UnlockWithPasswordSlots`: only this
 machine's password slots, so the hardware checks the password even where a password-free slot would

@@ -176,7 +176,7 @@ public class BrokerVaultReadTests : IDisposable
 
         var paths = root.Switches.Select(x => x.Path).ToList();
         Assert.All(root.Switches, x => Assert.Equal((1000u, 1001u), (x.Uid, x.Gid)));
-        Assert.Contains(paths, p => p.Contains("vault.tmp-") && p.EndsWith("/keyring"));
+        Assert.Contains(paths, p => p.Contains("vault.tmp-") && p.EndsWith("/keyring", StringComparison.Ordinal));
         Assert.Contains(paths, p => p.Contains("vault.tmp-") && p.Contains("/records/"));
         Assert.Contains(Path.GetFullPath(_m.VaultDir!), paths);   // the rename into place
         Assert.Contains(Path.GetFullPath(_m.ConfigPath), paths);  // config.json rewritten

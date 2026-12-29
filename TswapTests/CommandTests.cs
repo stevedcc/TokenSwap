@@ -2189,6 +2189,25 @@ password2: """"  # tswap: missing-mixed-secret");
         Assert.Equal(content, File.ReadAllText(file));
     }
 
+    /// <summary>#452: a value written with a lone carriage return as its line break is warned about; the file stays.</summary>
+    [Theory]
+    [InlineData("a: 1\rk: \"line-one-x\rline-two-y\"\rz: 1\r")]
+    [InlineData("a: 1\nk: \"line-one-x\rline-two-y\"\rz: 1\r\n")]
+    public void ToComment_AValueWrittenWithALoneCarriageReturn_WarnsAndExits0(string content)
+    {
+        RunTswap("init", "--yubikey");
+        Assert.Equal(0, RunTswapWithStdin("line-one-x\nline-two-y", "ingest", "two-lines").Item1);
+        var file = Path.Combine(_tempDir, "lone-cr.yaml");
+        File.WriteAllText(file, content);
+
+        var (exit, stdout, stderr) = RunTswap("tocomment", file);
+
+        Assert.Equal(0, exit);
+        Assert.Contains("Warning: lines 2-3 hold a value tswap has ('two-lines') that it couldn't convert. Check it by hand.", stdout + stderr);
+        Assert.DoesNotContain("No secrets found", stdout + stderr);
+        Assert.Equal(content, File.ReadAllText(file));
+    }
+
     private static string UsernameNote(string name) =>
         $"Note: '{name}' looks like a username; if it is a username (never a password), keep it in a field instead " +
         $"({ElevatedCommand.For("tswap", $"field adopt NAME username --from {name}")}), so tocomment leaves it alone.";

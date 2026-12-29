@@ -11,6 +11,20 @@ public sealed record FieldEdit(string Name, string? Value)
     /// <c>who</c>. Lets one record write carry extract's edits and each attachment under its own label.
     /// </summary>
     public FieldWho? Who { get; init; }
+
+    /// <summary>
+    /// #545: the label was given (<c>field set … --by</c>), so the edit also counts as a change when the field already
+    /// holds the value under another label. False (every other caller): the same value is no change.
+    /// </summary>
+    public bool Relabel { get; init; }
+
+    /// <summary>Whether the edit, made by <paramref name="who"/>, changes the field <paramref name="old"/> (null: absent).</summary>
+    public bool Changes(FieldEntry? old, FieldWho who)
+    {
+        var oldValue = old is { Deleted: false } ? old.Value : null;
+        var value = Value is null ? null : FieldRules.NormaliseValue(Value);
+        return oldValue != value || (Relabel && value is not null && old!.Who.By != (Who ?? who).By);
+    }
 }
 
 /// <summary>
@@ -22,8 +36,8 @@ public static class FieldEdits
 {
     /// <summary>
     /// <paramref name="current"/> with <paramref name="edits"/> applied in order. An edit that changes
-    /// nothing (the same value, or a removal of an absent or deleted field) is skipped: no stamp, no
-    /// history. Every other edit mints one change stamp from <paramref name="nextStamp"/>, pushes the
+    /// nothing (the same value, unless <see cref="FieldEdit.Relabel"/> brings another label, or a removal of an
+    /// absent or deleted field) is skipped: no stamp, no history. Every other edit mints one change stamp from <paramref name="nextStamp"/>, pushes the
     /// replaced state (its value, or null for a delete marker, with its stamp and who; nothing for a
     /// field that never existed) onto the field's history, keeps the newest
     /// <see cref="FieldsCodec.MaxHistory"/>, and stamps the entry with the new stamp and the edit's own
@@ -61,7 +75,7 @@ public static class FieldEdits
             }
             var old = byName.GetValueOrDefault(edit.Name);
             var oldValue = old is { Deleted: false } ? old.Value : null;
-            if (oldValue == value)
+            if (!edit.Changes(old, who))
                 continue;
 
             grows |= value is not null && (oldValue is null || Encoding.UTF8.GetByteCount(value) >= Encoding.UTF8.GetByteCount(oldValue));

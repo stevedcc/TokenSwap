@@ -97,7 +97,9 @@ public sealed class ControllingTerminalPtyTests : IDisposable
 
         var read = Task.Run(tty.ReadSecret);
         Assert.True(calls.FirstSet.Wait(Wait), "the read never set its terminal mode");
+        _pty.EchoTyping();
         _pty.Type("99"); // typed, then Ctrl+Z; the stop itself can't be sent to the test process, its SIGCONT can
+        _pty.ReadEcho(Wait, "99"); // it has arrived, so the resume's flush can drop it
         Assert.Equal(0, kill(Environment.ProcessId, SigCont));
         Assert.True(calls.SecondSet.Wait(Wait), "the resume never set the terminal mode again");
         _pty.Type("1234\n"); // fg, then the whole PIN, as the resume text asks
@@ -136,6 +138,7 @@ public sealed class ControllingTerminalPtyTests : IDisposable
         if (_pty is null)
             throw new UnreachableException("[UnixFact] runs this test only on Linux and macOS");
         _pty.Type(StrayOtp);
+        _pty.ReadEcho(Wait, StrayOtp); // it has arrived
         Assert.Equal(0, Typeahead.DiscardUnix(_pty.TerminalFd));
         _pty.Type("yes\n");
 

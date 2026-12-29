@@ -42,7 +42,8 @@ namespace TswapCli;
 /// #671: folding and escapes in one value (a double-quoted scalar a YAML writer folded, or JSON text inside a folded or
 /// single-quoted one): the folded views are decoded like the raw window, once and twice. They need no state of their own
 /// either: inside one line the decoder of the raw text stands where that of the folded text does, so they start from
-/// its states.
+/// its states. Between lines that holds only inside an escaped line break, so a window that begins inside one isn't
+/// folded there (<see cref="FoldView.ContinuesEscapedBreak"/>).
 /// </para>
 /// <para>
 /// #672: a value whose lines have indentation of their own, in a <c>|</c> block, is found by <see cref="BlockView"/>, with each
@@ -293,14 +294,17 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         var trimmed = indented && FoldView.HoldsSpaceBeforeBreak(window);
         List<StreamMatch> hits = [];
         using var fold = new PooledView(window.Length);
-        for (var source = 0; source < FoldSources; source++)
+        for (var pass = 0; pass < 2 * FoldSources; pass++)
         {
-            if (!HasFoldSource(source, indented, trimmed, quotes))
+            var (source, inBreak) = (pass / 2, pass % 2 != 0);
+            if (!HasFoldSource(source, indented, trimmed, quotes) || !HasState(states, window, inBreak))
                 continue;
             var (reading, pair) = FoldSource(source);
-            var text = fold.Text.AsSpan(0, FoldView.Decode(window, reading, fold.Text, fold.Start, fold.End, beforeEscapes: true, pair));
+            var text = fold.Text.AsSpan(0, FoldView.Decode(window, reading, fold.Text, fold.Start, fold.End, beforeEscapes: true, pair, inBreak));
             foreach (var (state, clamp) in states)
             {
+                if (FoldView.ContinuesEscapedBreak(window, state.Outer) != inBreak)
+                    continue;
                 var ordinal = state == ViewState.Start ? FirstFoldedEscapeOrdinal + 2 * source : -1;
                 for (var merge = 0; merge < (MayMerge(text, state.Outer) ? 2 : 1); merge++)
                 {
@@ -323,18 +327,44 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         }
     }
 
+    private static bool HasState(List<(ViewState State, bool Clamp)> states, ReadOnlySpan<char> window, bool inBreak)
+    {
+        foreach (var (state, _) in states)
+            if (FoldView.ContinuesEscapedBreak(window, state.Outer) == inBreak)
+                return true;
+        return false;
+    }
+
     /// <summary>
     /// #671: <see cref="FoldedPendingFrom"/> for the folded views decoded from <paramref name="states"/>: where a value that
     /// is folded and holds escapes may have begun.
     /// </summary>
     private int FoldedEscapesPendingFrom(ReadOnlySpan<char> window, List<ViewState> states)
     {
+        var pending = window.Length;
+        foreach (var inBreak in (ReadOnlySpan<bool>)[false, true])
+        {
+            List<ViewState> of = [];
+            foreach (var state in states)
+                if (FoldView.ContinuesEscapedBreak(window, state.Outer) == inBreak)
+                    of.Add(state);
+            // Inside an escaped break to its end, a window is only the escape decoder's: the raw text's views hold for it.
+            if (of.Count > 0 && !(inBreak && window.TrimEnd(" \t\r\n").IsEmpty))
+                pending = Math.Min(pending, FoldedEscapesPendingFrom(window, of, inBreak));
+        }
+        return pending;
+    }
+
+    private int FoldedEscapesPendingFrom(ReadOnlySpan<char> window, List<ViewState> states, bool inBreak)
+    {
         var quotes = FoldView.HoldsDoubledQuote(window);
         var indented = _folds && FoldView.HoldsIndentedBreak(window);
         var trailing = _folds ? FoldView.TrailingRun(window) : window.Length;
         if (FoldView.IsEscapedBreak(window, trailing))
-            trailing = window.Length; // the escape decoder's
-        var trimmedFrom = trailing == window.Length && window.Length > 0 && window[^1] is '\r' or '\n' || !_folds ? window.Length : FoldView.TrailingSpace(window);
+            trailing = window.Length; // the escape decoder's: what follows it is decoded from inside the break
+        // No run to fold at the end though it ends in a break: an escaped one, or one too long.
+        var asItIs = trailing == window.Length && window.Length > 0 && window[^1] is '\r' or '\n';
+        var trimmedFrom = !_folds || asItIs ? window.Length : FoldView.TrailingSpace(window);
         var trimmed = trimmedFrom < trailing || (indented && FoldView.HoldsSpaceBeforeBreak(window));
         var pending = window.Length;
         indented |= trailing < window.Length || trimmed;
@@ -350,7 +380,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
             var breaks = FoldView.Breaks(window[tail..]);
             if (reading == FoldReading.Trimmed && tail < window.Length)
                 breaks = Math.Max(breaks, 1);
-            var n = FoldView.Decode(window[..tail], reading, fold.Text, fold.Start, fold.End, beforeEscapes: true, pair);
+            var n = FoldView.Decode(window[..tail], reading, fold.Text, fold.Start, fold.End, beforeEscapes: true, pair, inBreak);
             // What the text to come may make of a run at the end: a space, or a line feed more or less.
             pending = Math.Min(pending, From(breaks, '\n'));
             if (breaks > 0)

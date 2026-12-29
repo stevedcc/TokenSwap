@@ -198,7 +198,7 @@ public class ReleasePackagingTests : IDisposable
         return publish;
     }
 
-    private static List<string> Runs(string output) => output.Split('\n').Where(line => line.StartsWith("ran from ")).ToList();
+    private static List<string> Runs(string output) => output.Split('\n').Where(line => line.StartsWith("ran from ", StringComparison.Ordinal)).ToList();
 
     private List<string> ArchiveEntries(string rid)
     {

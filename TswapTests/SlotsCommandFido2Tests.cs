@@ -28,9 +28,9 @@ public class SlotsCommandFido2Tests
 
         var lines = SlotsCommand.Format(slots.Config(own: otp)).Split('\n');
 
-        var line = Assert.Single(lines, l => l.StartsWith(Fido2TestSlots.Id8(withSerial)));
+        var line = Assert.Single(lines, l => l.StartsWith(Fido2TestSlots.Id8(withSerial), StringComparison.Ordinal));
         Assert.EndsWith($"  YubiKey {Fido2TestSlots.Fido2Serial}, FIDO2: PIN + touch, vault password", line);
-        var modelLine = Assert.Single(lines, l => l.StartsWith(Fido2TestSlots.Id8(withoutSerial)));
+        var modelLine = Assert.Single(lines, l => l.StartsWith(Fido2TestSlots.Id8(withoutSerial), StringComparison.Ordinal));
         Assert.EndsWith($"  {Fido2TestSlots.ModelName}, FIDO2: PIN + touch, no password", modelLine);
         Assert.DoesNotContain(lines, l => l.Contains(SlotsCommand.NeedsNewerTswapMark));
     }
@@ -86,7 +86,7 @@ public class SlotsCommandFido2Tests
 
         var lines = SlotsCommand.Format(slots.Config(own: otp)).Split('\n');
 
-        var line = Assert.Single(lines, l => l.StartsWith(Fido2TestSlots.Id8(token2)));
+        var line = Assert.Single(lines, l => l.StartsWith(Fido2TestSlots.Id8(token2), StringComparison.Ordinal));
         Assert.EndsWith("  the security key this slot was made with, FIDO2: PIN + touch, no password", line);
     }
 }

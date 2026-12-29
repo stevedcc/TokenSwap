@@ -21,6 +21,14 @@ if (IcuStartupCheck.ShouldRefuse(OperatingSystem.IsLinux(), Environment.GetEnvir
     return IcuStartupCheck.ExitCode;
 }
 
+// #495: and that normalisation is off, which the runtime never says. Every OS.
+if (!IcuStartupCheck.Normalises())
+{
+    using var invariantStderr = Console.OpenStandardError();
+    invariantStderr.Write(IcuStartupCheck.InvariantTextUtf8);
+    return IcuStartupCheck.ExitCode;
+}
+
 // #297: no core dump of this process (it holds a PIN, the vault key, secret values). Here, not in CliHost, which tests
 // run in-process.
 ProcessHardening.HardenCli();

@@ -17,7 +17,7 @@ public enum FoldReading
 /// #543: text as YAML reads a plain, single-quoted or block scalar, for values a program wrote that way, with each
 /// view unit's raw span:
 /// <list type="bullet">
-/// <item><c>''</c> is one <c>'</c>, paired from the left;</item>
+/// <item><c>''</c> is one <c>'</c>, paired from the left (or two, as in a double-quoted scalar, when the caller asks);</item>
 /// <item>a <em>run</em> is line breaks (CR LF, CR CR LF as a terminal prints it, LF, a lone CR) with the spaces and tabs
 /// after them, when the text goes on indented. Folded (YAML 1.2.2 section 6.5, plain, quoted and <c>&gt;</c> scalars):
 /// one break is a space, more are one line feed less than there are breaks. Literal (<c>|</c>): each is a line feed.
@@ -101,9 +101,11 @@ public static class FoldView
     /// </summary>
     /// <param name="beforeEscapes">#671: the view is decoded by <see cref="EscapeView"/> next, so a run it reads as an
     /// escaped line break (<see cref="IsEscapedBreak"/>) stays as it is.</param>
+    /// <param name="insideEscapedBreak">For a view <see cref="EscapeView"/> decodes next: <paramref name="text"/> goes on inside an
+    /// escaped line break, so the run it begins with stays as it is too (<see cref="ContinuesEscapedBreak"/>).</param>
     /// <param name="pairQuotes">False: <c>''</c> stays as it is, as in a double-quoted scalar.</param>
     public static int Decode(ReadOnlySpan<char> text, FoldReading reading, Span<char> view, Span<int> rawStart, Span<int> rawEnd,
-        bool beforeEscapes = false, bool pairQuotes = true)
+        bool beforeEscapes = false, bool pairQuotes = true, bool insideEscapedBreak = false)
     {
         var count = 0;
         void Put(char c, int start, int end, Span<char> view, Span<int> rawStart, Span<int> rawEnd)
@@ -111,7 +113,14 @@ public static class FoldView
             (view[count], rawStart[count], rawEnd[count]) = (c, start, end);
             count++;
         }
-        for (var i = 0; i < text.Length;)
+        var first = 0;
+        if (insideEscapedBreak)
+        {
+            var run = text.IndexOfAnyExcept(" \t\r\n");
+            for (first = run < 0 ? text.Length : run; count < first;)
+                Put(text[count], count, count + 1, view, rawStart, rawEnd);
+        }
+        for (var i = first; i < text.Length;)
         {
             var c = text[i];
             if (pairQuotes && c == '\'' && i + 1 < text.Length && text[i + 1] == '\'')
@@ -175,7 +184,11 @@ public static class FoldView
 
     /// <summary>#671: whether a line break at <paramref name="at"/> is escaped: an odd number of backslashes right before it.</summary>
     public static bool IsEscapedBreak(ReadOnlySpan<char> text, int at) =>
-        at < text.Length && text[at] is '\r' or '\n' && (at - text[..at].TrimEnd('\\').Length) % 2 != 0;
+        at >= 0 && at < text.Length && text[at] is '\r' or '\n' && (at - text[..at].TrimEnd('\\').Length) % 2 != 0;
+
+    /// <summary>#671: whether <paramref name="text"/>, decoded from <paramref name="start"/>, begins inside an escaped line break.</summary>
+    public static bool ContinuesEscapedBreak(ReadOnlySpan<char> text, EscapeState start) =>
+        start.Kind == EscapeStateKind.InRun || (start.Carried == "\\" && text.Length > 0 && text[0] is '\r' or '\n');
 
     internal static int BreakLength(ReadOnlySpan<char> text, int at)
     {

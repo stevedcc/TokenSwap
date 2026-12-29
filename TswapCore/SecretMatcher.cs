@@ -438,9 +438,17 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
             .. reportedDiscarded.Select(static o => (o.Start, o.End, o.Token)),
             .. setAsideBlocks.Select(static b => (b.Start, b.End, b.Token)),
         ];
-        SafetyNet(content, lineStarts, blockContent, replacedRanges, skipped, unreplaced, lineSpans, reportedSpans);
+        var net = SafetyNet(content, lineStarts, blockContent, replacedRanges, skipped, unreplaced, lineSpans, reportedSpans);
         // A line merged into a multi-line replacement isn't removed: its text after the value and marker stays.
         ReportEscaped(content, lineStarts, [.. linesToRemove.Except(mergedLines)], replacedRanges, skipped, unreplaced);
+        if (LineEndingViews.HasLoneCr(content))
+        {
+            // #452: the paths above end a line at \n only. The net's reports name the lines check, apply and an editor count.
+            var starts = PlaintextScan.LineStarts(content);
+            skipped.RemoveAll(static s => s.Reason == SkippedReason.UnconvertedValue);
+            skipped.AddRange(net.Select(hit =>
+                new SkippedValue(LineIndex(starts, hit.Start) + 1, LineIndex(starts, hit.End - 1) + 1, hit.Token, SkippedReason.UnconvertedValue)));
+        }
         List<SkippedValue> ordered = [.. skipped.OrderBy(static s => s.FirstLine).ThenBy(static s => s.LastLine)
             .ThenBy(static s => s.Token, StringComparer.Ordinal)];
         return new ToCommentReport(string.Join('\n', lines.Where((_, i) => !linesToRemove.Contains(i))), diffs, unreplaced,
@@ -758,7 +766,8 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
     /// Controller ruling (T60 Task 4 r7, fail closed): after every other path, the file is scanned with its whitespace
     /// (CR, LF, space, tab) removed, so a multi-line value's whitespace-stripped form is found whatever the indentation,
     /// line structure, header, chomping or folding of the block holding it; a short value only where it is delimited in the
-    /// raw text (T30, code review t4r8). A hit over several lines that no replacement removed whole is reported
+    /// raw text (T30, code review t4r8). A hit over several lines (or, #452, holding a lone <c>\r</c>: this
+    /// class ends a line at <c>\n</c> only, so it can't put a marker at the end of such a line) that no replacement removed whole is reported
     /// <see cref="SkippedReason.UnconvertedValue"/>, never converted, unless it is covered: by a report of its own token
     /// over all its lines, or by another token's reported occurrence with the same span (one text two tokens hold). The
     /// hits fold as R26 "Once": one span under several tokens is the ordinally first's (a non-<c>:discarded</c> token
@@ -773,12 +782,12 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
     /// whose content holds a net report is dropped: the occurrence's report is the one report for it. The scan is one more
     /// pass over the file like <see cref="SelectMultiLine"/>'s (the index's rolling hash per stored length).
     /// </summary>
-    private void SafetyNet(string content, List<int> lineStarts, bool[] blockContent, List<(int Start, int End)> replacedRanges,
+    private List<NetHit> SafetyNet(string content, List<int> lineStarts, bool[] blockContent, List<(int Start, int End)> replacedRanges,
         List<SkippedValue> skipped, List<UnreplacedLine> unreplaced, LineSpans lineSpans,
         List<(int Start, int End, string Token)> reportedSpans)
     {
-        if (!content.Contains('\n'))
-            return;
+        if (!content.Contains('\n') && !LineEndingViews.HasLoneCr(content))
+            return [];
         var view = new StringBuilder(content.Length);
         List<int> raw = new(content.Length);
         for (var i = 0; i < content.Length; i++)
@@ -813,7 +822,8 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
             if (index.IsShortValue(hit) && !TokenBoundary.IsDelimited(content, start, end - start))
                 continue;
             var (first, last) = (LineIndex(lineStarts, start), LineIndex(lineStarts, end - 1));
-            if (first == last)
+            // #452: a lone \r is a line break too, but the line numbers here count \n only.
+            if (first == last && !content.AsSpan(start, end - start).Contains('\r'))
                 continue;
             var token = hit.IsPrevious ? hit.Name + SecretsDb.PreviousSuffix : hit.Name;
             var gone = Enumerable.Range(hit.Start, hit.Length).All(v => replacedRanges.Exists(r => r.Start <= raw[v] && raw[v] < r.End));
@@ -843,7 +853,7 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
             skipped.Add(new SkippedValue(hit.First + 1, hit.Last + 1, hit.Token, SkippedReason.UnconvertedValue));
         bool InsideNet((int Start, int End) span, string token) =>
             kept.Exists(k => k.Token == token && k.Start <= span.Start && span.End <= k.End);
-        // Net reports are never one-line, so this takes in only the one-line reports with a recorded span.
+        // Net reports have no recorded span, so this takes in only the other paths' one-line reports.
         skipped.RemoveAll(r => lineSpans.Skipped.TryGetValue(r, out var span) && InsideNet(span, r.Token));
         unreplaced.RemoveAll(u => lineSpans.Unreplaced.TryGetValue(u, out var span) && InsideNet(span, u.Token));
         skipped.RemoveAll(r => r.Token.Length == 0 && r.Reason is SkippedReason.UnreadBlockHeader or SkippedReason.AmbiguousBlock
@@ -855,6 +865,7 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
                 j++;
             return j - 1;
         }
+        return kept;
     }
 
     /// <summary>

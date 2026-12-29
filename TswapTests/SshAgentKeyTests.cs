@@ -549,7 +549,7 @@ public class SshAgentKeyTests(Xunit.Abstractions.ITestOutputHelper output) : IDi
     // ------------------------------------------------------------------ helpers
 
     private static byte[] PemBody(string pem) =>
-        Convert.FromBase64String(string.Concat(pem.Split('\n').Where(l => l.Length > 0 && !l.StartsWith("-----"))));
+        Convert.FromBase64String(string.Concat(pem.Split('\n').Where(l => l.Length > 0 && !l.StartsWith("-----", StringComparison.Ordinal))));
 
     private static byte[] Pem(byte[] body) =>
         Encoding.ASCII.GetBytes("-----BEGIN OPENSSH PRIVATE KEY-----\n" + Convert.ToBase64String(body, Base64FormattingOptions.InsertLineBreaks) + "\n-----END OPENSSH PRIVATE KEY-----\n");

@@ -332,6 +332,8 @@ public class BrokerTemplateConfigTests : IDisposable
     [InlineData("R9", """["/usr/bin/npm", "{sub}", "{a}"]""", 1)]
     [InlineData("R10", """["/usr/bin/taskset", "-c0-3", "./x", "{a}"]""", 3)]
     [InlineData("R11", """["/usr/bin/wsl", "-d", "{distro}", "-e", "./deploy.sh"]""", 2)]
+    [InlineData("R174", """["/usr/bin/wsl", "-u", "{user}", "-e", "./deploy.sh"]""", 2)]
+    [InlineData("R175", """["/usr/bin/wslg", "--shell-type", "none", "--cd", "{dir}", "--", "./deploy.sh"]""", 4)]
     [InlineData("R12", """["/usr/bin/wsl", "-e", "{prog}"]""", 2)]
     [InlineData("R13", """["/usr/bin/timeout", "{opt}", "5", "./deploy.sh"]""", 1, "opt dash")]
     [InlineData("R14", """["/usr/bin/find", ".", "-name", "{pat}"]""", 3, "pat dash")]

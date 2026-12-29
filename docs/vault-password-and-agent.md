@@ -22,11 +22,12 @@ a password slot without the password. How hard it is to guess depends on the har
 - The password is compared in Unicode normal form C (NFC), so an accented letter such as `é` works typed
   either way (composed or decomposed) on every OS. The limit: a character newer than a machine's Unicode
   library may be normalised differently there, and the vault may not open on that machine with it. Keep
-  vault passwords to characters a few years old. A machine without a Unicode library (.NET's invariant
-  mode, `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`; without ICU and without that setting tswap stops at start
-  and says to install it) stretches the password as typed: there an accented
-  letter must be typed composed (NFC, as almost every keyboard types it), or the password won't match what
-  other machines stretch.
+  vault passwords to characters a few years old. tswap refuses to run where it can't
+  normalise text: without ICU on Linux, and in .NET's invariant mode
+  (`DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`). Up to 0.4.0 it ran in that mode and stretched the password as
+  typed. If you set a password there with a decomposed accented letter, which hardly any keyboard types, the
+  password doesn't match elsewhere, and from 0.4.1 not there either: move to a new vault with the older version first
+  ([Changing the password](#changing-the-password)).
 
 ## Setting up a password
 
@@ -139,7 +140,8 @@ Details:
 A command that opens a vault whose slot on this machine has the password tries, in this order:
 
 1. every slot that has **no** password (a plugged-in YubiKey slot without the password opens the
-   vault silently, without asking anyone);
+   vault silently, without asking anyone). When this machine's own slot has the password and its hardware asks for no
+   touch, a running agent comes before this (since 0.4.1, see [below](#which-agent-a-command-asks));
 2. a running **tswap agent**;
 3. a prompt on the terminal (`tswap vault password (vault in <vault folder>): `, once per command; under
    `sudo` the folder shown is the invoking user's). Pressing Enter without typing a
@@ -221,6 +223,12 @@ password needs a human to type it.
 - **When the agent is asked**, a command prints `Asking the tswap agent to unlock...` (with
   `(touch your YubiKey if it flashes)` or `(Touch ID may ask)` where that applies). A vault without
   password slots never contacts an agent.
+- **YubiKeys are left alone where the agent can answer without one** (since 0.4.1, #484). When this
+  machine's own slot (the TPM, or a Secure Enclave slot without Touch ID) needs the vault password, a
+  running agent is asked before any YubiKey, and the agent tries that slot before any YubiKey too. Without an agent, or
+  when only YubiKey slots can open the vault here, tswap still reads the serial number of every plugged-in YubiKey at each
+  unlock, which can cut short another program's use of a key: a key's serial number can't be read without talking to
+  the key. Naming a key with `TSWAP_YUBIKEY_SERIAL` still uses that key first.
 - **Each answer is checked:** the vault key the agent returns must match the `vault-password`
   file's key check, or the command refuses it.
 

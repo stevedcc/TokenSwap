@@ -72,4 +72,17 @@ public class IcuStartupCheckTests
         Assert.Contains("apk add icu-libs", text);
         Assert.Equal(Encoding.UTF8.GetBytes(text + "\n"), IcuStartupCheck.MissingTextUtf8.ToArray());
     }
+
+    [Fact]
+    public void InvariantText_IsAsciiAndNamesTheVariable()
+    {
+        var text = IcuStartupCheck.InvariantText;
+
+        Assert.All(text, ch => Assert.True(ch == '\n' || ch is >= ' ' and <= '~', $"not printable ASCII: U+{(int)ch:X4}"));
+        Assert.Contains(Invariant, text);
+        Assert.Equal(Encoding.UTF8.GetBytes(text + "\n"), IcuStartupCheck.InvariantTextUtf8.ToArray());
+    }
+
+    [IcuFact]
+    public void Normalises_InTheTestHost() => Assert.True(IcuStartupCheck.Normalises());
 }

@@ -217,7 +217,7 @@ public class SshAgentPkcs8EdgeTests
     public void Ed25519KeyWithBytesAfterTheOuterSequence_IsRefused()
     {
         var pem = Encoding.ASCII.GetString(SshTestKeyMaker.Ed25519Pem(RandomNumberGenerator.GetBytes(32)));
-        var der = Convert.FromBase64String(string.Concat(pem.Split('\n').Where(l => l.Length > 0 && !l.StartsWith("-----"))));
+        var der = Convert.FromBase64String(string.Concat(pem.Split('\n').Where(l => l.Length > 0 && !l.StartsWith("-----", StringComparison.Ordinal))));
 
         Assert.Throws<SshKeyException>(() => SshPrivateKey.Parse(Pem([.. der, 0x05, 0x00])));
     }

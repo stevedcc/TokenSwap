@@ -259,7 +259,7 @@ public sealed class RecordStoreSelectiveReadTests : IDisposable
         Assert.Contains(fullLines, l => l.Contains("can't be read") && l.Contains(Path.GetFileName(broken)));
         Assert.Contains(fullLines, l => l.Contains("OneDrive conflicted copy"));
         Assert.Contains(fullLines, l => l.Contains("Syncthing conflicted copy") && l.Contains("can't be used"));
-        Assert.Contains(fullLines, l => l.Contains("Dropbox / Google Drive conflicted copy") && l.StartsWith("Note:"));
+        Assert.Contains(fullLines, l => l.Contains("Dropbox / Google Drive conflicted copy") && l.StartsWith("Note:", StringComparison.Ordinal));
         Assert.Contains(fullLines, l => l.Contains("more than a year ahead"));
         Assert.Equal(string.Join('\n', fullLines), string.Join('\n', metadata.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries)));
     }
