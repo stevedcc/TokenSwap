@@ -162,7 +162,9 @@ After every other check, `tocomment` also looks for each stored multi-line value
 (spaces, tabs, line breaks) removed, so it finds one whatever the block's header, indentation, chomping or folding
 (a folded `>` block included); a value shorter than 8 characters only where it stands alone. Such a value over
 several lines that nothing replaced or reported is reported, never converted:
-`Warning: lines N-M hold a value tswap has ('<token>') that it couldn't convert. Check it by hand.` For a block that
+`Warning: lines N-M hold a value tswap has ('<token>') that it couldn't convert. Check it by hand.`
+The same goes for one written with lone carriage returns as its line breaks (old Mac text): `tocomment` and `apply` end a
+line at `\n` only, so such a value can stand on one line (`Warning: line N holds …`). For a block that
 holds such a value this line takes the place of the block's header warning; a block holding no stored value keeps
 its warning. Each occurrence is reported once, also where it lies inside another report's lines. The extra scan costs
 about 7% of a run (a 10,000-line file, 500 stored values: 1.43 s against 1.33 s). With any of these warnings the run
