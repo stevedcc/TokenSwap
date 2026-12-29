@@ -143,8 +143,9 @@ public sealed class RunRedactionThroughputTests(ITestOutputHelper output)
         var unwrapped = Matcher(Values(new Random(20261208), 200, 16, 64, 10), keys);
         var json = JsonText(rng);
         var periodic = PeriodicEscapes();
+        var twice = System.Text.Json.JsonSerializer.Serialize(json); // #539
         IReadOnlyList<IStreamMatcher> run = [wrapped];
-        foreach (var (textName, block) in new[] { ("log", log), ("base64", base64), ("JSON", json), ("periodic escapes", periodic) })
+        foreach (var (textName, block) in new[] { ("log", log), ("base64", base64), ("JSON", json), ("periodic escapes", periodic), ("JSON in JSON", twice) })
         {
             var (rate, held) = Measure(plaintext, run, block);
             output.WriteLine($"T77 run matcher (A wrapped): MaxMatchLength {wrapped.MaxMatchLength}; {textName} {rate:0.00} Mchars/s (mean held {held:0.0})");

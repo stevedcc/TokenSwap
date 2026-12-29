@@ -402,7 +402,7 @@ own spelling. `run` masks a JSON value as these re-serialisers print it with the
 `System.Text.Json` (default and relaxed encoders), Python's `json.dumps` (`ensure_ascii` on), Go's `encoding/json` (so
 Helm's `toJson` and kubectl), PHP's `json_encode`, JavaScript's `JSON.stringify`, and tswap's own YAML double-quoted
 spelling. Since 0.3.5 `run` also decodes JSON and YAML escapes in the output before matching, so another library's
-or option's escaping is masked too, except escapes applied twice (#539) and YAML's line folding and single-quote
+or option's escaping is masked too, applied once or twice, except YAML's line folding and single-quote
 doubling (#543); see [the security model](security-model.md#what-run-masks). The spellings above stay as a fast path.
 
 Older versions refuse every JSON marker: tswap 0.3.x reads `json` as an unknown marker word (`Unknown marker …`), in
