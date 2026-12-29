@@ -110,7 +110,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
                 views.Add((state, clamp, true));
         }
 
-        List<(EscapeState Start, bool Merge, int[] Codes)> recorded = [];
+        List<(EscapeState Start, bool Clamp, bool Merge, int[] Codes)> recorded = [];
         HashSet<(int Start, int Length, string Label)> reported = [];
         List<StreamMatch> hits = [];
         var allText = true;
@@ -121,7 +121,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
             {
                 var capacity = state.Carried.Length + window.Length;
                 var codes = ArrayPool<int>.Shared.Rent(window.Length + 1);
-                recorded.Add((state, merge, codes));
+                recorded.Add((state, clamp, merge, codes));
                 var view = ArrayPool<char>.Shared.Rent(capacity);
                 var rawStart = ArrayPool<int>.Shared.Rent(capacity);
                 var rawEnd = ArrayPool<int>.Shared.Rent(capacity);
@@ -169,7 +169,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         {
             if (!kept)
             {
-                foreach (var (_, _, codes) in recorded)
+                foreach (var (_, _, _, codes) in recorded)
                     ArrayPool<int>.Shared.Return(codes, clearArray: true);
                 context.Clear();
             }
@@ -263,7 +263,8 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
     /// <summary>
     /// D3 steps 1 and 2: the states other than a fresh start that the previous window's decodings had at a possible
     /// start of <paramref name="window"/>; with a clamp flag when that start is the previous window's end (a Release or
-    /// Flush resolved it).
+    /// Flush resolved it). The flag stays with a state while the stream continues from the start of the window it began
+    /// in (#555): the escape it carries is still the one the release cut, and what follows it may arrive in many reads.
     /// </summary>
     private static List<(EscapeState State, bool Clamp)> CandidateStates(EscapeContext context, ReadOnlySpan<char> window)
     {
@@ -273,11 +274,22 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         var previous = context.Text;
         void Add(int h, bool clamp, List<(EscapeState State, bool Clamp)> states)
         {
-            foreach (var (start, _, codes) in context.States)
+            foreach (var (start, startClamp, _, codes) in context.States)
             {
                 var state = EscapeView.StateFromCode(previous, start, h, codes[h]);
-                if (state != EscapeState.Start && !states.Contains((state, clamp)))
-                    states.Add((state, clamp));
+                if (state == EscapeState.Start)
+                    continue;
+                // Also when this matcher had nothing pending: the redactor may hold the window for a reason of its own (a
+                // plaintext form that could begin there). The price is a mask too many when the output repeats a window
+                // that held a value cut by a release.
+                var clamped = clamp || (h == 0 && startClamp);
+                var known = states.Count - 1;
+                while (known >= 0 && states[known].State != state)
+                    known--;
+                if (known < 0)
+                    states.Add((state, clamped));
+                else if (clamped)
+                    states[known] = (state, true); // it reports every hit the unclamped one does
             }
         }
         if (context.Pending < 0)
@@ -343,9 +355,9 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         public string Text = "";
         public bool Has, Gated, AllText = true;
         public int Pending = -1;
-        public List<(EscapeState Start, bool Merge, int[] Codes)> States = [];
+        public List<(EscapeState Start, bool Clamp, bool Merge, int[] Codes)> States = [];
 
-        public void Replace(ReadOnlySpan<char> window, List<(EscapeState Start, bool Merge, int[] Codes)> states, bool allText, bool gated)
+        public void Replace(ReadOnlySpan<char> window, List<(EscapeState Start, bool Clamp, bool Merge, int[] Codes)> states, bool allText, bool gated)
         {
             Clear();
             Text = window.ToString();
@@ -357,7 +369,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
 
         public void Clear()
         {
-            foreach (var (_, _, codes) in States)
+            foreach (var (_, _, _, codes) in States)
                 ArrayPool<int>.Shared.Return(codes, clearArray: true);
             States = [];
             Text = "";

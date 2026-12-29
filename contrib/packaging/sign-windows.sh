@@ -129,11 +129,11 @@ next_code() {
   local comments
   # set -e doesn't reach into this $(...) (next_code itself runs in one), so a failed read returns here by hand.
   comments=$(poll_comments) || return
-  printf '%s\n' "$comments" \
-    | jq -rn --arg owner "$SIGNING_OWNER" --argjson floor "$1" '
+  # A here-string, no pipe: jq stops at the first match, and under pipefail a writer it leaves behind fails the script.
+  jq -rn --arg owner "$SIGNING_OWNER" --argjson floor "$1" '
         first(inputs | .[]
           | select(.user.login == $owner and .id > $floor and ((.body // "") | test("\\A\\s*[0-9]{6}\\s*\\z"))))
-        | "\(.id) \(.body | capture("(?<c>[0-9]{6})").c)"'
+        | "\(.id) \(.body | capture("(?<c>[0-9]{6})").c)"' <<<"$comments"
 }
 
 cmd_sign() {

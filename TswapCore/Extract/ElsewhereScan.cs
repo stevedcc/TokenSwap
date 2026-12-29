@@ -7,7 +7,7 @@ namespace TswapCore.Extract;
 /// Brief B3a (#171), D8: the <c>elsewhere</c> scan (YAML files in B3a; JSON files too since brief B4b, D7, over their
 /// character spans). After the plan, every stored or planned value is
 /// looked for through B6's <see cref="SecretMatcher.Matches"/> (short values as whole tokens, overlaps resolved): the
-/// vault's matcher and one over this run's planned values. Where: the raw text, every decoded scalar (keys and values),
+/// vault's matcher and one over this run's planned values. Where: the raw text (backslash escapes decoded too, #538), every decoded scalar (keys and values),
 /// every comment's text, each of those again in D4's decoded copies (a copy equal to its source skipped), and each decoded
 /// value holding white space once more without it. A hit inside or overlapping a span the plan handles, or a marker's own
 /// span, is skipped; every other gives one item per token, left in place, reason <c>elsewhere</c>, naming the secret
@@ -91,6 +91,7 @@ public static class ElsewhereScan
             bool Overlaps(int start, int end) => handled.Any(h => (start < h.End && end > h.Start) || (start == end && start >= h.Start && start < h.End));
 
             var hits = new List<Hit>();
+            // #538: only the raw text has its escapes decoded; the rest is decoded already, and once is enough (#539).
             IEnumerable<(SecretMatcher.MatchedSpan Span, bool InVault)> Matches(string s, bool decodeEscapes = false)
             {
                 foreach (var matcher in matchers)

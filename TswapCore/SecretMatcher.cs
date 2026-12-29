@@ -439,6 +439,8 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
             .. setAsideBlocks.Select(static b => (b.Start, b.End, b.Token)),
         ];
         SafetyNet(content, lineStarts, blockContent, replacedRanges, skipped, unreplaced, lineSpans, reportedSpans);
+        // A line merged into a multi-line replacement isn't removed: its text after the value and marker stays.
+        ReportEscaped(content, lineStarts, [.. linesToRemove.Except(mergedLines)], replacedRanges, skipped, unreplaced);
         List<SkippedValue> ordered = [.. skipped.OrderBy(static s => s.FirstLine).ThenBy(static s => s.LastLine)
             .ThenBy(static s => s.Token, StringComparer.Ordinal)];
         return new ToCommentReport(string.Join('\n', lines.Where((_, i) => !linesToRemove.Contains(i))), diffs, unreplaced,
@@ -853,6 +855,45 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
                 j++;
             return j - 1;
         }
+    }
+
+    /// <summary>
+    /// #538: the values spelled with JSON or YAML escapes (<see cref="AddDecodedHits"/>), which no other path looks for:
+    /// reported, never replaced. Whether such text is that value depends on how the file is read (<c>\u0041</c> is an A in
+    /// a double-quoted scalar and six characters in any other). Not reported: one whose text was replaced or removed, and
+    /// one of a token with a report on all its lines; nor one inside a longer word, as where it is written plainly. Of
+    /// overlapping ones the leftmost, then the longest, then the token <c>redact</c> prefers (<see cref="Compare"/>).
+    /// </summary>
+    private void ReportEscaped(string content, List<int> lineStarts, HashSet<int> removed, List<(int Start, int End)> replacedRanges,
+        List<SkippedValue> skipped, List<UnreplacedLine> unreplaced)
+    {
+        List<ViewHit> hits = [];
+        AddDecodedHits(content, hits);
+        var next = 0;
+        foreach (var (hit, matched, start, end, neighbours) in hits.OrderBy(static h => h.RawStart).ThenByDescending(static h => h.RawEnd)
+                     .ThenBy(static h => IsDiscardedHit(h.Hit)).ThenBy(h => !h.Hit.IsPrevious && burned.Contains(h.Hit.Name))
+                     .ThenBy(static h => Token(h.Hit), StringComparer.Ordinal))
+        {
+            if (start < next || neighbours is not { } n || !TokenBoundary.IsDelimited(n.Text, n.Start, n.Length))
+                continue;
+            // Written as it is: the other paths see it, except where only an escape beside it sets it apart (in "x\nab12"
+            // they read the n as part of the word). A line break written in another way is no escape.
+            var raw = content[start..end];
+            if ((!raw.Contains('\\') || raw.ReplaceLineEndings("\n") == matched.ReplaceLineEndings("\n"))
+                && TokenBoundary.IsDelimited(content, start, end - start))
+                continue;
+            next = end;
+            var (first, last) = (LineIndex(lineStarts, start), LineIndex(lineStarts, end - 1));
+            var token = Token(hit);
+            if (replacedRanges.Exists(r => r.Start <= start && end <= r.End)
+                || Enumerable.Range(first, last - first + 1).All(removed.Contains)
+                || skipped.Exists(r => r.Token == token && r.FirstLine <= first + 1 && last + 1 <= r.LastLine)
+                || unreplaced.Exists(u => u.Token == token && first == last && u.LineNumber == first + 1))
+                continue;
+            skipped.Add(new SkippedValue(first + 1, last + 1, token, IsDiscardedHit(hit) ? SkippedReason.SetAside : SkippedReason.Escaped));
+        }
+
+        static string Token(FingerprintHit hit) => hit.IsPrevious ? hit.Name + SecretsDb.PreviousSuffix : hit.Name;
     }
 
     /// <summary>The 0-based line holding offset <paramref name="at"/>, given each line's start offset in order.</summary>

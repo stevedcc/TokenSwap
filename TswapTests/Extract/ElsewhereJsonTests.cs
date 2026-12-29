@@ -173,6 +173,16 @@ public sealed class ElsewhereJsonTests
         Assert.Equal(3, run.Exit);
     }
 
+    /// <summary>#538: escapes are decoded once, so a value escaped twice isn't named (#539); the string is only suspicious, as any like it.</summary>
+    [Fact]
+    public void AValueEscapedTwice_IsNotElsewhere()
+    {
+        using var f = new ScanFixture();
+        f.Machine.Ok(Hl, "ingest", "stored");
+        var (items, _) = Scan(f, "{\"note\": \"\\\\u0068unter2-long-value\"}");
+        Assert.Equal([Suspicious(1, "note")], items);
+    }
+
     [Fact]
     public void Undecodable_Key()
     {
