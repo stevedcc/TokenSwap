@@ -49,9 +49,12 @@ start, before doing anything, with "tswap can't start: it needs ICU" and the pac
 | Fedora, RHEL | `sudo dnf install libicu` |
 | Alpine | `apk add icu-libs` |
 
-On Debian and Ubuntu the number follows the release: `apt search ^libicu[0-9]` shows it. tswap needs ICU
-unless .NET's invariant mode is switched on (`DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` or `true`), which tswap
-doesn't support: it switches Unicode normalisation off.
+On Debian and Ubuntu the number follows the release: `apt search ^libicu[0-9]` shows it.
+
+On every OS, tswap refuses to run in .NET's globalisation-invariant mode (#495), because that switches Unicode
+normalisation off: `run` and `redact` could then print a secret whose accented letters are spelled another way. Some
+container images switch the mode on for .NET programs with `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`; start tswap
+without that variable there (`env -u DOTNET_SYSTEM_GLOBALIZATION_INVARIANT tswap …`), and install ICU.
 
 ### YubiKey prerequisites
 

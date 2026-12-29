@@ -1133,17 +1133,12 @@ formats: [commands.md](commands.md#fields-plain-data-next-to-a-secret).
     field is also stored in NFC and checked both in that form and as given). Left out: a mixed spelling
     that is neither normal form (part composed, part not), and compatibility forms (full-width letters,
     ligatures), which are other text. Records fingerprinted by an older tswap get the other spellings with
-    `sudo tswap vault reindex`. A machine without a Unicode library (.NET's invariant mode,
-    `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`; without ICU and without that setting tswap stops at start and says
-    to install it) computes no other spelling itself and stretches the vault password as
-    typed. The fingerprint checks (`redact`, `tocomment`, `run`'s masking of the vault's values, and this
-    check) still find every spelling a record's fingerprints hold, so a record fingerprinted on a machine
-    with a Unicode library is recognised in its NFC and NFD spellings there too. What it computes from a
-    value has the stored spelling alone: the fingerprints of a record it writes, `run`'s plaintext masking
-    of the values it substitutes (their fingerprints are still scanned), and the broker's masking of the
-    secret it injects. A record it writes gets the other spellings at the next write of that record from
-    its value on a machine with one (a rotation, a merge that takes the other copy's value, or
-    `vault reindex`).
+    `sudo tswap vault reindex`. tswap needs a Unicode library for this and
+    refuses to start without one: when ICU is missing (Linux), and in .NET's invariant mode
+    (`DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`), which switches normalisation off without a word (#495). Up to 0.4.0
+    tswap ran in that mode: a record written there has the stored spelling alone until its value is next
+    written on a machine with a Unicode library (a rotation, a merge that takes the other copy's value, or
+    `vault reindex`), and a vault password was stretched as typed.
   - **Deleted secrets' values are not checked**, so a value `field adopt` moved into a field can be set
     again.
   - **The warning the other way round is narrower.** `add`, `ingest`, `ingest --rotate` and `rotate` warn
