@@ -241,10 +241,21 @@ public sealed class FoldedOutputTests : IDisposable
     public void OwnIndentation_IsMasked_WhereverTheReadsCutIt(string name, string value, string printed, string expected)
     {
         IsMasked_WhereverTheReadsCutIt(name, value, printed, expected);
-        for (var a = 1; a < printed.Length; a++)
-            for (var b = a + 1; b < printed.Length; b++)
-                Assert.True(expected == Through(value, own: false, [printed[..a], printed[a..b], printed[b..]]), $"{name}: not masked when cut at {a} and {b}");
+        foreach (var own in new[] { true, false })
+            foreach (var ending in new[] { "\n", "\r\n", "\r\r\n" })
+            {
+                var (text, want, apart) = (printed.Replace("\n", ending), expected.Replace("\n", ending), ending == "\n" ? printed.Length : 4);
+                for (var a = 1; a < text.Length; a++)
+                    for (var b = a + 1; b < Math.Min(text.Length, a + apart); b++)
+                        Assert.True(want == Through(value, own, [text[..a], text[a..b], text[b..]]), $"{name}, own {own}: not masked when cut at {a} and {b}");
+            }
     }
+
+    /// <summary>As <see cref="FoldedAndEscaped_IsMasked_AfterARelease"/>: a prompt before the block, or inside its header.</summary>
+    [Theory]
+    [MemberData(nameof(OwnIndentation))]
+    public void OwnIndentation_IsMasked_AfterARelease(string name, string value, string printed, string expected) =>
+        FoldedAndEscaped_IsMasked_AfterARelease(name, value, printed, expected);
 
     /// <summary>As for <see cref="AKeyInABlock_IsMasked"/>, the value's final line feed may stay.</summary>
     [Fact]
@@ -266,6 +277,7 @@ public sealed class FoldedOutputTests : IDisposable
                  {
                      "k: |-\n  Qz7v:\n     Mid: 1\n      deep\n   Wq9End\n", "k: |-\n  Qz7v:\n    Mid: 1\n      deep\n  Wq9End\n",
                      "k: |-\n  Qz7v:\n    Mid: 1\n      deep\n   Wq9Enx\n", "k: |-\n  Qz7v:\n    Mid: 1\n  \t    deep\n   Wq9End\n",
+                     "a-\n  x\n", "@@ -1,3 +1 @@\n a\n--\n-\n+\n  b\n", "1+\n  :-\n  |-\n    +-\n",
                      string.Concat(Enumerable.Range(0, 60).Select(i => new string(' ', 2 * (i % 7)) + $"- Qz7v: {i}\r\n")),
                  })
             foreach (var own in new[] { true, false })
@@ -282,6 +294,7 @@ public sealed class FoldedOutputTests : IDisposable
         foreach (var text in new[]
                  {
                      "a: 1\n  - - key: |2- # why\n\n      x", "k: |+3\n", "k:  >1+   \n    ", "- |2\n   ", "a #b |2\n  c", "  -x |2-\n -", "a|b|2-\n ", "x # y # |3\n  ",
+                     "a-\n  x\n", "--\n+x", "1+\n", " -\n -", "+\n-\n+-", "|-\n |", "2\n-2\n", "a: -\n  +-",
                      new string(' ', 400) + "k: |2\n   ", "k: |2\n" + new string('\n', 300) + "  ", new string('k', 3000) + ": |2-\n   ",
                  })
         {
@@ -316,18 +329,52 @@ public sealed class FoldedOutputTests : IDisposable
     [InlineData(false)]
     public void AKeyInABlock_IsMasked(bool own)
     {
+        foreach (var ending in new[] { "\n", "\r\n", "\r\r\n" })
+            KeyInABlock(own, ending);
+    }
+
+    private void KeyInABlock(bool own, string ending)
+    {
         var block = "tls.key: |\n" + string.Concat(Pem.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => "  " + l + "\n"));
         const string Masked = "tls.key: |\n  [REDACTED: v]";
-        foreach (var (after, wants) in new (string, string[])[]
+        foreach (var (after, whole) in new (string, string[])[]
                  {
                      ("", [Masked]), ("  \n", [Masked + "  \n"]), ("other: 1\n", [Masked + "other: 1\n"]), ("  z: 1\n", [Masked + "z: 1\n", Masked + "  z: 1\n"]),
                  })
-            for (var cut = 0; cut < block.Length + after.Length; cut++)
+            for (var cut = 0; cut < (block + after).Replace("\n", ending).Length; cut++)
             {
-                var text = block + after;
-                var output = Through(Pem, own, [text[..cut], text[cut..]]);
+                var text = (block + after).Replace("\n", ending);
+                var output = Through(Pem, own, [text[..cut], text[cut..]]).Replace(ending, "\n").Replace("\r\n", "\n");
                 var printed = Pem.Split('\n', StringSplitOptions.RemoveEmptyEntries).Any(l => output.Contains(l, StringComparison.Ordinal));
-                Assert.True(wants.Contains(output), $"own {own}, cut at {cut}: " + (printed ? "a line of the key is printed" : output.Replace("\n", "$")));
+                var wants = whole;
+                // A read that ends inside the final CR LF leaves the rest of it.
+                if (ending != "\n")
+                    wants = [.. whole, .. whole.Select(w => w.Replace(Masked, Masked + "\n"))];
+                Assert.True(wants.Contains(output), $"own {own}, line breaks of {ending.Length}, cut at {cut}: " + (printed ? "a line of the key is printed" : output.Replace("\n", "$")));
+            }
+    }
+
+    /// <summary>Values that end in a line feed, in a block or not, however the line breaks are printed; that line feed may stay.</summary>
+    [Theory]
+    [InlineData("tok-Kv8-Rain\n", "tok-Kv8-Rain\nz: 1\n", "")]
+    [InlineData("tok-Kv8-Rain\n", "k: |\n  tok-Kv8-Rain\nz: 1\n", "k: |\n  ")]
+    [InlineData("one-Kv8\ntwo-Rain\n", "one-Kv8\ntwo-Rain\nz: 1\n", "")]
+    [InlineData("one-Kv8\ntwo-Rain\n", "k: |\n  one-Kv8\n  two-Rain\nz: 1\n", "k: |\n  ")]
+    [InlineData("correct horse battery\n", "k: >\n  correct horse\n  battery\nz: 1\n", "k: >\n  ")]
+    [InlineData("one-Kv8\ntwo-Rain\n\n", "k: |+\n  one-Kv8\n  two-Rain\n\nz: 1\n", "k: |+\n  ")]
+    public void AValueThatEndsInALineFeed_IsMasked(string value, string printed, string before)
+    {
+        foreach (var own in new[] { true, false })
+            foreach (var ending in new[] { "\n", "\r\n", "\r\r\n" })
+            {
+                var text = printed.Replace("\n", ending);
+                for (var a = 0; a < text.Length; a++)
+                    for (var b = a; b < text.Length; b++)
+                    {
+                        var output = Through(value, own, [text[..a], text[a..b], text[b..]]);
+                        Assert.True(output.StartsWith((before + "[REDACTED: v]").Replace("\n", ending), StringComparison.Ordinal) && output.EndsWith("z: 1" + ending, StringComparison.Ordinal),
+                            $"own {own}, line breaks of {ending.Length}, cut at {a} and {b}: {output}");
+                    }
             }
     }
 

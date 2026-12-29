@@ -532,7 +532,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
     /// <summary>#543: the values in <paramref name="window"/> read as YAML's plain, single-quoted and block scalars.</summary>
     private void FindFolded(ReadOnlySpan<char> window, ICollection<StreamMatch> matches)
     {
-        var indented = _folds && FoldView.HoldsIndentedBreak(window);
+        var indented = _folds && FoldView.HoldsBreakToRead(window);
         if (!indented && !FoldView.HoldsDoubledQuote(window))
             return;
         var view = ArrayPool<char>.Shared.Rent(window.Length);
@@ -582,7 +582,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
     /// </summary>
     private int FoldedPendingFrom(ReadOnlySpan<char> window)
     {
-        var indented = _folds && FoldView.HoldsIndentedBreak(window);
+        var indented = _folds && FoldView.HoldsBreakToRead(window);
         var trailing = _folds ? FoldView.TrailingRun(window) : window.Length;
         // White space at the end may come before a line break, which drops it.
         var trimmedFrom = _folds ? FoldView.TrailingSpace(window) : window.Length;

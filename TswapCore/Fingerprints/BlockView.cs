@@ -184,6 +184,8 @@ public static class BlockView
             return result;
         // The mark, then the digit, with a + or - on either side of it or none.
         var digit = header[^1] is '+' or '-' ? header.Length - 2 : header.Length - 1;
+        if (digit < 1)
+            return result;
         var mark = header[digit - 1] is '+' or '-' && digit == header.Length - 1 ? digit - 2 : digit - 1;
         if (mark < 0 || header[digit] is < '1' or > '9' || header[mark] is not ('|' or '>'))
             return result;
