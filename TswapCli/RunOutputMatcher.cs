@@ -56,7 +56,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
 
     /// <summary>No figure in it: the limit follows from the longest value's length.</summary>
     internal const string HeldTailMessage =
-        "More output than can be held back is spelled in escapes and may begin a secret value; redaction stopped.";
+        "More output than can be held back may begin a secret value written with escapes or folded lines; redaction stopped.";
 
     private readonly FingerprintStreamMatcher _raw, _copy;
     private readonly PlaintextFormsMatcher _forms;

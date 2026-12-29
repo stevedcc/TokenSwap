@@ -415,7 +415,7 @@ public sealed class BrokerRedactor
         }
     }
 
-    /// <summary>Redacts and writes the held-back bytes (the end of the body); none are left once <see cref="Process"/> has thrown.</summary>
+    /// <summary>Redacts and writes the held-back bytes (the end of the body); none are left once <see cref="Process"/> has thrown a <see cref="BrokerRedactionException"/>.</summary>
     public void Flush(Stream output)
     {
         ReadOnlySpan<byte> data = _carry;

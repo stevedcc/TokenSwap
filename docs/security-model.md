@@ -435,9 +435,9 @@ Limits:
   white space and breaks is longer than 64 KiB stops the output (`[output truncated: redaction failed]`, then an
   error) rather than risk printing it, and so does such a run with no value near it, across reads, when the vault
   holds a value with white space in it (a passphrase, a PEM key: the one case where ordinary-looking output is cut
-  off; no YAML or JSON emitter writes such a run). Escapes themselves stop the output too when what may be a value is
-  spelled at such length that it can't all be held back: a value of some 3,000 characters or more with every
-  character escaped twice. When a masked span covers two overlapping values, its label is
+  off; no YAML or JSON emitter writes such a run). Output also stops when more of it than can be held back
+  may begin a value: a value of several thousand characters with every one escaped twice, or, when a value holds a long
+  run of spaces, a great many folded lines. When a masked span covers two overlapping values, its label is
   the one whose printed spelling is longer.
 - **YAML's plain and block text** (since 0.4.1, #543). `run` also finds a value a YAML writer folded over lines (plain,
   quoted and `>` text), indented in a `|` block (a PEM key), or wrote with each `'` doubled. It reads a line break with

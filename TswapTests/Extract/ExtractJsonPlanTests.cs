@@ -285,7 +285,7 @@ public sealed class ExtractJsonPlanTests
     public void MarkerWithoutJson_RealRun()
     {
         using var f = new ScanFixture();
-        const string text = "{\"password\": \"# tswap: db\", \"list\": [\"# tswap: db\"], \"token\": \"hunter2-Zq9\"}";
+        const string text = "{\"password\": \"# tswap: db\", \"passwords\": [\"# tswap: db\"], \"token\": \"hunter2-Zq9\"}";
         WriteBytes(f, "a.json", text);
         var run = f.Run(["a.json"]);
         Assert.True(run.Exit == 2, run.Err);
@@ -297,7 +297,7 @@ public sealed class ExtractJsonPlanTests
         Assert.True(verbose.Exit == 2, verbose.Err);
         Assert.Contains("silenced:", verbose.Out); // the marker with json that the run wrote
         Assert.DoesNotContain("password: silenced:", verbose.Out);
-        Assert.DoesNotContain("list[0]: silenced:", verbose.Out);
+        Assert.DoesNotContain("passwords[0]: silenced:", verbose.Out);
     }
 
     /// <summary>#662: a string that only begins like a marker, one in YAML, a key and one with the word stay as they were.</summary>
