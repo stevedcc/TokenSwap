@@ -108,13 +108,14 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         // Review r2 (MiMo F1): per start state the strict reading (the brief's grammar: CR CR LF is two breaks) and, where
         // the window can make them differ, the merged reading (a child's CR LF printed through ONLCR: one break). The
         // text cannot tell which applies, so both are matched: only more masking. The merged view is an extra view of the
-        // same start state; the cap counts states, so a window has at most twice the capped number of views.
-        List<(ViewState State, bool Clamp, bool Merge)> views = [];
+        // same start state; the cap counts states. #539: the inner view's readings are chosen by the outer view, which can
+        // hold a CR CR the window doesn't (an escaped CR); a second one is appended below. At most four views a state.
+        List<(ViewState State, bool Clamp, bool Merge, bool InnerMerge)> views = [];
         foreach (var (state, clamp) in states)
         {
-            views.Add((state, clamp, false));
+            views.Add((state, clamp, false, false));
             if (MayMerge(window, state.Outer))
-                views.Add((state, clamp, true));
+                views.Add((state, clamp, true, false));
         }
 
         List<DecodedView> recorded = [];
@@ -124,9 +125,10 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         var kept = false;
         try
         {
-            foreach (var (state, clamp, merge) in views)
+            for (var index = 0; index < views.Count; index++)
             {
-                var record = new DecodedView(state, clamp, merge, window.Length);
+                var (state, clamp, merge, innerMerge) = views[index];
+                var record = new DecodedView(state, clamp, merge, innerMerge, window.Length);
                 recorded.Add(record);
                 var ordinal = 2 * (recorded.Count - 1);
                 var capacity = state.Outer.Carried.Length + window.Length;
@@ -138,12 +140,15 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
                     var n = record.Length = EscapeView.Decode(window, state.Outer, view, rawStart, rawEnd,
                         record.Codes.AsSpan(0, window.Length + 1), null, out _, out var outerAllText, merge);
                     allText &= outerAllText;
-                    Report(view.AsSpan(0, n), ordinal, rawStart, rawEnd, clamp);
+                    if (!innerMerge) // else the same outer view was reported before
+                        Report(view.AsSpan(0, n), ordinal, rawStart, rawEnd, clamp);
                     if (state.Inner == EscapeState.Start && !EscapeView.HoldsEscape(view.AsSpan(0, n)))
                     {
                         record.ReturnView(); // no inner view: its state is a fresh start everywhere
                         continue;
                     }
+                    if (!innerMerge && MayMerge(view.AsSpan(0, n), state.Inner))
+                        views.Add((state, clamp, merge, true));
                     allText &= FindInner(record, view.AsSpan(0, n), ordinal + 1, rawStart, rawEnd);
                 }
                 finally
@@ -175,7 +180,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
             try
             {
                 var codes = record.InnerCodes = ArrayPool<int>.Shared.Rent(view.Length + 1);
-                var n = EscapeView.Decode(view, inner, text, start, end, codes.AsSpan(0, view.Length + 1), null, out _, out var allInner, record.Merge);
+                var n = EscapeView.Decode(view, inner, text, start, end, codes.AsSpan(0, view.Length + 1), null, out _, out var allInner, record.InnerMerge);
                 for (var i = 0; i < n; i++)
                 {
                     // The outer view's units to raw characters; what began before the window stays -1, a carried
@@ -238,13 +243,13 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         }
 
         // A window FindMatches did not see is decoded from a fresh start only.
-        (ViewState State, bool Merge)[] states = known
-            ? [.. context.States.Select(s => (s.Start, s.Merge))]
-            : MayMerge(window, EscapeState.Start) ? [(ViewState.Start, false), (ViewState.Start, true)] : [(ViewState.Start, false)];
+        List<(ViewState State, bool Merge, bool InnerMerge)> states = known
+            ? [.. context.States.Select(s => (s.Start, s.Merge, s.InnerMerge))]
+            : MayMerge(window, EscapeState.Start) ? [(ViewState.Start, false, false), (ViewState.Start, true, false)] : [(ViewState.Start, false, false)];
         List<List<(int Start, int End)>> runsPerState = [];
-        for (var index = 0; index < states.Length; index++)
+        for (var index = 0; index < states.Count; index++)
         {
-            var (state, merge) = states[index];
+            var (state, merge, innerMerge) = states[index];
             var capacity = state.Outer.Carried.Length + window.Length;
             var view = ArrayPool<char>.Shared.Rent(capacity);
             var rawStart = ArrayPool<int>.Shared.Rent(capacity);
@@ -261,8 +266,10 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
                 var q = Math.Min(_copy.PendingFrom(view.AsSpan(0, m), 2 * index), _forms.PendingFrom(view.AsSpan(0, m)));
                 if (state.Inner != EscapeState.Start || EscapeView.HoldsEscape(view.AsSpan(0, m)))
                 {
+                    if (!known && !innerMerge && MayMerge(view.AsSpan(0, m), state.Inner))
+                        states.Add((state, merge, true));
                     List<(int Start, int End)> innerRuns = [];
-                    q = Math.Min(q, InnerPendingFrom(view.AsSpan(0, m), state.Inner, 2 * index + 1, merge, innerRuns));
+                    q = Math.Min(q, InnerPendingFrom(view.AsSpan(0, m), state.Inner, 2 * index + 1, innerMerge, innerRuns));
                     runsPerState.Add([.. innerRuns.Where(r => r.End > r.Start).Select(r => (Math.Max(rawStart[r.Start], 0), rawEnd[r.End - 1]))]);
                 }
                 pending = Math.Min(pending, q >= m ? incompleteFrom : Math.Max(rawStart[q], 0));
@@ -437,11 +444,12 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
     /// One decoding of a window: its start state and the state codes that give the state at any of its characters. The
     /// view's text and map are kept only when it was decoded once more. All of it is pooled, and returned cleared.
     /// </summary>
-    private sealed class DecodedView(ViewState start, bool clamp, bool merge, int windowLength)
+    private sealed class DecodedView(ViewState start, bool clamp, bool merge, bool innerMerge, int windowLength)
     {
         public ViewState Start { get; } = start;
         public bool Clamp { get; } = clamp;
         public bool Merge { get; } = merge;
+        public bool InnerMerge { get; } = innerMerge;
         public int[] Codes { get; } = ArrayPool<int>.Shared.Rent(windowLength + 1);
         public char[]? Text;
         public int[]? RawStart, InnerCodes;
