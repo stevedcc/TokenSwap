@@ -99,7 +99,11 @@ public static class FoldView
     /// text's. A unit's raw span is <c>[rawStart, rawEnd)</c>: every line feed of a folded run its whole run, the last one
     /// of a literal run its break and the indentation after it.
     /// </summary>
-    public static int Decode(ReadOnlySpan<char> text, FoldReading reading, Span<char> view, Span<int> rawStart, Span<int> rawEnd)
+    /// <param name="beforeEscapes">#671: the view is decoded by <see cref="EscapeView"/> next, so a run it reads as an
+    /// escaped line break (<see cref="IsEscapedBreak"/>) stays as it is.</param>
+    /// <param name="pairQuotes">False: <c>''</c> stays as it is, as in a double-quoted scalar.</param>
+    public static int Decode(ReadOnlySpan<char> text, FoldReading reading, Span<char> view, Span<int> rawStart, Span<int> rawEnd,
+        bool beforeEscapes = false, bool pairQuotes = true)
     {
         var count = 0;
         void Put(char c, int start, int end, Span<char> view, Span<int> rawStart, Span<int> rawEnd)
@@ -110,7 +114,7 @@ public static class FoldView
         for (var i = 0; i < text.Length;)
         {
             var c = text[i];
-            if (c == '\'' && i + 1 < text.Length && text[i + 1] == '\'')
+            if (pairQuotes && c == '\'' && i + 1 < text.Length && text[i + 1] == '\'')
             {
                 Put('\'', i, i + 2, view, rawStart, rawEnd);
                 i += 2;
@@ -135,7 +139,7 @@ public static class FoldView
             }
             var length = text[i..].IndexOfAnyExcept(" \t\r\n");
             var end = length < 0 ? text.Length : i + length;
-            if (end == text.Length || end - i > RunLimit || text[end - 1] is not (' ' or '\t'))
+            if (end == text.Length || end - i > RunLimit || text[end - 1] is not (' ' or '\t') || (beforeEscapes && IsEscapedBreak(text, i)))
             {
                 for (; i < end; i++)
                     Put(text[i], i, i + 1, view, rawStart, rawEnd);
@@ -168,6 +172,10 @@ public static class FoldView
         }
         return count;
     }
+
+    /// <summary>#671: whether a line break at <paramref name="at"/> is escaped: an odd number of backslashes right before it.</summary>
+    public static bool IsEscapedBreak(ReadOnlySpan<char> text, int at) =>
+        at < text.Length && text[at] is '\r' or '\n' && (at - text[..at].TrimEnd('\\').Length) % 2 != 0;
 
     private static int BreakLength(ReadOnlySpan<char> text, int at)
     {

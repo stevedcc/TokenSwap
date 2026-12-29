@@ -52,6 +52,8 @@ public sealed class FoldedOutputTests : IDisposable
         { "folded at a space, white space before the break", Words, "k: correct horse \t\n  battery staple\nz: 1\n", "k: [REDACTED: v]\nz: 1\n" },
         { "white space before every break", Lines, "k: 'line-one-Kv8  \n \n  line-two-Rain'\nz: 1\n", "k: '[REDACTED: v]'\nz: 1\n" },
         { "a block keeps white space before a break", "one-Kv8 \ntwo-Rain-x", "k: >-\n  one-Kv8 \n\n  two-Rain-x\nz: 1\n", "k: >-\n  [REDACTED: v]\nz: 1\n" },
+        { "'' in a literal block is two", "x = ''a''\ny-Rain", "k: |-\n  x = ''a''\n  y-Rain\nz: 1\n", "k: |-\n  [REDACTED: v]\nz: 1\n" },
+        { "'' in a double-quoted value is two, folded", "it''s: a pass-word", "k: \"it''s: a \n  pass-word\"\nz: 1\n", "k: \"[REDACTED: v]\"\nz: 1\n" },
         { "folded twice", Words, "k: correct\n      horse battery\n      staple\nz: 1\n", "k: [REDACTED: v]\nz: 1\n" },
     };
 
@@ -67,6 +69,56 @@ public sealed class FoldedOutputTests : IDisposable
                 for (var cut = 1; cut < text.Length; cut++)
                     Assert.True(want == Through(value, own, [text[..cut], text[cut..]]), $"{name}, own {own}: not masked when cut at {cut}");
             }
+    }
+
+    private const string Accents = "Qz7v caf\u00e9 au lait Wq9End", Spaces = "Qz7v two   three Wq9End", Quotes = "Qz7v \"it\" isn't \\n Wq9End",
+        TrailingSpace = "Qz7v end  \n next\tWq9End";
+
+    /// <summary>#671: folded and escaped in one value, as libyaml, Psych and PyYAML print it.</summary>
+    public static TheoryData<string, string, string, string> EscapedSpellings => new()
+    {
+        { "libyaml, a character it escapes", Accents, "k: \"Qz7v caf\\xE9 au\n  lait Wq9End\"\nz: 1\n", "k: \"[REDACTED: v]\"\nz: 1\n" },
+        { "a character it escapes at the fold", Accents, "k: \"Qz7v\n  caf\\u00e9\n  au lait Wq9End\"\nz: 1\n", "k: \"[REDACTED: v]\"\nz: 1\n" },
+        { "libyaml, an escaped space after the fold", Spaces, "k: \"Qz7v two\n  \\  three Wq9End\"\nz: 1\n", "k: \"[REDACTED: v]\"\nz: 1\n" },
+        { "PyYAML, an escaped break and a fold", Accents, "k: \"Qz7v caf\\xE9\\\n  \\ au\n  lait Wq9End\"\nz: 1\n", "k: \"[REDACTED: v]\"\nz: 1\n" },
+        { "a backslash of the value before the fold", "Qz7v end\\ next Wq9End", "k: \"Qz7v end\\\\\n  next Wq9End\"\nz: 1\n", "k: \"[REDACTED: v]\"\nz: 1\n" },
+        { "Psych, a line break and a tab", TrailingSpace, "k: \"Qz7v end  \\n\n  next\\tWq9End\"\nz: 1\n", "k: \"[REDACTED: v]\"\nz: 1\n" },
+        { "'' in a double-quoted value is two", "Qz7v a''b \"c\" Wq9End", "k: \"Qz7v a''b\n  \\\"c\\\" Wq9End\"\nz: 1\n", "k: \"[REDACTED: v]\"\nz: 1\n" },
+        { "JSON in a single-quoted value", Quotes, "k: '{\"p\": \"Qz7v \\\"it\\\" isn''t\n  \\\\n Wq9End\"}'\nz: 1\n", "k: '{\"p\": \"[REDACTED: v]\"}'\nz: 1\n" },
+        { "JSON in a single-quoted value, not folded", Quotes, "k: '{\"p\": \"Qz7v \\\"it\\\" isn''t \\\\n Wq9End\"}'\nz: 1\n", "k: '{\"p\": \"[REDACTED: v]\"}'\nz: 1\n" },
+        { "JSON in a double-quoted value", Quotes, "k: \"{\\\"p\\\": \\\"Qz7v \\\\\\\"it\\\\\\\" isn't\n  \\\\\\\\n Wq9End\\\"}\"\nz: 1\n", "k: \"{\\\"p\\\": \\\"[REDACTED: v]\\\"}\"\nz: 1\n" },
+        { "a key as JSON in a folded value", "-----BEGIN KEY-----\nMIIBOg\n-----END KEY-----", "k: '{\"p\": \"-----BEGIN\n  KEY-----\\nMIIBOg\\n-----END\n  KEY-----\"}'\nz: 1\n", "k: '{\"p\": \"[REDACTED: v]\"}'\nz: 1\n" },
+    };
+
+    /// <summary>Whole, character by character, cut in two and cut in three.</summary>
+    [Theory]
+    [MemberData(nameof(EscapedSpellings))]
+    public void FoldedAndEscaped_IsMasked_WhereverTheReadsCutIt(string name, string value, string printed, string expected)
+    {
+        IsMasked_WhereverTheReadsCutIt(name, value, printed, expected);
+        for (var a = 1; a < printed.Length; a++)
+            for (var b = a + 1; b < printed.Length; b++)
+                Assert.True(expected == Through(value, own: false, [printed[..a], printed[a..b], printed[b..]]), $"{name}: not masked when cut at {a} and {b}");
+    }
+
+    /// <summary>Folded and escaped text that isn't the value is printed as it came, one that begins like it included.</summary>
+    [Fact]
+    public void FoldedAndEscaped_OtherText_IsUnchanged()
+    {
+        const string Key = "-----BEGIN KEY-----\nMIIBOgIBAAJB\nAKj34GkxFhD9\n-----END KEY-----\n";
+        foreach (var text in new[]
+                 {
+                     "k: \"Qz7v caf\\xE9 au\n  lait Wq9Enx\"\nz: 1\n",
+                     "k: \"-----BEGIN KEY-----\\nMIIC\n  AKj34\\n-----END KEY-----\\n\"\nz: 1\n",
+                     "a: |\n  -----BEGIN KEY-----\n  MIIC\n  -----END KEY-----\nb: \"C:\\\\x\n  \\ y\"\n",
+                     string.Concat(Enumerable.Repeat("  - it''s a \\\"line\\\" of\n    ordinary\\\n    \\ output\r\n", 40)),
+                 })
+            foreach (var own in new[] { true, false })
+                foreach (var value in new[] { Accents, Key })
+                {
+                    Assert.Equal(text, Through(value, own, [text]));
+                    Assert.Equal(text, Through(value, own, text.Select(c => c.ToString())));
+                }
     }
 
     /// <summary>The views need no state between reads: every way to cut a value into three.</summary>
