@@ -75,6 +75,7 @@ public sealed class RunRedactionThroughputTests(ITestOutputHelper output)
         var redactor = matchers.Count == 0 ? new StreamRedactor(replacements) : new StreamRedactor(replacements, matchers);
         var chunks = Enumerable.Range(0, (block.Length + Chunk - 1) / Chunk)
             .Select(i => block.Substring(i * Chunk, Math.Min(Chunk, block.Length - i * Chunk))).ToArray();
+        var written = new System.Buffers.ArrayBufferWriter<char>(4 * Chunk);
         long consumed = 0, emitted = 0, heldSum = 0, samples = 0;
         var sw = Stopwatch.StartNew();
         while (consumed < Size)
@@ -82,7 +83,9 @@ public sealed class RunRedactionThroughputTests(ITestOutputHelper output)
             foreach (var chunk in chunks)
             {
                 consumed += chunk.Length;
-                emitted += redactor.ProcessChunk(chunk).Length;
+                written.ResetWrittenCount();
+                redactor.ProcessChunk(chunk, written); // the span method, as the runners call it since RedactingPty 1.4.0
+                emitted += written.WrittenCount;
                 heldSum += consumed - emitted;
                 samples++;
                 if (consumed >= Size) break;

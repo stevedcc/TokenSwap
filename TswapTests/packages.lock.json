@@ -184,8 +184,8 @@
       },
       "RedactingPty": {
         "type": "Transitive",
-        "resolved": "1.3.0",
-        "contentHash": "bbTwYwNbBT4eY+Fap8ymDT4tl3f0qlYbLmFntNNopLGmQvloNd/O/sBL44eXUk4ia5v+ge2pZvPMuYaNTKjXSA=="
+        "resolved": "1.4.0",
+        "contentHash": "zNE1F6bS2anCtuWHn+toPPeRwo/ujiy92CohkUvZjAZF9pL+CqAWt0hVzLXeOYZlAeCKSu7t7L2CT6H8pbjRxQ=="
       },
       "xunit.abstractions": {
         "type": "Transitive",
@@ -271,7 +271,7 @@
       "tswap": {
         "type": "Project",
         "dependencies": {
-          "RedactingPty": "[1.3.0, 1.3.0]",
+          "RedactingPty": "[1.4.0, 1.4.0]",
           "System.Formats.Cbor": "[11.0.1, 11.0.1]",
           "TswapCore": "[1.0.0, )"
         }
