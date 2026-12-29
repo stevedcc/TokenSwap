@@ -58,6 +58,9 @@ internal static class ReportTemplates
     /// <summary>#534: the same note for a file path with a line break in it: the field has one entry per line.</summary>
     public const string ConsumersLineBreak =
         "  · line <n>  <x>: not recorded in <x>'s consumers field (a line break in the file's path; the field has one entry per line)";
+    /// <summary>#662: a JSON marker without the word <c>json</c> (never its text).</summary>
+    public const string MarkerWithoutJson =
+        "  · line <n>  <x>: a tswap marker without the word 'json', left as it is. apply and run refuse this file until the marker has it, right after its name: '# tswap: NAME:json'.";
     /// <summary>Brief B3b (#171), D7: a real run's attached item, then one line per surviving attachment.</summary>
     public const string Attached = "  ✓ line <n>  <x>: kept in place as a setting (an operator rule; not stored)";
     public const string AttachedTo = "      attached to <x> as field <x>";
@@ -275,7 +278,7 @@ internal static class ReportTemplates
         var lines = new List<string>
         {
             FileHeader, ConvertedNew, ConvertedRun, ConvertedCapability, ConvertedVault, ConvertedVaultBurned, ConvertedPrevious,
-            ConvertedPreviousBurned, SetAside, ConsumersSkipped, ConsumersLineBreak, WouldAttach, NotStored, Suspicious, NoteNotInFile,
+            ConvertedPreviousBurned, SetAside, ConsumersSkipped, ConsumersLineBreak, WouldAttach, NotStored, Suspicious, NoteNotInFile, MarkerWithoutJson,
             SettingsHeading, ConvertLine, RuleLine, NoTargetLine, GitWarning, DryRunLine, "",
         };
         // Brief B5f (#557), item A: an elsewhere item is printed only as its value's collapsed line.

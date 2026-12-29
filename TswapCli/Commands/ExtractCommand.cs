@@ -414,12 +414,13 @@ internal sealed class ExtractCommand : ICliCommand
         return (dryRun, json, prefix, paths, converts.Count > 0 ? ConvertRequest.Parse(converts) : null);
     }
 
-    /// <summary>D12: 3 for any item left in place; 2 for a suspicious item, a file not read, or rules ignored or unverified; else 0.</summary>
+    /// <summary>D12: 3 for any item left in place; 2 for a suspicious item, a file not read, a JSON marker without the word json (#662), or rules ignored or unverified; else 0.</summary>
     internal static int ExitCode(ExtractScanResult result)
     {
         if (result.Items.Any(i => i.Action is ItemAction.LeftInPlace))
             return 3;
         if (result.Items.Any(i => i.Action is ItemAction.Suspicious) || result.Files.Any(f => !f.Read)
+            || result.Notes.Any(n => n.Code == ExtractNote.MarkerWithoutJson)
             || result.OperatorRules.Status is OperatorRulesStatus.Ignored or OperatorRulesStatus.Unverified)
             return 2;
         return 0;
@@ -652,6 +653,8 @@ internal sealed class ExtractCommand : ICliCommand
 
     private static string NoteLine(ExtractNote note, int line)
     {
+        if (note.Code == ExtractNote.MarkerWithoutJson)
+            return ReportTemplates.Fill(ReportTemplates.MarkerWithoutJson, line, note.KeyPathText);
         if (note.Code == ExtractFields.ConsumersSkipped)
             return ReportTemplates.Fill(
                 note.Reason == ExtractFields.LineBreak ? ReportTemplates.ConsumersLineBreak : ReportTemplates.ConsumersSkipped, line, note.KeyPathText, note.Name!);
@@ -844,7 +847,8 @@ internal sealed class ExtractCommand : ICliCommand
                 // Brief B3b (#171), D7: a field note names its target, field and (field-kept) label; no reason.
                 ? new ExtractNoteJson(n.Code, n.File.DisplayPath.Text, LineOf(result, rendering, n.File, n.Line!.Value), n.KeyPathText.Text,
                     n.Document, n.Duplicate, null, n.Name!.Text) { Field = n.Field!.Text, Label = n.Label?.Text }
-            : new ExtractNoteJson(n.Code, n.File.DisplayPath.Text, n.Line, n.KeyPathText.Text, n.Document, n.Duplicate, n.Reason)).ToList();
+            : new ExtractNoteJson(n.Code, n.File.DisplayPath.Text, n.Line, n.KeyPathText.Text, n.Document, n.Duplicate,
+                n.Code == ExtractNote.MarkerWithoutJson ? null : n.Reason)).ToList();
         if (rendering.Writes is { } writes)
             foreach (var file in result.Files)
                 if (writes.TryGetValue(file.Entry, out var write))
