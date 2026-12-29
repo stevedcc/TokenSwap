@@ -41,6 +41,7 @@ public sealed class BrokerRedactor
     private readonly byte[][] _forms;       // longest first
     private readonly bool[] _firstByte = new bool[256];
     private byte[] _carry = [];
+    private bool _stopped;
 
     private BrokerRedactor(byte[][] forms, BrokerEscapedValue escaped)
     {
@@ -370,9 +371,11 @@ public sealed class BrokerRedactor
     }
 
     /// <summary>Redacts <paramref name="input"/> into <paramref name="output"/>, holding back <see cref="Window"/> bytes, or more where escapes are near the end (#537).</summary>
-    /// <exception cref="BrokerRedactionException">Escaped line breaks run on further than can be held back: nothing more may be sent.</exception>
+    /// <exception cref="BrokerRedactionException">Escaped line breaks run on further than can be held back: nothing more may be sent, and every later call throws too.</exception>
     public void Process(ReadOnlySpan<byte> input, Stream output)
     {
+        if (_stopped)
+            throw new BrokerRedactionException(); // what follows may be the rest of the value
         if (input.IsEmpty)
             return;
         var data = new byte[_carry.Length + input.Length];
@@ -407,6 +410,7 @@ public sealed class BrokerRedactor
             // What is held may begin the value: nothing is left for a Flush.
             CryptographicOperations.ZeroMemory(_carry);
             _carry = [];
+            _stopped = true;
             throw new BrokerRedactionException();
         }
     }

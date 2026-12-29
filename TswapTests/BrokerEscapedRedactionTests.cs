@@ -219,6 +219,7 @@ public class BrokerEscapedRedactionTests
         var other = BrokerRedactor.ForSecret(U(Value), null);
         Assert.Throws<BrokerRedactionException>(() => other.Process(U("nothing" + gap), new MemoryStream()));
         var rest = new MemoryStream();
+        Assert.Throws<BrokerRedactionException>(() => other.Process(U("th\\\"Rain-27\""), rest)); // it stays stopped
         other.Flush(rest);
         Assert.Equal(0, rest.Length);
 
