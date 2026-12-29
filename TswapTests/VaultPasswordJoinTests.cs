@@ -426,6 +426,99 @@ public class VaultPasswordJoinTests : IDisposable
         Assert.True(File.Exists(ApprovePath));
     }
 
+    /// <summary>Another vault with a password, as the approver's.</summary>
+    private FleetMachine OtherVault()
+    {
+        var other = new FleetMachine("other", SimulatedYubiKeyService.WithKeys()) { Time = _clock, Tpm = RandomNumberGenerator.GetBytes(32) };
+        other.Ok(Password + "\n" + Password + "\n", "init", "--tpm", "--password", "--no-recovery");
+        return other;
+    }
+
+    /// <summary>#504: a password request names its vault, and a machine of another vault refuses it before its unlock.</summary>
+    [Theory]
+    [InlineData("--tpm")]
+    [InlineData(null)]
+    public void Approve_APasswordRequestForAnotherVault_Refuses_WithoutUnlocking(string? backend)
+    {
+        using var other = OtherVault();
+        var (requested, _, requestErr) = _joiner.Run(Password + "\n",
+            ["slot", "request", .. backend is null ? Array.Empty<string>() : [backend], "--password", "--vault-dir", _approver.VaultDir!, RequestPath]);
+        Assert.True(requested == 0, requestErr);
+        Assert.Equal(Convert.ToBase64String(_approver.Keyring.VaultId), JsonNode.Parse(File.ReadAllText(RequestPath))!["VaultId"]!.GetValue<string>());
+        var configBefore = other.ConfigText;
+
+        List<string> calls = [];
+        (int Exit, string Out, string Err) run;
+        using (SimulatedHardwareService.ObserveCalls((b, call) => calls.Add($"{b}:{call}")))
+            run = other.RunOnTerminal(Password + "\n", "slot", "approve", RequestPath, ApprovePath);
+
+        Assert.NotEqual(0, run.Exit);
+        Assert.Contains(TswapCli.Commands.SlotCommand.RequestForAnotherVaultText, run.Err);
+        Assert.Empty(calls);
+        Assert.False(File.Exists(ApprovePath));
+        Assert.Equal(configBefore, other.ConfigText);
+
+        Approve(); // the vault it is for still approves it
+    }
+
+    /// <summary>#504: a request without the password names no vault: it may be accepted into any vault's folder.</summary>
+    [Fact]
+    public void Request_WithoutAPassword_NamesNoVault()
+    {
+        RequestTpmWithoutPassword();
+
+        Assert.False(JsonNode.Parse(File.ReadAllText(RequestPath))!.AsObject().ContainsKey("VaultId"));
+    }
+
+    [Theory]
+    [InlineData("AAAA")]
+    [InlineData("not base64")]
+    public void Approve_ARequestWithAMalformedVaultId_Refuses(string vaultId)
+    {
+        RequestTpm(Password);
+        var request = JsonNode.Parse(File.ReadAllText(RequestPath))!;
+        request["VaultId"] = vaultId;
+        File.WriteAllText(RequestPath, request.ToJsonString());
+
+        var (exit, _, err) = _approver.RunOnTerminal(Password + "\n", "slot", "approve", RequestPath, ApprovePath);
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains("slot request file's vault id", err);
+        Assert.False(File.Exists(ApprovePath));
+    }
+
+    /// <summary>
+    /// #504: a machine that uses a vault folder accepts no approve file of another vault into it, and learns so before its
+    /// hardware is used and before that vault's vault-password file is written there. With <c>--vault-dir</c> it can join
+    /// the other vault.
+    /// </summary>
+    [Fact]
+    public void AcceptOfAnotherVault_IntoTheFolderInUse_RefusesBeforeTheHardware_AndWritesNothing()
+    {
+        _joiner.Ok("", "init", "--tpm", "--no-password", "--no-recovery");
+        var (requested, _, requestErr) = _joiner.Run("y\n", "slot", "request", "--tpm", "--no-password", RequestPath);
+        Assert.True(requested == 0, requestErr);
+        Approve();
+        var ownFolder = _joiner.VaultDir!;
+        var configBefore = _joiner.ConfigText;
+        var keyringBefore = File.ReadAllBytes(Path.Combine(ownFolder, RecordVaultStore.KeyringFileName));
+
+        List<string> calls = [];
+        (int Exit, string Out, string Err) run;
+        using (SimulatedHardwareService.ObserveCalls((b, call) => calls.Add($"{b}:{call}")))
+            run = _joiner.Run("", "slot", "accept", ApprovePath);
+
+        Assert.NotEqual(0, run.Exit);
+        Assert.Contains(TswapCli.Commands.SlotCommand.ApproveOfAnotherVaultText, run.Err);
+        Assert.Empty(calls);
+        Assert.Equal(configBefore, _joiner.ConfigText);
+        Assert.Equal(keyringBefore, File.ReadAllBytes(Path.Combine(ownFolder, RecordVaultStore.KeyringFileName)));
+        Assert.False(File.Exists(PasswordVaultTestSupport.VaultPasswordPath(_joiner)));
+
+        var (exit, _, err) = _joiner.Run("", "slot", "accept", ApprovePath, "--vault-dir", _approver.VaultDir!);
+        Assert.True(exit == 0, err);
+    }
+
     // Review of the crypto hardening, item 2: nothing binds the approve file's slot list. An id in it twice, or the new
     // slot's own id in it, would make a keyring the codec refuses, found only after the write: refused where the file
     // is read, before any write or config backup.
