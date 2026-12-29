@@ -177,7 +177,7 @@ public static class FoldView
     public static bool IsEscapedBreak(ReadOnlySpan<char> text, int at) =>
         at < text.Length && text[at] is '\r' or '\n' && (at - text[..at].TrimEnd('\\').Length) % 2 != 0;
 
-    private static int BreakLength(ReadOnlySpan<char> text, int at)
+    internal static int BreakLength(ReadOnlySpan<char> text, int at)
     {
         if (text[at] == '\n')
             return 1;

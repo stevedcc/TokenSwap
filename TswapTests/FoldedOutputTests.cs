@@ -121,6 +121,76 @@ public sealed class FoldedOutputTests : IDisposable
                 }
     }
 
+    /// <summary>#672: a value with indentation of its own in a block, as Psych, PyYAML and go-yaml print it.</summary>
+    public static TheoryData<string, string, string, string> OwnIndentation => new()
+    {
+        { "the first line has none", "Qz7v:\n  Mid: 1\n    deep\n Wq9End", "k:\n  - p: |-\n      Qz7v:\n        Mid: 1\n          deep\n       Wq9End\n    q: 2\n", "k:\n  - p: |-\n      [REDACTED: v]\n    q: 2\n" },
+        { "blank lines", "Qz7v:\n\n  Mid\n\n\n  Wq9End", "k: |-\n    Qz7v:\n\n      Mid\n\n\n      Wq9End\nz: 1\n", "k: |-\n    [REDACTED: v]\nz: 1\n" },
+        { "a blank line with spaces of its own", "Qz7v:\n   \n  Wq9End", "k: |-\n  Qz7v:\n     \n    Wq9End\nz: 1\n", "k: |-\n  [REDACTED: v]\nz: 1\n" },
+        { "the first line has some", "  Qz7v:\n    Mid: 1\nlast Wq9End", "k:\n  in:\n  - p: |2-\n        Qz7v:\n          Mid: 1\n      last Wq9End\n    q: 2\n", "k:\n  in:\n  - p: |2-\n      [REDACTED: v]\n    q: 2\n" },
+        { "every line has some", "  Qz7v:\n    Mid: 1\n   Wq9End", "k:\n  in:\n  - p: |2-\n        Qz7v:\n          Mid: 1\n         Wq9End\n    q: 2\n", "k:\n  in:\n  - p: |2-\n      [REDACTED: v]\n    q: 2\n" },
+        { "every line has some, go-yaml v3", "  Qz7v:\n   Wq9End", "k:\n    in:\n        - p: |4-\n              Qz7v:\n               Wq9End\n          q: 2\n", "k:\n    in:\n        - p: |4-\n            [REDACTED: v]\n          q: 2\n" },
+        { "every line has some, a sequence in a sequence", "  Qz7v:\n   Wq9End", "- - |-2 # note\n      Qz7v:\n       Wq9End\nz\n", "- - |-2 # note\n    [REDACTED: v]\nz\n" },
+        { "it begins with a line feed", "\n  Qz7v:\n Mid\nWq9End", "k: |2-\n\n    Qz7v:\n   Mid\n  Wq9End\nz: 1\n", "k: |2-\n[REDACTED: v]\nz: 1\n" },
+    };
+
+    [Theory]
+    [MemberData(nameof(OwnIndentation))]
+    public void OwnIndentation_IsMasked_WhereverTheReadsCutIt(string name, string value, string printed, string expected)
+    {
+        IsMasked_WhereverTheReadsCutIt(name, value, printed, expected);
+        for (var a = 1; a < printed.Length; a++)
+            for (var b = a + 1; b < printed.Length; b++)
+                Assert.True(expected == Through(value, own: false, [printed[..a], printed[a..b], printed[b..]]), $"{name}: not masked when cut at {a} and {b}");
+    }
+
+    /// <summary>As for <see cref="AKeyInABlock_IsMasked"/>, the value's final line feed may stay.</summary>
+    [Fact]
+    public void OwnIndentation_WithAFinalLineFeed_IsMasked()
+    {
+        const string Value = "Qz7v:\n\n  Mid\n  Wq9End\n", Text = "k: |\n    Qz7v:\n\n      Mid\n      Wq9End\nz: 1\n";
+        foreach (var own in new[] { true, false })
+            for (var a = 0; a < Text.Length; a++)
+                for (var b = a; b < Text.Length; b++)
+                    Assert.True(Through(Value, own, [Text[..a], Text[a..b], Text[b..]]) is "k: |\n    [REDACTED: v]z: 1\n" or "k: |\n    [REDACTED: v]\nz: 1\n", $"own {own}: cut at {a} and {b}");
+    }
+
+    /// <summary>Indented text that isn't the value: its lines indented otherwise, or one of them different.</summary>
+    [Fact]
+    public void OwnIndentation_OtherText_IsUnchanged()
+    {
+        const string Value = "Qz7v:\n  Mid: 1\n    deep\n Wq9End";
+        foreach (var text in new[]
+                 {
+                     "k: |-\n  Qz7v:\n     Mid: 1\n      deep\n   Wq9End\n", "k: |-\n  Qz7v:\n    Mid: 1\n      deep\n  Wq9End\n",
+                     "k: |-\n  Qz7v:\n    Mid: 1\n      deep\n   Wq9Enx\n", "k: |-\n  Qz7v:\n    Mid: 1\n  \t    deep\n   Wq9End\n",
+                     string.Concat(Enumerable.Range(0, 60).Select(i => new string(' ', 2 * (i % 7)) + $"- Qz7v: {i}\r\n")),
+                 })
+            foreach (var own in new[] { true, false })
+            {
+                Assert.Equal(text, Through(Value, own, [text]));
+                Assert.Equal(text, Through(Value, own, text.Select(c => c.ToString())));
+            }
+    }
+
+    /// <summary>What is remembered of the text before a window is the same however that text was cut.</summary>
+    [Fact]
+    public void Head_IsTheSameHoweverTheTextWasCut()
+    {
+        foreach (var text in new[]
+                 {
+                     "a: 1\n  - - key: |2- # why\n\n      x", "k: |+3\n", "k:  >1+   \n    ", "- |2\n   ", "a #b |2\n  c", "  -x |2-\n -", "a|b|2-\n ", "x # y # |3\n  ",
+                     new string(' ', 400) + "k: |2\n   ", "k: |2\n" + new string('\n', 300) + "  ", new string('k', 3000) + ": |2-\n   ",
+                 })
+        {
+            var whole = BlockView.Head(text);
+            for (var a = 0; a <= text.Length; a++)
+                Assert.True(whole == BlockView.Head(BlockView.Head(text.AsSpan(0, a)), text.AsSpan(a)), $"cut at {a}");
+            if (text.Length < 100)
+                Assert.Equal(whole, text.Aggregate("", (head, c) => BlockView.Head(head, [c])));
+        }
+    }
+
     /// <summary>The views need no state between reads: every way to cut a value into three.</summary>
     [Theory]
     [InlineData(true)]
