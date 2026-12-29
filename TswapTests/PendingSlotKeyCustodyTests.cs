@@ -377,6 +377,50 @@ public class PendingSlotKeyCustodyTests : IDisposable
         AssertNothingWritten(before, approve);
     }
 
+    private const string Repeat = "Repeat the vault password: ";
+
+    /// <summary>#506: at a terminal a TPM slot's password is typed twice; a typo in either never reaches the TPM.</summary>
+    [Theory]
+    [InlineData("not the password", Password)]
+    [InlineData(Password, "not the password")]
+    [InlineData(Password, "")]
+    public void P2b_TpmPassword_TwoThatDiffer_AreRefusedBeforeTheTpm(string first, string second)
+    {
+        var approve = RequestedAndApproved(Shape.TpmPassword);
+        var before = Before(approve);
+        List<string> calls = [];
+
+        (int Exit, string Out, string Err) run;
+        using (SimulatedHardwareService.ObserveCalls((backend, call) => calls.Add($"{backend}:{call}")))
+            run = _joiner.RunOnTerminal($"{first}\n{second}\n", "slot", "accept", approve);
+
+        Assert.NotEqual(0, run.Exit);
+        Assert.Contains(Repeat, run.Err);
+        Assert.Contains(TswapCli.VaultPasswordChoice.RepeatMismatchText, run.Err);
+        Assert.DoesNotContain("Tpm:Unlock", calls);
+        AssertNothingWritten(before, approve);
+
+        // Nothing was used up: the same approve file is accepted with the right password.
+        var (exit, _, err) = _joiner.RunOnTerminal($"{Password}\n{Password}\n", "slot", "accept", approve);
+        Assert.True(exit == 0, err);
+    }
+
+    /// <summary>#506: hardware that counts no failures, and input that isn't typed, are asked once.</summary>
+    [Theory]
+    [InlineData(Shape.YubiKeyPassword, true)]
+    [InlineData(Shape.SecureEnclavePassword, true)]
+    [InlineData(Shape.TpmPassword, false)]
+    public void P2b_WithoutALockoutOrATerminal_ThePasswordIsAskedOnce(Shape s, bool terminal)
+    {
+        var approve = RequestedAndApproved(s);
+        string[] args = ["slot", "accept", approve];
+
+        var (exit, _, err) = terminal ? _joiner.RunOnTerminal(Password + "\n", args) : _joiner.Run(Password + "\n", args);
+
+        Assert.True(exit == 0, err);
+        Assert.DoesNotContain(Repeat, err);
+    }
+
     [Theory]
     [InlineData(Shape.YubiKeyPassword)]
     [InlineData(Shape.SecureEnclavePassword)]
