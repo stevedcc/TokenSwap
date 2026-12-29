@@ -949,21 +949,37 @@ public class ExtractRuleCommandTests
         Assert.Equal($"Repository file: {Path.Combine(m.Dir, "a?b", ".tswap", "detection.json")}", line);
     }
 
+    /// <summary>Every form of <c>rule</c> that changes the file, each kind of <c>add</c> and <c>remove</c> included.</summary>
+    private static IEnumerable<string[]> EveryRuleChange() =>
+    [
+        .. new[] { "key-word", "value-prefix", "exclude-key", "exclude-path", "allow-terminal", "terminal-variable", "terminal-program" }
+            .SelectMany(kind => new string[][] { ["add", kind, "zz"], ["remove", kind, "zz"] }),
+        ["set", "ptrace-check", "refuse"],
+        AttachAdd, AttachMove, ["remove", "attach-setting", L1],
+    ];
+
+    /// <summary>#549: on every OS, with the platform simulated; <see cref="Windows_ListSaysUnsupported_EveryChangeRefuses"/> is the real one.</summary>
+    [UnixFact]
+    public void Windows_Simulated_EveryChangeRefuses_AndChangesNothing()
+    {
+        foreach (var change in EveryRuleChange())
+        {
+            using var f = new RuleFixture { Platform = ProcessHardening.Platform.Windows };
+            var before = f.Snapshot();
+            var (error, stdout, _) = f.Dispatch(change);
+            Assert.Equal((string.Join(' ', change), ExtractCommand.WindowsRefusal, 1, ""),
+                (string.Join(' ', change), error?.Message, error?.ExitCode ?? 0, stdout));
+            Assert.Equal(before, f.Snapshot());
+        }
+    }
+
     [WindowsFact]
-    public void Windows_ListSaysUnsupported_AddAndRemoveRefuse()
+    public void Windows_ListSaysUnsupported_EveryChangeRefuses()
     {
         using var m = new FleetMachine("rule-win");
         using var _ = new RulesSeams(DetectionRulesFile.Default());
         Assert.Contains("(not supported on Windows)", ExtractTestText.Run(m, "extract", "rule", "list").Out);
-        string[][] changes =
-        [
-            ["add", "key-word", "zz"], ["remove", "key-word", "zz"],
-            ["add", "allow-terminal", "kitty"], ["remove", "allow-terminal", "kitty"],
-            ["add", "terminal-variable", "FOO"], ["remove", "terminal-variable", "FOO"],
-            ["add", "terminal-program", "foot"], ["remove", "terminal-program", "foot"],
-            ["set", "ptrace-check", "refuse"],
-        ];
-        foreach (var change in changes)
+        foreach (var change in EveryRuleChange())
         {
             var run = ExtractTestText.Run(m, ["extract", "rule", .. change]);
             Assert.Equal((string.Join(' ', change), 1), (string.Join(' ', change), run.Exit));

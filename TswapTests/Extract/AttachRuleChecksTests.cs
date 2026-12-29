@@ -538,6 +538,7 @@ public sealed class AttachRuleChecksTests : IDisposable
         var psi = new ProcessStartInfo("/bin/sh") { UseShellExecute = false, RedirectStandardOutput = true };
         psi.ArgumentList.Add("-c");
         psi.ArgumentList.Add("sleep 30 & echo $!; exec sleep 30");
+        psi.Environment["TMUX"] = "t"; // an empty environ reads as unreadable too
         using var parent = Process.Start(psi)!;
         try
         {
@@ -554,7 +555,8 @@ public sealed class AttachRuleChecksTests : IDisposable
         }
         finally
         {
-            parent.Kill();
+            if (!parent.HasExited)
+                parent.Kill();
             parent.WaitForExit(TimeSpan.FromSeconds(10));
         }
     }
