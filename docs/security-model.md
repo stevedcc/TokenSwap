@@ -188,6 +188,11 @@ Brief T74 (#498, #499). What protects a machine's slot request between `slot req
   folder) whose key check doesn't match the `K_v` it unwrapped, before it writes anything. The slot
   list is taken as it comes, so `slot accept` prints how many slots this copy's keyring has now and
   warns when no recovery slot is among them: a list edited on the way could drop it.
+- **The vault a request is for.** A request for a password slot names the vault whose `vault-password`
+  file it read, and `slot approve` refuses it on a machine of another vault, before the unlock. A
+  request without the password names none: it can be accepted into any vault's folder. `slot accept`
+  refuses an approve file of another vault than its target folder's, before it uses the hardware or
+  writes anything.
 - **The password at accept.** A password slot's `slot accept` can no longer check the password against
   the vault's verifier before the device sees it: the verifier needs `K_v`, and `K_v` now needs the
   unsealed key. A mistyped password at accept therefore counts once against a TPM's dictionary-attack
@@ -691,10 +696,11 @@ and `rule add` refuses a process without a terminal anyway. If an agent works in
   it work there and after a `rule add` (see above).
 - **When sudo starts the command in the background.** sudo's `exec_pty.c` backgrounds the command when sudo isn't its
   job's leader **and** its standard input isn't the terminal; also when sudo itself runs in the background, when its
-  standard input is a pipe or socket, and under `sudo -b`. So `env sudo …`, `nice sudo …`, a shell function or a script
-  run with the terminal on its standard input prompt normally, while `… &`, a pipeline, `sudo -b`, and a wrapper that
+  standard input **or output** is a pipe, when a sudo I/O plugin logs either of them while it isn't the terminal, and
+  under `sudo -b`. So `env sudo …`, `nice sudo …`, a shell function or a script run with the terminal on its standard
+  input and output prompt normally, while `… &`, a pipeline (`script.sh | cat` too), `sudo -b`, and a wrapper that
   isn't the leader and feeds standard input from a pipe or a file (`make`, `xargs`, `script.sh < file`) refuse. Running
-  `sudo tswap extract rule add …` at the shell prompt always works.
+  `sudo tswap extract rule add …` at the shell prompt, with no redirection, always works.
 - **sudo's I/O logging.** Where `log_input`, `log_output`, `log_ttyin` or `log_ttyout` is set in sudoers, sudo records the session,
   and with it the typed value and the record line that shows it; tswap can't prevent that. Leave them off for this
   command, or treat the I/O logs as holding the setting values typed.
@@ -1137,17 +1143,12 @@ formats: [commands.md](commands.md#fields-plain-data-next-to-a-secret).
     field is also stored in NFC and checked both in that form and as given). Left out: a mixed spelling
     that is neither normal form (part composed, part not), and compatibility forms (full-width letters,
     ligatures), which are other text. Records fingerprinted by an older tswap get the other spellings with
-    `sudo tswap vault reindex`. A machine without a Unicode library (.NET's invariant mode,
-    `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`; without ICU and without that setting tswap stops at start and says
-    to install it) computes no other spelling itself and stretches the vault password as
-    typed. The fingerprint checks (`redact`, `tocomment`, `run`'s masking of the vault's values, and this
-    check) still find every spelling a record's fingerprints hold, so a record fingerprinted on a machine
-    with a Unicode library is recognised in its NFC and NFD spellings there too. What it computes from a
-    value has the stored spelling alone: the fingerprints of a record it writes, `run`'s plaintext masking
-    of the values it substitutes (their fingerprints are still scanned), and the broker's masking of the
-    secret it injects. A record it writes gets the other spellings at the next write of that record from
-    its value on a machine with one (a rotation, a merge that takes the other copy's value, or
-    `vault reindex`).
+    `sudo tswap vault reindex`. tswap needs a Unicode library for this and
+    refuses to start without one: when ICU is missing (Linux), and in .NET's invariant mode
+    (`DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`), which switches normalisation off without a word (#495). Up to 0.4.0
+    tswap ran in that mode: a record written there has the stored spelling alone until its value is next
+    written on a machine with a Unicode library (a rotation, a merge that takes the other copy's value, or
+    `vault reindex`), and a vault password was stretched as typed.
   - **Deleted secrets' values are not checked**, so a value `field adopt` moved into a field can be set
     again.
   - **The warning the other way round is narrower.** `add`, `ingest`, `ingest --rotate` and `rotate` warn

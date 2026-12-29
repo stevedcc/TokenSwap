@@ -10,8 +10,9 @@ namespace TswapCli;
 
 /// <summary>
 /// Brief T17 task 11: the CLI asking a running <c>tswap agent</c> for the vault key, the unlocker's pass 2
-/// (ruling 13). The unlocker calls it only when no password-free slot opened the vault and a password slot is
-/// reachable here, so a password-free vault never contacts an agent (Goal 4).
+/// (ruling 13). The unlocker calls it only when a password slot is reachable here and no password-free slot opened the
+/// vault, or before those when this machine's own slot has the password (#484). So a password-free vault never contacts
+/// an agent (Goal 4).
 /// <list type="bullet">
 /// <item><b>Where:</b> the vault owner's agent socket (<see cref="AgentSocketPath.For(uint, byte[], Func{string, string?})"/>):
 /// the owner is the owner of the config folder, so <c>sudo tswap get</c> finds it although sudo drops the
@@ -144,12 +145,13 @@ internal static class AgentUnlock
             ? File.Exists(@"\\.\pipe\" + path)
             : BrokerNative.LStat(path) is { Type: not BrokerNative.EntryType.Missing };
 
-    /// <summary>Ruling 13's suffix: a password YubiKey slot whose key is plugged in; a password Secure Enclave slot with presence.</summary>
+    /// <summary>Ruling 13's suffix: a password YubiKey slot whose key is plugged in (or may be, #484); a password Secure Enclave slot with presence.</summary>
     private static string Suffix(CommandContext ctx, Config config)
     {
         var suffix = "";
         var serials = PasswordYubiKeySerials(config);
-        if (serials.Count > 0 && PluggedIn(ctx).Any(serials.Contains))
+        // #484: with an own password slot the keys are not listed for this text (that talks to every plugged-in key).
+        if (serials.Count > 0 && (VaultUnlocker.CouldNeedPassword(config, []) || PluggedIn(ctx).Any(serials.Contains)))
             suffix += TouchSuffix;
         if (config.Backend == HardwareBackend.SecureEnclave && config.RequiresTouch == true && VaultUnlocker.CouldNeedPassword(config, []))
             suffix += TouchIdSuffix;

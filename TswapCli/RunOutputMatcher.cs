@@ -362,7 +362,9 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         var trailing = _folds ? FoldView.TrailingRun(window) : window.Length;
         if (FoldView.IsEscapedBreak(window, trailing))
             trailing = window.Length; // the escape decoder's: what follows it is decoded from inside the break
-        var trimmedFrom = trailing == window.Length && window.Length > 0 && window[^1] is '\r' or '\n' || !_folds ? window.Length : FoldView.TrailingSpace(window);
+        // No run to fold at the end though it ends in a break: an escaped one, or one too long.
+        var asItIs = trailing == window.Length && window.Length > 0 && window[^1] is '\r' or '\n';
+        var trimmedFrom = !_folds || asItIs ? window.Length : FoldView.TrailingSpace(window);
         var trimmed = trimmedFrom < trailing || (indented && FoldView.HoldsSpaceBeforeBreak(window));
         var pending = window.Length;
         indented |= trailing < window.Length || trimmed;

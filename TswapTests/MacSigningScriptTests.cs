@@ -219,7 +219,7 @@ public sealed class MacSigningScriptTests : IDisposable
             Assert.DoesNotContain(" -A", line);
         });
         Assert.Single(_fake.Log("security"), line =>
-            line.StartsWith("set-key-partition-list -S apple-tool:,apple:,codesign: -s -k ", StringComparison.Ordinal) && line.EndsWith(Keychain));
+            line.StartsWith("set-key-partition-list -S apple-tool:,apple:,codesign: -s -k ", StringComparison.Ordinal) && line.EndsWith(Keychain, StringComparison.Ordinal));
         Assert.Contains($"set-keychain-settings -lut 21600 {Keychain}", _fake.Log("security"));
     }
 

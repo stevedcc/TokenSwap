@@ -65,7 +65,7 @@ public sealed class FoldedOutputTests : IDisposable
             foreach (var (text, want) in new[] { (printed, expected), (printed.Replace("\n", "\r\n"), expected.Replace("\n", "\r\n")), (printed.Replace("\n", "\r\r\n"), expected.Replace("\n", "\r\r\n")) })
             {
                 Assert.True(want == Through(value, own, [text]), $"{name}, own {own}: not masked whole");
-                Assert.True(want == Through(value, own, text.Select(c => c.ToString())), $"{name}, own {own}: not masked character by character: {Through(value, own, text.Select(c => c.ToString()))}");
+                Assert.True(want == Through(value, own, text.Select(c => c.ToString())), $"{name}, own {own}: not masked character by character");
                 for (var cut = 1; cut < text.Length; cut++)
                     Assert.True(want == Through(value, own, [text[..cut], text[cut..]]), $"{name}, own {own}: not masked when cut at {cut}");
             }
@@ -147,30 +147,40 @@ public sealed class FoldedOutputTests : IDisposable
             Assert.True("k: \"[REDACTED: v]\"\nz: 1\n" == Through(value, own: false, text.Chunk(size).Select(c => new string(c))), $"not masked in chunks of {size}");
     }
 
-    /// <summary>A value that begins with a line break, after an escaped one: the mask may take the escaped break in, never less than the value.</summary>
+    /// <summary>
+    /// A value that begins with a line break, after an escaped one: the mask may take the escaped break in, never less than the
+    /// value. Released anywhere up to the last character of the line break that spells its first character, between a CR and
+    /// its LF included.
+    /// </summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void ALineBreakFirst_AfterAnEscapedOne_IsMasked(bool own)
+    [InlineData(true, 1)]
+    [InlineData(false, 1)]
+    [InlineData(true, 2)]
+    [InlineData(false, 2)]
+    public void ALineBreakFirst_AfterAnEscapedOne_IsMasked(bool own, int breaks)
     {
-        foreach (var ending in new[] { "\n", "\r\n" })
+        var value = new string('\n', breaks) + FirstBreak[1..];
+        foreach (var ending in new[] { "\n", "\r\n", "\r\r\n" })
         {
-            var text = "k: \"x\\\n\n  Qz7v\\xE9a\n  Wq9End\"\nz: 1\n".Replace("\n", ending);
+            var text = ("k: \"x\\\n" + value[..breaks] + "  Qz7v\\xE9a\n  Wq9End\"\nz: 1\n").Replace("\n", ending);
             for (var cut = 1; cut < text.Length; cut++)
             {
                 Check([text[..cut], text[cut..]], release: false, cut);
-                if (cut <= text.IndexOf("x\\", StringComparison.Ordinal) + 2 + ending.Length)
-                    Check([text[..cut], text[cut..]], release: true, cut);
+                if (cut >= text.IndexOf("x\\", StringComparison.Ordinal) + 2 + 2 * ending.Length)
+                    continue;
+                Check([text[..cut], text[cut..]], release: true, cut);
+                Check([text[..cut], .. text[cut..].Select(c => c.ToString())], release: true, cut);
             }
             Check(text.Select(c => c.ToString()), release: false, 0);
 
             void Check(IEnumerable<string> chunks, bool release, int cut)
             {
-                using var matcher = Matcher(FirstBreak, own, out var forms);
+                using var matcher = Matcher(value, own, out var forms);
                 var redactor = new StreamRedactor(forms, [matcher]);
-                var output = string.Concat(chunks.Select(c => redactor.ProcessChunk(c) + (release ? redactor.Release() : ""))) + redactor.Flush();
+                // Released once, after the first chunk.
+                var output = string.Concat(chunks.Select((c, i) => redactor.ProcessChunk(c) + (release && i == 0 ? redactor.Release() : ""))) + redactor.Flush();
                 Assert.True(output.StartsWith("k: \"x\\", StringComparison.Ordinal) && output.EndsWith("[REDACTED: v]\"" + ending + "z: 1" + ending, StringComparison.Ordinal),
-                    $"cut {cut}, release {release}: {output}");
+                    $"cut {cut}, release {release}, ending {ending.Length}: {output}");
             }
         }
     }

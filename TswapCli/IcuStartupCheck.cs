@@ -32,7 +32,8 @@ internal static partial class IcuStartupCheck
     /// <summary>True when tswap must stop: Linux, the runtime is not told to run without ICU, and ICU can't be loaded.</summary>
     /// <remarks>
     /// The variables are compared ordinally, never parsed: parsing ignoring case would itself make .NET load ICU. The
-    /// runtime's invariant mode takes "1" or any casing of "true"; only exactly "1" and "true" skip the check, so another
+    /// runtime's invariant mode takes "1" or any casing of "true"; only exactly "1" and "true" skip the check (tswap then
+    /// refuses with <see cref="InvariantText"/>), so another
     /// casing with no ICU is refused where the runtime would have run invariant (fail closed). An empty
     /// <c>DOTNET_SYSTEM_GLOBALIZATION_APPLOCALICU</c> is unset to the runtime too (it then probes the system ICU), so it
     /// runs the check; a non-empty one names an app-local ICU this check can't see, whose absence the runtime reports
@@ -45,6 +46,34 @@ internal static partial class IcuStartupCheck
         && env("DOTNET_SYSTEM_GLOBALIZATION_INVARIANT") is not ("1" or "true")
         && env("DOTNET_SYSTEM_GLOBALIZATION_APPLOCALICU") is null or ""
         && !loadIcu();
+
+    /// <summary>
+    /// #495: what tswap says in the runtime's invariant mode (ASCII only). There <c>string.Normalize</c> returns its text
+    /// unchanged and says nothing, so masking would miss a value the output spells in the other normal form.
+    /// </summary>
+    public const string InvariantText =
+        "tswap can't run in .NET's globalisation-invariant mode: it switches Unicode normalisation off, so 'run' and 'redact'\n" +
+        "could print a secret whose accented letters are spelled another way, and a vault password with one might not match.\n" +
+        "The mode is usually switched on by DOTNET_SYSTEM_GLOBALIZATION_INVARIANT; run tswap without that variable\n" +
+        "(on Linux, tswap then needs ICU, and says so if it is missing).\n" +
+        "See https://github.com/stevedcc/TokenSwap/blob/main/docs/install.md#prerequisites";
+
+    /// <summary><see cref="InvariantText"/> and a line feed, as bytes.</summary>
+    public static ReadOnlySpan<byte> InvariantTextUtf8 =>
+        "tswap can't run in .NET's globalisation-invariant mode: it switches Unicode normalisation off, so 'run' and 'redact'\n"u8 +
+        "could print a secret whose accented letters are spelled another way, and a vault password with one might not match.\n"u8 +
+        "The mode is usually switched on by DOTNET_SYSTEM_GLOBALIZATION_INVARIANT; run tswap without that variable\n"u8 +
+        "(on Linux, tswap then needs ICU, and says so if it is missing).\n"u8 +
+        "See https://github.com/stevedcc/TokenSwap/blob/main/docs/install.md#prerequisites\n"u8;
+
+    /// <summary>
+    /// #495: whether this process normalises Unicode text, tried in both directions. It asks the runtime, not the
+    /// environment variable, so the mode is seen however it was switched on. Every OS; it loads ICU, so it comes after
+    /// <see cref="ShouldRefuse"/>.
+    /// </summary>
+    public static bool Normalises() =>
+        string.Equals("A\u030a".Normalize(System.Text.NormalizationForm.FormC), "\u00c5", StringComparison.Ordinal)
+        && string.Equals("\u00c5".Normalize(System.Text.NormalizationForm.FormD), "A\u030a", StringComparison.Ordinal);
 
     /// <summary>The runtime's own ICU probe (pal_icushim.c): 1 when it loaded ICU, 0 when no ICU library opens. Once one
     /// opens, a missing symbol or data makes it abort, as the runtime's own start would.</summary>

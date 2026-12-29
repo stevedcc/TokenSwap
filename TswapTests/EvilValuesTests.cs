@@ -542,8 +542,8 @@ public sealed class EvilValuesTests : IDisposable
 
         Assert.True(exit == 0, err);
         var output = pty.Output.ToString();
-        // The stored (NFC) form is masked. F3: Assert.StartsWith's own comparison (current culture), without printing the output.
-        Assert.True(output.StartsWith($"nfc {Label} end\n", StringComparison.CurrentCulture), "nfc-e-acute: run's output doesn't start with the masked NFC line");
+        // The stored (NFC) form is masked. F3: an ordinal comparison, as Assert.StartsWith's (#480), without printing the output.
+        Assert.True(output.StartsWith($"nfc {Label} end\n", StringComparison.Ordinal), "nfc-e-acute: run's output doesn't start with the masked NFC line");
         Assert.True(NfdLine(output) == $"nfd {Label} end", "nfc-e-acute: run didn't mask the NFD line");
     }
 
@@ -559,8 +559,8 @@ public sealed class EvilValuesTests : IDisposable
         var (exit, stdout, err) = Execute("", ["redact", path]);
 
         Assert.True(exit == 0, err);
-        // The stored (NFC) form is masked. F3: Assert.StartsWith's own comparison (current culture), without printing the output.
-        Assert.True(stdout.StartsWith($"nfc {Label} end\n", StringComparison.CurrentCulture), "nfc-e-acute: redact's output doesn't start with the masked NFC line");
+        // The stored (NFC) form is masked. F3: an ordinal comparison, as Assert.StartsWith's (#480), without printing the output.
+        Assert.True(stdout.StartsWith($"nfc {Label} end\n", StringComparison.Ordinal), "nfc-e-acute: redact's output doesn't start with the masked NFC line");
         Assert.True(NfdLine(stdout) == $"nfd {Label} end", "nfc-e-acute: redact didn't mask the NFD line");
     }
 }

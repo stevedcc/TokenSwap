@@ -149,8 +149,8 @@ public static class SecretVariants
     /// <summary>
     /// T54 fix round 1 (GLM Minor 1, controller ruling): whether <paramref name="stored"/>, a set of
     /// <see cref="CurrentSetVersion"/> for <paramref name="valueBytes"/>, lacks a form kind (NFC or NFD) that this
-    /// machine's recomputation has. A machine without a Unicode library (.NET's invariant mode, no ICU) computes no form
-    /// entries; with the value known, such a set is treated as out of date and recomputed. Only the kinds are
+    /// machine's recomputation has. Up to 0.4.0 tswap ran without a Unicode library (.NET's invariant mode, #495) and wrote sets
+    /// with no form entries; with the value known, such a set is treated as out of date and recomputed. Only the kinds are
     /// compared: a form entry another library computed differently (same kind, another HMAC) is kept as written.
     /// ASCII values have no forms, so they are never recomputed for this.
     /// </summary>

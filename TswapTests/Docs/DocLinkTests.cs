@@ -25,8 +25,8 @@ public partial class DocLinkTests
     {
         var all = MarkdownLinks.AllMarkdown();
         Assert.NotEmpty(all);
-        Assert.DoesNotContain(all, p => p.StartsWith(".superpowers/") || p.Contains("/.superpowers/"));
-        Assert.DoesNotContain(all, p => p.StartsWith(".worktrees/") || p.Contains("/.worktrees/"));
+        Assert.DoesNotContain(all, p => p.StartsWith(".superpowers/", StringComparison.Ordinal) || p.Contains("/.superpowers/"));
+        Assert.DoesNotContain(all, p => p.StartsWith(".worktrees/", StringComparison.Ordinal) || p.Contains("/.worktrees/"));
         Assert.DoesNotContain(all, p => Path.GetFileName(p).StartsWith("wip-", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(all, p => p.Split('/').Any(s => s is "bin" or "obj"));
 

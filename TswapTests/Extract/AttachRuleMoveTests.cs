@@ -157,8 +157,7 @@ public sealed class AttachRuleMoveTests
             Assert.All(AttachRunTests.History(f.Scan, "a-token", "token_url"), h => Assert.Equal("extract:" + entry.Id, h.GetProperty("by").GetString()));
         }
         // 1, the other way: rule add at L2 plus the field handed over to extract:<new id> before the run, which attaches. The
-        // handover is field unset, then field set --by: a field set of the value the field already holds changes nothing
-        // ("unchanged: they already are as given"), so its label stays extract:<old id> and the run keeps it (field-kept).
+        // handover is a field set --by of the value the field already holds, in one step (#545).
         using (var f = new AddFixture())
         {
             var (_, l2, entry) = Clone(f);
@@ -167,7 +166,6 @@ public sealed class AttachRuleMoveTests
             Assert.Equal(0, f.Add(l2).Exit);
             var newId = f.Entries().Single(e => e.Location == l2).Id;
             Assert.NotEqual(entry.Id, newId);
-            f.Scan.Machine.Ok("", "field", "unset", "a-token", "token_url");
             f.Scan.Machine.Ok("", "field", "set", "a-token", "token_url=" + Url, "--by", "extract:" + newId);
             var run = f.Scan.Run(f.Root + "/b/a.yaml");
             TextAssert.Has(run.Out, AttachRunTests.AttachedLine);

@@ -906,8 +906,8 @@ public class BrokerServerTests : IAsyncLifetime
 
         var lines = stderr.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
         Assert.Single(lines, l => l.Contains("broker.log") && l.Contains("stderr only"));
-        Assert.Contains(lines, l => l.EndsWith("event one"));
-        Assert.Contains(lines, l => l.EndsWith("event two"));
+        Assert.Contains(lines, l => l.EndsWith("event one", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.EndsWith("event two", StringComparison.Ordinal));
     }
 
     [LinuxFact]

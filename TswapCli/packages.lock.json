@@ -16,9 +16,9 @@
       },
       "RedactingPty": {
         "type": "Direct",
-        "requested": "[1.3.0, 1.3.0]",
-        "resolved": "1.3.0",
-        "contentHash": "bbTwYwNbBT4eY+Fap8ymDT4tl3f0qlYbLmFntNNopLGmQvloNd/O/sBL44eXUk4ia5v+ge2pZvPMuYaNTKjXSA=="
+        "requested": "[1.4.0, 1.4.0]",
+        "resolved": "1.4.0",
+        "contentHash": "zNE1F6bS2anCtuWHn+toPPeRwo/ujiy92CohkUvZjAZF9pL+CqAWt0hVzLXeOYZlAeCKSu7t7L2CT6H8pbjRxQ=="
       },
       "System.Formats.Cbor": {
         "type": "Direct",

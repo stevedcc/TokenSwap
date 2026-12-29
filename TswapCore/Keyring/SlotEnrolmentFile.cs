@@ -52,13 +52,19 @@ namespace TswapCore.Keyring;
 /// <see cref="SlotEnrolmentFileCodec.LegacyRequestFileText"/>. <b>A new member needs a format version bump</b>: readers
 /// skip members they don't know, so an older tswap would read a file with a new member as if it weren't there (for
 /// these two, without its expiry); the version check is what refuses it.</para>
+///
+/// <para><b><see cref="VaultId"/> (#504):</b> the id (base64) of the vault a password request is for: the one whose
+/// <c>vault-password</c> file it read, so no other vault can accept the slot. Omitted from any other request, which may
+/// still be accepted into a folder chosen then. <c>slot approve</c> refuses a request for another vault than its own. No
+/// version bump: an older tswap that skips it approves as before, and <c>slot accept</c> refuses such an approve file.</para>
 /// </summary>
 public sealed record SlotRequestFile(int FormatVersion, string SlotId, string PublicKey,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? HwBlob = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] HardwareBackend? Backend = null,
     // Brief T74 D2 (version 3): when the request was made (Unix seconds, UTC) and for how long it can be approved.
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? CreatedAt = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? ValidForSeconds = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? ValidForSeconds = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? VaultId = null)
 {
     /// <summary>
     /// Current format version this build writes and requires on read: 3 since brief T74, which added
@@ -226,6 +232,8 @@ public static class SlotEnrolmentFileCodec
         if (file.HwBlob is not null)
             ValidateNewSlotBlob(file.Backend, DecodeVariable(file.HwBlob, "slot request file's hardware blob"), "slot request file");
         RequireTimes(file.CreatedAt, file.ValidForSeconds, "slot request file");
+        if (file.VaultId is not null)
+            DecodeFixed(file.VaultId, KeyringFormat.VaultIdSize, "slot request file's vault id");
 
         return file;
     }

@@ -1015,7 +1015,7 @@ internal sealed class ExtractCommand : ICliCommand
             o.WriteLine($"    {S(entry.Id)}  {S(entry.Location)}");
         // Brief B3d (#171), D5: the operator's attach policy.
         var policy = content.Terminals;
-        o.WriteLine($"  attach_ptrace_check: {TerminalPolicy.Word(policy.Ptrace)}{(policy.PtraceSet ? "" : " (the default)")}");
+        o.WriteLine($"  attach_ptrace_check: {S(TerminalPolicy.Word(policy.Ptrace))}{(policy.PtraceSet ? "" : " (the default)")}");
         o.WriteLine($"  attach_allow_terminals: {Join(policy.AllowedTerminals)}");
         o.WriteLine($"  attach_terminal_variables: {Join(policy.Variables)}");
         o.WriteLine($"  attach_terminal_programs: {Join(policy.Programs)}");

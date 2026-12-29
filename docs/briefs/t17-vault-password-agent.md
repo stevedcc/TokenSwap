@@ -235,7 +235,8 @@ reports (`t17-impl-report*.md`) and in the docs Task 14 wrote.
      on a classic config.
 4. **Where the stretched password comes from.**
    - `public delegate StretchedPassword VaultPasswordProvider();` is called **at most once per unlock**. The unlocker
-     calls it only in pass 3 of ruling 13.
+     calls it only in pass 3 of ruling 13. (Since #484 also before pass 1 in the agent's own unlock, which holds the
+     password.)
    - It throws `VaultPasswordUnavailableException : TswapException` when no password can be had (for example, no
      terminal).
    - The unlocker zeroes what it gets, through `StretchedPassword.Dispose`.
@@ -727,6 +728,9 @@ reports (`t17-impl-report*.md`) and in the docs Task 14 wrote.
    pass 1, without a prompt and without contacting the agent; `slots` warns.
    Tests in Task 3 (`MixedVault_NoPasswordYubiKeyFirst_ProviderAndAgentNeverCalled`) and Task 11 (the same, with an
    agent running).
+   *Changed 2026-12-29 (#484, 0.4.1):* a running agent is asked before pass 1 when this machine's own TPM slot (or a
+   Secure Enclave slot without presence) needs the password, so that no YubiKey is listed; the agent tries that slot first
+   too. The first test is now `MixedVault_NoAgent_NoPasswordYubiKeyOpens_NoPrompt`.
 3. **A sync conflict copy of `vault-password`.** Password operations refuse with the exact message, while unlocks of
    password-free slots keep working. Test in Task 4.
 4. **The agent killed mid-request, or a stale socket file left behind.** The CLI falls back to the prompt within its

@@ -495,7 +495,7 @@ public sealed class BrokerHarness : IAsyncDisposable
         };
         var holder = System.Diagnostics.Process.Start(psi)!;
         var line = await holder.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30));
-        Xunit.Assert.Equal("held", line);
+        Assert.Equal("held", line);
         return new OtherProcessLock(holder);
     }
 

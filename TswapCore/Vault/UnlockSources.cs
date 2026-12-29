@@ -18,6 +18,12 @@ namespace TswapCore.Vault;
 public sealed record UnlockSources(Func<byte[]?>? AskAgent, VaultPasswordProvider? Prompt)
 {
     /// <summary>
+    /// #484: the password is at hand (the agent holds it), so asking for it costs nobody anything: this machine's own slot
+    /// is tried with it before the plugged-in YubiKeys are listed.
+    /// </summary>
+    public bool PasswordHeld { get; init; }
+
+    /// <summary>
     /// YubiKey SDK stage 1, task 4b: this machine's remembered slots (<see cref="RememberedYubiKeySlots"/>), or null for
     /// none. With it, each key's remembered slot is tried first, and the one-key slot that opened the vault is remembered.
     /// </summary>

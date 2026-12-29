@@ -117,7 +117,7 @@ public class InstallScriptTests
     public void GetPowerShellScript_HasNoShebang()
     {
         var script = InstallScript.GetPowerShellScript();
-        Assert.False(script.StartsWith("#!"), "PowerShell script must not start with a shebang");
+        Assert.False(script.StartsWith("#!", StringComparison.Ordinal), "PowerShell script must not start with a shebang");
     }
 
     [Fact]
@@ -252,7 +252,7 @@ public class InstallScriptTests
         var script = InstallScript.GetScript("/fake/path/tswap");
         if (OperatingSystem.IsWindows())
         {
-            Assert.False(script.StartsWith("#!"));
+            Assert.False(script.StartsWith("#!", StringComparison.Ordinal));
             Assert.Contains("ErrorActionPreference", script);
         }
         else if (OperatingSystem.IsMacOS())

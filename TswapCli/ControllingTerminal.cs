@@ -717,6 +717,8 @@ internal static partial class ControllingTerminal
 
         public byte[]? ReadSecret() => throw new InvalidOperationException(NeverReads);
 
+        public TerminalAnswer ReadAnswer(string prompt) => throw new InvalidOperationException(NeverReads);
+
         public void Dispose()
         {
         }

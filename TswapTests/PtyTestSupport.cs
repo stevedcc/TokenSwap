@@ -92,11 +92,19 @@ internal sealed class Pty : IDisposable
     }
 
     /// <summary>ECHONL on: the line end is echoed even with ECHO off.</summary>
-    public void EchoNewlines()
+    public void EchoNewlines() => SetLocal(EchoNlFlag);
+
+    /// <summary>
+    /// ECHO on, also during a read that switched it off: <see cref="ReadEcho"/> then shows that typed characters have
+    /// reached the terminal. The kernel delivers them some time after the write, so a flush right after it can miss them.
+    /// </summary>
+    public void EchoTyping() => SetLocal(Echo);
+
+    private void SetLocal(ulong flag)
     {
         var t = new byte[256];
         Assert.Equal(0, GetAttr(_terminal, t));
-        Update(t, LflagOffset, v => v | EchoNlFlag);
+        Update(t, LflagOffset, v => v | flag);
         Assert.Equal(0, SetAttr(_terminal, TcsaNow, t));
     }
 

@@ -6,9 +6,10 @@ public enum EscapeStateKind { Text, InEscape, InRun }
 /// <summary>
 /// The decoder's state between two characters: <see cref="Carried"/> is the escape's characters so far
 /// (<see cref="EscapeStateKind.InEscape"/>, at most 9, the first a backslash); <see cref="AfterCr"/> is whether an
-/// <see cref="EscapeStateKind.InRun"/>'s last character was a CR (so a line feed next completes that CR LF).
+/// <see cref="EscapeStateKind.InRun"/>'s last character was a CR (so a line feed next completes that CR LF);
+/// <see cref="CrGaveLineFeed"/> is whether that CR ended an empty line, so that its line feed unit began there (#671).
 /// </summary>
-public readonly record struct EscapeState(EscapeStateKind Kind, string Carried, bool AfterCr)
+public readonly record struct EscapeState(EscapeStateKind Kind, string Carried, bool AfterCr, bool CrGaveLineFeed = false)
 {
     public static readonly EscapeState Start = new(EscapeStateKind.Text, "", false);
 }
@@ -35,7 +36,8 @@ public readonly record struct EscapeState(EscapeStateKind Kind, string Carried, 
 /// </list>
 /// A unit's raw span is <c>[rawStart, rawEnd)</c> in the text: a literal character itself, a decoded unit its whole
 /// escape, an empty line's LF its break. A unit begun in the start state's carried characters has <c>rawStart</c> -1
-/// (and <c>rawEnd</c> 0 when it is a carried character left literal).
+/// (and <c>rawEnd</c> 0 when it is a carried character left literal); so has the line feed of an empty line whose CR came
+/// before the text and whose LF begins it.
 /// </summary>
 public static class EscapeView
 {
@@ -69,7 +71,7 @@ public static class EscapeView
     /// <c>start.Carried.Length + text.Length</c>, the size <paramref name="view"/> and the maps need). A unit begun in
     /// <c>start.Carried</c> has <c>rawStart</c> -1 and <c>rawEnd</c> its end in the text (<c>rawEnd</c> 0 for a carried
     /// character left literal, D7). <paramref name="stateCodes"/> (length <c>text.Length + 1</c>) gets the decoder's state
-    /// before each raw index and at the end: 0 Text, 1 InRun, 2 InRun with AfterCr, 3 + e InEscape whose escape began
+    /// before each raw index and at the end: 0 Text, 1 InRun, 2 InRun with AfterCr, -2 also with CrGaveLineFeed, 3 + e InEscape whose escape began
     /// at raw index e, -1 InEscape continuing <c>start.Carried</c>. <paramref name="allText"/>: whether every code is 0.
     /// </summary>
     public static int Decode(ReadOnlySpan<char> text, EscapeState start, Span<char> view, Span<int> rawStart, Span<int> rawEnd,
@@ -101,6 +103,7 @@ public static class EscapeView
         0 => EscapeState.Start,
         1 => new(EscapeStateKind.InRun, "", false),
         2 => new(EscapeStateKind.InRun, "", true),
+        -2 => new(EscapeStateKind.InRun, "", true, CrGaveLineFeed: true),
         -1 => new(EscapeStateKind.InEscape, string.Concat(start.Carried, text[..index]), false),
         >= 3 => new(EscapeStateKind.InEscape, text[(code - 3)..index].ToString(), false),
         _ => throw new ArgumentOutOfRangeException(nameof(code)),
@@ -179,6 +182,7 @@ public static class EscapeView
         var n = text.Length;
         var kind = start.Kind;
         var afterCr = start.AfterCr;
+        var crGaveLineFeed = start.CrGaveLineFeed; // read only while afterCr: that CR's break gave a unit
         Span<char> esc = stackalloc char[MaxRawPerUnit];
         var escLen = 0;
         var escStart = -1;   // the escape's first raw index; -1 while it began in start.Carried
@@ -205,7 +209,7 @@ public static class EscapeView
                 var code = kind switch
                 {
                     EscapeStateKind.Text => 0,
-                    EscapeStateKind.InRun => afterCr ? 2 : 1,
+                    EscapeStateKind.InRun => !afterCr ? 1 : crGaveLineFeed ? -2 : 2,
                     _ => escStart < 0 ? -1 : 3 + escStart,
                 };
                 if (!stateCodes.IsEmpty)
@@ -237,7 +241,14 @@ public static class EscapeView
                     var previousCrGaveUnit = lastCrGaveUnit;
                     lastCrGaveUnit = false;
                     if ((afterCr && c == '\n') || c is ' ' or '\t')
-                        afterCr = false; // the LF of a CR LF, or the indent: dropped
+                    {
+                        // The LF of a CR LF, or the indent: dropped. #671: but an empty line whose CR came before the text
+                        // ends here, so its unit is given again, as begun before the window: after a prompt's release a
+                        // value that begins with it must still be found.
+                        if (i == 0 && afterCr && crGaveLineFeed && c == '\n')
+                            sink.Put('\n', -1, 1);
+                        afterCr = false;
+                    }
                     else if (mergeCrCrLf && afterCr && c == '\r' && i + 1 < n && text[i + 1] == '\n')
                     {
                         // The merged reading (review r1, GLM I1; r2, MiMo F1): a child's CR LF behind a PTY prints as
@@ -247,6 +258,8 @@ public static class EscapeView
                         // break (review r2, MiMo F2).
                         if (previousCrGaveUnit)
                             sink.SetLastEnd(i + 2);
+                        else if (i == 0 && crGaveLineFeed)
+                            sink.Put('\n', -1, 2); // #671, as above
                     }
                     else if (c == '\r')
                     {
@@ -256,7 +269,7 @@ public static class EscapeView
                             trailingCrAfterCr = i;
                         // An empty line: one LF, mapped to its whole break.
                         sink.Put('\n', i, i + 1 < n && text[i + 1] == '\n' ? i + 2 : i + 1);
-                        afterCr = true;
+                        afterCr = crGaveLineFeed = true;
                         lastCrGaveUnit = true;
                     }
                     else if (c is '\n' or Nel)
@@ -300,6 +313,7 @@ public static class EscapeView
                             stackedRun = -1;
                             kind = EscapeStateKind.InRun;
                             afterCr = c == '\r';
+                            crGaveLineFeed = false;
                             escLen = 0;
                             i++;
                             break;
@@ -434,6 +448,8 @@ public static class EscapeView
         {
             if (start.Carried.Length > 0)
                 throw new ArgumentException("Only an InEscape state carries characters.", nameof(start));
+            if (start.CrGaveLineFeed && !(start.Kind == EscapeStateKind.InRun && start.AfterCr))
+                throw new ArgumentException("CrGaveLineFeed goes with InRun and AfterCr.", nameof(start));
             return;
         }
         var carried = start.Carried;
