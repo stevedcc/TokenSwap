@@ -13,7 +13,7 @@ How decisions are marked:
 - **#171 decision N:** the owner's nine answers on #171 (2026-12-04 14:00 UTC).
 - **approval N:** the owner's three answers when approving the design (14:31).
 - **brief decision N:** the owner's answers on briefs T72 and T73 (14:56).
-- **T72b DN:** a numbered decision in brief T72b (`docs/briefs/t72b-extract-detect-report.md`), which refines this design.
+- **T72b DN:** a numbered decision in brief T72b (`docs/briefs/t72b-extract-detect.md`), which refines this design.
 - **ruling RN:** the controller's rulings (R1-R3 on review round 1, R4 after round 2, R5 on round 3, revised in round
   4, 5 and 6). R1-R4 tighten toward fail-closed. R5's option (b) is the owner's own decision: a relaxation from refusing to
   running on the built-in rules.
@@ -332,7 +332,7 @@ The operator documentation says so.
   by default; `exclude_paths` is the operator's way to skip `node_modules/` and the like (my call: a default skip would
   narrow detection silently).
 - **Not read** (listed with a reason, exit 2; T72b D2 has the reason texts):
-  - `.git/`;
+  - `.git/` (a file under it named on the command line; a walk skips it without a line);
   - symbolic links;
   - a file with more than one hard link;
   - a file not owned by the running user (Unix), or read-only by mode or attribute;
@@ -937,8 +937,9 @@ hit is vault-free and always in the set.
 
 **The host rule** (GLM r9 minor 2, MiMo r9 I3). The host string is `Uri.Host` (lower-cased by .NET), used once for
 both checks below. It passes when all of these hold:
-- it is `localhost`, an IPv4 address (`Uri.HostNameType == IPv4`), or a DNS name of **two or more** labels, each
-  word-shaped;
+- it is `localhost`, an IPv4 address **written as a dotted quad** (`Uri.HostNameType == IPv4`, and the host as written
+  is four numbers of at most 255), or a DNS name of **two or more** labels, each word-shaped. `System.Uri` also reads
+  `http://246813` as 0.3.196.29 and `http://127.1` as 127.0.0.1; such a host fails, and isn't tried as a DNS name (T72b);
 - it has no trailing dot and no empty label;
 - it is not on the capability-host list.
 
@@ -1452,7 +1453,9 @@ A mapping key is never converted, because a marker fills values.
   - a key that can't be decoded (a lone surrogate) is redacted, and its values keep their own outcome.
 - **Redaction.** A key segment is redacted in these cases:
   - in all three cases above;
-  - when it contains a value of the run;
+  - when it contains a value the run found (raw, ignoring case, and as `SecretVariants` spells it), or holds a value of
+    the run that wasn't a hit as a whole token (ruling R2 as T72b D7 refines it). An undetected secret glued inside a
+    key word is a stated limit;
   - when it contains a stored value (B3).
 
   Wherever a path is shown or used, a redacted segment is `[key]`; in a derived name it is `key`, and in `consumers`
@@ -1468,7 +1471,7 @@ snake_case JSON, as `broker.json` uses. There are exactly two:
 | File | May hold | Trust |
 |---|---|---|
 | **operator rules file** `/etc/tswap/detection-rules.json` (Linux, macOS) | `key_words`, `value_prefixes`, `exclude_keys`, `exclude_paths`, `attach_settings` (see "Settings beside a secret"); since brief B3d, `attach_ptrace_check`, `attach_allow_terminals`, `attach_terminal_variables`, `attach_terminal_programs` (`rule add|move attach-setting`'s policy) | root-owned, written only by `sudo tswap extract rule add|remove|move|set`; in the proved initial user and mount namespaces (R5) the agent can't write, delete or replay it (brief decision 1, ruling R4) |
-| **repository file** `.tswap/detection.json` at the root of the input's git work tree (none outside one) | `key_words` only | widen-only, agent-writable; any other key is exit 1: `.tswap/detection.json: '<key>' isn't allowed here; value prefixes and exclusions go in tswap's own rules (sudo tswap extract rule add …).` |
+| **repository file** `.tswap/detection.json` at the root of the input's git work tree (none outside one) | `key_words` only | widen-only, agent-writable; any other key is exit 1: `.tswap/detection.json: '<key>' isn't allowed here; value prefixes and exclusions go in tswap's own rules (sudo tswap extract rule add …).` A key tswap doesn't know is named `property <n>`, never by its own text (T72b D6). |
 
 The name `detection-rules.json` keeps the root file distinct from the repository's `detection.json` and says what it
 holds: every operator rule, widening and narrowing alike. A value prefix is the one rule that could act as an oracle
@@ -1689,7 +1692,8 @@ convert, don't refuse.
 - **any marker in a JSON file without `json`**.
 
 **Default position** (no `node` word): the text before the placeholder on its line ends with `:` or `=` and optional
-spaces, which is today's `EmptyValueRegex` form (`Apply.cs:20`). That covers `? k⏎: v`.
+spaces, which is today's `EmptyValueRegex` form (`Apply.cs:20`). That covers `? k⏎: v`. The `=` holds only in the line
+engine: the YAML engine refuses a `KEY=""` line, because YAML reads it as one plain scalar (T73 D4).
 
 **Where the marker goes.** It goes after the last content of the placeholder's line, before any comment already on
 it. For `key: value` that gives today's form, `key: ""  # tswap: NAME  # old comment`. For a flow line (B5b) it goes
@@ -1726,26 +1730,27 @@ matches the name and reports it OK, which is harmless because it can't fill anyt
 **The fill.**
 
 - **Engine choice:** a file goes to the new engine when any of its markers has a word, **or when it is JSON by
-  extension** (`.json`, `.jsonc`, ignoring case) **and holds marker-shaped text**. Otherwise today's line engine runs
-  unchanged.
+  name and holds marker-shaped text**. The name decides (`CommentlessFiles.ByName`, T75's rule, which `tocomment` uses
+  too): `.json`, `.jsonc`, `.json5`, `.jsonl` and their kin. Such a file never goes to the line engine. Otherwise
+  today's line engine runs unchanged.
   - So a wordless JSON marker is refused, never filled as "already populated". `apply` and `run {{@file}}` refuse with
     `'# tswap: NAME' in a JSON file needs the json word: "# tswap: NAME:json" (line N).`, exit 1; `check` reports it as
-    `bad-marker`. A `.json`/`.jsonc` file that isn't JSON at all gets a message naming that cause and the way out
+    `bad-marker`. A file with such a name that isn't JSON gets a message naming that cause and the way out
     instead: `<file> isn't valid JSON (line L), so its markers can't be filled. Make it JSON, or give it an extension
     tswap fills line by line.` (GLM r4 M7).
-  - **What this changes:** a `.json`/`.jsonc` file with marker-shaped text that today's line engine fills but that
+  - **What this changes:** a file with a JSON name and marker-shaped text that today's line engine fills but that
     isn't JSON (comments and trailing commas allowed) is now refused. That covers `tocomment`'s `""  # tswap:` output
     and JSON5. #496 stops `tocomment` writing that form; it should land no later than T73, and the release notes name
     the change (GLM r3 M9).
 - **What the new engine does:**
-  1. parses the file (YAML, or JSON for those extensions);
+  1. parses the file (YAML, or JSON for those names);
   2. finds each marker and the empty scalar it names;
   3. writes the value in the recorded form, keeping the file's line endings;
   4. re-parses the filled document.
 - **It refuses the file** (exit 1, naming the line) unless every marker comes back right:
   - **`plain`:** the written text must re-parse as exactly one plain scalar with identical text, with no structure,
     comment or line break (#171 decision 4). It must also resolve to the secret's recorded `plain-type` under both
-    YAML 1.2 and 1.1, and must not be a leading-zero integer (below). A secret without `plain-type` is refused. In
+    YAML 1.2 and 1.1, and must not be a leading-zero integer or, for `str/str`, number-shaped (both below). A secret without `plain-type` is refused. In
     JSON the text must also be exactly one number token.
   - **every other form:** the re-parsed scalar has the stored value and the recorded style.
 - **It never falls back** to another style.
@@ -1777,18 +1782,24 @@ A well-known field, written by extract on every secret it stores or reuses for a
     - bool: `true|True|TRUE|false|False|FALSE`;
     - int: `[-+]?[0-9]+`, `0o[0-7]+`, `0x[0-9a-fA-F]+`;
     - float: `[-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?`, `[-+]?(\.inf|\.Inf|\.INF)`, `\.nan|\.NaN|\.NAN`.
-  - **YAML 1.1** (the type pages at yaml.org/type, as published):
+  - **YAML 1.1** (the type pages at yaml.org/type, with three patterns widened, marked "widened"):
     - null: `~|null|Null|NULL` or empty;
     - bool: `y|Y|yes|Yes|YES|n|N|no|No|NO|true|True|TRUE|false|False|FALSE|on|On|ON|off|Off|OFF`;
     - int: `[-+]?0b[0-1_]+`, `[-+]?0[0-7_]+`, `[-+]?(0|[1-9][0-9_]*)`, `[-+]?0x[0-9a-fA-F_]+`,
       `[-+]?[1-9][0-9_]*(:[0-5]?[0-9])+`;
-    - float: `[-+]?([0-9][0-9_]*)?\.[0-9.]*([eE][-+][0-9]+)?`, `[-+]?[0-9][0-9_]*(:[0-5]?[0-9])+\.[0-9_]*`,
-      `[-+]?\.(inf|Inf|INF)`, `\.(nan|NaN|NAN)`. The page's `[0-9.]*` is kept as published, where PyYAML has
-      `[0-9_]*`. The fill only needs the same resolver before and after.
-    - timestamp: `[0-9]{4}-[0-9]{2}-[0-9]{2}`, `[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}([Tt]|[ \t]+)[0-9]{1,2}:[0-9]{2}:[0-9]{2}(\.[0-9]*)?(([ \t]*)Z|[-+][0-9]{1,2}(:[0-9]{2})?)?`.
-      Shape only, with no calendar check;
+    - float: `[-+]?([0-9][0-9_]*)?\.[0-9._]*([eE][-+][0-9]+)?` (widened: the page has `[0-9.]*`),
+      `[-+]?[0-9][0-9_]*(:[0-5]?[0-9])+\.[0-9_]*`, `[-+]?\.(inf|Inf|INF)`, `\.(nan|NaN|NAN)`;
+    - timestamp: `[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}` (widened: the page wants two digits each),
+      `[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}([Tt]|[ \t]+)[0-9]{1,2}:[0-9]{2}:[0-9]{2}(\.[0-9]*)?([ \t]*(Z|[-+][0-9]{1,2}(:[0-9]{2})?))?`
+      (widened: the page allows the white space only before `Z`). Shape only, with no calendar check;
     - merge: `<<`;
     - value: `=`.
+  - **Why the three are widened** (T73 D9; controller ruling, 2026-12-06). The pages' own patterns miss their own
+    examples `685.230_15e+03` and `2001-12-14 21:59:43.10 -5`, and `2001-1-1`, which go-yaml v2 and Psych read as a date.
+    A value extract records itself needs only the same resolver before and after, but `ingest --rotate` or `add` can
+    store another value later: one that such a reader takes for a number or a date must not count as `str`. A value is
+    `str` only when no reading makes it something else.
+  - One implementation serves extract's detection and the fill (`YamlTypes`, in the SecretLocator library).
   - A JSON number is resolved on its token text with the same resolvers.
   - The tests use the spec's own examples, plus `0o17`, `0b101`, `1:30`, `08`, `~`, `y`, `on`, `.inf`, `1e5`,
     `1_000` and `2001-12-14`, and one value for every recordable pair: `str/str`, `int/int` (`1234`), `int/str`
@@ -1800,6 +1811,10 @@ A well-known field, written by extract on every secret it stores or reuses for a
   reads them as decimal, while 1.1 reads `0[0-7]+` as octal (a different number) and `08` or `09` as a string (a
   different type), so the two readers never agree (my call; MiMo r2 M1). An original such value is left in place
   (`ambiguous-number`), which T72b can decide from the text alone.
+- **Number-shaped values** are refused by a `plain` fill of a `str/str` secret (T73 D9, fail-closed). Readers in use take
+  more spellings for numbers than the specs do (`1_0e5`, `0_8`, `0X1A`, `1,000`, `+inf`). So a value that has the shape of
+  a number once every `_` and `,` is removed can't be filled unquoted; T73 D9 has the pattern. An original such value is
+  left in place (`style-not-exact`).
 - **On reuse:** a reused secret without `plain-type` gets one. One whose `plain-type` differs is left in place
   (`type-conflict`).
 - **`:previous:plain`:** the previous value is checked against the secret's `plain-type` too; a mismatch is
@@ -1814,7 +1829,7 @@ A well-known field, written by extract on every secret it stores or reuses for a
 |---|---|
 | `rotate <name> [len]` | **Generates by type.** `int/int`: digits, the first 1-9, length 1-15. `str/str`: ASCII letters and digits, the first a letter, length 8-4096; that is `str` under both schemas. Without `len`, the current value's length; with `len`, it must be in range. Any other type refuses: `'<name>' is a <type> value written unquoted; tswap can't generate one. Store a new value with 'tswap ingest --rotate <name>'.` A length out of range refuses without printing it (brief decision 4). The "new N-char random value" line (`RotateCommand.cs:46`) omits N for such a secret (my call), because N is then the stored value's length. |
 | `create <name> [len] --field plain-type=…` | Generates as `rotate` does. The default length is 15 for `int/int` (brief decision 4) and 32 for `str/str`. Other types refuse. |
-| `ingest --rotate`, `add`, `import`, `restore` | A value whose type pair differs is stored, with a warning on stderr: `Warning: '<name>' has plain-type <recorded>; the new value is of another type, so '<name>:plain' markers won't fill until the value or the field is changed.` It names the recorded type only. The fill re-resolves every time, so no extra mark is needed. |
+| `ingest --rotate`, `add`, `import`, `restore` | A value whose type pair differs is stored, with a warning on stderr: `Warning: '<name>' has plain-type <recorded>; the new value can't be written unquoted as that type, so '<name>:plain' markers won't fill until the value or the field is changed.` (`restore --discarded`, a value a merge set aside, gives none.) It names the recorded type only. The fill re-resolves every time, so no extra mark is needed. |
 | `vault merge`, and other copies a merge brings in | No check (a merge doesn't judge values); the fill's re-resolution refuses a mismatch. |
 | `ingest` (new) and `field set plain-type=…` | Grammar only. |
 
@@ -2224,7 +2239,7 @@ decisions there are superseded:
 |---|---|---|---|
 | T72 (B1a) parse layer | YamlDotNet, its lock files and Renovate rule (brief decision 3); the span scanner; YAML and JSON readers; depth cap; BOM; parser exceptions caught | | first |
 | T72b (B1b) detect + report | the R5 kernel check (pidfd; user and mount namespaces by inode, so operator rules need 6.17 or later; the `rule` commands T72b builds need the user check only, while B3's `rule add|move attach-setting` need both); settings beside a secret (reported, not written); and the unverified path (built-ins only, file never opened, warning, exit ≥ 2, `rule` commands refuse); not-read rules; detection (K, V, X, Kubernetes, entropy, comments); key scalars and redaction; the operator rules file and every `extract rule` command but `rule add|move attach-setting`; the repository file; names within the run; the report and `--json` (`operatorRules`); exit codes; `extract --dry-run` without the vault | T72 | after T72 |
-| T73 (B2) fill vocabulary v1 | the marker grammar and word allow-list (`json`, `plain`, `single`); engine choice; the new fill engine with verify-or-refuse; `plain-type`, its resolvers and every write path's rule; `check` `bad-marker`; `run {{@file}}` forms | T72's YAML layer (`TswapCore/Yaml/`, which T72 owns and T73 only uses) | after T72 merges |
+| T73 (B2) fill vocabulary v1 | the marker grammar and word allow-list (`json`, `plain`, `single`); engine choice; the new fill engine with verify-or-refuse; `plain-type`, its resolvers and every write path's rule; `check` `bad-marker`; `run {{@file}}` forms | T72's YAML layer and its `JsonScalarReader` (T72 owns them, T73 only uses them); T75's `CommentlessFiles.ByName` | after T72 merges |
 | B6 `check --plaintext` | statuses `plaintext` and `unreadable` | (none; `SecretMatcher` exists) | any time, before B3 |
 | B3 extract YAML | vault dedupe; fingerprint detection (F) and key redaction; `k8s-data` decoding; ingest; names and fields; operator-attached settings (`rule add|move attach-setting`: Linux only, both R5 proofs, `SudoEscalated`, the terminal, `legacy_tiocsti` and multiplexer checks, the read-only vault open with unfingerprinted vaults refused, the one hardened read (`fstatat` first), the full never-suggest set and `ValidateValue`, the value asked for before it is shown from memory, bracketed paste (off in the SIGINT, SIGTERM, SIGQUIT, SIGHUP and SIGCONT handlers, SIGTSTP left alone), the foreground checked before the prompt and after the read, a stop refused through a new stopped outcome of the `ControllingTerminal` read (no #295 resume in that mode), the multiplexer and editor-terminal checks over both process chains, `rule move` looked up first and replaced under the lock, the typed match, the record printed after the write, `TerminalSafeLine` on every line, `id` drawn and kept under the lock, `K_attach` and `value_mac`; the `attach_settings` fill-time checks and MAC, field names, the `id` label, ownership, the trial write, `notes`); trial fill, `elsewhere`, verify, vault write, file write; leftovers and exit 3; the dry run with the vault; the agent rule. Converts the B3 rows | T72b, T73, B6 | after those |
 | B4 extract JSON | JSON planning and rewrite, operator-attached settings included | B3 | after B3 |
@@ -2461,8 +2476,8 @@ least once. A counter at zero fails.
   - the outcome (refused with `Unknown marker`, filled, or skipped as "already populated");
   - the order: the marker check runs before the populated check.
 
-  The golden table is recorded once by running the released v0.3.3 binary over the same inputs, and pinned beside
-  the copy. The copy is self-contained and **exempt from every later refactoring or style clean-up**: its only job is
+  The golden table is recorded once by running a Debug test-mode build of tag v0.3.3 (the same `Apply.cs`) over the
+  same inputs, and pinned beside the copy. The copy is self-contained and **exempt from every later refactoring or style clean-up**: its only job is
   to stay v0.3.3 (MiMo r3, GLM r3 M11). The frozen path also runs over every file the generated extract tests write,
   so "every combination extract can write" can't drift. Today's engine still handles every wordless marker file in
   the existing `apply` tests, so no existing assertion changes.
@@ -2514,11 +2529,13 @@ least once. A counter at zero fails.
       `unsupported`;
     - after the vault is unlocked, the process is non-dumpable; before, it isn't (the agent unlock still works);
     - a privileged `extract` is refused before any R5 output.
-  - **The real probe's success path** (GLM r5 I4). An opt-in Linux CI test runs the real binary on a host (not in a
-    container) with Linux 6.17 or later, the only kernels where both proofs can pass (GLM r6 M12). The opt-in job
-    **fails** on a skip, so an old runner can't keep it green; the docs say operator rules need Linux 6.17 or later
-    (GLM r7 M2). With the `Location` seam pointing at a temporary root-owned rules file, it
-    asserts `operatorRules: "applied"` and that an operator rule takes effect. It skips loudly on older kernels or in
+  - **The real probe's success path** (GLM r5 I4). An opt-in test (`NamespaceRealKernelTests`) runs the real
+    binary on a host (not in a container) with Linux 6.17 or later, the only kernels where both proofs can pass (GLM r6
+    M12). There is no CI job for it, because GitHub's hosted runners are older. Instead **no release is tagged until it
+    has passed** on such a host with `TSWAP_TEST_NAMESPACE_PROOF=1`, which turns a skip into a failure, with its summary
+    line in the version PR (T72b, Task 9; AGENTS.md). A `workflow_dispatch` job can replace that once a 6.17+ runner
+    exists. The docs say operator rules need Linux 6.17 or later (GLM r7 M2). With the `Location` seam pointing at a
+    temporary root-owned rules file, it asserts `operatorRules: "applied"` and that an operator rule takes effect. It skips loudly on older kernels or in
     a container. Without it, a wrong hand-copied ioctl number would make every host unverified with CI green.
   - **Adversarial, opt-in, on Linux CI** (MiMo r4 N8, GLM r4 M2). Each run has a non-zero euid inside the namespace.
     extract asserts the unverified warning, built-ins only and exit at least 2; `extract rule list` asserts R5's
@@ -2598,6 +2615,11 @@ from the v1 suggestion data (which suggestions operators actually accept).
 
 ## Amendment history
 
+- **2026-12-29, after the briefs (#518).** The text now says what T72b and T73 decided and built: the three widened YAML
+  1.1 patterns and the number-shape rule for `str/str`; JSON files known by name (`CommentlessFiles.ByName`); T73's use of
+  `JsonScalarReader`; an IPv4 host only as a dotted quad; `.git/` skipped without a line in a walk; ruling R2's two classes
+  of values in key scalars; unknown properties of a rules file never named; and the release gate in place of a CI job for
+  the real-kernel test.
 - **2026-12-25, SecretLocator stage B (#580): the frozen copy is deleted.** The differential compared every cut of stage
   B with it and found no changed outcome. The generator, metamorphic, property and decider checks stay. The facts table
   names the moved members (`SettingValues.IsSetting`, `ExtractScan.CheckEnvNames`). No outcome changes.
