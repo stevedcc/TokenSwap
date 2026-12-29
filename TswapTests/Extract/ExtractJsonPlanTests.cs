@@ -254,7 +254,7 @@ public sealed class ExtractJsonPlanTests
         Assert.True(plan.Run.Exit == 2, plan.Run.Err);
         Assert.Null(RewriteOf(plan));
         Assert.Empty(Items(plan));
-        Assert.Contains("  ? line 2  password: a tswap marker without the word 'json', left as it is.", plan.Run.Out);
+        Assert.Contains("  · line 2  password: a tswap marker without the word 'json', left as it is.", plan.Run.Out);
         var note = Assert.Single(plan.Json!.Value.GetProperty("notes").EnumerateArray().ToList());
         Assert.Equal(("marker-without-json", 2, "password"),
             (note.GetProperty("code").GetString(), note.GetProperty("line").GetInt32(), note.GetProperty("keyPath").GetString()));
@@ -277,6 +277,12 @@ public sealed class ExtractJsonPlanTests
         Assert.True(run.Exit == 2, run.Err);
         Assert.Equal(text.Replace("hunter2-Zq9", "# tswap: a-token:json"), File.ReadAllText(Path.Combine(f.Root, "a.json")));
         Assert.Equal(2, run.Out.Split("a tswap marker without the word 'json'").Length - 1);
+        // With -v, the note only, not also as a value an exclusion silenced.
+        f.Machine.Verbose = true;
+        var verbose = f.Run(["--dry-run", "a.json"]);
+        Assert.True(verbose.Exit == 2, verbose.Err);
+        Assert.Contains("silenced:", verbose.Out); // the marker with json that the run wrote
+        Assert.DoesNotContain("password: silenced:", verbose.Out);
     }
 
     /// <summary>#662: a string that only begins like a marker, one in YAML, a key and one with the word stay as they were.</summary>
@@ -297,15 +303,38 @@ public sealed class ExtractJsonPlanTests
         Assert.DoesNotContain("without the word", yaml.Run.Out);
     }
 
-    /// <summary>#662: a "name" with a secret's known shape is a secret in the wrong place: it is stored, as in 0.4.0.</summary>
+    /// <summary>
+    /// #662: a "name" with a secret's known shape is a secret in the wrong place: left in the file, reported as one (exit 3),
+    /// with no second note. (0.4.0 converted it: the fill then gave the marker's text back, token and all.)
+    /// </summary>
     [Fact]
     public void MarkerWithoutJson_HoldingASecret()
     {
         using var f = new ScanFixture();
-        var plan = Scan(f, $"{{\"note\": \"# tswap: {Ghp}\"}}");
-        Assert.Single(Items(plan));
+        var text = $"{{\"note\": \"# tswap: {Ghp}\"}}";
+        var plan = Scan(f, text);
+        Assert.Equal(3, plan.Run.Exit);
+        Assert.Equal([("left-in-place", "excluded-shape")], Items(plan));
         Assert.Empty(plan.Json!.Value.GetProperty("notes").EnumerateArray());
         ExtractVaultTests.NoValue(plan.Run, "secret as a name", Ghp);
+
+        var run = f.Run(["a.json"]);
+        Assert.Equal(3, run.Exit);
+        Assert.True(File.ReadAllText(Path.Combine(f.Root, "a.json")) == text, "the file changed");
+        Assert.StartsWith("a-note ", f.Machine.Ok("", "names")); // stored, as any secret that stays in its file
+    }
+
+    /// <summary>#662: a "name" that repeats a stored value is that repeat's item (exit 3), with no second note.</summary>
+    [Fact]
+    public void MarkerWithoutJson_RepeatingAStoredValue()
+    {
+        using var f = new ScanFixture();
+        f.Machine.Ok("hunter2-long-value", "ingest", "a-password");
+        var plan = Scan(f, "{\"password\": \"hunter2-long-value\", \"token\": \"# tswap: hunter2-long-value\"}");
+        Assert.Equal(3, plan.Run.Exit);
+        Assert.Equal([("converted", null), ("left-in-place", "elsewhere")], Items(plan));
+        Assert.Empty(plan.Json!.Value.GetProperty("notes").EnumerateArray());
+        ExtractVaultTests.NoValue(plan.Run, "a stored value as a name", "hunter2-long-value");
     }
 
     // ---- left in place ----

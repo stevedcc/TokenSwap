@@ -424,7 +424,8 @@ public static class SettingShapes
     /// <summary>
     /// Brief B3c (#171), D5.7 (controller ruling 2026-12-08): whether <paramref name="scalar"/>'s line holds a valid tswap
     /// marker after it, found as <see cref="Markers"/> finds one, whatever its words (<c>:previous</c> and <c>:discarded</c>
-    /// included): YAML, a marker comment on the scalar's last line; JSON, the value a marker string with <c>json</c>.
+    /// included): YAML, a marker comment on the scalar's last line; JSON, the value a marker string, with <c>json</c> or (#662)
+    /// without it.
     /// </summary>
     public static bool HoldsMarker(ScannedFile file, ScannedScalar scalar) => HoldsMarker(file.Entry, scalar);
 

@@ -60,7 +60,7 @@ internal static class ReportTemplates
         "  · line <n>  <x>: not recorded in <x>'s consumers field (a line break in the file's path; the field has one entry per line)";
     /// <summary>#662: a JSON marker without the word <c>json</c> (never its text).</summary>
     public const string MarkerWithoutJson =
-        "  ? line <n>  <x>: a tswap marker without the word 'json', left as it is. apply and run refuse this file until the marker has it, right after its name: '# tswap: NAME:json'.";
+        "  · line <n>  <x>: a tswap marker without the word 'json', left as it is. apply and run refuse this file until the marker has it, right after its name: '# tswap: NAME:json'.";
     /// <summary>Brief B3b (#171), D7: a real run's attached item, then one line per surviving attachment.</summary>
     public const string Attached = "  ✓ line <n>  <x>: kept in place as a setting (an operator rule; not stored)";
     public const string AttachedTo = "      attached to <x> as field <x>";

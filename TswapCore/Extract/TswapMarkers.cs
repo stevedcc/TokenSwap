@@ -37,8 +37,8 @@ public sealed class TswapMarkers : HostReferences
         marker.Groups["words"].Value.Split(':', StringSplitOptions.RemoveEmptyEntries);
 
     /// <summary>
-    /// A marker string, with the word <c>json</c> or (#662) without it: that one can't be filled, but its text is no secret,
-    /// so it is left as it is and reported (<see cref="IsJsonMarkerWithoutWord"/>).
+    /// A marker string, with the word <c>json</c> or (#662) without it: that one can't be filled, but it is a
+    /// reference all the same, so it is never converted: it is left as it is and reported (<see cref="IsJsonMarkerWithoutWord"/>).
     /// </summary>
     public override bool IsWholeJsonString(string value) => JsonMarker.IsMatch(value);
 

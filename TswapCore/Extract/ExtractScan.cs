@@ -141,7 +141,7 @@ internal sealed record ProvisionalItem(Judgement Judgement, RedactedText? Name, 
 public sealed record ExtractNote(ScannedFile File, int? Line, RedactedText KeyPathText, int Document, int Duplicate, string Reason,
     RedactedText? Location)
 {
-    /// <summary>Brief B3a (#171): the note's code (<c>attach-refused</c>, or D6's <c>consumers-skipped</c>).</summary>
+    /// <summary>Brief B3a (#171): the note's code (<c>attach-refused</c>, D6's <c>consumers-skipped</c>, or <see cref="MarkerWithoutJson"/>).</summary>
     public string Code { get; init; } = "attach-refused";
 
     /// <summary>#662: the code of a note on a JSON marker without the word <c>json</c> (left as it is; exit 2).</summary>
@@ -485,7 +485,7 @@ public static class ExtractScan
             })];
             // In report order: files as listed, then by line (B3b D5.11: the field notes are among them).
             var entryOrder = collected.Entries.Select((e, i) => (e, i)).ToDictionary(x => x.e, x => x.i);
-            var notes = fields.Notes.Concat(attach.Notes).Concat(MarkersWithoutWord(judged, byEntry, redaction))
+            var notes = fields.Notes.Concat(attach.Notes).Concat(MarkersWithoutWord(judged, items, byEntry, redaction))
                 .OrderBy(n => entryOrder[n.File.Entry]).ThenBy(n => n.Line)
                 .Select(n => n with { File = byEntry[n.File.Entry] }).ToList();
             var git = items.Any(i => i.Stored && i.File.Entry.WorkTreeRoot is not null);
@@ -616,6 +616,8 @@ public static class ExtractScan
                     continue;
                 if (judgement.Silencer is null && judgement.Hits is RuleHits.None)
                     continue;
+                if (j.Scalar is { JsonType: JsonTokenType.String, Value: { } value } && TswapMarkers.IsJsonMarkerWithoutWord(value))
+                    continue; // #662: it has a note
                 silenced.Add(new SilencedValue(byEntry[file.Entry], j.Scalar.Line, j.Scalar.Column, redaction.KeyPath(j.Scalar.Path), j.Scalar.Document,
                     j.Duplicate, Deciders.Named(Describe(j.Scalar, judgement, j, byEntry, redaction, vault), Relookup(j))));
             }
@@ -733,15 +735,20 @@ public static class ExtractScan
 
     /// <summary>
     /// #662: a note for each JSON string that is a marker without the word <c>json</c>: it isn't stored, and <c>apply</c> and
-    /// <c>run</c> refuse the file until it is corrected. One that is an item (its "name" has a secret's shape) gets none. The note holds the key path and line, never the marker's text.
+    /// <c>run</c> refuse the file until it is corrected. One that is an item (its "name" has a secret's
+    /// shape, or repeats a stored value) gets none: its line says more. The note holds the key path and line, never the marker's text.
     /// </summary>
-    private static IEnumerable<ExtractNote> MarkersWithoutWord(IEnumerable<FileJudgement> judged, Dictionary<InputEntry, ScannedFile> byEntry,
-        OutputRedaction redaction) =>
-        from file in judged
-        from j in file.Scalars
-        where !j.MemberOnly && j.Judgement.Action is ItemAction.None && j.Scalar is { IsKey: false, JsonType: JsonTokenType.String, Value: { } value } && TswapMarkers.IsJsonMarkerWithoutWord(value)
-        select new ExtractNote(byEntry[file.Entry], j.Scalar.Line, redaction.KeyPath(j.Scalar.Path), j.Scalar.Document, j.Duplicate, "", null)
-            { Code = ExtractNote.MarkerWithoutJson };
+    private static IEnumerable<ExtractNote> MarkersWithoutWord(IEnumerable<FileJudgement> judged, IReadOnlyList<ExtractItem> items,
+        Dictionary<InputEntry, ScannedFile> byEntry, OutputRedaction redaction)
+    {
+        var withItem = items.Where(i => i.Scalar is not null).Select(i => (object)i.Scalar!).ToHashSet(ReferenceEqualityComparer.Instance);
+        return
+            from file in judged
+            from j in file.Scalars
+            where !j.MemberOnly && !withItem.Contains(j.Scalar) && j.Scalar is { IsKey: false, JsonType: JsonTokenType.String, Value: { } value } && TswapMarkers.IsJsonMarkerWithoutWord(value)
+            select new ExtractNote(byEntry[file.Entry], j.Scalar.Line, redaction.KeyPath(j.Scalar.Path), j.Scalar.Document, j.Duplicate, "", null)
+                { Code = ExtractNote.MarkerWithoutJson };
+    }
 
     /// <summary>
     /// Brief B5g (#557), item 1: a value item that is a pure repeat (<see cref="ScalarJudgement.PureRepeat"/>), stored only
