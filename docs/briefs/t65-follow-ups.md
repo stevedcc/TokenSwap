@@ -778,6 +778,7 @@ Validation.GetBlockedInvocation(inner)` (asserted not null), as `Wsl_ByItsOwnWal
 | R8 | `wsl --user "a b" -e ./x.sh {{x}}` | `wsl` | `QuotedValue("wsl")` |
 | R9 | `wslg -u "a b" --shell-type none ./x.sh {{x}}` | `wslg` | `QuotedValue("wslg")` |
 | R10 | `wslg --user "a b" --shell-type none ./x.sh {{x}}` | `wslg` | `QuotedValue("wslg")` |
+| R11 | `wslg.exe:x.y ./deploy.sh {{x}}` (code review r3: the stream suffix goes first, stem `wslg`) | `wslg` | `WslgShell` |
 
 **`GetBlockedInvocation_IsAllowed(string[] argv)`**: null for
 
@@ -919,6 +920,11 @@ In your report, give the release-note lines above (one per issue; "none" for #44
 the proposed issues (#435.7, `tocomment` and a lone `\r`, the broker template placeholder in wsl's option region).
 
 ## Amendment history
+
+- **After the merge (#457, #456, #454).** Code review round 3: `WslStem` strips a stream suffix before it cuts at the
+  last dot, as the STL does (row R11). `WslUnknownReason` now says "an option or a value" and names `--shell-type`'s
+  values (#456). The broker's and `rotate`'s refusals call an export link one (#454), so "Out of scope"'s line on
+  `BrokerRefusal` no longer holds.
 
 - **Code review round 2 (GLM r1 and MiMo r2 ready; controller rulings).** Rows R1-R10 in Task 5's refusal table (the
   review rows of both rounds, GLM M6's included); the short-value matcher test under Task 4's command tests; the

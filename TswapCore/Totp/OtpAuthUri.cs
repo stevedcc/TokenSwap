@@ -42,6 +42,9 @@ public static class OtpAuthUri
     public static bool IsOtpAuth(ReadOnlySpan<byte> utf8) =>
         Contains(utf8, "otpauth:"u8) || Contains(utf8, "otpauth-migration:"u8);
 
+    /// <summary><see cref="IsExportLink(string)"/> on a value's UTF-8 bytes, without making a string of it (#454).</summary>
+    public static bool IsExportLink(ReadOnlySpan<byte> utf8) => Contains(utf8, "otpauth-migration:"u8);
+
     // Brief T65 (#436): only the bytes A-Z are folded to lower case; folding every byte with | 0x20 would let a CR
     // (0x0D | 0x20 = '-') match the '-' of otpauth-migration:.
     private static bool Contains(ReadOnlySpan<byte> utf8, ReadOnlySpan<byte> marker)
@@ -63,7 +66,11 @@ public static class OtpAuthUri
     /// </summary>
     private static bool MatchesMarker(char c, char m) => c == m || (c is >= 'A' and <= 'Z' && (char)(c | 0x20) == m);
 
-    /// <summary>The broker's refusal of an otpauth record (decision D8).</summary>
-    public static string BrokerRefusal(string name) =>
-        $"secret '{name}' is a TOTP seed (an otpauth:// URI); the broker doesn't hand out TOTP seeds";
+    /// <summary>The broker's refusal of an otpauth record (decision D8); an export link is called one (#454).</summary>
+    public static string BrokerRefusal(string name, bool exportLink) => exportLink
+        ? $"secret '{name}' is {ExportLinkText}; the broker doesn't hand out TOTP seeds"
+        : $"secret '{name}' is a TOTP seed (an otpauth:// URI); the broker doesn't hand out TOTP seeds";
+
+    /// <summary>What an export link is, as every refusal of one says it.</summary>
+    public const string ExportLinkText = "an authenticator export link (otpauth-migration:), which holds the seeds of several accounts";
 }

@@ -8,8 +8,8 @@ namespace TswapTests;
 /// parser (microsoft/WSL f753835d5464, <c>WslgMain</c>): no <c>-e</c>, exec mode only after <c>--shell-type none</c>,
 /// every other <c>-</c> word an error; at every program position and in every padded spelling. And, for <c>wsl</c> and
 /// <c>wslg</c> alike, a valued option's value that is empty or holds white space or a <c>"</c> is refused: wsl.exe
-/// reads a value other than <c>--cd</c>'s only up to its first space or tab and takes the rest as its command line, so
-/// <c>run</c> can't tell which words it runs; every such value is refused, by one rule, also where it would be read
+/// and wslg.exe read a value other than <c>--cd</c>'s only up to its first space or tab and take the rest as their
+/// command line, so <c>run</c> can't tell which words they run; every such value is refused, by one rule, also where it would be read
 /// whole. In process on every OS: the OS is the <c>windows</c> argument.
 /// </summary>
 public class WslgWalkTests
@@ -48,8 +48,9 @@ public class WslgWalkTests
 
     // As InlineCodeBlockTests.WslUnknownReason writes it (that constant is private).
     private static readonly string WslUnknown =
-        "'wsl': an option this check doesn't know (wsl.exe matches its options exactly), so it can't tell what wsl " +
-        "runs. Give the command after -e: 'wsl -e ./deploy.sh {{secret}}'. " + Unix;
+        "'wsl': an option or a value this check doesn't know (wsl.exe matches its options exactly, and --shell-type takes " +
+        "login, standard or none), so it can't tell what wsl runs. Give the command after -e: " +
+        "'wsl -e ./deploy.sh {{secret}}'. " + Unix;
 
     private static string Runs(string p, string[] inner)
     {

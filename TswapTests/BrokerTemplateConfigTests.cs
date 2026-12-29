@@ -481,7 +481,7 @@ public class BrokerTemplateConfigTests : IDisposable
     // Brief T68a, R101 and R131: the existing check (#105) decides first, with its own message.
     [LinuxTheory("templates are Linux only (bwrap)")]
     [InlineData("R101", """["/usr/bin/ssh", "host", "{cmd}"]""", "runs the command in a remote shell")]
-    [InlineData("R131", """["/usr/bin/wsl", "-x", "{a}", "-e", "./x"]""", "an option this check doesn't know")]
+    [InlineData("R131", """["/usr/bin/wsl", "-x", "{a}", "-e", "./x"]""", "an option or a value this check doesn't know")]
     // Brief T69 Task 1: moved from the refused theory; run's check now refuses them first.
     [InlineData("R44", """["/usr/bin/ssh", "-oProxyCommand={x}", "host"]""", "runs a command")]
     [InlineData("R45", """["/usr/bin/ssh", "-o", "ProxyCommand={x}", "host"]""", "runs a command")]
