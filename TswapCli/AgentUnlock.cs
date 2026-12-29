@@ -144,12 +144,13 @@ internal static class AgentUnlock
             ? File.Exists(@"\\.\pipe\" + path)
             : BrokerNative.LStat(path) is { Type: not BrokerNative.EntryType.Missing };
 
-    /// <summary>Ruling 13's suffix: a password YubiKey slot whose key is plugged in; a password Secure Enclave slot with presence.</summary>
+    /// <summary>Ruling 13's suffix: a password YubiKey slot whose key is plugged in (or may be, #484); a password Secure Enclave slot with presence.</summary>
     private static string Suffix(CommandContext ctx, Config config)
     {
         var suffix = "";
         var serials = PasswordYubiKeySerials(config);
-        if (serials.Count > 0 && PluggedIn(ctx).Any(serials.Contains))
+        // #484: with an own password slot the keys are not listed for this text (that talks to every plugged-in key).
+        if (serials.Count > 0 && (VaultUnlocker.CouldNeedPassword(config, []) || PluggedIn(ctx).Any(serials.Contains)))
             suffix += TouchSuffix;
         if (config.Backend == HardwareBackend.SecureEnclave && config.RequiresTouch == true && VaultUnlocker.CouldNeedPassword(config, []))
             suffix += TouchIdSuffix;

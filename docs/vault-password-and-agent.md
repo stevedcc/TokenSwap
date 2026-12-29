@@ -221,6 +221,11 @@ password needs a human to type it.
 - **When the agent is asked**, a command prints `Asking the tswap agent to unlock...` (with
   `(touch your YubiKey if it flashes)` or `(Touch ID may ask)` where that applies). A vault without
   password slots never contacts an agent.
+- **YubiKeys are left alone where the agent can answer without one** (since 0.4.1, #484). When this
+  machine's own slot (the TPM, or a Secure Enclave slot without Touch ID) needs the vault password, a
+  running agent is asked before any YubiKey. Otherwise a vault with YubiKey slots makes tswap read the serial number
+  of every plugged-in YubiKey at each unlock, which can cut short another program's use of a key. Naming a
+  key with `TSWAP_YUBIKEY_SERIAL` still uses that key first.
 - **Each answer is checked:** the vault key the agent returns must match the `vault-password`
   file's key check, or the command refuses it.
 

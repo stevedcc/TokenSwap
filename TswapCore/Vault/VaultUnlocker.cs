@@ -91,6 +91,9 @@ public sealed class VaultUnlocker
     /// Unlocks in four passes (brief T17 ruling 13; FIDO2 plan, task 7). Before any pass, every candidate slot is classified
     /// with <see cref="SlotPassword.Classify"/>; slots that need a newer tswap or are corrupt are set aside
     /// and only named in the error (ruling 3).
+    /// Before pass 1, the agent is asked when it can open this machine's own slot with no touch and the vault also has
+    /// YubiKey slots (#484): listing the plugged-in keys would disturb other programs' use of them. Pass 2 then doesn't
+    /// ask it again.
     /// <list type="number">
     /// <item><b>Pass 1:</b> every password-free candidate, in today's order: the vault's own backend
     /// (TPM, Secure Enclave or a legacy YubiKey pair slot) unless its slot has the password, then the
@@ -190,6 +193,33 @@ public sealed class VaultUnlocker
         // would end the unlock reaches pass 4 first while the vault has one.
         var hasFido2 = plan.Fido2Candidates.Count > 0;
 
+        // The agent request, made at most once (before pass 1 or as pass 2): the vault key, or null with agentFailure set
+        // when the agent refused (AgentUnlockFailedException: that is the agent failing, not the unlock).
+        string? agentFailure = null;
+        var agentAsked = false;
+        byte[]? AskAgent()
+        {
+            if (sources.AskAgent is not { } askAgent || agentAsked)
+                return null;
+            agentAsked = true;
+            try
+            {
+                return askAgent();
+            }
+            catch (AgentUnlockFailedException ex)
+            {
+                agentFailure = ex.Message;
+                return null;
+            }
+        }
+
+        // #484: listing the plugged-in YubiKeys talks to every one of them, also keys that aren't this vault's, and can
+        // cut short another program's challenge. Where the agent can answer with this machine's own slot, it is asked
+        // before pass 1 lists them. Not when a key was named, nor for a Secure Enclave slot that asks for presence.
+        if (plan.YubiKeySlotCount > 0 && selection.Serial is null && AgentOpensOwnSlotSilently(config, plan)
+            && AskAgent() is { } ownSlotAgentKey)
+            return ownSlotAgentKey;
+
         // ---- Pass 1: password-free candidates only.
         TswapException? ownError = null;
         if (plan.OwnKind == SlotPasswordKind.None && plan.OwnPath)
@@ -273,23 +303,6 @@ public sealed class VaultUnlocker
         }
         string Pass4Suffix() => pass4 is null ? "" : " " + pass4.Message;
 
-        // Pass 2's agent request, made at most once: the vault key, or null with agentFailure set when the agent
-        // refused (AgentUnlockFailedException: that is the agent failing, not the unlock).
-        string? agentFailure = null;
-        byte[]? AskAgent()
-        {
-            if (sources.AskAgent is not { } askAgent)
-                return null;
-            try
-            {
-                return askAgent();
-            }
-            catch (AgentUnlockFailedException ex)
-            {
-                agentFailure = ex.Message;
-                return null;
-            }
-        }
         string AgentSuffix() => agentFailure is null ? "" : " " + VaultPasswordMessages.AgentAlsoFailed(agentFailure);
 
         var couldNeedPassword = (plan.OwnPath && plan.OwnKind == SlotPasswordKind.Password)
@@ -865,6 +878,14 @@ public sealed class VaultUnlocker
     }
 
     private static string Id8(Slot slot) => ShortId.Of(slot.SlotId);
+
+    /// <summary>
+    /// #484: this machine's own slot needs the vault password and nothing else (a TPM slot, or a Secure Enclave slot
+    /// without presence). An agent tries that slot first, so it opens the vault with no YubiKey and no touch.
+    /// </summary>
+    private static bool AgentOpensOwnSlotSilently(Config config, UnlockPlan plan) =>
+        plan.OwnPath && plan.OwnKind == SlotPasswordKind.Password
+        && (config.Backend == HardwareBackend.Tpm || (config.Backend == HardwareBackend.SecureEnclave && config.RequiresTouch != true));
 
     /// <summary>The plugged-in YubiKeys, listed at most once per unlock.</summary>
     private sealed class PluggedInKeys(IYubiKeyService yubiKeys)

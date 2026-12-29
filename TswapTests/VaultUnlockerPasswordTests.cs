@@ -10,7 +10,7 @@ namespace TswapTests;
 /// <summary>
 /// Brief T17 task 3, ruling 13: <see cref="VaultUnlocker"/> unlocks in three passes. Pass 1 tries every
 /// password-free candidate; pass 2 asks the agent (<see cref="UnlockSources.AskAgent"/>) only when pass 1
-/// opened nothing and a password candidate is reachable; pass 3 calls <see cref="UnlockSources.Prompt"/>
+/// opened nothing and a password candidate is reachable (#484: before pass 1 where it can use the own slot); pass 3 calls <see cref="UnlockSources.Prompt"/>
 /// once and tries the password candidates. Slots that need a newer tswap or are corrupt are set aside
 /// before any pass (ruling 3). Simulated TPM, simulated Secure Enclave and simulated YubiKeys.
 /// </summary>
@@ -312,7 +312,7 @@ public class VaultUnlockerPasswordTests
     }
 
     [Fact]
-    public void MixedVault_NoPasswordYubiKeyFirst_ProviderAndAgentNeverCalled()
+    public void MixedVault_NoAgent_NoPasswordYubiKeyOpens_NoPrompt()
     {
         var keys = SimulatedYubiKeyService.WithKeys(SerialA);
         var vault = new VaultBuilder();
@@ -323,7 +323,7 @@ public class VaultUnlockerPasswordTests
 
         byte[] key;
         using (SimulatedHardwareService.ObserveCalls((backend, call) => hardwareCalls.Add($"{backend.DisplayName} {call}")))
-            key = Unlock(Unlocker(keys), vault.Config(HardwareBackend.Tpm, own), NeitherSource);
+            key = Unlock(Unlocker(keys), vault.Config(HardwareBackend.Tpm, own), new UnlockSources(null, PromptMustNotBeCalled));
 
         Assert.Equal(vault.VaultKey, key);
         Assert.Empty(hardwareCalls); // the password TPM slot was never tried
@@ -589,6 +589,87 @@ public class VaultUnlockerPasswordTests
             new UnlockSources(() => throw new TswapException("returned a key that doesn't open this vault"), PromptMustNotBeCalled)));
 
         Assert.Equal("returned a key that doesn't open this vault", ex.Message);
+    }
+
+    // ------------------------------------------------------------------ #484: the agent before the YubiKeys
+
+    /// <summary>A vault with an own password slot and one-key YubiKey slots, and how often the keys were listed.</summary>
+    private static (VaultBuilder Vault, Config Config, SimulatedYubiKeyService Keys, List<string> Log) OwnPasswordSlotAndKeys(
+        bool keySlotPassword, HardwareBackend backend = HardwareBackend.Tpm)
+    {
+        var keys = SimulatedYubiKeyService.WithKeys(SerialA, SerialB);
+        var vault = new VaultBuilder();
+        var own = vault.AddTpmSlot(MachineKey, password: true, backend);
+        vault.AddYubiKeySlot(keys, SerialA, keySlotPassword);
+        keys.Challenges.Clear();
+        List<string> log = [];
+        keys.OnListSerials = () => log.Add("list");
+        return (vault, vault.Config(backend, own), keys, log);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AgentCanUseTheOwnSlot_NoYubiKeyIsListedOrChallenged(bool keySlotPassword)
+    {
+        var (vault, config, keys, log) = OwnPasswordSlotAndKeys(keySlotPassword);
+
+        var key = Unlock(Unlocker(keys), config,
+            new UnlockSources(() => { log.Add("agent"); return vault.VaultKey.ToArray(); }, PromptMustNotBeCalled));
+
+        Assert.Equal(vault.VaultKey, key);
+        Assert.Equal(["agent"], log);
+        Assert.Empty(keys.Challenges);
+    }
+
+    [Fact]
+    public void AgentAskedFirstHasNothing_ThePasswordFreeKeyOpens_AgentNotAskedAgain()
+    {
+        var (vault, config, keys, log) = OwnPasswordSlotAndKeys(keySlotPassword: false);
+
+        var key = Unlock(Unlocker(keys), config,
+            new UnlockSources(() => { log.Add("agent"); return null; }, PromptMustNotBeCalled));
+
+        Assert.Equal(vault.VaultKey, key);
+        Assert.Equal(["agent", "list"], log);
+    }
+
+    [Fact]
+    public void AgentAskedFirstFails_AskedOnce_AndSaidInTheError()
+    {
+        var (_, config, keys, log) = OwnPasswordSlotAndKeys(keySlotPassword: false);
+        keys.PluggedIn = [];
+
+        var ex = Assert.Throws<VaultPasswordUnavailableException>(() => Unlock(Unlocker(keys), config,
+            new UnlockSources(() => { log.Add("agent"); throw new AgentUnlockFailedException("the TPM is busy"); }, null)));
+
+        Assert.Equal(1, log.Count(l => l == "agent"));
+        Assert.Contains("the TPM is busy", ex.Message);
+    }
+
+    [Fact]
+    public void ANamedKey_IsUsedBeforeTheAgent()
+    {
+        var (vault, config, keys, _) = OwnPasswordSlotAndKeys(keySlotPassword: false);
+
+        var key = Unlocker(keys).Unlock(config, new YubiKeySelection { Serial = SerialA }, NeitherSource);
+
+        Assert.Equal(vault.VaultKey, key);
+        Assert.Single(keys.Challenges);
+    }
+
+    [Theory]
+    [InlineData(true, "list")] // Touch ID: the password-free key first, as before
+    [InlineData(false, "agent")]
+    public void SecureEnclaveSlot_AgentFirstOnlyWithoutPresence(bool presence, string first)
+    {
+        var (vault, config, keys, log) = OwnPasswordSlotAndKeys(keySlotPassword: false, HardwareBackend.SecureEnclave);
+
+        var key = Unlock(Unlocker(keys, HardwareBackend.SecureEnclave), config with { RequiresTouch = presence },
+            new UnlockSources(() => { log.Add("agent"); return vault.VaultKey.ToArray(); }, PromptMustNotBeCalled));
+
+        Assert.Equal(vault.VaultKey, key);
+        Assert.Equal([first], log);
     }
 
     // ------------------------------------------------------------------ CouldNeedPassword

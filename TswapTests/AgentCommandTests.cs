@@ -784,21 +784,23 @@ public sealed class AgentCommandTests : IDisposable
     }
 
     [Fact]
-    public void MixedVault_AgentRunning_NeverContacted()
+    public void MixedVault_AgentRunning_AnswersWithNoYubiKeyListed()
     {
-        // Review focus 2: a TPM password slot beside a plugged-in YubiKey slot without the password.
-        var (m, _) = TpmPasswordVault("mixed", RecordVaultTestSupport.SerialA);
+        // #484: a TPM password slot beside a plugged-in YubiKey slot without the password. The agent answers with the TPM
+        // slot, so no plugged-in key is talked to (until 0.4.0 the YubiKey slot opened it and the agent wasn't asked).
+        var (m, vaultKey) = TpmPasswordVault("mixed", RecordVaultTestSupport.SerialA);
         var (addExit, _, addErr) = m.RunOnTerminal(Password + "\n", "slot", "add", "--yubikey", "--no-password");
         Assert.True(addExit == 0, addErr);
-        FakeAgent(m, () => throw new InvalidOperationException("must not be asked"));
-        var connects = RecordConnects();
+        FakeAgent(m, () => vaultKey.ToArray());
+        var listed = 0;
+        m.Keys.OnListSerials = () => listed++;
 
         var (exit, stdout, stderr) = m.Run("", "get", "db");
 
         Assert.True(exit == 0, stderr);
         Assert.False(string.IsNullOrWhiteSpace(stdout));
-        Assert.Empty(connects);
-        Assert.DoesNotContain(AskingLine, stderr);
+        Assert.Contains(AskingLine + Environment.NewLine, stderr);
+        Assert.Equal(0, listed);
     }
 
     [Fact]
