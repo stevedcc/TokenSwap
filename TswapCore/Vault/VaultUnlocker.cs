@@ -93,7 +93,8 @@ public sealed class VaultUnlocker
     /// and only named in the error (ruling 3).
     /// Before pass 1, the agent is asked when it can open this machine's own slot with no touch and the vault also has
     /// YubiKey slots (#484): listing the plugged-in keys would disturb other programs' use of them. Pass 2 then doesn't
-    /// ask it again.
+    /// ask it again. Who holds the password (<see cref="UnlockSources.PasswordHeld"/>: the agent itself, a broker) tries that slot
+    /// then instead.
     /// <list type="number">
     /// <item><b>Pass 1:</b> every password-free candidate, in today's order: the vault's own backend
     /// (TPM, Secure Enclave or a legacy YubiKey pair slot) unless its slot has the password, then the
@@ -216,10 +217,10 @@ public sealed class VaultUnlocker
         // #484: listing the plugged-in YubiKeys talks to every one of them, also keys that aren't this vault's, and can
         // cut short another program's challenge. Where the agent can answer with this machine's own slot, it is asked
         // before pass 1 lists them. Not when a key was named, nor for a Secure Enclave slot that asks for presence.
-        var ownSlotFirst = plan.YubiKeySlotCount > 0 && selection.Serial is null && AgentOpensOwnSlotSilently(config, plan);
+        var ownSlotFirst = plan.YubiKeySlotCount > 0 && selection.Serial is null && OwnSlotNeedsOnlyThePassword(config, plan);
         if (ownSlotFirst && AskAgent() is { } ownSlotAgentKey)
             return ownSlotAgentKey;
-        // The agent itself does the same with the password it holds. When that fails, pass 3 doesn't try it again (a TPM
+        // The agent itself and a password broker do the same with the password they hold. When that fails, pass 3 doesn't try it again (a TPM
         // counts wrong passwords).
         (TswapException Error, bool Refuted)? heldFailure = null;
         if (ownSlotFirst && sources is { PasswordHeld: true, Prompt: { } held }
@@ -896,9 +897,10 @@ public sealed class VaultUnlocker
 
     /// <summary>
     /// #484: this machine's own slot needs the vault password and nothing else (a TPM slot, or a Secure Enclave slot
-    /// without presence). An agent tries that slot first, so it opens the vault with no YubiKey and no touch.
+    /// without presence). An agent, or a broker with the password (#682), tries that slot first, so it opens the vault with no
+    /// YubiKey and no touch.
     /// </summary>
-    private static bool AgentOpensOwnSlotSilently(Config config, UnlockPlan plan) =>
+    private static bool OwnSlotNeedsOnlyThePassword(Config config, UnlockPlan plan) =>
         plan.OwnPath && plan.OwnKind == SlotPasswordKind.Password
         && (config.Backend == HardwareBackend.Tpm || (config.Backend == HardwareBackend.SecureEnclave && config.RequiresTouch != true));
 

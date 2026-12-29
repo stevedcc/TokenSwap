@@ -67,6 +67,73 @@ public sealed class RunBatchRefusalTests : IDisposable
         Assert.DoesNotContain(value, run.Err + run.Out);
     }
 
+    /// <summary>
+    /// #559 (review): a value that names a batch file or cmd, in a command with a <c>|</c> in an argument, is refused after
+    /// substitution, on every OS; without the <c>|</c>, or with another program, the command runs.
+    /// </summary>
+    [Theory]
+    [InlineData("deploy.cmd", "", "{{prog}}", "a|b", "{{s}}")]
+    [InlineData("deploy.cmd", "", "--env", "X={{s}}", "--", "{{prog}}", "a|b")]
+    [InlineData("deploy.", "cmd", "{{prog}}{{rest}}", "a|b", "{{s}}")]
+    [InlineData("deploy.cmd", "", "timeout", "5", "{{prog}}", "a|b", "{{s}}")]
+    [InlineData("\"deploy.cmd\"", "", "{{prog}}", "a|b", "{{s}}")]
+    public void AValueNamingABatchFile_WithAPipeInAnArgument_IsRefused(string prog, string rest, params string[] args)
+    {
+        Secret("prog", prog);
+        Secret("s", Allowed);
+        if (rest.Length > 0)
+            Secret("rest", rest);
+
+        foreach (var os in new[] { OSPlatform.Windows, OSPlatform.Linux })
+        {
+            var run = Run(os, args);
+
+            Assert.Equal(1, run.Exit);
+            Assert.Equal(0, _pty.Starts);
+            Assert.Contains("a batch file or cmd in a command with a '|' in an argument", run.Err);
+            Assert.Contains("{{prog}}", run.Err);
+            Assert.DoesNotContain(prog, run.Err + run.Out);
+        }
+        Assert.Equal(0, Run(OSPlatform.Linux, [.. args.Select(a => a.Replace("a|b", "ab"))]).Exit);
+    }
+
+    [Fact]
+    public void AValueNamingAnotherProgram_WithAPipeInAnArgument_Runs()
+    {
+        Secret("prog", "deploy-tool");
+
+        var run = Run(OSPlatform.Windows, "{{prog}}", "a|b");
+
+        Assert.True(run.Exit == 0, run.Err);
+        Assert.Equal(["deploy-tool", "a|b"], _pty.Argv);
+    }
+
+    /// <summary>#559 (review): a program that hands its arguments to a shell stays refused with a <c>|</c> inside one.</summary>
+    [Theory]
+    [InlineData("deploy.cmd", "a|b", "{{s}}")]
+    [InlineData("\"deploy.cmd\"", "a|b", "{{s}}")]
+    [InlineData("\"cmd.exe\"", "/c", "echo", "a|b", "{{s}}")]
+    [InlineData("\"cmd.exe\"", "/c", "tool", "{{s}}")]
+    [InlineData("\"pwsh.exe\"", "-c", "tool", "a|b", "{{s}}")]
+    [InlineData("\"power\"shell.exe", "-Command", "tool", "{{s}}")]
+    [InlineData("sh", "-c", "a|b", "{{s}}")]
+    [InlineData("wsl", "a|b", "{{s}}")]
+    [InlineData("\"wsl.exe\"", "tool", "{{s}}")]
+    [InlineData("ssh", "host", "a|b", "{{s}}")]
+    [InlineData("xargs", "a|b", "{{s}}")]
+    [InlineData("watch", "a|b", "{{s}}")]
+    [InlineData("tool", "a|{{s}}")]
+    public void AProgramThatCouldReachAShell_IsRefused(params string[] args)
+    {
+        Secret("s", Allowed);
+
+        var run = Run(OSPlatform.Windows, args);
+
+        Assert.Equal(1, run.Exit);
+        Assert.Equal(0, _pty.Starts);
+        Assert.DoesNotContain(Allowed, run.Err + run.Out);
+    }
+
     [Fact]
     public void ABatchFile_WithARefusedValue_IsRefused_TheChildNeverStarts()
     {

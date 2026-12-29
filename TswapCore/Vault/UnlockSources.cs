@@ -18,8 +18,8 @@ namespace TswapCore.Vault;
 public sealed record UnlockSources(Func<byte[]?>? AskAgent, VaultPasswordProvider? Prompt)
 {
     /// <summary>
-    /// #484: the password is at hand (the agent holds it), so asking for it costs nobody anything: this machine's own slot
-    /// is tried with it before the plugged-in YubiKeys are listed.
+    /// #484: the password is at hand (the agent or a broker holds it), so asking for it costs nobody anything: this machine's own slot
+    /// is tried with it before the plugged-in YubiKeys are listed, unless it asks for presence (Touch ID).
     /// </summary>
     public bool PasswordHeld { get; init; }
 

@@ -22,7 +22,7 @@ public enum FoldReading
 /// after them, when the text goes on indented. Folded (YAML 1.2.2 section 6.5, plain, quoted and <c>&gt;</c> scalars):
 /// one break is a space, more are one line feed less than there are breaks. Literal (<c>|</c>): each is a line feed.
 /// The text can't tell which applies, so a caller reads each way (<see cref="FoldReading"/>). A run longer than <see cref="RunLimit"/>, or one with no
-/// indentation after it, stays as it is.</item>
+/// indentation after it, isn't folded: each of its breaks is a line feed.</item>
 /// </list>
 /// It has no state: decoding from the start of any unit gives the same units from there on. A hold always falls on one
 /// (never inside a doubled quote or a run), so a stream that holds back a possible value's first character loses nothing.
@@ -51,6 +51,13 @@ public static class FoldView
                 return true;
         }
     }
+
+    /// <summary>
+    /// Whether a view of <paramref name="text"/> can hold a value its raw text doesn't: it has an indented line break, or a
+    /// CR CR LF (a CR LF through a terminal), which no written form of a value has.
+    /// </summary>
+    public static bool HoldsBreakToRead(ReadOnlySpan<char> text) =>
+        HoldsIndentedBreak(text) || text.IndexOf("\r\r\n", StringComparison.Ordinal) >= 0;
 
     /// <summary>Whether <paramref name="text"/> holds a space or a tab right before a line break (<see cref="FoldReading.Trimmed"/> may differ).</summary>
     public static bool HoldsSpaceBeforeBreak(ReadOnlySpan<char> text)
@@ -150,8 +157,13 @@ public static class FoldView
             var end = length < 0 ? text.Length : i + length;
             if (end == text.Length || end - i > RunLimit || text[end - 1] is not (' ' or '\t') || (beforeEscapes && IsEscapedBreak(text, i)))
             {
-                for (; i < end; i++)
-                    Put(text[i], i, i + 1, view, rawStart, rawEnd);
+                while (i < end)
+                {
+                    // The line break a block's value ends in has no indentation after it: a line feed too, however it is printed.
+                    var breakLength = beforeEscapes ? 0 : BreakLength(text[..end], i);
+                    Put(breakLength > 0 ? '\n' : text[i], i, i + Math.Max(breakLength, 1), view, rawStart, rawEnd);
+                    i += Math.Max(breakLength, 1);
+                }
                 continue;
             }
             if (reading != FoldReading.Literal)

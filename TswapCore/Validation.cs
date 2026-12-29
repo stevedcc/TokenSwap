@@ -3163,11 +3163,13 @@ public static class Validation
     /// Brief T47 (A4), review fix F12: the last component of <paramref name="path"/> as Windows names the file it
     /// starts: a drive prefix (<c>C:</c>) dropped, either separator, a <c>:stream</c> suffix dropped (F15: only after
     /// a name ending in .exe, .cmd, .bat or .com, or a head Windows trimmed (F23)), and trailing dots
-    /// and spaces dropped (<c>pwsh.exe.</c>, <c>pwsh.exe </c>, <c>pwsh.exe::$DATA</c> are <c>pwsh.exe</c>). Shared by
+    /// and spaces dropped (<c>pwsh.exe.</c>, <c>pwsh.exe </c>, <c>pwsh.exe::$DATA</c> are <c>pwsh.exe</c>). Before all that,
+    /// double quotes and leading white space (#559, review): Windows starts <c>"cmd.exe"</c> and <c>"cm"d.exe</c> too. Shared by
     /// <see cref="IsBatchTarget"/> and <see cref="ProgramName"/>, on every OS (fail closed).
     /// </summary>
     private static string WindowsFileName(string path)
     {
+        path = path.Replace("\"", "", StringComparison.Ordinal).TrimStart();
         var name = path.Length >= 2 && path[1] == ':' && char.IsAsciiLetter(path[0]) ? path[2..] : path;
         name = name.Replace('\\', '/');
         name = name[(name.LastIndexOf('/') + 1)..];
@@ -3196,12 +3198,33 @@ public static class Validation
     }
 
     /// <summary>
-    /// Check if a command string contains pipes or output redirection.
+    /// Whether the command's words hold a pipe or an output redirection: any <c>></c>, and any <c>|</c> except one that
+    /// is only part of an argument (#559, owner decision 2026-12-10: <c>^(data|stringData)$</c>), which no shell sees.
+    /// <para><c>run</c> starts the program with these words, so a <c>|</c> pipes only where the program hands an argument
+    /// to a shell. So it passes only in an argument that has no white space, control character or token, neither starts nor ends with a
+    /// <c>|</c>, and has no <c>||</c> or <c>|&amp;</c>; never in the program's own word, and never where a word names a
+    /// batch file or cmd (<see cref="IsBatchTarget"/>), whose arguments cmd.exe parses again.</para>
     /// </summary>
-    public static bool HasPipeOrRedirect(string command)
+    public static bool HasPipeOrRedirect(IReadOnlyList<string> argv)
     {
-        return Regex.IsMatch(command, @"[|>]");
+        var batch = argv.Any(a => a.Contains('|')) && BatchTargets(argv).Any();
+        return argv.Where((a, i) => a.Contains('>') || (a.Contains('|') && (batch || i == 0 || !IsPlainAlternation(a)))).Any();
     }
+
+    /// <summary>
+    /// #559 (review): the check of <see cref="HasPipeOrRedirect"/> that only the command after substitution can answer:
+    /// whether a token's value named a batch file or cmd (<paramref name="argv"/>), whose arguments cmd.exe parses again,
+    /// while a <c>|</c> stands in the command as it was written (<paramref name="template"/>). A <c>|</c> in a value is
+    /// <see cref="BatchArgumentRefusal"/>'s.
+    /// </summary>
+    public static bool HasPipeToABatchFile(IReadOnlyList<string> template, IReadOnlyList<string> argv) =>
+        template.Any(a => a.Contains('|')) && BatchTargets(argv).Any();
+
+    /// <summary>See <see cref="HasPipeOrRedirect"/>: whether every <c>|</c> of <paramref name="argument"/> is only part of it.</summary>
+    private static bool IsPlainAlternation(string argument) =>
+        argument[0] != '|' && argument[^1] != '|'
+        && !argument.Contains("||", StringComparison.Ordinal) && !argument.Contains("|&", StringComparison.Ordinal)
+        && !argument.Contains("{{", StringComparison.Ordinal) && !argument.Any(c => char.IsWhiteSpace(c) || char.IsControl(c));
 
     /// <summary>
     /// Substitute tokens in each argument with raw secret values.
