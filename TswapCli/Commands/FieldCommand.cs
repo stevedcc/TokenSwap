@@ -77,7 +77,8 @@ public sealed class FieldCommand : ICliCommand
             if (edit.Value is not null && FieldRules.Validate(edit.Name, edit.Value) is { } refusal)
                 throw new TswapException($"Secret '{name}': {refusal}");
         }
-        return Write(ctx, "field set", name, edits, by);
+        // #545: a given --by hands a field over, also when it already holds the value.
+        return Write(ctx, "field set", name, by is null ? edits : [.. edits.Select(e => e with { Relabel = true })], by);
     }
 
     private static int Unset(CommandContext ctx, string name, string[] args)
@@ -135,9 +136,7 @@ public sealed class FieldCommand : ICliCommand
             }
 
             // The edits that change something (FieldEdits.Apply skips the others), for the message.
-            var changed = edits.Where(e => (before.Get(e.Name) is { Deleted: false } old ? old.Value : null)
-                                           != (e.Value is null ? null : FieldRules.NormaliseValue(e.Value)))
-                .Select(e => e.Name).ToList();
+            var changed = edits.Where(e => e.Changes(before.Get(e.Name), who)).Select(e => e.Name).ToList();
             writer.SetFields(name, edits, who);
             var written = writer.Commit();
 

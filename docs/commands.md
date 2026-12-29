@@ -564,7 +564,9 @@ tswap field show opnsense-root --json       # one JSON object of the fields: the
 tswap field show opnsense-root --history    # each field's last changes, removed fields included
 ```
 
-- **Only the fields given change**, like an object initialiser; every other field keeps its value. In JSON,
+- **Only the fields given change**, like an object initialiser; every other field keeps its value. A `field set` of
+  the value a field already holds changes nothing, unless it gives a `--by` label other than the field's: then the
+  label changes, with one history entry (since 0.4.1, #545). In JSON,
   `null` removes a field (`{"url": null}`); in the key=value form only `field unset` removes one, and an empty
   `FIELD=` is refused. key=value splits at the first `=`, so a value may contain `=`; a value with a line break
   needs JSON. JSON is one flat object whose values are strings or `null` (anything else, or a key given twice, is
@@ -1738,8 +1740,8 @@ typed value and the record line. These sudo facts are classic sudo's; sudo-rs ha
 **After a clone moved.** Before any run at the new place, `rule move` keeps the label and the next run attaches. If you
 `rule add` the new location instead, the field the old entry wrote keeps its label `extract:<old id>` and the run keeps
 it (`field-kept`); the value stays in the file, not stored, and each later run says the same. To hand the field over
-first, `tswap field unset NAME FIELD`, then `tswap field set NAME FIELD=<value> --by extract:<new id>` (a `field set`
-of the value the field already holds changes nothing, so it doesn't hand the label over on its own). After a run has
+first, `tswap field set NAME FIELD=<value> --by extract:<new id>` with the value it already holds (up to 0.4.0, `field
+unset` it first: there the same value changed nothing, the label included). After a run has
 stored the value at the new place, take it back first (below).
 
 **What the checks establish, and what they can't.** An entry is recorded only after its value was typed on a terminal,

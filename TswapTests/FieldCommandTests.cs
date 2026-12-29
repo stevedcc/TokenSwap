@@ -455,6 +455,32 @@ public sealed class FieldCommandTests : IDisposable
     }
 
     [Fact]
+    public void FieldSet_SameValue_AnotherLabel_ChangesTheLabel_WithOneHistoryEntry()
+    {
+        _m.Ok(StoredValue, "ingest", "s");
+        FieldOk("set", "s", "url=https://a.example", "host=db1", "--by", "extract:old");
+        var before = Bytes("s");
+
+        // No label given, or the same one: nothing changes.
+        Assert.Equal("Fields of 's' unchanged: they already are as given.\n", FieldOk("set", "s", "url=https://a.example"));
+        Assert.Equal("Fields of 's' unchanged: they already are as given.\n", FieldOk("set", "s", "url=https://a.example", "--by", "extract:old"));
+        Assert.Equal(before, Bytes("s"));
+
+        Assert.Equal("✓ Fields of 's' updated (url).\n", FieldOk("set", "s", "url=https://a.example", "--by", "extract:new"));
+
+        var history = History("url");
+        Assert.Equal(["extract:new", "extract:old"], history.Select(h => h.GetProperty("by").GetString()));
+        Assert.All(history, h => Assert.Equal("https://a.example", h.GetProperty("value").GetString()));
+        Assert.Single(History("host"));
+
+        List<System.Text.Json.JsonElement> History(string field)
+        {
+            using var shown = System.Text.Json.JsonDocument.Parse(FieldOk("show", "s", "--history", "--json"));
+            return [.. shown.RootElement.GetProperty("history").GetProperty(field).EnumerateArray().Select(h => h.Clone())];
+        }
+    }
+
+    [Fact]
     public void FieldShow_Json_RoundTripsThroughSet()
     {
         _m.Ok(StoredValue, "ingest", "one");
