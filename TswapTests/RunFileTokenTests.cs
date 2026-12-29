@@ -909,6 +909,70 @@ public sealed partial class RunFileTokenTests : IDisposable
         Assert.Equal("install", blocked.Program);
     }
 
+    // #491: a wrapper run doesn't trust, with an option its table doesn't list: the option may take the next word, so
+    // 'install' may be the program wherever it stands after it.
+    [Theory]
+    [InlineData("strace -P /etc install {{@f}} /tmp/x")]
+    [InlineData("strace -f -P /etc install {{@f}} /tmp/x")]
+    [InlineData("ltrace -n 2 install {{@f}} /tmp/x")]
+    [InlineData("nsenter -S 0 install {{@f}} /tmp/x")]
+    [InlineData("systemd-run --slice x install {{@f}} /tmp/x")]
+    [InlineData("npx --registry r install {{@f}} /tmp/x")]
+    [InlineData("bwrap --ro-bind / / /usr/bin/install {{@f}} /tmp/x")]
+    [InlineData("xvfb-run -n 9 install {{@f}} /tmp/x")]
+    [InlineData("sudo strace -P /etc install {{@f}} /tmp/x")]
+    [InlineData("strace -P /etc nice -n 5 install {{@f}} /tmp/x")]
+    [InlineData("find . -exec strace -P /etc install {{@f}} /tmp/x ;")]
+    public void RunFileToken_InstallAfterAWrappersUnknownOption_Refused(string command)
+    {
+        var blocked = Validation.GetFileTokenRefusal(command.Split(' '));
+
+        Assert.NotNull(blocked);
+        Assert.Equal("install", blocked.Program);
+        Assert.Contains("has an option tswap doesn't know", blocked.Reason);
+    }
+
+    // With options the table lists, or none, the command is where the walk finds it: 'helm install' behind them works.
+    [Theory]
+    [InlineData("strace helm install app ./chart -f {{@values.yaml}}")]
+    [InlineData("strace -o trace.txt helm install app ./chart -f {{@values.yaml}}")]
+    [InlineData("strace -- helm install app ./chart -f {{@values.yaml}}")]
+    [InlineData("runuser -u app helm install app ./chart -f {{@values.yaml}}")]
+    [InlineData("runuser --user=app helm install app ./chart -f {{@values.yaml}}")]
+    [InlineData("npx serverless install -f {{@values.yaml}}")]
+    [InlineData("npx -p serverless serverless install -f {{@values.yaml}}")]
+    [InlineData("nice -n 5 helm install app ./chart -f {{@values.yaml}}")]
+    public void RunFileToken_InstallAsArgumentBehindAWrapper_Allowed(string command) =>
+        Assert.Null(Validation.GetFileTokenRefusal(command.Split(' ')));
+
+    // #491: 'r' (R, on a file system that ignores case, or littler) counts as an interpreter only as the program; 'R' anywhere.
+    [Theory]
+    [InlineData("helm upgrade r ./chart -f {{@values.yaml}}")]
+    [InlineData("helm upgrade app ./charts/r -f {{@values.yaml}}")]
+    [InlineData("nice helm upgrade r ./chart -f {{@values.yaml}}")]
+    [InlineData("mytool -f {{@r}}")]
+    public void RunFileToken_LowerCaseRAsArgument_Allowed(string command) =>
+        Assert.Null(Validation.GetFileTokenRefusal(command.Split(' ')));
+
+    [Theory]
+    [InlineData("r", "r script.R {{@values.yaml}}")]
+    [InlineData("r", "/usr/bin/r script.R {{@values.yaml}}")]
+    [InlineData("r", "nice -n 5 r script.R {{@values.yaml}}")]
+    [InlineData("r", "find . -exec r script.R {{@values.yaml}} ;")]
+    [InlineData("r", "strace -P /etc r script.R {{@values.yaml}}")]
+    [InlineData("R", "R -f script.r {{@values.yaml}}")]
+    [InlineData("R", "mytool R {{@values.yaml}}")]
+    [InlineData("R", "mytool -f {{@R}}")]
+    [InlineData("Rscript", "mytool Rscript {{@values.yaml}}")]
+    public void RunFileToken_RAsTheProgram_Refused(string program, string command)
+    {
+        var blocked = Validation.GetFileTokenRefusal(command.Split(' '));
+
+        Assert.NotNull(blocked);
+        Assert.Equal(program, blocked.Program);
+        Assert.Contains("is a shell or interpreter", blocked.Reason);
+    }
+
     // The word check also sees what {{name}} tokens expand to, so a secret whose value
     // is 'base64' can't stand in for the program. The refusal doesn't repeat the value.
     [Theory]
