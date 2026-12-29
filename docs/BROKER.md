@@ -900,13 +900,14 @@ dictionary-attack counter](broker-threat-model.md#the-tpms-dictionary-attack-cou
   when the second half is read first (the tool wrote them close together and the reads raced),
   neither half matches a known form and both pass. Ordering them for certain would mean holding
   back all output, which the broker doesn't. Within one stream, a secret split across reads is
-  always caught. The forms redacted are the routes' (see [Redaction is best-effort](broker-threat-model.md#redaction-is-best-effort), including
+  always caught, or the output stops before it. The forms redacted are the routes' (see [Redaction is best-effort](broker-threat-model.md#redaction-is-best-effort), including
   what it doesn't cover) for every secret the template uses: its current value only, never a previous value or a value
   a merge set aside.
 - The output is counted, never buffered whole: beyond `max_output_bytes` the rest is read and
   discarded while the child runs on to its end or timeout. A cut never ends inside the held-back
   window: the window is dropped at the cut, so no fragment of a secret the cut separated from its
-  end gets out. The result says when output was truncated.
+  end gets out. Output that can't be redacted any further
+  ([when](broker-threat-model.md#redaction-is-best-effort)) is cut the same way. The result says when output was truncated.
 - The answer is NDJSON: `{"stream":"stdout"|"stderr","data":"<base64>"}` frames, then
   `{"ended":"exit"|"timeout"|"signal"|"refused","exit_code":N,"truncated":bool}`. The redactor works
   on bytes and the frames carry base64, so binary output (a signature) survives byte for byte.

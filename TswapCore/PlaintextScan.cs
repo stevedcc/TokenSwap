@@ -20,9 +20,9 @@ public static class PlaintextScan
     internal const string LinkUnresolved = "a link whose target couldn't be resolved or doesn't exist; not followed";
     internal const string LinkIntoGitObjects = "a link into a .git objects or lfs folder; not followed";
     internal const string TooLargeToScan = "larger than 16 MiB; not scanned";
-    internal const string TooLargeToParse = "larger than 4 MiB; escaped spellings not checked";
-    internal const string NotYaml = "not valid YAML as tswap reads it; escaped spellings not checked";
-    internal const string NotJson = "not valid JSON as tswap reads it; escaped spellings not checked";
+    internal const string TooLargeToParse = "larger than 4 MiB; some spellings not checked";
+    internal const string NotYaml = "not valid YAML as tswap reads it; some spellings not checked";
+    internal const string NotJson = "not valid JSON as tswap reads it; some spellings not checked";
 
     /// <summary>A plaintext hit (<see cref="Token"/> set) or an unreadable entry (<see cref="Problem"/> set). Line 0: none.</summary>
     public sealed record Finding(string FilePath, int Line, string? Token, string? Problem);
@@ -451,7 +451,7 @@ public static class PlaintextScan
 
             void Decoded(string value, int line)
             {
-                foreach (var span in matcher.Matches(value))
+                foreach (var span in matcher.Matches(value, decodeEscapes: false))
                 {
                     if (!rawTokens.Contains(span.Token))
                         found.Add((line, span.Token, null));
@@ -459,7 +459,7 @@ public static class PlaintextScan
                 if (value.AsSpan().IndexOfAny(" \t\r\n") < 0)
                     return;
                 var stripped = value.Replace(" ", "").Replace("\t", "").Replace("\r", "").Replace("\n", "");
-                foreach (var span in matcher.Matches(stripped))
+                foreach (var span in matcher.Matches(stripped, decodeEscapes: false))
                 {
                     if (!rawTokens.Contains(span.Token))
                         found.Add((line, span.Token, null));

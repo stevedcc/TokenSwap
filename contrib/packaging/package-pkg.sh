@@ -53,7 +53,7 @@ cmd_build() {
     [ -f "$publish/$f" ] || die "$publish/$f is missing; a pkg without it would not work"
   done
   # The version goes into the distribution with sed: digits, dots and a pre-release suffix only.
-  printf '%s\n' "$version" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$' || die "not a version: '$version'"
+  grep -qE '^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$' <<<"$version" || die "not a version: '$version'"
   new_work
   root="$work/pkgroot"
   mkdir -p "$root/usr/local/bin"
@@ -96,12 +96,12 @@ cmd_check() {
     *) die "the pkg's first certificate is '${first:-missing}', expected Developer ID Installer: … ($MACOS_TEAM_ID)" ;;
   esac
   status=0
-  printf '%s\n' "$sig" | grep -q 'Signed with a trusted timestamp' || status=1
+  grep -q 'Signed with a trusted timestamp' <<<"$sig" || status=1
   runner_check pkg-timestamp "$status" 'pkgutil --check-signature does not say "Signed with a trusted timestamp"' || exit 1
 
   spctl_out=$(spctl -a -t install -vv "$pkg" 2>&1) || { printf '%s\n' "$spctl_out"; die "spctl -a -t install rejected $pkg"; }
   printf '%s\n' "$spctl_out"
-  if ! printf '%s\n' "$spctl_out" | grep -q ': accepted' || ! printf '%s\n' "$spctl_out" | grep -qx 'source=Notarized Developer ID'; then
+  if ! grep -q ': accepted' <<<"$spctl_out" || ! grep -qx 'source=Notarized Developer ID' <<<"$spctl_out"; then
     die "spctl -a -t install did not say accepted with source=Notarized Developer ID"
   fi
 
@@ -114,7 +114,7 @@ cmd_check() {
     esac
   done <<< "$listing"
   for f in $files; do
-    printf '%s\n' "$listing" | grep -qx "./usr/local/bin/$f" || die "the payload has no ./usr/local/bin/$f"
+    grep -qx "./usr/local/bin/$f" <<<"$listing" || die "the payload has no ./usr/local/bin/$f"
   done
 
   new_work
@@ -167,8 +167,8 @@ cmd_install_test() {
   echo "Secure Enclave vault made and unlocked by the installed tswap"
 
   script=$("$bin/tswap" installscript)
-  if printf '%s\n' "$script" | grep -q 'sudo' \
-    || ! printf '%s\n' "$script" | grep -qF 'tswap is already installed at /usr/local/bin/tswap'; then
+  if grep -q 'sudo' <<<"$script" \
+    || ! grep -qF 'tswap is already installed at /usr/local/bin/tswap' <<<"$script"; then
     printf '%s\n' "$script"
     die "the installed copy's installscript is not the per-user-only script (it must say so and call no sudo)"
   fi

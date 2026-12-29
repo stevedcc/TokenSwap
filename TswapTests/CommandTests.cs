@@ -2170,6 +2170,25 @@ password2: """"  # tswap: missing-mixed-secret");
     private static string SkippedWarning(string where, string token, string reason = NotWholeValue) =>
         $"Warning: {where}: the value of '{token}' (or an encoded form of it) was left in place: {reason}. If it is the secret there, move it out by hand.";
 
+    /// <summary>#538: the warning for a value spelled with escapes; the file stays, exit code 0.</summary>
+    [Fact]
+    public void ToComment_AnEscapedSpelling_WarnsAndExits0()
+    {
+        RunTswap("init", "--yubikey");
+        Assert.Equal(0, RunTswapWithStdin("supersecretvalue123", "ingest", "my-password").Item1);
+        var file = Path.Combine(_tempDir, "escaped.yaml");
+        const string content = "a: 1\nk: \"supers\\u0065cretvalue123\"\n";
+        File.WriteAllText(file, content);
+
+        var (exit, stdout, stderr) = RunTswap("tocomment", file);
+
+        Assert.Equal(0, exit);
+        Assert.Contains(SkippedWarning("line 2", "my-password",
+            "it is spelled with backslash escapes or stands next to one, and tocomment doesn't convert those"), stdout + stderr);
+        Assert.DoesNotContain("No secrets found", stdout + stderr);
+        Assert.Equal(content, File.ReadAllText(file));
+    }
+
     private static string UsernameNote(string name) =>
         $"Note: '{name}' looks like a username; if it is a username (never a password), keep it in a field instead " +
         $"({ElevatedCommand.For("tswap", $"field adopt NAME username --from {name}")}), so tocomment leaves it alone.";

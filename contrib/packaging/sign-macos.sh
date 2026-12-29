@@ -153,10 +153,10 @@ verify_file() {
     "Developer ID Application: "*) ;;
     *) failures="$failures"$'\n'"$name: the first Authority= is '${value:-missing}', expected Developer ID Application: …" ;;
   esac
-  printf '%s\n' "$d" | grep -q '^Timestamp=' || failures="$failures"$'\n'"$name: no Timestamp= line (no secure timestamp)"
+  grep -q '^Timestamp=' <<<"$d" || failures="$failures"$'\n'"$name: no Timestamp= line (no secure timestamp)"
   # The token, not the hex: other flag bits may be set beside runtime.
   flags=0
-  printf '%s\n' "$d" | grep -qE 'flags=0x[0-9a-fA-F]+\(([^)]*,)?runtime(,[^)]*)?\)' || flags=1
+  grep -qE 'flags=0x[0-9a-fA-F]+\(([^)]*,)?runtime(,[^)]*)?\)' <<<"$d" || flags=1
   if [ "$name" = libtswapse.dylib ]; then
     # Whether codesign records runtime on a library at all is what the first dry run shows (report-only until then).
     runner_check dylib-runtime "$flags" "$name: flags= does not name runtime" || failures="$failures"$'\n'"$name: flags= does not name runtime"
@@ -229,7 +229,7 @@ cmd_notarise() {
   cat "$err" >&2
   # Apple's code, not any 1048 (a submission id can hold those digits): as a word of its own, outside the JSON's id.
   if grep -qE '(^|[^0-9A-Za-z-])1048([^0-9A-Za-z-]|$)' "$err" \
-    || printf '%s\n' "$out" | sed 's/"id" *: *"[^"]*"//' | grep -qE '(^|[^0-9A-Za-z-])1048([^0-9A-Za-z-]|$)'; then
+    || grep -qE '(^|[^0-9A-Za-z-])1048([^0-9A-Za-z-]|$)' <<<"$(sed 's/"id" *: *"[^"]*"//' <<<"$out")"; then
     echo "::error::notarytool answered error 1048: the Account Holder must accept Apple's current developer agreements at https://appstoreconnect.apple.com, then rerun the job"
   fi
   id=$(printf '%s\n' "$out" | sed -n 's/.*"id" *: *"\([^"]*\)".*/\1/p' | head -n 1)

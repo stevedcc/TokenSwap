@@ -34,6 +34,9 @@ public sealed record UnreplacedLine(int LineNumber, string Token);
 /// <summary>Brief T50b (#394, #399): why <c>tocomment</c> left an occurrence of a value in place.</summary>
 public enum SkippedReason
 {
+    /// <summary>#538: spelled with JSON or YAML escapes, or set apart from other text by one only: whether it is the value depends on how the file is read.</summary>
+    Escaped,
+
     /// <summary>Not a whole value <c>apply</c> fills back (<c>key: value</c>, or <c>KEY=value</c> without control characters).</summary>
     NotWholeValue,
 

@@ -185,6 +185,8 @@ public sealed class ToCommentCommand : ICliCommand
             }
             var reason = value.Reason == SkippedReason.InBlockScalar
                 ? "it is inside a YAML block scalar"
+                : value.Reason == SkippedReason.Escaped
+                ? "it is spelled with backslash escapes or stands next to one, and tocomment doesn't convert those"
                 : "it is not a whole value that apply fills back ('key: value', or 'KEY=value' without control characters)";
             ctx.Console.Error.WriteLine(
                 $"Warning: {where}: the value of '{Validation.Printable(value.Token)}' (or an encoded form of it) was left in place: {reason}. If it is the secret there, move it out by hand.");

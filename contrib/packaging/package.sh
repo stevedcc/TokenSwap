@@ -231,7 +231,7 @@ macos_smoke_signing() {
       exit 1
     fi
     flags=0
-    printf '%s\n' "$d" | grep -qE 'flags=0x[0-9a-fA-F]+\(([^)]*,)?runtime(,[^)]*)?\)' || flags=1
+    grep -qE 'flags=0x[0-9a-fA-F]+\(([^)]*,)?runtime(,[^)]*)?\)' <<<"$d" || flags=1
     if [ "$f" = libtswapse.dylib ]; then
       runner_check dylib-runtime "$flags" "$f: flags= does not name runtime" || exit 1
     elif [ "$flags" != 0 ]; then

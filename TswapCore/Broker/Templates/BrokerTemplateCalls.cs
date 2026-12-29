@@ -294,7 +294,7 @@ namespace TswapCore.Broker
                     BytesOut = output.BytesOut,
                     Truncated = output.Truncated,
                     Duration = time.GetElapsedTime(started),
-                    Reason = result.Ended == BrokerSandboxEnded.Refused ? "sandbox-failed" : null,
+                    Reason = result.Ended == BrokerSandboxEnded.Refused ? "sandbox-failed" : output.Unredactable ? "unredactable" : null,
                 });
             }
             // Brief I224 D7 H5: anything else that escapes (a bug, a failed write) gets the uniform 502 if

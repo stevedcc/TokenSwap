@@ -97,6 +97,10 @@ other Unicode spellings (NFC and NFD); a record of an ASCII value needs nothing.
 `redact` masks a value with line breaks whatever the line breaks of the value and of the file (`\r\n`, `\n` or,
 since 0.3.3, a lone `\r`, in any mix); a value whose own breaks are mixed is found in its own spelling only.
 
+Since 0.4.1 `redact` also masks a value spelled with JSON escapes or YAML's double-quoted ones (`\"`, `\n`, `\x61`,
+`\u0061`, a surrogate pair, a backslash at a line's end), in any file. It decodes once: a value inside a JSON string
+inside another JSON string stays, and so does one YAML folds over lines or writes with doubled single quotes.
+
 `redact` also masks a value that looks like a credential it doesn't know (a keyword such as
 `password`, `token`, `secret` or `key`, then `:` or `=`, then 12 or more characters) as
 `[POSSIBLE SECRET]`, with a warning on stderr naming the line and the keyword, never the value. A
@@ -163,6 +167,9 @@ holds such a value this line takes the place of the block's header warning; a bl
 its warning. Each occurrence is reported once, also where it lies inside another report's lines. The extra scan costs
 about 7% of a run (a 10,000-line file, 500 stored values: 1.43 s against 1.33 s). With any of these warnings the run
 never ends with `No secrets found.`
+
+Since 0.4.1 `tocomment` also looks for values spelled with JSON escapes or YAML's double-quoted ones (`"\u0041bc"`), as
+`redact` does, and warns about them, once per secret and line. It converts none: whether such text is the value depends on how the file is read.
 
 Since 0.3.3 a value found in its other Unicode spelling (an accented letter composed, NFC, or
 decomposed, NFD, the other way from how it is stored) is replaced too, by the whole-value rules below. `apply` and
@@ -425,7 +432,8 @@ under `<path>` where a value the vault holds is written out in plain text. Use i
 (`extract`, `tocomment`) to find what was left behind.
 
 **What counts.** A span `redact` would label: the same fingerprint matcher, every variant it knows (the value as is,
-with its white space removed, its base64 and base64url, its line-ending forms), longest match first. Every value
+with its white space removed, its base64 and base64url, its line-ending forms and, since 0.4.1, its spellings with
+JSON or YAML backslash escapes, in any file), longest match first. Every value
 version counts: the current value (`NAME`), the previous one (`NAME:previous`) and a value a merge set aside
 (`NAME:discarded`), burned ones included (a burned value is still a stored value in plain text). The finding names
 that token and the line, as `redact`'s labels already do; it never prints a value.
@@ -453,9 +461,9 @@ The problems: `couldn't be read; not scanned`, `a folder that couldn't be listed
 not scanned`, `disappeared during the scan; not scanned`, `not a regular file; not read` (a FIFO, socket or device),
 `a link to a path outside the folder; not followed`, `a link whose target couldn't be resolved or doesn't exist; not
 followed`, `a link into a .git objects or lfs folder; not followed`, `larger than 16 MiB; not scanned`, `larger than 4
-MiB; escaped spellings not checked`, and `not valid YAML as tswap reads it` or `not valid JSON as tswap reads it`
-(`; escaped spellings not checked`). The last three are YAML or JSON files whose raw text was scanned (its findings are
-reported) but whose escaped spellings couldn't be looked for.
+MiB; some spellings not checked`, and `not valid YAML as tswap reads it` or `not valid JSON as tswap reads it`
+(`; some spellings not checked`). The last three are YAML or JSON files whose raw text was scanned, backslash escapes
+included (its findings are reported), but in which doubled single quotes and folded or block scalars couldn't be read.
 
 The exit code, over the whole run:
 
@@ -484,11 +492,12 @@ seen state, a missing vault id in `config.json`, the seen keyring, and file mode
 - It finds only values the vault holds: not a secret that was never stored, and not one already deleted (a deleted
   secret's values aren't fingerprinted any more, as for `redact`), so check before deleting a leaked secret.
 - A stored value under 8 characters is found only as a whole word or number (`pin: 7139` yes, `ab7139cd` no).
-- Escaped spellings are decoded only in YAML files (`.yaml`, `.yml`) and the JSON family `check` already knows
+- Backslash escapes are decoded in every file, once. Doubled single quotes and folded or block scalars are read only in
+  YAML files (`.yaml`, `.yml`), and strings are decoded by a parser there and in the JSON family `check` already knows
   (`.json`, `.jsonc`, `.json5`, `.jsonl`, `.ndjson`, `.json-seq` anywhere in the name; JSON Lines line by line). Such a
   file that doesn't parse (JSON5 syntax, templates) or is over 4 MiB is reported `unreadable`, so a Helm chart's
   templates never pass: check the rendered output, or the values files alone. `.env`, `.toml`, XML and other formats
-  are read as raw text only.
+  are scanned as text, so their own escapes (XML's `&#97;`) aren't read.
 - A file (Linux, macOS) whose name holds U+FFFD is reported `unreadable` (`couldn't be examined`), whatever its bytes,
   because tswap can't tell it from a name that isn't valid UTF-8.
 - Git history isn't checked: a value committed once and removed later lives only in `objects`, where every committed
