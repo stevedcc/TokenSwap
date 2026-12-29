@@ -49,6 +49,9 @@ public sealed class FoldedOutputTests : IDisposable
         { "doubled quote", Quote, "k: 'it''s: a pass-word'\nz: 1\n", "k: '[REDACTED: v]'\nz: 1\n" },
         { "doubled quote and folded", Quote, "k: 'it''s: a\n  pass-word'\nz: 1\n", "k: '[REDACTED: v]'\nz: 1\n" },
         { "folded at a space", Words, "k: correct horse\n  battery staple\nz: 1\n", "k: [REDACTED: v]\nz: 1\n" },
+        { "folded at a space, white space before the break", Words, "k: correct horse \t\n  battery staple\nz: 1\n", "k: [REDACTED: v]\nz: 1\n" },
+        { "white space before every break", Lines, "k: 'line-one-Kv8  \n \n  line-two-Rain'\nz: 1\n", "k: '[REDACTED: v]'\nz: 1\n" },
+        { "a block keeps white space before a break", "one-Kv8 \ntwo-Rain-x", "k: >-\n  one-Kv8 \n\n  two-Rain-x\nz: 1\n", "k: >-\n  [REDACTED: v]\nz: 1\n" },
         { "folded twice", Words, "k: correct\n      horse battery\n      staple\nz: 1\n", "k: [REDACTED: v]\nz: 1\n" },
     };
 
@@ -66,23 +69,49 @@ public sealed class FoldedOutputTests : IDisposable
             }
     }
 
-    /// <summary>A key in a block: the final line feed, with or without the next key's line, is no reason to miss it.</summary>
+    /// <summary>The views need no state between reads: every way to cut a value into three.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void IsMasked_CutInThree(bool own)
+    {
+        foreach (var (value, text, want) in new[]
+                 {
+                     (Lines, "k: 'line-one-Kv8 \r\n\r\n  line-two-Rain'\r\n", "k: '[REDACTED: v]'\r\n"),
+                     (Quote, "k: 'it''s: a\n  pass-word'\n", "k: '[REDACTED: v]'\n"),
+                     ("a''b'c-Kv8-Rain", "k: 'a''''b''c-Kv8-Rain'\n", "k: '[REDACTED: v]'\n"), // no white space in it
+                 })
+            for (var a = 1; a < text.Length; a++)
+                for (var b = a + 1; b < text.Length; b++)
+                    Assert.True(want == Through(value, own, [text[..a], text[a..b], text[b..]]), $"own {own}: not masked when cut at {a} and {b}");
+    }
+
+    /// <summary>A key in a block: the final line feed, with or without the next key's line, is no reason to miss it. An indented next line loses its indentation to it.</summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void AKeyInABlock_IsMasked(bool own)
     {
         var block = "tls.key: |\n" + string.Concat(Pem.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => "  " + l + "\n"));
-        foreach (var text in new[] { block, block + "  \n", block + "other: 1\n" })
-            for (var cut = 0; cut < text.Length; cut++)
-                Assert.True(!Through(Pem, own, [text[..cut], text[cut..]]).Contains("GkxFh", StringComparison.Ordinal), $"own {own}, cut at {cut}: a line of the key is printed");
+        const string Masked = "tls.key: |\n  [REDACTED: v]";
+        foreach (var (after, wants) in new (string, string[])[]
+                 {
+                     ("", [Masked + "\n", Masked]), ("  \n", [Masked + "  \n"]), ("other: 1\n", [Masked + "\nother: 1\n"]), ("  z: 1\n", [Masked + "z: 1\n"]),
+                 })
+            for (var cut = 0; cut < block.Length + after.Length; cut++)
+            {
+                var text = block + after;
+                var output = Through(Pem, own, [text[..cut], text[cut..]]);
+                var printed = Pem.Split('\n', StringSplitOptions.RemoveEmptyEntries).Any(l => output.Contains(l, StringComparison.Ordinal));
+                Assert.True(wants.Contains(output), $"own {own}, cut at {cut}: " + (printed ? "a line of the key is printed" : output.Replace("\n", "$")));
+            }
     }
 
     /// <summary>Lines that go on without indentation, and white space deeper than any indentation, are read as they are.</summary>
     [Fact]
     public void OtherText_IsUnchanged()
     {
-        foreach (var text in new[] { "correct horse\nbattery staple\n", "correct horse\n" + new string(' ', 300) + "battery staple\n", "correct horse  \n battery stapl\n", "a '' b\n  c\n\n\n   d\r\r\n  '" })
+        foreach (var text in new[] { "correct horse\nbattery staple\n", "correct horse\n" + new string(' ', 300) + "battery staple\n", "correct horse  \n battery stapl\n", "correct horse  \nbattery staple\n", "a '' b\n  c\n\n\n   d\r\r\n  '" })
             foreach (var own in new[] { true, false })
                 Assert.Equal(text, Through(Words, own, text.Select(c => c.ToString())));
     }

@@ -1,5 +1,18 @@
 namespace TswapCore.Fingerprints;
 
+/// <summary>#543: how <see cref="FoldView.Decode"/> reads a line break with indentation after it.</summary>
+public enum FoldReading
+{
+    /// <summary>A plain, single-quoted or <c>&gt;</c> scalar: one break is a space.</summary>
+    Folded,
+
+    /// <summary>A <c>|</c> block: each break is a line feed.</summary>
+    Literal,
+
+    /// <summary><see cref="Folded"/>, and the white space before the first break is dropped (plain and single-quoted; a block keeps it).</summary>
+    Trimmed,
+}
+
 /// <summary>
 /// #543: text as YAML reads a plain, single-quoted or block scalar, for values a program wrote that way, with each
 /// view unit's raw span:
@@ -8,11 +21,11 @@ namespace TswapCore.Fingerprints;
 /// <item>a <em>run</em> is line breaks (CR LF, CR CR LF as a terminal prints it, LF, a lone CR) with the spaces and tabs
 /// after them, when the text goes on indented. Folded (YAML 1.2.2 section 6.5, plain, quoted and <c>&gt;</c> scalars):
 /// one break is a space, more are one line feed less than there are breaks. Literal (<c>|</c>): each is a line feed.
-/// The text can't tell which applies, so a caller reads both. A run longer than <see cref="RunLimit"/>, or one with no
+/// The text can't tell which applies, so a caller reads each way (<see cref="FoldReading"/>). A run longer than <see cref="RunLimit"/>, or one with no
 /// indentation after it, stays as it is.</item>
 /// </list>
-/// It has no state: decoding from any later character gives the same units from the next one on, so a stream that holds
-/// back a possible value's first character loses nothing.
+/// It has no state: decoding from the start of any unit gives the same units from there on. A hold always falls on one
+/// (never inside a doubled quote or a run), so a stream that holds back a possible value's first character loses nothing.
 /// </summary>
 public static class FoldView
 {
@@ -34,6 +47,27 @@ public static class FoldView
             if (text[from] is ' ' or '\t')
                 return true;
         }
+    }
+
+    /// <summary>Whether <paramref name="text"/> holds a space or a tab right before a line break (<see cref="FoldReading.Trimmed"/> may differ).</summary>
+    public static bool HoldsSpaceBeforeBreak(ReadOnlySpan<char> text)
+    {
+        for (var from = 0; ;)
+        {
+            var at = text[from..].IndexOfAny('\r', '\n');
+            if (at < 0)
+                return false;
+            if (from + at > 0 && text[from + at - 1] is ' ' or '\t')
+                return true;
+            from += at + 1;
+        }
+    }
+
+    /// <summary>The start of the white space <paramref name="text"/> ends in, or its length when that is longer than a run can be.</summary>
+    public static int TrailingSpace(ReadOnlySpan<char> text)
+    {
+        var start = text.TrimEnd(" \t\r\n").Length;
+        return text.Length - start > RunLimit ? text.Length : start;
     }
 
     /// <summary>The start of the run <paramref name="text"/> ends in (its indentation may still follow), or its length.</summary>
@@ -58,11 +92,11 @@ public static class FoldView
     }
 
     /// <summary>
-    /// Decodes <paramref name="text"/>, <paramref name="folded"/> or literally; returns the view's length, at most the
+    /// Decodes <paramref name="text"/>, in one <paramref name="reading"/>; returns the view's length, at most the
     /// text's. A unit's raw span is <c>[rawStart, rawEnd)</c>: every line feed of a folded run its whole run, the last one
     /// of a literal run its break and the indentation after it.
     /// </summary>
-    public static int Decode(ReadOnlySpan<char> text, bool folded, Span<char> view, Span<int> rawStart, Span<int> rawEnd)
+    public static int Decode(ReadOnlySpan<char> text, FoldReading reading, Span<char> view, Span<int> rawStart, Span<int> rawEnd)
     {
         var count = 0;
         void Put(char c, int start, int end, Span<char> view, Span<int> rawStart, Span<int> rawEnd)
@@ -79,7 +113,18 @@ public static class FoldView
                 i += 2;
                 continue;
             }
-            if (c is not ('\r' or '\n'))
+            if (c is ' ' or '\t' && reading == FoldReading.Trimmed)
+            {
+                var spaces = text[i..].IndexOfAnyExcept(" \t\r\n");
+                var after = spaces < 0 ? text.Length : i + spaces;
+                if (!text[i..after].ContainsAny('\r', '\n'))
+                {
+                    for (; i < after; i++)
+                        Put(text[i], i, i + 1, view, rawStart, rawEnd);
+                    continue;
+                }
+            }
+            else if (c is not ('\r' or '\n'))
             {
                 Put(c, i, i + 1, view, rawStart, rawEnd);
                 i++;
@@ -93,7 +138,7 @@ public static class FoldView
                     Put(text[i], i, i + 1, view, rawStart, rawEnd);
                 continue;
             }
-            if (folded)
+            if (reading != FoldReading.Literal)
             {
                 var breaks = Breaks(text[i..end]);
                 if (breaks == 1)

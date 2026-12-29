@@ -422,7 +422,8 @@ Limits:
 - **Escaped output** (since 0.3.5, brief T77, #528). `run` decodes JSON (RFC 8259) and YAML double-quoted escapes
   in the output, and YAML's escaped line breaks, before matching, for its own values and every fingerprinted value.
   Inside an escaped line break, a CR followed by a CR LF is read both ways: as two line breaks (a pipe), and as one
-  (a terminal prints a program's CR LF that way); a value found in either reading is masked.
+  (a terminal prints a program's CR LF that way); a value found in either reading is masked. The same goes for a line
+  break that is escaped twice, below.
   Since 0.4.1 escapes applied twice (a JSON string inside a JSON string) are decoded too (#539); applied three times
   they are not. A
   malformed or unknown escape is left as it is. An escape cut off at the end of the output shows as printed, like
@@ -438,7 +439,8 @@ Limits:
   the one whose printed spelling is longer.
 - **YAML's plain and block text** (since 0.4.1, #543). `run` also finds a value a YAML writer folded over lines (plain,
   quoted and `>` text), indented in a `|` block (a PEM key), or wrote with each `'` doubled. It reads a line break with
-  indentation after it both ways: as a space (or one line break less), and as a line break. Not found: a value folded
+  indentation after it both ways: as a space (or one line break less; white space before
+  it may be dropped), and as a line break. `redact`, `check` and the broker don't read output this way. Not found: a value folded
   with no indentation (YAML at the top level), more than 256 characters of line breaks and indentation in one place,
   indentation that is itself part of the value, and folding combined with escapes inside the same value. When a value
   holds white space, `run` keeps back more of indented output than of other output, as it can't tell where one ends.

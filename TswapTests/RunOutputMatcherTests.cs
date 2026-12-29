@@ -291,21 +291,18 @@ public sealed class RunOutputMatcherTests : IDisposable
         }
     }
 
-    /// <summary>#555: two releases inside the same escape.</summary>
     /// <summary>#539: C9 for an escape applied twice: the release falls inside the value's first escape, at either level.</summary>
     [Theory]
-    [InlineData(1)]
-    [InlineData(2)]
-    [InlineData(3)]
-    [InlineData(6)]
-    public void C13_AfterAReleaseInAnEscapeAppliedTwice_TheRestIsMasked(int cut)
+    [InlineData(false)]
+    [InlineData(true)]
+    public void C13_AfterAReleaseInAnEscapeAppliedTwice_TheRestIsMasked(bool fingerprinted)
     {
         var value = E9 + "-secret-" + Grin;
         const string Escape = @"\\u00e9", Rest = @"-secret-\\ud83d\\ude00";
-        var forms = Forms((value, "e9"));
-        foreach (var size in new[] { 1, 3, 100 })
+        var forms = fingerprinted ? [] : Forms((value, "e9"));
+        foreach (var (size, cut) in new[] { 1, 3, 100 }.SelectMany(s => Enumerable.Range(1, Escape.Length - 1).Select(c => (s, c))))
         {
-            var r = new StreamRedactor(forms, [Composite(EmptyIndex(), forms)]);
+            var r = new StreamRedactor(forms, [Composite(fingerprinted ? Fingerprinted(("e9", value)) : EmptyIndex(), forms)]);
             var before = r.ProcessChunk("x " + Escape[..cut]) + r.Release();
             var after = string.Concat(Pieces(r, Chunks(Escape[cut..] + Rest + " y", size)));
             var where = Message("C13", $"reads of {size}", cut.ToString(), "e9", "");
@@ -338,6 +335,7 @@ public sealed class RunOutputMatcherTests : IDisposable
         }
     }
 
+    /// <summary>#555: two releases inside the same escape.</summary>
     [Fact]
     public void C10_ASecondReleaseInTheSameEscape_TheRestIsMasked()
     {
@@ -511,6 +509,11 @@ public sealed class RunOutputMatcherTests : IDisposable
         ("D6", "l2", @"y: ""caf\\u00e9-sec\" + LF + "    " + @"ret-\\ud83d\\ude00""", @"y: ""[REDACTED: l2]"""), // JSON, in YAML that breaks the line
         ("D7", "l2", @"j=""caf\u005cu00e9-secret-\u005Cud83d\x5cude00""", @"j=""[REDACTED: l2]"""), // the backslash itself as an escape
         ("D8", "l2", @"j=""caf\\u00e9-secret-\ud83d\ude00""", @"j=""[REDACTED: l2]"""), // one half twice, the other once
+        // Review of #659: a line break escaped twice is read both ways too, though the output itself holds no CR CR.
+        ("D9", "l2", @"y=""caf\\xe9-sec\\\r" + CR + LF + "    " + @"ret-\\U0001F600""", @"y=""[REDACTED: l2]"""), // an escaped CR, and an LF as a terminal prints it
+        ("D10", "l2", @"y=""caf\\xe9-sec\\\r\r\n    ret-\\U0001F600""", @"y=""[REDACTED: l2]"""), // CR CR LF as escapes: one break
+        ("D11", "ml2", @"m=""line-one\\\r\r\n\r\nline-two""", @"m=""[REDACTED: ml2]"""), // R13f: only the strict reading
+        ("D12", "ml2", @"m=""line-one\\\r\r\r\n\r\r\nline-two""", @"m=""[REDACTED: ml2]"""), // R13g: only the merged one
     ];
 
     /// <summary>Review r1 (GLM I1): R12 as a PTY prints a child's CR LF escaped break, CR CR LF (built from R12's input).</summary>
