@@ -158,7 +158,10 @@ public class ControllingTerminalTests : IDisposable
         var line = Assert.Throws<InvalidOperationException>(() => console.ReadLine());
         var secret = Assert.Throws<InvalidOperationException>(() => console.ReadSecret());
 
+        var answer = Assert.Throws<InvalidOperationException>(() => console.ReadAnswer("Type it: "));
+
         Assert.Contains("Windows' dialog owns PIN entry", line.Message);
+        Assert.Contains("Windows' dialog owns PIN entry", answer.Message);
         Assert.Contains("Windows' dialog owns PIN entry", secret.Message);
     }
 }

@@ -1141,3 +1141,9 @@ later with its defaults; never the owner's keys):
     ownership under `HOME`, and the manual evidence is accepted in the docs; F8 as GLM M8; the interrupted-read line.
   - Rejected: none.
   - **Frozen after this entry** (controller, 2026-12-08): remaining issues go to code review.
+- 2026-12-29, a correction after the code review of PR #546 (#549); the text above stays as it was frozen:
+  - Controller check 10 and Task 6's keystroke bullet: under sudo's default `use_pty`, `stty istrip iuclc` **before** sudo
+    has no effect, and a value typed exactly is recorded as itself. What can transform the typing there is `stty` on the
+    operator's terminal from another shell **during** the prompt: a mismatch while the file holds the original value,
+    recorded if the file holds the transformed one (condition 1's residual). Under `Defaults !use_pty`, `stty` before the
+    command changes nothing either, and `stty iuclc` from another shell during the prompt gives the take-over text.

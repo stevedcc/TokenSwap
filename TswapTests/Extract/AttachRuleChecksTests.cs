@@ -530,6 +530,37 @@ public sealed class AttachRuleChecksTests : IDisposable
         Assert.Equal(names.Order(), found.Order()); // each exists, so the test can't pass on a rename
     }
 
+    /// <summary>#549: a process that was killed and not yet reaped still has its /proc folder, but no environ: unreadable.</summary>
+    [LinuxFact]
+    public void RealTable_KilledUnreapedChild_Unreadable()
+    {
+        // The shell starts a child, prints its pid and becomes a sleep, which never reaps it.
+        var psi = new ProcessStartInfo("/bin/sh") { UseShellExecute = false, RedirectStandardOutput = true };
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add("sleep 30 & echo $!; exec sleep 30");
+        psi.Environment["TMUX"] = "t"; // an empty environ reads as unreadable too
+        using var parent = Process.Start(psi)!;
+        try
+        {
+            var pid = int.Parse(parent.StandardOutput.ReadLine()!, System.Globalization.CultureInfo.InvariantCulture);
+            var wait = TimeSpan.FromSeconds(10);
+            Assert.True(SpinWait.SpinUntil(() => File.ReadAllText($"/proc/{parent.Id}/comm") == "sleep\n", wait), "the shell never became sleep");
+            Assert.True(SpinWait.SpinUntil(() => new LinuxProcessTable().Read(pid) is not null, wait), "the live child stayed unreadable");
+            using (var child = Process.GetProcessById(pid))
+                child.Kill();
+            Assert.True(SpinWait.SpinUntil(() => File.ReadAllText($"/proc/{pid}/stat").Contains(") Z ", StringComparison.Ordinal), wait),
+                "the killed child never became a zombie");
+
+            Assert.Null(new LinuxProcessTable().Read(pid));
+        }
+        finally
+        {
+            if (!parent.HasExited)
+                parent.Kill();
+            parent.WaitForExit(TimeSpan.FromSeconds(10));
+        }
+    }
+
     [Fact]
     public void TestMode_NoContextTerminal()
     {

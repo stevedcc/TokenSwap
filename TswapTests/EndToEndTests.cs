@@ -3018,10 +3018,14 @@ public class EndToEndTests : IClassFixture<TswapBinaryFixture>, IDisposable
     /// </summary>
     private sealed class AttachOnPty(string tempDir, string binaryPath, string testKeyHex)
     {
-        public string Home { get; } = Path.Combine(tempDir, "home");
-        public string ConfigDir { get; } = Path.Combine(tempDir, "config");
-        public string RulesPath { get; } = Path.Combine(tempDir, "rules", "tswap", "detection.json");
-        public string File { get; } = Path.Combine(tempDir, "work", "a.yaml");
+        /// <summary>#549: <c>rule add</c> records the file's real path, and the temp folder may be reached through a link.</summary>
+        private static string Real(string path) =>
+            OperatingSystem.IsWindows() ? path : TswapCore.Broker.BrokerNative.RealPath(path) ?? path;
+
+        public string Home { get; } = Path.Combine(Real(tempDir), "home");
+        public string ConfigDir { get; } = Path.Combine(Real(tempDir), "config");
+        public string RulesPath { get; } = Path.Combine(Real(tempDir), "rules", "tswap", "detection.json");
+        public string File { get; } = Path.Combine(Real(tempDir), "work", "a.yaml");
         public string Location => File + "#token_url@1";
 
         public string RulesText => System.IO.File.ReadAllText(RulesPath);

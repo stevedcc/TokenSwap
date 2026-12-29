@@ -911,3 +911,10 @@ design conflict is resolved by the owner's decision, for terminal markers only, 
   - Header: the base is `main` after PR #546 merges.
   - Rejected: none.
   - **Frozen after this entry** (controller, 2026-12-09): anything left goes to code review.
+- 2026-12-29, corrections after the code review of PR #550 (#551); the text above stays as it was frozen:
+  - D1, "exit 1, on every `extract` run and every `rule` command": not `rule list`, which prints `(invalid: ...)` and
+    exits 0.
+  - `Set_KeepsLists` sets `refuse`, not the row's `off`: `PolicyFile.Json` already holds `off`, so setting it again takes
+    the no-write path and proves nothing about the other keys.
+  - D2, `PtraceScopeValue`: a file that holds none of Yama's four values (a longer one included) still counts as 0, but
+    with its own texts (`YamaUnknownWarning`, `YamaUnknownRefusal`), not those for 0 or for a kernel without Yama.

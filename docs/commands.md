@@ -1681,10 +1681,11 @@ these pass, in this order:
 - `dev.tty.legacy_tiocsti` is `0`, so no process but root can push keystrokes into a terminal: run
   `sudo sysctl -w dev.tty.legacy_tiocsti=0` and keep it in a file under `/etc/sysctl.d/`;
 - a controlling terminal, and this command in its foreground: run it directly from an interactive shell, not in the
-  background (`&`), not in a pipeline (`… | cat`, `echo … |`), not with `sudo -b`, and not under a wrapper that isn't
-  the job's leader and feeds standard input from a pipe or a file (`make`, `xargs`, `script.sh < file`): sudo starts
-  the command in the background then. `env sudo`, `nice sudo`, a shell function or a script run with the terminal on
-  its standard input prompt normally; running `sudo tswap …` at the prompt itself always works;
+  background (`&`), not in a pipeline (`… | cat`, `echo … |`, `script.sh | cat`), not with `sudo -b`, and not under a
+  wrapper that isn't the job's leader and feeds standard input from a pipe or a file (`make`, `xargs`,
+  `script.sh < file`): sudo starts the command in the background then. `env sudo`, `nice sudo`, a shell function or a
+  script run with the terminal on its standard input and output prompt normally; running `sudo tswap …` at the prompt
+  itself, with no redirection, always works;
 - the operator rules file, read now (it must be trusted and valid): it holds the policy of the next two checks (see
   [The operator's attach policy](#the-operators-attach-policy-ptrace-and-terminals));
 - `kernel.yama.ptrace_scope` 1 or more: at 0 (or with Yama off) the operator's `attach_ptrace_check` decides; by
@@ -1797,8 +1798,8 @@ list` shows the four settings (`warn (the default)` when the key is absent) and,
 A hand edit is validated on every load like any other entry: a malformed one stops every `extract` run with exit 1. A
 repeated entry, or one equal to a built-in marker, loads with a warning; an entry equal to a built-in marker is kept,
 and an allow entry never lifts it. An empty list reads as absent and is dropped at the next write. A tswap built before
-these keys refuses a rules file that holds any of them (exit 1 on every `extract` and every `rule` command): a loud,
-fail-closed failure. A file without them is unchanged, so going back to an older tswap is safe until one is set.
+these keys refuses a rules file that holds any of them: exit 1 on every `extract` run and every command that changes a
+rule, a loud, fail-closed failure (`rule list` shows the file as `(invalid: …)` and exits 0). A file without them is unchanged, so going back to an older tswap is safe until one is set.
 
 The entries are public, like every rule: an allow, variable or program entry, and a `NAME=value` value above all, sits
 in argv, your shell history and the world-readable rules file. Never use a secret's value as a marker.
@@ -1815,7 +1816,8 @@ At 1 or more nothing is printed. The fix: `sudo sysctl -w kernel.yama.ptrace_sco
 `/etc/sysctl.d/` whose name sorts after Fedora's `/usr/lib/sysctl.d/10-default-yama-scope.conf` (which sets 0), for
 example `kernel.yama.ptrace_scope = 1` in `/etc/sysctl.d/90-ptrace.conf`. A missing or unreadable
 `/proc/sys/kernel/yama/ptrace_scope` counts as 0 (Yama is probably not in the kernel); its text says to run a kernel
-with the Yama module enabled (`yama` listed in `/sys/kernel/security/lsm`). tswap reads Yama only: SELinux's
+with the Yama module enabled (`yama` listed in `/sys/kernel/security/lsm`). A file that holds anything but 0, 1, 2 or 3
+counts as 0 too, and its text says so. tswap reads Yama only: SELinux's
 `deny_ptrace` boolean, a seccomp filter or another LSM's policy aren't seen, so an operator who relies on one sets
 `off`. Raising the scope acts on new attaches only: a tracer attached while it was 0 stays attached, so restart the
 terminal and the shell (or log in again) after raising it. At 1, a process your own shell started can still attach to
