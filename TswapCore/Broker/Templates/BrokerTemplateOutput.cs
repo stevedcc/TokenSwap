@@ -16,13 +16,16 @@ namespace TswapCore.Broker.Templates;
 /// </list>
 /// Nothing is buffered beyond the window (longest form − 1 bytes). Brief T63 (#417): a line break in a form
 /// (<c>\r\n</c>, <c>\n</c> or a lone <c>\r</c>) matches any line break in the output, in any mix; the forms include
-/// their CRLF spellings, so the window still holds every match.
+/// their CRLF spellings, so the window still holds every match. #537: a secret spelled with JSON or YAML escapes is found
+/// too (<see cref="BrokerEscapedValue"/>), and output with escapes near its end may be held back further.
 /// </summary>
 public sealed class BrokerTemplateOutput
 {
     private readonly byte[][] _forms;
     private readonly bool[] _firstByte = new bool[256];
+    private readonly List<BrokerEscapedValue> _escaped = [];
     private readonly int _window;
+    private readonly int _maxHeld;
     private readonly long _max;
     private readonly Func<BrokerOutputKind, ReadOnlyMemory<byte>, ValueTask> _emit;
     private byte[] _carry = [];
@@ -40,13 +43,15 @@ public sealed class BrokerTemplateOutput
             foreach (var form in redactor.Forms)
                 if (!forms.Any(f => f.AsSpan().SequenceEqual(form)))
                     forms.Add(form.ToArray());
-            redactor.Clear();
+            _escaped.Add(redactor.Escaped);
+            redactor.ClearForms();
             CryptographicOperations.ZeroMemory(secret); // fix round 1 (GLM 7, MiMo M1): the caller's copy too
         }
         _forms = [.. forms.OrderByDescending(f => f.Length)];
         foreach (var f in _forms)
             BrokerRedactor.MarkFirstBytes(f, _firstByte);
         _window = _forms.Length == 0 ? 0 : _forms[0].Length - 1;
+        _maxHeld = _escaped.Select(static e => e.MaxHeld).Append(_window).Max();
         _max = maxBytes;
         _emit = emit;
     }
@@ -57,8 +62,11 @@ public sealed class BrokerTemplateOutput
     /// <summary>Bytes passed on (after redaction, at most the limit).</summary>
     public long BytesOut { get; private set; }
 
-    /// <summary>True when output was cut at the limit.</summary>
+    /// <summary>True when output was cut: at the limit, or where it could no longer be redacted (#537).</summary>
     public bool Truncated { get; private set; }
+
+    /// <summary>#537: whether it was truncated because it couldn't be redacted any further, not for its length.</summary>
+    public bool Unredactable { get; private set; }
 
     /// <summary>Takes a chunk the child wrote to <paramref name="kind"/>.</summary>
     public async ValueTask WriteAsync(BrokerOutputKind kind, ReadOnlyMemory<byte> chunk)
@@ -75,11 +83,13 @@ public sealed class BrokerTemplateOutput
         CryptographicOperations.ZeroMemory(_carry);
 
         var safeEnd = data.Length - _window; // a match starting before this fits in data
+        foreach (var escaped in _escaped)
+            safeEnd = Math.Min(safeEnd, escaped.HoldFrom(data));
         var i = 0;
         var emitted = 0;
         while (i < safeEnd && !Truncated)
         {
-            var length = _firstByte[data[i]] ? MatchAt(data, i) : 0;
+            var length = MatchAt(data, i);
             if (length == 0)
             {
                 i++;
@@ -93,6 +103,9 @@ public sealed class BrokerTemplateOutput
         var keepFrom = Math.Max(Math.Max(i, emitted), safeEnd < 0 ? 0 : Math.Min(safeEnd, data.Length));
         if (!Truncated)
             await EmitRunsAsync(data, kinds, emitted, keepFrom).ConfigureAwait(false);
+        // #537: an escaped line break runs on further than can be held back: cut there.
+        Unredactable = !Truncated && data.Length - keepFrom > _maxHeld;
+        Truncated |= Unredactable;
         if (Truncated)
         {
             // The cut: the held-back window is dropped, never flushed.
@@ -117,7 +130,7 @@ public sealed class BrokerTemplateOutput
             var emitted = 0;
             while (i < data.Length && !Truncated)
             {
-                var length = _firstByte[data[i]] ? MatchAt(data, i) : 0;
+                var length = MatchAt(data, i);
                 if (length == 0)
                 {
                     i++;
@@ -139,6 +152,8 @@ public sealed class BrokerTemplateOutput
     {
         foreach (var f in _forms)
             CryptographicOperations.ZeroMemory(f);
+        foreach (var escaped in _escaped)
+            escaped.Clear();
         CryptographicOperations.ZeroMemory(_carry);
         _carry = [];
         _carryKinds = [];
@@ -146,14 +161,19 @@ public sealed class BrokerTemplateOutput
 
     /// <summary>
     /// The data bytes the first form (longest first) that matches at <paramref name="i"/> covers, or 0; brief T63 (#417):
-    /// any line break matches any line break (<see cref="BrokerRedactor.MatchLength"/>).
+    /// any line break matches any line break (<see cref="BrokerRedactor.MatchLength"/>). #537: or a secret in JSON or YAML
+    /// escapes there, when that is longer.
     /// </summary>
     private int MatchAt(ReadOnlySpan<byte> data, int i)
     {
-        foreach (var form in _forms)
-            if (BrokerRedactor.MatchLength(form, data, i) is var length and > 0)
-                return length;
-        return 0;
+        var longest = 0;
+        foreach (var escaped in _escaped)
+            longest = Math.Max(longest, escaped.MatchLength(data, i));
+        if (_firstByte[data[i]])
+            foreach (var form in _forms)
+                if (BrokerRedactor.MatchLength(form, data, i) is var length and > 0)
+                    return Math.Max(length, longest);
+        return longest;
     }
 
     /// <summary>Passes on data[from..to), split where the stream changes.</summary>

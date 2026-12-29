@@ -172,6 +172,22 @@ public class BrokerTemplateCallTests(ITestOutputHelper output) : IAsyncLifetime
         Assert.Equal(0, last.GetProperty("exit_code").GetInt32()); // the child ran to its end
     }
 
+    /// <summary>#537: output cut because it can't be redacted any further: the log says so, unlike a cut at the limit.</summary>
+    [Fact]
+    public async Task OutputThatCantBeRedacted_IsCut_AndTheLogSaysWhy()
+    {
+        if (!SandboxBed.CanRun(output))
+            return;
+        await StartAsync(Config(TemplateJson("""printf 'start \\\n%20000s%s' '' "$S" """.TrimEnd())));
+
+        var (stdout, _, last) = Frames(await PostAsync("lane1", "/_template/t", Args()));
+
+        Assert.DoesNotContain(Secret, Encoding.UTF8.GetString(stdout));
+        Assert.True(last.GetProperty("truncated").GetBoolean());
+        await _h.WaitForLogAsync("truncated=true");
+        Assert.Contains("reason=unredactable", _h.LogText.ToString());
+    }
+
     [Fact]
     public async Task AFilesSecret_AndTheEnvSecret_ComeFromOneUnlock_ReadingOnlyTheTemplatesSecrets()
     {

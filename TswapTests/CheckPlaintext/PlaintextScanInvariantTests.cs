@@ -35,9 +35,9 @@ public sealed class PlaintextScanInvariantTests : IDisposable
     [
         new("plain", ["key: Kv8-moth-Rain-27"], ["\"key\": \"Kv8-moth-Rain-27\","], "db", "db", "db"),
         new("discarded", ["key: Old-lamp-Fog-81"], ["\"key\": \"Old-lamp-Fog-81\","], "db:discarded", "db:discarded", "db:discarded"),
-        new("double-hex", [$"key: \"Kv8-moth-R{Bs}x61in-27\""], null, "db", null, null),
-        new("unicode-escape", [$"key: \"Kv8-moth-R{Bs}u0061in-27\""], [$"\"key\": \"Kv8-moth-R{Bs}u0061in-27\","], "db", "db", null),
-        new("escaped-key", [$"\"Kv8-moth-R{Bs}u0061in-27\": x"], [$"\"Kv8-moth-R{Bs}u0061in-27\": \"x\","], "db", "db", null),
+        new("double-hex", [$"key: \"Kv8-moth-R{Bs}x61in-27\""], null, "db", null, "db"),
+        new("unicode-escape", [$"key: \"Kv8-moth-R{Bs}u0061in-27\""], [$"\"key\": \"Kv8-moth-R{Bs}u0061in-27\","], "db", "db", "db"),
+        new("escaped-key", [$"\"Kv8-moth-R{Bs}u0061in-27\": x"], [$"\"Kv8-moth-R{Bs}u0061in-27\": \"x\","], "db", "db", "db"),
         new("single-doubled", ["key: 'it''s-Kv8-moth-27'"], null, "quoted", null, null),
         new("folded-plain", ["key: moth rain", "  kite 27"], null, "phrase", null, null),
         new("literal-block", ["key: |", "  line-one-Kv8", "  line-two-Rain"], null, "pem", null, null),

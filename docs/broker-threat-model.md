@@ -24,7 +24,7 @@ value past any window (reverse it, split it over two responses, encode it some o
 **The forms redacted**, each replaced by `[REDACTED]` (matches are leftmost, longest form
 first):
 
-- the raw value (`tswap run` also masks it raw and JSON- or YAML-escaped);
+- the raw value;
 - base64 with padding, without padding, and base64url (with and without padding);
 - the value's base64 at the two other byte alignments (as found inside a longer base64 stream),
   when that core is 8 characters or more;
@@ -34,6 +34,9 @@ first):
 - percent-encoded: upper- and lower-case hex escapes, and form encoding (`+` for space);
 - JSON-escaped: the default .NET escaping, relaxed escaping and minimal escaping, each also with
   `/` written as `\/`;
+- since 0.4.1, any JSON or YAML double-quoted escaping of it (`\u0041`, `\x41`, `\U00000041`, surrogate pairs, `\n`, a
+  backslash at a line's end), in any mix with plain characters, decoded once, as `tswap run` does; a value escaped twice
+  (a JSON string inside a JSON string) or written with YAML's line folding or doubled single quotes passes;
 - the shapes common tools print the value alone in: its base64 wrapped at 76 columns (GNU
   `base64`; LF and CRLF) and at 64 (`openssl base64`), hex with a space between bytes (`od -An
   -tx1`, `xxd -g1`, within one line, upper and lower case) and plain hex wrapped at 60 (`xxd -p`).
@@ -42,7 +45,7 @@ first):
 
 **The encoded forms (percent, JSON) are built from the value as UTF-8 text.** A secret that isn't
 valid UTF-8 is redacted in its raw, hex and base64 forms; a byte-accurate percent or JSON escape
-of it may pass.
+of it, or a YAML one, may pass.
 
 **Not covered** (a fixed list of byte forms can't express them): the value inside a *longer*
 wrapped base64 or hex stream (the line breaks fall at unknown places), and dumps that split it over
@@ -61,7 +64,14 @@ it at the end; it never buffers a body. That window is roughly 100 to 200 bytes 
 form of a long value is the longest; each form's spelling with every line break as `\r\n` is listed
 as a form), so a stream of small
 pieces (server-sent events from a model API, a progress feed) reaches the client up to that many
-bytes late: each piece arrives once more data follows it, or at the end. Response headers are
+bytes late: each piece arrives once more data follows it, or at the end. Where the output holds backslash escapes near
+its end, more is held back: as many characters as the value has in its longest Unicode spelling (a line break counting
+as two), up to ten bytes each, and up to 4 KiB more for YAML's escaped line breaks and their indentation. How much
+depends on the output and that length only, never on whether the output matches the value so far, so a delay confirms no
+part of a guess. An escaped line break that runs on further than that can't be redacted, so the output stops there,
+whatever it holds: the connection is cut (`reason=unredactable`), and a template's output is reported as truncated
+(the log gives the same reason). Where it stops shows the length in the value's longest Unicode spelling, as the delay
+does, and nothing else about it. No JSON or YAML emitter writes one. Response headers are
 never held back. A response with any `Content-Encoding` other than
 `identity` can't be redacted, so it fails closed: `502`, the body is not forwarded, and it is
 logged (the broker asks every upstream for `Accept-Encoding: identity`).
