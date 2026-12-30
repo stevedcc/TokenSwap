@@ -41,6 +41,7 @@ namespace TswapCore.Vault;
 public sealed class LinuxTpmHardwareService : TpmHardwareServiceBase, IHardwareEnrolmentService
 {
     private readonly Func<string?> _tcti;
+    private readonly Lazy<TpmPrimaryPins?>? _pins;
     private int _warnedOnUnlock;
 
     /// <summary>
@@ -48,14 +49,19 @@ public sealed class LinuxTpmHardwareService : TpmHardwareServiceBase, IHardwareE
     /// when <c>TPM2TOOLS_TCTI</c> names a simulator or another transport that is not a TPM device: at every enrolment,
     /// and at the first unlock through this service (the CLI builds one per process). Null: no warning.
     /// </summary>
-    public LinuxTpmHardwareService(TextWriter? warnings = null)
-        : this(warnings, () => Environment.GetEnvironmentVariable(TpmTransport.Variable))
+    /// <remarks>
+    /// #502: <paramref name="pins"/> gives this machine's pinned primary names, for slots that hold none themselves; asked
+    /// for at such an unlock only. Null (or giving null): such a slot is opened unchecked, as before 0.4.1.
+    /// </remarks>
+    public LinuxTpmHardwareService(TextWriter? warnings = null, Func<TpmPrimaryPins?>? pins = null)
+        : this(warnings, () => Environment.GetEnvironmentVariable(TpmTransport.Variable), pins)
     {
     }
 
     /// <summary>Test seam: <paramref name="tcti"/> stands for reading <c>TPM2TOOLS_TCTI</c>.</summary>
-    internal LinuxTpmHardwareService(TextWriter? warnings, Func<string?> tcti)
+    internal LinuxTpmHardwareService(TextWriter? warnings, Func<string?> tcti, Func<TpmPrimaryPins?>? pins = null)
     {
+        _pins = pins is null ? null : new(pins, LazyThreadSafetyMode.PublicationOnly);
         Warnings = warnings;
         _tcti = tcti;
     }
@@ -73,16 +79,15 @@ public sealed class LinuxTpmHardwareService : TpmHardwareServiceBase, IHardwareE
     /// Enrolment seam (issue #151): generates a random <c>KEK_slot</c> and seals it to this
     /// machine's TPM via <see cref="Seal"/>. The returned blob is useless off this machine. Issue #261: the package is
     /// sealed under the ECC P-256 primary, so the blob always has the <c>TSTP</c> header with
-    /// <see cref="TpmSlotBlob.EccPrimary"/> (and <see cref="TpmSlotBlob.Password"/> for a password slot).
+    /// <see cref="TpmSlotBlob.EccPrimary"/> (and <see cref="TpmSlotBlob.Password"/> for a password slot), and since #502
+    /// the primary's name (<see cref="TpmSlotBlob.PinnedPrimary"/>).
     /// </summary>
     public HardwareEnrolment Enrol(StretchedPassword? password)
     {
         WarnIfNotThisMachinesTpm();
         var kekSlot = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
-        return password is null
-            ? new HardwareEnrolment(kekSlot, TpmSlotBlob.Wrap(Seal(kekSlot), TpmSlotBlob.EccPrimary))
-            : new HardwareEnrolment(kekSlot,
-                TpmSlotBlob.Wrap(Tpm2ToolsInterop.Seal(kekSlot, password), TpmSlotBlob.EccPrimary | TpmSlotBlob.Password));
+        var (package, primaryName) = Tpm2ToolsInterop.SealNamed(kekSlot, password);
+        return new HardwareEnrolment(kekSlot, TpmSlotBlob.WrapPinned(package, primaryName, password: password is not null));
     }
 
     /// <summary>
@@ -97,13 +102,26 @@ public sealed class LinuxTpmHardwareService : TpmHardwareServiceBase, IHardwareE
     /// </summary>
     public byte[] Unseal(byte[] wrapped, bool eccPrimary) => Tpm2ToolsInterop.Unseal(wrapped, eccPrimary);
 
-    protected override byte[] RecoverKey(byte[] wrapped, bool eccPrimary, StretchedPassword? password)
+    protected override byte[] RecoverKey(byte[] wrapped, bool eccPrimary, byte[]? primaryName, StretchedPassword? password)
     {
         // Once per service on unlock (a long-running broker unlocks many times); every enrolment says it again.
         if (Interlocked.Exchange(ref _warnedOnUnlock, 1) == 0)
             WarnIfNotThisMachinesTpm();
-        return password is null ? Unseal(wrapped, eccPrimary) : Tpm2ToolsInterop.Unseal(wrapped, eccPrimary, password);
+        // #502: a slot from before 0.4.1 holds no name: this machine's own record of it, made at the first unlock.
+        var pins = primaryName is null ? _pins?.Value : null;
+        var key = Tpm2ToolsInterop.Unseal(wrapped, eccPrimary, password, primaryName ?? pins?.Find(wrapped), out var seen, out var pinned);
+        if (pins is not null && !pinned)
+        {
+            if (seen is not null)
+                pins.Pin(wrapped, seen);
+            else
+                Warnings?.WriteLine(UnreadablePrimaryNote);
+        }
+        return key;
     }
+
+    internal const string UnreadablePrimaryNote =
+        "Note: tpm2-tools printed this TPM's key in a form tswap doesn't read, so it isn't recorded and later unlocks can't check that the TPM is the same.";
 
     private void WarnIfNotThisMachinesTpm()
     {

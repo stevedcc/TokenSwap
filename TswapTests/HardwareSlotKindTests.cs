@@ -104,7 +104,7 @@ public class HardwareSlotKindTests
             { "null", null, HardwareSlotKind.NotRecorded },
             { "empty", [], HardwareSlotKind.NotRecorded },
             { "TSTP 0x00 (corrupt)", Tstp(0x00, Unrecognised(rng)), HardwareSlotKind.TpmPlatformNotRecorded },
-            { "TSTP 0x04 (newer)", Tstp(0x04, Unrecognised(rng)), HardwareSlotKind.TpmPlatformNotRecorded },
+            { "TSTP 0x08 (newer)", Tstp(0x08, Unrecognised(rng)), HardwareSlotKind.TpmPlatformNotRecorded },
         };
     }
 

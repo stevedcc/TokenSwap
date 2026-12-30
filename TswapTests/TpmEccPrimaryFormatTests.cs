@@ -8,7 +8,7 @@ namespace TswapTests;
 
 /// <summary>
 /// Issue #261: <c>TSTP</c> flags bit 1 (<c>0x02</c>) marks a Linux TPM package sealed under an ECC P-256
-/// storage primary. Known flags are per magic and the same on every OS: <c>TSTP</c> knows bits 0 and 1,
+/// storage primary. Known flags are per magic and the same on every OS: <c>TSTP</c> knows bits 0 to 2 (bit 2, #502: the primary's name is pinned),
 /// <c>TSSE</c> only bit 0. An unknown bit wins over everything else (needs a newer tswap), then bit 0
 /// (password), then any known bit (no password); <c>0x00</c> is corrupt.
 /// </summary>
@@ -80,9 +80,9 @@ public class TpmEccPrimaryFormatTests
     }
 
     [Theory]
-    [InlineData(0x04)]
-    [InlineData(0x05)]
-    [InlineData(0x06)]
+    [InlineData(0x08)]
+    [InlineData(0x09)]
+    [InlineData(0x0E)]
     [InlineData(0x80)]
     public void Split_UnknownBit_NeedsNewerTswap_WhateverElseIsSet(byte flags)
     {
@@ -116,9 +116,13 @@ public class TpmEccPrimaryFormatTests
         { 0x01, SlotPasswordKind.Password, null },
         { 0x02, SlotPasswordKind.None, null },
         { 0x03, SlotPasswordKind.Password, null },
-        { 0x04, SlotPasswordKind.NeedsNewerTswap, NewerText },
-        { 0x05, SlotPasswordKind.NeedsNewerTswap, NewerText },
-        { 0x06, SlotPasswordKind.NeedsNewerTswap, NewerText },
+        // #502: Package is shorter than a name, so 0x06 and 0x07 are truncated here; bit 2 needs bit 1.
+        { 0x04, SlotPasswordKind.Corrupt, SlotPassword.CorruptText },
+        { 0x05, SlotPasswordKind.Corrupt, SlotPassword.CorruptText },
+        { 0x06, SlotPasswordKind.Corrupt, SlotPassword.CorruptText },
+        { 0x07, SlotPasswordKind.Corrupt, SlotPassword.CorruptText },
+        { 0x08, SlotPasswordKind.NeedsNewerTswap, NewerText },
+        { 0x0E, SlotPasswordKind.NeedsNewerTswap, NewerText },
     };
 
     [Theory]
@@ -166,7 +170,8 @@ public class TpmEccPrimaryFormatTests
         Assert.False(TpmSlotBlob.SealedUnderEccPrimary(null));
         Assert.False(TpmSlotBlob.SealedUnderEccPrimary(Package));
         Assert.False(TpmSlotBlob.SealedUnderEccPrimary("TSTP"u8.ToArray()));
-        Assert.False(TpmSlotBlob.SealedUnderEccPrimary(Header("TSTP", 0x06))); // needs a newer tswap
+        Assert.False(TpmSlotBlob.SealedUnderEccPrimary(Header("TSTP", 0x0A))); // needs a newer tswap
+        Assert.False(TpmSlotBlob.SealedUnderEccPrimary(Header("TSTP", 0x06))); // truncated
         Assert.False(TpmSlotBlob.SealedUnderEccPrimary(Header("TSSE", 0x02)));
     }
 
@@ -190,10 +195,10 @@ public class TpmEccPrimaryFormatTests
         var recovered = machine.Unlock(TpmConfig(hwBlob), NoSelection, () =>
         {
             calls++;
-            throw new InvalidOperationException("the password provider must not be called for a 0x02 slot");
+            throw new InvalidOperationException("the password provider must not be called for a 0x06 slot");
         });
 
-        Assert.Equal([.. "TSTP"u8, 1, 0x02], hwBlob[..6]);
+        Assert.Equal([.. "TSTP"u8, 1, 0x06], hwBlob[..6]);
         Assert.Equal(SlotPasswordKind.None, SlotPassword.Classify(MachineSlot(hwBlob)));
         Assert.Equal(kek, recovered);
         Assert.Equal(0, calls);
@@ -209,7 +214,7 @@ public class TpmEccPrimaryFormatTests
 
         var recovered = machine.Unlock(TpmConfig(hwBlob), NoSelection, () => { calls++; return stretched.Clone(); });
 
-        Assert.Equal([.. "TSTP"u8, 1, 0x03], hwBlob[..6]);
+        Assert.Equal([.. "TSTP"u8, 1, 0x07], hwBlob[..6]);
         Assert.Equal(kek, recovered);
         Assert.Equal(1, calls);
     }

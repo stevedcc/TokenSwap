@@ -61,7 +61,7 @@ internal static class HardwareServices
 
         List<IHardwareKeyService> backends = [];
         if (OperatingSystem.IsMacOS()) backends.Add(SecureEnclave(testKey, ownerScope));
-        if (OperatingSystem.IsLinux()) backends.Add(new LinuxTpmHardwareService(tpmWarnings));
+        if (OperatingSystem.IsLinux()) backends.Add(new LinuxTpmHardwareService(tpmWarnings, () => ownerScope.TpmPrimaryPins(tpmWarnings)));
         if (OperatingSystem.IsWindows()) backends.Add(new WindowsTpmHardwareService());
         return backends;
     }

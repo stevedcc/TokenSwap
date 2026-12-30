@@ -1366,7 +1366,7 @@ public class BrokerLockedTests : IAsyncLifetime
 
     [Fact]
     public void BrokerUnlock_OwnSlotNeedsNewerTswap_RefusedBeforeConnect() =>
-        BrokerUnlock_OwnSlotNeedsNewerTswapOrCorrupt_RefusedBeforeConnect(0x04, "needs a newer tswap (blob version 1 or unknown flags); upgrade tswap.");
+        BrokerUnlock_OwnSlotNeedsNewerTswapOrCorrupt_RefusedBeforeConnect(0x08, "needs a newer tswap (blob version 1 or unknown flags); upgrade tswap.");
 
     [Fact]
     public void BrokerUnlock_OwnSlotCorrupt_RefusedBeforeConnect() =>
@@ -1393,7 +1393,7 @@ public class BrokerLockedTests : IAsyncLifetime
 
     [Fact]
     public void Serve_OwnSlotNeedsNewerTswap_Refuses() =>
-        Serve_OwnSlotCorruptOrNeedsNewerTswap_Refuses(0x04, "needs a newer tswap (blob version 1 or unknown flags); upgrade tswap.");
+        Serve_OwnSlotCorruptOrNeedsNewerTswap_Refuses(0x08, "needs a newer tswap (blob version 1 or unknown flags); upgrade tswap.");
 
     /// <summary>Rewrites the flags byte of <paramref name="m"/>'s own TSTP slot header; returns the slot's id8.</summary>
     private static string SetOwnSlotFlags(FleetMachine m, byte flags)

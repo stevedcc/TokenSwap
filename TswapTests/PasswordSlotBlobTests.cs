@@ -197,7 +197,7 @@ public class PasswordSlotBlobTests
         Assert.False(eccPrimary);
         Assert.Equal(LegacyTpm, package);
 
-        AssertHeaderRefusals(wrapped, b => TpmSlotBlob.Split(b).Package, unknownFlags: [0x04, 0x05]);
+        AssertHeaderRefusals(wrapped, b => TpmSlotBlob.Split(b).Package, unknownFlags: [0x08, 0x09]);
     }
 
     [Fact]
@@ -256,10 +256,10 @@ public class PasswordSlotBlobTests
         // The helpers' short text for an unknown header version or an unknown flag bit: "needs a
         // newer tswap", never the legacy parsers' "corrupted" (which reading the magic as a length
         // prefix would give).
-        // Issue #261: TSTP knows bit 1, so its first unknown bit is 0x04; TSSE's is still 0x02.
+        // Issue #261: TSTP knows bit 1, so its first unknown bit is 0x08 (bit 2 since #502); TSSE's is still 0x02.
         foreach (var (wrap, split, unknownFlag) in new (Func<byte[], byte[]>, Func<byte[], byte[]>, byte)[]
                  {
-                     (p => TpmSlotBlob.Wrap(p, TpmSlotBlob.Password), b => TpmSlotBlob.Split(b).Package, 0x04),
+                     (p => TpmSlotBlob.Wrap(p, TpmSlotBlob.Password), b => TpmSlotBlob.Split(b).Package, 0x08),
                      (SecureEnclaveSlotBlob.Wrap, b => SecureEnclaveSlotBlob.Split(b).Package, 0x02),
                  })
         {
@@ -324,7 +324,9 @@ public class PasswordSlotBlobTests
             rows.Add($"{magic} v1 0x01", Header(magic, 1, 0x01), SlotPasswordKind.Password);
             rows.Add($"{magic} v1 0x02", Header(magic, 1, 0x02), bit1Known ? SlotPasswordKind.None : SlotPasswordKind.NeedsNewerTswap);
             rows.Add($"{magic} v1 0x03", Header(magic, 1, 0x03), bit1Known ? SlotPasswordKind.Password : SlotPasswordKind.NeedsNewerTswap);
-            rows.Add($"{magic} v1 0x04", Header(magic, 1, 0x04), SlotPasswordKind.NeedsNewerTswap);
+            // #502: TSTP knows bit 2, but only together with bit 1.
+            rows.Add($"{magic} v1 0x04", Header(magic, 1, 0x04), magic == "TSTP" ? SlotPasswordKind.Corrupt : SlotPasswordKind.NeedsNewerTswap);
+            rows.Add($"{magic} v1 0x08", Header(magic, 1, 0x08), SlotPasswordKind.NeedsNewerTswap);
             rows.Add($"{magic} v1 0x00", Header(magic, 1, 0x00), SlotPasswordKind.Corrupt);
             rows.Add($"{magic} v2", Header(magic, 2, 0x01), SlotPasswordKind.NeedsNewerTswap);
         }

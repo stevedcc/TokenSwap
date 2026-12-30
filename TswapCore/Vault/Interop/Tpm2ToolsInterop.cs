@@ -115,13 +115,17 @@ internal static partial class Tpm2ToolsInterop
 
     /// <summary>
     /// Rebuilds the owner hierarchy's storage primary into <paramref name="primaryPath"/>: ECC P-256 when
-    /// <paramref name="eccPrimary"/>, else RSA-2048. Flushes transient objects first.
+    /// <paramref name="eccPrimary"/>, else RSA-2048. Flushes transient objects first. Returns the key's name (#502,
+    /// <see cref="TpmPrimaryName"/>), or null when tpm2-tools' output doesn't show the key as expected.
     /// </summary>
-    private static void CreatePrimary(string primaryPath, bool eccPrimary)
+    private static byte[]? CreatePrimary(string primaryPath, bool eccPrimary)
     {
         FlushTransient();
-        RunOrThrow("tpm2_createprimary", "creating the TPM primary key",
+        var (exitCode, stdout, stderr) = Run("tpm2_createprimary",
             ["-C", "o", .. eccPrimary ? EccPrimaryTemplate : RsaPrimaryTemplate, "-c", primaryPath]);
+        if (exitCode != 0)
+            throw new TswapException($"TPM operation failed while creating the TPM primary key: {stderr.Trim()}");
+        return TpmPrimaryName.FromCreatePrimary(stdout, eccPrimary);
     }
 
     /// <summary>Cheap, side-effect-free presence check — reads fixed TPM properties, touches no transient objects.</summary>
@@ -177,7 +181,7 @@ internal static partial class Tpm2ToolsInterop
     }
 
     /// <summary>Enrolment: seals <paramref name="plaintextKey"/> under a freshly (re)created ECC P-256 storage primary, through the salted, encrypting session (brief T76).</summary>
-    public static byte[] Seal(byte[] plaintextKey) => SealCore(plaintextKey, null);
+    public static byte[] Seal(byte[] plaintextKey) => SealNamed(plaintextKey, null).Package;
 
     /// <summary>
     /// Brief T17 task 8: seals <paramref name="plaintextKey"/> as an object whose auth value is the stretched
@@ -188,9 +192,13 @@ internal static partial class Tpm2ToolsInterop
     /// salted, encrypting session (<c>-P session:/proc/self/fd/&lt;s&gt;</c>), so neither the auth nor the key crosses
     /// the TPM bus in clear. The package layout is unchanged; the caller adds the <c>TSTP</c> header.
     /// </summary>
-    public static byte[] Seal(byte[] plaintextKey, StretchedPassword password) => SealCore(plaintextKey, password);
+    public static byte[] Seal(byte[] plaintextKey, StretchedPassword password) => SealNamed(plaintextKey, password).Package;
 
-    private static byte[] SealCore(byte[] plaintextKey, StretchedPassword? password)
+    internal const string UnreadablePrimaryText =
+        "tpm2-tools printed this TPM's primary key in a form tswap doesn't read, so tswap can't record which TPM the slot belongs to. Nothing was sealed.";
+
+    /// <summary>Both <c>Seal</c> overloads (<paramref name="password"/> null: no password), with the name of the primary it sealed under (#502).</summary>
+    public static (byte[] Package, byte[] PrimaryName) SealNamed(byte[] plaintextKey, StretchedPassword? password)
     {
         RequireAvailable();
 
@@ -203,7 +211,8 @@ internal static partial class Tpm2ToolsInterop
 
             // Issue #261: every new package is sealed under the ECC P-256 primary (an RSA-2048 key generation took
             // most of an unlock on real chips); the caller marks it with the TSTP ECC bit.
-            CreatePrimary(primaryPath, eccPrimary: true);
+            // #502: its name goes into the slot; without one nothing is sealed (and nothing secret was sent yet).
+            var primaryName = CreatePrimary(primaryPath, eccPrimary: true) ?? throw new TswapException(UnreadablePrimaryText);
 
             // Brief T76 (#501): the key (and the password, the new object's userAuth) travel in TPM2_Create's first
             // parameter, so tpm2_create is authorised by a salted session that encrypts it (decrypt). Flushing the
@@ -270,7 +279,7 @@ internal static partial class Tpm2ToolsInterop
             BinaryPrimitives.WriteInt32LittleEndian(package, pub.Length);
             Buffer.BlockCopy(pub, 0, package, 4, pub.Length);
             Buffer.BlockCopy(priv, 0, package, 4 + pub.Length, priv.Length);
-            return package;
+            return (package, primaryName);
         }
         finally
         {
@@ -283,7 +292,7 @@ internal static partial class Tpm2ToolsInterop
     /// <see cref="Seal(byte[])"/> uses; else the RSA-2048 one of slots sealed before issue #261) and unseals the package
     /// through the salted, encrypting session (brief T76), so the key never crosses the TPM bus in clear.
     /// </summary>
-    public static byte[] Unseal(byte[] wrapped, bool eccPrimary) => UnsealCore(wrapped, eccPrimary, null);
+    public static byte[] Unseal(byte[] wrapped, bool eccPrimary) => Unseal(wrapped, eccPrimary, null, null, out _, out _);
 
     /// <summary>
     /// Brief T17 task 8: unseals a password slot's package (its <c>TSTP</c> header removed) with the stretched
@@ -292,10 +301,27 @@ internal static partial class Tpm2ToolsInterop
     /// encrypted). One prompt means one TPM attempt: a refused auth is never retried. <paramref name="eccPrimary"/> picks
     /// the primary, as for the password-free overload.
     /// </summary>
-    public static byte[] Unseal(byte[] wrapped, bool eccPrimary, StretchedPassword password) => UnsealCore(wrapped, eccPrimary, password);
+    public static byte[] Unseal(byte[] wrapped, bool eccPrimary, StretchedPassword password) => Unseal(wrapped, eccPrimary, password, null, out _, out _);
 
-    private static byte[] UnsealCore(byte[] wrapped, bool eccPrimary, StretchedPassword? password)
+    internal const string UncheckablePrimaryText =
+        "tpm2-tools printed this TPM's primary key in a form tswap doesn't read, so tswap can't check that the TPM is the one this slot belongs to " +
+        "and stopped before sending it anything. If tpm2-tools was updated, go back to the version before and report it.";
+
+    internal const string OtherPrimaryText =
+        "The TPM answered with another key than the one this slot belongs to, so tswap stopped before sending it anything. Either the TPM was " +
+        "cleared or replaced since the slot was made (then this slot can't open the vault any more: use another slot or the recovery key, and " +
+        "add this machine again), or something between this machine and its TPM is answering for it.";
+
+    /// <summary>
+    /// Both <c>Unseal</c> overloads (<paramref name="password"/> null: no password), checked against the primary's name
+    /// (#502): with <paramref name="expectedPrimary"/> an unseal goes no further than the primary unless it has that name,
+    /// before the package is loaded or a session is salted to the key. <paramref name="primaryName"/> is the name seen
+    /// (null: unreadable, which fails the check when there is one); <paramref name="wasChecked"/> whether there was a check.
+    /// </summary>
+    public static byte[] Unseal(byte[] wrapped, bool eccPrimary, StretchedPassword? password, byte[]? expectedPrimary,
+        out byte[]? primaryName, out bool wasChecked)
     {
+        wasChecked = expectedPrimary is not null;
         // Ruling 3: an unsplit password blob ("TSTP" read as a length is 0x50545354) is refused before
         // tpm2-tools is touched, with the legacy parser's text, not "corrupted" (issue #261: one without the password bit
         // doesn't claim the password).
@@ -327,7 +353,14 @@ internal static partial class Tpm2ToolsInterop
             File.WriteAllBytes(privPath, wrapped.AsSpan(4 + pubLen).ToArray());
 
             // The flag picks the parent: a package loaded under the other primary fails tpm2_load's integrity check.
-            CreatePrimary(primaryPath, eccPrimary);
+            primaryName = CreatePrimary(primaryPath, eccPrimary);
+            if (expectedPrimary is not null)
+            {
+                if (primaryName is null)
+                    throw new TswapException(UncheckablePrimaryText);
+                if (!primaryName.AsSpan().SequenceEqual(expectedPrimary))
+                    throw new TswapException(OtherPrimaryText);
+            }
 
             FlushTransient();
             // tpm2_load takes no auth: the parent (the owner hierarchy's primary) has none.
@@ -612,13 +645,6 @@ internal static partial class Tpm2ToolsInterop
         catch (UnauthorizedAccessException)
         {
         }
-    }
-
-    private static void RunOrThrow(string command, string stepDescription, params string[] args)
-    {
-        var (exitCode, _, stderr) = Run(command, args);
-        if (exitCode != 0)
-            throw new TswapException($"TPM operation failed while {stepDescription}: {stderr.Trim()}");
     }
 
     /// <summary>A tpm2-tools call without stdin, its stdout as text (for <see cref="TpmLockoutProbe"/> too).</summary>

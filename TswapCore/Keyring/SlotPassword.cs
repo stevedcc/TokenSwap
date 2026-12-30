@@ -80,7 +80,7 @@ public static class SlotPassword
         }
         if (TpmSlotBlob.HasHeader(hwBlob))
         {
-            var (kind, _, _, error) = PasswordBlobHeader.Parse(hwBlob, "TPM", TpmSlotBlob.KnownFlags);
+            var (kind, _, _, _, error) = TpmSlotBlob.Parse(hwBlob);
             return (kind, error);
         }
         if (SecureEnclaveSlotBlob.HasHeader(hwBlob))

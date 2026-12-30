@@ -1033,6 +1033,13 @@ internal sealed class FakeTpm2Tools
     public string? FailToStart { get; set; }
     public bool InLockout { get; set; }
 
+    /// <summary>#502: what tpm2_createprimary prints; null: one fixed key per template, as one TPM does.</summary>
+    public string? PrimaryOutput { get; set; }
+
+    public static string DefaultPrimaryOutput(string algorithm, char digit = 'a') => algorithm.StartsWith("ecc", StringComparison.Ordinal)
+        ? $"name-alg:\n  value: sha256\nsym-keybits: 128\nx: {new string(digit, 64)}\ny: {new string('b', 64)}\n"
+        : $"name-alg:\n  value: sha256\nsym-keybits: 128\nrsa: {new string(digit, 512)}\n";
+
     public bool FailStart { get; set; }
     public string StartStderr { get; set; } = "ERROR: fake start";
     public bool FailConfig { get; set; }
@@ -1110,7 +1117,7 @@ internal sealed class FakeTpm2Tools
             case "tpm2_createprimary":
                 File.WriteAllText(Arg("-c")!, "primary");
                 _primaries.Add(Arg("-c")!);
-                return new TpmToolRun(0, [], "");
+                return new TpmToolRun(0, Encoding.UTF8.GetBytes(PrimaryOutput ?? DefaultPrimaryOutput(Arg("-G")!)), "");
             case "tpm2_create":
                 if (RequireSession && (Arg("-P") is not { } parentAuth || !parentAuth.StartsWith("session:", StringComparison.Ordinal)
                     || CheckedSession(parentAuth["session:".Length..]) is null))
