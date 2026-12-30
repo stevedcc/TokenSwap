@@ -514,7 +514,7 @@ seen state, a missing vault id in `config.json`, the seen keyring, and file mode
 - A value whose white space differs from the file's (a one-line value wrapped over lines, a multi-line value written on
   one line) is found in YAML and JSON scalars, but elsewhere only where the file's text equals the stored value's
   white-space-stripped form exactly.
-- No URL (percent) encoding (`run` and `redact` read it, `check` doesn't), hex or other encoding beyond the matcher's variants (base64, base64url, white space
+- Since 0.4.1 URL encoding is read, as `redact` does. No hex or other encoding beyond the matcher's variants (base64, base64url, white space
   stripped, NFC/NFD, line-ending forms).
 - Records fingerprinted by an older variant set are matched with the variants they have (a note says so, and the run
   can still exit 0): `sudo tswap vault reindex` adds the rest.
