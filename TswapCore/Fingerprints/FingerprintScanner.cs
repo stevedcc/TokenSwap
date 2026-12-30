@@ -185,6 +185,15 @@ public sealed class FingerprintScanner
         ShortValueMatching shortValues = ShortValueMatching.Anywhere) => Build(sets, keys, shortValues, vectors: true);
 
     /// <summary>
+    /// Brief T80 (#686): <see cref="Build(IEnumerable{ValueTuple{string, bool, FingerprintSet}}, FingerprintKeys, ShortValueMatching)"/>
+    /// with the white-space gate on or off. Off only for measurements (<c>run</c>'s matcher offers it to its tests): the hits are
+    /// the same either way.
+    /// </summary>
+    public static FingerprintScanner Build(
+        IEnumerable<(string Name, bool IsPrevious, FingerprintSet Set)> sets, FingerprintKeys keys,
+        ShortValueMatching shortValues, bool whiteSpaceGate) => Build(sets, keys, shortValues, vectors: true, gate: whiteSpaceGate);
+
+    /// <summary>
     /// Brief T79, for tests: <paramref name="vectors"/> false keeps the scanner to its scalar loop (step 4);
     /// <paramref name="beforeHmac"/> is called before each HMAC a scan computes (a test's way to make a scan throw part-way).
     /// </summary>

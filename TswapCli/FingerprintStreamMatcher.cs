@@ -84,15 +84,19 @@ internal sealed class FingerprintStreamMatcher : IStreamMatcher, IDisposable
     /// Task 5: <paramref name="extra"/> adds sets that aren't stored (a set computed for a value a merge set aside that has none).
     /// </summary>
     public static FingerprintStreamMatcher For(VaultMetadata metadata, FingerprintKeys keys, IReadOnlyDictionary<string, string>? shortForms = null,
-        IEnumerable<(string Name, bool IsPrevious, FingerprintSet Set)>? extra = null)
+        IEnumerable<(string Name, bool IsPrevious, FingerprintSet Set)>? extra = null) => For(metadata, keys, shortForms, extra, gate: true);
+
+    /// <summary>Brief T80 (#686), for tests and measurements: <paramref name="gate"/> false builds the scanners without their white-space gate.</summary>
+    internal static FingerprintStreamMatcher For(VaultMetadata metadata, FingerprintKeys keys, IReadOnlyDictionary<string, string>? shortForms,
+        IEnumerable<(string Name, bool IsPrevious, FingerprintSet Set)>? extra, bool gate)
     {
         ArgumentNullException.ThrowIfNull(metadata);
         // Brief T60 (#312), Task 4: values a merge set aside too, as name:discarded, in a scanner of their own.
         var sets = metadata.Records.SelectMany(VaultView.IndexSets).Concat(extra ?? []).ToList();
         var discarded = sets.Where(s => IsDiscarded(s.Name)).ToList();
         return new FingerprintStreamMatcher(
-            FingerprintScanner.Build(sets.Where(s => !IsDiscarded(s.Name)), keys, ShortValueMatching.WholeToken),
-            discarded.Count == 0 ? null : FingerprintScanner.Build(discarded, keys, ShortValueMatching.WholeToken),
+            FingerprintScanner.Build(sets.Where(s => !IsDiscarded(s.Name)), keys, ShortValueMatching.WholeToken, whiteSpaceGate: gate),
+            discarded.Count == 0 ? null : FingerprintScanner.Build(discarded, keys, ShortValueMatching.WholeToken, whiteSpaceGate: gate),
             shortForms);
     }
 
