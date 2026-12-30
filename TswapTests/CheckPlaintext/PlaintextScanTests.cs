@@ -224,7 +224,8 @@ public sealed class PlaintextScanTests : IDisposable
         Put(root, "d.xml", "<k>Kv8-moth-R&#97;in-27</k>");
 
         Expect(Scan(root), "json5, template, xml", 3, 0, 0,
-            Problem(root, "b.json5", PlaintextScan.NotJson), Hit(root, "b.json5", 1), Problem(root, "c.json.tmpl", PlaintextScan.NotJson));
+            Problem(root, "b.json5", PlaintextScan.NotJson), Hit(root, "b.json5", 1), Problem(root, "c.json.tmpl", PlaintextScan.NotJson),
+            Hit(root, "d.xml", 1)); // #690
     }
 
     [Fact]
