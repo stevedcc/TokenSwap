@@ -12,7 +12,8 @@ import tempfile
 import yaml
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VALUES = json.load(open(os.path.join(HERE, "values.json"), encoding="utf-8"))
+with open(os.path.join(HERE, "values.json"), encoding="utf-8") as file:
+    VALUES = json.load(file)
 
 
 class Literal(str):
@@ -75,7 +76,7 @@ outputs = [(writer, name, text) for name, value in VALUES.items()
 outputs += program_outputs(["ruby", "write.rb"])
 outputs += program_outputs(["node", "write.js"])
 with tempfile.TemporaryDirectory() as temporary:
-    binary = os.path.join(temporary, "write")
+    binary = os.path.join(temporary, "write.exe" if os.name == "nt" else "write")
     subprocess.run(["go", "build", "-o", binary, "."], cwd=os.path.join(HERE, "go"), check=True)
     outputs += program_outputs([binary])
 
@@ -88,7 +89,7 @@ versions = {
     "ruby": version("ruby", "-e", "puts RUBY_VERSION"), "psych": version("ruby", "-rpsych", "-e", "puts Psych::VERSION"),
     "node": version("node", "--version"), "go": version("go", "env", "GOVERSION"), "jq": version("jq", "--version"),
 }
-with open(os.path.join(HERE, "outputs.json"), "w", encoding="ascii") as file:
+with open(os.path.join(HERE, "outputs.json"), "w", encoding="ascii", newline="\n") as file:
     file.write('{"versions": ' + json.dumps(versions) + ',\n"outputs": [\n')
     file.write(",\n".join(json.dumps({"value": name, "writers": by, "text": text}) for (name, text), by in writers.items()))
     file.write("\n]}\n")
