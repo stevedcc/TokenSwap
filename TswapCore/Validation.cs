@@ -842,7 +842,8 @@ public static class Validation
 
     // zsh-users/zsh fc0197106219, Src/init.c:428-520 (parseopts: --version, --help, --emulate NAME, any other --name is
     // the option name with '-' as '_'; -o NAME), Src/options.c:248, :279 (shinstdin, its alias stdin), :686-716
-    // (optlookup: lower-cased, '_' removed). -O is CORRECTALL, a flag (:324): not Valued. Option names aren't listed.
+    // (optlookup: lower-cased, '_' removed). -O is CORRECTALL, a flag (:324): not Valued. Option names aren't listed, and the
+    // table stays open (#491): a --name never takes the next word, and zsh stops at a name it doesn't know.
     private static readonly InterpreterSyntax ZshSyntax = new("cs", [], "o", ["--emulate"], Plus: true)
     {
         KnownLong = ["--help", "--version"],
@@ -1051,7 +1052,12 @@ public static class Validation
     // Brief T69 Task 4: Perl/perl5 f3409f8e6576. -d runs the debugger (stdin) and -d:Mod... is compiled into use Devel::...
     // (perl.c:3830-3856); -M/-m's value (attached, or the next word since 5.39.8) is compiled as 'use <value>;'
     // (perl.c:2199-2235): PerlModuleRefusal.
-    private static readonly InterpreterSyntax PerlSyntax = new("eEd", [], "IMm", [], AttachedOnly: "x");
+    private static readonly InterpreterSyntax PerlSyntax = new("eEd", [], "IMm", [], AttachedOnly: "x")
+    {
+        // #491, Perl/perl5 01cfddd18a24 perl.c:2427-2441: any other --name is an error.
+        KnownLong = ["--version", "--help"],
+        ClosedLong = true,
+    };
 
     // Brief T69 Task 4: ruby/ruby 7d4cb932e33b, ruby.c: proc_options (:1560-1760; -e, and -r, -I, -E, -C, -X with the rest
     // or the next word), proc_long_options (:1424-1550; matched exactly, '=' or the next word). The attached-only letters
@@ -1137,6 +1143,22 @@ public static class Validation
 
     // Brief T69 Task 4: wch/r-source 36ee6ce05446, src/unix/Rscript.c:302-335 (Rscript's -e; every other '--' word before
     // the file goes to R, so --file and --interactive are refused) and src/unix/system.c (R: CheckR).
+    // #491: R's start script runs the program that -d NAME, --debugger=NAME or --debugger NAME names, and picks R's binary by --arch
+    // (wch/r-source bdc96896a614 src/scripts/R.sh.in), so only the options listed are allowed. A name in RValuedLong without '='
+    // takes the next word, also when nothing follows the '=' (CommandLineArgs.c 0b68a4247227): from Rscript that is the --file= it adds
+    // itself, and R would read stdin, so there only the '=' form is allowed. The start script splits every word before --args at white
+    // space ("x -e code"), but for the values of -f and --file=: such a word is refused, and a value is plain (RValue).
+    private static readonly string[] RFlags =
+        ["--help", "--version", "--save", "--no-save", "--no-environ", "--no-site-file", "--no-init-file", "--restore", "--no-restore",
+            "--no-restore-data", "--no-restore-history", "--vanilla", "--no-readline", "--quiet", "--silent", "--no-echo", "--slave",
+            "--verbose", "--debug-init"];
+    private static readonly string[] RValuedLong =
+        ["--encoding", "--gui", "--max-connections", "--max-ppsize", "--min-nsize", "--min-vsize"];
+    private static readonly Regex RValue = new(@"^[A-Za-z0-9_.:][A-Za-z0-9_.:-]*\z", RegexOptions.CultureInvariant);
+
+    private static BlockedInvocation ROptionRefusal(string program, string word) =>
+        new(program, $"'{program} {Printable(word)}': tswap doesn't know '{Printable(word.Split('=', 2)[0])}', or doesn't allow it like this, since it may run another program or read code. {WayOut}");
+
     private static readonly InterpreterSyntax RscriptSyntax = new("e", [], "", []);
     private static readonly InterpreterSyntax RSyntax = new("e", [], "", [], ScriptOption: "f");
 
@@ -1227,16 +1249,17 @@ public static class Validation
         ["bun"] = BunSyntax,
         ["php"] = PhpSyntax,
         // Brief T69 Task 4: lua's -i reads stdin after the script (lua.c:326-327, :764-765).
-        ["lua"] = new("ei", [], "l", []),
+        // #491, lua/lua 8cb93bada561 lua.c:309-311: any --name is an error. So it is for osascript and expect, which read their options with getopt.
+        ["lua"] = new("ei", [], "l", []) { ClosedLong = true },
         ["julia"] = JuliaSyntax,
         ["rscript"] = RscriptSyntax,
         ["r"] = RSyntax,
         // Brief T69 Task 4: osascript(1) -i: "Interactive mode: osascript will prompt for one line at a time".
-        ["osascript"] = new("ei", [], "ls", []),
+        ["osascript"] = new("ei", [], "ls", []) { ClosedLong = true },
         // Brief T69 Task 4: expect 5.45.4 (expect5.45.4.tar.gz, sha256 49a7da83...2c34), exp_main_sub.c:703
         // (getopt "+b:c:dD:f:inN-v"): -b takes the command file as -f does (:745-751) and parsing goes on; -i prompts for
         // commands, -D starts the debugger (both read stdin).
-        ["expect"] = new("ciD", [], "", [], ScriptOption: "fb"),
+        ["expect"] = new("ciD", [], "", [], ScriptOption: "fb") { ClosedLong = true },
         ["tclsh"] = TclSyntax,
         ["wish"] = TclSyntax,
         ["jshell"] = JshellSyntax,
@@ -2917,6 +2940,10 @@ public static class Validation
                 // and R's --interactive stops its option loop and runs its console on stdin (system.c:451-453).
                 if (rscript && name is "--file" or "--interactive")
                     return new(program, $"'{program} {name}' reads code from stdin or the terminal, which can transform and print secrets past redaction. {WayOut}");
+                // #491: --default-packages= is Rscript's own (an environment variable for R).
+                if (rscript && !arg.Contains('{') && !RFlags.Contains(arg) && name != "--default-packages"
+                    && !(RValuedLong.Contains(name) && attached is not null && RValue.IsMatch(attached)))
+                    return ROptionRefusal(program, arg);
                 var valuedLong = syntax.ValuedLong.Contains(name, StringComparer.Ordinal);
                 // Brief T69 Tasks 3 and 4: the '=' value, or the next word when the option is valued (a name that isn't
                 // valued never takes the next word).
@@ -3226,7 +3253,7 @@ public static class Validation
     /// <c>-f FILE</c> or <c>--file=FILE</c> (checked as a script: the code-file allow-list and stdin); a plain word is not a
     /// script, so with no script R reads stdin. <c>-e</c> is inline code, and <c>--interactive</c> anywhere before
     /// <c>--args</c> is refused (before the script it stops R's option loop and R reads stdin, :451-453). Nothing after
-    /// <c>--args</c> is R's.
+    /// <c>--args</c> is R's. Any other option must be in <see cref="RFlags"/> or <see cref="RValuedLong"/> (#491).
     /// </summary>
     private static BlockedInvocation? CheckR(string program, List<string> args)
     {
@@ -3245,7 +3272,23 @@ public static class Validation
             var value = arg == "-f" ? (++i < args.Count ? args[i] : "")
                 : arg.StartsWith("--file=", StringComparison.Ordinal) ? arg["--file=".Length..] : null;
             if (value is null)
+            {
+                // #491: the start script splits a word at white space, and any other option must be a known one. A word holding a
+                // placeholder is judged after substitution.
+                if (arg.Contains('{'))
+                    continue;
+                if (arg.Any(char.IsWhiteSpace))
+                    return new(program, $"'{program} {Printable(arg)}': R splits this word at its spaces, and a part can be an option that runs code. Put the script's own arguments after --args. {WayOut}");
+                if (!arg.StartsWith('-') || arg is "-q" or "-s" or "-h" || RFlags.Contains(arg))
+                    continue;
+                var name = arg.Split('=', 2)[0];
+                if (arg != "-g" && !RValuedLong.Contains(name))
+                    return ROptionRefusal(program, arg);
+                var optionValue = name != arg ? arg[(name.Length + 1)..] : ++i < args.Count ? args[i] : "";
+                if (!optionValue.Contains('{') && !RValue.IsMatch(optionValue))
+                    return ROptionRefusal(program, name == arg ? $"{arg} {optionValue}" : arg);
                 continue;
+            }
             if (IsInputPath(value) || value.Trim().Length == 0)
                 return new(program, $"'{program} {Printable(arg)} {Printable(value)}' reads code from stdin or the terminal, which can transform and print secrets past redaction. {WayOut}");
             if (CodeFileRefusal(program, arg.StartsWith("--", StringComparison.Ordinal) ? "--file" : "-f", value) is { } refused)
