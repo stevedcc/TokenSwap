@@ -33,6 +33,7 @@ public sealed class RunEscapedOutputTests : IDisposable
         ["v"] = LF + "hello world",
         ["nb"] = "pass" + (char)0xA0 + "word-99",
         ["ml2"] = "line-one" + LF + LF + "line-two",
+        ["sq"] = "it's-a\"key-7",
     };
 
     private readonly FleetMachine _m = new("run-escaped", SimulatedYubiKeyService.WithKeys(SerialA));
@@ -68,8 +69,8 @@ public sealed class RunEscapedOutputTests : IDisposable
     private static string Spaces(int n) => new(' ', n);
 
     /// <summary>
-    /// A reference decoder written from the brief's grammar (not <c>EscapeView</c>): JSON and YAML double-quoted escapes
-    /// and escaped-break runs, once, over the whole text.
+    /// A reference decoder written from the brief's grammar (not <c>EscapeView</c>): JSON and YAML double-quoted escapes,
+    /// <c>\'</c> and <c>\u{X}</c> (#553), and escaped-break runs, once, over the whole text.
     /// </summary>
     internal static string ReferenceDecode(string s)
     {
@@ -109,13 +110,20 @@ public sealed class RunEscapedOutputTests : IDisposable
             char? simple = d switch
             {
                 '0' => (char)0, 'a' => (char)7, 'b' => (char)8, 't' or '\t' => (char)9, 'n' => (char)10, 'v' => (char)11,
-                'f' => (char)12, 'r' => (char)13, 'e' => (char)27, ' ' => ' ', '"' => '"', '/' => '/', '\\' => '\\',
+                'f' => (char)12, 'r' => (char)13, 'e' => (char)27, ' ' => ' ', '"' => '"', '\'' => '\'', '/' => '/', '\\' => '\\',
                 'N' => (char)0x85, '_' => (char)0xA0, 'L' => (char)0x2028, 'P' => (char)0x2029, _ => null,
             };
             if (simple is { } unit)
             {
                 sb.Append(unit);
                 i += 2;
+                continue;
+            }
+            if (d == 'u' && i + 2 < s.Length && s[i + 2] == '{' && s.IndexOf('}', i) is var close && close - i is > 3 and < 10
+                && s.AsSpan((i + 3)..close).ContainsAnyExcept("0123456789abcdefABCDEF") is false && Convert.ToInt32(s[(i + 3)..close], 16) is <= 0x10FFFF and var braced)
+            {
+                sb.Append(braced >= 0x10000 ? char.ConvertFromUtf32(braced) : ((char)braced).ToString());
+                i = close + 1;
                 continue;
             }
             var digits = d switch { 'x' => 2, 'u' => 4, 'U' => 8, _ => 0 };
@@ -181,6 +189,12 @@ public sealed class RunEscapedOutputTests : IDisposable
         new("R17b", ["ov1", "ov2"], @"o=""\U00000061\U00000062\U00000063\U00000064\U00000065fgh-1-ijklmn""", @"o=""[REDACTED: ov1]"""),
         new("R18", ["w"], @"q=""\\u0041-secret-\u00e9""", @"q=""\\[REDACTED: w]"""),
         new("R19", ["nb"], @"k: ""pass\_word-99""", @"k: ""[REDACTED: nb]"""),
+        // #553: Python's repr and PHP's var_export; Rust's {:?} and other languages' braced escapes; each also inside JSON.
+        new("R21", ["sq"], @"{'k': 'it\'s-a""key-7'}", "{'k': '[REDACTED: sq]'}"),
+        new("R22", ["l2"], @"k=""caf\u{e9}-secret-\u{1f600}""", @"k=""[REDACTED: l2]"""),
+        new("R23", ["l2"], @"k=""caf\u{0000E9}-s\u{65}cret-\u{01F600}""", @"k=""[REDACTED: l2]"""),
+        new("R24", ["sq"], @"j=""{'k': 'it\\'s-a\""key-7'}""", @"j=""{'k': '[REDACTED: sq]'}"""),
+        new("R25", ["l2"], @"j=""caf\\u{e9}-secret-\\u{1f600}""", @"j=""[REDACTED: l2]"""),
         RunRow("R20", ["v"], @"k: \" + LF + LF, 8000, @"hello world""", @"k: \" + LF + @"[REDACTED: v]"""),
         new("N1", ["sv"], @"x=""xab\/cd""", @"x=""xab\/cd""", IsN: true),
         // #539: escapes applied twice are decoded twice; three times stays a limit (N2).
@@ -377,7 +391,7 @@ public sealed class RunEscapedOutputTests : IDisposable
         var (exit, text) = Run(Command("token", Fixtures.Keys));
 
         Assert.True(exit == 0, text);
-        string[] floors = ["raw", "short", @"\u lower", @"\u upper", @"\x", @"\U lower", @"\U upper", "run", "one chunk", "cuts",
+        string[] floors = ["raw", "short", @"\u lower", @"\u upper", @"\x", @"\U lower", @"\U upper", @"\u{}", "run", "one chunk", "cuts",
             "one-character chunks", .. names.Select(n => "value " + n)];
         foreach (var shape in floors)
             Assert.True(uses.GetValueOrDefault(shape) >= 50, $"shape '{shape}' used {uses.GetValueOrDefault(shape)} times, under 50");
@@ -385,7 +399,7 @@ public sealed class RunEscapedOutputTests : IDisposable
 
     private static string? ShortEscape(int c) => c switch
     {
-        '"' => @"\""", '\\' => @"\\", '/' => @"\/", 8 => @"\b", 12 => @"\f", 10 => @"\n", 13 => @"\r", 9 => @"\t", _ => null,
+        '"' => @"\""", '\'' => @"\'", '\\' => @"\\", '/' => @"\/", 8 => @"\b", 12 => @"\f", 10 => @"\n", 13 => @"\r", 9 => @"\t", _ => null,
     };
 
     /// <summary>The generator: per code point one spelling; for long values perhaps one escaped-break run between two.</summary>
@@ -407,7 +421,7 @@ public sealed class RunEscapedOutputTests : IDisposable
                     sb.Append('\\').Append('\n').Append(' ', rng.Next(0, 301));
             }
             var cp = codePoints[i];
-            List<string> options = [@"\u lower", @"\u upper", @"\U lower", @"\U upper"];
+            List<string> options = [@"\u lower", @"\u upper", @"\U lower", @"\U upper", @"\u{}"];
             var printable = cp >= 0x20 && cp != 0x7F && cp != '"' && cp != '\\';
             if (printable) options.Add("raw");
             if (ShortEscape(cp) is not null) options.Add("short");
@@ -422,6 +436,7 @@ public sealed class RunEscapedOutputTests : IDisposable
                 @"\u lower" => string.Concat(units.Select(u => $@"\u{(int)u:x4}")),
                 @"\u upper" => string.Concat(units.Select(u => $@"\u{(int)u:X4}")),
                 @"\x" => $@"\x{cp:x2}",
+                @"\u{}" => $@"\u{{{cp:x}}}",
                 @"\U lower" => $@"\U{cp:x8}",
                 _ => $@"\U{cp:X8}",
             });

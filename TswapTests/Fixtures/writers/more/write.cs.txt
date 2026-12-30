@@ -1,0 +1,29 @@
+// See ../more.py. Prints [[writer, value name, text], ...].
+using System.Text.Json;
+using Newtonsoft.Json;
+using YamlDotNet.Core;
+using YamlDotNet.Serialization;
+using JsonSerializer = System.Text.Json.JsonSerializer;
+
+var values = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(args[0]))!;
+List<string[]> outputs = [];
+foreach (var (name, value) in values)
+{
+    var document = new Dictionary<string, object>
+    {
+        ["a"] = 1, ["k"] = new Dictionary<string, object> { ["in"] = new[] { new Dictionary<string, object> { ["p"] = value, ["q"] = 2 } } }, ["z"] = 3,
+    };
+    void Add(string writer, string text) => outputs.Add([writer, name, text]);
+    foreach (var handling in Enum.GetValues<StringEscapeHandling>())
+    {
+        var settings = new JsonSerializerSettings { StringEscapeHandling = handling };
+        Add($"Newtonsoft.Json, {handling}", JsonConvert.SerializeObject(document, settings));
+        Add($"Newtonsoft.Json, {handling}, indented", JsonConvert.SerializeObject(document, Formatting.Indented, settings));
+    }
+    Add("Newtonsoft.Json twice", JsonConvert.SerializeObject(JsonConvert.SerializeObject(document)));
+    Add("YamlDotNet", new SerializerBuilder().Build().Serialize(document));
+    Add("YamlDotNet, JSON", new SerializerBuilder().JsonCompatible().Build().Serialize(document));
+    foreach (var style in new[] { ScalarStyle.SingleQuoted, ScalarStyle.DoubleQuoted, ScalarStyle.Literal, ScalarStyle.Folded })
+        Add($"YamlDotNet, {style}", new SerializerBuilder().WithDefaultScalarStyle(style).Build().Serialize(document));
+}
+Console.Out.Write(JsonSerializer.Serialize(outputs));
