@@ -143,7 +143,7 @@ public sealed class ScannerEquivalenceTests(ITestOutputHelper output)
     /// Runs the cases of seeds <paramref name="firstSeed"/> on, spread over the processors (each case depends on its seed
     /// only); on a failure, reports the lowest failing seed's.
     /// </summary>
-    private static (int Cases, long Windows) RunCases(int firstSeed, int count, bool vectors, bool extended = false, bool gate = true)
+    private static (int Cases, long Windows) RunCases(int firstSeed, int count, bool vectors, bool extended = false)
     {
         long windows = 0;
         var failures = new System.Collections.Concurrent.ConcurrentBag<(int Seed, Exception Error)>();
@@ -151,7 +151,7 @@ public sealed class ScannerEquivalenceTests(ITestOutputHelper output)
         {
             try
             {
-                Interlocked.Add(ref windows, RunCase(firstSeed + i, vectors, extended, gate));
+                Interlocked.Add(ref windows, RunCase(firstSeed + i, vectors, extended));
             }
             catch (Exception e)
             {
@@ -167,16 +167,16 @@ public sealed class ScannerEquivalenceTests(ITestOutputHelper output)
     }
 
     /// <summary>One case: its vault, mode and text from <paramref name="seed"/>; returns the number of windows compared.</summary>
-    private static int RunCase(int seed, bool vectors, bool extended = false, bool gate = true)
+    private static int RunCase(int seed, bool vectors, bool extended = false)
     {
         var rng = new Random(seed);
         using var keys = Keys(rng);
         var style = (Style)rng.Next(4);
         var (sets, values) = Vault(rng, keys, style, extended);
         var mode = rng.Next(2) == 0 ? ShortValueMatching.Anywhere : ShortValueMatching.WholeToken;
-        var scanner = FingerprintScanner.Build(sets, keys, mode, vectors, gate: gate);
+        var scanner = FingerprintScanner.Build(sets, keys, mode, vectors);
         var reference = ReferenceFingerprintScanner.Build(sets, keys, mode);
-        var context = $"seed {seed} ({style}, {mode}, {values.Count} value versions{(vectors ? "" : ", scalar only")}{(extended ? ", T80's values" : "")}{(gate ? "" : ", gate off")})";
+        var context = $"seed {seed} ({style}, {mode}, {values.Count} value versions{(vectors ? "" : ", scalar only")}{(extended ? ", T80's values" : "")})";
         Assert.True(scanner.MaxRawLength == reference.MaxRawLength, $"{context}: MaxRawLength {scanner.MaxRawLength}, reference {reference.MaxRawLength}");
         Assert.True(scanner.HasValuesWithWhitespace == reference.HasValuesWithWhitespace, $"{context}: HasValuesWithWhitespace differs");
 
@@ -479,17 +479,15 @@ public sealed class ScannerEquivalenceTests(ITestOutputHelper output)
     private static readonly string[] WhiteSpaceUnits = [" ", "\t", "\n", "\r", "\r\n"];
 
     /// <summary>
-    /// Brief T80 (#686), item 1: the generator with the gate's shapes added (values that begin or end in white space of
-    /// every kind, forms with white space put in or left out, values whose stripped forms are equal or hold one another),
-    /// with the gate and without it: the same as the reference.
+    /// Brief T80 (#686): the generator with the gate's shapes added (values that begin or end in white space of every kind,
+    /// forms with white space put in or left out, values whose stripped forms are equal or hold one another): <c>Scan</c> the
+    /// same as the reference.
     /// </summary>
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void RandomGateCases_SameAsReference(bool gate)
+    [Fact]
+    public void RandomGateCases_SameAsReference()
     {
         var watch = Stopwatch.StartNew();
-        var (cases, windows) = RunCases(firstSeed: 80_000_000, count: 3_000, vectors: true, extended: true, gate);
+        var (cases, windows) = RunCases(firstSeed: 80_000_000, count: 3_000, vectors: true, extended: true);
         output.WriteLine($"{cases} cases, {windows} windows, {watch.Elapsed.TotalSeconds:0.0} s");
     }
 
@@ -500,12 +498,107 @@ public sealed class ScannerEquivalenceTests(ITestOutputHelper output)
     {
         var first = Random.Shared.Next(1, int.MaxValue - 100_000);
         output.WriteLine($"first seed {first}");
-        foreach (var (vectors, gate) in new[] { (true, true), (false, true), (true, false) })
+        foreach (var vectors in new[] { true, false })
         {
             var watch = Stopwatch.StartNew();
-            var (cases, windows) = RunCases(first, count: 30_000, vectors, extended: true, gate);
-            output.WriteLine($"vectors {vectors}, gate {gate}: {cases} cases, {windows} windows, {watch.Elapsed.TotalSeconds:0.0} s");
+            var (cases, windows) = RunCases(first, count: 30_000, vectors, extended: true);
+            output.WriteLine($"vectors {vectors}: {cases} cases, {windows} windows, {watch.Elapsed.TotalSeconds:0.0} s");
+            watch.Restart();
+            var (gateCases, texts, answers) = RunGateCases(first, count: 30_000, vectors);
+            output.WriteLine($"vectors {vectors}, MayHold: {gateCases} cases, {texts} texts (No {answers[0]}, Match {answers[1]}, Always {answers[2]}), {watch.Elapsed.TotalSeconds:0.0} s");
         }
+    }
+
+    /// <summary>
+    /// Brief T80 (#686), item 1R: <see cref="FingerprintScanner.MayHold"/> against a reference that looks with
+    /// <c>IndexOf</c> for the stripped text of every spelling of every value with white space (and says
+    /// <see cref="WhiteSpaceGate.Always"/> where a set has an entry of an unknown kind), over the gate generator's vaults and
+    /// texts, whole and random windows of them, with the vector loop and the scalar one: the same answer every time (a
+    /// <see cref="WhiteSpaceGate.Match"/> without the reference's would be a rolling-hash collision; none in these seeds).
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MayHold_RandomGateCases_SameAsReference(bool vectors)
+    {
+        var watch = Stopwatch.StartNew();
+        var (cases, texts, answers) = RunGateCases(firstSeed: 80_100_000, count: 3_000, vectors);
+        output.WriteLine($"{cases} cases, {texts} texts (No {answers[0]}, Match {answers[1]}, Always {answers[2]}), {watch.Elapsed.TotalSeconds:0.0} s");
+        Assert.All(answers, a => Assert.True(a > 0));
+    }
+
+    private static (int Cases, long Texts, long[] Answers) RunGateCases(int firstSeed, int count, bool vectors)
+    {
+        long texts = 0;
+        var answers = new long[3];
+        var failures = new System.Collections.Concurrent.ConcurrentBag<(int Seed, Exception Error)>();
+        Parallel.For(0, count, i =>
+        {
+            try
+            {
+                Interlocked.Add(ref texts, RunGateCase(firstSeed + i, vectors, answers));
+            }
+            catch (Exception e)
+            {
+                failures.Add((firstSeed + i, e));
+            }
+        });
+        if (!failures.IsEmpty)
+        {
+            var first = failures.MinBy(f => f.Seed);
+            throw new Xunit.Sdk.XunitException($"{failures.Count} of {count} cases failed; the first, seed {first.Seed}: {first.Error.Message}");
+        }
+        return (count, texts, answers);
+    }
+
+    /// <summary>One case: a vault and a text of the gate generator; the whole text and ten random windows of it.</summary>
+    private static int RunGateCase(int seed, bool vectors, long[] answers)
+    {
+        var rng = new Random(seed);
+        using var keys = Keys(rng);
+        var style = (Style)rng.Next(4);
+        var (sets, values) = Vault(rng, keys, style, extended: true);
+        var scanner = FingerprintScanner.Build(sets, keys, ShortValueMatching.Anywhere, vectors);
+        var text = Text(rng, style, values, extended: true);
+        var buffer = new ulong[rng.Next(0, 3) * 64];
+        for (var n = 0; n <= 10; n++)
+        {
+            var from = n == 0 ? 0 : rng.Next(text.Length + 1);
+            var length = n == 0 ? text.Length : rng.Next(text.Length - from + 1);
+            var stripped = Stripped(text.Substring(from, length));
+            var expected = ReferenceMayHold(sets, values, stripped);
+            var answer = scanner.MayHold(stripped, ref buffer);
+            Assert.True(expected == answer, $"seed {seed} ({style}{(vectors ? "" : ", scalar only")}), text [{from}, {from + length}): {answer}, reference {expected}");
+            Assert.True(Array.TrueForAll(buffer, h => h == 0), $"seed {seed}: prefix hashes left in the buffer");
+            Interlocked.Increment(ref answers[(int)answer]);
+        }
+        return 11;
+    }
+
+    /// <summary>The text without CR, LF, space and tab.</summary>
+    private static string Stripped(string text) => string.Concat(text.Where(c => !SecretVariants.IsStrippedWhitespace(c)));
+
+    /// <summary>
+    /// The reference: <see cref="WhiteSpaceGate.Always"/> when a set has an entry of a kind this build doesn't know; else
+    /// <see cref="WhiteSpaceGate.Match"/> when the stripped text of a spelling (as stored, NFC, NFD) of a value with white space
+    /// is in <paramref name="stripped"/>; else <see cref="WhiteSpaceGate.No"/>.
+    /// </summary>
+    private static WhiteSpaceGate ReferenceMayHold(List<(string Name, bool IsPrevious, FingerprintSet Set)> sets, List<string> values, string stripped)
+    {
+        if (sets.Exists(s => s.Set.Entries.Any(e => !Enum.IsDefined(e.Kind))))
+            return WhiteSpaceGate.Always;
+        foreach (var stored in values)
+        {
+            // As the set was computed: from the value's UTF-8 bytes (a lone surrogate becomes U+FFFD).
+            var value = Encoding.UTF8.GetString(Encoding.UTF8.GetBytes(stored));
+            foreach (var spelling in new[] { value, value.Normalize(NormalizationForm.FormC), value.Normalize(NormalizationForm.FormD) })
+            {
+                var partner = Stripped(spelling);
+                if (partner.Length > 0 && partner.Length < spelling.Length && stripped.Contains(partner, StringComparison.Ordinal))
+                    return WhiteSpaceGate.Match;
+            }
+        }
+        return WhiteSpaceGate.No;
     }
 
     /// <summary>A value of the gate's shapes: white space of every kind at its start or end, one to four units, around a core with white space.</summary>
@@ -559,8 +652,8 @@ public sealed class ScannerEquivalenceTests(ITestOutputHelper output)
 
     /// <summary>
     /// Brief T80, item 1's fixed rows: values with white space at the edges of windows, after long white space, and found by
-    /// one view only, each whole without a state and streamed with one at chunk sizes 1, 2, 3 and whole; the same hits as the
-    /// reference, with the gate and without it, and every planted value found.
+    /// one view only, each whole without a state and streamed with one at chunk sizes 1, 2, 3 and whole: the same hits as the
+    /// reference, and every planted value found. An entry of an unknown kind leaves the scanner without a gate.
     /// </summary>
     [Theory]
     [MemberData(nameof(GateRows))]
@@ -573,18 +666,17 @@ public sealed class ScannerEquivalenceTests(ITestOutputHelper output)
         if (unknown is not null)
             sets.Add(("unknown-kind", false, new FingerprintSet(SecretVariants.CurrentSetVersion, [Set(unknown, keys).Entries[0] with { Kind = (VariantKind)200 }])));
         var reference = ReferenceFingerprintScanner.Build(sets, keys, ShortValueMatching.Anywhere);
-        foreach (var gate in new[] { true, false })
-        {
-            var scanner = FingerprintScanner.Build(sets, keys, ShortValueMatching.Anywhere, vectors: true, gate: gate);
-            // An entry of an unknown kind leaves the scanner without a gate.
-            Assert.Equal(gate && unknown is null, scanner.HasGate);
-            var context = $"row {row}, gate {gate}";
-            var whole = CompareWhole(scanner, reference, text, context);
-            foreach (var (start, length) in planted)
-                Assert.True(whole.Exists(h => h.Start == start && h.Length == length), $"{context}: no hit at {start} of length {length}");
-            foreach (var chunk in new[] { 1, 2, 3, text.Length })
-                CompareStream(scanner, reference, text, chunk, back: null, new(), new(), context + $", chunk {chunk}");
-        }
+        var scanner = FingerprintScanner.Build(sets, keys, ShortValueMatching.Anywhere, vectors: true);
+        Assert.Equal(unknown is null, scanner.HasGate);
+        var context = $"row {row}";
+        var whole = CompareWhole(scanner, reference, text, context);
+        foreach (var (start, length) in planted)
+            Assert.True(whole.Exists(h => h.Start == start && h.Length == length), $"{context}: no hit at {start} of length {length}");
+        foreach (var chunk in new[] { 1, 2, 3, text.Length })
+            CompareStream(scanner, reference, text, chunk, back: null, new(), new(), context + $", chunk {chunk}");
+        // The gate opens for the row's text: every row plants a value with white space.
+        var buffer = Array.Empty<ulong>();
+        Assert.NotEqual(WhiteSpaceGate.No, scanner.MayHold(Stripped(text), ref buffer));
     }
 
     public static TheoryData<string> GateRows() =>

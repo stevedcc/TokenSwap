@@ -9,11 +9,10 @@ using static TswapTests.RandomText;
 namespace TswapTests;
 
 /// <summary>
-/// Brief T80 (#686), item 1: the scanner's white-space gate. The readings of values with white space (the raw free scan and
-/// the line-break views) run only where the window without CR, LF, space and tab holds such a value's stripped form. These
-/// tests count how often they ran (a counter in the state), check that the stripped window's buffers leave nothing of the
-/// output behind, and stream values that end at a chunk's end through RedactingPty's <see cref="StreamRedactor"/>. That the
-/// hits are the same is <see cref="ScannerEquivalenceTests"/>' to show.
+/// Brief T80 (#686), item 1R: the scanner's white-space gate, <see cref="FingerprintScanner.MayHold"/>, keeps nothing of the
+/// output in the caller's buffer for the prefix hashes; and values that end at a chunk's end streamed through RedactingPty's
+/// <see cref="StreamRedactor"/> (a test of <c>Scan</c>). That its answer is right is
+/// <see cref="ScannerEquivalenceTests.MayHold_RandomGateCases_SameAsReference"/>' to show.
 /// </summary>
 public sealed class WhiteSpaceGateTests
 {
@@ -21,81 +20,57 @@ public sealed class WhiteSpaceGateTests
     private const string Word = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     private const string Base64Alphabet = Word + "+/";
 
-    /// <summary>1 MB of log text without a value, streamed with a state: the readings never run.</summary>
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void Readings_LogTextWithoutAValue_NeverRun(bool crLf)
-    {
-        var rng = new Random(8010);
-        using var keys = FingerprintKeys.Derive(RandomNumberGenerator.GetBytes(32));
-        var values = Values(rng, 200, 16, 64, 10);
-        values.Add("two words");
-        values.Add("tab\tand\nbreak ");
-        var scanner = FingerprintScanner.Build(Sets(values, keys), keys, ShortValueMatching.WholeToken);
-        Assert.True(scanner.HasGate);
-        var text = LogText(rng, 1_000_000);
-        if (crLf)
-            text = text.Replace("\n", "\r\n");
-        var state = new FingerprintScanner.ScanState();
-
-        var hits = Stream(scanner, state, text);
-
-        Assert.Empty(hits);
-        Assert.Equal(0, state.ReadingsRan);
-    }
-
     /// <summary>
-    /// Each value with white space planted in log text, printed as it is, with its line breaks written otherwise, or with its
-    /// white space put in or left out (no hit then): the readings run at least once. A form that differs from the value only
-    /// in its white space is a gate match without a hit, so nobody can confirm the gate's match with an HMAC.
+    /// The caller's buffer for the prefix hashes: grown when short (the old one zeroed), and zero again when
+    /// <see cref="FingerprintScanner.MayHold"/> returns, whatever it answered; what lies beyond the part it used stays the
+    /// caller's.
     /// </summary>
     [Fact]
-    public void Readings_EachPlantedValueWithWhiteSpace_RunAtLeastOnce()
+    public void MayHold_Buffer_GrownTheOldZeroed_NothingLeft()
     {
-        var rng = new Random(8011);
+        var rng = new Random(8013);
         using var keys = FingerprintKeys.Derive(RandomNumberGenerator.GetBytes(32));
-        List<string> values = [.. Values(rng, 20, 16, 64, 3), "two words here", "tab\tand\nbreak ", "\n  indented first", "ends in a break\r\n"];
-        var scanner = FingerprintScanner.Build(Sets(values, keys), keys, ShortValueMatching.WholeToken);
-        Assert.True(scanner.HasGate);
-        foreach (var value in values.Where(v => v.Any(SecretVariants.IsStrippedWhitespace)))
-        {
-            var lf = value.Replace("\r\n", "\n");
-            (string Form, bool Hit)[] forms =
-            [
-                // A CR LF through a PTY's ONLCR: CR CR LF.
-                (value, true), (lf.Replace("\n", "\r\n"), true), (value.Replace("\r\n", "\r\r\n"), true), (lf.Replace('\n', '\r'), true),
-                (lf, true), (Moved(value), false),
-            ];
-            foreach (var (form, hit) in forms)
-            {
-                var text = LogText(rng, 20_000) + " " + form + " " + LogText(rng, 20_000);
-                var state = new FingerprintScanner.ScanState();
-                var hits = Stream(scanner, state, text);
-                var what = $"value of {value.Length} characters, form {Escape(form[..Math.Min(form.Length, 40)])}";
-                Assert.True(state.ReadingsRan >= 1, $"{what}: the readings never ran");
-                if (hit)
-                    Assert.True(hits.Count > 0, $"{what}: not found");
-                else
-                    Assert.Empty(hits);
-            }
-        }
+        var scanner = FingerprintScanner.Build(Sets([.. Values(rng, 30, 16, 64, 2), "abcdef ghijkl"], keys), keys);
+        var hit = LogText(rng, 3000) + "abcdefghijkl" + LogText(rng, 300);
+        var miss = LogText(rng, 3000);
 
-        // The value with one unit of white space moved: left out where it was, put in two characters on.
-        static string Moved(string value)
-        {
-            var at = value.AsSpan().IndexOfAny(" \t\r\n");
-            var without = value.Remove(at, 1);
-            var to = Math.Min(without.Length - 1, at + 2);
-            var put = to < without.Length && without[to] == ' ' ? "\t" : " ";
-            return without.Insert(to, put);
-        }
+        var small = Enumerable.Repeat(7UL, 100).ToArray();
+        var buffer = small;
+        Assert.Equal(WhiteSpaceGate.Match, scanner.MayHold(hit, ref buffer));
+        Assert.NotSame(small, buffer);
+        AssertZero<ulong>(small, "the outgrown buffer");
+        AssertZero<ulong>(buffer, "the grown buffer after a match");
+
+        var large = Enumerable.Repeat(7UL, 10_000).ToArray();
+        buffer = large;
+        Assert.Equal(WhiteSpaceGate.No, scanner.MayHold(miss, ref buffer));
+        Assert.Same(large, buffer);
+        AssertZero<ulong>(large.AsSpan(0, miss.Length + 1), "the part used, after no match");
+        Assert.All(large.AsSpan(miss.Length + 1).ToArray(), h => Assert.Equal(7UL, h));
+    }
+
+    /// <summary>Without values with white space the answer is No without a search; with an entry of an unknown kind, Always.</summary>
+    [Fact]
+    public void MayHold_NoFreeEntries_No_UnknownKind_Always()
+    {
+        var rng = new Random(8014);
+        using var keys = FingerprintKeys.Derive(RandomNumberGenerator.GetBytes(32));
+        var text = LogText(rng, 2000) + "abcdefghijkl";
+        var buffer = Enumerable.Repeat(7UL, 4).ToArray();
+        var plain = FingerprintScanner.Build(Sets(Values(rng, 30, 16, 64, 0), keys), keys);
+        Assert.Equal(WhiteSpaceGate.No, plain.MayHold(text, ref buffer));
+        Assert.Equal(4, buffer.Length); // not searched: not grown
+
+        var unknown = Fingerprinter.Compute(Encoding.UTF8.GetBytes("abcdef ghijkl"), keys).Entries[0] with { Kind = (VariantKind)200 };
+        var withUnknown = FingerprintScanner.Build(
+            [.. Sets([.. Values(rng, 30, 16, 64, 2), "abcdef ghijkl"], keys), ("unknown", false, new FingerprintSet(SecretVariants.CurrentSetVersion, [unknown]))], keys);
+        Assert.Equal(WhiteSpaceGate.Always, withUnknown.MayHold(LogText(rng, 2000), ref buffer));
     }
 
     /// <summary>
     /// A value whose last character ends a 4,096-character chunk, the next beginning with a letter, for each of the views 2 to
-    /// 5, through <see cref="StreamRedactor"/> with enough text before it that it isn't all held: masked, with the gate and
-    /// without it, as the reference masks it.
+    /// 5, through <see cref="StreamRedactor"/> with enough text before it that it isn't all held: masked, as the reference
+    /// masks it.
     /// </summary>
     [Theory]
     [InlineData("abcd\r\nefgh", "abcd\nefgh")]
@@ -125,100 +100,8 @@ public sealed class WhiteSpaceGateTests
         var expected = Redacted(new ReferenceMatcher(ReferenceFingerprintScanner.Build(sets, keys, ShortValueMatching.Anywhere)));
         Assert.DoesNotContain(printed, expected, StringComparison.Ordinal);
         Assert.Contains("[secret-030]", expected, StringComparison.Ordinal);
-        foreach (var gate in new[] { true, false })
-            Assert.Equal(expected, Redacted(new ScannerMatcher(FingerprintScanner.Build(sets, keys, ShortValueMatching.Anywhere, vectors: true, gate: gate))));
-    }
-
-    /// <summary>
-    /// The stripped window's buffers: after a shorter window, after a window of the same length whose stripped text is shorter
-    /// (letters, then as many spaces), and after <c>Clear</c>, nothing of the old text or its hashes is left in them.
-    /// </summary>
-    [Fact]
-    public void StrippedBuffers_ShorterWindowSameLengthAndClear_LeaveNothingOfTheOldText()
-    {
-        using var keys = FingerprintKeys.Derive(RandomNumberGenerator.GetBytes(32));
-        const string Value = "one two\nthree";
-        var scanner = FingerprintScanner.Build([("v", false, Fingerprinter.Compute(Encoding.UTF8.GetBytes(Value), keys))], keys);
-        Assert.True(scanner.HasGate);
-        var rng = new Random(8013);
-        var state = new FingerprintScanner.ScanState();
-        var longWindow = RandomString(rng, 2500, "QZ \n") + " " + Value + " " + RandomString(rng, 2500 - Value.Length - 2, "QZ \n");
-        List<FingerprintHit> hits = [];
-        scanner.Scan(longWindow, hits, state);
-        Assert.Contains(hits, h => h.Name == "v");
-        var stripped = string.Concat(longWindow.Where(c => !SecretVariants.IsStrippedWhitespace(c)));
-        Assert.Equal(stripped, state.StrippedTextBuffer[..stripped.Length].ToString());
-        Assert.True(state.StrippedPrefixBuffer[1..(stripped.Length + 1)].IndexOf(0UL) < 0);
-
-        // The same length, but letters and then as many spaces: the stripped text is shorter.
-        var sameLength = RandomString(rng, 100, "ab") + new string(' ', longWindow.Length - 100);
-        hits.Clear();
-        scanner.Scan(sameLength, hits, state);
-        Assert.Equal(sameLength[..100], state.StrippedTextBuffer[..100].ToString());
-        AssertZero(state.StrippedTextBuffer[100..], "stripped text after a window of the same length");
-        AssertZero(state.StrippedPrefixBuffer[101..], "stripped hashes after a window of the same length");
-
-        var shortWindow = RandomString(rng, 100, "ab ") + " " + Value + " " + RandomString(rng, 50, "ab ");
-        hits.Clear();
-        scanner.Scan(shortWindow, hits, state);
-        Assert.Contains(hits, h => h.Name == "v");
-        var shortStripped = string.Concat(shortWindow.Where(c => !SecretVariants.IsStrippedWhitespace(c)));
-        Assert.Equal(shortStripped, state.StrippedTextBuffer[..shortStripped.Length].ToString());
-        AssertZero(state.StrippedTextBuffer[shortStripped.Length..], "stripped text after a shorter window");
-        AssertZero(state.StrippedPrefixBuffer[(shortStripped.Length + 1)..], "stripped hashes after a shorter window");
-
-        state.Clear();
-        AssertZero(state.StrippedTextBuffer, "stripped text after Clear");
-        AssertZero(state.StrippedPrefixBuffer, "stripped hashes after Clear");
-        Assert.Equal(0, state.GateMatchCount);
-    }
-
-    /// <summary>
-    /// A scan that throws part-way (the scanner's test seam, before an HMAC, so after the stripped window is written): the
-    /// stripped buffers are zero, and the scans after it give a fresh state's hits.
-    /// </summary>
-    [Fact]
-    public void StrippedBuffers_ScanThatThrowsPartWay_LeftZero()
-    {
-        var rng = new Random(8014);
-        using var keys = FingerprintKeys.Derive(RandomNumberGenerator.GetBytes(32));
-        List<string> values = [.. Values(rng, 10, 8, 40, 2), "one two\nthree"];
-        var sets = Sets(values, keys).ToList();
-        var armed = false;
-        var failing = FingerprintScanner.Build(sets, keys, ShortValueMatching.Anywhere, vectors: true, beforeHmac: () =>
-        {
-            if (armed)
-                throw new InvalidOperationException("thrown part-way");
-        });
-        var scanner = FingerprintScanner.Build(sets, keys);
-        // The value in the first window and early in the second, where the armed seam throws before its HMAC.
-        var text = "INFO " + values[^1] + " " + LogText(rng, Chunk) + " " + values[^1] + " " + LogText(rng, 3 * Chunk);
-        var state = new FingerprintScanner.ScanState();
-        var first = text[..Chunk];
-        failing.Scan(first, [], state);
-        var pending = failing.PendingFrom(first, state);
-        Assert.True(state.StrippedTextBuffer.IndexOfAnyExcept('\0') >= 0);
-        var second = first[pending..] + text.Substring(Chunk, Chunk);
-        armed = true;
-        Assert.Throws<InvalidOperationException>(() => failing.Scan(second, [], state));
-        AssertZero(state.StrippedTextBuffer, "stripped text after the throw");
-        AssertZero(state.StrippedPrefixBuffer, "stripped hashes after the throw");
-        Assert.Equal(0, state.GateMatchCount);
-
-        var fresh = new FingerprintScanner.ScanState();
-        var window = second;
-        for (var at = 2 * Chunk; ; at += Chunk)
-        {
-            List<FingerprintHit> hits = [], expected = [];
-            scanner.Scan(window, hits, state);
-            scanner.Scan(window, expected, fresh);
-            Assert.Equal(expected, hits);
-            var next = scanner.PendingFrom(window, state);
-            Assert.Equal(scanner.PendingFrom(window, fresh), next);
-            if (at >= text.Length)
-                break;
-            window = window[next..] + text.Substring(at, Math.Min(Chunk, text.Length - at));
-        }
+        foreach (var vectors in new[] { true, false })
+            Assert.Equal(expected, Redacted(new ScannerMatcher(FingerprintScanner.Build(sets, keys, ShortValueMatching.Anywhere, vectors))));
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────────────

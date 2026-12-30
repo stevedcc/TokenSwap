@@ -149,7 +149,8 @@ public sealed class RunOutputGateThroughputTests(ITestOutputHelper output)
             RandomNumberGenerator.GetBytes(32), TswapCore.Keyring.Stamp.Zero, TswapCore.Keyring.RecordType.Value,
             TswapCore.Keyring.Stamp.Zero, $"secret-{p.Index:0000}", 0, [], Fingerprinter.Compute(Encoding.UTF8.GetBytes(p.Item), keys),
             null, null, [])).ToList();
-        return FingerprintStreamMatcher.For(new VaultMetadata(records, 0, 0, []), keys, null, null, gate);
+        // Brief T80, item 1R: the scanners have no gate to turn off any more; item 3R makes gate off RunOutputMatcher's seam.
+        return FingerprintStreamMatcher.For(new VaultMetadata(records, 0, 0, []), keys);
     }
 
     // ── texts and values, as RunRedactionThroughputTests makes them (copied; that file is not changed) ──────────
