@@ -106,6 +106,12 @@
       addLabels: ['signing-tool'],
     },
     {
+      description: 'The go.mod of a test fixture: its versions are the ones the recorded outputs beside it were made with (TswapTests/Fixtures/writers)',
+      matchManagers: ['gomod'],
+      matchFileNames: ['TswapTests/Fixtures/writers/go/go.mod'],
+      enabled: false,
+    },
+    {
       description: 'Security-critical packages: keys, crypto, the PTY, CBOR (FIDO2 messages), Otp.NET (TOTP codes from a stored seed), YamlDotNet (it parses files holding secrets; the spans that extract records depend on its version). Never automerged: CI cannot run the hardware tests, so the owner decides (a Yubico SDK bump wants the B6 suite on the spare key). KEEP THIS RULE LAST: later packageRules win, so nothing after it may set automerge for these packages.',
       matchDatasources: ['nuget'],
       matchPackageNames: [
