@@ -125,18 +125,21 @@ public sealed class SimulatedHardwareService : IHardwareKeyService, IHardwareEnr
         {
             blob[^1] = _requirePresence ? PresenceFlag : (byte)0; // the test seam (brief T11 decision 5)
             return new HardwareEnrolment(kekSlot,
-                Backend == HardwareBackend.Tpm ? TpmSlotBlob.Wrap(blob, TpmSlotBlob.EccPrimary) : blob);
+                Backend == HardwareBackend.Tpm ? TpmSlotBlob.WrapPinned(blob, SimulatedPrimaryName(), password: false) : blob);
         }
 
         blob[^2] = _requirePresence ? PresenceFlag : (byte)0;
         blob[^1] = NeedsPasswordMarker;
         return new HardwareEnrolment(kekSlot, Backend switch
         {
-            HardwareBackend.Tpm => TpmSlotBlob.Wrap(blob, TpmSlotBlob.EccPrimary | TpmSlotBlob.Password),
+            HardwareBackend.Tpm => TpmSlotBlob.WrapPinned(blob, SimulatedPrimaryName(), password: true),
             HardwareBackend.SecureEnclave => SecureEnclaveSlotBlob.Wrap(blob),
             _ => throw new InvalidOperationException($"The simulated '{Backend.DisplayName}' backend has no password slot blob"),
         });
     }
+
+    /// <summary>#502: a name of the real one's form, fixed per machine key. Unlock doesn't check it: this TPM has no bus.</summary>
+    private byte[] SimulatedPrimaryName() => [0x00, 0x0B, .. SHA256.HashData([.. "simulated primary"u8, .. _machineKey])];
 
     /// <summary>The machine key, or for a password slot <c>HKDF(machineKey || stretched)</c>.</summary>
     private byte[] WrapKey(StretchedPassword? password)

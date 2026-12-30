@@ -907,8 +907,8 @@ public class VaultUnlockerPasswordTests
         Assert.True(TpmSlotBlob.HasHeader(tpmBlob));
         Assert.True(SecureEnclaveSlotBlob.HasHeader(seBlob));
         // Issue #261: a simulated TPM slot has the Linux layout, so the password-free one has a TSTP header too,
-        // with only the ECC-primary bit.
-        Assert.Equal([.. "TSTP"u8, 1, TpmSlotBlob.EccPrimary], plainBlob[..6]);
+        // with the ECC-primary and pinned-name (#502) bits.
+        Assert.Equal([.. "TSTP"u8, 1, TpmSlotBlob.EccPrimary | TpmSlotBlob.PinnedPrimary], plainBlob[..6]);
         // The package is a password-free one plus the simulated "object needs a password" marker.
         Assert.Equal(TpmSlotBlob.Split(plainBlob).Package.Length + 1, TpmSlotBlob.Split(tpmBlob).Package.Length);
     }

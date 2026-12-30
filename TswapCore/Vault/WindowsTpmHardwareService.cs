@@ -72,6 +72,6 @@ public sealed class WindowsTpmHardwareService : TpmHardwareServiceBase, IHardwar
     /// <paramref name="eccPrimary"/> is ignored (issue #261): a Windows package's key is found by the name inside the
     /// package, not by a primary, and Windows never writes the bit.
     /// </remarks>
-    protected override byte[] RecoverKey(byte[] wrapped, bool eccPrimary, StretchedPassword? password) =>
+    protected override byte[] RecoverKey(byte[] wrapped, bool eccPrimary, byte[]? primaryName, StretchedPassword? password) =>
         password is null ? Unwrap(wrapped) : PlatformCryptoProviderInterop.Unwrap(wrapped, password);
 }

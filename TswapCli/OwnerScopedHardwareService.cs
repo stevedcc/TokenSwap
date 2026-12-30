@@ -13,6 +13,10 @@ namespace TswapCli;
 /// <param name="openStore">The command's store, opened on first use (the same one the file I/O uses).</param>
 internal sealed class VaultOwnerScope(Func<IVaultStore> openStore)
 {
+    /// <summary>#502: this machine's pinned TPM primaries, in the store's config folder; null for a store without one.</summary>
+    public TpmPrimaryPins? TpmPrimaryPins(TextWriter? warnings) =>
+        openStore() is IFileVaultStore store ? new(store.ConfigDir, store.Owner, warnings) : null;
+
     /// <summary>
     /// Runs <paramref name="action"/> through <see cref="DirectoryOwnerMatcher.AsOwner{T}"/> on
     /// <c>config.json</c>: <c>AsOwner(path)</c> switches to the owner of <c>path</c>'s nearest existing

@@ -459,6 +459,7 @@ public record ExportFile(string Version, DateTime Created, string Salt, string C
 [JsonSerializable(typeof(KdfParams))]
 [JsonSerializable(typeof(SlotReceiptFile))]
 [JsonSerializable(typeof(Vault.RememberedYubiKeySlotsFile))]
+[JsonSerializable(typeof(Vault.TpmPrimaryPinsFile))]
 [JsonSourceGenerationOptions(WriteIndented = true)]
 public partial class TswapJsonContext : JsonSerializerContext { }
 

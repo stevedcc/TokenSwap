@@ -68,7 +68,7 @@ public static class HardwareSlotKinds
             return HardwareSlotKind.SecureEnclave;
         if (TpmSlotBlob.HasHeader(hwBlob))
         {
-            var (_, flags, package, _) = PasswordBlobHeader.Parse(hwBlob, "TPM", TpmSlotBlob.KnownFlags);
+            var (_, flags, _, package, _) = TpmSlotBlob.Parse(hwBlob);
             if (package is null)
                 return HardwareSlotKind.TpmPlatformNotRecorded;
             if ((flags & TpmSlotBlob.EccPrimary) != 0)

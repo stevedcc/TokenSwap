@@ -102,7 +102,7 @@ public class VaultPasswordEnrolmentTests : IDisposable
     {
         // Goal 4 pin: --no-password and an unattended init with neither flag make the same password-free
         // vault: no vault-password file, a password-free TPM blob of the same size (issue #261: the simulated TPM
-        // writes the Linux layout, a TSTP header with only the ECC-primary bit), and a v1
+        // writes the Linux layout, a TSTP header with the ECC-primary and pinned-name bits), and a v1
         // YubiKey blob of 74 bytes. (The keyrings' bytes differ only by their random keys and ids.)
         var flagged = Machine("no-pw");
         var plain = Machine("plain");
@@ -113,7 +113,7 @@ public class VaultPasswordEnrolmentTests : IDisposable
         {
             Assert.False(File.Exists(VaultPasswordPath(m)));
             Assert.Equal(SlotPasswordKind.None, SlotPassword.Classify(OwnSlot(m)));
-            Assert.Equal([.. "TSTP"u8, 1, TpmSlotBlob.EccPrimary], OwnSlot(m).HwBlob![..6]);
+            Assert.Equal([.. "TSTP"u8, 1, TpmSlotBlob.EccPrimary | TpmSlotBlob.PinnedPrimary], OwnSlot(m).HwBlob![..6]);
         }
         Assert.Equal(OwnSlot(plain).HwBlob!.Length, OwnSlot(flagged).HwBlob!.Length);
         Assert.Equal(plain.Keyring.Slots.Select(s => (s.Kind, s.Wrapped.Length)), flagged.Keyring.Slots.Select(s => (s.Kind, s.Wrapped.Length)));

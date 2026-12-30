@@ -5,13 +5,13 @@ public enum SlotPasswordKind
 {
     /// <summary>
     /// No password: a v1 YubiKey blob, a legacy TPM / Secure Enclave blob, a <c>TSTP</c> header with known flags but
-    /// not bit 0 (<c>0x02</c>, an ECC-primary Linux TPM package), a legacy pair slot or a recovery slot.
+    /// not bit 0 (<c>0x02</c> or <c>0x06</c>, an ECC-primary Linux TPM package), a legacy pair slot or a recovery slot.
     /// </summary>
     None,
 
     /// <summary>
     /// The slot needs the vault password: its blob's flags have bit 0 set and no bit its magic doesn't know (a
-    /// <c>TSYK</c> or <c>TSSE</c> blob <c>0x01</c>; a <c>TSTP</c> blob <c>0x01</c> or <c>0x03</c>).
+    /// <c>TSYK</c> or <c>TSSE</c> blob <c>0x01</c>; a <c>TSTP</c> blob <c>0x01</c>, <c>0x03</c> or <c>0x07</c>).
     /// </summary>
     Password,
 
@@ -27,11 +27,11 @@ public enum SlotPasswordKind
 ///
 /// <list type="bullet">
 /// <item><c>TSYK</c> version 1 → None; <c>TSYK</c> version 2, <c>TSTP</c> version 1, <c>TSSE</c> version 1 by
-/// flags, with the bits each magic knows (<c>TSYK</c> v2 and <c>TSSE</c>: bit 0; <c>TSTP</c>: bits 0 and 1, bit 1 being
-/// "sealed under an ECC P-256 primary", issue #261), the same on every OS: a bit the magic doesn't know →
+/// flags, with the bits each magic knows (<c>TSYK</c> v2 and <c>TSSE</c>: bit 0; <c>TSTP</c>: bits 0 to 2, bit 1 being
+/// "sealed under an ECC P-256 primary", issue #261, and bit 2 "the primary's name comes first", #502), the same on every OS: a bit the magic doesn't know →
 /// NeedsNewerTswap, whatever else is set; else bit 0 → Password; else a known bit → None; <c>0x00</c> → Corrupt. So
-/// <c>TSTP</c> <c>0x02</c> is None, <c>0x03</c> Password and <c>0x04</c>–<c>0x06</c> NeedsNewerTswap; <c>TSSE</c>
-/// <c>0x02</c> is NeedsNewerTswap.</item>
+/// <c>TSTP</c> <c>0x02</c> and <c>0x06</c> are None, <c>0x03</c> and <c>0x07</c> Password, <c>0x04</c> and <c>0x05</c> (bit 2
+/// without bit 1) Corrupt and <c>0x08</c> NeedsNewerTswap; <c>TSSE</c> <c>0x02</c> is NeedsNewerTswap.</item>
 /// <item><c>TSYK</c> version 3 (a FIDO2 slot, <see cref="Fido2SlotBlob"/>) by its always-present flags byte: <c>0x01</c> →
 /// Password, <c>0x00</c> → None; its other checks are <see cref="Fido2SlotBlob.Decode"/>'s (FIDO2 plan, task 2).</item>
 /// <item>A higher version → NeedsNewerTswap; a known magic that is truncated or has trailing bytes → Corrupt.</item>
@@ -80,7 +80,7 @@ public static class SlotPassword
         }
         if (TpmSlotBlob.HasHeader(hwBlob))
         {
-            var (kind, _, _, error) = PasswordBlobHeader.Parse(hwBlob, "TPM", TpmSlotBlob.KnownFlags);
+            var (kind, _, _, _, error) = TpmSlotBlob.Parse(hwBlob);
             return (kind, error);
         }
         if (SecureEnclaveSlotBlob.HasHeader(hwBlob))

@@ -92,7 +92,7 @@ public sealed class LinuxTpmEccPrimaryTests(ITestOutputHelper output)
         IHardwareEnrolmentService enrolment = new LinuxTpmHardwareService();
         var (kek, hwBlob) = enrolment.Enrol(password: null);
 
-        Assert.Equal([.. "TSTP"u8, 1, TpmSlotBlob.EccPrimary], hwBlob[..6]);
+        Assert.Equal([.. "TSTP"u8, 1, TpmSlotBlob.EccPrimary | TpmSlotBlob.PinnedPrimary], hwBlob[..6]);
         Assert.Equal(kek, new LinuxTpmHardwareService().Unlock(ConfigWith(hwBlob), _ => 0,
             () => throw new InvalidOperationException("a password-free slot must not ask for the password")));
     }
@@ -107,7 +107,7 @@ public sealed class LinuxTpmEccPrimaryTests(ITestOutputHelper output)
 
         var recovered = new LinuxTpmHardwareService().Unlock(ConfigWith(hwBlob), _ => 0, () => { provided++; return password.Clone(); });
 
-        Assert.Equal([.. "TSTP"u8, 1, TpmSlotBlob.EccPrimary | TpmSlotBlob.Password], hwBlob[..6]);
+        Assert.Equal([.. "TSTP"u8, 1, TpmSlotBlob.EccPrimary | TpmSlotBlob.PinnedPrimary | TpmSlotBlob.Password], hwBlob[..6]);
         Assert.Equal(kek, recovered);
         Assert.Equal(1, provided);
     }

@@ -1123,6 +1123,11 @@ Setting the password up, and the agent that holds it: [vault-password-and-agent.
   (`tpm2_changeauth -c lockout file:-`, as root, with the new lockout password on stdin, sets one,
   and affects every program that uses the TPM; `file:-` keeps the password out of the process list
   and shell history, where an argument would show it).
+- **Linux: something between tswap and a discrete TPM.** Since 0.3.4 a recording of the TPM's bus shows neither the vault
+  password nor the key. Since 0.4.1 a device that answers in the TPM's place is refused too: a new slot holds the name of the
+  TPM's primary key, and for older slots this machine records it in `tpm-primary.json` beside `config.json` at their first
+  unlock. A device that was there before that is not noticed
+  ([details](design/hardware-backends.md#linux-tpm-the-primarys-name-502)).
 - **Linux: which TPM.** tswap uses the TPM device (`/dev/tpmrm0`, else `/dev/tpm0`) and never falls back to a
   simulator's socket. A `TPM2TOOLS_TCTI` in your environment is still followed, so if it names a simulator or another
   non-device transport, tswap warns that keys sealed through it are not protected by this machine's TPM

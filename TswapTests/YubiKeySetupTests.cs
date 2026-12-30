@@ -333,7 +333,7 @@ public sealed partial class YubiKeySetupTests : IDisposable
         // Issue #261: a Linux TPM slot sealed under the ECC primary, with or without the password, is a way in.
         { "TSTP ECC-primary header", TpmSlotBlob.Wrap(LegacyPackage(), TpmSlotBlob.EccPrimary), true },
         { "TSTP ECC-primary password header", TpmSlotBlob.Wrap(LegacyPackage(), TpmSlotBlob.EccPrimary | TpmSlotBlob.Password), true },
-        { "TSTP header with an unknown flag (needs a newer tswap)", WithFlags(TpmSlotBlob.Wrap(LegacyPackage(), TpmSlotBlob.Password), 0x04), false },
+        { "TSTP header with an unknown flag (needs a newer tswap)", WithFlags(TpmSlotBlob.Wrap(LegacyPackage(), TpmSlotBlob.Password), 0x08), false },
         { "TSTP header without the password flag (corrupt)", WithFlags(TpmSlotBlob.Wrap(LegacyPackage(), TpmSlotBlob.Password), 0x00), false },
         { "TSSE header with unknown flags (needs a newer tswap)", WithFlags(SecureEnclaveSlotBlob.Wrap(LegacyPackage()), 0x03), false },
         { "unknown magic", "TSFD"u8.ToArray().Concat(RandomNumberGenerator.GetBytes(40)).ToArray(), false },

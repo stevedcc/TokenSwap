@@ -43,17 +43,18 @@ public abstract class TpmHardwareServiceBase : IHardwareKeyService
         // Brief T17: a password slot's blob carries the TSTP header; the provider is called only then. Issue #261: the
         // header's ECC bit says which primary a Linux package was sealed under; RecoverKey gets it as is.
         var (needsPassword, eccPrimary, package) = TpmSlotBlob.Split(sealedBlob);
+        var primaryName = TpmSlotBlob.PrimaryName(sealedBlob);
         byte[] key;
         if (needsPassword)
         {
             if (password is null)
                 throw new VaultPasswordUnavailableException(VaultPasswordMessages.NoTerminal);
             using var stretched = password();
-            key = RecoverKey(package, eccPrimary, stretched);
+            key = RecoverKey(package, eccPrimary, primaryName, stretched);
         }
         else
         {
-            key = RecoverKey(package, eccPrimary, null);
+            key = RecoverKey(package, eccPrimary, primaryName, null);
         }
         // RecoverKey is a generic primitive (Phase 6 will use it for Shamir shares of varying
         // size too — see docs/design/multi-machine-keying.md), so it doesn't itself enforce a length. This
@@ -76,6 +77,7 @@ public abstract class TpmHardwareServiceBase : IHardwareKeyService
     /// <remarks>Brief T17: <paramref name="password"/> is the stretched vault password of a password slot
     /// (the <c>TSTP</c> header already removed from <paramref name="wrapped"/>), null for a password-free one.
     /// Issue #261: <paramref name="eccPrimary"/> is the header's bit 1, false for a header-less blob; the Linux
-    /// backend rebuilds the ECC P-256 primary when it is set and the RSA-2048 one otherwise.</remarks>
-    protected abstract byte[] RecoverKey(byte[] wrapped, bool eccPrimary, StretchedPassword? password);
+    /// backend rebuilds the ECC P-256 primary when it is set and the RSA-2048 one otherwise.
+    /// #502: <paramref name="primaryName"/> is the primary's name the slot pins, null when it pins none (Linux only).</remarks>
+    protected abstract byte[] RecoverKey(byte[] wrapped, bool eccPrimary, byte[]? primaryName, StretchedPassword? password);
 }

@@ -109,7 +109,7 @@ public class SlotRequestPendingConfigTests : IDisposable
     [Fact]
     public void TpmRequest_WritesThesePendingFields()
     {
-        Assert.Equal(Expected("false", "system", "tpm", hwBlobBytes: 67, NothingAcknowledged), Request(Machine(tpm: Chip()), "", "--tpm"));
+        Assert.Equal(Expected("false", "system", "tpm", hwBlobBytes: 101, NothingAcknowledged), Request(Machine(tpm: Chip()), "", "--tpm"));
     }
 
     [Theory]
@@ -135,7 +135,7 @@ public class SlotRequestPendingConfigTests : IDisposable
         var shape = Request(joiner, Password + "\n", flags);
 
         Assert.Equal(
-            tpm ? Expected("false", "system", "tpm", hwBlobBytes: 68, NothingAcknowledged, password: true)
+            tpm ? Expected("false", "system", "tpm", hwBlobBytes: 102, NothingAcknowledged, password: true)
                 : Expected("true", "system", backend: null, hwBlobBytes: 75, TouchAcknowledged, password: true),
             shape);
         Assert.Equal(File.ReadAllBytes(PasswordVaultTestSupport.VaultPasswordPath(approver)), Convert.FromBase64String(joiner.Config.PendingVaultPassword!));
@@ -156,7 +156,7 @@ public class SlotRequestPendingConfigTests : IDisposable
         var shape = Request(m, "yes\n", tpm ? ["--tpm"] : []);
 
         Assert.Equal(
-            tpm ? Expected("false", "system", "tpm", hwBlobBytes: 67, NothingAcknowledged, kept: old)
+            tpm ? Expected("false", "system", "tpm", hwBlobBytes: 101, NothingAcknowledged, kept: old)
                 : Expected("true", "system", backend: null, hwBlobBytes: 74, TouchAcknowledged, kept: old),
             shape);
         Assert.Equal(before, File.ReadAllText(Assert.Single(m.Backups)));

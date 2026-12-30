@@ -654,10 +654,11 @@ with the same attributes and auth either way; only the parent's key type changes
 TPM profile requires both RSA-2048 and P-256.
 
 **The flag.** A new Linux TPM slot's blob always has the `TSTP` header, with flags bit 1 (`0x02`,
-`TpmSlotBlob.EccPrimary`) set: `0x02` without the vault password, `0x03` with it. A legacy package (no
+`TpmSlotBlob.EccPrimary`) set: `0x02` without the vault password, `0x03` with it (since 0.4.1 `0x06` and
+`0x07`, with the primary's name: ["The primary's name"](#linux-tpm-the-primarys-name-502)). A legacy package (no
 header) and `TSTP 0x01` mean RSA-2048, as before; `TpmHardwareServiceBase` passes the bit to the
 backend, and `Tpm2ToolsInterop.Unseal(package, eccPrimary, …)` rebuilds the primary it names. The
-known flags are per magic and the same on every OS: `TSTP` knows bits 0 and 1, `TSSE` only bit 0. A
+known flags are per magic and the same on every OS: `TSTP` knows bits 0 to 2, `TSSE` only bit 0. A
 bit the magic doesn't know is "needs a newer tswap" whatever else is set (checked first, as v0.2.0
 does); else bit 0 is a password slot; else a known bit is password-free; `0x00` is corrupt. So
 `TSTP 0x02` lists as password-free on Windows and macOS too, and `TSSE 0x02` needs a newer tswap.
@@ -1180,8 +1181,8 @@ are `TPM2TOOLS_TCTI` and `TPM2TOOLS_ENABLE_ERRATA`; 5.8's `-z/--pwd-session` is 
 
 **Threat model and what stays open.** The fix answers a passive capture of the TPM bus.
 - **An active interposer** that replaces the primary's public key in the `TPM2_CreatePrimary` response would learn the
-  salt. Pinning the primary's name in the slot at enrolment and checking it before salting is a follow-up (0.4; a slot
-  format change).
+  salt. Since 0.4.1 the primary's name is pinned and checked before salting
+  ([#502](#linux-tpm-the-primarys-name-502)).
 - **Not run:** tpm2-abrmd, a raw `/dev/tpm0`, and any TPM but the two above (AMD fTPM included); a bus capture or
   `TSS2_LOG=tcti+trace` dump of the merged build (the traced dumps above are from the design-time run); a slot on the
   RSA-2048 primary (made before v0.3.0) through the session on real hardware (swtpm only); and opening the router's own
@@ -1192,6 +1193,38 @@ are `TPM2TOOLS_TCTI` and `TPM2TOOLS_ENABLE_ERRATA`; 5.8's `-z/--pwd-session` is 
 - **Session-slot exhaustion.** Leaked or concurrent sessions can use up the TPM's session slots
   (`TPM_PT_ACTIVE_SESSIONS_MAX`, 64 on the SLB 9665; the specification's minimum of loaded sessions is 3); the start
   then fails with the session-slots message. Concurrent tswap processes each use their own session and flush only it.
+
+### Linux TPM: the primary's name (#502)
+
+The session above is salted to the storage primary's public key, which tswap has from the TPM's answer to
+`TPM2_CreatePrimary`. A device on the bus that puts its own key into that answer gets the salt, so the session protects
+nothing against it. Since 0.4.1 tswap knows which key to expect.
+
+**The name.** One TPM derives the same primary from the same template every time, so the key's TPM name (`000b` and the
+SHA-256 of its public area, 34 bytes) identifies it until the TPM is cleared. tswap computes it from the key that
+`tpm2_createprimary` prints and the pinned template: that is the public area it received and wrote to the context file the
+session is salted to. `tpm2_readpublic` would ask the TPM again, over the same bus, and a device could let the honest answer
+through. The check comes right after `tpm2_createprimary`: before a session starts, the package is loaded or an auth is sent.
+
+**New slots** hold the name: `TSTP` flags bit 2 (`0x04`, `TpmSlotBlob.PinnedPrimary`), only together with bit 1, with the
+34 bytes between the header and the package. A tswap before 0.4.1 says such a slot needs a newer tswap.
+
+**Slots from before 0.4.1** stay as they are. A slot never changes once written: other machines remember the slots they saw
+and report a changed one as tampering, and two copies of a synced vault are merged by that rule. So this machine keeps the
+names of its own older slots in `tpm-primary.json` beside `config.json` (`TpmPrimaryPins`), each under the SHA-256 of the slot's
+package, written after the slot's first successful unlock. A damaged file is reported and the slot is pinned again.
+
+| Slot | Name matches | Another name | tpm2-tools' output unreadable |
+|---|---|---|---|
+| new, or older and pinned | opens | refused; names both causes: the TPM was cleared or replaced, or something answers for it | refused |
+| older, not pinned yet | - | opens, and is pinned | opens with a note |
+| being made | - | - | refused, nothing sealed |
+
+**What stays open.** It is trust on first use: a device already on the bus when a slot is made, or at an older slot's first
+unlock with 0.4.1, is what gets pinned. Someone who can also write this machine's files can take the pin away: delete
+`tpm-primary.json`, or replace a new slot's blob with one without the name, which this machine then reports as a changed slot
+only after the unlock. A device on the bus can still stop the TPM from working. Tested on swtpm only (`LinuxTpmPrimaryPinTests`
+compares the computed name with `tpm2_readpublic -n` for both templates), with tpm2-tools 5.7's output.
 
 ### Windows TPM: `PCP_USAGEAUTH` at creation and at use
 

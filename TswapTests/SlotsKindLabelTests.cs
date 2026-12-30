@@ -245,7 +245,7 @@ public class SlotsKindLabelTests
     {
         // Round-2 review (GLM Minor 2): the new note points at a row that says "this machine's TPM"; an own slot that
         // is corrupt or needs a newer tswap prints its mark instead, so the old note stays.
-        foreach (var flags in new byte[] { 0x00, 0x04 })
+        foreach (var flags in new byte[] { 0x00, 0x08 })
         {
             var (config, _) = Vault(HardwareBackend.Tpm, 0, false, [.. "TSTP"u8, 1, flags, .. Unrecognised()], LinuxPackage());
 
