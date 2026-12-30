@@ -58,6 +58,12 @@ namespace TswapCli;
 /// begins in, kept as <see cref="EscapeContext.Heads"/>.
 /// </para>
 /// <para>
+/// #690: URL encoding (<see cref="UrlView"/>), undone once and twice in the raw window and in every view decoded from escapes
+/// (<see cref="FindUrlEncoded"/>), so for every value the scanners know. <c>+</c> as a space is a reading of its own, asked of the gate.
+/// It has no state: a window begins where a value may, so never inside its first character's <c>%XX</c>, unless a release
+/// printed a part of that.
+/// </para>
+/// <para>
 /// Brief T80 (#686): the white-space gate. The folded and block readings (<see cref="FindFolded"/>, <see cref="FindInBlocks"/>)
 /// change nothing but white space (but for a doubled quote), so a value they find that the raw text doesn't hold has white
 /// space, and its stripped partner stands in one piece in the window without CR, LF, space and tab. Before building them the
@@ -108,7 +114,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
 
     /// <summary>#671: two for each of the <see cref="FoldSources"/> (its view, decoded once and twice), one for their other start states.</summary>
     private const int FirstFoldedEscapeOrdinal = 2 * UnpairedOrdinal, FoldSources = 4, OtherFoldedEscapeOrdinal = FirstFoldedEscapeOrdinal + 2 * FoldSources,
-        FirstBlockOrdinal = OtherFoldedEscapeOrdinal + 1, BlockOrdinals = 16, FirstDecodedOrdinal = FirstBlockOrdinal + BlockOrdinals;
+        UrlOrdinal = OtherFoldedEscapeOrdinal + 1, FirstBlockOrdinal = UrlOrdinal + 1, BlockOrdinals = 16, FirstDecodedOrdinal = FirstBlockOrdinal + BlockOrdinals;
     private readonly ThreadLocal<EscapeContext> _escape = new(() => new(), trackAllValues: true);
 
     private RunOutputMatcher(FingerprintStreamMatcher raw, IReadOnlyList<StreamReplacement> longForms, int maxStartStates, bool mergeHeads,
@@ -168,6 +174,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
         var gate = Gate.Unasked;
         FindFolded(window, matches, ref gate);
         var context = _escape.Value!;
+        FindUrlEncoded(window, matches);
         var heads = CandidateHeads(context, window);
         // Brief T80, item 4: what a block in the window holds doesn't depend on how many blank lines stood before it (a hit that
         // begins in them isn't reported), so one head of each range is read. Item 5: a head is written out only for a window
@@ -228,6 +235,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
                     {
                         Report(view.AsSpan(0, n), ordinal, rawStart, rawEnd, clamp);
                         FindFoldedView(view.AsSpan(0, n), rawStart, rawEnd, clamp, hits, reported, matches);
+                        FindUrlEncoded(view.AsSpan(0, n), rawStart, rawEnd, clamp, hits, reported, matches);
                     }
                     if (state.Inner == EscapeState.Start && !EscapeView.HoldsEscape(view.AsSpan(0, n)))
                     {
@@ -280,6 +288,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
                 }
                 Report(text.AsSpan(0, n), ordinal, start, end, record.Clamp);
                 FindFoldedView(text.AsSpan(0, n), start, end, record.Clamp, hits, reported, matches);
+                FindUrlEncoded(text.AsSpan(0, n), start, end, record.Clamp, hits, reported, matches);
                 return allInner;
             }
             finally
@@ -381,6 +390,76 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
             fold.MapThrough(rawStart, rawEnd, n);
             ReportHits(fold.Text.AsSpan(0, n), OtherFoldedEscapeOrdinal, fold.Start, fold.End, clamp, hits, reported, matches);
         }
+    }
+
+    /// <summary>Whether a reading of <paramref name="text"/> with URL encoding undone can differ from it: with <paramref name="plus"/>, by a <c>+</c> as a space.</summary>
+    private bool HoldsUrlEncoding(ReadOnlySpan<char> text, bool plus) => plus ? _folds && text.Contains('+') : UrlView.HoldsEncoded(text);
+
+    /// <summary>#690: the values that stand URL-encoded in <paramref name="window"/> itself.</summary>
+    private void FindUrlEncoded(ReadOnlySpan<char> window, ICollection<StreamMatch> matches)
+    {
+        if (!HoldsUrlEncoding(window, plus: false) && !HoldsUrlEncoding(window, plus: true))
+            return;
+        var context = _escape.Value!;
+        var (hits, reported) = (context.Hits, context.Reported);
+        reported.Clear();
+        using var itself = new PooledView(window.Length);
+        for (var i = 0; i < window.Length; i++)
+            (itself.Start[i], itself.End[i]) = (i, i + 1);
+        try
+        {
+            FindUrlEncoded(window, itself.Start, itself.End, clamp: false, hits, reported, matches);
+        }
+        finally
+        {
+            hits.Clear();
+            reported.Clear();
+        }
+    }
+
+    /// <summary>
+    /// #690: the values in <paramref name="text"/> with URL encoding undone once and, where that holds some again, twice (a URL
+    /// that is a parameter of another), each mapped to the raw text by <paramref name="rawStart"/> and <paramref name="rawEnd"/>. A
+    /// hit without an encoded character counts too: for a short value what stands beside it decides (<c>%3Dab12%26</c>).
+    /// </summary>
+    private void FindUrlEncoded(ReadOnlySpan<char> text, int[] rawStart, int[] rawEnd, bool clamp, List<StreamMatch> hits,
+        HashSet<(int Start, int Length, string Label)> reported, ICollection<StreamMatch> matches, bool again = false)
+    {
+        foreach (var plus in (ReadOnlySpan<bool>)[false, true])
+        {
+            if (!HoldsUrlEncoding(text, plus))
+                continue;
+            using var decoded = new PooledView(text.Length);
+            var view = decoded.Text.AsSpan(0, UrlView.Decode(text, plus, decoded.Text, decoded.Start, decoded.End, out _));
+            if (plus && _whiteSpaceGate && !MayHold(view))
+                continue; // it adds only spaces to the other reading
+            decoded.MapThrough(rawStart, rawEnd, view.Length);
+            ReportHits(view, UrlOrdinal, decoded.Start, decoded.End, clamp, hits, reported, matches);
+            // What is encoded twice holds no + of its own: one reading of it is enough.
+            if (!again && !plus)
+                FindUrlEncoded(view, decoded.Start, decoded.End, clamp, hits, reported, matches, again: true);
+        }
+    }
+
+    /// <summary>#690: where a value that is URL-encoded may have begun that <paramref name="text"/> doesn't hold whole, as an index into it.</summary>
+    private int UrlEncodedPendingFrom(ReadOnlySpan<char> text, bool again = false)
+    {
+        var pending = text.Length;
+        foreach (var plus in (ReadOnlySpan<bool>)[false, true])
+        {
+            if (!HoldsUrlEncoding(text, plus))
+                continue;
+            using var decoded = new PooledView(text.Length);
+            var m = UrlView.Decode(text, plus, decoded.Text, decoded.Start, decoded.End, out var incompleteFrom);
+            while (m > 0 && decoded.Start[m - 1] >= incompleteFrom)
+                m--;
+            var view = decoded.Text.AsSpan(0, m);
+            var q = Math.Min(_copy.PendingFrom(view, UrlOrdinal), _forms.PendingFrom(view));
+            if (!again && !plus)
+                q = Math.Min(q, UrlEncodedPendingFrom(view, again: true));
+            pending = Math.Min(pending, q >= m ? incompleteFrom : decoded.Start[q]);
+        }
+        return pending;
     }
 
     /// <summary>
@@ -598,7 +677,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
     public int PendingFrom(ReadOnlySpan<char> window)
     {
         var rawPending = _raw.PendingFrom(window);
-        var pending = Math.Min(rawPending, FoldedPendingFrom(window));
+        var pending = Math.Min(Math.Min(rawPending, FoldedPendingFrom(window)), UrlEncodedPendingFrom(window));
         var context = _escape.Value!;
         var known = context.Has && window.SequenceEqual(context.Text);
         if (!known)
@@ -642,6 +721,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
                 var q = Math.Min(_copy.PendingFrom(view.AsSpan(0, m), FirstDecodedOrdinal + 2 * index), _forms.PendingFrom(view.AsSpan(0, m)));
                 if (MayFoldDecoded(view.AsSpan(0, m), rawStart, rawEnd))
                     q = Math.Min(q, FoldedPendingFrom(view.AsSpan(0, m), decoded: true)); // #675
+                q = Math.Min(q, UrlEncodedPendingFrom(view.AsSpan(0, m))); // #690
                 if (state.Inner != EscapeState.Start || EscapeView.HoldsEscape(view.AsSpan(0, m)))
                 {
                     if (!known && !innerMerge && MayMerge(view.AsSpan(0, m), state.Inner))
@@ -1210,6 +1290,7 @@ internal sealed class RunOutputMatcher : IStreamMatcher, IDisposable
                 }
                 if (MayFoldDecoded(text.AsSpan(0, m), raw.Start, raw.End))
                     q = Math.Min(q, FoldedPendingFrom(text.AsSpan(0, m), decoded: true));
+                q = Math.Min(q, UrlEncodedPendingFrom(text.AsSpan(0, m)));
             }
             return q >= m ? incompleteFrom : Math.Max(start[q], 0);
         }

@@ -100,6 +100,7 @@ since 0.3.3, a lone `\r`, in any mix); a value whose own breaks are mixed is fou
 Since 0.4.1 `redact` also masks a value spelled with JSON escapes or YAML's double-quoted ones (`\"`, `\n`, `\x61`,
 `\u0061`, a surrogate pair, a backslash at a line's end), and with `\'` or `\u{61}`, in any file. It decodes once: a value inside a JSON string
 inside another JSON string stays, and so does one YAML folds over lines or writes with doubled single quotes.
+It masks a URL-encoded value too (`%2F`, `+` for a space), encoded once or twice.
 
 `redact` also masks a value that looks like a credential it doesn't know (a keyword such as
 `password`, `token`, `secret` or `key`, then `:` or `=`, then 12 or more characters) as
@@ -512,7 +513,7 @@ seen state, a missing vault id in `config.json`, the seen keyring, and file mode
 - A value whose white space differs from the file's (a one-line value wrapped over lines, a multi-line value written on
   one line) is found in YAML and JSON scalars, but elsewhere only where the file's text equals the stored value's
   white-space-stripped form exactly.
-- No URL (percent) encoding, hex or other encoding beyond the matcher's variants (base64, base64url, white space
+- No URL (percent) encoding (`run` and `redact` read it, `check` doesn't), hex or other encoding beyond the matcher's variants (base64, base64url, white space
   stripped, NFC/NFD, line-ending forms).
 - Records fingerprinted by an older variant set are matched with the variants they have (a note says so, and the run
   can still exit 0): `sudo tswap vault reindex` adds the rest.

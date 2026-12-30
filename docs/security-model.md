@@ -377,7 +377,8 @@ lines or indents, and its doubled single quotes; see Limits, "Escaped output" an
 | Any other vault value, current or previous, burned included, and since 0.3.3 a value a merge set aside (labelled `x:discarded`; one another secret also holds is labelled with that secret): verbatim, whitespace-stripped, base64 padded, base64url unpadded | yes¹ (a value made only of whitespace: when it arrives in one read, see below) |
 | … base64url with padding | the unpadded core¹; the `=` stay visible |
 | … JSON- or YAML-escaped (any mix of JSON's and YAML's double-quoted escapes, either hex case, surrogate pairs, YAML's escaped line breaks, `\'` and `\u{1b}`), for `run`'s own values and every fingerprinted value | yes¹ |
-| … base64 with its padding removed; wrapped base64; URL or hex encodings; escapes applied three times or more; inside a larger base64 blob | no (a later variant-set version) |
+| … URL-encoded, once or twice (`%XX` in either case, `+` for a space, any mix of encoded and plain characters), for `run`'s own values and every fingerprinted value | yes¹ (since 0.4.1) |
+| … base64 with its padding removed; wrapped base64; hex encodings; escapes applied three times or more; inside a larger base64 blob | no (a later variant-set version) |
 | … multi-line, through a pipe (line breaks as stored, or all written as `\n`, `\r\n` or a lone `\r`; a value whose own breaks are all one kind is found whatever the output's mix) or a PTY (`\n` printed as `\r\n`), except a value made only of whitespace (see Limits) | yes¹ |
 | Records not fully fingerprinted, or unreadable | no; warned before and after the child |
 | A secret added while the child runs | no (the matcher is built at the start) |
@@ -449,6 +450,12 @@ Limits:
   may begin a value: a value of several thousand characters with every one escaped twice, or, when a value holds
   hundreds of spaces or line breaks, as many folded lines with very long indentation. When a masked span covers two overlapping values, its label is
   the one whose printed spelling is longer.
+- **URL-encoded output** (since 0.4.1, #690). `run` and `redact` undo URL encoding in the output before matching, and do it
+  again where the result still holds some (a URL that is a parameter of another), also inside JSON or YAML escapes. `+` is read
+  both ways, as itself and as a space. Bytes that aren't UTF-8 (`%E9` alone) are left as they are. What stands beside a
+  short value is read decoded: `ab12` is masked in `%3Dab12%26`. Not found: URL encoding applied three times, and
+  escapes or folded lines that are themselves URL-encoded. When a prompt release falls inside the encoded character just before
+  a short value (`%`, then `3Dab12`), the value shows; inside a value's own first encoded character, the rest of the value shows.
 - **YAML's plain and block text** (since 0.4.1, #543). `run` also finds a value a YAML writer folded over lines (plain,
   quoted and `>` text), indented in a `|` block (a PEM key), or wrote with each `'` doubled. It reads a line break with
   indentation after it both ways: as a space (or one line break less; white space before
