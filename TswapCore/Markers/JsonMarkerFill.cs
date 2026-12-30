@@ -180,6 +180,39 @@ internal static class JsonMarkerFill
         }
     }
 
+    /// <summary>
+    /// #500: every string of <paramref name="content"/> (property names included; the value null when it can't be decoded)
+    /// with its span in characters, quotes included, in file order; or null and the <paramref name="problem"/> when the
+    /// fill couldn't read the text.
+    /// </summary>
+    internal static List<(int Start, int End, bool IsKey, string? Value)>? ReadStrings(string content, out string problem)
+    {
+        problem = "";
+        if (content.Length > MarkerFill.MaxLength)
+            problem = "it is larger than 4 MiB";
+        else if (UnicodeText.FindLoneSurrogate(content) is not null)
+            problem = "it holds a lone surrogate";
+        if (problem.Length > 0)
+            return null;
+        var read = Read(content);
+        if (read.Failure is { } failure)
+        {
+            problem = (failure.Reason == "too-deep" ? "it nests deeper than 64 levels" : "it isn't valid JSON")
+                      + (failure.Line is { } line ? $", line {line}" : "");
+            return null;
+        }
+        return [.. Spans(content, read).Where(static s => s.Scalar is not null)
+            .Select(static s => (s.Start, s.End, s.Scalar!.IsKey, s.Scalar.Value))];
+    }
+
+    /// <summary>#500: steps 0 to 2 of <see cref="Fill"/> alone: throws what it would throw for the text's markers, looking nothing up.</summary>
+    internal static void CheckMarkers(string content)
+    {
+        if (content.Length > MarkerFill.MaxLength)
+            throw new TswapException(MarkerFill.SizeText);
+        JudgeAll(content, Spans(content, Read(content)));
+    }
+
     private static string Unreadable(string file) => $"{file} couldn't be read as JSON, so its markers can't be filled.";
 
     /// <summary>The one read: the text's UTF-8 bytes, read, and zeroed in a finally (GLM r1 m7).</summary>

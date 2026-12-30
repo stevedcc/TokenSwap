@@ -70,7 +70,7 @@ public sealed class ToCommentArgumentTests : IDisposable
     [Fact]
     public void AFileNamedWithTwoDashes_IsConverted_ByAPathThatDoesNotStartWithThem()
     {
-        var path = _m.PathOf("--x");
+        var path = _m.PathOf("--x.yaml");
         File.WriteAllText(path, Content);
 
         var (exit, stdout, stderr) = Lf(_m.Run("", ["tocomment", path]));

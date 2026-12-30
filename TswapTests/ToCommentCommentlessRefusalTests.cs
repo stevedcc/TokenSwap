@@ -5,9 +5,10 @@ using static TswapTests.RecordVaultTestSupport;
 namespace TswapTests;
 
 /// <summary>
-/// Brief T75 (#496), Task 3: <c>tswap tocomment</c> refuses a JSON or XML file (no '#' comments, so a marker breaks it),
-/// by name before the vault is unlocked and by content after, in both modes, and never writes it; JSON-shaped YAML,
-/// TOML and a Jinja template are processed as before (stderr pinned before the change).
+/// Brief T75 (#496), Task 3: <c>tswap tocomment</c> refuses an XML file by name before the vault is unlocked, and a file
+/// whose content is JSON or XML under a supported name after, in both modes, and never writes it; JSON-shaped YAML, TOML
+/// and a Jinja template are processed as before (stderr pinned before the change). #500: JSON names are supported
+/// (ToCommentJsonTests).
 /// </summary>
 public sealed class ToCommentCommentlessRefusalTests : IDisposable
 {
@@ -16,7 +17,8 @@ public sealed class ToCommentCommentlessRefusalTests : IDisposable
 
     private const string OneJson = $"{{\n  \"pw\": \"{A}\"\n}}\n";
     private const string Xml = $"<configuration>\n  <add key=\"pw\"\n       value=\"{A}\"\n  />\n</configuration>\n";
-    private const string YamlTail = "; if the file is YAML, give it a name ending in .yaml or .yml";
+    private const string PassIt = "Keep the secret out of it and pass the value with `tswap run … {{name}}` (as an argument or an environment variable).";
+    private const string Rename = "If it is JSON, give it a name ending in .json, and if it is YAML, one ending in .yaml or .yml, then run tocomment again.";
 
     private readonly FleetMachine _m;
 
@@ -35,10 +37,13 @@ public sealed class ToCommentCommentlessRefusalTests : IDisposable
     private static (int Exit, string Out, string Err) Lf((int Exit, string Out, string Err) result) =>
         (result.Exit, result.Out.ReplaceLineEndings("\n"), result.Err.ReplaceLineEndings("\n"));
 
-    private static string M(string format, string path, string reason, string tail = "") =>
-        $"❌ Error: {format} files are not supported by tocomment: '{path}' looks like {format} ({reason}). {format} has no '#' " +
-        $"comments, so a '# tswap:' marker would break the file. File unchanged. If a program reads the file as {format}, keep " +
-        $"the secret out of it and pass the value with `tswap run … {{{{name}}}}` (as an argument or an environment variable){tail}.";
+    private static string ByNameText(string path, string reason) =>
+        $"❌ Error: tocomment doesn't support '{path}': it looks like XML ({reason}), which has no '#' comments, so a '# tswap:' marker " +
+        $"would break the file. File unchanged. {PassIt} Supported, by the file's name: {TswapCore.ToCommentFormats.Supported}.";
+
+    private static string ByContentText(string format, string path, string reason) =>
+        $"❌ Error: '{path}' looks like {format} ({reason}), which has no '#' comments, so a '# tswap:' marker would break the file. " +
+        $"File unchanged. {(format == "JSON" ? Rename : PassIt)}";
 
     private (string Path, byte[] Before, int Exit, string Out, string Err) Run(string name, string content, bool dryRun)
     {
@@ -55,38 +60,34 @@ public sealed class ToCommentCommentlessRefusalTests : IDisposable
     }
 
     [Theory]
-    [InlineData("one.json", OneJson, "JSON", "its name has '.json'", false)]
-    [InlineData("one.json", OneJson, "JSON", "its name has '.json'", true)]
-    [InlineData("crlf.json", $"{{\r\n  \"pw\": \"{A}\"\r\n}}\r\n", "JSON", "its name has '.json'", false)]
-    [InlineData("crlf.json", $"{{\r\n  \"pw\": \"{A}\"\r\n}}\r\n", "JSON", "its name has '.json'", true)]
-    [InlineData("app.config", Xml, "XML", "its name has '.config'", false)]
-    [InlineData("app.config", Xml, "XML", "its name has '.config'", true)]
-    public void ByName_Refused_BeforeTheUnlock_FileUnchanged(string name, string content, string format, string reason, bool dryRun)
+    [InlineData("app.config", Xml, "its name has '.config'", false)]
+    [InlineData("app.config", Xml, "its name has '.config'", true)]
+    public void ByName_Refused_BeforeTheUnlock_FileUnchanged(string name, string content, string reason, bool dryRun)
     {
         var (path, before, exit, _, stderr) = Run(name, content, dryRun);
 
         Assert.Equal(1, exit);
-        Assert.Equal(M(format, path, reason), stderr.Trim());
+        Assert.Equal(ByNameText(path, reason), stderr.Trim());
         Assert.Equal(before, File.ReadAllBytes(path));
         Assert.Empty(_m.Keys.Challenges);
     }
 
     [Theory]
-    [InlineData("cfg", OneJson, "JSON", "its content starts with '{'", YamlTail, true, false)]
-    [InlineData("cfg", OneJson, "JSON", "its content starts with '{'", YamlTail, true, true)]
-    [InlineData("list", $"[\n  {{\n    \"pw\": \"{A}\"\n  }}\n]\n", "JSON", "its content starts with '['", YamlTail, false, false)]
-    [InlineData("list", $"[\n  {{\n    \"pw\": \"{A}\"\n  }}\n]\n", "JSON", "its content starts with '['", YamlTail, false, true)]
-    [InlineData("web", Xml, "XML", "its content starts with '<'", "", true, false)]
-    [InlineData("web", Xml, "XML", "its content starts with '<'", "", true, true)]
-    [InlineData("values.yaml", Xml, "XML", "its content starts with '<'", "", true, false)]
-    [InlineData("values.yaml", Xml, "XML", "its content starts with '<'", "", true, true)]
+    [InlineData("cfg.conf", OneJson, "JSON", "its content starts with '{'", true, false)]
+    [InlineData("cfg.conf", OneJson, "JSON", "its content starts with '{'", true, true)]
+    [InlineData("list.txt", $"[\n  {{\n    \"pw\": \"{A}\"\n  }}\n]\n", "JSON", "its content starts with '['", false, false)]
+    [InlineData("list.txt", $"[\n  {{\n    \"pw\": \"{A}\"\n  }}\n]\n", "JSON", "its content starts with '['", false, true)]
+    [InlineData("web.conf", Xml, "XML", "its content starts with '<'", true, false)]
+    [InlineData("web.conf", Xml, "XML", "its content starts with '<'", true, true)]
+    [InlineData("values.yaml", Xml, "XML", "its content starts with '<'", true, false)]
+    [InlineData("values.yaml", Xml, "XML", "its content starts with '<'", true, true)]
     public void ByContent_Refused_AfterTheUnlock_FileUnchanged(
-        string name, string content, string format, string reason, string tail, bool checkUnlock, bool dryRun)
+        string name, string content, string format, string reason, bool checkUnlock, bool dryRun)
     {
         var (path, before, exit, _, stderr) = Run(name, content, dryRun);
 
         Assert.Equal(1, exit);
-        Assert.EndsWith("\n" + M(format, path, reason, tail), stderr.TrimEnd());
+        Assert.EndsWith("\n" + ByContentText(format, path, reason), stderr.TrimEnd());
         Assert.DoesNotMatch(@"line \d+:", stderr);
         Assert.DoesNotContain("✓", stderr);
         Assert.Equal(before, File.ReadAllBytes(path));
@@ -97,15 +98,15 @@ public sealed class ToCommentCommentlessRefusalTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void AMissingJsonFile_IsFileNotFound(bool dryRun)
+    public void AMissingFile_IsFileNotFound_WhateverItsName(bool dryRun)
     {
-        var path = _m.PathOf("missing.json");
+        var path = _m.PathOf("missing.py");
 
         var (exit, stdout, stderr) = Lf(_m.Run("", dryRun ? ["tocomment", path, "--dry-run"] : ["tocomment", path]));
 
         Assert.Equal(1, exit);
         Assert.Contains("File not found:", stderr);
-        Assert.DoesNotContain("files are not supported", stderr);
+        Assert.DoesNotContain("doesn't support", stderr);
         Assert.False(File.Exists(path));
         Assert.Empty(_m.Keys.Challenges);
         Assert.Equal("", stdout);
@@ -126,8 +127,8 @@ public sealed class ToCommentCommentlessRefusalTests : IDisposable
     [InlineData("two.yaml", TwoYaml, TwoYamlDiff, null, true)]
     [InlineData("app.toml", $"[db]\npassword = \"{A}\"\n", TomlDiff, "[db]\npassword = \"\"  # tswap: pw\n", false)]
     [InlineData("app.toml", $"[db]\npassword = \"{A}\"\n", TomlDiff, null, true)]
-    [InlineData("t.j2", $"{{{{ ansible_managed }}}}\npw: {A}\n", JinjaDiff, "{{ ansible_managed }}\npw: \"\"  # tswap: pw\n", false)]
-    [InlineData("t.j2", $"{{{{ ansible_managed }}}}\npw: {A}\n", JinjaDiff, null, true)]
+    [InlineData("t.yaml.j2", $"{{{{ ansible_managed }}}}\npw: {A}\n", JinjaDiff, "{{ ansible_managed }}\npw: \"\"  # tswap: pw\n", false)]
+    [InlineData("t.yaml.j2", $"{{{{ ansible_managed }}}}\npw: {A}\n", JinjaDiff, null, true)]
     public void NotJsonOrXml_ProcessedAsBefore(string name, string content, string diff, string? after, bool dryRun)
     {
         var (path, before, exit, stdout, stderr) = Run(name, content, dryRun);

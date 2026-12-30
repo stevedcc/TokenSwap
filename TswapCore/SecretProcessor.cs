@@ -40,6 +40,9 @@ public enum SkippedReason
     /// <summary>Not a whole value <c>apply</c> fills back (<c>key: value</c>, or <c>KEY=value</c> without control characters).</summary>
     NotWholeValue,
 
+    /// <summary>#500: in a JSON file, anything but a whole string value: a property name, part of a longer string, a number, a comment, an encoded form.</summary>
+    NotWholeJsonString,
+
     /// <summary>A plain value on a line of YAML block-scalar content that T22 leaves whole, or a multi-line value inside one.</summary>
     InBlockScalar,
 

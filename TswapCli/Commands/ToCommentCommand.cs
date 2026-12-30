@@ -7,7 +7,7 @@ public sealed class ToCommentCommand : ICliCommand
 {
     public string Name => "tocomment";
     public string HelpUsage => "tocomment <file> [--dry-run]";
-    public string Description => "Replace inline secrets with # tswap: comments";
+    public string Description => "Replace inline secrets with # tswap: markers";
     public bool RequiresSudo => false;
 
     public int Execute(CommandContext ctx, string[] args)
@@ -19,9 +19,10 @@ public sealed class ToCommentCommand : ICliCommand
 
         if (!File.Exists(filePath))
             throw new TswapException($"File not found: {Validation.TerminalSafeLine(filePath)}");
-        // Brief T75 (#496): a JSON or XML name is refused before the vault is opened (no key is asked).
-        if (CommentlessFiles.ByName(filePath) is { } byName)
-            throw Refusal(ctx, filePath, byName, byContent: false);
+        // #500 (#496): a file whose format isn't on the list is refused before the vault is opened (no key is asked).
+        var format = ToCommentFormats.ByName(filePath);
+        if (format is not (ToCommentFormat.Comment or ToCommentFormat.CommentByReader or ToCommentFormat.Json))
+            throw NameRefusal(ctx, filePath, format);
 
         var config = ctx.Storage.LoadConfig();
         var key = ctx.Unlock(config);
@@ -34,9 +35,13 @@ public sealed class ToCommentCommand : ICliCommand
         var (content, bom) = MarkerFile.Read(filePath);
         // Brief T75: by content only here, where the file is read (after the "not fingerprinted" refusal, which says
         // the file was not read), and before anything is converted or printed.
-        if (CommentlessFiles.ByContent(filePath, content) is { } byContent)
-            throw Refusal(ctx, filePath, byContent, byContent: true);
-        var report = Redact.ToCommentReport(content, matcher);
+        if (format != ToCommentFormat.Json && CommentlessFiles.ByContent(filePath, content) is { } byContent)
+            throw ContentRefusal(ctx, filePath, byContent);
+        if (format == ToCommentFormat.CommentByReader && ToCommentFormats.HasOnlySemicolonComments(content))
+            throw new TswapException(
+                $"'{Validation.TerminalSafeLine(filePath)}' has ';' comments and no '#' ones, so the program that reads it may take a '# tswap:' " +
+                $"comment for part of the value. File unchanged. {Advice(ctx)}");
+        var report = format == ToCommentFormat.Json ? matcher.ToCommentJsonReport(content, filePath) : Redact.ToCommentReport(content, matcher);
         var changes = report.Changes;
 
         // #459: a marker with such a name could never be filled, and a line break in it would add lines to the file.
@@ -107,6 +112,10 @@ public sealed class ToCommentCommand : ICliCommand
         }
 
         WriteWarnings(ctx, report);
+        if (format == ToCommentFormat.CommentByReader)
+            ctx.Console.Error.WriteLine(
+                "Note: a filled copy keeps the marker as a comment after the value. Not every program that reads such a file takes a '#' there " +
+                "as a comment; check that yours does.");
 
         if (dryRun)
         {
@@ -119,18 +128,37 @@ public sealed class ToCommentCommand : ICliCommand
         return 0;
     }
 
-    /// <summary>
-    /// Brief T75 (#496): the refusal of a file that has no '#' comments. The YAML advice only for JSON found by content: a
-    /// YAML name exempts JSON-shaped content, never a JSON name or XML-shaped content.
-    /// </summary>
-    private static TswapException Refusal(CommandContext ctx, string filePath, CommentlessFile file, bool byContent)
+    private static string Advice(CommandContext ctx) =>
+        $"Keep the secret out of it and pass the value with `{ctx.Prefix} run … {{{{name}}}}` (as an argument or an environment variable).";
+
+    /// <summary>#500: the refusal of a file whose name isn't on <see cref="ToCommentFormats"/>' list, with the list.</summary>
+    private static TswapException NameRefusal(CommandContext ctx, string filePath, ToCommentFormat format)
     {
-        var f = file.Format;
-        var tail = byContent && f == "JSON" ? "; if the file is YAML, give it a name ending in .yaml or .yml" : "";
+        var why = format switch
+        {
+            ToCommentFormat.Dockerfile => "in a Dockerfile, '#' after a value is not a comment, so a '# tswap:' marker would break it",
+            ToCommentFormat.Properties => "in a .properties file, '#' after a value is part of the value, so a '# tswap:' marker would change it",
+            _ => CommentlessFiles.ByName(filePath) is { } xml
+                ? $"it looks like {xml.Format} ({xml.Reason}), which has no '#' comments, so a '# tswap:' marker would break the file"
+                : "tswap doesn't know from its name that it takes '#' comments",
+        };
         return new TswapException(
-            $"{f} files are not supported by tocomment: '{Validation.TerminalSafeLine(filePath)}' looks like {f} ({file.Reason}). {f} has no '#' comments, " +
-            $"so a '# tswap:' marker would break the file. File unchanged. If a program reads the file as {f}, keep the secret " +
-            $"out of it and pass the value with `{ctx.Prefix} run … {{{{name}}}}` (as an argument or an environment variable){tail}.");
+            $"tocomment doesn't support '{Validation.TerminalSafeLine(filePath)}': {why}. File unchanged. {Advice(ctx)} " +
+            $"Supported, by the file's name: {ToCommentFormats.Supported}.");
+    }
+
+    /// <summary>
+    /// Brief T75 (#496): the refusal of a file whose content is JSON or XML under a name that says otherwise. For JSON the
+    /// name decides which marker is right (#500), so the advice is to give it the name of what it is.
+    /// </summary>
+    private static TswapException ContentRefusal(CommandContext ctx, string filePath, CommentlessFile file)
+    {
+        var advice = file.Format == "JSON"
+            ? "If it is JSON, give it a name ending in .json, and if it is YAML, one ending in .yaml or .yml, then run tocomment again."
+            : Advice(ctx);
+        return new TswapException(
+            $"'{Validation.TerminalSafeLine(filePath)}' looks like {file.Format} ({file.Reason}), which has no '#' comments, so a '# tswap:' " +
+            $"marker would break the file. File unchanged. {advice}");
     }
 
     /// <summary>
@@ -183,7 +211,9 @@ public sealed class ToCommentCommand : ICliCommand
                     $"and tocomment writes no marker for one. If it is the secret there, move it out by hand; see '{ctx.Prefix} conflicts {name}'.");
                 continue;
             }
-            var reason = value.Reason == SkippedReason.InBlockScalar
+            var reason = value.Reason == SkippedReason.NotWholeJsonString
+                ? "it is not a whole JSON string value (it is a property name, part of a longer string, a number, in a comment, or encoded)"
+                : value.Reason == SkippedReason.InBlockScalar
                 ? "it is inside a YAML block scalar"
                 : value.Reason == SkippedReason.Escaped
                 ? "it is spelled with backslash escapes or stands next to one, and tocomment doesn't convert those"

@@ -27,7 +27,7 @@ namespace TswapCore;
 /// </summary>
 /// <param name="index">The fingerprints of every value version to recognise.</param>
 /// <param name="burned">Names whose current value has an outstanding burn (they lose ties to a live name).</param>
-public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> burned)
+public sealed partial class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> burned)
 {
     private readonly record struct Entry(int Length, string Text, bool Burned, string Token, MatchType Type, VariantKind Kind);
 
@@ -962,11 +962,12 @@ public sealed class SecretMatcher(FingerprintIndex index, IReadOnlySet<string> b
     /// <summary>
     /// Brief T60 (#312), R22: <see cref="WholeValueToken(string)"/> among the values a merge set aside only
     /// (<paramref name="discarded"/>), or among every other value: the best non-<c>:discarded</c> token wins whenever one
-    /// matches the whole block; only then the first <c>:discarded</c> one, by the same tie-breaks.
+    /// matches the whole block; only then the first <c>:discarded</c> one, by the same tie-breaks. With
+    /// <paramref name="exact"/> (#500, a JSON string) a trailing LF counts.
     /// </summary>
-    private string? WholeValueToken(string candidate, bool discarded)
+    private string? WholeValueToken(string candidate, bool discarded, bool exact = false)
     {
-        var shorter = candidate.EndsWith('\n') ? candidate.Length - 1 : -1;
+        var shorter = !exact && candidate.EndsWith('\n') ? candidate.Length - 1 : -1;
         (int Length, bool Burned, string Token)? best = null;
         foreach (var hit in index.Scan(candidate))
         {
