@@ -143,7 +143,7 @@ public sealed class ScannerEquivalenceTests(ITestOutputHelper output)
     /// Runs the cases of seeds <paramref name="firstSeed"/> on, spread over the processors (each case depends on its seed
     /// only); on a failure, reports the lowest failing seed's.
     /// </summary>
-    private static (int Cases, long Windows) RunCases(int firstSeed, int count, bool vectors)
+    private static (int Cases, long Windows) RunCases(int firstSeed, int count, bool vectors, bool extended = false, bool gate = true)
     {
         long windows = 0;
         var failures = new System.Collections.Concurrent.ConcurrentBag<(int Seed, Exception Error)>();
@@ -151,7 +151,7 @@ public sealed class ScannerEquivalenceTests(ITestOutputHelper output)
         {
             try
             {
-                Interlocked.Add(ref windows, RunCase(firstSeed + i, vectors));
+                Interlocked.Add(ref windows, RunCase(firstSeed + i, vectors, extended, gate));
             }
             catch (Exception e)
             {
@@ -167,20 +167,20 @@ public sealed class ScannerEquivalenceTests(ITestOutputHelper output)
     }
 
     /// <summary>One case: its vault, mode and text from <paramref name="seed"/>; returns the number of windows compared.</summary>
-    private static int RunCase(int seed, bool vectors)
+    private static int RunCase(int seed, bool vectors, bool extended = false, bool gate = true)
     {
         var rng = new Random(seed);
         using var keys = Keys(rng);
         var style = (Style)rng.Next(4);
-        var (sets, values) = Vault(rng, keys, style);
+        var (sets, values) = Vault(rng, keys, style, extended);
         var mode = rng.Next(2) == 0 ? ShortValueMatching.Anywhere : ShortValueMatching.WholeToken;
-        var scanner = FingerprintScanner.Build(sets, keys, mode, vectors);
+        var scanner = FingerprintScanner.Build(sets, keys, mode, vectors, gate: gate);
         var reference = ReferenceFingerprintScanner.Build(sets, keys, mode);
-        var context = $"seed {seed} ({style}, {mode}, {values.Count} value versions{(vectors ? "" : ", scalar only")})";
+        var context = $"seed {seed} ({style}, {mode}, {values.Count} value versions{(vectors ? "" : ", scalar only")}{(extended ? ", T80's values" : "")}{(gate ? "" : ", gate off")})";
         Assert.True(scanner.MaxRawLength == reference.MaxRawLength, $"{context}: MaxRawLength {scanner.MaxRawLength}, reference {reference.MaxRawLength}");
         Assert.True(scanner.HasValuesWithWhitespace == reference.HasValuesWithWhitespace, $"{context}: HasValuesWithWhitespace differs");
 
-        var text = Text(rng, style, values);
+        var text = Text(rng, style, values, extended);
         CompareWhole(scanner, reference, text, context);
         var chunk = ChunkSize(rng, text.Length);
         int? back = rng.Next(4) == 0 ? rng.Next() : null;
@@ -189,7 +189,7 @@ public sealed class ScannerEquivalenceTests(ITestOutputHelper output)
         var windows = 1;
         if (rng.Next(8) == 0)
         {
-            var other = Text(rng, style, values);
+            var other = Text(rng, style, values, extended);
             windows += CompareStream(scanner, reference, other, ChunkSize(rng, other.Length), back, state, referenceState, context + ", the other text");
         }
         windows += CompareStream(scanner, reference, text, chunk, back, state, referenceState, context + $", chunk {chunk}{(back is null ? "" : ", further back")}");
@@ -275,7 +275,8 @@ public sealed class ScannerEquivalenceTests(ITestOutputHelper output)
     private enum Style { LogWords, LongRuns, WhitespaceHeavy, TwoLetters }
 
     /// <summary>1 to 40 value versions of every kind the brief names, and now and then an entry of an unknown kind.</summary>
-    private static (List<(string Name, bool IsPrevious, FingerprintSet Set)> Sets, List<string> Values) Vault(Random rng, FingerprintKeys keys, Style style)
+    private static (List<(string Name, bool IsPrevious, FingerprintSet Set)> Sets, List<string> Values) Vault(Random rng, FingerprintKeys keys, Style style,
+        bool extended = false)
     {
         List<(string, bool, FingerprintSet)> sets = [];
         List<string> values = [];
@@ -286,10 +287,10 @@ public sealed class ScannerEquivalenceTests(ITestOutputHelper output)
         for (var n = 0; values.Count < target; n++)
         {
             var name = $"secret-{n:00}";
-            var value = Related(rng, values, style) ?? Value(rng, style);
+            var value = (extended ? GateRelated(rng, values) : null) ?? Related(rng, values, style) ?? Value(rng, style, extended);
             Add(name, false, value);
             if (values.Count < target && rng.Next(3) == 0)
-                Add(name, true, rng.Next(4) == 0 ? value : Value(rng, style));
+                Add(name, true, rng.Next(4) == 0 ? value : Value(rng, style, extended));
             // Two names with one value.
             if (values.Count < target && rng.Next(10) == 0)
                 Add($"twin-{n:00}", false, value);
@@ -297,7 +298,7 @@ public sealed class ScannerEquivalenceTests(ITestOutputHelper output)
         // An entry of a kind this build doesn't know, made as MaxRawLength_UnknownKind_AllowsFoldSlack makes it.
         if (rng.Next(10) == 0)
         {
-            var value = Value(rng, style);
+            var value = Value(rng, style, extended);
             var plain = Set(value, keys).Entries[0];
             sets.Add(("unknown-kind", false, new FingerprintSet(SecretVariants.CurrentSetVersion, [plain with { Kind = (VariantKind)200 }])));
             values.Add(value);
@@ -329,8 +330,11 @@ public sealed class ScannerEquivalenceTests(ITestOutputHelper output)
         };
     }
 
-    private static string Value(Random rng, Style style)
+    private static string Value(Random rng, Style style, bool extended = false)
     {
+        // Brief T80: one value in three is one of the gate's shapes.
+        if (extended && rng.Next(3) == 0)
+            return GateValue(rng, style);
         switch (rng.Next(12))
         {
             case 0: return RandomString(rng, rng.Next(1, 71), Word + Punctuation);
@@ -376,7 +380,7 @@ public sealed class ScannerEquivalenceTests(ITestOutputHelper output)
     // ── texts ────────────────────────────────────────────────────────────────────────
 
     /// <summary>Filler of one style with value forms planted: plain, base64, base64url, stripped, re-broken, cut, doubled, overlapping.</summary>
-    private static string Text(Random rng, Style style, List<string> values)
+    private static string Text(Random rng, Style style, List<string> values, bool extended = false)
     {
         var sb = new StringBuilder();
         var plants = rng.Next(0, 7);
@@ -387,7 +391,7 @@ public sealed class ScannerEquivalenceTests(ITestOutputHelper output)
             if (i == plants || values.Count == 0 || sb.Length > 6_000)
                 break;
             var value = values[rng.Next(values.Count)];
-            var form = Form(rng, value);
+            var form = Form(rng, value, extended);
             switch (rng.Next(8))
             {
                 case 0: sb.Append(form.Length > 1 ? form[..^1] : form); break; // cut one character short
@@ -414,12 +418,15 @@ public sealed class ScannerEquivalenceTests(ITestOutputHelper output)
         }
         // Now and then the text ends in a value.
         if (values.Count > 0 && rng.Next(6) == 0)
-            sb.Append(Form(rng, values[rng.Next(values.Count)]));
+            sb.Append(Form(rng, values[rng.Next(values.Count)], extended));
         return sb.ToString();
     }
 
-    private static string Form(Random rng, string value)
+    private static string Form(Random rng, string value, bool extended = false)
     {
+        // Brief T80: one form in four with white space put in or left out between characters (a gate match, no hit).
+        if (extended && rng.Next(4) == 0)
+            return Reshuffled(rng, value);
         switch (rng.Next(9))
         {
             case 0: return Convert.ToBase64String(Encoding.UTF8.GetBytes(value));
@@ -465,6 +472,162 @@ public sealed class ScannerEquivalenceTests(ITestOutputHelper output)
                 break;
         }
         return sb.ToString();
+    }
+
+    // ── brief T80: the white-space gate ─────────────────────────────────────────────
+
+    private static readonly string[] WhiteSpaceUnits = [" ", "\t", "\n", "\r", "\r\n"];
+
+    /// <summary>
+    /// Brief T80 (#686), item 1: the generator with the gate's shapes added (values that begin or end in white space of
+    /// every kind, forms with white space put in or left out, values whose stripped forms are equal or hold one another),
+    /// with the gate and without it: the same as the reference.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RandomGateCases_SameAsReference(bool gate)
+    {
+        var watch = Stopwatch.StartNew();
+        var (cases, windows) = RunCases(firstSeed: 80_000_000, count: 3_000, vectors: true, extended: true, gate);
+        output.WriteLine($"{cases} cases, {windows} windows, {watch.Elapsed.TotalSeconds:0.0} s");
+    }
+
+    /// <summary>Ten times as many of the gate's cases from a random first seed, which it prints. Opt-in (<c>TSWAP_PERF=1</c>).</summary>
+    [OptInPerfFact]
+    [Trait("Category", "Perf")]
+    public void RandomGateCases_Long_SameAsReference()
+    {
+        var first = Random.Shared.Next(1, int.MaxValue - 100_000);
+        output.WriteLine($"first seed {first}");
+        foreach (var (vectors, gate) in new[] { (true, true), (false, true), (true, false) })
+        {
+            var watch = Stopwatch.StartNew();
+            var (cases, windows) = RunCases(first, count: 30_000, vectors, extended: true, gate);
+            output.WriteLine($"vectors {vectors}, gate {gate}: {cases} cases, {windows} windows, {watch.Elapsed.TotalSeconds:0.0} s");
+        }
+    }
+
+    /// <summary>A value of the gate's shapes: white space of every kind at its start or end, one to four units, around a core with white space.</summary>
+    private static string GateValue(Random rng, Style style)
+    {
+        var core = rng.Next(3) switch
+        {
+            0 => RandomString(rng, rng.Next(1, 8), Word) + Units(rng, 1, 3) + RandomString(rng, rng.Next(1, 12), Word + Punctuation),
+            1 => Value(rng, style),
+            _ => RandomString(rng, rng.Next(2, 20), style == Style.TwoLetters ? TwoLetters : Word),
+        };
+        return rng.Next(3) switch
+        {
+            0 => Units(rng, 1, 4) + core,
+            1 => core + Units(rng, 1, 4),
+            _ => Units(rng, 1, 4) + core + Units(rng, 1, 4),
+        };
+    }
+
+    /// <summary>One to four units of white space (<c>\r\n</c> one of them), from <paramref name="min"/> to <paramref name="max"/>.</summary>
+    private static string Units(Random rng, int min, int max) =>
+        string.Concat(Enumerable.Range(0, rng.Next(min, max + 1)).Select(_ => WhiteSpaceUnits[rng.Next(WhiteSpaceUnits.Length)]));
+
+    /// <summary>
+    /// Now and then a value made of another's stripped form: the same with its white space elsewhere (equal stripped forms), or
+    /// with white space put inside it (a value with white space inside another's stripped form).
+    /// </summary>
+    private static string? GateRelated(Random rng, List<string> values)
+    {
+        if (values.Count == 0 || rng.Next(3) != 0)
+            return null;
+        var other = values[rng.Next(values.Count)];
+        var stripped = string.Concat(other.Where(c => !SecretVariants.IsStrippedWhitespace(c)));
+        if (stripped.Length < 2)
+            return null;
+        var at = rng.Next(1, stripped.Length);
+        return rng.Next(2) == 0 ? Reshuffled(rng, other) : stripped[..at] + Units(rng, 1, 2) + stripped[at..];
+    }
+
+    /// <summary><paramref name="value"/> with one unit of white space left out, or put in between two characters, or both.</summary>
+    private static string Reshuffled(Random rng, string value)
+    {
+        var sb = new StringBuilder(value);
+        var spaces = Enumerable.Range(0, sb.Length).Where(i => SecretVariants.IsStrippedWhitespace(sb[i])).ToList();
+        if (spaces.Count > 0 && rng.Next(3) != 0)
+            sb.Remove(spaces[rng.Next(spaces.Count)], 1);
+        if (sb.Length > 1 && rng.Next(3) != 0)
+            sb.Insert(rng.Next(1, sb.Length), WhiteSpaceUnits[rng.Next(WhiteSpaceUnits.Length)]);
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// Brief T80, item 1's fixed rows: values with white space at the edges of windows, after long white space, and found by
+    /// one view only, each whole without a state and streamed with one at chunk sizes 1, 2, 3 and whole; the same hits as the
+    /// reference, with the gate and without it, and every planted value found.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(GateRows))]
+    public void GateRow_SameAsReference_OnEveryPath(string row)
+    {
+        var (values, unknown, text, planted) = GateRowOf(row);
+        var rng = new Random(8001);
+        using var keys = Keys(rng);
+        var sets = values.Select((v, i) => ($"value-{i}", false, Set(v, keys))).ToList();
+        if (unknown is not null)
+            sets.Add(("unknown-kind", false, new FingerprintSet(SecretVariants.CurrentSetVersion, [Set(unknown, keys).Entries[0] with { Kind = (VariantKind)200 }])));
+        var reference = ReferenceFingerprintScanner.Build(sets, keys, ShortValueMatching.Anywhere);
+        foreach (var gate in new[] { true, false })
+        {
+            var scanner = FingerprintScanner.Build(sets, keys, ShortValueMatching.Anywhere, vectors: true, gate: gate);
+            // An entry of an unknown kind leaves the scanner without a gate.
+            Assert.Equal(gate && unknown is null, scanner.HasGate);
+            var context = $"row {row}, gate {gate}";
+            var whole = CompareWhole(scanner, reference, text, context);
+            foreach (var (start, length) in planted)
+                Assert.True(whole.Exists(h => h.Start == start && h.Length == length), $"{context}: no hit at {start} of length {length}");
+            foreach (var chunk in new[] { 1, 2, 3, text.Length })
+                CompareStream(scanner, reference, text, chunk, back: null, new(), new(), context + $", chunk {chunk}");
+        }
+    }
+
+    public static TheoryData<string> GateRows() =>
+    [
+        "ab cd LF", "ab cd CR LF", "ab cd LF as CR LF", "ab cd CR LF as CR CR LF", "LF and spaces first",
+        "view 2: CR LF as LF", "view 4: CR LF as CR", "view 3: LF as CR", "view 5: CR as LF", "view 2: ends in CR LF, as LF",
+        "after 300 spaces", "in 5,000 spaces", "view 1 after other text", "unknown kind alone", "unknown kind beside a value",
+    ];
+
+    /// <summary>One fixed row: the values, a value stored with an entry of an unknown kind only, the text, and the planted hits.</summary>
+    private static (string[] Values, string? Unknown, string Text, (int Start, int Length)[] Planted) GateRowOf(string row)
+    {
+        const string Before = "log: ", After = "Znext line";
+        (string[], string?, string, (int, int)[]) Plain(string value, string printed, string before = Before, string after = After) =>
+            ([value], null, before + printed + after, [(before.Length, printed.Length)]);
+        switch (row)
+        {
+            case "ab cd LF": return Plain("abcdef ghijkl\n", "abcdef ghijkl\n");
+            case "ab cd CR LF": return Plain("abcdef ghijkl\r\n", "abcdef ghijkl\r\n");
+            case "ab cd LF as CR LF": return Plain("abcdef ghijkl\n", "abcdef ghijkl\r\n");
+            case "ab cd CR LF as CR CR LF": return Plain("abcdef ghijkl\r\n", "abcdef ghijkl\r\r\n");
+            case "LF and spaces first": return Plain("\n  abcdef ghij", "\n  abcdef ghij", before: "key:");
+            case "view 2: CR LF as LF": return Plain("abcd\r\nefgh", "abcd\nefgh");
+            case "view 4: CR LF as CR": return Plain("abcd\r\nefgh", "abcd\refgh");
+            case "view 3: LF as CR": return Plain("abcd\nefgh", "abcd\refgh");
+            case "view 5: CR as LF": return Plain("abcd\refgh", "abcd\nefgh");
+            case "view 2: ends in CR LF, as LF": return Plain("abcdef gh\r\n", "abcdef gh\n");
+            case "after 300 spaces": return Plain("abcdef ghijkl\nmnop", "abcdef ghijkl\nmnop", before: "x" + new string(' ', 300), after: " end");
+            case "in 5,000 spaces":
+                return Plain("\n  abcdef ghij\n  ", "\n  abcdef ghij\n  ", before: new string(' ', 5_000), after: new string(' ', 5_000));
+            case "view 1 after other text": return Plain("abcdef gh\nijkl", "abcdef gh\r\nijkl", before: "lorem ipsum dolor ", after: " sit amet");
+            case "unknown kind alone":
+            {
+                const string text = Before + "abcd efgh\r\nijkl" + After;
+                return ([], "abcd efgh\nijkl", text, [(Before.Length, 15)]);
+            }
+            case "unknown kind beside a value":
+            {
+                const string text = Before + "abcd efgh\r\nijkl and mnop qrst\r\nuvwx" + After;
+                return (["mnop qrst\nuvwx"], "abcd efgh\nijkl", text, [(Before.Length, 15), (Before.Length + 20, 15)]);
+            }
+            default: throw new ArgumentException(row);
+        }
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────────────

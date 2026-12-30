@@ -75,6 +75,21 @@ public sealed class FingerprintScanner
     // Brief T79, for tests only (null otherwise): called in Confirm before each HMAC, so that a test can make a scan throw
     // after it has written part of its state.
     private readonly Action? _beforeHmac;
+    // Brief T80 (#686): the white-space gate, null when there are no free entries or one has no partner (an unknown kind).
+    private readonly Gate? _gate;
+
+    /// <summary>
+    /// Brief T80 (#686): the (length, rolling hash) of every free entry's whitespace-stripped partner, their distinct lengths
+    /// ascending, and a bitset of their own, sized as <see cref="_filter"/> is. A match is a hint, never a hit: it is confirmed
+    /// against <see cref="Entries"/> only, never with an HMAC.
+    /// </summary>
+    private sealed class Gate
+    {
+        public required HashSet<(int Length, ulong Hash)> Entries { get; init; }
+        public required int[] Lengths { get; init; }
+        public required ulong[] Filter { get; init; }
+        public required int Shift { get; init; }
+    }
 
     [Flags]
     private enum Classes : byte
@@ -97,7 +112,8 @@ public sealed class FingerprintScanner
         (int, int)[] freeShapes,
         Dictionary<(string, bool), bool>? isShort,
         bool vectors,
-        Action? beforeHmac)
+        Action? beforeHmac,
+        HashSet<(int, ulong)>? gate)
     {
         _keys = keys;
         _vectors = vectors;
@@ -107,11 +123,17 @@ public sealed class FingerprintScanner
         _runLengths = runLengths;
         _freeShapes = freeShapes;
         _hasWhitespaceOnly = runLengths.Any(r => (r.Item2 & Classes.WhitespaceOnly) != 0);
-        var bits = (int)Math.Clamp(BitOperations.RoundUpToPowerOf2((ulong)Math.Max(1, candidates.Count) * FilterBitsPerEntry), MinFilterBits, MaxFilterBits);
-        _filter = new ulong[bits / 64];
-        _filterShift = 64 - BitOperations.Log2((uint)bits);
+        (_filter, _filterShift) = NewFilter(candidates.Count);
         foreach (var (length, hash) in candidates.Keys)
-            SetFilter(length, hash);
+            SetFilter(_filter, _filterShift, length, hash);
+        // Brief T80: a gate only where every free shape has a partner; none without free entries.
+        if (gate is { Count: > 0 } && freeShapes.Length > 0 && freeShapes.All(f => f.Item2 > 0))
+        {
+            var (filter, shift) = NewFilter(gate.Count);
+            foreach (var (length, hash) in gate)
+                SetFilter(filter, shift, length, hash);
+            _gate = new Gate { Entries = gate, Lengths = [.. gate.Select(e => e.Item1).Distinct().Order()], Filter = filter, Shift = shift };
+        }
 
         int Longest(Classes c) => runLengths.Where(r => (r.Item2 & c) != 0).Select(r => r.Item1).DefaultIfEmpty(0).Max();
         _capWhitespaceFree = RoundUp(Longest(Classes.WhitespaceFree));
@@ -142,6 +164,9 @@ public sealed class FingerprintScanner
     /// </summary>
     public int MaxRawLength { get; }
 
+    /// <summary>Brief T80, for tests: whether the scanner has a gate.</summary>
+    internal bool HasGate => _gate is not null;
+
     /// <summary>Brief T79, for tests: the bits of the (length, hash) bitset.</summary>
     internal int FilterBitCount => _filter.Length * 64;
 
@@ -165,7 +190,7 @@ public sealed class FingerprintScanner
     /// </summary>
     internal static FingerprintScanner Build(
         IEnumerable<(string Name, bool IsPrevious, FingerprintSet Set)> sets, FingerprintKeys keys,
-        ShortValueMatching shortValues, bool vectors, Action? beforeHmac = null)
+        ShortValueMatching shortValues, bool vectors, Action? beforeHmac = null, bool gate = true)
     {
         ArgumentNullException.ThrowIfNull(sets);
         ArgumentNullException.ThrowIfNull(keys);
@@ -173,6 +198,7 @@ public sealed class FingerprintScanner
         Dictionary<(int, ulong), List<Candidate>> candidates = [];
         Dictionary<int, Classes> runLengths = [];
         HashSet<(int, int)> freeShapes = [];
+        HashSet<(int, ulong)> gateEntries = [];
         Dictionary<(string, bool), bool>? isShort = shortValues == ShortValueMatching.WholeToken ? [] : null;
         foreach (var (name, isPrevious, set) in sets)
         {
@@ -210,6 +236,9 @@ public sealed class FingerprintScanner
                     case VariantKind.Plain:
                         var whitespace = entry.Length - stripped!.Length;
                         freeShapes.Add((entry.Length, whitespace > 0 ? whitespace : -1));
+                        // Brief T80: every reading of a free entry's value holds its partner in the stripped window.
+                        if (whitespace > 0)
+                            gateEntries.Add((stripped.Length, stripped.RollingHash));
                         break;
                     default:
                         // A kind this build doesn't know: tried at every start, nothing pruned.
@@ -226,7 +255,8 @@ public sealed class FingerprintScanner
             [.. freeShapes.OrderBy(f => f.Item1).ThenBy(f => f.Item2)],
             isShort,
             vectors,
-            beforeHmac);
+            beforeHmac,
+            gate ? gateEntries : null);
 
         static void AddRun(Dictionary<int, Classes> runs, int length, Classes c) =>
             runs[length] = runs.GetValueOrDefault(length) | c;
@@ -267,6 +297,29 @@ public sealed class FingerprintScanner
 
         /// <summary>#547, for tests: the first start the last scan walked.</summary>
         internal int WalkedFrom;
+
+        /// <summary>Brief T80, for tests: how often the readings of free entries ran, one per region (never reset).</summary>
+        internal long ReadingsRan;
+
+        // Brief T80 (#686): the stripped window (the window without CR, LF, space and tab) and its prefix hashes, carried as
+        // the text is, in buffers reused as the others are; valid only after a scan of a scanner with a gate.
+        internal char[] Stripped = [];
+        internal int StrippedUsed;
+        internal ulong[] StrippedPrefix = [];
+        internal int StrippedPrefixUsed;
+        internal bool StrippedValid;
+        // The gate's matches in the last window, as raw spans [Start, End) (the next scan's list to fill, and the regions of
+        // this one): reused, as the hit lists are.
+        internal List<(int Start, int End)> GateMatches = [];
+        internal List<(int Start, int End)> GateSpare = [];
+        internal readonly List<(int Start, int End)> Regions = [];
+
+        /// <summary>Brief T80, for tests: the stripped window's buffers, whole, and the number of gate matches kept.</summary>
+        internal ReadOnlySpan<char> StrippedTextBuffer => Stripped;
+
+        internal ReadOnlySpan<ulong> StrippedPrefixBuffer => StrippedPrefix;
+
+        internal int GateMatchCount => GateMatches.Count + GateSpare.Count + Regions.Count;
 
         /// <summary>The last window's text.</summary>
         internal ReadOnlySpan<char> Text => _text.AsSpan(0, _length);
@@ -320,6 +373,14 @@ public sealed class FingerprintScanner
             First.Clear();
             Unique.Clear();
             Pending = -1;
+            Stripped.AsSpan().Clear();
+            StrippedUsed = 0;
+            StrippedPrefix.AsSpan().Clear();
+            StrippedPrefixUsed = 0;
+            StrippedValid = false;
+            GateMatches.Clear();
+            GateSpare.Clear();
+            Regions.Clear();
         }
     }
 
@@ -404,6 +465,22 @@ public sealed class FingerprintScanner
         items.Clear();
         found.Items = items;
 
+        // Brief T80: where the carried part's stripped text lies in the last stripped window, read off the last window's
+        // counts before they move. Without a valid stripped window (none kept, or another scanner's), it is built anew and
+        // searched whole.
+        var gate = _gate;
+        var keep = gate is not null && carried > 0 && work.StrippedValid;
+        int strippedOrigin = 0, strippedCarried = 0;
+        if (keep)
+        {
+            var old = work.Counts;
+            strippedOrigin = origin - (old[origin] - old[0]);
+            strippedCarried = held - (old[held] - old[0]) - strippedOrigin;
+        }
+        work.StrippedValid = false;
+        if (gate is null && (work.StrippedUsed > 0 || work.StrippedPrefixUsed > 0 || work.GateMatches.Count > 0))
+            ClearStripped(work);
+
         // Hashes and counts keep the previous window's origin: a window's hash and count are differences, so any common
         // origin gives the same values. The carried part moves to the front of the state's own arrays.
         var prefix = Carry(ref work.Prefix, ref work.PrefixUsed, origin, carried, n + 1);
@@ -448,25 +525,35 @@ public sealed class FingerprintScanner
             {
                 for (var k = 0; k < count; k++)
                     powers[k] = RollingHash.Power(b, _freeShapes[k].Length);
-                ScanFree(text, prefix, counts!, powers, from, carried, found);
-                var viewed = text[from..];
-                found.Offset = from;
-                // #450: what the views don't try again. A hit that ends before this was found in the previous window and is
-                // carried (above); one in the folded view, which writes no break of its own, also when it ends there.
-                var done = carried - from;
-                if (LineEndingViews.HasCrLf(viewed))
-                    ScanView(viewed, view: 1, b, powers, done + 1, found);
-                if (LineEndingViews.HasBareLf(viewed))
-                    ScanView(viewed, view: 2, b, powers, done, found);
-                // Brief T65 (#434): each new view only when it can differ from the views already scanned.
-                if (LineEndingViews.HasLoneCr(viewed))
+                if (gate is null)
                 {
-                    ScanView(viewed, view: 3, b, powers, done, found);
-                    ScanView(viewed, view: 4, b, powers, done, found);
+                    work.ReadingsRan++;
+                    ScanFree(text, prefix, counts!, powers, from, text.Length, carried, found);
+                    var viewed = text[from..];
+                    found.Offset = from;
+                    // #450: what the views don't try again. A hit that ends before this was found in the previous window and is
+                    // carried (above); one in the folded view, which writes no break of its own, also when it ends there.
+                    var done = carried - from;
+                    if (LineEndingViews.HasCrLf(viewed))
+                        ScanView(viewed, view: 1, b, powers, done + 1, found);
+                    if (LineEndingViews.HasBareLf(viewed))
+                        ScanView(viewed, view: 2, b, powers, done, found);
+                    // Brief T65 (#434): each new view only when it can differ from the views already scanned.
+                    if (LineEndingViews.HasLoneCr(viewed))
+                    {
+                        ScanView(viewed, view: 3, b, powers, done, found);
+                        ScanView(viewed, view: 4, b, powers, done, found);
+                    }
+                    if (viewed.Contains('\n'))
+                        ScanView(viewed, view: 5, b, powers, done, found);
+                    found.Offset = 0;
                 }
-                if (viewed.Contains('\n'))
-                    ScanView(viewed, view: 5, b, powers, done, found);
-                found.Offset = 0;
+                else
+                {
+                    var regions = GateRegions(gate, text, counts!, work, b, origin, carried, held, from, keep, strippedOrigin, strippedCarried);
+                    if (regions.Count > 0)
+                        GatedReadings(text, prefix, counts!, powers, b, from, carried, regions, work, found);
+                }
             }
             finally
             {
@@ -478,6 +565,7 @@ public sealed class FingerprintScanner
 
         // The window and its hits are the state's now; the last window's hit list is the next scan's to fill.
         work.SetText(text);
+        work.StrippedValid = gate is not null && _freeShapes.Length > 0;
         work.Pending = -1;
         work.Spare = work.Hits;
         work.Spare.Clear();
@@ -521,21 +609,28 @@ public sealed class FingerprintScanner
     /// <paramref name="carried"/> + 1 values from <paramref name="origin"/> moved to its front. A buffer that grows is
     /// zeroed before it is let go; of one that doesn't, what the new window won't use is zeroed.
     /// </summary>
-    private static T[] Carry<T>(ref T[] buffer, ref int used, int origin, int carried, int needed) where T : struct
+    private static T[] Carry<T>(ref T[] buffer, ref int used, int origin, int carried, int needed) where T : struct =>
+        CarryExact(ref buffer, ref used, origin, carried > 0 ? carried + 1 : 0, needed);
+
+    /// <summary>
+    /// <see cref="Carry"/> with the number of values to move given exactly: <paramref name="count"/> from <paramref name="origin"/>
+    /// to the front (brief T80: the stripped window's text moves one value fewer than its prefix hashes).
+    /// </summary>
+    private static T[] CarryExact<T>(ref T[] buffer, ref int used, int origin, int count, int needed) where T : struct
     {
         var old = buffer;
         if (old.Length < needed)
         {
             var bigger = new T[ScanState.Grown(old.Length, needed)];
-            if (carried > 0)
-                old.AsSpan(origin, carried + 1).CopyTo(bigger);
+            if (count > 0)
+                old.AsSpan(origin, count).CopyTo(bigger);
             old.AsSpan().Clear();
             buffer = bigger;
         }
         else
         {
-            if (carried > 0 && origin > 0)
-                old.AsSpan(origin, carried + 1).CopyTo(old);
+            if (count > 0 && origin > 0)
+                old.AsSpan(origin, count).CopyTo(old);
             if (used > needed)
                 old.AsSpan(needed, used - needed).Clear();
         }
@@ -774,10 +869,43 @@ public sealed class FingerprintScanner
     /// </summary>
     private void TryStarts(ReadOnlySpan<char> text, ulong[] prefix, ulong power, int length, int first, int last, FoundHits found)
     {
+        var sink = new ConfirmSink(this, text, found);
+        TryStarts(prefix, _filter, _filterShift, power, length, first, last, ref sink);
+    }
+
+    /// <summary>What <see cref="TryStarts{TSink}"/> does with a window the bitset has (brief T80: the scan's hits, or the gate's matches).</summary>
+    private interface IStartSink
+    {
+        void Hit(int start, int length, ulong hash);
+    }
+
+    /// <summary>A bitset hit of the raw text goes on to <see cref="Confirm"/>.</summary>
+    private readonly ref struct ConfirmSink : IStartSink
+    {
+        private readonly FingerprintScanner _scanner;
+        private readonly ReadOnlySpan<char> _text;
+        private readonly FoundHits _found;
+
+        public ConfirmSink(FingerprintScanner scanner, ReadOnlySpan<char> text, FoundHits found)
+        {
+            _scanner = scanner;
+            _text = text;
+            _found = found;
+        }
+
+        public void Hit(int start, int length, ulong hash) => _scanner.Confirm(_text.Slice(start, length), hash, start, length, _found);
+    }
+
+    /// <summary>
+    /// The loop of <see cref="TryStarts(ReadOnlySpan{char}, ulong[], ulong, int, int, int, FoundHits)"/> over any prefix hashes
+    /// and bitset (brief T80: also the stripped window's, with the gate's bitset); <paramref name="sink"/> gets each window
+    /// the bitset has.
+    /// </summary>
+    private void TryStarts<TSink>(ulong[] prefix, ulong[] filter, int shift, ulong power, int length, int first, int last, ref TSink sink)
+        where TSink : IStartSink, allows ref struct
+    {
         if (first > last)
             return;
-        var filter = _filter;
-        var shift = _filterShift;
         var mixed = (ulong)length * LengthMix;
         var ends = prefix.AsSpan(length, last + 1);
         var starts = prefix.AsSpan(0, last + 1);
@@ -815,7 +943,7 @@ public sealed class FingerprintScanner
                         var h = hashes[lane];
                         var i = (int)(((h ^ mixed) * IndexMix) >> shift);
                         if ((filter[i >> 6] & (1UL << (i & 63))) != 0)
-                            Confirm(text.Slice(s + lane, length), h, s + lane, length, found);
+                            sink.Hit(s + lane, length, h);
                     }
                 }
             }
@@ -831,7 +959,7 @@ public sealed class FingerprintScanner
             if (hash >= RollingHash.Modulus) hash -= RollingHash.Modulus;
             var i = (int)(((hash ^ mixed) * IndexMix) >> shift);
             if ((filter[i >> 6] & (1UL << (i & 63))) != 0)
-                Confirm(text.Slice(s, length), hash, s, length, found);
+                sink.Hit(s, length, hash);
         }
     }
 
@@ -895,15 +1023,194 @@ public sealed class FingerprintScanner
         }
     }
 
-    /// <summary>Free entries over the raw text; a window that ends by <paramref name="carried"/> was tried in the previous one.</summary>
-    private void ScanFree(ReadOnlySpan<char> text, ulong[] prefix, int[] counts, ReadOnlySpan<ulong> powers, int from, int carried, FoundHits found)
+    /// <summary>
+    /// Free entries over the raw text, in windows that start at <paramref name="from"/> or later and end by
+    /// <paramref name="end"/> (brief T80: a region's); a window that ends by <paramref name="carried"/> was tried in the previous one.
+    /// </summary>
+    private void ScanFree(ReadOnlySpan<char> text, ulong[] prefix, int[] counts, ReadOnlySpan<ulong> powers, int from, int end, int carried, FoundHits found)
     {
         for (var k = 0; k < _freeShapes.Length; k++)
         {
             var (length, whitespace) = _freeShapes[k];
-            for (var s = Math.Max(from, carried - length + 1); (s = NextWithCount(counts, text.Length, s, length, whitespace)) >= 0; s++)
+            for (var s = Math.Max(from, carried - length + 1); (s = NextWithCount(counts, end, s, length, whitespace)) >= 0; s++)
                 Try(text, prefix, powers[k], s, length, s, length, found);
         }
+    }
+
+    // ── brief T80 (#686): the white-space gate ───────────────────────────────────────
+
+    /// <summary>
+    /// Brief T80: builds the stripped window (the text without CR, LF, space and tab) and its prefix hashes, carrying what the
+    /// last window had in common with this one, finds the gate's matches in it (the new ones, whose last character is at or
+    /// after <paramref name="carried"/>, and the last window's that lie in the common text), and returns their regions: each
+    /// match's raw span, from no earlier than <paramref name="from"/>, widened over the white space before and after it,
+    /// those that end before <paramref name="carried"/> left out, overlapping and touching ones merged, by start.
+    /// </summary>
+    /// <remarks>
+    /// Every reading of the free entries (the raw free scan and the line-break views) adds, drops or changes only those four
+    /// characters, so a text in which one of them holds a free entry's value holds that entry's stripped partner without
+    /// them: no reading can hit outside a region. The stripped index of raw index <c>i</c> is <c>i − (counts[i] − counts[0])</c>.
+    /// </remarks>
+    private List<(int Start, int End)> GateRegions(Gate gate, ReadOnlySpan<char> text, int[] counts, ScanState work, ulong b,
+        int origin, int carried, int held, int from, bool keep, int strippedOrigin, int strippedCarried)
+    {
+        var n = text.Length;
+        var m = n - (counts[n] - counts[0]);
+        var stripped = CarryExact(ref work.Stripped, ref work.StrippedUsed, strippedOrigin, keep ? strippedCarried : 0, m);
+        var prefix = CarryExact(ref work.StrippedPrefix, ref work.StrippedPrefixUsed, strippedOrigin, keep && strippedCarried > 0 ? strippedCarried + 1 : 0, m + 1);
+        var q = keep ? strippedCarried : 0;
+        if (q == 0)
+            prefix[0] = 0;
+        for (var i = keep ? carried : 0; i < n; i++)
+        {
+            var c = text[i];
+            if (IsWhitespace(c))
+                continue;
+            stripped[q] = c;
+            prefix[q + 1] = MultiplyAdd(prefix[q], b, c);
+            q++;
+        }
+
+        // The last window's matches that lie in the common text, then the new ones.
+        var matches = work.GateSpare;
+        matches.Clear();
+        if (keep)
+        {
+            foreach (var (start, end) in work.GateMatches)
+                if (start >= origin && end <= held)
+                    matches.Add((start - origin, end - origin));
+        }
+        var lengths = gate.Lengths;
+        ulong[]? rentedPowers = lengths.Length <= StackPowers ? null : ArrayPool<ulong>.Shared.Rent(lengths.Length);
+        var powers = (rentedPowers is null ? stackalloc ulong[StackPowers] : rentedPowers).Slice(0, lengths.Length);
+        try
+        {
+            var sink = new GateSink(gate.Entries, counts, n, matches);
+            // A new match's last character is at or after carried: its stripped index at least that of carried's.
+            var firstNew = keep ? strippedCarried : 0;
+            for (var k = 0; k < lengths.Length; k++)
+            {
+                var length = lengths[k];
+                if (length > m)
+                    break;
+                powers[k] = RollingHash.Power(b, length);
+                TryStarts(prefix, gate.Filter, gate.Shift, powers[k], length, Math.Max(0, firstNew - length + 1), m - length, ref sink);
+            }
+        }
+        finally
+        {
+            powers.Clear();
+            if (rentedPowers is not null)
+                ArrayPool<ulong>.Shared.Return(rentedPowers);
+        }
+        work.GateSpare = work.GateMatches;
+        work.GateSpare.Clear();
+        work.GateMatches = matches;
+
+        var regions = work.Regions;
+        regions.Clear();
+        foreach (var (a, z) in matches)
+        {
+            var start = Math.Max(from, a);
+            while (start > from && IsWhitespace(text[start - 1]))
+                start--;
+            var end = z;
+            while (end < n && IsWhitespace(text[end]))
+                end++;
+            // A region that ends before carried holds no window the previous scan didn't try; one that ends at it does
+            // (views 2 to 5 try again the windows that end there).
+            if (end < carried || end <= start)
+                continue;
+            regions.Add((start, end));
+        }
+        if (regions.Count > 1)
+        {
+            CollectionsMarshal.AsSpan(regions).Sort(static (x, y) => x.Start.CompareTo(y.Start));
+            var kept = 0;
+            for (var i = 1; i < regions.Count; i++)
+            {
+                if (regions[i].Start <= regions[kept].End)
+                    regions[kept] = (regions[kept].Start, Math.Max(regions[kept].End, regions[i].End));
+                else
+                    regions[++kept] = regions[i];
+            }
+            regions.RemoveRange(kept + 1, regions.Count - kept - 1);
+        }
+        return regions;
+    }
+
+    /// <summary>
+    /// Brief T80: the readings of the free entries, as without the gate, in each region only. The views run on the same
+    /// conditions (those of the whole text from <paramref name="from"/>), and their bounds are today's in the region's
+    /// coordinates. A region begins at <paramref name="from"/> or after a character that isn't white space, and ends before one
+    /// or at the text's end, so it never splits a CR LF and each view of it is that part of the view of the whole text.
+    /// </summary>
+    private void GatedReadings(ReadOnlySpan<char> text, ulong[] prefix, int[] counts, ReadOnlySpan<ulong> powers, ulong b, int from, int carried,
+        List<(int Start, int End)> regions, ScanState work, FoundHits found)
+    {
+        work.ReadingsRan += regions.Count;
+        found.View = 0;
+        found.Offset = 0;
+        foreach (var (start, end) in regions)
+            ScanFree(text, prefix, counts, powers, start, end, carried, found);
+        var viewed = text[from..];
+        var crLf = LineEndingViews.HasCrLf(viewed);
+        var bareLf = LineEndingViews.HasBareLf(viewed);
+        var loneCr = LineEndingViews.HasLoneCr(viewed);
+        var lf = viewed.Contains('\n');
+        for (var view = 1; view <= 5; view++)
+        {
+            if (!(view switch { 1 => crLf, 2 => bareLf, 3 or 4 => loneCr, _ => lf }))
+                continue;
+            foreach (var (start, end) in regions)
+            {
+                found.Offset = start;
+                ScanView(text[start..end], view, b, powers, carried - start + (view == 1 ? 1 : 0), found);
+            }
+        }
+        found.Offset = 0;
+    }
+
+    /// <summary>A bitset hit of the stripped window: a match when the gate has its (length, hash), kept as its raw span.</summary>
+    private readonly struct GateSink(HashSet<(int, ulong)> entries, int[] counts, int n, List<(int Start, int End)> matches) : IStartSink
+    {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public void Hit(int start, int length, ulong hash)
+        {
+            if (entries.Contains((length, hash)))
+                matches.Add((RawIndex(counts, n, start), RawIndex(counts, n, start + length - 1) + 1));
+        }
+    }
+
+    /// <summary>
+    /// Brief T80: the raw index of stripped character <paramref name="q"/>: the last <c>i</c> below <paramref name="n"/> whose
+    /// stripped index <c>i − (counts[i] − counts[0])</c> is <paramref name="q"/> (the first is where the white space before it begins).
+    /// </summary>
+    private static int RawIndex(int[] counts, int n, int q)
+    {
+        int low = 0, high = n - 1;
+        var c0 = counts[0];
+        while (low < high)
+        {
+            var middle = (low + high + 1) >>> 1;
+            if (middle - (counts[middle] - c0) <= q)
+                low = middle;
+            else
+                high = middle - 1;
+        }
+        return low;
+    }
+
+    private static void ClearStripped(ScanState work)
+    {
+        work.Stripped.AsSpan().Clear();
+        work.StrippedUsed = 0;
+        work.StrippedPrefix.AsSpan().Clear();
+        work.StrippedPrefixUsed = 0;
+        work.StrippedValid = false;
+        work.GateMatches.Clear();
+        work.GateSpare.Clear();
+        work.Regions.Clear();
     }
 
     /// <summary>
@@ -1139,13 +1446,22 @@ public sealed class FingerprintScanner
     private const ulong LengthMix = 0x9E3779B97F4A7C15UL, IndexMix = 0xBF58476D1CE4E5B9UL;
 
     /// <summary>The bitset's index of (length, hash): the top bits of the product, as many as the bitset needs.</summary>
-    private int FilterIndex(int length, ulong hash) =>
-        (int)(((hash ^ ((ulong)length * LengthMix)) * IndexMix) >> _filterShift);
+    private int FilterIndex(int length, ulong hash) => FilterIndex(length, hash, _filterShift);
 
-    private void SetFilter(int length, ulong hash)
+    private static int FilterIndex(int length, ulong hash, int shift) =>
+        (int)(((hash ^ ((ulong)length * LengthMix)) * IndexMix) >> shift);
+
+    /// <summary>A bitset of at least 64 bits per entry, between 2^15 and 2^20 bits, and the shift that takes its index from the top of a product.</summary>
+    private static (ulong[] Filter, int Shift) NewFilter(int entries)
     {
-        var i = FilterIndex(length, hash);
-        _filter[i >> 6] |= 1UL << (i & 63);
+        var bits = (int)Math.Clamp(BitOperations.RoundUpToPowerOf2((ulong)Math.Max(1, entries) * FilterBitsPerEntry), MinFilterBits, MaxFilterBits);
+        return (new ulong[bits / 64], 64 - BitOperations.Log2((uint)bits));
+    }
+
+    private static void SetFilter(ulong[] filter, int shift, int length, ulong hash)
+    {
+        var i = FilterIndex(length, hash, shift);
+        filter[i >> 6] |= 1UL << (i & 63);
     }
 
     private bool FilterHas(int length, ulong hash)
