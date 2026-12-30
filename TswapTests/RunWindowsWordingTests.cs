@@ -111,6 +111,11 @@ public sealed class RunWindowsWordingTests : IDisposable
         ["deno", "-A", "main.ts"],
         ["wsl", "./deploy.sh", "x"],
         ["wsl", "--exec=bash"],
+        ["coffee", "-p", "s.coffee"],
+        ["groovy", "https://h/s"],
+        ["groovy", "@args"],
+        ["groovy", "-Dgroovy.x=1", "s"],
+        ["node", ""],
     ];
 
     [Theory]
