@@ -96,7 +96,7 @@ public sealed class MoreInterpreterTests
     // One row for each option whose value names code or settings, and for each way in that another option's refusal would hide.
     [Theory]
     [InlineData("ruby", "irb", "s.rb")]
-    [InlineData("'-i'", "luajit", "-i", "s.lua")]
+    [InlineData("-i' runs inline code", "luajit", "-i", "s.lua")]
     [InlineData("'-jdump'", "luajit", "-jdump", "s.lua")]
     [InlineData("-I", "raku", "-I", "/dev/stdin", "s.raku", "{{x}}")]
     [InlineData("-I", "raku", "-Idata:x,y", "s.raku", "{{x}}")]
@@ -108,11 +108,11 @@ public sealed class MoreInterpreterTests
     [InlineData("a://h/s.groovy", "groovy", "a://h/s.groovy", "{{x}}")]
     [InlineData("c://h/s.groovy", "groovy", "c://h/s.groovy", "{{x}}")]
     [InlineData("--configscript", "groovy", "--configscript=/dev/stdin", "s.groovy", "{{x}}")]
-    [InlineData("'-i'", "coffee", "-i", "s.coffee", "{{x}}")]
+    [InlineData("-i' runs inline code", "coffee", "-i", "s.coffee", "{{x}}")]
     [InlineData("--interactive", "coffee", "--interactive", "s.coffee", "{{x}}")]
     [InlineData("-r", "coffee", "-r", "/dev/stdin", "s.coffee", "{{x}}")]
     [InlineData("--require", "coffee", "--require", "/dev/stdin", "s.coffee", "{{x}}")]
-    [InlineData("'-i'", "ts-node", "-i", "s.ts", "{{x}}")]
+    [InlineData("-i' runs inline code", "ts-node", "-i", "s.ts", "{{x}}")]
     [InlineData("--interactive", "ts-node", "--interactive", "s.ts", "{{x}}")]
     [InlineData("-r", "ts-node", "-r", "/dev/stdin", "s.ts", "{{x}}")]
     [InlineData("-P", "ts-node", "-P", "/dev/stdin", "s.ts", "{{x}}")]
@@ -125,6 +125,8 @@ public sealed class MoreInterpreterTests
     [InlineData("empty script name", "tsx", "", "{{x}}")]
     [InlineData("empty script name", "tsx", "watch", "", "{{x}}")]
     [InlineData("empty script name", "node", "", "{{x}}")] // these three read stdin, tried for real
+    [InlineData("empty script name", "node", "--run", "", "{{x}}")]
+    [InlineData("empty script name", "tsx", "--run", " ", "{{x}}")]
     [InlineData("empty script name", "ruby", "", "{{x}}")]
     [InlineData("empty script name", "perl", "", "{{x}}")]
     public void ItIsRefusedForTheReasonNamed(string fragment, params string[] command)

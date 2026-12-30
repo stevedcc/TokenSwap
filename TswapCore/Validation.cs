@@ -2960,6 +2960,8 @@ public static class Validation
                     return property;
                 if (php && name is "--file" or "--process-file" && value is not null)
                     scriptOption = true;
+                if (node && name == "--run" && value is not null && value.Trim().Length == 0)
+                    return new(program, EmptyScriptReason(program));
                 if ((php && name == "--server" || node && name == "--run") && value is not null)
                     noScriptNeeded = true;
                 if (node && name == "--entry-url")
@@ -3082,7 +3084,7 @@ public static class Validation
                 continue;
             // #491: node, ruby and perl read stdin for an empty script name.
             if (arg.Trim().Length == 0)
-                return new(program, $"'{program}' with an empty script name reads code from stdin, which can transform and print secrets past redaction. {WayOut}");
+                return new(program, EmptyScriptReason(program));
             // #491: groovy runs a URL (GroovyMain.java URI_PATTERN); a drive path is none.
             if (groovy && arg.Contains(':') && !GroovyDrivePath.IsMatch(arg))
                 return new(program, $"'{program} {Printable(arg)}' names code the check can't read, which can transform and print secrets past redaction. {WayOut}");
@@ -3096,6 +3098,9 @@ public static class Validation
             return null;
         return new(program, $"'{program}' with no script file reads code from stdin, which can transform and print secrets past redaction. {WayOut}");
     }
+
+    private static string EmptyScriptReason(string program) =>
+        $"'{program}' with an empty script name may read code from stdin (node, ruby and perl do), which can transform and print secrets past redaction. {WayOut}";
 
     // Brief T69 Task 4: whether the long option word arg (name, cut at '=') is a known one: in KnownLong, starting with one
     // of KnownLongPrefixes, or, for node, --no-<name> of a flag.
